@@ -7,7 +7,7 @@ use crate::glb_texture_maps::registration_maps;
 use crate::glb_topology::write_model_topology;
 use crate::mesh_vectors::{cross, difference, dot, unit, Point};
 use crate::model_transform::{compose, replay_steps, Matrix, Step};
-use crate::registered_glb::RegisteredGlb;
+use crate::registered_glb::{with_registered_geometry, RegisteredGlb};
 use crate::registration_surface::{drawable_uv, normal_basis, paint_uv, transform, uv_in_range};
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -255,8 +255,14 @@ impl Replay {
 
 fn verify_update(config: &Config, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str) -> Result<()> {
     let Some(previous_path) = &config.previous_model else { return Ok(()) };
-    let source = fs::read(previous_path)?;
-    let previous = RegisteredGlb::parse(&source)?;
+    with_registered_geometry(previous_path, None, |previous| {
+        verify_replacement(config, previous, model, metadata, uv)
+    })
+}
+
+fn verify_replacement(
+    config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str,
+) -> Result<()> {
     let old_doc: Object = serde_json::from_slice(previous.metadata)?;
     let names: Vec<Object> = field(&old_doc, "nodes")?.ok_or(LAYOUT_CHANGED)?;
     if previous.plan.nodes.len() != model.plan.nodes.len()
@@ -295,7 +301,7 @@ fn verify_update(config: &Config, model: &RegisteredGlb<'_>, metadata: &SceneMet
         }
     }
     if !config.position_replay.is_empty() {
-        let (mut a, mut b) = (Replay::new(&previous)?, Replay::new(model)?);
+        let (mut a, mut b) = (Replay::new(previous)?, Replay::new(model)?);
         for step in &config.position_replay {
             if step.kind.as_deref() == Some("vertexPositions") {
                 for target in &step.targets {

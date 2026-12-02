@@ -11,6 +11,8 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
+type GeometryResult<T> = Result<T, Box<dyn std::error::Error>>;
+
 #[derive(Deserialize)]
 struct Document {
     buffers: Vec<Buffer>,
@@ -110,8 +112,55 @@ impl RegisteredLayout {
 /// is required, include the remaining BIN bytes in it without retaining them.
 pub(crate) fn with_registered_geometry<T>(
     path: &Path, verification: Option<(&str, &'static str)>,
-    apply: impl FnOnce(&RegisteredGlb<'_>) -> Result<T, Box<dyn std::error::Error>>,
-) -> Result<T, Box<dyn std::error::Error>> {
+    apply: impl FnOnce(&RegisteredGlb<'_>) -> GeometryResult<T>,
+) -> GeometryResult<T> {
+    with_geometry(path, true, verification, |_, _, _| Ok((0, ())), |model, ()| apply(model))
+}
+
+pub(crate) fn with_projection_geometry<T>(
+    path: &Path, apply: impl FnOnce(&RegisteredGlb<'_>) -> GeometryResult<T>,
+) -> GeometryResult<T> {
+    // High meshes can reference external images: ray projection uses only
+    // their embedded geometry and never opens those images.
+    with_geometry(path, false, None, |_, _, _| Ok((0, ())), |model, ()| apply(model))
+}
+
+pub(crate) fn with_authored_tangents<T>(
+    path: &Path, apply: impl FnOnce(&RegisteredGlb<'_>, TangentScene) -> GeometryResult<T>,
+) -> GeometryResult<T> {
+    with_geometry(path, true, None, |metadata, layout, binary_size| {
+        let scene: TangentScene = serde_json::from_slice(metadata)?;
+        let prefix = layout.plan.primitives.iter().filter_map(|part| scene.accessor(part))
+            .filter_map(|index| layout.directory.view_end(index))
+            .filter(|&end| end <= binary_size).max().unwrap_or(0);
+        Ok((prefix, scene))
+    }, apply)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TangentScene { meshes: Vec<TangentMesh> }
+#[derive(Deserialize)]
+struct TangentMesh { primitives: Vec<TangentPrimitive> }
+#[derive(Deserialize)]
+struct TangentPrimitive { attributes: TangentAttribute }
+#[derive(Deserialize)]
+struct TangentAttribute { #[serde(rename = "TANGENT")] tangent: Option<usize> }
+
+impl TangentScene {
+    pub(crate) fn has_tangents(&self) -> bool {
+        self.meshes.iter().flat_map(|mesh| &mesh.primitives).any(|part| part.attributes.tangent.is_some())
+    }
+
+    pub(crate) fn accessor(&self, part: &PrimitiveBinding) -> Option<usize> {
+        self.meshes[part.mesh].primitives[part.primitive].attributes.tangent
+    }
+}
+
+fn with_geometry<T, A>(
+    path: &Path, embedded: bool, verification: Option<(&str, &'static str)>,
+    additional_geometry: impl FnOnce(&[u8], &RegisteredLayout, usize) -> GeometryResult<(usize, A)>,
+    apply: impl FnOnce(&RegisteredGlb<'_>, A) -> GeometryResult<T>,
+) -> GeometryResult<T> {
     const INVALID: &str = "登记模型不是有效的 GLB 2.0";
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
@@ -126,8 +175,14 @@ pub(crate) fn with_registered_geometry<T>(
     if &bin_header[4..] != b"BIN\0" || binary_size as u64 != size - 28 - json_size as u64 {
         return Err(INVALID.into());
     }
-    let layout = RegisteredLayout::parse(&metadata, binary_size, false, true);
-    let prefix = layout.as_ref().map_or(0, |layout| layout.geometry_prefix(binary_size));
+    let prepared = RegisteredLayout::parse(&metadata, binary_size, false, embedded)
+        .map_err(Box::<dyn std::error::Error>::from)
+        .and_then(|layout| {
+            let (extra, data) = additional_geometry(&metadata, &layout, binary_size)?;
+            let prefix = layout.geometry_prefix(binary_size).max(extra);
+            Ok((layout, prefix, data))
+        });
+    let prefix = prepared.as_ref().map_or(0, |(_, prefix, _)| *prefix);
     let mut binary = Vec::with_capacity(prefix);
     (&mut file).take(prefix as u64).read_to_end(&mut binary)?;
     if binary.len() != prefix {
@@ -144,7 +199,8 @@ pub(crate) fn with_registered_geometry<T>(
             return Err(changed.into());
         }
     }
-    apply(&layout?.bind(&metadata, &binary))
+    let (layout, _, data) = prepared?;
+    apply(&layout.bind(&metadata, &binary), data)
 }
 
 pub(crate) struct ValidPrimitive<'a> {

@@ -10,7 +10,7 @@ use crate::mesh_map_request::{IdSource, Plan};
 use crate::model_transform::Step;
 use crate::normal_projection::{bake_normal_atlas, HighMesh, LowMesh};
 use crate::projector::bake_ao_atlas;
-use crate::registered_glb::RegisteredGlb;
+use crate::registered_glb::{with_authored_tangents, with_projection_geometry, RegisteredGlb, TangentScene};
 use crate::registration_cache::CacheReader;
 use crate::registration_surface::{align_tangent_frames, TangentPart};
 use serde::{Deserialize, Serialize};
@@ -148,22 +148,17 @@ impl BakeGeometry {
 type TangentFrames = Vec<[[f32; 4]; 3]>;
 
 fn authored_frames(file: &Path, steps: Vec<Step>, nodes: &[i32], polygons: &[i32]) -> Result<Option<TangentFrames>> {
-    #[derive(Deserialize)]
-    struct Scene { meshes: Vec<Mesh> }
-    #[derive(Deserialize)]
-    struct Mesh { primitives: Vec<Primitive> }
-    #[derive(Deserialize)]
-    struct Primitive { attributes: Attributes }
-    #[derive(Deserialize)]
-    struct Attributes { #[serde(rename = "TANGENT")] tangent: Option<usize> }
-    let data = fs::read(file)?;
-    let model = RegisteredGlb::parse(&data)?;
-    let scene: Scene = serde_json::from_slice(model.metadata)?;
-    if !scene.meshes.iter().flat_map(|mesh| &mesh.primitives).any(|part| part.attributes.tangent.is_some()) {
+    with_authored_tangents(file, |model, scene| match_authored_frames(model, &scene, steps, nodes, polygons))
+}
+
+fn match_authored_frames(
+    model: &RegisteredGlb<'_>, scene: &TangentScene, steps: Vec<Step>, nodes: &[i32], polygons: &[i32],
+) -> Result<Option<TangentFrames>> {
+    if !scene.has_tangents() {
         return Ok(None);
     }
-    let hierarchy = if steps.is_empty() { Hierarchy::from_model(&model) } else {
-        let mut replay = Replay::new(&model)?;
+    let hierarchy = if steps.is_empty() { Hierarchy::from_model(model) } else {
+        let mut replay = Replay::new(model)?;
         replay.apply(steps)?;
         replay.hierarchy
     };
@@ -181,7 +176,7 @@ fn authored_frames(file: &Path, steps: Vec<Step>, nodes: &[i32], polygons: &[i32
         let offset = offsets.entry(binding.node).or_insert(0_i32);
         let start = *offset;
         *offset += primitive.triangle_count() as i32;
-        let Some(tangent) = scene.meshes[binding.mesh].primitives[binding.primitive].attributes.tangent else { continue };
+        let Some(tangent) = scene.accessor(binding) else { continue };
         let selected = &rows[rows.partition_point(|&row| polygons[row] < start)..
             rows.partition_point(|&row| polygons[row] < *offset)];
         if selected.is_empty() { continue; }
@@ -246,6 +241,14 @@ pub fn bake_mesh_normal(folder: &Path) -> Result<()> {
     bake_normal(folder, serde_json::from_slice(&fs::read(folder.join("input.json"))?)?)
 }
 
+fn high_mesh(file: &Path) -> Result<HighMesh> {
+    let frames = with_projection_geometry(file, load_surface_frames)?;
+    Ok(HighMesh::new(
+        frames.positions,
+        frames.shading.into_iter().map(|triangle| triangle.map(|point| point.map(|value| value as f32))).collect(),
+    )?)
+}
+
 fn bake_normal(
     folder: &Path,
     NormalConfig { source, resolution, high_model, front, rear, steps }: NormalConfig,
@@ -256,13 +259,7 @@ fn bake_normal(
     }
     let atlas = BakeUv::read(&source, resolution)?;
     let geometry = BakeGeometry::read(&source, &atlas)?;
-    let high = {
-        let data = fs::read(high_model)?;
-        let model = RegisteredGlb::parse_geometry(&data)?;
-        let frames = load_surface_frames(&model)?;
-        HighMesh::new(frames.positions,
-            frames.shading.into_iter().map(|triangle| triangle.map(|point| point.map(|value| value as f32))).collect())?
-    };
+    let high = high_mesh(&high_model)?;
     let mut surface = CacheReader::open(&source.bundle.join("surfaces.npz"))?;
     let count = Some(geometry.valid.len());
     let shading = surface.array::<[[f64; 3]; 3]>("shading_normals", &[count, Some(3), Some(3)], 1)?
@@ -418,8 +415,8 @@ mod tests {
             .into_iter().map(|(y, normal)| json!({"attributes":{
                 "POSITION":attribute(&[-1.,y,-1., 0.,y,1., 1.,y,-1.],3),
                 "NORMAL":attribute(&[normal;3].as_flattened(),3),
-                "TANGENT":attribute(&[[0.,0.,1.,-1.];3].as_flattened(),4),
-                "TEXCOORD_0":attribute(&[0.,0., 0.5,1., 1.,0.],2)
+                "TEXCOORD_0":attribute(&[0.,0., 0.5,1., 1.,0.],2),
+                "TANGENT":attribute(&[[0.,0.,1.,-1.];3].as_flattened(),4)
             }})).collect();
         let scene = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
             "nodes":[{"mesh":0,"scale":[-1,1,1]}],"meshes":[{"primitives":parts}],
@@ -441,15 +438,12 @@ mod tests {
         high_scene["images"] = json!([{"uri":"missing-high-mesh-texture.png"}]);
         let file = folder.join("high.glb");
         write_glb(&file, &serde_json::to_vec(&high_scene).unwrap(), &data).unwrap();
-        let glb = fs::read(file).unwrap();
+        let high = high_mesh(&file).unwrap();
+        let geometry = with_projection_geometry(&file, load_surface_frames).unwrap();
         fs::remove_dir_all(folder).unwrap();
-        let model = RegisteredGlb::parse_geometry(&glb).unwrap();
-        let geometry = load_surface_frames(&model).unwrap();
         let faces: Vec<_> = geometry.positions.iter().map(|&tri| tri.map(|p| p.map(|n| n as f32))).collect();
         let low = LowMesh { triangles: &faces[..1], shading: geometry.shading[..1].to_vec(),
             uv: vec![[[0., 1.], [0.5, 0.], [1., 1.]]], tangents: Some(frames[..1].to_vec()) };
-        let high = HighMesh::new(geometry.positions, geometry.shading.into_iter()
-            .map(|tri| tri.map(|p| p.map(|n| n as f32))).collect()).unwrap();
         let atlas = BakeUv { side: 2, ids: vec![0, 1, 2], owners: vec![0; 4],
             points: vec![[0., 0., 0.4], [0., 0., 0.15], [0., 0., -0.1], [0.; 3]] };
         let (pixels, hits) = bake_normal_atlas(&high, &low, &atlas, 0., 0.6);
