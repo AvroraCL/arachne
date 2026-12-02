@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import {stat} from 'node:fs/promises';
-import path from 'node:path';
 import {DATA} from './store.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {spawnViewportWorker,stopOwnedWorker} from './owned-worker.mjs';
@@ -8,6 +7,7 @@ import {listJobs} from './jobs.mjs';
 import {openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
 import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
 import {planProjectViewport} from './project-transaction.mjs';
+import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
 
 const work=new Map();
 const reads=new Map(),readCache=openViewportReadCache();
@@ -39,7 +39,11 @@ const windows=process.platform==='win32';
 async function location(doc,{forTopology=false}={}){
   const {reviewSource,material,bundle,files,format}=doc.source;
   const native=format==='glb';
-  const legacySha=native?undefined:await fingerprint(reviewSource);
+  const legacySha=native?undefined:await fingerprint(reviewSource).catch(error=>{
+    const known=files?.[reviewSource];
+    if(usesLegacyBlend(doc)&&known&&(error.code==='ENOENT'||error.code==='ENOTDIR'))return known;
+    throw error;
+  });
   return planProjectViewport({operation:'location',windows,data:DATA,projectId:doc.id,reviewSource,bundle,material:material??null,native,
     registeredSha:files?.[reviewSource],legacySha,bound:doc.modeling?.binding,forTopology});
 }
@@ -57,7 +61,11 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
     targetMaterial:doc.source.material,...texture};
 }
 
-export async function viewportManifest(doc){return manifestAt(doc,await location(doc));}
+export async function viewportManifest(doc){
+  const manifest=await manifestAt(doc,await location(doc));
+  if(manifest.status!=='ready'&&usesLegacyBlend(doc))return {...manifest,status:'failed',error:legacyBlendNotice};
+  return manifest;
+}
 function launch(key,request,logFile,ready,failure){
   const state={status:'running',error:null,child:null};
   work.set(key,state);
@@ -75,18 +83,9 @@ function launch(key,request,logFile,ready,failure){
   });
 }
 export async function startViewport(doc){
-  const view=await location(doc);
-  const manifest=await manifestAt(doc,view);
-  const {key,dir,sourceSha256,file,metadataFile}=view;
-  const plan=planViewportState({operation:'start',status:manifest.status,running:work.get(key)?.status==='running',
-    native:doc.source.format==='glb',workflow:doc.workflowType??'',source:doc.source.reviewSource});
-  if(plan.reuse)return manifest;
-  if(!plan.launch)return {...manifest,...plan};
-  const source=doc.source.reviewSource;
-  const legacyViewport={kind:'viewport',source,sourceSha256,material:doc.source.material,destination:dir};
-  launch(key,legacyViewport,path.join(dir,'export.log'),()=>[file,metadataFile].every(fs.existsSync),
-    '三维模型准备失败，请查看本地导出日志');
-  return {...manifest,status:'running'};
+  const manifest=await viewportManifest(doc);
+  if(manifest.status==='ready'||usesLegacyBlend(doc))return manifest;
+  throw Error(doc.source.format==='glb'?'已登记的 GLB 文件缺失':'模型格式不再支持，请导入 GLB');
 }
 async function topologyLocation(doc){
   const {key,dir,file:baseline,ready,glbSource:native}=await location(doc,{forTopology:true});
@@ -103,11 +102,9 @@ export async function viewportTopology(doc,start=false){
   const plan=planViewportState({operation:'topology',registered:true,available,
     start,workerStatus:state?.status});
   if(plan.status==='ready')return {status:plan.status,url};
+  if(!native)return {status:'failed',error:usesLegacyBlend(doc)?legacyBlendNotice:'模型格式不再支持，请导入 GLB'};
   if(!plan.launch)return {status:plan.status,error:state?.error};
-  const source=doc.source.reviewSource;
-  const request=native?{kind:'nativeTopology',baseline,modelSha256,out}:
-    {kind:'topology',source,sourceSha256:doc.source.files[source],baseline,modelSha256,out};
-  launch(key,request,log,()=>fs.existsSync(out),'原拓扑准备失败，请查看本地日志');
+  launch(key,{baseline,modelSha256,out},log,()=>fs.existsSync(out),'原拓扑准备失败，请查看本地日志');
   return {status:'running'};
 }
 export async function viewportTopologyFile(doc){

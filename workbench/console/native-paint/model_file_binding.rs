@@ -3,7 +3,6 @@
 use crate::file_hash::sha256_reader;
 use crate::glb_header::json_chunk_size;
 use crate::glb_registration::Object;
-use crate::legacy_history;
 use crate::model_binding::bind_steps;
 use crate::model_state;
 use crate::model_transform::Step;
@@ -154,55 +153,6 @@ pub fn write_bound_model(mut input: impl Read, mut output: impl Write) -> Result
 pub fn write_model_metadata(file: &Path, mut output: impl Write) -> Result<()> {
     let (_, metadata) = read_description(&mut File::open(file)?)?;
     output.write_all(&metadata)?;
-    output.flush()?;
-    Ok(())
-}
-
-pub fn write_legacy_migration_history(
-    folder: &Path,
-    mut input: impl Read,
-    mut output: impl Write,
-) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Metadata<'a> {
-        #[serde(rename = "legacyUvSha256")]
-        legacy_uv_sha256: &'a str,
-        #[serde(rename = "rawGlbSha256")]
-        raw_glb_sha256: &'a str,
-        source_sha256: &'a str,
-    }
-
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Migration<'a> {
-        legacy_uv_sha256: &'a str,
-        rebound: Option<legacy_history::Rebound>,
-    }
-
-    let registration = read_registration(folder)?;
-    let metadata: Metadata<'_> = serde_json::from_slice(&registration)?;
-    let mut history = Vec::new();
-    input.read_to_end(&mut history)?;
-    let rebound = if legacy_history::baseline(&history)?.is_some() {
-        let (_, model) = read_description(&mut open_registered(&folder.join("model.glb"))?)?;
-        let topology = fs::read(folder.join("topology.json"))?;
-        Some(legacy_history::rebind(
-            &history,
-            &model,
-            &topology,
-            metadata.raw_glb_sha256,
-            metadata.source_sha256,
-        )?)
-    } else {
-        None
-    };
-    serde_json::to_writer(
-        &mut output,
-        &Migration {
-            legacy_uv_sha256: metadata.legacy_uv_sha256,
-            rebound,
-        },
-    )?;
     output.flush()?;
     Ok(())
 }

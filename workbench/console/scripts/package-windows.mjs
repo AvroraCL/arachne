@@ -13,15 +13,10 @@ import {workspaceRoot} from '../workspace-paths.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const output=path.resolve(process.env.ARACHNE_PACKAGE_OUTPUT_DIR||path.join(root,'release'));
 const cache=path.resolve(process.env.ARACHNE_WIN_RUNTIME_CACHE||path.join(os.tmpdir(),'arachne-windows-runtime'));
-const includeBlender=process.env.ARACHNE_PACKAGE_INCLUDE_BLENDER==='1';
-const baseName='Arachne-'+APP_VERSION+'-windows-x64'+(includeBlender?'-with-blender':'');
-const electron='45.3.0',blender='5.2.3';
-const archives=[
-  ['electron-v'+electron+'-win32-x64.zip','https://github.com/electron/electron/releases/download/v'+electron+'/',
-    'b43b532e712a4323f4224627b73808a039c9769fdf7ba1dbc3cb49c1dbfa350b'],
-  ...(includeBlender?[['blender-'+blender+'-windows-x64.zip','https://download.blender.org/release/Blender5.2/',
-    '723f08a4401502561eb763cdeacf8745b31e5f3f154d287d3830d97cf75dc2fb']]:[])
-];
+const baseName='Arachne-'+APP_VERSION+'-windows-x64';
+const electron='45.3.0';
+const electronArchive=['electron-v'+electron+'-win32-x64.zip','https://github.com/electron/electron/releases/download/v'+electron+'/',
+  'b43b532e712a4323f4224627b73808a039c9769fdf7ba1dbc3cb49c1dbfa350b'];
 const read=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 const write=async(file,value)=>{await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify(value,null,2)+'\n');};
 const copy=async(from,to)=>{await fs.mkdir(path.dirname(to),{recursive:true});await fs.copyFile(from,to);};
@@ -72,20 +67,15 @@ const destination=path.join(output,baseName),zip=destination+'.zip';
 if(await exists(destination)||await exists(zip))throw Error('Windows release already exists: '+destination);
 const staging=await fs.mkdtemp(path.join(output,'.windows-'));
 try{
-  const [electronZip,blenderZip]=await Promise.all(archives.map(download));
+  const electronZip=await download(electronArchive);
   const host=path.join(staging,'host-tools');
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',host]);
   const hostKernel=path.join(host,paintKernelName()),hostTool=path.join(host,paintToolsName());
   const bundle=path.join(staging,baseName),resources=path.join(bundle,'resources');
-  const blenderRoot=path.join(resources,'runtime/blender');
   const extract=(file,target)=>run(hostTool,['unpack-release',file,target]);
   extract(electronZip,bundle);
   await fs.rename(path.join(bundle,'electron.exe'),path.join(bundle,'Arachne.exe'));
   await fs.rm(path.join(resources,'default_app.asar'),{force:true});
-  if(blenderZip){
-    extract(blenderZip,staging);
-    await fs.rename(path.join(staging,path.basename(blenderZip,'.zip')),blenderRoot);
-  }
 
   const renderBrowser=process.env.ARACHNE_PACKAGE_WIN_BROWSER||
     path.dirname(registry.findExecutable('chromium-headless-shell').executablePath());
@@ -120,7 +110,7 @@ try{
   await copy(path.join(native,'Windows.md'),path.join(bundle,'使用说明.md'));
   const sourceCommit=run('git',['rev-parse','HEAD'],{stdio:'pipe',encoding:'utf8'}).trim();
   const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,buildId:randomUUID(),sourceCommit,platform:'windows-x64',
-    electron,blender:includeBlender?blender:null,inputs,created:new Date().toISOString()};
+    electron,inputs,created:new Date().toISOString()};
   await write(path.join(resources,'build-info.json'),info);
 
   console.log('Compressing Windows desktop package');

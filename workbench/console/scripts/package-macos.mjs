@@ -51,7 +51,7 @@ try{
   if(!browser)throw Error('Set ARACHNE_PACKAGE_BROWSER to the headless-shell directory');
   await tree(browser,path.join(resources,'runtime/browser'));
   await copy(path.join(root,'release-support/licenses/Node-LICENSE.txt'),path.join(licenses,'Node-LICENSE.txt'));
-  await fs.writeFile(path.join(licenses,'README.txt'),'Bundled component notices remain beside their components:\nNode: Node-LICENSE.txt\nChromium: runtime/browser/LICENSE.headless_shell\nJavaScript dependencies: workspace/workbench/console/node_modules/*/LICENSE*\nInterface fonts: workspace/workbench/console/public/fonts/\nBlender is installed separately and is not redistributed.\n');
+  await fs.writeFile(path.join(licenses,'README.txt'),'Bundled component notices remain beside their components:\nNode: Node-LICENSE.txt\nChromium: runtime/browser/LICENSE.headless_shell\nJavaScript dependencies: workspace/workbench/console/node_modules/*/LICENSE*\nInterface fonts: workspace/workbench/console/public/fonts/\n');
 
   console.log('Building the native Mac launcher and application icon');
   await fs.mkdir(path.join(contents,'MacOS'),{recursive:true});

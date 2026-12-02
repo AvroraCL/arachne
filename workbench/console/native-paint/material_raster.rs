@@ -6,7 +6,6 @@ use crate::file_hash::sha256_reader;
 use crate::icc::{png_cicp_space, profile_bytes};
 use crate::icc_pixels::convert_rgba_in_place;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Seek};
@@ -115,41 +114,6 @@ pub fn stage_material_profiles(config: &Path) -> Result<()> {
         folder.join("profiled-images.json"),
         serde_json::to_vec(&report)?,
     )?;
-    Ok(())
-}
-
-/// Attach sRGB conversions to the frozen Blender graph, retaining the plan's
-/// interpretation when the same asset is used with multiple profiles.
-pub fn prepare_blender_graph_profiles(folder: &Path, graph: &mut Value) -> Result<()> {
-    let nodes = graph["plan"]["nodes"]
-        .as_array()
-        .ok_or("材质节点计划无效")?;
-    let mut requests = Vec::new();
-    for node in nodes.iter().filter(|node| node["type"] == "image") {
-        let params = &node["params"];
-        let Some(asset) = params["asset"].as_str().filter(|asset| !asset.is_empty()) else {
-            continue;
-        };
-        let space = params["colorSpace"].as_str().unwrap_or("srgb");
-        if matches!(space, "srgb" | "linear") {
-            continue;
-        }
-        requests.push(ProfiledInput {
-            id: node["id"]
-                .as_str()
-                .ok_or("材质图像节点缺少编号")?
-                .to_owned(),
-            asset: asset.to_owned(),
-            file: graph["assets"][asset]
-                .as_str()
-                .ok_or("缺少材质图像资产")?
-                .into(),
-            space: space.to_owned(),
-        });
-    }
-    if !requests.is_empty() {
-        graph["profiledImages"] = serde_json::to_value(stage_profiles(folder, requests)?)?;
-    }
     Ok(())
 }
 

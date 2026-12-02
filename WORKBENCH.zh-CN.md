@@ -170,7 +170,6 @@ L 调用最近使用的套索，Shift + L 切换自由套索和多边形套索�
 
 构建时先安装工作台依赖并安装 Playwright Chromium，再运行 `npm run package:win`。构建器会下载并验证固定版本的 Windows 运行时，用宿主系统构建的 Rust 工具解包并压缩便携 ZIP，同时生成 SHA-256 校验文件。从其他系统交叉构建时，用 `ARACHNE_PACKAGE_WIN_BROWSER` 指向 Windows x64 Chromium Headless Shell 目录。安装 NSIS 3.13 后，可用 `npm run package:win:installer` 生成安装程序。
 
-Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以迁移旧工程时，可在构建便携包和安装程序前将 `ARACHNE_PACKAGE_INCLUDE_BLENDER` 设为 `1`。
 
 已登记模型的渲染预览在桌面窗口或浏览器内执行 GPU 路径追踪，使用 WebGL 2 和浮点颜色缓冲。旋转、平移和缩放时显示实时材质，停手后累积采样。在「渲染 → 路径追踪出图」可按工程相机、灯光、材质和分辨率后台渲染，下载 8 位 PNG 或 16／32 位浮点 OpenEXR。EXR 保留场景线性的 RGB 和透明度，色调映射用于 PNG 预览。正式出图使用已登记模型和当前修订的 4K 烘焙贴图，缺少表面缓存时会自动重建。
 
@@ -178,7 +177,7 @@ Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以�
 
 ### Apple Silicon macOS
 
-源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Rust 1.89 或更新版本（含 Cargo）和 Xcode Command Line Tools。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。
+源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Rust 1.89 或更新版本（含 Cargo）和 Xcode Command Line Tools。
 
 在仓库根目录执行：
 
@@ -197,7 +196,7 @@ npm start
 
 在「文件 → 新建涂装工程」可使用带原 UV 的平面、立方体、UV 球体和圆柱体模板。也可以导入自包含的静态 GLB 并指定涂装材质。自动选择会使用第一个具有有效 0–1 UV 的材质。GLB 导入、拓扑生成、表面缓存重建和 PNG 出图使用本机工作台，无需 Blender。导入时默认将所选材质的基础色、金属度、粗糙度、法线、自发光、不透明度和环境遮蔽贴图转换为「源材质贴图」填充层，可调整通道、蒙版和层序。转换应用 glTF 材质因子与 UV0 贴图变换，保留原 UV 和其他材质。贴图使用其他 UV 通道时，可以在源模型中转换到 UV0，或取消勾选「保留源贴图」后从底层开始涂装。超出标准亮度范围的发光保留在源材质中。
 
-原生 GLB 工程的「生成工程副本」「仅导出工程与贴图」和完整交付 ZIP 都包含原始登记数据。用「文件 → 打开涂装 ZIP」可在没有原模型和缓存的本机恢复图层、贴图文档、材质引用和建模修改。「生成工程副本」无需先烘焙或出图。旧 `.blend` 工程的可编辑数据回导需要本机有对应的原登记模型，迁移为 GLB 后即可生成可移植副本。旧版示例可用 `npm run seed:demo:legacy` 生成，用于迁移验收和历史 Cycles 测试。
+原生 GLB 工程的「生成工程副本」「仅导出工程与贴图」和完整交付 ZIP 都包含原始登记数据。用「文件 → 打开涂装 ZIP」可在没有原模型和缓存的本机恢复图层、贴图文档、材质引用和建模修改。「生成工程副本」无需先烘焙或出图。
 
 导出窗口的「贴图输出」可选择独立通道、Unreal ORM 或 Unity HDRP。后两种在 ZIP 的 `presets/` 下附加打包贴图和带透明度的基础色，沿用已校验的 4K 烘焙。Unreal 输出 DirectX 法线，Unity 输出 OpenGL 法线。原始八通道仍在 `textures/` 中，可继续通过 ZIP 恢复工程。
 
@@ -205,11 +204,11 @@ npm start
 
 分离式 glTF 2.0 可随 BIN 与 PNG、JPEG 或 WebP 一并选择，也可按缺失提示分批添加。支持内嵌数据及多 BIN，配套文件按文件名匹配。导入后保存为自包含的 GLB，原 UV 和可编辑贴图随工程保留。合计上限为 128 MiB。如果资源路径指向不同目录下的同名文件，请在建模软件中导出 GLB。编辑期间也可拖入模型或涂装 ZIP 打开导入窗口。
 
-旧 `.blend` 涂装工程可在「文件 → 迁移为 GLB 工程」创建原生副本，无需事先生成视口缓存。迁移时本机 Blender 只读取源模型一次，原工程与历史保留。迁移会核对原 UV，保留 GLB 支持的材质，并复制原投影表面、保护区、图层、蒙版和素材。新工程的打开、建模、涂装、烘焙、出图与导出均不再使用 Blender；完整 ZIP 可在空数据目录恢复。Blender 专有材质节点不属于 GLB 材质格式。
+打开旧 `.blend` 涂装工程时会显示兼容提示。已有的模型缓存仍可读取。需要重新导入源模型时，先在原建模软件里导出 GLB，再新建涂装工程并导入模型。原工程、历史和源文件继续保留。
 
 ### Windows x64 开发环境
 
-安装 Node.js 24、Rust 1.89 或更新版本的 MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
+安装 Node.js 24、Rust 1.89 或更新版本的 MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。
 
 在仓库根目录打开 PowerShell：
 
@@ -250,7 +249,7 @@ Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿�
 
 MCP 使用 stdio。源码工作区先构建原生工具，再运行 `workbench/console/arachne-paint-tools mcp --write`（Windows 使用 `arachne-paint-tools.exe`）。省略 `--write` 时只读。源码版可用 `ARACHNE_PORT` 指定服务端口，桌面版通过随包的 `ArachneMCP` 连接正在运行的同一构建。
 
-运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。先用 `npm run seed:demo:legacy` 生成历史示例后，可运行 `npm run verify:demo` 验收无需 Blender 的视口路径追踪、正式 PNG 出图、烘焙、导出回导及旧工程原生交付。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。运行 `npm --prefix workbench/console run verify:blend-migration` 可验收无视口缓存的旧工程迁移、同版 4K 哈希、原模型离线后的编辑和完整导出。若要额外回归历史 Cycles 接口，可在已安装 Blender 的环境下设置 `ARACHNE_VERIFY_LEGACY_CYCLES=1`。
+运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。可运行 `npm --prefix workbench/console run verify:native-render` 验收旧模型提示、内置视口、4K 烘焙和 PNG 出图。完整示例流程使用 `npm run verify:demo`。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。
 
 ## 许可
 

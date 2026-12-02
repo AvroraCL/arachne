@@ -56,7 +56,7 @@ test('native viewport topology publishes only the verified GLB and records a wor
   const out=path.join(temp,'原拓扑','topology.json'),log=path.join(temp,'原拓扑','topology.log');
   const digest=sha(fs.readFileSync(baseline));
   async function build(modelSha256){
-    const worker=spawnViewportWorker(log,{kind:'nativeTopology',baseline,modelSha256,out});
+    const worker=spawnViewportWorker(log,{baseline,modelSha256,out});
     try{return (await once(worker,'close',{signal:AbortSignal.timeout(10_000)}))[0];}
     finally{stopOwnedWorker(worker);}
   }
@@ -279,93 +279,7 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
     {id:4,error:'表面 UV 坐标无效'},{id:5,code:0}
   ]);
 
-  const converted=path.join(temp,'旧工程转换'),migration=path.join(temp,'迁移.json');
-  const staged=path.join(temp,'迁移登记'),bundle=path.join(cache,'guides');
-  const baseImage=path.join(first.out,'base.png'),audit=path.join(converted,'migration-source.json');
-  const inputTriangles=path.join(converted,'migration-triangles.bin');
-  const reviewSource=path.join(temp,'旧工程.blend');
-  const blend=Buffer.from('registered Blender scene'),sourceSha256=sha(blend);
-  const originalUv=f32([0,0,1,0,0,1]),legacySha=sha(originalUv);
   const geometryPath=path.join(cacheRun,'geometry_report.json');
-  fs.mkdirSync(converted);
-  fs.mkdirSync(staged);
-  fs.writeFileSync(reviewSource,blend);
-  fs.copyFileSync(baseline,path.join(converted,'model.glb'));
-  fs.writeFileSync(path.join(converted,'viewport-uv-before.bin'),originalUv);
-  fs.writeFileSync(path.join(converted,'viewport-uv-after.bin'),originalUv);
-  fs.writeFileSync(path.join(converted,'migration-uv.bin'),originalUv);
-  fs.writeFileSync(audit,JSON.stringify({
-    objects:['物体 1'],surfaces:[{name:'物体 1',triangles:1}],
-    renderVisibility:{'物体 1':true}
-  }));
-  // Preserve the triangle while changing its starting corner as Blender may do.
-  const reference=f32([1,0,0,1,0, 0,0,1,0,1, 0,0,0,0,0]);
-  const wrongUV=Buffer.from(reference);wrongUV.writeFloatLE(.25,3*4);
-  fs.writeFileSync(inputTriangles,wrongUV);
-  const files=Object.fromEntries(Object.entries(report.files).map(([name,digest])=>[path.join(cache,name),digest]));
-  files[baseImage]=sha(fs.readFileSync(baseImage));
-  fs.writeFileSync(geometryPath,JSON.stringify({...geometry,uv_before_sha256:legacySha,uv_after_sha256:legacySha}));
-  files[geometryPath]=sha(fs.readFileSync(geometryPath));
-  const install=files=>{
-    fs.writeFileSync(migration,JSON.stringify({input:converted,out:staged,base:meta.base,sourceSha256,
-      source:{reviewSource,baseImage,cacheRun,bundle,material:meta.material,files}}));
-    return spawnSync(tools,['install-legacy-glb',migration],{encoding:'utf8',
-      env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
-  };
-  const unverified=install(files);
-  assert.notEqual(unverified.status,0);
-  assert.match(unverified.stderr,/顶点或 UV/);
-  assert.equal(fs.existsSync(path.join(staged,'model.glb')),false);
-  fs.writeFileSync(inputTriangles,reference);
-  const damaged=install({...files,[path.join(cacheRun,'mapping/faces.npz')]:'0'.repeat(64)});
-  assert.notEqual(damaged.status,0);
-  assert.match(damaged.stderr,/指纹变化：faces\.npz/);
-  assert.equal(fs.existsSync(path.join(staged,'metadata.json')),false);
-  fs.rmSync(staged,{recursive:true});
-  fs.mkdirSync(staged);
-  const installed=install(files);
-  assert.equal(installed.status,0,installed.stderr);
-  assert.equal(json(staged,'metadata').legacyModelSha256,sourceSha256);
-  assert.equal(json(staged,'metadata').legacyUvSha256,legacySha);
-  assert.equal(json(staged,'metadata').uv_before,meta.uv_before);
-  assert.equal(sha(fs.readFileSync(path.join(staged,'model.glb'))),meta.source_sha256);
-  assert.deepEqual(json(staged,'topology'),topology);
-  const faces='cache/mapping/faces.npz';
-  assert.equal(sha(fs.readFileSync(path.join(staged,'surface',faces))),report.files[faces]);
-  const migrated=describe(staged).source;
-  assert.equal(migrated.preservedSurface,true);
-  assert.equal(migrated.files[path.join(staged,'surface',faces)],report.files[faces]);
-
-  const destination=path.join(temp,'准备好的视口'),viewportConfig=path.join(temp,'视口.json');
-  fs.writeFileSync(path.join(converted,'viewport-scene.json'),JSON.stringify({mesh_count:1}));
-  const finishViewport=expected=>{
-    fs.writeFileSync(viewportConfig,JSON.stringify({source:reviewSource,sourceSha256:expected,out:converted,destination}));
-    return spawnSync(tools,['legacy-viewport',viewportConfig],{encoding:'utf8'});
-  };
-  const changedSource=finishViewport('0'.repeat(64));
-  assert.notEqual(changedSource.status,0);
-  assert.match(changedSource.stderr,/旧模型文件在导出时变化/);
-  assert.equal(fs.existsSync(destination),false);
-  fs.writeFileSync(path.join(converted,'viewport-uv-after.bin'),wrongUV);
-  const changedUv=finishViewport(sourceSha256);
-  assert.notEqual(changedUv.status,0);
-  assert.match(changedUv.stderr,/旧模型的原 UV 在导出时变化/);
-  assert.equal(fs.existsSync(destination),false);
-  fs.writeFileSync(path.join(converted,'viewport-uv-after.bin'),originalUv);
-  const originalModel=fs.readFileSync(path.join(converted,'model.glb'));
-  fs.writeFileSync(path.join(converted,'model.glb'),originalModel.subarray(0,13));
-  const truncated=finishViewport(sourceSha256);
-  assert.notEqual(truncated.status,0);
-  assert.match(truncated.stderr,/视口 GLB 无效/);
-  assert.equal(fs.existsSync(destination),false);
-  fs.writeFileSync(path.join(converted,'model.glb'),originalModel);
-  const published=finishViewport(sourceSha256);
-  assert.equal(published.status,0,published.stderr);
-  const viewport=json(destination,'metadata');
-  assert.deepEqual([viewport.source_sha256,viewport.uv_before,viewport.uv_after,viewport.uv_unchanged],
-    [sourceSha256,legacySha,legacySha,true]);
-  assert.deepEqual(fs.readFileSync(path.join(destination,'model.glb')),originalModel);
-
   fs.mkdirSync(bakeDir);
   fs.writeFileSync(path.join(bakeDir,'input.json'),JSON.stringify({
     source:{format:'glb',cacheRun,bundle:path.join(cache,'guides'),material:meta.material,reviewSource:baseline},
@@ -385,72 +299,4 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
     const png=fs.readFileSync(path.join(bakeDir,name+'.png'));
     assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[512,512]);
   }
-});
-
-test('Rust legacy topology matches indexed corners, recovers n-gons and skips mismatched parts',{
-  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for legacy topology'
-},t=>{
-  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-legacy-topology-'));
-  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
-  const file=name=>path.join(folder,name);
-  const baseline=file('cached.glb'),annotated=file('annotated.glb'),source=file('original.blend'),out=file('topology.json');
-  const points=[[0,0,0],[1,0,0],[1,0,1],[0,0,1],[99,99,99]],uvs=[[0,0],[1,0],[1,1],[0,1],[.5,.5]];
-  function write(path,{order,draw,ids=[],invalid=false}){
-    const views=[],accessors=[],chunks=[];
-    let size=0;
-    const add=(kind,n,values)=>{
-      const data=f32(values),entry={type:kind,componentType:5126,count:values.length/n,bufferView:views.length};
-      views.push({buffer:0,byteOffset:size,byteLength:data.length});chunks.push(data);size+=data.length;
-      accessors.push(entry);return accessors.length-1;
-    };
-    const p=add('VEC3',3,order.flatMap(i=>points[i]));
-    const tex=add('VEC2',2,order.flatMap(i=>uvs[i]));
-    const index=packed(Buffer.from(draw));
-    views.push({buffer:0,byteOffset:size,byteLength:draw.length});
-    accessors.push({type:'SCALAR',componentType:5121,bufferView:views.length-1,count:draw.length});
-    const i=accessors.length-1;
-    size+=index.length;chunks.push(index);
-    const attributes={POSITION:p,TEXCOORD_0:tex};
-    let wrong;
-    if(ids.length){
-      attributes._ARACHNE_VERTEX=add('SCALAR',1,ids);
-      attributes._ARACHNE_POLYGON=add('SCALAR',1,ids.map(()=>27));
-      const changed=order.flatMap(j=>uvs[j]);changed[0]=.125;
-      wrong={...attributes,TEXCOORD_0:add('VEC2',2,changed)};
-    }
-    const json=packed(Buffer.from(JSON.stringify({
-      asset:{version:'2.0'},nodes:[{mesh:0,name:'旧面板'}],
-      meshes:[{name:'四边面',primitives:[{attributes,indices:i},
-        {attributes:invalid?wrong:attributes,indices:i}]}],
-      buffers:[{byteLength:size}],accessors,bufferViews:views
-    })),32);
-    const header=Buffer.alloc(20);header.write('glTF');header.writeUInt32LE(2,4);
-    header.writeUInt32LE(header.length+json.length+8+size,8);header.writeUInt32LE(json.length,12);header.write('JSON',16);
-    const bin=Buffer.alloc(8);bin.writeUInt32LE(size);bin.write('BIN\0',4);
-    fs.writeFileSync(path,Buffer.concat([header,json,bin,...chunks]));
-  }
-  write(baseline,{order:[0,1,2,3,4],draw:[0,1,2,0,2,3]});
-  write(annotated,{order:[1,2,2,3,0,0],draw:[4,0,1,5,2,3],ids:[11,12,12,13,10,10],invalid:true});
-  fs.writeFileSync(source,'fixture');
-  const sourceSha256=sha(fs.readFileSync(source)),modelSha256=sha(fs.readFileSync(baseline));
-  const run=overrides=>{
-    const config=file('config.json');fs.writeFileSync(config,JSON.stringify({source,sourceSha256,baseline,modelSha256,annotated,out,...overrides}));
-    return spawnSync(tools,['legacy-topology',config],{encoding:'utf8'});
-  };
-  const wrongSource=run({sourceSha256:'0'.repeat(64)});
-  assert.match(wrongSource.stderr,/文件已变化/);
-  assert.equal(fs.existsSync(out),false);
-  const wrongModel=run({modelSha256:'0'.repeat(64)});
-  assert.match(wrongModel.stderr,/视口模型指纹变化/);
-  assert.equal(fs.existsSync(out),false);
-  const result=run();assert.equal(result.status,0,result.stderr);
-  assert.deepEqual(JSON.parse(fs.readFileSync(out)),{
-    modelSha256,primitives:{'0:0':{vertices:[10,11,12,13,-1],polygons:[27,27]}},
-    expectedPrimitives:2,matchedPrimitives:1,triangles:2,polygons:1
-  });
-  fs.unlinkSync(out);
-  write(annotated,{order:[1,2,2,3,0,0],draw:[4,0,1,5,2,3],ids:[11,12,12,13,10,14]});
-  const conflict=run();
-  assert.match(conflict.stderr,/没有可验证的原拓扑/);
-  assert.equal(fs.existsSync(out),false);
 });

@@ -1,7 +1,5 @@
 mod archive_json;
-mod blender_runtime;
 mod compact_json;
-mod cycles_material_stage;
 mod editable_manifest;
 mod file_checks;
 mod icc_profiles;
@@ -40,10 +38,6 @@ fn watch_owner() {
 fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
     let worker = match args.as_slice() {
-        [command, executable, arguments @ ..] if command == "probe-cycles-devices" =>
-            Some(owned_worker::run_cycles_device_probe(executable, arguments)),
-        [command, role, console, inputs @ ..] if command == "run-blender" =>
-            Some(blender_runtime::run(role, Path::new(console), inputs)),
         [command, log, topology @ ..] if command == "run-viewport-topology" && topology.len() == 3 =>
             Some(owned_worker::run_native_viewport_topology(Path::new(log), topology)),
         [command, executable, arguments @ ..] if command == "run-owned" =>
@@ -59,8 +53,6 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
-        [command, platform] if command == "resolve-blender" =>
-            serde_json::to_writer(io::stdout().lock(), &blender_runtime::executable(platform.to_str().unwrap_or_default()).to_string_lossy()).map_err(Into::into),
         [command] if command == "release-workbench" => release_supervisor::run(),
         [command, arguments @ ..] if command == "mcp" || command == "mcp-release" =>
             mcp::run(command == "mcp-release", arguments),
@@ -90,8 +82,6 @@ fn main() -> ExitCode {
             arachne_paint::write_bound_model(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, file] if command == "read-model-metadata" =>
             arachne_paint::write_model_metadata(Path::new(file), io::BufWriter::new(io::stdout().lock())),
-        [command, folder] if command == "read-legacy-migration-history" =>
-            arachne_paint::write_legacy_migration_history(Path::new(folder), io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "inspect-render-scene" =>
             arachne_paint::write_render_scene_info(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "verify-registered-viewport" =>
@@ -139,9 +129,6 @@ fn main() -> ExitCode {
         [command, input, config, output @ ..] if command == "check-render-exr" && output.len() <= 1 =>
             arachne_paint::check_render_exr(Path::new(input),config.to_str().unwrap_or_default(),output.first().map(Path::new))
                 .and_then(|result| serde_json::to_writer(io::stdout().lock(),&result).map_err(Into::into)),
-        [command, directory, request, input @ ..] if command == "verify-cycles-outputs" && input.len() <= 1 =>
-            arachne_paint::verify_cycles_outputs(Path::new(directory),request.to_str().unwrap_or_default(),input.first().map(Path::new))
-                .and_then(|result| serde_json::to_writer(io::stdout().lock(),&result).map_err(Into::into)),
         [command, scanlines, output, width, height, depth, space] if command == "pack-render-png" => (|| {
             let [width, height] = [width, height].map(|axis| axis.to_str().unwrap_or_default().parse::<u32>());
             arachne_paint::write_render_png(Path::new(scanlines), Path::new(output), [width?, height?],
@@ -167,7 +154,6 @@ fn main() -> ExitCode {
             arachne_paint::export_model_glb(Path::new(config))
         }
         [command, config] if command == "bake-material-fills" => arachne_paint::bake_material_fills(Path::new(config)),
-        [command, config] if command == "stage-cycles-material" => cycles_material_stage::run(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
         [command, file, max_bytes] if command == "stage-raw-upload" => (|| {
             upload_body::stage_file(
@@ -193,11 +179,6 @@ fn main() -> ExitCode {
         [command, archive, staging, projects] if command == "prepare-archive-restore" =>
             restore_archive::prepare(Path::new(archive), Path::new(staging), Path::new(projects),
                 io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
-        [command, config, output, flags @ ..] if command == "copy-migrated-assets"
-            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
-            if !flags.is_empty() { watch_owner(); }
-            arachne_paint::copy_migrated_assets(Path::new(config), Path::new(output))
-        }
         [command, data, staging] if command == "install-archive-registration" =>
             restore_archive::install_registration(Path::new(data), Path::new(staging), io::stdin().lock(), io::stdout().lock()),
         [command, folder, input] if command == "describe-glb-registration" =>
@@ -281,19 +262,6 @@ fn main() -> ExitCode {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::embed_gltf(Path::new(config))
         }
-        [command, config, flags @ ..] if command == "install-legacy-glb"
-            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
-            if !flags.is_empty() { watch_owner(); }
-            arachne_paint::install_legacy_glb(Path::new(config))
-        }
-        [command, config] if command == "legacy-topology" =>
-            arachne_paint::restore_legacy_topology(Path::new(config)),
-        [command, config] if command == "legacy-viewport" =>
-            arachne_paint::finish_legacy_viewport(Path::new(config)),
-        [command, cache] if command == "legacy-atlas" =>
-            arachne_paint::build_legacy_atlases(Path::new(cache), None),
-        [command, folder] if command == "legacy-guides" =>
-            arachne_paint::build_legacy_guides(Path::new(folder)),
         [command, config, flags @ ..] if command == "obj-import"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
@@ -378,7 +346,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-workbench-project|paint-glb|model-glb|prepare-archive-restore ZIP STAGING PROJECTS、install-archive-registration DATA STAGING、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
+            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

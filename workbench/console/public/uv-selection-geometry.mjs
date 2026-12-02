@@ -1430,22 +1430,6 @@ function withKernelBytes(bytes,invoke){
   }finally{kernel.release(pointer,bytes.length);}
 }
 
-export function createCyclesSessionProtocol(){
-  requireKernel();
-  const session=kernel.new_cycles_session();
-  return {
-    target:(sequence,revision,paused)=>Boolean(kernel.target_cycles_session(session,BigInt(sequence),BigInt(revision),paused)),
-    register:(sequence,lease)=>withKernelBytes(encoder.encode(lease),
-      (pointer,length)=>kernel.register_cycles_session(session,BigInt(sequence),pointer,length)),
-    event:line=>withKernelBytes(encoder.encode(line),
-      (pointer,length)=>kernelReply(kernel.cycles_session_event(session,pointer,length),readProjectJSON)),
-    publish:({sequence,revision,number})=>Boolean(kernel.publish_cycles_session_frame(
-      session,BigInt(sequence),BigInt(revision),BigInt(number))),
-    hasFrame:after=>Boolean(kernel.cycles_session_has_frame(session,after)),
-    close:()=>kernel.free_cycles_session(session)
-  };
-}
-
 function projectReply(entry,request,read,contents,tail){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));
@@ -2072,7 +2056,6 @@ export function processSurfaceBindingsGeometry(bindings,inputs,pin){
   return plan.needsModel?run({reproject:pin.reproject,modelingAvailable:true,modeling:pin.modeling}):plan;
 }
 
-export const legacyHistoryBaseline=request=>projectJSON('legacy_history_baseline',request);
 export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localRegistration)=>
   kernel.model_geometry_cache_kind(edited,textureSet,native,preserved,localRegistration);
 export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_key',request);

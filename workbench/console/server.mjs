@@ -9,11 +9,8 @@ import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometry
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
-import {cyclesDevices,stopCyclesDeviceProbe} from './blender-runtime.mjs';
 import {resolvePaintRenderSettings} from './cycles-options.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
-import {cyclesViewRequest,renderCyclesView,stopPaintCyclesView} from './paint-cycles-view.mjs';
-import {cyclesSessionFrame,interactiveCyclesAvailable,stopCyclesSessions,updateCyclesSession} from './paint-cycles-session.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,8 +24,7 @@ const compressLive=promisify(gzip);
 import {ROOT,DATA,list,read,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,jobUpdates,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
-import {demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
-import {migrateBlendProject,hasBlendMigrations,stopBlendMigrations} from './blend-migration.mjs';
+import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
 import {callProjectStorage,projectSnapshot} from "./project-transaction.mjs";
 import {acquireServiceProfile} from './service-owner.mjs';
@@ -230,7 +226,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/'){
         const page='/paint.html';
         if(!url.searchParams.has('project')){
-          const seed=[nativeDemoProjectId,demoProjectId].find(id=>fs.existsSync(path.join(projectDir(id),'project.json')));
+          const seed=fs.existsSync(path.join(projectDir(nativeDemoProjectId),'project.json'))?nativeDemoProjectId:null;
           if(seed)url.searchParams.set('project',seed);
         }
         res.writeHead(302,{Location:page+url.search});res.end();return;
@@ -248,7 +244,7 @@ const server=http.createServer(async(req,res)=>{
       }
     }
     if(parts[1]==='desktop-activity'&&parts.length===2&&req.method==='GET'){
-      const state=importingFiles||importingPaintArchive?'saving':hasPendingJobs()||hasBlendMigrations()?'jobs':'ready';
+      const state=importingFiles||importingPaintArchive?'saving':hasPendingJobs()?'jobs':'ready';
       send(res,200,{state});return;
     }
     if(parts[1]==='desktop-settings'&&parts.length===2){
@@ -272,8 +268,7 @@ const server=http.createServer(async(req,res)=>{
       if(req.method==='POST'&&parts.length===3&&['save','rename','update','remove'].includes(parts[2])){send(res,200,personalLibrary[parts[2]](await body(req)));return;}
       send(res,404,{error:'个人库操作不存在'});return;
     }
-    if(parts[1]==='health'){send(res,200,{ok:true,version:APP_VERSION,packageVersion:PACKAGE_VERSION,product:'Arachne',localOnly:true,interactiveCycles:interactiveCyclesAvailable,...(process.env.ARACHNE_BUILD_ID?{buildId:process.env.ARACHNE_BUILD_ID}:{})});return;}
-    if(parts[1]==='cycles-devices'&&parts.length===2&&req.method==='GET'){send(res,200,await cyclesDevices({refresh:url.searchParams.get('refresh')==='1'}));return;}
+    if(parts[1]==='health'){send(res,200,{ok:true,version:APP_VERSION,packageVersion:PACKAGE_VERSION,product:'Arachne',localOnly:true,...(process.env.ARACHNE_BUILD_ID?{buildId:process.env.ARACHNE_BUILD_ID}:{})});return;}
     if(parts[1]!=='projects'){send(res,404,{error:'接口不存在'});return;}
     if(parts.length===2){
       if(req.method==='GET')send(res,200,list());
@@ -305,23 +300,6 @@ const server=http.createServer(async(req,res)=>{
         const preview=await assetPreview(assetId,path.join(projectDir(id),'assets',a.file));
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':preview.length,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'});
         res.end(preview);return;
-      }
-      if(req.method==='GET'&&operation==='render-session'){
-        const controller=new AbortController();
-        const disconnect=()=>controller.abort();
-        res.on('close',disconnect);
-        try{
-          const frame=await cyclesSessionFrame(id,url.searchParams.get('token'),Number(url.searchParams.get('after'))||0,controller.signal);
-          if(res.destroyed)return;
-          const headers={'Cache-Control':'no-store'};
-          if(!frame){res.writeHead(204,headers);res.end();return;}
-          res.writeHead(200,{...headers,'Content-Type':'image/png','Content-Length':frame.image.length,
-            'X-Cycles-Sequence':String(frame.sequence),'X-Cycles-Frame':String(frame.number),'X-Cycles-Session':frame.session,
-            'X-Cycles-Revision':String(frame.revision),'X-Cycles-Device':frame.device,
-            'X-Cycles-Map-Resolution':String(frame.mapResolution),'X-Cycles-Sha256':frame.sha256});
-          res.end(frame.image);
-        }finally{res.off('close',disconnect);}
-        return;
       }
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
@@ -360,9 +338,6 @@ const server=http.createServer(async(req,res)=>{
         try{send(res,200,editPaint(usesScene||seeds?read(id):doc,b,registered,seeds));}
         finally{if(seeds)await fs.promises.rm(seeds.folder,{recursive:true,force:true});}
         return;
-      }
-      if(operation==='render-session'){
-        updateCyclesSession(doc,b,()=>listJobs(id));send(res,202,{accepted:true});return;
       }
       if(operation==='image-layer-bake'||operation==='image-clone-source'){
         const controller=new AbortController();
@@ -473,22 +448,6 @@ const server=http.createServer(async(req,res)=>{
         }finally{res.off('close',disconnect);}
       }
       if(b.revision!==doc.revision){send(res,409,{error:'工程修订已变化',currentRevision:doc.revision});return;}
-      if(operation==='migrate-glb'){send(res,201,await migrateBlendProject(doc));return;}
-      if(operation==='render-view'){
-        const request=cyclesViewRequest(b),controller=new AbortController();
-        const disconnect=()=>{if(!res.writableEnded)controller.abort();};
-        res.on('close',disconnect);
-        try{
-          if(res.destroyed)return;
-          const result=await renderCyclesView(doc,request,{signal:controller.signal,listBakes:()=>listJobs(id)});
-          if(res.destroyed)return;
-          if(!result||read(id).revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
-          res.writeHead(200,{'Content-Type':'image/png','Content-Length':result.image.length,'Cache-Control':'no-store','X-Cycles-Device':result.device,
-            'X-Cycles-Revision':String(doc.revision),'X-Cycles-Map-Resolution':String(result.textureResolution),'X-Cycles-Model':result.model,'X-Cycles-Texture':result.texture,'X-Cycles-Sha256':result.sha256,
-            ...(result.material?{'X-Cycles-Material':result.material}:{})});
-          res.end(result.image);return;
-        }finally{res.off('close',disconnect);}
-      }
       if(operation==='library-import'){send(res,200,personalLibrary.importResource({projectId:id,projectRevision:b.revision,revision:b.libraryRevision,id:b.id,placement:b.placement}));return;}
       if(operation==='mesh-bake'||operation==='mesh-mask'){
         const client=new AbortController();
@@ -599,10 +558,9 @@ let stopping=false;
 async function shutdown(code=0){
   if(stopping)return;
   stopping=true;
-  server.close();meshMapQueue.close();meshMapShutdown.abort();stopCyclesDeviceProbe();
-  const previewStop=stopPaintCyclesView(),interactiveStop=stopCyclesSessions();
-  stopLivePaint();stopViewport();stopModelGeometry();stopBlendMigrations();
-  try{await Promise.all([stop(),previewStop,interactiveStop]);}
+  server.close();meshMapQueue.close();meshMapShutdown.abort();
+  stopLivePaint();stopViewport();stopModelGeometry();
+  try{await stop();}
   catch(error){console.error('无法清理工作台后台任务',error);code=1;}
   finally{await releaseProfile();process.exit(code);}
 }

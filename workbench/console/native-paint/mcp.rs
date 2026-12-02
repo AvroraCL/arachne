@@ -129,7 +129,6 @@ impl Session {
         match name {
             "paint_material_nodes" => return Ok(self.catalog.material_nodes.clone()),
             "paint_projects" => return get("/api/projects"),
-            "paint_render_devices" => return get("/api/cycles-devices"),
             "paint_personal_list" => return get("/api/personal-library"),
             "paint_personal_save" => {
                 let mut body = fields(args, &["kind"]);

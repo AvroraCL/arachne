@@ -179,13 +179,6 @@ enum ViewportRequest {
         worker_status: Option<String>,
         jobs: Vec<Value>,
     },
-    Start {
-        status: String,
-        running: bool,
-        native: bool,
-        workflow: String,
-        source: String,
-    },
     Topology {
         registered: bool,
         available: bool,
@@ -232,30 +225,6 @@ pub(super) fn viewport_state(bytes: &[u8]) -> Result<Value, &'static str> {
                     "textureUrl": (!native).then(|| format!("/api/projects/{project_id}/viewport/base")),
                     "textureLabel": "原始 UV 贴图", "textureCurrent": false,
                 })
-            }
-        }
-        ViewportRequest::Start {
-            status,
-            running,
-            native,
-            workflow,
-            source,
-        } => {
-            if matches!(status.as_str(), "ready" | "running") {
-                json!({"reuse":true})
-            } else if running {
-                json!({"status":"running"})
-            } else if native {
-                return Err("已登记的 GLB 文件缺失");
-            } else if workflow == "pbr_paint"
-                && source
-                    .rsplit_once('.')
-                    .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("blend"))
-            {
-                json!({"status":"migration-required",
-                    "error":"旧工程没有视口 GLB。请使用「文件 → 迁移为 GLB 工程」继续。"})
-            } else {
-                json!({"launch":true})
             }
         }
         ViewportRequest::Topology {

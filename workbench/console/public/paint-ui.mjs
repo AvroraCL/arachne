@@ -1,4 +1,5 @@
 import {fillPngSpaceSelect} from './cycles-limits.mjs';
+import {legacyBlendNotice,usesLegacyBlend} from './model-compatibility.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {connectDesktopWorkspace} from './paint-desktop-workspace.mjs';
@@ -261,7 +262,6 @@ function renderProjectState(){
   $('project-detail-updated').textContent=doc?.updated?new Date(doc.updated).toLocaleString():'—';
   $('update-project-model').hidden=doc?.source.format!=='glb';
   syncModelExportControl();
-  $('open-glb-migration').hidden=!(doc?.source.bindingVersion===2&&doc.source.format!=='glb'&&/\.blend$/i.test(doc.source.reviewSource));
 }
 const renderOnlyOps=new Set(['renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility']);
 async function api(url,data,signal){
@@ -1747,7 +1747,6 @@ function renderDelivery(j,active,last){
       entries.push(Object.assign(link('交付 ZIP · r'+delivered.revision,delivered.packageUrl),{download:name+'.zip'}));
       if(delivered.glbUrl)entries.push(Object.assign(link('模型 GLB',delivered.glbUrl),{download:name+'.glb'}));
       if(delivered.materialUrl)entries.push(deliveryLink('材质清单',delivered.materialUrl));
-      if(delivered.blendUrl)entries.push(link('Blender',delivered.blendUrl));
       if(delivered.renderUrl)entries.push(deliveryLink('渲染 PNG',delivered.renderUrl));
       if(delivered.render?.textureSampling?.reduced)
         entries.push(element('span','贴图已降级至最大 '+delivered.render.textureSampling.atlas.join(' × ')));
@@ -1871,6 +1870,10 @@ async function load(id,{initialLayer}={}){
   setSelectValue($('source'),'live');surfaceTools.setMode('orbit');
   render();
   showView(view);
+  if(usesLegacyBlend(next)){
+    $('legacy-model-message').textContent=legacyBlendNotice;
+    $('legacy-model-dialog').showModal();
+  }
 }
 function canOpenProjectDialog(){
   if(hasPendingProjectWrites()||areaSystem?.strokeSaveStatus().some(item=>item.pending))return false;
@@ -1964,29 +1967,6 @@ updatedGlb.onchange=async()=>{
     }));
   });
   if(saved)$('status').textContent='工程模型已更新 · 可撤销';
-};
-const glbMigration=$('glb-migration-dialog'),migrationStart=$('start-glb-migration'),migrationClose=$('close-glb-migration');
-$('open-glb-migration').onclick=()=>{
-  if(busy||modeler.isDragging()||surfaceTools.isEditing()||document.querySelector('dialog[open]'))return;
-  document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
-  $('glb-migration-error').textContent='';
-  glbMigration.showModal();
-};
-migrationClose.onclick=()=>glbMigration.close();
-glbMigration.addEventListener('cancel',event=>{if(migrationStart.disabled)event.preventDefault();});
-migrationStart.onclick=async()=>{
-  migrationStart.disabled=migrationClose.disabled=true;
-  migrationStart.textContent='正在转换并核对…';
-  const error=$('glb-migration-error');error.textContent='';
-  try{
-    if(await run(async()=>{
-      const next=await post('migrate-glb');
-      await load(next.id);
-    },error))glbMigration.close();
-  }finally{
-    migrationStart.disabled=migrationClose.disabled=false;
-    migrationStart.textContent='迁移并打开新工程';
-  }
 };
 
 historyPanel=setupPaintHistory({trigger:$('open-history'),read:()=>doc,load:id=>api('/api/projects/'+id+'/paint/history'),canEdit:()=>!busy&&!modeler.isDragging()&&!surfaceTools.isEditing()&&!uvSelection.isDragging()&&!uvSelection.isTransforming(),

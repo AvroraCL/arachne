@@ -26,6 +26,7 @@ import {pipeline} from 'node:stream/promises';
 import {ROOT,DATA,read,commit,forkProject,projectDir,atomic} from './store.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
+import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
 import {seedGlbSlotMaps,publishWithRegistration} from './model-registration.mjs';
 import {planMeshMapOperation,installProjectSlotAssets,checkProjectPngSnapshot,publishProjectPreparedAssets,
   validProjectFont,publishProjectFont,callProjectStorage} from './project-transaction.mjs';
@@ -97,11 +98,12 @@ export async function createPaint({sourceProjectId,name,modelTemplate}){
     return forkProject(document.id,document,title||modelTemplates[modelTemplate]+' · PBR 涂装');
   }
   let doc;
-  for(const id of sourceProjectId?[sourceProjectId]:[nativeDemoProjectId,demoProjectId]){
+  for(const id of sourceProjectId?[sourceProjectId]:[nativeDemoProjectId]){
     try{doc=read(id);break;}
     catch(error){if(error.code!=='ENOENT')throw error;}
   }
   if(!doc)throw Error(sourceProjectId?'找不到指定的模型工程':'示例模型尚未生成，请先运行 npm run seed:demo');
+  if(usesLegacyBlend(doc))throw Object.assign(Error(legacyBlendNotice),{status:422});
   await checkRegisteredSource(doc);
   paintTemplate(doc,{base:{...defaultValues},layers:[],assets:{}});
   return forkProject(doc.id,doc,title||'示例模型 · PBR 涂装');

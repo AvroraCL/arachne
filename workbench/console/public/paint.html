@@ -38,7 +38,6 @@
       <button id="open-paint-import" type="button" aria-haspopup="dialog">打开涂装 ZIP…</button>
       <button id="update-project-model" type="button" hidden>更新工程模型…</button>
       <input id="updated-glb-file" type="file" accept=".glb,model/gltf-binary" hidden>
-      <button id="open-glb-migration" type="button" aria-haspopup="dialog" hidden>迁移为 GLB 工程…</button>
       <button id="open-project-copy" type="button" aria-haspopup="dialog" disabled>另存为工程…</button>
       <button id="open-project-details" type="button" aria-haspopup="dialog">工程详情…</button>
       <hr>
@@ -496,14 +495,10 @@
     </dl>
   </section>
 </dialog>
-<dialog id="glb-migration-dialog" aria-labelledby="glb-migration-title">
-  <header><strong id="glb-migration-title">迁移为 GLB 工程</strong><button id="close-glb-migration" type="button">关闭</button></header>
-  <section class="project-dialog-content">
-    <p>将用本机 Blender 读取旧模型一次，核对原 UV，并在新工程中保留 GLB 支持的材质、原投影表面和可编辑涂装。旧工程保持原样。</p>
-    <p>迁移后，打开、编辑、烘焙和导出新工程无需 Blender。</p>
-    <p id="glb-migration-error" role="alert"></p>
-  </section>
-  <footer><button id="start-glb-migration" class="primary" type="button">迁移并打开新工程</button></footer>
+<dialog id="legacy-model-dialog" aria-labelledby="legacy-model-title">
+  <header><strong id="legacy-model-title">旧模型兼容性</strong></header>
+  <section class="project-dialog-content"><p id="legacy-model-message"></p></section>
+  <form method="dialog" class="legacy-model-actions"><button autofocus>知道了</button></form>
 </dialog>
 <dialog id="paint-render-dialog" aria-labelledby="paint-render-title">
   <header><strong id="paint-render-title">路径追踪出图</strong><button id="close-paint-render" type="button" autofocus>关闭</button></header>

@@ -25,7 +25,6 @@ mod curve_geometry;
 mod curve_panel;
 #[path = "../../cycles_passes.rs"]
 mod cycles_passes;
-mod cycles_session;
 #[path = "../../cycles_light_paths.rs"]
 mod cycles_light_paths;
 mod document;
@@ -65,8 +64,6 @@ mod gradient_tool;
 #[path = "../../legacy_viewport_key.rs"]
 mod legacy_viewport_key;
 mod job_submission;
-#[path = "../../legacy_history.rs"]
-mod legacy_history;
 #[path = "../../glb_writer.rs"]
 mod glb_writer;
 #[path = "../../gltf_input.rs"]
@@ -562,14 +559,6 @@ mod wasm {
     pub unsafe extern "C" fn apply_material_layers(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply_bytes(layer_batch::apply_material_layers(bytes))
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn cycles_session_event(
-        session: &mut super::cycles_session::Session, pointer: *const u8, length: usize,
-    ) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        reply(&super::cycles_session::process(session, bytes))
     }
 
     #[no_mangle]
@@ -1490,15 +1479,6 @@ mod wasm {
         let (bindings, inputs) = payload.split_at(bindings_len);
         match super::surface_bindings::process(bindings, inputs, request) {
             Ok(plan) => reply(&plan),
-            Err(error) => reply(&serde_json::json!({"error": error})),
-        }
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn legacy_history_baseline(pointer: *const u8, length: usize) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        match super::legacy_history::baseline(bytes) {
-            Ok(value) => reply(&value),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }

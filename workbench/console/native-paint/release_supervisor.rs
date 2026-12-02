@@ -142,11 +142,6 @@ fn spawn_service(
         command
             .env("ELECTRON_RUN_AS_NODE", "1")
             .creation_flags(0x08000000);
-        let blender = release.resources.join("runtime/blender/blender.exe");
-        if env::var_os("ARACHNE_BLENDER").is_none_or(|value| value.is_empty()) && blender.is_file()
-        {
-            command.env("ARACHNE_BLENDER", blender);
-        }
     }
     Ok(Server(
         command

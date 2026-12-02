@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash,randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright-core';
+
+const root=path.resolve(import.meta.dirname,'..');
+const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-native-render-'));
+const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+let server,browser,output='';
+try{
+  if(process.platform!=='win32')
+    await fs.writeFile(probe,'#!/bin/sh\ntouch "$(dirname "$0")/blender-invoked"\nexit 42\n',{mode:0o700});
+  const socket=net.createServer().listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const {port}=socket.address(),origin='http://127.0.0.1:'+port;
+  await new Promise(resolve=>socket.close(resolve));
+  server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:root,windowsHide:true,env:{
+    ...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_BLENDER:probe,
+    ARACHNE_PYTHON:path.join(data,'missing-python')
+  }});
+  for(const stream of [server.stdout,server.stderr])stream.on('data',bytes=>output=(output+bytes).slice(-4000));
+  async function until(check,timeout=90_000){
+    const deadline=Date.now()+timeout;
+    while(Date.now()<deadline){
+      if(server.exitCode!==null)throw Error('工作台提前退出\n'+output);
+      const value=await check();
+      if(value)return value;
+      await delay(100);
+    }
+    throw Error('等待工作台超时\n'+output);
+  }
+  async function api(route,input,expected=200){
+    const options=input===undefined?{}:{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(input)};
+    const response=await fetch(origin+route,{...options,signal:AbortSignal.timeout(20_000)});
+    const result=await response.json();
+    assert.equal(response.status,expected,JSON.stringify(result));
+    return result;
+  }
+  await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false));
+  const model=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'内置渲染验收'},201);
+  const route='/api/projects/'+model.id;
+  const id='legacy-compatibility';
+  const folder=path.join(data,'projects',id),original=path.join(folder,'原模型.BLEND');
+  const fileData=Buffer.from('Legacy project format fixture');
+  await fs.mkdir(folder);
+  const legacy={...model,id,name:'旧模型验收',paint:{...model.paint,workingColorSpace:'srgb'},source:{...model.source,
+    format:undefined,reviewSource:original,files:{[original]:hash(fileData)}}};
+  const projectFile=path.join(folder,'project.json'),document=JSON.stringify(legacy);
+  await fs.writeFile(original,fileData);
+  await fs.writeFile(projectFile,document);
+  const legacyRoute='/api/projects/'+id;
+  assert.equal((await api(legacyRoute)).id,id);
+  for(const input of [undefined,{}]){
+    const state=await api(legacyRoute+'/viewport',input,input===undefined?200:202);
+    assert.equal(state.status,'failed');
+    assert.match(state.error,/旧版 \.blend.+导出 GLB/);
+  }
+  await api('/api/cycles-devices',undefined,404);
+  for(const operation of ['migrate-glb','render-view','render-session'])
+    await api(legacyRoute+'/paint/'+operation,{revision:legacy.revision},404);
+
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1100,height:760}});
+  const oldRequests=[];
+  page.on('request',request=>{
+    if(/\/(cycles-devices|render-session|render-view|migrate-glb)$/.test(new URL(request.url()).pathname))
+      oldRequests.push(request.url());
+  });
+  await page.goto(origin+'/?project='+id);
+  const compatibility=page.getByRole('dialog',{name:'旧模型兼容性'});
+  await compatibility.getByText(/旧版 \.blend/).waitFor();
+  await compatibility.getByRole('button',{name:'知道了'}).click();
+  assert.deepEqual(await fs.readFile(original),fileData);
+  assert.equal(await fs.readFile(projectFile,'utf8'),document);
+
+  await page.goto(origin+'/?project='+model.id);
+  const viewport=page.locator('.editor-viewport').first();
+  await viewport.locator('xpath=self::*[@data-state="ready"]').waitFor();
+  await page.getByRole('button',{name:'渲染预览',exact:true}).first().click();
+  await viewport.locator('xpath=self::*[@data-render-backend="path-tracer"][@data-render-phase="ready"]').waitFor({timeout:90_000});
+  async function job(action,input={}){
+    const queued=await api(route+'/paint/'+action,{revision:model.revision,requestId:randomUUID(),...input},202);
+    return until(async()=>{
+      const current=await api(route+'/jobs/'+queued.id);
+      assert.ok(!['failed','cancelled','interrupted'].includes(current.status),current.error);
+      return current.status==='completed'&&current;
+    });
+  }
+  const baked=await job('preview');
+  assert.equal(Object.keys(baked.paintReport.files).length,8);
+  assert.deepEqual(baked.paintReport.resolution,[4096,4096]);
+  const rendered=await job('render',{settings:{width:160,height:128,samples:2,device:'cpu'}});
+  assert.equal(rendered.render.engine,'PATH_TRACING');
+  const response=await fetch(origin+rendered.renderUrl);
+  assert.equal(response.status,200);
+  const png=Buffer.from(await response.arrayBuffer());
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
+  assert.equal(hash(png),rendered.render.sha256);
+  assert.deepEqual(oldRequests,[]);
+  await assert.rejects(fs.stat(marker),{code:'ENOENT'});
+  console.log('PASS legacy compatibility notice, unchanged original, native viewport, eight 4K maps and verified PNG');
+}finally{
+  await browser?.close();
+  if(server&&server.exitCode===null&&server.signalCode===null){
+    const stopped=once(server,'exit');
+    server.kill('SIGTERM');
+    await stopped;
+  }
+  await fs.rm(data,{recursive:true,force:true});
+}

@@ -247,13 +247,6 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .camera-focus-overlay{position:absolute;inset:0;z-index:12;outline:none;cursor:crosshair;touch-action:none}
 .editor-viewport{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden}
 .editor-viewport>canvas{display:block;width:100%;height:100%;outline:none}
-.editor-viewport>.editor-cycles-image{
-  position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:contain;pointer-events:none;
-  background:#232323
-}
-.editor-viewport[data-cycles-overlays]>canvas{position:absolute;inset:0;z-index:3}
-.editor-viewport[data-cycles-frozen-frame]>canvas{opacity:0}
-.editor-viewport:has(.editor-cycles-image:not([hidden])) .studio-view-label{z-index:3}
 .editor-viewport[data-tool=sample]>canvas{cursor:crosshair;touch-action:none}
 .editor-viewport .studio-view-label{position:absolute;top:10px;left:10px;pointer-events:none;color:#ccc;font-size:12px;background:#2229;padding:3px 6px;border-radius:3px}
 .editor-viewport .vp-axis{position:absolute;top:7px;right:12px;z-index:6;width:78px;height:78px;pointer-events:none}

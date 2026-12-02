@@ -7,11 +7,11 @@
     "start": "node server.mjs",
     "test": "node --test \"tests/*.test.mjs\"",
     "seed:demo": "node scripts/seed-native-demo.mjs",
-    "seed:demo:legacy": "node scripts/seed-demo.mjs",
     "package:mac": "node scripts/package-macos.mjs",
     "package:win": "node scripts/package-windows.mjs",
     "package:win:installer": "node scripts/package-windows-installer.mjs",
     "verify:demo": "node tests/demo-integration.mjs",
+    "verify:native-render": "node tests/native-render-integration.mjs",
     "verify:texture-sets": "node tests/texture-sets-integration.mjs",
     "verify:image-embedded": "node tests/image-embedded-integration.mjs",
     "verify:image-size": "node tests/image-size-integration.mjs",
@@ -31,8 +31,7 @@
     "verify:stability": "node tests/stability-workflow-integration.mjs && node tests/render-stability-integration.mjs",
     "verify:workspace": "node tests/workspace-appearance-integration.mjs",
     "verify:mac-desktop": "node tests/macos-desktop-integration.mjs",
-    "verify:model-import": "node tests/model-import-integration.mjs",
-    "verify:blend-migration": "node tests/blend-migration-integration.mjs"
+    "verify:model-import": "node tests/model-import-integration.mjs"
   },
   "engines": {
     "node": ">=24"

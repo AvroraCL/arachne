@@ -2,8 +2,7 @@
 
 use serde_json::Value;
 
-// Blender's JSON uses float spellings for some numbers written as integers by
-// JavaScript. Compare the values at the same precision the workbench uses.
+// Treat integer and floating-point spellings alike at workbench precision.
 pub fn equal_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),

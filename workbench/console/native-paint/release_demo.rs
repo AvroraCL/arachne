@@ -4,7 +4,6 @@ use crate::demo_project::{read_native_demo, DEMO_ID};
 use crate::file_hash::{copy_verified_file, digest_hex, HashWriter};
 use crate::glb_history::{is_digest, CORE_FILES};
 use crate::glb_surface_cache::{read_json, StageDir};
-use crate::legacy_viewport_key::{viewport_key, LEGACY_VIEWPORT_FORMATS};
 use crate::workspace_paths::Layout;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -15,14 +14,12 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(crate) const LEGACY_ID: &str = "cce9f54f-256c-4e2d-9f86-8f5f0ad251af";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Source {
     binding_version: u32,
     review_source: PathBuf,
-    material: String,
     pub(crate) files: BTreeMap<PathBuf, String>,
 }
 
@@ -59,19 +56,6 @@ impl Source {
             }
         }
         Ok(source)
-    }
-
-    pub(crate) fn legacy_viewport_key(&self, viewport: &Path) -> Result<String> {
-        let metadata: Value = read_json(&viewport.join("metadata.json"))?;
-        let expected = &self.files[&self.review_source];
-        if metadata["uv_unchanged"] != true || metadata["source_sha256"] != expected.as_str() {
-            return Err("旧版示例视口与登记模型不一致".into());
-        }
-        Ok(viewport_key(
-            expected,
-            LEGACY_VIEWPORT_FORMATS[0],
-            self.material.clone(),
-        )?)
     }
 }
 
@@ -132,26 +116,6 @@ impl Package<'_> {
         )?;
         Ok(source)
     }
-
-    fn stage_legacy(&mut self, folder: &Path) -> Result<()> {
-        let document: Value = match File::open(folder.join("project.json")) {
-            Ok(file) => serde_json::from_reader(file)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
-        let source = self.stage(&document, folder, LEGACY_ID, "demo.blend")?;
-        let viewport = folder.join("viewport");
-        let key = source.legacy_viewport_key(&viewport)?;
-        let target = self
-            .output
-            .join("workbench/console/seed/viewport")
-            .join(key);
-        fs::create_dir_all(&target)?;
-        for name in ["model.glb", "metadata.json"] {
-            fs::copy(viewport.join(name), target.join(name))?;
-        }
-        Ok(())
-    }
 }
 
 pub fn stage_release_demo(
@@ -179,7 +143,6 @@ pub fn stage_release_demo(
         return Err("示例模型拓扑与登记模型不一致".into());
     }
     package.copy_input(&topology, None)?;
-    package.stage_legacy(&console.join(".demo"))?;
     serde_json::to_writer(manifest, &package.inputs)?;
     Ok(())
 }
@@ -307,34 +270,11 @@ pub(crate) fn finish_project_install(staged: &StageDir, target: &Path) -> Result
 }
 
 pub fn install_release_demo(console: &Path, data: &Path, output: impl Write) -> Result<()> {
-    let seed = console.join("seed");
-    let mut default = None;
-    for id in [DEMO_ID, LEGACY_ID] {
-        let template = seed.join("projects").join(id);
-        if template.join("project.json").try_exists()? {
-            default.get_or_insert(id);
-            install_project(
-                console,
-                data,
-                &template,
-                &data.join("projects").join(id),
-                id,
-            )?;
-        }
+    let template = console.join("seed/projects").join(DEMO_ID);
+    if !template.join("project.json").try_exists()? {
+        return Err("示例工程未随应用打包，请重新解压完整发布包".into());
     }
-    let default = default.ok_or("示例工程未随应用打包，请重新解压完整发布包")?;
-    let viewport = seed.join("viewport");
-    if viewport.try_exists()? {
-        for entry in fs::read_dir(&viewport)? {
-            let entry = entry?;
-            let target = data.join("viewport").join(entry.file_name());
-            if !target.try_exists()? {
-                let staged = stage_directory(&target)?;
-                copy_directory(&entry.path(), &staged.0)?;
-                publish_directory(&staged, &target)?;
-            }
-        }
-    }
-    serde_json::to_writer(output, default)?;
+    install_project(console, data, &template, &data.join("projects").join(DEMO_ID), DEMO_ID)?;
+    serde_json::to_writer(output, DEMO_ID)?;
     Ok(())
 }

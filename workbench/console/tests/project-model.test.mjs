@@ -171,7 +171,7 @@ test('viewport paths preserve Windows filenames and select only complete legacy 
   assert.equal(locate(historical).key,historical);
 });
 
-test('viewport state keeps baked revisions distinct and preserves start and topology rules',()=>{
+test('viewport state keeps baked revisions distinct and preserves topology rules',()=>{
   const base={operation:'manifest',projectId:'demo',revision:7,native:true,modelReady:true,jobs:[]};
   assert.equal(planViewportState(base).textureUrl,null);
   assert.equal(planViewportState({...base,native:false}).textureUrl,'/api/projects/demo/viewport/base');
@@ -180,10 +180,6 @@ test('viewport state keeps baked revisions distinct and preserves start and topo
   assert.deepEqual([stale.status,stale.textureUrl,stale.textureRevision,stale.textureCurrent,stale.activeChannels],
     ['ready','/published',6,false,['color']]);
   assert.equal(planViewportState({...base,revision:6,jobs:[completed]}).textureCurrent,true);
-  const start={operation:'start',status:'idle',running:false,native:false,workflow:'pbr_paint',source:'旧稿.BLEND'};
-  assert.equal(planViewportState(start).status,'migration-required');
-  assert.equal(planViewportState({...start,running:true}).status,'running');
-  assert.throws(()=>planViewportState({...start,native:true}),/GLB 文件缺失/);
   const topology={operation:'topology',registered:true,available:false,start:true};
   assert.deepEqual(planViewportState(topology),{status:'running',launch:true});
   assert.deepEqual(planViewportState({...topology,available:true}),{status:'ready'});

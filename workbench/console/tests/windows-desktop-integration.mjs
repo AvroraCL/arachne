@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {_electron as electron} from 'playwright-core';
-import {demoProjectId} from '../demo-source.mjs';
 import {restoreWindowState} from '../release-support/windows/window-state.mjs';
 
 const [executable,appFolder]=process.argv.slice(2);
@@ -14,12 +13,9 @@ const suppliedProfile=process.env.ARACHNE_DESKTOP_TEST_PROFILE;
 const profile=suppliedProfile?path.resolve(suppliedProfile):await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅 桌面验收-'));
 await fs.mkdir(profile,{recursive:true});
 const screenshots=process.env.ARACHNE_DESKTOP_SCREENSHOTS;
-const withoutBlender=process.env.ARACHNE_TEST_WITH_BLENDER!=='1'||process.env.ARACHNE_TEST_WITHOUT_BLENDER==='1';
-const env={...process.env,ARACHNE_USER_DATA_DIR:profile,ARACHNE_CYCLES_INTERACTIVE:'0',
+const env={...process.env,ARACHNE_USER_DATA_DIR:profile,ARACHNE_BLENDER:path.join(profile,'missing-blender'),
   ARACHNE_PYTHON:path.join(profile,'missing-python')};
 delete env.ELECTRON_RUN_AS_NODE;
-if(process.platform==='win32')delete env.ARACHNE_BLENDER;
-if(withoutBlender)env.ARACHNE_BLENDER=path.join(profile,'missing-blender');
 let desktop;
 const limit=setTimeout(()=>{
   console.error('Windows desktop verification timed out. Data:',profile);
@@ -129,7 +125,6 @@ try{
   page.off('request',watchRenderer);
   assert.deepEqual(blenderRequests,[]);
   console.log('PASS Windows viewport and progressive path tracing');
-  assert.equal((await read('/api/cycles-devices')).available,!withoutBlender);
   assert.deepEqual(await page.evaluate(()=>[typeof window.require,typeof window.arachneDesktop.notifyProject]),
     ['undefined','function']);
   await desktop.evaluate(({Menu,BrowserWindow})=>{
@@ -148,19 +143,6 @@ try{
   const target=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getTitle());
   assert.match(target,/桌面验收/);
   console.log('PASS native File menu and Chinese project name');
-  if(!withoutBlender){
-    const legacy=(await read('/api/projects')).find(project=>project.id===demoProjectId);
-    assert.ok(legacy,'Generate the legacy demo before packaging to verify historical Cycles');
-    const frame=await page.request.post(origin+'/api/projects/'+legacy.id+'/paint/render-view',{
-      headers:{Origin:origin},timeout:120000,data:{revision:legacy.revision,quality:'draft',settings:{
-        width:192,height:144,samples:2,device:'cpu',
-        camera:{projection:'perspective',eye:[5,-7,5],target:[0,0,0],up:[0,0,1]}
-      }}
-    });
-    assert.equal(frame.status(),200,frame.ok()?'':await frame.text());
-    assert.equal(frame.headers()['x-cycles-device'],'CPU');
-    assert.equal((await frame.body()).readUInt32BE(16),192);
-  }
   const paint='/api/projects/'+id+'/paint';
   async function job(action,data){
     const response=await page.request.post(origin+paint+'/'+action,{
@@ -185,20 +167,18 @@ try{
   const bake=await job('preview',{});
   assert.equal(Object.keys(bake.paintReport.files).length,8);
   console.log('PASS Windows formal PNG and eight-channel 4K bake');
-  if(withoutBlender){
-    await desktop.evaluate(({Menu,BrowserWindow})=>{
-      const item=Menu.getApplicationMenu().items.find(group=>group.label==='文件')
-        .submenu.items.find(item=>item.label==='导出…');
-      item.click(item,BrowserWindow.getAllWindows()[0],{});
-    });
-    await page.locator('#export-glb').click();
-    const link=page.locator('#downloads a[download$=".glb"]');
-    await link.waitFor({timeout:120000});
-    const response=await page.request.get(origin+await link.getAttribute('href'));
-    assert.equal(response.status(),200);
-    assert.equal((await response.body()).toString('ascii',0,4),'glTF');
-    await page.locator('#close-delivery').click();
-  }
+  await desktop.evaluate(({Menu,BrowserWindow})=>{
+    const item=Menu.getApplicationMenu().items.find(group=>group.label==='文件')
+      .submenu.items.find(item=>item.label==='导出…');
+    item.click(item,BrowserWindow.getAllWindows()[0],{});
+  });
+  await page.locator('#export-glb').click();
+  const link=page.locator('#downloads a[download$=".glb"]');
+  await link.waitFor({timeout:120000});
+  const response=await page.request.get(origin+await link.getAttribute('href'));
+  assert.equal(response.status(),200);
+  assert.equal((await response.body()).toString('ascii',0,4),'glTF');
+  await page.locator('#close-delivery').click();
   const exported=await job('export-textures',{previewId:bake.id,confirmed:true});
   const archive=await page.request.get(origin+exported.packageUrl);
   assert.equal(archive.status(),200);
@@ -464,7 +444,7 @@ try{
   await verifyUnresponsiveClose(page);
   if(!suppliedProfile)await fs.rm(profile,{recursive:true,force:true,maxRetries:4,retryDelay:250});
   console.log('PASS desktop GPU path tracing, formal PNG, project and window reopen, Chinese path, 4K bake, native ZIP save, '+
-    (withoutBlender?'GLB export without Blender':'Cycles render')+' and service shutdown');
+    'GLB export and service shutdown');
 }catch(error){
   console.error(error);
   console.error('Desktop verification data:',profile);

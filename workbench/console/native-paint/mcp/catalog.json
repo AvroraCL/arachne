@@ -1355,17 +1355,6 @@
       "write": true
     },
     {
-      "name": "paint_render_devices",
-      "description": "读取本机 Blender 版本、CPU 和兼容的 Cycles GPU",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": false
-      },
-      "write": false
-    },
-    {
       "name": "paint_render_objects",
       "description": "读取已登记场景的原始物体名称和渲染开关。工程覆盖可从 paint_get 获取。",
       "inputSchema": {

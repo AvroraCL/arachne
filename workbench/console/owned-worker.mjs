@@ -14,18 +14,9 @@ export function spawnOwnedWorker(executable,args,options){
   return spawnSupervisor(['run-owned',executable,...args],options);
 }
 
-export function spawnBlenderWorker(role,args=[],{request,env,stdio}={}){
-  const cwd=import.meta.dirname;
-  const worker=spawnSupervisor(['run-blender',role,cwd,...args],{cwd,env,stdio});
-  if(request!==undefined)worker.stdin.write(JSON.stringify(request)+'\n');
-  return worker;
-}
-
-export function spawnViewportWorker(log,request){
+export function spawnViewportWorker(log,{baseline,modelSha256,out}){
   const cwd=import.meta.dirname,stdio=['pipe','ignore','pipe'];
-  if(request.kind==='nativeTopology')return spawnSupervisor(
-    ['run-viewport-topology',log,request.baseline,request.modelSha256,request.out],{cwd,stdio});
-  return spawnBlenderWorker('viewport',[log],{request,stdio});
+  return spawnSupervisor(['run-viewport-topology',log,baseline,modelSha256,out],{cwd,stdio});
 }
 
 export function stopOwnedWorker(worker){

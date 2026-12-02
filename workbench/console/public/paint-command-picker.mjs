@@ -3,10 +3,12 @@ import {compositionKey} from './text-input.mjs';
 
 const commands=[
   {target:'new',name:'新建工程',group:'文件',keys:'create project'},
-  {target:'open-image-file',name:'打开图像',group:'文件',keys:'导入图片 文档 ICC open image'},
+  ...[['glb','GLB'],['gltf','glTF'],['obj','OBJ'],['svg','SVG 轮廓']].map(([id,label])=>({
+    target:'import-model-'+id,name:'导入模型 · '+label,group:'文件',keys:'import model'
+  })),
+  {target:'open-image-file',name:'导入图像',group:'文件',keys:'导入图片 打开图像 文档 ICC open image'},
   {target:'open-projects',name:'打开工程',group:'文件',keys:'切换项目 open project'},
   {target:'open-paint-import',name:'打开涂装 ZIP',group:'文件',keys:'导入 zip archive import'},
-  {target:'open-glb-migration',name:'迁移为 GLB 工程',group:'文件',keys:'blend blender migrate'},
   {target:'open-project-copy',name:'另存为工程',group:'文件',keys:'独立副本 save as copy'},
   {target:'open-project-details',name:'工程详情',group:'文件',keys:'修订号 details'},
   {target:'open-delivery',name:'导出',group:'文件',keys:'贴图模型交付 export glb zip'},

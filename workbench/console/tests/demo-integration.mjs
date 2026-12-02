@@ -8,10 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {demoProjectId} from '../demo-source.mjs';
+import {nativeDemoProjectId} from '../demo-source.mjs';
 import {defaultLibraryMaterial} from '../public/paint-library.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
-import {blenderExecutable,pythonExecutable} from './python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {findNode} from '../public/workspace-state.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 
@@ -74,7 +74,7 @@ const result=(id,job)=>waitFor(async()=>{
 },job.type);
 const preview=async doc=>result(doc.id,await api(paint(doc.id)+'/preview',{revision:doc.revision,requestId:randomUUID()},202));
 try{
-  execFileSync(process.execPath,['scripts/seed-demo.mjs'],{cwd:root,env,stdio:'inherit',timeout:180_000});
+  execFileSync(process.execPath,['scripts/seed-native-demo.mjs'],{cwd:root,env,stdio:'inherit',timeout:180_000});
   const noBlender=path.join(data,'blender-unavailable'),blenderMarker=path.join(data,'blender-invoked');
   if(!windows)await fs.writeFile(noBlender,'#!/bin/sh\ntouch "$(dirname "$0")/blender-invoked"\nexit 42\n',{mode:0o700});
   const projectFolders=path.join(data,'projects');
@@ -82,7 +82,7 @@ try{
     await fs.mkdir(path.join(projectFolders,id));
   await fs.writeFile(path.join(projectFolders,'broken-project','project.json'),'{broken');
   await start(noBlender);
-  const demo=await api(project(demoProjectId));
+  const demo=await api(project(nativeDemoProjectId));
   const initialSnapshot=await snapshot(demo);
   const initialTag=initialSnapshot.headers.get('etag');
   assert.equal(initialSnapshot.status,200);
@@ -465,29 +465,6 @@ try{
   const modeled=await preview(doc);
   assert.ok(modeled.paintReport.modelFingerprint);
   assert.equal(modeled.paintReport.uv_unchanged,true);
-  if(process.env.ARACHNE_VERIFY_LEGACY_CYCLES==='1'){
-    await stop();
-    await start(blenderExecutable());
-    if(windows)assert.equal((await api('/api/health')).interactiveCycles,false);
-    const frame=await fetch(base+paint(doc.id)+'/render-view',{
-      method:'POST',headers:{'Content-Type':'application/json','Origin':base},
-      body:JSON.stringify({revision:doc.revision,quality:'detail',settings:{
-        width:256,height:192,samples:2,device:'cpu',
-        camera:{projection:'perspective',eye:[5,-7,5],target:[0,0,0],up:[0,0,1]}
-      }})
-    });
-    assert.equal(frame.status,200,frame.ok?'':await frame.text());
-    const pixels=Buffer.from(await frame.arrayBuffer());
-    assert.equal(frame.headers.get('x-cycles-device'),'CPU');
-    assert.equal(frame.headers.get('x-cycles-revision'),String(doc.revision));
-    assert.equal(frame.headers.get('x-cycles-map-resolution'),'4096');
-    assert.equal(frame.headers.get('x-cycles-sha256'),hash(pixels));
-    assert.equal(pixels.readUInt32BE(16),256);
-    assert.equal(pixels.readUInt32BE(20),192);
-    console.log('PASS same-revision Cycles viewport frame with 4K textures');
-    await stop();
-    await start(noBlender);
-  }
   const delivery=await result(doc.id,await api(paint(doc.id)+'/export',{
     revision:doc.revision,previewId:modeled.id,confirmed:true,requestId:randomUUID(),
     settings:{width:320,height:256,samples:2,device:'cpu'}
@@ -507,7 +484,7 @@ try{
     '  assert hashlib.sha256(z.read(name)).hexdigest()==digest'
   ].join('\n'),deliveryPath],{stdio:'inherit'});
   await assert.rejects(fs.stat(blenderMarker),{code:'ENOENT'});
-  console.log('PASS native delivery of edited legacy model with verified hashes and Blender unavailable');
+  console.log('PASS native delivery of edited model with verified hashes and Blender unavailable');
   const libraryOrigin=await api('/api/projects',{workflowType:'pbr_paint',name:'资源库原始工程'},201);
   const resources=[['aluminum','Aluminum 7075','#627b90'],['primer','Matte Primer','#929171']];
   const librarySource=await api(paint(libraryOrigin.id)+'/commands',{revision:libraryOrigin.revision,operations:resources.map(([id,name,color])=>({

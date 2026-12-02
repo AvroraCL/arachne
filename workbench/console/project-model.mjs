@@ -8,7 +8,7 @@ export {modelFingerprint,validateModelState,nativeModelSteps} from './model-bind
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,DATA,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
 import {prepareModelBuild,sha256FileSync,verifyFileBatch} from './file-fingerprint.mjs';
@@ -40,7 +40,7 @@ export async function saveProjectModel(doc,{revision,modeling}){
   const bound=await bindModelFile(await viewportBindingSource(doc),modeling);
   return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=bound;return next;},[{op:'model',steps:bound.steps.length}]);
 }
-function location(doc,legacyScene){
+function location(doc){
   const fingerprint=modelFingerprint(doc),{source}=doc;
   const folder=source.cacheRun==null?null:path.dirname(source.cacheRun);
   const relative=folder&&path.relative(DATA,folder);
@@ -48,18 +48,18 @@ function location(doc,legacyScene){
   const kind=modelGeometryCacheKind(Boolean(fingerprint),Boolean(doc.textureSetName),source.format==='glb',Boolean(source.preservedSurface),local);
   if(kind===0)return null;
   if(kind===1)return {key:folder,folder,fingerprint};
-  const key=modelGeometryCacheKey({material:source.material,files:Object.entries(source.files),fingerprint,legacyScene,
-    worker:legacyScene?undefined:surfaceWorkerFingerprint()});
+  const key=modelGeometryCacheKey({material:source.material,files:Object.entries(source.files),fingerprint,legacyScene:false,
+    worker:surfaceWorkerFingerprint()});
   return {key,folder:path.join(DATA,'model-geometry',key),fingerprint};
 }
-export async function modelGeometry(doc,{legacyScene=false,checkBuiltCache=false}={}){
-  const item=location(doc,legacyScene);if(!item)return {source:doc.source,status:'ready'};
+export async function modelGeometry(doc,{checkBuiltCache=false}={}){
+  const item=location(doc);if(!item)return {source:doc.source,status:'ready'};
   const {build}=buildState(item.key,'status');
   if(!checkBuiltCache&&['queued','running'].includes(build?.status))return {...item,status:build.status,stage:build.stage};
   try{
     const cache=modelCacheCommand(item.folder,{
       action:'read',windows:process.platform==='win32',folder:item.folder,fingerprint:item.fingerprint,
-      sourceSha256:doc.source.files[doc.source.reviewSource],legacyScene
+      sourceSha256:doc.source.files[doc.source.reviewSource],legacyScene:false
     });
     if(!cache)return {...item,status:build&&build.status!=='ready'?build.status:'idle',stage:build?.stage,error:build?.error};
     await verifyCacheFiles(item.folder,cache);
@@ -86,11 +86,10 @@ export async function modelGeometryStatus(doc){
 export function modelGeometryLog(doc,binding){
   let snapshot=doc;
   if(binding){const entry=referenceDocuments(doc).find(([key])=>key===binding);if(!entry)throw Error('绘制表面版本不存在');snapshot=entry[1];}
-  const result=location(snapshot,false);if(!result?.folder)throw Error('当前模型没有准备日志');
+  const result=location(snapshot);if(!result?.folder)throw Error('当前模型没有准备日志');
   return path.join(result.folder,'build.log');
 }
 export async function preparePaintGeometry(doc,options={}){
-  if(options.legacyScene&&doc.source.format==='glb')throw Error('GLB 工程支持路径追踪出图、GLB 和贴图导出');
   const baseline=doc.source.format==='glb'?await prepareModelGeometry({...doc,modeling:undefined},{...options,frozen:true}):null;
   const fingerprint=modelFingerprint(doc);
   const current=baseline&&!fingerprint?baseline:await prepareModelGeometry(doc,options),surfaceSources={};
@@ -106,9 +105,9 @@ export async function preparePaintGeometry(doc,options={}){
   }));
   return {...current,surfaceSources};
 }
-export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}={}){
+export async function prepareModelGeometry(doc,{signal,frozen=false}={}){
   if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
-  const ready=await waitForGeometry(modelGeometry(doc,{legacyScene}),signal);
+  const ready=await waitForGeometry(modelGeometry(doc),signal);
   if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
   if(ready.status==='ready')return ready;
   const {key}=ready;
@@ -125,21 +124,19 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
     const matchesRevision=!update('needsRevision')||modelFingerprint(read(doc.id))===ready.fingerprint;
     if(!update('start',{matchesRevision}))
       throw Object.assign(Error('模型已经更新，跳过旧表面准备'),{status:409,cancelled:true});
-    const executable=legacyScene?null:paintToolsExecutable();
-    const model=legacyScene?null:await registeredViewportModel(doc,{signal:owner});
-    if(model&&doc.modeling&&model.sha256!==doc.modeling.modelSha256)
+    const executable=paintToolsExecutable();
+    const model=await registeredViewportModel(doc,{signal:owner});
+    if(doc.modeling&&model.sha256!==doc.modeling.modelSha256)
       throw Error('工程建模绑定与登记模型不一致');
     const cfg=await prepareModelBuild(DATA,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
-      ...(model?{model:model.file,modelSha256:model.sha256}:{})});
+      model:model.file,modelSha256:model.sha256});
     if(owner.aborted){
       fs.rmSync(cfg,{force:true});
       owner.throwIfAborted();
     }
     return new Promise((resolve,reject)=>{
-      const child=legacyScene
-        ?spawnBlenderWorker('surface',[cfg])
-        :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
-      if(!legacyScene)child.stdin.on('error',()=>{});
+      const child=spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
+      child.stdin.on('error',()=>{});
       const output=createModelBuildOutput(ready.folder);
       let timedOut=false;
       const accept=stages=>{if(stages.length)update('stage',{stage:stages.at(-1)});};
@@ -156,7 +153,7 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
         try{accept(output.finish());}catch(error){reject(error);return;}finally{output.dispose();}
         if(code!==0){reject(Error(timedOut?'模型表面准备超时，可重试':'模型表面准备失败，请查看建模日志后重试'));return;}
         try{
-          const result=await modelGeometry(doc,{legacyScene,checkBuiltCache:true});
+          const result=await modelGeometry(doc,{checkBuiltCache:true});
           if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');
           update('complete');
           resolve(result);

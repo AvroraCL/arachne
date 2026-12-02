@@ -75,7 +75,7 @@ function stage(j,message){cancelled(j);update(j,{stage:message});log(j,'\n'+mess
 export function runProcess(j,exe,args,{onLine}={}){
   cancelled(j);
   return new Promise((resolve,reject)=>{
-    const env={...process.env,PYTHONUTF8:'1'};
+    const env=process.env;
     const output=createJobOutput(jobDir(j.projectId,j.id),Boolean(onLine));
     let child;
     try{child=spawnOwnedWorker(exe,args,{cwd:ROOT,env});}
