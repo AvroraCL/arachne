@@ -1656,6 +1656,10 @@ export function selectMenuPosition(rect,width,scrollHeight,preferredHeight,viewp
 export const menuScrollOffset=(offset,top,height,viewport,head)=>kernel.menu_scroll_offset(offset,top,height,viewport,head);
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
+export function shouldReportRenderSample(previous,sample,total,elapsedMs){
+  requireKernel();
+  return Boolean(kernel.should_report_render_sample(previous,sample,total,elapsedMs));
+}
 export function openRenderPreferences(initial){
   requireKernel();
   let state=withKernelBytes(encoder.encode(JSON.stringify(initial)),(pointer,length)=>

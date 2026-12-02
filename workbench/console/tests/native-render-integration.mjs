@@ -126,6 +126,7 @@ try{
   assert.match(rejected.error,/内置出图不支持旧渲染设置：renderPasses/);
   const rendered=await job('render',{useProjectPreset:true,settings:{device:'cpu'}});
   assert.equal(rendered.render.engine,'PATH_TRACING');
+  assert.deepEqual(rendered.progress,{phase:'sample',sample:2,total:2});
   assert.equal(rendered.paintSettings.maxBounces,7);
   assert.equal(rendered.paintSettings.renderPasses,undefined);
   assert.equal(await fs.readFile(modelFile,'utf8'),stored);

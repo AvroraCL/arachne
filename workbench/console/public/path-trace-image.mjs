@@ -13,7 +13,7 @@ import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig
 import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {completedPathTraceTarget,drawPathTrace} from './path-trace-display.mjs';
-import {processRenderOutput} from './uv-selection-geometry.mjs';
+import {processRenderOutput,shouldReportRenderSample} from './uv-selection-geometry.mjs';
 
 async function loadModel(input){
   const gltf=await createViewportModelLoader().loadAsync('/input/model.glb');
@@ -149,12 +149,17 @@ export async function renderImage(input){
     }
     textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
     engine.setScene(scene,camera);
-    let sample=0;
+    let sample=0,reported=0,reportedAt=0;
     while(sample<settings.samples){
       drawPathTrace(engine,renderer,appearance);
-      const next=Math.floor(engine.samples);
-      if(next>sample){sample=next;await globalThis.reportRenderSample(sample);}
-      else await new Promise(resolve=>setTimeout(resolve,0));
+      const next=Math.floor(engine.samples),advanced=next>sample;
+      if(advanced)sample=next;
+      const now=performance.now();
+      if(shouldReportRenderSample(reported,sample,settings.samples,now-reportedAt)){
+        reported=sample;
+        reportedAt=now;
+        await globalThis.reportRenderSample(sample);
+      }else if(!advanced)await new Promise(resolve=>setTimeout(resolve,0));
       if(gl.isContextLost())throw Error('路径追踪过程中图形设备连接中断');
     }
     if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);

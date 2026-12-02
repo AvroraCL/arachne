@@ -8,6 +8,18 @@ use serde_json::{json, Value};
 type Result<T> = std::result::Result<T, String>;
 const INVALID: &str = "路径追踪参数无效";
 
+#[no_mangle]
+pub extern "C" fn should_report_render_sample(
+    previous: u32,
+    sample: u32,
+    total: u32,
+    elapsed_ms: f64,
+) -> bool {
+    // Progress is polled every 1.5 seconds. Keep the first and final samples
+    // immediate, and limit intermediate checkpoints to four per second.
+    sample > previous && (previous == 0 || sample >= total || elapsed_ms >= 250.0)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Limits {

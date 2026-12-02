@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import {pathTraceOptions} from '../cycles-options.mjs';
 import {checkRenderRegion,renderRegionPixels} from '../public/render-region.mjs';
 import {checkRenderVisibility,updateRenderVisibility} from '../public/render-visibility.mjs';
+import {shouldReportRenderSample} from '../public/uv-selection-geometry.mjs';
 const camera={projection:'perspective',eye:[1,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:10};
+test('formal output reports the first and last samples and coalesces intermediate samples',()=>{
+  assert.equal(shouldReportRenderSample(0,0,1024,1000),false);
+  assert.equal(shouldReportRenderSample(0,1,1024,0),true);
+  assert.equal(shouldReportRenderSample(1,2,1024,249),false);
+  assert.equal(shouldReportRenderSample(1,32,1024,250),true);
+  assert.equal(shouldReportRenderSample(32,32,1024,500),false);
+  assert.equal(shouldReportRenderSample(32,1024,1024,5),true);
+});
 test('native output accepts perspective and orthographic cameras',()=>{
   for(const projection of ['perspective','orthographic']){
     const result=pathTraceOptions({camera:{...camera,projection},samples:128,width:1200,height:800});
