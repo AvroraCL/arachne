@@ -313,10 +313,14 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     await cancel(doc.id,second.id);
     const snapshot=path.join(folder,second.id,'snapshot.json');
     fs.unlinkSync(snapshot);
+    assert.throws(()=>retryJob(doc.id,second.id,'retry-missing'),{code:'ENOENT'});
     fs.writeFileSync(snapshot,JSON.stringify({...doc,id:'foreign'}));
     assert.throws(()=>retryJob(doc.id,second.id,'retry-foreign'),{status:409});
+    fs.writeFileSync(snapshot,JSON.stringify({...doc,revision:5}));
+    assert.throws(()=>retryJob(doc.id,second.id,'retry-wrong-revision'),{status:409});
     fs.writeFileSync(snapshot,'{"id":');
     assert.throws(()=>retryJob(doc.id,second.id,'retry-corrupt'),{status:422});
+    assert.equal(fs.readFileSync(snapshot,'utf8'),'{"id":');
     assert.equal(listJobs(doc.id).length,3);
     assert.deepEqual(readJobLog(doc.id,retried.id),{jobId:retried.id,text:'',truncated:false});
     const lines=[];

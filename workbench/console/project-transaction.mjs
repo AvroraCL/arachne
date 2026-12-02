@@ -235,6 +235,10 @@ function runStorage(args,input){
 export const callProjectStorage=(folder,action,args)=>
   runStorage(['project-storage',folder],JSON.stringify([action,args]));
 
+export const readFrozenJob=(folder,project,revision)=>
+  callProjectFileKernel(folder,'jobs_call',17,Buffer.from(JSON.stringify([project,revision,buffers.MAX_STRING_LENGTH])),
+    bytes=>JSON.parse(bytes.toString('utf8')));
+
 export const writeJobUpdate=(folder,job,patch,updated)=>
   callProjectFileKernel(folder,'jobs_call',15,Buffer.from(JSON.stringify([job.id,job,patch,updated])),
     bytes=>JSON.parse(bytes.toString('utf8')));

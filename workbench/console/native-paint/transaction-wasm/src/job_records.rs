@@ -40,28 +40,10 @@ mod native {
     use super::{Fields, JobKind};
     use crate::transaction::{
         clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
-        valid_project_id, write, Failure, HostReader,
+        valid_project_id, write, Failure,
     };
     use serde::{Deserialize, Deserializer, Serialize};
     use serde_json::value::RawValue;
-    use std::io::Read;
-
-    fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
-        #[derive(Deserialize)]
-        struct Header {
-            id: String,
-            revision: f64,
-        }
-        let (project, revision): (&str, f64) = serde_json::from_slice(input).ok()?;
-        let mut file = HostReader::open("snapshot.json").ok()??;
-        let mut document = Vec::new();
-        file.read_to_end(&mut document).ok()?;
-        Some(match serde_json::from_slice::<Header>(&document) {
-            Ok(header) if header.id == project && header.revision == revision => document,
-            Ok(_) => b"null".to_vec(),
-            Err(_) => b"false".to_vec(),
-        })
-    }
 
     fn publish_jobs(snapshot: &RawValue, jobs: &[QueuedJob<'_>]) -> Result<(), Failure> {
         prepare_directory("")?;
@@ -172,7 +154,7 @@ mod native {
         record: Box<RawValue>,
     }
 
-    fn submit_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
+    pub(crate) fn submit_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
         #[derive(Deserialize)]
         struct Snapshot {
             id: String,
@@ -220,15 +202,7 @@ mod native {
         publish_jobs(snapshot, &jobs)?;
         Ok(reply)
     }
-
-    pub(crate) fn request(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
-        Ok(match action {
-            "job-publish" => return submit_jobs(args).map(Some),
-            "job-snapshot" => load_snapshot(args),
-            _ => return Err(Failure::Invalid),
-        })
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::request;
+pub(crate) use native::submit_jobs;

@@ -7,7 +7,7 @@ import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,writeJobUpdate} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='';
@@ -35,7 +35,7 @@ export function getJob(pid,jid){
   return result;
 }
 function readSnapshot(pid,jid,revision){
-  const doc=callProjectStorage(jobDir(pid,jid),'job-snapshot',[pid,revision]);
+  const doc=readFrozenJob(jobDir(pid,jid),pid,revision);
   if(doc===undefined)throw Object.assign(Error('找不到任务的冻结快照'),{code:'ENOENT'});
   if(doc===false)throw Object.assign(Error('任务快照损坏，无法读取冻结修订'),{status:422});
   if(doc===null)throw Object.assign(Error('任务快照与冻结修订不一致'),{status:409});

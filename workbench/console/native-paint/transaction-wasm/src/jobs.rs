@@ -200,7 +200,7 @@ fn check_record(
     }
 }
 
-fn read_record(path: &str) -> Result<Option<Vec<u8>>, &'static str> {
+fn read_job_file(path: &str, limit: usize) -> Result<Option<Vec<u8>>, &'static str> {
     let size = unsafe { regular_file_size(path.as_ptr(), path.len()) };
     if size == -2.0 {
         return Ok(None);
@@ -208,7 +208,7 @@ fn read_record(path: &str) -> Result<Option<Vec<u8>>, &'static str> {
     if size == -1.0 {
         return Err("无法读取记录（读取失败）");
     }
-    if !(0.0..=RECORD_LIMIT as f64).contains(&size) {
+    if !(0.0..=limit as f64).contains(&size) {
         return Err("记录文件类型或大小无效");
     }
     let Some(file) = HostReader::open(path).map_err(|_| "无法读取记录（读取失败）")?
@@ -216,10 +216,10 @@ fn read_record(path: &str) -> Result<Option<Vec<u8>>, &'static str> {
         return Ok(None);
     };
     let mut bytes = Vec::with_capacity(size as usize);
-    file.take(RECORD_LIMIT as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "无法读取记录（读取失败）")?;
-    if bytes.len() > RECORD_LIMIT {
+    if bytes.len() > limit {
         return Err("记录文件类型或大小无效");
     }
     Ok(Some(bytes))
@@ -244,7 +244,7 @@ fn job<'a>(project: &'a str, id: &'a str, request: RequestMatch<'_>) -> Option<J
     if !valid_project_id(id) {
         return None;
     }
-    let bytes = read_record(&job_file(id));
+    let bytes = read_job_file(&job_file(id), RECORD_LIMIT);
     if let Some(code) = take_host_error() {
         return Some(Job::Damaged(damaged(
             project,
@@ -337,6 +337,24 @@ fn find_request_records(input: &[u8]) -> Option<Vec<u8>> {
             serde_json::to_vec(&jobs).ok()
         }
     }
+}
+
+fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    struct Header {
+        id: String,
+        revision: f64,
+    }
+    let (project, revision, limit): (&str, f64, usize) = serde_json::from_slice(input).ok()?;
+    let document = match read_job_file("snapshot.json", limit) {
+        Ok(document) => document?,
+        Err(_) => return Some(b"false".to_vec()),
+    };
+    Some(match serde_json::from_slice::<Header>(&document) {
+        Ok(header) if header.id == project && header.revision == revision => document,
+        Ok(_) => b"null".to_vec(),
+        Err(_) => b"false".to_vec(),
+    })
 }
 
 fn publish_record(
@@ -617,6 +635,7 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         }),
         15 => write_update(bytes),
         16 => find_request_records(bytes),
+        17 => load_snapshot(bytes),
         _ => None,
     })
 }
