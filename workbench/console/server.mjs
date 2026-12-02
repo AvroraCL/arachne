@@ -4,7 +4,7 @@ import {importModelProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
-import {stageMultipartUpload} from './multipart-upload.mjs';
+import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
@@ -78,24 +78,18 @@ async function body(req,limit=50*1024*1024){
   return text?JSON.parse(text):{};
 }
 const maxPaintArchive=1024*1024*1024;
+const paintArchiveSizeError='涂装交付包不能超过 1 GiB';
 let importingPaintArchive=false;
 async function receivePaintArchive(req){
   if(Number(req.headers['content-length'])>maxPaintArchive)
-    throw Object.assign(Error('涂装交付包不能超过 1 GiB'),{status:413});
+    throw Object.assign(Error(paintArchiveSizeError),{status:413});
   if(importingPaintArchive)throw Object.assign(Error('已有涂装交付包正在导入'),{status:429});
   importingPaintArchive=true;
   let scratch;
   try{
     scratch=await fs.promises.mkdtemp(path.join(DATA,'.paint-import-'));
-    const archive=path.join(scratch,'delivery.zip'),upload=await fs.promises.open(archive,'wx');
-    try{
-      let size=0;
-      for await(const part of req.iterator({destroyOnReturn:false})){
-        size+=part.length;
-        if(size>maxPaintArchive)throw Object.assign(Error('涂装交付包不能超过 1 GiB'),{status:413});
-        await upload.writeFile(part);
-      }
-    }finally{await upload.close();}
+    const archive=path.join(scratch,'delivery.zip');
+    await stageRawUpload(req.iterator({destroyOnReturn:false}),archive,maxPaintArchive,paintArchiveSizeError);
     return await restorePaint(archive,scratch);
   }finally{
     try{if(scratch)await fs.promises.rm(scratch,{recursive:true,force:true});}
@@ -110,17 +104,9 @@ async function withFileImport(req,limit,message,receive,parent=DATA){
   if(importingFiles)throw Object.assign(Error('已有模型或贴图正在导入'),{status:429});
   importingFiles=true;
   let scratch;
-  async function* parts(){
-    let size=0;
-    for await(const part of req.iterator({destroyOnReturn:false})){
-      size+=part.length;
-      if(size>limit)throw Object.assign(Error(message),{status:413});
-      yield part;
-    }
-  }
   try{
     scratch=await fs.promises.mkdtemp(path.join(parent,'.file-import-'));
-    return await receive(scratch,parts());
+    return await receive(scratch,req.iterator({destroyOnReturn:false}));
   }finally{
     try{if(scratch)await fs.promises.rm(scratch,{recursive:true,force:true});}
     finally{importingFiles=false;}
@@ -128,10 +114,8 @@ async function withFileImport(req,limit,message,receive,parent=DATA){
 }
 function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 不能超过 128 MiB'}={}){
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
-    const input=path.join(scratch,'incoming.glb'),upload=await fs.promises.open(input,'wx');
-    try{
-      for await(const part of parts)await upload.writeFile(part);
-    }finally{await upload.close();}
+    const input=path.join(scratch,'incoming.glb');
+    await stageRawUpload(parts,input,maxBytes,sizeError);
     return register(input,scratch);
   });
 }
@@ -139,7 +123,7 @@ function receiveModelFiles(req,format,options){
   const {maxBytes,sizeError,formatError,attachmentLimit,...settings}=options;
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const {model:models,attachment:files}=await stageMultipartUpload(parts,scratch,
-      req.headers['content-type'],format,attachmentLimit,formatError);
+      req.headers['content-type'],format,attachmentLimit,formatError,maxBytes,sizeError);
     const plan=planFileUpload({operation:'files',format,models,attachments:files});
     const input=path.join(scratch,plan.input),attachments=plan.attachments.map(({name,file})=>({name,path:path.join(scratch,file)}));
     return importModelProject(input,scratch,format,{...settings,attachments});
@@ -151,7 +135,7 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
     if(doc.revision!==revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
     const {image:images}=await stageMultipartUpload(parts,scratch,
-      req.headers['content-type'],'material',fileLimit,formatError);
+      req.headers['content-type'],'material',fileLimit,formatError,maxBytes,sizeError);
     const plan=planFileUpload({operation:'materialFiles',images});
     const files=plan.map(({name,source,destination})=>({
       name,source:path.join(scratch,source),destination:path.join(scratch,destination)

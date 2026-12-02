@@ -1,3 +1,4 @@
+use crate::upload_body::{UploadResult, has_more};
 use futures_util::stream::poll_fn;
 use multer::Multipart;
 use serde::Serialize;
@@ -135,6 +136,7 @@ pub fn run(
     content_type: &str,
     kind: &str,
     limit: usize,
+    max_bytes: u64,
     input: &mut (impl Read + Send),
     output: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -150,15 +152,21 @@ pub fn run(
         "material" => vec![Group::new("image", "source-", limit)],
         _ => return Err("未知的上传用途".into()),
     };
-    let staged = futures_executor::block_on(stage(directory, content_type, &mut groups, input));
-    // The HTTP reader checks its total body size, including a multipart epilogue.
-    io::copy(input, &mut io::sink())?;
-    let files = staged?.then(|| {
-        groups
+    let mut body = input.take(max_bytes);
+    let staged = futures_executor::block_on(stage(directory, content_type, &mut groups, &mut body));
+    // Count the entire HTTP body, including any epilogue the parser did not consume.
+    io::copy(&mut body, &mut io::sink())?;
+    let result = if has_more(body)? {
+        UploadResult::TooLarge
+    } else if staged? {
+        let value = groups
             .into_iter()
             .map(|group| (group.field, group.files))
-            .collect::<std::collections::BTreeMap<_, _>>()
-    });
-    serde_json::to_writer(output, &files)?;
+            .collect::<std::collections::BTreeMap<_, _>>();
+        UploadResult::Ready { value }
+    } else {
+        UploadResult::Invalid
+    };
+    serde_json::to_writer(output, &result)?;
     Ok(())
 }

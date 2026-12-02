@@ -22,6 +22,7 @@ mod release_zip;
 mod restore_archive;
 mod service_lock;
 mod texture_pack;
+mod upload_body;
 
 use std::env::args_os;
 use std::io::{self, Read, Write};
@@ -167,12 +168,21 @@ fn main() -> ExitCode {
         [command, config] if command == "bake-material-fills" => arachne_paint::bake_material_fills(Path::new(config)),
         [command, config] if command == "stage-cycles-material" => cycles_material_stage::run(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
-        [command, directory, content_type, kind, limit] if command == "stage-multipart-upload" => (|| {
+        [command, file, max_bytes] if command == "stage-raw-upload" => (|| {
+            upload_body::stage_file(
+                Path::new(file),
+                max_bytes.to_str().unwrap_or_default().parse()?,
+                io::stdin().lock(),
+                io::stdout().lock(),
+            )
+        })(),
+        [command, directory, content_type, kind, limit, max_bytes] if command == "stage-multipart-upload" => (|| {
             multipart_upload::run(
                 Path::new(directory),
                 content_type.to_str().unwrap_or_default(),
                 kind.to_str().unwrap_or_default(),
                 limit.to_str().unwrap_or_default().parse()?,
+                max_bytes.to_str().unwrap_or_default().parse()?,
                 &mut io::stdin(),
                 io::stdout().lock(),
             )
