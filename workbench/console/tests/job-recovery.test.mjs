@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectStorage,callProjectKernel,createJobOutput,createModelBuildOutput,projectSnapshot} from '../project-transaction.mjs';
+import {callProjectStorage,callProjectKernel,createJobOutput,createModelBuildOutput,jobStateVersion,projectSnapshot,writeJobUpdate} from '../project-transaction.mjs';
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
@@ -94,6 +94,33 @@ test('job recovery isolates malformed records and preserves the original bytes',
   }
   assert.equal(fs.readFileSync(truncated,'utf8'),'{"id":');
   assert.equal(fs.readFileSync(incomplete,'utf8'),'{"status":"completed"}');
+});
+
+test('Rust progress writes publish one complete record and advance its version only on success',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-progress-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const folder=path.join(dir,'render'),file=path.join(folder,'job.json');
+  const original={id:'render',projectId:'fixture',type:'paint-render',status:'running',revision:7,
+    stage:'路径追踪渲染冻结修订',created:'2026-12-03T00:00:00.000Z',renderBookmark:{name:'主机位'}};
+  fs.mkdirSync(folder);
+  fs.writeFileSync(file,JSON.stringify(original));
+  const initial=jobStateVersion();
+  const updated='2026-12-03T00:00:01.000Z',progress={phase:'sample',sample:4,total:64};
+  const next=writeJobUpdate(dir,original,{progress},updated);
+  assert.deepEqual(next,{...original,progress,updated});
+  const saved=fs.readFileSync(file,'utf8');
+  assert.deepEqual(JSON.parse(saved),next);
+  assert.equal(jobStateVersion(),initial+1);
+
+  const rename=fs.renameSync;
+  t.mock.method(fs,'renameSync',(source,target)=>{
+    if(target===file)throw Object.assign(Error('simulated rename failure'),{code:'EACCES'});
+    return rename(source,target);
+  });
+  assert.throws(()=>writeJobUpdate(dir,next,{status:'completed'},updated),{code:'EACCES'});
+  assert.equal(jobStateVersion(),initial+1);
+  assert.equal(fs.readFileSync(file,'utf8'),saved);
+  assert.deepEqual(fs.readdirSync(dir),['render']);
 });
 
 test('tool output decodes split UTF-8 and CRLF across reads and flushes progress on exit',t=>{

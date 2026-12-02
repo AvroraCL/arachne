@@ -1,5 +1,22 @@
 //! Persist frozen job inputs, records, and interrupted states on the native filesystem.
+use crate::transaction::Failure;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+pub(crate) type Fields<'a> = IndexMap<&'a str, &'a RawValue>;
+
+pub(crate) fn updated_record(
+    record: &RawValue,
+    patch: Fields<'_>,
+    updated: &RawValue,
+) -> Result<Vec<u8>, Failure> {
+    let mut fields: Fields<'_> =
+        serde_json::from_str(record.get()).map_err(|_| Failure::Invalid)?;
+    fields.extend(patch);
+    fields.insert("updated", updated);
+    serde_json::to_vec(&fields).map_err(|_| Failure::Invalid)
+}
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum JobKind {
@@ -31,32 +48,14 @@ pub(crate) fn job_file(id: &str) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{job_file, JobKind};
+    use super::{job_file, updated_record, Fields, JobKind};
     use crate::transaction::{
         clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
         replace_staged_file, take_host_error, valid_project_id, write, Failure, HostReader,
     };
-    use indexmap::IndexMap;
     use serde::{Deserialize, Deserializer, Serialize};
     use serde_json::{json, value::RawValue};
     use std::io::Read;
-
-    type Fields<'a> = IndexMap<&'a str, &'a RawValue>;
-
-    fn save_change(
-        id: &str,
-        record: &RawValue,
-        patch: Fields<'_>,
-        updated: &RawValue,
-    ) -> Result<Vec<u8>, Failure> {
-        let mut fields: Fields<'_> =
-            serde_json::from_str(record.get()).map_err(|_| Failure::Invalid)?;
-        fields.extend(patch);
-        fields.insert("updated", updated);
-        let bytes = serde_json::to_vec(&fields).map_err(|_| Failure::Invalid)?;
-        replace_staged_file(&job_file(id), &bytes)?;
-        Ok(bytes)
-    }
 
     fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
         #[derive(Deserialize)]
@@ -233,15 +232,6 @@ mod native {
         Ok(reply)
     }
 
-    fn change_record(input: &[u8]) -> Option<Vec<u8>> {
-        let (id, record, patch, updated): (&str, &RawValue, Fields<'_>, &RawValue) =
-            serde_json::from_slice(input).ok()?;
-        if !valid_project_id(id) {
-            return None;
-        }
-        save_change(id, record, patch, updated).ok()
-    }
-
     fn interrupt_records(input: &[u8]) -> Option<Vec<u8>> {
         let (records, timestamp): (Vec<(&str, &RawValue)>, &RawValue) =
             serde_json::from_slice(input).ok()?;
@@ -255,7 +245,8 @@ mod native {
         let mut saved = 0;
         let mut failures = Vec::new();
         for (id, record) in records {
-            let result = save_change(id, record, patch.clone(), timestamp);
+            let result = updated_record(record, patch.clone(), timestamp)
+                .and_then(|bytes| replace_staged_file(&job_file(id), &bytes));
             match (result, take_host_error()) {
                 (Ok(_), None) => saved += 1,
                 (_, error) => {
@@ -270,7 +261,6 @@ mod native {
     pub(crate) fn request(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         Ok(match action {
             "job-publish" => return submit_jobs(args).map(Some),
-            "job-change" => change_record(args),
             "job-snapshot" => load_snapshot(args),
             "job-interrupt" => interrupt_records(args),
             _ => return Err(Failure::Invalid),

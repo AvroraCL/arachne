@@ -43,6 +43,21 @@ const files={
   append_file(address,length,data,bytes){
     return host(()=>{fs.appendFileSync(file(address,length),view(data,bytes));return 0;});
   },
+  replace_file(address,length,data,bytes){
+    return host(()=>{
+      const target=file(address,length);
+      const stage=fs.mkdtempSync(path.join(active.folder,'.save-'));
+      try{
+        const temporary=path.join(stage,'document');
+        fs.writeFileSync(temporary,view(data,bytes),{flag:'wx'});
+        fs.renameSync(temporary,target);
+      }finally{
+        try{fs.rmSync(stage,{recursive:true,force:true});}
+        catch(error){console.warn('无法清理后台任务暂存目录：',error.code);}
+      }
+      return 0;
+    });
+  },
 };
 
 const preview={
@@ -219,6 +234,10 @@ function runStorage(args,input){
 
 export const callProjectStorage=(folder,action,args)=>
   runStorage(['project-storage',folder],JSON.stringify([action,args]));
+
+export const writeJobUpdate=(folder,job,patch,updated)=>
+  callProjectFileKernel(folder,'jobs_call',15,Buffer.from(JSON.stringify([job.id,job,patch,updated])),
+    bytes=>JSON.parse(bytes.toString('utf8')));
 
 export const publishProjectPreparedAssets=(folder,staging,assets)=>
   callProjectStorage(folder,'publish-assets',[staging,assets]);

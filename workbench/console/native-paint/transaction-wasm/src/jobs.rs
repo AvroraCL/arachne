@@ -1,7 +1,7 @@
 use crate::transaction::{append, take_host_error, valid_project_id, HostReader};
 use crate::{
     job_output::LOG,
-    job_records::{job_file, JobKind},
+    job_records::{job_file, updated_record, Fields, JobKind},
     output,
 };
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ const LOG_LIMIT: usize = 32 * 1024;
 #[link(wasm_import_module = "files")]
 extern "C" {
     fn regular_file_size(path: *const u8, length: usize) -> f64;
+    fn replace_file(path: *const u8, length: usize, data: *const u8, bytes: usize) -> i32;
 }
 
 #[link(wasm_import_module = "text")]
@@ -269,6 +270,21 @@ fn list_records(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&jobs).ok()
 }
 
+fn write_update(input: &[u8]) -> Option<Vec<u8>> {
+    let (id, record, patch, updated): (&str, &RawValue, Fields<'_>, &RawValue) =
+        serde_json::from_slice(input).ok()?;
+    if !valid_project_id(id) {
+        return None;
+    }
+    let bytes = updated_record(record, patch, updated).ok()?;
+    let target = job_file(id);
+    if unsafe { replace_file(target.as_ptr(), target.len(), bytes.as_ptr(), bytes.len()) } != 0 {
+        return None;
+    }
+    changed_jobs(1);
+    Some(bytes)
+}
+
 fn log_tail() -> Option<Vec<u8>> {
     let (bytes, truncated) = match HostReader::open(LOG).ok()? {
         Some(file) => file.tail(LOG_LIMIT).ok()?,
@@ -514,6 +530,7 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
                 .collect();
             serde_json::to_vec(&waiting).ok()
         }),
+        15 => write_update(bytes),
         _ => None,
     })
 }

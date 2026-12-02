@@ -148,7 +148,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
             Ok(history::request(operation, request.get().as_bytes()))
         }
         "recover" => files::recover("").map(flag),
-        "job-publish" | "job-change" | "job-snapshot" | "job-interrupt" => {
+        "job-publish" | "job-snapshot" | "job-interrupt" => {
             job_records::request(action, args)
         }
         "job-finish-output" => crate::paint_job_publish::finish(args).map(Some),

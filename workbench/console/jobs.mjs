@@ -7,7 +7,7 @@ import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,writeJobUpdate} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='';
@@ -59,9 +59,8 @@ export function readJobLog(pid,jid){
   return {jobId:jid,...tail};
 }
 function update(j,patch){
-  const next=callProjectStorage(jobsRoot(j.projectId),'job-change',[j.id,j,patch,new Date().toISOString()]);
+  const next=writeJobUpdate(jobsRoot(j.projectId),j,patch,new Date().toISOString());
   if(!next)throw Error('无法保存后台任务状态');
-  jobKernel(12,encode([j.projectId,1,[]]));
   Object.assign(j,next);
 }
 const fileUrl=(j,name)=>`/api/projects/${j.projectId}/jobs/${j.id}/files/${name}`;
