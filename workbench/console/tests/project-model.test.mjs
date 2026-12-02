@@ -293,6 +293,58 @@ test('object transforms preserve authored shading normals and undo restores them
   assert.deepEqual(Array.from(geometry.attributes.normal.array),authored);
 });
 
+test('selective replay preserves shared interleaved lanes and clears generated normals on undo',()=>{
+  const root=new Group();
+  const data=new InterleavedBuffer(new Float32Array([0,0,0,.2,1,0,0,.5,0,1,0,.8]),4);
+  const position=new InterleavedBufferAttribute(data,3,0),uv=new InterleavedBufferAttribute(data,1,3);
+  const changed=new BufferGeometry().setAttribute('position',position).setAttribute('uv',uv);
+  const untouched=new BufferGeometry().setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
+  root.add(new Mesh(changed),new Mesh(untouched));
+  applyModelState(root,null);
+  const original=data.array.slice(),bounds=untouched.boundingBox,version=untouched.attributes.position.version;
+  const edit={steps:[{type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[2,3,4]}]}]};
+  applyModelState(root,edit);
+  assert.deepEqual(new Vector3().fromBufferAttribute(position,0).toArray(),[2,3,4]);
+  assert.equal(uv.getX(0),original[3]);
+  assert.ok(changed.attributes.normal);
+  assert.deepEqual(changed.boundingBox.max.toArray(),[2,3,4]);
+  applyModelState(root,null);
+  assert.deepEqual(data.array,original);
+  assert.equal(changed.attributes.normal,undefined);
+  assert.deepEqual(changed.boundingBox.max.toArray(),[1,1,0]);
+  assert.equal(untouched.boundingBox,bounds);
+  assert.equal(untouched.attributes.position.version,version);
+  applyModelState(root,edit);
+  assert.deepEqual(new Vector3().fromBufferAttribute(position,0).toArray(),[2,3,4]);
+});
+
+test('saved hierarchy replay matches sequential transforms under a mirrored parent',()=>{
+  const root=new Group(),parent=new Group(),child=new Group();
+  parent.userData.modelingObject=4;
+  parent.scale.set(-2,3,.5);
+  parent.position.set(1,1,0);
+  child.userData.modelingObject=8;
+  child.position.set(2,-1,.5);
+  parent.add(child);root.add(parent);
+  root.updateMatrixWorld(true);
+  const rotate=new Matrix4().makeRotationZ(.4),translate=new Matrix4().makeTranslation(1,3,-2);
+  const step=(reference,targets,delta)=>{
+    const frames=targets.map(node=>new Matrix4().copy(node.parent.matrixWorld).invert().multiply(delta).multiply(node.matrixWorld));
+    targets.forEach((node,i)=>frames[i].decompose(node.position,node.quaternion,node.scale));
+    reference.updateMatrixWorld(true);
+  };
+  const reference=root.clone(),refParent=reference.children[0],refChild=refParent.children[0];
+  reference.updateMatrixWorld(true);
+  step(reference,[refParent,refChild],rotate);
+  step(reference,[refChild],translate);
+  applyModelState(root,{steps:[
+    {matrix:rotate.elements,targets:[{id:4},{id:8}]},
+    {matrix:translate.elements,targets:[{id:8}]}
+  ]});
+  parent.matrixWorld.elements.forEach((value,i)=>assert.ok(Math.abs(value-refParent.matrixWorld.elements[i])<1e-12));
+  child.matrixWorld.elements.forEach((value,i)=>assert.ok(Math.abs(value-refChild.matrixWorld.elements[i])<1e-12));
+});
+
 test('smoothing follows authored polygon boundaries and preserves open edges and locked axes',()=>{
   const geometry=new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,2,0,0,2,2,0,0,2,0],3));

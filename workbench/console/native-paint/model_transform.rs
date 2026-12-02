@@ -4,6 +4,7 @@ use crate::mesh_vectors::{cross, dot, Point};
 pub(crate) use crate::model_matrix::{rotation, Matrix};
 use crate::model_matrix::{multiply, solve, IDENTITY};
 use serde::Deserialize;
+#[cfg(not(target_arch = "wasm32"))]
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 pub(crate) fn compose(locals: &[Matrix], parents: &[isize], worlds: &mut [Matrix]) -> bool {
@@ -75,6 +76,7 @@ pub(crate) struct Target {
 }
 
 #[repr(C)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct EditableMesh {
     positions: *mut Point,
     count: usize,
@@ -83,6 +85,7 @@ pub struct EditableMesh {
 }
 
 #[repr(C)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Hierarchy {
     local: *mut Matrix,
     parents: *const isize,
@@ -91,12 +94,16 @@ pub struct Hierarchy {
 }
 
 enum Vertices {
-    Transform([[f64; 4]; 3]),
+    Transform(Matrix),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Absolute(Vec<f64>),
 }
 
 struct VertexEdit {
+    // The browser stitches the ordered frame results back into Three's buffers.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     mesh: usize,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ids: Vec<usize>,
     change: Vertices,
 }
@@ -104,8 +111,10 @@ struct VertexEdit {
 fn plan(
     steps: impl IntoIterator<Item = Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
     mesh_at: impl Fn(usize) -> Option<(usize, usize)>,
+    mut record_object: impl FnMut(usize, Matrix),
 ) -> Result<Vec<VertexEdit>, u8> {
-    let rows: std::collections::HashMap<_, _> = keys.iter().enumerate().map(|(row, &key)| (key, row)).collect();
+    let rows: std::collections::HashMap<_, _> = keys.iter().enumerate()
+        .filter(|(_, &key)| key != usize::MAX).map(|(row, &key)| (key, row)).collect();
     let mut edits = Vec::new();
     let mut worlds = vec![IDENTITY; locals.len()];
     for step in steps {
@@ -127,7 +136,9 @@ fn plan(
                 let row = *rows.get(&key).ok_or(1_u8)?;
                 let parent = parents[row];
                 let upstream = if parent == -1 { IDENTITY } else { worlds[parent as usize] };
-                locals[row] = solve(upstream, multiply(delta, worlds[row])).and_then(local_trs).ok_or(2_u8)?;
+                let matrix = solve(upstream, multiply(delta, worlds[row])).ok_or(2_u8)?;
+                locals[row] = local_trs(matrix).ok_or(2_u8)?;
+                record_object(row, matrix);
                 continue;
             }
             let mesh = target.mesh.ok_or(1_u8)?;
@@ -145,8 +156,7 @@ fn plan(
             } else {
                 if target.positions.is_some() { return Err(1); }
                 let world = *worlds.get(node_row).ok_or(1_u8)?;
-                let [x, y, z, _] = solve(world, multiply(delta, world)).ok_or(2_u8)?;
-                Vertices::Transform([x, y, z])
+                Vertices::Transform(solve(world, multiply(delta, world)).ok_or(2_u8)?)
             };
             edits.push(VertexEdit { mesh, ids, change });
         }
@@ -154,6 +164,7 @@ fn plan(
     Ok(edits)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn edit_vertices(edit: VertexEdit, vertices: &mut [Point]) {
     match edit.change {
         Vertices::Absolute(points) => {
@@ -164,7 +175,8 @@ fn edit_vertices(edit: VertexEdit, vertices: &mut [Point]) {
         Vertices::Transform(matrix) => {
             for id in edit.ids {
                 let [x, y, z] = vertices[id];
-                vertices[id] = matrix.map(|[a, b, c, offset]| {
+                vertices[id] = std::array::from_fn(|row| {
+                    let [a, b, c, offset] = matrix[row];
                     (dot([x, y, z], [a, b, c]) + offset) as f32 as f64
                 });
             }
@@ -172,11 +184,12 @@ fn edit_vertices(edit: VertexEdit, vertices: &mut [Point]) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn replay_steps(
     steps: impl IntoIterator<Item = Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
     node_rows: &[usize], vertices: &mut [Vec<Point>], changed: &mut [bool],
 ) -> Result<(), u8> {
-    let edits = plan(steps, locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())))?;
+    let edits = plan(steps, locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())), |_, _| {})?;
     for edit in edits {
         let mesh = edit.mesh;
         edit_vertices(edit, &mut vertices[mesh]);
@@ -188,6 +201,7 @@ pub(crate) fn replay_steps(
 /// # Safety
 /// The three arrays have count initialized entries, and output is disjoint.
 #[no_mangle]
+#[cfg(not(target_arch = "wasm32"))]
 pub unsafe extern "C" fn arachne_glb_compose_worlds_v1(
     local: *const Matrix, parents: *const isize, count: usize, output: *mut Matrix,
 ) -> bool {
@@ -205,6 +219,7 @@ pub unsafe extern "C" fn arachne_glb_compose_worlds_v1(
 /// mesh points to its own writable initialized positions. All mutable
 /// buffers are disjoint.
 #[no_mangle]
+#[cfg(not(target_arch = "wasm32"))]
 pub unsafe extern "C" fn arachne_glb_replay_edits_v1(
     history: *const u8, size: usize, hierarchy: &Hierarchy,
     meshes: *mut EditableMesh, mesh_count: usize,
@@ -218,7 +233,7 @@ pub unsafe extern "C" fn arachne_glb_replay_edits_v1(
         (from_raw_parts_mut(hierarchy.local, count), from_raw_parts(hierarchy.parents, count),
          from_raw_parts(hierarchy.keys, count), from_raw_parts_mut(meshes, mesh_count))
     };
-    let edits = match plan(steps, local, parents, keys, |i| meshes.get(i).map(|mesh| (mesh.node_row, mesh.count))) {
+    let edits = match plan(steps, local, parents, keys, |i| meshes.get(i).map(|mesh| (mesh.node_row, mesh.count)), |_, _| {}) {
         Ok(edits) => edits,
         Err(status) => return status,
     };
@@ -229,4 +244,37 @@ pub unsafe extern "C" fn arachne_glb_replay_edits_v1(
         mesh.changed = true;
     }
     0
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn viewport_replay(input: &[u8]) -> Option<serde_json::Value> {
+    #[derive(Deserialize)]
+    struct Request {
+        nodes: Vec<(isize, Option<usize>, [f64; 16])>,
+        meshes: Vec<usize>,
+        steps: Vec<Step>,
+    }
+    fn columns(matrix: Matrix) -> [f64; 16] {
+        std::array::from_fn(|i| matrix[i % 4][i / 4])
+    }
+    let Request { nodes, meshes, steps } = serde_json::from_slice(input).ok()?;
+    let mut locals = Vec::with_capacity(nodes.len());
+    let mut parents = Vec::with_capacity(nodes.len());
+    let mut keys = Vec::with_capacity(nodes.len());
+    for (parent, key, matrix) in nodes {
+        locals.push(std::array::from_fn(|row| std::array::from_fn(|col| matrix[col * 4 + row])));
+        parents.push(parent);
+        keys.push(key.unwrap_or(usize::MAX));
+    }
+    let mut objects = std::collections::BTreeMap::new();
+    // Vertex coordinates stay in Three's buffers. Only their local frames
+    // cross the ABI. Keep raw object matrices for a single Three TRS decomposition.
+    let edits = plan(steps, &mut locals, &parents, &keys, |mesh| Some((*meshes.get(mesh)?, 0)),
+        |row, matrix| { objects.insert(row, columns(matrix)); }).ok()?;
+    let objects: Vec<_> = objects.into_iter().collect();
+    let vertices: Vec<_> = edits.into_iter().map(|edit| match edit.change {
+        Vertices::Transform(matrix) => Some(columns(matrix)),
+        Vertices::Absolute(_) => None,
+    }).collect();
+    Some(serde_json::json!({"objects": objects, "vertices": vertices}))
 }

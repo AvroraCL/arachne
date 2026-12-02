@@ -2050,6 +2050,7 @@ export function bindModelSteps(model,steps,topology,modelSha256,nativeSteps){
 }
 
 export const modelHistoryFingerprint=state=>projectJSON('model_history_fingerprint',state);
+export const planViewportModelReplay=request=>projectJSON('plan_viewport_model_replay',request);
 
 export function validateModelStateGeometry(state,pendingBinding){
   return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));

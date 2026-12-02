@@ -99,6 +99,9 @@ mod mesh_attribute;
 mod mesh_position;
 mod model_gesture;
 mod model_transform;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../model_transform.rs"]
+mod registered_model_transform;
 mod model_normals;
 mod model_position_read;
 mod model_selection;
@@ -1464,6 +1467,13 @@ mod wasm {
             Ok(digest) => reply(&digest),
             Err(error) => reply(&serde_json::json!({ "error": error })),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_viewport_model_replay(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::registered_model_transform::viewport_replay(bytes)
+            .unwrap_or_else(|| serde_json::json!({"error": "工程建模命令与模型绑定不一致"})))
     }
 
     #[no_mangle]

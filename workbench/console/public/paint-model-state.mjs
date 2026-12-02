@@ -1,70 +1,83 @@
-import * as THREE from 'three';
-import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
+import {Matrix4} from 'three';
+import {captureVertexPositions,rebuildModelGeometry,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
+import {planViewportModelReplay} from './uv-selection-geometry.mjs';
 
-// Keep an immutable browser baseline: modeling and material preview replay the
-// same world-space commands, including vertices split at UV/material seams.
+// The Rust replay planner shares the hierarchy math used to export GLB.
+// Three keeps its typed attribute storage, including interleaved attributes.
 const baselines=new WeakMap();
+const identity=new Matrix4().elements;
+
+function captureBaseline(root){
+  const nodes=[null],frames=[[-1,null,identity]],meshes=[],meshRows=[];
+  const rows=new Map(),geometries=new Set();
+  root.traverse(node=>{
+    const row=nodes.length;
+    rows.set(node,row);nodes.push(node);
+    frames.push([rows.get(node.parent)??0,node.userData.modelingObject??null,node.matrix.elements.slice()]);
+    if(!node.isMesh)return;
+    if(geometries.has(node.geometry))node.geometry=node.geometry.clone();
+    geometries.add(node.geometry);
+    meshes.push(node.geometry);meshRows.push(row);
+  });
+  return {nodes,frames,meshes,meshRows,objects:[],edited:new Map()};
+}
+
+function replayPlan(root,baseline,steps){
+  if(!steps.length)return {objects:[],vertices:[]};
+  root.parent?.updateWorldMatrix(true,false);
+  baseline.frames[0][2]=root.parent?.matrixWorld.elements??identity;
+  return planViewportModelReplay({nodes:baseline.frames,meshes:baseline.meshRows,
+    steps:steps.map(({type,matrix,targets})=>({type,matrix,targets:targets.map(({id,mesh})=>
+      id!==undefined?{id}:{mesh,vertices:[],positions:type==='vertexPositions'?[]:undefined})}))});
+}
+
+function applyMatrix(node,values){
+  node.matrix.fromArray(values);
+  node.matrix.decompose(node.position,node.quaternion,node.scale);
+}
+
+function captureAttributes(geometry){
+  const {position,normal}=geometry.attributes;
+  const arrays=new Map([[position.array,position.array.slice()]]);
+  if(normal&&!arrays.has(normal.array))arrays.set(normal.array,normal.array.slice());
+  return {arrays,normal};
+}
+
+function restoreAttributes(geometry,{arrays,normal}){
+  for(const [array,source] of arrays)array.set(source);
+  if(normal)normal.needsUpdate=true;
+  else geometry.deleteAttribute('normal');
+  geometry.attributes.position.needsUpdate=true;
+}
+
 export function applyModelState(root,state){
   if(!root)return;
   let baseline=baselines.get(root);
-  if(!baseline){
-    const objects=new Map(),meshes=[],seenGeometry=new Set();
-    root.traverse(node=>{
-      if(node.userData.modelingObject!==undefined)objects.set(node.userData.modelingObject,node);
-      if(node.isMesh){
-        // glTF nodes can instance one geometry. A vertex edit is local to its object.
-        if(seenGeometry.has(node.geometry))node.geometry=node.geometry.clone();
-        seenGeometry.add(node.geometry);
-        meshes.push(node);
-      }
-    });
-    baseline={objects,meshes,nodes:[]};
-    root.traverse(node=>baseline.nodes.push({node,matrix:node.matrix.clone(),
-      position:node.geometry?.attributes.position?.clone(),normal:node.geometry?.attributes.normal?.clone()}));
+  const initial=!baseline;
+  if(initial){
+    baseline=captureBaseline(root);
     baselines.set(root,baseline);
   }
-  for(const {node,matrix,position,normal} of baseline.nodes){
-    node.matrix.copy(matrix);node.matrix.decompose(node.position,node.quaternion,node.scale);
-    if(position)node.geometry.attributes.position.copy(position);
-    if(normal&&node.geometry.attributes.normal)node.geometry.attributes.normal.copy(normal);
+  const steps=state?.steps??[];
+  const {objects,vertices}=replayPlan(root,baseline,steps);
+  const previous=baseline.edited,edited=new Map();
+  for(const [row] of baseline.objects)applyMatrix(baseline.nodes[row],baseline.frames[row][2]);
+  for(const [row,matrix] of objects)applyMatrix(baseline.nodes[row],matrix);
+  for(const [index,original] of previous)restoreAttributes(baseline.meshes[index],original);
+
+  const local=new Matrix4();
+  let vertexIndex=0;
+  for(const step of steps)for(const target of step.targets){
+    if(target.id!==undefined)continue;
+    const index=target.mesh,geometry=baseline.meshes[index],position=geometry.attributes.position;
+    if(!edited.has(index))edited.set(index,previous.get(index)??captureAttributes(geometry));
+    const matrix=vertices[vertexIndex++];
+    if(matrix)transformVertexPositions(position,target.vertices,captureVertexPositions(position,target.vertices),local.fromArray(matrix));
+    else writeVertexPositions(position,target);
   }
+  baseline.objects=objects;
+  baseline.edited=edited;
   root.updateMatrixWorld(true);
-  const edited=new Set();
-  for(const step of state?.steps||[]){
-    if(step.type==='vertexPositions'){
-      for(const target of step.targets){
-        const node=baseline.meshes[target.mesh];
-        if(!node)throw Error('工程建模命令与模型绑定不一致');
-        writeVertexPositions(node.geometry.attributes.position,target);
-        edited.add(node);
-      }
-      continue;
-    }
-    const delta=new THREE.Matrix4().fromArray(step.matrix);
-    // Capture every target before changing any parent or split primitive.
-    const captured=captureModelFrames(step.targets.map(target=>{
-      const node=target.id!==undefined?baseline.objects.get(target.id):baseline.meshes[target.mesh];
-      if(!node)throw Error('工程建模命令与模型绑定不一致');
-      const basis=target.id!==undefined?node.parent?.matrixWorld:node.matrixWorld;
-      return {node,target,world:node.matrixWorld,basis};
-    }));
-    const matrices=applyModelFrameMatrices(captured,delta),local=new THREE.Matrix4();
-    for(const [i,{node,target}] of captured.entries.entries()){
-      local.fromArray(matrices,i*16);
-      if(target.id!==undefined){
-        node.matrix.copy(local);
-        node.matrix.decompose(node.position,node.quaternion,node.scale);
-      }else{
-        edited.add(node);
-        const attribute=node.geometry.attributes.position;
-        transformVertexPositions(attribute,target.vertices,captureVertexPositions(attribute,target.vertices),local);
-      }
-    }
-    root.updateMatrixWorld(true);
-  }
-  for(const mesh of baseline.meshes){
-    mesh.geometry.attributes.position.needsUpdate=true;
-    rebuildModelGeometry(mesh.geometry,{normals:edited.has(mesh)});
-    if(mesh.geometry.attributes.normal)mesh.geometry.attributes.normal.needsUpdate=true;
-  }
+  for(const index of (initial?baseline.meshes.keys():new Set([...previous.keys(),...edited.keys()])))
+    rebuildModelGeometry(baseline.meshes[index],{normals:edited.has(index)});
 }
