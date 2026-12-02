@@ -95,16 +95,16 @@ function pruneRenderHidden(root){
 }
 
 async function downloadLinearExr(renderer,target,settings,region){
-  const {output,left,sourceWidth,bufferPixels,strips}=
+  const {output,left,sourceWidth,strips}=
     processRenderOutput({action:'exrStrips',frame:[target.width,target.height],region});
   const space=settings.exrSpace??defaultExrSpace,{matrix,primaries}=exrSpaces[space];
   const encoder=await createExrScanlines(...output,settings.bitDepth!==32,
     primaries,space,matrix,settings.transparent===true);
-  const pixels=new Float32Array(bufferPixels*4),parts=[encoder.header];
+  const parts=[encoder.header];
   for(const {first,rows,read,top} of strips){
-    const source=pixels.subarray(0,(read?.[3]??0)*sourceWidth*4);
-    if(read)await renderer.readRenderTargetPixelsAsync(target,...read,source);
-    parts.push(encoder.strip(first,rows,source,left,top,sourceWidth));
+    const strip=encoder.strip(first,rows,sourceWidth,read?.[3]??0,left,top);
+    if(read)await renderer.readRenderTargetPixelsAsync(target,...read,strip.pixels);
+    parts.push(strip.finish());
   }
   // The isolated browser stays open until the worker collects the download.
   const anchor=document.createElement('a');

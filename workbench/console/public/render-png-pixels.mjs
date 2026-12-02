@@ -18,10 +18,9 @@ export function setPngOutputSpace(material,space){
 // texture. Packing the high and low bytes separately avoids an 8-bit canvas copy.
 export async function downloadPngScanlines(renderer,engine,settings,region,appearance){
   const {width,height,bitDepth,transparent}=settings,wide=bitDepth===16;
-  const {bufferPixels,strips}=processRenderOutput({action:'pngStrips',frame:[width,height],region});
+  const {strips}=processRenderOutput({action:'pngStrips',frame:[width,height],region});
   const quad=engine._quad,material=quad.material;
   const pack=await pngScanlinePacker();
-  const high=new Uint8Array(bufferPixels*4),low=wide?new Uint8Array(high.length):null;
   material.uniforms.map.value=completedPathTraceTarget(engine).texture;
   material.uniforms.arachneLowByte={value:false};
   material.fragmentShader=processRenderOutput({action:'pngQuantize',fragment:material.fragmentShader,wide,transparent:!!transparent});
@@ -31,16 +30,17 @@ export async function downloadPngScanlines(renderer,engine,settings,region,appea
   const gl=renderer.getContext(),deflate=new CompressionStream('deflate'),writer=deflate.writable.getWriter();
   const blob=new Response(deflate.readable).blob();
   for(const {read,bounds} of strips){
+    const strip=pack(read[2],read[3],wide,bounds,!transparent);
     renderer.setScissor(...read);
     const draw=(bytes,lowByte)=>{
       material.uniforms.arachneLowByte.value=lowByte;
       quad.render(renderer);
       gl.readPixels(...read,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
     };
-    draw(high,false);
-    if(wide)draw(low,true);
+    draw(strip.high,false);
+    if(wide)draw(strip.low,true);
     if(gl.isContextLost())throw Error('读取 PNG 时图形设备连接中断');
-    await writer.write(pack(high,low,read[2],read[3],bounds,!transparent));
+    await writer.write(strip.finish());
   }
   await writer.close();
   const anchorElement=document.createElement('a');

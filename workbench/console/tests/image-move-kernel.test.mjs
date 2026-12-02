@@ -58,14 +58,20 @@ test('Rust PNG strips preserve sample bytes, row order and render region alpha',
   for(const low of [null,lower])for(const opaque of [false,true]){
     const bytesPerPixel=low?8:4,stride=1+width*bytesPerPixel;
     for(const [left,top,right,bottom] of [[0,0,width,height],[1,2,4,6],[-1,1,3,4]]){
-      const strips=[];
+      const compressed=new CompressionStream('deflate');
+      const writer=compressed.writable.getWriter();
+      const decodedStream=compressed.readable.pipeThrough(new DecompressionStream('deflate'));
+      const result=new Response(decodedStream).arrayBuffer();
       for(let y=0;y<height;y+=2){
         const rows=Math.min(2,height-y);
         const start=(height-y-rows)*width*4,end=(height-y)*width*4;
-        strips.push(pngStrip(high.subarray(start,end),low?.subarray(start,end),width,rows,
-          [left,top-y,right,bottom-y],opaque));
+        const strip=pngStrip(width,rows,!!low,[left,top-y,right,bottom-y],opaque);
+        strip.high.set(high.subarray(start,end));
+        if(low)strip.low.set(low.subarray(start,end));
+        await writer.write(strip.finish());
       }
-      const bytes=Buffer.concat(strips);
+      await writer.close();
+      const bytes=Buffer.from(await result);
       assert.equal(bytes.length,height*stride);
       for(let y=0;y<height;y++){
         const row=bytes.subarray(y*stride,(y+1)*stride);

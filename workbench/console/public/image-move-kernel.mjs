@@ -231,28 +231,37 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const header=bytes.slice(headerAt,headerAt+length);
     return {
       header,
-      strip(first,rows,pixels,left,top,sourceWidth){
-        const sourceHeight=pixels.length/(4*sourceWidth);
-        const geometryAt=spriteAt+72,sourceAt=geometryAt+7*4,outputAt=sourceAt+pixels.byteLength;
+      strip(first,rows,sourceWidth,sourceHeight,left,top){
+        const pixelCount=sourceWidth*sourceHeight*4;
+        const geometryAt=spriteAt+72,sourceAt=geometryAt+7*4,outputAt=sourceAt+pixelCount*4;
         const length=rows*(8+width*(half?8:16)),bytes=scratch(outputAt+length);
-        if(matrix)new Float64Array(memory.buffer,spriteAt,9).set(matrix);
-        new Uint32Array(memory.buffer,geometryAt,7).set([width,first,rows,left,top,sourceWidth,sourceHeight]);
-        new Float32Array(memory.buffer,sourceAt,pixels.length).set(pixels);
-        write_exr_scanlines(sourceAt,geometryAt,matrix?spriteAt:0,half,transparent,outputAt);
-        // Blob snapshots the strip before the shared WASM scratch is reused.
-        return new Blob([bytes.subarray(outputAt,outputAt+length)]);
+        return {
+          pixels:new Float32Array(bytes.buffer,sourceAt,pixelCount),
+          finish(){
+            if(matrix)new Float64Array(bytes.buffer,spriteAt,9).set(matrix);
+            new Uint32Array(bytes.buffer,geometryAt,7).set([width,first,rows,left,top,sourceWidth,sourceHeight]);
+            write_exr_scanlines(sourceAt,geometryAt,matrix?spriteAt:0,half,transparent,outputAt);
+            // Blob snapshots the strip before the shared WASM scratch is reused.
+            return new Blob([bytes.subarray(outputAt,outputAt+length)]);
+          },
+        };
       }
     };
   }
-  function pngStrip(high,low,width,rows,bounds,opaque){
+  function pngStrip(width,rows,wide,bounds,opaque){
     const inputAt=spriteAt+4*4,length=width*rows*4;
-    const lowAt=low?inputAt+length:0,outputAt=inputAt+length*(low?2:1);
-    const end=outputAt+rows*(1+width*(low?8:4)),bytes=scratch(end);
-    new Int32Array(memory.buffer,spriteAt,4).set(bounds);
-    bytes.set(high.subarray(0,length),inputAt);
-    if(low)bytes.set(low.subarray(0,length),lowAt);
-    pack_render_png_rows(inputAt,lowAt,width,rows,spriteAt,opaque,outputAt);
-    return bytes.slice(outputAt,end);
+    const lowAt=wide?inputAt+length:0,outputAt=inputAt+length*(wide?2:1);
+    const end=outputAt+rows*(1+width*(wide?8:4)),bytes=scratch(end);
+    return {
+      high:bytes.subarray(inputAt,inputAt+length),
+      low:wide?bytes.subarray(lowAt,lowAt+length):null,
+      finish(){
+        new Int32Array(bytes.buffer,spriteAt,4).set(bounds);
+        pack_render_png_rows(inputAt,lowAt,width,rows,spriteAt,opaque,outputAt);
+        // The compression stream may still reference the bytes after write resolves.
+        return bytes.slice(outputAt,end);
+      },
+    };
   }
   function moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,overlay=false,backdrop){
     const {width,height,data}=patch;

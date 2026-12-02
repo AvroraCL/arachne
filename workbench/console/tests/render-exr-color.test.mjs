@@ -29,7 +29,9 @@ test('native EXR staging keeps exact half and float bytes and rejects bad scanli
     for(const depth of [16,32]){
       const encoder=exr(width,height,depth===16,primaries,space,matrix,true);
       const header=Buffer.from(encoder.header);
-      const bytes=Buffer.from(await new Blob([header,encoder.strip(0,height,rgba,0,0,width)]).arrayBuffer());
+      const strip=encoder.strip(0,height,width,height,0,0);
+      strip.pixels.set(rgba);
+      const bytes=Buffer.from(await new Blob([header,strip.finish()]).arrayBuffer());
       const output=path.join(dir,depth+'.exr'),fingerprint=createHash('sha256').update(bytes).digest('hex');
       await writeFile(source,bytes);
       assert.equal(exrMatches(source,width,height,depth,channels,options),true);
@@ -53,7 +55,9 @@ test('a Rust half or full float EXR retains negative light, highlights and assoc
     const buffer=new Float32Array([4,2,1,.5, -1,-1,-1,1, 1,2,3,0, .18,.18,.18,1]);
     const space='lin_ap1_scene',{matrix,primaries}=exrSpaces[space];
     const encoder=exr(2,2,type===THREE.HalfFloatType,primaries,space,matrix,true);
-    const file=await new Blob([encoder.header,encoder.strip(0,2,buffer,0,0,2)]).arrayBuffer();
+    const strip=encoder.strip(0,2,2,2,0,0);
+    strip.pixels.set(buffer);
+    const file=await new Blob([encoder.header,strip.finish()]).arrayBuffer();
     const decoded=loader().parse(file);
     assert.deepEqual([decoded.width,decoded.height],[2,2]);
     assert.ok(Math.abs(decoded.header.chromaticities.redX-.713)<1e-6);
@@ -86,8 +90,9 @@ test('Rust EXR strips match the previous encoder for placed regions and blank ro
       const parts=[encoder.header];
       for(let first=0;first<height;first+=2){
         const rows=Math.min(2,height-first),start=Math.max(top,first),end=Math.min(top+h,first+rows);
-        const pixels=source.subarray((h-end+top)*w*4,(h-start+top)*w*4);
-        parts.push(encoder.strip(first,rows,pixels,left,start,w));
+        const strip=encoder.strip(first,rows,w,Math.max(0,end-start),left,start);
+        if(end>start)strip.pixels.set(source.subarray((h-end+top)*w*4,(h-start+top)*w*4));
+        parts.push(strip.finish());
       }
       const actual=loader().parse(await new Blob(parts).arrayBuffer());
       const texture=new THREE.DataTexture(reference,width,height,THREE.RGBAFormat,THREE.FloatType);
