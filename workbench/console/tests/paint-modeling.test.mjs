@@ -6,7 +6,8 @@ import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {buildModelConnectivity,primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureModelVertexPositions,createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
-import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
+import {createViewportBounds,rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
+import {depthRangeForBounds} from '../public/viewport-depth.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -396,6 +397,38 @@ test('world mesh bounds batch preserves part order, mirrored transforms and sele
   const expectedVertices=[0,2].map(i=>new Vector3().fromBufferAttribute(attribute,i).applyMatrix4(part.matrixWorld));
   extendModelVertexBounds(selected,attribute,[0,2],part.matrixWorld);
   assert.deepEqual(selected,new Box3().setFromPoints(expectedVertices));
+});
+
+test('viewport bounds refresh only changed descendants and keep clipping identical to a full rebuild',()=>{
+  const root=new Object3D(),stage=new Object3D(),branch=new Object3D();
+  const mesh=()=>new Mesh(new BufferGeometry().setAttribute('position',new Float32BufferAttribute([0,0,0,1,1,1],3)));
+  const hinge=mesh(),cover=mesh(),remote=mesh();
+  root.add(stage,remote,new Mesh(new BufferGeometry()));
+  stage.add(hinge,branch);branch.add(cover);
+  hinge.position.set(0,0,3);
+  cover.position.set(2,0,4);
+  remote.position.set(-3,-1,-3);
+  const total=new Box3(),expected=new Box3(),viewport=createViewportBounds(root,total);
+  try{
+    function compare(changed){
+      viewport.update(changed);
+      root.updateWorldMatrix(true,true);
+      const parts=updateModelWorldBounds([hinge,cover,remote],expected,new Float64Array());
+      assert.deepEqual(total,expected);
+      const eye=new Vector3(.5,1.2,-6),forward=new Vector3(.1,-.1,1);
+      for(const orthographic of [false,true])assert.deepEqual(viewport.depth(eye,forward,orthographic,.7),
+        depthRangeForBounds(expected,eye,forward,orthographic,parts,.7));
+    }
+    compare();
+    stage.position.set(-1,-2,-2);
+    stage.scale.set(-1,.6,1.5);
+    compare([stage,branch]);
+    cover.geometry.setAttribute('position',new Float32BufferAttribute([-3,-2,0,1,1,2],3));
+    rebuildModelGeometry(cover.geometry);
+    compare([cover]);
+    stage.position.set(0,0,0);stage.scale.set(1,1,1);
+    compare([stage]);
+  }finally{viewport.dispose();}
 });
 
 test('Rust camera fitting keeps every world box corner inside wide and narrow viewports',()=>{

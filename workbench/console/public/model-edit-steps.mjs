@@ -1,7 +1,7 @@
 import {Box3,BufferAttribute,Matrix4,Sphere} from 'three';
 import {transformViewportVertices,writeViewportVertices} from './image-move-kernel.mjs';
 import {modelAttributeFormat,modelAttributeWidths} from './model-attribute.mjs';
-import {applyLocalModelFrames,calculateModelGeometry,modelWorldBoundsGeometry,prepareLocalModelFrames} from './uv-selection-geometry.mjs';
+import {applyLocalModelFrames,calculateModelGeometry,modelWorldBoundsGeometry,openViewportWorldBounds,prepareLocalModelFrames} from './uv-selection-geometry.mjs';
 export {captureModelVertexPositions as captureVertexPositions} from './uv-selection-geometry.mjs';
 
 const identity=new Matrix4();
@@ -47,18 +47,45 @@ export function rebuildModelGeometry(geometry,{normals=false,bounds=true,sphere=
   output.needsUpdate=true;
 }
 
+function localModelBounds(object){
+  const owner='boundingBox' in object?object:object.geometry;
+  if(!owner.boundingBox){
+    if(owner===object)owner.computeBoundingBox();
+    else rebuildModelGeometry(owner,{sphere:false});
+  }
+  return owner.boundingBox;
+}
+
 export function updateModelWorldBounds(objects,bounds,previousParts){
   const parts=[];
-  for(const object of objects){
-    if(!object.geometry)continue;
-    const owner='boundingBox' in object?object:object.geometry;
-    if(!owner.boundingBox){
-      if(owner===object)owner.computeBoundingBox();
-      else rebuildModelGeometry(owner,{sphere:false});
-    }
-    parts.push({local:owner.boundingBox,matrix:object.matrixWorld});
-  }
+  for(const object of objects)
+    if(object.geometry)parts.push({local:localModelBounds(object),matrix:object.matrixWorld});
   return modelWorldBoundsGeometry(parts,bounds,previousParts);
+}
+
+export function createViewportBounds(root,bounds){
+  const meshes=[],indices=new Map();
+  root.traverse(node=>{
+    if(node.isMesh){indices.set(node,meshes.length);meshes.push(node);}
+  });
+  const state=openViewportWorldBounds(meshes.length);
+  return {
+    update(changed){
+      let selected=meshes;
+      if(changed){
+        const affected=new Set();
+        for(const node of changed){
+          node.updateWorldMatrix(true,true);
+          node.traverse(part=>{if(indices.has(part))affected.add(part);});
+        }
+        selected=[...affected];
+      }else root.updateWorldMatrix(true,true);
+      state.update(selected.map(node=>({
+        index:indices.get(node),local:localModelBounds(node),matrix:node.matrixWorld
+      })),bounds);
+    },
+    depth:state.depth,dispose:state.dispose
+  };
 }
 
 function setVertexPositions(attribute,vertices,positions){

@@ -610,7 +610,7 @@ export function createPaintModeling(report, project = {}) {
 
   function capture(targets) {
     root.updateMatrixWorld(true);
-    return captureModelFrames(targets.map(target => {
+    const captured=captureModelFrames(targets.map(target => {
       if (target.id !== undefined) {
         const node = objects.get(target.id);
         return {node,world:node.matrixWorld,basis:node.parent?.matrixWorld};
@@ -620,6 +620,8 @@ export function createPaintModeling(report, project = {}) {
       return {mesh,geometry,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld,basis:mesh.matrixWorld,
         vertices:target.vertices,start:captureVertexPositions(position,target.vertices)};
     }));
+    captured.boundsRoots=captured.entries.map(({node,mesh})=>node??mesh);
+    return captured;
   }
 
   function apply(captured, delta, finish = false, normals = true) {
@@ -643,7 +645,7 @@ export function createPaintModeling(report, project = {}) {
         else geometry.boundingBox.getBoundingSphere(geometry.boundingSphere ||= new THREE.Sphere());
       }
     }
-    root.updateMatrixWorld(true);
+    context.updateModelBounds(captured.boundsRoots);
   }
 
   function replay() {
@@ -657,7 +659,6 @@ export function createPaintModeling(report, project = {}) {
     for(const mesh of privateMeshes)releaseMeshGeometry(mesh);
     replayModelVertices(undo,vertices,index=>editMeshGeometry(meshes[index]).attributes.position);
     for(const mesh of privateMeshes)rebuildModelGeometry(mesh.geometry,{normals:true});
-    root.updateMatrixWorld(true);
     context.updateModelBounds();
     updateSelection();
   }
@@ -775,7 +776,7 @@ export function createPaintModeling(report, project = {}) {
     applyVertexPositions(step.targets);
     const task=saveDraft([...undo,step],[],false);
     trackOperation(task);
-    context.updateModelBounds();updateSelection();
+    context.updateModelBounds(step.targets.map(({mesh})=>meshes[mesh]));updateSelection();
     if (!await task) throw Error(error||'平滑修改未保存');
   }
 
@@ -795,7 +796,6 @@ export function createPaintModeling(report, project = {}) {
     gesture.moved ||= delta.elements.some((n,i)=>Math.abs(n-identity.elements[i])>1e-7);
     gesture.delta = delta;
     apply(gesture.captured,delta);
-    context.updateModelBounds();
     updateHelpers();
     updateSelectionOverlay();
     context.request();
@@ -819,7 +819,6 @@ export function createPaintModeling(report, project = {}) {
       replay();
       return;
     }
-    context.updateModelBounds();
     updateSelection();
   }
 
@@ -827,7 +826,7 @@ export function createPaintModeling(report, project = {}) {
     if(!gesture?.keyboard)return;
     if(gesture.frame!=null){cancelAnimationFrame(gesture.frame);gesture.frame=null;}
     const session=gesture.keyboard,delta=session.result(),state=session.describe();
-    if(delta){gesture.delta=delta;apply(gesture.captured,delta);context.updateModelBounds();updateHelpers();updateSelectionOverlay();}
+    if(delta){gesture.delta=delta;apply(gesture.captured,delta);updateHelpers();updateSelectionOverlay();}
     const key=[state.orientation,state.axis,state.exclude].join(':');
     if(gesture.guideKey!==key){
       for(const guide of gesture.guides){guide.removeFromParent();guide.geometry.dispose();guide.material.dispose();}
@@ -916,7 +915,7 @@ export function createPaintModeling(report, project = {}) {
     const delta=numericModelDelta(kind,values,objectOriginCenter([node]),modelOrientation(node,space));
     if(!delta.elements.some((value,i)=>Math.abs(value-identity.elements[i])>1e-7))return true;
     const targets=[{id}];apply(capture(targets),delta,true);
-    const task=recordTransform(targets,delta);context.updateModelBounds();updateSelection();
+    const task=recordTransform(targets,delta);updateSelection();
     if(!await task)throw Error(error||'建模修改未保存');return true;
   }
 
@@ -927,7 +926,6 @@ export function createPaintModeling(report, project = {}) {
     const targets = selectionTargets();
     apply(capture(targets),delta,true);
     recordTransform(targets,delta);
-    context.updateModelBounds();
     updateSelection();
     return true;
   }

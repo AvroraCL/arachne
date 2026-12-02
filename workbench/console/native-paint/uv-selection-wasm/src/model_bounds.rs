@@ -1,6 +1,7 @@
 //! Local mesh bounds used by modeling, picking and material preview.
 
 use super::model_gesture::{normalize, project_columns};
+use super::model_selection::depth_for_parts;
 use crate::{
     mesh_vectors::{cross, difference, dot, Point},
     model_matrix::Matrix,
@@ -61,6 +62,77 @@ pub struct WorldPart {
 
 fn is_empty([low, high]: Bounds) -> bool {
     (0..3).any(|axis| high[axis] < low[axis])
+}
+
+fn project_part(part: &WorldPart) -> Bounds {
+    let mut bounds = empty();
+    if is_empty(part.local) {
+        return bounds;
+    }
+    let [low, high] = part.local;
+    for x in [low[0], high[0]] {
+        for y in [low[1], high[1]] {
+            for z in [low[2], high[2]] {
+                expand(&mut bounds, project_columns([x, y, z], &part.matrix));
+            }
+        }
+    }
+    bounds
+}
+
+pub struct CachedWorldBounds {
+    parts: Vec<Bounds>,
+    total: Bounds,
+}
+
+#[no_mangle]
+pub extern "C" fn open_cached_world_bounds(count: usize) -> Box<CachedWorldBounds> {
+    Box::new(CachedWorldBounds { parts: vec![empty(); count], total: empty() })
+}
+
+#[no_mangle]
+pub extern "C" fn close_cached_world_bounds(_state: Box<CachedWorldBounds>) {}
+
+/// # Safety
+/// Rows and parts have count initialized entries and are disjoint from state
+/// and output. Row indices correspond to the viewport's indexed meshes.
+#[no_mangle]
+pub unsafe extern "C" fn update_cached_world_bounds(
+    state: &mut CachedWorldBounds,
+    rows: *const u32,
+    parts: *const WorldPart,
+    count: usize,
+    output: &mut Bounds,
+) {
+    let (rows, parts) = unsafe { (from_raw_parts(rows, count), from_raw_parts(parts, count)) };
+    for (&row, part) in rows.iter().zip(parts) {
+        state.parts[row as usize] = project_part(part);
+    }
+    state.total = empty();
+    for &part in &state.parts {
+        if !is_empty(part) {
+            expand(&mut state.total, part[0]);
+            expand(&mut state.total, part[1]);
+        }
+    }
+    *output = state.total;
+}
+
+#[no_mangle]
+pub extern "C" fn cached_world_depth(
+    state: &CachedWorldBounds,
+    pose: &[Point; 2],
+    output: &mut [f64; 2],
+    orthographic: bool,
+    corner_cosine: f64,
+) -> bool {
+    let [eye, forward] = *pose;
+    let parts = state.parts.iter().copied().filter(|part| !is_empty(*part));
+    let Some(range) = depth_for_parts(state.total, eye, forward, parts, orthographic, corner_cosine) else {
+        return false;
+    };
+    *output = range;
+    true
 }
 
 #[no_mangle]
@@ -124,17 +196,9 @@ pub unsafe extern "C" fn world_model_bounds(
     *total = empty();
     let mut visible_parts = 0;
     for part in parts {
-        if is_empty(part.local) {
+        let bounds = project_part(part);
+        if is_empty(bounds) {
             continue;
-        }
-        let [low, high] = part.local;
-        let mut bounds = empty();
-        for x in [low[0], high[0]] {
-            for y in [low[1], high[1]] {
-                for z in [low[2], high[2]] {
-                    expand(&mut bounds, project_columns([x, y, z], &part.matrix));
-                }
-            }
         }
         expand(total, bounds[0]);
         expand(total, bounds[1]);

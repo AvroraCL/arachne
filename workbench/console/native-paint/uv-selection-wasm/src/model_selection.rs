@@ -105,25 +105,40 @@ pub unsafe extern "C" fn model_depth_range(
     orthographic: bool,
     corner_cosine: f64,
 ) -> bool {
-    let [min, max] = view.bounds;
+    let parts = if part_count == 0 { &[] } else { unsafe { from_raw_parts(part_bounds, part_count) } };
+    let Some(range) = depth_for_parts(view.bounds, view.eye, view.forward, parts.iter().copied(), orthographic, corner_cosine) else {
+        return false;
+    };
+    *output = range;
+    true
+}
+
+pub(super) fn depth_for_parts(
+    [min, max]: [Point; 2],
+    eye: Point,
+    forward: Point,
+    parts: impl Iterator<Item = [Point; 2]>,
+    orthographic: bool,
+    corner_cosine: f64,
+) -> Option<[f64; 2]> {
     if (0..3).any(|axis| min[axis] > max[axis])
-        || [min, max, view.eye, view.forward]
+        || [min, max, eye, forward]
             .iter()
             .flatten()
             .any(|v| !v.is_finite())
     {
-        return false;
+        return None;
     }
-    let magnitude = length(view.forward);
+    let magnitude = length(forward);
     if magnitude < f64::EPSILON {
-        return false;
+        return None;
     }
-    let direction = view.forward.map(|value| value / magnitude);
+    let direction = forward.map(|value| value / magnitude);
     let (mut nearest, mut farthest) = (f64::INFINITY, f64::NEG_INFINITY);
     for x in [min[0], max[0]] {
         for y in [min[1], max[1]] {
             for z in [min[2], max[2]] {
-                let depth = dot(difference([x, y, z], view.eye), direction);
+                let depth = dot(difference([x, y, z], eye), direction);
                 nearest = nearest.min(depth);
                 farthest = farthest.max(depth);
             }
@@ -133,14 +148,14 @@ pub unsafe extern "C" fn model_depth_range(
     let margin = (scale * 0.01).max((farthest - nearest) * 0.05);
     let floor = if orthographic { 0.0 } else { scale * 1e-5 };
     let mut near = floor.max(nearest - margin);
-    if !orthographic && corner_cosine > 0.0 && part_count != 0 && farthest > 0.0 {
+    let mut parts = parts.peekable();
+    if !orthographic && corner_cosine > 0.0 && farthest > 0.0 && parts.peek().is_some() {
         // A containing box underestimates the distance to nearby geometry.
         // The diagonal FOV bounds each visible ray's forward component.
-        let parts = unsafe { from_raw_parts(part_bounds, part_count) };
         let mut closest = f64::INFINITY;
-        for &[min, max] in parts {
+        for [min, max] in parts {
             let delta: Point =
-                std::array::from_fn(|i| 0.0f64.max(min[i] - view.eye[i]).max(view.eye[i] - max[i]));
+                std::array::from_fn(|i| 0.0f64.max(min[i] - eye[i]).max(eye[i] - max[i]));
             closest = closest.min(dot(delta, delta));
             if closest == 0.0 {
                 break;
@@ -148,8 +163,7 @@ pub unsafe extern "C" fn model_depth_range(
         }
         near = near.max(0.25 * corner_cosine * closest.sqrt());
     }
-    *output = [near, (near + scale * 0.001).max(farthest + margin)];
-    true
+    Some([near, (near + scale * 0.001).max(farthest + margin)])
 }
 
 type Screen = [f64; 2];

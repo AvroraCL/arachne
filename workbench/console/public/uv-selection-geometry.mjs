@@ -703,6 +703,33 @@ export function modelWorldBoundsGeometry(parts,bounds,previousParts){
   return result;
 }
 
+export function openViewportWorldBounds(count){
+  requireKernel();
+  const handle=kernel.open_cached_world_bounds(count);
+  return {
+    update(parts,bounds){
+      const first=6,partSize=22,rowsAt=first+partSize*parts.length;
+      const data=coordinates(rowsAt+Math.ceil(parts.length/2)),pointer=coordinatePointer;
+      const rows=new Uint32Array(data.buffer,pointer+rowsAt*8,parts.length);
+      for(const [entry,{index,local,matrix}] of parts.entries()){
+        const offset=first+entry*partSize;
+        rows[entry]=index;
+        local.min.toArray(data,offset);local.max.toArray(data,offset+3);
+        data.set(matrix.elements,offset+6);
+      }
+      kernel.update_cached_world_bounds(handle,pointer+rowsAt*8,pointer+first*8,parts.length,pointer);
+      bounds.min.fromArray(data);bounds.max.fromArray(data,3);
+    },
+    depth(eye,forward,orthographic,cornerCosine){
+      const data=coordinates(8),pointer=coordinatePointer;
+      eye.toArray(data);forward.toArray(data,3);
+      return kernel.cached_world_depth(handle,pointer,pointer+48,orthographic,cornerCosine)
+        ?{near:data[6],far:data[7]}:null;
+    },
+    dispose(){kernel.close_cached_world_bounds(handle);}
+  };
+}
+
 export function fitModelBoundsGeometry(bounds,direction,up,width,height,fov){
   const data=coordinates(19),pointer=coordinatePointer;
   bounds.min.toArray(data,7);bounds.max.toArray(data,10);
