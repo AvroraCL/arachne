@@ -46,6 +46,14 @@ try{
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false));
   const model=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'内置渲染验收'},201);
   const route='/api/projects/'+model.id;
+  const modelFile=path.join(data,'projects',model.id,'project.json');
+  const persisted=JSON.parse(await fs.readFile(modelFile,'utf8'));
+  persisted.paint.renderPreset={
+    version:1,framing:'auto',width:160,height:128,samples:2,denoise:false,adaptive:true,noiseThreshold:.02,
+    maxBounces:7,transparent:false,fileFormat:'PNG',bitDepth:8,renderPasses:['depth']
+  };
+  const stored=JSON.stringify(persisted);
+  await fs.writeFile(modelFile,stored);
   const id='legacy-compatibility';
   const folder=path.join(data,'projects',id),original=path.join(folder,'原模型.BLEND');
   const fileData=Buffer.from('Legacy project format fixture');
@@ -100,8 +108,14 @@ try{
   assert.equal(bakedViewport.textureRevision,model.revision);
   assert.equal(bakedViewport.textureUrl,baked.colorUrl);
   assert.equal(bakedViewport.textureCurrent,true);
-  const rendered=await job('render',{settings:{width:160,height:128,samples:2,device:'cpu'}});
+  const rejected=await api(route+'/paint/render',{revision:model.revision,requestId:randomUUID(),
+    settings:{renderPasses:['depth']}},400);
+  assert.match(rejected.error,/内置出图不支持旧渲染设置：renderPasses/);
+  const rendered=await job('render',{useProjectPreset:true,settings:{device:'cpu'}});
   assert.equal(rendered.render.engine,'PATH_TRACING');
+  assert.equal(rendered.paintSettings.maxBounces,7);
+  assert.equal(rendered.paintSettings.renderPasses,undefined);
+  assert.equal(await fs.readFile(modelFile,'utf8'),stored);
   assert.equal(rendered.reusedPaintBake?.jobId,baked.id);
   const response=await fetch(origin+rendered.renderUrl);
   assert.equal(response.status,200);

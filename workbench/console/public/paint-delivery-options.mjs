@@ -9,7 +9,7 @@ export const {sizes:deliverySizes,quality:deliveryQuality,bookmarkLimit:renderBo
 function wireFields(value){
   if(!value||typeof value!=='object'||Array.isArray(value))return value??null;
   return Object.fromEntries(Object.entries(value).map(([key,entry])=>{
-    if(entry===undefined)return [key,key==='lightPaths'?null:key==='renderPasses'?[]:{}];
+    if(entry===undefined)return [key,{}];
     return [key,typeof entry==='number'&&!Number.isFinite(entry)?{}:entry];
   }));
 }

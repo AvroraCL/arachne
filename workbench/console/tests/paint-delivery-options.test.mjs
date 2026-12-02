@@ -11,17 +11,16 @@ import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
-import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
+import {pathTraceOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
 import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';
 import {checkRenderOptics,matchesRenderOptics,renderOpticsDefaults} from '../public/render-optics.mjs';
 import {checkRenderAppearance,displayParameters,matchesRenderAppearance,renderAppearanceDefaults} from '../public/render-appearance.mjs';
-import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
 import {planRenderTextures,processMaterialDelivery,processPathTraceDelivery} from '../public/uv-selection-geometry.mjs';
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
-const advancedDefaults={device:'auto',adaptive:true,noiseThreshold:.01,maxBounces:12,transparent:false};
+const advancedDefaults={device:'auto',maxBounces:12,transparent:false};
 test('render project edits preserve related settings across undo, redo and reopening',async t=>{
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
   const data=await mkdtemp(path.join(os.tmpdir(),'arachne-render-project-'));
@@ -369,22 +368,22 @@ test('invalid persisted render preferences use supported defaults',()=>{
   assert.deepEqual(normalizeDeliveryOptions(null),{framing:'auto',size:'960x720',quality:'standard'});
   assert.deepEqual(normalizeDeliveryOptions({framing:'source',size:'4096x4096',quality:999}),normalizeDeliveryOptions({}));
   assert.deepEqual(captureDeliverySettings({framing:'auto',size:'1080x1440',quality:'fast'},camera),
-    {width:1080,height:1440,samples:16,textureJobId:null,...advancedDefaults,camera:null});
+    {width:1080,height:1440,samples:16,...advancedDefaults,camera:null});
 });
 test('approved viewport camera is copied and never selects an old texture job',()=>{
   const view=structuredClone(camera),settings=captureDeliverySettings({framing:'viewport',quality:'high'},view);
   view.eye[0]=99;
-  assert.equal(settings.camera.eye[0],12);assert.equal(settings.samples,128);assert.equal(settings.textureJobId,null);
+  assert.equal(settings.camera.eye[0],12);assert.equal(settings.samples,128);assert.equal(settings.textureJobId,undefined);
   assert.throws(()=>captureDeliverySettings({framing:'viewport'}),/三维视口/);
 });
 test('render editor custom values round-trip into the frozen delivery settings',()=>{
-  const changed=updateDeliveryOptions({},{width:1024,height:800,samples:24,denoise:false,framing:'viewport'});
-  assert.deepEqual(deliveryEditorValues(changed),{framing:'viewport',width:1024,height:800,samples:24,denoise:false,fileFormat:'PNG',bitDepth:null,...advancedDefaults});
+  const changed=updateDeliveryOptions({},{width:1024,height:800,samples:24,framing:'viewport'});
+  assert.deepEqual(deliveryEditorValues(changed),{framing:'viewport',width:1024,height:800,samples:24,fileFormat:'PNG',bitDepth:null,...advancedDefaults});
   assert.deepEqual(normalizeDeliveryOptions(JSON.parse(JSON.stringify(changed))),changed);
-  assert.deepEqual(captureDeliverySettings(changed,camera),{width:1024,height:800,samples:24,textureJobId:null,denoise:false,...advancedDefaults,camera});
-  const preset=updateDeliveryOptions(changed,{width:1920,height:1080,samples:64,denoise:true});
-  assert.equal(preset.size,'1920x1080');assert.equal(preset.quality,'standard');assert.equal(preset.denoise,undefined);
-  for(const patch of [{width:127},{height:4097},{samples:1.5},{bitDepth:'16'},{denoise:'no'},{framing:'other'}])assert.throws(()=>updateDeliveryOptions(changed,patch));
+  assert.deepEqual(captureDeliverySettings(changed,camera),{width:1024,height:800,samples:24,...advancedDefaults,camera});
+  const preset=updateDeliveryOptions(changed,{width:1920,height:1080,samples:64});
+  assert.equal(preset.size,'1920x1080');assert.equal(preset.quality,'standard');
+  for(const patch of [{width:127},{height:4097},{samples:1.5},{bitDepth:'16'},{framing:'other'}])assert.throws(()=>updateDeliveryOptions(changed,patch));
   assert.equal(normalizeDeliveryOptions({size:'custom',width:0,height:100}).size,'960x720');
 });
 test('4K output and 16-bit PNG are frozen with high sample counts without affecting UV resolution',()=>{
@@ -394,25 +393,25 @@ test('4K output and 16-bit PNG are frozen with high sample counts without affect
   assert.deepEqual([output.width,output.height,output.samples,output.bitDepth],[3840,2160,2048,16]);
   assert.equal(captureDeliverySettings(updateDeliveryOptions(preferences,{bitDepth:null})).bitDepth,undefined);
 });
-test('Cycles settings persist and are frozen together; invalid values are rejected',()=>{
-  const patch={device:'cpu',adaptive:false,noiseThreshold:.035,maxBounces:5,transparent:true};
+test('Native output settings persist and are frozen together; invalid values are rejected',()=>{
+  const patch={device:'cpu',maxBounces:5,transparent:true};
   const stored=updateDeliveryOptions({},patch);
   assert.deepEqual(normalizeDeliveryOptions(JSON.parse(JSON.stringify(stored))),stored);
   const output=captureDeliverySettings(stored,null);
   for(const [key,value] of Object.entries(patch))assert.equal(output[key],value);
   const reset=updateDeliveryOptions(stored,advancedDefaults);
   for(const key of Object.keys(advancedDefaults))assert.equal(reset[key],undefined);
-  for(const bad of [{device:'metal'},{adaptive:'false'},{noiseThreshold:-.01},{noiseThreshold:NaN},{noiseThreshold:1.1},{maxBounces:65},{maxBounces:1.2},{transparent:'true'}])assert.throws(()=>updateDeliveryOptions(stored,bad));
+  for(const bad of [{device:'metal'},{maxBounces:65},{maxBounces:1.2},{transparent:'true'}])assert.throws(()=>updateDeliveryOptions(stored,bad));
 });
 test('OpenEXR precision defaults and invalid format/depth combinations agree across clients',()=>{
   const half=updateDeliveryOptions({bitDepth:8},{fileFormat:'OPEN_EXR'});
   assert.equal(captureDeliverySettings(half).bitDepth,16);
-  assert.equal(cyclesOptions({fileFormat:'OPEN_EXR'}).bitDepth,16);
+  assert.equal(pathTraceOptions({fileFormat:'OPEN_EXR'}).bitDepth,16);
   const full=updateDeliveryOptions(half,{bitDepth:32});
-  assert.deepEqual(cyclesOptions(captureDeliverySettings(full)),captureDeliverySettings(full));
+  assert.deepEqual(pathTraceOptions(captureDeliverySettings(full)),captureDeliverySettings(full));
   assert.equal(captureDeliverySettings(updateDeliveryOptions(full,{fileFormat:'PNG'})).bitDepth,undefined);
   for(const patch of [{fileFormat:'JPEG'},{fileFormat:'PNG',bitDepth:32},{fileFormat:'OPEN_EXR',bitDepth:8}]){
-    assert.throws(()=>cyclesOptions(patch));
+    assert.throws(()=>pathTraceOptions(patch));
     assert.throws(()=>updateDeliveryOptions({},patch));
   }
 });
@@ -441,44 +440,36 @@ test('saved output settings keep local devices and unsaved edits independent per
   state.reset(a);
   assert.equal(deliveryEditorValues(state.read(a)).width,1920);
   assert.deepEqual(resolvePaintRenderSettings(a.paint,{useProjectPreset:true,settings:{device:'cpu'}}),
-    cyclesOptions({...captureDeliverySettings(state.read(a),null,camera),device:'cpu'}));
+    pathTraceOptions({...captureDeliverySettings(state.read(a),null,camera),device:'cpu'}));
   assert.throws(()=>resolvePaintRenderSettings(a.paint,{useProjectPreset:true,settings:{width:200}}),/本机渲染设备/);
   assert.throws(()=>checkRenderPreset({...preset,device:'gpu'}));
   assert.throws(()=>captureRenderPreset({framing:'viewport'}),/工程相机/);
 });
-test('render passes remain independent of image format and bound full-resolution memory',()=>{
-  const prefs=updateDeliveryOptions({},{width:3840,height:2160,renderPasses:['normal','depth']});
-  const preset=captureRenderPreset(prefs);
-  assert.deepEqual(preset.renderPasses,['depth','normal']);
-  assert.equal(preset.fileFormat,'PNG');
-  assert.deepEqual(checkRenderPreset(preset),preset);
-  assert.deepEqual(cyclesOptions(captureDeliverySettings(prefs)).renderPasses,['depth','normal']);
-  assert.equal(cyclesOptions({renderPasses:[]}).renderPasses,undefined);
-  for(const patch of [{renderPasses:['depth','depth']},{renderPasses:['x']},
-    {width:4096,height:4096,renderPasses:['depth','normal','ao','specular','environment']}]){
-    assert.throws(()=>updateDeliveryOptions({},patch));
-    assert.throws(()=>cyclesOptions(patch));
-  }
-});
-test('version-one presets retain active color metadata and explicit settings clears',()=>{
+test('old presets retain applicable settings and reopen with the native output contract',()=>{
   const local=updateDeliveryOptions({},{
-    fileFormat:'OPEN_EXR',bitDepth:32,exrSpace:'lin_ap1_scene',pngSpace:'display-p3',
-    lightPaths:cyclesLightPathDefaults,renderPasses:['normal','depth'],device:'gpu'
+    width:1536,height:768,samples:32,fileFormat:'OPEN_EXR',bitDepth:32,
+    exrSpace:'lin_ap1_scene',pngSpace:'display-p3',device:'gpu'
   });
   const preset=JSON.parse(JSON.stringify(captureRenderPreset(local)));
-  assert.deepEqual(checkRenderPreset(preset),preset);
+  const obsolete={denoise:false,adaptive:true,noiseThreshold:.03,lightPaths:{},renderPasses:['normal','depth']};
+  const legacy={...preset,...obsolete,version:1};
+  assert.equal(preset.version,2);
+  assert.deepEqual(checkRenderPreset(legacy),preset);
+  assert.equal(legacy.renderPasses.length,2);
   assert.equal(preset.pngSpace,undefined);
-  const restored=renderPresetPreferences(preset,'cpu');
-  assert.equal(captureDeliverySettings(restored).device,'cpu');
-  assert.deepEqual(captureDeliverySettings(restored).renderPasses,['depth','normal']);
-  const png=updateDeliveryOptions(local,{fileFormat:'PNG',lightPaths:undefined,renderPasses:undefined});
+  const restored=renderPresetPreferences(legacy,'cpu');
+  const settings=resolvePaintRenderSettings({renderPreset:legacy},{useProjectPreset:true,settings:{device:'cpu'}});
+  assert.deepEqual(settings,pathTraceOptions(captureDeliverySettings(restored)));
+  assert.deepEqual([settings.width,settings.samples,settings.bitDepth,settings.exrSpace,settings.device],
+    [1536,32,32,'lin_ap1_scene','cpu']);
+  for(const key of Object.keys(obsolete))assert.equal(Object.hasOwn(settings,key),false);
+  const png=updateDeliveryOptions(local,{fileFormat:'PNG'});
   assert.equal(captureDeliverySettings(png).pngSpace,'display-p3');
   assert.equal(captureDeliverySettings(png).bitDepth,undefined);
-  assert.equal(png.lightPaths,undefined);
-  assert.equal(png.renderPasses,undefined);
   assert.throws(()=>updateDeliveryOptions(png,{bitDepth:NaN}),/有效的渲染设置/);
   assert.throws(()=>checkRenderPreset({...preset,unknown:undefined}),/预设无效/);
 });
+
 test('camera changes invalidate a reviewed view while numerical jitter does not',()=>{
   const same=structuredClone(camera);same.eye[0]+=1e-8;
   assert.equal(sameDeliveryCamera(camera,same),true);
@@ -507,7 +498,7 @@ test('EXR primaries survive project presets and distinguish otherwise identical 
   assert.equal(pendingRenderFor([pending],2,{...rendered,exrSpace:'lin_ap0_scene'}),undefined);
   assert.equal(pendingRenderFor([pending],2,rendered),pending);
   assert.equal(captureDeliverySettings(updateDeliveryOptions(options,{fileFormat:'PNG'}),null,null).exrSpace,undefined);
-  assert.throws(()=>cyclesOptions({fileFormat:'PNG',exrSpace:'lin_ap1_scene'}),/颜色空间/);
+  assert.throws(()=>pathTraceOptions({fileFormat:'PNG',exrSpace:'lin_ap1_scene'}),/颜色空间/);
   assert.throws(()=>updateDeliveryOptions(options,{exrSpace:'unknown'}),/颜色空间/);
 });
 
@@ -516,16 +507,15 @@ test('P3 PNG settings survive presets and distinguish queued renders from sRGB a
   const preset=captureRenderPreset(p3);
   const settings=captureDeliverySettings(renderPresetPreferences(preset),null);
   assert.equal(settings.pngSpace,'display-p3');
-  assert.equal(cyclesOptions(settings).pngSpace,'display-p3');
+  assert.equal(pathTraceOptions(settings).pngSpace,'display-p3');
   const job={id:'p3',type:'paint-render',status:'queued',revision:5,paintSettings:settings};
   assert.equal(pendingRenderFor([job],5,settings),job);
   assert.equal(pendingRenderFor([job],5,{...settings,pngSpace:undefined}),undefined);
   assert.equal(captureDeliverySettings(updateDeliveryOptions(p3,{fileFormat:'OPEN_EXR'}),null).pngSpace,undefined);
-  assert.throws(()=>cyclesOptions({fileFormat:'OPEN_EXR',pngSpace:'display-p3'}),/PNG 输出颜色空间/);
+  assert.throws(()=>pathTraceOptions({fileFormat:'OPEN_EXR',pngSpace:'display-p3'}),/PNG 输出颜色空间/);
 });
 
 test('16-bit PNG keeps its precision and target primaries across project preferences',async()=>{
-  const {pathTraceOptions}=await import('../path-trace-render.mjs');
   for(const pngSpace of ['display-p3','rec2020','adobe-rgb','prophoto-rgb','rec709','rec709-g24']){
     const options=updateDeliveryOptions({},{fileFormat:'PNG',bitDepth:16,pngSpace});
     const saved=captureRenderPreset(options);

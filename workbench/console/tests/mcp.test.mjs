@@ -34,6 +34,12 @@ test('native MCP keeps stdio negotiation, tool schemas and read-only permissions
   assert.deepEqual(render.pngSpace.enum,Object.keys(renderPngSpaces));
   assert.deepEqual(render.exrSpace.enum,Object.keys(exrSpaces));
   assert.equal(render.samples.maximum,cyclesLimits.maxSamples);
+  const batch=tools.find(({name})=>name==='paint_render_batch').inputSchema.properties.settings.properties;
+  const preset=tools.find(({name})=>name==='paint_edit').inputSchema.properties.operations.items.properties.preset;
+  assert.equal(preset.properties.version.const,2);
+  for(const field of ['denoise','adaptive','noiseThreshold','lightPaths','renderPasses']){
+    assert.equal(Object.hasOwn(render,field)||Object.hasOwn(batch,field)||Object.hasOwn(preset.properties,field),false);
+  }
   assert.equal(replies[3].result.isError,true);
   assert.match(replies[3].result.content[0].text,/只读/);
   assert.deepEqual(JSON.parse(replies[4].result.content[0].text),{version:1,material:'f_16xl',nodeTypes,brushNodeTypes});

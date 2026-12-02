@@ -1,7 +1,6 @@
-//! Normalize local render preferences and freeze portable version-one presets.
+//! Normalize local render preferences and freeze portable render presets.
 
-use super::render_options::{render_passes, Catalog};
-use crate::cycles_light_paths;
+use super::render_options::{path_trace, Catalog, RETIRED_RENDER_FIELDS};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -21,22 +20,18 @@ const SIZES: [(&str, [u32; 2]); 6] = [
 const QUALITY: [(&str, u32); 3] = [("fast", 16), ("standard", 64), ("high", 128)];
 const FRAMING: [&str; 3] = ["auto", "viewport", "saved"];
 const DEVICES: [&str; 3] = ["auto", "cpu", "gpu"];
-const NOISE_DEFAULT: f64 = 0.01;
 const BOUNCES_DEFAULT: u32 = 12;
-const PRESET_FIELDS: [&str; 11] = [
+const PRESET_FIELDS: [&str; 8] = [
     "framing",
     "width",
     "height",
     "samples",
-    "denoise",
-    "adaptive",
-    "noiseThreshold",
     "maxBounces",
     "transparent",
     "fileFormat",
     "bitDepth",
 ];
-const OPTIONAL: [&str; 4] = ["pngSpace", "exrSpace", "lightPaths", "renderPasses"];
+const OPTIONAL: [&str; 2] = ["pngSpace", "exrSpace"];
 
 struct Normalized {
     fields: Object,
@@ -69,10 +64,6 @@ fn dimensions(raw: &Value, catalog: &Catalog) -> Option<[u32; 2]> {
 
 fn samples(raw: &Value, catalog: &Catalog) -> Option<u32> {
     integer(&raw["samples"], 1.0, catalog.limits.max_samples)
-}
-
-fn threshold(value: &Value) -> Option<f64> {
-    value.as_f64().filter(|n| (0.0..=1.0).contains(n))
 }
 
 fn depth_allowed(value: &Value, depths: &[f64]) -> bool {
@@ -120,32 +111,14 @@ fn normalize(raw: &Value, catalog: &Catalog) -> Normalized {
     if custom_quality.is_some() {
         result.insert("samples".into(), json!(samples));
     }
-    if raw["denoise"] == false {
-        result.insert("denoise".into(), json!(false));
-    }
     if text_in(&raw["device"], &DEVICES[1..]) {
         result.insert("device".into(), raw["device"].clone());
-    }
-    if raw["adaptive"] == false {
-        result.insert("adaptive".into(), json!(false));
-    }
-    if let Some(n) = threshold(&raw["noiseThreshold"]).filter(|n| *n != NOISE_DEFAULT) {
-        result.insert("noiseThreshold".into(), json!(n));
     }
     if let Some(n) = integer(&raw["maxBounces"], 0.0, 64.0).filter(|n| *n != BOUNCES_DEFAULT) {
         result.insert("maxBounces".into(), json!(n));
     }
     if raw["transparent"] == true {
         result.insert("transparent".into(), json!(true));
-    }
-    // Old persisted preferences may contain fields from an invalid or oversized option.
-    if let Ok(paths) = cycles_light_paths::checked(&raw["lightPaths"]) {
-        result.insert("lightPaths".into(), Value::Object(paths));
-    }
-    if let Ok(passes) = render_passes(&raw["renderPasses"], f64::from(width), f64::from(height)) {
-        if !passes.is_empty() {
-            result.insert("renderPasses".into(), json!(passes));
-        }
     }
     if exr {
         result.insert("fileFormat".into(), json!(format));
@@ -193,13 +166,7 @@ fn editor_values(raw: &Value, catalog: &Catalog) -> Object {
         ("width".into(), json!(width)),
         ("height".into(), json!(height)),
         ("samples".into(), json!(samples)),
-        ("denoise".into(), default("denoise", json!(true))),
         ("device".into(), default("device", json!("auto"))),
-        ("adaptive".into(), default("adaptive", json!(true))),
-        (
-            "noiseThreshold".into(),
-            default("noiseThreshold", json!(NOISE_DEFAULT)),
-        ),
         (
             "maxBounces".into(),
             default("maxBounces", json!(BOUNCES_DEFAULT)),
@@ -224,9 +191,6 @@ fn update(preferences: &Value, patch: Object, catalog: &Catalog) -> Result<Objec
     let switched_format = patch.contains_key("fileFormat") && !patch.contains_key("bitDepth");
     let mut value = editor_values(preferences, catalog);
     value.extend(patch);
-    if let Some(paths) = value.get("lightPaths").filter(|paths| !paths.is_null()) {
-        cycles_light_paths::checked(paths)?;
-    }
     let format = value["fileFormat"].as_str().ok_or("渲染输出格式无效")?;
     let depths = catalog.depths(format).ok_or("渲染输出格式无效")?;
     let exr = format == "OPEN_EXR";
@@ -249,17 +213,11 @@ fn update(preferences: &Value, patch: Object, catalog: &Catalog) -> Result<Objec
     let samples = samples(&value, catalog).ok_or(INVALID)?;
     if !text_in(&value["framing"], &FRAMING)
         || !text_in(&value["device"], &DEVICES)
-        || ["denoise", "adaptive", "transparent"]
-            .iter()
-            .any(|field| !value[*field].is_boolean())
-        || threshold(&value["noiseThreshold"]).is_none()
+        || !value["transparent"].is_boolean()
         || integer(&value["maxBounces"], 0.0, 64.0).is_none()
         || !((!exr && value["bitDepth"].is_null()) || depth_allowed(&value["bitDepth"], depths))
     {
         return Err(INVALID.into());
-    }
-    if let Some(passes) = value.get("renderPasses") {
-        render_passes(passes, f64::from(width), f64::from(height))?;
     }
     let size = SIZES
         .iter()
@@ -287,10 +245,6 @@ fn capture(preferences: &Value, camera: Value, saved: Value, catalog: &Catalog) 
     };
     let mut output = Object::new();
     copy_fields(&mut output, &editor, &["width", "height", "samples"]);
-    output.insert("textureJobId".into(), Value::Null);
-    if editor["denoise"] == false {
-        output.insert("denoise".into(), json!(false));
-    }
     let exr = editor["fileFormat"] == "OPEN_EXR";
     if exr {
         copy_fields(&mut output, &editor, &["fileFormat"]);
@@ -299,17 +253,7 @@ fn capture(preferences: &Value, camera: Value, saved: Value, catalog: &Catalog) 
         copy_fields(&mut output, &editor, &["bitDepth"]);
     }
     output_color_fields(&mut output, &editor);
-    copy_fields(
-        &mut output,
-        &editor,
-        &[
-            "device",
-            "adaptive",
-            "noiseThreshold",
-            "maxBounces",
-            "transparent",
-        ],
-    );
+    copy_fields(&mut output, &editor, &["device", "maxBounces", "transparent"]);
     output.insert("camera".into(), camera);
     Ok(output)
 }
@@ -320,7 +264,7 @@ fn output_color_fields(result: &mut Object, editor: &Object) {
     } else {
         "pngSpace"
     };
-    copy_fields(result, editor, &[space, "lightPaths", "renderPasses"]);
+    copy_fields(result, editor, &[space]);
 }
 
 fn capture_preset(preferences: &Value, catalog: &Catalog) -> Result<Object> {
@@ -328,21 +272,24 @@ fn capture_preset(preferences: &Value, catalog: &Catalog) -> Result<Object> {
     if editor["framing"] == "viewport" {
         return Err("请先保存当前视角为工程相机".into());
     }
-    let mut output = Object::from_iter([("version".into(), json!(1))]);
+    let mut output = Object::from_iter([("version".into(), json!(2))]);
     copy_fields(&mut output, &editor, &PRESET_FIELDS);
     output_color_fields(&mut output, &editor);
     Ok(output)
 }
 
 pub(super) fn check_preset(mut raw: Object, catalog: &Catalog) -> Result<Object> {
-    if raw.shift_remove("version").and_then(|v| v.as_f64()) != Some(1.0)
+    let version = raw.shift_remove("version").and_then(|v| v.as_f64());
+    if version == Some(1.0) {
+        for field in RETIRED_RENDER_FIELDS {
+            raw.shift_remove(field);
+        }
+    }
+    if !matches!(version, Some(1.0 | 2.0))
         || !PRESET_FIELDS.iter().all(|key| raw.contains_key(*key))
         || raw
             .keys()
             .any(|key| !PRESET_FIELDS.contains(&key.as_str()) && !OPTIONAL.contains(&key.as_str()))
-        || raw
-            .get("lightPaths")
-            .is_some_and(|paths| paths.is_null() || paths == false)
         || !text_in(&raw["framing"], &["auto", "saved"])
     {
         return Err("工程渲染预设无效".into());
@@ -519,7 +466,7 @@ fn resolve_project(
     let use_preset = flag("useProjectPreset")?;
     let raw = request.get("settings");
     let normalize =
-        |raw| super::render_options::options(raw, catalog.limits.min_dimension, catalog);
+        |raw| path_trace(raw, catalog);
     if use_preset {
         if preset.is_null() {
             return Err("请先保存工程渲染预设".into());

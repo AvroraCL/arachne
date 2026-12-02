@@ -1,32 +1,34 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cyclesOptions} from '../cycles-options.mjs';
+import {pathTraceOptions} from '../cycles-options.mjs';
 import {checkRenderRegion,renderRegionPixels} from '../public/render-region.mjs';
 import {checkRenderVisibility,updateRenderVisibility} from '../public/render-visibility.mjs';
-import {cyclesLightPathDefaults,checkCyclesLightPaths} from '../public/cycles-light-paths.mjs';
 const camera={projection:'perspective',eye:[1,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:10};
-test('Cycles accepts a finite perspective or orthographic camera and preserves its values',()=>{for(const projection of ['perspective','orthographic']){const result=cyclesOptions({camera:{...camera,projection},samples:128,width:1200,height:800});assert.equal(result.camera.projection,projection);assert.deepEqual(result.camera.eye,[1,2,3]);assert.equal(result.samples,128);}});
-test('Cycles rejects degenerate cameras, nonfinite vectors, invalid resolution and texture traversal',()=>{for(const value of [{camera:{...camera,eye:[0,0,0]}},{camera:{...camera,up:[1,2,3]}},{camera:{...camera,eye:[NaN,2,3]}},{width:4097},{samples:0},{samples:4097},{bitDepth:12},{textureJobId:'../other-project'}])assert.throws(()=>cyclesOptions(value));});
-test('Cycles defaults do not imply that the current 2D revision is baked',()=>{const result=cyclesOptions();assert.equal(result.textureJobId,null);assert.equal(result.camera,null);assert.equal(result.samples,64);});
-test('Cycles keeps the explicit denoising choice and rejects invalid values',()=>{assert.equal(cyclesOptions({denoise:false}).denoise,false);assert.equal(cyclesOptions({denoise:true}).denoise,true);assert.equal(cyclesOptions().denoise,undefined);assert.throws(()=>cyclesOptions({denoise:'false'}),/降噪/);});
-test('advanced Cycles controls validate and preserve explicit settings without changing old requests',()=>{
-  const advanced={device:'cpu',adaptive:false,noiseThreshold:.035,maxBounces:5,transparent:true};
-  const result=cyclesOptions(advanced);for(const [key,value] of Object.entries(advanced))assert.equal(result[key],value);
-  for(const key of Object.keys(advanced))assert.equal(cyclesOptions()[key],undefined);
-  for(const bad of [{device:'metal'},{adaptive:1},{transparent:'true'},{noiseThreshold:NaN},{noiseThreshold:-1},{noiseThreshold:1.1},{maxBounces:1.1},{maxBounces:65}])assert.throws(()=>cyclesOptions(bad));
+test('native output accepts perspective and orthographic cameras',()=>{
+  for(const projection of ['perspective','orthographic']){
+    const result=pathTraceOptions({camera:{...camera,projection},samples:128,width:1200,height:800});
+    assert.equal(result.camera.projection,projection);
+    assert.deepEqual(result.camera.eye,[1,2,3]);
+    assert.equal(result.samples,128);
+  }
 });
 
-test('render requests preserve the viewport minimum and validate pass memory at the exact limit',()=>{
-  const lights={...cyclesLightPathDefaults,volumeBounces:0,refractiveCaustics:false};
-  const viewport=cyclesOptions({width:16,height:17,samples:1,lightPaths:lights},{minDimension:16});
-  assert.deepEqual(viewport.lightPaths,checkCyclesLightPaths(lights));
-  assert.throws(()=>cyclesOptions({width:16,height:17}),/超出范围/);
-  assert.throws(()=>cyclesOptions({lightPaths:{...lights,glossyBounces:.5}}),/光泽设置无效/);
-  const square={width:4096,height:4096,fileFormat:'OPEN_EXR'};
-  assert.deepEqual(cyclesOptions({...square,renderPasses:['environment','ao']}).renderPasses,['ao','environment']);
-  assert.throws(()=>cyclesOptions({...square,renderPasses:['environment','ao','depth']}),/占用较大/);
-  assert.throws(()=>cyclesOptions({textureJobId:NaN}),/贴图任务编号无效/);
-  assert.throws(()=>cyclesOptions({camera:Infinity}),/相机投影无效/);
+test('native output validates dimensions, camera, device and frozen texture inputs',()=>{
+  for(const value of [{camera:{...camera,eye:[0,0,0]}},{camera:{...camera,up:[1,2,3]}},{camera:{...camera,eye:[NaN,2,3]}},
+    {width:127},{width:4097},{samples:0},{samples:4097},{bitDepth:12},{device:'metal'},{maxBounces:1.25},
+    {transparent:'true'},{textureJobId:'other-job'},{textureJobId:NaN},{camera:Infinity}]){
+    assert.throws(()=>pathTraceOptions(value));
+  }
+  assert.deepEqual(pathTraceOptions(),{
+    width:1200,height:900,samples:64,camera:null,maxBounces:12,transparent:false,device:'auto',fileFormat:'PNG',bitDepth:8
+  });
+  assert.equal(pathTraceOptions({fileFormat:'OPEN_EXR'}).bitDepth,16);
+});
+
+test('formal output rejects obsolete overrides before creating a job',()=>{
+  for(const [key,value] of Object.entries({denoise:false,adaptive:true,noiseThreshold:.01,lightPaths:{},renderPasses:['depth']})){
+    assert.throws(()=>pathTraceOptions({[key]:value}),new RegExp('内置出图不支持旧渲染设置：'+key));
+  }
 });
 
 test('render region retains the same bounds for cropped and full-frame outputs',()=>{

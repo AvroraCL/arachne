@@ -1,4 +1,4 @@
-import {cyclesLimits,renderOptionsCatalog} from './public/cycles-limits.mjs';
+import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 
 function serializableOptions(raw){
@@ -6,10 +6,6 @@ function serializableOptions(raw){
   for(const key of ['textureJobId','camera'])if(typeof raw?.[key]==='number'&&!Number.isFinite(raw[key]))
     raw={...raw,[key]:false};
   return raw;
-}
-
-export function cyclesOptions(raw={},{minDimension=cyclesLimits.minDimension}={}){
-  return processRenderOptions({operation:'options',raw:serializableOptions(raw),minDimension,catalog:renderOptionsCatalog});
 }
 
 export function pathTraceOptions(raw={}){

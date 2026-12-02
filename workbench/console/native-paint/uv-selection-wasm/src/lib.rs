@@ -23,10 +23,6 @@ mod clone_tool;
 #[path = "../../curve_geometry.rs"]
 mod curve_geometry;
 mod curve_panel;
-#[path = "../../cycles_passes.rs"]
-mod cycles_passes;
-#[path = "../../cycles_light_paths.rs"]
-mod cycles_light_paths;
 mod document;
 mod document_command;
 mod document_export;
