@@ -149,6 +149,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         }
         "recover" => files::recover("").map(flag),
         "job-publish" => job_records::submit_jobs(args).map(Some),
+        "job-retry-publish" => job_records::retry_jobs(args).map(Some),
         "job-finish-output" => crate::paint_job_publish::finish(args).map(Some),
         "publish-assets" | "publish-font" | "publish-slot-assets" => Ok(project_assets::request(action, args)),
         "save" | "publish" | "replace" => {

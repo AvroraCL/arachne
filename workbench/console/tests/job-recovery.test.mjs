@@ -404,13 +404,21 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     }
     fs.writeFileSync(path.join(folder,'..','project.json'),JSON.stringify({...doc,source:{},revision:5}));
     await cancel(doc.id,first.id);
+    const originalSnapshot=path.join(folder,first.id,'snapshot.json');
+    const originalBytes=JSON.stringify(doc,null,2);
+    // Replace only this batch member. Fresh batch snapshots may share an inode.
+    fs.writeFileSync(originalSnapshot+'.next',originalBytes);
+    fs.renameSync(originalSnapshot+'.next',originalSnapshot);
     const retried=retryJob(doc.id,first.id,'retry-first',null,'paint-render');
     assert.equal(retryJob(doc.id,first.id,'retry-first',null,'paint-render').id,retried.id);
     assert.equal(listJobs(doc.id).length,3);
     assert.equal(retried.revision,4);
     assert.deepEqual(retried.paintSettings,first.paintSettings);
     assert.deepEqual(retried.renderBookmark,first.renderBookmark);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder,retried.id,'snapshot.json'))),doc);
+    const retrySnapshot=path.join(folder,retried.id,'snapshot.json');
+    assert.equal(fs.readFileSync(retrySnapshot,'utf8'),originalBytes);
+    fs.writeFileSync(originalSnapshot,'{"id":');
+    assert.equal(fs.readFileSync(retrySnapshot,'utf8'),originalBytes);
     await cancel(doc.id,second.id);
     const snapshot=path.join(folder,second.id,'snapshot.json');
     fs.unlinkSync(snapshot);
@@ -419,6 +427,8 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     assert.throws(()=>retryJob(doc.id,second.id,'retry-foreign'),{status:409});
     fs.writeFileSync(snapshot,JSON.stringify({...doc,revision:5}));
     assert.throws(()=>retryJob(doc.id,second.id,'retry-wrong-revision'),{status:409});
+    fs.writeFileSync(snapshot,JSON.stringify({...doc,workflowType:'other'}));
+    assert.throws(()=>retryJob(doc.id,second.id,'retry-wrong-workflow'),/对应的涂装工程/);
     fs.writeFileSync(snapshot,'{"id":');
     assert.throws(()=>retryJob(doc.id,second.id,'retry-corrupt'),{status:422});
     assert.equal(fs.readFileSync(snapshot,'utf8'),'{"id":');

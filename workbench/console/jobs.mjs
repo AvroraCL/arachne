@@ -1,5 +1,6 @@
 import {PAINT,runPaintJob,paintPreviewFolder} from './paint.mjs';
 import fs from 'node:fs';
+import {constants as buffers} from 'node:buffer';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
@@ -34,10 +35,20 @@ export function getJob(pid,jid){
 }
 function readSnapshot(pid,jid,revision){
   const doc=readFrozenJob(jobDir(pid,jid),pid,revision);
-  if(doc===undefined)throw Object.assign(Error('找不到任务的冻结快照'),{code:'ENOENT'});
-  if(doc===false)throw Object.assign(Error('任务快照损坏，无法读取冻结修订'),{status:422});
-  if(doc===null)throw Object.assign(Error('任务快照与冻结修订不一致'),{status:409});
+  if(doc===undefined)throw snapshotError('missing');
+  if(doc===false)throw snapshotError('invalid');
+  if(doc===null)throw snapshotError('revision');
   return doc;
+}
+const workflowError=()=>Error('涂装任务需要对应的涂装工程');
+function snapshotError(reason){
+  switch(reason){
+    case 'missing':return Object.assign(Error('找不到任务的冻结快照'),{code:'ENOENT'});
+    case 'invalid':return Object.assign(Error('任务快照损坏，无法读取冻结修订'),{status:422});
+    case 'revision':return Object.assign(Error('任务快照与冻结修订不一致'),{status:409});
+    case 'workflow':return workflowError();
+    default:return Error('无法读取任务的冻结快照');
+  }
 }
 function jobFolders(dir){
   let entries;
@@ -134,11 +145,15 @@ function submissionRecord(job){
   return {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt,
     legacyRender:Boolean(job.cycles||job.passesUrl)};
 }
-function enqueue(doc,items){
+function enqueue(pid,items,{doc,retryOf,revision}){
   if(!jobKernel(7,empty))throw Object.assign(Error('工作台正在关闭'),{status:503});
   const submissions=items.map(item=>({id:crypto.randomUUID(),created:new Date().toISOString(),...item}));
   const updated=new Date().toISOString();
-  const jobs=callProjectStorage(jobsRoot(doc.id),'job-publish',[doc,submissions,updated]);
+  const folder=jobsRoot(pid);
+  const jobs=retryOf
+    ?callProjectStorage(folder,'job-retry-publish',[pid,retryOf,revision,buffers.MAX_STRING_LENGTH,submissions,updated])
+    :callProjectStorage(folder,'job-publish',[doc,submissions,updated]);
+  if(jobs?.snapshotError)throw snapshotError(jobs.snapshotError);
   if(!jobs)throw Error('无法保存后台任务和冻结修订');
   jobKernel(3,encode(jobs));
   drain();
@@ -153,7 +168,7 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
   const planned=planSubmission({kind:'batch',revision,requestId:requestId??null,bookmarkIds:bookmarkIds??null,
     settings:settings??null,bookmarks:doc.paint.renderBookmarks??[],existing:existing.map(submissionRecord)});
   const drafts=planned.filter(item=>!item.reuse).map(({fields})=>({type:'paint-render',fields}));
-  const jobs=drafts.length?enqueue(doc,drafts):[];
+  const jobs=drafts.length?enqueue(doc.id,drafts,{doc}):[];
   let index=0;
   return planned.map(({reuse})=>reuse?byId.get(reuse):jobs[index++]);
 }
@@ -166,16 +181,21 @@ function submitJob(pid,type,revision,requestId,task,previous,renderOptions){
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
     prior:submissionRecord(prior),options:renderOptions});
   if(reuse)return prior;
-  const doc=retryOf?readSnapshot(pid,retryOf,revision):read(pid);
-  if(!retryOf&&revision!==doc.revision){const e=Error('项目版本已改变');e.status=409;throw e;}
-  if((doc.workflowType===PAINT)!==type.startsWith('paint-'))throw Error('涂装任务需要对应的涂装工程');
+  let doc;
+  if(!previous){
+    doc=read(pid);
+    if(revision!==doc.revision)throw Object.assign(Error('项目版本已改变'),{status:409});
+  }else if(fields.paintPreviewId!==undefined){
+    doc=readSnapshot(pid,retryOf,revision);
+  }
+  if(doc&&(doc.workflowType===PAINT)!==type.startsWith('paint-'))throw workflowError();
   if(fields.paintPreviewId!==undefined){
     const current=read(pid);
     if(current.revision!==revision)throw Object.assign(Error('工程修订已变化，请重新确认当前预览'),{status:409,currentRevision:current.revision});
     paintPreviewFolder(doc,getJob(pid,fields.paintPreviewId));
     fields.paintConfirmedAt??=new Date().toISOString();
   }
-  const [job]=enqueue(doc,[{type,requestId:requestId||null,retryOf,task:task||null,fields}]);
+  const [job]=enqueue(pid,[{type,requestId:requestId||null,retryOf,task:task||null,fields}],{doc,retryOf,revision});
   return job;
 }
 export function retryJob(pid,jid,requestId,task=null,requiredType){
