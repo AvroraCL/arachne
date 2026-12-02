@@ -755,6 +755,36 @@ pub struct DrawingMask {
 }
 
 impl DrawingMask {
+    /// An aligned zero-base mask can expose its replayed nonzero coverage.
+    ///
+    /// # Safety
+    /// The descriptor and its plan, sources and coverage buffers are live.
+    pub(crate) unsafe fn sparse_coverage(&self, raster_len: usize) -> Option<(&[i32], &[f32])> {
+        if self.kind != 0 || self.density != 1.0 {
+            return None;
+        }
+        let plan = unsafe { &*self.data.cast::<DocumentMask>() };
+        if plan.base != 0.0 || !plan.gradient.is_null() || raster_len != plan.grid[0] * plan.grid[0] {
+            return None;
+        }
+        match plan.source_count {
+            0 => Some((&[], &[])),
+            1 => {
+                let source = unsafe { &*plan.sources };
+                if source.step != plan.step_count
+                    || source.authored != plan.current
+                    || source.grid != plan.grid
+                {
+                    return None;
+                }
+                Some(unsafe {
+                    (from_raw_parts(source.ids, source.count), from_raw_parts(source.value, source.count))
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// # Safety
     /// The descriptor and its mask data are live. IDs belong to its raster.
     /// A plan obeys the invariants of arachne_feather_document_mask_v1.

@@ -25,9 +25,14 @@ enum Batch<'a> {
     Rgb(&'a [Rgb], &'a mut [Rgb]),
     Layer {
         target: &'a mut [[f32; 4]],
-        mask: Option<(&'a [isize], &'a [f32])>,
+        mask: Option<MaskCoverage<'a>>,
         options: &'a LayerOptions,
     },
+}
+
+enum MaskCoverage<'a> {
+    Sampled(&'a [isize], &'a [f32]),
+    Replayed(&'a [i32], &'a [f32]),
 }
 
 impl Batch<'_> {
@@ -45,7 +50,7 @@ impl Batch<'_> {
 }
 
 fn apply_layer(
-    target: &mut [[f32; 4]], mask: Option<(&[isize], &[f32])>,
+    target: &mut [[f32; 4]], mask: Option<MaskCoverage<'_>>,
     options: &LayerOptions, adjust: impl Fn(Rgb) -> Rgb,
 ) {
     let transfer = &options.transfer;
@@ -76,10 +81,22 @@ fn apply_layer(
             *channel += (color * a - *channel) * opacity;
         }
     };
-    if let Some((ids, coverage)) = mask {
-        for (&id, &value) in ids.iter().zip(coverage) {
+    if let Some(mask) = mask {
+        let mut masked = |id: usize, value: f32| {
             if value > 0.0 {
-                edit(&mut target[id as usize], options.opacity * value);
+                edit(&mut target[id], options.opacity * value);
+            }
+        };
+        match mask {
+            MaskCoverage::Sampled(ids, coverage) => {
+                for (&id, &value) in ids.iter().zip(coverage) {
+                    masked(id as usize, value);
+                }
+            }
+            MaskCoverage::Replayed(ids, coverage) => {
+                for (&id, &value) in ids.iter().zip(coverage) {
+                    masked(id as usize, value);
+                }
             }
         }
     } else {
@@ -246,6 +263,13 @@ impl PreparedAdjustment {
             run(Batch::Layer { target, mask: None, options: &options }, &self.0);
             return;
         };
+        // The plan is borrowed for the adjustment; these IDs belong to target.
+        if let Some((ids, coverage)) = unsafe { mask.sparse_coverage(target.len()) } {
+            run(Batch::Layer {
+                target, mask: Some(MaskCoverage::Replayed(ids, coverage)), options: &options,
+            }, &self.0);
+            return;
+        }
         let count = target.len();
         let mut scratch = Vec::new();
         let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
@@ -254,7 +278,9 @@ impl PreparedAdjustment {
             occupied_ids(&target[start..end], start, &mut ids);
             if !ids.is_empty() {
                 let weights = unsafe { mask.weights(&ids, &mut scratch) };
-                run(Batch::Layer { target, mask: Some((&ids, weights)), options: &options }, &self.0);
+                run(Batch::Layer {
+                    target, mask: Some(MaskCoverage::Sampled(&ids, weights)), options: &options,
+                }, &self.0);
             }
         }
     }
@@ -339,5 +365,65 @@ fn make_curve(points: &[[f64; 2]], output: &mut Curve) {
             + (-2.0 * t3 + 3.0 * t2) * points[i + 1][1]
             + (t3 - t2) * h * tangents[i + 1];
         *value = (y / 255.0).clamp(0.0, 1.0) as f32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feather_mask::{AuthoredMask, AuthoredMaskSource, DEFAULT_MASK_SPACE};
+    use crate::mask_replay::MaskPixels;
+
+    #[test]
+    fn sparse_adjustment_matches_sampled_coverage() {
+        let side = 48;
+        let grid = [side, side, 0, 0];
+        let count = side * side;
+        let sources = [AuthoredMaskSource {
+            pixels: MaskPixels::rectangles(side, &[
+                ([4, 31, 3, 18], 0.54, 0.92),
+                ([12, 24, 6, 21], 0.82, 0.15),
+                ([18, 27, 21, 23], 1.0, 0.0),
+            ]),
+            grid,
+            space: DEFAULT_MASK_SPACE,
+            step: 0,
+        }];
+        let adjustment = PreparedAdjustment::authored(&serde_json::json!({"type":"invert"})).unwrap().0;
+        let input: Vec<_> = (0..count).map(|i| {
+            let alpha = [0.0, 0.5, 1.0][i % 3];
+            let tone = (i % 17) as f32 / 16.0;
+            [alpha * tone, alpha * 0.3, alpha * 0.6, alpha]
+        }).collect();
+        let indices: Vec<_> = (0..count as isize).collect();
+        for (base, density, feather, sparse) in [
+            (0.0, 1.0, 0.0, true),
+            (0.0, 0.7, 0.0, false),
+            (0.25, 1.0, 0.0, false),
+            (0.0, 1.0, 18.0, false),
+        ] {
+            let authored = AuthoredMask {
+                grid, current: DEFAULT_MASK_SPACE, gradient: None, base, density, feather,
+                transformed: false, warps: Vec::new(),
+            };
+            authored.read(&sources, |mask| {
+                let mask = mask.unwrap();
+                assert_eq!(unsafe { mask.sparse_coverage(count) }.is_some(), sparse);
+                assert!(unsafe { mask.sparse_coverage(count - 1) }.is_none());
+                let mut coverage = Vec::new();
+                let weights = unsafe { mask.weights(&indices, &mut coverage) };
+                for (space, blend) in [("srgb", NORMAL), ("display-p3", crate::drawing_blend_mode::OVERLAY)] {
+                    let mut actual = input.clone();
+                    let mut expected = input.clone();
+                    let opacity = 0.63;
+                    adjustment.apply(&mut actual, space, opacity, blend, Some(mask));
+                    let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
+                    run(Batch::Layer {
+                        target: &mut expected, mask: Some(MaskCoverage::Sampled(&indices, weights)), options: &options,
+                    }, &adjustment.0);
+                    assert_eq!(actual, expected);
+                }
+            });
+        }
     }
 }
