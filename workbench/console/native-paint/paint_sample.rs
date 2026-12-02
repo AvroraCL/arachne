@@ -466,6 +466,34 @@ impl PaintTransform {
             }
         }
     }
+
+    fn move_whole_color_layer(
+        &self, source: &Samples<'_>, frame: &PaintFrame, linear: bool,
+    ) -> Option<SparsePaint> {
+        let plane = &source.planes[0];
+        let bounds = self.prepare(frame, source.ids, &[plane.alpha], None, linear, |_, _, _| {})?;
+        let selection = Selection {
+            frame, texels: source.ids, selected: Membership::PositiveAlpha(plane.alpha), coverage: None,
+        };
+        let mut ids = Vec::with_capacity(source.ids.len());
+        let mut moved = PaintChannel::with_capacity(source.ids.len(), plane.components);
+        // Every authored pixel is selected. Keep the exact sampler, while
+        // writing straight into the new sparse channel instead of merging it
+        // over a second copy of the same layer with zero coverage.
+        self.visit_tile(&selection, None, bounds, linear, |id, taps| {
+            let alpha = taps.component(plane.alpha, 1, 0);
+            if alpha > 0.0 {
+                ids.push(id);
+                moved.alpha.push(alpha);
+                for component in 0..plane.components {
+                    moved.values.push(taps.component(plane.pixels, plane.components, component));
+                }
+            }
+        });
+        let mut paint = SparsePaint { ids, ..SparsePaint::default() };
+        paint.channels[0] = Some(moved);
+        Some(paint)
+    }
 }
 
 enum Taps<'a> {
@@ -529,9 +557,20 @@ impl AuthoredTransform {
         let present: Vec<_> = paint.channels.iter().enumerate()
             .filter_map(|(index, channel)| channel.is_some().then_some(index)).collect();
         let source = Samples::borrow(paint, &present);
+        let linear = matches!(self.interpolation, Some(Interpolation::Linear));
+        if present.as_slice() == [0] && allowed.is_none() && self.whole_translation()
+            && !selection.weighted() && selection.mask().is_none()
+            && frame.left + frame.width <= frame.raster_width
+            && frame.bottom + frame.height <= frame.raster_height
+        {
+            if let Some(moved) = transform.move_whole_color_layer(&source, frame, linear) {
+                *paint = moved;
+            }
+            return Ok(());
+        }
         if let Some(placed) = transform_sparse_paint(
             &source, frame, allowed, &transform, selection.mask().as_ref(),
-            selection.weighted(), matches!(self.interpolation, Some(Interpolation::Linear)),
+            selection.weighted(), linear,
         ) {
             *paint = merge_sparse_transform(&source, &placed.samples(&source), placed.erase(self.copy), &present);
         }
@@ -633,5 +672,44 @@ pub unsafe extern "C" fn arachne_replay_paint_transform_v1(
     let allowed = (!allowed.is_null()).then(|| unsafe { from_raw_parts(allowed, frame.width * frame.height) });
     if let Some(placed) = transform_sparse_paint(&source, frame, allowed, &transform, mask.as_ref(), weighted, linear) {
         unsafe { write_sparse_transform(&source, &placed.samples(&source), placed.erase(copy), allocate); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_layer_move_matches_sparse_merge() {
+        for grid in [[80, 80, 0, 0], [80, 128, 29, 17]] {
+            let frame = PaintFrame::from_grid(grid);
+            let mut paint = SparsePaint::default();
+            let mut channel = PaintChannel::with_capacity(0, 3);
+            for row in 4..76 {
+                for col in 1..53 {
+                    if (row + col) % 7 == 0 {
+                        continue;
+                    }
+                    let alpha = [0.0, 0.43, 0.75, 1.0][(row * col) % 4];
+                    paint.ids.push((row * frame.width + col) as i32);
+                    channel.alpha.push(alpha);
+                    channel.values.extend_from_slice(&[0.8 * alpha, 0.43 * alpha, 0.28 * alpha]);
+                }
+            }
+            paint.channels[0] = Some(channel);
+            let source = Samples::borrow(&paint, &[0]);
+            for offset in [[0.0, 0.0], [0.0231, -0.0184], [-0.1735, 0.2693], [2.0, 0.0]] {
+                let transform = PaintTransform::new([0.305, 0.748], offset, [1.0; 2], 0.0, [0.0, 0.0, 1.0, 1.0]);
+                for linear in [false, true] {
+                    let placed = transform_sparse_paint(&source, &frame, None, &transform, None, false, linear).unwrap();
+                    let expected = merge_sparse_transform(&source, &placed.samples(&source), placed.erase(false), &[0]);
+                    let actual = transform.move_whole_color_layer(&source, &frame, linear).unwrap();
+                    assert_eq!(actual.ids, expected.ids);
+                    let (actual, expected) = (actual.channels[0].as_ref().unwrap(), expected.channels[0].as_ref().unwrap());
+                    assert_eq!(actual.alpha, expected.alpha);
+                    assert_eq!(actual.values, expected.values);
+                }
+            }
+        }
     }
 }
