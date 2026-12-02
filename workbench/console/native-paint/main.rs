@@ -5,6 +5,7 @@ mod cycles_material_stage;
 mod editable_manifest;
 mod file_checks;
 mod icc_profiles;
+mod json_utf16;
 mod native_runtime;
 mod local_workbench;
 mod mcp;

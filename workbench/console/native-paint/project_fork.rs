@@ -224,6 +224,8 @@ impl Drop for Stage {
 }
 
 fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
+    arachne_project_transaction::validate_project(|key| request.snapshot.get(key).map(Box::as_ref))
+        .map_err(|error| CopyError { error, status: None })?;
     if let Some(check) = &request.restore_check {
         check.validate(&request.snapshot).map_err(|error| CopyError {
             error: error.to_string(), status: None,

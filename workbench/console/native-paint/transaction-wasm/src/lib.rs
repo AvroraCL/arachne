@@ -40,6 +40,13 @@ mod font_registration;
 mod history;
 #[cfg(not(target_arch = "wasm32"))]
 mod history_change;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../json_utf16.rs"]
+mod json_utf16;
+#[cfg(not(target_arch = "wasm32"))]
+mod project_validation;
+#[cfg(not(target_arch = "wasm32"))]
+pub use project_validation::validate_project;
 #[cfg(target_arch = "wasm32")]
 mod job_output;
 mod job_records;

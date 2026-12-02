@@ -2,7 +2,6 @@ import {dataDirectory} from './release-paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {clone,validate} from './public/model.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
@@ -36,7 +35,7 @@ function finishRevision(folder,{index,logWarning}){
 }
 export function commit(id,expected,mutator,summary){
   const before=read(id);if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
-  const next=mutator(clone(before));validate(next);
+  const next=mutator(structuredClone(before));
   const folder=projectDir(id),updated=new Date().toISOString();
   const saved=commitProjectRevision(folder,before,next,updated,{summary});
   next.revision=saved.revision;next.updated=updated;
@@ -49,14 +48,12 @@ export function travel(id,expected,direction,steps=1){
   const folder=projectDir(id),result=restoreProjectHistory(folder,p,direction,steps,new Date().toISOString());
   if(!result)return p;
   const {restored,index}=result;
-  validate(restored);
   finishRevision(folder,saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
   return restored;
 }
 export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPaintAssets=false,paintAssetsSource,restoredPaintSource,restoreCheck}={}){
   const sourceAssets=path.join(projectDir(sourceId),'assets');
   const source=resolveSource(snapshot.source);
-  validate({...snapshot,source});
   const {document,stage}=await prepareProjectFork(projects,{
     sourceAssets,snapshot:{...snapshot,source:portableSource(source)},name,
     updated:new Date().toISOString(),copyPaintAssets,paintAssetsSource,restoredPaintSource,restoreCheck,draft:Boolean(prepareAssets)

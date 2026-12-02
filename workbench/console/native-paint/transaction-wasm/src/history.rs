@@ -1,4 +1,5 @@
 use crate::compact_json::compact_json;
+use crate::validate_project;
 use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::transaction::{
@@ -378,6 +379,9 @@ fn commit(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
     let current: Document<'_> = serde_json::from_str(before.get()).ok()?;
     let revision = next_revision(&current)?;
     let mut document: Document<'_> = serde_json::from_str(after.get()).ok()?;
+    if let Err(error) = validate_project(|key| document.get(key).copied()) {
+        return history_error(error);
+    }
     document.insert("revision".into(), &revision);
     document.insert("updated".into(), time);
     let index = append_index(history, before, after, &options)?;
@@ -391,6 +395,9 @@ fn publish_restored(bytes: &[u8]) -> Option<Vec<u8>> {
         Index,
         BTreeMap<&str, &RawValue>,
     ) = serde_json::from_slice(bytes).ok()?;
+    if let Err(error) = validate_project(|key| document.get(key).copied()) {
+        return history_error(error);
+    }
     publish_revision(&layout, document, &index, operation)
 }
 
