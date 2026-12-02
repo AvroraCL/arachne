@@ -69,6 +69,30 @@ impl Document<'_> {
         self.color.write(self.row(y), output, store);
     }
 
+    fn write_preview_row(&self, y: usize, output: &mut [[u8; 4]]) {
+        const SPAN: usize = 32;
+        let row = self.row(y);
+        let count = row.len() / SPAN;
+        // Route detailed rows to the original contiguous encoder. Checking
+        // the end of a few spans costs less than branching on every span.
+        if count < 4 || [0, count / 2, count - 1].into_iter().all(|span| {
+            row[span * SPAN] != row[(span + 1) * SPAN - 1]
+        }) {
+            self.color.write(row, output, |out, pixel| *out = pixel);
+            return;
+        }
+        for (source, target) in row.chunks(SPAN).zip(output.chunks_mut(SPAN)) {
+            let first = source[0];
+            if source[source.len() - 1] == first && source.iter().all(|&pixel| pixel == first) {
+                let mut encoded = [[0; 4]];
+                self.color.write(&source[..1], &mut encoded, |out, pixel| *out = pixel);
+                target.fill(encoded[0]);
+            } else {
+                self.color.write(source, target, |out, pixel| *out = pixel);
+            }
+        }
+    }
+
     fn resample(&self, mut write: impl FnMut(usize, [u8; 4])) {
         resize(|y, row| {
             self.write_row(y, row, |out, pixel| *out = premultiply(pixel));
@@ -112,7 +136,7 @@ pub(crate) fn write_rgba_frame(
     for first in (0..height).step_by(rows) {
         let pixels = &mut band[..(height - first).min(rows) * width];
         for (i, row) in pixels.chunks_exact_mut(width).enumerate() {
-            document.write_row(first + i, row, |out, pixel| *out = pixel);
+            document.write_preview_row(first + i, row);
         }
         output.write_all(pixels.as_flattened())?;
     }
@@ -266,4 +290,37 @@ pub unsafe extern "C" fn arachne_encode_document_frame_png_v3(
         Ok(png)
     })();
     png_result(result, length, status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_rows_match_working_color_encoding() {
+        let side = 133;
+        let frame = PreviewFrame {
+            origin: [2, 3], shape: [131, 1], target: [131, 1], region: [0.0; 4], resize: false,
+        };
+        let mut source = vec![[0.0; 4]; side * side];
+        let start = (side - 1 - frame.origin[1]) * side + frame.origin[0];
+        let row = &mut source[start..start + frame.shape[0]];
+        for (i, pixel) in row.iter_mut().enumerate() {
+            *pixel = match i {
+                0..32 => [0.49, 0.12, 0.25, 1.0],
+                32..64 => [0.08, 0.13, 0.02, 0.25],
+                64..96 if i % 2 == 0 || i == 95 => [0.21, 0.47, 0.81, 0.9],
+                _ => [0.13, 0.0, 0.0, 0.0],
+            };
+        }
+        for space in ["srgb", "linear-srgb", "display-p3", "rec709", "gray-g22"] {
+            let color = ColorEncoding::working(space);
+            let image = Document { source: &source, side, frame: &frame, color: &color };
+            let mut expected = [[0; 4]; 131];
+            let mut actual = expected;
+            image.write_row(0, &mut expected, |out, pixel| *out = pixel);
+            image.write_preview_row(0, &mut actual);
+            assert_eq!(actual, expected, "{space}");
+        }
+    }
 }
