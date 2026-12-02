@@ -5,8 +5,8 @@ import {sha256File} from './file-fingerprint.mjs';
 import {spawnViewportWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {latestViewportBake} from './jobs.mjs';
 import {openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
-import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
-import {planProjectViewport} from './project-transaction.mjs';
+import {verifyRegisteredViewport} from './model-binding.mjs';
+import {planProjectViewport,readViewportFiles} from './project-transaction.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
 
 const work=new Map();
@@ -20,8 +20,7 @@ async function stamp(file){
     throw error;
   }
 }
-async function cachedRead(key,files,read){
-  const stamps=await Promise.all(files.map(stamp));
+function cachedRead(key,stamps,read){
   const plan=readCache.command({action:'begin',key,files:stamps});
   if(!plan.read)return reads.get(plan.lease);
   if(plan.replaced!==null)reads.delete(plan.replaced);
@@ -33,7 +32,10 @@ async function cachedRead(key,files,read){
   reads.set(plan.lease,pending);
   return pending;
 }
-const fingerprint=file=>cachedRead([file],[file],()=>sha256File(file));
+async function fingerprint(file,version){
+  const fileStamp=version===undefined?await stamp(file):version;
+  return cachedRead([file],[fileStamp],()=>sha256File(file));
+}
 
 const windows=process.platform==='win32';
 async function location(doc,{forTopology=false}={}){
@@ -49,8 +51,15 @@ async function location(doc,{forTopology=false}={}){
 }
 async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
   const bundle=doc.source.bundle;
-  const {modelSha256,metadata,topUp}=await cachedRead([dir,bundle??null],cacheFiles,
-    ()=>readViewportManifestFiles(file,bundle));
+  const stamps=await Promise.all(cacheFiles.map(stamp));
+  const {modelSha256,metadata,topUp}=await cachedRead([dir,bundle??null],stamps,async()=>{
+    const {report,topUp}=readViewportFiles(dir,stamps[0]!==null,bundle);
+    const modelSha256=report?await fingerprint(file,stamps[0]).catch(error=>{
+      if(error.code==='ENOENT')return null;
+      throw error;
+    }):null;
+    return {modelSha256,metadata:modelSha256===null?null:report[0],topUp};
+  });
   const state=work.get(key);
   const baked=latestViewportBake(doc.id);
   const texture=planViewportState({operation:'manifest',projectId:doc.id,revision:doc.revision,

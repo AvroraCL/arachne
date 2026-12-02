@@ -182,40 +182,6 @@ pub fn write_registered_viewport(
     Ok(())
 }
 
-pub fn write_viewport_manifest_files(
-    file: &Path,
-    bundle: Option<&Path>,
-    mut output: impl Write,
-) -> Result<()> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ManifestFiles {
-        model_sha256: Option<String>,
-        metadata: Option<Box<RawValue>>,
-        top_up: [f64; 3],
-    }
-
-    let folder = file.parent().ok_or(MISSING_MODEL)?;
-    let (model_sha256, metadata) = match File::open(file)
-        .and_then(|model| read_registration(folder).map(|bytes| (model, bytes)))
-    {
-        Ok((model, bytes)) => (
-            Some(sha256_reader(model)?),
-            Some(serde_json::from_slice(&bytes)?),
-        ),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
-        Err(error) => return Err(error.into()),
-    };
-    let files = ManifestFiles {
-        model_sha256,
-        metadata,
-        top_up: registered_viewport::top_up(bundle),
-    };
-    serde_json::to_writer(&mut output, &files)?;
-    output.flush()?;
-    Ok(())
-}
-
 pub fn write_render_scene_info(
     file: &Path,
     source_sha256: &str,

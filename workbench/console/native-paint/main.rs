@@ -88,8 +88,6 @@ fn main() -> ExitCode {
             arachne_paint::write_render_scene_info(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "verify-registered-viewport" =>
             arachne_paint::write_registered_viewport(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
-        [command, file, bundle @ ..] if command == "viewport-manifest-files" && bundle.len() <= 1 =>
-            arachne_paint::write_viewport_manifest_files(Path::new(file), bundle.first().map(Path::new), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "personal-library-files" =>
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-index" =>

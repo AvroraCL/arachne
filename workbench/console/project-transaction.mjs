@@ -142,6 +142,15 @@ export function planProjectViewport({operation,...args}){
   return result;
 }
 
+export function readViewportFiles(folder,modelPresent,bundle){
+  const empty=Buffer.alloc(0);
+  const read=(directory,operation)=>callProjectFileKernel(directory,'project_viewport_files',operation,empty,
+    bytes=>JSON.parse(bytes));
+  const report=modelPresent?read(folder,0):null;
+  if(report===undefined)throw Error('三维模型登记元数据无效');
+  return {report,topUp:read(bundle||folder,bundle?1:2)};
+}
+
 export function planMeshMapOperation(operation,request){
   const result=callProjectKernel('project_mesh_map_plan',0,Buffer.from(JSON.stringify([operation,request])),
     bytes=>JSON.parse(bytes));

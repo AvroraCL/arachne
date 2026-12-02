@@ -8,7 +8,7 @@ import {Group,Mesh,BufferAttribute,BufferGeometry,Float32BufferAttribute,Interle
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {bindingFingerprint} from '../demo-source.mjs';
-import {modelCacheCommand,planProjectViewport} from '../project-transaction.mjs';
+import {modelCacheCommand,planProjectViewport,readViewportFiles} from '../project-transaction.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions,writeVertexPositions} from '../public/model-edit-steps.mjs';
@@ -183,6 +183,26 @@ test('viewport state keeps baked revisions distinct and preserves topology rules
   const topology={operation:'topology',registered:true,available:false,start:true};
   assert.deepEqual(planViewportState(topology),{status:'running',launch:true});
   assert.deepEqual(planViewportState({...topology,available:true}),{status:'ready'});
+});
+
+test('viewport records keep arbitrary metadata and resolve optional bundle orientation in Rust',async t=>{
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-viewport-files-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const bundle=path.join(folder,'布局');
+  const metadataFile=path.join(folder,'metadata.json');
+  assert.deepEqual(readViewportFiles(folder,true),{report:null,topUp:[0,0,-1]});
+  const metadata={source_sha256:'a'.repeat(64),file:'登记模型.glb',render_visibility:{'外壳':true}};
+  await writeFile(metadataFile,JSON.stringify(metadata));
+  await mkdir(bundle);
+  await writeFile(path.join(bundle,'cameras.json'),JSON.stringify({views:{top:{up:[1,2,3]}}}));
+  assert.deepEqual(readViewportFiles(folder,true,bundle),{report:[metadata],topUp:[0,0,-1]});
+  await writeFile(path.join(bundle,'resolved_config.json'),JSON.stringify({designs:{top:{flip_v:true}}}));
+  assert.deepEqual(readViewportFiles(folder,true,bundle),{report:[metadata],topUp:[-1,-3,2]});
+  await writeFile(metadataFile,'null');
+  assert.deepEqual(readViewportFiles(folder,true),{report:[null],topUp:[0,0,-1]});
+  await writeFile(metadataFile,'{');
+  assert.throws(()=>readViewportFiles(folder,true,bundle),/登记元数据无效/);
+  assert.deepEqual(readViewportFiles(folder,false,bundle),{report:null,topUp:[-1,-3,2]});
 });
 
 test('material geometry replays object then vertex commands without accumulating on polling',()=>{

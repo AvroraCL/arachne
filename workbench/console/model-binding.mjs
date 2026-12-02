@@ -36,11 +36,6 @@ export async function verifyRegisteredViewport(file,sourceSha256,signal){
   return JSON.parse(bytes);
 }
 
-export async function readViewportManifestFiles(file,bundle){
-  const args=bundle?['viewport-manifest-files',file,bundle]:['viewport-manifest-files',file];
-  return JSON.parse(await runModelTool(args));
-}
-
 export async function bindModelFile(source,modeling){
   return JSON.parse(await runModelTool(['bind-model-file'],{...source,modeling}));
 }

@@ -300,7 +300,6 @@ mod model_file_binding;
 pub use model_file_binding::{
     read_registered_material_slots,
     write_bound_model, write_model_metadata, write_registered_viewport, write_render_scene_info,
-    write_viewport_manifest_files,
 };
 mod render_scene_info;
 #[path = "uv-selection-wasm/src/render_visibility.rs"]
