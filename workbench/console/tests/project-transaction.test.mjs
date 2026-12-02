@@ -9,7 +9,7 @@ import {crc32,deflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {callProjectStorage,checkProjectPngSnapshot,listProjectRecords,publishProjectPreparedAssets,
   publishProjectFont,validProjectFont,publishNewProject,recoverProjectTransaction,
-  readProjectRecord,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+  readProjectRecord,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const before={id:'p',revision:3,paint:{layers:[]}};
 const after={id:'p',revision:4,paint:{layers:[{id:'stroke'}]}};
@@ -147,18 +147,28 @@ test('opening a project recovers its revision and resolves the original asset pa
   const bytes={id:'p',name:'试验工程',revision:3,source:{legacy:true,reviewSource:'arachne-package:/'+relative}};
   fs.writeFileSync(path.join(project,'project.json'),JSON.stringify(bytes));
   interruptedSave(project,{...bytes,revision:4},{historyMoved:true});
+  assert.equal(readProjectRevision(projects,'p',layout),4);
   assert.deepEqual(readProjectRecord(projects,'p',layout),{
     ...bytes,revision:4,source:{...bytes.source,reviewSource:path.join(dir,'models','原模型.glb')},
   });
-  assert.throws(()=>readProjectRecord(projects,'missing',layout),{status:404,code:'ENOENT'});
-  assert.throws(()=>readProjectRecord(projects,'../p',layout),/工程 ID 无效/);
+  const file=path.join(project,'project.json');
   const pending=path.join(project,'.save-pending.json');
-  fs.writeFileSync(pending,'{"files":');
-  assert.throws(()=>readProjectRecord(projects,'p',layout),{status:422,code:'EINVALIDPROJECT'});
-  assert.equal(fs.readFileSync(pending,'utf8'),'{"files":');
-  fs.unlinkSync(pending);
-  fs.writeFileSync(path.join(project,'project.json'),'{"id":');
-  assert.throws(()=>readProjectRecord(projects,'p',layout),{status:422,code:'EINVALIDPROJECT'});
+  for(const read of [readProjectRecord,readProjectRevision]){
+    assert.throws(()=>read(projects,'missing',layout),{status:404,code:'ENOENT'});
+    assert.throws(()=>read(projects,'../p',layout),/工程 ID 无效/);
+    fs.writeFileSync(pending,'{"files":');
+    assert.throws(()=>read(projects,'p',layout),{status:422,code:'EINVALIDPROJECT'});
+    assert.equal(fs.readFileSync(pending,'utf8'),'{"files":');
+    fs.unlinkSync(pending);
+    fs.writeFileSync(file,'{"id":');
+    assert.throws(()=>read(projects,'p',layout),{status:422,code:'EINVALIDPROJECT'});
+    fs.writeFileSync(file,JSON.stringify({...bytes,source:{reviewSource:'arachne-package:/../escape.glb'}}));
+    assert.throws(()=>read(projects,'p',layout),/登记路径无效/);
+  }
+  fs.writeFileSync(file,JSON.stringify({...bytes,revision:null}));
+  assert.equal(readProjectRevision(projects,'p',layout),null);
+  fs.writeFileSync(file,JSON.stringify({...bytes,revision:undefined}));
+  assert.equal(readProjectRevision(projects,'p',layout),undefined);
 });
 
 test('a failed JSON replacement preserves the previous document and discards temporary data',t=>{

@@ -265,9 +265,9 @@ export const publishProjectFont=(folder,descriptor)=>callProjectStorage(folder,'
 
 export const listProjectRecords=(folder,includeSource=false)=>callProjectStorage(folder,'catalog',includeSource);
 
-export function readProjectRecord(folder,id,layout){
-  const result=callProjectStorage(folder,'read',[id,layout]);
-  if(result?.document)return result.document;
+function readProjectValue(folder,id,layout,action,key){
+  const result=callProjectStorage(folder,action,[id,layout]);
+  if(result&&Object.hasOwn(result,key))return result[key];
   switch(result?.error){
     case 'id': throw Error('工程 ID 无效');
     case 'pending': throw invalidProjectTransaction();
@@ -277,6 +277,9 @@ export function readProjectRecord(folder,id,layout){
     default: throw Error('无法读取工程');
   }
 }
+
+export const readProjectRecord=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document');
+export const readProjectRevision=(folder,id,layout)=>readProjectValue(folder,id,layout,'revision','revision').value;
 
 export const recoverProjectTransaction=folder=>
   fs.existsSync(path.join(folder,'.save-pending.json'))&&callProjectStorage(folder,'recover',null);

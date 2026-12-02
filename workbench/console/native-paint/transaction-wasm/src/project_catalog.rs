@@ -138,6 +138,10 @@ pub(crate) fn registered_sources(
 #[serde(rename_all = "camelCase")]
 enum Opened<'a> {
     Document(IndexMap<String, &'a RawValue>),
+    Revision {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<&'a RawValue>,
+    },
     Error(&'static str),
 }
 
@@ -147,7 +151,7 @@ impl Opened<'_> {
     }
 }
 
-pub(crate) fn open_project(request: &[u8]) -> Result<Vec<u8>, Failure> {
+pub(crate) fn open_project(request: &[u8], revision_only: bool) -> Result<Vec<u8>, Failure> {
     let (id, layout): (String, Layout) =
         serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
     if !valid_project_id(&id) {
@@ -187,6 +191,12 @@ pub(crate) fn open_project(request: &[u8]) -> Result<Vec<u8>, Failure> {
     let Some(source) = layout.map_raw_source(raw, false) else {
         return Opened::Error("source").encode();
     };
+    if revision_only {
+        return Opened::Revision {
+            value: document.get("revision").copied(),
+        }
+        .encode();
+    }
     *raw = &source;
     Opened::Document(document).encode()
 }

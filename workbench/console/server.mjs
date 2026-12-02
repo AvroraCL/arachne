@@ -21,7 +21,8 @@ import {StringDecoder} from 'node:string_decoder';
 import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 const compressLive=promisify(gzip);
-import {ROOT,DATA,list,read,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
+const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
+import {ROOT,DATA,list,read,currentProjectRevision,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,jobUpdates,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
@@ -42,6 +43,10 @@ const releaseProfile=await acquireServiceProfile(DATA,local,()=>{
 });
 process.once('exit',releaseProfile);
 const send=(res,status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(data));};
+function paintRevisionMatches({id,revision},version){
+  // A file replacement can preserve the authored revision (for example a save).
+  return (version!==null&&projectFileVersion(id)===version)||currentProjectRevision(id)===revision;
+}
 function sendDesktopProfile(res,action,input){
   const {status=200,...profile}=callProjectStorage(DATA,action,input);
   send(res,profile.error&&status===200?400:status,profile);
@@ -281,6 +286,7 @@ const server=http.createServer(async(req,res)=>{
     // Read the revision once the body is available.
     const paintWrite=action==='paint'&&req.method==='POST';
     const paintInput=paintWrite?await body(req,operation==='assets'?64*1024*1024+65536:undefined):undefined;
+    const version=paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=read(id);
     if(parts.length===3&&req.method==='GET'){send(res,200,doc);return;}
     if(action==='paint'&&doc.workflowType===PAINT){
@@ -387,7 +393,7 @@ const server=http.createServer(async(req,res)=>{
             size=(await fs.promises.stat(target)).size;
           }else size=await livePaint(input,{signal,outputFile:target});
           if(res.destroyed)return;
-          if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+          if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           const type=input.exportExr?'image/x-exr':input.imageProof?.point?'application/octet-stream':
             input.imageTiff?'image/tiff':'image/png';
           res.writeHead(200,{'Content-Type':type,'Content-Length':size,'Cache-Control':'no-store',
@@ -408,7 +414,7 @@ const server=http.createServer(async(req,res)=>{
         res.on('close',()=>{if(!res.writableEnded)controller.abort();});
         const pixels=textDraft?await previewImageText(doc,b,{signal:controller.signal}):await livePaint(input,{signal:controller.signal});
         if(res.destroyed)return;
-        if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+        if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
         const extent=input?.imageWindow;
         const window=extent&&pixels.length===extent[2]*(extent[3]??extent[2])*4+1&&pixels[0]===87?extent:null;
         res.writeHead(200,{'Content-Type':input?.imageHueSample?'application/json':'application/octet-stream','Cache-Control':'no-store',
@@ -432,20 +438,21 @@ const server=http.createServer(async(req,res)=>{
           const prepare=input?.pickUv?prepareModelGeometry:preparePaintGeometry;
           const geometry=await prepare(scoped,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
-          if(read(id).revision!==b.revision){res.writeHead(204);res.end();return;}
+          if(!paintRevisionMatches(doc,version)){res.writeHead(204);res.end();return;}
           const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};
           const resolution=textDraft?b.resolution:input.liveResolution;
           let pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
             signal:controller.signal,materialInput:next=>({...livePaintInput(next,b),...geometryInput})
           }):await livePaint({...input,...geometryInput},{signal:controller.signal});
           if(res.destroyed)return;
-          if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+          if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           const headers={'Content-Type':'application/octet-stream','Cache-Control':'no-store',
             'X-Paint-Resolution':String(resolution),'X-Paint-Revision':String(b.revision)};
           if(resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'')){
             pixels=await compressLive(pixels,{level:1});headers['Content-Encoding']='gzip';headers.Vary='Accept-Encoding';
+            if(res.destroyed)return;
+            if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           }
-          if(res.destroyed)return;
           res.writeHead(200,headers);res.end(pixels);return;
         }finally{res.off('close',disconnect);}
       }

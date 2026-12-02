@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
-import {listProjectRecords,readProjectRecord,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
+import {listProjectRecords,readProjectRecord,readProjectRevision,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
 import {commitProjectRevision,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
 
@@ -25,6 +25,9 @@ export function projectFileVersion(id){
 }
 export function read(id){
   return readProjectRecord(projects,id,workspacePathLayout());
+}
+export function currentProjectRevision(id){
+  return readProjectRevision(projects,id,workspacePathLayout());
 }
 export function list({includeSource=false}={}){
   return listProjectRecords(projects,includeSource);
