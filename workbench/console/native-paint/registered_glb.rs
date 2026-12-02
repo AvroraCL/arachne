@@ -1,12 +1,14 @@
 //! Validate a registered GLB without expanding geometry into worker arrays.
 
+use crate::file_hash::{digest_hex, update_sha256};
 use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
+use crate::glb_header::json_chunk_size;
 use crate::glb_scene::{PrimitiveBinding, ScenePlan};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
 use serde_json::value::RawValue;
-use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -68,14 +70,14 @@ pub(crate) struct RegisteredGlb<'a> {
     pub(crate) plan: ScenePlan,
 }
 
-pub(crate) struct RegisteredLayout {
+struct RegisteredLayout {
     document: Document,
     directory: AccessorDirectory,
     plan: ScenePlan,
 }
 
 impl RegisteredLayout {
-    pub(crate) fn parse(metadata: &[u8], binary_size: usize, registration: bool, embedded: bool) -> Result<Self, &'static str> {
+    fn parse(metadata: &[u8], binary_size: usize, registration: bool, embedded: bool) -> Result<Self, &'static str> {
         let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
         if embedded && (!matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
             (binary_size.saturating_sub(3)..=binary_size).contains(&buffer.byte_length)) ||
@@ -88,7 +90,7 @@ impl RegisteredLayout {
         Ok(Self { document, directory, plan })
     }
 
-    pub(crate) fn geometry_prefix(&self, binary_size: usize) -> usize {
+    fn geometry_prefix(&self, binary_size: usize) -> usize {
         self.plan.primitives.iter()
             .flat_map(|part| [part.position as isize, part.indices, part.uv, part.normal])
             .filter_map(|index| usize::try_from(index).ok())
@@ -98,10 +100,51 @@ impl RegisteredLayout {
             .unwrap_or(0)
     }
 
-    pub(crate) fn bind<'a>(self, metadata: &'a [u8], binary: &'a [u8]) -> RegisteredGlb<'a> {
+    fn bind<'a>(self, metadata: &'a [u8], binary: &'a [u8]) -> RegisteredGlb<'a> {
         let Self { document, directory, plan } = self;
         RegisteredGlb { metadata, binary, document, directory, plan }
     }
+}
+
+/// Keep only the bytes needed for mesh accessors in memory. When a fingerprint
+/// is required, include the remaining BIN bytes in it without retaining them.
+pub(crate) fn with_registered_geometry<T>(
+    path: &Path, verification: Option<(&str, &'static str)>,
+    apply: impl FnOnce(&RegisteredGlb<'_>) -> Result<T, Box<dyn std::error::Error>>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    const INVALID: &str = "登记模型不是有效的 GLB 2.0";
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut header = [0; 20];
+    file.read_exact(&mut header)?;
+    let json_size = json_chunk_size(&header, Some(size)).ok_or(INVALID)? as usize;
+    let mut metadata = vec![0; json_size];
+    file.read_exact(&mut metadata)?;
+    let mut bin_header = [0; 8];
+    file.read_exact(&mut bin_header)?;
+    let binary_size = u32::from_le_bytes(bin_header[..4].try_into().unwrap()) as usize;
+    if &bin_header[4..] != b"BIN\0" || binary_size as u64 != size - 28 - json_size as u64 {
+        return Err(INVALID.into());
+    }
+    let layout = RegisteredLayout::parse(&metadata, binary_size, false, true);
+    let prefix = layout.as_ref().map_or(0, |layout| layout.geometry_prefix(binary_size));
+    let mut binary = Vec::with_capacity(prefix);
+    (&mut file).take(prefix as u64).read_to_end(&mut binary)?;
+    if binary.len() != prefix {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+    }
+    if let Some((expected, changed)) = verification {
+        let mut hash = Sha256::new();
+        hash.update(header);
+        hash.update(&metadata);
+        hash.update(bin_header);
+        hash.update(&binary);
+        update_sha256(file, &mut hash, &mut [0; 64 * 1024])?;
+        if digest_hex(hash.finalize()) != expected {
+            return Err(changed.into());
+        }
+    }
+    apply(&layout?.bind(&metadata, &binary))
 }
 
 pub(crate) struct ValidPrimitive<'a> {
@@ -215,8 +258,7 @@ impl<'a> RegisteredGlb<'a> {
     }
 }
 
-fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'static str> {
-    let mesh = RegisteredGlb::parse(glb)?;
+fn uv_signature(mesh: &RegisteredGlb<'_>, material: Option<&str>) -> Result<(String, bool), &'static str> {
     let mut digest = Sha256::new();
     let mut has_material = material.is_none();
     for part in &mesh.plan.primitives {
@@ -227,12 +269,15 @@ fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'
     Ok((digest_hex(digest.finalize()), has_material))
 }
 
-/// Recompute the registered UV hash, optionally requiring a named material with UVs.
+/// Recompute the registered UV hash of an extracted model whose file hash has
+/// already been verified, optionally requiring a named material with UVs.
 pub fn registered_uv_matches(
     path: &Path, expected: &str, material: Option<&str>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
-    let (actual, has_material) = uv_signature(&fs::read(path)?, material)?;
-    Ok(has_material && actual == expected)
+    with_registered_geometry(path, None, |mesh| {
+        let (actual, has_material) = uv_signature(mesh, material)?;
+        Ok(has_material && actual == expected)
+    })
 }
 
 #[cfg(test)]
@@ -268,7 +313,8 @@ mod tests {
         glb.extend(b"BIN\0");
         glb.extend(binary);
         let expected = "fbdb5ecefcc022e28461674acdf7a7e22a6bfe5e9e9f31330de94e57bb37368d".to_owned();
-        assert_eq!(uv_signature(&glb, Some("外壳")).unwrap(), (expected.clone(), true));
-        assert_eq!(uv_signature(&glb, Some("历史名称")).unwrap(), (expected, false));
+        let model = RegisteredGlb::parse(&glb).unwrap();
+        assert_eq!(uv_signature(&model, Some("外壳")).unwrap(), (expected.clone(), true));
+        assert_eq!(uv_signature(&model, Some("历史名称")).unwrap(), (expected, false));
     }
 }

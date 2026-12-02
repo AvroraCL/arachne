@@ -6,7 +6,7 @@ use crate::glb_registration::{Hierarchy, Replay};
 use crate::mesh_vectors::{Point, Triangle};
 use crate::model_transform::Step;
 use crate::projector::{registration_view, RegistrationView};
-use crate::registered_glb::RegisteredGlb;
+use crate::registered_glb::{with_registered_geometry, RegisteredGlb};
 use crate::registration_atlas;
 use crate::registration_cache::{read_atlas_flags, write_npz, NumericArray};
 use crate::registration_guides::{self, GuideCamera};
@@ -15,8 +15,7 @@ use crate::registration_topology::{adjacent, choose_views};
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
-use crate::file_hash::{digest_hex, sha256_reader};
-use sha2::{Digest, Sha256};
+use crate::file_hash::sha256_reader;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufReader, BufWriter, ErrorKind, Write};
@@ -445,20 +444,25 @@ pub(crate) fn remove_existing(result: io::Result<()>) -> io::Result<()> {
 pub fn rebuild_glb_surface(config_path: &Path) -> Result<()> {
     let config: Config = read_json(config_path)?;
     let expected = config.source.files.get(&config.source.review_source).ok_or(CHANGED)?;
-    let data = fs::read(&config.model)?;
-    let actual = digest_hex(Sha256::digest(&data));
-    let original = if config.source.review_source == config.model { actual.clone() }
-                   else { digest_file(&config.source.review_source)? };
-    if &original != expected || actual != config.model_sha256 { return Err(CHANGED.into()); }
-    let model = RegisteredGlb::parse(&data)?;
-    let lock = crate::open_process_lock(&config.out.join(".build.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => { stage("等待模型表面准备")?; lock.lock()?; }
-        Err(TryLockError::Error(error)) => return Err(error.into()),
-    }
-    let work = StageDir::create(&config.out, "surface-")?;
-    build(&work.0, &config.source, &model, config.modeling)?;
+    let (lock, work) = with_registered_geometry(&config.model, Some((&config.model_sha256, CHANGED)), |model| {
+        let original = if config.source.review_source == config.model {
+            config.model_sha256.as_str()
+        } else {
+            &digest_file(&config.source.review_source)?
+        };
+        if original != expected {
+            return Err(CHANGED.into());
+        }
+        let lock = crate::open_process_lock(&config.out.join(".build.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => { stage("等待模型表面准备")?; lock.lock()?; }
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+        let work = StageDir::create(&config.out, "surface-")?;
+        build(&work.0, &config.source, model, config.modeling)?;
+        Ok((lock, work))
+    })?;
     let mut files = BTreeMap::new();
     for name in ["cache", "guides"] {
         collect_hashes(&work.0, &work.0.join(name), &mut files)?;

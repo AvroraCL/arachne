@@ -18,6 +18,7 @@ const f32=values=>{
   return bytes;
 };
 const packed=(bytes,padding=0)=>Buffer.concat([bytes,Buffer.alloc((4-bytes.length%4)%4,padding)]);
+const onePixelPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ZHymNwAAAABJRU5ErkJggg==','base64');
 
 test('Rust demo generation preserves the shipped source and model binding without Python', {
   skip:fs.existsSync(tools)?false:'build the Rust workbench tools for demo generation'
@@ -73,7 +74,7 @@ test('native viewport topology publishes only the verified GLB and records a wor
   const original=fs.readFileSync(baseline),jsonEnd=20+original.readUInt32LE(12);
   const description=JSON.parse(original.subarray(20,jsonEnd));
   const geometry=original.subarray(jsonEnd+8);
-  const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ZHymNwAAAABJRU5ErkJggg==','base64');
+  const image=onePixelPng;
   const view=description.bufferViews.push({buffer:0,byteOffset:geometry.length,byteLength:image.length})-1;
   description.images=[{bufferView:view,mimeType:'image/png'}];
   const binary=Buffer.concat([geometry,packed(image)]);
@@ -129,11 +130,12 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
 },t=>{
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-native-glb-'));
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
-  const make=(name,{x=1,v=1}={})=>{
+  const make=(name,{x=1,v=1,image}={})=>{
     const positions=f32([0,0,0,x,0,0,0,0,1,400,400,400]);
     const uv=f32([0,0,1,0,0,v,.5,.5]);
     const indices=Buffer.from([0,0,1,0,2,0]);
-    const bytes=packed(Buffer.concat([positions,uv,indices]));
+    const geometry=packed(Buffer.concat([positions,uv,indices]));
+    const bytes=image?Buffer.concat([geometry,packed(image)]):geometry;
     let nested='自定义资料';
     for(let level=0;level<160;level++)nested=[nested];
     const scene={
@@ -148,6 +150,11 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
       accessors:[{type:'VEC3',componentType:5126,bufferView:0,count:4},
         {type:'VEC2',componentType:5126,bufferView:1,count:4},{type:'SCALAR',componentType:5123,bufferView:2,count:3}]
     };
+    if(image){
+      const view=scene.bufferViews.push({buffer:0,byteOffset:geometry.length,byteLength:image.length})-1;
+      scene.images=[{bufferView:view,mimeType:'image/png'}];
+      scene.buffers[0].byteLength=bytes.length;
+    }
     const json=packed(Buffer.from(JSON.stringify(scene)),32);
     const header=Buffer.alloc(20);header.write('glTF');header.writeUInt32LE(2,4);
     header.writeUInt32LE(header.length+json.length+8+bytes.length,8);
@@ -171,7 +178,7 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
     assert.equal(result.status,0,result.stderr);
     return JSON.parse(result.stdout);
   }
-  const source=make('原始模型');
+  const source=make('原始模型',{image:onePixelPng});
   const first=register(source,'首次登记',{material:'default'});
   assert.equal(first.status,0,first.stderr);
   const baseline=path.join(first.out,'model.glb'),registered=fs.readFileSync(baseline);
@@ -262,6 +269,15 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   const geometry=json(path.join(cache,'cache'),'geometry_report');
   assert.equal(geometry.uv_before_sha256,meta.uv_before);
   assert.equal(geometry.triangles,1);
+  const damaged=Buffer.from(registered);
+  const imageView=scene.bufferViews[scene.images[0].bufferView];
+  damaged[jsonEnd+8+imageView.byteOffset+imageView.byteLength-1]^=1;
+  fs.writeFileSync(baseline,damaged);
+  const corruptImage=rebuild(meta.source_sha256);
+  assert.notEqual(corruptImage.status,0);
+  assert.match(corruptImage.stderr,/指纹变化/);
+  assert.deepEqual(json(cache,'report'),report);
+  fs.writeFileSync(baseline,registered);
 
   const bakeDir=path.join(temp,'网格烘焙'),cacheRun=path.join(cache,'cache');
   const guide=hash=>spawnSync(tools,['uv-guide',cacheRun,meta.material,hash],{
