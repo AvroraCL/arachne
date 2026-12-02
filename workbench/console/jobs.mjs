@@ -10,8 +10,9 @@ import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
-let baseUrl='',stopping=false;
-const active=new Map(),pending=new Map();
+let baseUrl='';
+const active=new Map();
+const empty=Buffer.alloc(0);
 const encode=value=>Buffer.from(JSON.stringify(value));
 const parse=bytes=>JSON.parse(bytes.toString('utf8'));
 function jobKernel(operation,input){
@@ -22,7 +23,7 @@ function jobKernel(operation,input){
 const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
 export const setBaseUrl=url=>{baseUrl=url;};
 export const jobUpdates=jobStateVersion;
-export const hasPendingJobs=()=>active.size>0||pending.size>0;
+export const hasPendingJobs=()=>jobKernel(4,empty);
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
 const safe=id=>{if(!validJobId(id))throw Error('任务ID无效');return id;};
 const jobsRoot=pid=>path.join(projectDir(pid),'jobs');
@@ -114,15 +115,14 @@ function submissionRecord(job){
   return {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt};
 }
 function enqueue(doc,items){
-  if(stopping)throw Object.assign(Error('工作台正在关闭'),{status:503});
+  if(!jobKernel(7,empty))throw Object.assign(Error('工作台正在关闭'),{status:503});
   const submissions=items.map(item=>({id:crypto.randomUUID(),created:new Date().toISOString(),...item}));
   const updated=new Date().toISOString();
   const jobs=callProjectStorage(jobsRoot(doc.id),'job-publish',[doc,submissions,updated]);
   if(!jobs)throw Error('无法保存后台任务和冻结修订');
   jobKernel(3,encode(jobs));
-  for(const job of jobs)pending.set(job.id,job);
   drain();
-  return jobs;
+  return jobs.map(job=>active.get(job.id)?.job??job);
 }
 export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings}){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
@@ -161,11 +161,10 @@ export function retryJob(pid,jid,requestId,task=null){
   return submit(pid,old.type,old.revision,requestId,task,jid);
 }
 function drain(){
-  if(stopping||!baseUrl||!pending.size)return;
-  const ready=jobKernel(1,Buffer.alloc(0)).map(({id,lane})=>{
-    const entry={job:pending.get(id),lane,controller:new AbortController()};
-    pending.delete(id);
-    active.set(id,entry);
+  if(!baseUrl)return;
+  const ready=jobKernel(1,empty).map(({job,lane})=>{
+    const entry={job,lane,controller:new AbortController()};
+    active.set(job.id,entry);
     return entry;
   });
   for(const entry of ready){
@@ -197,12 +196,11 @@ async function executeJob(entry){
   }
 }
 export async function cancel(pid,jid){
-  const pendingJob=pending.get(jid),q=pendingJob?.projectId===pid?pendingJob:null;
+  const q=jobKernel(8,encode([pid,safe(jid)]));
   const current=active.get(jid),live=q||(current?.job.projectId===pid?current.job:null);
   const j=live||getJob(pid,jid),patch=transition('cancel',j.status);
   if(!patch)return j;
   j.cancelRequested=true;
-  if(q){jobKernel(8,encode(jid));pending.delete(jid);}
   const a=current?.job===j?current:null;
   let failure;
   try{update(j,patch);}catch(error){failure=error;}
@@ -230,10 +228,10 @@ export function recover(){
   }
 }
 export async function stop(){
-  stopping=true;
+  const waiting=jobKernel(14,empty);
   const workers=[...active.values()];
-  const cancellations=await Promise.allSettled([...pending.values(),...workers.map(entry=>entry.job)]
-    .map(job=>cancel(job.projectId,job.id)));
+  const cancellations=await Promise.allSettled([...waiting,...workers.map(({job})=>[job.projectId,job.id])]
+    .map(([project,id])=>cancel(project,id)));
   await Promise.allSettled(workers.map(entry=>entry.done));
   for(const result of cancellations)if(result.status==='rejected')console.error('无法记录任务取消状态',result.reason);
 }

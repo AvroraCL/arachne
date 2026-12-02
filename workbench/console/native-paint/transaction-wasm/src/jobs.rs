@@ -297,10 +297,21 @@ enum Lane {
     File,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Published {
+    id: String,
+    project_id: String,
+    #[serde(rename = "type")]
+    kind: JobKind,
+}
+
 #[derive(Serialize)]
 struct ReadyJob {
-    id: String,
+    #[serde(skip)]
+    identity: Published,
     lane: Lane,
+    job: Box<RawValue>,
 }
 
 impl Lane {
@@ -313,19 +324,19 @@ impl Lane {
 struct JobQueue {
     waiting: VecDeque<ReadyJob>,
     slots: [Option<String>; 2],
+    closing: bool,
 }
 
 impl JobQueue {
-    fn add(&mut self, jobs: impl IntoIterator<Item = (String, JobKind)>) {
-        self.waiting
-            .extend(jobs.into_iter().map(|(id, kind)| ReadyJob {
-                id,
-                lane: kind.lane(),
-            }));
+    fn busy(&self) -> bool {
+        !self.waiting.is_empty() || self.slots.iter().any(Option::is_some)
     }
 
     fn start(&mut self) -> Vec<ReadyJob> {
         let mut ready = Vec::new();
+        if self.closing {
+            return ready;
+        }
         let mut index = 0;
         while index < self.waiting.len() && self.slots.iter().any(Option::is_none) {
             let slot = self.waiting[index].lane.slot();
@@ -334,18 +345,18 @@ impl JobQueue {
                 continue;
             }
             let job = self.waiting.remove(index).unwrap();
-            self.slots[slot] = Some(job.id.clone());
+            self.slots[slot] = Some(job.identity.id.clone());
             ready.push(job);
         }
         ready
     }
 
-    fn cancel_waiting(&mut self, id: &str) -> bool {
-        let Some(index) = self.waiting.iter().position(|job| job.id == id) else {
-            return false;
-        };
-        self.waiting.remove(index);
-        true
+    fn cancel_waiting(&mut self, project: &str, id: &str) -> Option<Box<RawValue>> {
+        let index = self
+            .waiting
+            .iter()
+            .position(|job| job.identity.id == id && job.identity.project_id == project)?;
+        self.waiting.remove(index).map(|job| job.job)
     }
 
     fn finish(&mut self, id: &str) -> bool {
@@ -409,16 +420,27 @@ fn transition(input: &[u8]) -> Option<Vec<u8>> {
 
 // Keep queue ownership in the service. Only published jobs may enter it.
 fn enqueue_published(input: &[u8]) -> Option<Vec<u8>> {
-    #[derive(Deserialize)]
-    struct Published {
-        id: String,
-        #[serde(rename = "type")]
-        kind: JobKind,
-    }
-    let jobs: Vec<Published> = serde_json::from_slice(input).ok()?;
-    changed_jobs(jobs.len());
-    QUEUE.with_borrow_mut(|queue| queue.add(jobs.into_iter().map(|job| (job.id, job.kind))));
-    Some(b"true".to_vec())
+    let records: Vec<Box<RawValue>> = serde_json::from_slice(input).ok()?;
+    let jobs: Vec<_> = records
+        .into_iter()
+        .map(|job| {
+            let identity: Published = serde_json::from_str(job.get())?;
+            Ok(ReadyJob {
+                lane: identity.kind.lane(),
+                identity,
+                job,
+            })
+        })
+        .collect::<Result<_, serde_json::Error>>()
+        .ok()?;
+    QUEUE.with_borrow_mut(|queue| {
+        if queue.closing {
+            return None;
+        }
+        changed_jobs(jobs.len());
+        queue.waiting.extend(jobs);
+        Some(b"true".to_vec())
+    })
 }
 
 fn inspect_recovery(input: &[u8]) -> Option<Vec<u8>> {
@@ -457,17 +479,19 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         1 => QUEUE.with_borrow_mut(|queue| serde_json::to_vec(&queue.start()).ok()),
         2 => transition(bytes),
         3 => enqueue_published(bytes),
+        4 => QUEUE.with_borrow(|queue| serde_json::to_vec(&queue.busy()).ok()),
         5 => log_tail(),
         6 => append(LOG, bytes).ok().map(|()| b"true".to_vec()),
-        8 | 9 => serde_json::from_slice(bytes).ok().and_then(|id: &str| {
-            let removed = QUEUE.with_borrow_mut(|queue| {
-                if operation == 8 {
-                    queue.cancel_waiting(id)
-                } else {
-                    queue.finish(id)
-                }
-            });
-            serde_json::to_vec(&removed).ok()
+        7 => QUEUE.with_borrow(|queue| serde_json::to_vec(&!queue.closing).ok()),
+        8 => serde_json::from_slice(bytes)
+            .ok()
+            .and_then(|(project, id): (&str, &str)| {
+                QUEUE.with_borrow_mut(|queue| {
+                    serde_json::to_vec(&queue.cancel_waiting(project, id)).ok()
+                })
+            }),
+        9 => serde_json::from_slice(bytes).ok().and_then(|id: &str| {
+            QUEUE.with_borrow_mut(|queue| serde_json::to_vec(&queue.finish(id)).ok())
         }),
         10 => list_records(bytes),
         11 => inspect_recovery(bytes),
@@ -481,6 +505,15 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
                     b"true".to_vec()
                 })
         }
+        14 => QUEUE.with_borrow_mut(|queue| {
+            queue.closing = true;
+            let waiting: Vec<_> = queue
+                .waiting
+                .iter()
+                .map(|job| (&job.identity.project_id, &job.identity.id))
+                .collect();
+            serde_json::to_vec(&waiting).ok()
+        }),
         _ => None,
     })
 }

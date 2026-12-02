@@ -184,19 +184,25 @@ test('cancelled work leaves the queue and the file lane advances independently i
     ['backup','paint-backup'],['export','paint-texture-export']]
     .map(([id,type])=>({id,type,created:time,fields:{},task:{labId:'test',taskId:null}}));
   const published=callProjectStorage(directory,'job-publish',[snapshot,submissions,time]);
+  assert.equal(queue(4),false);
   assert.equal(queue(3,published),true);
+  assert.equal(queue(4),true);
   assert.deepEqual(published[0],{id:'obsolete',projectId:'project',type:'paint-export',revision:7,
     requestId:null,retryOf:null,task:{labId:'test',taskId:null},status:'queued',stage:'等待执行',created:time,updated:time});
-  assert.equal(queue(8,'obsolete'),true);
-  assert.deepEqual(queue(1),[{id:'preview',lane:'bake'},{id:'backup',lane:'file'}]);
+  assert.equal(queue(8,['other-project','obsolete']),null);
+  assert.deepEqual(queue(8,['project','obsolete']),published[0]);
+  assert.deepEqual(queue(1),[{job:published[1],lane:'bake'},{job:published[3],lane:'file'}]);
   assert.deepEqual(queue(1),[]);
-  assert.equal(queue(8,'preview'),false);
+  assert.equal(queue(8,['project','preview']),null);
   assert.equal(queue(9,'backup'),true);
-  assert.deepEqual(queue(1),[{id:'export',lane:'file'}]);
+  assert.deepEqual(queue(1),[{job:published[4],lane:'file'}]);
   assert.equal(queue(9,'obsolete'),false);
   assert.deepEqual(queue(1),[]);
   assert.equal(queue(9,'preview'),true);
-  assert.deepEqual(queue(1),[{id:'render',lane:'render'}]);
+  assert.deepEqual(queue(1),[{job:published[2],lane:'render'}]);
+  assert.equal(queue(9,'render'),true);
+  assert.equal(queue(9,'export'),true);
+  assert.equal(queue(4),false);
 });
 
 test('a render batch rolls back incomplete submission and retries its own frozen revision',async t=>{
@@ -207,7 +213,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {cancel,jobUpdates,listJobs,readJobLog,retryJob,runProcess,submit,submitRenderBatch} from './jobs.mjs';
+    import {cancel,hasPendingJobs,jobUpdates,listJobs,readJobLog,retryJob,runProcess,setBaseUrl,stop,submit,submitRenderBatch} from './jobs.mjs';
     import {callProjectStorage} from './project-transaction.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
@@ -271,6 +277,17 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     const completeLines=Math.floor((32768-Buffer.byteLength(retained)-1)/Buffer.byteLength(repeated));
     assert.equal(tail.truncated,true);
     assert.equal(tail.text,repeated.repeat(completeLines)+retained);
+    setBaseUrl('http://127.0.0.1:8766');
+    const running=submit(doc.id,'paint-backup',5,'running');
+    const waiting=submit(doc.id,'paint-backup',5,'waiting');
+    assert.equal(running.status,'running');
+    assert.equal(waiting.status,'queued');
+    assert.equal(hasPendingJobs(),true);
+    await stop();
+    assert.equal(hasPendingJobs(),false);
+    assert.deepEqual(listJobs(doc.id).map(job=>job.status),Array(5).fill('cancelled'));
+    assert.throws(()=>submit(doc.id,'paint-backup',5,'after-stop'),{status:503});
+    assert.equal(listJobs(doc.id).length,5);
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
     cwd:path.resolve(import.meta.dirname,'..'),env
