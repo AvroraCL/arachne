@@ -4,7 +4,7 @@ import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
 import {cyclesFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
-import {processRenderOptions} from './uv-selection-geometry.mjs';
+import {processRenderOptions,renderSamplePercent} from './uv-selection-geometry.mjs';
 import {jobViews} from './job-views.mjs';
 
 const statusLabels={queued:'排队中',running:'渲染中',completed:'已完成',cancelled:'已取消',failed:'失败',interrupted:'已中断'};
@@ -31,18 +31,28 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
 
   function syncBackground(doc,jobs,plan){
     const job=plan&&jobs[plan.index];
-    backgroundJob=job?{projectId:doc.id,id:job.id,type:job.type}:null;
+    backgroundJob=job?{projectId:doc.id,id:job.id,type:job.type,others:plan.others}:null;
     background.hidden=!job;
-    if(!job)return;
-    const title=job.type==='paint-export'?'导出':'渲染',progress=job.progress,percent=plan.percent;
+    if(job)showBackgroundProgress(job,plan.percent,plan.others);
+  }
+
+  function showBackgroundProgress(job,percent,others){
+    const title=job.type==='paint-export'?'导出':'渲染',progress=job.progress;
     const text=percent!==null?title+' '+percent+'%':job.status==='queued'?title+'排队中':title+'中';
     if(backgroundText.textContent!==text)backgroundText.textContent=text;
     background.title=[title+' r'+job.revision,cyclesProgressLabel(progress)||job.stage||statusLabels[job.status],
-      plan.others>0?'另外 '+plan.others+' 个任务等待':null].filter(Boolean).join(' · ');
+      others>0?'另外 '+others+' 个任务等待':null].filter(Boolean).join(' · ');
     background.setAttribute('aria-label',text+' · 查看任务');
     background.toggleAttribute('data-sampling',percent!==null);
     if(percent!==null)background.style.setProperty('--cycles-progress',String(percent/100));
     else background.style.removeProperty('--cycles-progress');
+  }
+
+  function syncProgress(job){
+    if(dialog.open){sync();return;}
+    if(backgroundJob?.id!==job.id)return;
+    const {phase,sample,total}=job.progress;
+    showBackgroundProgress(job,phase==='sample'?renderSamplePercent(sample,total):null,backgroundJob.others);
   }
 
   function sync(){
@@ -155,5 +165,5 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
   };
   $('close-paint-render').onclick=()=>dialog.close();
   $('paint-render-settings').onclick=()=>{dialog.close();openSettings();};
-  return {sync,open:()=>$('open-paint-render').click()};
+  return {sync,syncProgress,open:()=>$('open-paint-render').click()};
 }

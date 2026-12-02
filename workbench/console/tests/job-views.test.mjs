@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {jobViews,jobViewOutput} from '../public/job-views.mjs';
+import {renderSamplePercent} from '../public/uv-selection-geometry.mjs';
 
 test('monitor filters damaged and unfinished jobs and only offers valid actions',()=>{
   const jobs=[
@@ -29,6 +30,10 @@ test('render queue announces the running job and displays the latest successful 
   ];
   const plan=jobViews(jobs,{view:'render',project:true,details:true,selected:'failed'});
   assert.deepEqual(plan.background,{index:1,percent:67,others:1});
+  assert.equal(renderSamplePercent(2,3),plan.background.percent);
+  assert.equal(renderSamplePercent(3,0),null);
+  assert.equal(renderSamplePercent(undefined,3),null);
+  assert.equal(renderSamplePercent(4,3),100);
   assert.equal(plan.selected,14);
   assert.equal(plan.result,2);
   assert.equal(plan.visible.length,13);

@@ -87,6 +87,10 @@ export function viewportAxisProjection(matrix,items){
 
 export const processViewportSampling=request=>projectJSON('process_viewport_sampling',request);
 export const planJobViews=request=>projectJSON('plan_job_views',request);
+export function renderSamplePercent(sample,total){
+  const value=kernel.render_sample_percent(sample,total);
+  return value<0?null:value;
+}
 export const viewportTraceScale=(scale,width,height)=>kernel.viewport_trace_scale(scale,width,height);
 export const viewportTracePause=(samples,budget,moving)=>Boolean(kernel.viewport_trace_pause(samples,budget,moving));
 

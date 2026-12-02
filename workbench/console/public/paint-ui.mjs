@@ -1638,6 +1638,11 @@ function renderJobs(){
   for(const listener of renderResultsListeners)listener();
   void renderTexture();
 }
+function renderSamplingProgress(job){
+  paintRenderResults.syncProgress(job);
+  taskMonitor?.sync();
+  for(const listener of renderResultsListeners)listener();
+}
 function renderPaintBackups(){
   const backups=jobs.filter(job=>job.type==='paint-backup');
   const active=backups.find(job=>['queued','running'].includes(job.status));
@@ -1774,15 +1779,22 @@ async function refresh({signal}={}){
   const {document,jobs:next,jobProgress}=await responseJson(response);
   const returnedRevision=document?.revision??revision;
   if(generation!==projectGeneration||sequence<appliedRefresh||returnedRevision<doc.revision)return;
+  let updatedJob;
   if(jobProgress){
     if(snapshotTag?.value!==headers['If-None-Match'])return;
     const index=jobs.findIndex(job=>job.id===jobProgress.id&&job.status==='running');
     if(index<0){snapshotTag=null;return;}
-    jobs[index]={...jobs[index],progress:jobProgress.progress,updated:jobProgress.updated};
+    updatedJob=jobs[index]={...jobs[index],progress:jobProgress.progress,updated:jobProgress.updated};
   }else jobs=next;
   appliedRefresh=sequence;
   const value=response.headers.get('etag');
   snapshotTag=value?{revision:returnedRevision,value}:null;
+  if(updatedJob?.type==='paint-render'){
+    // A sampling delta changes neither the project revision nor saved outputs.
+    renderSamplingProgress(updatedJob);
+    schedulePreview();
+    return refreshGeometry();
+  }
   const changed=doc.revision!==returnedRevision;
   if(changed)approvedPreviewId=null;
   const previousLayers=doc.paint.layers;

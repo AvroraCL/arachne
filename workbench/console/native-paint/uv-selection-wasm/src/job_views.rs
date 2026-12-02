@@ -97,6 +97,14 @@ impl Job<'_> {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn render_sample_percent(sample: f64, total: f64) -> i32 {
+    if !sample.is_finite() || !total.is_finite() || total <= 0.0 {
+        return -1;
+    }
+    (100.0 * sample / total).round().clamp(0.0, 100.0) as i32
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Filter {
@@ -205,11 +213,8 @@ fn render(jobs: &[Job<'_>], selected: Option<&str>, project: bool, details: bool
     }
     let background = running.or(first).map(|index| {
         let percent = jobs[index].sampling().and_then(|progress| {
-            Some(
-                (100.0 * progress.sample? / progress.total.filter(|total| *total > 0.0)?)
-                    .round()
-                    .clamp(0.0, 100.0) as u32,
-            )
+            let value = render_sample_percent(progress.sample?, progress.total?);
+            (value >= 0).then_some(value)
         });
         json!({"index": index, "percent": percent, "others": count - 1})
     });

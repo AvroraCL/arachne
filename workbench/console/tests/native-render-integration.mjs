@@ -143,9 +143,22 @@ try{
   await renderDialog.getByText(/旧版渲染器.+重新出图/).waitFor();
   assert.equal(await page.locator('#retry-paint-render').isVisible(),false);
   assert.equal(await page.locator('#start-paint-render').isEnabled(),true);
+  await page.locator('#close-paint-render').click();
+  const longRender=await api(route+'/paint/render',{revision:model.revision,requestId:randomUUID(),
+    settings:{width:160,height:128,samples:4096,device:'cpu'}},202);
+  const badge=page.locator('#render-background-status');
+  const sampleInTitle=title=>Number(title?.match(/采样 (\d+) \/ 4096/)?.[1]??0);
+  const firstSample=await until(async()=>sampleInTitle(await badge.getAttribute('title')));
+  await until(async()=>sampleInTitle(await badge.getAttribute('title'))>firstSample);
+  await badge.click();
+  await renderDialog.locator('#paint-render-samples:visible').waitFor();
+  assert.equal(await renderDialog.locator('#paint-render-image').getAttribute('src'),rendered.renderUrl);
+  await renderDialog.locator('#cancel-paint-render').click();
+  await until(async()=>(await api(route+'/jobs/'+longRender.id)).status==='cancelled');
+  await badge.waitFor({state:'hidden'});
   assert.deepEqual(oldRequests,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
-  console.log('PASS legacy compatibility notice, unchanged original, native viewport, eight 4K maps, verified PNG and read-only legacy render jobs');
+  console.log('PASS legacy compatibility, native viewport, eight 4K maps, PNG, browser sampling progress, and cancellation');
 }finally{
   await browser?.close();
   if(server&&server.exitCode===null&&server.signalCode===null){
