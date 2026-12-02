@@ -1,5 +1,6 @@
 //! Describe changes between saved revisions without decoding stroke blocks or pixel assets.
 use crate::document_dimensions::{default_frame, GRID};
+use crate::json_utf16::units;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Number};
@@ -47,12 +48,62 @@ fn token<'a>(record: &Object<'a>, field: &str) -> &'a str {
     record.get(field).map_or("null", |value| value.get())
 }
 
+// A previous revision read from disk can contain legacy spellings that
+// JSON.stringify would normalize. Compare their values without decoding
+// unchanged stroke blocks or losing unpaired UTF-16 code units.
+fn same_json(a: &str, b: &str) -> bool {
+    if a == b { return true; }
+    let mut pending = vec![(a, b)];
+    while let Some((a, b)) = pending.pop() {
+        if a == b { continue; }
+        match (a.as_bytes().first(), b.as_bytes().first()) {
+            (Some(b'{'), Some(b'{')) => {
+                let (Ok(a), Ok(b)) = (serde_json::from_str::<Object<'_>>(a), serde_json::from_str::<Object<'_>>(b)) else {
+                    return false;
+                };
+                if a.len() != b.len() { return false; }
+                for (key, value) in a {
+                    let Some(other) = b.get(&key) else { return false };
+                    pending.push((value.get(), other.get()));
+                }
+            }
+            (Some(b'['), Some(b'[')) => {
+                let (Ok(a), Ok(b)) = (serde_json::from_str::<Vec<&RawValue>>(a), serde_json::from_str::<Vec<&RawValue>>(b)) else {
+                    return false;
+                };
+                if a.len() != b.len() { return false; }
+                pending.extend(a.into_iter().zip(b).map(|(a, b)| (a.get(), b.get())));
+            }
+            (Some(b'"'), Some(b'"')) => {
+                if (!a.contains('\\') && !b.contains('\\'))
+                    || !units(a).zip(units(b)).is_some_and(|(a, b)| a == b)
+                {
+                    return false;
+                }
+            }
+            (Some(b'-' | b'0'..=b'9'), Some(b'-' | b'0'..=b'9')) => {
+                if !serde_json::from_str::<f64>(a).ok().zip(serde_json::from_str::<f64>(b).ok())
+                    .is_some_and(|(a, b)| a == b)
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn changed(a: &Object<'_>, b: &Object<'_>, field: &str) -> bool {
-    token(a, field) != token(b, field)
+    !same_json(token(a, field), token(b, field))
 }
 
 fn differs(a: &Object<'_>, b: &Object<'_>, field: &str) -> bool {
-    a.get(field).map(|value| value.get()) != b.get(field).map(|value| value.get())
+    match (a.get(field), b.get(field)) {
+        (Some(a), Some(b)) => !same_json(a.get(), b.get()),
+        (None, None) => false,
+        _ => true,
+    }
 }
 
 fn truthy(value: &str) -> bool {
@@ -352,7 +403,7 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Res
             let find = |from: &[Object<'_>], to: &[Object<'_>]| {
                 from.iter()
                     .map(|entry| token(entry, "name"))
-                    .find(|name| !to.iter().any(|entry| token(entry, "name") == *name))
+                    .find(|name| !to.iter().any(|entry| same_json(token(entry, "name"), name)))
                     .map(str::to_owned)
             };
             let saved = find(&next, &old);
@@ -375,11 +426,14 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Res
         if changed(&previous, &image, "layers") {
             let old = array(previous.get("layers"))?;
             let next = array(image.get("layers"))?;
-            let indexed = |layers: &[&RawValue]| -> Result<IndexMap<String, usize>> {
+            let indexed = |layers: &[&RawValue]| -> Result<IndexMap<Vec<u16>, usize>> {
                 layers
                     .iter()
                     .enumerate()
-                    .map(|(i, &raw)| Ok((token(&object(Some(raw))?, "id").to_owned(), i)))
+                    .map(|(i, &raw)| {
+                        let id = token(&object(Some(raw))?, "id");
+                        Ok((units(id).unwrap_or_else(|| id.encode_utf16().collect()), i))
+                    })
                     .collect()
             };
             let a = indexed(&old)?;
@@ -388,7 +442,7 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Res
             for id in b.keys().chain(a.keys()).collect::<IndexSet<_>>() {
                 let left = a.get(id).map(|&i| old[i]);
                 let right = b.get(id).map(|&i| next[i]);
-                if left.map(RawValue::get) == right.map(RawValue::get) {
+                if left.zip(right).is_some_and(|(a, b)| same_json(a.get(), b.get())) {
                     continue;
                 }
                 let left = left.map(|raw| object(Some(raw))).transpose()?;
@@ -412,7 +466,7 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Res
 pub(super) fn changed_glb(before: Option<&RawValue>, after: Option<&RawValue>) -> Result<bool> {
     let a = object(before)?;
     let b = object(after)?;
-    if token(&a, "format") != "\"glb\"" || token(&b, "format") != "\"glb\"" {
+    if !same_json(token(&a, "format"), "\"glb\"") || !same_json(token(&b, "format"), "\"glb\"") {
         return Ok(false);
     }
     let digest = |source: &Object<'_>| -> Result<Option<String>> {
@@ -451,9 +505,9 @@ fn graph_change(a: &Object<'_>, b: &Object<'_>) -> Result<&'static str> {
         node.shift_remove("y");
     }
     let only_position = old.iter().zip(&next).all(|(a, b)| {
-        a.iter()
-            .map(|(key, value)| (key, value.get()))
-            .eq(b.iter().map(|(key, value)| (key, value.get())))
+        a.len() == b.len() && a.iter().all(|(key, value)| {
+            b.get(key).is_some_and(|other| same_json(value.get(), other.get()))
+        })
     });
     Ok(if only_position {
         "移动材质节点"

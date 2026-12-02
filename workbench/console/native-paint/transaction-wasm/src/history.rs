@@ -4,7 +4,7 @@ use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
-    replace, save, sync_write, take_host_error, Failure, HostReader,
+    recover, replace, save, sync_write, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
@@ -295,7 +295,13 @@ fn history_error(message: impl Serialize) -> Option<Vec<u8>> {
 }
 
 fn revision(document: &Document<'_>) -> Option<u64> {
-    serde_json::from_str(document.get("revision")?.get()).ok()
+    let raw = document.get("revision")?.get();
+    // Legacy projects can serialize whole revisions as e.g. 3.0.
+    serde_json::from_str(raw).ok().or_else(|| {
+        let value: f64 = serde_json::from_str(raw).ok()?;
+        (value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value))
+            .then_some(value as u64)
+    })
 }
 
 fn next_revision(current: &Document<'_>) -> Option<Box<RawValue>> {
@@ -374,22 +380,43 @@ fn publish_revision(
     .ok()
 }
 
-fn commit(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
-    let (options, before, after, time, operation): (
+fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (options, expected, after, time, operation): (
         Options,
-        &RawValue,
+        u64,
         &RawValue,
         &RawValue,
         BTreeMap<&str, &RawValue>,
     ) = serde_json::from_slice(bytes).ok()?;
+    match recover("") {
+        Ok(_) => {}
+        Err(Failure::Invalid) => return Some(br#"{"saveError":"pending"}"#.to_vec()),
+        Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
+    }
+    let mut file = HostReader::open("project.json").ok()??;
+    let mut previous = Vec::new();
+    file.read_to_end(&mut previous).ok()?;
+    drop(file);
+    let _: &RawValue = serde_json::from_slice(&previous).ok()?;
+    compact_json(&mut previous);
+    let before = serde_json::from_slice::<&RawValue>(&previous).ok()?;
     let current: Document<'_> = serde_json::from_str(before.get()).ok()?;
+    let actual = revision(&current)?;
+    if actual != expected {
+        return serde_json::to_vec(&json!({"conflict":actual})).ok();
+    }
     let revision = next_revision(&current)?;
     let mut document: Document<'_> = serde_json::from_str(after.get()).ok()?;
+    if document_id(&current)? != document_id(&document)? {
+        return history_error("工程 ID 无效");
+    }
     if let Err(error) = validate_project(|key| document.get(key).copied()) {
         return history_error(error);
     }
     document.insert("revision".into(), &revision);
     document.insert("updated".into(), time);
+    let record = read_index_file()?;
+    let history = read_index(&record)?;
     let index = append_index(history, before, after, &options)?;
     publish_revision(&options.layout, document, &index, operation)
 }
@@ -568,13 +595,15 @@ pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
     if operation == 5 {
         return publish_restored(bytes);
     }
+    if operation == 4 {
+        return commit(bytes);
+    }
     let record = read_index_file()?;
     let history = read_index(&record)?;
     match operation {
         0 => append(history, bytes),
         1 => listing(history, bytes),
         2 => restore(history, bytes),
-        4 => commit(history, bytes),
         _ => None,
     }
 }

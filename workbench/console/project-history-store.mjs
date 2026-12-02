@@ -10,6 +10,8 @@ function history(folder,operation,request){
   if(result===undefined)throw invalid();
   if(result?.saveError==='pending')throw invalidProjectTransaction();
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
+  if(result?.conflict!==undefined)
+    throw Object.assign(Error('项目已被修改，请读取最新版本再操作'),{status:409,currentRevision:result.conflict});
   if(result?.error)throw Error(result.error);
   return result;
 }
@@ -27,8 +29,8 @@ export function listProjectHistory(folder,current){
 export const restoreProjectHistory=(folder,current,direction,steps=1,updated=null)=>
   history(folder,2,[options(),current,direction,steps,updated]);
 
-export const commitProjectRevision=(folder,before,after,updated,operation)=>
-  history(folder,4,[options(),before,after,updated,operation]);
+export const commitProjectRevision=(folder,expected,after,updated,operation)=>
+  history(folder,4,[options(),expected,after,updated,operation]);
 
 export const saveRestoredProject=(folder,document,index,operation)=>
   history(folder,5,[workspacePathLayout(),document,index,operation]);

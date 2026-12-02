@@ -37,7 +37,7 @@ export function commit(id,expected,mutator,summary){
   const before=read(id);if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(structuredClone(before));
   const folder=projectDir(id),updated=new Date().toISOString();
-  const saved=commitProjectRevision(folder,before,next,updated,{summary});
+  const saved=commitProjectRevision(folder,expected,next,updated,{summary});
   next.revision=saved.revision;next.updated=updated;
   finishRevision(saved);
   return next;

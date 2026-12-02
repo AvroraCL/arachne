@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {gzipSync,gunzipSync} from 'node:zlib';
-import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
+import {appendProjectHistory,commitProjectRevision,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
 import {saveProjectTransaction} from '../project-transaction.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 
@@ -73,6 +73,32 @@ function publish(folder,doc,index){
   saveProjectTransaction(folder,doc,storedProjectHistory(index));
   pruneHistorySnapshots(folder,index);
 }
+
+test('native revision save reads the persisted predecessor and rejects an outdated revision before changing history',t=>{
+  const folder=testFolder(t),file=path.join(folder,'project.json');
+  const before={...project(3),schemaVersion:1,canvas:{width:4096,height:4096},layers:[],assets:{},fonts:{}};
+  before.paint.base={roughness:.25};
+  before.paint.imageDocuments={sign:{name:'招牌',width:4096,height:4096,layers:[
+    {id:'pixel',kind:'pixel',name:'草图\ud83d',opacity:1}
+  ]}};
+  const legacy=JSON.stringify(before,null,2)
+    .replace('"revision": 3','"revision": 3.0')
+    .replace('"opacity": 1','"opacity": 1.0')
+    .replace('"id": "pixel"',String.raw`"id": "pix\u0065l"`)
+    .replace('草图',String.raw`\u8349\u56fe`);
+  fs.writeFileSync(file,legacy);
+  const after=structuredClone(before);
+  after.paint.base.roughness=.5;
+  const time='2026-11-30T00:00:00.000Z';
+  assert.equal(commitProjectRevision(folder,3,after,time,{summary:'修改粗糙度'}).revision,4);
+  assert.equal(listProjectHistory(folder,{...after,revision:4}).undo[0].label,'底层材质');
+  const snapshot=restoreProjectHistory(folder,{...after,revision:4},'undo').restored;
+  assert.deepEqual(snapshot.paint,before.paint);
+  const committed=fs.readFileSync(file),index=fs.readFileSync(path.join(folder,'history.json'));
+  assert.throws(()=>commitProjectRevision(folder,3,before,time,{summary:'过期命令'}),{status:409,currentRevision:4});
+  assert.deepEqual(fs.readFileSync(file),committed);
+  assert.deepEqual(fs.readFileSync(path.join(folder,'history.json')),index);
+});
 
 function opacityHistory(revision,undoCount,redoCount){
   const entries=count=>Array.from({length:count},(_,i)=>({steps:i+1,label:'图层属性或顺序',detail:'1 个图层'}));
