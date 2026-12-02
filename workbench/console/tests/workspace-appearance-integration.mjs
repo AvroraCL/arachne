@@ -435,7 +435,33 @@ try{
   const split=page.getByRole('separator',{name:'调整区域高度',exact:true}).first();
   const ratio=()=>split.getAttribute('aria-valuenow');
   const defaultRatio=await ratio();
-  await split.focus();await split.press('ArrowUp');
+  const previousHeight=await viewport.evaluate(host=>{
+    const canvas=host.querySelector('canvas');
+    let resized=0,clearedWithoutDraw=0;
+    const observer=new MutationObserver(records=>{
+      if(!records.some(({attributeName:name})=>name==='width'||name==='height'))return;
+      resized++;
+      if(!records.some(({attributeName:name})=>name==='data-frames'))clearedWithoutDraw++;
+    });
+    observer.observe(canvas,{attributeFilter:['width','height','data-frames']});
+    window.viewportResizeResult=()=>{observer.disconnect();return {resized,clearedWithoutDraw};};
+    return canvas.height;
+  });
+  const divider=await split.boundingBox();
+  assert.ok(divider);
+  const dividerX=divider.x+divider.width/2,dividerY=divider.y+divider.height/2;
+  await page.mouse.move(dividerX,dividerY);
+  await page.mouse.down();
+  await page.mouse.move(dividerX,dividerY-64,{steps:6});
+  await page.waitForFunction(height=>{
+    const host=document.querySelector('.editor-viewport[data-state=ready]');
+    const canvas=host?.querySelector('canvas');
+    return canvas&&canvas.height!==height&&canvas.height===Math.floor(host.clientHeight*Number(host.dataset.pixelRatio));
+  },previousHeight);
+  const resize=await page.evaluate(()=>window.viewportResizeResult());
+  await page.mouse.up();
+  assert.ok(resize.resized>0);
+  assert.equal(resize.clearedWithoutDraw,0,'Viewport buffer resize and redraw must occur together during the drag');
   const customRatio=await ratio();assert.notEqual(customRatio,defaultRatio);
   await page.evaluate(()=>window.arachneNativeHost.prepareToCloseAsync());
   await page.reload();await viewport.waitFor();
