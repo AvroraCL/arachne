@@ -1,13 +1,15 @@
 import {createImageOpacityPreview} from './image-opacity-preview.mjs';
 import {matchesLayerPatch} from './image-layout.mjs';
 import {createMovePreview,isMoveSelection} from './image-move-preview.mjs';
-import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
+import {hasWideGamut,imageDisplaySpace,needsDisplayRGB,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
 import {canDisplayLiveFrame,classifyLiveFrameReply,createLivePreviewTransport,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleLiveMaterialValues,validLiveFrameBytes} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
+const wrapRGBA=(pixels,width,height,colorSpace)=>new ImageData(
+  new Uint8ClampedArray(pixels.buffer,pixels.byteOffset,pixels.byteLength),width,height,{colorSpace});
 
 export function sampleMaterialFrame(frame,u,v){
   if(!frame||frame.request.operation||frame.request.inspectMask||!Number.isFinite(u)||!Number.isFinite(v))return null;
@@ -39,7 +41,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   const page=canvas.ownerDocument;
   const lanes=createLivePreviewTransport();
   let intent=null,baseFrame=null,frame=null,drawn=null;
-  let image=null,imageSpace=null,guideFrame=null,detailTimer=null,retryTimer=null,retrying=null;
+  let image=null,imageSpace=null,imageUsesPixels=false,guideFrame=null,detailTimer=null,retryTimer=null,retrying=null;
   let localInk=null,moveDirty=null;
   const moves=rgba&&createMovePreview(()=>{
     const state=context();
@@ -133,6 +135,28 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     status('retrying',error.message,request.size);return true;
   }
 
+  function bindImagePixels(pixels,width,height,space,warnGamut,displaySpace){
+    if(needsDisplayRGB(space,warnGamut,displaySpace)){
+      // Gamut proofing can change while the frame remains current. Keep its
+      // original pixels intact for sampling, local updates and later redraws.
+      if(!image||imageUsesPixels||image.width!==width||image.height!==height||imageSpace!==displaySpace)
+        image=ctx.createImageData(width,height,{colorSpace:displaySpace});
+      writeDisplayRGB(image.data,pixels,space,warnGamut,displaySpace);
+      imageUsesPixels=false;
+    }else{
+      image=wrapRGBA(pixels,width,height,displaySpace);
+      imageUsesPixels=true;
+    }
+    imageSpace=displaySpace;
+  }
+
+  function patchImage(pixels,side,space,warnGamut,displaySpace){
+    if(!needsDisplayRGB(space,warnGamut,displaySpace))return wrapRGBA(pixels,side,side,displaySpace);
+    const tile=ctx.createImageData(side,side,{colorSpace:displaySpace});
+    writeDisplayRGB(tile.data,pixels,space,warnGamut,displaySpace);
+    return tile;
+  }
+
   function draw(){
     const state=context();
     if(!state||frame?.request.key!==state.key)return;
@@ -158,12 +182,15 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(drawn?.pixels===pixels&&drawn.channel===channel&&drawn.solo===solo&&drawn.preview3D===preview3D&&
        (!patched||intent?.operation&&intent.key===request.key))return;
     const [width,height]=previewDimensions(request.imageGeometry,size);
-    const displaySpace=imageDisplaySpace(request.inspectMask?null:request.colorSpace,canvasSpace);
-    if(!image||canvas.width!==width||canvas.height!==height||imageSpace!==displaySpace){
-      canvas.width=width;canvas.height=height;
-      image=ctx.createImageData(width,height,{colorSpace:displaySpace});imageSpace=displaySpace;
+    const space=request.inspectMask?null:request.colorSpace,displaySpace=imageDisplaySpace(space,canvasSpace);
+    if(canvas.width!==width)canvas.width=width;
+    if(canvas.height!==height)canvas.height=height;
+    if(rgba)bindImagePixels(pixels,width,height,space,state.gamutWarning,displaySpace);
+    else{
+      if(!image||image.width!==width||image.height!==height)
+        image=ctx.createImageData(width,height,{colorSpace:displaySpace});
+      renderChannel(pixels,size,channel,image.data);
     }
-    if(rgba)writeDisplayRGB(image.data,pixels,request.inspectMask?null:request.colorSpace,state.gamutWarning,displaySpace);else renderChannel(pixels,size,channel,image.data);
     ctx.putImageData(image,0,0);
     patched=null;
     if(!rgba)drawGuide(state.id,pixels,size);
@@ -178,11 +205,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   function drawPatch({request,pixels,window:[x,y,side]},warnGamut){
     const [ox,oy]=documentFrame(request.imageGeometry);
     const space=request.inspectMask?null:request.colorSpace;
-    const wide=space&&!['srgb','linear'].includes(space);
     const displaySpace=imageDisplaySpace(space,canvasSpace);
-    const tile=wide?ctx.createImageData(side,side,{colorSpace:displaySpace}):new ImageData(new Uint8ClampedArray(pixels.buffer,pixels.byteOffset,pixels.byteLength),side,side);
-    if(wide)writeDisplayRGB(tile.data,pixels,space,warnGamut,displaySpace);
-    ctx.putImageData(tile,x-ox,y-oy);
+    ctx.putImageData(patchImage(pixels,side,space,warnGamut,displaySpace),x-ox,y-oy);
   }
 
   function flush(){
@@ -256,13 +280,14 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         if(!validLiveFrameBytes(next.length,side,side,true)||canvas.width!==width||canvas.height!==height||!image)throw Error('局部预览尺寸无效');
         if(request.savedWindow){
           // The receipt advances exactly one saved edit. Keep the untouched
-          // document pixels and replace the complete affected area in both buffers.
-          const tile=ctx.createImageData(side,side,{colorSpace:imageSpace});
-          writeDisplayRGB(tile.data,next,request.inspectMask?null:request.colorSpace,context().gamutWarning,imageSpace);
+          // document pixels and replace the display bytes when held separately.
+          const space=request.inspectMask?null:request.colorSpace;
+          const tile=patchImage(next,side,space,context().gamutWarning,imageSpace);
           const [source,destination,length,rows,sourceStride,destinationStride]=liveTileRows(window,[ox,oy,width,height]);
+          const updateDisplay=image.data.buffer!==baseFrame.pixels.buffer;
           for(let row=0,start=source,offset=destination;row<rows;row++,start+=sourceStride,offset+=destinationStride){
             baseFrame.pixels.set(next.subarray(start,start+length),offset);
-            image.data.set(tile.data.subarray(start,start+length),offset);
+            if(updateDisplay)image.data.set(tile.data.subarray(start,start+length),offset);
           }
           ctx.putImageData(tile,window[0]-ox,window[1]-oy);
           frame=baseFrame={request,pixels:baseFrame.pixels};
@@ -325,12 +350,13 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     let saved=image;
     if(frame!==baseFrame){
       const [width,height]=previewDimensions(state.imageGeometry,detailSize);
-      saved=new ImageData(new Uint8ClampedArray(pixels.buffer,pixels.byteOffset,pixels.byteLength),width,height,{colorSpace:'srgb'});
+      saved=wrapRGBA(pixels,width,height,'srgb');
     }
     const moved=moves.draw(state,operation,ctx,saved,pixels,()=>{
       if(!reenter){restoreMove(state.moveSource);return;}
       if(canvas.width!==saved.width||canvas.height!==saved.height){canvas.width=saved.width;canvas.height=saved.height;}
-      image=saved;ctx.putImageData(image,0,0);frame=baseFrame;patched=null;
+      if(image!==saved){image=saved;imageSpace='srgb';imageUsesPixels=true;}
+      ctx.putImageData(image,0,0);frame=baseFrame;patched=null;
       drawn={...drawn,pixels};moveDirty=null;
     });
     if(moved){
@@ -485,7 +511,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     displayChanged(){
       const state=context();
       if(!rgba||!hasWideGamut(drawn?.colorSpace)||!image||!state)return;
-      writeDisplayRGB(image.data,drawn.pixels,drawn.colorSpace,state.gamutWarning,imageSpace);
+      bindImagePixels(drawn.pixels,image.width,image.height,drawn.colorSpace,state.gamutWarning,imageSpace);
       ctx.putImageData(image,0,0);
       if(patched?.pixels)drawPatch(patched,state.gamutWarning);
     },
@@ -591,6 +617,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     clear(){
       moveDirty=null;moves&&moves.clear();opacity?.clear();
       cancelPending();baseFrame=null;frame=null;drawn=null;patched=null;localInk=null;
+      if(imageUsesPixels){image=null;imageSpace=null;imageUsesPixels=false;}
       onStatus('',false,{size:0,phase:'hidden'});
       guideFrame=null;
       viewport.showLivePaint(null);

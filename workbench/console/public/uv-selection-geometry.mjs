@@ -1863,8 +1863,10 @@ export function workingColorTransferTable(id){
     return {linear:new Float32Array(bytes.buffer,0,256),byte:new Uint8ClampedArray(bytes.buffer,linearSize)};
   }finally{kernel.release(pointer,length);}
 }
+export const workingColorNeedsDisplay=(id,p3,gamut)=>!!kernel.working_color_needs_display(id,p3,gamut);
+
 export function convertWorkingColorDisplay(target,pixels,id,p3,gamut){
-  if(!pixels.length||!kernel.working_color_needs_display(id,p3,gamut)){
+  if(!pixels.length||!workingColorNeedsDisplay(id,p3,gamut)){
     if(target!==pixels)target.set(pixels);
     return;
   }

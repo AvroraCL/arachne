@@ -337,7 +337,16 @@ test('material picker interpolates color in linear light and samples scalar and 
   assert.equal(sampleMaterialFrame(frame,NaN,.5),null);
 });
 
-function fixture(t,detail=false,{page,...options}={}) {
+function fixture(t,detail=false,{page,canvasSpace='srgb',onDraw,...options}={}) {
+  if(options.rgba){
+    const previous=globalThis.ImageData;
+    globalThis.ImageData=class {
+      constructor(data,width,height,{colorSpace='srgb'}={}){
+        Object.assign(this,{data,width,height,colorSpace});
+      }
+    };
+    t.after(()=>{if(previous)globalThis.ImageData=previous;else delete globalThis.ImageData;});
+  }
   const requests = [];
   t.mock.method(globalThis, 'fetch', (_url, {body,signal}) => new Promise((resolve,reject) => {
     requests.push({data: JSON.parse(body), resolve,reject,signal});
@@ -345,13 +354,14 @@ function fixture(t,detail=false,{page,...options}={}) {
   let state = {id:'fixture',revision:1,key:'fixture:1',channel:'color',preview3D:true,detail};
   const drawn = [],statuses=[];let drawFailure=false;
   const canvas = draw => ({ownerDocument:page,getContext:()=>({
-    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
-    putImageData:({data})=>{if(drawFailure)throw new TypeError('画布不可用');draw(data[0]);},
+    getContextAttributes:()=>({colorSpace:canvasSpace}),
+    createImageData:(width,height,{colorSpace='srgb'}={})=>({data:new Uint8ClampedArray(width*height*4),width,height,colorSpace}),
+    putImageData:image=>{if(drawFailure)throw new TypeError('画布不可用');draw(image);},
     clearRect(){}
   })});
   const view = createLiveView({
     viewport:{showLivePaint(){},setUnlit(){}},
-    canvas:canvas(color=>drawn.push(color)),guide:canvas(()=>{}),
+    canvas:canvas(image=>{drawn.push(image.data[0]);onDraw?.(image);}),guide:canvas(()=>{}),
     context:()=>state,onStatus:(text,error,detail)=>statuses.push({text,error,...detail}),...options
   });
   return {
@@ -811,10 +821,6 @@ test('fast preview can publish while 4K loads and a new stroke rejects its stale
 });
 
 test('an exact stroke patch survives its matching save and yields to the next committed fast frame',async t=>{
-  // Node has no DOM ImageData constructor. The fixture only reads its data.
-  const previous=globalThis.ImageData;
-  globalThis.ImageData=class {constructor(data){this.data=data;}};
-  t.after(()=>{if(previous)globalThis.ImageData=previous;else delete globalThis.ImageData;});
   const {view,requests,drawn,finish,configure,revise}=fixture(t,true,{rgba:true});
   t.after(()=>view.dispose());
   configure({documentId:'ink',visiblePixels:[[0,4096],[0,4096]],detailDelay:60_000});
@@ -830,6 +836,58 @@ test('an exact stroke patch survives its matching save and yields to the next co
   assert.equal(drawn.at(-1),21);
   revise(3);view.refresh();await finish(4,30);
   assert.equal(drawn.at(-1),30);
+});
+
+test('matching display pixels share one buffer without gamut proofing mutating the saved frame',async t=>{
+  let drawn;
+  const {view,requests,configure}=fixture(t,false,{rgba:true,canvasSpace:'display-p3',onDraw:image=>{drawn=image;}});
+  t.after(()=>view.dispose());
+  configure({documentId:'p3',colorSpace:'display-p3'});
+  view.refresh();
+  const buffer=new ArrayBuffer(256*256*4),original=[0,255,0,73];
+  new Uint8Array(buffer).set(original);
+  requests[0].resolve({ok:true,headers:new Headers(),arrayBuffer:async()=>buffer});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(drawn.colorSpace,'display-p3');
+  assert.equal(drawn.data.buffer,buffer);
+  assert.deepEqual([...drawn.data.subarray(0,4)],original);
+
+  configure({gamutWarning:true});view.displayChanged();
+  assert.notEqual(drawn.data.buffer,buffer);
+  assert.deepEqual([...drawn.data.subarray(0,4)],[243,177,80,73]);
+  assert.deepEqual([...view.getFrame().pixels.subarray(0,4)],original);
+
+  configure({gamutWarning:false});view.displayChanged();
+  assert.equal(drawn.data.buffer,buffer);
+  assert.deepEqual([...drawn.data.subarray(0,4)],original);
+  assert.equal(requests.length,1);
+});
+
+test('a saved tile updates the shared canvas buffer and advances only its revision',async t=>{
+  let drawn;
+  const {view,requests,configure,revise}=fixture(t,true,{rgba:true,onDraw:image=>{drawn=image;}});
+  t.after(()=>view.dispose());
+  configure({nativeCanvas:true,documentId:'banner',colorSpace:'srgb',
+    imageGeometry:{width:512,height:256,frame:[0,0,512,256]},
+    savedBounds:()=>[0,0,.02,.02]});
+  view.retryDetail();
+  assert.equal(requests[0].data.resolution,4096);
+  requests[0].resolve(new Response(new Uint8Array(512*256*4).fill(41)));
+  await new Promise(resolve=>setImmediate(resolve));
+  const initial=drawn;
+  assert.equal(initial.data.buffer,view.getFrame().pixels.buffer);
+
+  revise(2);view.refresh();
+  const {window}=requests[1].data;
+  assert.deepEqual(window,[0,0,256]);
+  requests[1].resolve(new Response(new Uint8Array(window[2]**2*4).fill(87),
+    {headers:{'X-Paint-Window':window.join(',')}}));
+  await new Promise(resolve=>setImmediate(resolve));
+  const frame=view.getFrame();
+  assert.equal(frame.request.revision,2);
+  assert.equal(initial.data.buffer,frame.pixels.buffer);
+  assert.deepEqual([...initial.data.subarray(0,4)],[87,87,87,87]);
+  assert.deepEqual([...initial.data.subarray(256*4,257*4)],[41,41,41,41]);
 });
 
 test('toggling the gamut warning redraws a held wide-gamut brush patch without issuing a preview request',async t=>{

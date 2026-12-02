@@ -1,4 +1,4 @@
-import {convertWorkingColorDisplay,processWorkingColor,workingColorComponent,workingColorTransferTable,writePaintColorPixels}
+import {convertWorkingColorDisplay,processWorkingColor,workingColorComponent,workingColorNeedsDisplay,workingColorTransferTable,writePaintColorPixels}
   from './uv-selection-geometry.mjs';
 
 const profiles=processWorkingColor({action:'catalog'}),curves=new Map();
@@ -59,6 +59,9 @@ export const workingHexToLab=(hex,space='srgb')=>processWorkingColor({action:'la
 export const labToWorkingHex=(lab,space='srgb')=>processWorkingColor({action:'hex',space,lab});
 export const linearSRGBToWorkingMatrix=(space='srgb')=>processWorkingColor({action:'matrix',space});
 export const preferredExrSpace=(space='srgb')=>processWorkingColor({action:'preferredExr',space});
+
+export const needsDisplayRGB=(space,warnGamut,outputSpace)=>
+  workingColorNeedsDisplay(profile(space).id,outputSpace==='display-p3',warnGamut);
 
 export function writeDisplayRGB(target,pixels,space,warnGamut=false,outputSpace='srgb'){
   convertWorkingColorDisplay(target,pixels,profile(space).id,outputSpace==='display-p3',warnGamut);
