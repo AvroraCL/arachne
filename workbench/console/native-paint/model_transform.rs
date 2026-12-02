@@ -111,6 +111,7 @@ struct VertexEdit {
 fn plan(
     steps: impl IntoIterator<Item = Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
     mesh_at: impl Fn(usize) -> Option<(usize, usize)>,
+    preserve_affine: bool,
     mut record_object: impl FnMut(usize, Matrix),
 ) -> Result<Vec<VertexEdit>, u8> {
     let rows: std::collections::HashMap<_, _> = keys.iter().enumerate()
@@ -137,7 +138,7 @@ fn plan(
                 let parent = parents[row];
                 let upstream = if parent == -1 { IDENTITY } else { worlds[parent as usize] };
                 let matrix = solve(upstream, multiply(delta, worlds[row])).ok_or(2_u8)?;
-                locals[row] = local_trs(matrix).ok_or(2_u8)?;
+                locals[row] = if preserve_affine { matrix } else { local_trs(matrix).ok_or(2_u8)? };
                 record_object(row, matrix);
                 continue;
             }
@@ -189,7 +190,7 @@ pub(crate) fn replay_steps(
     steps: impl IntoIterator<Item = Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
     node_rows: &[usize], vertices: &mut [Vec<Point>], changed: &mut [bool],
 ) -> Result<(), u8> {
-    let edits = plan(steps, locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())), |_, _| {})?;
+    let edits = plan(steps, locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())), false, |_, _| {})?;
     for edit in edits {
         let mesh = edit.mesh;
         edit_vertices(edit, &mut vertices[mesh]);
@@ -233,7 +234,7 @@ pub unsafe extern "C" fn arachne_glb_replay_edits_v1(
         (from_raw_parts_mut(hierarchy.local, count), from_raw_parts(hierarchy.parents, count),
          from_raw_parts(hierarchy.keys, count), from_raw_parts_mut(meshes, mesh_count))
     };
-    let edits = match plan(steps, local, parents, keys, |i| meshes.get(i).map(|mesh| (mesh.node_row, mesh.count)), |_, _| {}) {
+    let edits = match plan(steps, local, parents, keys, |i| meshes.get(i).map(|mesh| (mesh.node_row, mesh.count)), false, |_, _| {}) {
         Ok(edits) => edits,
         Err(status) => return status,
     };
@@ -249,15 +250,18 @@ pub unsafe extern "C" fn arachne_glb_replay_edits_v1(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn viewport_replay(input: &[u8]) -> Option<serde_json::Value> {
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Request {
         nodes: Vec<(isize, Option<usize>, [f64; 16])>,
         meshes: Vec<usize>,
         steps: Vec<Step>,
+        #[serde(default)]
+        preserve_affine: bool,
     }
     fn columns(matrix: Matrix) -> [f64; 16] {
         std::array::from_fn(|i| matrix[i % 4][i / 4])
     }
-    let Request { nodes, meshes, steps } = serde_json::from_slice(input).ok()?;
+    let Request { nodes, meshes, steps, preserve_affine } = serde_json::from_slice(input).ok()?;
     let mut locals = Vec::with_capacity(nodes.len());
     let mut parents = Vec::with_capacity(nodes.len());
     let mut keys = Vec::with_capacity(nodes.len());
@@ -269,7 +273,7 @@ pub(crate) fn viewport_replay(input: &[u8]) -> Option<serde_json::Value> {
     let mut objects = std::collections::BTreeMap::new();
     // Vertex coordinates stay in Three's buffers. Only their local frames
     // cross the ABI. Keep raw object matrices for a single Three TRS decomposition.
-    let edits = plan(steps, &mut locals, &parents, &keys, |mesh| Some((*meshes.get(mesh)?, 0)),
+    let edits = plan(steps, &mut locals, &parents, &keys, |mesh| Some((*meshes.get(mesh)?, 0)), preserve_affine,
         |row, matrix| { objects.insert(row, columns(matrix)); }).ok()?;
     let objects: Vec<_> = objects.into_iter().collect();
     let vertices: Vec<_> = edits.into_iter().map(|edit| match edit.change {

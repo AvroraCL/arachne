@@ -8,6 +8,7 @@ import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureModelHistory,replayModelVertices} from './paint-model-state.mjs';
 import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
@@ -20,6 +21,8 @@ export function createPaintModeling(report, project = {}) {
   let pendingOperation=null,queuedHistory=[];
   let mode = 'object', element = 'vertex', tool = 'translate', orientation = 'global', pivotMode = 'median', object = null;
   const selectedObjects = new Set(), objects = new Map(), meshes = [];
+  const privateMeshes = new Set();
+  let modelHistory=null;
   const selected = createModelEditSelection((index,kind,a,b)=>{
     const mesh=meshes[index];
     if(kind===0)return {mesh,indices:[a]};
@@ -581,6 +584,30 @@ export function createPaintModeling(report, project = {}) {
     return true;
   }
 
+  function setMeshGeometry(mesh,geometry) {
+    mesh.geometry=geometry;
+    for(const overlay of helper?.children??[]){
+      if(overlay.userData.mesh!==mesh)continue;
+      if(overlay.userData.indexedWire)overlay.geometry.setAttribute('position',geometry.attributes.position);
+      else overlay.geometry=geometry;
+    }
+  }
+
+  function editMeshGeometry(mesh) {
+    if(!privateMeshes.has(mesh)){
+      setMeshGeometry(mesh,mesh.geometry.clone());
+      privateMeshes.add(mesh);
+    }
+    return mesh.geometry;
+  }
+
+  function releaseMeshGeometry(mesh) {
+    if(!privateMeshes.delete(mesh))return;
+    const edited=mesh.geometry;
+    setMeshGeometry(mesh,mesh.userData.original.geometry);
+    edited.dispose();
+  }
+
   function capture(targets) {
     root.updateMatrixWorld(true);
     return captureModelFrames(targets.map(target => {
@@ -590,7 +617,7 @@ export function createPaintModeling(report, project = {}) {
       }
       const mesh = meshes[target.mesh], geometry = mesh.geometry, position = geometry.attributes.position;
       if (!geometry.boundingBox) rebuildModelGeometry(geometry,{sphere:false});
-      return {mesh,position,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld,basis:mesh.matrixWorld,
+      return {mesh,geometry,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld,basis:mesh.matrixWorld,
         vertices:target.vertices,start:captureVertexPositions(position,target.vertices)};
     }));
   }
@@ -603,12 +630,15 @@ export function createPaintModeling(report, project = {}) {
         entry.node.matrix.copy(local);
         entry.node.matrixWorldNeedsUpdate = true;
       } else {
-        const geometry = entry.mesh.geometry;
+        const {mesh}=entry;
+        if(finish&&!normals&&entry.geometry===mesh.userData.original.geometry){releaseMeshGeometry(mesh);continue;}
+        if(!privateMeshes.has(mesh)&&delta.equals(identity))continue;
+        const geometry=editMeshGeometry(mesh);
         // The original box covers untouched vertices; expand it only with the
         // moved vertices during a gesture. Reset from the captured box each
         // frame so reversing a gesture does not retain its previous extent.
         if (!finish) geometry.boundingBox.copy(entry.bounds);
-        transformVertexPositions(entry.position,entry.vertices,entry.start,local,finish?null:geometry.boundingBox);
+        transformVertexPositions(geometry.attributes.position,entry.vertices,entry.start,local,finish?null:geometry.boundingBox);
         if (finish) rebuildModelGeometry(geometry,{normals});
         else geometry.boundingBox.getBoundingSphere(geometry.boundingSphere ||= new THREE.Sphere());
       }
@@ -617,24 +647,17 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function replay() {
-    root.traverse(node => {
-      const original = node.userData.original;
-      node.matrix.copy(original.matrix);
+    const {nodes,frames}=modelHistory,{objects:transforms,vertices}=modelHistory.plan(undo,true);
+    for(let row=1;row<nodes.length;row++){
+      const node=nodes[row];
+      node.matrix.fromArray(frames[row][2]);
       node.matrixWorldNeedsUpdate = true;
-      if (!node.isMesh) return;
-      const geometry = node.geometry;
-      for (const name of ['position','normal']) {
-        const attribute = geometry.attributes[name];
-        if (!attribute || !original.geometry.attributes[name]) continue;
-        attribute.copy(original.geometry.attributes[name]);
-        attribute.needsUpdate = true;
-      }
-      rebuildModelGeometry(geometry);
-    });
-    for (const step of undo) {
-      if(step.type==='vertexPositions')applyVertexPositions(step.targets);
-      else apply(capture(step.targets),new THREE.Matrix4().fromArray(step.matrix),true);
     }
+    for(const [row,matrix] of transforms)nodes[row].matrix.fromArray(matrix);
+    for(const mesh of privateMeshes)releaseMeshGeometry(mesh);
+    replayModelVertices(undo,vertices,index=>editMeshGeometry(meshes[index]).attributes.position);
+    for(const mesh of privateMeshes)rebuildModelGeometry(mesh.geometry,{normals:true});
+    root.updateMatrixWorld(true);
     context.updateModelBounds();
     updateSelection();
   }
@@ -729,7 +752,7 @@ export function createPaintModeling(report, project = {}) {
 
   function applyVertexPositions(targets) {
     for (const target of targets) {
-      const {geometry}=meshes[target.mesh];
+      const geometry=editMeshGeometry(meshes[target.mesh]);
       writeVertexPositions(geometry.attributes.position,target);
       rebuildModelGeometry(geometry,{normals:true});
     }
@@ -934,7 +957,7 @@ export function createPaintModeling(report, project = {}) {
     function cloneNode(original, hasOwner = false) {
       index++;
       const node = original.isMesh
-        ? new THREE.Mesh(original.geometry.clone(),original.material) : new THREE.Group();
+        ? new THREE.Mesh(original.geometry,original.material) : new THREE.Group();
       node.userData = {original,originalLayers:original.layers.mask};
       node.layers.mask = original.layers.mask;
       node.name = original.name;
@@ -956,6 +979,7 @@ export function createPaintModeling(report, project = {}) {
       return node;
     }
     root = cloneNode(view.model);
+    modelHistory=captureModelHistory(root,node=>node.userData.modelingId);
     visibilityState = openModelVisibility(root);
     sceneItems = [...objects].map(([id,node])=>{
       const depth=visibilityState.modeledDepth(node),parentId=visibilityState.owner(node.parent)?.userData.modelingId??null;
@@ -1013,7 +1037,8 @@ export function createPaintModeling(report, project = {}) {
     context.canvas.removeEventListener('pointercancel',cancelTransform);
     decorations.removeFromParent();
     context.showModelingPreview(null);
-    for (const mesh of meshes) mesh.geometry.dispose();
+    for (const mesh of privateMeshes) releaseMeshGeometry(mesh);
+    modelHistory=null;
     meshes.length = 0;
     objects.clear();
     visibilityState = null;

@@ -7,28 +7,49 @@ import {planViewportModelReplay} from './uv-selection-geometry.mjs';
 const baselines=new WeakMap();
 const identity=new Matrix4().elements;
 
-function captureBaseline(root){
-  const nodes=[null],frames=[[-1,null,identity]],meshes=[],meshRows=[];
-  const rows=new Map(),geometries=new Set();
+export function captureModelHistory(root,objectKey){
+  const nodes=[null],frames=[[-1,null,identity]],meshNodes=[],meshRows=[];
+  const rows=new Map(),objectRows=new Map();
   root.traverse(node=>{
     const row=nodes.length;
     rows.set(node,row);nodes.push(node);
-    frames.push([rows.get(node.parent)??0,node.userData.modelingObject??null,node.matrix.elements.slice()]);
-    if(!node.isMesh)return;
-    if(geometries.has(node.geometry))node.geometry=node.geometry.clone();
-    geometries.add(node.geometry);
-    meshes.push(node.geometry);meshRows.push(row);
+    const key=objectKey(node);
+    if(key!==undefined)objectRows.set(key,row);
+    frames.push([rows.get(node.parent)??0,key===undefined?null:row,node.matrix.elements.slice()]);
+    if(node.isMesh){meshNodes.push(node);meshRows.push(row);}
   });
-  return {nodes,frames,meshes,meshRows,objects:[],edited:new Map()};
+  return {nodes,frames,meshNodes,plan(steps,preserveAffine=false){
+    if(!steps.length)return {objects:[],vertices:[]};
+    root.parent?.updateWorldMatrix(true,false);
+    frames[0][2]=root.parent?.matrixWorld.elements??identity;
+    return planViewportModelReplay({nodes:frames,meshes:meshRows,preserveAffine,
+      steps:steps.map(({type,matrix,targets})=>{
+        const absolute=type==='vertexPositions';
+        return {type:absolute?type:undefined,matrix,targets:targets.map(({id,mesh})=>
+          id!==undefined?{id:objectRows.get(id)}:{mesh:Number(mesh),vertices:[],positions:absolute?[]:undefined})};
+      })});
+  }};
 }
 
-function replayPlan(root,baseline,steps){
-  if(!steps.length)return {objects:[],vertices:[]};
-  root.parent?.updateWorldMatrix(true,false);
-  baseline.frames[0][2]=root.parent?.matrixWorld.elements??identity;
-  return planViewportModelReplay({nodes:baseline.frames,meshes:baseline.meshRows,
-    steps:steps.map(({type,matrix,targets})=>({type,matrix,targets:targets.map(({id,mesh})=>
-      id!==undefined?{id}:{mesh,vertices:[],positions:type==='vertexPositions'?[]:undefined})}))});
+export function replayModelVertices(steps,vertices,positionFor){
+  const local=new Matrix4();
+  let vertexIndex=0;
+  for(const step of steps)for(const target of step.targets){
+    if(target.id!==undefined)continue;
+    const position=positionFor(Number(target.mesh)),matrix=vertices[vertexIndex++];
+    if(matrix)transformVertexPositions(position,target.vertices,captureVertexPositions(position,target.vertices),local.fromArray(matrix));
+    else writeVertexPositions(position,target);
+  }
+}
+
+function captureBaseline(root){
+  const history=captureModelHistory(root,node=>node.userData.modelingObject),geometries=new Set();
+  const meshes=history.meshNodes.map(node=>{
+    if(geometries.has(node.geometry))node.geometry=node.geometry.clone();
+    geometries.add(node.geometry);
+    return node.geometry;
+  });
+  return {history,meshes,objects:[],edited:new Map()};
 }
 
 function applyMatrix(node,values){
@@ -59,25 +80,19 @@ export function applyModelState(root,state){
     baselines.set(root,baseline);
   }
   const steps=state?.steps??[];
-  const {objects,vertices}=replayPlan(root,baseline,steps);
+  const {history,meshes}=baseline,{objects,vertices}=history.plan(steps);
   const previous=baseline.edited,edited=new Map();
-  for(const [row] of baseline.objects)applyMatrix(baseline.nodes[row],baseline.frames[row][2]);
-  for(const [row,matrix] of objects)applyMatrix(baseline.nodes[row],matrix);
-  for(const [index,original] of previous)restoreAttributes(baseline.meshes[index],original);
-
-  const local=new Matrix4();
-  let vertexIndex=0;
-  for(const step of steps)for(const target of step.targets){
-    if(target.id!==undefined)continue;
-    const index=target.mesh,geometry=baseline.meshes[index],position=geometry.attributes.position;
+  for(const [row] of baseline.objects)applyMatrix(history.nodes[row],history.frames[row][2]);
+  for(const [row,matrix] of objects)applyMatrix(history.nodes[row],matrix);
+  for(const [index,original] of previous)restoreAttributes(meshes[index],original);
+  replayModelVertices(steps,vertices,index=>{
+    const geometry=meshes[index];
     if(!edited.has(index))edited.set(index,previous.get(index)??captureAttributes(geometry));
-    const matrix=vertices[vertexIndex++];
-    if(matrix)transformVertexPositions(position,target.vertices,captureVertexPositions(position,target.vertices),local.fromArray(matrix));
-    else writeVertexPositions(position,target);
-  }
+    return geometry.attributes.position;
+  });
   baseline.objects=objects;
   baseline.edited=edited;
   root.updateMatrixWorld(true);
-  for(const index of (initial?baseline.meshes.keys():new Set([...previous.keys(),...edited.keys()])))
-    rebuildModelGeometry(baseline.meshes[index],{normals:edited.has(index)});
+  for(const index of (initial?meshes.keys():new Set([...previous.keys(),...edited.keys()])))
+    rebuildModelGeometry(meshes[index],{normals:edited.has(index)});
 }

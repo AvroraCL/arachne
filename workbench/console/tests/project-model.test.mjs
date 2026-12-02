@@ -5,7 +5,7 @@ import {appendFile,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {Group,Mesh,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
-import {applyModelState} from '../public/paint-model-state.mjs';
+import {applyModelState,captureModelHistory,replayModelVertices} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {bindingFingerprint} from '../demo-source.mjs';
 import {modelCacheCommand,planProjectViewport,readViewportFiles} from '../project-transaction.mjs';
@@ -343,6 +343,28 @@ test('saved hierarchy replay matches sequential transforms under a mirrored pare
   ]});
   parent.matrixWorld.elements.forEach((value,i)=>assert.ok(Math.abs(value-refParent.matrixWorld.elements[i])<1e-12));
   child.matrixWorld.elements.forEach((value,i)=>assert.ok(Math.abs(value-refChild.matrixWorld.elements[i])<1e-12));
+});
+
+test('edit workspace replay retains raw affine frames and legacy draft target keys',()=>{
+  const root=new Group(),parent=new Group();
+  parent.scale.set(2,3,1);
+  parent.userData.modelingId=-2;
+  const child=new Mesh(new BufferGeometry().setAttribute('position',new Float32BufferAttribute([1,0,0],3)));
+  child.userData.modelingId=-3;
+  parent.add(child);root.add(parent);
+  root.updateMatrixWorld(true);
+  const rotate=new Matrix4().makeRotationZ(.6),move=new Matrix4().makeTranslation(1,.2,0);
+  const steps=[{matrix:rotate.elements,targets:[{id:-3}]},{matrix:move.elements,targets:[{mesh:'0',vertices:[0]}]}];
+  const history=captureModelHistory(root,node=>node.userData.modelingId);
+  const result=history.plan(steps,true);
+  assert.equal(history.nodes[result.objects[0][0]],child);
+  const raw=parent.matrixWorld.clone().invert().multiply(rotate).multiply(child.matrixWorld);
+  result.objects[0][1].forEach((value,i)=>assert.ok(Math.abs(value-raw.elements[i])<1e-12));
+  const world=parent.matrixWorld.clone().multiply(raw);
+  const expected=new Vector3(1,0,0).applyMatrix4(world).applyMatrix4(move).applyMatrix4(world.clone().invert());
+  const position=child.geometry.attributes.position;
+  replayModelVertices(steps,result.vertices,()=>position);
+  assert.deepEqual(new Vector3().fromBufferAttribute(position,0).toArray(),expected.toArray().map(Math.fround));
 });
 
 test('smoothing follows authored polygon boundaries and preserves open edges and locked axes',()=>{
