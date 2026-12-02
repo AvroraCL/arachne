@@ -1,22 +1,10 @@
 //! Persist frozen job inputs, records, and interrupted states on the native filesystem.
-use crate::transaction::Failure;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub(crate) type Fields<'a> = IndexMap<&'a str, &'a RawValue>;
 
-pub(crate) fn updated_record(
-    record: &RawValue,
-    patch: Fields<'_>,
-    updated: &RawValue,
-) -> Result<Vec<u8>, Failure> {
-    let mut fields: Fields<'_> =
-        serde_json::from_str(record.get()).map_err(|_| Failure::Invalid)?;
-    fields.extend(patch);
-    fields.insert("updated", updated);
-    serde_json::to_vec(&fields).map_err(|_| Failure::Invalid)
-}
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum JobKind {
@@ -42,19 +30,20 @@ impl JobKind {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn job_file(id: &str) -> String {
     format!("{id}/job.json")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{job_file, updated_record, Fields, JobKind};
+    use super::{Fields, JobKind};
     use crate::transaction::{
         clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
-        replace_staged_file, take_host_error, valid_project_id, write, Failure, HostReader,
+        valid_project_id, write, Failure, HostReader,
     };
     use serde::{Deserialize, Deserializer, Serialize};
-    use serde_json::{json, value::RawValue};
+    use serde_json::value::RawValue;
     use std::io::Read;
 
     fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
@@ -232,37 +221,10 @@ mod native {
         Ok(reply)
     }
 
-    fn interrupt_records(input: &[u8]) -> Option<Vec<u8>> {
-        let (records, timestamp): (Vec<(&str, &RawValue)>, &RawValue) =
-            serde_json::from_slice(input).ok()?;
-        if records.iter().any(|(id, _)| !valid_project_id(id)) {
-            return None;
-        }
-        let patch: Fields<'_> = serde_json::from_str(
-            r#"{"status":"interrupted","stage":"服务重启，任务已中断；未自动重跑"}"#,
-        )
-        .ok()?;
-        let mut saved = 0;
-        let mut failures = Vec::new();
-        for (id, record) in records {
-            let result = updated_record(record, patch.clone(), timestamp)
-                .and_then(|bytes| replace_staged_file(&job_file(id), &bytes));
-            match (result, take_host_error()) {
-                (Ok(_), None) => saved += 1,
-                (_, error) => {
-                    let code = error.as_deref().unwrap_or("写入失败");
-                    failures.push((id, format!("无法写入中断状态（{code}）")));
-                }
-            }
-        }
-        serde_json::to_vec(&json!({"saved": saved, "failures": failures})).ok()
-    }
-
     pub(crate) fn request(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         Ok(match action {
             "job-publish" => return submit_jobs(args).map(Some),
             "job-snapshot" => load_snapshot(args),
-            "job-interrupt" => interrupt_records(args),
             _ => return Err(Failure::Invalid),
         })
     }

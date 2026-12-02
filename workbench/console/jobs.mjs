@@ -214,15 +214,9 @@ export function recover(){
   for(const project of list()){
     try{
       const dir=jobsRoot(project.id);
-      const plan=fileKernel(dir,11,[project.id,jobFolders(dir)]);
-      if(!plan)throw Error('无法恢复后台任务');
-      for(const warning of plan.warnings)console.warn(`工程 ${project.id}：${warning}`);
-      if(plan.pending.length){
-        const result=callProjectStorage(dir,'job-interrupt',[plan.pending,new Date().toISOString()]);
-        if(!result)throw Error('无法保存中断的任务记录');
-        const warnings=jobKernel(12,encode([project.id,result.saved,result.failures]));
-        for(const warning of warnings)console.warn(`工程 ${project.id}：${warning}`);
-      }
+      const warnings=fileKernel(dir,11,[project.id,jobFolders(dir),new Date().toISOString()]);
+      if(!warnings)throw Error('无法恢复后台任务');
+      for(const warning of warnings)console.warn(`工程 ${project.id}：${warning}`);
     }catch(error){console.warn(`无法读取工程 ${project.id} 的任务目录：${error.code||error.message}`);}
   }
 }

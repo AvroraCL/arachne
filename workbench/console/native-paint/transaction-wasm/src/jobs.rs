@@ -1,7 +1,7 @@
 use crate::transaction::{append, take_host_error, valid_project_id, HostReader};
 use crate::{
     job_output::LOG,
-    job_records::{job_file, updated_record, Fields, JobKind},
+    job_records::{job_file, Fields, JobKind},
     output,
 };
 use serde::{Deserialize, Serialize};
@@ -239,7 +239,11 @@ fn compare_local_text(a: &str, b: &str) -> std::cmp::Ordering {
     unsafe { compare_local(a.as_ptr(), a.len(), b.as_ptr(), b.len()) }.cmp(&0)
 }
 
-fn job_list<'a>(project: &'a str, ids: &[&'a str]) -> Vec<(&'a str, Job<'a>)> {
+fn job_list<'a>(
+    project: &'a str,
+    ids: &[&'a str],
+    include: impl Fn(&Job<'a>) -> bool,
+) -> Vec<(&'a str, Job<'a>)> {
     fn created<'a>(job: &'a Job<'_>) -> &'a str {
         match job {
             Job::Valid(record) => &record.created,
@@ -248,7 +252,7 @@ fn job_list<'a>(project: &'a str, ids: &[&'a str]) -> Vec<(&'a str, Job<'a>)> {
     }
     let mut jobs: Vec<_> = ids
         .iter()
-        .filter_map(|&id| Some((id, job(project, id)?)))
+        .filter_map(|&id| Some((id, job(project, id).filter(&include)?)))
         .collect();
     jobs.sort_by(|(a_id, a), (b_id, b)| {
         compare_local_text(created(b), created(a)).then_with(|| compare_local_text(a_id, b_id))
@@ -263,11 +267,26 @@ fn load_record(input: &[u8]) -> Option<Vec<u8>> {
 
 fn list_records(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
-    let jobs: Vec<_> = job_list(project, &ids)
+    let jobs: Vec<_> = job_list(project, &ids, |_| true)
         .into_iter()
         .map(|(_, record)| record)
         .collect();
     serde_json::to_vec(&jobs).ok()
+}
+
+fn publish_record(
+    id: &str,
+    record: &RawValue,
+    patch: &Fields<'_>,
+    updated: &RawValue,
+) -> Option<Vec<u8>> {
+    let mut fields: Fields<'_> = serde_json::from_str(record.get()).ok()?;
+    fields.extend(patch.iter().map(|(&key, &value)| (key, value)));
+    fields.insert("updated", updated);
+    let bytes = serde_json::to_vec(&fields).ok()?;
+    let target = job_file(id);
+    let saved = unsafe { replace_file(target.as_ptr(), target.len(), bytes.as_ptr(), bytes.len()) };
+    (saved == 0).then_some(bytes)
 }
 
 fn write_update(input: &[u8]) -> Option<Vec<u8>> {
@@ -276,11 +295,7 @@ fn write_update(input: &[u8]) -> Option<Vec<u8>> {
     if !valid_project_id(id) {
         return None;
     }
-    let bytes = updated_record(record, patch, updated).ok()?;
-    let target = job_file(id);
-    if unsafe { replace_file(target.as_ptr(), target.len(), bytes.as_ptr(), bytes.len()) } != 0 {
-        return None;
-    }
+    let bytes = publish_record(id, record, &patch, updated)?;
     changed_jobs(1);
     Some(bytes)
 }
@@ -459,29 +474,35 @@ fn enqueue_published(input: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-fn inspect_recovery(input: &[u8]) -> Option<Vec<u8>> {
-    let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
-    let mut pending = Vec::new();
+fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, ids, updated): (&str, Vec<&str>, &RawValue) = serde_json::from_slice(input).ok()?;
+    let patch: Fields<'_> = serde_json::from_str(
+        r#"{"status":"interrupted","stage":"服务重启，任务已中断；未自动重跑"}"#,
+    )
+    .ok()?;
     let mut warnings = Vec::new();
-    for (id, record) in job_list(project, &ids) {
+    let mut failed_writes = Vec::new();
+    let mut saved = 0;
+    for (id, record) in job_list(project, &ids, |job| {
+        !matches!(job, Job::Valid(record) if !record.status.pending())
+    }) {
         match record {
             Job::Damaged(record) => warnings.push(record.error),
-            Job::Valid(record) if record.status.pending() => pending.push((id, record.raw)),
+            Job::Valid(record) if record.status.pending() => {
+                if publish_record(id, &record.raw, &patch, updated).is_some() {
+                    saved += 1;
+                } else {
+                    let code = take_host_error();
+                    let reason = format!("无法写入中断状态（{}）", code.as_deref().unwrap_or("写入失败"));
+                    failed_writes.push(damaged(project, id, &reason).error);
+                    remember_failure(project, id, reason);
+                }
+            }
             Job::Valid(_) => {}
         }
     }
-    serde_json::to_vec(&json!({"pending": pending, "warnings": warnings})).ok()
-}
-
-fn apply_writes(input: &[u8]) -> Option<Vec<u8>> {
-    let (project, saved, failures): (&str, usize, Vec<(&str, String)>) =
-        serde_json::from_slice(input).ok()?;
-    let mut warnings = Vec::new();
-    for (id, reason) in failures {
-        warnings.push(damaged(project, id, &reason).error);
-        remember_failure(project, id, reason);
-    }
     changed_jobs(saved);
+    warnings.extend(failed_writes);
     serde_json::to_vec(&warnings).ok()
 }
 
@@ -510,8 +531,7 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
             QUEUE.with_borrow_mut(|queue| serde_json::to_vec(&queue.finish(id)).ok())
         }),
         10 => list_records(bytes),
-        11 => inspect_recovery(bytes),
-        12 => apply_writes(bytes),
+        11 => recover_records(bytes),
         13 => {
             serde_json::from_slice(bytes)
                 .ok()

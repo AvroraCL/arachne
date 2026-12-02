@@ -47,7 +47,7 @@ test('job recovery isolates malformed records and preserves the original bytes',
   write(mixed,'wrong-revision',null,completed('wrong-revision',{revision:2**53}));
   write(mixed,'no-output',null,JSON.stringify({id:'no-output',projectId:'mixed',status:'completed',
     type:'paint-backup',revision:0,stage:'已完成',created:'2025-01-01T00:00:00Z'}));
-  write(mixed,'finished','completed');
+  const finished=write(mixed,'finished','completed'),finishedBytes=fs.readFileSync(finished);
   write(mixed,'active','running');
   write(mixed,'cannot-read','running');
   const checkWriteFailure=process.getuid?.()>0;
@@ -59,13 +59,15 @@ test('job recovery isolates malformed records and preserves the original bytes',
   const program=`
     import fs from 'node:fs';
     import path from 'node:path';
-    import {recover,listJobs,getJob} from './jobs.mjs';
+    import {recover,listJobs,getJob,jobUpdates} from './jobs.mjs';
     const lstat=fs.lstatSync;
     const matches=(file,id)=>path.basename(file)==='job.json'&&path.basename(path.dirname(file))===id;
     const denied=()=>{throw Object.assign(Error('simulated access error'),{code:'EACCES'});};
     fs.lstatSync=(file,...args)=>matches(file,'cannot-read')?denied():lstat(file,...args);
+    const before=jobUpdates();
     recover();
-    console.log(JSON.stringify({mixed:listJobs('mixed'),other:listJobs('other'),direct:getJob('mixed','truncated')}));
+    console.log(JSON.stringify({mixed:listJobs('mixed'),other:listJobs('other'),
+      direct:getJob('mixed','truncated'),published:jobUpdates()-before}));
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
     cwd:path.resolve(import.meta.dirname,'..'),env
@@ -74,12 +76,14 @@ test('job recovery isolates malformed records and preserves the original bytes',
   child.stdout.on('data',bytes=>stdout+=bytes);
   child.stderr.on('data',bytes=>stderr+=bytes);
   assert.equal((await once(child,'close'))[0],0,stderr);
-  const {mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
+  const {mixed:jobs,other:otherJobs,direct,published}=JSON.parse(stdout);
   assert.deepEqual(Object.fromEntries(jobs.map(job=>[job.id,job.status])),
     {active:'interrupted',array:'corrupt','cannot-read':'corrupt',...(checkWriteFailure?{'cannot-write':'corrupt'}:{}),
       'directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',
       incomplete:'corrupt','no-output':'corrupt',oversized:'corrupt',truncated:'corrupt','wrong-revision':'corrupt'});
   assert.equal(otherJobs[0].status,'interrupted');
+  assert.equal(published,2);
+  assert.deepEqual(fs.readFileSync(finished),finishedBytes);
   assert.match(direct.error,/JSON 格式无效/);
   assert.match(stderr,/incomplete.*字段缺失/);
   assert.match(stderr,/array.*必须是 JSON 对象/);
