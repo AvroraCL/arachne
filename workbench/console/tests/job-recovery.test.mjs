@@ -280,15 +280,15 @@ test('cancelled work leaves the queue and the file lane advances independently i
     requestId:null,retryOf:null,task:{labId:'test',taskId:null},status:'queued',stage:'等待执行',created:time,updated:time});
   assert.equal(queue(8,['other-project','obsolete']),null);
   assert.deepEqual(queue(8,['project','obsolete']),published[0]);
-  assert.deepEqual(queue(1),[{job:published[1],lane:'bake'},{job:published[3],lane:'file'}]);
+  assert.deepEqual(queue(1),[published[1],published[3]]);
   assert.deepEqual(queue(1),[]);
   assert.equal(queue(8,['project','preview']),null);
   assert.equal(queue(9,'backup'),true);
-  assert.deepEqual(queue(1),[{job:published[4],lane:'file'}]);
+  assert.deepEqual(queue(1),[published[4]]);
   assert.equal(queue(9,'obsolete'),false);
   assert.deepEqual(queue(1),[]);
   assert.equal(queue(9,'preview'),true);
-  assert.deepEqual(queue(1),[{job:published[2],lane:'render'}]);
+  assert.deepEqual(queue(1),[published[2]]);
   assert.equal(queue(9,'render'),true);
   assert.equal(queue(9,'export'),true);
   assert.equal(queue(4),false);

@@ -12,7 +12,7 @@ test('geometry builds run sequentially and failures release the queue',async()=>
   assert.deepEqual(calls,['first']);first.resolve();
   await error;assert.equal(await b,2);assert.deepEqual(calls,['first','second']);
 });
-test('stopping queued work does not start its Blender process',async()=>{
+test('cancelling a waiting build skips its worker',async()=>{
   const queue=createGeometryQueue(),first=deferred(),controller=new AbortController();let called=false;
   const a=queue.submit(()=>first.promise),b=queue.submit(()=>{called=true;},controller.signal);
   controller.abort();first.resolve();await a;

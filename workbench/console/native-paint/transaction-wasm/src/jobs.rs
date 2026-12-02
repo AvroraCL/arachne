@@ -32,16 +32,6 @@ extern "C" {
     fn valid_timestamp(text: *const u8, length: usize) -> bool;
 }
 
-impl JobKind {
-    fn lane(&self) -> Lane {
-        match self {
-            Self::PaintRender | Self::PaintExport => Lane::Render,
-            Self::PaintDraft | Self::PaintPreview => Lane::Bake,
-            Self::PaintBackup | Self::PaintTextureExport | Self::PaintGlbExport => Lane::File,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
@@ -490,12 +480,19 @@ fn log_tail() -> Option<Vec<u8>> {
     .ok()
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Lane {
-    Render,
-    Bake,
+#[derive(Clone, Copy)]
+enum Slot {
+    Device,
     File,
+}
+
+impl JobKind {
+    fn slot(&self) -> Slot {
+        match self {
+            Self::PaintRender | Self::PaintExport | Self::PaintDraft | Self::PaintPreview => Slot::Device,
+            Self::PaintBackup | Self::PaintTextureExport | Self::PaintGlbExport => Slot::File,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -507,23 +504,14 @@ struct Published {
     kind: JobKind,
 }
 
-#[derive(Serialize)]
-struct ReadyJob {
-    #[serde(skip)]
+struct WaitingJob {
     identity: Published,
-    lane: Lane,
     job: Box<RawValue>,
-}
-
-impl Lane {
-    fn slot(self) -> usize {
-        usize::from(matches!(self, Self::File))
-    }
 }
 
 #[derive(Default)]
 struct JobQueue {
-    waiting: VecDeque<ReadyJob>,
+    waiting: VecDeque<WaitingJob>,
     slots: [Option<String>; 2],
     closing: bool,
 }
@@ -533,21 +521,21 @@ impl JobQueue {
         !self.waiting.is_empty() || self.slots.iter().any(Option::is_some)
     }
 
-    fn start(&mut self) -> Vec<ReadyJob> {
+    fn start(&mut self) -> Vec<Box<RawValue>> {
         let mut ready = Vec::new();
         if self.closing {
             return ready;
         }
         let mut index = 0;
         while index < self.waiting.len() && self.slots.iter().any(Option::is_none) {
-            let slot = self.waiting[index].lane.slot();
+            let slot = self.waiting[index].identity.kind.slot() as usize;
             if self.slots[slot].is_some() {
                 index += 1;
                 continue;
             }
             let job = self.waiting.remove(index).unwrap();
             self.slots[slot] = Some(job.identity.id.clone());
-            ready.push(job);
+            ready.push(job.job);
         }
         ready
     }
@@ -626,11 +614,7 @@ fn enqueue_published(input: &[u8]) -> Option<Vec<u8>> {
         .into_iter()
         .map(|job| {
             let identity: Published = serde_json::from_str(job.get())?;
-            Ok(ReadyJob {
-                lane: identity.kind.lane(),
-                identity,
-                job,
-            })
+            Ok(WaitingJob { identity, job })
         })
         .collect::<Result<_, serde_json::Error>>()
         .ok()?;

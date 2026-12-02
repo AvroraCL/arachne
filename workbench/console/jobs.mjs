@@ -4,7 +4,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,projectDir,read,list} from './store.mjs';
-import {cyclesResource} from './cycles-resource.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
@@ -184,8 +183,8 @@ export function retryJob(pid,jid,requestId,task=null,requiredType){
 }
 function drain(){
   if(!baseUrl)return;
-  const ready=jobKernel(1,empty).map(({job,lane})=>{
-    const entry={job,lane,controller:new AbortController()};
+  const ready=jobKernel(1,empty).map(job=>{
+    const entry={job,controller:new AbortController()};
     active.set(job.id,entry);
     return entry;
   });
@@ -198,15 +197,13 @@ function drain(){
   }
 }
 async function executeJob(entry){
-  const {job,lane,controller}=entry,signal=controller.signal;
+  const {job,controller}=entry,signal=controller.signal;
   try{
     update(job,transition('start'));
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
     const doc=readSnapshot(job.projectId,job.id,job.revision);
     const registerBrowser=browser=>{entry.browser=browser;};
-    const action=()=>runPaintJob(job,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,registerBrowser,snapshot});
-    if(lane==='file')await action();
-    else await cyclesResource.run('production',action,{signal,onQueued:()=>stage(job,'等待当前渲染任务释放设备')});
+    await runPaintJob(job,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,registerBrowser,snapshot});
     cancelled(job);
     update(job,transition('complete'));
   }catch(error){

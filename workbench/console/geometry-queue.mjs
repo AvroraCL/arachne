@@ -15,7 +15,7 @@ export function waitForGeometry(promise,signal){
   });
 }
 
-export function createSerialWorkerQueue(cancel,{defer=false}={}){
+export function createGeometryQueue(){
   const state=createPreviewQueueState(Infinity),tasks=new Map();
   let closed=false;
 
@@ -29,26 +29,23 @@ export function createSerialWorkerQueue(cancel,{defer=false}={}){
   async function drain(){
     for(let id=state.take();id;id=state.take()){
       const task=detach(id),generation=state.generation();
-      const run=()=>{
-        if(task.signal?.aborted)throw cancel();
-        return task.run();
-      };
-      try{task.resolve(await (defer?Promise.resolve().then(run):run()));}
+      try{
+        if(task.signal?.aborted)throw cancelled();
+        task.resolve(await task.run());
+      }
       catch(error){task.reject(error);}
       finally{state.complete(generation,id);}
     }
   }
 
   return {
-    submit(run,signal,{priority=0,onQueued}={}){
-      if(closed||signal?.aborted)return Promise.reject(cancel());
+    submit(run,signal,{priority=0}={}){
+      if(closed||signal?.aborted)return Promise.reject(cancelled());
       return new Promise((resolve,reject)=>{
-        if(state.pending())onQueued?.();
-        if(closed||signal?.aborted){reject(cancel());return;}
         const id=state.submit(priority);
         if(!id){reject(Error('后台任务编号已用尽'));return;}
         const abort=()=>{
-          if(state.remove(id,false)==='waiting')detach(id).reject(cancel());
+          if(state.remove(id,false)==='waiting')detach(id).reject(cancelled());
         };
         tasks.set(id,{run,resolve,reject,signal,abort});
         signal?.addEventListener('abort',abort,{once:true});
@@ -58,11 +55,9 @@ export function createSerialWorkerQueue(cancel,{defer=false}={}){
     close(){
       closed=true;
       for(let id=state.discardWaiting();id;id=state.discardWaiting()){
-        detach(id).reject(cancel());
+        detach(id).reject(cancelled());
       }
       state.reset();
     },
   };
 }
-
-export const createGeometryQueue=()=>createSerialWorkerQueue(cancelled);
