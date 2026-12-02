@@ -9,7 +9,6 @@ import path from 'node:path';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
-import {validateCyclesOutput} from '../cycles-output.mjs';
 import {paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
@@ -176,6 +175,10 @@ test('render delivery checks the actual cropped PNG header and takes EXR metadat
   assert.throws(()=>processPathTraceDelivery({...request,worker:{...worker,samples:4}},header),/冻结的出图设置/);
   header[24]=16;
   assert.throws(()=>processPathTraceDelivery(request,header),/冻结的出图设置/);
+  header[24]=8;
+  header.writeUInt32BE(63,16);
+  assert.throws(()=>processPathTraceDelivery(request,header),/冻结的出图设置/);
+  assert.throws(()=>processPathTraceDelivery(request,header.subarray(0,25)),/冻结的出图设置/);
 });
 test('reused bake is published only after every staged file passes verification',async t=>{
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
@@ -538,64 +541,5 @@ test('render PNG preserves the browser scanlines byte for byte across flushes an
     const cancelled=path.join(folder,'已取消.png'),signal=AbortSignal.abort();
     await assert.rejects(()=>writeRenderPng(file,cancelled,...options,{signal}),{name:'AbortError'});
     assert.equal(existsSync(cancelled),false);
-  }finally{await rm(folder,{recursive:true,force:true});}
-});
-
-test('Cycles fingerprints the published PNG only when its report, IHDR and crop agree',async t=>{
-  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
-  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-cycles-png-测试-'));
-  try{
-    const width=7,height=5,file=path.join(folder,'cycles.png'),source=path.join(folder,'scanlines.zlib');
-    await writeFile(source,deflateSync(Buffer.alloc((1+width*8)*height)));
-    const renderSha256=await writeRenderPng(source,file,[width,height],16,'srgb');
-    const settings={width:13,height:10,fileFormat:'PNG'},region={output:[width,height]};
-    const report={resolution:region.output,render_effective:{fileFormat:'PNG',bitDepth:16,colorMode:'RGBA'},
-      output:{file:'cycles.png',preview:'cycles.png',previewBitDepth:16}};
-    assert.deepEqual(await validateCyclesOutput(folder,settings,report,region),{renderSha256});
-    await assert.rejects(()=>validateCyclesOutput(folder,settings,report),/输出尺寸与相机边界不一致/);
-    await assert.rejects(()=>validateCyclesOutput(folder,settings,{...report,passes:{}},region),/未请求的渲染通道/);
-    const bytes=await readFile(file);
-    await writeFile(file,bytes.subarray(0,25));
-    await assert.rejects(()=>validateCyclesOutput(folder,settings,report,region),/位深与报告不一致/);
-  }finally{await rm(folder,{recursive:true,force:true});}
-});
-
-test('legacy viewport fingerprints only frames matching the frozen Cycles input and settings',async t=>{
-  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
-  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-cycles-frame-测试-'));
-  try{
-    const width=7,height=5,source=path.join(folder,'scanlines.zlib'),frameInput=path.join(folder,'input.json');
-    await writeFile(source,deflateSync(Buffer.alloc((1+width*4)*height)));
-    const renderSha256=await writeRenderPng(source,path.join(folder,'cycles.png'),[width,height],8,'srgb');
-    const settings={width,height,camera,samples:2,device:'cpu',adaptive:true,noiseThreshold:.4,
-      lightPaths:{...cyclesLightPathDefaults,glossyFilter:.3,reflectiveCaustics:false}};
-    const appearance={...renderAppearanceDefaults,exposure:.4,gamma:1.2};
-    const texture={sha256:'texture',resolution:4096};
-    const input={settings,sourceSha256:'model',texture,revision:4,hiddenObjects:['Cover'],
-      renderVisibility:{Cover:true,Base:true},channels:{roughness:{enabled:true,sha256:'rough'}},renderAppearance:appearance};
-    await writeFile(frameInput,JSON.stringify(input));
-    const reportFile=path.join(folder,'validation.json');
-    const report={engine:'CYCLES',document_revision:4,source_sha256:'model',uv_unchanged:true,
-      source_saved:false,texture,camera,hidden_objects:input.hiddenObjects,samples:2,denoising:true,device:'CPU',
-      render_visibility:{Cover:false,Base:true},channels:{roughness:{applied:true,sha256:'rough'}},
-      resolution:[width,height],render_effective:{fileFormat:'PNG',bitDepth:8,colorMode:'RGBA',
-        adaptive:true,noiseThreshold:Math.fround(.4),lightPaths:{...settings.lightPaths,glossyFilter:Math.fround(.3)},
-        colorManagement:{...appearance,exposure:Math.fround(.4),gamma:Math.fround(1.2)}},
-      output:{file:'cycles.png',preview:'cycles.png',previewBitDepth:8}};
-    await writeFile(reportFile,JSON.stringify(report).replace('"eye":[12,6,12]','"eye":[12.0,6.0,12.0]'));
-    const verify=()=>validateCyclesOutput(folder,settings,null,null,{frameInput});
-    assert.deepEqual(await verify(),{renderSha256,device:'CPU'});
-    for(const mutate of [
-      r=>{r.document_revision++;},
-      r=>{r.camera.eye[0]++;},
-      r=>{r.render_visibility.Cover=true;},
-      r=>{r.channels.roughness.applied=false;},
-      r=>{r.render_effective.colorManagement.gamma=2;},
-      r=>{r.render_effective.lightPaths.reflectiveCaustics=true;}
-    ]){
-      const stale=structuredClone(report);mutate(stale);
-      await writeFile(reportFile,JSON.stringify(stale));
-      await assert.rejects(verify,/与当前模型、材质或相机不一致/);
-    }
   }finally{await rm(folder,{recursive:true,force:true});}
 });

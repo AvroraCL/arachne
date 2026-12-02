@@ -28,19 +28,3 @@ export async function verifyRenderExr(file,width,height,bitDepth,channels,{signa
   if(!/^[a-f0-9]{64}$/.test(sha256))throw Error('无法核对 OpenEXR 的文件指纹');
   return sha256;
 }
-
-export async function validateCyclesOutput(folder,settings,cycles,region=null,{signal,frameInput}={}){
-  signal?.throwIfAborted();
-  const passes=settings.renderPasses||[];
-  const request={resolution:region?.output||[settings.width,settings.height],format:settings.fileFormat??'PNG',passes};
-  if(!frameInput){
-    const {resolution,render_effective,output,passes}=cycles;
-    request.report={resolution,render_effective,output,passes};
-  }
-  const {stdout}=await execute(paintToolsExecutable(),
-    ['verify-cycles-outputs',folder,JSON.stringify(request),...(frameInput?[frameInput]:[])],{signal,windowsHide:true}).catch(error=>{
-    signal?.throwIfAborted();
-    throw Error(error.stderr?.trim()||'无法核对 Cycles 输出',{cause:error});
-  });
-  return JSON.parse(stdout);
-}
