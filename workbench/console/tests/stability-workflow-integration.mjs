@@ -164,6 +164,22 @@ async function queueWorkflow(){
  try{
   await wait(async()=>{const j=await job(doc,render.id);if(j.status==='failed')throw Error(j.error);return j.progress?.sample>=1;},'render sampling');
   assert.equal((await fetch(otherSnapshot,unchanged)).status,304);
+  const renderSnapshot=base+paint(doc)+'?knownRevision='+doc.revision+'&jobProgress=1';
+  const withRender=await fetch(renderSnapshot);
+  assert.equal(withRender.status,200);
+  const firstSample=(await withRender.json()).jobs.find(item=>item.id===render.id).progress.sample;
+  const firstRenderTag=withRender.headers.get('etag');
+  const nextSamples={headers:{'If-None-Match':firstRenderTag}};
+  const delta=await wait(async()=>{
+   const response=await fetch(renderSnapshot,nextSamples);
+   if(response.status===304)return false;
+   assert.equal(response.status,200);
+   const body=await response.json();
+   assert.equal(body.jobs,undefined);
+   return body.jobProgress;
+  },'render progress delta');
+  assert.equal(delta.id,render.id);
+  assert.ok(delta.progress.sample>firstSample);
   const backup=await queue(other,'backup');
   await completed(other,backup.id);
   const refreshed=await fetch(otherSnapshot,unchanged);

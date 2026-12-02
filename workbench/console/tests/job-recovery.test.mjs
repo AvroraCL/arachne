@@ -272,6 +272,39 @@ test('project snapshots only reread jobs for the project that changed',t=>{
   assert.equal(JSON.parse(damaged.body).jobs[0].status,'corrupt');
 });
 
+test('render sampling transmits only the newest progress and keeps full snapshots available',t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-sampling-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const original={id:'render',projectId:'sample-test',type:'paint-render',status:'running',revision:3,
+    created:'2025-04-01T03:00:00Z',stage:'路径追踪'};
+  fs.mkdirSync(path.join(folder,original.id));
+  fs.writeFileSync(path.join(folder,original.id,'job.json'),JSON.stringify(original));
+  const request={id:original.projectId,known:'3',version:'file-r3',progressDelta:true};
+  const first=projectSnapshot({...request,document:{workflowType:'pbr_paint',revision:3},jobIds:[original.id]},folder);
+  const poll={...request,clientTag:first.etag};
+  const updated='2025-04-01T03:00:01Z';
+  const next=writeJobUpdate(folder,original,{progress:{phase:'sample',sample:1,total:64}},updated);
+  const progress={phase:'sample',sample:3,total:64};
+  const stored=writeJobUpdate(folder,next,{progress},updated);
+  assert.deepEqual(projectSnapshot({...poll,progressDelta:false}),{readDocument:false});
+  const delta=projectSnapshot(poll);
+  assert.equal(delta.status,200);
+  assert.notEqual(delta.etag,first.etag);
+  assert.deepEqual(JSON.parse(delta.body),{document:null,jobProgress:{id:original.id,progress,updated}});
+  assert.deepEqual(projectSnapshot({...poll,clientTag:delta.etag}),{status:304,etag:delta.etag});
+  assert.deepEqual(projectSnapshot(poll),{readDocument:false});
+  const full=projectSnapshot({...poll,jobIds:[original.id]},folder);
+  assert.deepEqual(JSON.parse(full.body),{document:null,jobs:[stored]});
+
+  const saved=writeJobUpdate(folder,stored,{progress:{...progress,sample:4}},updated);
+  const cancelled=writeJobUpdate(folder,saved,{status:'cancelled',stage:'已取消'},updated);
+  const end={...poll,clientTag:full.etag};
+  assert.deepEqual(projectSnapshot(end),{readDocument:false});
+  assert.deepEqual(JSON.parse(projectSnapshot({...end,jobIds:[original.id]},folder).body),{
+    document:null,jobs:[cancelled]
+  });
+});
+
 test('export publication checks the live revision and backups keep their frozen revision',t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-publication-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));

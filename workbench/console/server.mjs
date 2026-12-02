@@ -54,9 +54,9 @@ function sendDesktopProfile(res,action,input){
 function sendPaintSnapshot(req,res,id,url){
   const known=url.searchParams.get("knownRevision");
   const request={id,known,version:known===null?null:projectFileVersion(id),
-    clientTag:req.headers["if-none-match"]};
+    clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1"};
   let response=projectSnapshot(request);
-  if(response.status!==304){
+  if(response.readDocument!==undefined){
     const document=response.readDocument?read(id):null;
     response=snapshotWithJobs(request,document);
   }

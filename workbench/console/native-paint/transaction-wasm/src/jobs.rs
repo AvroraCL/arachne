@@ -3,7 +3,7 @@ use crate::{
     job_output::LOG,
     job_records::{job_file, Fields, JobKind},
     output,
-    project_snapshot::invalidate_jobs,
+    project_snapshot::{invalidate_jobs, record_job_progress},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
@@ -510,7 +510,15 @@ fn publish_record(
     if saved != 0 {
         return None;
     }
-    invalidate_jobs(project);
+    let progress = patch.get("progress").filter(|progress| {
+        patch.len() == 1 && progress.get().starts_with('{')
+            && fields.get("status").is_some_and(|status| status.get() == "\"running\"")
+    });
+    if let Some(progress) = progress {
+        record_job_progress(project, id, progress, updated);
+    } else {
+        invalidate_jobs(project);
+    }
     Some(bytes)
 }
 

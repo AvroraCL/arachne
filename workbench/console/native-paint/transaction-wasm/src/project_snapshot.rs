@@ -16,7 +16,20 @@ struct Cached {
     version: String,
     revision: String,
     etag: String,
-    jobs_current: bool,
+    jobs: JobChange,
+}
+
+enum JobChange {
+    Current,
+    Progress(ProgressPatch),
+    Reload,
+}
+
+#[derive(Serialize)]
+struct ProgressPatch {
+    id: String,
+    progress: Box<RawValue>,
+    updated: Box<RawValue>,
 }
 
 thread_local! {
@@ -26,7 +39,22 @@ thread_local! {
 pub(super) fn invalidate_jobs(project: &str) {
     SNAPSHOTS.with_borrow_mut(|state| {
         if let Some(entry) = state.entries.get_mut(project) {
-            entry.jobs_current = false;
+            entry.jobs = JobChange::Reload;
+        }
+    });
+}
+
+pub(super) fn record_job_progress(project: &str, id: &str, progress: &RawValue, updated: &RawValue) {
+    SNAPSHOTS.with_borrow_mut(|state| {
+        let Some(entry) = state.entries.get_mut(project) else { return };
+        match &entry.jobs {
+            JobChange::Reload => {}
+            JobChange::Progress(previous) if previous.id != id => entry.jobs = JobChange::Reload,
+            _ => entry.jobs = JobChange::Progress(ProgressPatch {
+                id: id.to_owned(),
+                progress: progress.to_owned(),
+                updated: updated.to_owned(),
+            }),
         }
     });
 }
@@ -38,6 +66,8 @@ struct Request<'a> {
     known: Option<String>,
     version: Option<&'a str>,
     client_tag: Option<String>,
+    #[serde(default)]
+    progress_delta: bool,
     #[serde(borrow)]
     document: Option<&'a RawValue>,
     #[serde(borrow)]
@@ -70,16 +100,28 @@ fn packet(head: Value, body: Option<Vec<u8>>) -> Option<Vec<u8>> {
 
 impl Snapshots {
     fn respond(&mut self, mut request: Request<'_>) -> Option<Vec<u8>> {
-        let cached = self.entries.get(&request.id).filter(|entry| {
+        let mut cached = self.entries.get_mut(&request.id).filter(|entry| {
             request.version == Some(entry.version.as_str())
                 && request.known.as_deref() == Some(entry.revision.as_str())
         });
         let Some(ids) = request.job_ids.take() else {
-            if let Some(hit) = cached.filter(|entry| {
-                entry.jobs_current
-                    && request.client_tag.as_deref() == Some(entry.etag.as_str())
+            if let Some(hit) = cached.as_mut().filter(|entry| {
+                request.client_tag.as_deref() == Some(entry.etag.as_str())
             }) {
-                return packet(json!({"status":304,"etag":hit.etag}), None);
+                match &hit.jobs {
+                    JobChange::Current => return packet(json!({"status":304,"etag":hit.etag}), None),
+                    JobChange::Progress(progress) if request.progress_delta => {
+                        let etag = format!("\"{}\"", digest_hex(Sha256::digest(
+                            serde_json::to_vec(&(&hit.etag, progress)).ok()?,
+                        )));
+                        let body = serde_json::to_vec(&json!({"document":null,"jobProgress":progress})).ok()?;
+                        let response = packet(json!({"status":200,"etag":etag}), Some(body))?;
+                        hit.etag = etag;
+                        hit.jobs = JobChange::Current;
+                        return Some(response);
+                    }
+                    _ => {}
+                }
             }
             return packet(json!({"readDocument":cached.is_none()}), None);
         };
@@ -128,7 +170,7 @@ impl Snapshots {
                     version: version.to_owned(),
                     revision: revision.clone(),
                     etag: etag.clone(),
-                    jobs_current: true,
+                    jobs: JobChange::Current,
                 },
             );
             if self.entries.len() > 32 {

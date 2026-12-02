@@ -1768,12 +1768,18 @@ async function refresh({signal}={}){
   if(!doc)return;
   const {revision}=doc,generation=projectGeneration,sequence=++refreshSequence;
   const headers=snapshotTag?.revision===revision?{'If-None-Match':snapshotTag.value}:{};
-  const response=await fetch(route()+'?knownRevision='+revision,{headers,cache:'no-store',signal});
+  const response=await fetch(route()+'?knownRevision='+revision+'&jobProgress=1',{headers,cache:'no-store',signal});
   if(generation!==projectGeneration||sequence<appliedRefresh)return;
   if(response.status===304){appliedRefresh=sequence;await refreshGeometry();return;}
-  const {document,jobs:next}=await responseJson(response);
+  const {document,jobs:next,jobProgress}=await responseJson(response);
   const returnedRevision=document?.revision??revision;
   if(generation!==projectGeneration||sequence<appliedRefresh||returnedRevision<doc.revision)return;
+  if(jobProgress){
+    if(snapshotTag?.value!==headers['If-None-Match'])return;
+    const index=jobs.findIndex(job=>job.id===jobProgress.id&&job.status==='running');
+    if(index<0){snapshotTag=null;return;}
+    jobs[index]={...jobs[index],progress:jobProgress.progress,updated:jobProgress.updated};
+  }else jobs=next;
   appliedRefresh=sequence;
   const value=response.headers.get('etag');
   snapshotTag=value?{revision:returnedRevision,value}:null;
@@ -1781,7 +1787,6 @@ async function refresh({signal}={}){
   if(changed)approvedPreviewId=null;
   const previousLayers=doc.paint.layers;
   if(document)doc=document;
-  jobs=next;
   if(changed){
     const active=layer(),parent=active&&layerParent(active);
     const retained=doc.paint.layers.filter(item=>selection.has(item.id)&&(!active||layerParent(item)===parent)).map(item=>item.id);
