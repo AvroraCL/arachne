@@ -53,6 +53,12 @@ export function listJobs(pid){
   if(!jobs)throw Error('无法读取后台任务列表');
   return jobs;
 }
+function jobsForRequest(pid,requestId,mode){
+  const dir=jobsRoot(pid);
+  const jobs=fileKernel(dir,16,[pid,jobFolders(dir),requestId,mode]);
+  if(jobs===undefined)throw Error('无法查询后台任务请求记录');
+  return jobs;
+}
 export function readJobLog(pid,jid){
   const tail=callProjectFileKernel(jobDir(pid,jid),'jobs_call',5,Buffer.alloc(0),parse);
   if(!tail)throw Error('无法读取任务日志');
@@ -127,7 +133,7 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
   const existing=typeof requestId==='string'
-    ?listJobs(doc.id).filter(job=>typeof job.requestId==='string'&&job.requestId.startsWith(requestId+':')):[];
+    ?jobsForRequest(doc.id,requestId+':','prefix'):[];
   const byId=new Map(existing.map(job=>[job.id,job]));
   const planned=planSubmission({kind:'batch',revision,requestId:requestId??null,bookmarkIds:bookmarkIds??null,
     settings:settings??null,bookmarks:doc.paint.renderBookmarks??[],existing:existing.map(submissionRecord)});
@@ -138,7 +144,7 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
 }
 export function submit(pid,type,revision,requestId,task=null,retryOf=null,renderOptions=null){
   const previous=retryOf?getJob(pid,retryOf):null;
-  const prior=requestId?listJobs(pid).find(j=>j.requestId===requestId):null;
+  const prior=requestId?jobsForRequest(pid,requestId,'exact'):null;
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
     prior:submissionRecord(prior),options:renderOptions});
   if(reuse)return prior;

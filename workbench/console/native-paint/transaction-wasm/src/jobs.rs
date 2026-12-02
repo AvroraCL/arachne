@@ -5,7 +5,7 @@ use crate::{
     output,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, value::RawValue};
+use serde_json::{json, value::RawValue, Value};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, VecDeque},
@@ -98,7 +98,38 @@ fn damaged<'a>(project: &'a str, id: &'a str, reason: &str) -> Damaged<'a> {
     }
 }
 
-fn check_record(project: &str, id: &str, bytes: Vec<u8>) -> Result<Record, String> {
+#[derive(Clone, Copy)]
+enum RequestMatch<'a> {
+    All,
+    Exact(&'a Value),
+    Prefix(&'a str),
+}
+
+impl RequestMatch<'_> {
+    fn includes(self, raw: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Exact(expected) => match expected {
+                Value::String(text) => serde_json::from_str::<String>(raw)
+                    .is_ok_and(|candidate| candidate == *text),
+                Value::Number(number) => serde_json::from_str::<f64>(raw)
+                    .is_ok_and(|candidate| Some(candidate) == number.as_f64()),
+                Value::Bool(flag) => serde_json::from_str::<bool>(raw)
+                    .is_ok_and(|candidate| candidate == *flag),
+                _ => false,
+            },
+            Self::Prefix(prefix) => serde_json::from_str::<String>(raw)
+                .is_ok_and(|candidate| candidate.starts_with(prefix)),
+        }
+    }
+}
+
+fn check_record(
+    project: &str,
+    id: &str,
+    bytes: Vec<u8>,
+    request: RequestMatch<'_>,
+) -> Result<Option<Record>, String> {
     let job = String::from_utf8(bytes)
         .ok()
         .and_then(|mut text| {
@@ -110,6 +141,9 @@ fn check_record(project: &str, id: &str, bytes: Vec<u8>) -> Result<Record, Strin
         return Err("记录必须是 JSON 对象".into());
     };
     let read = |key: &str| fields.get(key).map(|value| value.get()).unwrap_or_default();
+    if !request.includes(read("requestId")) {
+        return Ok(None);
+    }
     let string = |key: &str| serde_json::from_str::<String>(read(key)).ok();
     let kind = serde_json::from_str::<JobKind>(read("type")).ok();
     let status = serde_json::from_str::<Status>(read("status")).ok();
@@ -156,11 +190,11 @@ fn check_record(project: &str, id: &str, bytes: Vec<u8>) -> Result<Record, Strin
         .filter_map(|(key, ok)| (!ok).then_some(key))
         .collect();
     if invalid_fields.is_empty() {
-        Ok(Record {
+        Ok(Some(Record {
             raw: job,
             created: created.unwrap(),
             status: status.unwrap(),
-        })
+        }))
     } else {
         Err(format!("字段缺失或无效：{}", invalid_fields.join("、")))
     }
@@ -206,7 +240,7 @@ fn remember_failure(project: &str, id: &str, reason: String) {
     });
 }
 
-fn job<'a>(project: &'a str, id: &'a str) -> Option<Job<'a>> {
+fn job<'a>(project: &'a str, id: &'a str, request: RequestMatch<'_>) -> Option<Job<'a>> {
     if !valid_project_id(id) {
         return None;
     }
@@ -219,12 +253,13 @@ fn job<'a>(project: &'a str, id: &'a str) -> Option<Job<'a>> {
         )));
     }
     let record = match bytes {
-        Ok(Some(bytes)) => check_record(project, id, bytes),
+        Ok(Some(bytes)) => check_record(project, id, bytes, request),
         Ok(None) => return None,
         Err(reason) => Err(reason.into()),
     };
     Some(match record {
-        Ok(record) => FAILED_RECOVERY.with_borrow(|projects| {
+        Ok(None) => return None,
+        Ok(Some(record)) => FAILED_RECOVERY.with_borrow(|projects| {
             if let Some(reason) = projects.get(project).and_then(|records| records.get(id)) {
                 Job::Damaged(damaged(project, id, reason))
             } else {
@@ -242,6 +277,7 @@ fn compare_local_text(a: &str, b: &str) -> std::cmp::Ordering {
 fn job_list<'a>(
     project: &'a str,
     ids: &[&'a str],
+    request: RequestMatch<'_>,
     include: impl Fn(&Job<'a>) -> bool,
 ) -> Vec<(&'a str, Job<'a>)> {
     fn created<'a>(job: &'a Job<'_>) -> &'a str {
@@ -252,7 +288,7 @@ fn job_list<'a>(
     }
     let mut jobs: Vec<_> = ids
         .iter()
-        .filter_map(|&id| Some((id, job(project, id).filter(&include)?)))
+        .filter_map(|&id| Some((id, job(project, id, request).filter(&include)?)))
         .collect();
     jobs.sort_by(|(a_id, a), (b_id, b)| {
         compare_local_text(created(b), created(a)).then_with(|| compare_local_text(a_id, b_id))
@@ -262,16 +298,45 @@ fn job_list<'a>(
 
 fn load_record(input: &[u8]) -> Option<Vec<u8>> {
     let (project, id): (&str, &str) = serde_json::from_slice(input).ok()?;
-    serde_json::to_vec(&job(project, id)?).ok()
+    serde_json::to_vec(&job(project, id, RequestMatch::All)?).ok()
 }
 
 fn list_records(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
-    let jobs: Vec<_> = job_list(project, &ids, |_| true)
+    let jobs: Vec<_> = job_list(project, &ids, RequestMatch::All, |_| true)
         .into_iter()
         .map(|(_, record)| record)
         .collect();
     serde_json::to_vec(&jobs).ok()
+}
+
+fn find_request_records(input: &[u8]) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    enum Mode {
+        Exact,
+        Prefix,
+    }
+    let (project, ids, key, mode): (&str, Vec<&str>, Value, Mode) =
+        serde_json::from_slice(input).ok()?;
+    // Preserve list ordering, including ties, for retries of older projects.
+    let valid = |job: &Job<'_>| matches!(job, Job::Valid(_));
+    match mode {
+        Mode::Exact => {
+            let best = job_list(project, &ids, RequestMatch::Exact(&key), valid)
+                .into_iter()
+                .next()
+                .map(|(_, job)| job);
+            serde_json::to_vec(&best).ok()
+        }
+        Mode::Prefix => {
+            let jobs: Vec<_> = job_list(project, &ids, RequestMatch::Prefix(key.as_str()?), valid)
+                .into_iter()
+                .map(|(_, job)| job)
+                .collect();
+            serde_json::to_vec(&jobs).ok()
+        }
+    }
 }
 
 fn publish_record(
@@ -483,7 +548,7 @@ fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
     let mut warnings = Vec::new();
     let mut failed_writes = Vec::new();
     let mut saved = 0;
-    for (id, record) in job_list(project, &ids, |job| {
+    for (id, record) in job_list(project, &ids, RequestMatch::All, |job| {
         !matches!(job, Job::Valid(record) if !record.status.pending())
     }) {
         match record {
@@ -551,6 +616,7 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
             serde_json::to_vec(&waiting).ok()
         }),
         15 => write_update(bytes),
+        16 => find_request_records(bytes),
         _ => None,
     })
 }

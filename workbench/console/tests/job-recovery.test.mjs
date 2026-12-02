@@ -5,7 +5,30 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectStorage,callProjectKernel,createJobOutput,createModelBuildOutput,jobStateVersion,projectSnapshot,writeJobUpdate} from '../project-transaction.mjs';
+import {callProjectStorage,callProjectKernel,callProjectFileKernel,createJobOutput,createModelBuildOutput,jobStateVersion,projectSnapshot,writeJobUpdate} from '../project-transaction.mjs';
+
+test('job request lookup keeps list ordering and excludes malformed or unrelated records',t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-request-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const now='2025-04-01T03:00:00Z',before='2025-04-01T01:00:00Z';
+  const rows=[
+    ['old','batch:front',before],['tied-b','batch:front',now],['tied-a','batch:front',now],
+    ['unrelated','batch-new:front',now],['invalid','batch:front',now,'damaged'],
+    ['number',15,now],['string','15',now]
+  ];
+  for(const [id,requestId,created,status='queued'] of rows){
+    fs.mkdirSync(path.join(folder,id));
+    fs.writeFileSync(path.join(folder,id,'job.json'),JSON.stringify({
+      id,requestId,created,status,projectId:'project',revision:3,type:'paint-render',stage:'等待执行'
+    }));
+  }
+  const query=(key,mode)=>callProjectFileKernel(folder,'jobs_call',16,
+    Buffer.from(JSON.stringify(['project',rows.map(([id])=>id),key,mode])),bytes=>JSON.parse(bytes));
+  assert.equal(query('batch:front','exact').id,'tied-a');
+  assert.deepEqual(query('batch:','prefix').map(job=>job.id),['tied-a','tied-b','old']);
+  assert.equal(query('missing','exact'),null);
+  assert.equal(query(15,'exact').id,'number');
+});
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
