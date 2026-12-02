@@ -97,14 +97,18 @@ export function createDetailPreviewReceipt({minBytes,maxBytes}){
 }
 export const jobStateVersion=()=>Number(projectKernel().job_updates());
 let snapshotState=0;
-export function projectSnapshot(request){
+export function projectSnapshot(request,folder){
   snapshotState||=projectKernel().project_snapshot_create();
-  const result=callProjectKernel('project_snapshot_call',snapshotState,Buffer.from(JSON.stringify(request)),bytes=>{
+  const input=Buffer.from(JSON.stringify(request));
+  const consume=bytes=>{
     const end=4+Buffer.from(bytes.buffer,bytes.byteOffset,4).readUInt32BE(0);
     const head=JSON.parse(Buffer.from(bytes.subarray(4,end)).toString('utf8'));
     if(bytes.length>end)head.body=Buffer.from(bytes.subarray(end));
     return head;
-  });
+  };
+  const result=folder===undefined
+    ?callProjectKernel('project_snapshot_call',snapshotState,input,consume)
+    :callProjectFileKernel(folder,'project_snapshot_call',snapshotState,input,consume);
   if(!result)throw Error('无法读取工程快照');
   return result;
 }

@@ -23,7 +23,7 @@ import {promisify} from 'node:util';
 const compressLive=promisify(gzip);
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
 import {ROOT,DATA,list,read,currentProjectRevision,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
-import {setBaseUrl,getJob,listJobs,jobUpdates,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
+import {setBaseUrl,getJob,listJobs,snapshotWithJobs,jobUpdates,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
@@ -58,8 +58,7 @@ function sendPaintSnapshot(req,res,id,url){
   let response=projectSnapshot(request);
   if(response.status!==304){
     const document=response.readDocument?read(id):null;
-    const jobs=document&&document.workflowType!==PAINT?[]:listJobs(id);
-    response=projectSnapshot({...request,document,jobs});
+    response=snapshotWithJobs(request,document);
   }
   const headers={"Cache-Control":"no-store"};
   if(response.etag)headers.ETag=response.etag;

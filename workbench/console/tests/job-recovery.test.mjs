@@ -14,13 +14,15 @@ test('job request lookup keeps list ordering and excludes malformed or unrelated
   const rows=[
     ['old','batch:front',before],['tied-b','batch:front',now],['tied-a','batch:front',now],
     ['unrelated','batch-new:front',now],['invalid','batch:front',now,'damaged'],
-    ['number',15,now],['string','15',now]
+    ['number',15,now],['string','15',now],['escaped','saved-name',now],['legacy','first-id',now]
   ];
   for(const [id,requestId,created,status='queued'] of rows){
     fs.mkdirSync(path.join(folder,id));
-    fs.writeFileSync(path.join(folder,id,'job.json'),JSON.stringify({
-      id,requestId,created,status,projectId:'project',revision:3,type:'paint-render',stage:'等待执行'
-    }));
+    let record=JSON.stringify({id,requestId,created,status,projectId:'project',revision:3,
+      type:'paint-render',stage:'等待执行'});
+    if(id==='escaped')record=record.replace('saved-name',String.raw`\u0073aved-name`);
+    if(id==='legacy')record=record.slice(0,-1)+',"requestId":"last-id"}';
+    fs.writeFileSync(path.join(folder,id,'job.json'),record);
   }
   const query=(key,mode)=>callProjectFileKernel(folder,'jobs_call',16,
     Buffer.from(JSON.stringify(['project',rows.map(([id])=>id),key,mode])),bytes=>JSON.parse(bytes));
@@ -28,6 +30,9 @@ test('job request lookup keeps list ordering and excludes malformed or unrelated
   assert.deepEqual(query('batch:','prefix').map(job=>job.id),['tied-a','tied-b','old']);
   assert.equal(query('missing','exact'),null);
   assert.equal(query(15,'exact').id,'number');
+  assert.equal(query('saved-name','exact').id,'escaped');
+  assert.equal(query('last-id','exact').id,'legacy');
+  assert.equal(query('first-id','exact'),null);
 });
 
 test('viewport and reuse queries return only the published bake data their callers need',t=>{
@@ -223,19 +228,26 @@ test('model build output preserves raw logs and only publishes valid stdout stag
   }finally{stream.dispose();}
 });
 
-test('project snapshots use quoted ETags and refresh jobs without reopening an unchanged document',()=>{
+test('project snapshots use quoted ETags and refresh jobs without reopening an unchanged document',t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-snapshot-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
   const request={id:'snapshot-test',known:'2',version:'file-v2',jobsVersion:1};
   assert.equal(projectSnapshot(request).readDocument,true);
-  const first=projectSnapshot({...request,document:{workflowType:'pbr_paint',revision:2},jobs:[]});
+  const first=projectSnapshot({...request,document:{workflowType:'pbr_paint',revision:2},jobIds:[]},folder);
   assert.match(first.etag,/^"[0-9a-f]{64}"$/);
   assert.deepEqual(JSON.parse(first.body),{document:null,jobs:[]});
   assert.deepEqual(projectSnapshot({...request,clientTag:first.etag}),{status:304,etag:first.etag});
   const later={...request,jobsVersion:2,clientTag:first.etag};
   assert.deepEqual(projectSnapshot(later),{readDocument:false});
-  const jobs=[{id:'next',status:'completed'}];
-  const refreshed=projectSnapshot({...later,jobs});
+  const job={id:'next',projectId:request.id,revision:2,status:'queued',type:'paint-preview',
+    stage:'等待执行',created:'2025-04-01T03:00:00Z'};
+  fs.mkdirSync(path.join(folder,job.id));
+  fs.writeFileSync(path.join(folder,job.id,'job.json'),JSON.stringify(job));
+  const refreshed=projectSnapshot({...later,jobIds:[job.id]},folder);
   assert.notEqual(refreshed.etag,first.etag);
-  assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs});
+  assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs:[job]});
+  const sameJobs=projectSnapshot({...later,clientTag:refreshed.etag,jobsVersion:3,jobIds:[job.id]},folder);
+  assert.deepEqual(sameJobs,{status:304,etag:refreshed.etag});
 });
 
 test('export publication checks the live revision and backups keep their frozen revision',t=>{

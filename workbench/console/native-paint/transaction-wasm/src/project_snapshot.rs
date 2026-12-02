@@ -1,6 +1,6 @@
 //! Plan and serve the conditional project snapshot endpoint.
 
-use crate::{file_hash::digest_hex, output};
+use crate::{file_hash::digest_hex, jobs::project_jobs, output};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
@@ -29,7 +29,8 @@ struct Request<'a> {
     jobs_version: u64,
     #[serde(borrow)]
     document: Option<&'a RawValue>,
-    jobs: Option<&'a RawValue>,
+    #[serde(borrow)]
+    job_ids: Option<Vec<&'a str>>,
 }
 
 #[derive(Deserialize)]
@@ -40,9 +41,9 @@ struct Head {
 }
 
 #[derive(Serialize)]
-struct Body<'a> {
+struct Body<'a, Jobs> {
     document: Option<&'a RawValue>,
-    jobs: &'a RawValue,
+    jobs: &'a Jobs,
 }
 
 fn packet(head: Value, body: Option<Vec<u8>>) -> Option<Vec<u8>> {
@@ -57,12 +58,12 @@ fn packet(head: Value, body: Option<Vec<u8>>) -> Option<Vec<u8>> {
 }
 
 impl Snapshots {
-    fn respond(&mut self, request: Request<'_>) -> Option<Vec<u8>> {
+    fn respond(&mut self, mut request: Request<'_>) -> Option<Vec<u8>> {
         let cached = self.entries.get(&request.id).filter(|entry| {
             request.version == Some(entry.version.as_str())
                 && request.known.as_deref() == Some(entry.revision.as_str())
         });
-        if request.jobs.is_none() {
+        let Some(ids) = request.job_ids.take() else {
             if let Some(hit) = cached.filter(|entry| {
                 entry.jobs_version == request.jobs_version
                     && request.client_tag.as_deref() == Some(entry.etag.as_str())
@@ -70,8 +71,7 @@ impl Snapshots {
                 return packet(json!({"status":304,"etag":hit.etag}), None);
             }
             return packet(json!({"readDocument":cached.is_none()}), None);
-        }
-        let jobs = request.jobs?;
+        };
         let head = request
             .document
             .map(|raw| serde_json::from_str::<Head>(raw.get()))
@@ -86,6 +86,7 @@ impl Snapshots {
                 serde_json::to_vec(&json!({"error":"接口不存在"})).ok(),
             );
         }
+        let jobs = &project_jobs(&request.id, &ids);
         let Some(known) = request.known.as_deref() else {
             return packet(
                 json!({"status":200}),
@@ -111,7 +112,7 @@ impl Snapshots {
         if let Some(version) = request.version {
             self.entries.shift_remove(&request.id);
             self.entries.insert(
-                request.id,
+                request.id.clone(),
                 Cached {
                     version: version.to_owned(),
                     revision: revision.clone(),

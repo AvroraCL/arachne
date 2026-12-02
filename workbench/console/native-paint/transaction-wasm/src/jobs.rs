@@ -93,16 +93,71 @@ fn damaged<'a>(project: &'a str, id: &'a str, reason: &str) -> Damaged<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum RequestMatch<'a> {
+enum JobQuery<'a> {
     All,
     Exact(&'a Value),
     Prefix(&'a str),
+    ViewportBake,
+    ReusableBakes(f64),
 }
 
-impl RequestMatch<'_> {
-    fn includes(self, raw: &str) -> bool {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordProbe<'a> {
+    #[serde(borrow)]
+    request_id: Option<&'a RawValue>,
+    #[serde(borrow)]
+    status: Option<&'a RawValue>,
+    #[serde(rename = "type")]
+    #[serde(borrow)]
+    kind: Option<&'a RawValue>,
+    #[serde(borrow)]
+    revision: Option<&'a RawValue>,
+    #[serde(borrow)]
+    color_url: Option<&'a RawValue>,
+}
+
+impl JobQuery<'_> {
+    fn might_match(self, bytes: &[u8]) -> bool {
+        if matches!(self, Self::All) {
+            return true;
+        }
+        // Full validation still handles malformed or ambiguous records. This
+        // scan only rejects records whose valid header cannot match the query.
+        let Ok(header) = serde_json::from_slice::<RecordProbe<'_>>(bytes) else {
+            return true;
+        };
         match self {
             Self::All => true,
+            Self::Exact(_) | Self::Prefix(_) => {
+                self.includes_request(header.request_id.map_or("", RawValue::get))
+            }
+            Self::ViewportBake | Self::ReusableBakes(_) => {
+                let completed = header.status.is_some_and(|status| {
+                    matches!(serde_json::from_str(status.get()), Ok(Status::Completed))
+                });
+                if !completed {
+                    return false;
+                }
+                if let Self::ReusableBakes(limit) = self {
+                    header.revision.is_some_and(|revision| {
+                        serde_json::from_str::<f64>(revision.get()).is_ok_and(|number| number <= limit)
+                    }) && header.kind.is_some_and(|kind| {
+                        matches!(
+                            serde_json::from_str(kind.get()),
+                            Ok(JobKind::PaintPreview | JobKind::PaintRender)
+                        )
+                    })
+                } else {
+                    header.color_url.is_some()
+                }
+            }
+        }
+    }
+
+    fn includes_request(self, raw: &str) -> bool {
+        match self {
+            Self::All | Self::ViewportBake | Self::ReusableBakes(_) => true,
             Self::Exact(expected) => match expected {
                 Value::String(text) => serde_json::from_str::<String>(raw)
                     .is_ok_and(|candidate| candidate == *text),
@@ -122,7 +177,7 @@ fn check_record(
     project: &str,
     id: &str,
     bytes: Vec<u8>,
-    request: RequestMatch<'_>,
+    request: JobQuery<'_>,
 ) -> Result<Option<Record>, String> {
     let job = String::from_utf8(bytes)
         .ok()
@@ -135,7 +190,7 @@ fn check_record(
         return Err("记录必须是 JSON 对象".into());
     };
     let read = |key: &str| fields.get(key).map(|value| value.get()).unwrap_or_default();
-    if !request.includes(read("requestId")) {
+    if !request.includes_request(read("requestId")) {
         return Ok(None);
     }
     let string = |key: &str| serde_json::from_str::<String>(read(key)).ok();
@@ -236,7 +291,7 @@ fn remember_failure(project: &str, id: &str, reason: String) {
     });
 }
 
-fn job<'a>(project: &'a str, id: &'a str, request: RequestMatch<'_>) -> Option<Job<'a>> {
+fn job<'a>(project: &'a str, id: &'a str, request: JobQuery<'_>) -> Option<Job<'a>> {
     if !valid_project_id(id) {
         return None;
     }
@@ -249,8 +304,8 @@ fn job<'a>(project: &'a str, id: &'a str, request: RequestMatch<'_>) -> Option<J
         )));
     }
     let record = match bytes {
-        Ok(Some(bytes)) => check_record(project, id, bytes, request),
-        Ok(None) => return None,
+        Ok(Some(bytes)) if request.might_match(&bytes) => check_record(project, id, bytes, request),
+        Ok(_) => return None,
         Err(reason) => Err(reason.into()),
     };
     Some(match record {
@@ -277,7 +332,7 @@ fn newest_first(a_id: &str, a_created: &str, b_id: &str, b_created: &str) -> std
 fn job_list<'a>(
     project: &'a str,
     ids: &[&'a str],
-    request: RequestMatch<'_>,
+    request: JobQuery<'_>,
     include: impl Fn(&Job<'a>) -> bool,
 ) -> Vec<(&'a str, Job<'a>)> {
     fn created<'a>(job: &'a Job<'_>) -> &'a str {
@@ -298,16 +353,19 @@ fn job_list<'a>(
 
 fn load_record(input: &[u8]) -> Option<Vec<u8>> {
     let (project, id): (&str, &str) = serde_json::from_slice(input).ok()?;
-    serde_json::to_vec(&job(project, id, RequestMatch::All)?).ok()
+    serde_json::to_vec(&job(project, id, JobQuery::All)?).ok()
 }
 
 fn list_records(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
-    let jobs: Vec<_> = job_list(project, &ids, RequestMatch::All, |_| true)
+    serde_json::to_vec(&project_jobs(project, &ids)).ok()
+}
+
+pub(super) fn project_jobs<'a>(project: &'a str, ids: &[&'a str]) -> impl Serialize + 'a {
+    job_list(project, ids, JobQuery::All, |_| true)
         .into_iter()
         .map(|(_, record)| record)
-        .collect();
-    serde_json::to_vec(&jobs).ok()
+        .collect::<Vec<_>>()
 }
 
 fn find_request_records(input: &[u8]) -> Option<Vec<u8>> {
@@ -323,14 +381,14 @@ fn find_request_records(input: &[u8]) -> Option<Vec<u8>> {
     let valid = |job: &Job<'_>| matches!(job, Job::Valid(_));
     match mode {
         Mode::Exact => {
-            let best = job_list(project, &ids, RequestMatch::Exact(&key), valid)
+            let best = job_list(project, &ids, JobQuery::Exact(&key), valid)
                 .into_iter()
                 .next()
                 .map(|(_, job)| job);
             serde_json::to_vec(&best).ok()
         }
         Mode::Prefix => {
-            let jobs: Vec<_> = job_list(project, &ids, RequestMatch::Prefix(key.as_str()?), valid)
+            let jobs: Vec<_> = job_list(project, &ids, JobQuery::Prefix(key.as_str()?), valid)
                 .into_iter()
                 .map(|(_, job)| job)
                 .collect();
@@ -397,7 +455,7 @@ fn latest_viewport_bake(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
     let mut newest: Option<(&str, String, Vec<u8>)> = None;
     for id in ids {
-        let Some(Job::Valid(record)) = job(project, id, RequestMatch::All) else {
+        let Some(Job::Valid(record)) = job(project, id, JobQuery::ViewportBake) else {
             continue;
         };
         if !matches!(record.status, Status::Completed)
@@ -418,7 +476,7 @@ fn reusable_bakes(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids, revision): (&str, Vec<&str>, f64) = serde_json::from_slice(input).ok()?;
     let mut candidates = Vec::new();
     for id in ids {
-        if let Some(Job::Valid(record)) = job(project, id, RequestMatch::All) {
+        if let Some(Job::Valid(record)) = job(project, id, JobQuery::ReusableBakes(revision)) {
             if matches!(record.status, Status::Completed)
                 && matches!(record.kind, JobKind::PaintPreview | JobKind::PaintRender)
                 && record.revision <= revision
@@ -637,7 +695,7 @@ fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
     let mut warnings = Vec::new();
     let mut failed_writes = Vec::new();
     let mut saved = 0;
-    for (id, record) in job_list(project, &ids, RequestMatch::All, |job| {
+    for (id, record) in job_list(project, &ids, JobQuery::All, |job| {
         !matches!(job, Job::Valid(record) if !record.status.pending())
     }) {
         match record {

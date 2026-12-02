@@ -6,7 +6,7 @@ import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,projectDir,read,list} from './store.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,projectSnapshot,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='';
@@ -45,6 +45,10 @@ function jobFolders(dir){
   try{entries=fs.readdirSync(dir,{withFileTypes:true});}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
   return entries.filter(entry=>entry.isDirectory()).map(entry=>entry.name);
+}
+export function snapshotWithJobs(request,document){
+  const folder=jobsRoot(request.id),jobIds=document&&document.workflowType!==PAINT?[]:jobFolders(folder);
+  return projectSnapshot({...request,document,jobIds},folder);
 }
 export function listJobs(pid){
   const dir=jobsRoot(pid);
