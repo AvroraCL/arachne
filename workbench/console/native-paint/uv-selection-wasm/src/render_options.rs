@@ -90,6 +90,17 @@ pub(super) fn camera(raw: Option<&Value>) -> Result<Value> {
 pub(super) const RETIRED_RENDER_FIELDS: [&str; 5] =
     ["denoise", "adaptive", "noiseThreshold", "lightPaths", "renderPasses"];
 
+pub(super) const LEGACY_RENDER_RETRY: &str =
+    "此任务来自旧版渲染器。请使用当前工程重新出图或导出。";
+
+pub(super) fn recorded_legacy_render(reported: bool, settings: &Value) -> bool {
+    reported || settings.as_object().is_some_and(|settings| {
+        // The old job writer always stored textureJobId, including null.
+        settings.contains_key("textureJobId")
+            || RETIRED_RENDER_FIELDS.iter().any(|key| settings.contains_key(*key))
+    })
+}
+
 pub(super) fn path_trace(raw: &Value, catalog: &Catalog) -> Result<Value> {
     let raw = raw.as_object().ok_or(INVALID)?;
     if let Some(key) = RETIRED_RENDER_FIELDS.iter().find(|key| raw.contains_key(**key)) {

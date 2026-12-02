@@ -38,6 +38,25 @@ test('render queue announces the running job and displays the latest successful 
   assert.equal(plan.active,false);
 });
 
+test('retired render jobs keep their history and no longer offer frozen retry',()=>{
+  const jobs=[
+    {id:'old-failed',type:'paint-render',status:'failed',revision:4,paintSettings:{textureJobId:null}},
+    {id:'latest-failed',type:'paint-render',status:'cancelled',revision:4,paintSettings:{width:160,height:128}},
+    {id:'old-completed',type:'paint-render',status:'completed',revision:4,cycles:{},renderUrl:'/legacy.png'},
+    {id:'old-export',type:'paint-export',status:'interrupted',revision:4,paintSettings:{renderPasses:['depth']}},
+  ];
+  const stopped=selected=>jobViews(jobs,{view:'monitor',filter:'stopped',revision:4,selected});
+  const old=jobViews(jobs,{view:'render',project:true,details:true,selected:'old-failed'});
+  assert.equal(old.selected,0);
+  assert.equal(old.result,2);
+  assert.equal(old.retry,false);
+  assert.match(old.retryNotice,/旧版渲染器/);
+  assert.equal(stopped('old-export').retry,false);
+  assert.equal(stopped('old-export').retryNotice,old.retryNotice);
+  assert.equal(stopped('latest-failed').retry,true);
+  assert.equal(stopped('latest-failed').retryNotice,undefined);
+});
+
 test('result comparison uses matching resolution and crop across path tracer and legacy reports',()=>{
   const crop={crop:true,frame:[800,600],pixels:[64,32,464,332]};
   const jobs=[

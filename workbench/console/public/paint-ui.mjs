@@ -26,6 +26,7 @@ import {evaluateBrushGraph} from './paint-library.mjs';
 import {createPaintLibrary} from './paint-library-ui.mjs';
 import {setupPaintHistory} from './paint-history.mjs';
 import {createShaderEditor} from './paint-shader-editor.mjs';
+import {jobViews} from './job-views.mjs';
 import {createRenderPreferences,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {createNativeWorkbench,notifyNativeProject} from './native-workbench.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
@@ -1718,13 +1719,16 @@ function renderDelivery(j,active,last){
     }));
     $('delivery-reference').replaceChildren(...(j?[deliveryLink('写入诊断图',setBase?setBase+'coverage.png':j.coverageUrl),deliveryLink('预览校验报告',setBase?setBase+'report.json':j.validationUrl)]:[]));
   }
-  const task=last?`r${last.revision} · ${exportLabels[last.type]||previewLabel(last)} · ${last===active&&cyclesProgressLabel(last.progress)||last.stage}${last.error?' · '+last.error:''}`:'';
+  const exportRetry=!active&&isPaintExport(last)&&last.revision===revision&&['failed','cancelled','interrupted'].includes(last.status)
+    ?jobViews([last],{view:'monitor',filter:'stopped',revision}):null;
+  const task=last?[`r${last.revision} · ${exportLabels[last.type]||previewLabel(last)} · ${last===active&&cyclesProgressLabel(last.progress)||last.stage}`,
+    last.error,exportRetry?.retryNotice].filter(Boolean).join(' · '):'';
   if($('task').textContent!==task)$('task').textContent=task;
   $('cancel').hidden=!active;
   $('retry-preview').hidden=!!active||!isPreview(last||{})||last.revision!==revision||
     !['failed','cancelled','interrupted'].includes(last.status);
   $('retry-preview').dataset.type=last?.type||'';
-  $('retry-export').hidden=!!active||!isPaintExport(last)||last.revision!==revision||!['failed','cancelled','interrupted'].includes(last.status);
+  $('retry-export').hidden=!exportRetry?.retry;
   $('retry-export').dataset.job=$('retry-export').hidden?'':last.id;
   $('log').hidden=!last;
   if(last){$('log').href='/api/projects/'+doc.id+'/jobs/'+last.id+'/files/run.log';$('log').target='_blank';}

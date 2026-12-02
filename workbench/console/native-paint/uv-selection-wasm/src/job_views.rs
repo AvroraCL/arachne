@@ -1,5 +1,6 @@
 //! Select jobs for the workbench without sending output data across the ABI.
 
+use super::render_options::{recorded_legacy_render, LEGACY_RENDER_RETRY};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -68,11 +69,21 @@ struct Job<'a> {
     #[serde(default)]
     pixels: [f64; 2],
     crop: Option<[Value; 2]>,
+    #[serde(default)]
+    legacy_render: bool,
+    #[serde(default)]
+    paint_settings: Value,
 }
 
 impl Job<'_> {
     fn can_render(&self) -> bool {
         matches!(self.kind, Kind::PaintRender | Kind::PaintExport)
+    }
+
+    fn retry_notice(&self) -> Option<&'static str> {
+        (self.status.retryable() && self.can_render()
+            && recorded_legacy_render(self.legacy_render, &self.paint_settings))
+            .then_some(LEGACY_RENDER_RETRY)
     }
 
     fn has_result(&self) -> bool {
@@ -155,7 +166,8 @@ fn monitor(
     let selected = selection(jobs, &visible, selected).or_else(|| visible.first().copied());
     let job = selected.map(|index| &jobs[index]);
     let active = job.is_some_and(|job| job.status.active());
-    let retry = job.is_some_and(|job| {
+    let retry_notice = job.and_then(Job::retry_notice);
+    let retry = retry_notice.is_none() && job.is_some_and(|job| {
         job.status.retryable()
             && job.kind != Kind::Unknown
             && (job.kind == Kind::PaintRender || job.revision == revision)
@@ -170,8 +182,8 @@ fn monitor(
         .filter(|job| job.status == Status::Completed)
         .and_then(|job| job.outputs.iter().position(|present| *present));
 
-    json!({"visible": visible, "selected": selected, "active": active,
-        "retry": retry, "sampling": sampling, "output": output})
+    with_retry_notice(json!({"visible": visible, "selected": selected, "active": active,
+        "retry": retry, "sampling": sampling, "output": output}), retry_notice)
 }
 
 fn render(jobs: &[Job<'_>], selected: Option<&str>, project: bool, details: bool) -> Value {
@@ -221,13 +233,21 @@ fn render(jobs: &[Job<'_>], selected: Option<&str>, project: bool, details: bool
         });
     let job = selected.map(|index| &jobs[index]);
     let active = job.is_some_and(|job| job.status.active());
-    let retry = job.is_some_and(|job| job.status.retryable());
+    let retry_notice = job.and_then(Job::retry_notice);
+    let retry = retry_notice.is_none() && job.is_some_and(|job| job.status.retryable());
     let sampling = active && job.and_then(Job::sampling).is_some();
     let pending = indices.iter().any(|&index| jobs[index].status.active());
 
-    json!({"background": background, "visible": recent(&indices, 12, selected),
+    with_retry_notice(json!({"background": background, "visible": recent(&indices, 12, selected),
         "selected": selected, "result": result, "active": active,
-        "retry": retry, "sampling": sampling, "pending": pending})
+        "retry": retry, "sampling": sampling, "pending": pending}), retry_notice)
+}
+
+fn with_retry_notice(mut plan: Value, notice: Option<&str>) -> Value {
+    if let Some(notice) = notice {
+        plan["retryNotice"] = json!(notice);
+    }
+    plan
 }
 
 fn result(jobs: &[Job<'_>], selected: Option<&str>, reference: Option<&str>) -> Value {

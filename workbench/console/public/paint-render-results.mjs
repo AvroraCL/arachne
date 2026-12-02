@@ -67,6 +67,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     if(plan.sampling){sampling.max=progress.total;sampling.value=progress.sample;}
     const detail=selected?[
       selected.renderBookmark?.name,
+      plan.retryNotice,
       `r${selected.revision} · ${cyclesProgressLabel(progress)||selected.stage||statusLabels[selected.status]}`,
       selected.render?`路径追踪 · ${selected.render.resolution.join(' × ')} · ${selected.render.samples} 次采样`:selected.cycles?`${selected.cycles.device} · ${selected.cycles.resolution.join(' × ')} · ${selected.cycles.samples} 次采样`:selected.error,
       selected.render?`${cyclesFormatLabel(selected.render.fileFormat)} · ${selected.render.bitDepth} 位${selected.render.fileFormat==='OPEN_EXR'?'浮点':''}`:

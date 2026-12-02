@@ -502,10 +502,7 @@ const server=http.createServer(async(req,res)=>{
         if(getJob(id,b.jobId).type!=='paint-render')throw Error('只能取消出图任务');
         send(res,200,await cancel(id,b.jobId));
       }
-      else if(operation==='render-retry'){
-        if(getJob(id,b.jobId).type!=='paint-render')throw Error('只能重试出图任务');
-        send(res,202,retryJob(id,b.jobId,b.requestId));
-      }
+      else if(operation==='render-retry')send(res,202,retryJob(id,b.jobId,b.requestId,null,'paint-render'));
       else if(operation==='cancel')send(res,200,await cancel(id,b.jobId));
       else if(operation==='export-retry'){
         if(req.headers.origin!==local&&req.headers.origin!==`http://localhost:${PORT}`)throw Error('请在工作台重试交付');

@@ -1,5 +1,5 @@
 //! Build job records and match repeated requests to their frozen settings.
-use super::render_options::{path_trace, Catalog};
+use super::render_options::{path_trace, recorded_legacy_render, Catalog, LEGACY_RENDER_RETRY};
 use super::texture_presets;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -47,6 +47,11 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
+fn legacy_job(job: &Value) -> bool {
+    matches!(job["type"].as_str(), Some("paint-render" | "paint-export"))
+        && recorded_legacy_render(job["legacyRender"] == true, &job["paintSettings"])
+}
+
 impl Request {
     pub(super) fn plan(self, catalog: &Catalog) -> Result<Value> {
         let empty = json!({});
@@ -59,6 +64,9 @@ impl Request {
                 prior,
                 options,
             } => {
+                if legacy_job(&previous) || legacy_job(&prior) {
+                    return Err(LEGACY_RENDER_RETRY.into());
+                }
                 let settings = matches!(job_type.as_str(), "paint-render" | "paint-export")
                     .then(|| {
                         let raw = non_null(&previous["paintSettings"])
@@ -185,6 +193,9 @@ impl Request {
                     let item = if let Some(prior) =
                         existing.iter().rev().find(|job| job["requestId"] == key)
                     {
+                        if legacy_job(prior) {
+                            return Err(LEGACY_RENDER_RETRY.into());
+                        }
                         if prior["type"] != "paint-render"
                             || prior["revision"].as_f64() != Some(revision)
                             || prior["renderBookmark"]["id"] != id

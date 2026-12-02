@@ -339,7 +339,8 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     }
     fs.writeFileSync(path.join(folder,'..','project.json'),JSON.stringify({...doc,source:{},revision:5}));
     await cancel(doc.id,first.id);
-    const retried=retryJob(doc.id,first.id,'retry-first');
+    const retried=retryJob(doc.id,first.id,'retry-first',null,'paint-render');
+    assert.equal(retryJob(doc.id,first.id,'retry-first',null,'paint-render').id,retried.id);
     assert.equal(jobUpdates(),4);
     assert.equal(retried.revision,4);
     assert.deepEqual(retried.paintSettings,first.paintSettings);

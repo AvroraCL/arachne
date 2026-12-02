@@ -54,6 +54,19 @@ try{
   };
   const stored=JSON.stringify(persisted);
   await fs.writeFile(modelFile,stored);
+  const oldJob='legacy-cycles',oldJobFolder=path.join(path.dirname(modelFile),'jobs',oldJob);
+  await fs.mkdir(oldJobFolder,{recursive:true});
+  const oldJobFile=path.join(oldJobFolder,'job.json'),timestamp=new Date().toISOString();
+  const oldJobRecord=JSON.stringify({id:oldJob,projectId:model.id,type:'paint-render',revision:model.revision,
+    status:'failed',stage:'旧版出图失败',created:timestamp,updated:timestamp,paintSettings:{
+      textureJobId:null,width:160,height:128,samples:2
+    }});
+  await fs.writeFile(oldJobFile,oldJobRecord);
+  await fs.writeFile(path.join(oldJobFolder,'snapshot.json'),stored);
+  const denied=await api(route+'/paint/render-retry',{revision:model.revision,jobId:oldJob,requestId:randomUUID()},400);
+  assert.match(denied.error,/旧版渲染器.+重新出图/);
+  assert.deepEqual(await fs.readdir(path.dirname(oldJobFolder)),[oldJob]);
+  assert.equal(await fs.readFile(oldJobFile,'utf8'),oldJobRecord);
   const id='legacy-compatibility';
   const folder=path.join(data,'projects',id),original=path.join(folder,'原模型.BLEND');
   const fileData=Buffer.from('Legacy project format fixture');
@@ -122,9 +135,16 @@ try{
   const png=Buffer.from(await response.arrayBuffer());
   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
   assert.equal(hash(png),rendered.render.sha256);
+  const renderDialog=page.locator('#paint-render-dialog');
+  await page.locator('details.paint-menu').filter({has:page.locator('#open-paint-render')}).locator('summary').click();
+  await page.locator('#open-paint-render').click();
+  await renderDialog.locator('[data-job="'+oldJob+'"]').click();
+  await renderDialog.getByText(/旧版渲染器.+重新出图/).waitFor();
+  assert.equal(await page.locator('#retry-paint-render').isVisible(),false);
+  assert.equal(await page.locator('#start-paint-render').isEnabled(),true);
   assert.deepEqual(oldRequests,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
-  console.log('PASS legacy compatibility notice, unchanged original, native viewport, eight 4K maps and verified PNG');
+  console.log('PASS legacy compatibility notice, unchanged original, native viewport, eight 4K maps, verified PNG and read-only legacy render jobs');
 }finally{
   await browser?.close();
   if(server&&server.exitCode===null&&server.signalCode===null){

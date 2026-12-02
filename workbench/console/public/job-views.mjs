@@ -11,6 +11,10 @@ export function jobViews(jobs,options){
       const region=job.render?.region||job.cycles?.render_region;
       if(region?.crop)entry.crop=[region.frame,region.pixels];
     }else{
+      if((options.view==='monitor'||options.details)&&(type==='paint-render'||type==='paint-export')){
+        entry.legacyRender=Boolean(job.cycles||job.passesUrl);
+        entry.paintSettings=job.paintSettings;
+      }
       const progress=job.progress;
       if(progress)entry.progress={phase:progress.phase,total:Number(progress.total),sample:Number(progress.sample)};
       if(options.view==='monitor')entry.outputs=outputKeys.map(key=>Boolean(job[key]));

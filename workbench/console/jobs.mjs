@@ -129,7 +129,8 @@ const planSubmission=request=>processRenderOptions({operation:'jobSubmission',ca
 function submissionRecord(job){
   if(!job)return null;
   const {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt}=job;
-  return {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt};
+  return {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt,
+    legacyRender:Boolean(job.cycles||job.passesUrl)};
 }
 function enqueue(doc,items){
   if(!jobKernel(7,empty))throw Object.assign(Error('工作台正在关闭'),{status:503});
@@ -155,7 +156,10 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
   return planned.map(({reuse})=>reuse?byId.get(reuse):jobs[index++]);
 }
 export function submit(pid,type,revision,requestId,task=null,retryOf=null,renderOptions=null){
-  const previous=retryOf?getJob(pid,retryOf):null;
+  return submitJob(pid,type,revision,requestId,task,retryOf?getJob(pid,retryOf):null,renderOptions);
+}
+function submitJob(pid,type,revision,requestId,task,previous,renderOptions){
+  const retryOf=previous?.id??null;
   const prior=requestId?jobsForRequest(pid,requestId,'exact'):null;
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
     prior:submissionRecord(prior),options:renderOptions});
@@ -172,10 +176,11 @@ export function submit(pid,type,revision,requestId,task=null,retryOf=null,render
   const [job]=enqueue(doc,[{type,requestId:requestId||null,retryOf,task:task||null,fields}]);
   return job;
 }
-export function retryJob(pid,jid,requestId,task=null){
+export function retryJob(pid,jid,requestId,task=null,requiredType){
   const old=getJob(pid,jid);
+  if(requiredType&&old.type!==requiredType)throw Error('只能重试出图任务');
   if(!transition('retry',old.status))throw Error('只有失败、取消或中断任务可重试');
-  return submit(pid,old.type,old.revision,requestId,task,jid);
+  return submitJob(pid,old.type,old.revision,requestId,task,old,null);
 }
 function drain(){
   if(!baseUrl)return;
