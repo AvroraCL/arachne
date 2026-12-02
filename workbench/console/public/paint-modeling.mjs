@@ -7,9 +7,9 @@ import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
-import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
+import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {captureModelHistory,replayModelVertices} from './paint-model-state.mjs';
-import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
+import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -54,14 +54,19 @@ export function createPaintModeling(report, project = {}) {
         : '点击模型选择物体')});
   }
 
-  function resetOverlay(node) {
-    if (!node) return;
+  function resetOverlay(node,disposeMaterial=true) {
     node.removeFromParent();
-    const {mesh,indexedWire}=node.userData;
-    // The edited mesh still owns this attribute and its GPU buffer.
-    if(indexedWire)node.geometry.deleteAttribute('position');
-    if (!mesh || indexedWire) node.geometry.dispose();
-    node.material.dispose();
+    if(node.userData.indexedPosition)disposeIndexedModelOverlay(node.geometry);
+    if(disposeMaterial)node.material.dispose();
+  }
+
+  function clearSelectionOverlay() {
+    if(!marker)return;
+    const material=marker.children[0]?.material;
+    for(const overlay of [...marker.children])resetOverlay(overlay,false);
+    material?.dispose();
+    marker.removeFromParent();
+    marker=null;
   }
 
   function welded(mesh) {
@@ -138,67 +143,64 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function makeSelectionOverlay() {
-    resetOverlay(marker);
-    marker = null;
+    clearSelectionOverlay();
     if (!object || mode === 'object' || !selected.size) return;
     const runs = [];
-    let count = 0;
     for (const {mesh,indices} of selected.values()) {
       let run = runs.at(-1);
       if(run?.mesh!==mesh)runs.push(run={mesh,groups:[],count:0});
       run.groups.push(indices);
       run.count+=indices.length;
-      count+=indices.length;
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(count*3),3).setUsage(THREE.DynamicDrawUsage));
+    if(!runs.length)return;
     const orange = 0xffa34f;
+    let Overlay,material;
     if (element === 'vertex') {
-      marker = new THREE.Points(geometry,new THREE.PointsMaterial({color:orange,size:7,sizeAttenuation:false,depthTest:false}));
+      Overlay=THREE.Points;
+      material=new THREE.PointsMaterial({color:orange,size:7,sizeAttenuation:false,depthTest:false});
     } else if (element === 'edge') {
-      marker = new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:orange,depthTest:false}));
+      Overlay=THREE.LineSegments;
+      material=new THREE.LineBasicMaterial({color:orange,depthTest:false});
     } else {
-      marker = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({
+      Overlay=THREE.Mesh;
+      material=new THREE.MeshBasicMaterial({
         color:orange,side:THREE.DoubleSide,transparent:true,opacity:.55,depthWrite:false,
         polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2
-      }));
+      });
     }
-    marker.userData.runs=runs.map(({mesh,groups,count})=>{
+    marker=new THREE.Group();
+    for(const [order,{mesh,groups,count}] of runs.entries()){
       const indices=new Uint32Array(count);
       let start=0;
       for(const group of groups){indices.set(group,start);start+=group.length;}
-      return {mesh,indices};
-    });
-    marker.frustumCulled=false;
-    marker.renderOrder = 5;
-    overlaysGroup.add(marker);
-    updateSelectionOverlay();
-  }
-
-  function updateSelectionOverlay() {
-    if(!marker)return;
-    const position=marker.geometry.attributes.position;
-    let offset=0;
-    for(const {mesh,indices} of marker.userData.runs){
-      projectModelOverlay(mesh.geometry.attributes.position,indices,mesh.matrixWorld,position.array,offset);
-      offset+=indices.length*3;
+      const overlay=new Overlay(indexedModelOverlay(mesh,indices),material);
+      overlay.userData={mesh,indexedPosition:true};
+      overlay.frustumCulled=false;
+      overlay.matrixAutoUpdate=false;
+      // Keep transparent face runs in the original selection order.
+      overlay.renderOrder=5+order/runs.length;
+      marker.add(overlay);
     }
-    position.needsUpdate=true;
+    overlaysGroup.add(marker);
+    updateOverlayMatrices(marker);
   }
 
-  function updateHelpers() {
-    origins?.update();
-    if (!helper) return;
-    for (const overlay of helper.children) {
+  function updateOverlayMatrices(group) {
+    for (const overlay of group?.children??[]) {
       const {mesh} = overlay.userData;
       overlay.matrix.copy(mesh.matrixWorld);
       overlay.matrixWorldNeedsUpdate = true;
     }
   }
 
+  function updateHelpers() {
+    origins?.update();
+    updateOverlayMatrices(helper);
+    updateOverlayMatrices(marker);
+  }
+
   function clearHelpers() {
-    resetOverlay(marker);
-    marker = null;
+    clearSelectionOverlay();
     if (!helper) return;
     helper.removeFromParent();
     for (const overlay of [...helper.children]) resetOverlay(overlay);
@@ -216,14 +218,12 @@ export function createPaintModeling(report, project = {}) {
       const edgeIndices = meshTopology(mesh)?.edgeIndices;
       let overlay;
       if (edgeIndices?.length) {
-        const shape = new THREE.BufferGeometry();
-        shape.setAttribute('position',mesh.geometry.attributes.position);
-        shape.setIndex(new THREE.BufferAttribute(edgeIndices,1));
+        const shape=indexedModelOverlay(mesh,edgeIndices);
         overlay = new THREE.LineSegments(shape,new THREE.LineBasicMaterial({
           color:0x252525,transparent:true,opacity:.5,depthWrite:false
         }));
         overlay.frustumCulled = false;
-        overlay.userData.indexedWire = true;
+        overlay.userData.indexedPosition = true;
       } else {
         overlay = new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({
           color:0x252525,wireframe:true,transparent:true,opacity:.5,depthWrite:false,
@@ -586,9 +586,9 @@ export function createPaintModeling(report, project = {}) {
 
   function setMeshGeometry(mesh,geometry) {
     mesh.geometry=geometry;
-    for(const overlay of helper?.children??[]){
+    for(const group of [helper,marker])for(const overlay of group?.children??[]){
       if(overlay.userData.mesh!==mesh)continue;
-      if(overlay.userData.indexedWire)overlay.geometry.setAttribute('position',geometry.attributes.position);
+      if(overlay.userData.indexedPosition)overlay.geometry.setAttribute('position',geometry.attributes.position);
       else overlay.geometry=geometry;
     }
   }
@@ -802,7 +802,6 @@ export function createPaintModeling(report, project = {}) {
     gesture.delta = delta;
     apply(gesture.captured,delta);
     updateHelpers();
-    updateSelectionOverlay();
     context.request();
   }
 
@@ -834,7 +833,7 @@ export function createPaintModeling(report, project = {}) {
     if(!gesture?.keyboard)return;
     if(gesture.frame!=null){cancelAnimationFrame(gesture.frame);gesture.frame=null;}
     const session=gesture.keyboard,delta=session.result(),state=session.describe();
-    if(delta){gesture.delta=delta;apply(gesture.captured,delta);updateHelpers();updateSelectionOverlay();}
+    if(delta){gesture.delta=delta;apply(gesture.captured,delta);updateHelpers();}
     const key=[state.orientation,state.axis,state.exclude].join(':');
     if(gesture.guideKey!==key){
       for(const guide of gesture.guides){guide.removeFromParent();guide.geometry.dispose();guide.material.dispose();}

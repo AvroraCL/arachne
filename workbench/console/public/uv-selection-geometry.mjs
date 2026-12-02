@@ -518,17 +518,6 @@ export function openModelVertexDrag(attribute,vertices){
   };
 }
 
-export function projectModelOverlay(attribute,indices,matrix,output,offset=0){
-  const first=16,length=indices.length*3,target=first+length,staging=target+Math.ceil(length/2);
-  const format=modelAttributeFormat(attribute),batch=Math.min(indices.length,modelReadBatch);
-  const data=coordinates(staging+modelReadWords(format,batch,true)),pointer=coordinatePointer;
-  data.set(matrix.elements);
-  writeSelectedPositions(data,first,staging,attribute,format,indices);
-  const projected=pointer+target*8;
-  kernel.project_model_overlay(pointer+first*8,projected,indices.length,pointer);
-  output.set(new Float32Array(data.buffer,projected,length),offset);
-}
-
 export function weldModelPositions(position){
   const count=position.count,outputAt=count*3,staging=outputAt+Math.ceil(count/2),format=sequentialFormat(position);
   if(!count)return new Uint32Array();

@@ -5,8 +5,8 @@ import {Box3,BufferAttribute,BufferGeometry,Float16BufferAttribute,Float32Buffer
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {buildModelConnectivity,primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {captureModelVertexPositions,createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
-import {createViewportBounds,rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
+import {captureModelVertexPositions,createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
+import {createViewportBounds,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 import {depthRangeForBounds} from '../public/viewport-depth.mjs';
 
 test.before(async()=>{
@@ -198,18 +198,24 @@ test('legacy vertex welds preserve exact coordinates and first representatives',
   assert.deepEqual([...weldModelPositions(position)],[0,1,0,1,4,0]);
 });
 
-test('overlay projection preserves primitive order, duplicates and normalized positions',()=>{
+test('indexed selection preserves order, duplicates and the mesh-owned normalized attribute',()=>{
   const rows=new Int16Array([7,22000,-12000,1000, 7,14000,500,15500, 7,6000,21000,-13000]);
   const position=new InterleavedBufferAttribute(new InterleavedBuffer(rows,4),3,1,true);
   const indices=new Uint32Array([2,0,2,1]);
-  const output=new Float32Array(18).fill(-1);
-  const expected=output.slice();
-  const matrix=new Matrix4().makeRotationX(.63).setPosition(.07,-.23,1.6);
-  const point=new Vector3();
-  for(const [i,index] of indices.entries())point.fromBufferAttribute(position,index).applyMatrix4(matrix).toArray(expected,3+i*3);
-  position.getX=position.getY=position.getZ=()=>assert.fail('dense overlay coordinates should be read in Rust');
-  projectModelOverlay(position,indices,matrix,output,3);
-  assert.deepEqual(output,expected);
+  const mesh=new Mesh(new BufferGeometry().setAttribute('position',position));
+  mesh.geometry.computeBoundingSphere();
+  const overlay=indexedModelOverlay(mesh,indices);
+  assert.equal(overlay.attributes.position,position);
+  assert.equal(overlay.boundingSphere,mesh.geometry.boundingSphere);
+  assert.deepEqual(Array.from(overlay.index.array),[2,0,2,1]);
+  let disposed=false;
+  overlay.addEventListener('dispose',()=>{
+    disposed=true;
+    assert.equal(overlay.attributes.position,undefined);
+    assert.equal(mesh.geometry.attributes.position,position);
+  });
+  disposeIndexedModelOverlay(overlay);
+  assert.equal(disposed,true);
 });
 
 test('Rust vertex capture preserves typed values, index order and output offsets across batches',()=>{

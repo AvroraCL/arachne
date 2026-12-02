@@ -1,4 +1,4 @@
-import {Box3,BufferAttribute,Matrix4,Sphere} from 'three';
+import {Box3,BufferAttribute,BufferGeometry,Matrix4,Sphere} from 'three';
 import {transformViewportVertices,writeViewportVertices} from './image-move-kernel.mjs';
 import {modelAttributeFormat,modelAttributeWidths} from './model-attribute.mjs';
 import {applyLocalModelFrames,calculateModelGeometry,modelWorldBoundsGeometry,openViewportWorldBounds,prepareLocalModelFrames} from './uv-selection-geometry.mjs';
@@ -8,6 +8,20 @@ const identity=new Matrix4();
 
 export function captureModelFrames(entries){
   return {entries,frames:prepareLocalModelFrames(entries,identity),matrices:new Float64Array(entries.length*16)};
+}
+
+export function indexedModelOverlay(mesh,indices){
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',mesh.geometry.attributes.position);
+  geometry.setIndex(new BufferAttribute(indices,1));
+  geometry.boundingSphere=mesh.geometry.boundingSphere??new Sphere();
+  return geometry;
+}
+
+export function disposeIndexedModelOverlay(geometry){
+  // The mesh still owns this attribute and its GPU buffer.
+  geometry.deleteAttribute('position');
+  geometry.dispose();
 }
 
 export function applyModelFrameMatrices({frames,matrices},delta){
