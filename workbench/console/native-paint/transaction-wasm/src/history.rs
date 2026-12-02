@@ -310,11 +310,12 @@ fn publish_revision(
     operation: BTreeMap<&str, &RawValue>,
 ) -> Option<Vec<u8>> {
     #[derive(Serialize)]
-    struct Saved<'a> {
+    struct Saved {
         revision: u64,
-        index: &'a Index,
         #[serde(rename = "logWarning", skip_serializing_if = "Option::is_none")]
         log_warning: Option<String>,
+        #[serde(rename = "pruneWarning", skip_serializing_if = "Option::is_none")]
+        prune_warning: Option<String>,
     }
     #[derive(Serialize)]
     struct Stored<'a> {
@@ -360,10 +361,15 @@ fn publish_revision(
         Ok(()) => None,
         Err(_) => Some(take_host_error().unwrap_or_else(|| "操作日志数据无效".into())),
     };
+    // The saved index is now authoritative. A cleanup error cannot fail the save.
+    let prune_warning = match prune_index(index) {
+        Ok(()) => None,
+        Err(_) => take_host_error().filter(|error| error != "ENOENT"),
+    };
     serde_json::to_vec(&Saved {
         revision,
-        index,
         log_warning,
+        prune_warning,
     })
     .ok()
 }
@@ -482,7 +488,12 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
 
 fn prune(input: &[u8]) -> Option<Vec<u8>> {
     let index: Index = serde_json::from_slice(input).ok()?;
-    let names = crate::transaction::directory_names(SNAPSHOTS, false).ok()?;
+    prune_index(&index).ok()?;
+    Some(b"null".to_vec())
+}
+
+fn prune_index(index: &Index) -> Result<(), Failure> {
+    let names = crate::transaction::directory_names(SNAPSHOTS, false)?;
     let retained: BTreeSet<_> = index
         .undo
         .iter()
@@ -494,10 +505,10 @@ fn prune(input: &[u8]) -> Option<Vec<u8>> {
             .strip_suffix(".json.gz")
             .is_some_and(|hash| valid_hash(hash) && !retained.contains(hash))
         {
-            remove_file(&format!("{SNAPSHOTS}/{name}")).ok()?;
+            remove_file(&format!("{SNAPSHOTS}/{name}"))?;
         }
     }
-    Some(b"null".to_vec())
+    Ok(())
 }
 
 fn compress(input: &[u8]) -> Option<Vec<u8>> {

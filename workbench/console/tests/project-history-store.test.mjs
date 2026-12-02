@@ -46,12 +46,28 @@ test('the store persists edit, undo and redo revisions and preserves brush recei
     const log=path.join(folder,'operations.jsonl');
     const entries=fs.readFileSync(log,'utf8').trim().split('\\n').map(JSON.parse);
     assert.deepEqual(entries.map(({revision,summary})=>[revision,summary]),[[1,'绘制'],[2,'undo'],[3,'redo']]);
+    const snapshots=path.join(folder,'history-snapshots');
+    const orphan=path.join(snapshots,'a'.repeat(64)+'.json.gz');
+    fs.writeFileSync(orphan,'abandoned snapshot');
     fs.unlinkSync(log);fs.mkdirSync(log);
     assert.equal(commit(id,3,doc=>({...doc,name:'改稿'}),'重命名').revision,4);
     assert.equal(read(id).name,'改稿');
+    assert.equal(fs.existsSync(orphan),false);
+    const undoEdit=travel(id,4,'undo');
+    const redoIndex=JSON.parse(fs.readFileSync(path.join(folder,'history.json'),'utf8')).snapshots.redo;
+    assert.equal(redoIndex.length,1);
+    const abandoned=path.join(snapshots,redoIndex[0].hash+'.json.gz');
+    assert.ok(fs.existsSync(abandoned));
+    const blocked=path.join(snapshots,'f'.repeat(64)+'.json.gz');
+    fs.mkdirSync(blocked);
+    const branch=commit(id,undoEdit.revision,doc=>({...doc,name:'另一个改稿'}),'重命名');
+    assert.equal(branch.revision,6);
+    assert.equal(read(id).name,'另一个改稿');
+    assert.equal(fs.existsSync(abandoned),false);
   `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
   assert.equal(run.status,0,run.stderr);
   assert.match(run.stderr,/工程已保存，无法写入操作日志/);
+  assert.match(run.stderr,/无法清理已移出撤销历史的快照/);
 });
 function publish(folder,doc,index){
   saveProjectTransaction(folder,doc,storedProjectHistory(index));

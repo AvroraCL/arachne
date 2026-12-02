@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
-import {commitProjectRevision,listProjectHistory,restoreProjectHistory,saveRestoredProject,pruneHistorySnapshots} from './project-history-store.mjs';
+import {commitProjectRevision,listProjectHistory,restoreProjectHistory,saveRestoredProject} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
@@ -29,8 +29,8 @@ export function read(id){
 export function list({includeSource=false}={}){
   return listProjectRecords(projects,includeSource);
 }
-function finishRevision(folder,{index,logWarning}){
-  pruneHistorySnapshots(folder,index);
+function finishRevision({logWarning,pruneWarning}){
+  if(pruneWarning)console.warn('无法清理已移出撤销历史的快照',pruneWarning);
   if(logWarning)console.warn('工程已保存，无法写入操作日志',logWarning);
 }
 export function commit(id,expected,mutator,summary){
@@ -39,7 +39,7 @@ export function commit(id,expected,mutator,summary){
   const folder=projectDir(id),updated=new Date().toISOString();
   const saved=commitProjectRevision(folder,before,next,updated,{summary});
   next.revision=saved.revision;next.updated=updated;
-  finishRevision(folder,saved);
+  finishRevision(saved);
   return next;
 }
 export function projectHistory(id){return listProjectHistory(projectDir(id),read(id));}
@@ -48,7 +48,7 @@ export function travel(id,expected,direction,steps=1){
   const folder=projectDir(id),result=restoreProjectHistory(folder,p,direction,steps,new Date().toISOString());
   if(!result)return p;
   const {restored,index}=result;
-  finishRevision(folder,saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
+  finishRevision(saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
   return restored;
 }
 export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPaintAssets=false,paintAssetsSource,restoredPaintSource,restoreCheck}={}){
