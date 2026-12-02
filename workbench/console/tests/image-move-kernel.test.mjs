@@ -325,3 +325,36 @@ test('Rust brush input rounds binary64 coordinates to the same decimal values',a
   assert.deepEqual(brushInput(points,null,null,false,0,false).stamps,
     points.map(([x,y,p])=>[+x.toFixed(6),+y.toFixed(6),+p.toFixed(4)]));
 });
+
+test('Rust material brush samples interpolate pressure and preserve authored ray hits',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {materialBrushSegment,materialBrushStamp}=bindMoveKernel(instance.exports);
+  assert.deepEqual([...materialBrushSegment([10,20,.25],[18,26,.625],4,false)],
+    [10+8/3,22,.375,10+16/3,24,.5,18,26,.625]);
+  assert.equal(materialBrushSegment([10,20,NaN],[11,20,NaN],3,true).length,0);
+  assert.deepEqual([...materialBrushSegment([10,20,.2],[11,20,.4],3,true)],[11,20,.4]);
+  assert.equal(materialBrushSegment([0,0,NaN],[5000,0,NaN],3,false).length,1024*3);
+
+  const point=[-1.234565,-.100005,0],normal=[.001005,0,1];
+  const first=materialBrushStamp(point,normal,null,.37005,1);
+  assert.deepEqual(first,[...point,...normal].map(n=>+n.toFixed(5)).concat(+(0.37005).toFixed(4)));
+  assert.equal(materialBrushStamp([point[0]+.02,point[1],0],normal,first,NaN,1),null);
+  assert.equal(materialBrushStamp(point,normal,first,.38,1),null);
+  assert.notEqual(materialBrushStamp(point,normal,first,.42,1),null);
+  assert.deepEqual(materialBrushStamp([.12345678,.98765432],null,null,NaN,1),[.123457,.987654]);
+});
+
+test('Rust thinning preserves both ends and ordering of every long-stroke segment',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {thinBrushHistory}=bindMoveKernel(instance.exports);
+  const source=Array.from({length:2048},(_,i)=>i);
+  const breaks=[8,11,1025,2047];
+  const expected=source.filter(i=>i%2===0||breaks.includes(i)||breaks.includes(i+1)||i===2047);
+  const result=thinBrushHistory(source,breaks);
+  assert.deepEqual(result.stamps,expected);
+  assert.deepEqual(result.breaks,breaks.map(i=>expected.indexOf(i)));
+  for(let i=0;i<breaks.length;i++)
+    assert.deepEqual(result.stamps.slice(result.breaks[i]-1,result.breaks[i]+1),[breaks[i]-1,breaks[i]]);
+});

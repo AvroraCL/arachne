@@ -28,7 +28,8 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
-  brush_tile_origin,record_uv_brush_input,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
+  brush_tile_origin,record_uv_brush_input,sample_material_brush_segment,record_material_brush_stamp,thin_uv_brush_history,
+  plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   query_model_marquee,build_viewport_polygons,
   transform_viewport_points,transform_viewport_vertices,viewport_vertex_span}){
@@ -54,6 +55,35 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       stamps.push(Number.isNaN(pressure)?[x,y]:[x,y,pressure]);
     }
     return {stamps,breaks,smooth:Number.isNaN(state[0])?null:[state[0],state[1]],lifted:state[5]!==0};
+  }
+  function materialBrushSegment(from,to,spacing,uv){
+    const inputAt=spriteAt,samplesAt=inputAt+6*8;
+    scratch(samplesAt+1024*3*8);
+    const segment=new Float64Array(memory.buffer,inputAt,6);
+    segment.set(from);segment.set(to,3);
+    const count=sample_material_brush_segment(inputAt,spacing,uv,samplesAt);
+    return new Float64Array(memory.buffer,samplesAt,count*3).slice();
+  }
+  function materialBrushStamp(position,normal,last,pressure,radius){
+    const positionAt=spriteAt,lastAt=positionAt+6*8,outputAt=lastAt+4*8;
+    scratch(outputAt+7*8);
+    const location=new Float64Array(memory.buffer,positionAt,6);
+    location.set(position);
+    if(normal)location.set(normal,3);
+    new Float64Array(memory.buffer,lastAt,4).set([last?.[0]??NaN,last?.[1]??NaN,last?.[2]??NaN,last?.[6]??NaN]);
+    if(!record_material_brush_stamp(positionAt,lastAt,pressure,radius,!normal,outputAt))return null;
+    const length=normal?6:2;
+    return Array.from(new Float64Array(memory.buffer,outputAt,length+Number(!Number.isNaN(pressure))));
+  }
+  function thinBrushHistory(stamps,breaks){
+    const count=stamps.length,inputAt=spriteAt,indicesAt=inputAt+breaks.length*4,breaksAt=indicesAt+count*4;
+    scratch(breaksAt+breaks.length*4);
+    new Uint32Array(memory.buffer,inputAt,breaks.length).set(breaks);
+    const retained=thin_uv_brush_history(count,inputAt,breaks.length,indicesAt,breaksAt);
+    return {
+      stamps:Array.from(new Uint32Array(memory.buffer,indicesAt,retained),index=>stamps[index]),
+      breaks:Array.from(new Uint32Array(memory.buffer,breaksAt,breaks.length))
+    };
   }
   function paintedRegion(source,stride,ox,oy,[left,top,right,bottom],probe=false){
     const width=right-left,height=bottom-top;
@@ -436,7 +466,8 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,paintedRegion,brush,brushInput,brushTileOrigin,decodeBrushImage,decodeBrushTile,
+  return {band,stack,paintedRegion,brush,brushInput,materialBrushSegment,materialBrushStamp,thinBrushHistory,
+    brushTileOrigin,decodeBrushImage,decodeBrushTile,
     exr,pngStrip,marquee,primitiveTopology,vertexUpdate};
 }
 
@@ -464,6 +495,9 @@ export function recordBrushInput(...inputs){
   if(!composite)throw Error('无法加载笔触采样内核');
   return composite.brushInput(...inputs);
 }
+export function sampleMaterialBrushSegment(...inputs){return composite.materialBrushSegment(...inputs);}
+export function recordMaterialBrushStamp(...inputs){return composite.materialBrushStamp(...inputs);}
+export function thinBrushHistory(...inputs){return composite.thinBrushHistory(...inputs);}
 export function brushTileOrigin(...inputs){return composite.brushTileOrigin(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}

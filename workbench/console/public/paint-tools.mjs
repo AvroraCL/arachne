@@ -3,7 +3,7 @@ import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
 import {setSelectValue} from './paint-select.mjs';
 import {brushTipDefaults} from './material-graph.mjs';
-import {prepareMoveKernel,recordBrushInput} from './image-move-kernel.mjs';
+import {prepareMoveKernel,recordBrushInput,recordMaterialBrushStamp,sampleMaterialBrushSegment,thinBrushHistory} from './image-move-kernel.mjs';
 
 await prepareMoveKernel();
 
@@ -299,24 +299,13 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     const size=hit.extent?clamp(hit.extent*.31,.02,4):clamp(view.radius*.16,.1,4);
     return {center:hit.point,normal:normal.toArray(),up:up.toArray(),size,depth:size*.32,rotation:0};
   }
-  function stamp(x,y,pressure){
-    const stamps=gesture.stroke.stamps;
+  function stamp(g,x,y,pressure,coordinates){
+    const {stamps,radius}=g.stroke;
     if(stamps.length>=1024)return;
-    let sample;
-    if(gesture.uv){
-      const uv=uvPoint(x,y);
-      if(!uv)return;
-      sample=uv.map(n=>+n.toFixed(6));
-    }else{
-      const hit=viewport.pickTargetUV(x,y);
-      if(!hit)return;
-      const previous=stamps.at(-1);
-      if(previous&&(pressure===null||Math.abs(pressure-previous[6])<.03)&&
-         vec(previous.slice(0,3)).distanceTo(vec(hit.point))<gesture.stroke.radius*.12)return;
-      sample=[...hit.point,...hit.normal].map(n=>+n.toFixed(5));
-    }
-    if(pressure!==null)sample.push(+pressure.toFixed(4));
-    stamps.push(sample);
+    const hit=g.uv?{point:uvPoint(x,y,coordinates)}:viewport.pickTargetUV(x,y);
+    if(!hit?.point)return;
+    const sample=recordMaterialBrushStamp(hit.point,hit.normal,stamps.at(-1),pressure,radius);
+    if(sample)stamps.push(sample);
   }
   function drawingSamples(g,events,x,y,pressure,finish=false){
     const coordinates=canvasCoordinates(uvCanvas);
@@ -332,16 +321,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     let breakpoint=0;
     for(const [index,sample] of result.stamps.entries()){
       const {stamps}=g.stroke;
-      if(stamps.length>=2048){
-        // Keep the ends of every subpath while thinning unusually long gestures.
-        const starts=new Set(g.stroke.breaks),compacted=[],breaks=[];
-        for(let i=0;i<stamps.length;i++){
-          if(starts.has(i))breaks.push(compacted.length);
-          if(i%2===0||starts.has(i)||starts.has(i+1)||i===stamps.length-1)compacted.push(stamps[i]);
-        }
-        g.stroke.stamps=compacted;
-        g.stroke.breaks=breaks;
-      }
+      if(stamps.length>=2048)Object.assign(g.stroke,thinBrushHistory(stamps,g.stroke.breaks));
       if(result.breaks[breakpoint]===index){
         breakpoint++;
         if(g.stroke.stamps.length&&g.stroke.breaks.length<64)g.stroke.breaks.push(g.stroke.stamps.length);
@@ -412,7 +392,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     hideCursors();
     if(uv)trackUVCursor(event);
     if(isDrawing)drawingSamples(gesture,[],event.clientX,event.clientY,pressure);
-    else stamp(event.clientX,event.clientY,pressure);
+    else stamp(gesture,event.clientX,event.clientY,pressure??NaN);
     if(gesture.stroke.stamps.length){
       const operation=strokeOp(gesture);
       if(gesture.anchor)operation.stroke.stamps.unshift(gesture.anchor);
@@ -544,17 +524,14 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
         event.preventDefault();event.stopImmediatePropagation();
         return;
       }
-      const spacing=g.uv?Math.max(.35,g.stroke.radius*canvasCoordinates(uvCanvas).width*.35):3;
-      const distance=Math.hypot(dx,dy);
+      const coordinates=g.uv?canvasCoordinates(uvCanvas):null;
+      const spacing=coordinates?Math.max(.35,g.stroke.radius*coordinates.width*.35):3;
       const pressure=g.pressure===null?null:clamp(event.pressure,0,1);
-      if(g.uv&&distance<spacing&&(pressure===null||Math.abs(pressure-g.pressure)<.03))return;
-      const steps=Math.max(1,Math.min(1024,Math.ceil(distance/spacing)));
+      const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv);
+      if(!samples.length)return;
       const length=g.stroke.stamps.length;
-      for(let i=1;i<=steps;i++){
-        const fraction=i/steps;
-        const strength=pressure===null?null:g.pressure+(pressure-g.pressure)*fraction;
-        stamp(g.x+dx*fraction,g.y+dy*fraction,strength);
-      }
+      for(let i=0;i<samples.length&&g.stroke.stamps.length<1024;i+=3)
+        stamp(g,samples[i],samples[i+1],samples[i+2],coordinates);
       g.x=x;g.y=y;g.pressure=pressure;
       if(length!==g.stroke.stamps.length)preview(strokeOp(g),g.state);
     }else{
