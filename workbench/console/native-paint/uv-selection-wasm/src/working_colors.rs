@@ -1,5 +1,6 @@
 //! Browser operations backed by the shared working color profiles.
 
+use super::material_graph::working_space_label;
 use super::render_output::exr_matrix;
 use crate::transfer::{linear_luminance64, working_component};
 use crate::working_display::{
@@ -9,6 +10,7 @@ use crate::working_display::{
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 const INVALID: &str = "工作色域或颜色数值无效";
 
@@ -18,6 +20,7 @@ enum Request {
     Catalog,
     Matrix { space: String },
     PreferredExr { space: String },
+    ProjectSpace { spaces: BTreeSet<String> },
     Lab { space: String, hex: String },
     Hex { space: String, lab: [f64; 3] },
     Swatch { id: usize, hex: String, p3: bool },
@@ -38,6 +41,7 @@ pub(super) fn process(payload: &[u8]) -> Result<Value, &'static str> {
                 .collect();
             json!(profiles)
         }
+        Request::ProjectSpace { spaces } => json!(project_space(spaces)?),
         Request::Matrix { space } => json!(profile(&space).srgb_to_working()),
         Request::PreferredExr { space } => json!(profile(&space).exr.unwrap_or(DEFAULT_EXR)),
         Request::Lab { space, hex } => json!(profile(&space).hex_to_lab(&hex).ok_or(INVALID)?),
@@ -53,6 +57,30 @@ pub(super) fn process(payload: &[u8]) -> Result<Value, &'static str> {
         }
     };
     Ok(value)
+}
+
+fn project_space(mut spaces: BTreeSet<String>) -> Result<String, &'static str> {
+    spaces.remove("linear");
+    if spaces.iter().any(|space| working_space_label(space).is_none()) {
+        return Err(INVALID);
+    }
+    if spaces.len() < 2 {
+        return Ok(spaces.into_iter().next().unwrap_or_else(|| "srgb".into()));
+    }
+    spaces.retain(|space| !matches!(space.as_str(), "gray-g22" | "gray-linear"));
+    if spaces.len() < 2 {
+        return Ok(spaces.into_iter().next().unwrap_or_else(|| "gray-g22".into()));
+    }
+    let rec709 = |space: &str| matches!(space, "srgb" | "linear-srgb" | "rec709" | "rec709-g24");
+    let target = if spaces.iter().all(|space| rec709(space)) {
+        "srgb"
+    } else if spaces.iter().all(|space| rec709(space) || matches!(space.as_str(), "display-p3" | "linear-p3")) {
+        "display-p3"
+    } else {
+        // AP0 has the broadest built-in RGB primaries for mixed wide-gamut projects.
+        "aces2065-1"
+    };
+    Ok(target.into())
 }
 
 pub(super) fn exr_source(space: &str, destination: &str) -> Value {

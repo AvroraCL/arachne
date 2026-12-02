@@ -148,8 +148,9 @@
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;overflow-wrap:anywhere;line-height:14px;text-align:start;white-space:normal
 }
-#workspace :is(.editor-material-tree .editor-layer-row[data-active-layer],#layers .layer-row[data-active-layer],
-  .document-layer-row[data-active]){box-shadow:inset 2px 0 var(--chrome-active-marker)}
+#workspace :is(.editor-material-tree .editor-layer-row[data-active-layer],#layers .layer-row[data-active-layer]){
+  box-shadow:inset 2px 0 var(--chrome-active-marker)
+}
 #workspace .editor-material-tree .editor-layer-row[data-folded-selection] .material-tree-icon{color:#eee}
 #workspace .editor-material-tree .editor-layer-row[data-inherited-hidden] .material-tree-name{color:#999}
 #workspace .editor-material-tree .layer-inline-name{flex:1;min-height:26px;padding:2px 4px}
@@ -330,6 +331,20 @@
 :is(.paint-menu-content,.area-menu-content,.area-toolbar-menu-content,.custom-select-menu,.scene-context-menu){padding:4px;gap:1px}
 .scene-context-menu[role=menu]:popover-open{display:grid;grid-template-columns:minmax(0,1fr)}
 .paint-menu-content>hr{width:auto;margin:3px 5px;border:0;border-top:1px solid #ffffff14}
+.paint-menu-branch{position:relative}
+.paint-menu-branch>button{width:100%}
+.paint-menu-branch>button::after{
+  content:'';grid-column:3;width:5px;height:5px;margin-right:2px;
+  border:solid currentColor;border-width:1px 1px 0 0;transform:rotate(45deg);opacity:.7
+}
+.paint-menu-branch>button[aria-expanded=true],.paint-menu-branch [role=menuitem]:focus-visible{
+  background:var(--chrome-hover);color:#eee
+}
+.paint-menu-branch>.paint-menu-content{top:-4px;left:100%;min-width:122px}
+@media(max-width:430px){
+  .paint-menu-branch>button[aria-expanded=true]::after{transform:rotate(135deg)}
+  .paint-menu-branch>.paint-menu-content{position:static;margin:2px 0 2px 16px;border:none;background:none;box-shadow:none;padding:0}
+}
 :is(.paint-menu-content,.area-menu-content,.area-toolbar-menu-content) :is(button,a,label),
 .scene-context-menu button[role=menuitem]{
   display:grid;grid-template-columns:var(--menu-icon) minmax(0,1fr) auto;align-items:center;

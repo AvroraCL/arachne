@@ -363,7 +363,7 @@ async function verifyProceduralMasks(cubeId){
     return current.paint.layers[0].maskEffects[1].blend==='subtract'&&current;
   });
   await wearPage.getByRole('button',{name:'表面噪声合成',exact:true}).filter({hasText:'相减'}).waitFor();
-  await until(async()=>await wearPage.locator('#project-save-state').textContent()==='已保存',12000);
+  await until(async()=>await wearPage.locator('#project-save-state').textContent()==='未保存到正式工程',12000);
   const noiseOpacity=wearPage.getByRole('spinbutton',{name:'表面噪声强度',exact:true});
   await noiseOpacity.fill('0.5');await noiseOpacity.press('Tab');
   const mixedMask=await until(async()=>{
@@ -386,7 +386,7 @@ async function verifyProceduralMasks(cubeId){
   const copiedRow=properties.locator('[data-effect-id="'+copy.id+'"]');
   await copiedRow.getByRole('checkbox',{name:'启用表面噪声',exact:true}).uncheck();
   await until(async()=>!(await api(wearRoute)).paint.layers[0].maskEffects[2].enabled);
-  await until(async()=>await wearPage.locator('#project-save-state').textContent()==='已保存');
+  await until(async()=>await wearPage.locator('#project-save-state').textContent()==='未保存到正式工程');
   const grip=copiedRow.getByRole('button',{name:'拖动排序 · 表面噪声',exact:true});
   const noiseRow=properties.locator('[data-effect-id="'+noise.id+'"] .mask-effect-row');
   const source=await grip.boundingBox(),target=await noiseRow.boundingBox(),mouse=wearPage.mouse;
@@ -409,7 +409,7 @@ async function verifyProceduralMasks(cubeId){
     return current.paint.layers[0].maskStrokeOrder==='after'&&current;
   });
   await wearPage.getByRole('button',{name:'手绘修正',exact:true}).filter({hasText:'在效果后'}).waitFor();
-  await until(async()=>await wearPage.locator('#project-save-state').textContent()==='已保存');
+  await until(async()=>await wearPage.locator('#project-save-state').textContent()==='未保存到正式工程');
   const maskFrame=async current=>{
     const response=await fetch(origin+wearPaint+'/live',{method:'POST',
       headers:{Origin:origin,'Content-Type':'application/json'},

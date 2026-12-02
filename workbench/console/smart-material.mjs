@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {unifyProjectImageColors} from './public/image-color-spaces.mjs';
 import {assetMetadata} from './public/material-graph.mjs';
 import {libraryOperation} from './public/paint-library.mjs';
 import {planSmartMaterial} from './public/uv-selection-geometry.mjs';
@@ -28,7 +29,10 @@ export function applySmartMaterial(paint,preset,name,placement,copyId=randomUUID
   const next={...paint};
   for(const [id,resource] of Object.entries(preset.materials))
     libraryOperation(next,{op:'library',library:'materials',id:materialIds[id],action:'create',patch:resource});
-  if(plan.documents)next.imageDocuments=plan.documents;
+  if(plan.documents){
+    next.imageDocuments=plan.documents;
+    if(next.workingColorSpace)unifyProjectImageColors(next);
+  }
   next.layers=plan.layers;
   Object.assign(paint,next);
   return layerIds[0];

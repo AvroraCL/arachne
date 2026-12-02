@@ -20,6 +20,16 @@ const HISTORY: &str = "history.json";
 #[cfg(not(target_arch = "wasm32"))]
 const PROJECT: &str = "project.json";
 #[cfg(not(target_arch = "wasm32"))]
+const DRAFT: &str = "project-draft.json";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_working_project(folder: &str) -> Result<Option<HostReader>, Failure> {
+    if let Some(draft) = HostReader::open(&format!("{folder}{DRAFT}"))? {
+        return Ok(Some(draft));
+    }
+    HostReader::open(&format!("{folder}{PROJECT}"))
+}
+#[cfg(not(target_arch = "wasm32"))]
 const STAGE_LEN: usize = 12;
 #[cfg(not(target_arch = "wasm32"))]
 const NEW_STAGE_PREFIX: &str = ".new-project-";
@@ -39,6 +49,8 @@ pub(crate) use files::*;
 struct Transaction {
     version: u32,
     stage: String,
+    #[serde(default)]
+    draft: bool,
     files: Fingerprints,
 }
 
@@ -85,7 +97,8 @@ fn apply(folder: &str, record: &Transaction, recovering: bool) -> Result<(), Fai
     .map(|(name, hash)| {
         let source = format!("{stage}/{name}");
         let staged = path_exists(&source);
-        (format!("{folder}{name}"), source, staged, hash)
+        let target = if record.draft && name == PROJECT { DRAFT } else { name };
+        (format!("{folder}{target}"), source, staged, hash)
     });
     if recovering {
         for (name, source, staged, expected) in &entries {
@@ -132,7 +145,7 @@ pub(crate) fn recover(folder: &str) -> Result<bool, Failure> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
+pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<bool, Failure> {
     recover("")?;
     let stage = create_stage()?;
     let prepare = || -> Result<Transaction, Failure> {
@@ -141,6 +154,7 @@ pub(crate) fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
         let record = Transaction {
             version: 1,
             stage: stage.to_owned(),
+            draft,
             files: Fingerprints {
                 history: digest_hex(Sha256::digest(history)),
                 project: digest_hex(Sha256::digest(project)),
@@ -217,9 +231,20 @@ pub(crate) fn replace_document(name: &[u8], bytes: &[u8]) -> Result<bool, Failur
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn replace_staged_file(name: &str, bytes: &[u8]) -> Result<(), Failure> {
+    write_replacement(name, bytes, false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn publish_formal_project(bytes: &[u8]) -> Result<bool, Failure> {
+    recover("")?;
+    write_replacement(PROJECT, bytes, true).map(|()| true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_replacement(name: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
     let stage = create_stage()?;
     let temporary = format!("{stage}/document");
-    let result = write(&temporary, bytes, false).and_then(|()| replace(&temporary, name));
+    let result = write(&temporary, bytes, flush).and_then(|()| replace(&temporary, name));
     clear_stage(&stage, result.is_err());
     result
 }

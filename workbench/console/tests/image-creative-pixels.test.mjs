@@ -3368,6 +3368,12 @@ with TemporaryDirectory() as folder:
     clipped=pixel('clip',[.08,.12,.75,.61],'#df10ce',parentId='group',clipped=True,opacity=.02)
     tone=pixel('tone',[.15,.15,.87,.66],'#d98a42',blendIf=dict(source=[0,0,255,255],backdrop=[110,130,255,255]))
     fine=pixel('fine',[.499,.33,.501,.71],'#face67')
+    moved=pixel('moved',[.52,.48,.62,.58],'#a758e3')
+    for offset in [[-.327815223,-.056875095],[.025859375,-.009507344],[.077733408,-.050698981],
+                   [-.013102266,-.059551184],[.005803984,-.013627692],[-.028389883,.049216722],
+                   [.029241484,-.092909347],[-.013102266,.052746613]]:
+        moved['strokes'].append(dict(transformUV=dict(rect=[0,0,1,1],pivot=[.5,.5],offset=offset,
+                                     scale=[1,1],angle=0,interpolation='linear')))
     faded=pixel('too-faint',[.04,.04,.08,.08],'#ffffff')
     faded['strokes'][0]['opacity']=1/255
     drawn=layer('drawn','pixel',strokes=[dict(uv=True,radius=.013,hardness=.8,opacity=.75,
@@ -3404,11 +3410,21 @@ with TemporaryDirectory() as folder:
             probe=dict(point=point)
             assert native(doc,size,probe)==layout_probe(doc,assets,size,probe),(size,point)
         if size==256:
-            probe=dict(layerIds=['fine','too-faint','placed','drawn','outline'])
-            actual=native(doc,size,probe)
-            assert actual==layout_probe(doc,assets,size,probe)
-            assert actual['bounds']['too-faint'] is None
-            assert actual['bounds']['fine'][0]<.5<actual['bounds']['fine'][2]
+            probe=dict(layerIds=['placed','outline'])
+            assert native(doc,size,probe)==layout_probe(doc,assets,size,probe)
+            bounds=native(doc,size,dict(layerIds=['fine','too-faint','drawn']))['bounds']
+            assert bounds['too-faint'] is None
+            assert bounds['fine'][0]<.5<bounds['fine'][2]
+            assert 0 < bounds['fine'][2]-bounds['fine'][0] <= 10/4096
+            assert bounds['drawn'] is not None
+    moved_doc=dict(width=4096,height=4096,colorSpace='srgb',layers=[moved])
+    config=dict(imageDocumentId='art',paint=dict(imageDocuments={'art':moved_doc}),assets={},
+                liveResolution=4096)
+    rgba=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(config).encode())
+    rows,cols=np.nonzero(np.frombuffer(rgba,np.uint8).reshape(4096,4096,4)[:,:,3])
+    expected=np.array([cols.min(),rows.min(),cols.max()+1,rows.max()+1])/4096
+    actual=native(moved_doc,256,dict(layerIds=['moved']))['bounds']['moved']
+    assert np.array_equal(actual,expected),(actual,expected)
     worker.stdin.close()
     assert worker.wait()==0
 `,photoTool],{cwd:new URL('..',import.meta.url)});

@@ -1,5 +1,4 @@
 import {createBrushTiles} from './image-brush-tile.mjs';
-import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
 import {hasWideGamut,setWorkingSwatch} from './image-display-rgb.mjs';
@@ -18,6 +17,7 @@ import {headerControls,chromeButton,chromeMenu,createContextActions} from './are
 import {surfaceControls,selectionControls} from './area-paint-controls.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
 import {createLiveView} from './paint-live-view.mjs';
+import {imageCompositionSpace} from './image-color-spaces.mjs';
 import {imageColorSpaces,hasImageLayerMask,imageDocumentLimit,imageClippingBase,surfaceToImageCommand,fullBlendRange} from './image-documents.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -130,7 +130,7 @@ export function createDocumentEditor(ctx,bridge){
   const run=fn=>Promise.resolve().then(fn).catch(error=>{status.textContent=error.message;ctx.error(error);});
   const create=button('新建图像',()=>{const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID(),layerId=crypto.randomUUID();void run(async()=>{
     const defaultName='未命名图像 '+(Object.keys(project.document.paint.imageDocuments??{}).length+1);
-    const settings=await editDocumentSize('create',null,{signal,defaultName});if(!settings)return;
+    const settings=await editDocumentSize('create',null,{signal,defaultName,workingSpace:project.document.paint.workingColorSpace});if(!settings)return;
     const {background,...patch}=settings;
     const operations=[{op:'image',action:'create',documentId,patch}];
     if(background){
@@ -195,26 +195,27 @@ export function createDocumentEditor(ctx,bridge){
     importInput.value='';
     if(file)importFile(file);
   };
-  const download=chromeButton(button('导出当前图像 PNG',()=>downloadDocument()),'download');
-  const exportMenu=createContextActions('图像输出颜色空间',error=>ctx.error(error));
-  const exportOptions=chromeButton(button('选择导出颜色空间',()=>{
+  const download=button('导出 PNG',()=>downloadDocument(),'导出当前图像 PNG');
+  const exportMenu=createContextActions('图像导出选项',error=>ctx.error(error));
+  const exportOptions=button('',()=>{
+    if(exportOptions.getAttribute('aria-expanded')==='true'){exportMenu.close();return;}
     const image=currentDocument(project),origin=imageSelectionOrigin(project);
     if(!image)return;
-    const rect=exportOptions.getBoundingClientRect();
+    const rect=exportGroup.getBoundingClientRect();
     const label=imageColorSpaces.find(([space])=>space===image.colorSpace)[1];
-    const choices=imageColorSpaces.filter(([space])=>space!=='linear').map(([space,label])=>({
+    const colorChoices=imageColorSpaces.filter(([space])=>space!=='linear').map(([space,label])=>({
       label,shortcut:space===image.colorSpace?'原稿':'',run:()=>{
         const current=imageSelectionOrigin(project);
         if(current.id!==origin.id||current.documentId!==origin.documentId)throw Error('图像已切换，请重新选择导出空间');
         return downloadDocument(space);
       }
     }));
-    choices.push({label:'场景线性 OpenEXR…',run:async()=>{
+    const choices=[{label:'场景线性 OpenEXR…',run:async()=>{
       const exr=await chooseExrCopy(image,signal);if(!exr)return;
       const current=imageSelectionOrigin(project);
       if(current.id!==origin.id||current.documentId!==origin.documentId||current.revision!==origin.revision)throw Error('图像已变化，请重新选择输出配置');
       return downloadDocument(undefined,undefined,exr);
-    }});
+    }}];
     choices.push({label:'Lab D50 · TIFF（白底）',run:async()=>{
       const response=await fetch(new URL('./color-profiles/Lab-D50.icc',import.meta.url),{signal});
       if(!response.ok)throw Error('无法读取内置 Lab D50 配置');
@@ -232,8 +233,10 @@ export function createDocumentEditor(ctx,bridge){
         throw Error('图像已变化，请重新选择导出配置');
       return downloadDocument(undefined,profile);
     }});
-    exportMenu.open({clientX:rect.left,clientY:rect.bottom},'导出副本 · 原稿 '+label,choices);
-  }),'chevron','选择导出颜色空间');
+    choices.push(null,...colorChoices);
+    exportMenu.open({clientX:rect.left,clientY:rect.bottom+4},'导出副本 · 原稿 '+label,choices);
+  },'图像导出选项');
+  exportOptions.classList.add('document-export-options');
   exportMenu.bindTrigger(exportOptions);
   const exportGroup=el('span','document-export-controls');
   exportGroup.append(download,exportOptions);
@@ -469,7 +472,7 @@ export function createDocumentEditor(ctx,bridge){
   let mode=state.tool||'orbit',selectionShape=Object.hasOwn(selectionNames,state.selectionTool)?state.selectionTool:'rect',space=false,nav=null,pan=state.pan||[0,0],zoom=state.zoom||1,selection=null,disposed=false,shown=true,lastImage='',lastTarget=null,lastProject=null,sourceKey='',restoredProject=null;
   let angle=state.angle??0,mirror=state.mirror===true,gamutWarning=state.gamutWarning===true;
   function canWarnGamut(){
-    return !project.imageContext?.inspectMask&&hasWideGamut(currentDocument(project)?.colorSpace);
+    return !project.imageContext?.inspectMask&&hasWideGamut(imageCompositionSpace(currentDocument(project)));
   }
   let lassoShape=state.lassoShape==='polygon'?'polygon':'lasso';
   let painter,gradientTool,bucketTool,cloneTool,shapeTool,moveTool,warpTool,canvasText,penTool,edgeTool,pendingImageEdit=null,pendingMoveWindow=null,previewCaption='',fillGroup=state.fillGroup==='bucket'?'bucket':'gradient';
@@ -654,7 +657,7 @@ export function createDocumentEditor(ctx,bridge){
         !layer.parentId&&!layer.clipped&&!layer.blendIf&&!layer.edgeDecontaminate&&!layer.warp&&
         !Object.values(layer.styles??{}).some(effect=>effect.enabled)&&image.layers.every(l=>l===layer||!l.visible||!l.opacity)&&
         !project.imageContext.inspectMask&&x===0&&y===0&&w===editingSide&&h===editingSide?live.getFrame():undefined,
-      tip:imageControls.tipAsset.select.value,texture:imageControls.textureAsset.select.value,space:image.colorSpace,inspect:!!project.imageContext.inspectMask,center:[(x+w/2)/4096,(y+h/2)/4096]};
+      tip:imageControls.tipAsset.select.value,texture:imageControls.textureAsset.select.value,space:imageCompositionSpace(image),inspect:!!project.imageContext.inspectMask,center:[(x+w/2)/4096,(y+h/2)/4096]};
   });
   stage.addEventListener('pointermove',event=>{
     if(event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event),!!event.buttons);
@@ -681,8 +684,8 @@ export function createDocumentEditor(ctx,bridge){
       if(patchable&&extent()*zoom>=4096*.9)
         visiblePixels=canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect());
       return {id:doc.id,revision:doc.revision,documentId:c.documentId,inspectMask:c.inspectMask?c.layerId:null,channel:'color',
-        colorSpace:image.colorSpace,gamutWarning:gamutWarning&&canWarnGamut(),imageGeometry:imageViewGeometry(image),
-        moveSource:prefs.autoDetail&&mode==='move'&&!c.inspectMask&&c.target!=='mask'&&selectedMoveSource(image,c.layerIds?.length?c.layerIds:[c.layerId],doc),
+        colorSpace:imageCompositionSpace(image),gamutWarning:gamutWarning&&canWarnGamut(),imageGeometry:imageViewGeometry(image),
+        moveSource:prefs.autoDetail&&mode==='move'&&c.layerId&&!c.inspectMask&&c.target!=='mask'&&selectedMoveSource(image,c.layerIds?.length?c.layerIds:[c.layerId],doc),
         nativeCanvas:prefs.autoDetail,patchLayer:localEdits?selected?.id:null,maskEnabled:selected?.maskEnabled,
         imageDocument:image,opacityLayer:selected?.id,savedBounds:patchable&&!c.inspectMask?previous=>savedLayerDamage(previous,image,doc.paint.assets):undefined,
         draftBounds:patchable?op=>layoutDamage(image.layers,doc.paint.assets,op):undefined,
@@ -732,7 +735,9 @@ export function createDocumentEditor(ctx,bridge){
   async function retryStrokeSave(options){
     if(drawingGesture())return;
     const id=project.document?.id;
-    if(await strokeQueue.retry(options))bridge.strokeSaveSettled(id);
+    const saved=await strokeQueue.retry(options);
+    if(saved)bridge.strokeSaveSettled(id);
+    return saved;
   }
   function syncStrokeSave(){
     const failure=strokeQueue.failure;
@@ -1137,7 +1142,7 @@ export function createDocumentEditor(ctx,bridge){
     front.value=pair.foreground;back.value=pair.background;
     for(const input of [front,back]){
       input.toggleAttribute('data-color-gray',target==='mask');
-      setWorkingSwatch(input,target==='mask'?null:currentDocument(project)?.colorSpace);
+      setWorkingSwatch(input,target==='mask'?null:imageCompositionSpace(currentDocument(project)));
     }
     gradientTool?.sync();
   }
@@ -1163,6 +1168,7 @@ export function createDocumentEditor(ctx,bridge){
     stopAdjustmentPick();
     const previous=mode;
     mode=next;showSampleNotice();
+    options.toggleAttribute('data-move-tool',next==='move');
     if(next==='bucket'||next==='gradient')fillGroup=next;
     stage.toggleAttribute('data-text-placement',next==='text');
     stage.toggleAttribute('data-rotate-view',next==='rotateView');
@@ -1339,10 +1345,13 @@ export function createDocumentEditor(ctx,bridge){
     return {image:run?.image??image,origin:run?.origin??origin,probeRevision:origin?.revision,selectedOnly,ids,mask,enabled:!!image&&!reason,reason,space,assets:project.document?.paint.assets??{}};
   },select:(id,extend)=>{
     const current=project.imageContext;
+    if(id===null&&!current?.layerId&&!current?.layerIds?.length)return;
     const ids=new Set(extend?(current?.layerIds??(current?.layerId?[current.layerId]:[])):[]);
-    if(extend&&ids.has(id)&&ids.size>1)ids.delete(id);else ids.add(id);
+    if(id!==null){
+      if(extend&&ids.has(id)&&ids.size>1)ids.delete(id);else ids.add(id);
+    }
     imageView.activate();
-    selectImage(project,{layerId:ids.has(id)?id:[...ids].at(-1),layerIds:[...ids],target:'pixels'},{reveal:ids.has(id)});
+    selectImage(project,{layerId:ids.has(id)?id:[...ids].at(-1)??null,layerIds:[...ids],target:'pixels'},{reveal:ids.has(id)});
   },preview:previewMove,continueSelection:()=>{
     if(!matchesMoveRun(moveRun))return false;
     moveRun.dragging=live.continueMove(moveRun.saved,{...moveRun.operation,
@@ -1408,7 +1417,7 @@ export function createDocumentEditor(ctx,bridge){
     download.setAttribute('aria-busy',String(!!exportRequest));
     const doc=currentDocument(project);
     exportOptions.disabled=download.disabled||doc?.colorSpace==='linear';
-    exportOptions.title=doc?.colorSpace==='linear'?'数据贴图按原始通道数值导出':'选择导出颜色空间';
+    exportOptions.title=doc?.colorSpace==='linear'?'数据贴图按原始通道数值导出':'导出选项 · 色彩空间、OpenEXR、TIFF 和 ICC';
     download.title=exportRequest?'正在导出图像…':doc?`导出当前图像 · ${doc.width} × ${doc.height} PNG`:'导出当前图像 PNG';
   }
   async function documentOutput({id,revision,documentId},{outputSpace,profile,proof,exr},signal){
@@ -1467,7 +1476,7 @@ export function createDocumentEditor(ctx,bridge){
     const origin=imageSelectionOrigin(project);
     const prepared=await prepareDrawingImage(file,{preserveProfile:true});
     if(disposed||signal.aborted)return;
-    const space=await chooseOpenImageSpace(file,signal);
+    const space=await chooseOpenImageSpace(file,signal,project.document.paint.workingColorSpace);
     if(!space||disposed)return;
     importing=true;syncClipboard();
     try{
@@ -1813,7 +1822,8 @@ export function createDocumentEditor(ctx,bridge){
     }
     let image=currentDocument(project);if(!image){const documentId=Object.keys(doc.paint.imageDocuments??{})[0]||null;if(project.imageContext?.documentId!==documentId){project.selectImage({documentId,layerId:null,target:'pixels'});return;}image=currentDocument(project);}
     const c=project.imageContext,layer=currentLayer(project);
-    if(image&&image.layers.length&&!layer){
+    const cleared=c?.layerId===null&&c?.layerIds?.length===0;
+    if(image&&image.layers.length&&!layer&&!cleared){
       selectImage(project,{layerId:image.layers.at(-1).id,target:'pixels'});return;
     }
     if(c?.target==='mask'&&!hasImageLayerMask(layer)){
@@ -1854,7 +1864,8 @@ export function createDocumentEditor(ctx,bridge){
   }
   const unsub=project.subscribe(event=>sync(event.kind==='resource'));sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
   return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),preferencesChanged:()=>live.preferencesChanged(),activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
-    strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),retryStrokeSave,
+    strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
+    flushStrokeSave:()=>strokeQueue.flush(),retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
     getSelection(origin){return shown&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId&&
@@ -1916,22 +1927,34 @@ export function createImagePanel(type,ctx){
   function addControl(parent,label,type,value,change,extra={},preview){
     const row=el('label','document-property',label),input=el('input');
     Object.assign(input,{type,value,...extra});
-    if(type==='color')setWorkingSwatch(input,currentDocument(project)?.colorSpace);
+    if(type==='color')setWorkingSwatch(input,imageCompositionSpace(currentDocument(project)));
     if(type==='checkbox')input.checked=value;
     if(type==='number'){input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';}
     input.setAttribute('aria-label',label);
-    let origin=null,cancelled=false;
+    let origin=null,cancelled=false,pickerColor=null;
     const read=()=>type==='checkbox'?input.checked:type==='number'?input.valueAsNumber:input.value;
     const cancel=()=>{
       preview?.(null,origin);
       origin=null;
+      pickerColor=null;
       delete input.dataset.documentDirty;
     };
+    if(type==='color'&&preview){
+      input.beginColorPreview=()=>{
+        origin=imageSelectionOrigin(project);
+        return color=>{
+          if(color===null){cancel();return;}
+          pickerColor=color;
+          preview(color,origin);
+        };
+      };
+    }
     input.oninput=()=>{
-      if(type==='color')setWorkingSwatch(input,currentDocument(project)?.colorSpace);
+      if(type==='color')setWorkingSwatch(input,imageCompositionSpace(currentDocument(project)));
       origin??=imageSelectionOrigin(project);
       input.dataset.documentDirty='';
-      if(input.validity.valid)preview?.(read(),origin);
+      const next=read();
+      if(input.validity.valid&&next!==pickerColor)preview?.(next,origin);
     };
     if(type==='number')input.addEventListener('workspace-range-cancel',()=>{cancel();sync();});
     input.onchange=()=>{
@@ -2643,7 +2666,7 @@ export function createImagePanel(type,ctx){
       view.row.remove();
       rows.delete(id);
     }
-    const previewContext={projectId:doc.id,revision:doc.revision,documentId:context.documentId,colorSpace:image.colorSpace,
+    const previewContext={projectId:doc.id,revision:doc.revision,documentId:context.documentId,colorSpace:imageCompositionSpace(image),
       geometry:imageViewGeometry(image)};
     for(const [id,view] of rows){
       if(visibleIds.has(id))continue;
@@ -2813,7 +2836,7 @@ export function createImagePanel(type,ctx){
       const field=control(index===0?'宽度':'高度','number',Number(size.toFixed(1)),value=>({
         stretch:layer.stretch.map((n,i)=>i===index?Math.sign(n)*Math.max(.05,Math.min(8,value/unit)):n)
       }),{min:Math.ceil(unit*.05*10)/10,max:Math.floor(unit*8*10)/10,step:'any'});
-      field.dataset.scrubSpeed='1';field.dataset.scrubSuffix=' px';
+      field.dataset.scrubSpeed=String(Math.max(1,unit/256));field.dataset.scrubSuffix=' px';
     });
     control('填充','checkbox',shape.fill!==null,enabled=>style('fill',enabled?'#808080':null));
     if(shape.fill)control('填充颜色','color',shape.fill,value=>style('fill',value));
@@ -2822,11 +2845,11 @@ export function createImagePanel(type,ctx){
     if(shape.stroke){
       control('描边颜色','color',shape.stroke,value=>style('stroke',value));
       const width=control('描边宽度','number',shape.strokeWidth,value=>style('strokeWidth',value),{min:0,max:512,step:1});
-      width.dataset.scrubSpeed='1';width.dataset.scrubSuffix=' px';
+      width.dataset.scrubSpeed='2';width.dataset.scrubSuffix=' px';
     }
     if(shape.kind==='rectangle'){
       const radius=control('圆角','number',shape.cornerRadius,value=>style('cornerRadius',value),{min:0,max:2048,step:1});
-      radius.dataset.scrubSpeed='1';radius.dataset.scrubSuffix=' px';
+      radius.dataset.scrubSpeed='4';radius.dataset.scrubSuffix=' px';
     }
     body.append(section);
   }
@@ -2994,9 +3017,11 @@ export function createImagePanel(type,ctx){
       const layerType={pixel:'像素层',image:'图像层',gradient:'渐变填充',adjustment:'调整图层',shape:'形状层',group:'图层组'};
       body.append(el('strong','document-properties-heading',c?.target==='mask'?'图层蒙版':layer?layer.text?'文字层':layerType[layer.kind]:'图像文档'));
       addControl(body,'文档名称','text',image.name,name=>command(project,{action:'update',patch:{name}}));
-      const colorSpace=choice('图像颜色空间',[],image.colorSpace,value=>void run(()=>command(project,{action:'update',patch:{colorSpace:value}})));
-      fillWorkingSpaces(colorSpace,image.colorSpace);
-      colorSpace.title='指定文档颜色空间，已有绘制色值按所选空间解释';body.append(colorSpace);enhanceSelectMenu(colorSpace,{menuClass:'image-profile-menu'});
+      const working=doc.paint.workingColorSpace;
+      const profile=imageColorSpaces.find(([id])=>id===image.colorSpace)[1];
+      const space=image.colorSpace==='linear'?'通道数据（线性）':
+        (working?'工程工作空间':'文档色彩空间')+' · '+profile;
+      body.append(el('div','document-muted',space));
       const refs=doc.paint.layers.flatMap(layer=>Object.entries(layer.documentMaps??{}).filter(([,id])=>id===c.documentId).map(([channel])=>({layer,channel})));
       const documentActions=el('div','document-property-actions');
       const duplicate=button('复制图像',()=>{
@@ -3014,22 +3039,6 @@ export function createImagePanel(type,ctx){
       const remove=button('删除图像',()=>void run(()=>command(project,{action:'remove'})),'删除图像文档');
       const embeddedUsers=Object.values(doc.paint.imageDocuments).some(source=>source.layers.some(l=>l.embedded?.documentId===c.documentId));
       remove.disabled=!!refs.length||embeddedUsers;remove.title=embeddedUsers?'源稿仍被内嵌实例引用':refs.length?'请先解除材质通道引用':'删除图像文档';
-      if(image.colorSpace!=='linear'){
-        const convert=choice('建立关联色彩副本',[],'',value=>{
-          if(!value)return;
-          convert.value='';syncSelectMenu(convert);
-          const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
-          void run(async()=>{
-            await commandAt(project,origin,{action:'linkedColorCopy',newDocumentId:documentId,newLayerId:layerId,patch:{colorSpace:value}});
-            if(!disposed&&stillOnImageSelection(project,origin))selectImage(project,{documentId,layerId,target:'pixels'},{reveal:true});
-          });
-        });
-        fillWorkingSpaces(convert,'',space=>space!=='linear'&&space!==image.colorSpace);
-        convert.prepend(new Option('转换为关联副本…',''));convert.value='';
-        convert.title='在目标颜色空间建立副本，双击源图层可继续修改原稿';
-        convert.disabled=busy||documents.length>=imageDocumentLimit;
-        body.append(convert);enhanceSelectMenu(convert,{menuClass:'image-profile-menu'});
-      }
       documentActions.append(duplicate,remove);
       body.append(el('div','document-muted',`${image.width} × ${image.height} · RGBA`),documentActions);
       if(layer){addControl(body,'图层名称','text',layer.name,name=>command(project,{action:'updateLayer',layerId:layer.id,patch:{name}}),{disabled:!!lockOwner});addControl(body,'锁定图层','checkbox',layer.locked,locked=>command(project,{action:'updateLayer',layerId:layer.id,patch:{locked}}),{disabled:!!lockOwner&&lockOwner!==layer});

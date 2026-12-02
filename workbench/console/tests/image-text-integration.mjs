@@ -441,7 +441,7 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
   const legacyId=createHash('sha256').update(legacyPng).digest('hex'),file='paint-'+legacyId+'.png';
   assert.notEqual(legacyId,asset.id);
   await fs.writeFile(path.join(assets,file),legacyPng);
-  const manifest=path.join(project,'project.json');
+  const manifest=path.join(project,'project-draft.json');
   const restored=JSON.parse(await fs.readFile(manifest,'utf8'));
   restored.paint.assets[legacyId]={...asset,id:legacyId,sha256:legacyId,file};
   restored.paint.imageDocuments.design.layers.find(layer=>layer.id===numberId).asset=legacyId;

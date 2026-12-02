@@ -25,7 +25,7 @@ function fixture(t){
 
 // Lay out exactly the files a terminated save would leave. Native operations
 // cannot be interrupted by monkey-patching Node's filesystem methods.
-function interruptedSave(dir,next=after,{published=true,historyMoved=false}={}){
+function interruptedSave(dir,next=after,{published=true,historyMoved=false,draft=false}={}){
   const stage='.save-Ab1xyz',staging=path.join(dir,stage);
   fs.mkdirSync(staging);
   const documents={'history.json':JSON.stringify(history)+'\n','project.json':JSON.stringify(next,null,2)+'\n'};
@@ -34,7 +34,7 @@ function interruptedSave(dir,next=after,{published=true,historyMoved=false}={}){
     fs.writeFileSync(path.join(staging,name),bytes);
     files[name]=createHash('sha256').update(bytes).digest('hex');
   }
-  fs.writeFileSync(path.join(published?dir:staging,'.save-pending.json'),JSON.stringify({version:1,stage,files}));
+  fs.writeFileSync(path.join(published?dir:staging,'.save-pending.json'),JSON.stringify({version:1,stage,files,...(draft?{draft:true}:{})}));
   if(historyMoved)fs.renameSync(path.join(staging,'history.json'),path.join(dir,'history.json'));
 }
 
@@ -48,6 +48,16 @@ test('project and undo history are recovered together after the process exits be
   assert.deepEqual(read('history.json'),history);
   assert.equal(recoverProjectTransaction(dir),false);
   assert.deepEqual(fs.readdirSync(dir).sort(),['history.json','project.json']);
+});
+
+test('interrupted draft recovery never replaces the formal project',t=>{
+  const {dir,read}=fixture(t);
+  interruptedSave(dir,after,{historyMoved:true,draft:true});
+  assert.equal(recoverProjectTransaction(dir),true);
+  assert.deepEqual(read('project.json'),before);
+  assert.deepEqual(read('project-draft.json'),after);
+  assert.deepEqual(read('history.json'),history);
+  assert.equal(recoverProjectTransaction(dir),false);
 });
 
 test('a process exit before publishing keeps both previously saved files',t=>{

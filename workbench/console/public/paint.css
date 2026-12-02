@@ -22,9 +22,45 @@ button.primary:hover:not(:disabled){background:#4b4b4b;border-color:#5a5a5a}
 .app-menus,.workspace-switch,.project-tools{display:flex;align-items:center;min-width:0}
 .app-menus{gap:1px;padding-right:7px}
 .workspace-switch{flex:none;gap:2px;border-inline-end:1px solid #353535;padding-inline-end:6px}
-.project-tools{gap:12px;margin-left:auto;flex:0 1 auto;flex-wrap:nowrap;padding-inline-start:16px}
-#project-name{max-width:min(280px,24vw);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--paint-font-ui,13px);font-weight:600;color:#ccc}
-#project-save-state{flex:none;min-width:7em;text-align:end;color:#858585;font-size:var(--paint-font-caption,12px);white-space:nowrap}
+.project-tools{gap:10px;margin-inline-start:auto;flex:none;padding-inline-start:8px}
+.project-save-settings,.project-save-action{display:flex;align-items:center}
+.project-save-settings{gap:5px;border:0}
+.project-autosave{
+  display:flex;align-items:center;gap:5px;min-height:var(--paint-compact-height);
+  color:#d0d0d0;font-size:var(--paint-font-caption,12px);white-space:nowrap;cursor:pointer
+}
+.project-autosave input{width:13px;height:13px;margin:0;accent-color:#777}
+.paint-menubar .project-save-menu>summary{
+  display:flex;align-items:center;justify-content:space-between;gap:2px;
+  min-inline-size:63px;min-height:var(--paint-compact-height);padding:0 4px 0 6px;
+  color:#b5b5b5;font-size:var(--paint-font-caption,12px);font-variant-numeric:tabular-nums
+}
+.project-save-settings:has(input:not(:checked)) .project-save-menu:not([open])>summary:not(:hover){color:#858585}
+.project-save-menu>summary>.chrome-icon{width:12px;height:12px}
+.project-save-menu>.paint-menu-content{right:0;left:auto;min-width:116px}
+.project-save-menu .paint-menu-content button{grid-template-columns:minmax(0,1fr) 12px;column-gap:5px;white-space:nowrap}
+.project-save-menu .paint-menu-content button::before{display:none}
+.project-save-menu [aria-pressed=true]::after{content:'✓';grid-column:2;color:#ccc}
+.project-save-action{gap:7px}
+.paint-menubar #project-save-button{
+  display:grid;place-items:center;width:28px;min-height:var(--paint-compact-height);padding:0;border:0;
+  appearance:none;background:transparent;color:var(--ui-muted);box-shadow:none;outline:none
+}
+#project-save-button>.chrome-icon{width:16px;height:16px}
+.paint-menubar #project-save-button:enabled:hover{color:#a0a0a0}
+.paint-menubar #project-save-button:focus-visible{color:#b5b5b5}
+.paint-menubar #project-save-button:disabled{color:#757575}
+.project-save-readout{
+  display:grid;position:relative;grid-template-columns:5px 1fr;align-items:center;gap:4px;
+  min-inline-size:7.2em;color:#a7a7a7;font-size:var(--paint-font-caption,12px);white-space:nowrap
+}
+.project-save-readout::before{content:'';width:5px;height:5px;border-radius:50%}
+.project-save-readout[data-dirty]::before{background:#c69d6b}
+.project-save-readout :is(time,output){grid-area:1 / 2}
+#project-save-state:not([data-state=error],[data-state=saving]){
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)
+}
+.project-save-readout:has(#project-save-state:is([data-state=error],[data-state=saving]))>time{visibility:hidden}
 #project-save-state[data-state=error]{color:#e1bb80;text-decoration:underline dotted;text-underline-offset:3px}
 #project-save-state[data-state=saving]{color:#ccc}
 :is(#project-dialog,#legacy-model-dialog){width:min(520px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:0;color:#ddd;background:#242424;border:1px solid #484848;border-radius:8px}
@@ -75,7 +111,7 @@ button.primary:hover:not(:disabled){background:#4b4b4b;border-color:#5a5a5a}
 .paint-menu-content :is(button:enabled,a,label):hover{background:#444;color:#fff}
 .paint-menu-content label{cursor:pointer}
 .paint-menu-content kbd{margin-left:auto;color:#aaa;font-family:inherit;font-size:var(--paint-font-caption,12px)}
-@media(max-width:630px){.paint-menubar{row-gap:2px;padding-block:3px}.project-tools{margin-left:0}}
+@media(max-width:630px){.paint-menubar{row-gap:2px;padding-block:3px}.project-tools{padding-inline-start:0}}
 :is(#viewport,.editor-viewport){--display-sidebar-width:min(252px,55%);--display-motion:180ms;--display-ease:cubic-bezier(.2,.65,.3,1)}
 :is(#display-sidebar,.viewport-display-sidebar){position:absolute;z-index:5;inset:0 0 0 auto;display:flex;align-items:flex-start;width:var(--display-sidebar-width);justify-content:flex-end;background:none;overflow:visible;pointer-events:none;container-type:inline-size}
 :is(#display-toggle,.viewport-display-toggle),:is(#display-options,.viewport-display-options){pointer-events:auto}

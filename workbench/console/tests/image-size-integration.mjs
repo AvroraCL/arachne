@@ -32,13 +32,18 @@ async function api(route,body,status=200){
 }
 try{
   await until(()=>fetch(base+'/api/health').then(res=>res.ok,()=>false),'本地服务');
-  let doc=await api('/api/projects',{workflowType:'pbr_paint',name:'横幅边界验收',modelTemplate:'plane'},201);
-  const route='/api/projects/'+doc.id,paint=route+'/paint';
+  let doc,route,paint;
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1580,height:960}}),errors=[];
   page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
-  await page.goto(base+'/paint.html?project='+doc.id);
-  await page.locator('[data-area-mode=drawing]').click();
+  async function openProject(workingColorSpace){
+    doc=await api('/api/projects',{workflowType:'pbr_paint',name:'横幅边界验收',modelTemplate:'plane',workingColorSpace},201);
+    route='/api/projects/'+doc.id;paint=route+'/paint';
+    await page.goto(base+'/paint.html?project='+doc.id);
+    await page.locator('[data-area-mode=drawing]').click();
+    await page.locator('#project-detail-name').filter({hasText:doc.name}).waitFor({state:'attached'});
+  }
+  await openProject('srgb');
   const editor=page.locator('[data-editor=image]').first(),canvas=editor.getByLabel('图像文档画布');
   const stack=page.locator('[data-editor=imageLayers]').first(),mod=process.platform==='darwin'?'Meta':'Control';
   async function saved(label){
@@ -47,7 +52,7 @@ try{
     console.log('PASS',label);
   }
   async function exrCopy(expectedDefault,spaceLabel,depth){
-    await editor.getByRole('button',{name:'选择导出颜色空间',exact:true}).click();
+    await editor.getByRole('button',{name:'图像导出选项',exact:true}).click();
     await page.getByRole('menuitem',{name:'场景线性 OpenEXR…'}).click();
     const options=page.getByRole('dialog',{name:'导出 OpenEXR',exact:true});
     const spaces=options.getByRole('button',{name:'EXR 输出颜色空间'});
@@ -86,31 +91,13 @@ try{
   await page.setViewportSize({width:390,height:600});
   const confirm=await dialog.getByRole('button',{name:'创建',exact:true}).boundingBox();
   assert.ok(confirm.y>=0&&confirm.y+confirm.height<=600);
-  await dialog.getByRole('button',{name:'颜色空间',exact:true}).click();
-  const spaceMenu=dialog.getByRole('listbox',{name:'颜色空间',exact:true});
-  const picker=await dialog.getByRole('button',{name:'颜色空间',exact:true}).boundingBox();
+  await dialog.getByRole('button',{name:'文档用途',exact:true}).click();
+  const spaceMenu=dialog.getByRole('listbox',{name:'文档用途',exact:true});
   const list=await spaceMenu.boundingBox();
   assert.ok(list.y>=0&&list.y+list.height<=600&&list.x>=0&&list.x+list.width<=390);
-  assert.ok(list.height>260&&list.y+list.height<=picker.y+1);
-  const searchSpace=spaceMenu.getByRole('searchbox',{name:'搜索颜色空间'});
-  const ime=await page.context().newCDPSession(page);
-  await searchSpace.focus();
-  await ime.send('Input.imeSetComposition',{text:'印前',selectionStart:2,selectionEnd:2});
-  await page.keyboard.press('Enter');
-  assert.ok(await spaceMenu.isVisible(),'committing Chinese input keeps the color-space menu open');
-  assert.equal(await dialog.locator('select.working-color-space').inputValue(),'srgb');
-  await ime.send('Input.insertText',{text:'印前'});await ime.detach();
-  await page.keyboard.press('Enter');
-  assert.equal(await dialog.locator('select.working-color-space').inputValue(),'eci-rgb-v2');
-  await dialog.getByRole('button',{name:'颜色空间',exact:true}).click();
-  await searchSpace.fill('场景线性');
-  assert.equal(await spaceMenu.getByRole('option').count(),7);
-  assert.ok(await spaceMenu.getByRole('option',{name:'线性 ProPhoto RGB',exact:true}).isVisible());
-  assert.equal(await spaceMenu.getByRole('group').count(),1);
-  await searchSpace.fill('灰度');
   assert.equal(await spaceMenu.getByRole('option').count(),2);
-  await searchSpace.fill('');
-  await dialog.getByRole('option',{name:'数据（线性）',exact:true}).click();
+  assert.ok(await spaceMenu.getByRole('option',{name:'工程颜色 · 颜色（sRGB）',exact:true}).isVisible());
+  await spaceMenu.getByRole('option',{name:'通道数据（线性）',exact:true}).click();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1580,height:960});
   assert.equal(Object.keys((await api(route)).paint.imageDocuments??{}).length,0);
@@ -122,8 +109,8 @@ tag=PngImagePlugin.PngInfo();tag.add(b'sRGB',bytes(1))
 Image.new('RGBA',(63,31),(32,128,224,173)).save(sys.argv[1],pnginfo=tag)`,rawMap]);
     await editor.getByRole('button',{name:'新建图像',exact:true}).click();
     await width.fill('63');await height.fill('31');
-    await dialog.getByRole('button',{name:'颜色空间',exact:true}).click();
-    await dialog.getByRole('option',{name:'数据（线性）',exact:true}).click();
+    await dialog.getByRole('button',{name:'文档用途',exact:true}).click();
+    await dialog.getByRole('option',{name:'通道数据（线性）',exact:true}).click();
     await dialog.getByRole('button',{name:'创建',exact:true}).click();await saved('创建原始数据画布');
     const waitChooser=page.waitForEvent('filechooser');
     await editor.getByRole('button',{name:'导入图片至画布'}).click();await (await waitChooser).setFiles(rawMap);
@@ -143,6 +130,7 @@ with Image.open(sys.argv[1]) as source,Image.open(sys.argv[2]) as out:
     await page.keyboard.press(mod+'+z');await saved('撤销数据画布');
   }
   {
+    await openProject('display-p3');
     const photo=path.join(data,'有颜色的图 127.png'),opened=path.join(data,'打开的图.png');
     const macP3='/System/Library/ColorSync/Profiles/Display P3.icc';
     const sourceProfile=await fs.access(macP3).then(()=>macP3,()=>path.resolve('public/color-profiles/DisplayP3-v4.icc'));
@@ -155,7 +143,7 @@ Image.fromarray(pixels).save(sys.argv[1],icc_profile=Path(sys.argv[2]).read_byte
     await page.locator('[data-area-mode=modeling]').click();
     await page.getByText('文件',{exact:true}).filter({visible:true}).first().click();
     const choose=page.waitForEvent('filechooser');
-    await page.locator('#open-image-file').click();await (await choose).setFiles(photo);
+    await page.getByRole('button',{name:'导入图像',exact:true}).click();await (await choose).setFiles(photo);
     const options=page.getByRole('dialog',{name:'打开图像',exact:true});
     await options.getByRole('button',{name:'取消',exact:true}).click();
     assert.equal(Object.keys((await api(route)).paint.imageDocuments??{}).length,0);
@@ -262,6 +250,7 @@ from PIL import Image
 from tests.python_reference.image_color_spaces import profile_bytes
 im=Image.open(sys.argv[1]);assert im.info['icc_profile']==profile_bytes('display-p3') and im.getpixel((14,8))==(156,77,125,167)`,output]);
     await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销 cICP 图片');
+    await openProject('srgb');
     const inputs=[['RGB','Display P3',path.resolve('public/color-profiles/DisplayP3-v4.icc')]];
     const ink=process.env.ARACHNE_TEST_CMYK_PROFILE||'/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc';
     if(await fs.access(ink).then(()=>true,()=>false))inputs.push(['CMYK','指定 ICC 文件…',ink]);
@@ -283,8 +272,6 @@ im.save(sys.argv[2])`,mode,file]);
       if(mode==='CMYK'){
         assert.ok(await accept.isDisabled());await options.locator('input[type=file]').setInputFiles(profile);
       }
-      await options.getByRole('button',{name:'打开图像的颜色空间'}).click();
-      await options.getByRole('option',{name:'颜色（sRGB）',exact:true}).click();
       await accept.click();await saved('指定 '+mode+' 源配置并转换为 sRGB');
       await editor.locator('.document-image-stage[data-preview-revision="'+doc.revision+'"]').waitFor();
       const download=page.waitForEvent('download');await editor.getByRole('button',{name:'导出当前图像 PNG'}).click();
@@ -298,16 +285,13 @@ np.testing.assert_array_equal(np.asarray(ref),np.asarray(Image.open(sys.argv[3])
     }
   }
   for(const [colorSpace,label,description] of [['adobe-rgb','Adobe RGB (1998)','A98C'],['rec2020','Rec.2020','2020'],['acescg','ACEScg（AP1 线性）','ACEScg - Arachne Linear RGB'],['aces2065-1','ACES2065-1（AP0 线性）','ACES2065-1 - Arachne Linear RGB'],['linear-srgb','线性 sRGB（颜色）','cRGB'],['linear-p3','线性 Display P3','P3-D65 - Arachne Linear RGB'],['linear-rec2020','线性 Rec.2020','Rec2020 - Arachne Linear RGB'],['linear-adobe-rgb','线性 Adobe RGB','AdobeRGB - Arachne Linear RGB'],['linear-prophoto-rgb','线性 ProPhoto RGB','Arachne Linear ProPhoto RGB'],['rec709-g24','Rec.709（Gamma 2.4）','Arachne Rec.709 Gamma 2.4'],['eci-rgb-v2','eciRGB v2（印前）','Arachne eciRGB v2'],['gray-g22','灰度（Gamma 2.2）','Arachne Gray Gamma 2.2'],['gray-linear','灰度（线性光）','Arachne Linear Gray']]){
+    await openProject(colorSpace);
     await editor.getByRole('button',{name:'创建第一个图像文档'}).click();
     await width.fill('63');await height.fill('31');
     await dialog.getByRole('button',{name:'背景内容',exact:true}).click();
     await dialog.getByRole('option',{name:'自定颜色',exact:true}).click();
     const sourceHex=colorSpace==='acescg'?'#00ff00':'#4477aa';
     await dialog.getByLabel('背景颜色').fill(sourceHex);
-    assert.equal(await paper.evaluate(e=>getComputedStyle(e).backgroundColor),colorSpace==='acescg'?'rgb(0, 255, 0)':'rgb(68, 119, 170)');
-    await dialog.getByRole('button',{name:'颜色空间',exact:true}).click();
-    for(const name of ['Display P3','Adobe RGB (1998)','ProPhoto RGB','Rec.709','Rec.2020','Rec.2020（Gamma 2.4）','DCI-P3（影院）','线性 sRGB（颜色）'])assert.ok(await dialog.getByRole('option',{name,exact:true}).isVisible());
-    await dialog.getByRole('option',{name:label,exact:true}).click();
     const swatch=await paper.evaluate(e=>getComputedStyle(e).backgroundColor.match(/\d+/g).map(Number));
     await dialog.getByRole('button',{name:'创建',exact:true}).click();await saved('创建带 '+label+' 背景的图像');
     const colored=Object.values(doc.paint.imageDocuments)[0];
@@ -342,59 +326,6 @@ assert im.getextrema()==tuple((n,n) for n in expected),im.getextrema()`,backgrou
         const pixel=await canvas.evaluate(c=>[...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data]);
         return pixel.every((n,i)=>Math.abs(n-expectedDisplay[i])<=1);
       },label+' 画布与导出 ICC 色块一致');
-    }
-    if(colorSpace==='adobe-rgb'){
-      const props=page.locator('[data-editor=imageProperties]').first();
-      const sourceId=Object.keys(doc.paint.imageDocuments)[0];
-      await props.getByRole('button',{name:'建立关联色彩副本',exact:true}).click();
-      await page.getByRole('listbox',{name:'建立关联色彩副本'}).getByRole('option',{name:'灰度（线性光）',exact:true}).click();await saved('从 Adobe RGB 建立关联线性灰度副本');
-      const copies=Object.entries(doc.paint.imageDocuments).filter(([key])=>key!==sourceId);
-      assert.equal(copies.length,1);
-      const [copyId,linked]=copies[0],instance=linked.layers[0];
-      assert.deepEqual(instance.embedded,{documentId:sourceId,width:63,height:31});
-      const layerRow=id=>stack.locator('[data-image-layer-id="'+id+'"] .document-layer-select');
-      await layerRow(instance.id).waitFor();
-      async function linkedPNG(name){
-        await editor.locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
-        const result=page.waitForEvent('download');
-        await editor.getByRole('button',{name:'导出当前图像 PNG'}).click();
-        const file=path.join(data,name+'.png');await (await result).saveAs(file);return file;
-      }
-      const converted=await linkedPNG('linked-converted');
-      execFileSync(pythonExecutable(),['-c',`import sys
-from io import BytesIO
-from PIL import Image,ImageCms
-original,out=map(Image.open,sys.argv[1:])
-def profile(im): return ImageCms.ImageCmsProfile(BytesIO(im.info['icc_profile']))
-reference=ImageCms.profileToProfile(original.convert('RGB'),profile(original),profile(out),outputMode='L',renderingIntent=1)
-assert out.mode=='LA' and out.size==original.size==(63,31)
-assert reference.tobytes()==out.getchannel('L').tobytes()
-assert original.getchannel('A').tobytes()==out.getchannel('A').tobytes()`,backgroundFile,converted]);
-      await layerRow(instance.id).dblclick();
-      await editor.getByRole('button',{name:'返回原稿',exact:true}).waitFor();
-      await editor.getByRole('button',{name:'画笔',exact:true}).click();
-      const b=await canvas.boundingBox();await page.mouse.click(b.x+b.width/2,b.y+b.height/2);await saved('从关联副本打开原稿并修改像素');
-      await editor.getByRole('button',{name:'返回原稿',exact:true}).click();
-      const edited=await linkedPNG('linked-edited');
-      async function history(key,name){
-        await canvas.focus();await page.keyboard.press(mod+key);await saved(name);
-      }
-      await history('+z','撤销原稿笔触');const undone=await linkedPNG('linked-undone');
-      await history('+Shift+z','重做原稿笔触');const redone=await linkedPNG('linked-redone');
-      await page.reload();
-      await editor.getByRole('button',{name:'图像文档',exact:true}).click();
-      await page.getByRole('listbox',{name:'图像文档',exact:true}).getByRole('option',{name:linked.name,exact:true}).click();
-      const reopened=await linkedPNG('linked-reopened');
-      execFileSync(pythonExecutable(),['-c',`from PIL import Image
-import sys
-before,after,undone,redone,reopened=[Image.open(p).tobytes() for p in sys.argv[1:]]
-assert before!=after and before==undone and after==redone==reopened`,converted,edited,undone,redone,reopened]);
-      await history('+z','恢复原稿像素');await history('+z','撤销建立色彩副本');
-      assert.deepEqual(Object.keys(doc.paint.imageDocuments),[sourceId]);
-      await history('+Shift+z','重做建立色彩副本');
-      assert.deepEqual(doc.paint.imageDocuments[copyId].layers[0].embedded,instance.embedded);
-      await history('+z','返回单一原稿');
-      console.log('PASS 关联色彩副本实际像素、返工、双向历史及重开');
     }
     if(colorSpace.startsWith('gray-')){
       await editor.getByLabel('图像前景色',{exact:true}).click();
@@ -451,7 +382,7 @@ im=Image.open(sys.argv[1]).convert('RGB');assert im.getpixel((im.width//2,im.hei
       assert.deepEqual(await canvas.evaluate(c=>[...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data]),[255,173,54,255]);
       assert.match(await editor.locator('.editor-message').innerText(),/sRGB 色域警告/);
       await viewButton.click();
-      await editor.getByRole('button',{name:'选择导出颜色空间',exact:true}).click();
+      await editor.getByRole('button',{name:'图像导出选项',exact:true}).click();
       const asSRGB=page.waitForEvent('download');
       await page.getByRole('menuitem',{name:'颜色（sRGB）',exact:true}).click();
       const copy=await asSRGB;
@@ -500,7 +431,7 @@ print(*im.getpixel((30,15)))`,converted],{encoding:'utf8'}).trim().split(/\s+/).
         [process.env.ARACHNE_TEST_GRAY_PROFILE||'/System/Library/ColorSync/Profiles/Generic Gray Gamma 2.2 Profile.icc','LA','png']
       ])if(await fs.access(file).then(()=>true,()=>false))profiles.push([file,mode,ext]);
       for(const [profile,mode,ext] of profiles){
-        await editor.getByRole('button',{name:'选择导出颜色空间',exact:true}).click();
+        await editor.getByRole('button',{name:'图像导出选项',exact:true}).click();
         await page.getByRole('menuitem',{name:'按 ICC 导出副本…',exact:true}).click();
         const profileDialog=page.getByRole('dialog',{name:'按 ICC 导出副本'});
         const chooser=profileDialog.getByLabel('目标 ICC');
@@ -614,7 +545,7 @@ print(json.dumps([original,screen(device,file.info['icc_profile'],1),screen(devi
         console.log('PASS 选择 ICC 导出',mode,ext);
       }
       if(process.platform==='darwin'){
-        await editor.getByRole('button',{name:'选择导出颜色空间'}).click();
+        await editor.getByRole('button',{name:'图像导出选项'}).click();
         await page.getByRole('menuitem',{name:'按 ICC 导出副本…'}).click();
         const sysDialog=page.getByRole('dialog',{name:'按 ICC 导出副本'});
         await sysDialog.getByRole('button',{name:'本机 ICC 配置',exact:true}).click();
@@ -641,7 +572,7 @@ assert im.info['icc_profile']==Path('/System/Library/ColorSync/Profiles/Generic 
         assert.equal((await api(route)).revision,revisionBefore);
         console.log('PASS 从真实 ColorSync 目录搜索印刷 ICC、校样并导出同配置 TIFF');
       }
-      await editor.getByRole('button',{name:'选择导出颜色空间'}).click();
+      await editor.getByRole('button',{name:'图像导出选项'}).click();
       const labDownload=page.waitForEvent('download');
       await page.getByRole('menuitem',{name:'Lab D50 · TIFF（白底）'}).click();
       const labFile=path.join(data,'mural-Lab.tif'),labResult=await labDownload;
@@ -696,6 +627,7 @@ assert result.size==(63,31) and result.info['icc_profile']==target and result.to
     await canvas.focus();await page.keyboard.press(mod+'+z');await saved('一次撤销整张图像');
     assert.equal(Object.keys(doc.paint.imageDocuments??{}).length,0);
   }
+  await openProject('display-p3');
   await editor.getByRole('button',{name:'创建第一个图像文档'}).click();
   await dialog.getByRole('button',{name:/横幅/}).click();
   assert.equal(await dialog.getByRole('button',{name:/横幅/}).getAttribute('aria-pressed'),'true');
@@ -705,7 +637,7 @@ assert result.size==(63,31) and result.info['icc_profile']==target and result.to
   await dialog.getByLabel('名称',{exact:true}).fill('横幅样稿');
   await dialog.getByRole('button',{name:'创建',exact:true}).click();await saved('创建横幅');
   const documentId=Object.keys(doc.paint.imageDocuments)[0],image=()=>doc.paint.imageDocuments[documentId];
-  assert.equal(image().name,'横幅样稿');assert.equal(image().colorSpace,'srgb');
+  assert.equal(image().name,'横幅样稿');assert.equal(image().colorSpace,'display-p3');
   const pixelId=image().layers[0].id;
   // Wait for the selected document frame, not a preview left from the previous revision.
   const detailed=()=>editor.locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+doc.revision+'"]').waitFor({timeout:65000});
@@ -812,11 +744,8 @@ assert np.array_equal(half,np.asarray(Image.fromarray(ext).resize((1152,256),Ima
   assert.equal(image().layers.find(layer=>layer.id===title.id).text.content,'BANNER 02');
   await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销标题修改');
   assert.deepEqual(image().layers,originalLayers);
-  const profilePicker=page.getByRole('button',{name:'图像颜色空间',exact:true});
-  await profilePicker.click();await page.getByRole('option',{name:'Display P3',exact:true}).click();
-  await saved('将已有文档指定为 Display P3');assert.equal(image().colorSpace,'display-p3');
-  await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销指定空间');assert.equal(image().colorSpace,'srgb');
-  await page.keyboard.press(mod+'+Shift+z');await saved('重做指定空间');assert.equal(image().colorSpace,'display-p3');
+  assert.equal(await page.getByRole('button',{name:'图像颜色空间',exact:true}).count(),0);
+  await page.getByText('工程工作空间 · Display P3',{exact:true}).waitFor();
   await editor.getByRole('button',{name:'应用至材质',exact:true}).click();await saved('绑定非方形颜色通道');
   await page.locator('[data-area-mode=material]').click();
   await page.locator('.editor-viewport[data-rendered-paint-revision="'+doc.revision+'"][data-rendered-paint-resolution="4096"]').first().waitFor({timeout:90000});

@@ -328,6 +328,9 @@ test('export publication checks the live revision and backups keep their frozen 
   });
   assert.equal(fs.readFileSync(path.join(job,'model.glb'),'utf8'),'completed GLB');
   assert.equal(fs.existsSync(path.join(job,'model.glb.tmp')),false);
+  fs.writeFileSync(path.join(directory,'project-draft.json'),JSON.stringify({id:'project',name:'Fixture',source:{},revision:9}));
+  assert.match(finish({kind:'textures',portable:true},8).error,/工程已变化/);
+  assert.equal(finish({kind:'textures',portable:true},9).portable,true);
 });
 
 test('cancelled work leaves the queue and the file lane advances independently in submission order',t=>{

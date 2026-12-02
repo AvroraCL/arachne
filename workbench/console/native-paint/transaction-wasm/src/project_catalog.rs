@@ -1,8 +1,8 @@
 //! Read validated project files and extract their directory listing.
 
 use crate::transaction::{
-    birthtime, directory_names, ignore_missing_error, recover, valid_project_id, Failure,
-    HostReader,
+    birthtime, directory_names, ignore_missing_error, open_working_project, recover,
+    valid_project_id, Failure,
 };
 use crate::workspace_paths::Layout;
 use indexmap::IndexMap;
@@ -72,7 +72,7 @@ fn list_records(include_source: bool) -> Result<Vec<Listed>, Failure> {
         let Some(created) = birthtime(&id)? else {
             continue;
         };
-        let Some(reader) = HostReader::open(&format!("{id}/project.json"))? else {
+        let Some(reader) = open_working_project(&directory)? else {
             continue;
         };
         let head: Head = match serde_json::from_reader(BufReader::new(reader)) {
@@ -162,7 +162,7 @@ pub(crate) fn open_project(request: &[u8], revision_only: bool) -> Result<Vec<u8
         Err(Failure::Invalid) => return Opened::Error("pending").encode(),
         Err(error) => return Err(error),
     }
-    let Some(mut file) = HostReader::open(&format!("{id}/project.json"))? else {
+    let Some(mut file) = open_working_project(&format!("{id}/"))? else {
         return Opened::Error("missing").encode();
     };
     // Borrow the rest of the project as raw JSON while remapping its source.

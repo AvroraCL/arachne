@@ -1,4 +1,4 @@
-import {fillWorkingSpaces} from './image-color-spaces.mjs';
+import {fillWorkingSpaces,fillProjectImageSpaces} from './image-color-spaces.mjs';
 import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,setWorkingSwatch} from './image-display-rgb.mjs';
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {editingSide,resizedDocument} from './image-document-size.mjs';
@@ -9,7 +9,7 @@ const presets=[
   ['全高清',1920,1080],['横幅',2048,512],['手机屏幕',1170,2532]
 ];
 
-function newImageSettings(form,width,height,defaultName){
+function newImageSettings(form,width,height,defaultName,workingSpace){
   const layout=document.createElement('div');
   layout.className='new-image-layout';
   layout.innerHTML=`
@@ -28,7 +28,7 @@ function newImageSettings(form,width,height,defaultName){
       <div role="group" aria-label="方向" class="new-image-orientation">
         <span>方向</span><button type="button">横向</button><button type="button">纵向</button>
       </div>
-      <label>颜色空间<select class="working-color-space"></select></label>
+      <label>${workingSpace?'文档用途':'颜色空间'}<select class="working-color-space"></select></label>
       <p class="new-image-profile-note"></p>
       <label>背景内容<select class="new-image-background"><option value="">透明</option><option value="#ffffff">白色</option><option value="#000000">黑色</option><option value="custom">自定颜色</option></select></label>
       <label class="new-image-color" hidden>背景颜色<input type="color" value="#808080"></label>
@@ -36,7 +36,8 @@ function newImageSettings(form,width,height,defaultName){
   layout.querySelector('.new-image-size').append(width.parentElement,height.parentElement);
   form.append(layout);
   const name=layout.querySelector('input[type=text]'),space=layout.querySelector('select');
-  fillWorkingSpaces(space);
+  if(workingSpace)fillProjectImageSpaces(space,workingSpace);
+  else fillWorkingSpaces(space);
   const background=layout.querySelector('.new-image-background'),color=layout.querySelector('input[type=color]');
   const profileNote=layout.querySelector('.new-image-profile-note');
   const paper=layout.querySelector('.new-image-paper'),preview=layout.querySelector('.new-image-preview');
@@ -109,7 +110,7 @@ function newImageSettings(form,width,height,defaultName){
   return {name,space,readColor};
 }
 
-export function editDocumentSize(action,doc,{canvas,signal,defaultName}={}){
+export function editDocumentSize(action,doc,{canvas,signal,defaultName,workingSpace}={}){
   const crop=action==='cropCanvas',resize=action==='resizeImage';
   const title={create:'新建图像',resizeCanvas:'画布尺寸',cropCanvas:'裁切画布',resizeImage:'图像尺寸'}[action];
   const dialog=document.createElement('dialog'),form=document.createElement('form');
@@ -125,7 +126,7 @@ export function editDocumentSize(action,doc,{canvas,signal,defaultName}={}){
   const w=doc?.width??editingSide,h=doc?.height??editingSide;
   const width=number('width','宽度（像素）',w,1,crop?w:editingSide);
   const height=number('height','高度（像素）',h,1,crop?h:editingSide);
-  const creation=action==='create'?newImageSettings(form,width,height,defaultName??'未命名图像'):null;
+  const creation=action==='create'?newImageSettings(form,width,height,defaultName??'未命名图像',workingSpace):null;
   if(creation)dialog.classList.add('new-image-dialog');
   let anchor=4;
   if(action==='resizeCanvas'){

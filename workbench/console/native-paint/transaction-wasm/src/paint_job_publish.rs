@@ -1,6 +1,6 @@
 //! Publish the output of a frozen paint export in the service's commit step.
 
-use crate::transaction::{recover, replace, valid_project_id, Failure, HostReader};
+use crate::transaction::{open_working_project, recover, replace, valid_project_id, Failure};
 use serde::{de::IgnoredAny, Deserialize};
 use serde_json::{json, Value};
 use std::io::BufReader;
@@ -49,7 +49,7 @@ fn current_revision(project_id: &str) -> Result<f64, Failure> {
     }
 
     recover("")?;
-    let file = HostReader::open("project.json")?.ok_or(Failure::Invalid)?;
+    let file = open_working_project("")?.ok_or(Failure::Invalid)?;
     let header: Header =
         serde_json::from_reader(BufReader::new(file)).map_err(|_| Failure::Invalid)?;
     if header.id != project_id {

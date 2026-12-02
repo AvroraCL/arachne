@@ -112,7 +112,7 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     doc=editPaint(doc,{revision:doc.revision,operations:[
       image('create',{}),image('addLayer',{kind:'pixel'}),...Array(63).fill(brush)
     ]});
-    const project=path.join(projectDir(doc.id),'project.json'),history=path.join(projectDir(doc.id),'history.json');
+    const project=path.join(projectDir(doc.id),'project-draft.json'),history=path.join(projectDir(doc.id),'history.json');
     const oldDigest=createHash('sha256').update(JSON.stringify([brush])).digest('hex');
     const oldReceipts=Array.from({length:64},(_,index)=>({
       id:'abcd0000-0000-4000-8000-'+index.toString(16).padStart(12,'0'),revision:doc.revision,digest:oldDigest

@@ -381,7 +381,7 @@ async function run(){
   };
   // Inspect the rendered controls while a real stroke is waiting for its write.
   const chrome=()=>page.evaluate(()=>({
-    titleX:document.querySelector('#project-name').getBoundingClientRect().x,
+    saveX:document.querySelector('#project-save-button').getBoundingClientRect().x,
     blendEnabled:!document.querySelector('.document-layer-controls select').disabled,
     canvas:document.querySelector('.document-image-stage canvas').getBoundingClientRect().toJSON()
   }));
@@ -395,7 +395,7 @@ async function run(){
     try{
       await drag(.455);await started;
       assert.equal(await page.locator('#project-save-state').getAttribute('data-state'),'saving');
-      assert.deepEqual(await chrome(),restingChrome,'saving a stroke must leave the title, layer controls and canvas stable');
+      assert.deepEqual(await chrome(),restingChrome,'saving a stroke must leave the save button, layer controls and canvas stable');
     }finally{releaseSave();}
   },{detail:false});
   await page.waitForFunction(()=>Boolean(window.brushBurst.held));

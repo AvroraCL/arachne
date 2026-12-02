@@ -32,8 +32,8 @@ export function listProjectHistory(folder,current){
 export const restoreProjectHistory=(folder,current,direction,steps=1,updated=null)=>
   history(folder,2,[options(),current,direction,steps,updated]);
 
-export const commitProjectRevision=(folder,expected,after,updated,operation)=>
-  history(folder,4,[options(),expected,after,updated,operation]);
+export const commitProjectRevision=(folder,expected,after,updated,operation,draft=false)=>
+  history(folder,4,[{...options(),draft},expected,after,updated,operation]);
 
 export const moveProjectHistory=(folder,id,expected,direction,steps,updated)=>
   history(folder,5,[options(),id,expected??null,direction??null,steps,updated]);

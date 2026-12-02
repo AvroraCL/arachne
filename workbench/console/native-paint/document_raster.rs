@@ -576,8 +576,6 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
         assets: renderer.assets, embedded: renderer.prepare(authored, document.color_space)?,
     };
-    let mut scratch = DrawingScratch::anonymous(size * size)?;
-    let pixels = scratch.pixels();
     match probe {
         LayoutProbe::Hit { point } => {
             if !point.into_iter().all(|n| (0.0..=1.0).contains(&n)) {
@@ -587,26 +585,26 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
             let local = !authored.iter().any(|layer| spatial_adjustment(&layer["adjustment"]).is_some());
             let pick = Pick { id: (size - 1 - y) * size + x, local };
             let layers = prepare_layers(authored)?;
-            let hit = source.composite_pick(authored, &layers, pixels, Some(pick))?;
+            let mut scratch = DrawingScratch::anonymous(size * size)?;
+            let hit = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick))?;
             Ok(serde_json::json!({ "hit": hit }))
         }
         LayoutProbe::Bounds { layer_ids } => {
             let mut bounds = serde_json::Map::new();
-            let mut detail = None;
             for id in layer_ids {
                 let layer = authored.iter().find(|layer| layer["id"] == id).ok_or("图层不存在")?;
                 let mut prepared = prepare_layers(std::slice::from_ref(layer))?.remove(0);
                 prepared.opacity = 1.0;
                 prepared.mode = NORMAL;
                 prepared.mask_enabled = false;
-                let mut result = source.layout_bounds(layer, &prepared, pixels)?;
-                if result.is_none() && size != 1024 {
-                    if detail.is_none() {
-                        detail = Some(DrawingScratch::anonymous(1024 * 1024)?);
-                    }
+                // Repeated raster transforms widen an edge by several samples
+                // on a draft grid. Use the editing grid before measuring alpha.
+                let resolution = if layer["kind"] == "pixel" { EDITING_SIDE } else { size };
+                source.grid = [resolution, resolution, 0, 0];
+                let mut result = source.layout_bounds(layer, &prepared)?;
+                if result.is_none() && resolution < 1024 {
                     source.grid = [1024, 1024, 0, 0];
-                    result = source.layout_bounds(layer, &prepared, detail.as_mut().unwrap().pixels())?;
-                    source.grid = [size, size, 0, 0];
+                    result = source.layout_bounds(layer, &prepared)?;
                 }
                 bounds.insert(id, serde_json::json!(result));
             }
@@ -768,6 +766,7 @@ struct Canvas<'a> {
 
 struct LayerPaint<'a> {
     target: &'a mut [Pixel],
+    measure: Option<&'a mut LayoutBounds>,
     options: TileBlend,
     mask: Option<&'a DrawingMask>,
     store: bool,
@@ -793,6 +792,10 @@ impl LayerPaint<'_> {
     }
 
     fn draw(&mut self, pixels: impl Iterator<Item = (usize, Pixel)> + Clone) {
+        if let Some(bounds) = &mut self.measure {
+            bounds.extend(pixels);
+            return;
+        }
         let coverage = if self.local {
             let sample = self.options.sample as usize;
             draw_source(self.target, pixels.filter(move |(id, _)| *id == sample),
@@ -803,6 +806,28 @@ impl LayerPaint<'_> {
         if coverage >= 0.0 {
             self.picked = coverage;
         }
+    }
+}
+
+const LAYOUT_ALPHA: f32 = 1.0 / 255.0;
+
+struct LayoutBounds {
+    side: usize,
+    edges: [usize; 4],
+}
+
+impl LayoutBounds {
+    fn extend(&mut self, pixels: impl Iterator<Item = (usize, Pixel)>) {
+        let [mut top, mut bottom, mut left, mut right] = self.edges;
+        for (id, _) in pixels.filter(|(_, pixel)| pixel[3] > LAYOUT_ALPHA) {
+            let x = id % self.side;
+            let y = self.side - 1 - id / self.side;
+            left = left.min(x);
+            right = right.max(x + 1);
+            top = top.min(y);
+            bottom = bottom.max(y + 1);
+        }
+        self.edges = [top, bottom, left, right];
     }
 }
 
@@ -823,12 +848,32 @@ fn color_bytes(hex: &str) -> Result<[u8; 3]> {
 }
 
 impl Canvas<'_> {
-    fn layout_bounds(&self, layer: &Value, prepared: &Layer<'_>, pixels: &mut [Pixel]) -> Result<Option<[f64; 4]>> {
+    fn layout_bounds(&self, layer: &Value, prepared: &Layer<'_>) -> Result<Option<[f64; 4]>> {
         let size = self.grid[0];
-        pixels.fill([0.0; 4]);
-        self.draw(layer, prepared, Action::Draw, pixels, -1, false)?;
-        let rows = pixels.chunks_exact(size).rev().map(|row| &row.as_flattened()[3..]);
-        let [top, bottom, left, right] = alpha_bounds_over(rows, size, size, 4, 1.0_f32 / 255.0);
+        let [top, bottom, left, right] = if layer["kind"] == "pixel"
+            && prepared.styles.is_none() && prepared.blend_if.is_none()
+        {
+            // Pixel replay emits the final covered pixels once, so measuring
+            // them requires no additional full-size RGBA compositing buffer.
+            let mut bounds = LayoutBounds { side: size, edges: [size, 0, size, 0] };
+            self.draw_content(layer, &mut LayerPaint {
+                target: &mut [],
+                measure: Some(&mut bounds),
+                options: TileBlend::drawing(1.0, NORMAL, false, None),
+                mask: None,
+                store: false,
+                gates: None,
+                local: false,
+                picked: 0.0,
+            })?;
+            bounds.edges
+        } else {
+            let mut scratch = DrawingScratch::anonymous(size * size)?;
+            let pixels = scratch.pixels();
+            self.draw(layer, prepared, Action::Draw, pixels, -1, false)?;
+            let rows = pixels.chunks_exact(size).rev().map(|row| &row.as_flattened()[3..]);
+            alpha_bounds_over(rows, size, size, 4, LAYOUT_ALPHA)
+        };
         Ok((bottom != 0).then(|| [left, top, right, bottom].map(|edge| edge as f64 / size as f64)))
     }
 
@@ -1016,6 +1061,7 @@ impl Canvas<'_> {
                 raw,
                 &mut LayerPaint {
                     target: source,
+                    measure: None,
                     options: TileBlend::drawing(1.0, NORMAL, false, edge.as_ref()),
                     mask,
                     store: true,
@@ -1048,7 +1094,7 @@ impl Canvas<'_> {
         let mut options = TileBlend::drawing(opacity, mode, clipped, edge.as_ref());
         options.sample = sample;
         let mut paint = LayerPaint {
-            target, options, mask, store: false, local, picked: 0.0,
+            target, measure: None, options, mask, store: false, local, picked: 0.0,
             gates: tone.map(|tone| ToneGates::new(tone, self.transfer)),
         };
         self.draw_content(raw, &mut paint)?;

@@ -1,3 +1,4 @@
+import {imageColorSpaces} from './image-color-spaces.mjs';
 import {fillPngSpaceSelect} from './cycles-limits.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './model-compatibility.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
@@ -87,6 +88,19 @@ let uvZoomTool=false,uvZoomDirection='in',uvPointerInside=false,uvZoomMode='fit'
 let savingImageStroke=false;
 let doc=null,jobs=[],selected=null,busy=false,polling=false,view='uv',textureKey='',selectedAsset=null,drag=null,transform='move';
 const projectWrites=new Map(),projectSaveErrors=new Map();
+const autoSaveKey='arachne-project-autosave-v1',autoSaveControl=$('project-autosave');
+const autoSaveIntervals=[...document.querySelectorAll('[data-autosave-minutes]')];
+const defaultAutoSave={enabled:true,minutes:5};
+function readAutoSave(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(autoSaveKey));
+    if(saved&&typeof saved.enabled==='boolean'&&autoSaveIntervals.some(button=>+button.dataset.autosaveMinutes===saved.minutes))
+      return saved;
+  }catch{}
+  return defaultAutoSave;
+}
+let autoSave=readAutoSave();
+let checkpoint=null,checkpointSaving=false,checkpointError='',nextAutoSave=0;
 let snapshotTag=null,projectGeneration=0,refreshSequence=0,appliedRefresh=0;
 let selection=new Set(),selectionAnchor=null,layerRename=null;
 let assetGridKey='';
@@ -242,25 +256,47 @@ function syncModelExportControl(){
   $('model-export').hidden=doc?.source.format!=='glb'&&!hasModelEdits;
   $('model-export').disabled=!hasModelEdits||busy||modelExporting||hasPendingProjectWrites();
 }
+function renderLastProjectSave(){
+  const time=$('project-last-save'),savedAt=doc&&checkpoint?.savedAt;
+  let label='—';
+  if(savedAt){
+    const date=new Date(savedAt),seconds=Math.max(0,Math.floor((Date.now()-date.getTime())/1000));
+    label=seconds<10?'刚刚保存':seconds<60?seconds+' 秒前':seconds<3600?Math.floor(seconds/60)+' 分钟前':
+      seconds<86400?Math.floor(seconds/3600)+' 小时前':Math.floor(seconds/86400)+' 天前';
+    if(time.dateTime!==savedAt){
+      time.dateTime=savedAt;
+      time.title='上次保存 · '+date.toLocaleString();
+    }
+  }else{
+    time.removeAttribute('datetime');
+    time.removeAttribute('title');
+  }
+  if(time.textContent!==label)time.textContent=label;
+}
 function renderProjectState(){
-  const name=$('project-name'),status=$('project-save-state');
-  name.textContent=doc?.name||'未打开工程';name.title=doc?.name||'';
+  const status=$('project-save-state');
   const strokes=areaSystem?.strokeSaveStatus()||[];
-  const pending=projectWrites.get(doc?.id)||strokes.some(item=>item.saving);
+  const pending=checkpointSaving||projectWrites.get(doc?.id)||strokes.some(item=>item.saving);
   const strokeError=strokes.find(item=>item.failure)?.failure.message;
   const layoutError=desktopWorkspace?.failure?.message||areaSystem?.areas.layoutSaveError?.message;
-  const projectError=projectSaveErrors.get(doc?.id),failure=strokeError||projectError||layoutError;
+  const projectError=projectSaveErrors.get(doc?.id)||checkpointError,failure=strokeError||projectError||layoutError;
   const failureLabel=strokeError?'笔触未保存':projectError?'工程保存失败':'布局未保存';
-  const state=!doc?'empty':pending?'saving':failure?'error':desktopWorkspace?.saving?'saving':'saved';
+  const dirty=!!doc&&doc.revision!==checkpoint?.revision;
+  const state=!doc?'empty':pending?'saving':failure?'error':desktopWorkspace?.saving?'saving':dirty?'draft':'saved';
   const label={empty:'',saving:pending?'正在保存…':'正在保存布局…',
-    error:failureLabel,saved:'已保存'}[state];
+    error:failureLabel,draft:'未保存到正式工程',saved:'已保存'}[state];
+  status.parentElement.toggleAttribute('data-dirty',dirty);
+  $('project-save-button').toggleAttribute('data-dirty',dirty);
   status.dataset.state=state;if(status.textContent!==label)status.textContent=label;
-  status.title=failure?failureLabel+'：'+failure:'工程修改自动保存在本机';
+  status.title=failure?failureLabel+'：'+failure:dirty?'修改已保留在恢复草稿中':'正式工程已保存';
+  $('project-save-button').disabled=$('save-workbench').disabled=!doc||checkpointSaving;
+  renderLastProjectSave();
   $('open-project-details').disabled=$('open-project-copy').disabled=!doc;
   $('open-image-file').disabled=!doc||busy;
   $('project-detail-name').textContent=doc?.name||'未打开工程';
   $('project-detail-id').textContent=doc?.id||'—';
-  $('project-detail-updated').textContent=doc?.updated?new Date(doc.updated).toLocaleString():'—';
+  $('project-detail-color').textContent=imageColorSpaces.find(([id])=>id===doc?.paint.workingColorSpace)?.[1]??'—';
+  $('project-detail-updated').textContent=checkpoint?.savedAt?new Date(checkpoint.savedAt).toLocaleString():'—';
   $('update-project-model').hidden=doc?.source.format!=='glb';
   syncModelExportControl();
 }
@@ -1857,12 +1893,19 @@ async function projects(){
   return (await api('/api/projects')).filter(project=>project.workflowType==='pbr_paint');
 }
 async function load(id,{initialLayer}={}){
-  if(hasPendingProjectWrites())throw Error('正在保存工程，请稍后再切换');
+  if(checkpointSaving||hasPendingProjectWrites())throw Error('正在保存工程，请稍后再切换');
   if(areaSystem?.strokeSaveStatus().some(item=>item.pending))throw Error('请先保存或放弃待保存的笔触，再切换工程');
   if(maskEditor.isOpen())throw Error('请先保存或取消当前蒙版');
   if(!/^[\w-]{1,100}$/.test(id))throw Object.assign(Error('工程 ID 无效'),{status:400});
-  const next=await api('/api/projects/'+encodeURIComponent(id));
+  const url='/api/projects/'+encodeURIComponent(id);
+  let next=await api(url);
   if(next.workflowType!=='pbr_paint')throw Error('请选择涂装工程');
+  if(!next.paint.workingColorSpace)next=await api(url+'/paint/working-color-space',{});
+  let snapshot,readError='';
+  try{snapshot=await api(url+'/paint/save-checkpoint');}
+  catch(error){readError=error.message;}
+  checkpoint=snapshot??{revision:next.revision,savedAt:next.updated};
+  checkpointError=readError;nextAutoSave=0;
   replaceProjection=null;
   modeler.close();
   uvSelection.clear();
@@ -1897,7 +1940,7 @@ async function load(id,{initialLayer}={}){
   }
 }
 function canOpenProjectDialog(){
-  if(hasPendingProjectWrites()||areaSystem?.strokeSaveStatus().some(item=>item.pending))return false;
+  if(checkpointSaving||hasPendingProjectWrites()||areaSystem?.strokeSaveStatus().some(item=>item.pending))return false;
   return !busy&&!hasActiveEdits()&&!document.querySelector('dialog[open]');
 }
 const projectDialog=$('project-dialog');
@@ -1998,8 +2041,8 @@ historyPanel=setupPaintHistory({trigger:$('open-history'),read:()=>doc,load:id=>
   },$('history-error')))});
 const newPaintDialog=$('new-paint-dialog'),importDialog=$('paint-import-dialog');
 setupProjectFiles({canOpen:canOpenProjectDialog,notice:message=>$('status').textContent=message,
-  create:(name,model,error,material,modelTemplate,preserveTextures,upAxis)=>run(async()=>{
-    const options=new URLSearchParams({name,...(material==null?{}:{material}),...(!preserveTextures?{textures:'blank'}:{})});
+  create:(name,model,error,material,modelTemplate,preserveTextures,upAxis,workingColorSpace)=>run(async()=>{
+    const options=new URLSearchParams({name,workingColorSpace,...(material==null?{}:{material}),...(!preserveTextures?{textures:'blank'}:{})});
     let project;
     if(model&&model.format!=='glb'){
       const files=new FormData();
@@ -2011,7 +2054,7 @@ setupProjectFiles({canOpen:canOpenProjectDialog,notice:message=>$('status').text
       project=await responseJson(await fetch('/api/projects/model-import?'+options,{
         method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:model.file
       }));
-    }else project=await api('/api/projects',{workflowType:'pbr_paint',name,modelTemplate});
+    }else project=await api('/api/projects',{workflowType:'pbr_paint',name,modelTemplate,workingColorSpace});
     await load(project.id,{initialLayer:model?project.paint.layers[0]?.id:undefined});
   },error),
   restore:(archive,error)=>run(async()=>{
@@ -3305,11 +3348,63 @@ areaSystem=setupPaintAreas({read:()=>doc,initial:workArea,restoreActive:preferen
 });
 // The native host asks before quitting; no project command or direct disk
 // access is exposed to it. Active edits and pending writes must finish first.
-async function saveWorkbench(){
-  await areaSystem?.retryStrokeSaves();
-  areaSystem?.areas.save();
-  if(desktopWorkspace?.failure)await desktopWorkspace.retry();
+function syncAutoSaveControls(){
+  autoSaveControl.checked=autoSave.enabled;
+  for(const button of autoSaveIntervals)button.setAttribute('aria-pressed',String(+button.dataset.autosaveMinutes===autoSave.minutes));
+  const menu=document.querySelector('.project-save-menu>summary');
+  const interval=autoSave.minutes+' 分钟';
+  $('project-autosave-interval').textContent=interval;
+  menu.title='自动保存间隔 · '+interval;
 }
+function setAutoSave(settings){
+  try{localStorage.setItem(autoSaveKey,JSON.stringify(settings));autoSave=settings;nextAutoSave=0;}
+  catch{$('status').textContent='无法保存自动保存设置，请检查浏览器存储空间';}
+  syncAutoSaveControls();
+}
+autoSaveControl.onchange=()=>setAutoSave({...autoSave,enabled:autoSaveControl.checked});
+for(const button of autoSaveIntervals)button.onclick=()=>setAutoSave({...autoSave,minutes:+button.dataset.autosaveMinutes});
+syncAutoSaveControls();
+window.addEventListener('storage',event=>{
+  if(event.key!==autoSaveKey)return;
+  autoSave=readAutoSave();nextAutoSave=0;syncAutoSaveControls();
+});
+
+const writingProject=()=>busy||savingImageStroke||hasPendingProjectWrites();
+async function saveWorkbench({automatic=false}={}){
+  if(!doc||checkpointSaving)return false;
+  const id=doc.id;
+  checkpointSaving=true;checkpointError='';renderProjectState();
+  try{
+    if(!automatic){
+      if(await areaSystem?.saveStrokes({retry:true})===false)return false;
+      const until=performance.now()+5000;
+      while(writingProject()&&performance.now()<until)await new Promise(resolve=>setTimeout(resolve,25));
+      if(writingProject()||hasActiveEdits())throw Error('请完成当前编辑后再保存工程');
+      if(areaSystem?.areas.save()===false)return false;
+      if(desktopWorkspace?.failure&&await desktopWorkspace.retry()===false)return false;
+      if(desktopWorkspace&&await desktopWorkspace.flush()===false)return false;
+    }
+    if(doc?.id!==id)return false;
+    checkpoint=await api(route()+'/save-checkpoint',{revision:doc.revision});
+    return true;
+  }catch(error){
+    checkpointError=error.message;
+    return false;
+  }finally{
+    checkpointSaving=false;
+    nextAutoSave=0;
+    renderProjectState();
+  }
+}
+setInterval(()=>{
+  renderLastProjectSave();
+  if(!doc||!autoSave.enabled||doc.revision===checkpoint?.revision){nextAutoSave=0;return;}
+  const now=Date.now();
+  nextAutoSave||=now+autoSave.minutes*60000;
+  if(now>=nextAutoSave&&!checkpointSaving&&!writingProject()&&!hasActiveEdits()&&!document.querySelector('dialog[open]')&&
+     !areaSystem?.strokeSaveStatus().some(item=>item.pending))
+    void saveWorkbench({automatic:true});
+},1000);
 Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({window,document,imageCommand:(action,focused)=>areaSystem?.imageCommand(action,focused),
   editorCommand:(action,focused)=>areaSystem?.editorCommand(action,focused),
   save:()=>void saveWorkbench(),flush:async()=>{
@@ -3317,18 +3412,18 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
   if(desktopWorkspace)return desktopWorkspace.flush();
 },status:()=>{
   const strokes=areaSystem?.strokeSaveStatus()||[];
-  if(busy||hasPendingProjectWrites())return {state:'saving'};
+  if(checkpointSaving||busy||hasPendingProjectWrites())return {state:'saving'};
   if(strokes.some(item=>item.saving))return {state:'saving'};
   if(strokes.some(item=>item.failure)||desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
-  if([...projectSaveErrors.values()].some(Boolean))return {state:'error'};
+  if(checkpointError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
   if(document.querySelector('dialog[open]:not(#task-monitor)')||hasActiveEdits())return {state:'editing'};
   if(jobs.some(job=>['queued','running'].includes(job.status)))return {state:'jobs'};
   return {state:'ready'};
 }})});
-$('save-workbench').onclick=()=>window.arachneNativeHost.command('save');
+$('save-workbench').onclick=$('project-save-button').onclick=()=>window.arachneNativeHost.command('save');
 window.addEventListener('beforeunload',event=>{
   const layoutSaved=areaSystem?.areas.save();
-  if(layoutSaved!==false&&!busy&&!hasPendingProjectWrites()&&!hasActiveEdits()&&!areaSystem?.strokeSaveStatus().some(item=>item.pending)&&
+  if(layoutSaved!==false&&!checkpointSaving&&!busy&&!hasPendingProjectWrites()&&!hasActiveEdits()&&!areaSystem?.strokeSaveStatus().some(item=>item.pending)&&
     !desktopWorkspace?.failure&&!desktopWorkspace?.saving)return;
   event.preventDefault();event.returnValue='';
 });

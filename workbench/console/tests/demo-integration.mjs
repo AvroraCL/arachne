@@ -813,7 +813,7 @@ try{
   ]});
   assert.deepEqual(await api(project(copySource.id)),copySource);
   await page.reload();
-  await page.locator('#project-name').filter({hasText:'独立绘制副本'}).waitFor();
+  await page.locator('#project-detail-name').filter({hasText:'独立绘制副本'}).waitFor({state:'attached'});
   await page.goto(base+'/?project='+copySource.id);
   assert.deepEqual(errors,[]);
   console.log('PASS separate Save As copy with source revision guard, byte-identical assets and independent edits');

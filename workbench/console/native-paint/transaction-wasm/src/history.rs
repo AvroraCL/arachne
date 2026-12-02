@@ -4,7 +4,7 @@ use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
-    recover, replace, save, sync_write, take_host_error, Failure, HostReader,
+    open_working_project, recover, replace, save, sync_write, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
@@ -64,6 +64,8 @@ type Document<'a> = IndexMap<String, &'a RawValue>;
 struct Options {
     layout: Layout,
     adjustments: Adjustments,
+    #[serde(default)]
+    draft: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -333,7 +335,7 @@ fn read_working() -> Result<Vec<u8>, WorkingError> {
         Failure::Invalid => WorkingError::Pending,
         Failure::Host => WorkingError::Write,
     })?;
-    let mut file = HostReader::open("project.json").map_err(|_| WorkingError::Write)?
+    let mut file = open_working_project("").map_err(|_| WorkingError::Write)?
         .ok_or(WorkingError::Missing)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|_| WorkingError::Write)?;
@@ -348,6 +350,7 @@ fn publish_revision(
     index: &Index,
     operation: BTreeMap<&str, &RawValue>,
     include_document: bool,
+    draft: bool,
 ) -> Option<Vec<u8>> {
     #[derive(Serialize)]
     struct Saved<'a> {
@@ -385,7 +388,7 @@ fn publish_revision(
     })
     .ok()?;
     history.push(b'\n');
-    match save(&history, &project) {
+    match save(&history, &project, draft) {
         Ok(_) => {}
         Err(Failure::Invalid) => return Some(br#"{"saveError":"pending"}"#.to_vec()),
         Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
@@ -440,7 +443,7 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
     let record = read_index_file()?;
     let history = read_index(&record)?;
     let index = append_index(history, before, after, &options)?;
-    publish_revision(&options.layout, document, &index, operation, false)
+    publish_revision(&options.layout, document, &index, operation, false, options.draft)
 }
 
 // The project's chosen space survives history travel. Keep the original
@@ -562,7 +565,9 @@ fn travel(bytes: &[u8]) -> Option<Vec<u8>> {
             let steps_raw = serde_json::value::to_raw_value(&steps).ok()?;
             let mut operation = BTreeMap::from([("summary", summary.as_ref())]);
             if steps > 1 { operation.insert("steps", &steps_raw); }
-            publish_revision(&options.layout, restored, &index, operation, true)
+            let draft = current.get("workflowType")
+                .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok()) == Some("pbr_paint");
+            publish_revision(&options.layout, restored, &index, operation, true, draft)
         })?;
     if result == b"null" {
         current.insert("source".into(), &source);

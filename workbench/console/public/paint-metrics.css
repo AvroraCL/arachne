@@ -25,7 +25,6 @@ body :is(input[type=number],output,.workspace-range-value){font-variant-numeric:
 .paint-menu-content{min-width:200px;padding:6px;gap:2px}
 .paint-menu-content :is(button,a,label){min-height:var(--paint-control-height);padding:5px 10px;font-size:var(--paint-font-ui);gap:20px}
 .paint-menu-content kbd{font-size:var(--paint-font-caption)}
-#project-name{font-size:var(--paint-font-ui)}
 #project-save-state{color:#aaa}
 .area-switch button{padding-inline:16px}
 .view-tools{gap:6px;padding:7px 10px}
@@ -144,5 +143,4 @@ body :is(input[type=number],output,.workspace-range-value){font-variant-numeric:
 @media(max-width:900px){
   #canvas-document-tab{max-width:100%}#canvas-document-channel{display:none}
   .paint-menubar{row-gap:5px;padding-block:4px}
-  .project-tools{margin-left:auto;gap:8px;padding-inline-start:8px}
 }

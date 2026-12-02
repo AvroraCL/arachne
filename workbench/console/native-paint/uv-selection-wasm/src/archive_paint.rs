@@ -178,6 +178,7 @@ pub(super) fn restore(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
         ("base", false),
         ("textFonts", true),
         ("imageDocuments", true),
+        ("workingColorSpace", true),
         ("baseChannels", false),
         ("layers", false),
         ("assets", false),

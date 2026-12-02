@@ -8,7 +8,8 @@ export function createImageEditorSelection(shared,{areaId,saved,onChange=()=>{}}
     if(!selection||shared.imageEditor||shared.imageContext)return false;
     const documents=shared.document?.paint?.imageDocuments,image=documents&&Object.hasOwn(documents,selection.documentId)?documents[selection.documentId]:null;
     if(!Array.isArray(image?.layers))return false;
-    if(!store.apply({action:'canPublishInitial',layers:image.layers.map(layer=>layer.id)}))return false;
+    const cleared=selection.layerId===null&&selection.layerIds?.length===0;
+    if(!cleared&&!store.apply({action:'canPublishInitial',layers:image.layers.map(layer=>layer.id)}))return false;
     shared.selectImage(selection,areaId);return true;
   }
   function ensure(){

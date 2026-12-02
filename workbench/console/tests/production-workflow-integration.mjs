@@ -174,7 +174,7 @@ try{
     await page.unrouteAll({behavior:'wait'});
   }
   await until(async()=>wearState(await readDoc()).maskStrokeOrder==='after','手绘覆盖效果');
-  await until(async()=>await page.locator('#project-save-state').textContent()==='已保存','材质参数已保存');
+  await until(async()=>await page.locator('#project-save-state').textContent()==='未保存到正式工程','材质参数已保存');
   assert.equal(await page.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
   console.log('PASS an in-flight material command blocks navigation, project switching and desktop quit until saved');
   const viewportBeforeError=await viewport().boundingBox();
@@ -258,7 +258,7 @@ try{
     const doc=await readDoc();return doc.revision===wearing.revision+2&&doc;
   },'保存中的笔触落盘后撤销');
   assert.deepEqual(wearState(afterQuickUndo),wearState(wearing));
-  await until(async()=>await page.locator('#project-save-state').textContent()==='已保存','撤销后的修订已保存');
+  await until(async()=>await page.locator('#project-save-state').textContent()==='未保存到正式工程','撤销后的修订已保存');
   console.log('PASS imported uncached GLB with original UV, chose 4K texture, composed mask effects and recovered two real 3D strokes without a duplicate');
 
   await page.locator('[data-area-mode=drawing]').click();

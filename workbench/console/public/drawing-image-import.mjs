@@ -1,5 +1,5 @@
 import {outputProfileMode} from './image-output-profile.mjs';
-import {fillWorkingSpaces} from './image-color-spaces.mjs';
+import {fillWorkingSpaces,fillProjectImageSpaces} from './image-color-spaces.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {clipboardImageLimit} from './image-clipboard.mjs';
 import {inspectDrawingImage,supportsDrawingImageSize} from './uv-selection-geometry.mjs';
@@ -62,18 +62,19 @@ export async function prepareDrawingImage(file,{preserveProfile=false}={}){
   }finally{decoded.dispose();}
 }
 
-export function chooseOpenImageSpace(file,signal){
+export function chooseOpenImageSpace(file,signal,workingSpace){
   const dialog=document.createElement('dialog');
   dialog.className='image-size-dialog image-profile-dialog';dialog.setAttribute('aria-label','打开图像');
   dialog.innerHTML=`<form><h3>打开图像</h3><p class="profile-source"></p>
     <label>源配置<select aria-label="打开图像的源配置"></select></label>
     <div class="profile-file" hidden><label>自定 ICC</label><button type="button" class="profile-choose-file">选择配置文件…</button><input type="file" accept=".icc,.icm" hidden></div>
-    <label>文档空间<select aria-label="打开图像的颜色空间"></select></label>
+    <label>${workingSpace?'导入用途':'文档空间'}<select aria-label="打开图像的颜色空间"></select></label>
     <p class="profile-source profile-open-note"></p>
     <footer><button type="button">取消</button><button class="primary" type="submit">打开</button></footer></form>`;
   dialog.querySelector('.profile-source').textContent=file.name;
   const select=dialog.querySelector('[aria-label=打开图像的颜色空间]'),note=dialog.querySelector('.profile-open-note');
-  fillWorkingSpaces(select);select.prepend(new Option('自动 · 读取源图像配置','auto'));select.value='auto';
+  if(workingSpace)fillProjectImageSpaces(select,workingSpace);
+  else{fillWorkingSpaces(select);select.prepend(new Option('自动 · 读取源图像配置','auto'));select.value='auto';}
   const source=dialog.querySelector('[aria-label=打开图像的源配置]'),fileRow=dialog.querySelector('.profile-file');
   const fileInput=fileRow.querySelector('input'),choose=fileRow.querySelector('button'),submit=dialog.querySelector('[type=submit]');
   fillWorkingSpaces(source,'auto',id=>id!=='linear');
@@ -88,7 +89,7 @@ export function chooseOpenImageSpace(file,signal){
       note.textContent='按指定源配置解释原图数值，然后转入文档空间。绘制层使用 8 位通道。';return;
     }
     note.textContent=select.value==='auto'?'识别到的配置会作为文档空间。其他彩色 ICC 转入 ProPhoto RGB，未标记的彩色图按 sRGB 打开。绘制层使用 8 位通道。':
-      '按源图像配置转换到所选空间，绘制层使用 8 位通道。';
+      (workingSpace?'按源图像配置转换到工程工作色彩空间，绘制层使用 8 位通道。':'按源图像配置转换到所选空间，绘制层使用 8 位通道。');
   }
   select.onchange=source.onchange=update;
   choose.onclick=()=>fileInput.click();

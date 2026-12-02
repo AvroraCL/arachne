@@ -543,6 +543,38 @@ image.save(sys.stdout.buffer,format='PNG')
   const pick=async(x,y,resolution)=>api(paint+'/image-layout-probe',{revision:doc.revision,documentId:'layout',layerIds:[],point:[x,y],resolution});
   assert.deepEqual(await pick(.57,.53),{hit:'ink'});
   assert.deepEqual(await pick(.12,.21),{hit:null});
+  const selectedRows=panel.locator('[data-image-layer-id]:is([data-selected],[data-active])');
+  const selectionBox=editor.locator('.document-layout-handles');
+  const blank=point([.12,.21]);
+  const emptyHit=page.waitForResponse(response=>response.url().endsWith('/image-layout-probe')&&
+    response.request().postDataJSON()?.point?.[0]<.15);
+  await page.keyboard.down('Shift');
+  try{await page.mouse.click(...blank);}finally{await page.keyboard.up('Shift');}
+  assert.deepEqual(await (await emptyHit).json(),{hit:null});
+  assert.equal(await selectedRows.count(),2);
+  await page.mouse.click(...blank);
+  await selectionBox.locator('xpath=self::*[@hidden]').waitFor({state:'attached',timeout:8000});
+  await selectedRows.first().waitFor({state:'detached',timeout:8000});
+  assert.equal(await selectedRows.count(),0);
+  await page.reload();
+  await select('logo').waitFor();
+  assert.equal(await selectedRows.count(),0);
+  const currentBox=await canvas.boundingBox(),stageBox=await editor.locator('.document-image-stage').boundingBox();
+  await page.mouse.click(currentBox.x+.23*currentBox.width,currentBox.y+.30*currentBox.height);
+  await row('logo').locator('xpath=self::*[@data-active]').waitFor();
+  assert.ok(currentBox.x-stageBox.x>4);
+  await page.mouse.click((currentBox.x+stageBox.x)/2,currentBox.y+currentBox.height/2);
+  await selectionBox.locator('xpath=self::*[@hidden]').waitFor({state:'attached',timeout:8000});
+  await selectedRows.first().waitFor({state:'detached',timeout:8000});
+  assert.equal(await selectedRows.count(),0);
+  assert.equal((await api(route)).revision,doc.revision);
+  console.log('PASS transparent canvas and outside margins clear layer selection, Shift preserves it, and reload keeps it cleared');
+  if(process.argv.includes('--selection-feedback')){
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  await select('logo').click();
+  await select('ink').click({modifiers:[modifier]});
   await select('group').click({modifiers:[modifier]});
   await select(text.layerId).click({modifiers:[modifier]});
   await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();

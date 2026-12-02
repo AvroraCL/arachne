@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {freezeOriginalBinding} from './paint-surface-bindings.mjs';
+import {checkedProjectColorSpace} from './public/image-color-spaces.mjs';
 
 const execute=promisify(execFile);
 
@@ -28,7 +29,8 @@ async function runGlbRegistration(command,config){
   }
 }
 
-export async function importModelProject(input,scratch,format,{name,preserveTextures,...options}){
+export async function importModelProject(input,scratch,format,{name,preserveTextures,workingColorSpace,...options}){
+  const working=checkedProjectColorSpace(workingColorSpace);
   const config=path.join(scratch,'import.json');
   atomic(config,{input,scratch,data:DATA,format,preserveTextures:!!preserveTextures,...options});
   const {stdout}=await execute(paintToolsExecutable(),['import-model-registration',config,'--owned'],{
@@ -37,6 +39,7 @@ export async function importModelProject(input,scratch,format,{name,preserveText
   const result=JSON.parse(stdout);
   if(result.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});
   const {folder,value:doc}=result;
+  if(working)doc.paint.workingColorSpace=working;
   const paintAssetsSource=preserveTextures?path.join(scratch,'paint-maps'):undefined;
   return publishWithRegistration(folder,()=>forkProject(doc.id,doc,name,{paintAssetsSource}));
 }

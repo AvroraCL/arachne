@@ -1,4 +1,4 @@
-import {imageColorSpaces} from './image-color-spaces.mjs';
+import {imageColorSpaces,checkedProjectColorSpace} from './image-color-spaces.mjs';
 export {imageColorSpaces};
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
@@ -115,6 +115,7 @@ function embedLayer(paint,documents,doc,layer,o){
   const layers=doc.layers,root={...layers[plan.root],...plan.rootPatch};
   for(const key of plan.rootClear)delete root[key];
   plan.source.layers=[root,...plan.members.map(index=>layers[index])];
+  if(doc.compositionColorSpace)plan.source.compositionColorSpace=doc.compositionColorSpace;
   paint.imageDocuments={...documents,[o.newDocumentId]:plan.source};
   doc.layers=plan.order.map(index=>index===null?plan.instance:layers[index]);
 }
@@ -145,6 +146,8 @@ function validateDrawingMetadata(paint,documents){
   const headers=Object.fromEntries(Object.entries(documents).map(([key,doc])=>{
     if(!record(doc))return [key,doc];
     const {layers,selections,...header}=doc;
+    if(header.compositionColorSpace!==undefined&&!paint.workingColorSpace)
+      throw Error('旧图像的合成空间需要工程工作色彩空间');
     return [key,{...header,layers:Array.isArray(layers)?layers.map(layerHeader):layers,
       selections:Array.isArray(selections)?selections.map(selectionHeader):selections}];
   }));
@@ -182,8 +185,11 @@ function validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform){
 export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,unpackStrokeBlock,checkPending=true}){
   const documents=paint.imageDocuments??{};
   if(!record(documents)||Object.keys(documents).length>imageDocumentLimit)throw Error('工程最多包含 16 个图像文档');
+  const working=checkedProjectColorSpace(paint.workingColorSpace);
   embeddedDependencies(documents,Object.values(documents).flatMap(doc=>Array.isArray(doc?.layers)?doc.layers:[]));
   validateDrawingMetadata(paint,documents);
+  if(working&&Object.values(documents).some(doc=>doc.colorSpace!==working&&doc.colorSpace!=='linear'))
+    throw Error('彩色文档必须使用工程工作色彩空间');
   const strokeLayers=[],geometry=[],storage=[];
   for(const doc of Object.values(documents)){
     for(const layer of doc.layers){
@@ -268,7 +274,7 @@ export function imageDocumentOperation(paint,o){
   if(!exact(o,['op','action','documentId','newDocumentId','layerId','layerIds','copyIds','parentId','anchorId','placement','sourceLayerId','reveal','copy','clipped','patch','kind','target','stroke','transform','transforms','rect',...uvShapeFields,'index','channel','materialLayerId','newLayerId'])||!id(o.documentId))throw Error('图像文档命令无效');
   const documents=paint.imageDocuments??={},doc=Object.hasOwn(documents,o.documentId)?documents[o.documentId]:null;
   const {action,documentId,newDocumentId,newLayerId,patch}=o;
-  const request=()=>({action,documentId,patch,document:doc&&documentFields(doc)});
+  const request=()=>({action,documentId,patch,document:doc&&documentFields(doc),workingColorSpace:paint.workingColorSpace});
   if(action==='create'){
     const created=editImageDocument(request());
     paint.imageDocuments={...documents,[documentId]:created};return;

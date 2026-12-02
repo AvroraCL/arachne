@@ -3,7 +3,7 @@ import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayout
 import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,mapLayoutPoints} from './uv-selection-geometry.mjs';
 import {editingSide} from './image-document-size.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
-import {createContextActions,chromeButton} from './area-chrome.mjs';
+import {createContextActions} from './area-chrome.mjs';
 
 const alignments=[
   ['startX','左对齐'],['centerX','水平居中对齐'],['endX','右对齐'],
@@ -29,12 +29,13 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   box.append(outline,arm,...handles);overlay.append(guides,box);stage.append(overlay);
 
   const snap=element('input');snap.type='checkbox';snap.checked=settings.snap!==false;
-  const snapLabel=element('label');snapLabel.textContent='吸附';snapLabel.append(snap);
+  const snapLabel=element('label','document-move-snap');snapLabel.append(snap,'吸附');
   snap.setAttribute('aria-label','吸附参考线');
   const transformButton=button('联合变换',()=>startTransform());
   const arrangeButton=button('对齐与分布',openAlign);
-  const guideButton=chromeButton(button('参考线',openGuides),'grid','参考线');
-  const count=element('span','document-sample-status');
+  const guideButton=button('参考线',openGuides);
+  const guideOptions=element('div','document-move-group'),layerActions=element('div','document-move-group');
+  const count=element('span','document-move-status');
   const transformOptions=element('div','editor-toolbar document-layout-options');
   const values={};
   for(const [key,label,step,suffix] of [['x','水平位移',1,' px'],['y','垂直位移',1,' px'],['scale','等比缩放',.1,'%'],['angle','旋转',.1,'°']]){
@@ -58,7 +59,11 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   transformOptions.append(button('应用',apply),button('取消',()=>cancel()));
   const arrangeMenu=createContextActions('对齐与分布',onError);
   const guideMenu=createContextActions('参考线操作',onError);
-  options.append(count,snapLabel,transformButton,arrangeButton,guideButton);
+  arrangeMenu.bindTrigger(arrangeButton);
+  guideMenu.bindTrigger(guideButton);
+  guideOptions.append(snapLabel,guideButton);
+  layerActions.append(transformButton,arrangeButton);
+  options.append(guideOptions,layerActions,count);
   parameters.append(options,transformOptions);
 
   let active=false,gesture=null,draft=null,pick=null,boundsRequest=null,inputSequence=0;
@@ -152,13 +157,17 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     measure(state);
     let roots=[],reason='';
     if(!state.enabled)reason=state.reason;
-    else try{({roots}=plan(state));}
+    else if(state.ids.length)try{({roots}=plan(state));}
     catch(error){reason=error.message;}
     const items=selectedBounds(state,roots);
     const bounds=draft?.bounds??unionImageBounds(items.map(item=>item.bounds));
     const ready=!!bounds&&items.length===roots.length&&!reason;
-    count.textContent=reason||(state.mask?'拖动移动蒙版':boundsRequest&&!ready?'正在读取图层边界…':
-      measurementError&&!ready?measurementError:state.ids.length?state.ids.length+' 层已选':'单击画布选择图层');
+    const status=reason||(!state.ids.length?'单击画布选择图层':state.mask?'拖动移动蒙版':
+      boundsRequest&&!ready?'正在读取图层边界…':measurementError&&!ready?measurementError:
+      state.ids.length>1?state.ids.length+' 层已选':'');
+    count.textContent=count.title=status;
+    count.hidden=!status;
+    layerActions.hidden=!state.ids.length;
     transformButton.textContent=state.mask?'变换蒙版':'联合变换';
     transformButton.disabled=!ready;transformButton.title=reason;
     snapLabel.hidden=arrangeButton.hidden=!!state.mask;
@@ -300,18 +309,20 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const resolution=width>=1024?1024:width>=512?512:256;
     return probe(state,{point,resolution},controller).then(({hit})=>hit).catch(error=>{
       if(!controller.signal.aborted&&current(state))onError(error);
-      return null;
     });
   }
+  const outsideImage=at=>at.some(n=>n<0||n>1);
   stage.addEventListener('pointerdown',event=>{
     const state=context();
     if(!active||!state.enabled||event.button!==0||gesture||state.space||event.target.closest('button,input,.document-save-recovery'))return;
     const at=point(event),handle=event.target.dataset.layoutHandle;
-    if(!draft&&at.some(n=>n<0||n>1))return;
+    const outside=outsideImage(at),extend=event.shiftKey||event.metaKey||event.ctrlKey;
+    if(!draft&&outside&&(extend||!state.ids.length&&!clicks.length))return;
     event.preventDefault();event.stopImmediatePropagation();stage.focus({preventScroll:true});
     pick?.abort();pick=null;
     if(draft){capture(event,handle==='rotate'?'rotate':handle?'scale':'move',draft,'transform');return;}
-    capture(event,'move',null,event.shiftKey||event.metaKey||event.ctrlKey?'extend':'replace');
+    capture(event,'move',null,extend?'extend':'replace');
+    if(outside){gesture.hit=Promise.resolve(null);return;}
     // In an existing selection, preserve the whole set for a drag. Outside it,
     // resolve the hit on pointer-down so an unselected layer can be dragged.
     const items=state.ids.length?selectedBounds(state,planIfAvailable(state)):[];
@@ -375,7 +386,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(pick===controller)pick=null;
     const extend=g.operation==='extend';
     if(!extend)clearClicks();
-    clicks.push({controller,result:g.hit??probeHit(g.state,at,controller),extend,selection:selectionKey(context())});
+    const result=outsideImage(at)?null:g.hit??probeHit(g.state,at,controller);
+    clicks.push({controller,result,extend,selection:selectionKey(context())});
     if(!drainingClicks)void applyClicks();
   }
   async function applyClicks(){
@@ -386,7 +398,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
         if(clicks[0]!==click)continue;
         if(!active||click.selection!==selectionKey(context())){clearClicks();break;}
         clicks.shift();
-        if(!hit)continue;
+        if(hit===undefined||hit===null&&click.extend)continue;
         // Network replies can arrive out of order. Apply each modifier to the
         // selection produced by the preceding click.
         applyingClick=true;
@@ -423,7 +435,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       return;
     }
     if(g.continued)preview(null);
-    if(!g.state.mask&&at.every(n=>n>=0&&n<=1))enqueueClick(g,at);
+    if(!g.state.mask||outsideImage(at))enqueueClick(g,at);
   },{capture:true,signal});
   for(const name of ['pointercancel','lostpointercapture'])stage.addEventListener(name,event=>{
     if(gesture?.pointer===event.pointerId)cancel();

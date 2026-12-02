@@ -10,6 +10,7 @@ import {paintToolsPath} from '../paint-tools.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
+import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
 import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintBakeFingerprint,paintInput} from '../paint.mjs';
 import {surfaceWorkerFingerprint} from '../project-model.mjs';
 import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defaultMaterialGraph} from '../public/material-graph.mjs';
@@ -20,6 +21,7 @@ import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from 
 import {createCanvasTextDraft,createCurveSession,createGradientDraft,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
+import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough,prepareImageSelection} from '../public/image-layer-tree.mjs';
 
 test('image selection resolves the clipped base, masked ancestors and raw edge pixels',()=>{
@@ -1146,6 +1148,46 @@ test('named selections and paths keep their payloads through replacement and del
  edit(paint,'deletePath',{patch:{id:other.id}});
  assert.ok(!('paths' in doc)&&!('selections' in doc));
  assert.throws(()=>edit(paint,'deletePath',{patch:{id:path.id}}),/路径不存在/);
+});
+
+test('project working space is inherited, with raw data kept separate',()=>{
+ const paint={...defaults(),workingColorSpace:'display-p3'};
+ edit(paint,'create');
+ assert.equal(paint.imageDocuments.doc.colorSpace,'display-p3');
+ assert.throws(()=>edit(paint,'create',{documentId:'other',patch:{colorSpace:'srgb'}}),/工程工作色彩空间/);
+ assert.throws(()=>edit(paint,'update',{patch:{colorSpace:'linear'}}),/由工程设定/);
+ assert.throws(()=>edit(paint,'linkedColorCopy',{newDocumentId:'proof',newLayerId:'proof-ink',patch:{colorSpace:'srgb'}}),/导出时/);
+ edit(paint,'create',{documentId:'raw',patch:{colorSpace:'linear'}});
+ edit(paint,'duplicate',{newDocumentId:'copy'});
+ const restored=restoreArchivedPaint(paint);
+ assert.equal(restored.workingColorSpace,'display-p3');
+ assert.deepEqual(Object.values(restored.imageDocuments).map(doc=>doc.colorSpace),['display-p3','linear','display-p3']);
+});
+
+test('legacy project conversion preserves layered previews and truly exports in the shared profile',async t=>{
+ if(!existsSync(paintToolsPath()))return t.skip('Rust drawing tool is unavailable');
+ const paint=defaults();
+ edit(paint,'create',{patch:{width:32,height:16}});
+ edit(paint,'addLayer',{layerId:'ink',kind:'shape',patch:{shape:{kind:'rectangle',width:32,height:16,fill:'#ba4477',stroke:null,strokeWidth:0,cornerRadius:0}}});
+ edit(paint,'addLayer',{layerId:'inverse',kind:'adjustment',patch:{adjustment:{type:'invert'}}});
+ edit(paint,'linkedColorCopy',{newDocumentId:'proof',newLayerId:'proof-ink',patch:{colorSpace:'display-p3'}});
+ edit(paint,'create',{documentId:'raw',patch:{colorSpace:'linear'}});
+ const project={id:'legacy-colors',revision:3,paint};
+ const preview=()=>livePaint(imageDocumentInput(project,{revision:3,documentId:'doc',resolution:256}));
+ const exported=async outputSpace=>livePaint(await imageExportInput(project,{revision:3,documentId:'doc',outputSpace}));
+ t.after(stopLivePaint);
+ const prior=await preview(),priorSrgb=await exported(),converted=await exported('display-p3');
+ assert.notDeepEqual(priorSrgb,converted);
+ unifyProjectImageColors(paint);
+ assert.deepEqual(Object.values(paint.imageDocuments).map(({colorSpace,compositionColorSpace})=>[colorSpace,compositionColorSpace]),
+   [['display-p3','srgb'],['display-p3',undefined],['linear',undefined]]);
+ assert.deepEqual(await preview(),prior);
+ assert.deepEqual(await exported('srgb'),priorSrgb);
+ assert.deepEqual(await exported(),converted);
+ edit(paint,'embedLayer',{layerId:'ink',newDocumentId:'source'});
+ assert.equal(paint.imageDocuments.source.compositionColorSpace,'srgb');
+ const restored=restoreArchivedPaint(paint);
+ assert.deepEqual(restored.imageDocuments,paint.imageDocuments);
 });
 
 test('linked profile copies keep cropped source documents editable and protected',()=>{

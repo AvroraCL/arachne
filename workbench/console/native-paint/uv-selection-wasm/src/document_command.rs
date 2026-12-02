@@ -28,6 +28,7 @@ struct Request {
     documents: Vec<(String, String)>,
     document_references: Vec<String>,
     material_references: Vec<String>,
+    working_color_space: Option<String>,
     layer: Value,
     layers: Value,
 }
@@ -100,9 +101,14 @@ fn create(request: &Request) -> Result<Value, &'static str> {
     }
     let mut document = json!({
         "name": "未命名图像", "width": GRID as u32, "height": GRID as u32,
-        "colorSpace": "srgb", "layers": []
+        "colorSpace": request.working_color_space.as_deref().unwrap_or("srgb"), "layers": []
     });
     document.as_object_mut().unwrap().extend(patch);
+    if request.working_color_space.as_ref().is_some_and(|working| {
+        document["colorSpace"] != working.as_str() && document["colorSpace"] != "linear"
+    }) {
+        return Err("彩色文档必须使用工程工作色彩空间");
+    }
     Ok(document)
 }
 
@@ -176,6 +182,9 @@ fn copy(request: &Request) -> Result<Value, &'static str> {
     };
     if request.action == "duplicate" {
         return Ok(json!({"name": unique_copy(name, &mut names)}));
+    }
+    if request.working_color_space.is_some() {
+        return Err("请在导出时选择目标色彩空间");
     }
     const INVALID: &str = "请选择与原稿不同的颜色空间";
     object(&request.patch, &["colorSpace"], INVALID)?;
@@ -374,7 +383,13 @@ fn edit(request: Request) -> Result<Value, &'static str> {
     }
     match request.action.as_str() {
         "update" => {
-            object(&request.patch, &["name", "colorSpace"], "图像文档参数无效").map(Value::Object)
+            let patch = object(&request.patch, &["name", "colorSpace"], "图像文档参数无效")?;
+            if request.working_color_space.is_some()
+                && patch.get("colorSpace").is_some_and(|space| *space != request.document["colorSpace"])
+            {
+                return Err("此文档的色彩空间由工程设定");
+            }
+            Ok(Value::Object(patch))
         }
         "resizeCanvas" | "cropCanvas" | "resizeImage" => resize(&request),
         "duplicate" | "linkedColorCopy" => copy(&request),

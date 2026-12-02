@@ -362,7 +362,15 @@ export function setupPaintAreas(hooks){
     imageActivate(){hooks.activateImage();syncWorkspaceButtons();},
     isEditing:()=>hooks.imageEditing()||areas.editors().some(editor=>editor.isEditing?.()),
     strokeSaveStatus:()=>[materialStrokes.status(),...areas.editors().flatMap(editor=>editor.strokeSaveStatus?[editor.strokeSaveStatus()]:[])],
-    async retryStrokeSaves(){if(materialStrokes.status().failure)await materialStrokes.retrySave();for(const editor of areas.editors())if(editor.strokeSaveStatus?.().failure)await editor.retryStrokeSave();},
+    async saveStrokes({retry}){
+      if(materialStrokes.size&&!await (retry&&materialStrokes.status().failure?materialStrokes.retrySave():materialStrokes.flush()))
+        return false;
+      for(const editor of areas.editors()){
+        const state=editor.strokeSaveStatus?.();
+        if(state?.pending&&!await (retry&&state.failure?editor.retryStrokeSave():editor.flushStrokeSave()))return false;
+      }
+      return true;
+    },
     deliveryViewport:()=>targetViewport()?.viewport,
     showRenderCamera:(camera,followProject=true)=>targetViewport()?.showRenderCamera(camera,followProject)??false,
     drawRenderRegion:camera=>targetViewport()?.drawRenderRegion(camera)??false,

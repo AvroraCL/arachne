@@ -31,6 +31,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "renderRegion",
     "renderVisibility",
     "imageDocuments",
+    "workingColorSpace",
     "baseChannels",
     "layers",
     "assets",

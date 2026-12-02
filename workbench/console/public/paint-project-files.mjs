@@ -1,5 +1,6 @@
 import {syncSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
+import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {inspectGltf,inspectObj} from './uv-selection-geometry.mjs';
 
 const defaultProjectName='示例模型 · PBR 涂装';
@@ -22,12 +23,21 @@ async function checkArchive(file){
 }
 
 const modelExtension=/\.(glb|gltf|obj|svg)$/i;
+const imageSidecars='.png,.jpg,.jpeg,.webp';
+const modelPickers={
+  glb:{label:'GLB',accept:'.glb',multiple:false},
+  gltf:{label:'glTF',accept:'.gltf,.bin,'+imageSidecars,multiple:true},
+  obj:{label:'OBJ',accept:'.obj,.mtl,'+imageSidecars,multiple:true},
+  svg:{label:'SVG',accept:'.svg',multiple:false}
+};
 const fileNameKey=name=>name.normalize('NFC').toLowerCase();
 
-async function checkModel(files){
+async function checkModel(files,selectedFormat){
   const models=files.filter(file=>modelExtension.test(file.name));
   if(models.length!==1)throw Error('请选择一个 GLB、glTF、OBJ 模型或 SVG 轮廓');
   const [file]=models;
+  if(selectedFormat&&!file.name.toLowerCase().endsWith('.'+selectedFormat))
+    throw Error('请选择 '+modelPickers[selectedFormat].label+' 文件');
   if(/\.svg$/i.test(file.name)){
     if(files.length!==1)throw Error('SVG 轮廓请单独选择');
     const {readProfiles}=await import('./profile-model.mjs');
@@ -152,6 +162,9 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
 export function setupProjectFiles({canOpen,create,restore,notice}){
   const byId=id=>document.getElementById(id);
   const name=byId('new-paint-name'),material=byId('new-paint-material'),sourceTextures=byId('new-paint-source-textures');
+  const workingSpace=byId('new-paint-working-space');
+  fillWorkingSpaces(workingSpace,'srgb',space=>space!=='linear');
+  syncSelectMenu(workingSpace);
   const template=byId('new-paint-template'),templateRow=template.closest('label'),materialRow=material.closest('label');
   const upAxis=byId('new-paint-up-axis'),upAxisRow=upAxis.closest('label'),modelHint=byId('new-paint-sidecar-hint');
   template.replaceChildren(new Option('示例模型','demo'),...Object.entries(modelTemplates).map(([id,title])=>new Option(title,id)));
@@ -219,12 +232,15 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
     return template.value==='demo'?defaultProjectName:modelTemplates[template.value]+' · PBR 涂装';
   }
   template.onchange=()=>suggest(templateName());
+  const modelInput=byId('new-paint-model'),defaultModelAccept=modelInput.accept;
+  let modelFormat;
   const newDialog=fileDialog({
-    dialog:byId('new-paint-dialog'),input:byId('new-paint-model'),drop:byId('new-paint-model-drop'),
+    dialog:byId('new-paint-dialog'),input:modelInput,drop:byId('new-paint-model-drop'),
     label:byId('new-paint-model-label'),size:byId('new-paint-model-size'),
     choose:byId('choose-new-paint-model'),clear:byId('clear-new-paint-model'),
     close:byId('new-paint-close'),submit:byId('new-paint-submit'),error:byId('new-paint-error'),
-    check:checkModel,defaultLabel:'导入自有模型',defaultHint:'拖入 GLB、glTF、OBJ 或 SVG 轮廓',optional:true,
+    check:files=>checkModel(files,modelFormat),
+    defaultLabel:'导入自有模型',defaultHint:'拖入 GLB、glTF、OBJ 或 SVG 轮廓',optional:true,
     onFile(model){
       clearProfile();
       profile=model?.format==='svg'?model:null;
@@ -257,20 +273,20 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
       if(!value){error.textContent='请输入工程名称';name.focus();return false;}
       const chosen=model&&material.value!==''?material.value:null;
       const modelTemplate=!model&&template.value!=='demo'?template.value:undefined;
-      name.disabled=material.disabled=template.disabled=sourceTextures.disabled=upAxis.disabled=true;
-      syncSelectMenu(material);syncSelectMenu(template);syncSelectMenu(upAxis);
+      name.disabled=material.disabled=template.disabled=sourceTextures.disabled=upAxis.disabled=workingSpace.disabled=true;
+      syncSelectMenu(material);syncSelectMenu(template);syncSelectMenu(upAxis);syncSelectMenu(workingSpace);
       profileOptions.disabled=true;
       try{
         if(profile){
           const {profileFile}=await import('./profile-model.mjs');
           model={format:'glb',file:await profileFile(profile.parts,profile.file.name)};
         }
-        return await create(value,model,error,chosen,modelTemplate,sourceTextures.checked,upAxis.value);
+        return await create(value,model,error,chosen,modelTemplate,sourceTextures.checked,upAxis.value,workingSpace.value);
       }catch(failure){error.textContent=failure.message;return false;}
       finally{
         profileOptions.disabled=false;
-        name.disabled=material.disabled=template.disabled=sourceTextures.disabled=upAxis.disabled=false;
-        syncSelectMenu(material);syncSelectMenu(template);syncSelectMenu(upAxis);
+        name.disabled=material.disabled=template.disabled=sourceTextures.disabled=upAxis.disabled=workingSpace.disabled=false;
+        syncSelectMenu(material);syncSelectMenu(template);syncSelectMenu(upAxis);syncSelectMenu(workingSpace);
       }
     }
   });
@@ -287,18 +303,25 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
     defaultLabel:'拖入涂装 ZIP',defaultHint:'工程副本或交付包',commit:(archive,error)=>restore(archive.file,error)
   });
 
-  function show(which,files){
+  function show(which,files,format){
     if(!canOpen())return;
     const menu=document.querySelector('.paint-menu[open]');
     if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
     if(which==='model'){
       template.value='demo';syncSelectMenu(template);
       name.value=suggested=defaultProjectName;
+      modelFormat=format;
+      const picker=modelPickers[format];
+      modelInput.accept=picker?.accept??defaultModelAccept;
+      modelInput.multiple=picker?.multiple??true;
       newDialog(files);name.select();
+      if(picker)modelInput.click();
     }else importDialog(files);
   }
 
   byId('new').onclick=()=>show('model');
+  for(const button of byId('file-import-options').querySelectorAll('[data-model-format]'))
+    button.onclick=()=>show('model',undefined,button.dataset.modelFormat);
   byId('open-paint-import').onclick=()=>show('zip');
   const welcome=byId('empty'),error=byId('welcome-error'),workspace=byId('workspace');
   const importType=files=>files.some(file=>modelExtension.test(file.name))?'model':

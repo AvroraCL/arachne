@@ -19,7 +19,7 @@ export function createNativeWorkbench({window,document,status,flush,imageCommand
       if(modal)return false;
       if(text)focused.blur();
       save?.();
-      return true; // Project writes are automatic; blur commits an active field.
+      return true;
     }
     if(name==='undo'||name==='redo'){
       if(text)return document.execCommand(name);

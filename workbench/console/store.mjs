@@ -2,6 +2,8 @@ import {dataDirectory} from './release-paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {unifyProjectImageColors} from './public/image-color-spaces.mjs';
+import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,readProjectRevision,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
@@ -18,9 +20,30 @@ export function projectDir(id){
   return path.join(projects,id);
 }
 const projectFile=id=>path.join(projectDir(id),'project.json');
+const draftFile=id=>path.join(projectDir(id),'project-draft.json');
+const usesRecoveryDraft=doc=>doc.workflowType==='pbr_paint';
+
+export function readProjectCheckpoint(id){
+  const file=projectFile(id);
+  const saved=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(saved.id!==id||!Number.isSafeInteger(saved.revision))throw Error('正式工程记录无效');
+  const savedAt=Number.isFinite(Date.parse(saved.updated))?saved.updated:fs.statSync(file).mtime.toISOString();
+  return {savedAt,revision:saved.revision};
+}
+
+export function saveProjectCheckpoint(doc){
+  const savedAt=new Date().toISOString();
+  const saved={...doc,updated:savedAt,source:portableSource(doc.source)};
+  callProjectStorage(projectDir(doc.id),'publish-formal',saved);
+  // A crash before cleanup leaves the same authored revision in both files.
+  try{fs.rmSync(draftFile(doc.id),{force:true});}
+  catch(error){console.warn('工程已保存，无法清理恢复草稿',error.code);}
+  return {savedAt,revision:doc.revision};
+}
 export function projectFileVersion(id){
   recoverProjectTransaction(projectDir(id));
-  const stat=fs.statSync(projectFile(id),{bigint:true,throwIfNoEntry:false});
+  const options={bigint:true,throwIfNoEntry:false};
+  const stat=fs.statSync(draftFile(id),options)??fs.statSync(projectFile(id),options);
   return stat?.isFile()?`${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`:null;
 }
 export function read(id){
@@ -45,10 +68,19 @@ export function commitCurrent(before,expected,mutator,summary){
   if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(structuredClone(before));
   const folder=projectDir(before.id),updated=new Date().toISOString();
-  const saved=commitProjectRevision(folder,expected,next,updated,{summary});
+  const saved=commitProjectRevision(folder,expected,next,updated,{summary},usesRecoveryDraft(before));
   next.revision=saved.revision;next.updated=updated;
   finishRevision(saved);
   return next;
+}
+export function upgradeProjectImageColors(id){
+  const doc=read(id);
+  if(doc.workflowType!=='pbr_paint')throw Error('请选择涂装工程');
+  if(doc.paint.workingColorSpace!==undefined)return doc;
+  unifyProjectImageColors(doc.paint);
+  // This format upgrade preserves the authored revision and both history stacks.
+  replaceJsonFile(draftFile(id),{...doc,source:portableSource(doc.source)});
+  return doc;
 }
 export function projectHistory(id,current=read(id)){return listProjectHistory(projectDir(id),current);}
 export function travel(id,expected,direction,steps=1){

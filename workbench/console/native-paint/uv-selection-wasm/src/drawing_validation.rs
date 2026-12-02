@@ -333,6 +333,7 @@ fn validate(input: Input) -> Result<(), String> {
                     "height",
                     "frame",
                     "colorSpace",
+                    "compositionColorSpace",
                     "layers",
                     "selections",
                     "paths",
@@ -346,6 +347,10 @@ fn validate(input: Input) -> Result<(), String> {
             || !doc["colorSpace"]
                 .as_str()
                 .is_some_and(|space| working_space_label(space).is_some())
+            || doc.get("compositionColorSpace").is_some_and(|source| {
+                doc["colorSpace"] == "linear" || source == &doc["colorSpace"] ||
+                    !source.as_str().is_some_and(|space| space != "linear" && working_space_label(space).is_some())
+            })
         {
             return Err(INVALID.into());
         }

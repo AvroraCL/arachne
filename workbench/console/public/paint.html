@@ -32,16 +32,27 @@
   <nav class="app-menus" aria-label="应用菜单">
     <details class="paint-menu" name="paint-menubar-menu"><summary>文件</summary><div class="paint-menu-content">
       <button id="new" type="button">新建工程</button>
-      <button id="open-image-file" type="button" aria-haspopup="dialog" disabled>打开图像…</button>
-      <button id="open-projects" type="button" aria-haspopup="dialog">打开工程…</button>
+      <button id="open-projects" type="button" aria-haspopup="dialog">打开工程</button>
       <button id="save-workbench" type="button">保存工程 <kbd data-shortcut="Mod+S" aria-hidden="true">⌘ / Ctrl + S</kbd></button>
-      <button id="open-paint-import" type="button" aria-haspopup="dialog">打开涂装 ZIP…</button>
-      <button id="update-project-model" type="button" hidden>更新工程模型…</button>
+      <button id="open-paint-import" type="button" aria-haspopup="dialog">打开涂装 ZIP</button>
+      <button id="update-project-model" type="button" hidden>更新工程模型</button>
       <input id="updated-glb-file" type="file" accept=".glb,model/gltf-binary" hidden>
-      <button id="open-project-copy" type="button" aria-haspopup="dialog" disabled>另存为工程…</button>
-      <button id="open-project-details" type="button" aria-haspopup="dialog">工程详情…</button>
+      <button id="open-project-copy" type="button" aria-haspopup="dialog" disabled>另存为工程</button>
+      <button id="open-project-details" type="button" aria-haspopup="dialog">工程详情</button>
       <hr>
-      <button id="open-delivery" type="button" aria-haspopup="dialog" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V3m-3 3 3-3 3 3M4 11v5h12v-5"/></svg><span>导出…</span></button>
+      <div class="paint-menu-branch">
+        <button id="file-import-trigger" type="button" aria-haspopup="menu" aria-controls="file-import-options" aria-expanded="false" title="导入模型并新建工程">
+          <svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m-3-3 3 3 3-3M4 11v5h12v-5"/></svg><span>导入模型</span>
+        </button>
+        <div id="file-import-options" class="paint-menu-content" role="menu" aria-labelledby="file-import-trigger" hidden>
+          <button id="import-model-glb" data-model-format="glb" type="button" role="menuitem" aria-haspopup="dialog">GLB…</button>
+          <button id="import-model-gltf" data-model-format="gltf" type="button" role="menuitem" aria-haspopup="dialog">glTF…</button>
+          <button id="import-model-obj" data-model-format="obj" type="button" role="menuitem" aria-haspopup="dialog">OBJ…</button>
+          <button id="import-model-svg" data-model-format="svg" type="button" role="menuitem" aria-haspopup="dialog">SVG 轮廓…</button>
+        </div>
+      </div>
+      <button id="open-image-file" type="button" aria-haspopup="dialog" title="将图片导入为图像文档" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="m3 14 4-4 3 3 2-2 5 4"/><circle cx="12.5" cy="8" r="1"/></svg><span>导入图像</span></button>
+      <button id="open-delivery" type="button" aria-haspopup="dialog" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V3m-3 3 3-3 3 3M4 11v5h12v-5"/></svg><span>导出</span></button>
       <button id="model-export" type="button" title="导出当前建模修订、原 UV 和源材质" hidden disabled>导出源材质 GLB</button>
       <button id="create-paint-backup" type="button" disabled>生成工程副本</button>
       <a id="download-paint-backup" hidden>下载工程副本</a>
@@ -51,20 +62,20 @@
     <details class="paint-menu" name="paint-menubar-menu"><summary>编辑</summary><div class="paint-menu-content">
       <button id="undo" type="button">撤销 <kbd data-shortcut="Mod+Z" aria-hidden="true">⌘Z</kbd></button>
       <button id="redo" type="button">重做 <kbd data-shortcut="Mod+Shift+Z" aria-hidden="true">⇧⌘Z</kbd></button>
-      <button id="open-history" type="button">历史记录…</button>
+      <button id="open-history" type="button">历史记录</button>
       <button id="cut-image-selection" type="button" hidden>剪切选区 <kbd data-shortcut="Mod+X" aria-hidden="true">⌘ / Ctrl + X</kbd></button>
       <button id="copy-merged-image" type="button" hidden>合并复制 <kbd data-shortcut="Mod+Shift+C" aria-hidden="true">⇧⌘C</kbd></button>
       <button id="paste-image-in-place" type="button" hidden>原位粘贴 <kbd data-shortcut="Mod+Shift+V" aria-hidden="true">⌘ / Ctrl + Shift + V</kbd></button>
       <hr>
-      <button id="open-command-picker" type="button" aria-haspopup="dialog">搜索命令… <kbd aria-hidden="true">F3</kbd></button>
+      <button id="open-command-picker" type="button" aria-haspopup="dialog">搜索命令 <kbd aria-hidden="true">F3</kbd></button>
     </div></details>
     <details class="paint-menu" name="paint-menubar-menu"><summary>渲染</summary><div class="paint-menu-content">
-      <button id="open-paint-render" type="button" aria-haspopup="dialog" disabled>路径追踪出图…</button>
-      <button id="open-render-batch" type="button" aria-haspopup="dialog" disabled>相机批量出图…</button>
+      <button id="open-paint-render" type="button" aria-haspopup="dialog" disabled>路径追踪出图</button>
+      <button id="open-render-batch" type="button" aria-haspopup="dialog" disabled>相机批量出图</button>
       <button id="open-render-results" type="button" disabled>渲染结果</button>
-      <button id="open-task-monitor" type="button" aria-haspopup="dialog" disabled>后台任务…</button>
+      <button id="open-task-monitor" type="button" aria-haspopup="dialog" disabled>后台任务</button>
       <button id="preview" type="button">生成 4K 预览</button>
-      <button id="open-normal-bake" type="button" aria-haspopup="dialog">烘焙高模法线…</button>
+      <button id="open-normal-bake" type="button" aria-haspopup="dialog">烘焙高模法线</button>
       <button id="open-render-settings" type="button">渲染设置</button>
       <label><input id="auto-preview" type="checkbox">自动预览</label>
     </div></details>
@@ -72,7 +83,7 @@
       <label><input type="checkbox" data-show-panel="layers">图层</label>
       <label><input type="checkbox" data-show-panel="properties">属性</label>
       <label><input type="checkbox" data-show-panel="assets">素材库</label>
-      <button id="open-workspace-layouts" type="button" aria-haspopup="dialog" hidden>工作区布局…</button>
+      <button id="open-workspace-layouts" type="button" aria-haspopup="dialog" hidden>工作区布局</button>
       <button id="reset-docks" type="button" title="恢复当前区域的默认停靠位置与大小">重置布局</button>
     </div></details>
     <button id="open-settings" type="button" aria-haspopup="dialog" title="设置 · ⌘ / Ctrl + ,">设置</button>
@@ -82,13 +93,36 @@
     <button type="button" data-area-mode="material" aria-pressed="false" disabled>材质</button>
     <button type="button" data-area-mode="drawing" aria-pressed="true" disabled>绘制</button>
   </nav>
-  <div class="project-tools" role="group" aria-label="当前工程">
+  <div class="project-tools" role="group" aria-label="工程保存">
     <button id="render-background-status" type="button" aria-haspopup="dialog" hidden>
       <svg viewBox="0 0 20 20" class="chrome-icon" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="15" height="11" rx="1.5"/><path d="M6 5 7 3.5h6L14 5"/><circle cx="10" cy="10.5" r="3"/></svg>
       <span></span>
     </button>
-    <strong id="project-name">未打开工程</strong>
-    <output id="project-save-state" aria-label="工程保存状态" aria-live="polite"></output>
+    <div class="project-save-settings">
+      <label class="project-autosave" title="定时写入正式工程。关闭后，编辑仅写入恢复草稿。"><input id="project-autosave" type="checkbox" checked>自动保存</label>
+      <details class="paint-menu project-save-menu" name="paint-menubar-menu">
+        <summary aria-label="自动保存间隔" title="自动保存间隔">
+          <span id="project-autosave-interval">5 分钟</span>
+          <svg class="chrome-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+        </summary>
+        <div class="paint-menu-content">
+          <button type="button" data-autosave-minutes="1" aria-pressed="false">1 分钟</button>
+          <button type="button" data-autosave-minutes="3" aria-pressed="false">3 分钟</button>
+          <button type="button" data-autosave-minutes="5" aria-pressed="true">5 分钟</button>
+          <button type="button" data-autosave-minutes="10" aria-pressed="false">10 分钟</button>
+          <button type="button" data-autosave-minutes="15" aria-pressed="false">15 分钟</button>
+        </div>
+      </details>
+    </div>
+    <div class="project-save-action">
+      <button id="project-save-button" type="button" aria-label="保存工程" title="保存工程 · ⌘ / Ctrl + S" disabled>
+        <svg class="chrome-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h8.5l2 2V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5Z M5 2.5V6h5V2.5 M5 13.5v-4h6v4"/></svg>
+      </button>
+      <div class="project-save-readout">
+        <time id="project-last-save" aria-label="上次保存">—</time>
+        <output id="project-save-state" aria-label="工程保存状态" aria-live="polite"></output>
+      </div>
+    </div>
   </div>
 </header>
 <main id="workspace" data-work-area="drawing" hidden>
@@ -491,6 +525,7 @@
       <dt>名称</dt><dd id="project-detail-name">未打开工程</dd>
       <dt>修订</dt><dd id="revision"></dd>
       <dt>工程 ID</dt><dd id="project-detail-id"></dd>
+      <dt>工作色彩空间</dt><dd id="project-detail-color"></dd>
       <dt>保存时间</dt><dd id="project-detail-updated"></dd>
     </dl>
   </section>
@@ -638,6 +673,7 @@
     <header><h2 id="new-paint-title">新建涂装工程</h2><button id="new-paint-close" type="button">关闭</button></header>
     <div class="paint-form-content">
       <label>工程名称<input id="new-paint-name" type="text" maxlength="100" required autofocus></label>
+      <label>工作色彩空间<select id="new-paint-working-space" aria-label="工程工作色彩空间"></select></label>
       <label class="new-paint-template-row">模型模板<select id="new-paint-template" aria-label="模型模板"></select></label>
       <div id="new-paint-model-drop" class="project-file-drop" role="group" aria-label="模型来源">
         <div><strong id="new-paint-model-label">导入自有模型</strong><small id="new-paint-model-size">拖入 GLB、glTF、OBJ 或 SVG 轮廓</small></div>

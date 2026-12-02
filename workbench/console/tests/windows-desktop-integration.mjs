@@ -135,7 +135,7 @@ try{
   const name='桌面验收';
   await page.locator('#new-paint-name').fill(name);
   await page.locator('#new-paint-submit').click();
-  await page.waitForFunction(expected=>document.querySelector('#project-name')?.textContent===expected,name);
+  await page.waitForFunction(expected=>document.querySelector('#project-detail-name')?.textContent===expected,name);
   const id=new URL(page.url()).searchParams.get('project');
   const project=await read('/api/projects/'+id);
   assert.equal(project.name,name);

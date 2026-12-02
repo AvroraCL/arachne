@@ -22,7 +22,7 @@ import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 const compressLive=promisify(gzip);
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
-import {ROOT,DATA,list,read,currentProjectRevision,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
+import {ROOT,DATA,list,read,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
@@ -185,12 +185,13 @@ const server=http.createServer(async(req,res)=>{
       const params=url.searchParams;
       const options=planFileUpload({operation:'options',format:modelFormat,contentType:req.headers['content-type'],
         name:params.get('name'),material:params.get('material'),textures:params.get('textures'),upAxis:params.get('up')});
+      const workingColorSpace=params.get('workingColorSpace')??undefined;
       const project=modelFormat==='glb'
         ?await receiveGlb(req,(input,scratch)=>{
           const {name,material,preserveTextures}=options;
-          return importModelProject(input,scratch,modelFormat,{name,material,preserveTextures});
+          return importModelProject(input,scratch,modelFormat,{name,material,preserveTextures,workingColorSpace});
         },options)
-        :await receiveModelFiles(req,modelFormat,options);
+        :await receiveModelFiles(req,modelFormat,{...options,workingColorSpace});
       send(res,201,project);return;
     }
     if(req.method==='POST'&&url.pathname==='/api/projects/paint-import'){
@@ -309,6 +310,7 @@ const server=http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':preview.length,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'});
         res.end(preview);return;
       }
+      if(req.method==='GET'&&operation==='save-checkpoint'&&parts.length===5){send(res,200,readProjectCheckpoint(id));return;}
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id,doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
@@ -328,6 +330,9 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method!=='POST'){send(res,405,{error:'方法不支持'});return;}
       const b=paintInput;
+      if(operation==='working-color-space'&&parts.length===5){
+        send(res,200,upgradeProjectImageColors(id));return;
+      }
       if(operation==='source-mark'){
         const controller=new AbortController();
         res.on('close',()=>{if(!res.writableEnded)controller.abort();});
@@ -483,6 +488,7 @@ const server=http.createServer(async(req,res)=>{
         }
         return;
       }
+      if(operation==='save-checkpoint'&&parts.length===5){send(res,200,saveProjectCheckpoint(doc));return;}
       if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,await modelGeometryStatus(doc));return;}
       if(operation==='model'){send(res,200,await saveProjectModel(doc,b));return;}
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):await importPaint(doc,b));

@@ -3,6 +3,7 @@ import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
+import {checkedProjectColorSpace,imageCompositionSpace,imageCompositionDocuments,unifyProjectImageColors} from './public/image-color-spaces.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImageSelection} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
@@ -89,13 +90,15 @@ function paintTemplate(doc,paint){
   doc.paint=paint;
   return doc;
 }
-export async function createPaint({sourceProjectId,name,modelTemplate}){
+export async function createPaint({sourceProjectId,name,modelTemplate,workingColorSpace}){
   const title=typeof name==='string'?name.trim().slice(0,100):'';
+  const working=checkedProjectColorSpace(workingColorSpace);
   if(modelTemplate!==undefined){
     if(sourceProjectId)throw Error('请选择一种模型来源');
     if(typeof modelTemplate!=='string'||!Object.hasOwn(modelTemplates,modelTemplate))throw Error('不支持的模型模板');
     const document=await primitiveRegistration(modelTemplate);
-    return forkProject(document.id,document,title||modelTemplates[modelTemplate]+' · PBR 涂装');
+    const next=working?{...document,paint:{...document.paint,workingColorSpace:working}}:document;
+    return forkProject(document.id,next,title||modelTemplates[modelTemplate]+' · PBR 涂装');
   }
   let doc;
   for(const id of sourceProjectId?[sourceProjectId]:[nativeDemoProjectId]){
@@ -105,7 +108,7 @@ export async function createPaint({sourceProjectId,name,modelTemplate}){
   if(!doc)throw Error(sourceProjectId?'找不到指定的模型工程':'示例模型尚未生成，请先运行 npm run seed:demo');
   if(usesLegacyBlend(doc))throw Object.assign(Error(legacyBlendNotice),{status:422});
   await checkRegisteredSource(doc);
-  paintTemplate(doc,{base:{...defaultValues},layers:[],assets:{}});
+  paintTemplate(doc,{base:{...defaultValues},layers:[],assets:{},...(working?{workingColorSpace:working}:{})});
   return forkProject(doc.id,doc,title||'示例模型 · PBR 涂装');
 }
 export async function savePaintCopy(doc,request){
@@ -398,7 +401,9 @@ export function paintInput(doc,binding=paintBinding(doc)){
   const {textureSets,...paint}=doc.paint;
   const compiled=compilePaintMaterials(paint),model=modelFingerprint(doc);
   return {activeChannels:compiled.activeChannels,fillMaterialPlans:compiled.fillMaterialPlans,materialPlan:compiled.materialPlan,
-    materialFingerprint:compiledMaterialFingerprint(doc,compiled),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,
+    materialFingerprint:compiledMaterialFingerprint(doc,compiled),source:doc.source,
+    paint:{...paint,...(paint.imageDocuments?{imageDocuments:imageCompositionDocuments(paint.imageDocuments)}:{})},
+    revision:doc.revision,bindingFingerprint:binding,
     ...(model?{modelFingerprint:model}:{}),assets:materialAssetPaths(doc)};
 }
 export async function bakeMaterialStack(compose,input,run,{signal,onRasterize,onBake}={}){
@@ -449,8 +454,8 @@ function assembleImageInput(doc,documentId,image,{layers,assets,resolution,editi
   const {width,height,frame}=image;
   const dimensions=editingGrid?{}:{width,height,...(frame?{frame}:{})};
   return {
-    ...(Object.keys(embedded).length?{embeddedDocuments:embedded,embeddedAssets}:{}),
-    paint:{imageDocuments:{[documentId]:{...dimensions,colorSpace:image.colorSpace,layers}}},
+    ...(Object.keys(embedded).length?{embeddedDocuments:imageCompositionDocuments(embedded),embeddedAssets}:{}),
+    paint:{imageDocuments:{[documentId]:{...dimensions,colorSpace:imageCompositionSpace(image),layers}}},
     assets:Object.fromEntries(assets.map(id=>[id,assetPath(doc,id)])),
     revision:doc.revision,imageDocumentId:documentId,liveResolution:resolution,liveFormat:'rgba'
   };
@@ -487,7 +492,7 @@ export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
   const image=documents[documentId],{jobs,assets}=prepareImageMoveTiles(image.layers,moveTiles);
   const paths=Object.fromEntries(assets.map(id=>[id,assetPath(doc,id)]));
   const {width,height,frame}=image;
-  const document={width,height,...(frame?{frame}:{}),colorSpace:image.colorSpace};
+  const document={width,height,...(frame?{frame}:{}),colorSpace:imageCompositionSpace(image)};
   const imageMoveTiles=jobs.map(({window,planes})=>planes.map(({layers,assets})=>({
     revision,imageDocumentId:documentId,liveResolution:256,liveFormat:'rgba',imageWindow:window,imageWindowOnly:true,
     paint:{imageDocuments:{[documentId]:{...document,layers}}},
@@ -509,7 +514,10 @@ export function imageClipboardInput(doc,request){
 export async function imageExportInput(doc,request,{scratch,signal}={}){
   const {revision,documentId,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr']);
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
-  const {width,height,colorSpace:source}=doc.paint.imageDocuments[documentId];
+  const image=doc.paint.imageDocuments[documentId],{width,height}=image;
+  const source=imageCompositionSpace(image);
+  if(settings.outputSpace===undefined&&!settings.exr&&!settings.outputProfile&&source!==image.colorSpace)
+    settings.outputSpace=image.colorSpace;
   const profile=settings.outputProfile;
   if(profile&&typeof profile==='object'&&!Array.isArray(profile)){
     settings.outputProfile={...profile,data:typeof profile.data==='string'?profile.data.length:null};
@@ -757,11 +765,15 @@ function withUploadedPhoto(doc,options,data,profileData,consume){
 export async function openDocumentPhoto(doc,request){
   const {revision,name,data,inputFormat,openWorkingSpace,sourceSpace,sourceProfile:profileData}=fields(request,['revision','name','data','inputFormat','openWorkingSpace','sourceSpace','sourceProfile']);
   if(doc.revision!==revision)throw revisionError(doc);
+  const working=doc.paint.workingColorSpace;
+  if(working&&openWorkingSpace!==undefined&&!['auto','linear',working].includes(openWorkingSpace))
+    throw Error('请将图片导入工程工作色彩空间');
+  const target=working&&openWorkingSpace!=='linear'?working:openWorkingSpace;
   const options=planFileUpload({operation:'photoOptions',open:true,inputFormat:inputFormat??null,
     hasName:typeof name==='string',hasData:typeof data==='string',
-    source:{working:openWorkingSpace,space:sourceSpace,
+    source:{working:target,space:sourceSpace,
       profileLength:profileData===undefined?undefined:typeof profileData==='string'?profileData.length:null}});
-  return withUploadedPhoto(doc,{name:options.fileName,openWorkingSpace,sourceSpace},data,profileData,(photo,stage)=>{
+  return withUploadedPhoto(doc,{name:options.fileName,openWorkingSpace:target,sourceSpace},data,profileData,(photo,stage)=>{
     const {colorSpace,sourceProfile}=photo.document;
     const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
     const png=stagedPaintAsset(doc,stage,photo,title);
@@ -782,7 +794,7 @@ export async function importDocumentPhoto(doc,request){
   const documents=doc.paint.imageDocuments??{};
   const options=planFileUpload({operation:'photoOptions',open:false,inputFormat:inputFormat??null,
     hasName:typeof name==='string',hasData:typeof data==='string',targetExists:Object.hasOwn(documents,imageLayer?.documentId),pixelSize});
-  return withUploadedPhoto(doc,{name:options.fileName,workingSpace:documents[imageLayer.documentId].colorSpace,pixelSize},data,undefined,(photo,stage)=>{
+  return withUploadedPhoto(doc,{name:options.fileName,workingSpace:imageCompositionSpace(documents[imageLayer.documentId]),pixelSize},data,undefined,(photo,stage)=>{
     const label=(name.replace(/\.[^.]*$/,'')||'导入图片')+'.png';
     const current=read(doc.id);
     const target={...request,imageLayer:{...imageLayer,scale:imageLayer.scale??photo.scale}};
@@ -1008,6 +1020,7 @@ export async function restorePaint(archive,scratch){
     }));
   const {geometry}=manifest;
   const paint=restoreArchivedPaint(manifest.paint);
+  unifyProjectImageColors(paint);
   const {assets,sourceMaterials,textureSets}=paint;
   validate({paint},{unpackBlocks:true,checkRender:false});
   const restore=async source=>{

@@ -314,10 +314,40 @@ export function setupPaintLayout({surfaceIsEditing}){
       uv.contains(target)&&!target.closest('button,input')?uv:null;
     pointerView?.focus({preventScroll:true});
   },true);
+  const importTrigger=$('file-import-trigger'),importOptions=$('file-import-options');
+  const importBranch=importTrigger.parentElement;
+  const setImportOpen=open=>{
+    importOptions.hidden=!open;
+    importTrigger.setAttribute('aria-expanded',String(open));
+  };
+  importTrigger.onclick=event=>{
+    setImportOpen(true);
+    if(!event.detail)importOptions.querySelector('button:enabled')?.focus();
+  };
+  importBranch.onpointerenter=event=>{if(event.pointerType==='mouse')setImportOpen(true);};
+  importBranch.onpointerleave=event=>{
+    if(event.pointerType==='mouse'&&!importOptions.contains(document.activeElement))setImportOpen(false);
+  };
+  importBranch.onfocusout=event=>{if(!importBranch.contains(event.relatedTarget))setImportOpen(false);};
+  importBranch.onkeydown=event=>{
+    const {key}=event;
+    if((key==='Escape'||key==='ArrowLeft')&&!importOptions.hidden){
+      importTrigger.focus({preventScroll:true});
+      setImportOpen(false);
+    }else if(key==='ArrowDown'||key==='ArrowUp'||key==='ArrowRight'&&event.target===importTrigger){
+      const items=[...importOptions.querySelectorAll('button:enabled')],step=key==='ArrowUp'?-1:1;
+      const index=items.indexOf(event.target);
+      setImportOpen(true);
+      items[(index<0?(step>0?0:items.length-1):index+step+items.length)%items.length]?.focus();
+    }else return;
+    event.preventDefault();event.stopPropagation();
+  };
+  const fileMenu=importBranch.closest('.paint-menu');
+  fileMenu.addEventListener('toggle',()=>{if(!fileMenu.open)setImportOpen(false);});
   for(const menu of document.querySelectorAll('.paint-menu')){
     const trigger=menu.querySelector('summary');
     menu.onclick=event=>{
-      if(!menu.open||!event.target.closest('.paint-menu-content button:enabled,.paint-menu-content a'))return;
+      if(!menu.open||importTrigger.contains(event.target)||!event.target.closest('.paint-menu-content button:enabled,.paint-menu-content a'))return;
       if(menu.contains(document.activeElement))trigger.focus({preventScroll:true});
       menu.open=false;
     };

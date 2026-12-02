@@ -933,7 +933,7 @@ try{
     const current=await api(projectRoute);
     return current.revision===rapidlyRedone.revision+3&&rapidStrokes(current)?.length===8&&current;
   },'恢复响应丢失的笔触与后续两笔');
-  await until(async()=>await page.locator('#project-save-state').textContent()==='已保存','恢复后保存状态');
+  await until(async()=>await page.locator('#project-save-state').textContent()==='未保存到正式工程','恢复后保存状态');
   assert.deepEqual(rgba(await imagePng('recovered-strokes.png',recovered.revision,rapidDoc),
     recoveredPositions.map(([x,y])=>xy(x,y)))[1].map(pixel=>pixel[3]),[255,255,255]);
   await page.unroute('**/paint/commands',loseResponse);
@@ -1053,11 +1053,11 @@ try{
 
   const importDoc='drawing-import';
   const importSeed=await api(paintRoute+'/commands',{revision:unlockedAlpha.revision,operations:[
-    {op:'image',action:'create',documentId:importDoc,patch:{name:'图片导入验收',colorSpace:'display-p3'}}
+    {op:'image',action:'create',documentId:importDoc,patch:{name:'图片导入验收'}}
   ]});
   const jpeg=path.join(data,'photo.jpg'),webp=path.join(data,'transparent.webp');
   execFileSync(pythonExecutable(),['-c',[
-    'from PIL import Image','import sys','from image_color_spaces import profile_bytes',
+    'from PIL import Image','import sys','from tests.python_reference.image_color_spaces import profile_bytes',
     'icc=profile_bytes("display-p3")',
     'photo=Image.new("RGB",(312,196),(0,255,0))','exif=photo.getexif();exif[274]=6',
     'photo.save(sys.argv[1],quality=99,exif=exif,icc_profile=icc)',
@@ -1106,23 +1106,35 @@ try{
   assert.deepEqual([webpAsset.width,webpAsset.height],[96,64]);
   assert.equal(webpLayer.scale,96/4096);
   assert.ok(Math.abs(webpLayer.x-.72)<.005&&Math.abs(webpLayer.y-.32)<.005);
-  // Inspect the project assets themselves as well as the composited PNG.
-  for(const asset of [photoAsset,webpAsset]){
-    execFileSync(pythonExecutable(),['-B','-c',
-      'from PIL import Image;from image_color_spaces import profile_bytes;import sys;assert Image.open(sys.argv[1]).info["icc_profile"]==profile_bytes("display-p3")',
-      path.join(data,'projects',importedWebp.id,'assets',asset.file)],{cwd:root});
-  }
+  // Verify conversion from the P3 source file to this project's working ICC.
+  const expectedColors=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
+from PIL import Image,ImageCms
+from io import BytesIO
+from PIL import ImageOps
+from tests.python_reference.image_color_spaces import profile_bytes
+import json,sys
+target=profile_bytes(sys.argv[1])
+samples=[]
+for source,asset in zip(sys.argv[2:4],sys.argv[4:]):
+    raw=Image.open(source)
+    ref=ImageCms.profileToProfile(ImageOps.exif_transpose(raw),BytesIO(raw.info['icc_profile']),
+        BytesIO(target),outputMode=raw.mode,renderingIntent=1).convert('RGBA')
+    placed=Image.open(asset)
+    assert placed.info['icc_profile']==target and placed.size==ref.size
+    assert placed.convert('RGBA').tobytes()==ref.tobytes()
+    samples.append(ref.getpixel((ref.width//2,ref.height//2)))
+print(json.dumps(samples))
+`,importedWebp.paint.workingColorSpace,jpeg,webp,...[photoAsset,webpAsset].map(asset=>
+    path.join(data,'projects',importedWebp.id,'assets',asset.file))],{cwd:root,encoding:'utf8'}));
   const [,inputPixels]=rgba(await imagePng('imported-images.png',importedWebp.revision,importDoc),
     [xy(.5,.5),xy(webpLayer.x,webpLayer.y)]);
-  assert.ok(inputPixels[0].slice(0,3).every((channel,i)=>Math.abs(channel-[0,255,0][i])<=2));
-  assert.equal(inputPixels[0][3],255);
-  assert.ok(inputPixels[1].slice(0,3).every((channel,i)=>Math.abs(channel-[252,3,5][i])<=1));
-  assert.equal(inputPixels[1][3],143);
+  for(let i=0;i<inputPixels.length;i++)
+    assert.ok(inputPixels[i].every((value,channel)=>Math.abs(value-expectedColors[i][channel])<=2));
   await page.reload();
   await canvas.waitFor();
   const reopenedImport=await api(projectRoute);
   assert.equal(importedLayers(reopenedImport).length,2);
-  console.log('PASS P3 JPEG chooser and EXIF orientation, lossless P3 WebP drop, wide colors and alpha');
+  console.log('PASS P3 JPEG EXIF orientation and WebP drop, both converted to the project ICC with alpha preserved');
 
   const polyDoc='polygon-selection',polyLayer='polygon-pixels';
   const polySeed=await api(paintRoute+'/commands',{revision:reopenedImport.revision,operations:[
