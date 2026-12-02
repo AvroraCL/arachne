@@ -1,0 +1,138 @@
+//! Stream a single render's registered assets to its headless browser.
+
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const HEADER_BYTES: u64 = 16 * 1024;
+const CONNECTIONS: usize = 8;
+
+#[derive(Deserialize)]
+struct Manifest {
+    token: String,
+    files: HashMap<String, PathBuf>,
+}
+
+fn content_type(url: &str) -> Option<&'static str> {
+    let name = url.strip_prefix("/input/")?;
+    if name == "model.glb" {
+        return Some("model/gltf-binary");
+    }
+    let stem = name.strip_suffix(".png")?;
+    (!stem.is_empty()
+        && stem
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'))
+    .then_some("image/png")
+}
+
+fn send_status(stream: &mut TcpStream, status: &str) -> io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+}
+
+fn serve(mut stream: TcpStream, host: &str, manifest: &Manifest) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+    let mut message = Vec::new();
+    let mut reader = BufReader::new((&mut stream).take(HEADER_BYTES));
+    loop {
+        let start = message.len();
+        if reader.read_until(b'\n', &mut message)? == 0 {
+            return Ok(());
+        }
+        if &message[start..] == b"\r\n" {
+            break;
+        }
+    }
+    drop(reader);
+
+    let mut headers = [httparse::EMPTY_HEADER; 64];
+    let mut request = httparse::Request::new(&mut headers);
+    if !matches!(request.parse(&message), Ok(httparse::Status::Complete(_))) {
+        return send_status(&mut stream, "400 Bad Request");
+    }
+    let has_header = |name: &str, value: &str| {
+        request
+            .headers
+            .iter()
+            .any(|header| header.name.eq_ignore_ascii_case(name) && header.value == value.as_bytes())
+    };
+    if !has_header("host", host) || !has_header("x-arachne-render-key", &manifest.token) {
+        return send_status(&mut stream, "403 Forbidden");
+    }
+    if request.method != Some("GET") {
+        return send_status(&mut stream, "405 Method Not Allowed");
+    }
+    let route = request.path.unwrap_or_default();
+    let Some(path) = manifest.files.get(route) else {
+        return send_status(&mut stream, "404 Not Found");
+    };
+    let Ok(file) = File::open(path) else {
+        return send_status(&mut stream, "404 Not Found");
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return send_status(&mut stream, "404 Not Found");
+    }
+    let size = metadata.len();
+    let media = content_type(route).expect("checked when reading the manifest");
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nContent-Type: {media}\r\n\
+         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+    )?;
+    io::copy(&mut file.take(size), &mut stream)?;
+    Ok(())
+}
+
+pub(crate) fn run() -> Result<()> {
+    let mut request = String::new();
+    io::stdin().lock().read_line(&mut request)?;
+    let manifest: Manifest = serde_json::from_str(&request)?;
+    if manifest.token.len() != 64
+        || !manifest.token.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || manifest.files.iter().any(|(url, path)| {
+            content_type(url).is_none() || !path.is_absolute()
+        })
+    {
+        return Err("渲染输入清单无效".into());
+    }
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let address = listener.local_addr()?;
+    // The parent leaves stdin open while this render owns the listener.
+    crate::watch_owner();
+    {
+        let mut ready = io::stdout().lock();
+        writeln!(ready, "{}", address.port())?;
+        ready.flush()?;
+    }
+    let host: Arc<str> = Arc::from(address.to_string());
+    let manifest = Arc::new(manifest);
+    let mut connections: Vec<thread::JoinHandle<()>> = Vec::new();
+    for stream in listener.incoming() {
+        let stream = stream?;
+        connections.retain(|connection| !connection.is_finished());
+        if connections.len() == CONNECTIONS {
+            continue;
+        }
+        let (host, manifest) = (Arc::clone(&host), Arc::clone(&manifest));
+        connections.push(thread::spawn(move || {
+            // The browser can cancel an individual transfer while closing.
+            let _ = serve(stream, &host, &manifest);
+        }));
+    }
+    Ok(())
+}

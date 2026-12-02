@@ -22,6 +22,7 @@ dependencies = [
  "freetype-rs",
  "futures-executor",
  "futures-util",
+ "httparse",
  "image-webp",
  "indexmap",
  "jpeg-decoder",

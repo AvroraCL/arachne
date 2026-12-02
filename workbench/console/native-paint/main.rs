@@ -17,6 +17,7 @@ mod personal_library_index;
 mod project_fork;
 mod registration_fingerprint;
 mod release_supervisor;
+mod render_inputs;
 mod release_zip;
 mod restore_archive;
 mod service_lock;
@@ -68,6 +69,7 @@ fn main() -> ExitCode {
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "prepare-path-trace-input" =>
             arachne_paint::prepare_path_trace_input(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "serve-render-inputs" => render_inputs::run(),
         [command] if command == "publish-path-trace-output" =>
             path_trace_publish::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "paint-bake-files" => file_checks::paint_bake_files(io::stdin().lock(), io::stdout().lock()),

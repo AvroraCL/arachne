@@ -5,10 +5,11 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {openRenderInputs} from './path-trace-inputs.mjs';
 export {pathTraceOptions} from './cycles-options.mjs';
 
 const run=promisify(execFile);
-const root=import.meta.dirname,origin='https://arachne-render.invalid';
+const root=import.meta.dirname;
 const importMap={imports:{
   three:'/vendor/three/build/three.module.js',
   'three/addons/':'/vendor/three/examples/jsm/',
@@ -19,17 +20,19 @@ const importMap={imports:{
 
 export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();
-  const browser=await chromium.launch({
-    ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
-    args:['--enable-unsafe-swiftshader',...(input.settings.device==='cpu'?['--use-angle=swiftshader']:[])]
-  });
-  registerBrowser?.(browser);
-  const close=()=>void browser.close().catch(()=>{});
-  signal?.addEventListener('abort',close,{once:true});
-  let expired=false;
-  const timeout=setTimeout(()=>{expired=true;close();},30*60*1000);
+  let inputs,browser,timeout,expired=false;
+  const close=()=>void browser?.close().catch(()=>{});
   try{
+    inputs=await openRenderInputs(files,{signal});
+    browser=await chromium.launch({
+      ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
+      args:['--enable-unsafe-swiftshader',...(input.settings.device==='cpu'?['--use-angle=swiftshader']:[])]
+    });
+    registerBrowser?.(browser);
+    signal?.addEventListener('abort',close,{once:true});
+    timeout=setTimeout(()=>{expired=true;close();},30*60*1000);
     signal?.throwIfAborted();
+    const {origin,headers:inputHeaders}=inputs;
     const page=await browser.newPage({serviceWorkers:'block'});
     const fault=Promise.withResolvers();
     page.on('console',message=>{
@@ -43,7 +46,9 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
       const name=url.pathname;
       if(name==='/')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><script type="importmap">'+JSON.stringify(importMap)+'</script>'});
-      if(Object.hasOwn(files,name))return route.fulfill({path:files[name]});
+      if(Object.hasOwn(files,name)&&!url.search)return route.continue({
+        headers:{...route.request().headers(),...inputHeaders}
+      });
       if(name==='/image-move-kernel.wasm'||name==='/uv-selection-kernel.wasm')
         return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'application/wasm'});
       if(/^\/[\w-]+\.mjs$/.test(name))return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'text/javascript'});
@@ -97,7 +102,7 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
   }finally{
     clearTimeout(timeout);
     signal?.removeEventListener('abort',close);
-    await browser.close().catch(()=>{});
+    await Promise.all([browser?.close().catch(()=>{}),inputs?.close()]);
     registerBrowser?.(null);
   }
 }
