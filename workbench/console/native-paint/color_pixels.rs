@@ -40,34 +40,45 @@ pub(crate) fn working_decode_table(space: &str) -> [f32; 256] {
     }
 }
 
-pub(crate) struct SrgbQuantization {
+pub(crate) struct TransferQuantization {
     codes: [u8; BUCKETS + 1],
     boundaries: [f32; 256],
 }
 
-pub(crate) static SRGB_QUANTIZATION: LazyLock<SrgbQuantization> = LazyLock::new(|| {
-    let transfer = select_transfer::<true>(1);
-    let quantize = |linear| unit_byte(transfer([linear; 3], [0.0; 3], false)[0]);
-    let codes = std::array::from_fn(|bucket| quantize(bucket as f32 / BUCKETS as f32));
-    let mut boundaries = [f32::INFINITY; 256];
-    for (code, boundary) in boundaries[..255].iter_mut().enumerate() {
-        // Positive f32 bit patterns are ordered. Find the first value
-        // whose transfer and ties-to-even rounding reaches the next code.
-        let (mut low, mut high) = (0, 1.0_f32.to_bits());
-        while low < high {
-            let mid = (low + high) / 2;
-            if quantize(f32::from_bits(mid)) <= code as u8 {
-                low = mid + 1;
-            } else {
-                high = mid;
-            }
-        }
-        *boundary = f32::from_bits(low);
-    }
-    SrgbQuantization { codes, boundaries }
-});
+pub(crate) static SRGB_QUANTIZATION: LazyLock<TransferQuantization> =
+    LazyLock::new(|| TransferQuantization::new("srgb"));
+static REC709_QUANTIZATION: LazyLock<TransferQuantization> =
+    LazyLock::new(|| TransferQuantization::new("rec709"));
+static REC2020_QUANTIZATION: LazyLock<TransferQuantization> =
+    LazyLock::new(|| TransferQuantization::new("rec2020"));
 
-impl SrgbQuantization {
+impl TransferQuantization {
+    fn new(space: &str) -> Self {
+        let spec = document_transfer(space, true);
+        let transfer = select_transfer::<true>(spec.kind);
+        let params = spec.curve.map(|value| value as f32);
+        let quantize = |linear| unit_byte(transfer([linear; 3], params, false)[0]);
+        let codes = std::array::from_fn(|bucket| quantize(bucket as f32 / BUCKETS as f32));
+        // These curves cross at most one quantization boundary per bucket.
+        debug_assert!(codes.windows(2).all(|ends| ends[1] >= ends[0] && ends[1] - ends[0] <= 1));
+        let mut boundaries = [f32::INFINITY; 256];
+        for (code, boundary) in boundaries[..255].iter_mut().enumerate() {
+            // Positive f32 bit patterns are ordered. Find the first value
+            // whose transfer and ties-to-even rounding reaches the next code.
+            let (mut low, mut high) = (0, 1.0_f32.to_bits());
+            while low < high {
+                let mid = (low + high) / 2;
+                if quantize(f32::from_bits(mid)) <= code as u8 {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            *boundary = f32::from_bits(low);
+        }
+        Self { codes, boundaries }
+    }
+
     #[inline]
     pub(crate) fn byte(&self, value: f32) -> u8 {
         let value = value.max(0.0).min(1.0);
@@ -75,6 +86,37 @@ impl SrgbQuantization {
         // Each bucket crosses at most one boundary.
         let code = self.codes[bucket];
         code + (value >= self.boundaries[code as usize]) as u8
+    }
+}
+
+#[cfg(test)]
+mod quantization_tests {
+    use super::*;
+
+    #[test]
+    fn video_tables_match_direct_transfer_at_every_code_boundary() {
+        for (space, table) in [("rec709", &*REC709_QUANTIZATION), ("rec2020", &*REC2020_QUANTIZATION)] {
+            let spec = document_transfer(space, true);
+            let transfer = select_transfer::<true>(spec.kind);
+            let params = spec.curve.map(|value| value as f32);
+            let check = |value| {
+                assert_eq!(table.byte(value), unit_byte(transfer([value; 3], params, false)[0]),
+                    "{space} at {value:?}");
+            };
+            assert!(table.codes.windows(2).all(|ends| ends[1] >= ends[0] && ends[1] - ends[0] <= 1));
+            for boundary in &table.boundaries[..255] {
+                let bits = boundary.to_bits();
+                for sample in bits - 2..=bits + 2 {
+                    check(f32::from_bits(sample));
+                }
+            }
+            for i in 0..=65_536 {
+                check(i as f32 / 65_536.0);
+            }
+            for value in [-8.0, -0.001, 1.25, 8.0] {
+                check(value);
+            }
+        }
     }
 }
 
@@ -120,17 +162,22 @@ pub(crate) fn encode_pixel([r, g, b, alpha]: [f32; 4], encode_rgb: impl Fn([f32;
 }
 
 pub(crate) enum ColorEncoding {
-    Srgb(&'static SrgbQuantization),
+    Table(&'static TransferQuantization),
     Linear,
     Working { transfer: TransferRgb, params: [f32; 3], gray: bool },
 }
 
 impl ColorEncoding {
     pub(crate) fn working(space: &str) -> Self {
+        match space {
+            "rec709" => return Self::Table(&REC709_QUANTIZATION),
+            "rec2020" => return Self::Table(&REC2020_QUANTIZATION),
+            _ => (),
+        }
         let transfer = document_transfer(space, true);
         let gray = matches!(space, "gray-g22" | "gray-linear");
         match transfer.kind {
-            1 => Self::Srgb(&SRGB_QUANTIZATION),
+            1 => Self::Table(&SRGB_QUANTIZATION),
             0 if !gray => Self::Linear,
             kind => Self::Working {
                 transfer: select_transfer::<true>(kind),
@@ -152,7 +199,7 @@ impl ColorEncoding {
             }
         }
         match *self {
-            Self::Srgb(codes) => write_pixels(pixels, output, store, |rgb| rgb.map(|c| codes.byte(c))),
+            Self::Table(codes) => write_pixels(pixels, output, store, |rgb| rgb.map(|c| codes.byte(c))),
             Self::Linear => write_pixels(pixels, output, store, |rgb| rgb.map(unit_byte)),
             Self::Working { transfer, params, gray } =>
                 write_pixels(pixels, output, store, |rgb| transfer(rgb, params, gray).map(unit_byte)),

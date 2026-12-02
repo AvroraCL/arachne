@@ -287,7 +287,7 @@ unsafe fn write_sparse_bucket(
     let mut bitmap = (!ids.is_empty()).then(|| {
         let mut pixels = vec![0; area];
         match ColorEncoding::working(space) {
-            ColorEncoding::Srgb(table) => sparse_flood_matches(ids, alpha, premult, bucket,
+            ColorEncoding::Table(table) => sparse_flood_matches(ids, alpha, premult, bucket,
                 |rgb| rgb.map(|value| table.byte(value)), &mut pixels),
             ColorEncoding::Linear => sparse_flood_matches(ids, alpha, premult, bucket,
                 |rgb| rgb.map(unit_byte), &mut pixels),
