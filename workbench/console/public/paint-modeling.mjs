@@ -9,7 +9,7 @@ import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './pain
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {captureModelHistory,replayModelVertices} from './paint-model-state.mjs';
-import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
+import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -608,7 +608,7 @@ export function createPaintModeling(report, project = {}) {
     edited.dispose();
   }
 
-  function capture(targets) {
+  function capture(targets,live=false) {
     root.updateMatrixWorld(true);
     const captured=captureModelFrames(targets.map(target => {
       if (target.id !== undefined) {
@@ -617,8 +617,9 @@ export function createPaintModeling(report, project = {}) {
       }
       const mesh = meshes[target.mesh], geometry = mesh.geometry, position = geometry.attributes.position;
       if (!geometry.boundingBox) rebuildModelGeometry(geometry,{sphere:false});
+      const drag=live?openModelVertexDrag(position,target.vertices):null;
       return {mesh,geometry,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld,basis:mesh.matrixWorld,
-        vertices:target.vertices,start:captureVertexPositions(position,target.vertices)};
+        vertices:target.vertices,drag,start:drag?null:captureVertexPositions(position,target.vertices)};
     }));
     captured.boundsRoots=captured.entries.map(({node,mesh})=>node??mesh);
     return captured;
@@ -640,7 +641,11 @@ export function createPaintModeling(report, project = {}) {
         // moved vertices during a gesture. Reset from the captured box each
         // frame so reversing a gesture does not retain its previous extent.
         if (!finish) geometry.boundingBox.copy(entry.bounds);
-        transformVertexPositions(geometry.attributes.position,entry.vertices,entry.start,local,finish?null:geometry.boundingBox);
+        const {position}=geometry.attributes,bounds=finish?null:geometry.boundingBox;
+        if(entry.drag){
+          entry.drag.apply(position.array,local,bounds);
+          position.needsUpdate=true;
+        }else transformVertexPositions(position,entry.vertices,entry.start,local,bounds);
         if (finish) rebuildModelGeometry(geometry,{normals});
         else geometry.boundingBox.getBoundingSphere(geometry.boundingSphere ||= new THREE.Sphere());
       }
@@ -783,7 +788,7 @@ export function createPaintModeling(report, project = {}) {
   function startTransform() {
     error = '';
     gesture = {targets:selectionTargets(),inverse:pivot.matrixWorld.clone().invert(),delta:identity.clone()};
-    gesture.captured = capture(gesture.targets);
+    gesture.captured = capture(gesture.targets,true);
     context.setNavigation(false);
     notify();
   }
@@ -811,8 +816,11 @@ export function createPaintModeling(report, project = {}) {
     for(const guide of guides){guide.removeFromParent();guide.geometry.dispose();guide.material.dispose();}
     if(keyboard){keyboard.dispose();gizmo.enabled=showGizmo;}
     const changed = !cancel && delta.elements.some((n,i)=>Math.abs(n-identity.elements[i])>1e-7);
-    apply(captured,changed?delta:identity,true,changed);
-    context.setNavigation(true);
+    try{apply(captured,changed?delta:identity,true,changed);}
+    finally{
+      for(const entry of captured.entries)entry.drag?.dispose();
+      context.setNavigation(true);
+    }
     if (changed) recordTransform(targets,delta);
     else if (readDraft()) {
       error = '已同步另一个标签页的建模草稿';

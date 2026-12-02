@@ -14,7 +14,7 @@ fn empty() -> Bounds {
     [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]]
 }
 
-fn expand([low, high]: &mut Bounds, point: Point) {
+pub(super) fn expand([low, high]: &mut Bounds, point: Point) {
     for (axis, value) in point.into_iter().enumerate() {
         if value.is_nan() {
             low[axis] = f64::NAN;

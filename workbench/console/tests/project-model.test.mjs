@@ -15,7 +15,7 @@ import {captureVertexPositions,transformVertexPositions,writeVertexPositions} fr
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
 import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,planModelCacheFileChecks,processPaintFingerprint,
-  openViewportReadCache,planViewportState,recoverModelStepsGeometry,smoothModelTopology} from '../public/uv-selection-geometry.mjs';
+  openModelVertexDrag,openViewportReadCache,planViewportState,recoverModelStepsGeometry,smoothModelTopology} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -425,6 +425,30 @@ test('Rust vertex batches preserve captured positions, exact preview bounds and 
       assert.deepEqual(target.array,reference.array);
     }
   }
+});
+
+test('packed vertex drags keep one immutable baseline, preserve gaps and restore on cancel',()=>{
+  const position=new Float32BufferAttribute(Array.from({length:30},(_,i)=>Math.fround((i-12)/17)),3);
+  const vertices=[8,2,3,7,5,2],original=position.array.slice();
+  const expected=position.clone(),actual=position.clone();
+  const captured=captureVertexPositions(position,vertices);
+  assert.equal(openModelVertexDrag(position,[0,9]),null);
+  assert.equal(openModelVertexDrag(new InterleavedBufferAttribute(new InterleavedBuffer(original,5),3,0),[1,2]),null);
+  const drag=openModelVertexDrag(position,vertices);
+  assert.ok(drag);
+  try{
+    for(const delta of [new Matrix4().makeRotationZ(.32),
+      new Matrix4().makeTranslation(-.25,1.2,.04),
+      new Matrix4().set(.2,.1,.3,.13, -.5,-.4,.1,.024, .5,.3,.7,-.09, .04,.02,.1,1.12),
+      new Matrix4()]){
+      const expectedBounds=new Box3(),actualBounds=new Box3();
+      transformVertexPositions(expected,vertices,captured,delta,expectedBounds);
+      drag.apply(actual.array,delta,actualBounds);
+      assert.deepEqual(actual.array,expected.array);
+      assert.deepEqual(actualBounds,expectedBounds);
+    }
+    assert.deepEqual(actual.array,original);
+  }finally{drag.dispose();}
 });
 
 test('saved vertex batches scatter exactly like Three.js and preserve untouched attributes',()=>{

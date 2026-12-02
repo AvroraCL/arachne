@@ -489,6 +489,35 @@ export function captureModelVertexPositions(attribute,indices,data=new Float64Ar
   return data;
 }
 
+export function openModelVertexDrag(attribute,vertices){
+  const format=modelAttributeFormat(attribute);
+  if(!vertices.length||format?.bits!==0||format.stride!==3||format.offset!==0||format.normalized)return null;
+
+  const count=vertices.length,data=coordinates(1+Math.ceil(count/2)),pointer=coordinatePointer;
+  new Uint32Array(data.buffer,pointer+8,count).set(vertices);
+  if(!kernel.viewport_vertex_span(pointer+8,count,pointer))return null;
+  const [first,rows]=new Uint32Array(data.buffer,pointer,2);
+  if(first+rows>attribute.count)return null;
+  const offset=first*3,length=rows*3,words=Math.ceil(length/2);
+  const source=kernel.allocate_coordinates(words);
+  let handle;
+  try{
+    new Float32Array(kernel.memory.buffer,source,length).set(format.array.subarray(offset,offset+length));
+    handle=kernel.open_model_vertex_drag(source,rows,pointer+8,count,first);
+  }finally{kernel.release_coordinates(source,words);}
+  return {
+    apply(target,matrix,bounds){
+      const data=coordinates(22),pointer=coordinatePointer,boundsAt=pointer+128;
+      data.set(matrix.elements);
+      if(bounds){bounds.min.toArray(data,16);bounds.max.toArray(data,19);}
+      const output=kernel.apply_model_vertex_drag(handle,pointer,bounds?boundsAt:0);
+      target.set(new Float32Array(kernel.memory.buffer,output,length),offset);
+      if(bounds){bounds.min.fromArray(data,16);bounds.max.fromArray(data,19);}
+    },
+    dispose(){kernel.close_model_vertex_drag(handle);}
+  };
+}
+
 export function projectModelOverlay(attribute,indices,matrix,output,offset=0){
   const first=16,length=indices.length*3,target=first+length,staging=target+Math.ceil(length/2);
   const format=modelAttributeFormat(attribute),batch=Math.min(indices.length,modelReadBatch);

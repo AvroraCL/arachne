@@ -6,6 +6,7 @@ use crate::{
     model_edit_selection::VertexKey,
     model_matrix::{multiply, rotation, solve, Matrix, IDENTITY},
 };
+use super::model_bounds::expand;
 use std::{
     collections::HashSet,
     slice::{from_raw_parts, from_raw_parts_mut},
@@ -312,8 +313,11 @@ pub struct ModelView {
     far: f64,
 }
 
-pub(super) fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
+fn transform_columns<const AFFINE: bool>([x, y, z]: Point, matrix: &Matrix) -> Point {
     let component = |i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i];
+    if AFFINE {
+        return [component(0), component(1), component(2)];
+    }
     let reciprocal = 1.0 / component(3);
     [
         component(0) * reciprocal,
@@ -321,6 +325,76 @@ pub(super) fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
         component(2) * reciprocal,
     ]
 }
+
+pub(super) fn project_columns(point: Point, matrix: &Matrix) -> Point {
+    transform_columns::<false>(point, matrix)
+}
+
+pub struct ModelVertexDrag {
+    original: Vec<[f32; 3]>,
+    preview: Vec<[f32; 3]>,
+    selected: Vec<usize>,
+}
+
+/// # Safety
+/// Input holds rows initialized XYZ values and count vertex indices. The
+/// indices are relative to the full mesh and fall inside the supplied span.
+#[no_mangle]
+pub unsafe extern "C" fn open_model_vertex_drag(
+    input: *const [f32; 3],
+    rows: usize,
+    indices: *const u32,
+    count: usize,
+    first: u32,
+) -> Box<ModelVertexDrag> {
+    let original = unsafe { from_raw_parts(input, rows) }.to_vec();
+    let preview = original.clone();
+    let mut selected: Vec<_> = unsafe { from_raw_parts(indices, count) }
+        .iter().map(|&index| (index - first) as usize).collect();
+    selected.sort_unstable();
+    selected.dedup();
+    Box::new(ModelVertexDrag { original, preview, selected })
+}
+
+fn write_vertex_drag<const AFFINE: bool>(
+    drag: &mut ModelVertexDrag,
+    matrix: &Matrix,
+    mut bounds: Option<&mut [Point; 2]>,
+) -> *const [f32; 3] {
+    let transform = |from: [f32; 3], bounds: Option<&mut [Point; 2]>| {
+        let point = transform_columns::<AFFINE>(from.map(f64::from), matrix);
+        if let Some(bounds) = bounds {
+            expand(bounds, point);
+        }
+        point.map(|value| value as f32)
+    };
+    if drag.selected.len() == drag.original.len() {
+        for (&from, to) in drag.original.iter().zip(&mut drag.preview) {
+            *to = transform(from, bounds.as_deref_mut());
+        }
+    } else {
+        for &index in &drag.selected {
+            drag.preview[index] = transform(drag.original[index], bounds.as_deref_mut());
+        }
+    }
+    drag.preview.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn apply_model_vertex_drag(
+    drag: &mut ModelVertexDrag,
+    matrix: &Matrix,
+    bounds: Option<&mut [Point; 2]>,
+) -> *const [f32; 3] {
+    if matrix.map(|column| column[3]) == [0.0, 0.0, 0.0, 1.0] {
+        write_vertex_drag::<true>(drag, matrix, bounds)
+    } else {
+        write_vertex_drag::<false>(drag, matrix, bounds)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn close_model_vertex_drag(_drag: Box<ModelVertexDrag>) {}
 
 /// # Safety
 /// The input and output each have count initialized, disjoint XYZ rows.
