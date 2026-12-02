@@ -214,6 +214,33 @@ test('reused bake is published only after every staged file passes verification'
   assert.equal(await paintBakeFiles(request),null);
   assert.equal(existsSync(staging),false);
   assert.deepEqual(JSON.parse(await readFile(path.join(destination,'report.json'),'utf8')),result.report);
+
+  const graphFiles=['color','metallic','roughness'].map(channel=>'node-paint-'+channel+'.png');
+  const graphSourceFiles=Object.fromEntries(graphFiles.map(name=>[name,sha256]));
+  const newer=path.join(jobsRoot,'newer','paint');
+  await mkdir(newer,{recursive:true});
+  for(const [id,folder,revision] of [['first',source,4],['newer',newer,5]]){
+    const paintReport={...report,revision,graphSourceFiles};
+    await Promise.all([...maps,...sidecars,...graphFiles].map(name=>writeFile(path.join(folder,name),map)));
+    await writeFile(path.join(folder,'report.json'),JSON.stringify(paintReport));
+    await writeFile(path.join(jobsRoot,id,'job.json'),JSON.stringify({id,revision,
+      status:'completed',type:'paint-preview',paintReport}));
+  }
+  const recovered=path.join(path.dirname(destination),'recovered');
+  const attempt=jobIds=>paintBakeFiles({...request,graph:true,jobIds,publication:{staging,destination:recovered}});
+  for(const name of [maps[0],graphFiles[0]]){
+    const damaged=Buffer.concat([map,Buffer.from([77])]);
+    await writeFile(path.join(newer,name),damaged);
+    assert.equal(await attempt(['newer']),null);
+    assert.equal(existsSync(staging),false);
+    assert.equal(existsSync(recovered),false);
+    const fallback=await attempt(['newer','first']);
+    assert.deepEqual(fallback,{id:'first',revision:4,report:{...report,revision:5,graphSourceFiles}});
+    assert.deepEqual(await readFile(path.join(newer,name)),damaged);
+    for(const file of [...maps,...graphFiles])assert.deepEqual(await readFile(path.join(recovered,file)),map);
+    await rm(recovered,{recursive:true});
+    await writeFile(path.join(newer,name),map);
+  }
 });
 
 test('render publication rejects altered model and secondary texture files',async t=>{

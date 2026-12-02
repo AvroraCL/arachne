@@ -240,6 +240,19 @@ fn check_baked_channels(
     Ok(())
 }
 
+fn check_bake_report<'a>(
+    folder: &Path,
+    report: &'a Value,
+    expected: &BakeExpectation,
+    revision: u64,
+) -> Result<&'a serde_json::Map<String, Value>, BakeFailure> {
+    let files = baked_files(report, expected, revision)?;
+    if !equal_json_values(report, &read_bake_report(folder)?) {
+        return Err(BakeFailure::changed("预览校验报告变化"));
+    }
+    Ok(files)
+}
+
 pub(crate) fn check_bake(
     folder: &Path,
     report: &Value,
@@ -247,10 +260,7 @@ pub(crate) fn check_bake(
     revision: u64,
     buffer: &mut [u8],
 ) -> Result<(), BakeFailure> {
-    let files = baked_files(report, expected, revision)?;
-    if !equal_json_values(report, &read_bake_report(folder)?) {
-        return Err(BakeFailure::changed("预览校验报告变化"));
-    }
+    let files = check_bake_report(folder, report, expected, revision)?;
     check_baked_channels(folder, files, expected.draft, buffer)
 }
 
@@ -300,7 +310,7 @@ fn copy_bake(
     staging: &Path,
     report: &Value,
     graph: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> io::Result<()> {
     for (channel, file) in baked_material_files().filter(|(_, file)| report["files"].get(file).is_some()) {
         copy_bake_image(&source.join(file), &staging.join(file))?;
         if channel != "color" {
@@ -328,27 +338,34 @@ fn publish_reused_bake(
     graph: bool,
     expected: &BakeExpectation,
     buffer: &mut [u8],
-) -> Option<Value> {
+) -> io::Result<Option<Value>> {
     let BakePublication { staging, destination } = publication;
-    let parent = destination.parent()?;
+    let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if staging == destination || staging.parent() != Some(parent) {
-        return None;
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    fs::create_dir_all(parent).ok()?;
-    fs::create_dir(staging).ok()?;
+    fs::create_dir_all(parent)?;
+    fs::create_dir(staging)?;
     let result = (|| {
         let mut report = report.clone();
         report["revision"] = json!(expected.revision);
-        copy_bake(source, staging, &report, graph).ok()?;
-        check_bake(staging, &report, expected, expected.revision, buffer).ok()?;
-        if graph {
-            check_graph(staging, &report, buffer).ok()?;
+        match copy_bake(source, staging, &report, graph) {
+            Ok(()) => (),
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
         }
-        fs::rename(staging, destination).ok()?;
-        Some(report)
+        if check_bake(staging, &report, expected, expected.revision, buffer).is_err()
+            || graph && check_graph(staging, &report, buffer).is_err()
+        {
+            return Ok(None);
+        }
+        fs::rename(staging, destination)?;
+        Ok(Some(report))
     })();
-    if result.is_none() {
-        let _ = fs::remove_dir_all(staging);
+    if !matches!(result, Ok(Some(_))) {
+        fs::remove_dir_all(staging)?;
     }
     result
 }
@@ -382,7 +399,21 @@ pub(crate) fn reusable_bake(
             (Some(name), Some(directory)) => (job_dir.join("paint").join("sets").join(directory), &job["textureSetBakes"][name]["report"]),
             _ => (job_dir.join("paint"), &job["paintReport"]),
         };
-        if report["bakeFingerprint"] != fingerprint || check_bake(&folder, report, expected, revision, buffer).is_err() {
+        if report["bakeFingerprint"] != fingerprint {
+            continue;
+        }
+        if let Some(publication) = publication {
+            // Check the source report before staging; hash the image bytes that
+            // will actually be published. A damaged candidate can be skipped.
+            if check_bake_report(&folder, report, expected, revision).is_err() {
+                continue;
+            }
+            if let Some(report) = publish_reused_bake(&folder, publication, report, graph, expected, buffer).ok()? {
+                return Some(json!({"id":id,"revision":revision,"report":report}));
+            }
+            continue;
+        }
+        if check_bake(&folder, report, expected, revision, buffer).is_err() {
             continue;
         }
         let sources = if graph {
@@ -391,10 +422,6 @@ pub(crate) fn reusable_bake(
         } else {
             Value::Null
         };
-        if let Some(publication) = publication {
-            let report = publish_reused_bake(&folder, publication, report, graph, expected, buffer)?;
-            return Some(json!({"id":id,"revision":revision,"report":report}));
-        }
         return Some(json!({"id":id,"revision":revision,"report":report,"folder":folder,"sources":sources}));
     }
     None
