@@ -12,6 +12,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, value::RawValue};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 
@@ -309,19 +310,54 @@ fn next_revision(current: &Document<'_>) -> Option<Box<RawValue>> {
     serde_json::value::to_raw_value(&revision).ok()
 }
 
+enum WorkingError {
+    Pending,
+    Write,
+    Missing,
+    Invalid,
+}
+
+impl WorkingError {
+    fn response(self) -> Vec<u8> {
+        match self {
+            Self::Pending => br#"{"saveError":"pending"}"#.to_vec(),
+            Self::Write => br#"{"saveError":"write"}"#.to_vec(),
+            Self::Missing => br#"{"readError":"missing"}"#.to_vec(),
+            Self::Invalid => br#"{"readError":"document"}"#.to_vec(),
+        }
+    }
+}
+
+fn read_working() -> Result<Vec<u8>, WorkingError> {
+    recover("").map_err(|failure| match failure {
+        Failure::Invalid => WorkingError::Pending,
+        Failure::Host => WorkingError::Write,
+    })?;
+    let mut file = HostReader::open("project.json").map_err(|_| WorkingError::Write)?
+        .ok_or(WorkingError::Missing)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|_| WorkingError::Write)?;
+    let _: &RawValue = serde_json::from_slice(&bytes).map_err(|_| WorkingError::Invalid)?;
+    compact_json(&mut bytes);
+    Ok(bytes)
+}
+
 fn publish_revision(
     layout: &Layout,
     document: Document<'_>,
     index: &Index,
     operation: BTreeMap<&str, &RawValue>,
+    include_document: bool,
 ) -> Option<Vec<u8>> {
     #[derive(Serialize)]
-    struct Saved {
+    struct Saved<'a> {
         revision: u64,
         #[serde(rename = "logWarning", skip_serializing_if = "Option::is_none")]
         log_warning: Option<String>,
         #[serde(rename = "pruneWarning", skip_serializing_if = "Option::is_none")]
         prune_warning: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restored: Option<Document<'a>>,
     }
     #[derive(Serialize)]
     struct Stored<'a> {
@@ -336,19 +372,11 @@ fn publish_revision(
         Some(source) => source,
         None => return history_error("登记路径无效或越出工作区"),
     };
-    let document: Document<'_> = document
-        .into_iter()
-        .map(|(key, raw)| {
-            let raw = if key == "source" {
-                source.as_ref()
-            } else {
-                raw
-            };
-            (key, raw)
-        })
-        .collect();
+    let mut document = document;
+    let resolved = document.insert("source".into(), &source)?;
     let mut project = serde_json::to_vec_pretty(&document).ok()?;
     project.push(b'\n');
+    document.insert("source".into(), resolved);
     let mut history = serde_json::to_vec(&Stored {
         version: 2,
         undo: [],
@@ -376,6 +404,7 @@ fn publish_revision(
         revision,
         log_warning,
         prune_warning,
+        restored: include_document.then_some(document),
     })
     .ok()
 }
@@ -388,17 +417,10 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
         &RawValue,
         BTreeMap<&str, &RawValue>,
     ) = serde_json::from_slice(bytes).ok()?;
-    match recover("") {
-        Ok(_) => {}
-        Err(Failure::Invalid) => return Some(br#"{"saveError":"pending"}"#.to_vec()),
-        Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
-    }
-    let mut file = HostReader::open("project.json").ok()??;
-    let mut previous = Vec::new();
-    file.read_to_end(&mut previous).ok()?;
-    drop(file);
-    let _: &RawValue = serde_json::from_slice(&previous).ok()?;
-    compact_json(&mut previous);
+    let previous = match read_working() {
+        Ok(previous) => previous,
+        Err(error) => return Some(error.response()),
+    };
     let before = serde_json::from_slice::<&RawValue>(&previous).ok()?;
     let current: Document<'_> = serde_json::from_str(before.get()).ok()?;
     let actual = revision(&current)?;
@@ -418,20 +440,136 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
     let record = read_index_file()?;
     let history = read_index(&record)?;
     let index = append_index(history, before, after, &options)?;
-    publish_revision(&options.layout, document, &index, operation)
+    publish_revision(&options.layout, document, &index, operation, false)
 }
 
-fn publish_restored(bytes: &[u8]) -> Option<Vec<u8>> {
-    let (layout, document, index, operation): (
-        Layout,
-        Document<'_>,
-        Index,
-        BTreeMap<&str, &RawValue>,
-    ) = serde_json::from_slice(bytes).ok()?;
-    if let Err(error) = validate_project(|key| document.get(key).copied()) {
-        return history_error(error);
+// The project's chosen space survives history travel. Keep the original
+// composition space of legacy images and skip linear material data.
+fn restore_working_colors(current: &Document<'_>, restored: &Document<'_>)
+    -> Result<Option<Box<RawValue>>, &'static str>
+{
+    const INVALID: &str = "工程工作色彩空间无效";
+    let (Some(current), Some(restored)) = (current.get("paint"), restored.get("paint")) else {
+        return Ok(None);
+    };
+    if current.get() == "null" || restored.get() == "null" { return Ok(None); }
+    let current: Document<'_> = serde_json::from_str(current.get()).map_err(|_| INVALID)?;
+    let Some(space) = current.get("workingColorSpace").copied()
+        .filter(|raw| !matches!(raw.get(), "null" | "\"\"" | "false" | "0"))
+    else { return Ok(None) };
+    let space_name: String = serde_json::from_str(space.get()).map_err(|_| INVALID)?;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Catalog<'a> {
+        #[serde(borrow)]
+        color_groups: Vec<(&'a str, Vec<[&'a str; 2]>)>,
     }
-    publish_revision(&layout, document, &index, operation)
+    let catalog: Catalog<'_> = serde_json::from_str(
+        include_str!("../../uv-selection-wasm/src/material_graph/catalog.json"),
+    ).map_err(|_| INVALID)?;
+    if space_name == "linear" || !catalog.color_groups.iter()
+        .flat_map(|(_, profiles)| profiles)
+        .any(|[id, _]| *id == space_name)
+    {
+        return Err(INVALID);
+    }
+    let mut paint: Document<'_> = serde_json::from_str(restored.get()).map_err(|_| INVALID)?;
+    let space_of = |value: &RawValue| serde_json::from_str::<String>(value.get()).ok();
+    let changed = paint.get("workingColorSpace")
+        .and_then(|raw| space_of(raw)).as_deref() != Some(space_name.as_str());
+    let mut changes = IndexMap::new();
+    if let Some(raw) = paint.get("imageDocuments").filter(|raw| raw.get() != "null") {
+        let images: Document<'_> = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
+        for (id, image) in images {
+            let mut fields: Document<'_> = serde_json::from_str(image.get()).map_err(|_| INVALID)?;
+            let color = fields.get("colorSpace").copied();
+            let color_name = color.and_then(space_of);
+            if matches!(color_name.as_deref(), Some("linear"))
+                || color_name.as_deref() == Some(space_name.as_str())
+            {
+                changes.insert(id, Cow::Borrowed(image));
+                continue;
+            }
+            let composition = fields.get("compositionColorSpace").copied()
+                .filter(|raw| raw.get() != "null").or(color);
+            fields.insert("colorSpace".into(), space);
+            match composition {
+                Some(raw) if space_of(raw).as_deref() != Some(space_name.as_str()) => {
+                    fields.insert("compositionColorSpace".into(), raw);
+                }
+                _ => { fields.shift_remove("compositionColorSpace"); }
+            }
+            changes.insert(id, Cow::Owned(serde_json::value::to_raw_value(&fields).map_err(|_| INVALID)?));
+        }
+    }
+    let images = if changes.values().any(|image| matches!(image, Cow::Owned(_))) {
+        Some(serde_json::value::to_raw_value(&changes).map_err(|_| INVALID)?)
+    } else { None };
+    if !changed && images.is_none() { return Ok(None); }
+    paint.insert("workingColorSpace".into(), space);
+    if let Some(images) = &images { paint.insert("imageDocuments".into(), images); }
+    serde_json::value::to_raw_value(&paint).map(Some).map_err(|_| INVALID)
+}
+
+fn travel(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (options, id, expected, direction, steps, updated): (
+        Options, String, &RawValue, &RawValue, &RawValue, &RawValue,
+    ) = serde_json::from_slice(bytes).ok()?;
+    let previous = match read_working() {
+        Ok(previous) => previous,
+        Err(error) => return Some(error.response()),
+    };
+    let before: &RawValue = serde_json::from_slice(&previous).ok()?;
+    let mut current: Document<'_> = serde_json::from_str(before.get()).ok()?;
+    let raw_source = current.get("source").copied().filter(|source| source.get().starts_with('{'));
+    let Some(raw_source) = raw_source.filter(|_| {
+        document_id(&current).as_deref() == Some(id.as_str())
+            && current.get("name").is_some_and(|name| name.get().starts_with('"'))
+    }) else {
+        return Some(WorkingError::Invalid.response());
+    };
+    let actual = revision(&current)?;
+    if serde_json::from_str::<u64>(expected.get()).ok() != Some(actual) {
+        return serde_json::to_vec(&json!({"conflict":actual})).ok();
+    }
+    let Some(source) = options.layout.map_raw_source(raw_source, false) else {
+        return history_error("登记路径无效或越出工作区");
+    };
+    let record = read_index_file()?;
+    let history = read_index(&record)?;
+    let result = restore_with(history, before, &options, direction, steps, Some(updated),
+        |restored, index, direction, steps| {
+            // The working document can still contain package-relative paths.
+            let Some(source) = options.layout.map_raw_source(restored.get("source")?, false) else {
+                return history_error("登记路径无效或越出工作区");
+            };
+            let paint = match restore_working_colors(&current, &restored) {
+                Ok(paint) => paint,
+                Err(error) => return history_error(error),
+            };
+            let restored: Document<'_> = restored.into_iter().map(|(key, raw)| {
+                let value = match key.as_str() {
+                    "source" => source.as_ref(),
+                    "paint" => paint.as_deref().unwrap_or(raw),
+                    _ => raw,
+                };
+                (key, value)
+            }).collect();
+            if let Err(error) = validate_project(|key| restored.get(key).copied()) {
+                return history_error(error);
+            }
+            let summary = serde_json::value::to_raw_value(&direction).ok()?;
+            let steps_raw = serde_json::value::to_raw_value(&steps).ok()?;
+            let mut operation = BTreeMap::from([("summary", summary.as_ref())]);
+            if steps > 1 { operation.insert("steps", &steps_raw); }
+            publish_revision(&options.layout, restored, &index, operation, true)
+        })?;
+    if result == b"null" {
+        current.insert("source".into(), &source);
+        serde_json::to_vec(&BTreeMap::from([("restored", current)])).ok()
+    } else {
+        Some(result)
+    }
 }
 
 fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
@@ -442,6 +580,29 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
         &RawValue,
         Option<&RawValue>,
     ) = serde_json::from_slice(bytes).ok()?;
+    restore_with(history, current, &options, direction, steps, updated,
+        |restored, index, _, _| {
+            #[derive(Serialize)]
+            struct Restored<'a> {
+                restored: Document<'a>,
+                index: IndexedHistory,
+            }
+            serde_json::to_vec(&Restored {
+                restored,
+                index: IndexedHistory { version: 2, stacks: index },
+            }).ok()
+        })
+}
+
+fn restore_with(
+    history: History<'_>,
+    current: &RawValue,
+    options: &Options,
+    direction: &RawValue,
+    steps: &RawValue,
+    updated: Option<&RawValue>,
+    finish: impl FnOnce(Document<'_>, Index, Direction, usize) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     let direction = serde_json::from_str::<Direction>(direction.get());
     let steps = serde_json::from_str::<usize>(steps.get());
     let (Ok(direction), Ok(steps @ 1..=LIMIT)) = (direction, steps) else {
@@ -462,7 +623,7 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
         return history_error(format!("当前只能{label} {count} 步"));
     }
     let start = count.min(LIMIT).checked_sub(steps)?;
-    let mut index = migrate(history, current, &options)?;
+    let mut index = migrate(history, current, options)?;
     let (from, to) = match direction {
         Direction::Undo => (&mut index.undo, &mut index.redo),
         Direction::Redo => (&mut index.redo, &mut index.undo),
@@ -498,19 +659,7 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
         to.push(entry);
     }
     trim(to);
-    #[derive(Serialize)]
-    struct Restored<'a> {
-        restored: Document<'a>,
-        index: IndexedHistory,
-    }
-    serde_json::to_vec(&Restored {
-        restored,
-        index: IndexedHistory {
-            version: 2,
-            stacks: index,
-        },
-    })
-    .ok()
+    finish(restored, index, direction, steps)
 }
 
 fn prune(input: &[u8]) -> Option<Vec<u8>> {
@@ -593,7 +742,7 @@ pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
         return prune(bytes);
     }
     if operation == 5 {
-        return publish_restored(bytes);
+        return travel(bytes);
     }
     if operation == 4 {
         return commit(bytes);

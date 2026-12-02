@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {gzipSync,gunzipSync} from 'node:zlib';
-import {appendProjectHistory,commitProjectRevision,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
+import {appendProjectHistory,commitProjectRevision,listProjectHistory,moveProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
 import {saveProjectTransaction} from '../project-transaction.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 
@@ -98,6 +98,39 @@ test('native revision save reads the persisted predecessor and rejects an outdat
   assert.throws(()=>commitProjectRevision(folder,3,before,time,{summary:'过期命令'}),{status:409,currentRevision:4});
   assert.deepEqual(fs.readFileSync(file),committed);
   assert.deepEqual(fs.readFileSync(path.join(folder,'history.json')),index);
+});
+
+test('native travel retains project color space, legacy editability and linear data across a persisted undo',t=>{
+  const folder=testFolder(t),file=path.join(folder,'project.json');
+  const now='2026-11-30T00:00:00.000Z';
+  const version={...project(0),schemaVersion:1,canvas:{width:4096,height:4096},layers:[],assets:{},fonts:{}};
+  const sourcePath=path.join(workspaceRoot,'examples','模型.glb');
+  version.source={format:'glb',reviewSource:sourcePath};
+  version.paint={...version.paint,workingColorSpace:'srgb',imageDocuments:{
+    art:{name:'标记\ud83d',colorSpace:'srgb',layers:[]},
+    retouched:{name:'保留原合成',colorSpace:'display-p3',compositionColorSpace:'adobe-rgb',layers:[]},
+    mask:{name:'遮罩',colorSpace:'linear',layers:[]}
+  }};
+  const edited=structuredClone(version);
+  edited.revision=1;
+  edited.paint.workingColorSpace='display-p3';
+  publish(folder,edited,appendProjectHistory(folder,version,edited));
+  assert.throws(()=>moveProjectHistory(folder,'work',0,'undo',1,now),{status:409,currentRevision:1});
+  const {restored}=moveProjectHistory(folder,'work',1,'undo',1,now);
+  assert.equal(restored.revision,2);
+  assert.equal(restored.source.reviewSource,sourcePath);
+  assert.equal(restored.paint.workingColorSpace,'display-p3');
+  assert.deepEqual(restored.paint.imageDocuments.art,{...version.paint.imageDocuments.art,
+    colorSpace:'display-p3',compositionColorSpace:'srgb'});
+  assert.deepEqual(restored.paint.imageDocuments.retouched,version.paint.imageDocuments.retouched);
+  assert.deepEqual(restored.paint.imageDocuments.mask,version.paint.imageDocuments.mask);
+  const stored=JSON.parse(fs.readFileSync(file));
+  assert.equal(stored.source.reviewSource,'arachne-package:/examples/模型.glb');
+  assert.deepEqual(stored.paint,restored.paint);
+  const noUndo=moveProjectHistory(folder,'work',2,'undo',1,'2026-12-01T00:00:00.000Z');
+  assert.deepEqual(noUndo.restored,restored);
+  assert.equal(JSON.parse(fs.readFileSync(file)).updated,now);
+  assert.equal(moveProjectHistory(folder,'work',2,'redo',1,now).restored.revision,3);
 });
 
 function opacityHistory(revision,undoCount,redoCount){

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
-import {commitProjectRevision,listProjectHistory,restoreProjectHistory,saveRestoredProject} from './project-history-store.mjs';
+import {commitProjectRevision,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
@@ -44,12 +44,9 @@ export function commit(id,expected,mutator,summary){
 }
 export function projectHistory(id){return listProjectHistory(projectDir(id),read(id));}
 export function travel(id,expected,direction,steps=1){
-  const p=read(id);if(expected!==p.revision){const e=Error('版本已改变');e.status=409;throw e;}
-  const folder=projectDir(id),result=restoreProjectHistory(folder,p,direction,steps,new Date().toISOString());
-  if(!result)return p;
-  const {restored,index}=result;
-  finishRevision(saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
-  return restored;
+  const result=moveProjectHistory(projectDir(id),id,expected,direction,steps,new Date().toISOString());
+  finishRevision(result);
+  return result.restored;
 }
 export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPaintAssets=false,paintAssetsSource,restoredPaintSource,restoreCheck}={}){
   const sourceAssets=path.join(projectDir(sourceId),'assets');

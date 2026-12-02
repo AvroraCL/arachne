@@ -10,8 +10,11 @@ function history(folder,operation,request){
   if(result===undefined)throw invalid();
   if(result?.saveError==='pending')throw invalidProjectTransaction();
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
+  if(result?.readError==='missing')throw Object.assign(Error('找不到该工程'),{status:404,code:'ENOENT'});
+  if(result?.readError==='document')throw Object.assign(Error('工程文件损坏，无法打开'),{status:422,code:'EINVALIDPROJECT'});
   if(result?.conflict!==undefined)
-    throw Object.assign(Error('项目已被修改，请读取最新版本再操作'),{status:409,currentRevision:result.conflict});
+    throw Object.assign(Error(operation===5?'版本已改变':'项目已被修改，请读取最新版本再操作'),
+      {status:409,currentRevision:result.conflict});
   if(result?.error)throw Error(result.error);
   return result;
 }
@@ -32,8 +35,8 @@ export const restoreProjectHistory=(folder,current,direction,steps=1,updated=nul
 export const commitProjectRevision=(folder,expected,after,updated,operation)=>
   history(folder,4,[options(),expected,after,updated,operation]);
 
-export const saveRestoredProject=(folder,document,index,operation)=>
-  history(folder,5,[workspacePathLayout(),document,index,operation]);
+export const moveProjectHistory=(folder,id,expected,direction,steps,updated)=>
+  history(folder,5,[options(),id,expected??null,direction??null,steps,updated]);
 
 export function pruneHistorySnapshots(folder,index){
   try{
