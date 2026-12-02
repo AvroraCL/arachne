@@ -18,6 +18,8 @@ mod mesh_map_plan;
 #[cfg(target_arch = "wasm32")]
 mod model_cache;
 #[cfg(target_arch = "wasm32")]
+mod model_build_state;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../model_cache_report.rs"]
 mod model_cache_report;
 #[cfg(not(target_arch = "wasm32"))]

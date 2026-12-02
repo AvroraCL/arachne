@@ -1,6 +1,11 @@
 //! Inspect cached model surfaces and remember verified file versions.
 
-use crate::{model_cache_report, transaction::HostReader, viewport_paths::join};
+use crate::{
+    model_build_state::{Builds, Event},
+    model_cache_report,
+    transaction::HostReader,
+    viewport_paths::join,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use std::collections::HashMap;
@@ -32,6 +37,11 @@ enum Command {
     Confirm {
         checks: Vec<Check>,
     },
+    Build {
+        key: String,
+        #[serde(flatten)]
+        event: Event,
+    },
 }
 
 #[derive(Deserialize)]
@@ -52,6 +62,7 @@ struct FileCheck {
 #[derive(Default)]
 pub(crate) struct Cache {
     verified: HashMap<String, String>,
+    builds: Builds,
 }
 
 impl Cache {
@@ -139,6 +150,11 @@ impl Cache {
                 &source_sha256,
                 legacy_scene,
             ),
+            Command::Build { key, event } => self
+                .builds
+                .apply(key, event)
+                .and_then(|value| serde_json::to_vec(&value).ok())
+                .ok_or(INVALID),
             Command::Confirm { checks } => {
                 for check in checks {
                     self.verified.insert(check.file, check.key);

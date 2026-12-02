@@ -94,6 +94,33 @@ test('model cache verifies changed files again and refuses invalid reports',asyn
   assert.throws(inspect,/文件清单无效/);
 });
 
+test('geometry build state coalesces requests and rejects stale revisions and completions',()=>{
+  const key='fixture geometry build';
+  const command=(event,fields)=>modelCacheCommand(null,{action:'build',key,event,...fields});
+  assert.deepEqual(command('status'),{build:null});
+  const {id,started}=command('claim',{frozen:false});
+  assert.equal(started,true);
+  assert.equal(command('needsRevision',{id}),true);
+  assert.equal(command('start',{id,matchesRevision:false}),false);
+  assert.deepEqual(command('status').build,{id,status:'queued',stage:'等待模型表面准备'});
+  assert.deepEqual(command('claim',{frozen:true}),{id,started:false});
+  assert.equal(command('needsRevision',{id}),false);
+  assert.equal(command('start',{id,matchesRevision:false}),true);
+  command('stage',{id,stage:'合成原 UV 表面'});
+  assert.deepEqual(command('status').build,{id,status:'running',stage:'合成原 UV 表面'});
+  command('fail',{id,cancelled:true,error:'已取消'});
+  assert.deepEqual(command('status').build,{id,status:'cancelled',stage:'合成原 UV 表面',error:'已取消'});
+  const retry=command('claim',{frozen:false});
+  assert.equal(retry.started,true);
+  assert.notEqual(retry.id,id);
+  assert.equal(command('start',{id:retry.id,matchesRevision:true}),true);
+  command('complete',{id});
+  command('fail',{id,cancelled:false,error:'旧进程已退出'});
+  assert.deepEqual(command('status').build,{id:retry.id,status:'running',stage:'保存模型副本'});
+  command('complete',{id:retry.id});
+  assert.deepEqual(command('status').build,{id:retry.id,status:'ready',stage:'模型表面已就绪'});
+});
+
 test('viewport reads coalesce per file version and stale failures cannot drop replacements',t=>{
   const cache=openViewportReadCache();
   t.after(cache.close);

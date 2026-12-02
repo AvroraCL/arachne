@@ -16,6 +16,7 @@ import {createModelBuildOutput,modelCacheCommand} from './project-transaction.mj
 
 const builds=new Map(),verifying=new Map();
 const buildQueue=createGeometryQueue(),verificationQueue=createGeometryQueue();
+const buildState=(key,event,fields)=>modelCacheCommand(null,{action:'build',key,event,...fields});
 let surfaceWorker;
 export function surfaceWorkerFingerprint(){
   const file=paintToolsPath();
@@ -51,19 +52,19 @@ function location(doc,legacyScene){
     worker:legacyScene?undefined:surfaceWorkerFingerprint()});
   return {key,folder:path.join(DATA,'model-geometry',key),fingerprint};
 }
-export async function modelGeometry(doc,{legacyScene=false}={}){
+export async function modelGeometry(doc,{legacyScene=false,checkBuiltCache=false}={}){
   const item=location(doc,legacyScene);if(!item)return {source:doc.source,status:'ready'};
-  const state=builds.get(item.key);
-  if(['queued','running'].includes(state?.status))return {...item,status:state.status,stage:state.stage};
+  const {build}=buildState(item.key,'status');
+  if(!checkBuiltCache&&['queued','running'].includes(build?.status))return {...item,status:build.status,stage:build.stage};
   try{
     const cache=modelCacheCommand(item.folder,{
       action:'read',windows:process.platform==='win32',folder:item.folder,fingerprint:item.fingerprint,
       sourceSha256:doc.source.files[doc.source.reviewSource],legacyScene
     });
-    if(!cache)return {...item,status:state&&state.status!=='ready'?state.status:'idle',error:state?.error};
+    if(!cache)return {...item,status:build&&build.status!=='ready'?build.status:'idle',stage:build?.stage,error:build?.error};
     await verifyCacheFiles(item.folder,cache);
     return {...item,status:'ready',stage:'模型表面已就绪',source:{...doc.source,...cache.paths},report:cache.report};
-  }catch(error){return {...item,status:'failed',error:error.message,invalid:true};}
+  }catch(error){return {...item,status:'failed',stage:build?.stage,error:error.message,invalid:true};}
 }
 function referenceDocuments(doc){
   const bindings=doc.paint?.surfaceBindings;
@@ -78,9 +79,8 @@ export async function modelGeometryStatus(doc){
     const pending=await modelGeometry(snapshot);
     if(pending.status!=='ready'){result=pending;reference=key;break;}
   }
-  const state=builds.get(result.key);
   return {revision:doc.revision,fingerprint:current.fingerprint||null,status:result.status,
-    stage:reference?'恢复绘制表面 · '+(result.stage||state?.stage||'准备中'):result.stage||state?.stage,error:result.error,
+    stage:reference?'恢复绘制表面 · '+(result.stage||'准备中'):result.stage,error:result.error,
     logUrl:result.folder&&fs.existsSync(path.join(result.folder,'build.log'))?`/api/projects/${doc.id}/paint/model-log`+(reference?'?binding='+reference:''):null};
 }
 export function modelGeometryLog(doc,binding){
@@ -111,30 +111,29 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
   const ready=await waitForGeometry(modelGeometry(doc,{legacyScene}),signal);
   if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
   if(ready.status==='ready')return ready;
-  const previous=builds.get(ready.key);
-  if(['queued','running'].includes(previous?.status)){
-    previous.frozen||=frozen;
-    return waitForGeometry(previous.promise,signal);
-  }
-  const state={status:'queued',stage:'等待模型表面准备',frozen,controller:new AbortController()};builds.set(ready.key,state);
+  const {key}=ready;
+  const {id,started}=buildState(key,'claim',{frozen});
+  if(!started)return waitForGeometry(builds.get(id).promise,signal);
+  const controller=new AbortController(),owner=controller.signal;
+  const update=(event,fields)=>buildState(key,event,{id,...fields});
   // Sample registrations are read-only. Resolve their original surface in the data directory
   // before taking the build slot so the edited worker can retain its UV protection masks.
   const original=ready.fingerprint&&doc.source.format==='glb'
-    ?prepareModelGeometry({...doc,modeling:undefined},{frozen:true,signal:state.controller.signal})
+    ?prepareModelGeometry({...doc,modeling:undefined},{frozen:true,signal:owner})
     :Promise.resolve(null);
-  state.promise=original.then(baseline=>buildQueue.submit(async()=>{
-    if(!state.frozen&&modelFingerprint(read(doc.id))!==ready.fingerprint)
+  const promise=original.then(baseline=>buildQueue.submit(async()=>{
+    const matchesRevision=!update('needsRevision')||modelFingerprint(read(doc.id))===ready.fingerprint;
+    if(!update('start',{matchesRevision}))
       throw Object.assign(Error('模型已经更新，跳过旧表面准备'),{status:409,cancelled:true});
-    state.status='running';state.stage='保存模型副本';
     const executable=legacyScene?null:paintToolsExecutable();
-    const model=legacyScene?null:await registeredViewportModel(doc,{signal:state.controller.signal});
+    const model=legacyScene?null:await registeredViewportModel(doc,{signal:owner});
     if(model&&doc.modeling&&model.sha256!==doc.modeling.modelSha256)
       throw Error('工程建模绑定与登记模型不一致');
     const cfg=await prepareModelBuild(DATA,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
       ...(model?{model:model.file,modelSha256:model.sha256}:{})});
-    if(state.controller.signal.aborted){
+    if(owner.aborted){
       fs.rmSync(cfg,{force:true});
-      state.controller.signal.throwIfAborted();
+      owner.throwIfAborted();
     }
     return new Promise((resolve,reject)=>{
       const child=legacyScene
@@ -142,32 +141,38 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
         :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
       if(!legacyScene)child.stdin.on('error',()=>{});
       const output=createModelBuildOutput(ready.folder);
-      state.child=child;
-      const accept=stages=>{if(stages.length)state.stage=stages.at(-1);};
+      let timedOut=false;
+      const accept=stages=>{if(stages.length)update('stage',{stage:stages.at(-1)});};
       const receive=write=>data=>{
         try{accept(write(data));}catch(error){stopOwnedWorker(child);reject(error);}
       };
       child.stdout.on('data',receive(output.stdout));child.stderr.on('data',receive(output.stderr));
-      const abort=()=>stopOwnedWorker(child);state.controller.signal.addEventListener('abort',abort,{once:true});
-      const timer=setTimeout(()=>{state.timeout=true;stopOwnedWorker(child);},20*60*1000);
+      const abort=()=>stopOwnedWorker(child);owner.addEventListener('abort',abort,{once:true});
+      const timer=setTimeout(()=>{timedOut=true;stopOwnedWorker(child);},20*60*1000);
       child.on('error',reject);
       child.on('close',async code=>{
         fs.rmSync(cfg,{force:true});
-        clearTimeout(timer);state.controller.signal.removeEventListener('abort',abort);state.child=null;
+        clearTimeout(timer);owner.removeEventListener('abort',abort);
         try{accept(output.finish());}catch(error){reject(error);return;}finally{output.dispose();}
-        if(code!==0){reject(Error(state.timeout?'模型表面准备超时，可重试':'模型表面准备失败，请查看建模日志后重试'));return;}
-        state.status='ready';
-        try{const result=await modelGeometry(doc,{legacyScene});if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');state.stage=result.stage;resolve(result);}
+        if(code!==0){reject(Error(timedOut?'模型表面准备超时，可重试':'模型表面准备失败，请查看建模日志后重试'));return;}
+        try{
+          const result=await modelGeometry(doc,{legacyScene,checkBuiltCache:true});
+          if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');
+          update('complete');
+          resolve(result);
+        }
         catch(error){reject(error);}
       });
     });
-  },state.controller.signal)).catch(error=>{
-    state.status=error.cancelled?'cancelled':'failed';state.error=error.message;throw error;
-  });
-  return waitForGeometry(state.promise,signal);
+  },owner)).catch(error=>{
+    update('fail',{cancelled:!!error.cancelled,error:error.message});
+    throw error;
+  }).finally(()=>builds.delete(id));
+  builds.set(id,{controller,promise});
+  return waitForGeometry(promise,signal);
 }
 export function stopModelGeometry(){
   buildQueue.close();
   verificationQueue.close();
-  for(const state of builds.values())state.controller?.abort();
+  for(const {controller} of builds.values())controller.abort();
 }
