@@ -1,14 +1,16 @@
 //! Validate a registered GLB without expanding geometry into worker arrays.
 
-use crate::file_hash::{digest_hex, update_sha256};
+use crate::file_hash::{digest_hex, update_sha256, HashWriter};
 use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
 use crate::glb_header::json_chunk_size;
 use crate::glb_scene::{PrimitiveBinding, ScenePlan};
+use crate::glb_writer::{glb_lengths, write_glb_header};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::Path;
 
 type GeometryResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -108,6 +110,121 @@ impl RegisteredLayout {
     }
 }
 
+struct GlbFile {
+    header: [u8; 20],
+    metadata: Vec<u8>,
+    bin_header: [u8; 8],
+    binary: GlbBinary,
+}
+
+impl GlbFile {
+    fn open(path: &Path) -> GeometryResult<Self> {
+        const INVALID: &str = "登记模型不是有效的 GLB 2.0";
+        let mut file = File::open(path)?;
+        let size = file.metadata()?.len();
+        let mut header = [0; 20];
+        file.read_exact(&mut header)?;
+        let json_size = json_chunk_size(&header, Some(size)).ok_or(INVALID)? as usize;
+        let mut metadata = vec![0; json_size];
+        file.read_exact(&mut metadata)?;
+        let mut bin_header = [0; 8];
+        file.read_exact(&mut bin_header)?;
+        let binary_size = u32::from_le_bytes(bin_header[..4].try_into().unwrap()) as usize;
+        let start = 28 + json_size as u64;
+        if &bin_header[4..] != b"BIN\0" || binary_size as u64 != size - start {
+            return Err(INVALID.into());
+        }
+        Ok(Self { header, metadata, bin_header, binary: GlbBinary { file, start, size: binary_size } })
+    }
+}
+
+fn header_hash(header: [u8; 20], metadata: &[u8], bin_header: [u8; 8]) -> Sha256 {
+    let mut hash = Sha256::new();
+    hash.update(header);
+    hash.update(metadata);
+    hash.update(bin_header);
+    hash
+}
+
+pub(crate) struct GlbBinary {
+    file: File,
+    start: u64,
+    size: usize,
+}
+
+impl GlbBinary {
+    fn read_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(count);
+        (&mut self.file).take(count as u64).read_to_end(&mut bytes)?;
+        if bytes.len() != count {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        Ok(bytes)
+    }
+
+    pub(crate) fn read_image(&mut self, range: Range<usize>) -> GeometryResult<Vec<u8>> {
+        if range.is_empty() || range.end > self.size {
+            return Err("GLB 内嵌贴图数据越界".into());
+        }
+        self.file.seek(SeekFrom::Start(self.start + range.start as u64))?;
+        Ok(self.read_bytes(range.len())?)
+    }
+}
+
+/// Embedded resources need the scene's references and individual BIN ranges.
+pub(crate) fn with_registered_resources<T>(
+    path: &Path,
+    apply: impl FnOnce(&[u8], &ScenePlan, &mut GlbBinary) -> GeometryResult<T>,
+) -> GeometryResult<T> {
+    let GlbFile { metadata, mut binary, .. } = GlbFile::open(path)?;
+    let layout = RegisteredLayout::parse(&metadata, binary.size, false, true)?;
+    apply(&metadata, &layout.plan, &mut binary)
+}
+
+pub(crate) struct RegistrationSource<'a> {
+    pub(crate) model: RegisteredGlb<'a>,
+    pub(crate) binary: GlbBinary,
+    input_header_hash: Sha256,
+}
+
+impl RegistrationSource<'_> {
+    /// Hash the input and normalized output while writing their common BIN once.
+    pub(crate) fn write_normalized(&mut self, path: &Path, normalized: &[u8]) -> GeometryResult<(String, String)> {
+        let prefix = self.model.binary;
+        let binary = &mut self.binary;
+        let lengths = glb_lengths(normalized, binary.size)?;
+        let mut out = HashWriter::new(BufWriter::new(File::create_new(path)?));
+        let mut input_hash = self.input_header_hash.clone();
+        write_glb_header(&mut out, normalized, binary.size, lengths)?;
+        out.write_all(prefix)?;
+        input_hash.update(prefix);
+        let mut remaining = binary.size - prefix.len();
+        let mut block = [0; 64 * 1024];
+        while remaining != 0 {
+            let size = remaining.min(block.len());
+            let bytes = &mut block[..size];
+            binary.file.read_exact(bytes)?;
+            out.write_all(bytes)?;
+            input_hash.update(bytes);
+            remaining -= size;
+        }
+        if binary.file.metadata()?.len() != binary.start + binary.size as u64 {
+            return Err("登记 GLB 指纹变化".into());
+        }
+        Ok((out.finish()?, digest_hex(input_hash.finalize())))
+    }
+}
+
+pub(crate) fn with_registration_source<T>(
+    path: &Path, apply: impl FnOnce(RegistrationSource<'_>) -> GeometryResult<T>,
+) -> GeometryResult<T> {
+    let GlbFile { header, metadata, bin_header, mut binary } = GlbFile::open(path)?;
+    let layout = RegisteredLayout::parse(&metadata, binary.size, true, true)?;
+    let prefix = binary.read_bytes(layout.geometry_prefix(binary.size))?;
+    let model = layout.bind(&metadata, &prefix);
+    apply(RegistrationSource { model, binary, input_header_hash: header_hash(header, &metadata, bin_header) })
+}
+
 /// Keep only the bytes needed for mesh accessors in memory. When a fingerprint
 /// is required, include the remaining BIN bytes in it without retaining them.
 pub(crate) fn with_registered_geometry<T>(
@@ -161,46 +278,26 @@ fn with_geometry<T, A>(
     additional_geometry: impl FnOnce(&[u8], &RegisteredLayout, usize) -> GeometryResult<(usize, A)>,
     apply: impl FnOnce(&RegisteredGlb<'_>, A) -> GeometryResult<T>,
 ) -> GeometryResult<T> {
-    const INVALID: &str = "登记模型不是有效的 GLB 2.0";
-    let mut file = File::open(path)?;
-    let size = file.metadata()?.len();
-    let mut header = [0; 20];
-    file.read_exact(&mut header)?;
-    let json_size = json_chunk_size(&header, Some(size)).ok_or(INVALID)? as usize;
-    let mut metadata = vec![0; json_size];
-    file.read_exact(&mut metadata)?;
-    let mut bin_header = [0; 8];
-    file.read_exact(&mut bin_header)?;
-    let binary_size = u32::from_le_bytes(bin_header[..4].try_into().unwrap()) as usize;
-    if &bin_header[4..] != b"BIN\0" || binary_size as u64 != size - 28 - json_size as u64 {
-        return Err(INVALID.into());
-    }
-    let prepared = RegisteredLayout::parse(&metadata, binary_size, false, embedded)
+    let GlbFile { header, metadata, bin_header, mut binary } = GlbFile::open(path)?;
+    let prepared = RegisteredLayout::parse(&metadata, binary.size, false, embedded)
         .map_err(Box::<dyn std::error::Error>::from)
         .and_then(|layout| {
-            let (extra, data) = additional_geometry(&metadata, &layout, binary_size)?;
-            let prefix = layout.geometry_prefix(binary_size).max(extra);
+            let (extra, data) = additional_geometry(&metadata, &layout, binary.size)?;
+            let prefix = layout.geometry_prefix(binary.size).max(extra);
             Ok((layout, prefix, data))
         });
     let prefix = prepared.as_ref().map_or(0, |(_, prefix, _)| *prefix);
-    let mut binary = Vec::with_capacity(prefix);
-    (&mut file).take(prefix as u64).read_to_end(&mut binary)?;
-    if binary.len() != prefix {
-        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
-    }
+    let bytes = binary.read_bytes(prefix)?;
     if let Some((expected, changed)) = verification {
-        let mut hash = Sha256::new();
-        hash.update(header);
-        hash.update(&metadata);
-        hash.update(bin_header);
-        hash.update(&binary);
-        update_sha256(file, &mut hash, &mut [0; 64 * 1024])?;
+        let mut hash = header_hash(header, &metadata, bin_header);
+        hash.update(&bytes);
+        update_sha256(binary.file, &mut hash, &mut [0; 64 * 1024])?;
         if digest_hex(hash.finalize()) != expected {
             return Err(changed.into());
         }
     }
     let (layout, _, data) = prepared?;
-    apply(&layout.bind(&metadata, &binary), data)
+    apply(&layout.bind(&metadata, &bytes), data)
 }
 
 pub(crate) struct ValidPrimitive<'a> {
@@ -248,22 +345,18 @@ impl ValidPrimitive<'_> {
 
 impl<'a> RegisteredGlb<'a> {
     pub(crate) fn parse(glb: &'a [u8]) -> Result<Self, &'static str> {
-        Self::parse_mode(glb, false)
-    }
-
-    pub(crate) fn parse_mode(glb: &'a [u8], registration: bool) -> Result<Self, &'static str> {
-        Self::parse_with_images(glb, registration, true)
+        Self::parse_with_images(glb, true)
     }
 
     pub(crate) fn parse_geometry(glb: &'a [u8]) -> Result<Self, &'static str> {
         // A projection ray uses only the embedded mesh, even if the high
         // model still references textures on disk.
-        Self::parse_with_images(glb, false, false)
+        Self::parse_with_images(glb, false)
     }
 
-    fn parse_with_images(glb: &'a [u8], registration: bool, embedded: bool) -> Result<Self, &'static str> {
+    fn parse_with_images(glb: &'a [u8], embedded: bool) -> Result<Self, &'static str> {
         let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
-        Self::parse_chunks(metadata, binary, registration, embedded)
+        Self::parse_chunks(metadata, binary, false, embedded)
     }
 
     pub(crate) fn parse_chunks(metadata: &'a [u8], binary: &'a [u8], registration: bool, embedded: bool) -> Result<Self, &'static str> {

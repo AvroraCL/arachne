@@ -4,7 +4,7 @@ use crate::bicubic_resize::bilinear_rgb;
 use crate::document_png::{encode, glb_png_rgba};
 use crate::glb_image::Image;
 use crate::glb_registration::{import_paint, ImportedPaint};
-use crate::registered_glb::RegisteredGlb;
+use crate::registered_glb::{with_registered_resources, GlbBinary};
 use indexmap::IndexMap;
 use png::{ColorType, DeflateCompression, Encoder, Filter};
 use serde::{Deserialize, Serialize};
@@ -229,15 +229,15 @@ impl Default for Sampler {
 }
 
 impl Document<'_> {
-    fn image(&self, bin: &[u8], texture: &Texture) -> Result<Image> {
+    fn image(&self, bin: &mut GlbBinary, texture: &Texture) -> Result<Image> {
         let index = texture.source.or_else(|| texture.extensions.webp.as_ref().map(|ext| ext.source))
             .ok_or("所选材质含有无法读取的压缩贴图。请导出为 PNG／JPEG，或关闭「保留源贴图」")?;
         let image = self.images.get(index).ok_or(REF_ERROR)?;
         let view = self.buffer_views.get(image.buffer_view).ok_or(REF_ERROR)?;
         let start = view.byte_offset;
-        let data = start.checked_add(view.byte_length).and_then(|end| bin.get(start..end))
-            .filter(|data| view.buffer == 0 && !data.is_empty()).ok_or("GLB 内嵌贴图数据越界")?;
-        Image::decode(data)
+        let end = start.checked_add(view.byte_length).filter(|_| view.buffer == 0)
+            .ok_or("GLB 内嵌贴图数据越界")?;
+        Image::decode(&bin.read_image(start..end)?)
     }
 }
 
@@ -363,7 +363,7 @@ impl MapWriter {
 }
 
 fn maps_for_texture(
-    doc: &Document<'_>, bin: &[u8], info: &TextureInfo, layers: &[Layer], color: bool, out: &Path,
+    doc: &Document<'_>, bin: &mut GlbBinary, info: &TextureInfo, layers: &[Layer], color: bool, out: &Path,
 ) -> Result<()> {
     let fallback = Transform::default();
     let transform = info.extensions.transform.as_ref().unwrap_or(&fallback);
@@ -458,18 +458,18 @@ fn base_image(source: &Path, output: &Path) -> Result<()> {
 
 pub fn extract_glb_texture_maps(path: &Path) -> Result<Vec<&'static str>> {
     let config: Config = serde_json::from_reader(BufReader::new(File::open(path)?))?;
-    let data = fs::read(&config.input)?;
-    let registered = RegisteredGlb::parse(&data)?;
-    let doc: Document<'_> = serde_json::from_slice(registered.metadata)?;
-    let Some(named) = find_material(&doc, &config.name) else {
-        if config.options.all_channels && config.name == "(none)" &&
-            registered.plan.primitives.iter().any(|part| part.material < 0)
-        {
-            return Ok(Vec::new());
-        }
-        return Err("找不到指定的 GLB 源材质".into());
-    };
-    convert_maps(&doc, registered.binary, named, config.options)
+    with_registered_resources(&config.input, |metadata, plan, binary| {
+        let doc: Document<'_> = serde_json::from_slice(metadata)?;
+        let Some(named) = find_material(&doc, &config.name) else {
+            if config.options.all_channels && config.name == "(none)" &&
+                plan.primitives.iter().any(|part| part.material < 0)
+            {
+                return Ok(Vec::new());
+            }
+            return Err("找不到指定的 GLB 源材质".into());
+        };
+        convert_maps(&doc, binary, named, config.options)
+    })
 }
 
 fn find_material<'a>(doc: &Document<'a>, name: &str) -> Option<&'a RawValue> {
@@ -479,26 +479,26 @@ fn find_material<'a>(doc: &Document<'a>, name: &str) -> Option<&'a RawValue> {
 
 pub fn seed_glb_slot_maps(config_file: &Path) -> Result<IndexMap<String, SlotMaps>> {
     let config: SlotConfig = serde_json::from_reader(BufReader::new(File::open(config_file)?))?;
-    let data = fs::read(&config.input)?;
-    let model = RegisteredGlb::parse(&data)?;
-    let doc: Document<'_> = serde_json::from_slice(model.metadata)?;
-    let mut result = IndexMap::new();
-    for (directory, slot) in config.slots.into_iter().enumerate() {
-        let material = find_material(&doc, &slot.name).ok_or("找不到指定的 GLB 源材质")?;
-        let out = config.out.join(directory.to_string());
-        let channels = convert_maps(&doc, model.binary, material, Options {
-            out: out.clone(), overrides: slot.overrides, all_channels: false, base_path: None,
-        })?;
-        // The host supplies the effective base from the edited project revision.
-        let paint = import_paint(&out, &slot.layer_id, &channels, (), Some(&slot.name))?;
-        result.insert(slot.name, SlotMaps { directory, paint });
-    }
-    Ok(result)
+    with_registered_resources(&config.input, |metadata, _, binary| {
+        let doc: Document<'_> = serde_json::from_slice(metadata)?;
+        let mut result = IndexMap::new();
+        for (directory, slot) in config.slots.into_iter().enumerate() {
+            let material = find_material(&doc, &slot.name).ok_or("找不到指定的 GLB 源材质")?;
+            let out = config.out.join(directory.to_string());
+            let channels = convert_maps(&doc, binary, material, Options {
+                out: out.clone(), overrides: slot.overrides, all_channels: false, base_path: None,
+            })?;
+            // The host supplies the effective base from the edited project revision.
+            let paint = import_paint(&out, &slot.layer_id, &channels, (), Some(&slot.name))?;
+            result.insert(slot.name, SlotMaps { directory, paint });
+        }
+        Ok(result)
+    })
 }
 
 pub(crate) fn registration_maps(
     metadata: &[u8],
-    binary: &[u8],
+    binary: &mut GlbBinary,
     index: isize,
     output: &Path,
     base: &Path,
@@ -512,7 +512,7 @@ pub(crate) fn registration_maps(
     })
 }
 
-fn convert_maps(doc: &Document<'_>, binary: &[u8], material: &RawValue, config: Options) -> Result<Vec<&'static str>> {
+fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue, config: Options) -> Result<Vec<&'static str>> {
     let material: Material = serde_json::from_str(material.get())?;
     let [r, g, b, a] = material.pbr_metallic_roughness.base_color_factor;
     let color = config.overrides.color.as_deref().map(color_override).transpose()?.unwrap_or([r, g, b]);

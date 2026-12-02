@@ -1,13 +1,12 @@
 //! Register an editable GLB while retaining its original geometry and UVs.
 
 use crate::document_png::encode;
-use crate::glb_binary::write_glb;
 use crate::glb_history::Retention;
 use crate::glb_texture_maps::registration_maps;
 use crate::glb_topology::write_model_topology;
 use crate::mesh_vectors::{cross, difference, dot, unit, Point};
 use crate::model_transform::{compose, replay_steps, Matrix, Step};
-use crate::registered_glb::{with_registered_geometry, RegisteredGlb};
+use crate::registered_glb::{with_registered_geometry, with_registration_source, RegisteredGlb, RegistrationSource};
 use crate::registration_surface::{drawable_uv, normal_basis, paint_uv, transform, uv_in_range};
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -457,19 +456,22 @@ pub(crate) struct Registration {
 }
 
 pub(crate) fn register(config: Config) -> Result<Registration> {
-    let input = fs::read(&config.input)?;
-    let model = RegisteredGlb::parse_mode(&input, true)?;
-    let metadata = SceneMetadata::prepare(&model)?;
-    let summary = summarize(&model)?;
-    verify_update(&config, &model, &metadata, &summary.uv)?;
+    let path = config.input.clone();
+    with_registration_source(&path, |input| register_source(config, input))
+}
+
+fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<Registration> {
+    let model = &input.model;
+    let metadata = SceneMetadata::prepare(model)?;
+    let summary = summarize(model)?;
+    verify_update(&config, model, &metadata, &summary.uv)?;
     let selected = choose_material(&config, &metadata, &summary, model.plan.fallback)?;
     let (base, rgb) = base_material(&metadata, selected)?;
     let output = config.out.join("model.glb");
     let normalized = serde_json::to_vec(&metadata.document)?;
-    write_glb(&output, &normalized, model.binary)?;
-    let sha = sha256_reader(File::open(output)?)?;
-    let input_sha = digest_hex(Sha256::digest(&input));
-    write_model_topology(&model, &sha, &config.out.join("topology.json"))?;
+    let (sha, input_sha) = input.write_normalized(&output, &normalized)?;
+    let model = &input.model;
+    write_model_topology(model, &sha, &config.out.join("topology.json"))?;
     let mut definition = json!({
         "source_sha256":sha, "input_sha256":input_sha,
         "uv_before":summary.uv, "uv_after":summary.uv, "uv_unchanged":true,
@@ -491,7 +493,7 @@ pub(crate) fn register(config: Config) -> Result<Registration> {
         fs::write(&base_image, encode(info, false, |_| &row)?)?;
     }
     let paint = if let Some(textures) = &config.texture_import {
-        let channels = registration_maps(&normalized, model.binary, selected, &textures.out, &base_image)?;
+        let channels = registration_maps(&normalized, &mut input.binary, selected, &textures.out, &base_image)?;
         if channels.is_empty() {
             None
         } else {
