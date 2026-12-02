@@ -1,4 +1,4 @@
-//! Map top-left render rectangles to output pixels and Blender's bottom-left border.
+//! Map top-left render rectangles to output pixels.
 
 pub(crate) fn output_size(
     [width, height]: [u32; 2],
@@ -59,51 +59,6 @@ pub extern "C" fn resolve_render_region(
     true
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn valid_pixels([w, h]: [u32; 2], [left, top, right, bottom]: [u32; 4]) -> bool {
-    left < right && right <= w && top < bottom && bottom <= h
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn blender_border(frame: [u32; 2], pixels: [u32; 4]) -> Option<[f64; 4]> {
-    if !valid_pixels(frame, pixels) {
-        return None;
-    }
-    let [left, top, right, bottom] = pixels.map(f64::from);
-    let [w, h] = frame.map(f64::from);
-    // Keep interior coordinates in their pixel bins after Blender's f32 storage.
-    let border = |pixel: f64, extent: f64| {
-        (if pixel == 0.0 || pixel == extent {
-            pixel
-        } else {
-            pixel + 0.25
-        }) / extent
-    };
-    Some([
-        border(left, w),
-        border(h - bottom, h),
-        border(right, w),
-        border(h - top, h),
-    ])
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn blender_pixels(frame: [u32; 2], border: [f64; 4]) -> Option<[u32; 4]> {
-    if !border.iter().all(|value| (0.0..=1.0).contains(value)) {
-        return None;
-    }
-    let [min_x, min_y, max_x, max_y] = border;
-    let [w, h] = frame.map(f64::from);
-    let pixels = [
-        (min_x * w).floor(),
-        h - (max_y * h).floor(),
-        (max_x * w).floor(),
-        h - (min_y * h).floor(),
-    ]
-    .map(|value| value as u32);
-    valid_pixels(frame, pixels).then_some(pixels)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,14 +77,10 @@ mod tests {
     }
 
     #[test]
-    fn odd_sized_blender_frame_round_trips_in_f32_without_inverting_the_crop() {
+    fn odd_sized_frame_reports_cropped_and_full_dimensions() {
         let frame = [149, 73];
         let pixels = [11, 7, 149, 63];
-        let border = blender_border(frame, pixels).unwrap();
-        let observed = border.map(|value| f64::from(value as f32));
-        assert_eq!(blender_pixels(frame, observed), Some(pixels));
         assert_eq!(output_size(frame, pixels, true), [138, 56]);
         assert_eq!(output_size(frame, pixels, false), frame);
-        assert_eq!(blender_border(frame, [11, 7, 150, 63]), None);
     }
 }

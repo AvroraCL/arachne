@@ -1,15 +1,10 @@
 //! Read registered PNG artwork in the channel layout consumed by a material.
 
 use crate::bicubic_resize::{bilinear_thumbnail, fit_square};
-use crate::document_png::{encode_scanlines, luma_byte, open_png, read_png_pixels, read_png_rgba};
-use crate::file_hash::sha256_reader;
+use crate::document_png::{luma_byte, open_png, read_png_pixels, read_png_rgba};
 use crate::icc::{png_cicp_space, profile_bytes};
 use crate::icc_pixels::convert_rgba_in_place;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Seek};
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, Seek};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -87,74 +82,4 @@ pub(crate) fn read_material(
         _ => return Err("ICC 转换需要 8 位 RGBA 图像".into()),
     };
     Ok((target, pixels))
-}
-
-#[derive(Deserialize)]
-struct ProfiledInput {
-    id: String,
-    asset: String,
-    file: PathBuf,
-    space: String,
-}
-
-#[derive(Clone, Serialize)]
-struct ProfiledImage {
-    file: PathBuf,
-    sha256: String,
-}
-
-/// Stage sRGB PNGs for the optional Blender graph consumer. Identical
-/// assets interpreted in the same source space share one staged texture.
-pub fn stage_material_profiles(config: &Path) -> Result<()> {
-    let folder = config.parent().ok_or("材质颜色配置路径无效")?;
-    let requests: Vec<ProfiledInput> =
-        serde_json::from_reader(BufReader::new(File::open(config)?))?;
-    let report = stage_profiles(folder, requests)?;
-    fs::write(
-        folder.join("profiled-images.json"),
-        serde_json::to_vec(&report)?,
-    )?;
-    Ok(())
-}
-
-fn stage_profiles(
-    folder: &Path,
-    requests: Vec<ProfiledInput>,
-) -> Result<BTreeMap<String, ProfiledImage>> {
-    let mut images = Vec::new();
-    let mut keys = BTreeMap::new();
-    let mut nodes = BTreeMap::new();
-    for input in requests {
-        let key = (input.asset, input.space);
-        let index = if let Some(&index) = keys.get(&key) {
-            index
-        } else {
-            let mut reader = BufReader::new(File::open(input.file)?);
-            if sha256_reader(&mut reader)? != key.0 {
-                return Err("材质图像源文件指纹变化".into());
-            }
-            reader.rewind()?;
-            let ([width, height], pixels) = read_material(reader, 4, 0, &key.1)?;
-            let index = images.len();
-            let file = folder.join(format!("profiled-{index}.png"));
-            let mut info = png::Info::with_size(width as u32, height as u32);
-            info.color_type = png::ColorType::Rgba;
-            let output = BufWriter::new(
-                OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&file)?,
-            );
-            encode_scanlines(info, output, |stream| stream.write_all(&pixels))?;
-            let sha256 = sha256_reader(&mut BufReader::new(File::open(&file)?))?;
-            images.push(ProfiledImage { file, sha256 });
-            keys.insert(key, index);
-            index
-        };
-        nodes.insert(input.id, index);
-    }
-    Ok(nodes
-        .into_iter()
-        .map(|(id, index)| (id, images[index].clone()))
-        .collect())
 }

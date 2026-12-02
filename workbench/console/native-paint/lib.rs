@@ -221,7 +221,6 @@ pub mod texture_presets;
 pub use material_images::{normalize_material_images, prepare_material_maps};
 mod material_raster;
 mod material_cache;
-pub use material_raster::stage_material_profiles;
 mod icc_upload;
 pub use icc_upload::prepare_profile_upload;
 mod installed_profiles;

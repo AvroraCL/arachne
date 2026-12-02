@@ -5,7 +5,6 @@ import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/mate
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {textureColorSpaces} from '../public/image-color-spaces.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
-import {paintToolsPath} from '../paint-tools.mjs';
 
 test('Rust material bake writes packed channels and top-down UV diagnostics with verified hashes',()=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`
@@ -379,7 +378,7 @@ test('one tagged texture supplies corrected color, raw channel data and unchange
     g.links.push({from:{node:source,port},to:{node:'pbr',port:channel}});
   const plan=compileMaterialGraph(g,{[asset]:{}});
   const result=spawnSync(pythonExecutable(),['-c',`
-import json,sys,tempfile,hashlib,os,subprocess
+import json,sys,tempfile
 from pathlib import Path
 from io import BytesIO
 import numpy as np
@@ -412,21 +411,7 @@ with tempfile.TemporaryDirectory() as temp:
             np.testing.assert_allclose(out[2,CHANNELS['color']],linear.mean(axis=0),atol=.008)
             np.testing.assert_allclose(out[:2,CHANNELS['alpha']],original[0,:,3]/255)
             np.testing.assert_allclose(out[:2,CHANNELS['roughness']],(original[0,:,:3]/255) @ [.2126,.7152,.0722],atol=1e-6)
-    digest=hashlib.sha256(file.read_bytes()).hexdigest()
-    entries=[dict(id=k,asset=digest,file=str(file),space='auto') for k in ('first','second')]
-    request=folder/'request.json';request.write_text(json.dumps(entries))
-    env={**os.environ,'ARACHNE_PYTHON':str(folder/'missing-python')}
-    subprocess.run([sys.argv[1],'material-profiles',request],env=env,check=True)
-    stages=json.loads((folder/'profiled-images.json').read_text())
-    assert stages['first']==stages['second']
-    output=Path(stages['first']['file'])
-    assert hashlib.sha256(output.read_bytes()).hexdigest()==stages['first']['sha256']
-    with Image.open(output) as im:
-        np.testing.assert_allclose(np.asarray(im)[0],proof('rec2020'),atol=1)
-    request.write_text(json.dumps([{**entries[0],'asset':'0'*64}]))
-    rejected=subprocess.run([sys.argv[1],'material-profiles',request],env=env,capture_output=True)
-    assert rejected.returncode and '指纹变化' in rejected.stderr.decode()
-`,paintToolsPath()],{cwd:new URL('../',import.meta.url),input:JSON.stringify(plan),encoding:'utf8'});
+`],{cwd:new URL('../',import.meta.url),input:JSON.stringify(plan),encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 });
 

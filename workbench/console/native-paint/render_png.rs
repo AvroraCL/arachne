@@ -1,11 +1,10 @@
 //! Wrap the browser's compressed RGBA scanlines without recompressing the pixels.
 
 use crate::{
-    file_hash::{digest_hex, update_sha256, HashWriter},
+    file_hash::HashWriter,
     icc::profile_bytes,
 };
 use flate2::{write::ZlibEncoder, Compression};
-use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
@@ -14,33 +13,6 @@ pub use crate::png_header::png_size_matches;
 struct ColorTags {
     xy: [u32; 8],
     cicp: Option<[u8; 4]>,
-}
-
-pub(crate) fn fingerprint_render_png(
-    path: &Path,
-    resolution: [u32; 2],
-    depth: Option<u8>,
-    rgba: bool,
-) -> io::Result<Option<String>> {
-    let mut file = File::open(path)?;
-    let mut header = [0; 26];
-    if let Err(error) = file.read_exact(&mut header) {
-        return if error.kind() == io::ErrorKind::UnexpectedEof {
-            Ok(None)
-        } else {
-            Err(error)
-        };
-    }
-    if !png_size_matches(&header, resolution)
-        || depth.is_some_and(|depth| header[24] != depth)
-        || rgba && header[25] != 6
-    {
-        return Ok(None);
-    }
-    let mut digest = Sha256::new();
-    digest.update(header);
-    update_sha256(file, &mut digest, &mut [0; 64 * 1024])?;
-    Ok(Some(digest_hex(digest.finalize())))
 }
 
 fn color_tags(space: &str) -> Option<ColorTags> {

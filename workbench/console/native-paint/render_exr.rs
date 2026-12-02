@@ -218,24 +218,6 @@ pub(crate) fn stage_path_trace_exr(
         .ok_or_else(|| "OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致".into())
 }
 
-pub(crate) fn fingerprint_cycles_exr(
-    input: &Path,
-    [width, height]: [u32; 2],
-    bit_depth: u8,
-    channels: Vec<String>,
-) -> io::Result<Option<String>> {
-    let spec = Expectation {
-        width,
-        height,
-        bit_depth,
-        channels,
-        compression: 3,
-        color: None,
-        fingerprint: true,
-    };
-    Ok(check(input, &spec, None)?.sha256)
-}
-
 fn check(input: &Path, spec: &Expectation, output: Option<&Path>) -> io::Result<Check> {
     let mut file = File::open(input)?;
     let size = file.metadata()?.len();
