@@ -68,6 +68,42 @@ pub(crate) struct RegisteredGlb<'a> {
     pub(crate) plan: ScenePlan,
 }
 
+pub(crate) struct RegisteredLayout {
+    document: Document,
+    directory: AccessorDirectory,
+    plan: ScenePlan,
+}
+
+impl RegisteredLayout {
+    pub(crate) fn parse(metadata: &[u8], binary_size: usize, registration: bool, embedded: bool) -> Result<Self, &'static str> {
+        let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
+        if embedded && (!matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
+            (binary_size.saturating_sub(3)..=binary_size).contains(&buffer.byte_length)) ||
+            document.images.iter().any(|image| image.uri))
+        {
+            return Err("请使用不依赖外部文件的登记 GLB");
+        }
+        let directory = serde_json::from_slice(metadata).map_err(|_| "GLB 顶点数据结构无效")?;
+        let plan = ScenePlan::parse(metadata, registration)?;
+        Ok(Self { document, directory, plan })
+    }
+
+    pub(crate) fn geometry_prefix(&self, binary_size: usize) -> usize {
+        self.plan.primitives.iter()
+            .flat_map(|part| [part.position as isize, part.indices, part.uv, part.normal])
+            .filter_map(|index| usize::try_from(index).ok())
+            .filter_map(|index| self.directory.view_end(index))
+            .filter(|&end| end <= binary_size)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn bind<'a>(self, metadata: &'a [u8], binary: &'a [u8]) -> RegisteredGlb<'a> {
+        let Self { document, directory, plan } = self;
+        RegisteredGlb { metadata, binary, document, directory, plan }
+    }
+}
+
 pub(crate) struct ValidPrimitive<'a> {
     pub(crate) positions: Rows<'a>,
     pub(crate) indices: Option<Rows<'a>>,
@@ -132,16 +168,7 @@ impl<'a> RegisteredGlb<'a> {
     }
 
     pub(crate) fn parse_chunks(metadata: &'a [u8], binary: &'a [u8], registration: bool, embedded: bool) -> Result<Self, &'static str> {
-        let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
-        if embedded && (!matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
-            (binary.len().saturating_sub(3)..=binary.len()).contains(&buffer.byte_length)) ||
-            document.images.iter().any(|image| image.uri))
-        {
-            return Err("请使用不依赖外部文件的登记 GLB");
-        }
-        let directory = serde_json::from_slice(metadata).map_err(|_| "GLB 顶点数据结构无效")?;
-        let plan = ScenePlan::parse(metadata, registration)?;
-        Ok(Self { metadata, binary, document, directory, plan })
+        Ok(RegisteredLayout::parse(metadata, binary.len(), registration, embedded)?.bind(metadata, binary))
     }
 
     pub(crate) fn material_label(&self, index: isize) -> &str {

@@ -1,17 +1,18 @@
 //! Generate stable editor vertex and polygon IDs for the registered GLB.
 
 use crate::glb_binary::Rows;
+use crate::glb_header::json_chunk_size;
 use crate::mesh_vectors::Point;
-use crate::registered_glb::RegisteredGlb;
+use crate::registered_glb::{RegisteredGlb, RegisteredLayout};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{ser::Formatter, value::RawValue};
-use crate::file_hash::digest_hex;
+use crate::file_hash::{digest_hex, update_sha256};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, CStr};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -248,11 +249,35 @@ fn raw_positions_agree(rows: &Rows<'_>, ids: &[usize]) -> bool {
 pub fn write_registered_topology(
     baseline: &Path, digest: &str, output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let data = fs::read(baseline)?;
-    if digest_hex(Sha256::digest(&data)) != digest {
+    const INVALID: &str = "登记模型不是有效的 GLB 2.0";
+    let mut file = File::open(baseline)?;
+    let size = file.metadata()?.len();
+    let mut header = [0; 20];
+    file.read_exact(&mut header)?;
+    let json_size = json_chunk_size(&header, Some(size)).ok_or(INVALID)? as usize;
+    let mut metadata = vec![0; json_size];
+    file.read_exact(&mut metadata)?;
+    let mut bin_header = [0; 8];
+    file.read_exact(&mut bin_header)?;
+    let binary_size = u32::from_le_bytes(bin_header[..4].try_into().unwrap()) as usize;
+    if &bin_header[4..] != b"BIN\0" || binary_size as u64 != size - 28 - json_size as u64 {
+        return Err(INVALID.into());
+    }
+    let layout = RegisteredLayout::parse(&metadata, binary_size, false, true);
+    let prefix = layout.as_ref().map_or(0, |layout| layout.geometry_prefix(binary_size));
+    let mut binary = Vec::with_capacity(prefix);
+    (&mut file).take(prefix as u64).read_to_end(&mut binary)?;
+    let mut hash = Sha256::new();
+    hash.update(header);
+    hash.update(&metadata);
+    hash.update(bin_header);
+    hash.update(&binary);
+    // Texture data outside the geometry prefix still belongs to the fingerprint.
+    update_sha256(file, &mut hash, &mut [0; 64 * 1024])?;
+    if digest_hex(hash.finalize()) != digest {
         return Err("登记 GLB 指纹变化".into());
     }
-    let model = RegisteredGlb::parse(&data)?;
+    let model = layout?.bind(&metadata, &binary);
     write_model_topology(&model, digest, output)
 }
 

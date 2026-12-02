@@ -184,6 +184,15 @@ pub(crate) struct AccessorDirectory {
     buffer_views: Vec<BufferView>,
 }
 
+impl AccessorDirectory {
+    pub(crate) fn view_end(&self, accessor: usize) -> Option<usize> {
+        let entry = self.accessors.get(accessor)?;
+        let view = self.buffer_views.get(entry.buffer_view?)?;
+        (view.buffer == 0).then_some(())?;
+        view.byte_offset.checked_add(view.byte_length)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Entry {

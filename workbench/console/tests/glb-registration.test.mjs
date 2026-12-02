@@ -69,6 +69,30 @@ test('native viewport topology publishes only the verified GLB and records a wor
   assert.ok(Object.values(topology.primitives).every(part=>part.vertices.length>0));
   assert.ok(Object.keys(topology.primitives).length>0);
   assert.equal(fs.readFileSync(log,'utf8'),'');
+
+  const original=fs.readFileSync(baseline),jsonEnd=20+original.readUInt32LE(12);
+  const description=JSON.parse(original.subarray(20,jsonEnd));
+  const geometry=original.subarray(jsonEnd+8);
+  const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ZHymNwAAAABJRU5ErkJggg==','base64');
+  const view=description.bufferViews.push({buffer:0,byteOffset:geometry.length,byteLength:image.length})-1;
+  description.images=[{bufferView:view,mimeType:'image/png'}];
+  const binary=Buffer.concat([geometry,packed(image)]);
+  description.buffers[0].byteLength=binary.length;
+  const json=packed(Buffer.from(JSON.stringify(description)),32);
+  const header=Buffer.from(original.subarray(0,20)),binHeader=Buffer.from(original.subarray(jsonEnd,jsonEnd+8));
+  header.writeUInt32LE(28+json.length+binary.length,8);
+  header.writeUInt32LE(json.length,12);
+  binHeader.writeUInt32LE(binary.length);
+  const textured=Buffer.concat([header,json,binHeader,binary]),texturedDigest=sha(textured);
+  fs.writeFileSync(baseline,textured);
+  assert.equal(await build(texturedDigest),0);
+  const published=fs.readFileSync(out);
+  assert.deepEqual(JSON.parse(published),{...topology,modelSha256:texturedDigest});
+  textured[28+json.length+geometry.length+image.length-1]^=1;
+  fs.writeFileSync(baseline,textured);
+  assert.equal(await build(texturedDigest),1);
+  assert.match(fs.readFileSync(log,'utf8'),/登记 GLB 指纹变化/);
+  assert.deepEqual(fs.readFileSync(out),published);
 });
 
 test('Rust primitives preserve shipped GLB bytes and all template registrations', {
