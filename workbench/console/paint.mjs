@@ -1060,12 +1060,12 @@ export const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
   draft,revision:doc.revision,assetFingerprints:Object.keys(doc.paint.assets),
   materialFingerprint:materialFingerprint(doc),bindingFingerprint,bakeFingerprint,allowLegacyFiles:!extendedPaint(doc)
 });
-async function copyReusablePaintBake(doc,jobs,fingerprint,destination,{binding,signal}){
-  if(!jobs.length)return null;
+async function copyReusablePaintBake(doc,jobIds,fingerprint,destination,{binding,signal}){
+  if(!jobIds.length)return null;
   const staging=path.join(path.dirname(destination),'paint-reuse-'+crypto.randomUUID());
   try{
     return await paintBakeFiles({
-      action:'reuse',jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds:jobs.map(({id})=>id),
+      action:'reuse',jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds,
       textureSet:doc.textureSetName,graph:Boolean(doc.paint.materialGraph),publication:{staging,destination},
       ...bakeExpectation(doc,false,binding??await verifyPaint(doc,{signal}),fingerprint)
     },{signal});
@@ -1150,7 +1150,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   return render;
 }
 
-export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser,snapshot}){
+export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,registerBrowser,snapshot}){
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
   const url=name=>`/api/projects/${doc.id}/jobs/${j.id}/files/${name}`;
@@ -1216,7 +1216,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   }
   if(j.type==='paint-preview'||j.type==='paint-draft'||j.type==='paint-render'){
     if(modelFingerprint(doc))stage(j,'准备建模后的涂装表面与遮挡');
-    const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=!draft&&listJobs?listJobs(doc.id):[];
+    const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=draft?[]:reusableBakeJobIds(doc.id,doc.revision);
     const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal}):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');

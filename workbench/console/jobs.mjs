@@ -53,6 +53,18 @@ export function listJobs(pid){
   if(!jobs)throw Error('无法读取后台任务列表');
   return jobs;
 }
+export function latestViewportBake(pid){
+  const dir=jobsRoot(pid);
+  const result=fileKernel(dir,18,[pid,jobFolders(dir)]);
+  if(result===undefined)throw Error('无法读取视口烘焙记录');
+  return result;
+}
+export function reusableBakeJobIds(pid,revision){
+  const dir=jobsRoot(pid);
+  const result=fileKernel(dir,19,[pid,jobFolders(dir),revision]);
+  if(!result)throw Error('无法读取可复用的烘焙任务');
+  return result;
+}
 function jobsForRequest(pid,requestId,mode){
   const dir=jobsRoot(pid);
   const jobs=fileKernel(dir,16,[pid,jobFolders(dir),requestId,mode]);
@@ -187,7 +199,7 @@ async function executeJob(entry){
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
     const doc=readSnapshot(job.projectId,job.id,job.revision);
     const registerBrowser=browser=>{entry.browser=browser;};
-    const action=()=>runPaintJob(job,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser,snapshot});
+    const action=()=>runPaintJob(job,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,registerBrowser,snapshot});
     if(lane==='file')await action();
     else await cyclesResource.run('production',action,{signal,onQueued:()=>stage(job,'等待当前渲染任务释放设备')});
     cancelled(job);

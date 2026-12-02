@@ -96,8 +96,13 @@ try{
   const baked=await job('preview');
   assert.equal(Object.keys(baked.paintReport.files).length,8);
   assert.deepEqual(baked.paintReport.resolution,[4096,4096]);
+  const bakedViewport=await api(route+'/viewport');
+  assert.equal(bakedViewport.textureRevision,model.revision);
+  assert.equal(bakedViewport.textureUrl,baked.colorUrl);
+  assert.equal(bakedViewport.textureCurrent,true);
   const rendered=await job('render',{settings:{width:160,height:128,samples:2,device:'cpu'}});
   assert.equal(rendered.render.engine,'PATH_TRACING');
+  assert.equal(rendered.reusedPaintBake?.jobId,baked.id);
   const response=await fetch(origin+rendered.renderUrl);
   assert.equal(response.status,200);
   const png=Buffer.from(await response.arrayBuffer());

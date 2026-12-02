@@ -69,6 +69,10 @@ struct Record {
     created: String,
     #[serde(skip)]
     status: Status,
+    #[serde(skip)]
+    kind: JobKind,
+    #[serde(skip)]
+    revision: f64,
 }
 
 #[derive(Serialize)]
@@ -194,6 +198,8 @@ fn check_record(
             raw: job,
             created: created.unwrap(),
             status: status.unwrap(),
+            kind: kind.unwrap(),
+            revision: revision.unwrap(),
         }))
     } else {
         Err(format!("字段缺失或无效：{}", invalid_fields.join("、")))
@@ -274,6 +280,10 @@ fn compare_local_text(a: &str, b: &str) -> std::cmp::Ordering {
     unsafe { compare_local(a.as_ptr(), a.len(), b.as_ptr(), b.len()) }.cmp(&0)
 }
 
+fn newest_first(a_id: &str, a_created: &str, b_id: &str, b_created: &str) -> std::cmp::Ordering {
+    compare_local_text(b_created, a_created).then_with(|| compare_local_text(a_id, b_id))
+}
+
 fn job_list<'a>(
     project: &'a str,
     ids: &[&'a str],
@@ -291,7 +301,7 @@ fn job_list<'a>(
         .filter_map(|&id| Some((id, job(project, id, request).filter(&include)?)))
         .collect();
     jobs.sort_by(|(a_id, a), (b_id, b)| {
-        compare_local_text(created(b), created(a)).then_with(|| compare_local_text(a_id, b_id))
+        newest_first(a_id, created(a), b_id, created(b))
     });
     jobs
 }
@@ -355,6 +365,83 @@ fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
         Ok(_) => b"null".to_vec(),
         Err(_) => b"false".to_vec(),
     })
+}
+
+fn viewport_bake(record: &Record) -> Option<Vec<u8>> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Baked<'a> {
+        status: &'static str,
+        revision: f64,
+        color_url: String,
+        material_urls: Option<&'a RawValue>,
+        paint_report: Report<'a>,
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Report<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active_channels: Option<&'a RawValue>,
+    }
+
+    let fields: BTreeMap<String, &RawValue> = serde_json::from_str(record.raw.get()).ok()?;
+    let color_url = serde_json::from_str::<String>(fields.get("colorUrl")?.get()).ok()?;
+    if color_url.is_empty() {
+        return None;
+    }
+    let active_channels = fields
+        .get("paintReport")
+        .and_then(|report| serde_json::from_str::<BTreeMap<String, &RawValue>>(report.get()).ok())
+        .and_then(|report| report.get("activeChannels").copied());
+    serde_json::to_vec(&Baked {
+        status: "completed",
+        revision: record.revision,
+        color_url,
+        material_urls: fields.get("materialUrls").copied(),
+        paint_report: Report { active_channels },
+    })
+    .ok()
+}
+
+fn latest_viewport_bake(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
+    let mut newest: Option<(&str, String, Vec<u8>)> = None;
+    for id in ids {
+        let Some(Job::Valid(record)) = job(project, id, RequestMatch::All) else {
+            continue;
+        };
+        if !matches!(record.status, Status::Completed)
+            || newest.as_ref().is_some_and(|(newest_id, created, _)| {
+                !newest_first(id, &record.created, newest_id, created).is_lt()
+            })
+        {
+            continue;
+        }
+        if let Some(projection) = viewport_bake(&record) {
+            newest = Some((id, record.created, projection));
+        }
+    }
+    Some(newest.map_or_else(|| b"null".to_vec(), |(_, _, projection)| projection))
+}
+
+fn reusable_bakes(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, ids, revision): (&str, Vec<&str>, f64) = serde_json::from_slice(input).ok()?;
+    let mut candidates = Vec::new();
+    for id in ids {
+        if let Some(Job::Valid(record)) = job(project, id, RequestMatch::All) {
+            if matches!(record.status, Status::Completed)
+                && matches!(record.kind, JobKind::PaintPreview | JobKind::PaintRender)
+                && record.revision <= revision
+            {
+                candidates.push((id, record.created));
+            }
+        }
+    }
+    candidates.sort_by(|(a_id, a_created), (b_id, b_created)| {
+        newest_first(a_id, a_created, b_id, b_created)
+    });
+    let ids: Vec<_> = candidates.into_iter().map(|(id, _)| id).collect();
+    serde_json::to_vec(&ids).ok()
 }
 
 fn publish_record(
@@ -636,6 +723,8 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         15 => write_update(bytes),
         16 => find_request_records(bytes),
         17 => load_snapshot(bytes),
+        18 => latest_viewport_bake(bytes),
+        19 => reusable_bakes(bytes),
         _ => None,
     })
 }

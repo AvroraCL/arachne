@@ -30,6 +30,41 @@ test('job request lookup keeps list ordering and excludes malformed or unrelated
   assert.equal(query(15,'exact').id,'number');
 });
 
+test('viewport and reuse queries return only the published bake data their callers need',t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-bakes-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const now='2025-04-01T03:00:00Z',earlier='2025-04-01T01:00:00Z',later='2025-04-01T05:00:00Z';
+  const jobFile=(id,name)=>`/api/projects/project/jobs/${id}/files/${name}`;
+  const ids=['tied-b','tied-a','old','render','future','running','backup','corrupt'];
+  for(const id of ids){
+    const root=path.join(folder,id),file=name=>jobFile(id,name);
+    fs.mkdirSync(root);
+    const job={id,projectId:'project',revision:3,type:'paint-preview',status:'completed',
+      stage:'已完成',created:now,colorUrl:file('color.png'),materialUrls:{normal:file('normal.png')},
+      paintReport:{activeChannels:['color','normal'],otherDetails:'omit'}};
+    if(id==='old')job.created=earlier;
+    if(id==='render'||id==='future'){
+      Object.assign(job,{type:'paint-render',created:later,renderUrl:file('render.png')});
+      delete job.colorUrl;
+    }
+    if(id==='future')job.revision=4;
+    if(id==='running')Object.assign(job,{status:'running',created:later});
+    if(id==='backup'){
+      Object.assign(job,{type:'paint-backup',created:later,archiveUrl:file('project.zip')});
+      delete job.colorUrl;
+    }
+    if(id==='corrupt')Object.assign(job,{projectId:'other',created:later});
+    fs.writeFileSync(path.join(root,'job.json'),JSON.stringify(job));
+  }
+  const query=(operation,records,...options)=>callProjectFileKernel(folder,'jobs_call',operation,
+    Buffer.from(JSON.stringify(['project',records,...options])),bytes=>JSON.parse(bytes));
+  assert.deepEqual(query(18,ids),{status:'completed',revision:3,colorUrl:jobFile('tied-a','color.png'),
+    materialUrls:{normal:jobFile('tied-a','normal.png')},paintReport:{activeChannels:['color','normal']}});
+  assert.equal(query(18,['backup','running','render','corrupt']),null);
+  assert.deepEqual(query(19,ids,3),['render','tied-a','tied-b','old']);
+  assert.deepEqual(query(19,ids,2),[]);
+});
+
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
   let readOnly=null;

@@ -3,7 +3,7 @@ import {stat} from 'node:fs/promises';
 import {DATA} from './store.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {spawnViewportWorker,stopOwnedWorker} from './owned-worker.mjs';
-import {listJobs} from './jobs.mjs';
+import {latestViewportBake} from './jobs.mjs';
 import {openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
 import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
 import {planProjectViewport} from './project-transaction.mjs';
@@ -52,10 +52,9 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
   const {modelSha256,metadata,topUp}=await cachedRead([dir,bundle??null],cacheFiles,
     ()=>readViewportManifestFiles(file,bundle));
   const state=work.get(key);
-  const jobs=listJobs(doc.id).map(({status,colorUrl,materialUrls,revision,paintReport})=>
-    ({status,colorUrl,materialUrls,revision,paintReport:{activeChannels:paintReport?.activeChannels}}));
+  const baked=latestViewportBake(doc.id);
   const texture=planViewportState({operation:'manifest',projectId:doc.id,revision:doc.revision,
-    native:doc.source.format==='glb',modelReady:modelSha256!==null,workerStatus:state?.status,jobs});
+    native:doc.source.format==='glb',modelReady:modelSha256!==null,workerStatus:state?.status,jobs:baked?[baked]:[]});
   return {error:state?.error,projectId:doc.id,revision:doc.revision,key,
     modelUrl,modelSha256,metadata,topUp,
     targetMaterial:doc.source.material,...texture};
