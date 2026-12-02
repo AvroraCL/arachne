@@ -3,8 +3,10 @@
 use crate::asset_png::{stage_asset, Asset};
 use crate::document_png::encode_scanlines;
 use crate::glb_image::{checked_size, Image, ImageMetadata, UNSUPPORTED};
+use indexmap::IndexMap;
 use png::ColorType;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, BufWriter};
@@ -179,25 +181,96 @@ pub fn normalize_material_images(config: &Path) -> Result<Vec<PathBuf>> {
     normalize(&serde_json::from_slice::<Vec<Entry>>(&fs::read(config)?)?)
 }
 
-#[derive(Serialize)]
-pub struct PreparedMap {
-    name: String,
-    #[serde(flatten)]
-    asset: Asset,
+#[derive(Deserialize)]
+struct ImportBatch {
+    files: Vec<Entry>,
+    existing: Map<String, Value>,
 }
 
-pub fn prepare_material_maps(config: &Path) -> Result<Vec<PreparedMap>> {
-    let inputs: Vec<Entry> = serde_json::from_slice(&fs::read(config)?)?;
-    let converted = normalize(&inputs)?;
-    let prepared = config.parent().ok_or(UNREADABLE)?.join("prepared");
+#[derive(Serialize)]
+struct UploadedMap {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+pub struct PreparedMaps {
+    uploaded: Vec<UploadedMap>,
+    entries: Vec<Value>,
+    install: Vec<(String, String, bool)>,
+    changed: bool,
+}
+
+fn asset_label(name: &str) -> &str {
+    let name = name.trim_matches(|ch: char| ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace()));
+    if name.is_empty() {
+        return "PNG";
+    }
+    let mut units = 0;
+    for (offset, ch) in name.char_indices() {
+        units += ch.len_utf16();
+        if units > 100 {
+            return &name[..offset];
+        }
+    }
+    name
+}
+
+fn prepared_maps(
+    maps: impl Iterator<Item = Result<(String, Asset)>>,
+    existing: &Map<String, Value>,
+) -> Result<PreparedMaps> {
+    let mut uploaded = Vec::new();
+    let mut plans = IndexMap::new();
+    for map in maps {
+        let (name, Asset { id, width, height }) = map?;
+        let saved = existing.get(&id).and_then(Value::as_object);
+        let file = format!("paint-{id}.png");
+        let mut entry = if let Some(entry) = saved {
+            if entry.get("file").and_then(Value::as_str) != Some(file.as_str()) {
+                return Err("无法安装材质贴图".into());
+            }
+            entry.clone()
+        } else {
+            Map::from_iter([
+                ("id".into(), json!(id)),
+                ("file".into(), json!(file)),
+                ("sha256".into(), json!(id)),
+                ("name".into(), json!(asset_label(&name))),
+            ])
+        };
+        entry.insert("width".into(), json!(width));
+        entry.insert("height".into(), json!(height));
+        plans.insert(id.clone(), (Value::Object(entry), file, saved.is_some()));
+        uploaded.push(UploadedMap { id, name });
+    }
+    let mut entries = Vec::with_capacity(plans.len());
+    let mut install = Vec::with_capacity(plans.len());
+    let mut changed = false;
+    for (id, (entry, file, saved)) in plans {
+        changed |= !saved;
+        entries.push(entry);
+        install.push((id, file, saved));
+    }
+    Ok(PreparedMaps { uploaded, entries, install, changed })
+}
+
+pub fn prepare_material_maps(config: &Path) -> Result<PreparedMaps> {
+    let ImportBatch { mut files, existing } = serde_json::from_slice(&fs::read(config)?)?;
+    let folder = config.parent().ok_or(UNREADABLE)?;
+    for file in &mut files {
+        file.source = folder.join(&file.source);
+        file.destination = folder.join(&file.destination);
+    }
+    let converted = normalize(&files)?;
+    let prepared = folder.join("prepared");
     fs::create_dir(&prepared)?;
     let mut buffer = vec![0; 64 * 1024];
-    let mut result = Vec::with_capacity(converted.len());
-    for (entry, file) in inputs.into_iter().zip(converted) {
+    let maps = files.into_iter().zip(converted).map(|(entry, file)| {
         let asset = stage_asset(&file, &prepared, &mut buffer)?;
-        result.push(PreparedMap { name: entry.name, asset });
-    }
-    Ok(result)
+        Ok((entry.name, asset))
+    });
+    prepared_maps(maps, &existing)
 }
 
 #[cfg(test)]

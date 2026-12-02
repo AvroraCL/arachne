@@ -714,35 +714,24 @@ async function runAssetIntake(args,input,{signal}={}){
   return JSON.parse(result.value.stdout);
 }
 
-async function prepareImageFiles(command,files,scratch,upload){
+export async function importPaintMaps(id,revision,files,scratch){
+  const before=read(id);
+  if(before.revision!==revision)throw revisionError(before);
   const manifest=path.join(scratch,'maps.json');
-  await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
-  const args=[command,manifest,upload?String(Buffer.byteLength(upload[0])):'--owned'];
-  const converted=await runAssetIntake(args,upload);
-  if(!Array.isArray(converted)||converted.length!==files.length)throw Error('图片转换结果不完整');
-  return converted;
-}
-export async function importPaintMaps(doc,revision,files,scratch){
-  if(doc.revision!==revision)throw revisionError(doc);
-  const converted=await prepareImageFiles('prepare-material-maps',files,scratch);
-  const current=read(doc.id);
+  await fsp.writeFile(manifest,JSON.stringify({files,existing:before.paint.assets}),{flag:'wx'});
+  const {uploaded,entries,install,changed}=await runAssetIntake(['prepare-material-maps',manifest,'--owned']);
+  const current=read(id);
   if(current.revision!==revision)throw revisionError(current);
-  const unique=new Map();
-  const uploaded=converted.map(({id,width,height,name})=>{
-    unique.set(id,describePaintAsset(current,{id,width,height},name));
-    return {id,name};
-  });
-  const plans=[...unique.values()];
   const publish=()=>{
-    if(!publishProjectPreparedAssets(projectDir(doc.id),path.basename(scratch),plans.map(({entry,existing})=>[entry.id,entry.file,!!existing])))
+    if(!publishProjectPreparedAssets(projectDir(id),path.basename(scratch),install))
       throw Error('无法安装材质贴图');
   };
-  if(plans.every(png=>png.existing)){
+  if(!changed){
     publish();
     return {document:current,uploaded};
   }
-  const saved=commit(current.id,revision,next=>{
-    for(const {entry} of plans)next.paint.assets[entry.id]=entry;
+  const saved=commit(id,revision,next=>{
+    for(const entry of entries)next.paint.assets[entry.id]=entry;
     publish();
     return next;
   },'导入材质贴图');
@@ -756,8 +745,11 @@ function withUploadedPhoto(doc,options,data,profileData,consume){
       entry.profileFile=path.join(stage,'source.icc');
       upload.push(profileData);
     }
-    const [photo]=await prepareImageFiles('prepare-document-photo',[entry],stage,upload);
-    return consume(photo,stage);
+    const manifest=path.join(stage,'maps.json');
+    await fsp.writeFile(manifest,JSON.stringify([entry]),{flag:'wx'});
+    const photos=await runAssetIntake(['prepare-document-photo',manifest,String(Buffer.byteLength(data))],upload);
+    if(!Array.isArray(photos)||photos.length!==1)throw Error('图片转换结果不完整');
+    return consume(photos[0],stage);
   });
 }
 export async function openDocumentPhoto(doc,request){

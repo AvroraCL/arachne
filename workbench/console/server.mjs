@@ -136,11 +136,8 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     if(doc.revision!==revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
     const {image:images}=await stageMultipartUpload(parts,scratch,
       req.headers['content-type'],'material',fileLimit,formatError,maxBytes,sizeError);
-    const plan=planFileUpload({operation:'materialFiles',images});
-    const files=plan.map(({name,source,destination})=>({
-      name,source:path.join(scratch,source),destination:path.join(scratch,destination)
-    }));
-    return importPaintMaps(doc,revision,files,scratch);
+    const files=planFileUpload({operation:'materialFiles',images});
+    return importPaintMaps(id,revision,files,scratch);
   },projectDir(id));
 }
 function file(res,p){if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}

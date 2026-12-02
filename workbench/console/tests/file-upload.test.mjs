@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {promisify} from 'node:util';
 import {stageMultipartUpload,stageRawUpload} from '../file-upload.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
-const options={skip:!existsSync(paintToolsPath())&&'build the Rust workbench tools for upload staging'};
+const tools=paintToolsPath(), execute=promisify(execFile);
+const options={skip:!existsSync(tools)&&'build the Rust workbench tools for upload staging'};
 const formatError='上传数据不完整，请重新选择文件';
 const sizeError='请求过大';
 
@@ -81,4 +84,38 @@ test('an oversized upload is rejected while the source remains open',options,asy
     ]),{message:sizeError,status:413});
     assert.equal(await readFile(file,'utf8'),'1234');
   }finally{remaining.resolve();}
+});
+
+test('material map plans retain upload order and reuse an existing asset',options,async t=>{
+  const scratch=await mkdtemp(path.join(os.tmpdir(),'arachne-material-upload-'));
+  t.after(()=>rm(scratch,{recursive:true,force:true}));
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAOklEQVR4nO3OMQ0AIBAEsFeCKQwxnQjMQnDAQMLSoXsryXqpzX5rHCUgICAgICAgICAgICAgIPA7sAHTJVpIv2mwBwAAAABJRU5ErkJggg==','base64');
+  async function plan(folder,names,existing={}){
+    await mkdir(folder);
+    const files=await Promise.all(names.map(async(name,index)=>{
+      const source='source-'+index;
+      await writeFile(path.join(folder,source),png);
+      return {source,destination:'map-'+index+'.png',name};
+    }));
+    const manifest=path.join(folder,'maps.json');
+    await writeFile(manifest,JSON.stringify({files,existing}));
+    const {stdout}=await execute(tools,['prepare-material-maps',manifest,'--owned']);
+    return JSON.parse(stdout);
+  }
+  const first=path.join(scratch,'first');
+  const names=['粗糙度.png','第二张.png'];
+  const {uploaded,entries,install,changed}=await plan(first,names);
+  const [{id,file}]=entries;
+  assert.deepEqual(uploaded,names.map(name=>({id,name})));
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].name,'第二张.png');
+  assert.equal(changed,true);
+  assert.deepEqual(install,[[id,file,false]]);
+  assert.deepEqual(await readdir(path.join(first,'prepared')),[file]);
+  assert.deepEqual(await readFile(path.join(first,'prepared',file)),png);
+  const repeated=await plan(path.join(scratch,'repeat'),['新上传名称.png'],{[id]:entries[0]});
+  assert.deepEqual(repeated.uploaded,[{id,name:'新上传名称.png'}]);
+  assert.deepEqual(repeated.entries,entries);
+  assert.deepEqual(repeated.install,[[id,file,true]]);
+  assert.equal(repeated.changed,false);
 });
