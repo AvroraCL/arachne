@@ -5,10 +5,10 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
-use std::slice::from_raw_parts;
+use std::{cell::RefCell, slice::from_raw_parts};
 
 #[derive(Default)]
-pub struct Snapshots {
+struct Snapshots {
     entries: IndexMap<String, Cached>,
 }
 
@@ -16,7 +16,19 @@ struct Cached {
     version: String,
     revision: String,
     etag: String,
-    jobs_version: u64,
+    jobs_current: bool,
+}
+
+thread_local! {
+    static SNAPSHOTS: RefCell<Snapshots> = RefCell::default();
+}
+
+pub(super) fn invalidate_jobs(project: &str) {
+    SNAPSHOTS.with_borrow_mut(|state| {
+        if let Some(entry) = state.entries.get_mut(project) {
+            entry.jobs_current = false;
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -26,7 +38,6 @@ struct Request<'a> {
     known: Option<String>,
     version: Option<&'a str>,
     client_tag: Option<String>,
-    jobs_version: u64,
     #[serde(borrow)]
     document: Option<&'a RawValue>,
     #[serde(borrow)]
@@ -65,7 +76,7 @@ impl Snapshots {
         });
         let Some(ids) = request.job_ids.take() else {
             if let Some(hit) = cached.filter(|entry| {
-                entry.jobs_version == request.jobs_version
+                entry.jobs_current
                     && request.client_tag.as_deref() == Some(entry.etag.as_str())
             }) {
                 return packet(json!({"status":304,"etag":hit.etag}), None);
@@ -117,7 +128,7 @@ impl Snapshots {
                     version: version.to_owned(),
                     revision: revision.clone(),
                     etag: etag.clone(),
-                    jobs_version: request.jobs_version,
+                    jobs_current: true,
                 },
             );
             if self.entries.len() > 32 {
@@ -138,15 +149,10 @@ impl Snapshots {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn project_snapshot_create() -> *mut Snapshots {
-    Box::into_raw(Box::new(Snapshots::default()))
-}
-
-/// Input is readable for length bytes and state is a live cache.
+/// Input is readable for length bytes.
 #[no_mangle]
 pub unsafe extern "C" fn project_snapshot_call(
-    state: &mut Snapshots,
+    _operation: u32,
     input: *const u8,
     length: usize,
 ) -> u64 {
@@ -154,6 +160,6 @@ pub unsafe extern "C" fn project_snapshot_call(
     output(
         serde_json::from_slice(request)
             .ok()
-            .and_then(|request| state.respond(request)),
+            .and_then(|request| SNAPSHOTS.with_borrow_mut(|state| state.respond(request))),
     )
 }

@@ -3,11 +3,12 @@ use crate::{
     job_output::LOG,
     job_records::{job_file, Fields, JobKind},
     output,
+    project_snapshot::invalidate_jobs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{BTreeMap, VecDeque},
     io::Read,
     slice::from_raw_parts,
@@ -289,6 +290,7 @@ fn remember_failure(project: &str, id: &str, reason: String) {
             .or_default()
             .insert(id.into(), reason);
     });
+    invalidate_jobs(project);
 }
 
 fn job<'a>(project: &'a str, id: &'a str, request: JobQuery<'_>) -> Option<Job<'a>> {
@@ -493,6 +495,7 @@ fn reusable_bakes(input: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn publish_record(
+    project: &str,
     id: &str,
     record: &RawValue,
     patch: &Fields<'_>,
@@ -504,18 +507,20 @@ fn publish_record(
     let bytes = serde_json::to_vec(&fields).ok()?;
     let target = job_file(id);
     let saved = unsafe { replace_file(target.as_ptr(), target.len(), bytes.as_ptr(), bytes.len()) };
-    (saved == 0).then_some(bytes)
+    if saved != 0 {
+        return None;
+    }
+    invalidate_jobs(project);
+    Some(bytes)
 }
 
 fn write_update(input: &[u8]) -> Option<Vec<u8>> {
-    let (id, record, patch, updated): (&str, &RawValue, Fields<'_>, &RawValue) =
+    let (project, id, record, patch, updated): (&str, &str, &RawValue, Fields<'_>, &RawValue) =
         serde_json::from_slice(input).ok()?;
-    if !valid_project_id(id) {
+    if !valid_project_id(project) || !valid_project_id(id) {
         return None;
     }
-    let bytes = publish_record(id, record, &patch, updated)?;
-    changed_jobs(1);
-    Some(bytes)
+    publish_record(project, id, record, &patch, updated)
 }
 
 fn log_tail() -> Option<Vec<u8>> {
@@ -621,16 +626,6 @@ impl JobQueue {
 
 thread_local! {
     static QUEUE: RefCell<JobQueue> = RefCell::default();
-    static UPDATES: Cell<u64> = const { Cell::new(0) };
-}
-
-fn changed_jobs(count: usize) {
-    UPDATES.with(|version| version.set(version.get() + count as u64));
-}
-
-#[no_mangle]
-pub extern "C" fn job_updates() -> u64 {
-    UPDATES.get()
 }
 
 #[derive(Deserialize)]
@@ -680,7 +675,9 @@ fn enqueue_published(input: &[u8]) -> Option<Vec<u8>> {
         if queue.closing {
             return None;
         }
-        changed_jobs(jobs.len());
+        for job in &jobs {
+            invalidate_jobs(&job.identity.project_id);
+        }
         queue.waiting.extend(jobs);
         Some(b"true".to_vec())
     })
@@ -694,16 +691,13 @@ fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
     .ok()?;
     let mut warnings = Vec::new();
     let mut failed_writes = Vec::new();
-    let mut saved = 0;
     for (id, record) in job_list(project, &ids, JobQuery::All, |job| {
         !matches!(job, Job::Valid(record) if !record.status.pending())
     }) {
         match record {
             Job::Damaged(record) => warnings.push(record.error),
             Job::Valid(record) if record.status.pending() => {
-                if publish_record(id, &record.raw, &patch, updated).is_some() {
-                    saved += 1;
-                } else {
+                if publish_record(project, id, &record.raw, &patch, updated).is_none() {
                     let code = take_host_error();
                     let reason = format!("无法写入中断状态（{}）", code.as_deref().unwrap_or("写入失败"));
                     failed_writes.push(damaged(project, id, &reason).error);
@@ -713,7 +707,6 @@ fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
             Job::Valid(_) => {}
         }
     }
-    changed_jobs(saved);
     warnings.extend(failed_writes);
     serde_json::to_vec(&warnings).ok()
 }
@@ -749,7 +742,6 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
                 .ok()
                 .map(|(project, id, reason): (&str, &str, String)| {
                     remember_failure(project, id, reason);
-                    changed_jobs(1);
                     b"true".to_vec()
                 })
         }

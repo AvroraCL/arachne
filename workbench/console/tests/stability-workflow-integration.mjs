@@ -153,11 +153,24 @@ async function recoveryWorkflow(){
 }
 async function queueWorkflow(){
  const doc=await create('长时间渲染'),other=await create('独立备份');
+ const otherSnapshot=base+paint(other)+'?knownRevision='+other.revision;
+ const initial=await fetch(otherSnapshot);
+ assert.equal(initial.status,200);
+ const initialTag=initial.headers.get('etag');
+ assert.match(initialTag,/^"[0-9a-f]{64}"$/);
+ assert.deepEqual((await initial.json()).jobs,[]);
+ const unchanged={headers:{'If-None-Match':initialTag}};
  const render=await queue(doc,'render',{settings:{width:512,height:512,samples:4096,device:'cpu'}});
  try{
   await wait(async()=>{const j=await job(doc,render.id);if(j.status==='failed')throw Error(j.error);return j.progress?.sample>=1;},'render sampling');
+  assert.equal((await fetch(otherSnapshot,unchanged)).status,304);
   const backup=await queue(other,'backup');
   await completed(other,backup.id);
+  const refreshed=await fetch(otherSnapshot,unchanged);
+  assert.equal(refreshed.status,200);
+  const snapshot=await refreshed.json();
+  assert.equal(snapshot.document,null);
+  assert.deepEqual(snapshot.jobs.map(item=>[item.id,item.status]),[[backup.id,'completed']]);
   assert.equal((await job(doc,render.id)).status,'running');
   const bake=await queue(other,'preview');
   assert.equal((await job(other,bake.id)).status,'queued');

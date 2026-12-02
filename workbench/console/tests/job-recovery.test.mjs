@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectStorage,callProjectKernel,callProjectFileKernel,createJobOutput,createModelBuildOutput,jobStateVersion,projectSnapshot,writeJobUpdate} from '../project-transaction.mjs';
+import {callProjectStorage,callProjectKernel,callProjectFileKernel,createJobOutput,createModelBuildOutput,projectSnapshot,writeJobUpdate} from '../project-transaction.mjs';
 
 test('job request lookup keeps list ordering and excludes malformed or unrelated records',t=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-request-'));
@@ -122,15 +122,14 @@ test('job recovery isolates malformed records and preserves the original bytes',
   const program=`
     import fs from 'node:fs';
     import path from 'node:path';
-    import {recover,listJobs,getJob,jobUpdates} from './jobs.mjs';
+    import {recover,listJobs,getJob} from './jobs.mjs';
     const lstat=fs.lstatSync;
     const matches=(file,id)=>path.basename(file)==='job.json'&&path.basename(path.dirname(file))===id;
     const denied=()=>{throw Object.assign(Error('simulated access error'),{code:'EACCES'});};
     fs.lstatSync=(file,...args)=>matches(file,'cannot-read')?denied():lstat(file,...args);
-    const before=jobUpdates();
     recover();
     console.log(JSON.stringify({mixed:listJobs('mixed'),other:listJobs('other'),
-      direct:getJob('mixed','truncated'),published:jobUpdates()-before}));
+      direct:getJob('mixed','truncated')}));
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
     cwd:path.resolve(import.meta.dirname,'..'),env
@@ -139,13 +138,14 @@ test('job recovery isolates malformed records and preserves the original bytes',
   child.stdout.on('data',bytes=>stdout+=bytes);
   child.stderr.on('data',bytes=>stderr+=bytes);
   assert.equal((await once(child,'close'))[0],0,stderr);
-  const {mixed:jobs,other:otherJobs,direct,published}=JSON.parse(stdout);
+  const {mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
   assert.deepEqual(Object.fromEntries(jobs.map(job=>[job.id,job.status])),
     {active:'interrupted',array:'corrupt','cannot-read':'corrupt',...(checkWriteFailure?{'cannot-write':'corrupt'}:{}),
       'directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',
       incomplete:'corrupt','no-output':'corrupt',oversized:'corrupt',truncated:'corrupt','wrong-revision':'corrupt'});
   assert.equal(otherJobs[0].status,'interrupted');
-  assert.equal(published,2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(mixed,'jobs','active','job.json'),'utf8')).status,'interrupted');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(other,'jobs','waiting','job.json'),'utf8')).status,'interrupted');
   assert.deepEqual(fs.readFileSync(finished),finishedBytes);
   assert.match(direct.error,/JSON 格式无效/);
   assert.match(stderr,/incomplete.*字段缺失/);
@@ -163,7 +163,7 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.equal(fs.readFileSync(incomplete,'utf8'),'{"status":"completed"}');
 });
 
-test('Rust progress writes publish one complete record and advance its version only on success',t=>{
+test('Rust progress writes publish one complete record and invalidate its snapshot only on success',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-progress-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const folder=path.join(dir,'render'),file=path.join(folder,'job.json');
@@ -171,13 +171,19 @@ test('Rust progress writes publish one complete record and advance its version o
     stage:'路径追踪渲染冻结修订',created:'2026-12-03T00:00:00.000Z',renderBookmark:{name:'主机位'}};
   fs.mkdirSync(folder);
   fs.writeFileSync(file,JSON.stringify(original));
-  const initial=jobStateVersion();
+  const request={id:original.projectId,known:'7',version:'unchanged-file'};
+  const body={document:{workflowType:'pbr_paint',revision:7},jobIds:[original.id]};
+  const first=projectSnapshot({...request,...body},dir);
+  const cached=tag=>projectSnapshot({...request,clientTag:tag});
   const updated='2026-12-03T00:00:01.000Z',progress={phase:'sample',sample:4,total:64};
   const next=writeJobUpdate(dir,original,{progress},updated);
   assert.deepEqual(next,{...original,progress,updated});
   const saved=fs.readFileSync(file,'utf8');
   assert.deepEqual(JSON.parse(saved),next);
-  assert.equal(jobStateVersion(),initial+1);
+  assert.deepEqual(cached(first.etag),{readDocument:false});
+  const refreshed=projectSnapshot({...request,clientTag:first.etag,jobIds:[original.id]},dir);
+  assert.notEqual(refreshed.etag,first.etag);
+  assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs:[next]});
 
   const rename=fs.renameSync;
   t.mock.method(fs,'renameSync',(source,target)=>{
@@ -185,7 +191,7 @@ test('Rust progress writes publish one complete record and advance its version o
     return rename(source,target);
   });
   assert.throws(()=>writeJobUpdate(dir,next,{status:'completed'},updated),{code:'EACCES'});
-  assert.equal(jobStateVersion(),initial+1);
+  assert.deepEqual(cached(refreshed.etag),{status:304,etag:refreshed.etag});
   assert.equal(fs.readFileSync(file,'utf8'),saved);
   assert.deepEqual(fs.readdirSync(dir),['render']);
 });
@@ -228,26 +234,42 @@ test('model build output preserves raw logs and only publishes valid stdout stag
   }finally{stream.dispose();}
 });
 
-test('project snapshots use quoted ETags and refresh jobs without reopening an unchanged document',t=>{
+test('project snapshots only reread jobs for the project that changed',t=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-snapshot-'));
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
-  const request={id:'snapshot-test',known:'2',version:'file-v2',jobsVersion:1};
-  assert.equal(projectSnapshot(request).readDocument,true);
-  const first=projectSnapshot({...request,document:{workflowType:'pbr_paint',revision:2},jobIds:[]},folder);
-  assert.match(first.etag,/^"[0-9a-f]{64}"$/);
-  assert.deepEqual(JSON.parse(first.body),{document:null,jobs:[]});
-  assert.deepEqual(projectSnapshot({...request,clientTag:first.etag}),{status:304,etag:first.etag});
-  const later={...request,jobsVersion:2,clientTag:first.etag};
-  assert.deepEqual(projectSnapshot(later),{readDocument:false});
+  const request={id:'snapshot-test',known:'2',version:'file-v2'};
+  const foreign={...request,id:'other-snapshot-test'};
   const job={id:'next',projectId:request.id,revision:2,status:'queued',type:'paint-preview',
     stage:'等待执行',created:'2025-04-01T03:00:00Z'};
-  fs.mkdirSync(path.join(folder,job.id));
-  fs.writeFileSync(path.join(folder,job.id,'job.json'),JSON.stringify(job));
-  const refreshed=projectSnapshot({...later,jobIds:[job.id]},folder);
+  const remote={...job,projectId:foreign.id};
+  const localFolder=path.join(folder,request.id),remoteFolder=path.join(folder,foreign.id);
+  for(const [dir,record] of [[localFolder,job],[remoteFolder,remote]]){
+    fs.mkdirSync(path.join(dir,record.id),{recursive:true});
+    fs.writeFileSync(path.join(dir,record.id,'job.json'),JSON.stringify(record));
+  }
+  const body={document:{workflowType:'pbr_paint',revision:2},jobIds:[job.id]};
+  assert.equal(projectSnapshot(request).readDocument,true);
+  const first=projectSnapshot({...request,...body},localFolder);
+  const remoteFirst=projectSnapshot({...foreign,...body},remoteFolder);
+  assert.match(first.etag,/^"[0-9a-f]{64}"$/);
+  assert.deepEqual(JSON.parse(first.body),{document:null,jobs:[job]});
+  const poll={...request,clientTag:first.etag},remotePoll={...foreign,clientTag:remoteFirst.etag};
+  const updated='2025-04-01T03:01:00Z';
+  writeJobUpdate(remoteFolder,remote,{status:'running'},updated);
+  assert.deepEqual(projectSnapshot(poll),{status:304,etag:first.etag});
+  assert.deepEqual(projectSnapshot(remotePoll),{readDocument:false});
+
+  const next=writeJobUpdate(localFolder,job,{status:'running'},updated);
+  assert.deepEqual(projectSnapshot(poll),{readDocument:false});
+  const refreshed=projectSnapshot({...poll,jobIds:[job.id]},localFolder);
   assert.notEqual(refreshed.etag,first.etag);
-  assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs:[job]});
-  const sameJobs=projectSnapshot({...later,clientTag:refreshed.etag,jobsVersion:3,jobIds:[job.id]},folder);
-  assert.deepEqual(sameJobs,{status:304,etag:refreshed.etag});
+  assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs:[next]});
+  assert.deepEqual(projectSnapshot({...poll,clientTag:refreshed.etag}),{status:304,etag:refreshed.etag});
+
+  callProjectKernel('jobs_call',13,Buffer.from(JSON.stringify([request.id,job.id,'状态无法保存'])),()=>true);
+  assert.deepEqual(projectSnapshot({...poll,clientTag:refreshed.etag}),{readDocument:false});
+  const damaged=projectSnapshot({...poll,jobIds:[job.id]},localFolder);
+  assert.equal(JSON.parse(damaged.body).jobs[0].status,'corrupt');
 });
 
 test('export publication checks the live revision and backups keep their frozen revision',t=>{
@@ -314,7 +336,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {cancel,hasPendingJobs,jobUpdates,listJobs,readJobLog,retryJob,runProcess,setBaseUrl,stop,submit,submitRenderBatch} from './jobs.mjs';
+    import {cancel,hasPendingJobs,listJobs,readJobLog,retryJob,runProcess,setBaseUrl,stop,submit,submitRenderBatch} from './jobs.mjs';
     import {callProjectStorage} from './project-transaction.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
@@ -328,11 +350,10 @@ test('a render batch rolls back incomplete submission and retries its own frozen
       created:'2025-01-01T00:00:00Z',fields:{}}));
     assert.throws(()=>callProjectStorage(folder,'job-publish',[doc,submissions,submissions[0].created]));
     assert.deepEqual(fs.readdirSync(folder),['occupied']);
-    assert.equal(jobUpdates(),0);
+    assert.equal(listJobs(doc.id).length,0);
     fs.rmdirSync(occupied);
     const items=submitRenderBatch(doc,request);
     assert.equal(items.length,2);
-    assert.equal(jobUpdates(),2);
     assert.deepEqual(submitRenderBatch(doc,request).map(job=>job.id),items.map(job=>job.id));
     assert.deepEqual(submitRenderBatch(doc,{...request,bookmarkIds:['side','front']}).map(job=>job.id),[items[1].id,items[0].id]);
     assert.throws(()=>submitRenderBatch(doc,{...request,settings:{samples:12}}),/其他出图设置/);
@@ -343,7 +364,6 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     assert.equal(submit(doc.id,'paint-render',4,first.requestId,null,null,options).id,first.id);
     assert.throws(()=>submit(doc.id,'paint-render',4,first.requestId,null,null,{settings:{...options.settings,samples:5}}),/其他渲染设置/);
     assert.equal(listJobs(doc.id).length,2);
-    assert.equal(jobUpdates(),2);
     for(const job of items){
       const stash=path.join(folder,job.id);
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stash,'snapshot.json'))),doc);
@@ -353,7 +373,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     await cancel(doc.id,first.id);
     const retried=retryJob(doc.id,first.id,'retry-first',null,'paint-render');
     assert.equal(retryJob(doc.id,first.id,'retry-first',null,'paint-render').id,retried.id);
-    assert.equal(jobUpdates(),4);
+    assert.equal(listJobs(doc.id).length,3);
     assert.equal(retried.revision,4);
     assert.deepEqual(retried.paintSettings,first.paintSettings);
     assert.deepEqual(retried.renderBookmark,first.renderBookmark);

@@ -95,10 +95,7 @@ export function createDetailPreviewReceipt({minBytes,maxBytes}){
     }
   };
 }
-export const jobStateVersion=()=>Number(projectKernel().job_updates());
-let snapshotState=0;
 export function projectSnapshot(request,folder){
-  snapshotState||=projectKernel().project_snapshot_create();
   const input=Buffer.from(JSON.stringify(request));
   const consume=bytes=>{
     const end=4+Buffer.from(bytes.buffer,bytes.byteOffset,4).readUInt32BE(0);
@@ -107,8 +104,8 @@ export function projectSnapshot(request,folder){
     return head;
   };
   const result=folder===undefined
-    ?callProjectKernel('project_snapshot_call',snapshotState,input,consume)
-    :callProjectFileKernel(folder,'project_snapshot_call',snapshotState,input,consume);
+    ?callProjectKernel('project_snapshot_call',0,input,consume)
+    :callProjectFileKernel(folder,'project_snapshot_call',0,input,consume);
   if(!result)throw Error('无法读取工程快照');
   return result;
 }
@@ -253,7 +250,7 @@ export const readFrozenJob=(folder,project,revision)=>
     bytes=>JSON.parse(bytes.toString('utf8')));
 
 export const writeJobUpdate=(folder,job,patch,updated)=>
-  callProjectFileKernel(folder,'jobs_call',15,Buffer.from(JSON.stringify([job.id,job,patch,updated])),
+  callProjectFileKernel(folder,'jobs_call',15,Buffer.from(JSON.stringify([job.projectId,job.id,job,patch,updated])),
     bytes=>JSON.parse(bytes.toString('utf8')));
 
 export const publishProjectPreparedAssets=(folder,staging,assets)=>

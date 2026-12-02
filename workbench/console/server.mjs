@@ -23,7 +23,7 @@ import {promisify} from 'node:util';
 const compressLive=promisify(gzip);
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
 import {ROOT,DATA,list,read,currentProjectRevision,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
-import {setBaseUrl,getJob,listJobs,snapshotWithJobs,jobUpdates,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
+import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
@@ -54,7 +54,7 @@ function sendDesktopProfile(res,action,input){
 function sendPaintSnapshot(req,res,id,url){
   const known=url.searchParams.get("knownRevision");
   const request={id,known,version:known===null?null:projectFileVersion(id),
-    jobsVersion:jobUpdates(),clientTag:req.headers["if-none-match"]};
+    clientTag:req.headers["if-none-match"]};
   let response=projectSnapshot(request);
   if(response.status!==304){
     const document=response.readDocument?read(id):null;

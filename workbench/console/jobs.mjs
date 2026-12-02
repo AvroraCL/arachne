@@ -6,7 +6,7 @@ import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,projectDir,read,list} from './store.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion,projectSnapshot,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,projectSnapshot,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='';
@@ -21,7 +21,6 @@ function jobKernel(operation,input){
 }
 const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
 export const setBaseUrl=url=>{baseUrl=url;};
-export const jobUpdates=jobStateVersion;
 export const hasPendingJobs=()=>jobKernel(4,empty);
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
 const safe=id=>{if(!validJobId(id))throw Error('任务ID无效');return id;};
