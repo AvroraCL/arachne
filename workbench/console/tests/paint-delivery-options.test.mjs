@@ -10,7 +10,7 @@ import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {validateCyclesOutput} from '../cycles-output.mjs';
-import {preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
+import {paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
@@ -177,6 +177,42 @@ test('render delivery checks the actual cropped PNG header and takes EXR metadat
   header[24]=16;
   assert.throws(()=>processPathTraceDelivery(request,header),/冻结的出图设置/);
 });
+test('reused bake is published only after every staged file passes verification',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const root=await mkdtemp(path.join(os.tmpdir(),'arachne-reuse-bake-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const jobsRoot=path.join(root,'jobs'),source=path.join(jobsRoot,'first','paint');
+  const destination=path.join(root,'next','paint','sets','材质'),staging=path.join(path.dirname(destination),'paint-reuse-fixture');
+  await mkdir(source,{recursive:true});
+  const map=Buffer.from('89504e470d0a1a0a0000000d4948445200001000000010000806','hex');
+  const sha256=createHash('sha256').update(map).digest('hex');
+  const maps=['f_16xl_BaseColor.png','f_16xl_metallic.png','f_16xl_roughness.png'];
+  const sidecars=['base-metallic.png','base-roughness.png','base.png','coverage.png'];
+  const expected={draft:false,revision:5,assetFingerprints:[],bindingFingerprint:'frozen',
+    bakeFingerprint:'shared',allowLegacyFiles:true};
+  const report={revision:4,resolution:[4096,4096],uv_unchanged:true,protectedTexelsWritten:0,
+    conflictTexelsWritten:0,assetFingerprints:[],bindingFingerprint:'frozen',bakeFingerprint:'shared',
+    files:Object.fromEntries(maps.map(name=>[name,sha256]))};
+  await writeFile(path.join(source,'report.json'),JSON.stringify(report));
+  await writeFile(path.join(jobsRoot,'first','job.json'),JSON.stringify({id:'first',revision:4,
+    status:'completed',type:'paint-preview',paintReport:report}));
+  await Promise.all([...maps,...sidecars.slice(0,-1)].map(name=>writeFile(path.join(source,name),map)));
+  const request={action:'reuse',jobsRoot,jobIds:['first'],graph:false,publication:{staging,destination},...expected};
+  assert.equal(await paintBakeFiles(request),null);
+  assert.equal(existsSync(destination),false);
+  assert.equal(existsSync(staging),false);
+  await writeFile(path.join(source,'coverage.png'),map);
+  const result=await paintBakeFiles(request);
+  assert.deepEqual(result,{id:'first',revision:4,report:{...report,revision:5}});
+  assert.deepEqual(JSON.parse(await readFile(path.join(destination,'report.json'),'utf8')),result.report);
+  assert.equal(JSON.parse(await readFile(path.join(source,'report.json'),'utf8')).revision,4);
+  for(const name of [...maps,...sidecars])assert.deepEqual(await readFile(path.join(destination,name)),map);
+  assert.equal(existsSync(staging),false);
+  assert.equal(await paintBakeFiles(request),null);
+  assert.equal(existsSync(staging),false);
+  assert.deepEqual(JSON.parse(await readFile(path.join(destination,'report.json'),'utf8')),result.report);
+});
+
 test('render publication rejects altered model and secondary texture files',async t=>{
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
   const root=await mkdtemp(path.join(os.tmpdir(),'arachne-render-publish-'));

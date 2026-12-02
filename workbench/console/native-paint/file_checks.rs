@@ -123,10 +123,16 @@ enum BakeRequest {
         job_ids: Vec<String>,
         texture_set: Option<String>,
         graph: bool,
-        staging: Option<PathBuf>,
+        publication: Option<BakePublication>,
         #[serde(flatten)]
         expected: BakeExpectation,
     },
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BakePublication {
+    staging: PathBuf,
+    destination: PathBuf,
 }
 
 #[derive(Serialize)]
@@ -315,12 +321,44 @@ fn copy_bake(
     Ok(())
 }
 
+fn publish_reused_bake(
+    source: &Path,
+    publication: &BakePublication,
+    report: &Value,
+    graph: bool,
+    expected: &BakeExpectation,
+    buffer: &mut [u8],
+) -> Option<Value> {
+    let BakePublication { staging, destination } = publication;
+    let parent = destination.parent()?;
+    if staging == destination || staging.parent() != Some(parent) {
+        return None;
+    }
+    fs::create_dir_all(parent).ok()?;
+    fs::create_dir(staging).ok()?;
+    let result = (|| {
+        let mut report = report.clone();
+        report["revision"] = json!(expected.revision);
+        copy_bake(source, staging, &report, graph).ok()?;
+        check_bake(staging, &report, expected, expected.revision, buffer).ok()?;
+        if graph {
+            check_graph(staging, &report, buffer).ok()?;
+        }
+        fs::rename(staging, destination).ok()?;
+        Some(report)
+    })();
+    if result.is_none() {
+        let _ = fs::remove_dir_all(staging);
+    }
+    result
+}
+
 pub(crate) fn reusable_bake(
     jobs_root: &Path,
     job_ids: &[String],
     texture_set: Option<&str>,
     graph: bool,
-    staging: Option<&Path>,
+    publication: Option<&BakePublication>,
     expected: &BakeExpectation,
     buffer: &mut [u8],
 ) -> Option<Value> {
@@ -353,14 +391,8 @@ pub(crate) fn reusable_bake(
         } else {
             Value::Null
         };
-        if let Some(staging) = staging {
-            let mut report = report.clone();
-            report["revision"] = json!(expected.revision);
-            copy_bake(&folder, staging, &report, graph).ok()?;
-            check_bake(staging, &report, expected, expected.revision, buffer).ok()?;
-            if graph {
-                check_graph(staging, &report, buffer).ok()?;
-            }
+        if let Some(publication) = publication {
+            let report = publish_reused_bake(&folder, publication, report, graph, expected, buffer)?;
             return Some(json!({"id":id,"revision":revision,"report":report}));
         }
         return Some(json!({"id":id,"revision":revision,"report":report,"folder":folder,"sources":sources}));
@@ -384,8 +416,8 @@ pub(crate) fn paint_bake_files(
         BakeRequest::Verify { folder, report, expected } =>
             check_bake(&folder, &report, &expected, expected.revision, &mut buffer).map(|()| Value::Null),
         BakeRequest::Graph { folder, report } => check_graph(&folder, &report, &mut buffer),
-        BakeRequest::Reuse { jobs_root, job_ids, texture_set, graph, staging, expected } =>
-            Ok(json!(reusable_bake(&jobs_root, &job_ids, texture_set.as_deref(), graph, staging.as_deref(), &expected, &mut buffer))),
+        BakeRequest::Reuse { jobs_root, job_ids, texture_set, graph, publication, expected } =>
+            Ok(json!(reusable_bake(&jobs_root, &job_ids, texture_set.as_deref(), graph, publication.as_ref(), &expected, &mut buffer))),
     };
     serde_json::to_writer(output, &match result {
         Ok(result) => json!({"result":result}),

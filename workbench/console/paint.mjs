@@ -1058,26 +1058,22 @@ export const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
   draft,revision:doc.revision,assetFingerprints:Object.keys(doc.paint.assets),
   materialFingerprint:materialFingerprint(doc),bindingFingerprint,bakeFingerprint,allowLegacyFiles:!extendedPaint(doc)
 });
-async function findReusablePaintBake(doc,jobs,fingerprint,{binding,signal,staging}){
+async function copyReusablePaintBake(doc,jobs,fingerprint,destination,{binding,signal}){
   if(!jobs.length)return null;
-  return paintBakeFiles({
-    action:'reuse',jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds:jobs.map(({id})=>id),
-    textureSet:doc.textureSetName,graph:Boolean(doc.paint.materialGraph),staging,
-    ...bakeExpectation(doc,false,binding??await verifyPaint(doc,{signal}),fingerprint)
-  },{signal});
-}
-async function copyReusablePaintBake(doc,jobs,fingerprint,out,{binding,signal}){
-  if(!jobs.length)return null;
-  await fsp.mkdir(path.dirname(out),{recursive:true});
-  const staging=await fsp.mkdtemp(path.join(path.dirname(out),'paint-reuse-'));
+  const staging=path.join(path.dirname(destination),'paint-reuse-'+crypto.randomUUID());
   try{
-    const match=await findReusablePaintBake(doc,jobs,fingerprint,{binding,signal,staging});
-    if(!match)return null;
+    return await paintBakeFiles({
+      action:'reuse',jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds:jobs.map(({id})=>id),
+      textureSet:doc.textureSetName,graph:Boolean(doc.paint.materialGraph),publication:{staging,destination},
+      ...bakeExpectation(doc,false,binding??await verifyPaint(doc,{signal}),fingerprint)
+    },{signal});
+  }catch{
+    // The native publisher owns ordinary cleanup. The host also knows the
+    // staging path when a cancelled or interrupted worker cannot clean up.
+    await fsp.rm(staging,{recursive:true,force:true});
     signal?.throwIfAborted();
-    await fsp.rename(staging,out);
-    return match;
-  }catch{signal?.throwIfAborted();return null;}
-  finally{await fsp.rm(staging,{recursive:true,force:true});}
+    return null;
+  }
 }
 
 function glbModelOptions(doc,model,out){
