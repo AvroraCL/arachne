@@ -292,6 +292,10 @@ impl TileBlend {
             space: std::ptr::null(), space_length: 0 }
     }
 
+    pub(crate) fn flat_fill_opacity(&self) -> Option<f32> {
+        (self.mode == NORMAL && !self.clipped && self.sample < 0).then_some(self.opacity)
+    }
+
     /// The tone and its UTF-8 color space are borrowed for the draw call.
     pub(crate) unsafe fn tone_gates(&self) -> Result<Option<ToneGates>, std::str::Utf8Error> {
         let Some(tone) = (unsafe { self.tone.as_ref() }) else { return Ok(None) };

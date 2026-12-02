@@ -220,8 +220,8 @@ fn blend_rectangle_edge(
 /// Composite a flat, axis-aligned rectangle into the linear RGBA surface.
 ///
 /// # Safety
-/// The shape describes an unwarped filled rectangle without corner radius or
-/// stroke, with cos=1 and sin=0. The aligned, finite target contains tile²
+/// The shape describes an unwarped filled rectangle with square corners
+/// and cos=1 and sin=0. The aligned, finite target contains tile²
 /// pixels and does not overlap the shape. The row and column ranges are valid
 /// within the tile.
 #[no_mangle]
@@ -241,45 +241,103 @@ pub unsafe extern "C" fn arachne_composite_flat_rectangle_v1(
             std::slice::from_raw_parts_mut(target, shape.tile * shape.tile),
         )
     };
-    let full = -0.5 * shape.antialias;
-    let full_x = |col| (shape.u(col) / shape.scale_x).abs() - shape.half_width <= full;
-    let mut columns = col_start..col_end;
-    let interior = columns.find(|&col| full_x(col)).map(|left| {
-        let right = columns.rfind(|&col| full_x(col)).unwrap_or(left);
-        (left, right + 1)
-    });
-    let ink = [shape.fill[0], shape.fill[1], shape.fill[2], 1.0];
-    for row in row_start..row_end {
-        let row_start = row * shape.tile;
-        let target_row = &mut target[row_start..row_start + shape.tile];
-        let v = shape.v(row);
-        if let Some((left, right)) = interior {
-            if (v / shape.scale_y).abs() - shape.half_height <= full {
-                blend_rectangle_edge(
-                    &mut target_row[col_start..left],
-                    col_start,
-                    v,
-                    shape,
-                    opacity,
-                );
-                let span = &mut target_row[left..right];
-                if opacity == 1.0 {
-                    span.fill(ink);
-                } else {
-                    for back in span {
-                        composite::<NORMAL>(back, &ink, opacity, false);
+    shape.composite_flat_rectangle(target, [row_start, row_end, col_start, col_end], opacity);
+}
+
+impl Shape {
+    pub(crate) fn composite_flat_rectangle(
+        &self,
+        target: &mut [[f32; 4]],
+        [row_start, row_end, col_start, col_end]: [usize; 4],
+        opacity: f32,
+    ) -> bool {
+        if !self.rectangle || !self.filled || self.radius != 0.0 || self.stroke_width < 0.0
+            || self.cos != 1.0 || self.sin != 0.0
+        {
+            return false;
+        }
+        // Only skip pixels strictly inside the fill. The antialiased edge
+        // and the full inset stroke still use the regular coverage kernel.
+        let full = -self.stroke_width - self.antialias;
+        let full_x = |col| (self.u(col) / self.scale_x).abs() - self.half_width <= full;
+        let mut columns = col_start..col_end;
+        let interior = columns.find(|&col| full_x(col)).map(|left| {
+            let right = columns.rfind(|&col| full_x(col)).unwrap_or(left);
+            (left, right + 1)
+        });
+        let ink = [self.fill[0], self.fill[1], self.fill[2], 1.0];
+        for row in row_start..row_end {
+            let row_start = row * self.tile;
+            let target_row = &mut target[row_start..row_start + self.tile];
+            let v = self.v(row);
+            if let Some((left, right)) = interior {
+                if (v / self.scale_y).abs() - self.half_height <= full {
+                    blend_rectangle_edge(
+                        &mut target_row[col_start..left],
+                        col_start,
+                        v,
+                        self,
+                        opacity,
+                    );
+                    let span = &mut target_row[left..right];
+                    if opacity == 1.0 {
+                        span.fill(ink);
+                    } else {
+                        for back in span {
+                            composite::<NORMAL>(back, &ink, opacity, false);
+                        }
+                    }
+                    blend_rectangle_edge(&mut target_row[right..col_end], right, v, self, opacity);
+                    continue;
+                }
+            }
+            blend_rectangle_edge(
+                &mut target_row[col_start..col_end],
+                col_start,
+                v,
+                self,
+                opacity,
+            );
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangle_spans_match_pixel_rasterization() {
+        let tile = 64;
+        for grid in [[tile, tile, 0, 0], [tile, 128, 47, 23]] {
+            for stroke_width in [0.0, 1.7, 20.0] {
+                let style = ShapeStyle {
+                    dimensions: [54.0, 31.0],
+                    radius: 0.0,
+                    stroke_width,
+                    fill: [0.04, 0.3, 0.8],
+                    stroke: [0.8, 0.01, 0.55],
+                    filled: true,
+                    rectangle: true,
+                };
+                for stretch in [1.0, -0.71] {
+                    let (shape, bounds) = Shape::prepare(
+                        grid,
+                        [0.48, 0.54, 0.8, 0.0, stretch, 1.12],
+                        &style,
+                    );
+                    for opacity in [0.57, 1.0] {
+                        let mut expected = vec![[0.13, 0.26, 0.04, 0.65]; tile * tile];
+                        let mut filled = expected.clone();
+                        for (id, ink) in shape.pixels(bounds) {
+                            composite::<NORMAL>(&mut expected[id], &ink, opacity, false);
+                        }
+                        assert!(shape.composite_flat_rectangle(&mut filled, bounds, opacity));
+                        assert_eq!(filled, expected);
                     }
                 }
-                blend_rectangle_edge(&mut target_row[right..col_end], right, v, shape, opacity);
-                continue;
             }
         }
-        blend_rectangle_edge(
-            &mut target_row[col_start..col_end],
-            col_start,
-            v,
-            shape,
-            opacity,
-        );
     }
 }
