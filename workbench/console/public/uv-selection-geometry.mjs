@@ -576,40 +576,42 @@ export function openModelVisibility(root){
     get local(){return local;},get hasHidden(){return hasHidden;}};
 }
 
+function modelPickWordCount(selection){
+  return selection.reduce((size,{indices})=>size+2+indices.length,0);
+}
+
+function writeModelPicks(words,selection,row=0){
+  for(const {mesh,indices} of selection){
+    words[row++]=mesh;words[row++]=indices.length;
+    words.set(indices,row);row+=indices.length;
+  }
+}
+
 export function openModelAliases(parts){
-  const starts=new Uint32Array(parts.length+1),offsets=new Map();
-  for(const [part,entry] of parts.entries()){
-    offsets.set(entry.mesh,starts[part]);
-    starts[part+1]=starts[part]+entry.count;
+  const length=parts.reduce((size,{source,weld})=>size+4+(source?.length??0)+(weld?.length??0),0);
+  const data=coordinates(Math.max(1,Math.ceil(length/2))),pointer=coordinatePointer;
+  const input=new Uint32Array(data.buffer,pointer,length);
+  let row=0;
+  for(const {mesh,count,source,weld} of parts){
+    input.set([mesh,count,source?.length??0,weld?.length??0],row);
+    row+=4;
+    if(source){input.set(source,row);row+=source.length;}
+    if(weld){input.set(weld,row);row+=weld.length;}
   }
-  const count=starts.at(-1),startsSize=starts.length*4;
-  const data=coordinates(Math.ceil((startsSize+count*8)/8)),pointer=coordinatePointer;
-  const sourceAt=pointer+startsSize,weldAt=sourceAt+count*4;
-  new Uint32Array(data.buffer,pointer,starts.length).set(starts);
-  const sources=new Int32Array(data.buffer,sourceAt,count),welds=new Uint32Array(data.buffer,weldAt,count);
-  sources.fill(-1);welds.fill(0xffffffff);
-  for(const [part,{source,weld}] of parts.entries()){
-    const start=starts[part];
-    if(source)sources.set(source,start);
-    if(weld)for(let i=0;i<weld.length;i++)welds[start+i]=start+weld[i];
-  }
-  const index=kernel.open_model_aliases(pointer,parts.length,sourceAt,weldAt,count);
+  const index=kernel.open_model_aliases(pointer,length);
+  if(!index)throw Error('无法读取选区顶点的接缝索引');
   return {
     targets(selection){
-      const size=selection.reduce((sum,{indices})=>sum+indices.length,0);
+      const size=modelPickWordCount(selection);
       if(!size)return [];
       const data=coordinates(Math.ceil(size/2)),pointer=coordinatePointer;
       const seeds=new Uint32Array(data.buffer,pointer,size);
-      let row=0;
-      for(const {mesh,indices} of selection){
-        const offset=offsets.get(mesh);
-        for(const i of indices)seeds[row++]=offset+i;
-      }
+      writeModelPicks(seeds,selection);
       const packed=kernel.model_alias_targets(index,pointer,size);
       const words=Number(packed>>32n),outputAt=Number(packed&0xffffffffn);
       const result=new Uint32Array(kernel.memory.buffer,outputAt,words),targets=[];
       for(let row=0;row<words;){
-        const mesh=parts[result[row++]].mesh,end=result[row]+row+1;
+        const mesh=result[row++],end=result[row]+row+1;
         targets.push({mesh,vertices:Array.from(result.subarray(row+1,end))});
         row=end;
       }
@@ -751,14 +753,10 @@ export function openModelConnectivity(parts){
   return {
     handle,
     select(seeds){
-      const length=seeds.reduce((size,seed)=>size+2+seed.indices.length,0);
+      const length=modelPickWordCount(seeds);
       const data=coordinates(Math.max(1,Math.ceil(length/2))),at=coordinatePointer;
       const rows=new Uint32Array(data.buffer,at,length);
-      let row=0;
-      for(const {mesh,indices} of seeds){
-        rows[row++]=mesh;rows[row++]=indices.length;
-        rows.set(indices,row);row+=indices.length;
-      }
+      writeModelPicks(rows,seeds);
       return !!kernel.select_model_components(handle,at,length);
     },
     dispose:()=>kernel.close_model_connectivity(handle)
@@ -881,7 +879,7 @@ export function smoothModelTopology(primitives,selection,{factor,iterations,axes
     vertexCount+=position.count;
     wordCount+=5+position.count+topology.faceSpans.length+topology.faceTriangles.length+topology.faceBoundaries.length;
   }
-  for(const {indices} of selection)wordCount+=2+indices.length;
+  wordCount+=modelPickWordCount(selection);
   const staging=vertexCount*3+Math.ceil(wordCount/2);
   const data=coordinates(Math.max(1,staging+space)),pointsAt=coordinatePointer;
   const wordsAt=pointsAt+vertexCount*24,words=new Uint32Array(data.buffer,wordsAt,wordCount);
@@ -898,10 +896,7 @@ export function smoothModelTopology(primitives,selection,{factor,iterations,axes
     words.set(faceTriangles,offset);offset+=faceTriangles.length;
     words.set(faceBoundaries,offset);offset+=faceBoundaries.length;
   }
-  for(const {mesh,indices} of selection){
-    words[offset++]=mesh;words[offset++]=indices.length;
-    words.set(indices,offset);offset+=indices.length;
-  }
+  writeModelPicks(words,selection,offset);
   const mask=axes.length===3?axes.reduce((bits,enabled,axis)=>enabled?bits|(1<<axis):bits,0):0;
   return kernelReply(kernel.smooth_model_topology(wordsAt,wordCount,pointsAt,vertexCount,
     factor,iterations,mask,Boolean(keepBoundary)),readProjectJSON);

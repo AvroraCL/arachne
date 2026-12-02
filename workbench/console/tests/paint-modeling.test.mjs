@@ -173,6 +173,7 @@ test('Rust polygon topology keeps first face order and the last local representa
 test('Rust transform targets extend seams and missing local aliases without merging authored IDs',()=>{
   const aliases=openModelAliases([
     {mesh:4,count:4,source:[5,6,9,-1],weld:new Uint32Array([0,1,0,0])},
+    {mesh:9,count:0},
     {mesh:8,count:3,source:[5,7,5]},
     {mesh:11,count:3,weld:new Uint32Array([0,1,0])},
   ]);
@@ -182,6 +183,9 @@ test('Rust transform targets extend seams and missing local aliases without merg
     assert.deepEqual(aliases.targets([{mesh:4,indices:[3]}]),[{mesh:4,vertices:[0,2,3]}]);
     assert.deepEqual(aliases.targets([{mesh:11,indices:[2,1]},{mesh:4,indices:[3,0]}]),
       [{mesh:11,vertices:[0,2,1]},{mesh:4,vertices:[0,2,3]},{mesh:8,vertices:[0,2]}]);
+    assert.deepEqual(aliases.targets([{mesh:4,indices:[4]},{mesh:9,indices:[0]},
+      {mesh:90,indices:[0]},{mesh:8,indices:new Uint32Array([1,1])}]),
+      [{mesh:8,vertices:[1]}]);
   }finally{aliases.dispose();}
 });
 
