@@ -3,6 +3,9 @@ import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
 import {setSelectValue} from './paint-select.mjs';
 import {brushTipDefaults} from './material-graph.mjs';
+import {prepareMoveKernel,recordBrushInput} from './image-move-kernel.mjs';
+
+await prepareMoveKernel();
 
 const $=id=>document.getElementById(id);
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
@@ -315,35 +318,37 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     if(pressure!==null)sample.push(+pressure.toFixed(4));
     stamps.push(sample);
   }
-  function drawingStamp(g,x,y,pressure,finish=false){
-    const {stamps}=g.stroke,uv=uvPoint(x,y);
-    if(!uv){g.lifted=true;g.smoothPoint=null;return false;}
-    if(g.smoothing&&!g.anchor){
-      if(g.smoothPoint&&!finish){
-        const distance=Math.hypot(uv[0]-g.smoothPoint[0],uv[1]-g.smoothPoint[1])*4096;
-        const lag=1+g.smoothing*g.smoothing*.015;
-        const response=1-Math.exp(-distance/lag);
-        g.smoothPoint=g.smoothPoint.map((value,index)=>value+(uv[index]-value)*response);
-      }else g.smoothPoint=uv;
+  function drawingSamples(g,events,x,y,pressure,finish=false){
+    const coordinates=canvasCoordinates(uvCanvas);
+    function point(x,y,value){
+      const [u,v]=uvPoint(x,y,coordinates)??[NaN,NaN];
+      return [u,v,value??NaN];
     }
-    const sample=(g.smoothPoint??uv).map(value=>+value.toFixed(6)),last=stamps.at(-1);
-    if(pressure!==null)sample.push(+pressure.toFixed(4));
-    if(!g.lifted&&last&&Math.hypot(sample[0]-last[0],sample[1]-last[1])<.25/4096&&
-       Math.abs((sample[2]??1)-(last[2]??1))<.01)return false;
-    if(stamps.length>=2048){
-      // Keep the ends of every subpath while thinning unusually long gestures.
-      const starts=new Set(g.stroke.breaks),compacted=[],breaks=[];
-      for(let i=0;i<stamps.length;i++){
-        if(starts.has(i))breaks.push(compacted.length);
-        if(i%2===0||starts.has(i)||starts.has(i+1)||i===stamps.length-1)compacted.push(stamps[i]);
+    const points=events.map(sample=>point(sample.clientX,sample.clientY,pressure===null?null:clamp(sample.pressure,0,1)));
+    points.push(point(x,y,pressure));
+    const result=recordBrushInput(points,g.smoothPoint,g.stroke.stamps.at(-1),g.lifted,g.anchor?0:g.smoothing||0,finish);
+    g.smoothPoint=result.smooth;
+    g.lifted=result.lifted;
+    let breakpoint=0;
+    for(const [index,sample] of result.stamps.entries()){
+      const {stamps}=g.stroke;
+      if(stamps.length>=2048){
+        // Keep the ends of every subpath while thinning unusually long gestures.
+        const starts=new Set(g.stroke.breaks),compacted=[],breaks=[];
+        for(let i=0;i<stamps.length;i++){
+          if(starts.has(i))breaks.push(compacted.length);
+          if(i%2===0||starts.has(i)||starts.has(i+1)||i===stamps.length-1)compacted.push(stamps[i]);
+        }
+        g.stroke.stamps=compacted;
+        g.stroke.breaks=breaks;
       }
-      g.stroke.stamps=compacted;
-      g.stroke.breaks=breaks;
+      if(result.breaks[breakpoint]===index){
+        breakpoint++;
+        if(g.stroke.stamps.length&&g.stroke.breaks.length<64)g.stroke.breaks.push(g.stroke.stamps.length);
+      }
+      g.stroke.stamps.push(sample);
     }
-    if(g.lifted&&g.stroke.stamps.length&&g.stroke.breaks.length<64)g.stroke.breaks.push(g.stroke.stamps.length);
-    g.lifted=false;
-    g.stroke.stamps.push(sample);
-    return true;
+    return result.stamps.length>0;
   }
   function pauseDrawing(){
     if(!gesture?.isDrawing||gesture.stroke.breaks.length>=64)return false;
@@ -406,7 +411,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
         ...(uv?{uv:true,...clip}:mirrorX?{mirrorX}:{}),...params}};
     hideCursors();
     if(uv)trackUVCursor(event);
-    if(isDrawing)drawingStamp(gesture,event.clientX,event.clientY,pressure);
+    if(isDrawing)drawingSamples(gesture,[],event.clientX,event.clientY,pressure);
     else stamp(event.clientX,event.clientY,pressure);
     if(gesture.stroke.stamps.length){
       const operation=strokeOp(gesture);
@@ -532,13 +537,8 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       if(g.isDrawing){
         const pressure=g.pressure===null?null:clamp(event.pressure,0,1);
         const events=g.axisStart?[]:event.getCoalescedEvents?.()||[];
-        let added=false;
         if(g.anchor&&Math.hypot(event.clientX-g.x,event.clientY-g.y)>=3)g.anchor=null;
-        if(!g.anchor){
-          for(const point of events)added=drawingStamp(g,point.clientX,point.clientY,
-            pressure===null?null:clamp(point.pressure,0,1))||added;
-          added=drawingStamp(g,x,y,pressure)||added;
-        }
+        const added=!g.anchor&&drawingSamples(g,events,x,y,pressure);
         g.pressure=pressure;
         if(added)preview(strokeOp(g),g.state);
         event.preventDefault();event.stopImmediatePropagation();
@@ -598,7 +598,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
         if(g.isDrawing&&g.smoothing&&!g.anchor&&!g.lifted){
           const last=g.stroke.stamps.at(-1);
           const x=g.axis==='y'?g.axisStart[0]:event.clientX,y=g.axis==='x'?g.axisStart[1]:event.clientY;
-          drawingStamp(g,x,y,g.pressure===null?null:last[2]??g.pressure,true);
+          drawingSamples(g,[],x,y,g.pressure===null?null:last[2]??g.pressure,true);
         }
         if(g.anchorKey){
           brushAnchor={key:g.anchorKey,point:g.stroke.stamps.at(-1)};

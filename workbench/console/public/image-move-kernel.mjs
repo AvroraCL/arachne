@@ -28,7 +28,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
-  brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
+  brush_tile_origin,record_uv_brush_input,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   query_model_marquee,build_viewport_polygons,
   transform_viewport_points,transform_viewport_vertices,viewport_vertex_span}){
@@ -37,6 +37,23 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
   function scratch(end){
     if(end>memory.buffer.byteLength)memory.grow(Math.ceil((end-memory.buffer.byteLength)/65536));
     return new Uint8Array(memory.buffer);
+  }
+  function brushInput(points,smooth,last,lifted,smoothing,finish){
+    const count=points.length,stateAt=spriteAt,pointsAt=stateAt+6*8,samplesAt=pointsAt+count*3*8;
+    scratch(samplesAt+count*4*8);
+    const state=new Float64Array(memory.buffer,stateAt,6);
+    state.set([smooth?.[0]??NaN,smooth?.[1]??NaN,last?.[0]??NaN,last?.[1]??NaN,last?.[2]??1,Number(!!lifted)]);
+    const input=new Float64Array(memory.buffer,pointsAt,count*3);
+    for(let i=0;i<count;i++)input.set(points[i],i*3);
+    const accepted=record_uv_brush_input(pointsAt,count,smoothing,finish,stateAt,samplesAt);
+    const stamps=[],breaks=[];
+    const values=new Float64Array(memory.buffer,samplesAt,accepted*4);
+    for(let i=0;i<accepted;i++){
+      const [x,y,pressure,lift]=values.subarray(i*4,i*4+4);
+      if(lift)breaks.push(i);
+      stamps.push(Number.isNaN(pressure)?[x,y]:[x,y,pressure]);
+    }
+    return {stamps,breaks,smooth:Number.isNaN(state[0])?null:[state[0],state[1]],lifted:state[5]!==0};
   }
   function paintedRegion(source,stride,ox,oy,[left,top,right,bottom],probe=false){
     const width=right-left,height=bottom-top;
@@ -419,14 +436,17 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,decodeBrushTile,
+  return {band,stack,paintedRegion,brush,brushInput,brushTileOrigin,decodeBrushImage,decodeBrushTile,
     exr,pngStrip,marquee,primitiveTopology,vertexUpdate};
 }
 
 let loading,composite;
 export function prepareMoveKernel(){
   return loading??=(async()=>{
-    const {instance}=await WebAssembly.instantiateStreaming(fetch(new URL('./image-move-kernel.wasm',import.meta.url)));
+    const url=new URL('./image-move-kernel.wasm',import.meta.url);
+    const {instance}=url.protocol==='file:'
+      ? await WebAssembly.instantiate(await (await import('node:fs/promises')).readFile(url))
+      : await WebAssembly.instantiateStreaming(fetch(url));
     composite=bindMoveKernel(instance.exports);
   })().catch(error=>console.warn('无法加载移动预览内核',error));
 }
@@ -440,6 +460,10 @@ export function movePaintedBounds(source,stride,x,y,bounds){return composite.pai
 export function moveHasPaintedPixels(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds,true);}
 export function moveKernelReady(){return Boolean(composite);}
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
+export function recordBrushInput(...inputs){
+  if(!composite)throw Error('无法加载笔触采样内核');
+  return composite.brushInput(...inputs);
+}
 export function brushTileOrigin(...inputs){return composite.brushTileOrigin(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}

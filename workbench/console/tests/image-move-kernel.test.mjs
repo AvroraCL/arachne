@@ -286,3 +286,42 @@ test('Rust display conversion preserves ICC preview bytes, soft alpha and the ga
     }
   }
 });
+
+test('batched Rust brush input preserves smoothing, pressure, and disconnected subpaths',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {brushInput}=bindMoveKernel(instance.exports);
+  const events=[[.25,.5,.09505],[.25,.5,.09505],[.2502,.5003,.1],
+    [NaN,NaN,NaN],[.35,.6,NaN],[.3505,.602,NaN],[NaN,NaN,NaN]];
+  const batch=brushInput(events,null,null,false,85,false);
+  const [first,afterGap,tail]=batch.stamps;
+  assert.deepEqual(first,[.25,.5,+(.09505).toFixed(4)]);
+  assert.deepEqual(afterGap,[.35,.6]);
+  assert.deepEqual(batch.breaks,[1]);
+  assert.ok(tail[0]>.35&&tail[0]<.3505&&tail[1]>.6&&tail[1]<.602);
+  assert.equal(batch.smooth,null);
+  assert.equal(batch.lifted,true);
+  const finish=brushInput([[.3505,.602,.55]],[.35,.6],tail,false,85,true);
+  assert.deepEqual(finish.stamps,[[.3505,.602,.55]]);
+
+  let last=null,smooth=null,lifted=false;
+  const stamps=[],breaks=[];
+  for(const event of events){
+    const single=brushInput([event],smooth,last,lifted,85,false);
+    if(single.breaks.length)breaks.push(stamps.length);
+    stamps.push(...single.stamps);
+    last=single.stamps.at(-1)??last;
+    ({smooth,lifted}=single);
+  }
+  assert.deepEqual({stamps,breaks,smooth,lifted},batch);
+});
+
+test('Rust brush input rounds binary64 coordinates to the same decimal values',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {brushInput}=bindMoveKernel(instance.exports);
+  const points=Array.from({length:1024},(_,index)=>
+    [(index*887.0+.5)/1_000_000,(index*491.0+.5)/1_000_000,(index*7.0+.5)/10_000]);
+  assert.deepEqual(brushInput(points,null,null,false,0,false).stamps,
+    points.map(([x,y,p])=>[+x.toFixed(6),+y.toFixed(6),+p.toFixed(4)]));
+});
