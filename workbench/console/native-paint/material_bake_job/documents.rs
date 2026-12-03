@@ -64,7 +64,7 @@ impl DocumentRasters {
         let key = (id.to_owned(), convert);
         let width = entry.size[0];
         if !self.rasters.contains_key(&key) {
-            let raster = if let Some(file) = &entry.file {
+            let raster = if let Some(file) = entry.file.as_deref() {
                 // The bake is the only owner of the scratch file. Its contents
                 // are complete before mapping and remain immutable until drop.
                 if convert {
