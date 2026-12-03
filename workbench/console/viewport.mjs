@@ -40,14 +40,22 @@ async function fingerprint(file,version){
 const windows=process.platform==='win32';
 async function location(doc,{forTopology=false}={}){
   const {reviewSource,material,bundle,files,format}=doc.source;
-  const native=format==='glb';
-  const legacySha=native?undefined:await fingerprint(reviewSource).catch(error=>{
-    const known=files?.[reviewSource];
-    if(usesLegacyBlend(doc)&&known&&(error.code==='ENOENT'||error.code==='ENOTDIR'))return known;
-    throw error;
-  });
+  const native=format==='glb',legacy=usesLegacyBlend(doc),registeredSha=files?.[reviewSource];
+  let legacySha;
+  if(!native){
+    // A .blend cache belongs to the registered revision of its source.
+    // Older records without a digest can still locate it using the original file.
+    if(legacy&&registeredSha)legacySha=registeredSha;
+    else{
+      try{legacySha=await fingerprint(reviewSource);}
+      catch(error){
+        if(legacy&&(error.code==='ENOENT'||error.code==='ENOTDIR'))return null;
+        throw error;
+      }
+    }
+  }
   return planProjectViewport({operation:'location',windows,data:DATA,projectId:doc.id,reviewSource,bundle,material:material??null,native,
-    registeredSha:files?.[reviewSource],legacySha,bound:doc.modeling?.binding,forTopology});
+    registeredSha,legacySha,bound:doc.modeling?.binding,forTopology});
 }
 async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
   const bundle=doc.source.bundle;
@@ -70,7 +78,9 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
 }
 
 export async function viewportManifest(doc){
-  const manifest=await manifestAt(doc,await location(doc));
+  const cache=await location(doc);
+  if(!cache)return {projectId:doc.id,revision:doc.revision,status:'failed',error:legacyBlendNotice};
+  const manifest=await manifestAt(doc,cache);
   if(manifest.status!=='ready'&&usesLegacyBlend(doc))return {...manifest,status:'failed',error:legacyBlendNotice};
   return manifest;
 }
@@ -96,14 +106,16 @@ export async function startViewport(doc){
   throw Error(doc.source.format==='glb'?'已登记的 GLB 文件缺失':'模型格式不再支持，请导入 GLB');
 }
 async function topologyLocation(doc){
-  const {key,dir,file:baseline,ready,glbSource:native}=await location(doc,{forTopology:true});
-  if(!ready)return null;
+  const cache=await location(doc,{forTopology:true});
+  if(!cache?.ready)return null;
+  const {key,dir,file:baseline,glbSource:native}=cache;
   const modelSha256=await fingerprint(baseline);
   return {...planProjectViewport({operation:'topology',windows,dir,key,modelSha256,native,projectId:doc.id}),
     baseline,modelSha256,native};
 }
 export async function viewportTopology(doc,start=false){
   const item=await topologyLocation(doc);
+  if(!item&&usesLegacyBlend(doc))return {status:'failed',error:legacyBlendNotice};
   if(!item)return planViewportState({operation:'topology',registered:false,available:false,start});
   const {key,baseline,modelSha256,out,available,native,log,url}=item;
   const state=work.get(key);
@@ -122,7 +134,9 @@ export async function viewportTopologyFile(doc){
 }
 export function stopViewport(){for(const state of work.values())if(state.child)stopOwnedWorker(state.child);}
 export async function viewportFile(doc,name,expectedKey){
-  const {key,file,metadataFile}=await location(doc);
+  const cache=await location(doc);
+  if(!cache?.ready&&usesLegacyBlend(doc))throw Object.assign(Error(legacyBlendNotice),{status:404});
+  const {key,file,metadataFile}=cache;
   return planProjectViewport({operation:'file',key,file,metadataFile,name,expectedKey});
 }
 
@@ -132,6 +146,8 @@ export async function registeredViewportModel(doc,{signal}={}){
 }
 
 export async function viewportBindingSource(doc){
-  const {file,key,registeredSha,glbSource}=await location(doc);
-  return {file,bindingKey:key,sourceSha256:registeredSha??undefined,glbSource};
+  const cache=await location(doc);
+  if(!cache?.ready&&usesLegacyBlend(doc))throw Object.assign(Error(legacyBlendNotice),{status:422});
+  const {file,key,registeredSha,sourceSha256,glbSource}=cache;
+  return {file,bindingKey:key,sourceSha256:registeredSha??sourceSha256??undefined,glbSource};
 }

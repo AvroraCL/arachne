@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import * as THREE from 'three';
@@ -10,7 +11,6 @@ import {EXRExporter} from 'three/addons/exporters/EXRExporter.js';
 import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
 import {bindMoveKernel} from '../public/image-move-kernel.mjs';
 import {exrSpaces} from '../public/render-exr-color.mjs';
-import {exrMatches,verifyRenderExr} from '../cycles-output.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
 const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
@@ -24,7 +24,12 @@ test('native EXR staging keeps exact half and float bytes and rejects bad scanli
   const source=path.join(dir,'源.exr'),width=7,height=3;
   const space='lin_ap1_scene',{matrix,primaries}=exrSpaces[space];
   const rgba=Float32Array.from({length:width*height*4},(_,i)=>i%4===3?.5:i%7-2);
-  const options={compressionType:0,exrSpace:space},channels=['R','G','B','A'];
+  const check=(bitDepth,id=space,output)=>{
+    const color={id,primaries:exrSpaces[id].primaries};
+    const settings={width,height,bitDepth,channels:['R','G','B','A'],compression:0,color,fingerprint:!!output};
+    const args=['check-render-exr',source,JSON.stringify(settings),...(output?[output]:[])];
+    return JSON.parse(execFileSync(paintToolsPath(),args,{windowsHide:true}));
+  };
   try{
     for(const depth of [16,32]){
       const encoder=exr(width,height,depth===16,primaries,space,matrix,true);
@@ -34,18 +39,18 @@ test('native EXR staging keeps exact half and float bytes and rejects bad scanli
       const bytes=Buffer.from(await new Blob([header,strip.finish()]).arrayBuffer());
       const output=path.join(dir,depth+'.exr'),fingerprint=createHash('sha256').update(bytes).digest('hex');
       await writeFile(source,bytes);
-      assert.equal(exrMatches(source,width,height,depth,channels,options),true);
-      assert.equal(exrMatches(source,width,height,depth===16?32:16,channels,options),false);
-      assert.equal(exrMatches(source,width,height,depth,channels,{...options,exrSpace:'lin_rec709_scene'}),false);
-      assert.equal(await verifyRenderExr(source,width,height,depth,channels,{...options,output}),fingerprint);
+      assert.equal(check(depth).valid,true);
+      assert.equal(check(depth===16?32:16).valid,false);
+      assert.equal(check(depth,'lin_rec709_scene').valid,false);
+      assert.deepEqual(check(depth,space,output),{valid:true,sha256:fingerprint});
       assert.deepEqual(await readFile(output),bytes);
       const wrong=Buffer.from(bytes),table=header.length-height*8,rejected=path.join(dir,'拒绝.exr');
       wrong.writeBigUInt64LE(wrong.readBigUInt64LE(table),table+8);
       await writeFile(source,wrong);
-      assert.equal(await verifyRenderExr(source,width,height,depth,channels,{...options,output:rejected}),null);
+      assert.equal(check(depth,space,rejected).valid,false);
       assert.equal(existsSync(rejected),false);
       await writeFile(source,bytes.subarray(0,-1));
-      assert.equal(exrMatches(source,width,height,depth,channels,options),false);
+      assert.equal(check(depth).valid,false);
     }
   }finally{await rm(dir,{recursive:true,force:true});}
 });

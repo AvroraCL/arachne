@@ -78,10 +78,12 @@ try{
   await fs.writeFile(projectFile,document);
   const legacyRoute='/api/projects/'+id;
   assert.equal((await api(legacyRoute)).id,id);
+  let legacyKey;
   for(const input of [undefined,{}]){
     const state=await api(legacyRoute+'/viewport',input,input===undefined?200:202);
     assert.equal(state.status,'failed');
     assert.match(state.error,/旧版 \.blend.+导出 GLB/);
+    legacyKey=state.key;
   }
   await api('/api/cycles-devices',undefined,404);
   for(const operation of ['migrate-glb','render-view','render-session'])
@@ -100,6 +102,30 @@ try{
   await compatibility.getByRole('button',{name:'知道了'}).click();
   assert.deepEqual(await fs.readFile(original),fileData);
   assert.equal(await fs.readFile(projectFile,'utf8'),document);
+
+  const legacyCache=path.join(data,'viewport',legacyKey);
+  await fs.mkdir(legacyCache,{recursive:true});
+  await fs.copyFile(model.source.reviewSource,path.join(legacyCache,'model.glb'));
+  const metadata=JSON.parse(await fs.readFile(path.join(path.dirname(model.source.reviewSource),'metadata.json'),'utf8'));
+  await fs.writeFile(path.join(legacyCache,'metadata.json'),JSON.stringify({...metadata,source_sha256:hash(fileData)}));
+  assert.equal((await api(legacyRoute+'/viewport')).status,'ready');
+  const changedFile=Buffer.from('Externally edited legacy model fixture');
+  await fs.writeFile(original,changedFile);
+  const cached=await api(legacyRoute+'/viewport');
+  assert.equal(cached.status,'ready');
+  assert.equal(cached.key,legacyKey);
+  assert.ok((await api(legacyRoute+'/paint/render-objects')).materials.includes(model.source.material));
+  assert.deepEqual(await fs.readFile(original),changedFile);
+  assert.equal(await fs.readFile(projectFile,'utf8'),document);
+
+  await fs.unlink(original);
+  assert.equal((await api(legacyRoute+'/viewport')).status,'ready');
+  await fs.writeFile(projectFile,JSON.stringify({...legacy,source:{...legacy.source,files:{}}}));
+  for(const suffix of ['/viewport','/viewport/topology']){
+    const state=await api(legacyRoute+suffix);
+    assert.equal(state.status,'failed');
+    assert.match(state.error,/旧版 \.blend.+导出 GLB/);
+  }
 
   await page.goto(origin+'/?project='+model.id);
   const viewport=page.locator('.editor-viewport').first();
