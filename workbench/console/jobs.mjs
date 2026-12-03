@@ -227,8 +227,7 @@ async function executeJob(entry){
     update(job,transition('start'));
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
     const doc=readSnapshot(job.projectId,job.id,job.revision);
-    const registerBrowser=browser=>{entry.browser=browser;};
-    await runPaintJob(job,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,registerBrowser,snapshot});
+    await runPaintJob(job,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot});
     cancelled(job);
     update(job,transition('complete'));
   }catch(error){
@@ -248,8 +247,8 @@ export async function cancel(pid,jid){
   const a=current?.job===j?current:null;
   let failure;
   try{update(j,patch);}catch(error){failure=error;}
+  // Acknowledge the saved state. The worker keeps its queue slot until cleanup finishes.
   a?.controller?.abort();
-  if(a?.browser)await a.browser.close().catch(()=>{});
   if(a?.child)stopOwnedWorker(a.child);
   if(q){
     if(failure)rememberTerminal(j,'cancelled',failure);

@@ -20,8 +20,9 @@ const importMap={imports:{
 
 export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();
-  let inputs,browser,timeout,expired=false;
-  const close=()=>void browser?.close().catch(()=>{});
+  let inputs,browser,closing,timeout,expired=false;
+  const closeBrowser=()=>closing??=browser?.close().catch(()=>{});
+  const onAbort=()=>void closeBrowser();
   try{
     inputs=await openRenderInputs(files,{signal});
     browser=await chromium.launch({
@@ -29,8 +30,8 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
       args:['--enable-unsafe-swiftshader',...(input.settings.device==='cpu'?['--use-angle=swiftshader']:[])]
     });
     registerBrowser?.(browser);
-    signal?.addEventListener('abort',close,{once:true});
-    timeout=setTimeout(()=>{expired=true;close();},30*60*1000);
+    signal?.addEventListener('abort',onAbort,{once:true});
+    timeout=setTimeout(()=>{expired=true;void closeBrowser();},30*60*1000);
     signal?.throwIfAborted();
     const {origin,headers:inputHeaders}=inputs;
     const page=await browser.newPage({serviceWorkers:'block'});
@@ -101,8 +102,8 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
     throw error;
   }finally{
     clearTimeout(timeout);
-    signal?.removeEventListener('abort',close);
-    await Promise.all([browser?.close().catch(()=>{}),inputs?.close()]);
+    signal?.removeEventListener('abort',onAbort);
+    await Promise.all([closeBrowser(),inputs?.close()]);
     registerBrowser?.(null);
   }
 }

@@ -89,7 +89,8 @@ try{
   for(const operation of ['migrate-glb','render-view','render-session'])
     await api(legacyRoute+'/paint/'+operation,{revision:legacy.revision},404);
 
-  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  // Prefer hardware rendering when available. Keep software WebGL available on CI hosts.
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader']});
   let page=await browser.newPage({viewport:{width:1100,height:760}});
   const oldRequests=[];
   const recordOldRequests=request=>{
@@ -205,7 +206,11 @@ try{
   await badge.click();
   await renderDialog.locator('#paint-render-samples:visible').waitFor();
   assert.equal(await renderDialog.locator('#paint-render-image').getAttribute('src'),rendered.renderUrl);
-  await renderDialog.locator('#cancel-paint-render').click();
+  const [cancelResponse]=await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname===route+'/paint/render-cancel',{timeout:10_000}),
+    renderDialog.locator('#cancel-paint-render').click()
+  ]);
+  assert.equal((await cancelResponse.json()).status,'cancelled');
   await until(async()=>(await api(route+'/jobs/'+longRender.id)).status==='cancelled');
   await badge.waitFor({state:'hidden'});
   assert.deepEqual(oldRequests,[]);

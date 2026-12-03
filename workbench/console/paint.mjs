@@ -1136,7 +1136,7 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
   return result;
 }
 
-async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,binding,stage,update,signal,registerBrowser}){
+async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,binding,stage,update,signal}){
   const settings=j.paintSettings,bookmark=j.renderBookmark;
   const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,renderVisibility:visibility,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
@@ -1151,7 +1151,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   let render;
   try{
     stage(j,'路径追踪渲染冻结修订');
-    const result=await renderPathTrace(renderer,files,{signal,registerBrowser,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
+    const result=await renderPathTrace(renderer,files,{signal,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
       if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
     }});
     const publication={action:'finish',revision:doc.revision,settings,scene,bookmark,
@@ -1172,7 +1172,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   return render;
 }
 
-export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,registerBrowser,snapshot}){
+export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot}){
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
   const url=name=>`/api/projects/${doc.id}/jobs/${j.id}/files/${name}`;
@@ -1276,7 +1276,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
     await verifyPaint(doc,{signal});
     const extra=Object.keys(textureSetBakes).length?{textureSetBakes}:{};
     if(model){
-      const render=await renderPaintFrame(j,doc,{model,report,textureSetBakes,input:out,out:path.join(folder,'path-tracing'),binding,stage,update,signal,registerBrowser});
+      const render=await renderPaintFrame(j,doc,{model,report,textureSetBakes,input:out,out:path.join(folder,'path-tracing'),binding,stage,update,signal});
       update(j,{...(report?{paintReport:report}:{}),...extra,render,renderUrl:url('path-tracing/render.png'),validationUrl:url('path-tracing/validation.json'),
         ...(render.exrSha256?{outputUrl:url('path-tracing/render.exr'),outputSha256:render.exrSha256}:{})});
       return;
@@ -1294,7 +1294,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
     const model=await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal});
     const modelFile=path.join(pending,'model.glb');
     const {sha256:modelSha256,activeChannels}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,signal});
-    const render=await renderPaintFrame(j,doc,{model,report:bake,textureSetBakes:preview.textureSetBakes,input,out:path.join(pending,'frame'),binding,stage,update,signal,registerBrowser});
+    const render=await renderPaintFrame(j,doc,{model,report:bake,textureSetBakes:preview.textureSetBakes,input,out:path.join(pending,'frame'),binding,stage,update,signal});
     stage(j,'核对模型、材质、贴图与渲染并打包');
     await packArchive(pending,archiveTextureInputs(preview,input),{
       confirmedAt:j.paintConfirmedAt,material:doc.source.material,modelSha256,sourceGlbSha256:model.sha256,
