@@ -18,4 +18,6 @@ typed-path = "=0.12.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 flate2.workspace = true
+memchr = "=2.8.3"
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
+zlib-rs = "=0.6.9"

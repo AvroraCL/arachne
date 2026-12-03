@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -265,6 +265,28 @@ test('history can read older gzip snapshots and respects inline saves from a dow
   fs.writeFileSync(historyFile,JSON.stringify({...prior,...inline}));
   assert.deepEqual(listProjectHistory(folder,current),opacityHistory(1,1,0));
   assert.equal(restoreProjectHistory(folder,current,'undo').restored.paint.layers[0].opacity,.75);
+});
+
+test('gzip snapshots dominated by packed brush data preserve the uncompressed history hash',t=>{
+  const folder=testFolder(t),before=project(0);
+  const strokeBlock=gzipSync(randomBytes(220*1024)).toString('base64');
+  before.paint.imageDocuments={sign:{name:'压实笔触',width:4096,height:4096,
+    layers:[{id:'ink',kind:'pixel',name:'线条',strokes:[{strokeBlock,count:30}]}]}};
+  const after=structuredClone(before);
+  after.revision=1;
+  after.paint.imageDocuments.sign.layers[0].name='新名称';
+  const index=appendProjectHistory(folder,before,after);
+  publish(folder,after,index);
+  const {hash}=index.undo[0];
+  const archive=fs.readFileSync(path.join(folder,'history-snapshots',hash+'.json.gz'));
+  assert.equal(createHash('sha256').update(gunzipSync(archive)).digest('hex'),hash);
+  assert.deepEqual(restoreProjectHistory(folder,after,'undo').restored.paint,before.paint);
+
+  const shared=gzipSync(randomBytes(1100)).toString('base64');
+  before.paint.imageDocuments.sign.layers[0].strokes=Array(200).fill({strokeBlock:shared,count:30});
+  const repeated=appendProjectHistory(folder,before,after).undo.at(-1).hash;
+  const compressed=fs.statSync(path.join(folder,'history-snapshots',repeated+'.json.gz')).size;
+  assert.ok(compressed<32*1024,'identical packed strokes should retain full compression');
 });
 
 test('history retains canvas and mask labels, legacy text, and project content after undo',t=>{

@@ -687,9 +687,57 @@ fn prune_index(index: &Index) -> Result<(), Failure> {
 }
 
 fn compress(input: &[u8]) -> Option<Vec<u8>> {
+    if packed_strokes_dominate(input) {
+        // A short full-compression probe catches repeated checkpoints, which
+        // still benefit from matching duplicated text across the gzip window.
+        let sample_size = 64 * 1024;
+        let start = (input.len() - sample_size) / 2;
+        let sample = gzip(&input[start..start + sample_size])?;
+        if sample.len() >= sample_size * 2 / 3 {
+            // Add 16 to select the gzip wrapper. It takes 12 more bytes
+            // than the zlib wrapper used by compress_bound.
+            let config = zlib_rs::DeflateConfig {
+                level: 3,
+                window_bits: 15 + 16,
+                mem_level: 9,
+                strategy: zlib_rs::Strategy::HuffmanOnly,
+                ..Default::default()
+            };
+            let mut bytes = vec![0; zlib_rs::compress_bound(input.len()) + 12];
+            let (compressed, status) = zlib_rs::compress_slice(&mut bytes, input, config);
+            let size = compressed.len();
+            bytes.truncate(size);
+            return (status == zlib_rs::ReturnCode::Ok).then_some(bytes);
+        }
+    }
+    gzip(input)
+}
+
+fn gzip(input: &[u8]) -> Option<Vec<u8>> {
     let mut codec = GzEncoder::new(Vec::new(), Compression::new(3));
     codec.write_all(input).ok()?;
     codec.finish().ok()
+}
+
+fn packed_strokes_dominate(input: &[u8]) -> bool {
+    const MIN_ARCHIVE: usize = 256 * 1024;
+    // H4sI is the base64 prefix for a gzip DEFLATE header. Match the
+    // property in compact JSON and count only the existing compressed text.
+    const MARKER: &[u8] = br#""strokeBlock":"H4sI"#;
+    if input.len() < MIN_ARCHIVE {
+        return false;
+    }
+    // Keep the usual compression for documents with substantial editable JSON.
+    let mut required = input.len() - input.len() / 10;
+    for start in memchr::memmem::find_iter(input, MARKER) {
+        let tail = &input[start + MARKER.len()..];
+        let Some(size) = memchr::memchr(b'"', tail) else { break };
+        if size + 4 >= required {
+            return true;
+        }
+        required -= size + 4;
+    }
+    false
 }
 
 fn decompress(hash: &str, mut gzip: &[u8]) -> Option<Vec<u8>> {
