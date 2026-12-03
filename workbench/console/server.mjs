@@ -298,9 +298,11 @@ const server=http.createServer(async(req,res)=>{
       else send(res,405,{error:'方法不支持'});
       return;
     }
-    const preview=paintWrite&&(operation==='image-live'||operation==='live')?readPreviewProject(id):null;
-    const version=preview?preview.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
-    const doc=preview?.document??read(id);
+    const livePreview=paintWrite&&(operation==='image-live'||operation==='live');
+    const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs');
+    const view=livePreview||passiveView?readPreviewProject(id):null;
+    const version=livePreview?view.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
+    const doc=view?.document??read(id);
     if(action==='paint'&&doc.workflowType===PAINT){
       if(req.method==='GET'&&operation==='guide'&&parts.length===6&&['silhouette','receiver','protected'].includes(parts[5])){
         const source=doc.source.format==='glb'?(await prepareModelGeometry({...doc,modeling:undefined},{frozen:true})).source:doc.source;

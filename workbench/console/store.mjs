@@ -62,7 +62,7 @@ export function read(id){
   return readProjectRecord(projects,id,workspacePathLayout());
 }
 
-// Keep one parsed document during a drawing burst and bound its retained size.
+// Share one parsed document across nearby read-only workbench requests.
 const previewDocumentLimit=32n*1024n*1024n;
 let previewProject=null,previewExpires;
 function retainPreviewProject(snapshot){
@@ -71,8 +71,7 @@ function retainPreviewProject(snapshot){
   previewExpires=setTimeout(()=>{previewProject=null;},5000).unref();
 }
 export function readPreviewProject(id){
-  // Preview callers treat this document as read-only. Leave commits and
-  // history on the ordinary read path and retain only the active preview.
+  // Callers treat this document as read-only. Commits and history use a fresh read.
   const state=projectFileState(id),version=state?.version??null;
   if(previewProject?.id===id&&previewProject.version===version){
     retainPreviewProject(previewProject);
