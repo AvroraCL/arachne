@@ -21,6 +21,8 @@ function jobKernel(operation,input){
   return result;
 }
 const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
+const rememberTerminal=(job,status,error)=>jobKernel(13,
+  encode([job.projectId,job.id,status,typeof error.code==='string'?error.code:null,new Date().toISOString()]));
 export const setBaseUrl=url=>{baseUrl=url;};
 export const hasPendingJobs=()=>jobKernel(4,empty);
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
@@ -215,7 +217,7 @@ function drain(){
     const {job}=entry;
     entry.done=executeJob(entry).catch(error=>{
       console.error(`无法记录任务 ${job.id} 的最终状态：${error.message}`);
-      jobKernel(13,encode([job.projectId,job.id,'无法保存任务状态']));
+      rememberTerminal(job,job.cancelRequested?'cancelled':'failed',error);
     }).finally(()=>{active.delete(job.id);jobKernel(9,encode(job.id));drain();});
   }
 }
@@ -249,7 +251,11 @@ export async function cancel(pid,jid){
   a?.controller?.abort();
   if(a?.browser)await a.browser.close().catch(()=>{});
   if(a?.child)stopOwnedWorker(a.child);
-  if(q)drain();
+  if(q){
+    if(failure)rememberTerminal(j,'cancelled',failure);
+    drain();
+    if(failure)return getJob(pid,jid);
+  }
   if(failure)throw failure;
   return j;
 }

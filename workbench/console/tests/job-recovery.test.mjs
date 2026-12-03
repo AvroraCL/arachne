@@ -140,7 +140,7 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.equal((await once(child,'close'))[0],0,stderr);
   const {mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
   assert.deepEqual(Object.fromEntries(jobs.map(job=>[job.id,job.status])),
-    {active:'interrupted',array:'corrupt','cannot-read':'corrupt',...(checkWriteFailure?{'cannot-write':'corrupt'}:{}),
+    {active:'interrupted',array:'corrupt','cannot-read':'corrupt',...(checkWriteFailure?{'cannot-write':'interrupted'}:{}),
       'directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',
       incomplete:'corrupt','no-output':'corrupt',oversized:'corrupt',truncated:'corrupt','wrong-revision':'corrupt'});
   assert.equal(otherJobs[0].status,'interrupted');
@@ -157,6 +157,10 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.match(stderr,/cannot-read.*读取记录.*EACCES/);
   if(cannotWrite){
     assert.match(stderr,/cannot-write.*写入中断状态.*EACCES/);
+    const unsaved=jobs.find(job=>job.id==='cannot-write');
+    assert.equal(unsaved.type,'paint-backup');
+    assert.equal(unsaved.statusUnwritten,true);
+    assert.match(unsaved.error,/恢复写入权限后可重试/);
     assert.equal(JSON.parse(fs.readFileSync(cannotWrite,'utf8')).status,'running');
   }
   assert.equal(fs.readFileSync(truncated,'utf8'),'{"id":');
@@ -193,6 +197,64 @@ test('Rust progress writes publish one complete record and invalidate its snapsh
   assert.deepEqual(cached(refreshed.etag),{status:304,etag:refreshed.etag});
   assert.equal(fs.readFileSync(file,'utf8'),saved);
   assert.deepEqual(fs.readdirSync(dir),['render']);
+});
+
+test('terminal write failures preserve task identity and allow retry of the frozen project',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-full-disk-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const program=`
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import {setTimeout as delay} from 'node:timers/promises';
+    import {cancel,getJob,hasPendingJobs,jobDir,retryJob,setBaseUrl,submit} from './jobs.mjs';
+    import {createPaint} from './paint.mjs';
+    const doc=await createPaint({name:'任务写入故障验收',modelTemplate:'cube'});
+    const backup=request=>submit(doc.id,'paint-backup',doc.revision,request);
+    const rename=fs.renameSync;
+    fs.renameSync=(source,target)=>{
+      if(path.basename(target)==='job.json'&&
+         ['completed','failed','cancelled'].includes(JSON.parse(fs.readFileSync(source)).status)){
+        throw Object.assign(Error('simulated full disk'),{code:'ENOSPC'});
+      }
+      return rename(source,target);
+    };
+    const waiting=backup('waiting'),waitingDir=jobDir(doc.id,waiting.id);
+    assert.equal((await cancel(doc.id,waiting.id)).status,'cancelled');
+    assert.equal(getJob(doc.id,waiting.id).statusUnwritten,true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(waitingDir,'job.json'))).status,'queued');
+    setBaseUrl('http://127.0.0.1:8766');
+    async function settle(){
+      const deadline=Date.now()+10000;
+      while(hasPendingJobs()&&Date.now()<deadline)await delay(20);
+      assert.equal(hasPendingJobs(),false);
+    }
+    const working=backup('full'),folder=jobDir(doc.id,working.id);
+    await settle();
+    const status=getJob(doc.id,working.id);
+    assert.equal(status.status,'failed');
+    assert.equal(status.type,'paint-backup');
+    assert.equal(status.revision,doc.revision);
+    assert.equal(status.statusUnwritten,true);
+    assert.match(status.error,/磁盘空间不足/);
+    const jobFile=path.join(folder,'job.json'),original=fs.readFileSync(jobFile);
+    const snapshot=fs.readFileSync(path.join(folder,'snapshot.json'));
+    assert.equal(JSON.parse(original).status,'running');
+
+    fs.renameSync=rename;
+    fs.writeFileSync(path.join(folder,'..','..','project.json'),JSON.stringify({...doc,revision:doc.revision+1}));
+    const next=retryJob(doc.id,working.id,'space-freed');
+    await settle();
+    assert.equal(getJob(doc.id,next.id).status,'completed');
+    assert.deepEqual(fs.readFileSync(path.join(jobDir(doc.id,next.id),'snapshot.json')),snapshot);
+    assert.deepEqual(fs.readFileSync(jobFile),original);
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',program],{
+    cwd:path.resolve(import.meta.dirname,'..'),env:{...process.env,ARACHNE_DATA_DIR:dir,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}
+  });
+  let stderr='';
+  child.stderr.on('data',bytes=>stderr+=bytes);
+  assert.equal((await once(child,'close'))[0],0,stderr);
 });
 
 test('tool output decodes split UTF-8 and CRLF across reads and flushes progress on exit',t=>{
@@ -275,10 +337,16 @@ test('project snapshots only reread jobs for the project that changed',t=>{
   assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs:[next]});
   assert.deepEqual(projectSnapshot({...poll,clientTag:refreshed.etag}),{status:304,etag:refreshed.etag});
 
-  callProjectKernel('jobs_call',13,Buffer.from(JSON.stringify([request.id,job.id,'状态无法保存'])),()=>true);
+  callProjectKernel('jobs_call',13,Buffer.from(JSON.stringify([request.id,job.id,'failed','ENOSPC',updated])),()=>true);
   assert.deepEqual(projectSnapshot({...poll,clientTag:refreshed.etag}),{readDocument:false});
-  const damaged=projectSnapshot({...poll,jobIds:[job.id]},localFolder);
-  assert.equal(JSON.parse(damaged.body).jobs[0].status,'corrupt');
+  const unsaved=JSON.parse(projectSnapshot({...poll,jobIds:[job.id]},localFolder).body).jobs[0];
+  assert.equal(unsaved.status,'failed');
+  assert.equal(unsaved.type,job.type);
+  assert.equal(unsaved.statusUnwritten,true);
+  assert.match(unsaved.error,/磁盘空间不足/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(localFolder,job.id,'job.json'))),next);
+  const durable=writeJobUpdate(localFolder,next,{status:'cancelled',stage:'已取消'},updated);
+  assert.deepEqual(JSON.parse(projectSnapshot({...poll,jobIds:[job.id]},localFolder).body).jobs,[durable]);
 });
 
 test('render sampling transmits only the newest progress and keeps full snapshots available',t=>{

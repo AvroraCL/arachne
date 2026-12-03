@@ -33,7 +33,7 @@ extern "C" {
     fn valid_timestamp(text: *const u8, length: usize) -> bool;
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
     Queued,
@@ -277,18 +277,48 @@ fn read_job_file(path: &str, limit: usize) -> Result<Option<Vec<u8>>, &'static s
     Ok(Some(bytes))
 }
 
-type Failures = BTreeMap<String, BTreeMap<String, String>>;
-
-thread_local! {
-    static FAILED_RECOVERY: RefCell<Failures> = RefCell::default();
+struct UnsavedTerminal {
+    status: Status,
+    error: &'static str,
+    updated: String,
 }
 
-fn remember_failure(project: &str, id: &str, reason: String) {
-    FAILED_RECOVERY.with_borrow_mut(|projects| {
+impl UnsavedTerminal {
+    fn apply(&self, record: &mut Record) -> Option<()> {
+        // Expose the terminal outcome without changing the retained job record.
+        let patch = serde_json::value::to_raw_value(&json!({
+            "status":self.status,
+            "stage":"任务结束状态未保存",
+            "error":self.error,
+            "updated":self.updated,
+            "statusUnwritten":true,
+        })).ok()?;
+        let mut fields: BTreeMap<String, &RawValue> = serde_json::from_str(record.raw.get()).ok()?;
+        fields.extend(serde_json::from_str::<BTreeMap<String, &RawValue>>(patch.get()).ok()?);
+        fields.remove("progress");
+        record.raw = serde_json::value::to_raw_value(&fields).ok()?;
+        record.status = self.status;
+        Some(())
+    }
+}
+
+type UnsavedTerminals = BTreeMap<String, BTreeMap<String, UnsavedTerminal>>;
+
+thread_local! {
+    static UNSAVED_TERMINALS: RefCell<UnsavedTerminals> = RefCell::default();
+}
+
+fn remember_terminal(project: &str, id: &str, status: Status, code: Option<&str>, updated: String) {
+    let error = match code {
+        Some("ENOSPC") => "磁盘空间不足，任务结束状态未保存。释放空间后可重试。",
+        Some("EACCES" | "EPERM" | "EROFS") => "任务目录不可写，结束状态未保存。恢复写入权限后可重试。",
+        _ => "任务结束状态未保存。检查数据目录的空间和写入权限后可重试。",
+    };
+    UNSAVED_TERMINALS.with_borrow_mut(|projects| {
         projects
             .entry(project.into())
             .or_default()
-            .insert(id.into(), reason);
+            .insert(id.into(), UnsavedTerminal { status, error, updated });
     });
     invalidate_jobs(project);
 }
@@ -312,13 +342,17 @@ fn job<'a>(project: &'a str, id: &'a str, request: JobQuery<'_>) -> Option<Job<'
     };
     Some(match record {
         Ok(None) => return None,
-        Ok(Some(record)) => FAILED_RECOVERY.with_borrow(|projects| {
-            if let Some(reason) = projects.get(project).and_then(|records| records.get(id)) {
-                Job::Damaged(damaged(project, id, reason))
-            } else {
-                Job::Valid(record)
+        Ok(Some(mut record)) => {
+            if record.status.pending() {
+                UNSAVED_TERMINALS.with_borrow(|projects| {
+                    if let Some(terminal) = projects.get(project).and_then(|records| records.get(id)) {
+                        terminal.apply(&mut record)?;
+                    }
+                    Some(())
+                })?;
             }
-        }),
+            Job::Valid(record)
+        }
         Err(reason) => Job::Damaged(damaged(project, id, &reason)),
     })
 }
@@ -693,6 +727,7 @@ fn enqueue_published(input: &[u8]) -> Option<Vec<u8>> {
 
 fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids, updated): (&str, Vec<&str>, &RawValue) = serde_json::from_slice(input).ok()?;
+    let timestamp: String = serde_json::from_str(updated.get()).ok()?;
     let patch: Fields<'_> = serde_json::from_str(
         r#"{"status":"interrupted","stage":"服务重启，任务已中断；未自动重跑"}"#,
     )
@@ -709,7 +744,7 @@ fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
                     let code = take_host_error();
                     let reason = format!("无法写入中断状态（{}）", code.as_deref().unwrap_or("写入失败"));
                     failed_writes.push(damaged(project, id, &reason).error);
-                    remember_failure(project, id, reason);
+                    remember_terminal(project, id, Status::Interrupted, code.as_deref(), timestamp.clone());
                 }
             }
             Job::Valid(_) => {}
@@ -745,14 +780,15 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         }),
         10 => list_records(bytes),
         11 => recover_records(bytes),
-        13 => {
-            serde_json::from_slice(bytes)
-                .ok()
-                .map(|(project, id, reason): (&str, &str, String)| {
-                    remember_failure(project, id, reason);
-                    b"true".to_vec()
-                })
-        }
+        13 => serde_json::from_slice(bytes).ok().and_then(
+            |(project, id, status, code, updated): (&str, &str, Status, Option<&str>, String)| {
+                if !matches!(status, Status::Failed | Status::Cancelled) {
+                    return None;
+                }
+                remember_terminal(project, id, status, code, updated);
+                Some(b"true".to_vec())
+            },
+        ),
         14 => QUEUE.with_borrow_mut(|queue| {
             queue.closing = true;
             let waiting: Vec<_> = queue
