@@ -56,12 +56,15 @@ export function copyImagePixels(origin,region,{merged=false,cut=false}={}){
   })();
   const png=copied.then(value=>value.file);
   const desktop=writeDesktopImage(png);
-  if(desktop)void desktop.catch(()=>{});
-  else if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
+  const delivered=desktop?Promise.all([copied,desktop]).then(([value,written])=>{
+    if(written===false)throw Error('系统剪贴板写入失败，可在阿拉克涅内粘贴');
+    return value;
+  }):copied;
+  if(!desktop&&navigator.clipboard?.write&&typeof ClipboardItem==='function'){
     void png.catch(()=>{});
     try{void navigator.clipboard.write([new ClipboardItem({'image/png':png})]).catch(()=>{});}catch{}
-  }else void png.catch(()=>{});
-  return copied.finally(()=>{if(request===controller)request=null;});
+  }else if(!desktop)void png.catch(()=>{});
+  return delivered.finally(()=>{if(request===controller)request=null;});
 }
 
 export const copiedImage=()=>clipboard;

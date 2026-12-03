@@ -301,12 +301,18 @@ try{
   },'Windows image clipboard');
   assert.equal(pasted.doc.paint.assets[pasted.layer.asset].width,256);
   assert.equal(pasted.doc.paint.assets[pasted.layer.asset].height,192);
+  await page.locator('[data-image-layer-id="'+pasted.layer.id+'"] .document-layer-select[aria-pressed="true"]').waitFor();
+  const copyControl=editor.getByRole('button',{name:'复制图像选区',exact:true});
+  await waitFor(()=>copyControl.isEnabled(),'image editor ready to copy the selected pasted layer');
   await desktop.evaluate(({clipboard})=>clipboard.clear());
   await clipboardCanvas.focus();
+  const copyReply=page.waitForResponse(response=>new URL(response.url()).pathname===paint+'/image-clipboard');
   await desktop.evaluate(({BrowserWindow,Menu})=>{
     const item=Menu.getApplicationMenu().items.find(group=>group.label==='编辑').submenu.items.find(item=>item.label==='复制');
     item.click(item,BrowserWindow.getAllWindows()[0],{});
   });
+  const copyResponse=await copyReply;
+  assert.equal(copyResponse.status(),200,copyResponse.ok()?'':await copyResponse.text());
   const clipboardImageSize=()=>desktop.evaluate(async({clipboard,nativeImage})=>{
     const png=(await clipboard.read()).find(item=>item.types.includes('image/png'));
     if(!png)return null;
@@ -316,6 +322,7 @@ try{
   });
   const copiedSize=await waitFor(clipboardImageSize,'copying the document to the Windows clipboard');
   assert.deepEqual(copiedSize,{width:4096,height:4096});
+  await waitFor(()=>copyControl.isEnabled(),'first system clipboard write acknowledged');
   await desktop.evaluate(({clipboard,Menu,BrowserWindow})=>{
     clipboard.clear();
     const item=Menu.getApplicationMenu().items.find(group=>group.label==='编辑').submenu.items.find(item=>item.label==='合并复制');
