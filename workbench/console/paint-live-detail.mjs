@@ -45,12 +45,13 @@ function pump(){
 
 function start(task,finish){
   const {exact,maxBytes,overflow,gzipRawBytes}=task.plan;
+  const keepChunks=exact&&task.outputChunks&&!task.outputFile;
   let input,pixels,child,fd;
   try{
     input=JSON.stringify(task.input);
     task.input=null;
     if(task.outputFile)fd=openSync(task.outputFile,'wx');
-    else pixels=exact?Buffer.allocUnsafe(maxBytes):[];
+    else pixels=exact&&!keepChunks?Buffer.allocUnsafe(maxBytes):[];
     child=spawn(task.executable,[task.plan.command,...task.args],
       {cwd:ROOT,stdio:['pipe',fd??'pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   }catch(error){finish(error);return;}
@@ -63,7 +64,7 @@ function start(task,finish){
     if(task.error)return;
     const offset=receipt.append(chunk.length);
     if(offset<0){task.cancel(Error(overflow));return;}
-    if(exact)chunk.copy(pixels,offset);
+    if(exact&&!keepChunks)chunk.copy(pixels,offset);
     else pixels.push(chunk);
   });
   child.stderr.on('data',chunk=>{log=(log+chunk).slice(-3000);});
@@ -77,7 +78,12 @@ function start(task,finish){
     }
     const length=receipt.finish(code===0&&!task.error,size);
     const error=task.error||(length===-1?Error(overflow):length<0?Error(log.trim()||'4K 实时合成失败'):null);
-    const result=error?null:task.outputFile?length:exact?pixels:Buffer.concat(pixels,length);
+    let result=null;
+    if(!error){
+      if(task.outputFile)result=length;
+      else if(keepChunks)result={chunks:pixels,length};
+      else result=exact?pixels:Buffer.concat(pixels,length);
+    }
     pixels=null;
     if(!error&&gzipRawBytes&&(result.readUInt16LE(0)!==0x8b1f||result.readUInt32LE(length-4)!==gzipRawBytes)){
       finish(Error(overflow));return;
@@ -88,7 +94,7 @@ function start(task,finish){
   catch(error){task.cancel(error);}
 }
 
-export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs,gzip=false}={}){
+export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs,gzip=false,outputChunks=false}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   const id=state.submit();
   if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
@@ -113,7 +119,7 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
   }
   return new Promise((resolve,reject)=>{
     const args=assetStage?[assetStage]:plan.gzipRawBytes?['--gzip']:[];
-    const task={id,signal,resolve,reject,executable,input,plan,outputFile,verifyInputs,args};
+    const task={id,signal,resolve,reject,executable,input,plan,outputFile,outputChunks,verifyInputs,args};
     task.abort=()=>cancel(task,abortError());
     tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});

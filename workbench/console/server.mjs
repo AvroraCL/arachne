@@ -427,17 +427,27 @@ const server=http.createServer(async(req,res)=>{
         const input=textDraft?null:inputFor(doc,b);
         const controller=new AbortController();
         res.on('close',()=>{if(!res.writableEnded)controller.abort();});
-        const pixels=textDraft?await previewImageText(doc,b,{signal:controller.signal}):await livePaint(input,{signal:controller.signal});
+        const signal=controller.signal;
+        const pixels=textDraft?await previewImageText(doc,b,{signal}):
+          await livePaint(input,{signal,outputChunks:input.liveResolution===4096&&!input.imageWindow});
         if(res.destroyed)return;
         if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
         const extent=input?.imageWindow;
         const window=extent&&pixels.length===extent[2]*(extent[3]??extent[2])*4+1&&pixels[0]===87?extent:null;
+        const {chunks}=pixels;
         res.writeHead(200,{'Content-Type':input?.imageHueSample?'application/json':'application/octet-stream','Cache-Control':'no-store',
           'X-Paint-Resolution':String(input?.liveResolution??b.resolution),'X-Paint-Revision':String(b.revision),
           ...(input?.imageBrushTile?{'X-Paint-Brush-Tile':'1'}:{}),
           ...((input?.imageBrushTile||input?.imageMoveTiles)&&pixels.length?{'Content-Encoding':'gzip'}:{}),
-          ...(window?{'X-Paint-Window':window.join(',')}:{})});
-        res.end(window?pixels.subarray(1):pixels);return;
+          ...(window?{'X-Paint-Window':window.join(',')}:{}),...(chunks?{'Content-Length':pixels.length}:{})});
+        if(chunks){
+          // Rust already produced the frame. Validate its length and revision
+          // before sending the pipe buffers as a single HTTP response.
+          res.cork();
+          for(const chunk of chunks)res.write(chunk);
+          res.end();
+        }else res.end(window?pixels.subarray(1):pixels);
+        return;
       }
       if(operation==='live'){
         if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}

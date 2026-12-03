@@ -209,7 +209,8 @@ test('full previews release cancelled input checks and keep child slots until ex
     spawn.mock.restore();
     syncBuiltinESMExports();
   });
-  const submit=(marker,signal)=>livePaintDetail({marker,imageDocumentId:'doc',imageViewSize:[1,1],liveFormat:'rgba'},{signal});
+  const submit=(marker,signal,outputChunks)=>livePaintDetail(
+    {marker,imageDocumentId:'doc',imageViewSize:[1,1],liveFormat:'rgba'},{signal,outputChunks});
   const verifying=new AbortController(),verificationStarted=Promise.withResolvers();
   const blocked=livePaintDetail({imageDocumentId:'doc',imageViewSize:[1,1],liveFormat:'rgba'},{
     signal:verifying.signal,
@@ -247,13 +248,13 @@ test('full previews release cancelled input checks and keep child slots until ex
   assert.deepEqual(await Promise.all([second,third,fourth]),
     [Buffer.from([1,2,3,255]),Buffer.from([2,2,3,255]),Buffer.from([3,2,3,255])]);
 
-  const overflow=assert.rejects(submit('long'),/4K 实时贴图尺寸无效/);
+  const overflow=assert.rejects(submit('long',undefined,true),/4K 实时贴图尺寸无效/);
   children[4].stdout.emit('data',Buffer.alloc(3));
   children[4].stdout.emit('data',Buffer.alloc(2));
   assert.equal(children[4].killed,true);
   children[4].emit('close',1);
   await overflow;
-  const truncated=assert.rejects(submit('short'),/4K 实时合成失败/);
+  const truncated=assert.rejects(submit('short',undefined,true),/4K 实时合成失败/);
   children[5].stdout.emit('data',Buffer.alloc(3));
   children[5].emit('close',0);
   await truncated;
@@ -262,4 +263,14 @@ test('full previews release cancelled input checks and keep child slots until ex
   children[6].stdout.emit('data',gzipSync(Buffer.alloc(4)));
   children[6].emit('close',0);
   await wrongSize;
+
+  const segmented=submit('segmented',undefined,true);
+  const chunks=[Buffer.from([13]),Buffer.from([71,107,255])];
+  for(const chunk of chunks)children[7].stdout.emit('data',chunk);
+  children[7].emit('close',0);
+  const frame=await segmented;
+  assert.equal(frame.length,4);
+  assert.equal(frame.chunks.length,2);
+  assert.equal(frame.chunks[0],chunks[0]);
+  assert.equal(frame.chunks[1],chunks[1]);
 });
