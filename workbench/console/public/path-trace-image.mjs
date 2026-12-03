@@ -15,12 +15,16 @@ import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {completedPathTraceTarget,drawPathTrace} from './path-trace-display.mjs';
 import {processRenderOutput,shouldReportRenderSample} from './uv-selection-geometry.mjs';
 
+function renderMaterialName(material){
+  return material.userData.sourceMaterial||material.name;
+}
+
 async function loadModel(input){
   const gltf=await createViewportModelLoader().loadAsync('/input/model.glb');
   const root=gltf.scene;
   const stacks=new Map([[input.material,input.maps],...Object.entries(input.textureSets??{})]);
   const materials=new Map([...stacks.keys()].map(name=>[name,new Set()]));
-  await applySurfaceMarks(root,input.sourceMaterials,id=>'/input/mark-'+id+'.png');
+  const registered=new Set();
   root.traverse(node=>{
     const binding=gltf.parser.associations.get(node);
     if(binding?.nodes!==undefined){
@@ -29,15 +33,24 @@ async function loadModel(input){
       if((Object.hasOwn(input.visibility,name)?input.visibility[name]:input.defaultVisibility[name])===false)node.visible=false;
     }
     if(node.isMesh)for(const material of [node.material].flat()){
-      const name=material.userData.sourceMaterial||material.name;
-      if(name!==input.material)applySourceFactors(material,input.sourceMaterials?.[name]);
-      materials.get(name)?.add(material);
+      registered.add(renderMaterialName(material));
     }
   });
   if(input.modeling?.steps?.length){
     await prepareMoveKernel();
     applyModelState(root,input.modeling);
   }
+  const bounds=new THREE.Box3().setFromObject(root);
+  // The path tracer's light collection doesn't inherit parent visibility.
+  pruneRenderHidden(root);
+  await applySurfaceMarks(root,input.sourceMaterials,id=>'/input/mark-'+id+'.png');
+  root.traverse(node=>{
+    if(node.isMesh)for(const material of [node.material].flat()){
+      const name=renderMaterialName(material);
+      if(name!==input.material)applySourceFactors(material,input.sourceMaterials?.[name]);
+      materials.get(name)?.add(material);
+    }
+  });
   const loader=new THREE.TextureLoader(),textures=new Map();
   function loadTexture(channel,url){
     if(!textures.has(url))textures.set(url,loader.loadAsync(url).then(texture=>{
@@ -49,7 +62,8 @@ async function loadModel(input){
   }
   for(const [name,paths] of stacks){
     const targets=materials.get(name);
-    if(!targets.size)throw Error('登记 GLB 中找不到工程涂装材质：'+name);
+    if(!registered.has(name))throw Error('登记 GLB 中找不到工程涂装材质：'+name);
+    if(!targets.size)continue;
     const maps=Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([channel,url])=>
       [channel,await loadTexture(channel,url)])));
     for(const material of targets){
@@ -64,7 +78,7 @@ async function loadModel(input){
       material.needsUpdate=true;
     }
   }
-  return root;
+  return {root,bounds};
 }
 
 function makeCamera(settings,center,radius,optics,PhysicalCamera){
@@ -136,10 +150,7 @@ export async function renderImage(input){
       quad.material.map=completedPathTraceTarget(engine).texture;
       present(target,output,quad);
     };
-    const scene=new THREE.Scene(),root=await loadModel(input);
-    const bounds=new THREE.Box3().setFromObject(root);
-    // The backend's light collection doesn't inherit a hidden parent's flag.
-    pruneRenderHidden(root);
+    const scene=new THREE.Scene(),{root,bounds}=await loadModel(input);
     scene.add(root);
     const center=bounds.getCenter(new THREE.Vector3());
     const radius=Math.max(.001,bounds.getSize(new THREE.Vector3()).length()/2);

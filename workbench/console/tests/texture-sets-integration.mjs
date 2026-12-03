@@ -11,11 +11,13 @@ import {pythonExecutable} from './python-runtime.mjs';
 import {captureRenderPreset,restoreArchivedPaint,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 import {processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
+import {renderPathTrace} from '../path-trace-render.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
-const commandsOnly=process.argv.includes('--commands-only');
+const hiddenRenderSmoke=process.argv.includes('--hidden-render-smoke');
+const commandsOnly=hiddenRenderSmoke||process.argv.includes('--commands-only');
 async function launchFixture(directory){
   const probe=net.createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
@@ -42,8 +44,9 @@ async function json(route,body){
   const r=await fetch(origin+route,body?{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   const obj=await r.json();assert.ok(r.ok,JSON.stringify(obj));return obj;
 }
+const panelFixtureColor='iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAOklEQVR4nO3OMQ0AIBAEsFeCKQwxnQjMQnDAQMLSoXsryXqpzX5rHCUgICAgICAgICAgICAgIPA7sAHTJVpIv2mwBwAAAABJRU5ErkJggg==';
 // The two panels deliberately occupy identical UVs and have separate material slots.
-function panels(){
+function panels(separate=false){
   const arrays=[new Float32Array([-.47,-.5,0,.47,-.5,0,.47,.5,0,-.47,.5,0]),
     new Float32Array([0,0,1,0,0,1,0,0,1,0,0,1]),new Float32Array([0,1,1,1,1,0,0,0]),new Uint16Array([0,1,2,0,2,3])];
   const left=arrays[0],right=left.slice();
@@ -61,13 +64,47 @@ function panels(){
   gltf.images=[{uri:'original.png'},{uri:'orm.png'}];gltf.textures=[{source:0},{source:1}];
   gltf.materials[1].alphaMode='BLEND';
   Object.assign(gltf.materials[1].pbrMetallicRoughness,{baseColorFactor:[1,1,1,1],baseColorTexture:{index:0},metallicRoughnessTexture:{index:1}});
+  if(separate){
+    gltf.meshes=gltf.meshes[0].primitives.map(primitive=>({primitives:[primitive]}));
+    gltf.scenes[0].nodes=[0,1];
+    gltf.nodes=[{name:'Shell panel',mesh:0},{name:'Hidden assembly',children:[2]},{name:'Latch panel',mesh:1}];
+  }
   const form=new FormData();form.append('model',new Blob([JSON.stringify(gltf)]),'panels.gltf');form.append('attachment',new Blob([bytes]),'panels.bin');
   const encoded=[
-    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAOklEQVR4nO3OMQ0AIBAEsFeCKQwxnQjMQnDAQMLSoXsryXqpzX5rHCUgICAgICAgICAgICAgIPA7sAHTJVpIv2mwBwAAAABJRU5ErkJggg==',
+    panelFixtureColor,
     'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NsQ0AAAjDsP5/Gz/BE3SzlDnOTqp17wAAAAAAAAAAAOCxA1SvLGow048dAAAAAElFTkSuQmCC'
   ];
   for(const [i,file] of ['original.png','orm.png'].entries())form.append('attachment',new Blob([Buffer.from(encoded[i],'base64')]),file);
   return form;
+}
+async function verifyHiddenRender(doc){
+  const visible=path.join(data,'visible.png'),coverage='b'.repeat(64);
+  await fs.writeFile(visible,Buffer.from(panelFixtureColor,'base64'));
+  const camera={projection:'orthographic',eye:[0,0,3],target:[0,0,0],up:[0,1,0],fov:40,orthoHeight:2};
+  const config={settings:{width:128,height:128,samples:1,maxBounces:4,transparent:true,device:'cpu',fileFormat:'PNG',bitDepth:8,camera},
+    material:'Shell',maps:{color:'/input/visible.png'},textureSets:{Latch:{color:'/input/hidden.png'}},
+    visibility:{'Hidden assembly':false,'Latch panel':true},defaultVisibility:{},
+    sourceMaterials:{Latch:{mark:{coverage}}}};
+  const files={'/input/model.glb':doc.source.reviewSource,'/input/visible.png':visible,
+    '/input/hidden.png':path.join(data,'missing-hidden.png'),['/input/mark-'+coverage+'.png']:path.join(data,'missing-mark.png')};
+  const requests=[];
+  const result=await renderPathTrace(config,files,{onSample(){},registerBrowser(browser){
+    if(!browser)return;
+    const open=browser.newPage.bind(browser);
+    browser.newPage=async(...args)=>{
+      const page=await open(...args);
+      page.on('request',event=>{
+        const address=new URL(event.url());
+        if(address.pathname.startsWith('/input/'))requests.push(address.pathname);
+      });
+      return page;
+    };
+  }}).catch(error=>{throw Error(`渲染输入请求：${requests.join(', ')}`,{cause:error});});
+  assert.deepEqual(requests.sort(),['/input/model.glb','/input/visible.png']);
+  assert.deepEqual(result.camera,camera);
+  assert.deepEqual(result.textureSampling.sources,[[32,32]]);
+  assert.deepEqual([result.png.readUInt32BE(16),result.png.readUInt32BE(20)],[128,128]);
+  console.log('PASS hidden parent skips both baked maps and projected marks without changing the camera');
 }
 async function verifyTextureCommands(doc,route){
   const paint=route+'/paint';
@@ -762,9 +799,9 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
 }
 try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
-  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels()});
+  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke)});
   const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
-  await (commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
+  await (hiddenRenderSmoke?verifyHiddenRender:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
 }finally{
   await browser?.close();
   await stopFixture(server);
