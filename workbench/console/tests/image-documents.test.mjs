@@ -671,6 +671,39 @@ test('live requests validate mixed stroke targets, image windows and material pr
  assert.throws(()=>material({operation:{...region,stroke:{...region.stroke,hit:Array(6).fill(0)}}}),
    /蒙版填充区域无效/);
 });
+test('local image drafts keep saved and embedded documents intact and match the committed pixels',async t=>{
+ const paint={...defaults(),base:{color:'#262a30',metallic:0,roughness:.46}},layerId='ink';
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId:'label',kind:'shape',patch:{x:.43,y:.43,scale:.25,
+   shape:{kind:'rectangle',width:360,height:400,fill:'#ce8034',stroke:null,strokeWidth:0,cornerRadius:0}}});
+ edit(paint,'embedLayer',{layerId:'label',newDocumentId:'source'});
+ edit(paint,'addLayer',{layerId,kind:'pixel'});
+ const ink={uv:true,rect:[.39,.4,.48,.48],color:'#347adb',opacity:.85,erase:false};
+ const mask={uv:true,rect:[.42,.41,.46,.47],value:.2,opacity:.8};
+ edit(paint,'stroke',{layerId,target:'pixels',stroke:ink});
+ edit(paint,'updateLayer',{layerId,patch:{maskFeather:5}});
+ paint.imageDocuments.doc.layers.at(-1).strokes=[encodeStrokeBlock([ink])];
+ const doc={id:'isolated-drawing-draft',revision:1,paint};
+ const request={revision:1,documentId:'doc',resolution:256,window:[1536,1536,512],windowOnly:true};
+ const operations=[
+   {op:'image',action:'stroke',documentId:'doc',layerId,target:'mask',stroke:mask},
+   {op:'image',action:'stroke',documentId:'doc',layerId,target:'pixels',stroke:{...ink,rect:[.45,.45,.49,.49]}}
+ ];
+ const snapshot=structuredClone(doc);
+ const draft=imageDocumentInput(doc,{...request,operations});
+ const committed=structuredClone(doc);
+ for(const operation of operations)imageDocumentOperation(committed.paint,operation);
+ const saved=imageDocumentInput(committed,request);
+ assert.deepEqual(doc,snapshot);
+ assert.deepEqual(draft,saved);
+ assert.deepEqual(Object.keys(draft.embeddedDocuments),['source']);
+ if(!existsSync(paintToolsPath()))return;
+ t.after(stopLivePaint);
+ const originalPixels=await livePaint(imageDocumentInput(doc,request));
+ const draftPixels=await livePaint(draft),savedPixels=await livePaint(saved);
+ assert.deepEqual(draftPixels,savedPixels);
+ assert.notDeepEqual(draftPixels,originalPixels);
+});
 test('paired move snapshot keeps individual native pixels and layer order',async t=>{
  const paint=defaults();edit(paint,'create');
  for(const [layerId,x,fill] of [['mark',.48,'#dc7a35'],['label',.51,'#a7d3e1']]){

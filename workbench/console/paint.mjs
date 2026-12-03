@@ -234,6 +234,13 @@ function requireUnlocked(layers,...items){
     if(owner)throw lockedError(owner);
   }
 }
+function applyImageOperation(doc,operation){
+  const clone=operation.action==='stroke'?operation.stroke?.clone:undefined;
+  if(clone?.asset!==undefined)registerImageSnapshot(doc,clone.asset,'像素取样');
+  if(clone?.backdrop!==undefined)registerImageSnapshot(doc,clone.backdrop,'修复画笔目标取样');
+  for(const coverage of imageCoverageSources(operation))registerImageSnapshot(doc,coverage,'选区覆盖图',true);
+  imageDocumentOperation(doc.paint,operation);
+}
 function applyOperations(next,operations,registered,{compact=false,textureSeeds}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
   const p=next.paint,reproject=[];
@@ -254,15 +261,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       applyProjectRender(p,o,registered?.visibility);
       continue;
     }
-    if(op==='image'){
-      const source=o.action==='stroke'?o.stroke?.clone?.asset:undefined;
-      if(source!==undefined)registerImageSnapshot(next,source,'像素取样');
-      const backdrop=o.action==='stroke'?o.stroke?.clone?.backdrop:undefined;
-      if(backdrop!==undefined)registerImageSnapshot(next,backdrop,'修复画笔目标取样');
-      for(const coverage of imageCoverageSources(o))registerImageSnapshot(next,coverage,'选区覆盖图',true);
-      imageDocumentOperation(p,o);
-      continue;
-    }
+    if(op==='image'){applyImageOperation(next,o);continue;}
     if(op==='library'){libraryOperation(p,o);continue;}
     if(op==='shader'){if(o.graph===undefined)throw Error('请提供完整节点材质或 null');compileMaterialGraph(o.graph,p.assets);if(o.graph==null)delete p.materialGraph;else p.materialGraph=structuredClone(o.graph);continue;}
     if(op==='baseChannels'||op==='base'){
@@ -448,6 +447,16 @@ function imageSourceDocument(doc,documentId){
   if(!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
   return doc.paint.imageDocuments[documentId];
 }
+function applyImageDrafts(doc,documentId,edits){
+  const {paint}=doc;
+  // The preview request policy restricts edits to the displayed document.
+  // Commands may also register temporary sampling and selection assets.
+  const image=structuredClone(imageSourceDocument(doc,documentId));
+  const draft={...doc,paint:{...paint,assets:{...paint.assets},imageDocuments:{...paint.imageDocuments,[documentId]:image}}};
+  for(const edit of edits)applyImageOperation(draft,edit);
+  validate(draft);
+  return draft;
+}
 function assembleImageInput(doc,documentId,image,{layers,assets,resolution,editingGrid=false},embeddedLayers=layers){
   const embedded=embeddedDependencies(doc.paint.imageDocuments,embeddedLayers);
   const embeddedAssets=Object.fromEntries(Object.values(embedded).flatMap(source=>source.layers.flatMap(imageLayerAssets)).map(id=>[id,assetPath(doc,id)]));
@@ -468,7 +477,7 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     inspect:!!inspectMask,isolated:!!isolatedImageLayer,beforeAdjustment:beforeImageLayer!==undefined,opacity:opacityLayer!==undefined,
     moving:movePlane!==undefined,documentView:!!documentView,histogram,hueSample,hasHueSample:hueSample!==undefined,
     hasEdits:!!edits.length,imageEdits:edits.every(edit=>edit?.op==='image')});
-  const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
+  const next=edits.length?applyImageDrafts(doc,documentId,edits):doc;
   const image=imageSourceDocument(next,documentId);
   const opacityPlan=opacityLayer===undefined?null:imageOpacityPlan(image,opacityLayer,next.paint.assets??{});
   if(opacityLayer!==undefined&&!opacityPlan)throw Error('不透明度交互预览参数无效');
