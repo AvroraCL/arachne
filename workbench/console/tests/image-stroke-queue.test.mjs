@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createImageStrokeQueue,strokeReceiptLimit,strokeTarget} from '../public/image-stroke-queue.mjs';
+import {createStrokeDraftJournal} from '../public/stroke-draft-journal.mjs';
 
 const target={id:'project',documentId:'doc',layerId:'layer',target:'pixels'};
 const operation=ink=>({op:'image',action:'stroke',documentId:target.documentId,layerId:target.layerId,target:'pixels',stroke:{color:ink}});
@@ -9,6 +10,35 @@ const committed=(doc,origin)=>({...doc,revision:origin.revision+1,strokeSaveRece
   ...(doc.strokeSaveReceipts||[]),{id:origin.strokeRequestId,revision:origin.revision+1}
 ]});
 
+test('journal reuses pending stroke bytes but records each write attempt and can reopen old drafts',t=>{
+ const entries=new Map(),key=id=>'journal:'+id;
+ const storage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
+ const original=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+ Object.defineProperty(globalThis,'sessionStorage',{value:storage,configurable:true});
+ t.after(()=>{
+   if(original)Object.defineProperty(globalThis,'sessionStorage',original);
+   else delete globalThis.sessionStorage;
+ });
+ const id=target.id,journal=createStrokeDraftJournal(key);
+ const saved={...operation('#4B88FF'),stroke:{stamps:[[.502155873,.02,.87]],breaks:[1],opacity:.9}};
+ const pending=[{operation:saved,requestId:'笔触"1',attempted:false}];
+ const draft={target:[id,'image','doc','layer','pixels'],expected:7,pending};
+ entries.set(key(id),JSON.stringify(draft));
+ assert.deepEqual(journal.read(id),draft);
+ let serializations=0;
+ pending[0].operation={toJSON(){serializations++;return saved;}};
+ journal.write(id,draft);
+ pending[0].attempted=true;
+ draft.expected=8;
+ journal.write(id,draft);
+ assert.equal(serializations,1);
+ const reopened=createStrokeDraftJournal(key);
+ pending[0].operation=saved;
+ assert.equal(entries.get(key(id)),JSON.stringify(draft));
+ assert.deepEqual(reopened.read(id),draft);
+ journal.write(id,null);
+ assert.equal(reopened.read(id),null);
+});
 test('drawing queues only its own revisions and previews buffered strokes without duplication',async()=>{
  let doc={id:target.id,revision:2};
  const promises=[],errors=[];
