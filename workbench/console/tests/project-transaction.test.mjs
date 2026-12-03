@@ -9,7 +9,7 @@ import {crc32,deflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {callProjectStorage,checkProjectPngSnapshot,listProjectRecords,publishProjectPreparedAssets,
   publishProjectFont,validProjectFont,publishNewProject,recoverProjectTransaction,
-  readProjectRecord,readProjectRecordBytes,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+  readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const before={id:'p',revision:3,paint:{layers:[]}};
 const after={id:'p',revision:4,paint:{layers:[{id:'stroke'}]}};
@@ -154,7 +154,7 @@ test('opening a project recovers its revision and resolves the original asset pa
   const project=path.join(projects,'p');
   fs.mkdirSync(project,{recursive:true});
   const relative='models/原模型.glb',layout={windows:process.platform==='win32',workspace:dir,cwd:dir,roots:[],files:{}};
-  const bytes={id:'p',name:'试验工程',revision:3,source:{legacy:true,reviewSource:'arachne-package:/'+relative}};
+  const bytes={id:'p',name:'试验工程',workflowType:'pbr_paint',revision:3,source:{legacy:true,reviewSource:'arachne-package:/'+relative}};
   fs.writeFileSync(path.join(project,'project.json'),JSON.stringify(bytes));
   interruptedSave(project,{...bytes,revision:4},{historyMoved:true});
   assert.equal(readProjectRevision(projects,'p',layout),4);
@@ -165,7 +165,13 @@ test('opening a project recovers its revision and resolves the original asset pa
   assert.deepEqual(JSON.parse(readProjectRecordBytes(projects,'p',layout)),expected);
   const file=path.join(project,'project.json');
   const pending=path.join(project,'.save-pending.json');
-  for(const read of [readProjectRecord,readProjectRecordBytes,readProjectRevision]){
+  const decimal=JSON.stringify({...bytes,revision:4}).replace('"revision":4','"revision":4.0');
+  fs.writeFileSync(file,decimal);
+  const snapshot=readProjectSnapshotRecord(projects,'p',layout);
+  assert.deepEqual(snapshot.head,{revision:'4',paint:true});
+  assert.deepEqual(snapshot.bytes,readProjectRecordBytes(projects,'p',layout));
+  assert.match(snapshot.bytes.toString(),/"revision":4\.0/);
+  for(const read of [readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectRevision]){
     assert.throws(()=>read(projects,'missing',layout),{status:404,code:'ENOENT'});
     assert.throws(()=>read(projects,'../p',layout),/工程 ID 无效/);
     fs.writeFileSync(pending,'{"files":');

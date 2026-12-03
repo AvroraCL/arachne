@@ -56,9 +56,9 @@ function jobFolders(dir){
   catch(error){if(error.code==='ENOENT')return [];throw error;}
   return entries.filter(entry=>entry.isDirectory()).map(entry=>entry.name);
 }
-export function snapshotWithJobs(request,documentBytes){
+export function snapshotWithJobs(request,document){
   const folder=jobsRoot(request.id),jobIds=jobFolders(folder);
-  return projectSnapshot({...request,jobIds},folder,documentBytes);
+  return projectSnapshot({...request,jobIds},folder,document);
 }
 export function listJobs(pid){
   const dir=jobsRoot(pid);

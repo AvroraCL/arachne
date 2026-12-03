@@ -92,6 +92,12 @@ pub use project_assets::{describe_font, PreparedFont, FONT_UPLOAD_LIMIT, INVALID
 #[cfg(not(target_arch = "wasm32"))]
 pub use font_registration::valid_font_entry;
 
+#[derive(serde::Deserialize, serde::Serialize)]
+struct SnapshotHead {
+    revision: Option<String>,
+    paint: bool,
+}
+
 // The low and high words return a wasm32 allocation and its exact length.
 #[cfg(target_arch = "wasm32")]
 fn output(bytes: Option<Vec<u8>>) -> u64 {

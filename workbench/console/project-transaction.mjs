@@ -95,14 +95,19 @@ export function createDetailPreviewReceipt({minBytes,maxBytes}){
     }
   };
 }
-export function projectSnapshot(request,folder,documentBytes){
-  const fields=JSON.stringify(request);
-  const input=documentBytes?
-    [Buffer.from(fields.slice(0,-1)+',"document":'),documentBytes,Buffer.from('}')]:Buffer.from(fields);
+const snapshotDocumentStart=Buffer.from('{"document":');
+const snapshotJobsStart=Buffer.from(',"jobs":');
+const snapshotEnd=Buffer.from('}');
+
+export function projectSnapshot(request,folder,document){
+  const input=Buffer.from(JSON.stringify({...request,document:document?.head}));
   const consume=bytes=>{
     const end=4+Buffer.from(bytes.buffer,bytes.byteOffset,4).readUInt32BE(0);
-    const head=JSON.parse(Buffer.from(bytes.subarray(4,end)).toString('utf8'));
-    if(bytes.length>end)head.body=Buffer.from(bytes.subarray(end));
+    const {includeDocument,...head}=JSON.parse(bytes.subarray(4,end).toString('utf8'));
+    if(bytes.length>end){
+      const body=Buffer.from(bytes.subarray(end));
+      head.body=includeDocument?[snapshotDocumentStart,document.bytes,snapshotJobsStart,body,snapshotEnd]:body;
+    }
     return head;
   };
   const result=folder===undefined
@@ -235,15 +240,32 @@ export function callProjectFileKernel(folder,entry,operation,input,consume){
 }
 
 const projectRecordPrefix=Buffer.from('[{"document":');
+const projectSnapshotPrefix=Buffer.from('[{"snapshot":{"head":');
+const projectSnapshotDelimiter=Buffer.from(',"document":');
 
-function runStorage(args,input,rawDocument=false){
+function rawProjectDocument(output){
+  if(output.subarray(0,projectRecordPrefix.length).equals(projectRecordPrefix))
+    return {document:output.subarray(projectRecordPrefix.length,-2)};
+}
+
+function rawProjectSnapshot(output){
+  if(!output.subarray(0,projectSnapshotPrefix.length).equals(projectSnapshotPrefix))return;
+  // The native header contains only the revision and workflow flag. Skip the
+  // closing storage envelope after the untouched document bytes.
+  const end=output.indexOf(projectSnapshotDelimiter,projectSnapshotPrefix.length);
+  if(end<0)throw Error('无法读取工程快照');
+  const head=JSON.parse(output.subarray(projectSnapshotPrefix.length,end));
+  return {snapshot:{head,bytes:output.subarray(end+projectSnapshotDelimiter.length,-3)}};
+}
+
+function runStorage(args,input,decode){
   const output=execFileSync(paintToolsExecutable(),args,{
-    input,encoding:rawDocument?undefined:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
+    input,encoding:decode?undefined:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
   });
   // Native storage returns one entry containing the resolved document. Keep
   // that JSON as bytes when it is only being sent to the browser.
-  if(rawDocument&&output.subarray(0,projectRecordPrefix.length).equals(projectRecordPrefix))
-    return output.subarray(projectRecordPrefix.length,-2);
+  const raw=decode?.(output);
+  if(raw!==undefined)return raw;
   const reply=JSON.parse(output);
   if(Array.isArray(reply))return reply[0];
   if(reply.code==='EINVALIDPROJECTTRANSACTION')throw invalidProjectTransaction();
@@ -274,9 +296,8 @@ export const publishProjectFont=(folder,descriptor)=>callProjectStorage(folder,'
 
 export const listProjectRecords=(folder,includeSource=false)=>callProjectStorage(folder,'catalog',includeSource);
 
-function readProjectValue(folder,id,layout,action,key,rawDocument=false){
-  const result=runStorage(['project-storage',folder],JSON.stringify([action,[id,layout]]),rawDocument);
-  if(rawDocument&&Buffer.isBuffer(result))return result;
+function readProjectValue(folder,id,layout,action,key,decode){
+  const result=runStorage(['project-storage',folder],JSON.stringify([action,[id,layout]]),decode);
   if(result&&Object.hasOwn(result,key))return result[key];
   switch(result?.error){
     case 'id': throw Error('工程 ID 无效');
@@ -284,12 +305,14 @@ function readProjectValue(folder,id,layout,action,key,rawDocument=false){
     case 'missing': throw Object.assign(Error('找不到该工程'),{status:404,code:'ENOENT'});
     case 'document': throw Object.assign(Error('工程文件损坏，无法打开'),{status:422,code:'EINVALIDPROJECT'});
     case 'source': throw Error('登记路径无效或越出工作区');
+    case 'snapshot': throw Error('无法读取工程快照');
     default: throw Error('无法读取工程');
   }
 }
 
 export const readProjectRecord=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document');
-export const readProjectRecordBytes=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document',true);
+export const readProjectRecordBytes=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document',rawProjectDocument);
+export const readProjectSnapshotRecord=(folder,id,layout)=>readProjectValue(folder,id,layout,'read-snapshot','snapshot',rawProjectSnapshot);
 export const readProjectRevision=(folder,id,layout)=>readProjectValue(folder,id,layout,'revision','revision').value;
 
 export const recoverProjectTransaction=folder=>

@@ -138,6 +138,10 @@ pub(crate) fn registered_sources(
 #[serde(rename_all = "camelCase")]
 enum Opened<'a> {
     Document(IndexMap<String, &'a RawValue>),
+    Snapshot {
+        head: crate::SnapshotHead,
+        document: IndexMap<String, &'a RawValue>,
+    },
     Revision {
         #[serde(skip_serializing_if = "Option::is_none")]
         value: Option<&'a RawValue>,
@@ -234,7 +238,7 @@ pub(crate) fn save_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
         .map_err(|_| Failure::Invalid)
 }
 
-pub(crate) fn open_project(request: &[u8], revision_only: bool) -> Result<Vec<u8>, Failure> {
+pub(crate) fn open_project(request: &[u8], action: &str) -> Result<Vec<u8>, Failure> {
     let (id, layout): (String, Layout) =
         serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
     if !valid_project_id(&id) {
@@ -274,12 +278,25 @@ pub(crate) fn open_project(request: &[u8], revision_only: bool) -> Result<Vec<u8
     let Some(source) = layout.map_raw_source(raw, false) else {
         return Opened::Error("source").encode();
     };
-    if revision_only {
+    if action == "revision" {
         return Opened::Revision {
             value: document.get("revision").copied(),
         }
         .encode();
     }
     *raw = &source;
+    if action == "read-snapshot" {
+        let field = |key| document.get(key).map(|raw| raw.get()).filter(|raw| *raw != "null");
+        let revision = field("revision").map(|value| parse_project_revision(value).map(|value| value.to_string()));
+        let workflow = field("workflowType").map(serde_json::from_str::<String>).transpose();
+        let (revision, workflow) = match (revision, workflow) {
+            (Some(None), _) | (_, Err(_)) => return Opened::Error("snapshot").encode(),
+            (revision, Ok(workflow)) => (revision.flatten(), workflow),
+        };
+        return Opened::Snapshot {
+            head: crate::SnapshotHead { revision, paint: workflow.as_deref() == Some("pbr_paint") },
+            document,
+        }.encode();
+    }
     Opened::Document(document).encode()
 }

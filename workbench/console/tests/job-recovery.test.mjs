@@ -172,8 +172,7 @@ test('Rust progress writes publish one complete record and invalidate its snapsh
   fs.mkdirSync(folder);
   fs.writeFileSync(file,JSON.stringify(original));
   const request={id:original.projectId,known:'7',version:'unchanged-file'};
-  const body={document:{workflowType:'pbr_paint',revision:7},jobIds:[original.id]};
-  const first=projectSnapshot({...request,...body},dir);
+  const first=projectSnapshot({...request,jobIds:[original.id]},dir,{head:{paint:true,revision:'7'}});
   const cached=tag=>projectSnapshot({...request,clientTag:tag});
   const updated='2026-12-03T00:00:01.000Z',progress={phase:'sample',sample:4,total:64};
   const next=writeJobUpdate(dir,original,{progress},updated);
@@ -247,13 +246,20 @@ test('project snapshots only reread jobs for the project that changed',t=>{
     fs.mkdirSync(path.join(dir,record.id),{recursive:true});
     fs.writeFileSync(path.join(dir,record.id,'job.json'),JSON.stringify(record));
   }
-  const body={document:{workflowType:'pbr_paint',revision:2},jobIds:[job.id]};
-  assert.equal(projectSnapshot(request).readDocument,true);
+  const body={jobIds:[job.id]};
   const legacy=Buffer.from('{"workflowType":"pbr_paint","revision":2.0,"name":"旧工程"}');
-  const changed=projectSnapshot({...request,known:'1',jobIds:[job.id]},localFolder,legacy);
-  assert.deepEqual(JSON.parse(changed.body),{document:JSON.parse(legacy),jobs:[job]});
-  const first=projectSnapshot({...request,...body},localFolder);
-  const remoteFirst=projectSnapshot({...foreign,...body},remoteFolder);
+  const document={head:{paint:true,revision:'2'},bytes:legacy};
+  assert.equal(projectSnapshot(request).readDocument,true);
+  const changed=projectSnapshot({...request,known:'1',...body},localFolder,document);
+  assert.equal(changed.body[1],legacy);
+  assert.deepEqual(JSON.parse(Buffer.concat(changed.body)),{document:JSON.parse(legacy),jobs:[job]});
+  const initial=projectSnapshot({...request,known:null,...body},localFolder,document);
+  assert.equal(initial.etag,undefined);
+  assert.deepEqual(Buffer.concat(initial.body),Buffer.concat(changed.body));
+  const otherWorkflow=projectSnapshot({...request,...body},localFolder,{head:{paint:false,revision:'2'}});
+  assert.equal(otherWorkflow.status,404);
+  const first=projectSnapshot({...request,...body},localFolder,document);
+  const remoteFirst=projectSnapshot({...foreign,...body},remoteFolder,document);
   assert.match(first.etag,/^"[0-9a-f]{64}"$/);
   assert.deepEqual(JSON.parse(first.body),{document:null,jobs:[job]});
   const poll={...request,clientTag:first.etag},remotePoll={...foreign,clientTag:remoteFirst.etag};
@@ -283,7 +289,7 @@ test('render sampling transmits only the newest progress and keeps full snapshot
   fs.mkdirSync(path.join(folder,original.id));
   fs.writeFileSync(path.join(folder,original.id,'job.json'),JSON.stringify(original));
   const request={id:original.projectId,known:'3',version:'file-r3',progressDelta:true};
-  const first=projectSnapshot({...request,document:{workflowType:'pbr_paint',revision:3},jobIds:[original.id]},folder);
+  const first=projectSnapshot({...request,jobIds:[original.id]},folder,{head:{paint:true,revision:'3'}});
   const poll={...request,clientTag:first.etag};
   const updated='2025-04-01T03:00:01Z';
   const next=writeJobUpdate(folder,original,{progress:{phase:'sample',sample:1,total:64}},updated);

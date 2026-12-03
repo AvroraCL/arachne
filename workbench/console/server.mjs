@@ -19,7 +19,7 @@ import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
-import {ROOT,DATA,list,read,readProjectBytes,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
+import {ROOT,DATA,list,read,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
@@ -54,13 +54,18 @@ function sendPaintSnapshot(req,res,id,url){
     clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1"};
   let response=projectSnapshot(request);
   if(response.readDocument!==undefined){
-    response=snapshotWithJobs(request,response.readDocument?readProjectBytes(id):undefined);
+    response=snapshotWithJobs(request,response.readDocument?readProjectSnapshot(id):undefined);
   }
   const headers={"Cache-Control":"no-store"};
   if(response.etag)headers.ETag=response.etag;
-  if(response.body)headers["Content-Type"]="application/json; charset=utf-8";
+  const {body}=response;
+  if(body)headers["Content-Type"]="application/json; charset=utf-8";
+  if(Array.isArray(body))headers["Content-Length"]=body.reduce((total,part)=>total+part.length,0);
   res.writeHead(response.status,headers);
-  res.end(response.body);
+  if(Array.isArray(body)){
+    for(const part of body)res.write(part);
+    res.end();
+  }else res.end(body);
 }
 async function body(req,limit=50*1024*1024){
   const decoder=new StringDecoder('utf8');

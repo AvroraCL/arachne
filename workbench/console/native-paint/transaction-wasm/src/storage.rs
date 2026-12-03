@@ -141,7 +141,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
             desktop_profile::request(action, args).map(Some)
         }
         "catalog" => project_catalog::list_projects(args).map(Some),
-        "read" | "revision" => project_catalog::open_project(args, action == "revision").map(Some),
+        "read" | "read-snapshot" | "revision" => project_catalog::open_project(args, action).map(Some),
         "history" => {
             let (operation, request): (u32, &RawValue) =
                 serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;

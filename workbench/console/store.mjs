@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {unifyProjectImageColors} from './public/image-color-spaces.mjs';
 import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
-import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectRevision,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
+import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectRevision,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
 import {commitProjectRevision,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
 
@@ -59,6 +59,9 @@ export function read(id){
 }
 export function readProjectBytes(id){
   return readProjectRecordBytes(projects,id,workspacePathLayout());
+}
+export function readProjectSnapshot(id){
+  return readProjectSnapshotRecord(projects,id,workspacePathLayout());
 }
 export function currentProjectRevision(id){
   return readProjectRevision(projects,id,workspacePathLayout());
