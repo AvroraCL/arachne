@@ -437,14 +437,22 @@ try{
   const defaultRatio=await ratio();
   const previousHeight=await viewport.evaluate(host=>{
     const canvas=host.querySelector('canvas');
-    let resized=0,clearedWithoutDraw=0;
+    const initialHeight=canvas.height;
+    let resized=0,clearedWithoutDraw=0,reprojectedBeforeResize=false;
+    const cameraChanged=()=>{
+      if(canvas.height===initialHeight&&host.clientHeight!==initialHeight)reprojectedBeforeResize=true;
+    };
+    host.addEventListener('viewport-camera',cameraChanged);
     const observer=new MutationObserver(records=>{
       if(!records.some(({attributeName:name})=>name==='width'||name==='height'))return;
       resized++;
       if(!records.some(({attributeName:name})=>name==='data-frames'))clearedWithoutDraw++;
     });
     observer.observe(canvas,{attributeFilter:['width','height','data-frames']});
-    window.viewportResizeResult=()=>{observer.disconnect();return {resized,clearedWithoutDraw};};
+    window.viewportResizeResult=()=>{
+      observer.disconnect();host.removeEventListener('viewport-camera',cameraChanged);
+      return {resized,clearedWithoutDraw,reprojectedBeforeResize};
+    };
     return canvas.height;
   });
   const divider=await split.boundingBox();
@@ -460,6 +468,7 @@ try{
   },previousHeight);
   const resize=await page.evaluate(()=>window.viewportResizeResult());
   await page.mouse.up();
+  assert.equal(resize.reprojectedBeforeResize,true,'The live projection must follow the panel before reallocating the buffer');
   assert.ok(resize.resized>0);
   assert.equal(resize.clearedWithoutDraw,0,'Viewport buffer resize and redraw must occur together during the drag');
   const customRatio=await ratio();assert.notEqual(customRatio,defaultRatio);
