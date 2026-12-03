@@ -48,14 +48,43 @@ export function saveProjectCheckpoint(id,expected){
   if(cleanupWarning)console.warn('工程已保存，无法清理恢复草稿',cleanupWarning);
   return {revision,savedAt};
 }
-export function projectFileVersion(id){
+function projectFileState(id){
   recoverProjectTransaction(projectDir(id));
   const options={bigint:true,throwIfNoEntry:false};
-  const stat=fs.statSync(draftFile(id),options)??fs.statSync(projectFile(id),options);
-  return stat?.isFile()?`${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`:null;
+  const draft=fs.statSync(draftFile(id),options);
+  const stat=draft??fs.statSync(projectFile(id),options);
+  return stat?.isFile()?{version:`${draft?'draft':'formal'}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,size:stat.size}:null;
+}
+export function projectFileVersion(id){
+  return projectFileState(id)?.version??null;
 }
 export function read(id){
   return readProjectRecord(projects,id,workspacePathLayout());
+}
+
+// Keep one parsed document during a drawing burst and bound its retained size.
+const previewDocumentLimit=32n*1024n*1024n;
+let previewProject=null,previewExpires;
+function retainPreviewProject(snapshot){
+  previewProject=snapshot;
+  clearTimeout(previewExpires);
+  previewExpires=setTimeout(()=>{previewProject=null;},5000).unref();
+}
+export function readPreviewProject(id){
+  // Preview callers treat this document as read-only. Leave commits and
+  // history on the ordinary read path and retain only the active preview.
+  const state=projectFileState(id),version=state?.version??null;
+  if(previewProject?.id===id&&previewProject.version===version){
+    retainPreviewProject(previewProject);
+    return previewProject;
+  }
+  previewProject=null;
+  clearTimeout(previewExpires);
+  const snapshot={id,version,document:read(id)};
+  // A second process can replace the draft during the native read.
+  if(snapshot.document.workflowType==='pbr_paint'&&state&&state.size<=previewDocumentLimit&&projectFileVersion(id)===version)
+    retainPreviewProject(snapshot);
+  return snapshot;
 }
 export function readProjectBytes(id){
   return readProjectRecordBytes(projects,id,workspacePathLayout());

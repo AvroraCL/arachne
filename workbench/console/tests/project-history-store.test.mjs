@@ -118,6 +118,47 @@ test('a paint draft survives reopening and undo without publishing the formal pr
   `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
   assert.equal(run.status,0,run.stderr);
 });
+test('preview shares one unchanged project and reloads same-revision replacements and drafts',t=>{
+  const data=testFolder(t),entry=new URL('../store.mjs',import.meta.url).href;
+  const run=spawnSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import {atomic,commit,projectDir,read,readPreviewProject,saveProjectCheckpoint,travel} from ${JSON.stringify(entry)};
+    const id='ink',folder=projectDir(id),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
+    const base={id,name:'初稿',revision:0,schemaVersion:1,workflowType:'pbr_paint',
+      canvas:{width:256,height:256},layers:[],assets:{},fonts:{},source:{},paint:{layers:[]}};
+    atomic(file,base);
+    const first=readPreviewProject(id);
+    assert.equal(readPreviewProject(id),first);
+    assert.notEqual(read(id),first.document);
+    atomic(file,{...base,name:'改稿'});
+    const replaced=readPreviewProject(id);
+    assert.equal(replaced.document.revision,first.document.revision);
+    assert.notEqual(replaced.version,first.version);
+    assert.equal(replaced.document.name,'改稿');
+    const edit=commit(id,0,doc=>({...doc,name:'继续绘制'}),'绘制');
+    const pending=readPreviewProject(id);
+    assert.deepEqual(pending.document,edit);
+    assert.notEqual(pending.version,replaced.version);
+    assert.equal(readPreviewProject(id),pending);
+    const undone=travel(id,edit.revision,'undo');
+    const undoDraft=readPreviewProject(id);
+    assert.deepEqual(undoDraft.document,undone);
+    saveProjectCheckpoint(id,undone.revision);
+    const formal=readPreviewProject(id);
+    assert.equal(fs.existsSync(draft),false);
+    assert.equal(formal.document.revision,undone.revision);
+    assert.notEqual(formal.version,undoDraft.version);
+    fs.writeFileSync(draft,'{"id":');
+    assert.throws(()=>readPreviewProject(id),{code:'EINVALIDPROJECT'});
+    fs.unlinkSync(draft);
+    assert.notEqual(readPreviewProject(id),formal);
+    fs.unlinkSync(file);
+    assert.throws(()=>readPreviewProject(id),{code:'ENOENT'});
+  `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+  assert.equal(run.status,0,run.stderr);
+});
 function publish(folder,doc,index){
   saveProjectTransaction(folder,doc,storedProjectHistory(index));
   pruneHistorySnapshots(folder,index);

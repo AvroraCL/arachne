@@ -18,8 +18,8 @@ import os from 'node:os';
 import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
-const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
-import {ROOT,DATA,list,read,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
+const deferredPaintReplies=new Set(['image-export','image-clipboard']);
+import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
@@ -298,8 +298,9 @@ const server=http.createServer(async(req,res)=>{
       else send(res,405,{error:'方法不支持'});
       return;
     }
-    const version=paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
-    const doc=read(id);
+    const preview=paintWrite&&(operation==='image-live'||operation==='live')?readPreviewProject(id):null;
+    const version=preview?preview.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
+    const doc=preview?.document??read(id);
     if(action==='paint'&&doc.workflowType===PAINT){
       if(req.method==='GET'&&operation==='guide'&&parts.length===6&&['silhouette','receiver','protected'].includes(parts[5])){
         const source=doc.source.format==='glb'?(await prepareModelGeometry({...doc,modeling:undefined},{frozen:true})).source:doc.source;
