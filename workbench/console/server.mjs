@@ -21,6 +21,8 @@ import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
+import {execFileSync as runMaterialCommand} from 'node:child_process';
+import {paintToolsExecutable as materialTool} from './paint-tools.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
@@ -275,6 +277,24 @@ const server=http.createServer(async(req,res)=>{
       send(res,404,{error:'个人库操作不存在'});return;
     }
     if(parts[1]==='health'){send(res,200,{ok:true,version:APP_VERSION,packageVersion:PACKAGE_VERSION,product:'Arachne',localOnly:true,...(process.env.ARACHNE_BUILD_ID?{buildId:process.env.ARACHNE_BUILD_ID}:{})});return;}
+    if(url.pathname==='/api/cli/material'&&req.method==='POST'){
+      const input=await body(req,16384);
+      if(typeof input?.data!=='string'||path.toNamespacedPath(input.data)!==path.toNamespacedPath(fs.realpathSync(DATA))||input.version!==APP_VERSION||
+          (input.buildId??null)!==(process.env.ARACHNE_BUILD_ID??null)){
+        send(res,409,{code:'conflict',message:'工程目录或工作台构建不匹配'});return;
+      }
+      const catalogQuery=input.request?.action==='projects'||(['inspect','set'].includes(input.request?.action)&&typeof input.request.name==='string'&&input.project==='');
+      if(typeof input.project!=='string'||(!catalogQuery&&!/^[\w-]{1,100}$/.test(input.project))){
+        send(res,400,{code:'usage',message:'工程 ID 无效'});return;
+      }
+      // Synchronous publication shares the service mutation turn with GUI saves and undo.
+      const result=JSON.parse(runMaterialCommand(materialTool(),['material-command',DATA,workspaceRoot,input.project],{
+        input:JSON.stringify([input.request,new Date().toISOString()]),maxBuffer:64*1024*1024
+      }));
+      if(result.Err){const e=result.Err;send(res,e.code==='not_found'?404:['conflict','unsaved_draft'].includes(e.code)?409:422,e);}
+      else send(res,200,result.Ok);
+      return;
+    }
     if(parts[1]!=='projects'){send(res,404,{error:'接口不存在'});return;}
     if(parts.length===2){
       if(req.method==='GET')send(res,200,list());

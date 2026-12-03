@@ -364,3 +364,6 @@ pub use source_material_mark::{prepare_source_material_mark, project_source_mate
 mod transfer;
 mod tga_image;
 mod uv_selection;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod material_command;

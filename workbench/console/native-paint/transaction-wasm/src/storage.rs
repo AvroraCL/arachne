@@ -62,6 +62,19 @@ fn call_in(
     })
 }
 
+/// Native command clients use the same recovery, catalog and history dispatch as the desktop.
+pub fn storage_value(root: &Path, action: &str, args: serde_json::Value) -> io::Result<serde_json::Value> {
+    let input = serde_json::to_vec(&args)?;
+    let bytes = call_in(root, action, || execute(action, &input))
+        .map_err(|error| io::Error::other(error.message))?
+        .ok_or_else(|| io::Error::other("工程存储返回了无效结果"))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn workspace_layout(workspace: &Path) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    Ok(serde_json::to_value(crate::workspace_paths::Layout::for_workspace(workspace)?)?)
+}
+
 pub fn run(root: &Path) -> io::Result<()> {
     let mut request = Vec::new();
     io::stdin().lock().read_to_end(&mut request)?;

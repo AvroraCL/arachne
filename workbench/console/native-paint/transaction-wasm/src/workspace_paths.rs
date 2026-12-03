@@ -13,7 +13,7 @@ const PACKAGE: &str = "arachne-package:";
 const MAX_INSTALL_ROOTS: usize = 32;
 type JsonObject = IndexMap<String, Box<RawValue>>;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub(crate) struct Layout {
     windows: bool,
     workspace: String,

@@ -1,0 +1,23 @@
+[package]
+name = "arachne-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[[bin]]
+name = "arachne"
+path = "main.rs"
+
+[dependencies]
+arachne_paint = { path = ".." }
+arachne_project_transaction = { path = "../transaction-wasm" }
+clap = { version = "=4.6.10", features = ["derive"] }
+time = { version = "=0.3.55", features = ["formatting"] }
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "=3.3.0", default-features = false }
+uuid = { version = "=1.18.1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"

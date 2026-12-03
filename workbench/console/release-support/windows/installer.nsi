@@ -74,6 +74,11 @@ Section "Uninstall"
   SetErrorLevel 1
   Abort
 remove_files:
+  IfFileExists "$INSTDIR\Install-CLI.ps1" 0 +2
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-CLI.ps1" -Remove'
+  Delete "$INSTDIR\Install-CLI.ps1"
+  Delete "$INSTDIR\bin\arachne.exe"
+  RMDir "$INSTDIR\bin"
   RMDir /r "$INSTDIR\resources"
   RMDir /r "$INSTDIR\locales"
   Delete "$INSTDIR\ArachneMCP.cmd"

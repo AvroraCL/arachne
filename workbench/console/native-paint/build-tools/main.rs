@@ -48,7 +48,7 @@ impl Build {
 
     fn native(&self, destination: &Path) -> Result<()> {
         let mut command = self.cargo("build");
-        command.args(["--lib", "--bin", "arachne-paint-tools"]);
+        command.args(["-p", "arachne_paint", "-p", "arachne-cli", "--lib", "--bins"]);
         if cfg!(target_os = "macos") {
             command.env("MACOSX_DEPLOYMENT_TARGET", "14.0");
         }
@@ -64,11 +64,12 @@ impl Build {
         } else {
             "arachne-paint-tools"
         };
+        let cli = if cfg!(windows) { "arachne.exe" } else { "arachne" };
         let staging = Staging::new(destination)?;
-        for name in [library.as_str(), tools] {
+        for name in [library.as_str(), tools, cli] {
             fs::copy(release.join(name), staging.0.join(name))?;
         }
-        for name in [library.as_str(), tools] {
+        for name in [library.as_str(), tools, cli] {
             fs::rename(staging.0.join(name), destination.join(name))?;
         }
         println!("{}", destination.join(library).display());

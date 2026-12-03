@@ -30,7 +30,7 @@ try{
   await fs.mkdir(consoleOut,{recursive:true});
   for(const entry of await fs.readdir(root))if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',consoleOut],{stdio:'inherit'});
-  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt'])
+  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt','Rust-CLI-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
   for(const name of Object.keys(pkg.dependencies)){
@@ -62,6 +62,7 @@ try{
   await fs.writeFile(path.join(contents,'Info.plist'),`<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>阿拉克涅</string><key>CFBundleDisplayName</key><string>阿拉克涅</string><key>CFBundleIdentifier</key><string>com.arachne.workbench.public</string><key>CFBundleExecutable</key><string>Arachne</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>Arachne</string><key>CFBundleShortVersionString</key><string>0.0.1</string><key>CFBundleVersion</key><string>1</string><key>ArachneReleaseVersion</key><string>${APP_VERSION}</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/><key>LSMultipleInstancesProhibited</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>\n`);
   for(const name of ['LICENSE','THIRD_PARTY.md'])await copy(path.join(workspaceRoot,name),path.join(workspace,name));
   await copy(path.join(root,'release-support/使用说明.md'),path.join(staging,'使用说明.md'));
+  await copy(path.join(root,'release-support/install-cli.sh'),path.join(staging,'install-cli.sh'));
   const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,tag:RELEASE_TAG,buildId:crypto.randomUUID(),sourceCommit:run('git',['rev-parse','HEAD']).trim(),platform:'macos-arm64',minimumMacOS:'14.0',node:process.version,browser:run(path.join(resources,'runtime/browser/chrome-headless-shell'),['--version']).trim(),created:new Date().toISOString(),macIcon:{source:'bundled',sha256:await hash(appIcon)},inputs};
   await writeJSON(path.join(resources,'build-info.json'),info);
   run('/usr/bin/codesign',['--force','--sign','-',app]);run('/usr/bin/codesign',['--verify','--deep','--strict',app]);

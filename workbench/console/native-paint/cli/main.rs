@@ -1,0 +1,476 @@
+//! Shell entry point. Ownership and project transactions are shared with the GUI.
+#[allow(dead_code)]
+#[path = "../local_workbench.rs"]
+mod local_workbench;
+#[allow(dead_code)]
+#[path = "../service_lock.rs"]
+mod service_lock;
+
+use arachne_paint::material_command::{self, Error, Request};
+use clap::{Args, Parser, Subcommand};
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+const ROOT_HELP: &str = "\
+{about}
+
+材质编辑速查（完整子命令参数见下方）
+  arachne material set --name \"工程名称\" --layer \"图层全名\" --expect-roughness <旧值> --roughness <新值> --json
+  arachne material inspect --name \"工程名称\" --object \"物体名\" --slot \"槽名\" --layer \"图层名\" --json
+  arachne material set --project <工程ID> --layer-id <图层ID> --color '#886644' --metallic 0.3 --roughness 0.6 --verify-slot <槽名> --json
+
+已知工程名和图层全名时可直接条件写入。重名时按候选指定槽或 ID。
+inspect 的物体、槽、层筛选均可省略或组合。editability 说明各属性可否直接写入及原因。
+set 保存后从正式工程回读核对。回执 verification 即本次核对结果：含修订号、目标层实存值、原蒙版前后摘要与 SHA-256，以及全工程涂装一致性结果。--verify-slot 仅展开指定槽的图层值。
+
+{all-args}";
+
+#[derive(Parser)]
+#[command(
+    name = "arachne",
+    version,
+    about = "查询 Arachne 工程与材质，并将指定图层的修改写入工程",
+    flatten_help = true,
+    help_template = ROOT_HELP
+)]
+struct Cli {
+    /// 输出机器可读的 JSON
+    #[arg(long, global = true)]
+    json: bool,
+    /// 工程 ID、登记工程目录或 project.json。默认从当前目录向上查找
+    #[arg(long, global = true, value_name = "ID_OR_PATH")]
+    project: Option<String>,
+    /// 工作台数据目录（默认使用桌面版数据或 ARACHNE_DATA_DIR）
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// 查询工程
+    #[command(subcommand, flatten_help = true)]
+    Project(Project),
+    /// 查询物体、材质槽与图层，修改指定图层
+    #[command(subcommand, flatten_help = true)]
+    Material(Material),
+}
+#[derive(Subcommand)]
+enum Project {
+    /// 列出可打开的工程
+    List,
+}
+#[derive(Subcommand)]
+enum Material {
+    /// 一次查询工程、物体的材质槽与各槽图层。可按工程名称、--project 或当前工程目录查询
+    Inspect {
+        /// 工程全名。重名时返回候选 ID
+        #[arg(long, conflicts_with = "project")]
+        name: Option<String>,
+        /// 按物体全名筛选
+        #[arg(long)]
+        object: Option<String>,
+        /// 按材质槽全名筛选
+        #[arg(long)]
+        slot: Option<String>,
+        /// 按图层全名筛选
+        #[arg(long)]
+        layer: Option<String>,
+    },
+    /// 列出物体、各物体使用的材质槽及图层数量
+    Slots,
+    /// 查询一个槽内的图层、通道与蒙版
+    Layers {
+        #[arg(long)]
+        slot: String,
+    },
+    /// 一次修改同一填充层的颜色、金属度或粗糙度。整体校验，一次保存、一次撤销
+    Set(Set),
+}
+#[derive(Args)]
+struct Set {
+    /// 工程全名。与 --project 二选一
+    #[arg(long, conflicts_with = "project")]
+    name: Option<String>,
+    /// 材质槽名；省略时在工程内精确匹配图层
+    #[arg(long)]
+    slot: Option<String>,
+    /// 按唯一名称定位，与 --layer-id 二选一
+    #[arg(
+        long,
+        required_unless_present = "layer_id",
+        conflicts_with = "layer_id"
+    )]
+    layer: Option<String>,
+    /// 按 layers 返回的图层 ID 定位
+    #[arg(long, required_unless_present = "layer")]
+    layer_id: Option<String>,
+    /// 目标粗糙度，范围 0 到 1
+    #[arg(long)]
+    roughness: Option<f64>,
+    /// 填充颜色，使用 #RRGGBB
+    #[arg(long)]
+    color: Option<String>,
+    /// 金属度，范围 0 到 1
+    #[arg(long)]
+    metallic: Option<f64>,
+    /// 在回执中展开该槽的图层值，可重复
+    #[arg(long = "verify-slot")]
+    verify_slots: Vec<String>,
+    /// 仅当当前粗糙度等于此值时写入
+    #[arg(long)]
+    expect_roughness: Option<f64>,
+    /// 仅在修订号匹配时写入
+    #[arg(long)]
+    if_revision: Option<u64>,
+}
+
+fn workspace() -> Result<PathBuf, Error> {
+    let exe = env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(Error::io)?;
+    for dir in exe.ancestors().skip(1) {
+        if dir.join("workspace-paths.json").is_file() {
+            return Ok(dir.to_owned());
+        }
+        if cfg!(windows) && dir.file_name().is_some_and(|name| name == "bin") {
+            let path = dir.join("../resources/workspace");
+            if path.join("workspace-paths.json").is_file() {
+                return path.canonicalize().map_err(Error::io);
+            }
+        }
+    }
+    Err(Error::new(
+        "configuration",
+        "找不到 workspace-paths.json，请使用工作台附带的命令",
+    ))
+}
+
+fn location(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+    list: bool,
+) -> Result<(PathBuf, String), Error> {
+    let cwd = env::current_dir().map_err(Error::io)?;
+    let directory = match project {
+        Some(arg) if Path::new(arg).exists() => Some(fs::canonicalize(arg).map_err(Error::io)?),
+        None if !list => cwd
+            .ancestors()
+            .find(|dir| {
+                dir.join("project.json").is_file() || dir.join(".save-pending.json").is_file()
+            })
+            .map(Path::to_owned),
+        _ => None,
+    };
+    if let Some(path) = directory {
+        let dir = if path.is_dir() {
+            path.as_path()
+        } else if path.file_name().is_some_and(|n| n == "project.json") {
+            path.parent().unwrap()
+        } else {
+            return Err(Error::new("usage", "请选择登记工程目录或 project.json"));
+        };
+        let projects = dir
+            .parent()
+            .filter(|p| p.file_name().is_some_and(|n| n == "projects"))
+            .ok_or_else(|| Error::new("usage", "工程须位于工作台数据目录的 projects 下"))?;
+        let data = projects
+            .parent()
+            .ok_or_else(|| Error::new("usage", "缺少数据目录"))?
+            .canonicalize()
+            .map_err(Error::io)?;
+        if configured.is_some_and(|p| p.canonicalize().ok().as_ref() != Some(&data)) {
+            return Err(Error::new("usage", "指定工程与数据目录不一致"));
+        }
+        return Ok((
+            data,
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .into(),
+        ));
+    }
+    let id = project.unwrap_or("");
+    if !list
+        && (id.is_empty()
+            || id.len() > 100
+            || !id
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_')))
+    {
+        return Err(Error::new(
+            "usage",
+            "请用 --project 指定已登记的工程 ID 或目录，可先运行 arachne project list",
+        ));
+    }
+    let data = match configured {
+        Some(path) => path,
+        None => local_workbench::user_root()
+            .map_err(Error::io)?
+            .join("data"),
+    };
+    Ok((data, id.into()))
+}
+
+// Even catalog reads may finish an interrupted save. Wait for another short CLI
+// transaction while checking whether a long-lived desktop has claimed the store.
+enum Access {
+    Desktop(service_lock::Owner),
+    Offline(fs::File),
+}
+
+fn access(data: &Path) -> Result<Access, Error> {
+    use std::fs::TryLockError;
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let lock =
+        arachne_paint::open_process_lock(&data.join(".service/.build.lock")).map_err(Error::io)?;
+    loop {
+        if let Some(owner) = service_lock::active_owner(data).map_err(Error::io)? {
+            return Ok(Access::Desktop(owner));
+        }
+        match lock.try_lock() {
+            Ok(()) => {
+                return Ok(match service_lock::active_owner(data).map_err(Error::io)? {
+                    Some(owner) => Access::Desktop(owner),
+                    None => Access::Offline(lock),
+                })
+            }
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(Error::new("busy", "工程存储仍在处理另一条命令"))
+            }
+            Err(TryLockError::Error(error)) => return Err(Error::io(error)),
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<Value, Error> {
+    let request = match cli.command {
+        Command::Project(Project::List) => Request::Projects,
+        Command::Material(Material::Inspect {
+            name,
+            object,
+            slot,
+            layer,
+        }) => Request::Inspect {
+            name,
+            object,
+            slot,
+            layer,
+        },
+        Command::Material(Material::Slots) => Request::Slots,
+        Command::Material(Material::Layers { slot }) => Request::Layers { slot },
+        Command::Material(Material::Set(Set {
+            name,
+            expect_roughness,
+            slot,
+            layer,
+            layer_id,
+            roughness,
+            color,
+            metallic,
+            verify_slots,
+            if_revision,
+        })) => Request::Set {
+            name,
+            expect_roughness,
+            slot,
+            layer,
+            layer_id,
+            roughness,
+            color,
+            metallic,
+            verify_slots,
+            if_revision,
+        },
+    };
+    let configured = cli
+        .data_dir
+        .or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
+    let (data, id) = location(
+        cli.project.as_deref(),
+        configured,
+        matches!(request, Request::Projects) || request.project_name().is_some(),
+    )?;
+    if matches!(request, Request::Projects) && !data.try_exists().map_err(Error::io)? {
+        return Ok(json!({"projects":[]}));
+    }
+    let data = data.canonicalize().map_err(Error::io)?;
+    let workspace = workspace()?;
+    let access = access(&data)?;
+    if let Access::Desktop(owner) = &access {
+        let service = local_workbench::Workbench::from_url(&owner.url).map_err(Error::io)?;
+        let build = workspace
+            .parent()
+            .unwrap_or(&workspace)
+            .join("build-info.json");
+        let build_id = if build.try_exists().map_err(Error::io)? {
+            Some(
+                local_workbench::read_json(&build).map_err(Error::io)?["buildId"]
+                    .as_str()
+                    .ok_or_else(|| Error::new("configuration", "发布包缺少构建标识"))?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        let payload = json!({"data":data,"version":local_workbench::app_version(),"buildId":build_id,"project":id,"request":request});
+        return service
+            .post("/api/cli/material", payload.as_object().unwrap().clone())
+            .map_err(|error| {
+                serde_json::from_str::<Error>(&error.to_string())
+                    .unwrap_or_else(|_| Error::new("service", error.to_string()))
+            });
+    }
+    let Access::Offline(_ownership) = access else {
+        unreachable!()
+    };
+    if env::var_os("ARACHNE_PATH_ALIASES").is_none() {
+        let aliases = local_workbench::user_root()
+            .map_err(Error::io)?
+            .join("install-roots.json");
+        if aliases.is_file() {
+            env::set_var("ARACHNE_PATH_ALIASES", aliases)
+        }
+    }
+    let layout = arachne_project_transaction::workspace_layout(&workspace).map_err(Error::io)?;
+    let updated = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(Error::io)?;
+    material_command::execute(&data, &id, &layout, request, &updated)
+}
+
+fn print_layer(row: &Value) {
+    println!("  {}  {}  {}", row["id"], row["name"], row["values"]);
+    for field in ["color", "metallic", "roughness"] {
+        let access = &row["editability"][field];
+        println!(
+            "    {field}: {}",
+            access["reason"].as_str().unwrap_or("可编辑")
+        );
+    }
+    println!("    蒙版 {}", row["mask"]);
+}
+
+fn output(value: &Value, json_output: bool) {
+    if json_output {
+        println!("{value}");
+        return;
+    }
+    if let Some(reason) = value["writeBlocker"]["message"].as_str() {
+        println!("工程暂不可写：{reason}");
+    }
+    if let Some(rows) = value["projects"].as_array() {
+        for row in rows {
+            println!(
+                "{}\t{}\tr{}",
+                row["id"].as_str().unwrap_or(""),
+                row["name"].as_str().unwrap_or(""),
+                row["revision"]
+            )
+        }
+    } else if let Some(slots) = value["slots"].as_array() {
+        println!("工程 {} · r{}", value["project"], value["revision"]);
+        for obj in value["objects"].as_array().into_iter().flatten() {
+            println!("{}\t{}", obj["name"], obj["slots"]);
+        }
+        for slot in slots {
+            println!("{}\t{} 层", slot["name"], slot["layerCount"]);
+            if let Some(layers) = slot["layers"].as_array() {
+                for layer in layers {
+                    print_layer(layer);
+                }
+            }
+        }
+    } else if let Some(rows) = value["layers"].as_array() {
+        println!("{} · r{}", value["slot"], value["revision"]);
+        for row in rows {
+            print_layer(row);
+        }
+    } else {
+        println!(
+            "{} / {} · r{} · {}",
+            value["slot"],
+            value["layer"],
+            value["revision"],
+            if value["changed"] == true {
+                "已保存"
+            } else {
+                "值相同"
+            }
+        );
+        for change in value["changes"].as_array().into_iter().flatten() {
+            println!(
+                "  {}  {} → {}",
+                change["field"], change["before"], change["after"]
+            );
+        }
+        let verification = &value["verification"];
+        if verification["otherPaintUnchanged"] == true {
+            println!(
+                "已核对正式修订 r{}，其余涂装数据一致",
+                verification["revision"]
+            );
+            if let Some(digest) = verification["mask"]["after"]["sha256"].as_str() {
+                if verification["mask"]["after"]["summary"].is_null() {
+                    println!("目标层无蒙版");
+                } else {
+                    println!("原蒙版一致 · SHA-256 {digest}");
+                }
+            }
+            for entry in verification["slotDetails"].as_array().into_iter().flatten() {
+                println!("槽 {}  {}", entry["slot"], entry["layers"]);
+            }
+        }
+        for key in ["logWarning", "pruneWarning"] {
+            if let Some(w) = value[key].as_str() {
+                eprintln!("{w}")
+            }
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args_os().collect();
+    let json_output = args.iter().any(|arg| arg == "--json");
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) if !json_output || !error.use_stderr() => error.exit(),
+        Err(error) => {
+            eprintln!("{}", json!({"code":"usage","message":error.to_string()}));
+            return ExitCode::from(2);
+        }
+    };
+    match run(cli) {
+        Ok(value) => {
+            output(&value, json_output);
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            if json_output {
+                eprintln!("{}", json!(err))
+            } else {
+                eprintln!("{}", err.message);
+                if let Some(details) = &err.details {
+                    eprintln!("{details}")
+                }
+            }
+            ExitCode::from(match err.code.as_str() {
+                "usage" => 2,
+                "not_found" => 3,
+                "conflict" | "busy" | "unsaved_draft" => 4,
+                "locked" | "driven_channel" | "inactive_channel" | "ambiguous"
+                | "inactive_slot" => 5,
+                _ => 1,
+            })
+        }
+    }
+}

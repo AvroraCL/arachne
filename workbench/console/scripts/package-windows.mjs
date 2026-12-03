@@ -97,8 +97,11 @@ try{
     if(!await exists(tool))throw Error('Windows x64 原生库旁缺少 '+tools+'，请重新构建原生组件');
     await copy(tool,path.join(consoleOut,tools));
   }
+  const cliSource=nativeWindows?host:path.dirname(process.env.ARACHNE_WINDOWS_PAINT_KERNEL);
+  await copy(path.join(cliSource,'arachne.exe'),path.join(bundle,'bin','arachne.exe'));
+  await copy(path.join(root,'release-support/windows/Install-CLI.ps1'),path.join(bundle,'Install-CLI.ps1'));
   const inputs=await stageReleaseDemo(workspace,hostTool);
-  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt'])
+  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt','Rust-CLI-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));

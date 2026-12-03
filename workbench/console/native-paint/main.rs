@@ -345,6 +345,15 @@ fn main() -> ExitCode {
             project_fork::run(Path::new(folder), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),
         [command, data] if command == "model-build-request" =>
             model_build_request::run(Path::new(data), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),
+        [command, data, workspace, id] if command == "material-command" => (|| {
+            let request = serde_json::from_reader(io::stdin().lock())?;
+            let (request, updated): (arachne_paint::material_command::Request, String) = request;
+            let layout = arachne_project_transaction::workspace_layout(Path::new(workspace))?;
+            let reply = arachne_paint::material_command::execute(Path::new(data), id.to_str().ok_or("无效工程 ID")?,
+                &layout, request, &updated);
+            serde_json::to_writer(io::stdout().lock(), &reply)?;
+            Ok(())
+        })(),
         [command, folder] if command == "project-storage" =>
             arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
         [command, data, pid, url, api] if command == "claim-service-profile" => {

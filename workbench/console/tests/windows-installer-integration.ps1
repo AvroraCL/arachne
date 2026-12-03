@@ -82,6 +82,13 @@ try {
     if ($target -ne $executable) { throw "The Start menu shortcut points to '$target', expected '$executable'" }
     Write-Host 'PASS installer, Chinese install location, executable hash and Start menu shortcut'
 
+    $cli = Join-Path $app 'bin\arachne.exe'
+    $cliData = Join-Path $profile 'CLI Test Data'
+    New-Item -Path $cliData -ItemType Directory -Force | Out-Null
+    $listed = & $cli project list --data-dir $cliData --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $null -eq $listed.projects -or $listed.projects.Count -ne 0) {
+        throw 'Installed native CLI could not open an empty data directory'
+    }
     $resources = Join-Path $app 'resources'
     $icon = Join-Path $resources 'app\arachne.ico'
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayIcon -ne $icon) {

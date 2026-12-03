@@ -15,6 +15,8 @@ __pycache__/
 /workbench/console/libarachne_paint.dylib
 /workbench/console/libarachne_paint.so
 /workbench/console/arachne_paint.dll
+/workbench/console/arachne
+/workbench/console/arachne.exe
 /workbench/console/arachne-paint-tools
 /workbench/console/arachne-paint-tools.exe
 /workbench/console/native-paint/target/

@@ -92,7 +92,7 @@ pub use transaction::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub use storage::{open_registered_project, publish_project, registered_project_sources, run};
+pub use storage::{storage_value, workspace_layout, open_registered_project, publish_project, registered_project_sources, run};
 #[cfg(not(target_arch = "wasm32"))]
 pub use project_assets::{describe_font, PreparedFont, FONT_UPLOAD_LIMIT, INVALID_FONT_UPLOAD};
 #[cfg(not(target_arch = "wasm32"))]

@@ -19,7 +19,8 @@ import {chromium} from 'playwright-core';
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
 const hiddenRenderSmoke=process.argv.includes('--hidden-render-smoke');
 const hiddenBakeSmoke=process.argv.includes('--hidden-bake-smoke');
-const commandsOnly=hiddenRenderSmoke||hiddenBakeSmoke||process.argv.includes('--commands-only');
+const materialCli=process.argv.includes('--material-cli');
+const commandsOnly=materialCli||hiddenRenderSmoke||hiddenBakeSmoke||process.argv.includes('--commands-only');
 async function launchFixture(directory){
   const probe=net.createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
@@ -35,7 +36,7 @@ async function stopFixture(server){
   server.kill();
   await stopped;
 }
-const {server,origin}=await launchFixture(data);
+let {server,origin}=await launchFixture(data);
 let browser;
 async function until(read,label){
   const end=Date.now()+120000;
@@ -156,7 +157,8 @@ async function verifyTextureCommands(doc,route){
   const commands=async(...operations)=>doc=await json(paint+'/commands',{revision:doc.revision,operations});
   const scoped=(name,edit)=>({op:'textureSet',name,edit});
   const add=(name,color,roughness)=>scoped(name,{op:'add',kind:'fill',
-    patch:{channels:{color:true,metallic:false,roughness:true},values:{color,metallic:0,roughness}}});
+    patch:{...(materialCli?{name:name==='Latch'?'卡扣表面':'外壳表面'}:{}),
+      channels:{color:true,metallic:materialCli&&name==='Latch',roughness:true},values:{color,metallic:0,roughness}}});
   const sample=(bytes,x)=>Array.from(bytes.subarray((128*256+x)*6,(128*256+x)*6+5));
   const frame=async textureSet=>{
     const r=await fetch(origin+paint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
@@ -186,6 +188,12 @@ async function verifyTextureCommands(doc,route){
   const masked=await frame('Latch');
   assert.deepEqual(sample(masked,69),[24,118,235,0,207]);
   assert.deepEqual(sample(masked,186),[30,154,83,0,102]);
+  if(materialCli){
+    const {checkMaterialCli}=await import('./material-cli-check.mjs');
+    return checkMaterialCli({data,doc,paint,json,frame,shell,masked,ink,stop:()=>stopFixture(server),
+      start:async()=>{({server,origin}=await launchFixture(data));await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'重开工作台');},
+      refresh:async()=>doc=await json(route)});
+  }
   assert.deepEqual(await frame('Shell'),shell);
   doc=await json(paint+'/undo',{revision:doc.revision});
   assert.deepEqual(sample(await frame('Latch'),186),[24,118,235,0,207]);

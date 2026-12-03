@@ -376,8 +376,8 @@ print('native')
 test('registered GLB summary preserves render flags, slot order and texture-set eligibility',async t=>{
   const executable=paintToolsPath();
   if(!existsSync(executable))return t.skip('请先构建 Rust 工作台工具');
-  const source={nodes:[{name:'外壳',mesh:0},{name:'Café',mesh:0},{name:'灯光'}],
-    meshes:[{primitives:[0,1,2,3].map(material=>({material,attributes:material===3?{}:{TEXCOORD_0:0}}))}],
+  const source={nodes:[{name:'外壳',mesh:0},{name:'Café',mesh:1},{name:'灯光'}],
+    meshes:[{primitives:[0,1,2,3].map(material=>({material,attributes:material===3?{}:{TEXCOORD_0:0}}))},{primitives:[1,1].map(material=>({material,attributes:{TEXCOORD_0:0}}))}],
     materials:[{name:'外壳',pbrMetallicRoughness:{baseColorFactor:[.24,.24,.24,1],roughnessFactor:.65,metallicFactor:0}},
       {name:'玻璃',extensions:{KHR_materials_transmission:{}},pbrMetallicRoughness:{baseColorTexture:{index:0}}},
       {name:'标记',extensions:{KHR_materials_unlit:{}}},{name:'无 UV'}]};
@@ -404,6 +404,8 @@ test('registered GLB summary preserves render flags, slot order and texture-set 
     assert.deepEqual(summary.materials,['外壳','玻璃','无 UV']);
     assert.deepEqual(summary.transmissionMaterials,['玻璃']);
     assert.deepEqual(Object.keys(summary.textureSlots),['外壳','玻璃']);
+    assert.deepEqual(summary.objectSlots,[{nodeIndex:0,name:'外壳',slots:source.materials.map(m=>m.name)},
+      {nodeIndex:1,name:'Café',slots:['玻璃']}]);
     assert.deepEqual(summary.textureSlots,{
       外壳:{base:{color:'#868686',roughness:.65,metallic:0},textured:false},
       玻璃:{base:{color:'#ffffff',roughness:1,metallic:1},textured:true}

@@ -1,7 +1,7 @@
 //! Read only the registered GLB fields needed for render flags and texture slots.
 
 use super::{glb_scene::ScenePlan, render_visibility};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
@@ -19,7 +19,7 @@ struct Scene {
 #[derive(Deserialize)]
 struct Node {
     name: Option<String>,
-    mesh: Option<IgnoredAny>,
+    mesh: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -116,8 +116,17 @@ pub(crate) struct Summary<'a> {
     source_sha256: &'a str,
     pub(crate) texture_slots: IndexMap<String, Value>,
     visibility: render_visibility::Flags,
+    object_slots: Vec<ObjectSlots>,
     pub(crate) materials: Vec<String>,
     pub(crate) transmission_materials: Vec<Option<String>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ObjectSlots {
+    node_index: usize,
+    name: Option<String>,
+    slots: Vec<String>,
 }
 
 pub(super) fn inspect<'a>(
@@ -127,6 +136,21 @@ pub(super) fn inspect<'a>(
 ) -> Result<Summary<'a>, &'static str> {
     let scene: Scene = serde_json::from_slice(description).map_err(|_| "GLB 场景描述无效")?;
     let flags: Value = serde_json::from_slice(saved_flags).map_err(|_| "物体渲染显隐无效")?;
+    let mut object_slots = Vec::new();
+    for (node_index, node) in scene.nodes.iter().enumerate() {
+        let Some(index) = node.mesh else { continue };
+        let mesh = scene.meshes.get(index).ok_or("GLB 物体引用了无效网格")?;
+        let mut slots = IndexSet::new();
+        for primitive in &mesh.primitives {
+            if let Some(index) = primitive.material {
+                let material = scene.materials.get(index).ok_or("GLB 网格引用了无效材质")?;
+                if let Some(name) = &material.name {
+                    slots.insert(name.clone());
+                }
+            }
+        }
+        object_slots.push(ObjectSlots { node_index, name: node.name.clone(), slots: slots.into_iter().collect() });
+    }
     let visibility = scene
         .nodes
         .into_iter()
@@ -179,6 +203,7 @@ pub(super) fn inspect<'a>(
         source_sha256,
         texture_slots,
         visibility,
+        object_slots,
         materials,
         transmission_materials,
     })
