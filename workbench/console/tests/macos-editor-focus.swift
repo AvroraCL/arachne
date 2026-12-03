@@ -244,7 +244,7 @@ import WebKit
                 const editor=document.querySelector('[data-editor=image]');
                 const copy=editor.querySelector('button[aria-label="复制图像选区"]');
                 const canvas=editor.querySelector('canvas[aria-label="图像文档画布"]');
-                if (document.getElementById('project-save-state').textContent!=='已保存' || !copy || copy.disabled) return false;
+                if (!copy || copy.disabled) return false;
                 canvas.focus(); return document.activeElement===canvas;
                 """) as? Bool == true
         }
@@ -265,6 +265,10 @@ import WebKit
                 """)
             fputs("Image copy diagnosis: \(diagnosis ?? "unavailable"), clipboard changed: \(pasteboard.changeCount != beforeCopy)\n", stderr)
             throw error
+        }
+        workbench.perform("save")
+        try await waitFor("Publish the drawing draft using the native Save command") {
+            try await js("return document.getElementById('project-save-state').dataset.state==='saved'") as? Bool == true
         }
         let closing = await withCheckedContinuation { continuation in
             workbench.prepareToQuit { continuation.resume(returning: $0) }
