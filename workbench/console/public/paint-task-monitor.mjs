@@ -1,4 +1,4 @@
-import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
+import {renderProgressLabel} from './render-progress-ui.mjs';
 import {renderDownloadFilename} from './render-output-ui.mjs';
 import {jobViews,jobViewOutput} from './job-views.mjs';
 
@@ -69,7 +69,7 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
     if(shown!==selected){
       shown=selected;logRequest++;log.open=false;logText.textContent=logStatus.textContent='';
     }
-    const stageText=job?[plan.retryNotice,job.error||(plan.active&&cyclesProgressLabel(job.progress))||job.stage].filter(Boolean).join(' · '):'';
+    const stageText=job?[plan.retryNotice,job.error||(plan.active&&renderProgressLabel(job.progress))||job.stage].filter(Boolean).join(' · '):'';
     const textureSampling=job?.render?.textureSampling;
     setText(stage,textureSampling?.reduced
       ?stageText+' · 贴图已降级至最大 '+textureSampling.atlas.join(' × '):stageText);

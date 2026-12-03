@@ -9,7 +9,7 @@ import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometry
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
-import {resolvePaintRenderSettings} from './cycles-options.mjs';
+import {resolvePaintRenderSettings} from './render-options.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
 import http from 'node:http';
 import fs from 'node:fs';

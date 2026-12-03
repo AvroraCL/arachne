@@ -1,4 +1,4 @@
-import {cyclesFormatLabel} from './render-output-ui.mjs';
+import {renderFormatLabel} from './render-output-ui.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 
 export function setupRenderCameraBatch({read,settings,canOpen,submit:queue,onSubmitted}){
@@ -37,7 +37,7 @@ export function setupRenderCameraBatch({read,settings,canOpen,submit:queue,onSub
     frozen={id:project.id,revision:project.revision,bookmarks,output};
     selected=new Set(bookmarks.map(camera=>camera.id));requestId=crypto.randomUUID();error.textContent='';
     const dimensions=region?.output||[output.width,output.height];
-    summary.textContent=`${dimensions.join(' × ')} · ${cyclesFormatLabel(output.fileFormat)} · ${output.samples} 次采样 · r${project.revision}`;
+    summary.textContent=`${dimensions.join(' × ')} · ${renderFormatLabel(output.fileFormat)} · ${output.samples} 次采样 · r${project.revision}`;
     list.replaceChildren(...bookmarks.map(camera=>{
       const row=document.createElement('label'),input=document.createElement('input'),name=document.createElement('span'),projection=document.createElement('small');
       input.type='checkbox';input.value=camera.id;input.setAttribute('aria-label',camera.name);

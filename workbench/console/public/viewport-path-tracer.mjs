@@ -5,7 +5,7 @@ import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {completedPathTraceTarget,drawPathTrace,setPathTraceDisplay} from './path-trace-display.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {applyProjectLens} from './path-trace-camera.mjs';
-import {viewportConvergence} from './cycles-viewport-sampling.mjs';
+import {viewportConvergence} from './viewport-sampling.mjs';
 import {createViewportAdaptiveSampler} from './viewport-adaptive-sampler.mjs';
 import {viewportTraceFrame,viewportTraceScale,viewportTracePause} from './uv-selection-geometry.mjs';
 

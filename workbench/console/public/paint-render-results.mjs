@@ -1,7 +1,7 @@
-import {renderPngSpaces,fillPngSpaceSelect} from './cycles-limits.mjs';
+import {renderPngSpaces,fillPngSpaceSelect} from './render-limits.mjs';
 import {defaultExrSpace,exrSpaces,fillExrSpaceSelect} from './render-exr-color.mjs';
-import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
-import {cyclesFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
+import {renderProgressLabel} from './render-progress-ui.mjs';
+import {renderFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {processRenderOptions,renderSamplePercent} from './uv-selection-geometry.mjs';
@@ -40,12 +40,12 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const title=job.type==='paint-export'?'导出':'渲染',progress=job.progress;
     const text=percent!==null?title+' '+percent+'%':job.status==='queued'?title+'排队中':title+'中';
     if(backgroundText.textContent!==text)backgroundText.textContent=text;
-    background.title=[title+' r'+job.revision,cyclesProgressLabel(progress)||job.stage||statusLabels[job.status],
+    background.title=[title+' r'+job.revision,renderProgressLabel(progress)||job.stage||statusLabels[job.status],
       others>0?'另外 '+others+' 个任务等待':null].filter(Boolean).join(' · ');
     background.setAttribute('aria-label',text+' · 查看任务');
     background.toggleAttribute('data-sampling',percent!==null);
-    if(percent!==null)background.style.setProperty('--cycles-progress',String(percent/100));
-    else background.style.removeProperty('--cycles-progress');
+    if(percent!==null)background.style.setProperty('--render-progress',String(percent/100));
+    else background.style.removeProperty('--render-progress');
   }
 
   function syncProgress(job){
@@ -78,10 +78,10 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const detail=selected?[
       selected.renderBookmark?.name,
       plan.retryNotice,
-      `r${selected.revision} · ${cyclesProgressLabel(progress)||selected.stage||statusLabels[selected.status]}`,
+      `r${selected.revision} · ${renderProgressLabel(progress)||selected.stage||statusLabels[selected.status]}`,
       selected.render?`路径追踪 · ${selected.render.resolution.join(' × ')} · ${selected.render.samples} 次采样`:selected.cycles?`${selected.cycles.device} · ${selected.cycles.resolution.join(' × ')} · ${selected.cycles.samples} 次采样`:selected.error,
-      selected.render?`${cyclesFormatLabel(selected.render.fileFormat)} · ${selected.render.bitDepth} 位${selected.render.fileFormat==='OPEN_EXR'?'浮点':''}`:
-        selected.cycles?.render_effective?.bitDepth?`${cyclesFormatLabel(selected.cycles.render_effective.fileFormat)} · ${selected.cycles.render_effective.bitDepth} 位`:'',
+      selected.render?`${renderFormatLabel(selected.render.fileFormat)} · ${selected.render.bitDepth} 位${selected.render.fileFormat==='OPEN_EXR'?'浮点':''}`:
+        selected.cycles?.render_effective?.bitDepth?`${renderFormatLabel(selected.cycles.render_effective.fileFormat)} · ${selected.cycles.render_effective.bitDepth} 位`:'',
       selected.render?.pngSpace?renderPngSpaces[selected.render.pngSpace]:'',
       selected.render?.colorInteropID?exrSpaces[selected.render.colorInteropID]?.label:'',
       selected.cycles?.gpu_fallback?'已从 GPU 切换至 CPU':'',

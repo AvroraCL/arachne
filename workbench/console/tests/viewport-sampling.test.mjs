@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {updateViewportSampling,viewportConvergence,viewportSamplingDefaults,viewportSamplingOptions} from '../public/cycles-viewport-sampling.mjs';
+import {readViewportSampling,updateViewportSampling,viewportConvergence,viewportSamplingDefaults,viewportSamplingKey,viewportSamplingOptions} from '../public/viewport-sampling.mjs';
 import {viewportSampleTile,viewportTraceFrame,viewportTracePause,viewportTraceScale} from '../public/uv-selection-geometry.mjs';
 
 test('legacy sampling limits migrate and zero keeps the viewport sample budget open',()=>{
@@ -14,6 +14,17 @@ test('legacy sampling limits migrate and zero keeps the viewport sample budget o
   for(const patch of [{minSamples:undefined},{denoiseStart:0},{maxSamples:1.5},{noiseThreshold:Infinity},{other:true},[]]){
     assert.throws(()=>updateViewportSampling(options,patch),/视口采样设置无效/);
   }
+});
+
+test('viewport sampling reads an old preference until native renderer settings are saved',()=>{
+  const legacyKey='arachne-cycles-viewport-v1';
+  const entries=new Map([[legacyKey,JSON.stringify({detailSamples:8})]]);
+  const storage={getItem:key=>entries.get(key)??null};
+  assert.equal(readViewportSampling(storage).maxSamples,8);
+  entries.set(viewportSamplingKey,JSON.stringify({maxSamples:32,denoise:false}));
+  assert.equal(readViewportSampling(storage).maxSamples,32);
+  assert.equal(readViewportSampling(storage).denoise,false);
+  assert.equal(entries.get(legacyKey),JSON.stringify({detailSamples:8}));
 });
 
 test('moving, compiling, accumulating and converged images keep their previous dimensions and phases',()=>{

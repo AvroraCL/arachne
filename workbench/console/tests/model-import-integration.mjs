@@ -1291,7 +1291,7 @@ async function verifyRenderedSurfacePicking(id){
     await pickFront();
     await page.locator('.surface-properties:visible').getByText('表面材料',{exact:true}).waitFor();
     await screen.press('m');
-    await view.and(page.locator('[data-shading=cycles][data-render-phase=ready]:not([data-inspected-channel])')).waitFor({timeout:90000});
+    await view.and(page.locator('[data-shading=path-traced][data-render-phase=ready]:not([data-inspected-channel])')).waitFor({timeout:90000});
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
     await until(async()=>JSON.stringify((await api('/api/projects/'+id)).paint)===JSON.stringify(flags.paint));
     await pickFront();

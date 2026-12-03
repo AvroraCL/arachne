@@ -1,5 +1,5 @@
 import {imageColorSpaces} from './image-color-spaces.mjs';
-import {fillPngSpaceSelect} from './cycles-limits.mjs';
+import {fillPngSpaceSelect} from './render-limits.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './model-compatibility.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
@@ -39,13 +39,13 @@ import {createModelOutliner} from './paint-model-outliner.mjs';
 import {createMeshMapDialog,bindNormalBakeDialog} from './mesh-map-dialog.mjs';
 import {createMaskEditor} from './paint-mask.mjs';
 import {createPaintRenderResults} from './paint-render-results.mjs';
-import {viewportSamplingOptions,updateViewportSampling} from './cycles-viewport-sampling.mjs';
-import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
+import {readViewportSampling,viewportSamplingDefaults,viewportSamplingKey,updateViewportSampling} from './viewport-sampling.mjs';
+import {renderProgressLabel} from './render-progress-ui.mjs';
 import {checkRenderAppearance,matchesRenderAppearance,renderAppearanceDefaults,renderLooks} from './render-appearance.mjs';
 import {checkRenderLighting,renderLightingDefaults} from './render-lighting.mjs';
 import {checkRenderOptics,renderOpticsDefaults} from './render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './render-region.mjs';
-import {cyclesFormatLabel} from './render-output-ui.mjs';
+import {renderFormatLabel} from './render-output-ui.mjs';
 import {createImageViewer} from './image-viewer.mjs';
 import {createPaintTextEditor} from './paint-text-editor.mjs';
 import {createLiveView} from './paint-live-view.mjs';
@@ -1735,7 +1735,7 @@ function renderDelivery(j,active,last){
     control.disabled=active?.type==='paint-export';syncSelectMenu(control);
   }
   const renderValues=deliveryEditorValues(effectiveDeliveryPreferences());
-  const renderDetail=renderValues.fileFormat==='OPEN_EXR'?cyclesFormatLabel(renderValues.fileFormat)+' '+(renderValues.bitDepth??16)+' 位 + PNG 预览':'PNG 8 位';
+  const renderDetail=renderValues.fileFormat==='OPEN_EXR'?renderFormatLabel(renderValues.fileFormat)+' '+(renderValues.bitDepth??16)+' 位 + PNG 预览':'PNG 8 位';
   const region=renderRegionPixels(doc.paint.renderRegion,renderValues.width,renderValues.height);
   $('delivery-render-hint').textContent=(renderValues.framing==='saved'?'使用工程渲染相机。':
     approvedRenderSettings?.camera?'已固定确认时的三维视角。':renderValues.framing==='viewport'?'使用当前三维视角。':'自动取景。')+
@@ -1762,7 +1762,7 @@ function renderDelivery(j,active,last){
   }
   const exportRetry=!active&&isPaintExport(last)&&last.revision===revision&&['failed','cancelled','interrupted'].includes(last.status)
     ?jobViews([last],{view:'monitor',filter:'stopped',revision}):null;
-  const task=last?[`r${last.revision} · ${exportLabels[last.type]||previewLabel(last)} · ${last===active&&cyclesProgressLabel(last.progress)||last.stage}`,
+  const task=last?[`r${last.revision} · ${exportLabels[last.type]||previewLabel(last)} · ${last===active&&renderProgressLabel(last.progress)||last.stage}`,
     last.error,exportRetry?.retryNotice].filter(Boolean).join(' · '):'';
   if($('task').textContent!==task)$('task').textContent=task;
   $('cancel').hidden=!active;
@@ -2444,12 +2444,11 @@ function readLocalDeliveryPreferences(){
 const renderPreferences=createRenderPreferences(readLocalDeliveryPreferences());
 const workingDeliveryPreferences=()=>renderPreferences.read(doc);
 const renderSettingsListeners=new Set();
-const viewportSamplingKey='arachne-cycles-viewport-v1';
-function readViewportSampling(){
-  try{return viewportSamplingOptions(JSON.parse(localStorage.getItem(viewportSamplingKey)));}
-  catch{return viewportSamplingOptions();}
+function readLocalViewportSampling(){
+  try{return readViewportSampling(localStorage);}
+  catch{return viewportSamplingDefaults;}
 }
-let viewportSampling=readViewportSampling();
+let viewportSampling=readLocalViewportSampling();
 function setViewportSampling(value,persist=true){
   if(JSON.stringify(viewportSampling)===JSON.stringify(value))return;
   viewportSampling=value;
@@ -2497,7 +2496,7 @@ $('delivery-format').onchange=()=>{
     {fileFormat:'OPEN_EXR',bitDepth:format==='exr32'?32:16}));
 };
 window.addEventListener('storage',event=>{
-  if(event.key===viewportSamplingKey||event.key===null)setViewportSampling(readViewportSampling(),false);
+  if(event.key===viewportSamplingKey||event.key===null)setViewportSampling(readLocalViewportSampling(),false);
   if(event.key===deliveryPreferenceKey||event.key===null)
     changeDeliveryPreferences(()=>renderPreferences.setLocal(readLocalDeliveryPreferences()),{persist:false});
   if(event.key===texturePresetKey||event.key===null)syncTexturePreset(event.newValue??'separate');

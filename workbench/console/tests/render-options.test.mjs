@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {pathTraceOptions} from '../cycles-options.mjs';
+import {pathTraceOptions} from '../render-options.mjs';
 import {checkRenderRegion,renderRegionPixels} from '../public/render-region.mjs';
 import {checkRenderVisibility,updateRenderVisibility} from '../public/render-visibility.mjs';
 import {shouldReportRenderSample} from '../public/uv-selection-geometry.mjs';

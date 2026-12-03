@@ -11,9 +11,9 @@ const icons={
   wire:icon('<circle cx="10" cy="10" r="7.4"/><ellipse cx="10" cy="10" rx="3.6" ry="7.4"/><path d="M2.8 10h14.4"/>'),
   solid:icon('<circle cx="10" cy="10" r="7.4" fill="currentColor"/>'),
   material:icon('<circle cx="10" cy="10" r="7.4"/><path d="M10 2.6v14.8a7.4 7.4 0 0 1 0-14.8Z" fill="currentColor"/>'),
-  cycles:icon('<circle cx="10" cy="10" r="7.4"/><path d="m4.2 14.5 10.3-10.3M6.8 16.6l9.8-9.8M11.2 17.3l6.1-6.1M2.7 8.8l6.1-6.1m-5.4 9.5 8.8-8.8" opacity=".65"/>')
+  'path-traced':icon('<circle cx="10" cy="10" r="7.4"/><path d="m4.2 14.5 10.3-10.3M6.8 16.6l9.8-9.8M11.2 17.3l6.1-6.1M2.7 8.8l6.1-6.1m-5.4 9.5 8.8-8.8" opacity=".65"/>')
 };
-const modes={wire:'线框',solid:'实体',material:'材质预览',cycles:'渲染预览'};
+const modes={wire:'线框',solid:'实体',material:'材质预览','path-traced':'渲染预览'};
 const el=(tag,cls)=>Object.assign(document.createElement(tag),{className:cls});
 function toggle(label,graphic,click){
   const button=el('button','viewport-display-button');button.type='button';
@@ -51,8 +51,9 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     const container=el('div','viewport-display-group');container.setAttribute('role','group');container.setAttribute('aria-label',label);
     root.append(container);return container;
   };
-  let mode=Object.hasOwn(modes,state.display)?state.display:'material',xray=state.xray===true,projectLighting=state.projectLighting!==false;
-  let channel=(mode==='material'||mode==='cycles')&&Object.hasOwn(channelSpecs,state.channelDisplay)?state.channelDisplay:'',channels=[];
+  const savedMode=state.display==='cycles'?'path-traced':state.display;
+  let mode=Object.hasOwn(modes,savedMode)?savedMode:'material',xray=state.xray===true,projectLighting=state.projectLighting!==false;
+  let channel=(mode==='material'||mode==='path-traced')&&Object.hasOwn(channelSpecs,state.channelDisplay)?state.channelDisplay:'',channels=[];
   let overlays=state.overlays!==false,gizmos=state.gizmos!==false,axis=state.axis!==false,transform=state.transformGizmo!==false;
   const gizmoGroup=group('操纵器');
   const gizmoButton=toggle('显示操纵器',icons.gizmos,()=>{gizmos=!gizmos;update();});
@@ -80,7 +81,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
       if(mode===value&&!channel)return;
       mode=value;channel='';update();onMode();
     });
-    if(value==='cycles')button.title='渲染预览 · 路径追踪';
+    if(value==='path-traced')button.title='渲染预览 · 路径追踪';
     buttons.set(value,button);shading.append(button);
   }
   const shadingMenu=menu(shading,'着色设置');
@@ -120,15 +121,15 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     xrayButton.disabled=!canXray;
     for(const [value,button] of buttons)pressed(button,mode===value);
     channelSelect.value=channel;syncSelectMenu(channelSelect);
-    renderSettings.hidden=useProject.hidden=mode!=='cycles';
-    fields.hidden=mode==='cycles'&&projectLighting;
+    renderSettings.hidden=useProject.hidden=mode!=='path-traced';
+    fields.hidden=mode==='path-traced'&&projectLighting;
     view.dataset.shading=mode;
     change({mode,channel,xray:canXray&&xray,overlays,axis:gizmos&&axis,transform:gizmos&&transform});
   }
   function update(){refresh();ctx.onChange();}
   function setChannel(next){
     if(next&&!channels.includes(next))return;
-    const shading=mode==='cycles'?'cycles':'material';
+    const shading=mode==='path-traced'?'path-traced':'material';
     if(mode===shading&&channel===next)return;
     mode=shading;channel=next;update();onMode();
   }

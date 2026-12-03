@@ -6,7 +6,7 @@ import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {openRenderInputs} from './path-trace-inputs.mjs';
-export {pathTraceOptions} from './cycles-options.mjs';
+export {pathTraceOptions} from './render-options.mjs';
 
 const run=promisify(execFile);
 const root=import.meta.dirname;

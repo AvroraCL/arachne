@@ -1,4 +1,4 @@
-import {renderOptionsCatalog} from './public/cycles-limits.mjs';
+import {renderOptionsCatalog} from './public/render-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 
 function serializableOptions(raw){

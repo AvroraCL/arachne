@@ -8,7 +8,7 @@
 #render-background-status .chrome-icon{width:14px;height:14px}
 #render-background-status[data-sampling]::after{
   position:absolute;content:"";height:1px;bottom:0;inset-inline:6px;
-  transform:scaleX(var(--cycles-progress,0));transform-origin:left;
+  transform:scaleX(var(--render-progress,0));transform-origin:left;
   background:var(--paint-focus,#969696);pointer-events:none
 }
 #paint-render-dialog{

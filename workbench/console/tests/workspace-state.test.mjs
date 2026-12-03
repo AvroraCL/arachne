@@ -244,13 +244,14 @@ test('material and image panels have fixed editor identities and safe one-time l
 });
 test('viewports restore a camera only for its project and keep recent views across layout reloads',()=>{
   const camera={projection:'perspective',eye:[5,3,6],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:3};
-  const views=createViewportProjectViews({camera,cameraFrame:true,projectCameraView:true},'legacy-project');
-  assert.deepEqual(views.read('legacy-project'),{camera,cameraFrame:true,projectCameraView:true});
+  const oldView={camera,cameraFrame:true,projectCameraView:true,cyclesPaused:true};
+  const views=createViewportProjectViews(oldView,'legacy-project');
+  assert.deepEqual(views.read('legacy-project'),{camera,cameraFrame:true,projectCameraView:true,renderPaused:true});
   assert.equal(views.read('new-project'),undefined);
   const second={...camera,projection:'orthographic',eye:[0,5,0]};
   const surface={binding:'model-B',objectId:7,name:'外盖'};
-  views.remember('new-project',{camera:second,cyclesPaused:true,surface});
-  assert.deepEqual(views.read('new-project'),{camera:second,cyclesPaused:true,surface});
+  views.remember('new-project',{camera:second,renderPaused:true,surface});
+  assert.deepEqual(views.read('new-project'),{camera:second,renderPaused:true,surface});
   const reopened=createViewportProjectViews({projectViews:views.snapshot()},'legacy-project');
   assert.deepEqual(reopened.read('legacy-project'),views.read('legacy-project'));
   assert.deepEqual(reopened.read('new-project').surface,surface);

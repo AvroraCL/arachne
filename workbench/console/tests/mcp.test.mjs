@@ -4,7 +4,7 @@ import test from 'node:test';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {nodeTypes,brushNodeTypes} from '../public/material-graph.mjs';
-import {cyclesLimits,renderPngSpaces} from '../public/cycles-limits.mjs';
+import {renderLimits,renderPngSpaces} from '../public/render-limits.mjs';
 import {exrSpaces} from '../public/render-exr-color.mjs';
 
 test('native MCP keeps stdio negotiation, tool schemas and read-only permissions',()=>{
@@ -33,7 +33,7 @@ test('native MCP keeps stdio negotiation, tool schemas and read-only permissions
   const render=tools.find(({name})=>name==='paint_render').inputSchema.properties.settings.properties;
   assert.deepEqual(render.pngSpace.enum,Object.keys(renderPngSpaces));
   assert.deepEqual(render.exrSpace.enum,Object.keys(exrSpaces));
-  assert.equal(render.samples.maximum,cyclesLimits.maxSamples);
+  assert.equal(render.samples.maximum,renderLimits.maxSamples);
   const batch=tools.find(({name})=>name==='paint_render_batch').inputSchema.properties.settings.properties;
   const preset=tools.find(({name})=>name==='paint_edit').inputSchema.properties.operations.items.properties.preset;
   assert.equal(preset.properties.version.const,2);

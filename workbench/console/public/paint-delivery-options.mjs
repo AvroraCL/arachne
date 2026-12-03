@@ -1,4 +1,4 @@
-import {renderOptionsCatalog} from './cycles-limits.mjs';
+import {renderOptionsCatalog} from './render-limits.mjs';
 import {openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
 
 const delivery=request=>processRenderOptions({operation:'delivery',request,catalog:renderOptionsCatalog});

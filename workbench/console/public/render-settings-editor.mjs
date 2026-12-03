@@ -7,8 +7,8 @@ import {workspaceIcons} from './workspace-icons.mjs';
 import {capturePropertyTarget,propertyTargetStatus} from './property-targets.mjs';
 import {createObjectPropertyEditor} from './object-property-editor.mjs';
 import {createMaterialResourceProperties} from './material-resource-properties.mjs';
-import {cyclesLimits,cyclesFormats,fillPngSpaceSelect} from './cycles-limits.mjs';
-import {viewportSamplingDefaults} from './cycles-viewport-sampling.mjs';
+import {renderLimits,renderFormats,fillPngSpaceSelect} from './render-limits.mjs';
+import {viewportSamplingDefaults} from './viewport-sampling.mjs';
 import {renderOpticsDefaults,renderOpticsFields} from './render-optics.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {renderAppearanceDefaults,renderAppearanceLimits,renderTransforms,renderLooks} from './render-appearance.mjs';
@@ -74,13 +74,13 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const viewportSampling=section('render','viewportSampling','视口采样',false);
   const adaptive=check(viewportSampling,'adaptive','自适应采样',settings.setViewportSampling);
   const noiseThreshold=number(viewportSampling,'noiseThreshold','噪波阈值',0,1,.001,.0001,settings.setViewportSampling);
-  const minSamples=number(viewportSampling,'minSamples','最小采样数',0,cyclesLimits.maxSamples,1,1,settings.setViewportSampling);
+  const minSamples=number(viewportSampling,'minSamples','最小采样数',0,renderLimits.maxSamples,1,1,settings.setViewportSampling);
   noiseThreshold.title='像素达到此噪波阈值后停止采样。设为 0 时自动选择阈值。';
   minSamples.title='达到此采样数后才检查噪波。设为 0 时自动选择。';
-  const maxSamples=number(viewportSampling,'maxSamples','最大采样数',0,cyclesLimits.maxSamples,1,1,settings.setViewportSampling);
+  const maxSamples=number(viewportSampling,'maxSamples','最大采样数',0,renderLimits.maxSamples,1,1,settings.setViewportSampling);
   maxSamples.title='设为 0 时不限制采样次数。启用自适应采样后，视口可以在达到上限前收敛。';
   const denoise=check(viewportSampling,'denoise','降噪',settings.setViewportSampling);
-  const denoiseStart=number(viewportSampling,'denoiseStart','起始采样',1,cyclesLimits.maxSamples,1,1,settings.setViewportSampling);
+  const denoiseStart=number(viewportSampling,'denoiseStart','起始采样',1,renderLimits.maxSamples,1,1,settings.setViewportSampling);
   denoiseStart.title='达到此采样数后，对静止视口进行降噪';
   const denoiseStartRow=denoiseStart.closest('.render-settings-row');
   const resetSampling=el('button','','恢复默认');resetSampling.type='button';resetSampling.title='恢复视口采样默认值';
@@ -88,7 +88,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const viewportActions=el('div','render-settings-camera-actions');viewportActions.dataset.search='恢复默认 视口采样';viewportActions.append(resetSampling);
   viewportSampling.append(viewportActions);
   const sampling=section('render','sampling','渲染采样');
-  const samples=number(sampling,'samples','最大采样数',1,cyclesLimits.maxSamples,1);
+  const samples=number(sampling,'samples','最大采样数',1,renderLimits.maxSamples,1);
   samples.title='仅用于正式出图';
   function syncViewportSampling(){
     const value=settings.readViewportSampling();
@@ -257,10 +257,10 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     syncAreaLights(value);
   }
   const output=section('output','output','输出');
-  const {minDimension,maxDimension}=cyclesLimits;
+  const {minDimension,maxDimension}=renderLimits;
   const width=number(output,'width','分辨率 X',minDimension,maxDimension,4),height=number(output,'height','分辨率 Y',minDimension,maxDimension,4);
   const format=el('select');format.setAttribute('aria-label','渲染文件格式');
-  format.append(...Object.entries(cyclesFormats).map(([value,spec])=>new Option(spec.label,value)));
+  format.append(...Object.entries(renderFormats).map(([value,spec])=>new Option(spec.label,value)));
   format.onchange=()=>{try{settings.set({fileFormat:format.value});}catch(error){ctx.error(error);sync();}};
   row(output,'文件格式',format);
   const bitDepth=el('select');bitDepth.setAttribute('aria-label','PNG 位深');
@@ -276,7 +276,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     if(depthFormat!==selected){
       depthFormat=selected;
       const exr=selected==='OPEN_EXR';
-      bitDepth.setAttribute('aria-label',cyclesFormats[selected].label+' 位深');
+      bitDepth.setAttribute('aria-label',renderFormats[selected].label+' 位深');
       bitDepth.replaceChildren(...(exr?[new Option('16 位浮点','16'),new Option('32 位浮点','32')]:
         [new Option('8 位','8'),new Option('16 位','16')]));
     }

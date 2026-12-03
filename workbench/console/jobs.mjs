@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,projectDir,read,list} from './store.mjs';
-import {renderOptionsCatalog} from './public/cycles-limits.mjs';
+import {renderOptionsCatalog} from './public/render-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,projectSnapshot,readFrozenJob,writeJobUpdate} from './project-transaction.mjs';
 

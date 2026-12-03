@@ -11,7 +11,7 @@ import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
-import {pathTraceOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
+import {pathTraceOptions,resolvePaintRenderSettings} from '../render-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
 import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';

@@ -90,12 +90,13 @@ try{
     await api(legacyRoute+'/paint/'+operation,{revision:legacy.revision},404);
 
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  const page=await browser.newPage({viewport:{width:1100,height:760}});
+  let page=await browser.newPage({viewport:{width:1100,height:760}});
   const oldRequests=[];
-  page.on('request',request=>{
+  const recordOldRequests=request=>{
     if(/\/(cycles-devices|render-session|render-view|migrate-glb)$/.test(new URL(request.url()).pathname))
       oldRequests.push(request.url());
-  });
+  };
+  page.on('request',recordOldRequests);
   await page.goto(origin+'/?project='+id);
   const compatibility=page.getByRole('dialog',{name:'旧模型兼容性'});
   await compatibility.getByText(/旧版 \.blend/).waitFor();
@@ -127,11 +128,28 @@ try{
     assert.match(state.error,/旧版 \.blend.+导出 GLB/);
   }
 
+  await page.close();
+  page=await browser.newPage({viewport:{width:1100,height:760}});
+  page.on('request',recordOldRequests);
+  const {workspacePreset,leaves}=await import('../public/workspace-state.mjs');
+  const layouts={activeWorkspace:'modeling',layerEditorVersion:2};
+  const camera={projection:'perspective',eye:[3,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:3};
+  for(const name of ['modeling','material']){
+    const layout=layouts[name]=workspacePreset(name);
+    const view=leaves(layout).find(area=>area.editor==='viewport');
+    view.states.viewport={display:'cycles',projectViews:{[model.id]:{camera,cyclesPaused:true}}};
+  }
+  await page.addInitScript(layouts=>{
+    if(localStorage.getItem('arachne-area-workspaces-v1'))return;
+    localStorage.setItem('arachne-area-workspaces-v1',JSON.stringify(layouts));
+    localStorage.setItem('arachne-cycles-viewport-v1',JSON.stringify({detailSamples:4,denoise:false}));
+  },layouts);
   await page.goto(origin+'/?project='+model.id);
   const viewport=page.locator('.editor-viewport').first();
-  await viewport.locator('xpath=self::*[@data-state="ready"]').waitFor();
-  await page.getByRole('button',{name:'渲染预览',exact:true}).first().click();
+  await viewport.locator('xpath=self::*[@data-state="ready"][@data-shading="path-traced"]').waitFor();
+  await page.getByRole('button',{name:'继续路径追踪',exact:true}).click();
   await viewport.locator('xpath=self::*[@data-render-backend="path-tracer"][@data-render-phase="ready"]').waitFor({timeout:90_000});
+  assert.match(await page.locator('.editor-area[data-editor="viewport"]').first().innerText(),/4 \/ 4 采样/);
   async function job(action,input={}){
     const queued=await api(route+'/paint/'+action,{revision:model.revision,requestId:randomUUID(),...input},202);
     return until(async()=>{

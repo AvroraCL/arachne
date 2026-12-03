@@ -14,7 +14,7 @@ export function createViewportProjectViews(state, legacyProject) {
       ...(view.cameraFrame?{cameraFrame:true}:{}),
       ...(view.projectCameraView?{projectCameraView:true}:{}),
       ...(plan.returnCamera?{returnCamera:view.returnCamera}:{}),
-      ...(view.cyclesPaused?{cyclesPaused:true}:{})
+      ...((view.renderPaused??view.cyclesPaused)===true?{renderPaused:true}:{})
     });
   }
   for(const [id,view] of Object.entries(state.projectViews??{}))remember(id,view);

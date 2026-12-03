@@ -37,7 +37,7 @@ import {canvasDragPan,canvasWheelFactor,zoomCanvasPose} from './uv-selection-geo
 import {createRenderSettingsEditor} from './render-settings-editor.mjs';
 import {createLiveView,sampleMaterialFrame} from './paint-live-view.mjs';
 import {materialImageSources} from './image-documents.mjs';
-import {viewportSamplingDefaults} from './cycles-viewport-sampling.mjs';
+import {viewportSamplingDefaults} from './viewport-sampling.mjs';
 import {cameraFrameSize} from './render-camera-frame.mjs';
 import {renderObjectVisible,renderVisibilityPatch} from './render-visibility.mjs';
 import {createRenderRegionGesture} from './render-region-gesture.mjs';
@@ -75,11 +75,11 @@ export function registerAreaEditors(registry,bridge){
     let mode=state.mode||'object',disposed=false,shown=true,loading=null,projectId=null,modelSource=null,revision=-1,frame=null,modelState=null,lastScene=null,placement=null,lastPointer=null,layerGeneration=0,modeGeneration=0;
     let picking=false,sampledBrush=null,pickerMessage='',navigating=false,wheelTimer=null,display,textureMessage='';
     const projectViews=createViewportProjectViews(state,bridge.legacyCameraProject);
-    let cameraFrame=false,returnCamera=null,cyclesPaused=false,projectCameraView=false,projectCameraKey='';
+    let cameraFrame=false,returnCamera=null,renderPaused=false,projectCameraView=false,projectCameraKey='';
     let surfaceToRestore=null;
     function rememberView(){
       if(projectId&&view.dataset.state==='ready')projectViews.remember(projectId,{
-        camera:viewport.readCamera(),cameraFrame,returnCamera,projectCameraView,cyclesPaused,
+        camera:viewport.readCamera(),cameraFrame,returnCamera,projectCameraView,renderPaused,
         surface:mode==='view'?viewport.pickedSurface():null
       });
     }
@@ -189,18 +189,18 @@ export function registerAreaEditors(registry,bridge){
     for(const axis of ['X','Y','Z']){const i=el('input');Object.assign(i,{type:'number',step:'any',value:state.tool==='scale'?'1':'0'});i.setAttribute('aria-label','变换 '+axis);axes.push(i);const l=el('label','',axis);l.append(i);numeric.append(l);}
     const apply=button('应用',()=>{});apply.type='submit';numeric.append(apply);numeric.onsubmit=e=>{e.preventDefault();try{modeler.applyNumeric(axes.map(i=>i.valueAsNumber));view.querySelector('canvas')?.focus({preventScroll:true});}catch(error){ctx.error(error);}};
     const previewBar=el('div','editor-preview-status'),resolution=el('output'),retry=button('重试预览',()=>{
-      if(display.mode==='cycles'&&!display.channel)syncRenderPreview(true);else void bridge.retryPreview().catch(ctx.error);
+      if(display.mode==='path-traced'&&!display.channel)syncRenderPreview(true);else void bridge.retryPreview().catch(ctx.error);
     });
-    const pauseCycles=button('暂停路径追踪',()=>{
-      cyclesPaused=!cyclesPaused;
-      syncCyclesControl();syncRenderPreview();onChange();
+    const pauseRender=button('暂停路径追踪',()=>{
+      renderPaused=!renderPaused;
+      syncRenderPlayback();syncRenderPreview();onChange();
     });
-    pauseCycles.classList.add('cycles-pause-control','viewport-display-button');pauseCycles.hidden=true;
-    function syncCyclesControl(){
-      const icon=cyclesPaused?'play':'pause',label=cyclesPaused?'继续路径追踪':'暂停路径追踪';
-      if(pauseCycles.getAttribute('aria-label')!==label){chromeButton(pauseCycles,icon,label);pauseCycles.title=label;}
-      pauseCycles.hidden=display.mode!=='cycles'||!!display.channel;
-      pauseCycles.disabled=view.dataset.state!=='ready';
+    pauseRender.classList.add('render-pause-control','viewport-display-button');pauseRender.hidden=true;
+    function syncRenderPlayback(){
+      const icon=renderPaused?'play':'pause',label=renderPaused?'继续路径追踪':'暂停路径追踪';
+      if(pauseRender.getAttribute('aria-label')!==label){chromeButton(pauseRender,icon,label);pauseRender.title=label;}
+      pauseRender.hidden=display.mode!=='path-traced'||!!display.channel;
+      pauseRender.disabled=view.dataset.state!=='ready';
     }
     const exitInspection=button('',bridge.clearMaterialInspection),pickerStatus=el('span','material-picker-status');
     pickerStatus.setAttribute('role','status');
@@ -398,7 +398,7 @@ export function registerAreaEditors(registry,bridge){
     let channelFrame=null,displayedChannel='';
     function displayModeChanged(){syncRenderPreview();syncPreviewStatus();bridge.viewportDisplayChanged?.();}
     display=createViewportDisplayControls({ctx,view,viewport,isEditing:()=>modeler.isDragging()||painter.isEditing(),
-      openRenderSettings:()=>bridge.renderSettings?.openSettings(),renderPlayback:pauseCycles,
+      openRenderSettings:()=>bridge.renderSettings?.openSettings(),renderPlayback:pauseRender,
       onMode:displayModeChanged,
       change:({mode,channel,xray,overlays,axis:showAxis,transform})=>{
         const next=frame&&!frame.request.inspectMask?channel:'';
@@ -417,7 +417,7 @@ export function registerAreaEditors(registry,bridge){
     display.refresh();
     function syncRenderPreview(retry=false){
       const doc=project.document;
-      const enabled=shown&&display?.mode==='cycles'&&doc?.id===projectId&&view.dataset.state==='ready';
+      const enabled=shown&&display?.mode==='path-traced'&&doc?.id===projectId&&view.dataset.state==='ready';
       const sampling=bridge.renderSettings?.readViewportSampling?.()||viewportSamplingDefaults;
       const suspended=enabled&&(!!display.channel||!!bridge.materialPreview().inspection||modeler.isDragging()||painter.isEditing()||marquee.isDragging());
       const rig=enabled&&display.projectLighting?{
@@ -427,16 +427,16 @@ export function registerAreaEditors(registry,bridge){
           {optics:doc.paint.renderOptics,focusTarget:doc.paint.renderCamera.target}:{})
       }:null;
       if(enabled)view.dataset.renderLighting=rig?'project':'viewport';else delete view.dataset.renderLighting;
-      viewport.setRenderPreview({enabled,paused:cyclesPaused,suspended,interacting:navigating||wheelTimer!==null,
+      viewport.setRenderPreview({enabled,paused:renderPaused,suspended,interacting:navigating||wheelTimer!==null,
         sampling,project:rig},retry);
     }
-    const unsubscribeCyclesSettings=bridge.renderSettings?.subscribe(syncCameraFrame);
+    const unsubscribeRenderSettings=bridge.renderSettings?.subscribe(syncCameraFrame);
     function syncPreviewStatus(){
-      syncCyclesControl();
-      const {inspection,status:preview}=bridge.materialPreview(),cycles=viewport.renderPreviewState();
-      const rendered=display.mode==='cycles'&&!display.channel&&cycles?.phase!=='off'&&cycles;
+      syncRenderPlayback();
+      const {inspection,status:preview}=bridge.materialPreview(),trace=viewport.renderPreviewState();
+      const rendered=display.mode==='path-traced'&&!display.channel&&trace?.phase!=='off'&&trace;
       const textured=!['solid','wire'].includes(display.mode);
-      const label=rendered?cycles.text:textured?materialPreviewText(frame,inspection,preview,project.document?.revision):'';
+      const label=rendered?trace.text:textured?materialPreviewText(frame,inspection,preview,project.document?.revision):'';
       resolution.textContent=bridge.materialStrokes.size?`${label}${label?' · ':''}${bridge.materialStrokes.size} 笔待保存`:label;
       if(display.channel&&!inspection&&view.dataset.state==='ready')
         status.textContent=(displayedChannel?'通道 · ':'等待通道 · ')+channelSpecs[display.channel].name;
@@ -448,8 +448,8 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=rendered?'路径追踪':textured&&frame?'实时材质':textured?textureMessage:'';
       else if(inModeling())showModelStatus();
       status.title=status.textContent;
-      resolution.title=rendered?cycles.text:preview?.message||'';
-      retry.hidden=rendered?!cycles.retry:!(preview?.error||preview?.phase==='error');
+      resolution.title=rendered?trace.text:preview?.message||'';
+      retry.hidden=rendered?!trace.retry:!(preview?.error||preview?.phase==='error');
     }
     elements['brush-mirror-enabled'].onchange=()=>{const settings=painter.getSettings();painter.setSettings({...settings,mirror:elements['brush-mirror-enabled'].checked});onChange();};
     function syncSceneCursor(){
@@ -569,7 +569,7 @@ export function registerAreaEditors(registry,bridge){
           surfaceToRestore={...picked,binding:doc.source.files[doc.source.reviewSource]};
         cameraFrame=savedView?.cameraFrame===true;returnCamera=savedView?.returnCamera||null;
         projectCameraView=cameraFrame&&savedView?.projectCameraView===true;
-        projectCameraKey='';cyclesPaused=savedView?.cyclesPaused===true;
+        projectCameraKey='';renderPaused=savedView?.renderPaused===true;
         marquee.cancel();regionGesture.cancel();focusGesture.cancel();placement=null;
         projectId=doc.id;lastScene=null;frame=null;revision=-1;navigating=false;delete view.dataset.materialInspection;
         displayedChannel='';channelFrame=null;delete view.dataset.inspectedChannel;modeler.close();
@@ -683,7 +683,7 @@ export function registerAreaEditors(registry,bridge){
       event.preventDefault();event.stopPropagation();
     },{capture:true,signal});
     view.addEventListener('wheel',()=>{
-      if(display.mode!=='cycles')return;
+      if(display.mode!=='path-traced')return;
       clearTimeout(wheelTimer);
       wheelTimer=setTimeout(()=>{wheelTimer=null;syncRenderPreview();},110);
       syncRenderPreview();
@@ -733,7 +733,7 @@ export function registerAreaEditors(registry,bridge){
         if(visible)void sync().catch(ctx.error);
         else{display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeCyclesSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{

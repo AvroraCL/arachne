@@ -1,9 +1,9 @@
-import {cyclesFormats} from './cycles-limits.mjs';
+import {renderFormats} from './render-limits.mjs';
 
-export const cyclesFormatLabel=format=>cyclesFormats[format]?.label??'PNG';
+export const renderFormatLabel=format=>renderFormats[format]?.label??'PNG';
 
 export function renderDownloadFilename(job,projectName){
-  const {extension}=job.outputUrl?cyclesFormats.OPEN_EXR:cyclesFormats.PNG;
+  const {extension}=job.outputUrl?renderFormats.OPEN_EXR:renderFormats.PNG;
   const clean=name=>name.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g,'-').trim().replace(/[. ]+$/,'');
   if(job.renderBookmark){
     const project=clean(projectName).slice(0,36)||'Arachne',camera=clean(job.renderBookmark.name).slice(0,30)||'Camera';
@@ -13,7 +13,7 @@ export function renderDownloadFilename(job,projectName){
 }
 
 export function showRenderDownload(anchor,job,projectName){
-  const {label}=job.outputUrl?cyclesFormats.OPEN_EXR:cyclesFormats.PNG;
+  const {label}=job.outputUrl?renderFormats.OPEN_EXR:renderFormats.PNG;
   anchor.textContent='下载 '+label;
   anchor.href=job.outputUrl||job.renderUrl;
   anchor.download=renderDownloadFilename(job,projectName);

@@ -4,7 +4,7 @@ const phases={
   verify:'核对渲染结果',fallback:'GPU 渲染失败，切换至 CPU',complete:'渲染完成'
 };
 
-export function cyclesProgressLabel(progress){
+export function renderProgressLabel(progress){
   if(!progress)return '';
   const {phase,device,sample,total}=progress;
   if(phase==='sample')return [device,`采样 ${sample} / ${total}`].filter(Boolean).join(' · ');
