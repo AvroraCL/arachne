@@ -14,10 +14,29 @@ export function checkedProjectColorSpace(space){
 // Legacy layers remain editable in the composition space they were authored in.
 export const imageCompositionSpace=image=>image?.compositionColorSpace??image?.colorSpace;
 
+// Saved labels may contain a lone UTF-16 surrogate from earlier length limits.
+// Rust receives a Unicode string for validation or rasterization. The saved label stays in the document.
+export const imageLabelForRust=name=>typeof name==='string'?name.replace(/[\uD800-\uDFFF]/gu,'\uFFFD'):name;
+
+export function imageCompositionLayers(layers){
+  let projected;
+  layers.forEach((layer,index)=>{
+    const name=imageLabelForRust(layer.name);
+    if(name!==layer.name)(projected??=layers.slice())[index]={...layer,name};
+  });
+  return projected??layers;
+}
+
 export function imageCompositionDocuments(documents){
-  if(!documents||!Object.values(documents).some(doc=>doc.compositionColorSpace))return documents;
-  return Object.fromEntries(Object.entries(documents).map(([id,{compositionColorSpace,...doc}])=>
-    [id,compositionColorSpace?{...doc,colorSpace:compositionColorSpace}:documents[id]]));
+  let projected;
+  for(const [id,doc] of Object.entries(documents??{})){
+    const name=imageLabelForRust(doc.name),layers=imageCompositionLayers(doc.layers);
+    if(doc.compositionColorSpace||name!==doc.name||layers!==doc.layers){
+      const {compositionColorSpace,...input}=doc;
+      (projected??={...documents})[id]={...input,name,layers,colorSpace:compositionColorSpace??doc.colorSpace};
+    }
+  }
+  return projected??documents;
 }
 
 export function unifyProjectImageColors(paint,working=paint.workingColorSpace){

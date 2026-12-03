@@ -3,7 +3,7 @@ import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
-import {checkedProjectColorSpace,imageCompositionSpace,imageCompositionDocuments,unifyProjectImageColors} from './public/image-color-spaces.mjs';
+import {checkedProjectColorSpace,imageCompositionSpace,imageCompositionDocuments,imageCompositionLayers,unifyProjectImageColors} from './public/image-color-spaces.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImageSelection} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
@@ -464,7 +464,7 @@ function assembleImageInput(doc,documentId,image,{layers,assets,resolution,editi
   const dimensions=editingGrid?{}:{width,height,...(frame?{frame}:{})};
   return {
     ...(Object.keys(embedded).length?{embeddedDocuments:imageCompositionDocuments(embedded),embeddedAssets}:{}),
-    paint:{imageDocuments:{[documentId]:{...dimensions,colorSpace:imageCompositionSpace(image),layers}}},
+    paint:{imageDocuments:{[documentId]:{...dimensions,colorSpace:imageCompositionSpace(image),layers:imageCompositionLayers(layers)}}},
     assets:Object.fromEntries(assets.map(id=>[id,assetPath(doc,id)])),
     revision:doc.revision,imageDocumentId:documentId,liveResolution:resolution,liveFormat:'rgba'
   };
@@ -504,7 +504,7 @@ export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
   const document={width,height,...(frame?{frame}:{}),colorSpace:imageCompositionSpace(image)};
   const imageMoveTiles=jobs.map(({window,planes})=>planes.map(({layers,assets})=>({
     revision,imageDocumentId:documentId,liveResolution:256,liveFormat:'rgba',imageWindow:window,imageWindowOnly:true,
-    paint:{imageDocuments:{[documentId]:{...document,layers}}},
+    paint:{imageDocuments:{[documentId]:{...document,layers:imageCompositionLayers(layers)}}},
     assets:Object.fromEntries(assets.map(id=>[id,paths[id]]))
   })));
   return {imageDocumentId:documentId,imageMoveTiles,assets:paths,liveResolution:256};
@@ -645,7 +645,7 @@ export async function sampleImageSelection(doc,request,{signal}={}){
   }
   const imageSelectionSample={source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
     ...(pen?{path:curve,feather}:{}),...(maskId?{maskId}:{}),
-    ...(ancestors?{alphaInput:{base,ancestors}}:{})};
+    ...(ancestors?{alphaInput:{base:base&&imageCompositionLayers(base),ancestors:imageCompositionLayers(ancestors)}}:{})};
   return withPaintAssetStage(doc,async stage=>{
     const result=await livePaint({...input,imageSelectionSample},{signal,assetStage:stage});
     signal?.throwIfAborted();

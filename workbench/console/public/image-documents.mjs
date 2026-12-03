@@ -1,4 +1,4 @@
-import {imageColorSpaces,checkedProjectColorSpace} from './image-color-spaces.mjs';
+import {imageColorSpaces,checkedProjectColorSpace,imageLabelForRust} from './image-color-spaces.mjs';
 export {imageColorSpaces};
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
@@ -134,6 +134,7 @@ function validateDrawingMetadata(paint,documents){
     for(const keys of [head.cloneSources,head.selectionSources,head.brushSources]){
       if(Array.isArray(keys))for(const key of keys)remember(key);
     }
+    if(Object.hasOwn(head,'name'))head.name=imageLabelForRust(head.name);
     return head;
   };
   const selectionHeader=selection=>{
@@ -148,6 +149,7 @@ function validateDrawingMetadata(paint,documents){
     const {layers,selections,...header}=doc;
     if(header.compositionColorSpace!==undefined&&!paint.workingColorSpace)
       throw Error('旧图像的合成空间需要工程工作色彩空间');
+    if(Object.hasOwn(header,'name'))header.name=imageLabelForRust(header.name);
     return [key,{...header,layers:Array.isArray(layers)?layers.map(layerHeader):layers,
       selections:Array.isArray(selections)?selections.map(selectionHeader):selections}];
   }));
