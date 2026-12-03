@@ -30,7 +30,7 @@ async function loadModel(input){
     if(binding?.nodes!==undefined){
       const name=gltf.parser.json.nodes[binding.nodes]?.name;
       if(binding.meshes!==undefined)node.userData.modelingObject=binding.nodes;
-      if((Object.hasOwn(input.visibility,name)?input.visibility[name]:input.defaultVisibility[name])===false)node.visible=false;
+      if(name!==undefined&&(Object.hasOwn(input.visibility,name)?input.visibility[name]:input.defaultVisibility[name])===false)node.visible=false;
     }
     if(node.isMesh)for(const material of [node.material].flat()){
       registered.add(renderMaterialName(material));

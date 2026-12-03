@@ -31,8 +31,10 @@ export async function inspectRenderSceneFile(file,sourceSha256){
   return JSON.parse(await runModelTool(['inspect-render-scene',file,sourceSha256]));
 }
 
-export async function verifyRegisteredViewport(file,sourceSha256,signal){
-  const bytes=await runModelTool(['verify-registered-viewport',file,sourceSha256],undefined,signal);
+export async function verifyRegisteredViewport(file,sourceSha256,{signal,renderVisibility}={}){
+  const args=['verify-registered-viewport',file,sourceSha256];
+  if(renderVisibility!==undefined)args.push('--render-visibility');
+  const bytes=await runModelTool(args,renderVisibility,signal);
   return JSON.parse(bytes);
 }
 

@@ -1,10 +1,10 @@
 //! Read only the registered GLB fields needed for render flags and texture slots.
 
-use super::render_visibility;
+use super::{glb_scene::ScenePlan, render_visibility};
 use indexmap::IndexMap;
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Deserialize)]
 struct Scene {
@@ -64,6 +64,38 @@ struct Pbr {
     metallic_factor: Option<f64>,
     base_color_texture: Option<IgnoredAny>,
     metallic_roughness_texture: Option<IgnoredAny>,
+}
+
+pub(super) fn hidden_materials(
+    description: &[u8],
+    defaults: &Value,
+    overrides: &Value,
+) -> Result<BTreeSet<String>, &'static str> {
+    let scene: Scene = serde_json::from_slice(description).map_err(|_| "GLB 场景描述无效")?;
+    let plan = ScenePlan::parse(description, false)?;
+    let mut hidden_nodes = HashSet::new();
+    for node in plan.nodes {
+        let hidden_parent = node.parent >= 0 && hidden_nodes.contains(&(node.parent as usize));
+        let hidden_here = scene.nodes[node.id].name.as_deref().is_some_and(|name| {
+            overrides.get(name).or_else(|| defaults.get(name)).and_then(Value::as_bool) == Some(false)
+        });
+        if hidden_parent || hidden_here {
+            hidden_nodes.insert(node.id);
+        }
+    }
+    let mut hidden = BTreeSet::new();
+    let mut visible = HashSet::new();
+    for part in plan.primitives {
+        if let Some(name) = scene.materials.get(part.material as usize).and_then(|material| material.name.as_deref()) {
+            if hidden_nodes.contains(&part.node) {
+                hidden.insert(name.to_owned());
+            } else {
+                visible.insert(name);
+            }
+        }
+    }
+    hidden.retain(|name| !visible.contains(name.as_str()));
+    Ok(hidden)
 }
 
 fn color([r, g, b, _alpha]: [f64; 4]) -> String {

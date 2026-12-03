@@ -1159,7 +1159,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       proof
     };
     if(doc.modeling)validateModelState(doc.modeling);
-    const bakes=[frozenPaintBake(doc,report,input,binding)];
+    const bakes=report?[frozenPaintBake(doc,report,input,binding)]:[];
     for(const [name,{report}] of Object.entries(textureSetBakes??{})){
       const scoped=textureSetDocument(doc,name);
       bakes.push(frozenPaintBake(scoped,report,path.join(input,setBakeDirectory(name)),paintBinding(scoped)));
@@ -1239,7 +1239,8 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
   if(j.type==='paint-preview'||j.type==='paint-draft'||j.type==='paint-render'){
     if(modelFingerprint(doc))stage(j,'准备建模后的涂装表面与遮挡');
     const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=draft?[]:reusableBakeJobIds(doc.id,doc.revision);
-    const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal}):null;
+    const renderVisibility=doc.source.format==='glb'?doc.paint.renderVisibility??{}:undefined;
+    const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal,renderVisibility}):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');
     async function bakeStack(scoped,output,key){
@@ -1262,9 +1263,11 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
       return paintBakeFiles({action:'produced',folder:output,
         ...bakeExpectation(scoped,draft,scopeBinding,fingerprint)},{signal});
     }
-    const report=await bakeStack(doc,out,'paint-input'),textureSetBakes={};
+    const hidden=new Set(model?.hiddenMaterials);
+    const report=hidden.has(doc.source.material)?undefined:await bakeStack(doc,out,'paint-input'),textureSetBakes={};
     if(!draft){
       for(const name of Object.keys(doc.paint.textureSets??{})){
+        if(hidden.has(name))continue;
         const directory=setBakeDirectory(name);
         const secondary=await bakeStack(textureSetDocument(doc,name),path.join(out,directory),'paint-set-'+path.basename(directory));
         textureSetBakes[name]={directory,report:secondary};
@@ -1274,7 +1277,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
     const extra=Object.keys(textureSetBakes).length?{textureSetBakes}:{};
     if(model){
       const render=await renderPaintFrame(j,doc,{model,report,textureSetBakes,input:out,out:path.join(folder,'path-tracing'),binding,stage,update,signal,registerBrowser});
-      update(j,{paintReport:report,...extra,render,renderUrl:url('path-tracing/render.png'),validationUrl:url('path-tracing/validation.json'),
+      update(j,{...(report?{paintReport:report}:{}),...extra,render,renderUrl:url('path-tracing/render.png'),validationUrl:url('path-tracing/validation.json'),
         ...(render.exrSha256?{outputUrl:url('path-tracing/render.exr'),outputSha256:render.exrSha256}:{})});
       return;
     }

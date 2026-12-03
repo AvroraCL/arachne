@@ -9,9 +9,10 @@ use crate::model_transform::Step;
 use crate::registered_viewport;
 use crate::render_scene_info;
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
+use serde_json::{value::RawValue, Value};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -160,6 +161,7 @@ pub fn write_model_metadata(file: &Path, mut output: impl Write) -> Result<()> {
 pub fn write_registered_viewport(
     file: &Path,
     source_sha256: &str,
+    render_visibility: Option<Value>,
     mut output: impl Write,
 ) -> Result<()> {
     #[derive(Serialize)]
@@ -168,14 +170,28 @@ pub fn write_registered_viewport(
         sha256: String,
         uv_sha256: &'a str,
         metadata: &'a RawValue,
+        #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+        hidden_materials: BTreeSet<String>,
     }
-    let model = open_registered(file)?;
+    let mut model = open_registered(file)?;
     let bytes = read_registration(file.parent().ok_or(MISSING_MODEL)?)?;
     let viewport = registered_viewport::check(&bytes, source_sha256)?;
+    let mut hidden_materials = BTreeSet::new();
+    if let Some(overrides) = render_visibility {
+        let defaults: Value = serde_json::from_str(viewport.render_visibility.unwrap_or(RawValue::NULL).get())?;
+        if [&defaults, &overrides].into_iter().any(|flags| {
+            flags.as_object().is_some_and(|flags| flags.values().any(|value| value == false))
+        }) {
+            let (_, description) = read_description(&mut model)?;
+            model.rewind()?;
+            hidden_materials = render_scene_info::hidden_materials(&description, &defaults, &overrides)?;
+        }
+    }
     let info = Registration {
         sha256: sha256_reader(model)?,
         uv_sha256: viewport.uv_before,
         metadata: serde_json::from_slice(&bytes)?,
+        hidden_materials,
     };
     serde_json::to_writer(&mut output, &info)?;
     output.flush()?;

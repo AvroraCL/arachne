@@ -12,12 +12,14 @@ import {captureRenderPreset,restoreArchivedPaint,updateDeliveryOptions} from '..
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 import {processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
 import {renderPathTrace} from '../path-trace-render.mjs';
+import {verifyRegisteredViewport} from '../model-binding.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
 const hiddenRenderSmoke=process.argv.includes('--hidden-render-smoke');
-const commandsOnly=hiddenRenderSmoke||process.argv.includes('--commands-only');
+const hiddenBakeSmoke=process.argv.includes('--hidden-bake-smoke');
+const commandsOnly=hiddenRenderSmoke||hiddenBakeSmoke||process.argv.includes('--commands-only');
 async function launchFixture(directory){
   const probe=net.createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
@@ -105,6 +107,49 @@ async function verifyHiddenRender(doc){
   assert.deepEqual(result.textureSampling.sources,[[32,32]]);
   assert.deepEqual([result.png.readUInt32BE(16),result.png.readUInt32BE(20)],[128,128]);
   console.log('PASS hidden parent skips both baked maps and projected marks without changing the camera');
+}
+async function verifyHiddenBake(doc,route){
+  const paint=route+'/paint';
+  const {reviewSource,files}=doc.source;
+  const planned=await verifyRegisteredViewport(reviewSource,files[reviewSource],
+    {renderVisibility:{'Hidden assembly':false,'Latch panel':true}});
+  assert.deepEqual(planned.hiddenMaterials,['Latch']);
+  const add=(name,color)=>({op:'textureSet',name,edit:{op:'add',kind:'fill',
+    patch:{channels:{color:true,metallic:false,roughness:true},values:{color,metallic:0,roughness:.5}}}});
+  doc=await json(paint+'/commands',{revision:doc.revision,operations:[
+    add('Shell','#d92820'),add('Latch','#1876eb'),{op:'renderVisibility',visibility:{'Shell panel':false}}
+  ]});
+  const camera={projection:'orthographic',eye:[0,0,3],target:[0,0,0],up:[0,1,0],fov:40,orthoHeight:2};
+  const started=performance.now();
+  const submitted=await json(paint+'/render',{revision:doc.revision,
+    settings:{width:128,height:128,samples:1,transparent:true,device:'cpu',camera}});
+  const job=await until(async()=>{
+    const result=await json(route+'/jobs/'+submitted.id);
+    if(['failed','interrupted','cancelled'].includes(result.status))throw Error(result.error);
+    return result.status==='completed'&&result;
+  },submitted.id);
+  const paintDir=path.join(data,'projects',doc.id,'jobs',job.id,'paint');
+  console.log('4K bake entries',await fs.readdir(paintDir),'render ms',Math.round(performance.now()-started));
+  assert.equal(job.paintReport,undefined);
+  assert.deepEqual(await fs.readdir(paintDir),['sets']);
+  assert.deepEqual(Object.keys(job.textureSetBakes),['Latch']);
+  assert.deepEqual(job.render.textures,{});
+  assert.deepEqual(Object.keys(job.render.textureSets),['Latch']);
+  assert.deepEqual(job.render.camera,camera);
+  const png=Buffer.from(await (await fetch(origin+job.renderUrl)).arrayBuffer());
+  const chunks=[];
+  for(let offset=8;offset<png.length;){
+    const size=png.readUInt32BE(offset);
+    if(png.toString('ascii',offset+4,offset+8)==='IDAT')chunks.push(png.subarray(offset+8,offset+8+size));
+    offset+=size+12;
+  }
+  const stride=128*4+1,row=inflateSync(Buffer.concat(chunks)).subarray(64*stride,65*stride);
+  assert.equal(row[0],1);
+  for(let i=5;i<row.length;i++)row[i]+=row[i-4];
+  assert.equal(row[1+32*4+3],0);
+  const [red,,blue,alpha]=row.subarray(1+96*4,5+96*4);
+  assert.ok(alpha>127&&blue>red+20);
+  console.log('PASS formal render bakes only the visible texture slot and retains its pixel placement');
 }
 async function verifyTextureCommands(doc,route){
   const paint=route+'/paint';
@@ -799,9 +844,9 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
 }
 try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
-  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke)});
+  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke||hiddenBakeSmoke)});
   const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
-  await (hiddenRenderSmoke?verifyHiddenRender:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
+  await (hiddenRenderSmoke?verifyHiddenRender:hiddenBakeSmoke?verifyHiddenBake:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
 }finally{
   await browser?.close();
   await stopFixture(server);

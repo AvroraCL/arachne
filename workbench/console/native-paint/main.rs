@@ -87,7 +87,11 @@ fn main() -> ExitCode {
         [command, file, source] if command == "inspect-render-scene" =>
             arachne_paint::write_render_scene_info(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "verify-registered-viewport" =>
-            arachne_paint::write_registered_viewport(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
+            arachne_paint::write_registered_viewport(Path::new(file), source.to_str().unwrap_or_default(), None, io::BufWriter::new(io::stdout().lock())),
+        [command, file, source, option] if command == "verify-registered-viewport" && option == "--render-visibility" => (|| {
+            let flags = serde_json::from_reader(io::stdin().lock())?;
+            arachne_paint::write_registered_viewport(Path::new(file), source.to_str().unwrap_or_default(), Some(flags), io::BufWriter::new(io::stdout().lock()))
+        })(),
         [command] if command == "personal-library-files" =>
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-index" =>

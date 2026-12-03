@@ -140,9 +140,9 @@ export async function viewportFile(doc,name,expectedKey){
   return planProjectViewport({operation:'file',key,file,metadataFile,name,expectedKey});
 }
 
-export async function registeredViewportModel(doc,{signal}={}){
+export async function registeredViewportModel(doc,{signal,renderVisibility}={}){
   const {file,sourceSha256}=await viewportBindingSource(doc);
-  return {file,...await verifyRegisteredViewport(file,sourceSha256,signal)};
+  return {file,...await verifyRegisteredViewport(file,sourceSha256,{signal,renderVisibility})};
 }
 
 export async function viewportBindingSource(doc){

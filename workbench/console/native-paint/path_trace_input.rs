@@ -26,7 +26,7 @@ struct Request {
     modeling: Option<Value>,
     model: Model,
     default_visibility: Option<Value>,
-    bake: MainBake,
+    bake: Option<MainBake>,
     texture_set_bakes: IndexMap<String, SetBake>,
     texture_root: PathBuf,
     #[serde(flatten)]
@@ -98,13 +98,17 @@ fn prepare(request: Request) -> Result<Prepared> {
         .into_iter()
         .map(|(name, bake)| (name, bake.report))
         .collect();
+    let empty = Report {
+        files: IndexMap::new(),
+        active_channels: Some(Vec::new()),
+    };
     let RenderPlan {
         maps,
         files,
         texture_sets,
         texture_set_hashes,
         textures,
-    } = render_material_plan(&request.bake.report, &sets)?;
+    } = render_material_plan(request.bake.as_ref().map_or(&empty, |bake| &bake.report), &sets)?;
     let mut files: IndexMap<_, _> = files
         .into_iter()
         .map(|(url, file)| (url, request.texture_root.join(file)))
@@ -140,7 +144,7 @@ fn prepare(request: Request) -> Result<Prepared> {
     let proof = Proof {
         model_sha256: request.model.sha256,
         uv_sha256: request.model.uv_sha256,
-        material_fingerprint: request.bake.material_fingerprint,
+        material_fingerprint: request.bake.and_then(|bake| bake.material_fingerprint),
         textures,
         texture_sets: texture_set_hashes,
     };
