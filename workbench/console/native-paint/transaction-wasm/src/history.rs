@@ -298,7 +298,10 @@ fn history_error(message: impl Serialize) -> Option<Vec<u8>> {
 }
 
 fn revision(document: &Document<'_>) -> Option<u64> {
-    let raw = document.get("revision")?.get();
+    parse_revision(document.get("revision")?.get())
+}
+
+pub(crate) fn parse_revision(raw: &str) -> Option<u64> {
     // Legacy projects can serialize whole revisions as e.g. 3.0.
     serde_json::from_str(raw).ok().or_else(|| {
         let value: f64 = serde_json::from_str(raw).ok()?;

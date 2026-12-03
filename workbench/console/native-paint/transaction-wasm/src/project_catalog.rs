@@ -1,13 +1,14 @@
 //! Read validated project files and extract their directory listing.
 
+use crate::history::parse_revision;
 use crate::transaction::{
-    birthtime, directory_names, ignore_missing_error, open_working_project, recover,
-    valid_project_id, Failure,
+    birthtime, directory_names, ignore_missing_error, open_working_project, publish_formal_project,
+    recover, remove_file, take_host_error, valid_project_id, Failure, HostReader, DRAFT, PROJECT,
 };
 use crate::workspace_paths::Layout;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::value::RawValue;
+use serde_json::{json, value::RawValue};
 use std::io::{BufReader, Read};
 
 #[derive(Deserialize)]
@@ -149,6 +150,89 @@ impl Opened<'_> {
     fn encode(&self) -> Result<Vec<u8>, Failure> {
         serde_json::to_vec(self).map_err(|_| Failure::Invalid)
     }
+}
+
+pub(crate) fn read_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Formal {
+        id: String,
+        revision: Box<RawValue>,
+        workflow_type: Option<String>,
+        updated: Option<Box<RawValue>>,
+    }
+
+    let id: String = serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
+    recover("")?;
+    let Some(file) = HostReader::open(PROJECT)? else {
+        return Opened::Error("missing").encode();
+    };
+    let header: Formal = match serde_json::from_reader(BufReader::new(file)) {
+        Ok(header) => header,
+        Err(error) if error.is_io() => return Err(Failure::Host),
+        Err(_) => return Opened::Error("document").encode(),
+    };
+    let Some(revision) = parse_revision(header.revision.get()) else {
+        return Opened::Error("document").encode();
+    };
+    if header.id != id || revision > 9_007_199_254_740_991 {
+        return Opened::Error("document").encode();
+    }
+    if header.workflow_type.as_deref() != Some("pbr_paint") {
+        return Opened::Error("workflow").encode();
+    }
+    serde_json::to_vec(&json!({"revision":revision,"savedAt":header.updated}))
+        .map_err(|_| Failure::Invalid)
+}
+
+pub(crate) fn save_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
+    let (id, expected, time, layout): (&str, Option<u64>, &RawValue, Layout) =
+        serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
+    recover("")?;
+    let Some(mut file) = open_working_project("")? else {
+        return Opened::Error("missing").encode();
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|_| Failure::Host)?;
+    drop(file);
+    let mut document: IndexMap<String, &RawValue> = match serde_json::from_slice(&bytes) {
+        Ok(document) => document,
+        Err(_) => return Opened::Error("document").encode(),
+    };
+    let field = |key| document.get(key).map(|raw| raw.get());
+    if field("id").and_then(|raw| serde_json::from_str::<String>(raw).ok()).as_deref() != Some(id)
+        || !field("name").is_some_and(|raw| raw.starts_with('"'))
+    {
+        return Opened::Error("document").encode();
+    }
+    if field("workflowType").and_then(|raw| serde_json::from_str::<String>(raw).ok()).as_deref() != Some("pbr_paint") {
+        return Opened::Error("workflow").encode();
+    }
+    let Some(revision) = field("revision").and_then(parse_revision) else {
+        return Opened::Error("document").encode();
+    };
+    if expected != Some(revision) {
+        return serde_json::to_vec(&json!({"conflict":revision})).map_err(|_| Failure::Invalid);
+    }
+    let source = document.get("source")
+        .and_then(|raw| layout.map_raw_source(raw, false))
+        .and_then(|raw| layout.map_raw_source(&raw, true));
+    let Some(source) = source else { return Opened::Error("source").encode() };
+
+    // Keep the authored fields as raw JSON. Only the timestamp and paths need
+    // rewriting, so the service never receives or serializes the full draft.
+    document.insert("source".into(), &source);
+    document.insert("updated".into(), time);
+    let saved = serde_json::to_vec(&document).map_err(|_| Failure::Invalid)?;
+    publish_formal_project(&saved)?;
+    // The formal file is authoritative after replacement even if cleanup fails.
+    let warning = if remove_file(DRAFT).is_err() && !ignore_missing_error() {
+        take_host_error()
+    } else {
+        None
+    };
+    serde_json::to_vec(&json!({"revision":revision,"savedAt":time,"cleanupWarning":warning}))
+        .map_err(|_| Failure::Invalid)
 }
 
 pub(crate) fn open_project(request: &[u8], revision_only: bool) -> Result<Vec<u8>, Failure> {

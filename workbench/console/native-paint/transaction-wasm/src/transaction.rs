@@ -18,9 +18,9 @@ const PENDING: &str = ".save-pending.json";
 #[cfg(not(target_arch = "wasm32"))]
 const HISTORY: &str = "history.json";
 #[cfg(not(target_arch = "wasm32"))]
-const PROJECT: &str = "project.json";
+pub(crate) const PROJECT: &str = "project.json";
 #[cfg(not(target_arch = "wasm32"))]
-const DRAFT: &str = "project-draft.json";
+pub(crate) const DRAFT: &str = "project-draft.json";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_working_project(folder: &str) -> Result<Option<HostReader>, Failure> {
@@ -235,9 +235,8 @@ pub(crate) fn replace_staged_file(name: &str, bytes: &[u8]) -> Result<(), Failur
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn publish_formal_project(bytes: &[u8]) -> Result<bool, Failure> {
-    recover("")?;
-    write_replacement(PROJECT, bytes, true).map(|()| true)
+pub(crate) fn publish_formal_project(bytes: &[u8]) -> Result<(), Failure> {
+    write_replacement(PROJECT, bytes, true)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

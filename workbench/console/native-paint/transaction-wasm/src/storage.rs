@@ -39,7 +39,7 @@ fn call_in(
     let (result, error) = files::with_root(root, operation);
     if matches!(result, Err(Failure::Invalid)) {
         let (code, message) = match action {
-            "recover" | "save" | "publish-formal" => (
+            "recover" | "save" | "publish-formal" | "read-formal" => (
                 "EINVALIDPROJECTTRANSACTION",
                 "工程的待恢复保存记录损坏，原文件已保留",
             ),
@@ -148,10 +148,8 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
             Ok(history::request(operation, request.get().as_bytes()))
         }
         "recover" => files::recover("").map(flag),
-        "publish-formal" => {
-            let project: &RawValue = serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;
-            files::publish_formal_project(project.get().as_bytes()).map(flag)
-        }
+        "read-formal" => project_catalog::read_checkpoint(args).map(Some),
+        "publish-formal" => project_catalog::save_checkpoint(args).map(Some),
         "job-publish" => job_records::submit_jobs(args).map(Some),
         "job-retry-publish" => job_records::retry_jobs(args).map(Some),
         "job-finish-output" => crate::paint_job_publish::finish(args).map(Some),

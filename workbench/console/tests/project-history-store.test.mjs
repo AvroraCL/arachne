@@ -81,9 +81,12 @@ test('a paint draft survives reopening and undo without publishing the formal pr
     import path from 'node:path';
     import {atomic,commit,projectDir,read,readProjectCheckpoint,saveProjectCheckpoint,travel} from ${JSON.stringify(entry)};
     const id='paint',folder=projectDir(id),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
+    const reviewSource=path.join(${JSON.stringify(workspaceRoot)},'examples','原稿.glb');
     atomic(file,{id,name:'正式工程',revision:0,schemaVersion:1,workflowType:'pbr_paint',canvas:{width:256,height:256},
-      layers:[],assets:{},fonts:{},source:{format:'glb'},paint:{layers:[]}});
+      layers:[],assets:{},fonts:{},source:{format:'glb',reviewSource},paint:{layers:[]}});
+    fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('"revision": 0','"revision": 0.0'));
     const formal=fs.readFileSync(file),baseline=readProjectCheckpoint(id);
+    assert.deepEqual(baseline,{revision:0,savedAt:fs.statSync(file).mtime.toISOString()});
     const edited=commit(id,0,doc=>({...doc,name:'待保存修改'}),'编辑');
     assert.equal(edited.revision,1);
     assert.equal(read(id).name,'待保存修改');
@@ -93,12 +96,25 @@ test('a paint draft survives reopening and undo without publishing the formal pr
     const redone=travel(id,2,'redo');
     assert.equal(redone.name,'待保存修改');
     assert.deepEqual(fs.readFileSync(file),formal);
-    assert.equal(JSON.parse(fs.readFileSync(draft)).revision,3);
-    const published=saveProjectCheckpoint(redone);
+    const originalDraft=fs.readFileSync(draft);
+    assert.throws(()=>saveProjectCheckpoint(id,2),{status:409,currentRevision:3});
+    assert.deepEqual(fs.readFileSync(draft),originalDraft);
+    assert.deepEqual(fs.readFileSync(file),formal);
+    fs.writeFileSync(draft,'{"id":');
+    assert.throws(()=>saveProjectCheckpoint(id,3),{status:422});
+    assert.equal(fs.readFileSync(draft,'utf8'),'{"id":');
+    assert.deepEqual(fs.readFileSync(file),formal);
+    fs.writeFileSync(draft,originalDraft);
+    const published=saveProjectCheckpoint(id,redone.revision);
     assert.equal(published.revision,3);
     assert.deepEqual(readProjectCheckpoint(id),published);
     assert.equal(read(id).name,'待保存修改');
     assert.equal(fs.existsSync(draft),false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)),{
+      ...JSON.parse(originalDraft),updated:published.savedAt,
+      source:{format:'glb',reviewSource:'arachne-package:/examples/原稿.glb'}
+    });
+    assert.equal(saveProjectCheckpoint(id,3).revision,3);
   `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
   assert.equal(run.status,0,run.stderr);
 });

@@ -24,21 +24,29 @@ const draftFile=id=>path.join(projectDir(id),'project-draft.json');
 const usesRecoveryDraft=doc=>doc.workflowType==='pbr_paint';
 
 export function readProjectCheckpoint(id){
-  const file=projectFile(id);
-  const saved=JSON.parse(fs.readFileSync(file,'utf8'));
-  if(saved.id!==id||!Number.isSafeInteger(saved.revision))throw Error('正式工程记录无效');
-  const savedAt=Number.isFinite(Date.parse(saved.updated))?saved.updated:fs.statSync(file).mtime.toISOString();
-  return {savedAt,revision:saved.revision};
+  const {revision,savedAt}=checkpoint(id,'read-formal',id);
+  return {revision,savedAt:Number.isFinite(Date.parse(savedAt))?savedAt:fs.statSync(projectFile(id)).mtime.toISOString()};
 }
 
-export function saveProjectCheckpoint(doc){
-  const savedAt=new Date().toISOString();
-  const saved={...doc,updated:savedAt,source:portableSource(doc.source)};
-  callProjectStorage(projectDir(doc.id),'publish-formal',saved);
-  // A crash before cleanup leaves the same authored revision in both files.
-  try{fs.rmSync(draftFile(doc.id),{force:true});}
-  catch(error){console.warn('工程已保存，无法清理恢复草稿',error.code);}
-  return {savedAt,revision:doc.revision};
+function checkpoint(id,operation,request){
+  const result=callProjectStorage(projectDir(id),operation,request);
+  switch(result.error){
+    case 'missing': throw Object.assign(Error('找不到该工程'),{status:404});
+    case 'document': throw Object.assign(Error('工程文件损坏，无法读取保存记录'),{status:422});
+    case 'workflow': throw Object.assign(Error('制作操作不存在'),{status:404});
+    case 'source': throw Error('登记路径无效或越出工作区');
+  }
+  if(result.conflict!==undefined)
+    throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:result.conflict});
+  return result;
+}
+
+export function saveProjectCheckpoint(id,expected){
+  const valid=Number.isSafeInteger(expected)&&expected>=0;
+  const {revision,savedAt,cleanupWarning}=checkpoint(id,'publish-formal',
+    [id,valid?expected:null,new Date().toISOString(),workspacePathLayout()]);
+  if(cleanupWarning)console.warn('工程已保存，无法清理恢复草稿',cleanupWarning);
+  return {revision,savedAt};
 }
 export function projectFileVersion(id){
   recoverProjectTransaction(projectDir(id));

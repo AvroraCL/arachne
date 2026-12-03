@@ -286,6 +286,12 @@ const server=http.createServer(async(req,res)=>{
     // Read the revision once the body is available.
     const paintWrite=action==='paint'&&req.method==='POST';
     const paintInput=paintWrite?await body(req,operation==='assets'?64*1024*1024+65536:undefined):undefined;
+    if(action==='paint'&&operation==='save-checkpoint'&&parts.length===5){
+      if(req.method==='GET')send(res,200,readProjectCheckpoint(id));
+      else if(paintWrite)send(res,200,saveProjectCheckpoint(id,paintInput?.revision));
+      else send(res,405,{error:'方法不支持'});
+      return;
+    }
     const version=paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=read(id);
     if(parts.length===3&&req.method==='GET'){send(res,200,doc);return;}
@@ -310,7 +316,6 @@ const server=http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':preview.length,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'});
         res.end(preview);return;
       }
-      if(req.method==='GET'&&operation==='save-checkpoint'&&parts.length===5){send(res,200,readProjectCheckpoint(id));return;}
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id,doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
@@ -488,7 +493,6 @@ const server=http.createServer(async(req,res)=>{
         }
         return;
       }
-      if(operation==='save-checkpoint'&&parts.length===5){send(res,200,saveProjectCheckpoint(doc));return;}
       if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,await modelGeometryStatus(doc));return;}
       if(operation==='model'){send(res,200,await saveProjectModel(doc,b));return;}
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):await importPaint(doc,b));
