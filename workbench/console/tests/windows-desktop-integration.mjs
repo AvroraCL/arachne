@@ -39,6 +39,11 @@ async function launch(){
     timeout:60000});
   const page=await desktop.firstWindow({timeout:60000});
   console.log('Packaged desktop window created');
+  page.on('response',async response=>{
+    if(new URL(response.url()).pathname!=='/api/desktop-layout'||response.ok())return;
+    const message=await response.text().catch(error=>error.message);
+    console.error('Desktop layout request failed:',response.request().method(),response.status(),message);
+  });
   await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html/, {timeout:30000});
   try{await page.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:30000});}
   catch(error){
@@ -221,6 +226,12 @@ try{
     dialog.showErrorBox=globalThis.arachneSaveError;
   });
   console.log('PASS native ZIP archive hash, Unicode download destination and external edit recovery');
+  const closeStatus=await page.evaluate(async()=>({
+    state:(await window.arachneNativeHost.prepareToCloseAsync()).state,
+    layoutFailure:document.querySelector('.area-layout-save:not([hidden]) output')?.textContent,
+    projectStatus:document.getElementById('project-save-state')?.title
+  }));
+  assert.equal(closeStatus.state,'ready',JSON.stringify(closeStatus));
   // A job submitted from a different project is invisible to the open
   // workbench. The native close guard must still check the shared service.
   const other=await read('/api/projects/'+seedId);
