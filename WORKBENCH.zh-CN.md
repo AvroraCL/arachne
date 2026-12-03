@@ -190,7 +190,9 @@ npm run seed:demo
 npm start
 ```
 
-导入自有 GLB 时可跳过 `npm run seed:demo`。打开 [本机工作台](http://127.0.0.1:8766/)。端口可通过 `npm start -- --port 8770` 修改。该命令使用已构建的 Rust 工具生成并登记原创示例 GLB，包含作者制作的原 UV。首次涂装时工作台会在工程数据目录内建立投影缓存。工程默认保存在 `workbench/console/data`。再次运行生成器会复用通过校验的示例，保留已保存的工程。
+如果更新源码后提示 Rust 工作台工具版本不匹配，重新运行上面的 Cargo 构建命令，再启动工作台。
+
+导入自有 GLB 时可跳过 `npm run seed:demo`。该命令使用已构建的 Rust 工具生成并登记带原 UV 的示例 GLB，重复运行会复用通过校验的示例并保留已保存的工程。启动后打开 [本机工作台](http://127.0.0.1:8766/)。如需换端口，可运行 `npm start -- --port 8770`。工程默认保存在 `workbench/console/data`，首次涂装时工作台会在该数据目录内建立投影缓存。
 
 从源码正式出图前运行 `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`。桌面包内置所需运行时。模型和映射已登记的工程可编辑、合成 4K 贴图和导出工程 ZIP。「文件 → 导出」可生成当前修订的 4K 预览。确认后选择「导出交付 ZIP」，包内包括自包含的 `model.glb`、`materials.json`、独立的八张 4K PBR 贴图、路径追踪 PNG（可选同时保存浮点 EXR）、可编辑工程和 SHA-256 校验报告。GLB 写入工程的建模修改并保留原 UV；高度通道保存在独立贴图中。也可以单独导出 GLB 或「工程与贴图」ZIP。
 

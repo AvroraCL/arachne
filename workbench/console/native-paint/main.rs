@@ -347,16 +347,16 @@ fn main() -> ExitCode {
             model_build_request::run(Path::new(data), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),
         [command, folder] if command == "project-storage" =>
             arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
-        [command, data, pid, url] if command == "claim-service-profile" => {
+        [command, data, pid, url, api] if command == "claim-service-profile" => {
             match pid.to_str().and_then(|pid| pid.parse().ok()).zip(url.to_str()) {
-                Some((pid, url)) => service_lock::claim(Path::new(data), pid, url),
+                Some((pid, url)) => service_lock::claim(Path::new(data), pid, url, api),
                 None => Err("控制台进程或地址无效".into()),
             }
         }
         _ => Err(concat!("用法：arachne-paint-tools pack-workbench-project|paint-glb|model-glb|prepare-archive-restore ZIP STAGING PROJECTS、install-archive-registration DATA STAGING、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
+            "material-images|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL API").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

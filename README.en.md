@@ -73,6 +73,8 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
+If the workbench reports an incompatible Rust tool after a source update, rebuild it using the Cargo command on Mac or rerun the setup command on Windows.
+
 Open the [local workbench](http://127.0.0.1:8766/) and choose the demo or import your own GLB. The default project directory is `workbench/console/data`. For final renders from a source checkout, install the render browser with `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
 
 ## Desktop builds

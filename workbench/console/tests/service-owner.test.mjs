@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync,readFileSync} from 'node:fs';
 import fs from 'node:fs/promises';
@@ -46,6 +46,11 @@ test('one service owns a profile and forced exit releases the OS lock',{
     // A previous launcher may only have a PID record, without an OS lock.
     const legacy={pid:process.pid,url:'http://127.0.0.1:18920'};
     await fs.writeFile(file,JSON.stringify(legacy));
+    const incompatible=spawnSync(paintToolsPath(),['claim-service-profile',data,
+      String(process.pid),legacy.url,'0'],{encoding:'utf8',windowsHide:true});
+    assert.equal(incompatible.status,1);
+    assert.match(incompatible.stderr,/Rust 工作台工具与当前版本不匹配/);
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),legacy);
     const blocked=start(data,18920);children.push(blocked);
     assert.equal(await blocked.ready(),false);
     assert.match(blocked.error(),/已有控制台使用该数据目录/);

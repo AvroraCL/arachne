@@ -4,12 +4,15 @@ use crate::local_workbench::write_json;
 use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
+    ffi::OsStr,
     fs::{self, File, TryLockError},
     io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+// Keep the workbench's service-owner.mjs in sync with this CLI version.
+const WORKBENCH_API: &str = "1";
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Owner {
@@ -108,7 +111,15 @@ impl Drop for Claim {
     }
 }
 
-pub(crate) fn claim(data: &Path, pid: u32, url: &str) -> Result<()> {
+pub(crate) fn claim(data: &Path, pid: u32, url: &str, api: &OsStr) -> Result<()> {
+    if api != WORKBENCH_API {
+        return Err("Rust 工作台工具与当前版本不匹配".into());
+    }
+    {
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "workbench-api {WORKBENCH_API}")?;
+        stdout.flush()?;
+    }
     if pid <= 1 || !port_is_valid(url) {
         return Err("控制台进程或地址无效".into());
     }
