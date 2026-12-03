@@ -389,19 +389,20 @@ export function paintBakeFingerprint(doc,binding=paintBinding(doc)){
   return processPaintFingerprint({kind:'bake',worker:surfaceWorkerFingerprint(),binding,paint:doc.paint});
 }
 export function materialFingerprint(doc){
-  return compiledMaterialFingerprint(doc,compilePaintMaterials(doc.paint));
+  const compiled=compilePaintMaterials(doc.paint);
+  return compiledMaterialFingerprint(compiled,materialImageSources(doc.paint.imageDocuments,compiled.bindings));
 }
-function compiledMaterialFingerprint(doc,{materialPlan:output,fillMaterialPlans:fills,bindings}){
-  const imageDocuments=bindings.length?materialImageSources(doc.paint.imageDocuments,bindings):undefined;
-  return processPaintFingerprint({kind:'material',output,fills,bindings,imageDocuments});
+function compiledMaterialFingerprint({materialPlan:output,fillMaterialPlans:fills,bindings},imageDocuments){
+  return processPaintFingerprint({kind:'material',output,fills,bindings,imageDocuments:bindings.length?imageDocuments:undefined});
 }
 const materialAssetPaths=doc=>Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]));
 export function paintInput(doc,binding=paintBinding(doc)){
-  const {textureSets,...paint}=doc.paint;
+  const {textureSets,imageDocuments,...paint}=doc.paint;
   const compiled=compilePaintMaterials(paint),model=modelFingerprint(doc);
+  const sources=materialImageSources(imageDocuments,compiled.bindings);
   return {activeChannels:compiled.activeChannels,fillMaterialPlans:compiled.fillMaterialPlans,materialPlan:compiled.materialPlan,
-    materialFingerprint:compiledMaterialFingerprint(doc,compiled),source:doc.source,
-    paint:{...paint,...(paint.imageDocuments?{imageDocuments:imageCompositionDocuments(paint.imageDocuments)}:{})},
+    materialFingerprint:compiledMaterialFingerprint(compiled,sources),source:doc.source,
+    paint:{...paint,...(imageDocuments?{imageDocuments:imageCompositionDocuments(sources)}:{})},
     revision:doc.revision,bindingFingerprint:binding,
     ...(model?{modelFingerprint:model}:{}),assets:materialAssetPaths(doc)};
 }
