@@ -836,9 +836,9 @@ export function registerAreaEditors(registry,bridge){
     const closeSets=mountTextureSets(inner,bridge);
     return {...panel,dispose(){closeSets();unsubscribe();panel.dispose?.();}};
   }));
-  registry.register('imageLayers',ctx=>createImagePanel('layers',{...ctx,busy:bridge.busy,openImageText:bridge.openImageText,
+  registry.register('imageLayers',ctx=>createImagePanel('layers',{...ctx,busy:bridge.imagePanelBusy,openImageText:bridge.openImageText,
     imageAdjustment:bridge.imageAdjustment,imageSelection:bridge.imageSelection,sampleLayerSelection:bridge.sampleLayerSelection}));
-  registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
+  registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,busy:bridge.imagePanelBusy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
   registry.register('library',ctx=>legacy('library',ctx)||createLibraryEditor(ctx,bridge));
   registry.register('scene',ctx=>createSceneEditor(ctx));
   registry.register('renderResult',ctx=>createRenderResultEditor(ctx,bridge.renderResults));

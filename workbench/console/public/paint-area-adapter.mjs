@@ -135,7 +135,7 @@ export function setupPaintAreas(hooks){
         visibleEditors.find(editor=>editor.kind==='viewport'&&editor.isReady());
       return view?.viewport.sourceMaterial(target)||null;
     },
-    saveStateChanged:hooks.saveStateChanged,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
+    saveStateChanged:hooks.saveStateChanged,imagePanelBusy:hooks.imagePanelBusy,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
     openMaterial(layerId){
       if(layerId==null){switchWorkspace('material');return;}
       if(areas.switchWorkspace('material'))project.selectLayer(layerId);
@@ -352,9 +352,10 @@ export function setupPaintAreas(hooks){
     retainMaterialForRenderEdit(id,from,to){renderEdit={id,from,to};},
     materialDraftContext:()=>materialVisible?previewContext(inspection):null,
     acceptExternalDraft:operation=>project.acceptExternalDraft(operation),draftPreview:operation=>activePreview().update(operation),
-    busyChanged(){
+    busyChanged(domain){
       for(const editor of areas.editors()){
-        if(['shader','layers','imageLayers','imageProperties'].includes(editor.kind))editor.sync?.();
+        if(['imageLayers','imageProperties'].includes(editor.kind)||
+           domain!=='image'&&['shader','layers'].includes(editor.kind))editor.sync?.();
       }
     },
     resourceChanged(options){if(applying)return;const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null,undefined,options);},

@@ -293,10 +293,27 @@ try{
   await radius.dblclick();
   const entry=radius.getByRole('spinbutton',{name:'输入数值'});
   await entry.fill('180');await entry.press('Enter');
-  await brush(page,canvas(),[.37,.5],[.63,.5]);
-  const drawn=await until(async()=>{const doc=await readDoc();return layer(doc,baseId).strokes?.length===1&&doc;},'保存颜色笔触');
-  assert.ok(layer(drawn,baseId).strokes[0].stamps.length>1);
-  await panel().getByRole('button',{name:'添加蒙版',exact:true}).click();
+  const addMask=panel().getByRole('button',{name:'添加蒙版',exact:true});
+  let releaseColorStroke;
+  const colorStrokeGate=new Promise(resolve=>{releaseColorStroke=resolve;});
+  const holdColorStroke=async intercepted=>{
+    const response=await intercepted.fetch();
+    await colorStrokeGate;
+    await intercepted.fulfill({response});
+  };
+  await page.route(commandUrl,holdColorStroke);
+  try{
+    await brush(page,canvas(),[.37,.5],[.63,.5]);
+    const drawn=await until(async()=>{const doc=await readDoc();return layer(doc,baseId).strokes?.length===1&&doc;},'保存颜色笔触');
+    assert.ok(layer(drawn,baseId).strokes[0].stamps.length>1);
+    assert.equal(await addMask.isDisabled(),true);
+    assert.equal(await select(baseId).isEnabled(),true);
+  }finally{
+    releaseColorStroke();
+    await page.unrouteAll({behavior:'wait'});
+  }
+  await until(()=>addMask.isEnabled(),'界面确认笔触后可添加蒙版');
+  await addMask.click();
   await row(baseId).getByRole('button',{name:/选择蒙版/}).and(panel().locator('[aria-pressed=true]')).waitFor();
   await canvas().focus();await page.keyboard.press('d');
   await brush(page,canvas(),[.50,.46],[.50,.54]);
