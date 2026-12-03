@@ -1,8 +1,7 @@
 //! Read validated project files and extract their directory listing.
 
-use crate::history::parse_revision;
 use crate::transaction::{
-    birthtime, directory_names, ignore_missing_error, open_working_project, publish_formal_project,
+    birthtime, directory_names, ignore_missing_error, open_working_project, parse_project_revision, publish_formal_project,
     recover, remove_file, take_host_error, valid_project_id, Failure, HostReader, DRAFT, PROJECT,
 };
 use crate::workspace_paths::Layout;
@@ -172,7 +171,7 @@ pub(crate) fn read_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
         Err(error) if error.is_io() => return Err(Failure::Host),
         Err(_) => return Opened::Error("document").encode(),
     };
-    let Some(revision) = parse_revision(header.revision.get()) else {
+    let Some(revision) = parse_project_revision(header.revision.get()) else {
         return Opened::Error("document").encode();
     };
     if header.id != id || revision > 9_007_199_254_740_991 {
@@ -208,7 +207,7 @@ pub(crate) fn save_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
     if field("workflowType").and_then(|raw| serde_json::from_str::<String>(raw).ok()).as_deref() != Some("pbr_paint") {
         return Opened::Error("workflow").encode();
     }
-    let Some(revision) = field("revision").and_then(parse_revision) else {
+    let Some(revision) = field("revision").and_then(parse_project_revision) else {
         return Opened::Error("document").encode();
     };
     if expected != Some(revision) {

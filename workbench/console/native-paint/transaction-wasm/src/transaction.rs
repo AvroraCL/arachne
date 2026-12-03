@@ -186,6 +186,15 @@ pub(crate) fn valid_project_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+pub(crate) fn parse_project_revision(raw: &str) -> Option<u64> {
+    // Older projects can store a whole revision as e.g. 3.0.
+    serde_json::from_str(raw).ok().or_else(|| {
+        let value: f64 = serde_json::from_str(raw).ok()?;
+        (value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value))
+            .then_some(value as u64)
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn publish_new(stage: &[u8], project: &[u8]) -> Result<bool, Failure> {
     #[derive(Deserialize)]

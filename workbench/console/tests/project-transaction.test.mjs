@@ -9,7 +9,7 @@ import {crc32,deflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {callProjectStorage,checkProjectPngSnapshot,listProjectRecords,publishProjectPreparedAssets,
   publishProjectFont,validProjectFont,publishNewProject,recoverProjectTransaction,
-  readProjectRecord,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+  readProjectRecord,readProjectRecordBytes,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const before={id:'p',revision:3,paint:{layers:[]}};
 const after={id:'p',revision:4,paint:{layers:[{id:'stroke'}]}};
@@ -158,12 +158,14 @@ test('opening a project recovers its revision and resolves the original asset pa
   fs.writeFileSync(path.join(project,'project.json'),JSON.stringify(bytes));
   interruptedSave(project,{...bytes,revision:4},{historyMoved:true});
   assert.equal(readProjectRevision(projects,'p',layout),4);
-  assert.deepEqual(readProjectRecord(projects,'p',layout),{
+  const expected={
     ...bytes,revision:4,source:{...bytes.source,reviewSource:path.join(dir,'models','原模型.glb')},
-  });
+  };
+  assert.deepEqual(readProjectRecord(projects,'p',layout),expected);
+  assert.deepEqual(JSON.parse(readProjectRecordBytes(projects,'p',layout)),expected);
   const file=path.join(project,'project.json');
   const pending=path.join(project,'.save-pending.json');
-  for(const read of [readProjectRecord,readProjectRevision]){
+  for(const read of [readProjectRecord,readProjectRecordBytes,readProjectRevision]){
     assert.throws(()=>read(projects,'missing',layout),{status:404,code:'ENOENT'});
     assert.throws(()=>read(projects,'../p',layout),/工程 ID 无效/);
     fs.writeFileSync(pending,'{"files":');

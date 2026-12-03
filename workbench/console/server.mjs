@@ -22,7 +22,7 @@ import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 const compressLive=promisify(gzip);
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
-import {ROOT,DATA,list,read,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
+import {ROOT,DATA,list,read,readProjectBytes,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
@@ -57,8 +57,7 @@ function sendPaintSnapshot(req,res,id,url){
     clientTag:req.headers["if-none-match"],progressDelta:url.searchParams.get("jobProgress")==="1"};
   let response=projectSnapshot(request);
   if(response.readDocument!==undefined){
-    const document=response.readDocument?read(id):null;
-    response=snapshotWithJobs(request,document);
+    response=snapshotWithJobs(request,response.readDocument?readProjectBytes(id):undefined);
   }
   const headers={"Cache-Control":"no-store"};
   if(response.etag)headers.ETag=response.etag;
@@ -281,6 +280,11 @@ const server=http.createServer(async(req,res)=>{
       else send(res,405,{error:'方法不支持'});return;
     }
     const id=parts[2],action=parts[3],operation=parts[4];
+    if(req.method==='GET'&&parts.length===3){
+      const document=readProjectBytes(id);
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      res.end(document);return;
+    }
     if(req.method==='GET'&&action==='paint'&&parts.length===4){sendPaintSnapshot(req,res,id,url);return;}
     // A POST may wait for its body while another request edits this project.
     // Read the revision once the body is available.
@@ -294,7 +298,6 @@ const server=http.createServer(async(req,res)=>{
     }
     const version=paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=read(id);
-    if(parts.length===3&&req.method==='GET'){send(res,200,doc);return;}
     if(action==='paint'&&doc.workflowType===PAINT){
       if(req.method==='GET'&&operation==='guide'&&parts.length===6&&['silhouette','receiver','protected'].includes(parts[5])){
         const source=doc.source.format==='glb'?(await prepareModelGeometry({...doc,modeling:undefined},{frozen:true})).source:doc.source;

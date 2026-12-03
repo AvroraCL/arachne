@@ -4,7 +4,7 @@ use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
-    open_working_project, recover, replace, save, sync_write, take_host_error, Failure, HostReader,
+    open_working_project, parse_project_revision, recover, replace, save, sync_write, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
@@ -298,16 +298,7 @@ fn history_error(message: impl Serialize) -> Option<Vec<u8>> {
 }
 
 fn revision(document: &Document<'_>) -> Option<u64> {
-    parse_revision(document.get("revision")?.get())
-}
-
-pub(crate) fn parse_revision(raw: &str) -> Option<u64> {
-    // Legacy projects can serialize whole revisions as e.g. 3.0.
-    serde_json::from_str(raw).ok().or_else(|| {
-        let value: f64 = serde_json::from_str(raw).ok()?;
-        (value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value))
-            .then_some(value as u64)
-    })
+    parse_project_revision(document.get("revision")?.get())
 }
 
 fn next_revision(current: &Document<'_>) -> Option<Box<RawValue>> {

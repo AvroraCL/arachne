@@ -1,6 +1,6 @@
 //! Plan and serve the conditional project snapshot endpoint.
 
-use crate::{file_hash::digest_hex, jobs::project_jobs, output};
+use crate::{file_hash::digest_hex, jobs::project_jobs, output, transaction::parse_project_revision};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
@@ -76,8 +76,9 @@ struct Request<'a> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Head {
-    revision: Option<u64>,
+struct Head<'a> {
+    #[serde(borrow)]
+    revision: Option<&'a RawValue>,
     workflow_type: Option<String>,
 }
 
@@ -130,6 +131,10 @@ impl Snapshots {
             .map(|raw| serde_json::from_str::<Head>(raw.get()))
             .transpose()
             .ok()?;
+        let revision = match head.as_ref().and_then(|head| head.revision) {
+            Some(raw) => Some(parse_project_revision(raw.get())?),
+            None => None,
+        };
         if head
             .as_ref()
             .is_some_and(|head| head.workflow_type.as_deref() != Some("pbr_paint"))
@@ -152,8 +157,7 @@ impl Snapshots {
                 ),
             );
         };
-        let revision = head
-            .and_then(|head| head.revision)
+        let revision = revision
             .map(|revision| revision.to_string())
             .or_else(|| cached.map(|entry| entry.revision.clone()))?;
         let etag = format!(

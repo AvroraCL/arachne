@@ -249,6 +249,9 @@ test('project snapshots only reread jobs for the project that changed',t=>{
   }
   const body={document:{workflowType:'pbr_paint',revision:2},jobIds:[job.id]};
   assert.equal(projectSnapshot(request).readDocument,true);
+  const legacy=Buffer.from('{"workflowType":"pbr_paint","revision":2.0,"name":"旧工程"}');
+  const changed=projectSnapshot({...request,known:'1',jobIds:[job.id]},localFolder,legacy);
+  assert.deepEqual(JSON.parse(changed.body),{document:JSON.parse(legacy),jobs:[job]});
   const first=projectSnapshot({...request,...body},localFolder);
   const remoteFirst=projectSnapshot({...foreign,...body},remoteFolder);
   assert.match(first.etag,/^"[0-9a-f]{64}"$/);

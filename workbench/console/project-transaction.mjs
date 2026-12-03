@@ -95,8 +95,10 @@ export function createDetailPreviewReceipt({minBytes,maxBytes}){
     }
   };
 }
-export function projectSnapshot(request,folder){
-  const input=Buffer.from(JSON.stringify(request));
+export function projectSnapshot(request,folder,documentBytes){
+  const fields=JSON.stringify(request);
+  const input=documentBytes?
+    [Buffer.from(fields.slice(0,-1)+',"document":'),documentBytes,Buffer.from('}')]:Buffer.from(fields);
   const consume=bytes=>{
     const end=4+Buffer.from(bytes.buffer,bytes.byteOffset,4).readUInt32BE(0);
     const head=JSON.parse(Buffer.from(bytes.subarray(4,end)).toString('utf8'));
@@ -232,10 +234,16 @@ export function callProjectFileKernel(folder,entry,operation,input,consume){
   }finally{active=null;}
 }
 
-function runStorage(args,input){
+const projectRecordPrefix=Buffer.from('[{"document":');
+
+function runStorage(args,input,rawDocument=false){
   const output=execFileSync(paintToolsExecutable(),args,{
-    input,encoding:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
+    input,encoding:rawDocument?undefined:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
   });
+  // Native storage returns one entry containing the resolved document. Keep
+  // that JSON as bytes when it is only being sent to the browser.
+  if(rawDocument&&output.subarray(0,projectRecordPrefix.length).equals(projectRecordPrefix))
+    return output.subarray(projectRecordPrefix.length,-2);
   const reply=JSON.parse(output);
   if(Array.isArray(reply))return reply[0];
   if(reply.code==='EINVALIDPROJECTTRANSACTION')throw invalidProjectTransaction();
@@ -266,8 +274,9 @@ export const publishProjectFont=(folder,descriptor)=>callProjectStorage(folder,'
 
 export const listProjectRecords=(folder,includeSource=false)=>callProjectStorage(folder,'catalog',includeSource);
 
-function readProjectValue(folder,id,layout,action,key){
-  const result=callProjectStorage(folder,action,[id,layout]);
+function readProjectValue(folder,id,layout,action,key,rawDocument=false){
+  const result=runStorage(['project-storage',folder],JSON.stringify([action,[id,layout]]),rawDocument);
+  if(rawDocument&&Buffer.isBuffer(result))return result;
   if(result&&Object.hasOwn(result,key))return result[key];
   switch(result?.error){
     case 'id': throw Error('工程 ID 无效');
@@ -280,6 +289,7 @@ function readProjectValue(folder,id,layout,action,key){
 }
 
 export const readProjectRecord=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document');
+export const readProjectRecordBytes=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document',true);
 export const readProjectRevision=(folder,id,layout)=>readProjectValue(folder,id,layout,'revision','revision').value;
 
 export const recoverProjectTransaction=folder=>
