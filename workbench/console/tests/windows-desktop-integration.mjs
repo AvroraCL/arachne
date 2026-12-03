@@ -270,39 +270,48 @@ try{
     return Object.values(doc.paint.imageDocuments??{}).length&&doc;
   },'native clipboard test document');
   const imageId=Object.keys(drawing.paint.imageDocuments)[0];
+  const clipboardCanvas=editor.getByLabel('图像文档画布');
+  await clipboardCanvas.waitFor({state:'visible'});
   await desktop.evaluate(({BrowserWindow})=>{
     const win=BrowserWindow.getAllWindows()[0];
     win.show();win.focus();win.webContents.focus();
   });
-  await editor.getByLabel('图像文档画布').focus();
-  await desktop.evaluate(async({BrowserWindow,clipboard,Menu,nativeImage,ClipboardItem},encoded)=>{
+  await clipboardCanvas.focus();
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='图像文档画布'&&document.hasFocus());
+  await desktop.evaluate(({clipboard})=>clipboard.clear());
+  assert.equal(await page.evaluate(()=>window.arachneDesktop.readImageClipboard()),null);
+  await desktop.evaluate(async({clipboard,ClipboardItem},encoded)=>{
     const png=Buffer.from(encoded,'base64');
-    if(ClipboardItem)await clipboard.write([new ClipboardItem({'image/png':new Blob([png],{type:'image/png'})})]);
-    else clipboard.writeImage(nativeImage.createFromBuffer(png));
+    await clipboard.write([new ClipboardItem({'image/png':new Blob([png],{type:'image/png'})})]);
+  },bytes.toString('base64'));
+  const clipboardSize=await page.evaluate(async()=>{
+    const png=await window.arachneDesktop.readImageClipboard();
+    if(!png)return null;
+    const header=new DataView(png);
+    return {width:header.getUint32(16),height:header.getUint32(20)};
+  });
+  assert.deepEqual(clipboardSize,{width:256,height:192},'The focused renderer must receive the system clipboard image');
+  await desktop.evaluate(({BrowserWindow,Menu})=>{
     const item=Menu.getApplicationMenu().items.find(group=>group.label==='编辑').submenu.items.find(item=>item.label==='粘贴');
     item.click(item,BrowserWindow.getAllWindows()[0],{});
-  },bytes.toString('base64'));
+  });
   const pasted=await waitFor(async()=>{
     const doc=await read('/api/projects/'+id),layer=doc.paint.imageDocuments[imageId].layers.find(layer=>layer.kind==='image');
     return layer&&{doc,layer};
   },'Windows image clipboard');
   assert.equal(pasted.doc.paint.assets[pasted.layer.asset].width,256);
   assert.equal(pasted.doc.paint.assets[pasted.layer.asset].height,192);
-  const clipboardCanvas=editor.getByLabel('图像文档画布');
   await desktop.evaluate(({clipboard})=>clipboard.clear());
   await clipboardCanvas.focus();
   await desktop.evaluate(({BrowserWindow,Menu})=>{
     const item=Menu.getApplicationMenu().items.find(group=>group.label==='编辑').submenu.items.find(item=>item.label==='复制');
     item.click(item,BrowserWindow.getAllWindows()[0],{});
   });
-  const clipboardImageSize=()=>desktop.evaluate(async({clipboard,nativeImage,ClipboardItem})=>{
-    let image;
-    if(ClipboardItem){
-      const png=(await clipboard.read()).find(item=>item.types.includes('image/png'));
-      if(!png)return null;
-      const blob=await png.getType('image/png');
-      image=nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()));
-    }else image=clipboard.readImage();
+  const clipboardImageSize=()=>desktop.evaluate(async({clipboard,nativeImage})=>{
+    const png=(await clipboard.read()).find(item=>item.types.includes('image/png'));
+    if(!png)return null;
+    const blob=await png.getType('image/png');
+    const image=nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()));
     return image.isEmpty()?null:image.getSize();
   });
   const copiedSize=await waitFor(clipboardImageSize,'copying the document to the Windows clipboard');

@@ -243,29 +243,17 @@ async function start(){
        ![png.readUInt32BE(16),png.readUInt32BE(20)].every(side=>side>0&&side<=4096))return false;
     const image=nativeImage.createFromBuffer(png);
     if(image.isEmpty())return false;
-    if(ClipboardItem)await clipboard.write([new ClipboardItem({'image/png':new Blob([png],{type:'image/png'})})]);
-    else clipboard.writeImage(image);
+    await clipboard.write([new ClipboardItem({'image/png':new Blob([png],{type:'image/png'})})]);
     return true;
   });
   ipcMain.handle('arachne:read-clipboard-image',async event=>{
     if(!trustedClipboard(event)||!win.isFocused())return null;
-    let png;
-    if(ClipboardItem){
-      const item=(await clipboard.read()).find(item=>item.types.includes('image/png'));
-      if(item){
-        const blob=await item.getType('image/png');
-        if(blob.size>clipboardImageLimit)throw Error('剪贴板图片超过 24 MiB');
-        png=await blob.arrayBuffer();
-      }
-    }
-    if(!png){
-      const image=clipboard.readImage();
-      if(image.isEmpty())return null;
-      if(Object.values(image.getSize()).some(side=>side>8192))throw Error('剪贴板图片边长超过 8192 像素');
-      png=new Uint8Array(image.toPNG()).buffer;
-    }
-    if(png.byteLength>clipboardImageLimit)throw Error('剪贴板图片超过 24 MiB');
-    return png;
+    const item=(await clipboard.read()).find(item=>item.types.includes('image/png'));
+    if(!item)return null;
+    const blob=await item.getType('image/png');
+    if(blob.size>clipboardImageLimit)throw Error('剪贴板图片超过 24 MiB');
+    const png=await blob.arrayBuffer();
+    return !win.isDestroyed()&&trustedClipboard(event)&&win.isFocused()?png:null;
   });
   buildMenus();
   win.once('ready-to-show',()=>{if(maximized)win.maximize();focus();});
