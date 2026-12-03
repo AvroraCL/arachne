@@ -271,8 +271,9 @@ test('history retains canvas and mask labels, legacy text, and project content a
   const folder=testFolder(t);
   const name='测试标题\ud83d',layerName='透明层';
   const layer={id:'layer',kind:'pixel',name:layerName,maskEnabled:true,maskStrokes:[]};
+  const ink={id:'ink',kind:'pixel',name:'笔触',strokes:[{uv:true,rect:[.1,.2,.3,.4],color:'#283852'}]};
   const before=project(0);
-  before.paint.imageDocuments={sign:{name,width:2048,height:512,layers:[layer]}};
+  before.paint.imageDocuments={sign:{name,width:2048,height:512,layers:[layer,ink]}};
   before.updated='2026-11-30T00:00:00Z';
   before.strokeSaveReceipts={previous:true};
   const canvas=structuredClone(before);
@@ -280,6 +281,7 @@ test('history retains canvas and mask labels, legacy text, and project content a
   const document=canvas.paint.imageDocuments.sign;
   document.width=2304;
   document.frame=[1024,1792,2304,512];
+  document.layers[1].strokes[0]={color:'#283852',rect:[.1,.2,.3,.4],uv:true};
   publish(folder,canvas,appendProjectHistory(folder,before,canvas));
   assert.deepEqual(listProjectHistory(folder,canvas).undo[0],
     {steps:1,label:'修改画布边界',detail:name+' · 2304 × 512'});

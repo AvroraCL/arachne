@@ -106,6 +106,12 @@ fn differs(a: &Object<'_>, b: &Object<'_>, field: &str) -> bool {
     }
 }
 
+fn same_fields(a: &Object<'_>, b: &Object<'_>) -> bool {
+    a.len() == b.len() && a.iter().all(|(key, value)| {
+        b.get(key).is_some_and(|other| same_json(value.get(), other.get()))
+    })
+}
+
 fn truthy(value: &str) -> bool {
     match value.as_bytes().first() {
         Some(b'-' | b'0'..=b'9') => {
@@ -342,10 +348,20 @@ fn layer_records<'a>(value: Option<&&'a RawValue>) -> Result<Vec<Object<'a>>> {
         .collect()
 }
 
+fn indexed_image_layers<'a>(value: Option<&&'a RawValue>) -> Result<IndexMap<Vec<u16>, Object<'a>>> {
+    Ok(layer_records(value)?
+        .into_iter()
+        .map(|layer| {
+            let id = token(&layer, "id");
+            (units(id).unwrap_or_else(|| id.encode_utf16().collect()), layer)
+        })
+        .collect())
+}
+
 fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Result<Vec<Change>> {
     let mut result = Vec::new();
     for id in b.keys().chain(a.keys()).collect::<IndexSet<_>>() {
-        if !changed(a, b, id) {
+        if token(a, id) == token(b, id) {
             continue;
         }
         let previous = fields(a.get(id))?;
@@ -423,35 +439,20 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Res
                 ),
             );
         }
-        if changed(&previous, &image, "layers") {
-            let old = array(previous.get("layers"))?;
-            let next = array(image.get("layers"))?;
-            let indexed = |layers: &[&RawValue]| -> Result<IndexMap<Vec<u16>, usize>> {
-                layers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &raw)| {
-                        let id = token(&object(Some(raw))?, "id");
-                        Ok((units(id).unwrap_or_else(|| id.encode_utf16().collect()), i))
-                    })
-                    .collect()
-            };
-            let a = indexed(&old)?;
-            let b = indexed(&next)?;
+        if token(&previous, "layers") != token(&image, "layers") {
+            // Parse each layer once. Semantic equality is still checked per
+            // field so differences in legacy JSON spelling do not add edits.
+            let a = indexed_image_layers(previous.get("layers"))?;
+            let b = indexed_image_layers(image.get("layers"))?;
             let mut changed = false;
             for id in b.keys().chain(a.keys()).collect::<IndexSet<_>>() {
-                let left = a.get(id).map(|&i| old[i]);
-                let right = b.get(id).map(|&i| next[i]);
-                if left.zip(right).is_some_and(|(a, b)| same_json(a.get(), b.get())) {
+                let left = a.get(id);
+                let right = b.get(id);
+                if left.zip(right).is_some_and(|(a, b)| same_fields(a, b)) {
                     continue;
                 }
-                let left = left.map(|raw| object(Some(raw))).transpose()?;
-                let right = right.map(|raw| object(Some(raw))).transpose()?;
-                let layer = right
-                    .as_ref()
-                    .or(left.as_ref())
-                    .expect("one image layer exists");
-                let label = image_layer(left.as_ref(), right.as_ref(), catalog)?;
+                let layer = right.or(left).expect("one image layer exists");
+                let label = image_layer(left, right, catalog)?;
                 push(&label, detail([name, token(layer, "name")], " · "));
                 changed = true;
             }
@@ -504,11 +505,7 @@ fn graph_change(a: &Object<'_>, b: &Object<'_>) -> Result<&'static str> {
         node.shift_remove("x");
         node.shift_remove("y");
     }
-    let only_position = old.iter().zip(&next).all(|(a, b)| {
-        a.len() == b.len() && a.iter().all(|(key, value)| {
-            b.get(key).is_some_and(|other| same_json(value.get(), other.get()))
-        })
-    });
+    let only_position = old.iter().zip(&next).all(|(a, b)| same_fields(a, b));
     Ok(if only_position {
         "移动材质节点"
     } else {
@@ -572,7 +569,7 @@ pub(super) fn describe(
         }
     }
     let images = fields(b.get("imageDocuments"))?;
-    let changes = if changed(&a, &b, "imageDocuments") {
+    let changes = if token(&a, "imageDocuments") != token(&b, "imageDocuments") {
         image_documents(&fields(a.get("imageDocuments"))?, &images, catalog)?
     } else {
         Vec::new()
