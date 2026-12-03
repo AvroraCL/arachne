@@ -18,8 +18,7 @@ import {processRenderOutput,shouldReportRenderSample} from './uv-selection-geome
 async function loadModel(input){
   const gltf=await createViewportModelLoader().loadAsync('/input/model.glb');
   const root=gltf.scene;
-  const mainMaps=Object.fromEntries(input.channels.map(channel=>[channel,'/input/'+channel+'.png']));
-  const stacks=new Map([[input.material,mainMaps],...Object.entries(input.textureSets??{})]);
+  const stacks=new Map([[input.material,input.maps],...Object.entries(input.textureSets??{})]);
   const materials=new Map([...stacks.keys()].map(name=>[name,new Set()]));
   await applySurfaceMarks(root,input.sourceMaterials,id=>'/input/mark-'+id+'.png');
   root.traverse(node=>{
@@ -39,16 +38,20 @@ async function loadModel(input){
     await prepareMoveKernel();
     applyModelState(root,input.modeling);
   }
-  const loader=new THREE.TextureLoader();
+  const loader=new THREE.TextureLoader(),textures=new Map();
+  function loadTexture(channel,url){
+    if(!textures.has(url))textures.set(url,loader.loadAsync(url).then(texture=>{
+      texture.flipY=false;
+      texture.colorSpace=channelSpecs[channel].srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;
+      return texture;
+    }));
+    return textures.get(url);
+  }
   for(const [name,paths] of stacks){
     const targets=materials.get(name);
     if(!targets.size)throw Error('登记 GLB 中找不到工程涂装材质：'+name);
-    const maps=Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([channel,url])=>{
-      const texture=await loader.loadAsync(url);
-      texture.flipY=false;
-      texture.colorSpace=channelSpecs[channel].srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;
-      return [channel,texture];
-    })));
+    const maps=Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([channel,url])=>
+      [channel,await loadTexture(channel,url)])));
     for(const material of targets){
       if(maps.color){material.map=maps.color;material.color.set(0xffffff);}
       if(maps.metallic){material.metalnessMap=maps.metallic;material.metalness=1;}

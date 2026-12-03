@@ -6,10 +6,11 @@ import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {gunzipSync,gzipSync} from 'node:zlib';
+import {gunzipSync,gzipSync,inflateSync} from 'node:zlib';
 import {pythonExecutable} from './python-runtime.mjs';
 import {captureRenderPreset,restoreArchivedPaint,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
+import {processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
@@ -120,7 +121,10 @@ async function verifyTextureCommands(doc,route){
     const camera={projection:'perspective',eye:[0,0,3],target:[0,0,0],up:[0,1,0],fov:42,orthoHeight:2};
     const base={width:160,height:128,samples:2,transparent:true};
     const lighting={...renderLightingDefaults,lightStrength:.75};
-    await commands({op:'renderRegion',region:{enabled:true,crop:true,x0:.125,y0:.25,x1:.875,y1:.75}},
+    const flatNormal={op:'add',kind:'fill',patch:{channels:{color:false,metallic:false,roughness:false,normal:true},
+      values:{color:'#000000',metallic:0,roughness:.5,normal:'#8080ff'}}};
+    await commands(scoped('Shell',flatNormal),scoped('Latch',flatNormal),
+      {op:'renderRegion',region:{enabled:true,crop:true,x0:.125,y0:.25,x1:.875,y1:.75}},
       {op:'renderCamera',camera},{op:'renderBookmark',action:'add',id:'front',patch:{name:'  正面  ',camera,lighting,optics:'source'}},
       {op:'renderPreset',preset:captureRenderPreset(updateDeliveryOptions({},{...base,framing:'saved',bitDepth:16,pngSpace:'display-p3'}))});
     doc=await json(route);
@@ -142,8 +146,39 @@ async function verifyTextureCommands(doc,route){
       assert.deepEqual(render.camera,camera);
       assert.equal(render.samples,2);
       assert.equal(render.pngSha256,createHash('sha256').update(png).digest('hex'));
+      const bytesPerPixel=png[24]===16?8:4,scanline=120*bytesPerPixel+1;
+      const chunks=[];
+      for(let offset=8;offset<png.length;){
+        const size=png.readUInt32BE(offset);
+        if(png.toString('ascii',offset+4,offset+8)==='IDAT')chunks.push(png.subarray(offset+8,offset+8+size));
+        offset+=size+12;
+      }
+      const rows=inflateSync(Buffer.concat(chunks)),blue=bytesPerPixel/2,alpha=3*bytesPerPixel/4;
+      let redShell=0,blueLatch=0;
+      for(let y=20;y<44;y++){
+        const row=rows.subarray(y*scanline,(y+1)*scanline);
+        assert.equal(row[0],1); // Native render PNG uses the Sub filter.
+        for(let i=1+bytesPerPixel;i<row.length;i++)row[i]+=row[i-bytesPerPixel];
+        // Several hundred samples inside each panel avoid relying on an
+        // individual two-sample path through the preview's specular lighting.
+        for(let x=20;x<100;x++){
+          const i=1+x*bytesPerPixel;
+          if(row[i+alpha]<128)continue;
+          if(x<51&&row[i]>row[i+blue]+20)redShell++;
+          if(x>69&&row[i+blue]>row[i]+20)blueLatch++;
+        }
+      }
+      assert.ok(redShell>50&&blueLatch>50,`panel colors for ${output.fileFormat}: red ${redShell}, blue ${blueLatch}`);
       assert.equal(render.textureSets.Latch.color,job.textureSetBakes.Latch.report.files['f_16xl_BaseColor.png']);
+      assert.equal(render.textureSets.Latch.normal,render.textures.normal);
+      const plan=processMaterialDelivery({action:'render',report:job.paintReport,sets:{Latch:job.textureSetBakes.Latch.report}});
+      assert.equal(plan.textureSets.Latch.normal,plan.maps.normal);
+      const bakedSources=render.textureSampling.sources.filter(([w,h])=>w===4096&&h===4096);
+      assert.equal(bakedSources.length,Object.keys(plan.files).length);
+      const bindings=Object.keys(plan.maps).length+Object.keys(plan.textureSets.Latch).length;
+      assert.ok(bakedSources.length<bindings);
       if(output.fileFormat==='PNG'){
+        console.log('4K map bindings '+bindings+', distinct uploads '+bakedSources.length);
         assert.equal(render.pngSpace,'display-p3');
         assert.notEqual(png.indexOf(Buffer.from('display-p3')), -1);
       }else{
@@ -159,7 +194,7 @@ async function verifyTextureCommands(doc,route){
         assert.equal(render.exrSha256,createHash('sha256').update(exr).digest('hex'));
       }
     }
-    console.log('PASS cropped 16-bit Display P3 PNG from the project preset and ACEScg EXR from a saved bookmark');
+    console.log('PASS cropped 16-bit Display P3 PNG and ACEScg EXR with distinct slots and shared 4K textures');
   }
   const glbSmoke=process.argv.includes('--glb-smoke'),archiveSmoke=process.argv.includes('--archive-smoke');
   if(!glbSmoke&&!archiveSmoke)return;

@@ -1,6 +1,6 @@
 //! Resolve PBR channel URLs and fingerprints for both viewport consumers.
 
-use crate::file_hash::digest_hex;
+use crate::file_hash::{digest_hex, valid_sha256};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -98,7 +98,7 @@ type TextureSets = IndexMap<String, ChannelMap>;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RenderPlan {
-    pub(crate) channels: Vec<String>,
+    pub(crate) maps: ChannelMap,
     pub(crate) files: IndexMap<String, String>,
     pub(crate) texture_sets: TextureSets,
     pub(crate) texture_set_hashes: TextureSets,
@@ -125,10 +125,13 @@ fn render_stack(
         if !enabled {
             continue;
         }
-        let file = CATALOG.channels.get(channel).ok_or(INVALID)?.file.as_str();
-        let sha256 = report.files.get(file).ok_or(INVALID)?;
-        let url = format!("/input/{prefix}{channel}.png");
-        files.insert(url.clone(), format!("{prefix}{file}"));
+        let spec = CATALOG.channels.get(channel).ok_or(INVALID)?;
+        let sha256 = report.files.get(&spec.file).filter(|hash| valid_sha256(hash)).ok_or(INVALID)?;
+        // The input server accepts flat paths. Byte-identical maps may share
+        // a route only when the renderer interprets their samples alike.
+        let space = if spec.srgb { "srgb" } else { "linear" };
+        let url = format!("/input/texture-{space}-{sha256}.png");
+        files.entry(url.clone()).or_insert_with(|| format!("{prefix}{}", spec.file));
         urls.insert(channel.to_owned(), url);
         hashes.insert(channel.to_owned(), sha256.clone());
     }
@@ -140,8 +143,7 @@ pub(crate) fn render_material_plan(
     sets: &IndexMap<String, Report>,
 ) -> Result<RenderPlan, &'static str> {
     let mut files = IndexMap::new();
-    let (urls, textures) = render_stack(report, "", &mut files)?;
-    let channels = urls.into_keys().collect();
+    let (maps, textures) = render_stack(report, "", &mut files)?;
     let mut texture_sets = IndexMap::new();
     let mut texture_set_hashes = IndexMap::new();
     for (name, report) in sets {
@@ -150,7 +152,7 @@ pub(crate) fn render_material_plan(
         texture_set_hashes.insert(name.clone(), hashes);
     }
     Ok(RenderPlan {
-        channels,
+        maps,
         files,
         texture_sets,
         texture_set_hashes,

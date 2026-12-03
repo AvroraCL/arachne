@@ -69,7 +69,7 @@ struct Renderer {
     #[serde(skip_serializing_if = "Option::is_none")]
     modeling: Option<Value>,
     default_visibility: Value,
-    channels: Vec<String>,
+    maps: Channels,
     texture_sets: Sets,
 }
 
@@ -99,7 +99,7 @@ fn prepare(request: Request) -> Result<Prepared> {
         .map(|(name, bake)| (name, bake.report))
         .collect();
     let RenderPlan {
-        channels,
+        maps,
         files,
         texture_sets,
         texture_set_hashes,
@@ -134,7 +134,7 @@ fn prepare(request: Request) -> Result<Prepared> {
         source_materials: request.source_materials,
         modeling: request.modeling,
         default_visibility: request.default_visibility.unwrap_or_else(|| json!({})),
-        channels,
+        maps,
         texture_sets,
     };
     let proof = Proof {

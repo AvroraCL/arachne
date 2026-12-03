@@ -88,11 +88,16 @@ test('baked channel delivery keeps slot paths, hashes and destination-specific c
   const report={files:Object.fromEntries(Object.entries(names).map(([k,file])=>[file,createHash('sha256').update(k).digest('hex')]))};
   const slot='闩锁/A',directory='sets/'+createHash('sha256').update(slot).digest('hex');
   assert.equal(processMaterialDelivery({action:'directory',name:slot}),directory);
-  const secondary={...report,activeChannels:['height','color','alpha','ao']};
+  const secondary={files:{...report.files,[names.alpha]:report.files[names.color]},
+    activeChannels:['height','color','alpha','ao']};
   const plan=processMaterialDelivery({action:'render',report,sets:{[slot]:secondary}});
-  assert.deepEqual(plan.channels,['color','metallic','roughness']);
-  assert.deepEqual(plan.textureSets[slot],{color:'/input/'+directory+'/color.png',alpha:'/input/'+directory+'/alpha.png'});
-  assert.equal(plan.files[plan.textureSets[slot].color],directory+'/'+names.color);
+  assert.deepEqual(Object.keys(plan.maps),['color','metallic','roughness']);
+  const shared=report.files[names.color];
+  assert.deepEqual(plan.textureSets[slot],{color:'/input/texture-srgb-'+shared+'.png',alpha:'/input/texture-linear-'+shared+'.png'});
+  assert.equal(plan.textureSets[slot].color,plan.maps.color);
+  assert.equal(plan.files[plan.maps.color],names.color);
+  assert.equal(plan.files[plan.textureSets[slot].alpha],directory+'/'+names.alpha);
+  assert.equal(Object.keys(plan.files).length,4);
   assert.equal(plan.textureSetHashes[slot].color,report.files[names.color]);
   assert.equal(Object.hasOwn(plan.textureSetHashes[slot],'height'),false);
   const {maps,activeChannels}=processMaterialDelivery({action:'maps',report:secondary});
@@ -110,7 +115,8 @@ test('native render input preserves slot channel bindings and registered surface
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
   const coverage='a'.repeat(64),asset='标记覆盖.png',textureRoot=path.resolve('baked maps');
   const assetRoot=path.resolve('workbench assets'),model={file:path.resolve('panel.glb'),sha256:'b'.repeat(64),uvSha256:'c'.repeat(64)};
-  const bake={files:{'f_16xl_BaseColor.png':'paint','f_16xl_roughness.png':'rough','f_16xl_alpha.png':'alpha'},
+  const digest=value=>createHash('sha256').update(value).digest('hex');
+  const bake={files:{'f_16xl_BaseColor.png':digest('paint'),'f_16xl_roughness.png':digest('rough'),'f_16xl_alpha.png':digest('alpha')},
     activeChannels:['color','roughness'],materialFingerprint:'paint-fingerprint'};
   const sets={'闩锁/A':{...bake,activeChannels:['alpha']},'A 壳':{...bake,activeChannels:['color']}};
   const request={settings:{width:128,height:96,samples:2,camera,fileFormat:'PNG',bitDepth:8,transparent:true},
@@ -122,7 +128,7 @@ test('native render input preserves slot channel bindings and registered surface
     bake,textureSetBakes:Object.fromEntries(Object.entries(sets).map(([name,report])=>[name,{report}]))};
   const {renderer,files,scene,proof}=await preparePathTraceInput(request);
   const expected=processMaterialDelivery({action:'render',report:bake,sets});
-  assert.deepEqual(renderer.channels,expected.channels);
+  assert.deepEqual(renderer.maps,expected.maps);
   assert.deepEqual(Object.keys(renderer.textureSets),Object.keys(sets));
   assert.deepEqual(renderer.textureSets,expected.textureSets);
   assert.deepEqual(proof.textureSets,expected.textureSetHashes);
