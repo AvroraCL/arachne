@@ -111,7 +111,10 @@ fn prepare(request: Request) -> Result<Prepared> {
     } = render_material_plan(request.bake.as_ref().map_or(&empty, |bake| &bake.report), &sets)?;
     let mut files: IndexMap<_, _> = files
         .into_iter()
-        .map(|(url, file)| (url, request.texture_root.join(file)))
+        .map(|(url, file)| {
+            let relative: PathBuf = file.split('/').collect();
+            (url, request.texture_root.join(relative))
+        })
         .collect();
 
     for source in request.source_materials.iter().flat_map(|set| set.values()) {
