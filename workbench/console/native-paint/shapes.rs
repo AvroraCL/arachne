@@ -1,6 +1,8 @@
 //! Placement, coverage and premultiplied color for editable vector layers.
 
 use crate::composite::{composite, NORMAL};
+use crate::feather_mask::DrawingMask;
+use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::uv_selection::uv_pixel_bounds;
 
 #[repr(C)]
@@ -208,11 +210,13 @@ fn blend_rectangle_edge(
     v: f64,
     shape: &Shape,
     opacity: f32,
+    coverage: Option<&[f32]>,
 ) {
     for (offset, back) in target.iter_mut().enumerate() {
         let ink = shape.pixel(shape.u(first_col + offset), v);
         if ink[3] > 0.0 {
-            composite::<NORMAL>(back, &ink, opacity, false);
+            let weight = coverage.map_or(opacity, |weights| opacity * weights[offset]);
+            composite::<NORMAL>(back, &ink, weight, false);
         }
     }
 }
@@ -241,7 +245,7 @@ pub unsafe extern "C" fn arachne_composite_flat_rectangle_v1(
             std::slice::from_raw_parts_mut(target, shape.tile * shape.tile),
         )
     };
-    shape.composite_flat_rectangle(target, [row_start, row_end, col_start, col_end], opacity);
+    shape.composite_flat_rectangle(target, [row_start, row_end, col_start, col_end], opacity, None);
 }
 
 impl Shape {
@@ -250,11 +254,15 @@ impl Shape {
         target: &mut [[f32; 4]],
         [row_start, row_end, col_start, col_end]: [usize; 4],
         opacity: f32,
+        mask: Option<&DrawingMask>,
     ) -> bool {
         if !self.rectangle || !self.filled || self.radius != 0.0 || self.stroke_width < 0.0
             || self.cos != 1.0 || self.sin != 0.0
         {
             return false;
+        }
+        if row_start >= row_end || col_start >= col_end {
+            return true;
         }
         // Only skip pixels strictly inside the fill. The antialiased edge
         // and the full inset stroke still use the regular coverage kernel.
@@ -266,38 +274,45 @@ impl Shape {
             (left, right + 1)
         });
         let ink = [self.fill[0], self.fill[1], self.fill[2], 1.0];
-        for row in row_start..row_end {
-            let row_start = row * self.tile;
-            let target_row = &mut target[row_start..row_start + self.tile];
-            let v = self.v(row);
-            if let Some((left, right)) = interior {
-                if (v / self.scale_y).abs() - self.half_height <= full {
-                    blend_rectangle_edge(
-                        &mut target_row[col_start..left],
-                        col_start,
-                        v,
-                        self,
-                        opacity,
-                    );
-                    let span = &mut target_row[left..right];
-                    if opacity == 1.0 {
-                        span.fill(ink);
-                    } else {
-                        for back in span {
-                            composite::<NORMAL>(back, &ink, opacity, false);
-                        }
-                    }
-                    blend_rectangle_edge(&mut target_row[right..col_end], right, v, self, opacity);
-                    continue;
+        let width = col_end - col_start;
+        let rows = (DOCUMENT_TILE_PIXELS / width).max(1);
+        let mut weights = mask.map(|_| vec![0.0; rows.min(row_end - row_start) * width]);
+        for first in (row_start..row_end).step_by(rows) {
+            let end = (first + rows).min(row_end);
+            if let (Some(mask), Some(weights)) = (mask, weights.as_mut()) {
+                // All samples lie in the same raster as the live mask.
+                unsafe {
+                    mask.read(|i| ((first + i / width) * self.tile + col_start + i % width) as isize,
+                        &mut weights[..(end - first) * width]);
                 }
             }
-            blend_rectangle_edge(
-                &mut target_row[col_start..col_end],
-                col_start,
-                v,
-                self,
-                opacity,
-            );
+            for row in first..end {
+                let v = self.v(row);
+                let (left, right) = interior
+                    .filter(|_| (v / self.scale_y).abs() - self.half_height <= full)
+                    .unwrap_or((col_end, col_end));
+                let row_offset = row * self.tile;
+                let coverage = |start, end| weights.as_ref().map(|weights| {
+                    let offset = (row - first) * width;
+                    &weights[offset + start - col_start..offset + end - col_start]
+                });
+                blend_rectangle_edge(&mut target[row_offset + col_start..row_offset + left],
+                    col_start, v, self, opacity, coverage(col_start, left));
+                let span = &mut target[row_offset + left..row_offset + right];
+                if let Some(weights) = coverage(left, right) {
+                    for (back, &weight) in span.iter_mut().zip(weights) {
+                        composite::<NORMAL>(back, &ink, opacity * weight, false);
+                    }
+                } else if opacity == 1.0 {
+                    span.fill(ink);
+                } else {
+                    for back in span {
+                        composite::<NORMAL>(back, &ink, opacity, false);
+                    }
+                }
+                blend_rectangle_edge(&mut target[row_offset + right..row_offset + col_end],
+                    right, v, self, opacity, coverage(right, col_end));
+            }
         }
         true
     }
@@ -306,6 +321,48 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::composite::{draw_source, TileBlend};
+    use crate::feather_mask::{AuthoredMask, AuthoredMaskSource, DEFAULT_MASK_SPACE};
+    use crate::mask_replay::MaskPixels;
+
+    #[test]
+    fn masked_rectangle_spans_match_pixel_rasterization() {
+        let side = 448;
+        let grid = [side, 512, 29, 13];
+        let sources = [AuthoredMaskSource {
+            pixels: MaskPixels::rectangles(side, &[
+                ([70, 270, 14, 319], 0.54, 0.92),
+                ([182, 310, 248, 400], 0.82, 0.05),
+            ]),
+            grid,
+            space: DEFAULT_MASK_SPACE,
+            step: 0,
+        }];
+        let style = ShapeStyle {
+            dimensions: [369.0, 323.0],
+            radius: 0.0,
+            stroke_width: 5.25,
+            fill: [0.05, 0.3, 0.8],
+            stroke: [0.8, 0.01, 0.55],
+            filled: true,
+            rectangle: true,
+        };
+        let (shape, bounds) = Shape::prepare(grid, [0.46, 0.52, 0.9, 0.0, -0.98, 1.12], &style);
+        for feather in [0.0, 48.0] {
+            let authored = AuthoredMask {
+                grid, current: DEFAULT_MASK_SPACE, gradient: None, base: 0.18, density: 0.71,
+                feather, transformed: false, warps: Vec::new(),
+            };
+            authored.read(&sources, |mask| {
+                let mut expected = vec![[0.13, 0.26, 0.04, 0.65]; side * side];
+                let mut actual = expected.clone();
+                let options = TileBlend::drawing(0.82, NORMAL, false, None);
+                draw_source(&mut expected, shape.pixels(bounds), &options, mask, false, None);
+                assert!(shape.composite_flat_rectangle(&mut actual, bounds, 0.82, mask));
+                assert_eq!(actual, expected);
+            });
+        }
+    }
 
     #[test]
     fn rectangle_spans_match_pixel_rasterization() {
@@ -333,7 +390,7 @@ mod tests {
                         for (id, ink) in shape.pixels(bounds) {
                             composite::<NORMAL>(&mut expected[id], &ink, opacity, false);
                         }
-                        assert!(shape.composite_flat_rectangle(&mut filled, bounds, opacity));
+                        assert!(shape.composite_flat_rectangle(&mut filled, bounds, opacity, None));
                         assert_eq!(filled, expected);
                     }
                 }

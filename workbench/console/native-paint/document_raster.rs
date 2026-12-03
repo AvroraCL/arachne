@@ -1247,9 +1247,9 @@ impl Canvas<'_> {
                         |pixels| paint.draw(pixels.iter().copied()),
                     )?;
                 } else {
-                    let flat = !paint.store && !paint.target.is_empty() && paint.mask.is_none()
+                    let flat = !paint.store && !paint.target.is_empty()
                         && paint.gates.is_none() && paint.options.flat_fill_opacity().is_some_and(
-                            |opacity| shape.composite_flat_rectangle(paint.target, bounds, opacity),
+                            |opacity| shape.composite_flat_rectangle(paint.target, bounds, opacity, paint.mask),
                         );
                     if !flat {
                         for band in bands(paint.bounds(bounds, side)) {

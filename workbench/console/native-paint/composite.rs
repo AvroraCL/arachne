@@ -293,7 +293,8 @@ impl TileBlend {
     }
 
     pub(crate) fn flat_fill_opacity(&self) -> Option<f32> {
-        (self.mode == NORMAL && !self.clipped && self.sample < 0).then_some(self.opacity)
+        (self.mode == NORMAL && !self.clipped && self.sample < 0 && self.edge.is_null())
+            .then_some(self.opacity)
     }
 
     /// The tone and its UTF-8 color space are borrowed for the draw call.
