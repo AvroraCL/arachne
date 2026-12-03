@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {completedPathTraceTarget} from './path-trace-display.mjs';
+import {completedPathTraceTarget,setPathTraceDisplay} from './path-trace-display.mjs';
 import {linearSRGBToWorkingMatrix} from './image-display-rgb.mjs';
 import {projectTone} from './path-trace-lighting.mjs';
 import {pngScanlinePacker} from './image-move-kernel.mjs';
@@ -21,6 +21,8 @@ export async function downloadPngScanlines(renderer,engine,settings,region,appea
   const {strips}=processRenderOutput({action:'pngStrips',frame:[width,height],region});
   const quad=engine._quad,material=quad.material;
   const pack=await pngScanlinePacker();
+  setPathTraceDisplay(material,appearance);
+  material.opacity=1;
   material.uniforms.map.value=completedPathTraceTarget(engine).texture;
   material.uniforms.arachneLowByte={value:false};
   material.fragmentShader=processRenderOutput({action:'pngQuantize',fragment:material.fragmentShader,wide,transparent:!!transparent});

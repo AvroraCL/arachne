@@ -12,7 +12,7 @@ import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
-import {completedPathTraceTarget,drawPathTrace} from './path-trace-display.mjs';
+import {completedPathTraceTarget} from './path-trace-display.mjs';
 import {processRenderOutput,shouldReportRenderSample} from './uv-selection-geometry.mjs';
 
 function renderMaterialName(material){
@@ -141,15 +141,11 @@ export async function renderImage(input){
     renderer.setSize(settings.width,settings.height,false);
     const backend=await createPathTracingEngine(renderer);
     engine=backend.engine;
-    if(!exr)setPngOutputSpace(engine._quad.material,settings.pngSpace);
+    // This worker publishes progress and the final image. Skip presenting each tile to its canvas.
+    engine.renderToCanvas=false;
     engine.tiles.set(4,4);
     engine.bounces=Math.max(1,settings.maxBounces);
     engine.transmissiveBounces=settings.maxBounces;
-    const present=engine.renderToCanvasCallback;
-    engine.renderToCanvasCallback=(target,output,quad)=>{
-      quad.material.map=completedPathTraceTarget(engine).texture;
-      present(target,output,quad);
-    };
     const scene=new THREE.Scene(),{root,bounds}=await loadModel(input);
     scene.add(root);
     const center=bounds.getCenter(new THREE.Vector3());
@@ -165,7 +161,7 @@ export async function renderImage(input){
     engine.setScene(scene,camera);
     let sample=0,reported=0,reportedAt=0;
     while(sample<settings.samples){
-      drawPathTrace(engine,renderer,appearance);
+      engine.renderSample();
       const next=Math.floor(engine.samples),advanced=next>sample;
       if(advanced)sample=next;
       const now=performance.now();
@@ -177,6 +173,7 @@ export async function renderImage(input){
       if(gl.isContextLost())throw Error('路径追踪过程中图形设备连接中断');
     }
     if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
+    else setPngOutputSpace(engine._quad.material,settings.pngSpace);
     // Linear EXR data and its display-referred PNG use the same completed sample.
     await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance);
     return {camera:view,samples:sample,textureSampling:textureAtlas.report()};
