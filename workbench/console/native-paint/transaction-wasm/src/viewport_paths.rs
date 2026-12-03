@@ -23,6 +23,23 @@ fn file_exists(path: &str) -> bool {
     unsafe { exists(path.as_ptr(), path.len()) }
 }
 
+fn usable_legacy_cache(key: &str, source: &str) -> bool {
+    let folder = format!("viewport/{key}");
+    let check = || -> Option<()> {
+        let mut model = HostReader::open(&format!("{folder}/{MODEL}")).ok()??;
+        let mut header = [0; 20];
+        model.read_exact(&mut header).ok()?;
+        crate::glb_header::json_chunk_size(&header, Some(model.byte_len().ok()?))?;
+        let metadata = read_file(&format!("{folder}/{METADATA}")).ok()??;
+        crate::registered_viewport::check(&metadata, source).ok()?;
+        Some(())
+    };
+    let ready = check().is_some();
+    // One unreadable candidate must not hide a usable historical cache.
+    take_host_error();
+    ready
+}
+
 fn typed(windows: bool, path: &str) -> Utf8TypedPath<'_> {
     if windows {
         Utf8TypedPath::windows(path)
@@ -151,8 +168,11 @@ fn request(bytes: &[u8]) -> Result<Value, &'static str> {
             let mut entries = candidates.into_iter().map(|(dir, key)| {
                 let file = join(windows, &dir, MODEL);
                 let metadata_file = join(windows, &dir, METADATA);
-                let ready =
-                    (!native || for_topology) && file_exists(&metadata_file) && file_exists(&file);
+                let ready = if native {
+                    for_topology && file_exists(&metadata_file) && file_exists(&file)
+                } else {
+                    legacy_sha.as_deref().is_some_and(|source| usable_legacy_cache(&key, source))
+                };
                 (dir, key, file, metadata_file, ready)
             });
             let first = entries.next().ok_or(INVALID)?;

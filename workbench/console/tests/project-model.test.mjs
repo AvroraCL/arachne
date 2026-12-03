@@ -75,7 +75,7 @@ test('model cache verifies changed files again and refuses invalid reports',asyn
   const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-surface-'));
   t.after(()=>rm(folder,{recursive:true,force:true}));
   const sourceSha256='a'.repeat(64),fileSha256='b'.repeat(64);
-  const request={action:'read',windows:process.platform==='win32',folder,sourceSha256,legacyScene:false};
+  const request={action:'read',windows:process.platform==='win32',folder,sourceSha256};
   const inspect=()=>modelCacheCommand(folder,request);
   assert.equal(inspect(),null);
   await mkdir(path.join(folder,'cache'));
@@ -139,7 +139,7 @@ test('viewport reads coalesce per file version and stale failures cannot drop re
   assert.notEqual(begin([stamp,['2','16','20','21']]).lease,replacement.lease);
 });
 
-test('viewport paths preserve Windows filenames and select only complete legacy caches',async t=>{
+test('viewport paths preserve Windows filenames and skip unusable legacy caches',async t=>{
   const registeredSha='a'.repeat(64),projectId='demo',material='壳体 / 🚁';
   const windowsFolder=String.raw`D:\工作区\原 稿`;
   const native=planProjectViewport({operation:'location',windows:true,data:windowsFolder,projectId,
@@ -158,17 +158,32 @@ test('viewport paths preserve Windows filenames and select only complete legacy 
   t.after(()=>rm(data,{recursive:true,force:true}));
   const [current,historical]=legacyViewportCacheKeys(registeredSha,material);
   const folder=key=>path.join(data,'viewport',key);
-  const write=(key,name)=>writeFile(path.join(folder(key),name),'test');
+  const write=(key,name,bytes)=>writeFile(path.join(folder(key),name),bytes);
+  // A minimal GLB header and JSON/BIN chunk pair is enough for a path check.
+  const glb=Buffer.alloc(32);
+  glb.write('glTF',0);glb.writeUInt32LE(2,4);glb.writeUInt32LE(glb.length,8);
+  glb.writeUInt32LE(4,12);glb.write('JSON{}  ',16);glb.write('BIN\0',28);
+  const uv='b'.repeat(64);
+  const metadata=source=>JSON.stringify({source_sha256:source,uv_before:uv,uv_after:uv,uv_unchanged:true});
   await mkdir(folder(current),{recursive:true});
   await mkdir(folder(historical),{recursive:true});
-  await write(current,'metadata.json');
-  await Promise.all([write(historical,'metadata.json'),write(historical,'model.glb')]);
+  await write(current,'metadata.json',metadata(registeredSha));
+  await Promise.all([write(historical,'metadata.json',metadata(registeredSha)),write(historical,'model.glb',glb)]);
   const locate=bound=>planProjectViewport({operation:'location',windows:process.platform==='win32',data,projectId,
     reviewSource:path.join(data,'旧工程.blend'),registeredSha,legacySha:registeredSha,material,bound,native:false});
   assert.equal(locate().key,historical);
-  await write(current,'model.glb');
+  await write(current,'model.glb',glb);
   assert.equal(locate().key,current);
   assert.equal(locate(historical).key,historical);
+  await write(current,'metadata.json','{"source_sha256":');
+  assert.equal(locate().key,historical);
+  await write(current,'metadata.json',metadata('f'.repeat(64)));
+  assert.equal(locate().key,historical);
+  await write(current,'metadata.json',metadata(registeredSha));
+  await write(current,'model.glb',glb.subarray(0,20));
+  assert.equal(locate().key,historical);
+  await write(historical,'metadata.json','null');
+  assert.equal(locate().ready,false);
 });
 
 test('viewport state keeps baked revisions distinct and preserves topology rules',()=>{

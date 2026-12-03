@@ -32,7 +32,6 @@ enum Command {
         folder: String,
         fingerprint: Option<String>,
         source_sha256: String,
-        legacy_scene: bool,
     },
     Confirm {
         checks: Vec<Check>,
@@ -72,7 +71,6 @@ impl Cache {
         folder: &str,
         fingerprint: Option<&str>,
         source: &str,
-        legacy_scene: bool,
     ) -> Result<Vec<u8>, &'static str> {
         let Some(mut report) =
             HostReader::open("report.json").map_err(|_| "无法读取建模缓存报告")?
@@ -112,12 +110,9 @@ impl Cache {
         )
         .map_err(|_| BAD_FILE)?;
         let report: &RawValue = serde_json::from_slice(&bytes).map_err(|_| BAD_FILE)?;
-        let mut paths = json!({
+        let paths = json!({
             "cacheRun":join(windows,folder,"cache"),"bundle":join(windows,folder,"guides"),
         });
-        if legacy_scene {
-            paths["reviewSource"] = json!(join(windows, folder, "model.blend"));
-        }
         #[derive(Serialize)]
         struct Inspection<'a> {
             report: &'a RawValue,
@@ -142,13 +137,11 @@ impl Cache {
                 folder,
                 fingerprint,
                 source_sha256,
-                legacy_scene,
             } => self.inspect(
                 windows,
                 &folder,
                 fingerprint.as_deref(),
                 &source_sha256,
-                legacy_scene,
             ),
             Command::Build { key, event } => self
                 .builds

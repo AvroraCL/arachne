@@ -59,7 +59,7 @@ export async function modelGeometry(doc,{checkBuiltCache=false}={}){
   try{
     const cache=modelCacheCommand(item.folder,{
       action:'read',windows:process.platform==='win32',folder:item.folder,fingerprint:item.fingerprint,
-      sourceSha256:doc.source.files[doc.source.reviewSource],legacyScene:false
+      sourceSha256:doc.source.files[doc.source.reviewSource]
     });
     if(!cache)return {...item,status:build&&build.status!=='ready'?build.status:'idle',stage:build?.stage,error:build?.error};
     await verifyCacheFiles(item.folder,cache);

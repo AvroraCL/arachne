@@ -24,11 +24,16 @@ impl HostReader {
         }
     }
 
-    pub(crate) fn tail(&self, limit: usize) -> Result<(Vec<u8>, bool), Failure> {
+    pub(crate) fn byte_len(&self) -> Result<u64, Failure> {
         let size = unsafe { file_length(self.0) };
         if size < 0.0 {
             return Err(Failure::Host);
         }
+        Ok(size as u64)
+    }
+
+    pub(crate) fn tail(&self, limit: usize) -> Result<(Vec<u8>, bool), Failure> {
+        let size = self.byte_len()? as f64;
         let start = (size - limit as f64).max(0.0);
         let mut bytes = vec![0; (size - start) as usize];
         let count = self.read_at(&mut bytes, start).map_err(|_| Failure::Host)?;

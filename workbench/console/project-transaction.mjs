@@ -144,7 +144,10 @@ export function modelCacheCommand(folder,request){
 }
 
 export function planProjectViewport({operation,...args}){
-  const result=callProjectKernel('project_viewport_paths',0,Buffer.from(JSON.stringify({operation,args})),bytes=>JSON.parse(bytes));
+  const input=Buffer.from(JSON.stringify({operation,args})),parse=bytes=>JSON.parse(bytes);
+  const result=operation==='location'&&!args.native
+    ?callProjectFileKernel(args.data,'project_viewport_paths',0,input,parse)
+    :callProjectKernel('project_viewport_paths',0,input,parse);
   if(result?.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});
   if(result===undefined)throw Error('三维模型登记路径或版本无效');
   return result;

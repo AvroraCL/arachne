@@ -108,7 +108,15 @@ try{
   await fs.mkdir(legacyCache,{recursive:true});
   await fs.copyFile(model.source.reviewSource,path.join(legacyCache,'model.glb'));
   const metadata=JSON.parse(await fs.readFile(path.join(path.dirname(model.source.reviewSource),'metadata.json'),'utf8'));
-  await fs.writeFile(path.join(legacyCache,'metadata.json'),JSON.stringify({...metadata,source_sha256:hash(fileData)}));
+  const legacyMetadata=path.join(legacyCache,'metadata.json');
+  const damagedMetadata='{"source_sha256":';
+  await fs.writeFile(legacyMetadata,damagedMetadata);
+  const unusable=await api(legacyRoute+'/viewport');
+  assert.equal(unusable.status,'failed');
+  assert.match(unusable.error,/旧版 \.blend.+导出 GLB/);
+  assert.equal(await fs.readFile(legacyMetadata,'utf8'),damagedMetadata);
+  assert.equal(await fs.readFile(projectFile,'utf8'),document);
+  await fs.writeFile(legacyMetadata,JSON.stringify({...metadata,source_sha256:hash(fileData)}));
   assert.equal((await api(legacyRoute+'/viewport')).status,'ready');
   const changedFile=Buffer.from('Externally edited legacy model fixture');
   await fs.writeFile(original,changedFile);

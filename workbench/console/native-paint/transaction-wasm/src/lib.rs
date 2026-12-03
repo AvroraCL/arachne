@@ -11,6 +11,12 @@ mod legacy_viewport_key;
 #[cfg(target_arch = "wasm32")]
 mod viewport_paths;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../glb_header.rs"]
+mod glb_header;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../registered_viewport.rs"]
+mod registered_viewport;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../mesh_map_request.rs"]
 mod mesh_map_request;
 #[cfg(target_arch = "wasm32")]

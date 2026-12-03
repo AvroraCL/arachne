@@ -79,7 +79,8 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
 
 export async function viewportManifest(doc){
   const cache=await location(doc);
-  if(!cache)return {projectId:doc.id,revision:doc.revision,status:'failed',error:legacyBlendNotice};
+  if(!cache||usesLegacyBlend(doc)&&!cache.ready)
+    return {projectId:doc.id,revision:doc.revision,status:'failed',error:legacyBlendNotice,key:cache?.key};
   const manifest=await manifestAt(doc,cache);
   if(manifest.status!=='ready'&&usesLegacyBlend(doc))return {...manifest,status:'failed',error:legacyBlendNotice};
   return manifest;
