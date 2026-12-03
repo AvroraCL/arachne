@@ -148,14 +148,22 @@ try{
   await page.getByRole('option',{name:'相减',exact:true}).click();
   await until(async()=>wearState(await readDoc()).maskEffects[1].blend==='subtract','噪声相减');
   const commandUrl=origin+paint+'/commands';
+  const isSnapshot=url=>url.pathname===paint&&url.searchParams.has('knownRevision');
   const beforeMaskWrite=await readDoc();
-  let finishMaskWrite;
+  let finishMaskWrite,finishMaskRefresh,holdingRefresh=false;
   const maskWriteGate=new Promise(resolve=>{finishMaskWrite=resolve;});
+  const maskRefreshGate=new Promise(resolve=>{finishMaskRefresh=resolve;});
   const holdMaskWrite=async intercepted=>{
     await maskWriteGate;
-    await intercepted.continue();
+    const response=await intercepted.fetch();
+    holdingRefresh=true;
+    await intercepted.fulfill({response});
   };
   await page.route(commandUrl,holdMaskWrite);
+  await page.route(isSnapshot,async intercepted=>{
+    if(holdingRefresh)await maskRefreshGate;
+    await intercepted.continue();
+  });
   try{
     await page.getByRole('button',{name:'手绘修正',exact:true}).click();
     await page.getByRole('option',{name:'在效果后',exact:true}).click();
@@ -169,14 +177,18 @@ try{
     await page.evaluate(()=>{setTimeout(()=>location.reload(),0);});
     const prompt=await leave;await prompt.dismiss();
     assert.equal(prompt.type(),'beforeunload');
+    finishMaskWrite();
+    await until(async()=>wearState(await readDoc()).maskStrokeOrder==='after','手绘覆盖效果');
+    await until(async()=>await page.locator('#project-save-state').textContent()==='未保存到正式工程','材质修改已写入恢复草稿');
+    assert.equal((await page.evaluate(()=>window.arachneNativeHost.status())).state,'saving');
+    assert.equal(await page.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
   }finally{
     finishMaskWrite();
+    finishMaskRefresh();
     await page.unrouteAll({behavior:'wait'});
   }
-  await until(async()=>wearState(await readDoc()).maskStrokeOrder==='after','手绘覆盖效果');
-  await until(async()=>await page.locator('#project-save-state').textContent()==='未保存到正式工程','材质参数已保存');
-  assert.equal(await page.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
-  console.log('PASS an in-flight material command blocks navigation, project switching and desktop quit until saved');
+  await until(()=>page.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true}))),'材质修改刷新后可以离开');
+  console.log('PASS material writes and revision refreshes both preserve navigation protection');
   const viewportBeforeError=await viewport().boundingBox();
   const beforeStrokes=await readDoc(),strokeAttempts=[];
   await page.evaluate(()=>{
@@ -225,7 +237,6 @@ try{
   assert.equal((await page.evaluate(()=>window.arachneNativeHost.prepareToCloseAsync())).state,'unsaved');
   assert.equal(wearState(await readDoc()).maskStrokes.length,1);
   await page.screenshot({path:path.join(evidence,'01-material-save-recovery.png')});
-  const isSnapshot=url=>url.pathname===paint&&url.searchParams.has('knownRevision');
   const offline=intercepted=>intercepted.abort('connectionreset');
   await page.route(isSnapshot,offline);
   await page.evaluate(()=>window.restoreStrokeJournalStorage());
@@ -347,10 +358,14 @@ try{
   assert.equal(await page.evaluate(()=>window.arachneNativeHost.command('save')),true);
   await until(async()=>await page.locator('#project-save-state').textContent()==='已保存','保存反馈');
   assert.equal((await page.evaluate(()=>window.arachneNativeHost.prepareToCloseAsync())).state,'ready');
+  const checkpoint=await read(origin,paint+'/save-checkpoint');
+  assert.equal(checkpoint.revision,linked.revision);
+  const saved={...linked,updated:checkpoint.savedAt};
+  assert.deepEqual(await readDoc(),saved);
   await page.close();await stop(local.service);
 
   local=await start(profile,local.port);
-  assert.deepEqual(await readDoc(),linked);
+  assert.deepEqual(await readDoc(),saved);
   page=await context.newPage();watch(page);
   await page.goto(origin+'/?project='+id);
   await page.locator('[data-area-mode=material]').click();
@@ -408,7 +423,7 @@ try{
   },'恢复后继续编辑');
   assert.equal(continued.revision,recovered.revision+1);
   assert.deepEqual(layer(continued,baseId).maskStrokes,layer(recovered,baseId).maskStrokes);
-  assert.deepEqual(await readDoc(),linked);
+  assert.deepEqual(await readDoc(),saved);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
   assert.deepEqual(pageErrors,[]);
   await editor().locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+continued.revision+'"]').waitFor({timeout:60000});
