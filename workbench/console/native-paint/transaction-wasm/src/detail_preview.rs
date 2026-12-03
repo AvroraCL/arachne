@@ -17,6 +17,8 @@ struct Request {
     png: bool,
     tiff: bool,
     opacity: bool,
+    #[serde(default)]
+    gzip: bool,
     size: [usize; 2],
     format: Option<String>,
     profile_length: usize,
@@ -37,6 +39,8 @@ struct Plan {
     exact: bool,
     min_bytes: usize,
     max_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gzip_raw_bytes: Option<usize>,
     overflow: &'static str,
 }
 
@@ -58,6 +62,7 @@ fn plan(request: Request) -> Option<Plan> {
                 exact: false,
                 min_bytes: 4,
                 max_bytes: crate::live_frame::MAX_BODY,
+                gzip_raw_bytes: None,
                 overflow: "选区快照记录过大",
             });
         }
@@ -66,6 +71,7 @@ fn plan(request: Request) -> Option<Plan> {
             exact: false,
             min_bytes: 2,
             max_bytes: 4096,
+            gzip_raw_bytes: None,
             overflow: "图像快照素材记录无效",
         });
     }
@@ -115,11 +121,25 @@ fn plan(request: Request) -> Option<Plan> {
     } else {
         "4K 实时贴图尺寸无效"
     };
+    if request.gzip {
+        return (command == "material-preview" && exact && !request.file && request.size == [4096,4096])
+            .then_some(Plan {
+                command,
+                exact: false,
+                // A complete gzip header and trailer are required. Allow
+                // deflate framing overhead for incompressible 240 MiB PBR.
+                min_bytes: 18,
+                max_bytes: 256 * MIB,
+                gzip_raw_bytes: Some(max_bytes),
+                overflow,
+            });
+    }
     Some(Plan {
         command,
         exact,
         min_bytes,
         max_bytes,
+        gzip_raw_bytes: None,
         overflow,
     })
 }

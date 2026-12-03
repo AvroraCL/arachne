@@ -101,6 +101,13 @@ fn main() -> ExitCode {
             arachne_paint::run_document_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "material-preview" =>
             arachne_paint::write_material_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command, encoding] if command == "material-preview" && encoding == "--gzip" => (|| {
+            let output = io::BufWriter::new(io::stdout().lock());
+            let mut gzip = flate2::write::GzEncoder::new(output, flate2::Compression::new(3));
+            arachne_paint::write_material_preview(io::stdin().lock(), &mut gzip)?;
+            gzip.finish()?.flush()?;
+            Ok(())
+        })(),
         [command] if command == "material-preview-worker" =>
             arachne_paint::run_material_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "live-input-worker" =>

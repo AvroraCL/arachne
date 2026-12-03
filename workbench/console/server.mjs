@@ -18,9 +18,6 @@ import os from 'node:os';
 import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
-import {gzip} from 'node:zlib';
-import {promisify} from 'node:util';
-const compressLive=promisify(gzip);
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-live','live']);
 import {ROOT,DATA,list,read,readProjectBytes,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
@@ -453,18 +450,16 @@ const server=http.createServer(async(req,res)=>{
           if(!paintRevisionMatches(doc,version)){res.writeHead(204);res.end();return;}
           const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};
           const resolution=textDraft?b.resolution:input.liveResolution;
-          let pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
+          const gzip=resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'');
+          const pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
             signal:controller.signal,materialInput:next=>({...livePaintInput(next,b),...geometryInput})
-          }):await livePaint({...input,...geometryInput},{signal:controller.signal});
+          }):await livePaint({...input,...geometryInput},{signal:controller.signal,gzip});
           if(res.destroyed)return;
           if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           const headers={'Content-Type':'application/octet-stream','Cache-Control':'no-store',
             'X-Paint-Resolution':String(resolution),'X-Paint-Revision':String(b.revision)};
-          if(resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'')){
-            pixels=await compressLive(pixels,{level:1});headers['Content-Encoding']='gzip';headers.Vary='Accept-Encoding';
-            if(res.destroyed)return;
-            if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
-          }
+          if(resolution===4096)headers.Vary='Accept-Encoding';
+          if(gzip)headers['Content-Encoding']='gzip';
           res.writeHead(200,headers);res.end(pixels);return;
         }finally{res.off('close',disconnect);}
       }

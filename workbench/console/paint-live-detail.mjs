@@ -44,7 +44,7 @@ function pump(){
 }
 
 function start(task,finish){
-  const {exact,maxBytes,overflow}=task.plan;
+  const {exact,maxBytes,overflow,gzipRawBytes}=task.plan;
   let input,pixels,child,fd;
   try{
     input=JSON.stringify(task.input);
@@ -79,13 +79,16 @@ function start(task,finish){
     const error=task.error||(length===-1?Error(overflow):length<0?Error(log.trim()||'4K 实时合成失败'):null);
     const result=error?null:task.outputFile?length:exact?pixels:Buffer.concat(pixels,length);
     pixels=null;
+    if(!error&&gzipRawBytes&&(result.readUInt16LE(0)!==0x8b1f||result.readUInt32LE(length-4)!==gzipRawBytes)){
+      finish(Error(overflow));return;
+    }
     finish(error,result);
   });
   try{child.stdin.end(input);}
   catch(error){task.cancel(error);}
 }
 
-export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs}={}){
+export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs,gzip=false}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   const id=state.submit();
   if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
@@ -94,10 +97,10 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
     const selection=config.imageSelectionSample;
     const metadata={image:!!config.imageDocumentId,assetStage:!!assetStage,export:!!(config.exportDocument||config.imageProof),file:!!config.exportExrFile,
       clipboard:!!config.clipboardRegion,png:!!config.imagePng,tiff:!!config.imageTiff,opacity:!!config.imageOpacityPlanes,
-      size:config.imageViewSize??[4096,4096],format:config.liveFormat,profileLength:config.exportProfile?.length??0,
+      size:config.imageViewSize??[4096,4096],format:config.liveFormat,gzip,profileLength:config.exportProfile?.length??0,
       selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
     plan=callProjectKernel('preview_detail_call',0,Buffer.from(JSON.stringify(metadata)),bytes=>JSON.parse(bytes));
-    if(!plan)throw Error('4K 实时贴图尺寸无效');
+    if(!plan||gzip&&!plan.gzipRawBytes)throw Error('4K 实时贴图尺寸无效');
     executable=paintToolsExecutable();
     if(plan.command==='image-selection'||plan.command==='prepare-image-selection'){
       const document=config.paint.imageDocuments[config.imageDocumentId];
@@ -109,7 +112,8 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
     return Promise.reject(error);
   }
   return new Promise((resolve,reject)=>{
-    const task={id,signal,resolve,reject,executable,input,plan,outputFile,verifyInputs,args:assetStage?[assetStage]:[]};
+    const args=assetStage?[assetStage]:plan.gzipRawBytes?['--gzip']:[];
+    const task={id,signal,resolve,reject,executable,input,plan,outputFile,verifyInputs,args};
     task.abort=()=>cancel(task,abortError());
     tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});

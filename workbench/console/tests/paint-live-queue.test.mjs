@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {existsSync,mkdtempSync,renameSync,rmSync,statSync,utimesSync,writeFileSync} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
+import {gzipSync} from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
@@ -256,4 +257,9 @@ test('full previews release cancelled input checks and keep child slots until ex
   children[5].stdout.emit('data',Buffer.alloc(3));
   children[5].emit('close',0);
   await truncated;
+
+  const wrongSize=assert.rejects(livePaintDetail({liveFormat:'pbr8'},{gzip:true}),/4K 实时贴图尺寸无效/);
+  children[6].stdout.emit('data',gzipSync(Buffer.alloc(4)));
+  children[6].emit('close',0);
+  await wrongSize;
 });
