@@ -33,7 +33,7 @@ fn preset_lights(preset: &str) -> [Light; 3] {
         name: ["主光", "补光", "轮廓光"][i].into(),
         enabled: true,
         position: rig.positions[i],
-        intensity: rig.intensities[0][i],
+        intensity: rig.intensities[i],
         width: rig.sizes[i],
         height: rig.sizes[i],
         color: "#ffffff".into(),
@@ -248,7 +248,7 @@ fn viewport_plan(
         let lights: [Value; 3] = std::array::from_fn(|index| {
             json!({
                 "position": light_position(rig.positions[index], angle, center, radius),
-                "intensity": rig.intensities[0][index] * settings.light_strength,
+                "intensity": rig.intensities[index] * settings.light_strength,
             })
         });
         json!({

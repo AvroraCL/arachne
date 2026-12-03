@@ -242,7 +242,7 @@ test('reused bake is published only after every staged file passes verification'
   }
 });
 
-test('render publication rejects altered model and secondary texture files',async t=>{
+test('render publication verifies staged output as well as the model and texture files',async t=>{
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
   const root=await mkdtemp(path.join(os.tmpdir(),'arachne-render-publish-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -279,10 +279,41 @@ test('render publication rejects altered model and secondary texture files',asyn
   await assert.rejects(()=>publishPathTraceOutput(request),/登记模型在出图过程中变化/);
   await assert.rejects(readFile(path.join(pending,'validation.json')),{code:'ENOENT'});
   await writeFile(modelFile,model);
+  const pngPath=path.join(pending,'render.png'),exrPath=path.join(pending,'render.exr');
+  await writeFile(pngPath,Buffer.concat([preview,Buffer.from('changed after encoding')]));
+  await assert.rejects(()=>publishPathTraceOutput(request),/出图 PNG 在发布前发生变化/);
+  await writeFile(pngPath,preview);
+  const exrRequest={...request,render:{...request.render,
+    settings:{...request.render.settings,fileFormat:'OPEN_EXR',bitDepth:16},
+    worker:{...request.render.worker,exrSha256:digest(Buffer.from('sealed OpenEXR'))}}};
+  await assert.rejects(()=>publishPathTraceOutput(exrRequest),/缺少核验文件：render\.exr/);
+  await writeFile(exrPath,'changed OpenEXR');
+  await assert.rejects(()=>publishPathTraceOutput(exrRequest),/出图 OpenEXR 在发布前发生变化/);
+  await assert.rejects(readFile(path.join(destination,'render.png')),{code:'ENOENT'});
+  await assert.rejects(readFile(path.join(pending,'validation.json')),{code:'ENOENT'});
+  await rm(exrPath);
   const validation=await publishPathTraceOutput(request);
   assert.deepEqual(JSON.parse(await readFile(path.join(destination,'validation.json'),'utf8')),validation);
   assert.equal(digest(await readFile(path.join(destination,'render.png'))),validation.pngSha256);
   await assert.rejects(readFile(path.join(pending,'render.png')),{code:'ENOENT'});
+});
+test('an obsolete 1K bake directs the user to regenerate the workbench preview',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-1k-bake-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const bytes=Buffer.from('89504e470d0a1a0a0000000d4948445200000400000004000806','hex');
+  const hash=createHash('sha256').update(bytes).digest('hex');
+  const maps=['f_16xl_BaseColor.png','f_16xl_metallic.png','f_16xl_roughness.png'];
+  const report={revision:7,draft:true,resolution:[1024,1024],uv_unchanged:true,protectedTexelsWritten:0,
+    conflictTexelsWritten:0,assetFingerprints:[],bindingFingerprint:'frozen',
+    files:Object.fromEntries(maps.map(name=>[name,hash]))};
+  await Promise.all(maps.map(name=>writeFile(path.join(folder,name),bytes)));
+  await writeFile(path.join(folder,'report.json'),JSON.stringify(report));
+  const request={action:'verify',folder,report,revision:7,draft:true,
+    assetFingerprints:[],bindingFingerprint:'frozen',allowLegacyFiles:true};
+  assert.equal(await paintBakeFiles(request),null);
+  await assert.rejects(()=>paintBakeFiles({...request,revision:8}),
+    {message:'1K 烘焙预览已失效，请重新生成当前工程修订的预览'});
 });
 test('render texture budgets keep source extents and reduce only oversized uploads',()=>{
   const limits={width:384,height:384,maxEdge:8192,maxLayers:32,software:false};

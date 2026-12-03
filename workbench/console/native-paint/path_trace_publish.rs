@@ -1,6 +1,6 @@
 //! Recheck a frozen render's input files and publish its completed directory.
 
-use crate::file_checks::{check_bake, check_file, BakeExpectation, Check, Reason};
+use crate::file_checks::{check_bake, check_file, verify_reader, BakeExpectation, Check, Reason};
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
 use std::{
@@ -48,14 +48,32 @@ fn file_error(file: &Path, reason: Reason, changed: String) -> String {
 }
 
 fn publish(request: Request) -> Result<Value> {
+    let png_path = request.pending.join("render.png");
+    let mut png = File::open(&png_path)?;
     let mut header = [0; 26];
-    File::open(request.pending.join("render.png"))?.read_exact(&mut header)?;
+    png.read_exact(&mut header)?;
     let validation =
         arachne_paint::process_path_trace_delivery(request.render.get().as_bytes(), &header);
     if let Some(error) = validation["error"].as_str() {
         return Err(error.to_owned().into());
     }
     let mut buffer = vec![0; 512 * 1024];
+    let preview = Check {
+        file: png_path,
+        sha256: validation["pngSha256"].as_str().expect("validated PNG digest").into(),
+        png_size: None,
+    };
+    verify_reader(header.as_slice().chain(png), &preview, &mut buffer)
+        .map_err(|reason| file_error(&preview.file, reason, "出图 PNG 在发布前发生变化".into()))?;
+    if let Some(sha256) = validation["exrSha256"].as_str() {
+        let exr = Check {
+            file: request.pending.join("render.exr"),
+            sha256: sha256.into(),
+            png_size: None,
+        };
+        check_file(&exr, &mut buffer)
+            .map_err(|reason| file_error(&exr.file, reason, "出图 OpenEXR 在发布前发生变化".into()))?;
+    }
     for bake in request.bakes {
         check_bake(
             &bake.folder,

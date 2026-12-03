@@ -149,7 +149,7 @@ impl BakeFailure {
 
     fn revision(draft: bool) -> Self {
         Self::changed(if draft {
-            "Cycles 视口贴图与当前修订不一致"
+            "1K 烘焙预览已失效，请重新生成当前工程修订的预览"
         } else {
             "请先生成当前修订的有效预览"
         })
