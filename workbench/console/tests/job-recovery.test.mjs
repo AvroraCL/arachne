@@ -68,6 +68,21 @@ test('viewport and reuse queries return only the published bake data their calle
   assert.equal(query(18,['backup','running','render','corrupt']),null);
   assert.deepEqual(query(19,ids,3),['render','tied-a','tied-b','old']);
   assert.deepEqual(query(19,ids,2),[]);
+
+  const file=id=>path.join(folder,id,'job.json');
+  const running=JSON.parse(fs.readFileSync(file('running'),'utf8'));
+  writeJobUpdate(folder,running,{status:'completed',stage:'已完成'},later);
+  assert.equal(query(18,ids).colorUrl,jobFile('running','color.png'));
+  fs.writeFileSync(file('running'),'{"id":');
+  assert.equal(query(18,ids).colorUrl,jobFile('tied-a','color.png'));
+
+  const edited=JSON.parse(fs.readFileSync(file('tied-a'),'utf8'));
+  fs.writeFileSync(file('tied-a'),JSON.stringify({...edited,revision:2}));
+  assert.equal(query(18,ids).revision,2);
+  fs.unlinkSync(file('tied-a'));
+  fs.mkdirSync(file('tied-a'));
+  assert.equal(query(18,ids).colorUrl,jobFile('tied-b','color.png'));
+  assert.equal(query(18,ids.filter(id=>id!=='tied-b')).colorUrl,jobFile('old','color.png'));
 });
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{

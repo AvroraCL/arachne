@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io::Read,
     slice::from_raw_parts,
 };
@@ -20,6 +20,7 @@ const LOG_LIMIT: usize = 32 * 1024;
 #[link(wasm_import_module = "files")]
 extern "C" {
     fn regular_file_size(path: *const u8, length: usize) -> f64;
+    fn job_file_stamp(path: *const u8, length: usize, bytes: *mut u8, capacity: usize) -> i32;
     fn replace_file(path: *const u8, length: usize, data: *const u8, bytes: usize) -> i32;
 }
 
@@ -487,25 +488,76 @@ fn viewport_bake(record: &Record) -> Option<Vec<u8>> {
     .ok()
 }
 
+#[derive(Default)]
+struct ViewportBakes {
+    project: String,
+    jobs: HashMap<String, CachedBake>,
+}
+
+struct CachedBake {
+    stamp: Vec<u8>,
+    bake: Option<(String, Vec<u8>)>,
+}
+
+impl ViewportBakes {
+    fn latest(&mut self, project: &str, ids: &[&str]) -> Vec<u8> {
+        if self.project != project {
+            self.project = project.to_owned();
+            self.jobs.clear();
+        }
+        let listed: HashSet<_> = ids.iter().copied().collect();
+        self.jobs.retain(|id, _| listed.contains(id.as_str()));
+        // Device, inode, size and two nanosecond timestamps in decimal form.
+        let mut bytes = [0u8; 128];
+        for &id in ids.iter().filter(|id| valid_project_id(id)) {
+            let file = job_file(id);
+            let len = unsafe {
+                job_file_stamp(file.as_ptr(), file.len(), bytes.as_mut_ptr(), bytes.len())
+            };
+            if len <= 0 {
+                take_host_error();
+                self.jobs.remove(id);
+                continue;
+            }
+            let stamp = &bytes[..len as usize];
+            if self.jobs.get(id).is_some_and(|entry| entry.stamp == stamp) {
+                continue;
+            }
+            let bake = match job(project, id, JobQuery::ViewportBake) {
+                Some(Job::Valid(record)) if matches!(record.status, Status::Completed) => {
+                    viewport_bake(&record).map(|projection| (record.created, projection))
+                }
+                Some(Job::Damaged(_)) => {
+                    self.jobs.remove(id);
+                    continue;
+                }
+                _ => None,
+            };
+            self.jobs.insert(
+                id.to_owned(),
+                CachedBake { stamp: stamp.into(), bake },
+            );
+        }
+        self.jobs
+            .iter()
+            .filter_map(|(id, entry)| {
+                let (created, projection) = entry.bake.as_ref()?;
+                Some((id, created, projection))
+            })
+            .min_by(|(a_id, a_created, _), (b_id, b_created, _)| {
+                newest_first(a_id, a_created, b_id, b_created)
+            })
+            .map_or_else(|| b"null".to_vec(), |(_, _, projection)| projection.clone())
+    }
+}
+
+thread_local! {
+    static VIEWPORT_BAKES: RefCell<ViewportBakes> = RefCell::default();
+}
+
 fn latest_viewport_bake(input: &[u8]) -> Option<Vec<u8>> {
     let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
-    let mut newest: Option<(&str, String, Vec<u8>)> = None;
-    for id in ids {
-        let Some(Job::Valid(record)) = job(project, id, JobQuery::ViewportBake) else {
-            continue;
-        };
-        if !matches!(record.status, Status::Completed)
-            || newest.as_ref().is_some_and(|(newest_id, created, _)| {
-                !newest_first(id, &record.created, newest_id, created).is_lt()
-            })
-        {
-            continue;
-        }
-        if let Some(projection) = viewport_bake(&record) {
-            newest = Some((id, record.created, projection));
-        }
-    }
-    Some(newest.map_or_else(|| b"null".to_vec(), |(_, _, projection)| projection))
+    Some(VIEWPORT_BAKES.with_borrow_mut(|cache| cache.latest(project, &ids)))
 }
 
 fn reusable_bakes(input: &[u8]) -> Option<Vec<u8>> {

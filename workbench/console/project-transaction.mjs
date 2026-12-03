@@ -31,6 +31,14 @@ const files={
       return stat.isFile()?stat.size:-3;
     },-2);
   },
+  job_file_stamp(address,length,output,capacity){
+    return host(()=>{
+      const stat=fs.lstatSync(file(address,length),{bigint:true});
+      if(!stat.isFile())return 0;
+      const {dev,ino,size,mtimeNs,ctimeNs}=stat;
+      return view(output,capacity).write(`${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`,'utf8');
+    },0);
+  },
   file_length(fd){return host(()=>fs.fstatSync(fd).size);},
   file_stamp(address,length,output,capacity){
     return host(()=>{
