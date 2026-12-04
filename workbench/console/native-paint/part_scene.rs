@@ -1,0 +1,219 @@
+//! Compile named, editable primitive parts to the workbench's native GLB input.
+use crate::{
+    glb_binary::{split_glb, write_glb_stream},
+    primitive_glb::write_primitive_glb,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    io::Write,
+};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    Cube,
+    Sphere,
+    Cylinder,
+    Plane,
+}
+impl Shape {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cube => "cube",
+            Self::Sphere => "sphere",
+            Self::Cylinder => "cylinder",
+            Self::Plane => "plane",
+        }
+    }
+}
+fn unit_size() -> [f64; 3] {
+    [1.; 3]
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub name: String,
+    pub shape: Shape,
+    #[serde(default)]
+    pub position: [f64; 3],
+    #[serde(default)]
+    pub rotation: [f64; 3],
+    #[serde(default = "unit_size")]
+    pub size: [f64; 3],
+    #[serde(default)]
+    pub material: Material,
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    pub name: String,
+    pub color: String,
+    pub metallic: f64,
+    pub roughness: f64,
+}
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            name: "Default".into(),
+            color: "#aaaaaa".into(),
+            metallic: 0.,
+            roughness: 0.5,
+        }
+    }
+}
+pub(crate) fn color(value: &str) -> Result<[f64; 4], Box<dyn Error>> {
+    let h = value
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("颜色须为 #RRGGBB")?;
+    let mut linear = [1.; 4];
+    for (i, v) in linear[..3].iter_mut().enumerate() {
+        let s = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16)? as f64 / 255.;
+        *v = if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        };
+    }
+    Ok(linear)
+}
+pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
+    let mut names = HashSet::new();
+    let mut materials = HashMap::new();
+    for p in parts {
+        if p.name.trim().is_empty() || !names.insert(&p.name) {
+            return Err(format!("空白或重复部件名：{}", p.name).into());
+        }
+        if p.size.iter().any(|x| !x.is_finite() || *x <= 0.)
+            || p.position.iter().chain(&p.rotation).any(|x| !x.is_finite())
+        {
+            return Err("变换须为有限数，尺寸须大于零".into());
+        }
+        let m = &p.material;
+        color(&m.color)?;
+        if m.name.trim().is_empty()
+            || ![m.metallic, m.roughness]
+                .iter()
+                .all(|v| (0.0..=1.).contains(v))
+        {
+            return Err("材质名或 PBR 数值无效".into());
+        }
+        if materials.insert(&m.name, m).is_some_and(|prior| prior != m) {
+            return Err(format!("同名材质参数冲突：{}", m.name).into());
+        }
+    }
+    Ok(())
+}
+fn rotation(deg: [f64; 3]) -> [f64; 4] {
+    let [(x, cx), (y, cy), (z, cz)] = deg.map(|v| (v.to_radians() / 2.).sin_cos());
+    [
+        x * cy * cz - cx * y * z,
+        cx * y * cz + x * cy * z,
+        cx * cy * z - x * y * cz,
+        cx * cy * cz + x * y * z,
+    ]
+}
+fn extent(accessor: &Value) -> Result<[f64; 3], Box<dyn Error>> {
+    let low: [f64; 3] = serde_json::from_value(accessor["min"].clone())?;
+    let high: [f64; 3] = serde_json::from_value(accessor["max"].clone())?;
+    Ok(std::array::from_fn(|i| high[i] - low[i]))
+}
+
+pub fn dimensions(parts: &[Part], measured: bool) -> Result<Vec<[f64; 3]>, Box<dyn Error>> {
+    let mut bounds = HashMap::new();
+    let mut result = Vec::with_capacity(parts.len());
+    for p in parts {
+        if !bounds.contains_key(&p.shape) {
+            let mut bytes = Vec::new();
+            write_primitive_glb(p.shape.name(), p.shape.name(), &mut bytes)?;
+            let (meta, _) = split_glb(&bytes).map_err(|_| "内置几何无效")?;
+            let doc: Value = serde_json::from_slice(meta)?;
+            let index = doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
+                .as_u64()
+                .ok_or("内置几何无坐标")? as usize;
+            bounds.insert(p.shape, extent(&doc["accessors"][index])?);
+        }
+        let span = bounds[&p.shape];
+        result.push(std::array::from_fn(|i| {
+            if measured && span[i] != 0. {
+                p.size[i]
+            } else {
+                span[i] * p.size[i] / 2.
+            }
+        }));
+    }
+    Ok(result)
+}
+pub fn write(parts: &[Part], out: &mut impl Write) -> Result<(), Box<dyn Error>> {
+    write_sized(parts, out, false)
+}
+pub fn write_sized(
+    parts: &[Part],
+    out: &mut impl Write,
+    measured: bool,
+) -> Result<(), Box<dyn Error>> {
+    validate(parts)?;
+    if parts.is_empty() {
+        return Err("请先添加至少一个部件".into());
+    }
+    let mut bin = Vec::new();
+    let mut views = Vec::new();
+    let mut acc = Vec::new();
+    let mut nodes = Vec::new();
+    let mut meshes = Vec::new();
+    let mut mats = Vec::new();
+    let mut geometry = HashMap::<Shape, Value>::new();
+    let mut slots = HashMap::new();
+    for p in parts {
+        if !geometry.contains_key(&p.shape) {
+            let mut src = Vec::new();
+            write_primitive_glb(p.shape.name(), p.shape.name(), &mut src)?;
+            let (meta, buffer) = split_glb(&src).map_err(|_| "无效的内置几何")?;
+            let doc: Value = serde_json::from_slice(meta)?;
+            let first = acc.len();
+            let offset = views.len();
+            for mut v in doc["bufferViews"].as_array().unwrap().clone() {
+                v["byteOffset"] = json!(bin.len() + v["byteOffset"].as_u64().unwrap_or(0) as usize);
+                views.push(v)
+            }
+            for mut a in doc["accessors"].as_array().unwrap().clone() {
+                a["bufferView"] = json!(offset + a["bufferView"].as_u64().unwrap() as usize);
+                acc.push(a)
+            }
+            bin.extend_from_slice(buffer);
+            let mut prim = doc["meshes"][0]["primitives"][0].clone();
+            for v in prim["attributes"].as_object_mut().unwrap().values_mut() {
+                *v = json!(first + v.as_u64().unwrap() as usize)
+            }
+            prim["indices"] = json!(first + prim["indices"].as_u64().unwrap() as usize);
+            geometry.insert(p.shape, prim);
+        }
+        let m = &p.material;
+        let slot = match slots.get(&m.name) {
+            Some(i) => *i,
+            None => {
+                let i = mats.len();
+                mats.push(json!({"name":m.name,"pbrMetallicRoughness":{"baseColorFactor":color(&m.color)?,"metallicFactor":m.metallic,"roughnessFactor":m.roughness}}));
+                slots.insert(&m.name, i);
+                i
+            }
+        };
+        let mut prim = geometry[&p.shape].clone();
+        prim["material"] = json!(slot);
+        let pos = &acc[prim["attributes"]["POSITION"].as_u64().unwrap() as usize];
+        let mut scale = p.size.map(|v| v / 2.);
+        if measured {
+            for (axis, span) in extent(pos)?.into_iter().enumerate() {
+                scale[axis] = if span == 0. { 1. } else { p.size[axis] / span };
+            }
+        }
+        nodes.push(json!({"name":p.name,"mesh":meshes.len(),"translation":p.position,"rotation":rotation(p.rotation),"scale":scale}));
+        meshes.push(json!({"name":p.name,"primitives":[prim]}));
+    }
+    let doc = json!({"asset":{"version":"2.0","generator":"Arachne CLI"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"materials":mats,"meshes":meshes,"accessors":acc,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]});
+    write_glb_stream(out, &serde_json::to_vec(&doc)?, &bin)?;
+    Ok(())
+}

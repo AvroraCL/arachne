@@ -24,12 +24,21 @@ pub(crate) type Object = IndexMap<String, Box<RawValue>>;
 const LAYOUT_CHANGED: &str = "物体层级、网格或材质槽已改变。请从同一源稿导出并保持原有名称和顺序";
 const EDIT_TARGET: &str = "GLB 建模命令或目标索引无效";
 
+#[derive(Deserialize)]
+pub(crate) struct MaterialFork {
+    source: String,
+    name: String,
+    nodes: HashSet<String>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Config {
     pub(crate) input: PathBuf,
     pub(crate) out: PathBuf,
     material: Option<Selection>,
+    #[serde(default)]
+    pub(crate) material_forks: Vec<MaterialFork>,
     pub(crate) previous_model: Option<PathBuf>,
     pub(crate) retention: Option<Retention>,
     pub(crate) target_material: Option<String>,
@@ -277,8 +286,12 @@ fn verify_replacement(
         }
     }
     for (old, new) in previous.plan.primitives.iter().zip(&model.plan.primitives) {
-        if (old.node, old.mesh, old.primitive, previous.material_label(old.material))
-            != (new.node, new.mesh, new.primitive, metadata.label(new.material))
+        let original = previous.material_label(old.material);
+        let assigned = metadata.label(new.material);
+        let derived = config.material_forks.iter().any(|fork|
+            fork.source == original && fork.name == assigned && fork.nodes.contains(metadata.node_name(new.node)));
+        if (old.node, old.primitive) != (new.node, new.primitive)
+            || (!derived && (old.mesh != new.mesh || original != assigned))
             || previous.primitive(old)?.positions.shape.count != model.primitive(new)?.positions.shape.count
         {
             return Err(LAYOUT_CHANGED.into());

@@ -54,6 +54,8 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command, input, output] if command == "edit-project-parts" =>
+            arachne_paint::part_edit::run(Path::new(input), Path::new(output), io::stdin().lock(), io::stdout().lock()),
         [command] if command == "release-workbench" => release_supervisor::run(),
         [command, arguments @ ..] if command == "mcp" || command == "mcp-release" =>
             mcp::run(command == "mcp-release", arguments),

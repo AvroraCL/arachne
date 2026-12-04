@@ -48,6 +48,8 @@ struct Modeling {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
+    #[serde(default)]
+    material_forks: Vec<crate::glb_registration::MaterialFork>,
     input: PathBuf,
     scratch: PathBuf,
     data: PathBuf,
@@ -110,6 +112,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
             config.transmission_materials.push(name);
         }
     }
+    config.material_forks = request.material_forks;
     config.input = request.input;
     config.out = staging.to_owned();
     config.previous_model = Some(source.review_source);

@@ -270,6 +270,8 @@ pub use workspace_paths::install_root_aliases;
 pub use demo_project::native_demo_template;
 pub use demo_glb::write_demo_glb;
 mod primitive_glb;
+pub mod part_scene;
+pub mod part_edit;
 pub use primitive_glb::write_primitive_glb;
 mod glb_image;
 mod glb_description;
