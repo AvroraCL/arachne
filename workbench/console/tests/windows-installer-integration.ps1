@@ -97,6 +97,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not create the panel' }
     & $cli project save --file $sourceFile --output $archive --json | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not locate its archive worker' }
+    $revised = Join-Path $cliData 'Panel shifted.zip'
+    $receipt = & $cli part transform --archive $archive --output $revised --name Panel --translate=0.01,0,0 --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$receipt.verification.reopened -or $receipt.verification.positions[0].worldDelta[0] -ne 0.01) {
+        throw 'Installed CLI could not confirm the saved world translation'
+    }
     $opened = & $cli project open $archive --data-dir $cliData --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or !$opened.project) { throw 'Installed CLI could not restore the ZIP' }
     $parts = & $cli part list --project $opened.project --data-dir $cliData --json | ConvertFrom-Json

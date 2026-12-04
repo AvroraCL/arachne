@@ -65,8 +65,14 @@ pub enum Edit {
         #[arg(long)]
         from: Option<PathBuf>,
     },
-    /// 按名称设置绝对位置、尺寸和 XYZ 欧拉角（度）；三元组用逗号隔开，Y 朝上
+    /// 平移工程中的部件并核对成品，或设置源稿部件的位置、尺寸和 XYZ 欧拉角（度）
     Transform {
+        /// 从工程 ZIP 编辑独立副本，和 --output 一起使用
+        #[arg(long, requires="output", conflicts_with_all=["project","file"])]
+        archive: Option<PathBuf>,
+        /// 另存至新 ZIP 并回读验证
+        #[arg(long, requires_all=["archive","translate"])]
+        output: Option<PathBuf>,
         #[command(flatten)]
         src: Input,
         #[arg(long, required = true)]
@@ -102,6 +108,9 @@ pub enum Edit {
     },
     /// 查询源稿或已打开工程中的部件
     List {
+        /// 直接读取已有 ZIP，在临时目录还原部件
+        #[arg(long, conflicts_with_all=["project","file"])]
+        archive: Option<PathBuf>,
         #[command(flatten)]
         src: Input,
     },
@@ -156,9 +165,32 @@ fn target<'a>(s: &'a mut Scene, name: &str) -> Result<&'a mut Part> {
         .ok_or_else(|| format!("找不到部件：{name}").into())
 }
 pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<Value> {
+    match &cmd {
+        Edit::List {
+            archive: Some(input),
+            ..
+        } => return super::archive_parts::list(input),
+        Edit::Transform {
+            archive: Some(input),
+            output: Some(output),
+            translate: Some(delta),
+            name,
+            relative_to,
+            ..
+        } => {
+            return super::archive_parts::translate(
+                input,
+                output,
+                name,
+                *delta,
+                relative_to.as_deref(),
+            )
+        }
+        _ => {}
+    }
     let file = match &cmd {
         Edit::Add { src, .. } => Some(src.file.clone()),
-        Edit::Transform { src, .. } | Edit::Material { src, .. } | Edit::List { src } => {
+        Edit::Transform { src, .. } | Edit::Material { src, .. } | Edit::List { src, .. } => {
             src.file.clone()
         }
     };

@@ -3,6 +3,7 @@
 #[path = "../local_workbench.rs"]
 mod local_workbench;
 mod registered_scene;
+mod archive_parts;
 mod scene;
 #[allow(dead_code)]
 #[path = "../service_lock.rs"]
@@ -20,10 +21,18 @@ use std::{
 const ROOT_HELP: &str = "\
 {about}
 
-已有作品返工（保留工程中的相机、灯光与涂装）
+已有 ZIP 的部件返工（独立副本，工作台无需启动）
+  1. 读取一次部件清单，供选目标和判断方向：arachne part list --archive scene.zip --json | tee parts.json
+     清单字段 name、materials、localDimensions、worldPosition 均可从 parts.json 筛选。worldMatrix 按行排列，前三列为局部 X/Y/Z 轴。
+  2. 同移多个部件并另存：arachne part transform --archive scene.zip --output revised.zip --name Badge --name Label --relative-to Panel --translate=0.01,0,0 --json
+     --name 可重复；位移沿参照轴，以米计。省略 --relative-to 使用世界轴。输出须为新文件。
+     完成条件：verification.reopened 为真，positions 为重开后的前后世界位置和实测位移。
+     unchangedNodes / unchangedMaterials 列出已逐项比对的其余部件和材质，cameras / lights 列出设备与变换检查，paintUnchanged 对比原涂装。
+     这些值来自对输入和重开成品的比较，差异超出指定平移会拒绝交付。
+
+连续编辑工作台副本
   arachne project open scene.zip --json
   arachne part list --project ID --json
-  arachne part transform --project ID --name Badge --name Label --relative-to Panel --translate 0.01,0,0
   arachne part material --project ID --name FootLeft --name FootRight --make-unique --roughness 0.45
   arachne project save --project ID --output result.zip
 

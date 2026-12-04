@@ -119,7 +119,7 @@ fn translate(
             return Err("位移超出范围".into());
         }
         let target = &mut doc["nodes"][node.id];
-        if let Some(matrix) = target["matrix"].as_array_mut() {
+        if let Some(matrix) = target.get_mut("matrix").and_then(Value::as_array_mut) {
             for i in 0..3 {
                 matrix[12 + i] = json!(after[i]);
             }
@@ -129,6 +129,101 @@ fn translate(
         changes.push(json!({"name":target["name"],"before":&before[..3],"after":after}));
     }
     Ok(json!({"changes":changes,"worldDelta":shift,"selected":names}))
+}
+
+/// Compare the registered input and independently restored output. Only the selected
+/// roots may change their local translation. Descendants must follow exactly once.
+pub fn verify_translation(
+    input: &Path,
+    output: &Path,
+    names: &[String],
+    delta: [f64; 3],
+) -> Result<Value> {
+    let before = fs::read(input)?;
+    let after = fs::read(output)?;
+    let (old_json, old_bin) = split_glb(&before).map_err(|_| "原模型无效")?;
+    let (new_json, new_bin) = split_glb(&after).map_err(|_| "回读模型无效")?;
+    if old_bin != new_bin {
+        return Err("回读模型的网格或贴图数据发生变化".into());
+    }
+    let old: Value = serde_json::from_slice(old_json)?;
+    let mut restored: Value = serde_json::from_slice(new_json)?;
+    let plan = ScenePlan::parse(old_json, false)?;
+    let new_plan = ScenePlan::parse(new_json, false)?;
+    let initial = worlds(&plan);
+    let actual = worlds(&new_plan);
+    let selected: HashSet<_> = selection(&old, &plan, names)?.into_iter().collect();
+    let mut moved = HashSet::new();
+    let mut measured = Vec::new();
+    let mut unchanged_nodes = Vec::new();
+    let mut cameras = Vec::new();
+    let mut lights = Vec::new();
+    for node in &plan.nodes {
+        let id = node.id;
+        let inherited = moved.contains(&(node.parent as usize));
+        let root = !inherited && selected.contains(&id);
+        let affected = root || inherited;
+        let name = &old["nodes"][id]["name"];
+        if affected {
+            moved.insert(id);
+            let new_world = actual.get(&id).ok_or("回读工程丢失部件")?;
+            let from: [f64; 3] = std::array::from_fn(|i| initial[&id][i][3]);
+            let to: [f64; 3] = std::array::from_fn(|i| new_world[i][3]);
+            let shift: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
+            for i in 0..3 {
+                // Matrix products and subtraction incur rounding at the world-coordinate scale.
+                let tolerance = 64.0 * f64::EPSILON * from[i].abs().max(to[i].abs()).max(1.);
+                if (shift[i] - delta[i]).abs() > tolerance {
+                    return Err(format!("部件 {name} 回读位移不匹配").into());
+                }
+            }
+            measured.push(json!({"name":name,"inherited":inherited,"before":from,"after":to,"worldDelta":shift}));
+        }
+        if !affected {
+            unchanged_nodes.push(name);
+        }
+        if root {
+            let original = &old["nodes"][id];
+            let target = restored["nodes"]
+                .get_mut(id)
+                .and_then(Value::as_object_mut)
+                .ok_or("回读节点丢失")?;
+            if let Some(matrix) = original["matrix"].as_array() {
+                let m = target
+                    .get_mut("matrix")
+                    .and_then(Value::as_array_mut)
+                    .filter(|m| m.len() == 16)
+                    .ok_or("回读矩阵丢失")?;
+                m[12..15].clone_from_slice(&matrix[12..15]);
+            } else if let Some(translation) = original.get("translation") {
+                target.insert("translation".into(), translation.clone());
+            } else {
+                target.remove("translation");
+            }
+        }
+        let witness = json!({"name":name,"worldTransformUnchanged": !affected || delta==[0.;3]});
+        if old["nodes"][id]["camera"].is_number() {
+            cameras.push(witness.clone())
+        }
+        if old["nodes"][id]
+            .pointer("/extensions/KHR_lights_punctual/light")
+            .is_some()
+        {
+            lights.push(witness)
+        }
+    }
+    if old != restored {
+        return Err("回读模型除指定平移以外还有其他变化".into());
+    }
+    let materials: Vec<_> = old["materials"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| &m["name"])
+        .collect();
+    Ok(
+        json!({"reopened":true,"positions":measured,"unchangedNodes":unchanged_nodes,"unchangedMaterials":materials,"meshBuffersUnchanged":true,"cameras":cameras,"lights":lights,"otherSceneDataUnchanged":true,"paintUnchanged":true}),
+    )
 }
 
 fn material(
@@ -251,7 +346,8 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
                         (max[i] - min[i]) * n.local[0][i].hypot(n.local[1][i]).hypot(n.local[2][i])
                     })
                 });
-                parts.push(json!({"name":node["name"],"worldMatrix":world[&n.id],"localDimensions":dimensions,"materials":slots,"mesh":node["mesh"],"camera":node["camera"],"light":node.pointer("/extensions/KHR_lights_punctual/light")}));
+                let position: [f64; 3] = std::array::from_fn(|i| world[&n.id][i][3]);
+                parts.push(json!({"name":node["name"],"worldPosition":position,"worldMatrix":world[&n.id],"localDimensions":dimensions,"materials":slots,"mesh":node["mesh"],"camera":node["camera"],"light":node.pointer("/extensions/KHR_lights_punctual/light")}));
             }
             serde_json::to_writer(
                 reply,
@@ -288,7 +384,7 @@ mod tests {
     fn selected_descendant_moves_once_in_scaled_parent_space() {
         let mut bytes = Vec::new();
         crate::primitive_glb::write_primitive_glb("cube", "Fixture", &mut bytes).unwrap();
-        let (meta, _) = split_glb(&bytes).unwrap();
+        let (meta, bin) = split_glb(&bytes).unwrap();
         let mut doc: Value = serde_json::from_slice(meta).unwrap();
         doc["scenes"][0]["nodes"] = json!([0, 3, 4]);
         doc["nodes"] = json!([
@@ -319,6 +415,42 @@ mod tests {
         for i in [0, 2, 3, 4] {
             assert_eq!(doc["nodes"][i], initial["nodes"][i]);
         }
+        assert!(doc["nodes"][1].get("matrix").is_none());
+        let dir =
+            std::env::temp_dir().join(format!("arachne-translation-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("source.glb");
+        let result = dir.join("updated.glb");
+        let emit = |path: &Path, value: &Value| {
+            write_glb_stream(
+                &mut fs::File::create(path).unwrap(),
+                &serde_json::to_vec(value).unwrap(),
+                bin,
+            )
+            .unwrap()
+        };
+        let verify = || {
+            verify_translation(
+                &source,
+                &result,
+                &["Mount".into(), "Lens".into()],
+                [0., 0.002, 0.],
+            )
+        };
+        emit(&source, &initial);
+        emit(&result, &doc);
+        let witness = verify().unwrap();
+        assert_eq!(witness["positions"][1]["inherited"], true);
+        assert_eq!(witness["lights"][0]["worldTransformUnchanged"], true);
+        for id in [3, 4] {
+            let mut damaged = doc.clone();
+            damaged["nodes"][id]["translation"] = json!([0., 0., 0.001]);
+            emit(&result, &damaged);
+            assert!(verify().is_err());
+        }
+        emit(&result, &initial);
+        assert!(verify().is_err());
+        fs::remove_dir_all(dir).unwrap();
         assert_eq!(doc["meshes"], initial["meshes"]);
     }
 }

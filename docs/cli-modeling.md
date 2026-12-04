@@ -21,6 +21,15 @@ arachne project save --file design.json --output model.zip
 
 ### 在已有作品中返工
 
+一次返工可直接读取 ZIP，再把部件平移到新包。两条命令使用临时工作副本。
+
+```sh
+arachne part list --archive scene.zip --json | tee parts.json
+arachne part transform --archive scene.zip --output revised.zip --name Badge --name Label --relative-to Panel --translate=0.01,0,0 --json
+```
+
+可从缓存清单反复筛选 `name`、`materials`、`localDimensions` 和 `worldPosition`。部件清单的 `worldMatrix` 按行排列，前三列给出局部坐标轴，最后一列给出世界位置（米）。平移命令在独立数据目录重开待交付的包，比较实存世界位移、相机和灯光、其余 GLB 属性及涂装。回执的 `verification.positions` 列出直接移动和随父物体移动的部件。`unchangedNodes` 和 `unchangedMaterials` 列出核对过的其他部件与材质名称，`cameras` 和 `lights` 记录各设备的变换状态。核对通过才发布新文件。
+
 先用 `arachne project open scene.zip --json` 打开独立副本，回执中的 `project` 是后续命令使用的 ID。用 `part list --project ID --json` 查询物体、材质槽、局部尺寸（米）和世界矩阵。
 
 ```sh

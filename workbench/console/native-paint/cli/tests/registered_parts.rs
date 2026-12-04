@@ -97,6 +97,41 @@ fn project_parts_round_trip_and_legacy_extents() {
         .status
         .success());
     assert_eq!(list(id), original);
+    let bundle = f.ok(&["part", "list", "--archive", "start.zip"]);
+    assert_eq!(bundle["parts"], original["parts"]);
+    let archive_move = [
+        "part",
+        "transform",
+        "--archive",
+        "start.zip",
+        "--output",
+        "moved.zip",
+        "--name",
+        "Left",
+        "--name",
+        "Right",
+        "--relative-to",
+        "Panel",
+        "--translate",
+        "0.002,0,0",
+    ];
+    let r = f.ok(&archive_move);
+    let verified = &r["verification"];
+    assert_eq!(verified["reopened"], true);
+    assert_eq!(verified["otherSceneDataUnchanged"], true);
+    assert_eq!(verified["paintUnchanged"], true);
+    let changes = verified["positions"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert!(changes
+        .iter()
+        .all(|p| (p["worldDelta"][1].as_f64().unwrap() - 0.002).abs() < 1e-12));
+    let original_bytes = fs::read(f.0.join("moved.zip")).unwrap();
+    assert!(!f.cli(&archive_move).status.success());
+    assert_eq!(fs::read(f.0.join("moved.zip")).unwrap(), original_bytes);
+    assert_eq!(
+        f.ok(&["part", "list", "--archive", "start.zip"])["parts"],
+        original["parts"]
+    );
     let moved = f.ok(&[
         "part",
         "transform",
