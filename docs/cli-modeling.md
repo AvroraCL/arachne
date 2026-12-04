@@ -30,6 +30,13 @@ arachne part transform --archive scene.zip --output revised.zip --name Badge --n
 
 可从缓存清单反复筛选 `name`、`materials`、`localDimensions` 和 `worldPosition`。部件清单的 `worldMatrix` 按行排列，前三列给出局部坐标轴，最后一列给出世界位置（米）。平移命令在独立数据目录重开待交付的包，比较实存世界位移、相机和灯光、其余 GLB 属性及涂装。回执的 `verification.positions` 列出直接移动和随父物体移动的部件。`unchangedNodes` 和 `unchangedMaterials` 列出核对过的其他部件与材质名称，`cameras` 和 `lights` 记录各设备的变换状态。核对通过才发布新文件。
 
+同一个 ZIP 也可以直接派生材质，或用另一个部件的原点与局部轴作支点。每条命令写入一个新工程包。材质回执的 `bindings` 逐物体给出新槽与参数，`unchangedUsersOfSourceSlots` 列出继续使用原槽的物体。旋转角以度计，按局部轴的右手方向取正值。
+
+```sh
+arachne part material --archive scene.zip --output feet.zip --name LeftFoot --name RightFoot --make-unique --metallic 0.7 --json
+arachne part transform --archive scene.zip --output tilted.zip --name Lens --name Rim --pivot Mount --axis x --degrees 15 --json
+```
+
 先用 `arachne project open scene.zip --json` 打开独立副本，回执中的 `project` 是后续命令使用的 ID。用 `part list --project ID --json` 查询物体、材质槽、局部尺寸（米）和世界矩阵。
 
 ```sh
@@ -39,6 +46,16 @@ arachne project save --project ID --output revised.zip
 ```
 
 平移量沿参照物体的局部轴计量，省略参照物体时使用世界轴。父子同时选中时，子物体随父物体移动一次。派生材质时，共享同一源槽的所选物体仍共享一个新槽。上述每次编辑都在工作台历史里占一步。ZIP 是可重开的作品快照；工作副本保存撤销历史。
+
+在已登记的工程中，填充层可以只启用粗糙度通道。例如先铺主漆，再把更光滑的一层限制在凸边。预览使用工作台的实际 UV 合成，输出 512 × 512 PNG。可在材质区继续调整图层与蒙版。需要将工作副本保存为正式修订时，把上一步回执中的修订号传给 `checkpoint`。
+
+```sh
+arachne material fill --project ID --slot Shell --layer 主漆 --color '#364950' --roughness 0.78
+arachne material fill --project ID --slot Shell --layer 抛光棱边 --roughness 0.21 --edge-width 2
+arachne material preview --project ID --slot Shell --channel roughness --output wear.png
+arachne project checkpoint --project ID --if-revision N
+arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
+```
 
 新建源稿采用 v2 尺寸语义，`size` 对应旋转前的实际尺寸，平面的厚度为零。v1 源稿继续使用旧比例。查询两种源稿都可以读取 `localDimensions` 查看实际尺寸。
 

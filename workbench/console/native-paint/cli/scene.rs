@@ -71,7 +71,7 @@ pub enum Edit {
         #[arg(long, requires="output", conflicts_with_all=["project","file"])]
         archive: Option<PathBuf>,
         /// 另存至新 ZIP 并回读验证
-        #[arg(long, requires_all=["archive","translate"])]
+        #[arg(long, requires = "archive")]
         output: Option<PathBuf>,
         #[command(flatten)]
         src: Input,
@@ -86,11 +86,23 @@ pub enum Edit {
         /// 工程中沿参考坐标轴平移（米），省略参考物体时使用世界轴
         #[arg(long,value_parser=vector,allow_hyphen_values=true,conflicts_with_all=["position","rotation","size"])]
         translate: Option<[f64; 3]>,
+        /// 绕支点自身的指定轴相对旋转（度）
+        #[arg(long, requires="pivot", conflicts_with_all=["translate","position","size","rotation","file"],allow_hyphen_values=true)]
+        degrees: Option<f64>,
+        #[arg(long,requires_all=["degrees","axis"])]
+        pivot: Option<String>,
+        #[arg(long,requires="pivot",value_parser=["x","y","z"])]
+        axis: Option<String>,
         #[arg(long, requires = "translate")]
         relative_to: Option<String>,
     },
     /// 为选中的部件派生材质，只覆盖指定的 PBR 参数
     Material {
+        /// 从工程 ZIP 派生材质并另存，核对其他使用者
+        #[arg(long, requires_all=["output","make_unique"], conflicts_with_all=["project","file"])]
+        archive: Option<PathBuf>,
+        #[arg(long, requires = "archive")]
+        output: Option<PathBuf>,
         #[command(flatten)]
         src: Input,
         #[arg(long, required = true)]
@@ -186,6 +198,43 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
                 relative_to.as_deref(),
             )
         }
+        Edit::Transform {
+            archive: Some(input),
+            output: Some(output),
+            degrees: Some(degrees),
+            axis,
+            pivot,
+            name,
+            ..
+        } => {
+            if !degrees.is_finite() {
+                return Err("角度须为有限值".into());
+            }
+            return super::archive_parts::edit_archive(
+                input,
+                output,
+                json!({"action":"rotate","names":name,"axis":axis,"pivot":pivot,"degrees":degrees}),
+            );
+        }
+        Edit::Transform {
+            archive: Some(_), ..
+        } => return Err("请选择 --translate 或 --pivot --axis --degrees".into()),
+        Edit::Material {
+            archive: Some(input),
+            output: Some(output),
+            name,
+            color,
+            metallic,
+            roughness,
+            ..
+        } => {
+            return super::archive_parts::edit_archive(
+                input,
+                output,
+                json!({"action":"material",
+                "names":name,"color":color,"metallic":metallic,"roughness":roughness}),
+            );
+        }
         _ => {}
     }
     let file = match &cmd {
@@ -203,6 +252,18 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
                 relative_to,
                 ..
             } => json!({"action":"translate","names":name,"delta":delta,"reference":relative_to}),
+            Edit::Transform {
+                name,
+                pivot,
+                axis,
+                degrees: Some(degrees),
+                ..
+            } => {
+                if !degrees.is_finite() {
+                    return Err("角度须为有限值".into());
+                }
+                json!({"action":"rotate","names":name,"axis":axis,"pivot":pivot,"degrees":degrees})
+            }
             Edit::Material {
                 name,
                 make_unique: true,

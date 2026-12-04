@@ -1,9 +1,10 @@
 //! Shell entry point. Ownership and project transactions are shared with the GUI.
+mod archive_parts;
+mod coatings;
 #[allow(dead_code)]
 #[path = "../local_workbench.rs"]
 mod local_workbench;
 mod registered_scene;
-mod archive_parts;
 mod scene;
 #[allow(dead_code)]
 #[path = "../service_lock.rs"]
@@ -30,6 +31,10 @@ const ROOT_HELP: &str = "\
      unchangedNodes / unchangedMaterials 列出已逐项比对的其余部件和材质，cameras / lights 列出设备与变换检查，paintUnchanged 对比原涂装。
      这些值来自对输入和重开成品的比较，差异超出指定平移会拒绝交付。
 
+  绕指定部件的局部轴旋转：arachne part transform --archive scene.zip --output tilted.zip --name Lens --pivot Mount --axis x --degrees 15 --json
+  指定部件独立改材质：arachne part material --archive scene.zip --output result.zip --name FootLeft --name FootRight --make-unique --metallic 0.7 --json
+     verification.bindings 列出实存部件、原槽、新槽和 PBR 值，unchangedUsersOfSourceSlots 列出仍用原槽的物体及保留的值；unchangedNodes 和 originalPaintAndMasksUnchanged 来自重开核对。
+
 连续编辑工作台副本
   arachne project open scene.zip --json
   arachne part list --project ID --json
@@ -48,6 +53,11 @@ const ROOT_HELP: &str = "\
   arachne material set --name \"工程名称\" --layer \"图层全名\" --expect-roughness <旧值> --roughness <新值> --json
   arachne material inspect --name \"工程名称\" --object \"物体名\" --slot \"槽名\" --layer \"图层名\" --json
   arachne material set --project <工程ID> --layer-id <图层ID> --color '#886644' --metallic 0.3 --roughness 0.6 --verify-slot <槽名> --json
+
+  arachne material fill --project ID --slot Shell --layer 主漆 --color '#364950' --roughness 0.78
+  arachne material fill --project ID --slot Shell --layer 边缘抛光 --roughness 0.21 --edge-width 2
+  arachne project checkpoint --project ID --if-revision N（显式保存当前工作副本，再用 material set 修改正式工程）
+  arachne material preview --project ID --slot Shell --channel roughness --output wear.png
 
 已知工程名和图层全名时可直接条件写入。重名时按候选指定槽或 ID。
 inspect 的物体、槽、层筛选均可省略或组合。editability 说明各属性可否直接写入及原因。
@@ -97,6 +107,11 @@ enum Project {
     Create(scene::Create),
     /// 保存为工作台可重开的原生工程包
     Save(scene::Save),
+    /// 将指定修订的工作副本保存到正式工程（同工作台保存按钮）
+    Checkpoint {
+        #[arg(long)]
+        if_revision: u64,
+    },
     /// 列出可打开的工程
     List,
 }
@@ -126,6 +141,10 @@ enum Material {
     },
     /// 一次修改同一填充层的颜色、金属度或粗糙度。整体校验，一次保存、一次撤销
     Set(Set),
+    /// 新建可编辑填充层，可用几何边缘蒙版限制到折角
+    Fill(coatings::Fill),
+    /// 将当前槽的实际颜色、粗糙度或金属度预览保存为 PNG
+    Preview(coatings::Preview),
 }
 #[derive(Args)]
 struct Set {
@@ -301,7 +320,17 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Project(Project::Save(c)) => {
             return scene::save(c, project, configured).map_err(scene_error)
         }
+        Command::Project(Project::Checkpoint { if_revision }) => {
+            return registered_scene::checkpoint(project, configured, if_revision)
+                .map_err(scene_error)
+        }
         Command::Part(c) => return scene::edit(c, project, configured).map_err(scene_error),
+        Command::Material(Material::Fill(fill)) => {
+            return coatings::fill(project, configured, fill).map_err(scene_error)
+        }
+        Command::Material(Material::Preview(preview)) => {
+            return coatings::preview(project, configured, preview).map_err(scene_error)
+        }
         Command::Project(Project::List) => Request::Projects,
         Command::Material(Material::Inspect {
             name,
@@ -414,6 +443,9 @@ fn output(value: &Value, json_output: bool) {
         || value.get("archive").is_some()
         || value.get("selected").is_some()
         || value.get("opened").is_some()
+        || value.get("savedAt").is_some()
+        || value.get("createdLayer").is_some()
+        || value.get("preview").is_some()
     {
         println!("{}", serde_json::to_string_pretty(value).unwrap());
         return;

@@ -1603,6 +1603,44 @@ impl Stack {
     }
 }
 
+/// Convert the existing PBR preview frame to a channel proof at the same resolution.
+pub fn preview_channel_png(side: u32, packed: &[u8], channel: &str) -> Result<Vec<u8>> {
+    if side != 512 || packed.len() != side as usize * side as usize * 15 {
+        return Err("预览像素不完整".into());
+    }
+    let (index, color) = match channel {
+        "color" => (0, true),
+        "metallic" => (3, false),
+        "roughness" => (4, false),
+        _ => return Err("未知预览通道".into()),
+    };
+    let kind = if color {
+        png::ColorType::Rgba
+    } else {
+        png::ColorType::Grayscale
+    };
+    let info =
+        crate::document_png::document_png_info(side, side, kind, if color { 1 } else { 0 }, &[]);
+    let mut png = Vec::new();
+    crate::document_png::encode_scanlines(info, &mut png, |stream| {
+        let mut row = Vec::with_capacity(side as usize * 4);
+        for line in packed.chunks_exact(side as usize * 15) {
+            row.clear();
+            for texel in line.chunks_exact(15) {
+                if color {
+                    row.extend_from_slice(&texel[..3]);
+                    row.push(texel[13]);
+                } else {
+                    row.push(texel[index]);
+                }
+            }
+            stream.write_all(&row)?;
+        }
+        Ok(())
+    })?;
+    Ok(png)
+}
+
 pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()> {
     let preview: MaterialPreview = serde_json::from_reader(input)?;
     let mut resources = (preview.live_resolution < 4096).then(PreviewResources::new);

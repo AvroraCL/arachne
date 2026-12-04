@@ -213,7 +213,7 @@ mod material_images;
 mod material_bake_output;
 pub use material_bake_output::baked_material_files;
 mod material_bake_job;
-pub use material_bake_job::{bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview};
+pub use material_bake_job::{preview_channel_png,bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview};
 mod material_eval;
 pub mod asset_png;
 pub mod texture_archive_plan;

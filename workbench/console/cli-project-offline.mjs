@@ -1,8 +1,11 @@
 // Called while the native CLI owns the same process lock as the workbench.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {DATA,read} from './store.mjs';
-import {restorePaint} from './paint.mjs';
+import {DATA,read,saveProjectCheckpoint} from './store.mjs';
+import {restorePaint,editPaint,prepareTextureSetMaps,textureSetDocument,livePaintInput} from './paint.mjs';
+import {renderSceneObjects} from './render-scene-objects.mjs';
+import {preparePaintGeometry} from './project-model.mjs';
+import {livePaint,stopLivePaint} from './paint-live.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 let text='';
 for await(const chunk of process.stdin)text+=chunk;
@@ -13,6 +16,22 @@ if(request.archive){
     const {id,name,revision}=await restorePaint(request.archive,dir);
     console.log(JSON.stringify({id,name,revision}));
   }finally{await fs.rm(dir,{recursive:true,force:true})}
+}else if(request.checkpoint!==undefined){
+  console.log(JSON.stringify(saveProjectCheckpoint(request.id,request.checkpoint)));
+}else if(request.commands){
+  const doc=read(request.id),body=request.commands;
+  const scene=await renderSceneObjects(doc);
+  const seeds=await prepareTextureSetMaps(doc,body,scene);
+  try{console.log(JSON.stringify(editPaint(doc,body,scene,seeds)));}
+  finally{if(seeds)await fs.rm(seeds.folder,{recursive:true,force:true});}
+}else if(request.preview){
+  const body=request.preview;
+  const doc=textureSetDocument(read(request.id),body.textureSet);
+  const input=livePaintInput(doc,body);
+  try{
+    const {source,surfaceSources}=await preparePaintGeometry(doc);
+    process.stdout.write(await livePaint({...input,source,surfaceSources}));
+  }finally{stopLivePaint();}
 }else{
   console.log(JSON.stringify(await editRegisteredParts(read(request.id),request.edit)));
 }

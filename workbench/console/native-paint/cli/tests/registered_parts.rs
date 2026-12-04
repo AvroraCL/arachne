@@ -132,6 +132,33 @@ fn project_parts_round_trip_and_legacy_extents() {
         f.ok(&["part", "list", "--archive", "start.zip"])["parts"],
         original["parts"]
     );
+    let fork = f.ok(&[
+        "part",
+        "material",
+        "--archive",
+        "start.zip",
+        "--output",
+        "fork.zip",
+        "--name",
+        "Left",
+        "--name",
+        "Right",
+        "--make-unique",
+        "--metallic",
+        "1",
+    ]);
+    let check = &fork["verification"];
+    assert_eq!(check["bindings"][0]["slot"], check["bindings"][1]["slot"]);
+    assert_eq!(
+        check["bindings"][0]["values"]["metallicFactor"].as_f64(),
+        Some(1.)
+    );
+    assert_eq!(check["originalPaintAndMasksUnchanged"], true);
+    assert!(check["unchangedUsersOfSourceSlots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["object"] == "Panel"));
     let moved = f.ok(&[
         "part",
         "transform",

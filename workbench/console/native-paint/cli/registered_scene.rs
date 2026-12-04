@@ -14,7 +14,7 @@ fn io_error(e: arachne_paint::material_command::Error) -> String {
     e.message
 }
 
-fn piped(mut cmd: Command, input: &Value) -> Result<Value> {
+fn pipe_bytes(mut cmd: Command, input: &Value) -> Result<Vec<u8>> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -32,7 +32,11 @@ fn piped(mut cmd: Command, input: &Value) -> Result<Value> {
             .into());
     }
     written?;
-    Ok(serde_json::from_slice(&out.stdout)?)
+    Ok(out.stdout)
+}
+
+fn piped(cmd: Command, input: &Value) -> Result<Value> {
+    Ok(serde_json::from_slice(&pipe_bytes(cmd, input)?)?)
 }
 
 pub(super) fn tools_directory() -> Result<PathBuf> {
@@ -49,7 +53,7 @@ pub(super) fn tools_directory() -> Result<PathBuf> {
     Ok(dir.to_owned())
 }
 
-fn offline(data: &Path, input: &Value) -> Result<Value> {
+fn offline_command(data: &Path) -> Result<Command> {
     let ws = workspace().map_err(io_error)?;
     let resources = ws.parent().ok_or("找不到工作台目录")?;
     let bundled = if cfg!(windows) {
@@ -82,8 +86,47 @@ fn offline(data: &Path, input: &Value) -> Result<Value> {
                 "libarachne_paint.so"
             }),
         );
-    piped(cmd, input)
+    Ok(cmd)
 }
+fn offline(data: &Path, input: &Value) -> Result<Value> {
+    piped(offline_command(data)?, input)
+}
+
+pub fn paint_command(id: &str, data: &Path, body: Value) -> Result<Value> {
+    match access(data).map_err(io_error)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/paint/commands"),
+            body.as_object().unwrap().clone(),
+        ),
+        Access::Offline(_guard) => offline(data, &json!({"id":id,"commands":body})),
+    }
+}
+
+pub fn checkpoint(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+    revision: u64,
+) -> Result<Value> {
+    let (data, id) = location(project, configured, false).map_err(io_error)?;
+    let data = data.canonicalize()?;
+    match access(&data).map_err(io_error)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/paint/save-checkpoint"),
+            json!({"revision":revision}).as_object().unwrap().clone(),
+        ),
+        Access::Offline(_guard) => offline(&data, &json!({"id":id,"checkpoint":revision})),
+    }
+}
+
+pub fn preview_bytes(id: &str, data: &Path, body: Value) -> Result<Vec<u8>> {
+    match access(data).map_err(io_error)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post_preview(id, &body),
+        Access::Offline(_guard) => {
+            pipe_bytes(offline_command(data)?, &json!({"id":id,"preview":body}))
+        }
+    }
+}
+
 pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
     let input = archive.canonicalize()?;
     let (data, _) = location(None, configured, true).map_err(io_error)?;

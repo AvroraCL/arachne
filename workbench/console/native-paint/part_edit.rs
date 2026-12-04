@@ -24,6 +24,12 @@ enum Edit {
         delta: [f64; 3],
         reference: Option<String>,
     },
+    Rotate {
+        names: Vec<String>,
+        pivot: String,
+        axis: String,
+        degrees: f64,
+    },
     Material {
         names: Vec<String>,
         color: Option<String>,
@@ -129,6 +135,144 @@ fn translate(
         changes.push(json!({"name":target["name"],"before":&before[..3],"after":after}));
     }
     Ok(json!({"changes":changes,"worldDelta":shift,"selected":names}))
+}
+
+fn pivot_matrix(frame: Matrix, axis: &str, degrees: f64) -> Result<Matrix> {
+    let column = match axis {
+        "x" => 0,
+        "y" => 1,
+        "z" => 2,
+        _ => return Err("轴须为 x、y 或 z".into()),
+    };
+    let length = frame[0][column]
+        .hypot(frame[1][column])
+        .hypot(frame[2][column]);
+    if length == 0. || !degrees.is_finite() {
+        return Err("支点坐标轴或角度无效".into());
+    }
+    let (sin, cos) = (degrees.to_radians() * 0.5).sin_cos();
+    let rot = crate::model_matrix::rotation([
+        frame[0][column] / length * sin,
+        frame[1][column] / length * sin,
+        frame[2][column] / length * sin,
+        cos,
+    ]);
+    let mut result = IDENTITY;
+    for i in 0..3 {
+        result[i][..3].copy_from_slice(&rot[i]);
+        result[i][3] = frame[i][3] - (0..3).map(|j| rot[i][j] * frame[j][3]).sum::<f64>();
+    }
+    Ok(result)
+}
+
+fn rotate(
+    doc: &mut Value,
+    plan: &ScenePlan,
+    names: &[String],
+    pivot: &str,
+    axis: &str,
+    degrees: f64,
+) -> Result<Value> {
+    let selected: HashSet<_> = selection(doc, plan, names)?.into_iter().collect();
+    let world = worlds(plan);
+    let turn = pivot_matrix(world[&find(doc, plan, pivot)?], axis, degrees)?;
+    let mut moved = HashSet::new();
+    for n in &plan.nodes {
+        if moved.contains(&(n.parent as usize)) {
+            moved.insert(n.id);
+            continue;
+        }
+        if !selected.contains(&n.id) {
+            continue;
+        }
+        moved.insert(n.id);
+        if doc["animations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|a| a["channels"].as_array().into_iter().flatten())
+            .any(|c| c["target"]["node"] == n.id && c["target"]["path"] != "weights")
+        {
+            return Err("此部件有变换动画，不能替换其局部矩阵".into());
+        }
+        let parent = world.get(&(n.parent as usize)).copied().unwrap_or(IDENTITY);
+        let local = solve(parent, multiply(turn, world[&n.id])).ok_or("父物体的变换不可逆")?;
+        // A glTF node matrix must be decomposable into translation, rotation and scale.
+        for a in 0..3 {
+            for b in a + 1..3 {
+                let len = |j: usize| local[0][j].hypot(local[1][j]).hypot(local[2][j]);
+                let dot = (0..3).map(|i| local[i][a] * local[i][b]).sum::<f64>();
+                if dot.abs() > 1e-7 * len(a) * len(b) {
+                    return Err("父级非均匀缩放会产生剪切，无法存成 glTF 节点".into());
+                }
+            }
+        }
+        let node = doc["nodes"][n.id].as_object_mut().ok_or("缺少节点")?;
+        for key in ["translation", "rotation", "scale"] {
+            node.remove(key);
+        }
+        let packed: [f64; 16] = std::array::from_fn(|i| local[i % 4][i / 4]);
+        node.insert("matrix".into(), json!(packed));
+    }
+    Ok(json!({"selected":names,"pivot":pivot,"axis":axis,"degrees":degrees}))
+}
+
+pub fn verify_rotation(
+    input: &Path,
+    output: &Path,
+    names: &[String],
+    pivot: &str,
+    axis: &str,
+    degrees: f64,
+) -> Result<Value> {
+    let before = fs::read(input)?;
+    let after = fs::read(output)?;
+    let (a, bin) = split_glb(&before).map_err(|_| "原模型无效")?;
+    let (b, bin2) = split_glb(&after).map_err(|_| "回读模型无效")?;
+    if bin != bin2 {
+        return Err("网格缓冲区发生变化".into());
+    }
+    let old: Value = serde_json::from_slice(a)?;
+    let mut new: Value = serde_json::from_slice(b)?;
+    let plan = ScenePlan::parse(a, false)?;
+    let initial = worlds(&plan);
+    let actual = worlds(&ScenePlan::parse(b, false)?);
+    let selected: HashSet<_> = selection(&old, &plan, names)?.into_iter().collect();
+    let turn = pivot_matrix(initial[&find(&old, &plan, pivot)?], axis, degrees)?;
+    let mut moved = HashSet::new();
+    let mut positions = Vec::new();
+    for n in &plan.nodes {
+        let inherited = moved.contains(&(n.parent as usize));
+        if !inherited && !selected.contains(&n.id) {
+            continue;
+        }
+        moved.insert(n.id);
+        let expected = multiply(turn, initial[&n.id]);
+        let measured = actual.get(&n.id).ok_or("回读部件丢失")?;
+        for (a, b) in expected.iter().flatten().zip(measured.iter().flatten()) {
+            if (a - b).abs() > 1e-10 * (1. + a.abs()) {
+                return Err("回读旋转与指定轴或角度不符".into());
+            }
+        }
+        positions.push(
+            json!({"name":old["nodes"][n.id]["name"],"inherited":inherited,"worldMatrix":measured}),
+        );
+        if !inherited {
+            let node = new["nodes"][n.id].as_object_mut().ok_or("回读节点无效")?;
+            node.remove("matrix");
+            for key in ["matrix", "rotation", "translation", "scale"] {
+                if let Some(value) = old["nodes"][n.id].get(key) {
+                    node.insert(key.into(), value.clone());
+                }
+            }
+        }
+    }
+    if new != old {
+        return Err("发现绕轴变换以外的修改".into());
+    }
+    Ok(
+        json!({"reopened":true,"positions":positions,"otherSceneDataUnchanged":true,"meshBuffersUnchanged":true,"paintUnchanged":true}),
+    )
 }
 
 /// Compare the registered input and independently restored output. Only the selected
@@ -300,6 +444,127 @@ fn material(
     Ok(json!({"selected":names,"derived":copies}))
 }
 
+/// Reconstruct the original GLB from the independently reopened copy. Only
+/// appended material/mesh clones and the selected node mesh indices may differ.
+pub fn verify_material(
+    input: &Path,
+    output: &Path,
+    names: &[String],
+    request: &Value,
+) -> Result<Value> {
+    let before = fs::read(input)?;
+    let after = fs::read(output)?;
+    let (a, bin) = split_glb(&before).map_err(|_| "原模型无效")?;
+    let (b, bin2) = split_glb(&after).map_err(|_| "回读模型无效")?;
+    if bin != bin2 {
+        return Err("材质编辑改变了网格或贴图数据".into());
+    }
+    let old: Value = serde_json::from_slice(a)?;
+    let mut new: Value = serde_json::from_slice(b)?;
+    let plan = ScenePlan::parse(a, false)?;
+    let ids = selection(&old, &plan, names)?;
+    let index = |v: &Value| v.as_u64().map(|x| x as usize).ok_or("材质或网格索引无效");
+    let mesh_count = old["meshes"].as_array().ok_or("缺少网格")?.len();
+    let mat_count = old["materials"].as_array().ok_or("缺少材质")?.len();
+    let mut used = HashMap::new();
+    let mut meshes = HashMap::new();
+    let mut bindings = Vec::new();
+    for id in ids {
+        let from = index(&old["nodes"][id]["mesh"])?;
+        let to = index(&new["nodes"][id]["mesh"])?;
+        if to < mesh_count || meshes.insert(from, to).is_some_and(|prior| prior != to) {
+            return Err("网格派生关系不正确".into());
+        }
+        let mut mesh = new["meshes"][to].clone();
+        for (i, prim) in mesh["primitives"]
+            .as_array_mut()
+            .ok_or("派生网格无效")?
+            .iter_mut()
+            .enumerate()
+        {
+            let orig = index(&old["meshes"][from]["primitives"][i]["material"])?;
+            let dest = index(&prim["material"])?;
+            if dest < mat_count || used.insert(orig, dest).is_some_and(|prior| prior != dest) {
+                return Err("共享槽派生关系不正确".into());
+            }
+            let mut mat = old["materials"][orig].clone();
+            let source = mat["name"].clone();
+            let saved = &new["materials"][dest];
+            mat["name"] = saved["name"].clone();
+            // GLB registration annotates the material with its registered slot name.
+            mat["extras"]["sourceMaterial"] = saved["name"].clone();
+            for (k, field) in [
+                ("roughness", "roughnessFactor"),
+                ("metallic", "metallicFactor"),
+            ] {
+                if !request[k].is_null() {
+                    mat["pbrMetallicRoughness"][field] = request[k].clone();
+                }
+            }
+            if let Some(hex) = request["color"].as_str() {
+                let mut rgba = crate::part_scene::color(hex)?;
+                rgba[3] = mat["pbrMetallicRoughness"]["baseColorFactor"][3]
+                    .as_f64()
+                    .unwrap_or(1.);
+                mat["pbrMetallicRoughness"]["baseColorFactor"] = json!(rgba);
+            }
+            if mat != *saved {
+                return Err("回读材质参数或原贴图不一致".into());
+            }
+            bindings.push(json!({"object":old["nodes"][id]["name"],"source":source,"slot":saved["name"],"values":saved["pbrMetallicRoughness"]}));
+            prim["material"] = json!(orig);
+        }
+        if mesh != old["meshes"][from] {
+            return Err("派生网格与原网格不一致".into());
+        }
+        new["nodes"][id]["mesh"] = json!(from);
+    }
+    for (key, n, added) in [
+        ("meshes", mesh_count, meshes.len()),
+        ("materials", mat_count, used.len()),
+    ] {
+        let entries = new[key].as_array_mut().ok_or("回读清单缺失")?;
+        if entries.len() != n + added {
+            return Err("发现额外的网格或材质".into());
+        }
+        entries.truncate(n);
+    }
+    if new != old {
+        return Err("发现请求以外的场景变化".into());
+    }
+    let mut protected_users = Vec::new();
+    for node in &plan.nodes {
+        let n = &old["nodes"][node.id];
+        if names.iter().any(|s| n["name"] == *s) {
+            continue;
+        }
+        if let Some(mesh) = n["mesh"].as_u64() {
+            for primitive in old["meshes"][mesh as usize]["primitives"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let Some(index) = primitive["material"]
+                    .as_u64()
+                    .filter(|i| used.contains_key(&(*i as usize)))
+                {
+                    let mat = &old["materials"][index as usize];
+                    protected_users.push(json!({"object":n["name"],"slot":mat["name"],"values":mat["pbrMetallicRoughness"]}));
+                }
+            }
+        }
+    }
+    let unchanged: Vec<_> = plan
+        .nodes
+        .iter()
+        .map(|n| &old["nodes"][n.id]["name"])
+        .filter(|v| !names.iter().any(|s| v.as_str() == Some(s)))
+        .collect();
+    Ok(
+        json!({"reopened":true,"bindings":bindings,"unchangedUsersOfSourceSlots":protected_users,"unchangedNodes":unchanged,"originalMaterialsUnchanged":true,"meshBuffersUnchanged":true,"otherSceneDataUnchanged":true}),
+    )
+}
+
 pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -> Result<()> {
     let op: Edit = serde_json::from_reader(request)?;
     let bytes = fs::read(input)?;
@@ -360,6 +625,12 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
             delta,
             reference,
         } => translate(&mut doc, &plan, &names, delta, reference.as_deref())?,
+        Edit::Rotate {
+            names,
+            pivot,
+            axis,
+            degrees,
+        } => rotate(&mut doc, &plan, &names, &pivot, &axis, degrees)?,
         Edit::Material {
             names,
             color,
@@ -379,6 +650,35 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_uses_pivot_origin_and_oriented_axis_once_per_subtree() {
+        let doc = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,3]}],"nodes":[
+            {"name":"Pivot","translation":[1,2,0],"rotation":[0,0,std::f64::consts::FRAC_1_SQRT_2,std::f64::consts::FRAC_1_SQRT_2]},
+            {"name":"Mount","translation":[3,2,0],"children":[2]},
+            {"name":"Lens","translation":[0,0,1]},
+            {"name":"Studio key","translation":[5,0,3]}]});
+        let parse = |d: &Value| ScenePlan::parse(&serde_json::to_vec(d).unwrap(), false).unwrap();
+        let mut turned = doc.clone();
+        rotate(
+            &mut turned,
+            &parse(&doc),
+            &["Mount".into(), "Lens".into()],
+            "Pivot",
+            "x",
+            90.,
+        )
+        .unwrap();
+        let actual = worlds(&parse(&turned));
+        for (id, pos) in [(1, [1., 2., -2.]), (2, [2., 2., -2.])] {
+            for i in 0..3 {
+                assert!((actual[&id][i][3] - pos[i]).abs() < 1e-12);
+            }
+        }
+        for i in [0, 2, 3] {
+            assert_eq!(doc["nodes"][i], turned["nodes"][i]);
+        }
+    }
 
     #[test]
     fn selected_descendant_moves_once_in_scaled_parent_space() {
