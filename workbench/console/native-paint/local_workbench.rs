@@ -82,7 +82,9 @@ impl Workbench {
         Ok(res
             .body_mut()
             .with_config()
-            .limit(512 * 512 * 15)
+            // The chunked response needs one extra read to observe EOF in ureq 3.3.
+            // The PNG encoder checks the exact packed pixel length.
+            .limit(512 * 512 * 15 + 1)
             .read_to_vec()?)
     }
 
