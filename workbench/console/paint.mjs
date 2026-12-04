@@ -1125,11 +1125,14 @@ function glbModelOptions(doc,model,out){
 export async function writeModelGlb(doc,request,folder,signal){
   const {revision}=fields(request,['revision']);
   if(revision!==doc.revision)throw revisionError(doc);
-  if(!doc.modeling?.steps?.length)throw Error('请先完成建模变换');
   const {registeredViewportModel}=await import('./viewport.mjs');
   signal.throwIfAborted();
   const out=path.join(folder,'model.glb'),config=path.join(folder,'input.json');
   const model=await registeredViewportModel(doc,{signal});
+  if(!doc.modeling?.steps?.length){
+    if(doc.source.format!=='glb')throw Error('请先完成建模变换');
+    return model.file;
+  }
   await fsp.writeFile(config,JSON.stringify(glbModelOptions(doc,model,out)),{signal});
   try{await renderTextFile(paintToolsExecutable(),['model-glb',config,'--owned'],{signal,windowsHide:true});}
   catch(error){

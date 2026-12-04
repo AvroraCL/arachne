@@ -190,6 +190,14 @@ export function setupPaintAreas(hooks){
     placeSourceMark:(origin,name,image,projector)=>write(()=>hooks.api('/api/projects/'+origin.id+'/paint/source-mark',{revision:origin.revision,name,image,projector})),
     validateSurface:async(hit,origin)=>{const r=await fetch('/api/projects/'+origin.id+'/paint/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,pickUv:[hit.u,hit.v]})});if(!r.ok)throw Error('工程表面已变化，请重新放置贴花');const [code]=new Uint8Array(await r.arrayBuffer());if(code!==0)throw Error('此落点属于保护区、共享 UV 或不可写区域');},
     saveModel:(modeling,origin)=>write(()=>hooks.api('/api/projects/'+origin.id+'/paint/model',{revision:origin.revision,modeling})),
+    editMesh:(origin,body,committed)=>{
+      const action=async()=>{
+        const result=await hooks.api('/api/projects/'+origin.id+'/paint/mesh-edit',{...body,revision:origin.revision});
+        if(result.meshSelection)committed?.(result);
+        return result;
+      };
+      return body.preview||body.history?action():write(action);
+    },
     importNode:async(file,nodeId,origin)=>{
       const data=await hooks.pngData(file);await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data}));return true;
     },

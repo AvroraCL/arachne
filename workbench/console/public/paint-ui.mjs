@@ -256,7 +256,7 @@ const hasActiveEdits=()=>!!(document.querySelector('.workspace-range-field[data-
 function syncModelExportControl(){
   const hasModelEdits=!!doc?.modeling?.steps?.length;
   $('model-export').hidden=doc?.source.format!=='glb'&&!hasModelEdits;
-  $('model-export').disabled=!hasModelEdits||busy||modelExporting||hasPendingProjectWrites();
+  $('model-export').disabled=(!hasModelEdits&&doc?.source.format!=='glb')||busy||modelExporting||hasPendingProjectWrites();
 }
 function renderLastProjectSave(){
   const time=$('project-last-save'),savedAt=doc&&checkpoint?.savedAt;
@@ -305,7 +305,7 @@ function renderProjectState(){
 }
 const renderOnlyOps=new Set(['renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility']);
 async function api(url,data,signal){
-  const write=data!==undefined&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|undo|redo|assets|text|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
+  const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|text|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
   const id=write?.[1];
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);renderProjectState();}
@@ -2851,7 +2851,7 @@ $('model-ortho').onclick=()=>{
   if(workArea==='modeling'&&!modeler.isDragging()&&$('viewport').dataset.state==='ready')viewport.projection(!viewport.getState().orthographic);
 };
 $('model-export').onclick=async()=>{
-  if(modelExporting||!doc?.modeling?.steps?.length)return;
+  if(modelExporting||(!doc?.modeling?.steps?.length&&doc?.source.format!=='glb'))return;
   if(!canOpenProjectDialog()){
     $('status').textContent='请先完成当前编辑或待保存的笔触';return;
   }

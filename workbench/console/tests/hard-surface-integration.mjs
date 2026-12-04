@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {once} from 'node:events';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright-core';
+import {paintToolsExecutable} from '../paint-tools.mjs';
+import {meshHistory} from '../hard-surface.mjs';
+import {unpack,writer,loadPart,boundary} from '../mesh-glb.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
+
+const root=path.resolve(import.meta.dirname,'..'),data=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅-网格-'));
+const socket=net.createServer().listen(0,'127.0.0.1');await once(socket,'listening');
+const {port}=socket.address();await new Promise(done=>socket.close(done));
+const origin='http://127.0.0.1:'+port,env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
+const child=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+let logs='',browser;
+for(const stream of [child.stdout,child.stderr])stream.on('data',b=>logs=(logs+b).slice(-4000));
+const cli=(...args)=>JSON.parse(execFileSync(path.join(path.dirname(paintToolsExecutable()),process.platform==='win32'?'arachne.exe':'arachne'),
+  [...args,'--data-dir',data,'--json'],{cwd:root,env,windowsHide:true,encoding:'utf8'}));
+async function until(check,limit=45000){
+  for(const end=Date.now()+limit;Date.now()<end;){const result=await check();if(result)return result;await delay(200);}
+  throw Error('等待网格验收超时 '+logs);
+}
+async function post(route,data,format='application/json'){
+  const res=await fetch(origin+route,{method:'POST',headers:{Origin:origin,'Content-Type':format},body:format==='application/json'?JSON.stringify(data):data});
+  if(!res.ok)throw Error(await res.text());return res;
+}
+try{
+  await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false));
+  const cube=execFileSync(paintToolsExecutable(),['primitive-glb','cube','盖板']);
+  const create=async()=>await (await post('/api/projects/model-import',cube,'model/gltf-binary')).json();
+  const original=await create(),route='/api/projects/'+original.id,paint=route+'/paint/';
+  const layer=await (await post(paint+'commands',{revision:original.revision,operations:[
+    {op:'add',kind:'fill',patch:{name:'盖板编号',maskEnabled:true,maskBase:.6}}]})).json();
+  const doc=await (await post(paint+'commands',{revision:layer.revision,operations:[{op:'stroke',target:'mask',
+    id:layer.paint.layers[0].id,stroke:{radius:.12,hardness:.9,opacity:1,value:1,stamps:[[0,1,0,0,1,0]]}}]})).json();
+  const read=async()=>await (await fetch(origin+route)).json();
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1500,height:950}});page.setDefaultTimeout(45000);
+  await page.goto(origin+'/paint.html?project='+doc.id);
+  await page.locator('[data-area-mode=modeling]').click();
+  const area=page.locator('.editor-area[data-editor=viewport]').first(),canvas=area.locator('.editor-viewport[data-state=ready] canvas').first();
+  await canvas.click();
+  await area.getByRole('button',{name:'交互模式',exact:true}).click();
+  await page.getByRole('option',{name:'编辑模式',exact:true}).click();
+  await area.getByRole('button',{name:'选择类型',exact:true}).click();await page.getByRole('option',{name:'面',exact:true}).click();
+  await until(async()=>{await canvas.click();return (await area.locator('.editor-message').innerText()).includes('已选 1 面');});
+  await area.getByRole('button',{name:'网格',exact:true}).click();
+  await page.getByRole('menuitem',{name:'挤出面区域…'}).click();
+  const dialog=page.getByRole('dialog',{name:'挤出面区域'});
+  await dialog.getByRole('button',{name:'预览',exact:true}).click();
+  await dialog.getByRole('alert').filter({hasText:'10 个面'}).waitFor();
+  assert.match(await dialog.getByRole('alert').innerText(),/盖板编号/);
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal((await read()).revision,doc.revision);
+  await canvas.press('e');await dialog.getByRole('button',{name:'应用',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  const edited=await read();assert.equal(edited.revision,doc.revision+1);
+  await area.locator('.editor-message').filter({hasText:'已选 1 面'}).waitFor();
+  assert.ok(Object.hasOwn(edited.paint.surfaceBindings,doc.source.files[doc.source.reviewSource]));
+  const glb=Buffer.from(await (await post(paint+'model-glb',{revision:edited.revision})).arrayBuffer());
+  const [op]=meshHistory(glb);assert.equal(op.type,'extrude');
+  const external=await fetch(origin+paint+'update-glb?revision='+edited.revision,{method:'POST',
+    headers:{Origin:origin,'Content-Type':'model/gltf-binary'},body:cube});
+  assert.ok(!external.ok);assert.equal((await read()).revision,edited.revision);
+  const undo=await (await post(paint+'undo',{revision:edited.revision})).json();
+  assert.equal(undo.source.files[undo.source.reviewSource],doc.source.files[doc.source.reviewSource]);
+  const redo=await (await post(paint+'redo',{revision:undo.revision})).json();
+  assert.equal(redo.source.files[redo.source.reviewSource],edited.source.files[edited.source.reviewSource]);
+  console.log('PASS 浏览器选面、预览、取消、快捷键确认、撤销和重做');
+  const other=await create(),file=path.join(data,'编辑.json');
+  await fs.writeFile(file,JSON.stringify({revision:other.revision,operation:op}));
+  const fromCli=cli('mesh','--project',other.id,'--request',file);
+  assert.equal(fromCli.source.files[fromCli.source.reviewSource],edited.source.files[edited.source.reviewSource]);
+  const archive=path.join(data,'盖板.zip');cli('project','save','--project',other.id,'--output',archive);
+  const reopened=cli('project','open',archive);
+  await fs.writeFile(file,JSON.stringify({revision:reopened.revision,history:true}));
+  assert.deepEqual(cli('mesh','--project',reopened.project,'--request',file),[op]);
+  console.log('PASS CLI 与网页几何哈希一致，ZIP 重开保留操作，导出 GLB 可读取');
+  await post(paint+'model-prepare',{revision:redo.revision});
+  await until(async()=>{
+    const state=await (await fetch(origin+paint+'model-state')).json();
+    if(state.status==='failed')throw Error(state.error+' '+(state.logUrl?await (await fetch(origin+state.logUrl)).text():logs));return state.status==='ready';
+  },180000);
+  console.log('PASS 重新生成涂装表面');
+  async function finished(job,projectRoute=route){
+    return until(async()=>{
+      const url=origin+projectRoute+'/jobs/'+job.id,state=await (await fetch(url)).json();
+      if(['failed','cancelled','interrupted'].includes(state.status))throw Error(state.error+' '+await (await fetch(url+'/files/run.log')).text());
+      return state.status==='completed'&&state;
+    },300000);
+  }
+  const baked=await finished(await (await post(paint+'preview',{revision:redo.revision,requestId:crypto.randomUUID()})).json());
+  const delivered=await finished(await (await post(paint+'export-glb',{revision:redo.revision,previewId:baked.id,confirmed:true,requestId:crypto.randomUUID()})).json());
+  const paintedGlb=unpack(Buffer.from(await (await fetch(origin+delivered.glbUrl)).arrayBuffer()));
+  assert.ok(paintedGlb.doc.images?.length);assert.equal(loadPart(paintedGlb,0).faces.size,10);
+  console.log('PASS 带历史蒙版笔触的 4K PBR 烘焙与内嵌贴图 GLB 导出');
+  const fixture=unpack(cube);fixture.doc.nodes[0].scale=[1,.05,.5];
+  fixture.doc.nodes.push({mesh:0,name:'切割体',scale:[.03,.15,.04],translation:[-.75,0,0]});fixture.doc.scenes[0].nodes.push(1);
+  const housing=await (await post('/api/projects/model-import',writer(fixture.doc,fixture.bin).finish(),'model/gltf-binary')).json();
+  const endpoint='/api/projects/'+housing.id+'/paint/';
+  const array={type:'array',node:1,count:6,axis:'X',mm:200};
+  const row=await (await post(endpoint+'mesh-edit',{revision:housing.revision,operation:array})).json();
+  const six=await (await post(endpoint+'mesh-edit',{revision:row.revision,operation:{node:0,type:'difference',cutter:1}})).json();
+  const png=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=32;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#e04025';ctx.fillRect(8,4,6,24);ctx.fillRect(14,4,8,6);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const asset=await (await post(endpoint+'assets',{revision:six.revision,name:'盖板标记.png',data:png})).json();
+  const marked=await (await post(endpoint+'commands',{revision:asset.document.revision,operations:[{op:'add',kind:'decal',
+    patch:{name:'盖板编号',image:asset.asset.id,projector:{center:[.75,-.35,.05],normal:[0,0,1],up:[0,1,0],size:.18,depth:.08,rotation:0}}}]})).json();
+  async function bakeMark(revision){
+    const preview=await finished(await (await post(endpoint+'preview',{revision,requestId:crypto.randomUUID()})).json(),'/api/projects/'+housing.id);
+    const file=path.join(data,'编号-'+revision+'.png');await fs.writeFile(file,Buffer.from(await (await fetch(origin+preview.colorUrl)).arrayBuffer()));
+    return file;
+  }
+  const sixPixels=await bakeMark(marked.revision),change={revision:marked.revision,index:0,operation:{...array,count:8}};
+  const ghost=await (await post(endpoint+'mesh-edit',{...change,preview:true})).json();
+  assert.deepEqual(ghost.parts.map(p=>p.node),[0]);assert.ok(ghost.parts[0].affected.length);
+  const eight=await (await post(endpoint+'mesh-edit',change)).json();
+  const shell=Buffer.from(await (await post(endpoint+'model-glb',{revision:eight.revision})).arrayBuffer());
+  assert.deepEqual(unpack(shell).doc.scenes[0].nodes,[0]);
+  assert.equal(boundary([...loadPart(unpack(shell),0).faces.values()]).length,0);
+  const eightPixels=await bakeMark(eight.revision);
+  execFileSync(pythonExecutable(),['-c',[
+    'from PIL import Image','import numpy as np, sys',
+    'def mark(path):','    rgb=np.asarray(Image.open(path).convert("RGB"))',
+    '    return (rgb[:,:,0]>150) & (rgb[:,:,1]<110) & (rgb[:,:,2]<100)',
+    'a,b=map(mark,sys.argv[1:])','assert a.sum()>100, "projected label missing"',
+    'assert np.array_equal(a,b), "painted label moved"'
+  ].join('\n'),sixPixels,eightPixels]);
+  console.log('PASS 六孔改八孔后，重新烘焙的 4K 贴图中投影编号像素逐点一致');
+  console.log('PASS 已登记工程中调整隐藏切割体的阵列，预览高亮孔壁，导出封闭外壳');
+}finally{
+  await browser?.close();if(child.exitCode===null){const exit=once(child,'exit');child.kill();await exit;}
+  await fs.rm(data,{recursive:true,force:true,maxRetries:6,retryDelay:250});
+}

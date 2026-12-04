@@ -66,12 +66,15 @@ fn independent_edits_survive_reopen_and_failed_batch_keeps_previous_revision() {
         br#"[{"name":"New","shape":"sphere"},{"name":"Cover","shape":"cube"}]"#,
     )
     .unwrap();
-    assert!(!cli(
+    let duplicate = cli(
         &dir,
-        &["part", "add", "--file", "s.json", "--from", "batch.json"]
-    )
-    .status
-    .success());
+        &["part", "add", "--file", "s.json", "--from", "batch.json"],
+    );
+    assert_eq!(duplicate.status.code(), Some(2));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&duplicate.stderr).unwrap()["code"],
+        "duplicate_part"
+    );
     assert_eq!(fs::read(dir.join("s.json")).unwrap(), original);
     let out: Value =
         serde_json::from_slice(&cli(&dir, &["part", "list", "--file", "s.json"]).stdout).unwrap();
@@ -103,4 +106,28 @@ fn independent_edits_survive_reopen_and_failed_batch_keeps_previous_revision() {
         assert_eq!(fs::read(dir.join("s.json")).unwrap(), original);
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn empty_catalog_reports_its_directory_without_creating_it() {
+    let dir = std::env::temp_dir().join(format!("arachne-list-{}", Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let args = ["project", "list", "--data-dir", "工作台 data"];
+    let result = cli(&dir, &args);
+    assert!(result.status.success());
+    let catalog: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let expected = dir.join(args[3]);
+    assert_eq!(catalog["dataDir"], json!(expected));
+    assert_eq!(catalog["projects"], json!([]));
+    let text = Command::new(env!("CARGO_BIN_EXE_arachne"))
+        .current_dir(&dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(text.status.success());
+    assert!(String::from_utf8(text.stdout)
+        .unwrap()
+        .contains(expected.to_str().unwrap()));
+    assert!(!expected.exists());
+    fs::remove_dir(dir).unwrap();
 }

@@ -15,6 +15,7 @@ import {createViewport} from './viewport3d.mjs';
 import {modelPivotLabels} from './paint-model-transform.mjs';
 import {createPaintModeling} from './paint-modeling.mjs';
 import {createMeshSmoothingDialog} from './mesh-smoothing-dialog.mjs';
+import {createMeshOperationDialog,meshLabels} from './mesh-operation-dialog.mjs';
 import {createViewportMarquee} from './paint-model-marquee.mjs';
 import {createViewportDisplayControls} from './viewport-display-controls.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
@@ -132,16 +133,25 @@ export function registerAreaEditors(registry,bridge){
     const cursorMenu=createContextActions('三维游标',ctx.error);
     const selectionMenu=createContextActions('建模选择',ctx.error);
     const meshMenu=createContextActions('网格',ctx.error);
+    const meshDialog=createMeshOperationDialog({request:(origin,body)=>bridge.editMesh(origin,body,doc=>modeler.reselectMesh(doc)),
+      preview:(op,parts)=>modeler.previewMesh(op,parts),
+      focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})});
+    const openMesh=op=>meshDialog.open(op,project.origin(),modelState?.sceneItems??[]);
     const smoothing=createMeshSmoothingDialog({smooth:options=>modeler.smooth(options),
       focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})});
     const meshButton=button('网格',()=>{
       const anchor=meshButton.getBoundingClientRect();
       meshMenu.open({clientX:anchor.left,clientY:anchor.bottom},'网格',[
-        {label:'平滑顶点…',enabled:modeler.canSmooth(),run:()=>smoothing.open()}
+        ...(mode==='edit'?['extrude','inset','bevel','loop']:['mirror','array','difference']).map(type=>{
+          const op=modeler.meshOperation(type);return {label:meshLabels[type]+'…',enabled:!!op,
+            shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
+        }),
+        ...(mode==='edit'?[{label:'平滑顶点…',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[]),
+        {label:'建模操作栈…',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
       ]);
     });
     meshMenu.bindTrigger(meshButton);
-    meshButton.hidden=mode!=='edit';
+    meshButton.hidden=!inModeling();
     const selectButton=button('选择',openSelectionMenu,'建模选择');
     selectButton.setAttribute('aria-label','建模选择');
     selectionMenu.bindTrigger(selectButton);
@@ -534,7 +544,7 @@ export function registerAreaEditors(registry,bridge){
         else modeler.close();
       }
       foreground.hidden=mode!=='paint';visible(maskInk,['mask','fill'].includes(mode));numeric.hidden=!inModeling();controls.bar.hidden=!['paint','mask'].includes(mode);visible(component,mode==='edit');visible(tool,inModeling());visible(orientation,inModeling());visible(transformPivot,inModeling());cursorButton.hidden=selectButton.hidden=boxSelect.hidden=!inModeling();selectButton.disabled=boxSelect.disabled=!canBoxSelect();syncPicker();onChange();
-      meshButton.hidden=mode!=='edit';
+      meshButton.hidden=!inModeling();
       syncSceneCursor();syncRenderPreview();
     }
     function releaseFrame(){
@@ -633,6 +643,11 @@ export function registerAreaEditors(registry,bridge){
     host.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.target.closest('input,select,.custom-select,textarea,[contenteditable]'))return;
       const key=event.key.toLowerCase(),mod=event.metaKey||event.ctrlKey;
+      if(mode==='edit'&&event.target.matches('canvas')&&!event.shiftKey&&!event.altKey&&!modeler.isDragging()){
+        const type=(mod?{b:'bevel',r:'loop'}:{e:'extrude',i:'inset'})[key];
+        const op=type&&modeler.meshOperation(type);
+        if(op){event.preventDefault();event.stopPropagation();if(!event.repeat)void openMesh(op);return;}
+      }
       if(focusGesture.armed()){
         if(key==='escape')focusGesture.cancel();
         event.preventDefault();event.stopPropagation();return;
@@ -733,14 +748,14 @@ export function registerAreaEditors(registry,bridge){
       editCommand(name){if(name==='undo'&&painter.isEditing())return painter.cancel({preserveMode:true});},
       getState(){rememberView();return {mode,element:component.value,tool:tool.value,orientation:orientation.value,pivot:transformPivot.value,
         ...display.getState(),projectViews:projectViews.snapshot()};},
-      isEditing:()=>smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
+      isEditing:()=>meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       setVisible(visible){
         if(shown===visible)return;
         shown=visible;viewport.setActive(visible);
         if(visible)void sync().catch(ctx.error);
         else{display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{

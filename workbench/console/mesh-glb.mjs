@@ -1,0 +1,161 @@
+import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
+
+export function unpack(bytes){
+  if(bytes.length<28||bytes.readUInt32LE(0)!==0x46546c67||bytes.readUInt32LE(4)!==2||
+    bytes.readUInt32LE(8)!==bytes.length||bytes.readUInt32LE(16)!==0x4e4f534a)throw Error('需要二进制 glTF 2.0 文件');
+  const offset=20+bytes.readUInt32LE(12);
+  if(offset+8>bytes.length||bytes.readUInt32LE(offset+4)!==0x004e4942)throw Error('缺少 GLB 二进制块');
+  const doc=JSON.parse(bytes.toString('utf8',20,offset));
+  return {doc,bin:bytes.subarray(offset+8,offset+8+doc.buffers[0].byteLength)};
+}
+
+export function writer(doc,original){
+  const parts=[original];
+  let length=original.length;
+  function append(data){
+    const pad=(4-length%4)%4;
+    parts.push(Buffer.alloc(pad),data);
+    const byteOffset=length+pad;
+    length=byteOffset+data.length;
+    return doc.bufferViews.push({buffer:0,byteOffset,byteLength:data.length})-1;
+  }
+  function attribute(values,type,componentType,extras){
+    const dims={VEC3:3,VEC2:2,SCALAR:1}[type],count=values.length/dims;
+    const bytes=componentType===5126?new Float32Array(values):new Uint32Array(values);
+    const accessor={bufferView:append(Buffer.from(bytes.buffer)),componentType,count,type,extras};
+    if(type==='VEC3'){
+      accessor.min=[Infinity,Infinity,Infinity];accessor.max=[-Infinity,-Infinity,-Infinity];
+      bytes.forEach((v,i)=>{if(!Number.isFinite(v))throw Error('网格坐标无效');
+        const k=i%3;accessor.min[k]=Math.min(accessor.min[k],v);accessor.max[k]=Math.max(accessor.max[k],v);});
+    }
+    return doc.accessors.push(accessor)-1;
+  }
+  return {append,attribute,finish(seal){
+    doc.buffers[0].byteLength=length;
+    seal?.(doc,parts);
+    const json=Buffer.from(JSON.stringify(doc)),n=(json.length+3)&~3,m=(length+3)&~3;
+    const out=Buffer.alloc(28+n+m);
+    [0x46546c67,2,out.length,n,0x4e4f534a].forEach((v,i)=>out.writeUInt32LE(v,i*4));
+    out.fill(32,20,20+n);json.copy(out,20);out.writeUInt32LE(m,20+n);out.writeUInt32LE(0x004e4942,24+n);
+    let at=28+n;for(const part of parts){part.copy(out,at);at+=part.length;}
+    return out;
+  }};
+}
+
+function rows({doc,bin},id,type){
+  const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView],dims={SCALAR:1,VEC2:2,VEC3:3}[type];
+  const format={5121:[1,'readUInt8'],5123:[2,'readUInt16LE'],5125:[4,'readUInt32LE'],5126:[4,'readFloatLE']}[a?.componentType];
+  if(a?.type!==type||a.sparse||!view||view.buffer!==0||!format||!Number.isSafeInteger(a.count)||a.count<1||a.count>2000000)
+    throw Error('此编辑工具需要普通三角网格、顶点和 UV 属性');
+  const [size,read]=format,start=(view.byteOffset??0)+(a.byteOffset??0),stride=view.byteStride??dims*size;
+  if(start<0||stride<dims*size||start+(a.count-1)*stride+dims*size>bin.length)throw Error('网格缓冲区无效');
+  const divisor=a.normalized?2**(8*size)-1:1;
+  return Array.from({length:a.count},(_,i)=>Array.from({length:dims},(_,k)=>bin[read](start+i*stride+k*size)/divisor));
+}
+
+export function worldMatrix(doc,id){
+  const parents=new Map();doc.nodes.forEach((node,i)=>node.children?.forEach(c=>parents.set(c,i)));
+  const result=new Matrix4(),seen=new Set();
+  for(let i=id;i!=null;i=parents.get(i)){
+    if(seen.has(i)||!doc.nodes[i])throw Error('物体层级无效');seen.add(i);
+    const {matrix,translation,rotation,scale}=doc.nodes[i];
+    const local=matrix?new Matrix4().fromArray(matrix):new Matrix4().compose(new Vector3(...translation??[0,0,0]),
+      new Quaternion(...rotation??[0,0,0,1]),new Vector3(...scale??[1,1,1]));
+    result.premultiply(local);
+  }
+  if(Math.abs(result.determinant())<1e-14)throw Error('物体缩放为零');
+  return result;
+}
+
+export function polygonNormal(corners){
+  const n=new Vector3(),p=corners[0].p;
+  for(let i=1;i+1<corners.length;i++)n.add(new Vector3().crossVectors(corners[i].p.clone().sub(p),corners[i+1].p.clone().sub(p)));
+  if(n.lengthSq()<1e-26)throw Error('选区包含退化面');
+  return n.normalize();
+}
+export function triangles(face){
+  if(face.sourceTriangles)return face.sourceTriangles.map(tri=>tri.slice());
+  if(face.length===3)return [[0,1,2]];
+  const n=polygonNormal(face),axes=['x','y','z'].sort((a,b)=>Math.abs(n[b])-Math.abs(n[a]));
+  const tris=ShapeUtils.triangulateShape(face.map(({p})=>new Vector2(p[axes[1]],p[axes[2]])),[]);
+  if(tris.length!==face.length-2)throw Error('面自交或过窄，无法生成三角面');
+  for(const tri of tris)if(polygonNormal(tri.map(i=>face[i])).dot(n)<0)tri.reverse();
+  return tris;
+}
+export const edgeKey=(a,b)=>a<b?a+','+b:b+','+a;
+export function occupiedUv(file,part){
+  if(part.attributes.TEXCOORD_0==null)return [];
+  const uv=rows(file,part.attributes.TEXCOORD_0,'VEC2');
+  const indices=part.indices==null?uv.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+  const rectangles=[];
+  for(let i=0;i<indices.length;i+=3){
+    const tri=indices.slice(i,i+3).map(j=>uv[j]);
+    rectangles.push([Math.min(...tri.map(p=>p[0])),Math.min(...tri.map(p=>p[1])),Math.max(...tri.map(p=>p[0])),Math.max(...tri.map(p=>p[1]))]);
+  }
+  return rectangles;
+}
+export function boundary(faces){
+  const edges=new Map();
+  for(const face of faces)face.forEach((a,i)=>{
+    const b=face[(i+1)%face.length],key=edgeKey(a.id,b.id),previous=edges.get(key);
+    if(previous===null||previous&&previous[0].id===a.id)throw Error('选区含非流形边或相反的面绕序');
+    edges.set(key,previous?null:[a,b]);
+  });
+  return [...edges.values()].filter(Boolean);
+}
+function ordered(edges){
+  const next=new Map(edges.map(edge=>[edge[0].id,edge])),result=[];
+  if(!edges.length||next.size!==edges.length)throw Error('多边形边界不唯一');
+  let vertex=edges[0][0].id;
+  while(next.has(vertex)){const [a,b]=next.get(vertex);result.push(a);next.delete(vertex);vertex=b.id;}
+  if(next.size||vertex!==result[0].id)throw Error('多边形具有多个边界环');
+  return result;
+}
+export function loadPart(file,node,primitive=0){
+  const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
+  if(!part||obj.skin!=null||part.targets||part.extensions||!([undefined,4].includes(part.mode))||
+    Object.keys(part.attributes).some(k=>!['POSITION','NORMAL','TEXCOORD_0'].includes(k)))
+    throw Error('请选择具有单组 UV 的静态三角网格；动画蒙皮和附加顶点属性暂不支持');
+  const a=part.attributes,pos=rows(file,a.POSITION,'VEC3'),uv=rows(file,a.TEXCOORD_0,'VEC2'),
+    normals=a.NORMAL==null?null:rows(file,a.NORMAL,'VEC3');
+  const weld=doc.accessors[a.POSITION].extras?.arachneVertexGroups,ids=new Map();
+  const corners=pos.map((p,i)=>{
+    const key=weld?weld[i]:p.join(',');
+    if(!ids.has(key))ids.set(key,i);
+    return {p:new Vector3(...p),id:ids.get(key),uv:new Vector2(...uv[i]),n:normals?new Vector3(...normals[i]):null};
+  });
+  const indices=part.indices==null?corners.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+  const authored=part.extras?.arachneFaceGroups,groups=new Map(),triFaces=[];
+  for(let i=0;i<indices.length;i+=3){
+    const id=authored?.[i/3]??i/3;
+    if(!groups.has(id))groups.set(id,[]);
+    const tri=indices.slice(i,i+3).map(j=>corners[j]);
+    groups.get(id).push(tri);triFaces.push(id);
+  }
+  const faces=new Map([...groups].map(([id,tris])=>{
+    const face=tris.length===1?tris[0]:ordered(boundary(tris));
+    if(tris.length>1){
+      const indices=new Map(face.map((c,i)=>[c.id,i]));
+      const source=tris.map(tri=>tri.map(c=>indices.get(c.id)));
+      if(source.some(tri=>tri.includes(undefined)))throw Error('多边形有内部顶点，当前工具无法无损重建');
+      face.sourceTriangles=source;
+    }
+    return [id,face];
+  }));
+  return {faces,triFaces,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
+}
+export function encodeMesh(mesh,out){
+  const p=[],n=[],uv=[],ids=[],groups=[],first=new Map(),indices=[];
+  for(const [id,face] of mesh.faces){
+    const normal=polygonNormal(face),base=p.length/3;
+    for(const c of face){
+      if(!first.has(c.id))first.set(c.id,p.length/3);
+      ids.push(first.get(c.id));p.push(...c.p.toArray());n.push(...(c.n??normal).toArray());uv.push(...c.uv.toArray());
+    }
+    const group=groups.length;
+    for(const tri of triangles(face)){indices.push(...tri.map(i=>base+i));groups.push(group);}
+  }
+  if(!p.length||p.length>3000000)throw Error('几何结果为空或超过一百万个渲染顶点');
+  return {attributes:{POSITION:out.attribute(p,'VEC3',5126,{arachneVertexGroups:ids}),NORMAL:out.attribute(n,'VEC3',5126),
+    TEXCOORD_0:out.attribute(uv,'VEC2',5126)},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras:{arachneFaceGroups:groups}};
+}

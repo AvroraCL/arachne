@@ -6,6 +6,7 @@ import {bindModelFile,modelFingerprint} from './model-binding.mjs';
 import {modelGeometryCacheKey,modelGeometryCacheKind,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 export {modelFingerprint,validateModelState,nativeModelSteps} from './model-binding.mjs';
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {stopOwnedWorker} from './owned-worker.mjs';
@@ -70,6 +71,13 @@ function referenceDocuments(doc){
   const bindings=doc.paint?.surfaceBindings;
   if(!bindings)return [];
   const [references,historical]=projectionReferences(doc.source,bindings);
+  for(const [sha,snapshot] of Object.entries(historical)){
+    const file=path.join(path.dirname(snapshot.reviewSource),'metadata.json'),bytes=fs.readFileSync(file);
+    if(createHash('sha256').update(bytes).digest('hex')!==snapshot.files[file])throw Error('历史模型登记已改变');
+    const meta=JSON.parse(bytes);
+    if(meta.source_sha256!==sha||!/^[0-9a-f]{64}$/.test(meta.uv_before))throw Error('历史模型 UV 登记无效');
+    snapshot.uvSha256=meta.uv_before;
+  }
   return references.map(([key,sha])=>[key,{...doc,modeling:bindings[key],source:sha===null?doc.source:historical[sha]}]);
 }
 export async function modelGeometryStatus(doc){

@@ -49,6 +49,8 @@ struct Modeling {
 #[serde(rename_all = "camelCase")]
 struct Request {
     #[serde(default)]
+    authored_topology: bool,
+    #[serde(default)]
     material_forks: Vec<crate::glb_registration::MaterialFork>,
     input: PathBuf,
     scratch: PathBuf,
@@ -82,6 +84,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         .ok_or(INVALID_HISTORY)?
         .clone();
     let mut config = Config::default();
+    config.authored_topology = request.authored_topology;
     let mut needs_topology = false;
     if let Some(raw) = &request.modeling {
         if !model_state::validate(raw.get().as_bytes(), false) {

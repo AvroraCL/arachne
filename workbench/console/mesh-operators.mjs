@@ -1,0 +1,198 @@
+import {Vector2,Vector3} from 'three';
+import {boundary,edgeKey,polygonNormal} from './mesh-glb.mjs';
+
+function distance(value){
+  if(!Number.isFinite(value)||Math.abs(value)<0.000001||Math.abs(value)>1e7)throw Error('请输入有效的非零距离（毫米）');
+  return value/1000;
+}
+const flat=c=>({...c,n:null});
+const addFace=(mesh,face)=>mesh.faces.set(mesh.nextFace++,face.map(flat));
+const offset=(c,delta,id)=>({...c,id,p:c.p.clone().add(delta),n:null});
+const lerp=(a,b,t,id)=>({id,p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,t),n:null});
+
+// Reserve empty atlas cells conservatively. Existing UV islands, including their interiors, stay intact.
+export function chartFaces(mesh,faces){
+  if(!faces.length)return;
+  const size=128,used=new Uint8Array(size*size),fresh=new Set(faces);
+  const cell=x=>Math.max(0,Math.min(size-1,Math.floor(x*size)));
+  for(const [a,b,c,d] of mesh.reservedUv??[])for(let y=cell(b);y<=cell(d);y++)used.fill(1,y*size+cell(a),y*size+cell(c)+1);
+  for(const face of mesh.faces.values()){
+    if(fresh.has(face))continue;
+    let x0=size,x1=0,y0=size,y1=0;
+    for(const {uv} of face){x0=Math.min(x0,cell(uv.x));x1=Math.max(x1,cell(uv.x));y0=Math.min(y0,cell(uv.y));y1=Math.max(y1,cell(uv.y));}
+    for(let y=y0;y<=y1;y++)used.fill(1,y*size+x0,y*size+x1+1);
+  }
+  const tiles=[];
+  for(const width of [8,4,2,1]){
+    for(let y=0;y+width<=size&&tiles.length<faces.length;y+=width)for(let x=0;x+width<=size&&tiles.length<faces.length;x+=width){
+      let free=true;
+      for(let j=y;free&&j<y+width;j++)for(let i=x;i<x+width;i++)if(used[j*size+i]){free=false;break;}
+      if(free){tiles.push([x,y,width]);for(let j=y;j<y+width;j++)used.fill(1,j*size+x,j*size+x+width);}
+    }
+  }
+  if(tiles.length<faces.length)throw Error('原 UV 图集没有足够空白放置新增面，请先整理 UV');
+  faces.forEach((face,i)=>{
+    const n=polygonNormal(face),u=face[1].p.clone().sub(face[0].p).normalize(),v=n.clone().cross(u);
+    const coords=face.map(({p})=>new Vector2(p.dot(u),p.dot(v)));
+    const min=coords[0].clone(),max=min.clone();for(const q of coords){min.min(q);max.max(q);}
+    const [x,y,w]=tiles[i],scale=(w-.25)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
+    face.forEach((c,j)=>{face[j]={...c,uv:coords[j].sub(min).multiplyScalar(scale).add(new Vector2((x+.125)/size,(y+.125)/size))};});
+  });
+}
+
+function region(mesh,op){
+  const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
+  if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
+  const faces=rows.map(i=>mesh.faces.get(i)),rim=boundary(faces),amount=distance(op.mm);
+  if(!rim.length)throw Error('选区需要开放的外轮廓');
+  const n=faces.reduce((sum,f)=>sum.add(polygonNormal(f)),new Vector3()).normalize();
+  if(n.lengthSq()<.5)throw Error('选区的平均法线不唯一');
+  const inset=op.type==='inset',deltas=new Map(),replacement=new Map();
+  const selectedIds=new Set(rows),neighbors=new Set();
+  if(!inset)for(const [id,face] of mesh.faces)if(!selectedIds.has(id))
+    face.forEach((a,i)=>neighbors.add(edgeKey(a.id,face[(i+1)%face.length].id)));
+  const isolated=!inset&&rim.every(([a,b])=>!neighbors.has(edgeKey(a.id,b.id)));
+  if(inset){
+    if(amount<=0||faces.some(f=>polygonNormal(f).dot(n)<.99999))throw Error('内插需要共面选区和正宽度');
+    const incoming=new Map(),outgoing=new Map();
+    for(const [a,b] of rim){
+      if(incoming.has(b.id)||outgoing.has(a.id))throw Error('内插边界相交');
+      const side=n.clone().cross(b.p.clone().sub(a.p)).normalize();
+      incoming.set(b.id,side);outgoing.set(a.id,side);
+    }
+    for(const [id,left] of incoming){
+      const right=outgoing.get(id),den=right&&1+left.dot(right);
+      if(!(den>1e-7))throw Error('内插边界夹角无效');
+      deltas.set(id,left.clone().add(right).multiplyScalar(amount/den));
+    }
+  }
+  const zero=new Vector3(),lift=n.clone().multiplyScalar(amount);
+  function top(c){
+    if(!replacement.has(c.id))replacement.set(c.id,mesh.nextVertex++);
+    return offset(c,inset?(deltas.get(c.id)??zero):lift,replacement.get(c.id));
+  }
+  for(const id of rows){
+    const face=mesh.faces.get(id),cap=face.map(top);
+    if(inset&&face.some((a,i)=>{
+      const j=(i+1)%face.length;
+      return cap[j].p.clone().sub(cap[i].p).dot(face[j].p.clone().sub(a.p))<=1e-15;
+    }))throw Error('内插宽度超过选区尺寸');
+    if(!inset&&!isolated)cap.sourceTriangles=face.sourceTriangles;
+    mesh.faces.set(id,isolated&&amount<0?cap.reverse():cap);
+    if(isolated)addFace(mesh,amount>0?[...face].reverse():face);
+  }
+  const walls=rim.map(([a,b])=>[flat(a),flat(b),top(b),top(a)]);
+  for(const wall of walls)mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
+  chartFaces(mesh,isolated?[...walls,...rows.map(id=>mesh.faces.get(id))]:walls);
+}
+
+function selectedEdge(mesh,op){
+  const edge=op.edge?.map(i=>mesh.renderIds[i]);
+  if(edge?.length!==2||edge.includes(undefined)||edge[0]===edge[1])throw Error('请选择一条有效边');
+  return edge;
+}
+function oriented(face,a,b){
+  const i=face.findIndex((c,i)=>c.id===a&&face[(i+1)%face.length].id===b);
+  return i<0?null:[...face.slice(i),...face.slice(0,i)];
+}
+function ring(mesh,op){
+  const edge=selectedEdge(mesh,op),factor=op.factor;
+  if(!Number.isFinite(factor)||factor<=0||factor>=1)throw Error('滑移比例须在 0 和 1 之间');
+  const sides=new Map();
+  for(const [id,f] of mesh.faces)f.forEach((c,i)=>{
+    const key=c.id+','+f[(i+1)%f.length].id;
+    if(sides.has(key))throw Error('环切需要流形网格');sides.set(key,id);
+  });
+  let [a,b]=edge;
+  const start=edgeKey(a,b),seen=new Set(),cuts=new Map();
+  function cut(u,v){
+    const key=edgeKey(u.id,v.id);
+    if(!cuts.has(key))cuts.set(key,mesh.nextVertex++);
+    return lerp(u,v,factor,cuts.get(key));
+  }
+  do{
+    const id=sides.get(a+','+b),face=mesh.faces.get(id);
+    if(!face||face.length!==4||seen.has(id))throw Error('仅支持闭合且无分叉的四边面环');
+    seen.add(id);
+    const [u,v,w,x]=oriented(face,a,b),p=cut(u,v),q=cut(x,w);
+    mesh.faces.set(id,[u,p,q,x]);addFace(mesh,[p,v,w,q]);
+    a=x.id;b=w.id;
+  }while(edgeKey(a,b)!==start);
+  if(a!==edge[0])throw Error('面环方向不一致');
+}
+
+function bevel(mesh,op){
+  const [a,b]=selectedEdge(mesh,op),width=distance(op.mm);
+  if(width<=0)throw Error('倒角宽度必须为正');
+  const segments=op.segments??1;
+  if(!Number.isInteger(segments)||segments<1||segments>32)throw Error('倒角段数须在 1 至 32 之间');
+  const ends=new Map([[a,[]],[b,[]]]),strip=[];
+  for(const [id,face] of mesh.faces){
+    const f=oriented(face,a,b)??oriented(face,b,a);
+    if(!f)continue;
+    const [u,v,w]=f,x=f.at(-1),edge=v.p.clone().sub(u.p).normalize();
+    function trim(c,toward){
+      const d=toward.p.clone().sub(c.p),length=d.clone().cross(edge).length(),ratio=width/length;
+      if(!(ratio>0&&ratio<1))throw Error('倒角宽度超过相邻面尺寸');
+      const point=lerp(c,toward,ratio,mesh.nextVertex++);ends.get(c.id).push([toward.id,point,ratio]);return point;
+    }
+    const p=trim(u,x),q=trim(v,w);mesh.faces.set(id,[p,q,...f.slice(2)]);
+    strip.push(q,p);
+  }
+  if(strip.length!==4)throw Error('倒角边须由两个面共享');
+  const arcs=new Map();
+  for(const [end,points] of ends){
+    let count=0;
+    for(const [id,face] of mesh.faces){
+      const i=face.findIndex(c=>c.id===end);if(i<0)continue;
+      const c=face[i],prev=face[(i+face.length-1)%face.length],next=face[(i+1)%face.length];
+      function match(v){const entry=points.find(([target])=>target===v.id);
+        if(!entry)throw Error('当前倒角支持两端各连接三条边的边');return lerp(c,v,entry[2],entry[1].id);}
+      const first=match(prev),last=match(next),arc=[first];
+      const d1=first.p.clone().sub(c.p).normalize(),d2=last.p.clone().sub(c.p).normalize();
+      const weight=Math.sqrt(Math.max(0,(1-d1.dot(d2))/2));
+      for(let j=1;j<segments;j++){
+        const t=j/segments,u=(1-t)**2,v=2*t*(1-t)*weight,w=t*t,total=u+v+w;
+        arc.push({id:mesh.nextVertex++,p:first.p.clone().multiplyScalar(u).addScaledVector(c.p,v).addScaledVector(last.p,w).divideScalar(total),
+          uv:first.uv.clone().multiplyScalar(u).addScaledVector(c.uv,v).addScaledVector(last.uv,w).divideScalar(total),n:null});
+      }
+      arc.push(last);arcs.set(end,arc);
+      mesh.faces.set(id,[...face.slice(0,i),...arc,...face.slice(i+1)]);count++;
+    }
+    if(count!==1)throw Error('当前倒角需要封闭的三价端点');
+  }
+  const along=start=>{
+    const arc=[...arcs.values()].find(row=>row[0].id===start.id||row.at(-1).id===start.id);
+    return arc[0].id===start.id?arc:[...arc].reverse();
+  };
+  const left=along(strip[0]),right=along(strip[1]),walls=[];
+  for(let j=0;j<segments;j++){
+    const face=[left[j],right[j],right[j+1],left[j+1]].map(flat);walls.push(face);mesh.faces.set(mesh.nextFace++,face);
+  }
+  chartFaces(mesh,walls);
+}
+
+export function editMesh(mesh,op,copyPart){
+  if(op.type==='extrude'||op.type==='inset')return region(mesh,op);
+  if(op.type==='loop')return ring(mesh,op);
+  if(op.type==='bevel')return bevel(mesh,op);
+  const axis={X:'x',Y:'y',Z:'z'}[op.axis];
+  if(!axis)throw Error('请选择局部坐标轴');
+  const mirror=op.type==='mirror',copies=mirror?2:op.count;
+  if(!mirror&&op.type!=='array')throw Error('未知的网格操作');
+  const step=mirror?(op.mm===0?0:distance(op.mm)):distance(op.mm);
+  if(!Number.isInteger(copies)||copies<2||copies>128||mesh.faces.size*copies>250000)throw Error('阵列数量或结果规模超出限制');
+  const source=[...mesh.faces.values()];
+  for(let i=1;i<copies;i++){
+    const ids=new Map(),output=copyPart?.(i)??mesh;
+    for(const face of source){
+      const copy=face.map(c=>{
+        if(!ids.has(c.id))ids.set(c.id,output.nextVertex++);
+        const p=c.p.clone(),n=c.n?.clone();p[axis]=mirror?2*step-p[axis]:p[axis]+i*step;
+        if(mirror&&n)n[axis]*=-1;
+        return {...c,p,n,id:ids.get(c.id)};
+      });
+      output.faces.set(output.nextFace++,mirror?copy.reverse():copy);
+    }
+  }
+}

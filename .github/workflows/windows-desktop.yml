@@ -40,6 +40,9 @@ jobs:
       - name: Run unit tests on Windows
         working-directory: workbench/console
         run: npm test
+      - name: Verify source CLI and offline ZIP round trips
+        working-directory: workbench/console/native-paint
+        run: cargo test --locked --release -p arachne-cli --tests -- --include-ignored
       - name: Build the Windows desktop package
         working-directory: workbench/console
         env:

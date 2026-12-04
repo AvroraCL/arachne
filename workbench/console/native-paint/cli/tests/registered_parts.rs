@@ -32,7 +32,7 @@ impl Fixture {
 #[test]
 #[ignore = "workbench integration: build the sibling arachne-paint-tools and install console runtime dependencies first"]
 fn project_parts_round_trip_and_legacy_extents() {
-    let f = Fixture(std::env::temp_dir().join(format!("arachne-cli-parts-{}", Uuid::new_v4())));
+    let f = Fixture(std::env::temp_dir().join(format!("arachne 部件返工 {}", Uuid::new_v4())));
     fs::create_dir(&f.0).unwrap();
     f.ok(&[
         "project",
@@ -69,6 +69,18 @@ fn project_parts_round_trip_and_legacy_extents() {
         "--output",
         "start.zip",
     ]);
+    let missing_node = Command::new(env!("CARGO_BIN_EXE_arachne"))
+        .args(["project", "open", "start.zip", "--json"])
+        .env("ARACHNE_NODE", f.0.join("missing-node"))
+        .env("ARACHNE_DATA_DIR", f.0.join("data"))
+        .current_dir(&f.0)
+        .output()
+        .unwrap();
+    assert_eq!(missing_node.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&missing_node.stderr).unwrap()["code"],
+        "worker_start"
+    );
     let opened = f.ok(&["project", "open", "start.zip"]);
     let id = opened["project"].as_str().unwrap();
     let list = |id: &str| f.ok(&["part", "list", "--project", id]);
@@ -115,7 +127,9 @@ fn project_parts_round_trip_and_legacy_extents() {
         "--translate",
         "0.002,0,0",
     ];
+    let input_bytes = fs::read(f.0.join("start.zip")).unwrap();
     let r = f.ok(&archive_move);
+    assert_eq!(fs::read(f.0.join("start.zip")).unwrap(), input_bytes);
     let verified = &r["verification"];
     assert_eq!(verified["reopened"], true);
     assert_eq!(verified["otherSceneDataUnchanged"], true);
@@ -126,7 +140,12 @@ fn project_parts_round_trip_and_legacy_extents() {
         .iter()
         .all(|p| (p["worldDelta"][1].as_f64().unwrap() - 0.002).abs() < 1e-12));
     let original_bytes = fs::read(f.0.join("moved.zip")).unwrap();
-    assert!(!f.cli(&archive_move).status.success());
+    let exists = f.cli(&archive_move);
+    assert_eq!(exists.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&exists.stderr).unwrap()["code"],
+        "already_exists"
+    );
     assert_eq!(fs::read(f.0.join("moved.zip")).unwrap(), original_bytes);
     assert_eq!(
         f.ok(&["part", "list", "--archive", "start.zip"])["parts"],

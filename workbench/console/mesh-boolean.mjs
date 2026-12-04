@@ -1,0 +1,78 @@
+import Module from 'manifold-3d';
+import {Box3,Vector2,Vector3} from 'three';
+import {ExtendedTriangle} from 'three-mesh-bvh';
+import {polygonNormal,triangles} from './mesh-glb.mjs';
+import {chartFaces} from './mesh-operators.mjs';
+
+let kernel;
+function checkIntersections(tris){
+  tris.sort((a,b)=>a.box.min.x-b.box.min.x);
+  let comparisons=0;
+  for(let i=0;i<tris.length;i++){
+    const a=tris[i];
+    for(let j=i+1;j<tris.length&&tris[j].box.min.x<=a.box.max.x;j++){
+      if(++comparisons>12_000_000)throw Error('实体过于密集，无法在交互预算内检查自交');
+      const b=tris[j];
+      if(!a.box.intersectsBox(b.box)||a.ids.some(id=>b.ids.includes(id)))continue;
+      if(a.triangle.intersectsTriangle(b.triangle))throw Error('实体包含自交或互相接触的独立表面');
+    }
+  }
+}
+export async function subtractMesh(target,cutter,matrix){
+  const lib=await (kernel??=Module().then(lib=>{lib.setup();return lib;}));
+  const first=lib.Manifold.reserveIDs(2),owned=[];
+  const area=(a,b,c)=>b.clone().sub(a).cross(c.clone().sub(a)).length()/2;
+  const originalArea=new Map(),remainingArea=new Map();
+  function solid(mesh,id,transform){
+    const props=[],indices=[],from=[],to=[],vertices=new Map(),faceIDs=[],collision=[];
+    for(const [faceID,face] of mesh.faces){
+      const start=props.length/8,normal=polygonNormal(face);
+      for(const c of face){
+        const pos=transform?c.p.clone().applyMatrix4(transform):c.p,index=props.length/8;
+        if(vertices.has(c.id)){from.push(index);to.push(vertices.get(c.id));}else vertices.set(c.id,index);
+        props.push(pos.x,pos.y,pos.z,c.uv.x,c.uv.y,...(c.n??normal).toArray());
+      }
+      for(const tri of triangles(face)){
+        const points=tri.map(i=>face[i].p);
+        collision.push({triangle:new ExtendedTriangle(...points),box:new Box3().setFromPoints(points),ids:tri.map(i=>face[i].id)});
+        if(transform&&transform.determinant()<0)tri.reverse();
+        indices.push(...tri.map(i=>i+start));
+        faceIDs.push(faceID);
+        if(id===first)originalArea.set(faceID,(originalArea.get(faceID)??0)+area(...tri.map(i=>face[i].p)));
+      }
+    }
+    checkIntersections(collision);
+    const raw=new lib.Mesh({numProp:8,vertProperties:Float32Array.from(props),triVerts:Uint32Array.from(indices),faceID:Uint32Array.from(faceIDs),
+      mergeFromVert:Uint32Array.from(from),mergeToVert:Uint32Array.from(to),
+      runIndex:Uint32Array.of(0,indices.length),runOriginalID:Uint32Array.of(id)});
+    const result=new lib.Manifold(raw);owned.push(result);
+    if(result.status()!=='NoError'||!(result.volume()>0))throw Error('布尔差集需要法线朝外的封闭流形实体');
+    return result;
+  }
+  try{
+    const a=solid(target,first),b=solid(cutter,first+1,matrix),result=a.subtract(b);owned.push(result);
+    if(result.status()!=='NoError'||result.isEmpty())throw Error('差集为空或网格无效');
+    if(!(a.volume()-result.volume()>Math.max(1e-16,a.volume()*1e-12)))throw Error('切割体未穿入目标实体');
+    const raw=result.getMesh(),verts=raw.vertProperties,stride=raw.numProp,canonical=new Map(),walls=[];
+    raw.mergeFromVert.forEach((v,i)=>canonical.set(v,raw.mergeToVert[i]));
+    const origins=new Map();
+    target.faces.clear();target.nextFace=0;target.nextVertex=verts.length/stride;
+    for(let run=0;run<raw.runOriginalID.length;run++){
+      for(let i=raw.runIndex[run];i<raw.runIndex[run+1];i+=3){
+        const cut=raw.runOriginalID[run]===first+1,face=Array.from(raw.triVerts.subarray(i,i+3),index=>{
+          const j=index*stride;return {id:canonical.get(index)??index,p:new Vector3(...verts.subarray(j,j+3)),
+            uv:new Vector2(verts[j+3],verts[j+4]),n:cut?null:new Vector3(...verts.subarray(j+5,j+8)).normalize()};
+        });
+        polygonNormal(face);target.faces.set(target.nextFace++,face);
+        if(cut)walls.push(face);
+        else{const id=raw.faceID[i/3];origins.set(face,id);
+          remainingArea.set(id,(remainingArea.get(id)??0)+area(...face.map(c=>c.p)));}
+      }
+    }
+    chartFaces(target,walls);
+    target.affected=new Set(walls);
+    for(const [face,id] of origins)if(Math.abs(originalArea.get(id)-remainingArea.get(id))>Math.max(1e-13,originalArea.get(id)*1e-5))
+      target.affected.add(face);
+  }catch(error){throw Error('布尔差集失败：'+(error.message||String(error)));}
+  finally{for(const item of owned.reverse())item.delete();}
+}

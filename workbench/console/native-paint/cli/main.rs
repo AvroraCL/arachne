@@ -22,6 +22,12 @@ use std::{
 const ROOT_HELP: &str = "\
 {about}
 
+选择编辑对象（以面板为例）
+  --file design.json    编辑建模源稿：arachne part list --file design.json
+  --project ID          编辑已打开的工作副本：arachne part list --project ID
+  --archive panel.zip   读取交付包：arachne part list --archive panel.zip；返工用 --output 另存新包
+  arachne project list 显示实际数据目录。从源码仓库根目录查询当前工作台：arachne project list --data-dir workbench/console/data
+
 已有 ZIP 的部件返工（独立副本，工作台无需启动）
   1. 读取一次部件清单，供选目标和判断方向：arachne part list --archive scene.zip --json | tee parts.json
      清单字段 name、materials、localDimensions、worldPosition 均可从 parts.json 筛选。worldMatrix 按行排列，前三列为局部 X/Y/Z 轴。
@@ -89,6 +95,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 执行网格操作，或读取可编辑操作栈。操作文件含 revision 和 operation 或 history
+    Mesh {
+        #[arg(long)]
+        request: PathBuf,
+    },
     /// 创建、变换和查询建模源稿的部件
     #[command(subcommand)]
     Part(scene::Edit),
@@ -306,13 +317,54 @@ fn access(data: &Path) -> Result<Access, Error> {
     }
 }
 
+fn scene_error(err: Box<dyn std::error::Error>) -> Error {
+    if err.is::<arachne_paint::part_scene::DuplicatePartName>() {
+        return Error::new("duplicate_part", err.to_string());
+    }
+    if let Some(io) = err.downcast_ref::<std::io::Error>() {
+        let code = match io.kind() {
+            std::io::ErrorKind::AlreadyExists => "already_exists",
+            std::io::ErrorKind::NotFound => "not_found",
+            _ => "storage",
+        };
+        return Error::new(code, io.to_string());
+    }
+    match err.downcast::<Error>() {
+        Ok(typed) => *typed,
+        Err(other) => Error::new("scene", other.to_string()),
+    }
+}
+
+fn worker_start(program: &std::ffi::OsStr, err: std::io::Error) -> Error {
+    Error::new(
+        "worker_start",
+        format!("无法启动辅助程序 {:?}：{}", program, err),
+    )
+}
+
+fn output_exists(path: &Path) -> Error {
+    Error::new("already_exists", format!("文件已存在：{}", path.display()))
+}
+
+fn worker_failed(program: &std::ffi::OsStr, output: &std::process::Output) -> Error {
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    Error::new(
+        "worker_failed",
+        format!("{:?} ({})：{}", program, output.status, diagnostic.trim()),
+    )
+}
+
 fn run(cli: Cli) -> Result<Value, Error> {
-    let scene_error = |e: Box<dyn std::error::Error>| Error::new("scene", e.to_string());
     let configured = cli
         .data_dir
         .or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
     let project = cli.project.as_deref();
     let request = match cli.command {
+        Command::Mesh { request } => {
+            let body = std::fs::read(&request).map_err(|err| scene_error(err.into()))?;
+            let input = serde_json::from_slice(&body).map_err(|err| scene_error(err.into()))?;
+            return registered_scene::mesh_edit(project, configured, input).map_err(scene_error);
+        }
         Command::Project(Project::Open { archive }) => {
             return registered_scene::open(&archive, configured).map_err(scene_error)
         }
@@ -374,9 +426,20 @@ fn run(cli: Cli) -> Result<Value, Error> {
         configured,
         matches!(request, Request::Projects) || request.project_name().is_some(),
     )?;
-    if matches!(request, Request::Projects) && !data.try_exists().map_err(Error::io)? {
-        return Ok(json!({"projects":[]}));
+    if matches!(request, Request::Projects) {
+        let absolute = std::path::absolute(&data).map_err(Error::io)?;
+        let mut result = if data.try_exists().map_err(Error::io)? {
+            run_material(&data, &id, request)?
+        } else {
+            json!({"projects":[]})
+        };
+        result["dataDir"] = json!(absolute);
+        return Ok(result);
     }
+    run_material(&data, &id, request)
+}
+
+fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error> {
     let data = data.canonicalize().map_err(Error::io)?;
     let workspace = workspace()?;
     let access = access(&data)?;
@@ -419,7 +482,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
     let updated = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(Error::io)?;
-    material_command::execute(&data, &id, &layout, request, &updated)
+    material_command::execute(&data, id, &layout, request, &updated)
 }
 
 fn print_layer(row: &Value) {
@@ -454,6 +517,13 @@ fn output(value: &Value, json_output: bool) {
         println!("工程暂不可写：{reason}");
     }
     if let Some(rows) = value["projects"].as_array() {
+        println!(
+            "数据目录：{}",
+            value["dataDir"].as_str().unwrap_or_default()
+        );
+        if rows.is_empty() {
+            println!("此目录中没有已登记的工程。");
+        }
         for row in rows {
             println!(
                 "{}\t{}\tr{}",
@@ -549,9 +619,9 @@ fn main() -> ExitCode {
                 }
             }
             ExitCode::from(match err.code.as_str() {
-                "usage" => 2,
+                "usage" | "duplicate_part" => 2,
                 "not_found" => 3,
-                "conflict" | "busy" | "unsaved_draft" => 4,
+                "conflict" | "busy" | "unsaved_draft" | "already_exists" => 4,
                 "locked" | "driven_channel" | "inactive_channel" | "ambiguous"
                 | "inactive_slot" => 5,
                 _ => 1,

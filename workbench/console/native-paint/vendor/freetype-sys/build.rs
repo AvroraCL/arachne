@@ -1,26 +1,33 @@
 use std::env;
+use std::ffi::OsStr;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn unpack(release: &str, output: &Path) -> PathBuf {
+fn unpack(tar: &OsStr, release: &str, output: &Path) -> PathBuf {
     let archive = format!("{}.tar.xz", release);
     println!("cargo:rerun-if-changed={}", archive);
-    let status = Command::new("tar")
-        .arg("-xf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&output)
+    let input = File::open(&archive).unwrap_or_else(|e| panic!("cannot open {}: {}", archive, e));
+    // Set the directory through the OS so tar need not interpret Windows paths.
+    let status = Command::new(tar)
+        .args(["-xJf", "-"])
+        .current_dir(output)
+        .stdin(input)
         .status()
-        .expect("tar is required to expand the bundled FreeType source");
+        .unwrap_or_else(|e| panic!("cannot start {:?} to extract {}: {}", tar, archive, e));
     assert!(status.success(), "could not extract {}", archive);
     output.join(release)
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=ARACHNE_TAR");
+    let tar = env::var_os("ARACHNE_TAR")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "tar".into());
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let source = unpack("freetype-2.14.3", &output);
-    let png = unpack("libpng-1.6.59", &output);
+    let source = unpack(&tar, "freetype-2.14.3", &output);
+    let png = unpack(&tar, "libpng-1.6.59", &output);
     let zlib = PathBuf::from(env::var_os("DEP_Z_INCLUDE").expect("libz-sys include directory"));
     std::fs::copy(
         png.join("scripts/pnglibconf.h.prebuilt"),

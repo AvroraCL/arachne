@@ -80,12 +80,25 @@ pub(crate) fn color(value: &str) -> Result<[f64; 4], Box<dyn Error>> {
     }
     Ok(linear)
 }
+#[derive(Debug)]
+pub struct DuplicatePartName(String);
+
+impl std::fmt::Display for DuplicatePartName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "部件名称重复：{}", self.0)
+    }
+}
+impl Error for DuplicatePartName {}
+
 pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
     let mut names = HashSet::new();
     let mut materials = HashMap::new();
     for p in parts {
-        if p.name.trim().is_empty() || !names.insert(&p.name) {
-            return Err(format!("空白或重复部件名：{}", p.name).into());
+        if p.name.trim().is_empty() {
+            return Err("请输入部件名称".into());
+        }
+        if !names.insert(&p.name) {
+            return Err(DuplicatePartName(p.name.clone()).into());
         }
         if p.size.iter().any(|x| !x.is_finite() || *x <= 0.)
             || p.position.iter().chain(&p.rotation).any(|x| !x.is_finite())

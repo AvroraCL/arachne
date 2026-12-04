@@ -31,12 +31,14 @@
     "verify:stability": "node tests/stability-workflow-integration.mjs && node tests/render-stability-integration.mjs",
     "verify:workspace": "node tests/workspace-appearance-integration.mjs",
     "verify:mac-desktop": "node tests/macos-desktop-integration.mjs",
-    "verify:model-import": "node tests/model-import-integration.mjs"
+    "verify:model-import": "node tests/model-import-integration.mjs",
+    "verify:hard-surface": "node tests/hard-surface-integration.mjs"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
+    "manifold-3d": "3.3.2",
     "playwright-core": "1.58.2",
     "three": "0.180.0",
     "three-gpu-pathtracer": "0.0.24",

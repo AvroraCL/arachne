@@ -55,6 +55,12 @@ pub struct Error {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<Value>,
 }
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Error {}
 impl Error {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
