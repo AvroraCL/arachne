@@ -653,11 +653,16 @@ mod tests {
 
     #[test]
     fn rotation_uses_pivot_origin_and_oriented_axis_once_per_subtree() {
-        let doc = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,3]}],"nodes":[
+        let mut bytes = Vec::new();
+        crate::primitive_glb::write_primitive_glb("cube", "Mount", &mut bytes).unwrap();
+        let (meta, _) = split_glb(&bytes).unwrap();
+        let mut doc: Value = serde_json::from_slice(meta).unwrap();
+        doc["scenes"][0]["nodes"] = json!([0, 1, 3]);
+        doc["nodes"] = json!([
             {"name":"Pivot","translation":[1,2,0],"rotation":[0,0,std::f64::consts::FRAC_1_SQRT_2,std::f64::consts::FRAC_1_SQRT_2]},
-            {"name":"Mount","translation":[3,2,0],"children":[2]},
+            {"name":"Mount","mesh":0,"translation":[3,2,0],"children":[2]},
             {"name":"Lens","translation":[0,0,1]},
-            {"name":"Studio key","translation":[5,0,3]}]});
+            {"name":"Studio key","translation":[5,0,3]}]);
         let parse = |d: &Value| ScenePlan::parse(&serde_json::to_vec(d).unwrap(), false).unwrap();
         let mut turned = doc.clone();
         rotate(
