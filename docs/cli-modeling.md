@@ -32,3 +32,12 @@ arachne project save --project ID --output revised.zip
 平移量沿参照物体的局部轴计量，省略参照物体时使用世界轴。父子同时选中时，子物体随父物体移动一次。派生材质时，共享同一源槽的所选物体仍共享一个新槽。上述每次编辑都在工作台历史里占一步。ZIP 是可重开的作品快照；工作副本保存撤销历史。
 
 新建源稿采用 v2 尺寸语义，`size` 对应旋转前的实际尺寸，平面的厚度为零。v1 源稿继续使用旧比例。查询两种源稿都可以读取 `localDimensions` 查看实际尺寸。
+
+开发版离线打开工程会调用工作台的 Node 运行时，默认从 PATH 查找，也可通过 `ARACHNE_NODE` 指定。打包版使用随应用附带的运行时。独立数据目录使用 `ARACHNE_DATA_DIR`。
+
+在已安装工作台依赖的源码目录中，可从 `workbench/console/native-paint` 复现工程打开、局部坐标变换、共享材质派生与旧尺寸兼容测试。
+
+```sh
+cargo build --locked --release -p arachne_paint -p arachne-cli --bin arachne-paint-tools --bin arachne
+cargo test --locked --release -p arachne-cli --test registered_parts -- --ignored
+```

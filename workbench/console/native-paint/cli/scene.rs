@@ -365,7 +365,7 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
         &cfg,
         &json!({"snapshot":snapshot,"out":out,"assetRoot":asset_root}),
     )?;
-    let tool = std::env::current_exe()?.with_file_name(format!(
+    let tool = super::registered_scene::tools_directory()?.join(format!(
         "arachne-paint-tools{}",
         std::env::consts::EXE_SUFFIX
     ));

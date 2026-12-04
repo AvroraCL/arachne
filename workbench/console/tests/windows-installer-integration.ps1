@@ -89,6 +89,21 @@ try {
     if ($LASTEXITCODE -ne 0 -or $null -eq $listed.projects -or $listed.projects.Count -ne 0) {
         throw 'Installed native CLI could not open an empty data directory'
     }
+    $sourceFile = Join-Path $cliData '面板源稿.json'
+    $archive = Join-Path $cliData 'Panel artwork.zip'
+    & $cli project create --file $sourceFile --name Panel --json | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not create the source' }
+    & $cli part add --file $sourceFile --name Panel --shape cube --json | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not create the panel' }
+    & $cli project save --file $sourceFile --output $archive --json | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not locate its archive worker' }
+    $opened = & $cli project open $archive --data-dir $cliData --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$opened.project) { throw 'Installed CLI could not restore the ZIP' }
+    $parts = & $cli part list --project $opened.project --data-dir $cliData --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $parts.partCount -ne 1 -or $parts.parts[0].name -cne 'Panel') {
+        throw 'Reopened archive has no editable panel'
+    }
+    Write-Host 'PASS installed CLI used bundled workers and reopened its artwork'
     $resources = Join-Path $app 'resources'
     $icon = Join-Path $resources 'app\arachne.ico'
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayIcon -ne $icon) {

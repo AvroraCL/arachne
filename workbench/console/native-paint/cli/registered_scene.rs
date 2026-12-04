@@ -35,6 +35,20 @@ fn piped(mut cmd: Command, input: &Value) -> Result<Value> {
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
+pub(super) fn tools_directory() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().ok_or("找不到原生工具目录")?;
+    // Windows installs the public CLI under bin and the worker with the console.
+    #[cfg(windows)]
+    if dir.file_name().is_some_and(|name| name == "bin") {
+        let bundled = dir.join("../resources/workspace/workbench/console");
+        if bundled.join("arachne-paint-tools.exe").is_file() {
+            return Ok(bundled.canonicalize()?);
+        }
+    }
+    Ok(dir.to_owned())
+}
+
 fn offline(data: &Path, input: &Value) -> Result<Value> {
     let ws = workspace().map_err(io_error)?;
     let resources = ws.parent().ok_or("找不到工作台目录")?;
@@ -50,9 +64,11 @@ fn offline(data: &Path, input: &Value) -> Result<Value> {
             .map(PathBuf::from)
             .unwrap_or_else(|| "node".into())
     };
-    let tool_dir = std::env::current_exe()?.parent().unwrap().to_owned();
+    let tool_dir = tools_directory()?;
     let mut cmd = Command::new(node);
-    if cfg!(windows) {cmd.env("ELECTRON_RUN_AS_NODE","1");}
+    if cfg!(windows) {
+        cmd.env("ELECTRON_RUN_AS_NODE", "1");
+    }
     cmd.arg(ws.join("workbench/console/cli-project-offline.mjs"))
         .env("ARACHNE_DATA_DIR", data)
         .env("ARACHNE_ALLOW_EXTERNAL_DATA", "1")
