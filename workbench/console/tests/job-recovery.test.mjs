@@ -100,6 +100,10 @@ test('job recovery isolates malformed records and preserves the original bytes',
     return folder;
   };
   const mixed=project('mixed'),other=project('other');
+  const damagedDraft=path.join(project('blocked-draft'),'project-draft.json');
+  fs.mkdirSync(damagedDraft);
+  const truncatedProject=path.join(project('truncated-project'),'project.json');
+  fs.writeFileSync(truncatedProject,'{"id":');
   function write(folder,id,status,raw){
     const parent=path.join(folder,'jobs',id);
     fs.mkdirSync(parent,{recursive:true});
@@ -138,12 +142,13 @@ test('job recovery isolates malformed records and preserves the original bytes',
     import fs from 'node:fs';
     import path from 'node:path';
     import {recover,listJobs,getJob} from './jobs.mjs';
+    import {list} from './store.mjs';
     const lstat=fs.lstatSync;
     const matches=(file,id)=>path.basename(file)==='job.json'&&path.basename(path.dirname(file))===id;
     const denied=()=>{throw Object.assign(Error('simulated access error'),{code:'EACCES'});};
     fs.lstatSync=(file,...args)=>matches(file,'cannot-read')?denied():lstat(file,...args);
     recover();
-    console.log(JSON.stringify({mixed:listJobs('mixed'),other:listJobs('other'),
+    console.log(JSON.stringify({projects:list().map(item=>item.id).sort(),mixed:listJobs('mixed'),other:listJobs('other'),
       direct:getJob('mixed','truncated')}));
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
@@ -153,7 +158,12 @@ test('job recovery isolates malformed records and preserves the original bytes',
   child.stdout.on('data',bytes=>stdout+=bytes);
   child.stderr.on('data',bytes=>stderr+=bytes);
   assert.equal((await once(child,'close'))[0],0,stderr);
-  const {mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
+  const {projects,mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
+  assert.deepEqual(projects,['mixed','other']);
+  assert.match(stderr,/无法读取工程 blocked-draft/);
+  assert.ok(fs.statSync(damagedDraft).isDirectory());
+  assert.match(stderr,/truncated-project/);
+  assert.equal(fs.readFileSync(truncatedProject,'utf8'),'{"id":');
   assert.deepEqual(Object.fromEntries(jobs.map(job=>[job.id,job.status])),
     {active:'interrupted',array:'corrupt','cannot-read':'corrupt',...(checkWriteFailure?{'cannot-write':'interrupted'}:{}),
       'directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',

@@ -62,36 +62,18 @@ fn list_records(include_source: bool) -> Result<Vec<Listed>, Failure> {
         if !valid_project_id(&id) {
             continue;
         }
-        let directory = format!("{id}/");
-        match recover(&directory) {
-            Ok(_) => {}
-            Err(Failure::Invalid) => continue,
+        match catalog_entry(&id, include_source) {
+            Ok(Some(project)) => projects.push(project),
+            Ok(None) => {}
             Err(Failure::Host) if ignore_missing_error() => continue,
-            Err(error) => return Err(error),
+            Err(Failure::Host) => {
+                let code = take_host_error();
+                eprintln!("无法读取工程 {id}（{}），原文件已保留", code.as_deref().unwrap_or("EIO"));
+            }
+            Err(Failure::Invalid) => {
+                eprintln!("工程 {id} 的文件或恢复记录无效，原文件已保留");
+            }
         }
-        let Some(created) = birthtime(&id)? else {
-            continue;
-        };
-        let Some(reader) = open_working_project(&directory)? else {
-            continue;
-        };
-        let head: Head = match serde_json::from_reader(BufReader::new(reader)) {
-            Ok(head) => head,
-            Err(error) if error.is_io() => return Err(Failure::Host),
-            Err(_) => continue,
-        };
-        if !head.matches(&id) {
-            continue;
-        }
-        projects.push(Listed {
-            id,
-            name: head.name,
-            workflow_type: head.workflow_type,
-            revision: head.revision,
-            updated: head.updated,
-            created,
-            source: include_source.then_some(head.source),
-        });
     }
     projects.sort_by(|a, b| {
         a.created
@@ -99,6 +81,32 @@ fn list_records(include_source: bool) -> Result<Vec<Listed>, Failure> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(projects)
+}
+
+fn catalog_entry(id: &str, include_source: bool) -> Result<Option<Listed>, Failure> {
+    let directory = format!("{id}/");
+    recover(&directory)?;
+    let Some(created) = birthtime(id)? else {
+        return Ok(None);
+    };
+    let Some(reader) = open_working_project(&directory)? else {
+        return Ok(None);
+    };
+    let head: Head = serde_json::from_reader(BufReader::new(reader)).map_err(|error| {
+        if error.is_io() { Failure::Host } else { Failure::Invalid }
+    })?;
+    if !head.matches(id) {
+        return Err(Failure::Invalid);
+    }
+    Ok(Some(Listed {
+        id: id.to_owned(),
+        name: head.name,
+        workflow_type: head.workflow_type,
+        revision: head.revision,
+        updated: head.updated,
+        created,
+        source: include_source.then_some(head.source),
+    }))
 }
 
 #[derive(Serialize)]

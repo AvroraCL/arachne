@@ -33,7 +33,10 @@ test('native runtime preflight loads the drawing library and diagnoses missing o
 
 test('release version agrees across display, package and lockfile',()=>{
   const pkg=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url))),lock=JSON.parse(fs.readFileSync(new URL('../package-lock.json',import.meta.url)));
-  assert.equal(pkg.version,PACKAGE_VERSION);assert.equal(lock.version,PACKAGE_VERSION);assert.equal(lock.packages[''].version,PACKAGE_VERSION);assert.equal(RELEASE_TAG,'v'+APP_VERSION);assert.equal(APP_VERSION,'0.0.1.alpha.1');
+  assert.equal(pkg.version,PACKAGE_VERSION);assert.equal(lock.version,PACKAGE_VERSION);assert.equal(lock.packages[''].version,PACKAGE_VERSION);assert.equal(RELEASE_TAG,'v'+APP_VERSION);
+  for(const file of ['../../../package.json','../release-support/windows/app.json']){
+    assert.equal(JSON.parse(fs.readFileSync(new URL(file,import.meta.url))).version,PACKAGE_VERSION);
+  }
 });
 test('external release data requires explicit absolute opt-in without weakening development guard',()=>{
   const root=path.parse(process.cwd()).root,program=path.join(root,'app','console'),projects=path.join(root,'users','项目 资料');
