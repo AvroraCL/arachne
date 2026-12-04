@@ -1,0 +1,137 @@
+//! Project addressing and archive I/O. A running desktop owns its mutations;
+//! offline operations use the exact same restore and model-registration paths.
+use super::{access, local_workbench::Workbench, location, workspace, Access};
+use serde_json::{json, Value};
+use std::{
+    error::Error,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+fn io_error(e: arachne_paint::material_command::Error) -> String {
+    e.message
+}
+
+fn piped(mut cmd: Command, input: &Value) -> Result<Value> {
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().unwrap();
+    let payload = serde_json::to_vec(input)?;
+    let write = std::thread::spawn(move || stdin.write_all(&payload));
+    let out = child.wait_with_output()?;
+    let written = write.join().map_err(|_| "命令输入失败")?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
+    written?;
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+fn offline(data: &Path, input: &Value) -> Result<Value> {
+    let ws = workspace().map_err(io_error)?;
+    let resources = ws.parent().ok_or("找不到工作台目录")?;
+    let bundled = if cfg!(windows) {
+        resources.with_file_name("Arachne.exe")
+    } else {
+        resources.join("runtime/node/bin/node")
+    };
+    let node = if bundled.is_file() {
+        bundled
+    } else {
+        std::env::var_os("ARACHNE_NODE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "node".into())
+    };
+    let tool_dir = std::env::current_exe()?.parent().unwrap().to_owned();
+    let mut cmd = Command::new(node);
+    if cfg!(windows) {cmd.env("ELECTRON_RUN_AS_NODE","1");}
+    cmd.arg(ws.join("workbench/console/cli-project-offline.mjs"))
+        .env("ARACHNE_DATA_DIR", data)
+        .env("ARACHNE_ALLOW_EXTERNAL_DATA", "1")
+        .env(
+            "ARACHNE_PAINT_KERNEL",
+            tool_dir.join(if cfg!(windows) {
+                "arachne_paint.dll"
+            } else if cfg!(target_os = "macos") {
+                "libarachne_paint.dylib"
+            } else {
+                "libarachne_paint.so"
+            }),
+        );
+    piped(cmd, input)
+}
+pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
+    let input = archive.canonicalize()?;
+    let (data, _) = location(None, configured, true).map_err(io_error)?;
+    fs::create_dir_all(data.join("projects"))?;
+    let data = data.canonicalize()?;
+    let owner = access(&data).map_err(io_error)?;
+    let doc = match &owner {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.upload_zip(&input)?,
+        Access::Offline(_) => offline(&data, &json!({"archive":input}))?,
+    };
+    Ok(json!({"opened":true,"project":doc["id"],"name":doc["name"],"revision":doc["revision"]}))
+}
+pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) -> Result<Value> {
+    let (data, id) = location(project, configured, false).map_err(io_error)?;
+    let data = data.canonicalize()?;
+    match access(&data).map_err(io_error)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/part-edit"),
+            request.as_object().unwrap().clone(),
+        ),
+        Access::Offline(_guard) => offline(&data, &json!({"id":id,"edit":request})),
+    }
+}
+pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(Value, PathBuf)> {
+    let (data, id) = location(project, configured, false).map_err(io_error)?;
+    let data = data.canonicalize()?;
+    let doc = match access(&data).map_err(io_error)? {
+        Access::Desktop(lock) => {
+            Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}"), None)?
+        }
+        Access::Offline(_guard) => {
+            let layout =
+                arachne_project_transaction::workspace_layout(&workspace().map_err(io_error)?)?;
+            let raw = arachne_project_transaction::open_registered_project(
+                &data.join("projects"),
+                &id,
+                &serde_json::value::to_raw_value(&layout)?,
+            )?
+            .ok_or("工程不存在")?;
+            serde_json::from_str(raw.get())?
+        }
+    };
+    Ok((doc, data))
+}
+pub fn verify(tool: &Path, archive: &Path, root: &Path, doc: &Value) -> Result<()> {
+    let projects = root.join("projects");
+    fs::create_dir(&projects)?;
+    let mut cmd = Command::new(tool);
+    cmd.arg("prepare-archive-restore")
+        .arg(archive)
+        .arg(root.join("verify"))
+        .arg(projects);
+    let layout = arachne_project_transaction::workspace_layout(&workspace().map_err(io_error)?)?;
+    let checked = piped(cmd, &json!({"layout":layout,"preferred":[]}))?;
+    let m = &checked["manifest"];
+    let sha = doc["source"]["reviewSource"]
+        .as_str()
+        .and_then(|s| doc["source"]["files"].get(s));
+    if m["revision"] != doc["revision"]
+        || m["name"] != doc["name"]
+        || sha != Some(&m["geometry"]["modelSha256"])
+        || checked["hasRegistration"] != true
+    {
+        return Err("归档回读不匹配，已保留原输出文件".into());
+    }
+    Ok(())
+}

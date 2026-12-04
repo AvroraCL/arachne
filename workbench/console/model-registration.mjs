@@ -44,15 +44,16 @@ export async function importModelProject(input,scratch,format,{name,preserveText
   return publishWithRegistration(folder,()=>forkProject(doc.id,doc,name,{paintAssetsSource}));
 }
 
-export async function updateProjectGlb(doc,revision,input,scratch){
+export async function updateProjectGlb(doc,revision,input,scratch,editPaint,materialForks){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
   const {id,workflowType,source,modeling,paint}=doc;
   const {sourceMaterials,surfaceBindings}=paint??{};
-  atomic(config,{workflowType,source,modeling,sourceMaterials,surfaceBindings,input,scratch,data:DATA});
+  atomic(config,{workflowType,source,modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound}}=await runGlbRegistration('update-model-registration',config);
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{
     freezeOriginalBinding(next.paint,oldSha);
+    editPaint?.(next);
     next.source=registered;
     if(rebound)next.modeling=rebound;
     return next;

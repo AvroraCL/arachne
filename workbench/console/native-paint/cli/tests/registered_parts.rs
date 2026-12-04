@@ -1,0 +1,160 @@
+//! Reopen the actual ZIP and verify geometry, linked materials and protected scene nodes.
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+use uuid::Uuid;
+
+struct Fixture(PathBuf);
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Fixture {
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_arachne"))
+            .args(args)
+            .arg("--json")
+            .env("ARACHNE_DATA_DIR", self.0.join("data"))
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let o = self.cli(args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    }
+}
+#[test]
+#[ignore = "workbench integration: build the sibling arachne-paint-tools and install console runtime dependencies first"]
+fn project_parts_round_trip_and_legacy_extents() {
+    let f = Fixture(std::env::temp_dir().join(format!("arachne-cli-parts-{}", Uuid::new_v4())));
+    fs::create_dir(&f.0).unwrap();
+    f.ok(&[
+        "project",
+        "create",
+        "--file",
+        "parts.json",
+        "--name",
+        "Housing",
+    ]);
+    fs::write(
+        f.0.join("batch.json"),
+        serde_json::to_vec(&json!([
+            {"name":"Panel","shape":"cube","rotation":[0,0,90],"size":[0.2,0.1,0.35]},
+            {"name":"Left","shape":"cylinder","size":[0.08,0.035,0.12]},
+            {"name":"Right","shape":"cube"},
+            {"name":"Sheet","shape":"plane"}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    f.ok(&[
+        "part",
+        "add",
+        "--file",
+        "parts.json",
+        "--from",
+        "batch.json",
+    ]);
+    f.ok(&[
+        "project",
+        "save",
+        "--file",
+        "parts.json",
+        "--output",
+        "start.zip",
+    ]);
+    let opened = f.ok(&["project", "open", "start.zip"]);
+    let id = opened["project"].as_str().unwrap();
+    let list = |id: &str| f.ok(&["part", "list", "--project", id]);
+    let original = list(id);
+    for (axis, expected) in [0.08, 0.035, 0.12].into_iter().enumerate() {
+        let actual = original["parts"][1]["localDimensions"][axis]
+            .as_f64()
+            .unwrap();
+        // A glTF scale multiplied by its accessor span incurs a double rounding.
+        assert!((actual - expected).abs() <= 2. * f64::EPSILON * expected);
+    }
+    assert_eq!(original["parts"][3]["localDimensions"][1], 0.);
+    assert!(!f
+        .cli(&[
+            "part",
+            "transform",
+            "--project",
+            id,
+            "--name",
+            "Left",
+            "--name",
+            "missing",
+            "--translate",
+            "1,0,0"
+        ])
+        .status
+        .success());
+    assert_eq!(list(id), original);
+    let moved = f.ok(&[
+        "part",
+        "transform",
+        "--project",
+        id,
+        "--name",
+        "Left",
+        "--name",
+        "Right",
+        "--relative-to",
+        "Panel",
+        "--translate",
+        "0.002,0,0",
+    ]);
+    assert_eq!(moved["revision"], 1);
+    assert!((moved["worldDelta"][1].as_f64().unwrap() - 0.002).abs() < 1e-12);
+    f.ok(&[
+        "part",
+        "material",
+        "--project",
+        id,
+        "--name",
+        "Left",
+        "--name",
+        "Right",
+        "--make-unique",
+        "--metallic",
+        "0.7",
+    ]);
+    let edited = list(id);
+    assert_eq!(
+        edited["parts"][0]["materials"],
+        original["parts"][0]["materials"]
+    );
+    assert_eq!(
+        edited["parts"][1]["materials"],
+        edited["parts"][2]["materials"]
+    );
+    assert_ne!(
+        edited["parts"][1]["materials"],
+        original["parts"][1]["materials"]
+    );
+    f.ok(&["project", "save", "--project", id, "--output", "edited.zip"]);
+    let reopened = f.ok(&["project", "open", "edited.zip"]);
+    assert_eq!(
+        list(reopened["project"].as_str().unwrap())["parts"],
+        edited["parts"]
+    );
+    let src = f.0.join("parts.json");
+    let mut legacy: Value = serde_json::from_slice(&fs::read(src).unwrap()).unwrap();
+    legacy["format"] = json!("arachne-part-scene-v1");
+    fs::write(f.0.join("old.json"), serde_json::to_vec(&legacy).unwrap()).unwrap();
+    f.ok(&[
+        "project", "save", "--file", "old.json", "--output", "old.zip",
+    ]);
+    let old = f.ok(&["project", "open", "old.zip"]);
+    let old = list(old["project"].as_str().unwrap());
+    let x = old["parts"][1]["localDimensions"][0].as_f64().unwrap();
+    assert!((x - 0.064).abs() < 1e-8);
+    assert!(f.0.join("start.zip").is_file());
+}

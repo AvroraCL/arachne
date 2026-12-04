@@ -65,6 +65,14 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn upload_zip(&self, input:&Path)->Result<Value>{
+        let mut res=self.client.post(format!("{}/api/projects/paint-import",self.base))
+            .header("Content-Type","application/zip").send(File::open(input)?)?;
+        let ok=res.status().is_success();
+        let value:Value=serde_json::from_reader(res.body_mut().as_reader())?;
+        if ok {Ok(value)} else {Err(value.to_string().into())}
+    }
+
     pub(crate) fn post(&self, route: &str, data: Map<String, Value>) -> Result<Value> {
         self.request(route, Some(data))
     }

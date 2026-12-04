@@ -1,0 +1,34 @@
+# 用 CLI 制作部件模型
+
+在含有 `arachne` 和 `arachne-paint-tools` 的工作台工具目录运行。所有建模命令都可以加 `--json` 获取回执。建模源稿是普通文件，可在没有运行工作台时编辑。
+
+```sh
+arachne project create --name "巡检机" --file design.json
+arachne part add --file design.json --name Shell --shape sphere
+arachne part transform --file design.json --name Shell --position 0,1,0 --size 2,0.8,3
+arachne part material --file design.json --name Shell --material Ceramic --color '#dce6df' --metallic 0.15 --roughness 0.32
+arachne part list --file design.json --json
+arachne project save --file design.json --output model.zip
+```
+
+在工作台的工程导入入口选择生成的 ZIP。继续参数化建模时打开原 JSON 源稿，可再次保存到新包。若明确要覆盖已有输出，使用 `--replace`。导入后在工作台中添加的涂装和建模历史属于该工作台工程；另存源稿时请保留这份工程。
+
+`part add --file design.json --from parts.json` 一次添加一个 JSON 数组中的部件，任一部件无效会拒绝整个批次。每项需包含唯一的 `name` 和 `shape`（`cube`、`sphere`、`cylinder` 或 `plane`）。可选字段为 `position`、`rotation`、`size` 和 `material`。坐标 Y 向上，圆柱沿 Y 轴，平面位于 XZ 面。尺寸是完整长宽高，旋转是依次绕固定 X、Y、Z 轴旋转的角度。相同材质名与参数对应一个共享槽。
+
+```json
+[{"name":"Front cap","shape":"cylinder","position":[0,0.7,1.1],"size":[0.4,0.06,0.4],"rotation":[90,0,0],"material":{"name":"Glass","color":"#27475c","metallic":0.6,"roughness":0.12}}]
+```
+
+### 在已有作品中返工
+
+先用 `arachne project open scene.zip --json` 打开独立副本，回执中的 `project` 是后续命令使用的 ID。用 `part list --project ID --json` 查询物体、材质槽、局部尺寸（米）和世界矩阵。
+
+```sh
+arachne part transform --project ID --name Badge --name Label --relative-to Panel --translate 0.01,0,0
+arachne part material --project ID --name LeftFoot --name RightFoot --make-unique --roughness 0.45
+arachne project save --project ID --output revised.zip
+```
+
+平移量沿参照物体的局部轴计量，省略参照物体时使用世界轴。父子同时选中时，子物体随父物体移动一次。派生材质时，共享同一源槽的所选物体仍共享一个新槽。上述每次编辑都在工作台历史里占一步。ZIP 是可重开的作品快照；工作副本保存撤销历史。
+
+新建源稿采用 v2 尺寸语义，`size` 对应旋转前的实际尺寸，平面的厚度为零。v1 源稿继续使用旧比例。查询两种源稿都可以读取 `localDimensions` 查看实际尺寸。

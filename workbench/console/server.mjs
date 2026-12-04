@@ -1,3 +1,4 @@
+import {editRegisteredParts} from './cli-part-edit.mjs';
 import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {importModelProject,updateProjectGlb} from './model-registration.mjs';
@@ -302,6 +303,10 @@ const server=http.createServer(async(req,res)=>{
       else send(res,405,{error:'方法不支持'});return;
     }
     const id=parts[2],action=parts[3],operation=parts[4];
+    if(req.method==='POST'&&action==='part-edit'&&parts.length===4){
+      const request=await body(req);
+      send(res,200,await editRegisteredParts(read(id),request));return;
+    }
     if(req.method==='GET'&&parts.length===3){
       const document=readProjectBytes(id);
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});

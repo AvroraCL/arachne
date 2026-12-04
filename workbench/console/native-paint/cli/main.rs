@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 #[path = "../local_workbench.rs"]
 mod local_workbench;
+mod registered_scene;
+mod scene;
 #[allow(dead_code)]
 #[path = "../service_lock.rs"]
 mod service_lock;
@@ -18,6 +20,21 @@ use std::{
 const ROOT_HELP: &str = "\
 {about}
 
+已有作品返工（保留工程中的相机、灯光与涂装）
+  arachne project open scene.zip --json
+  arachne part list --project ID --json
+  arachne part transform --project ID --name Badge --name Label --relative-to Panel --translate 0.01,0,0
+  arachne part material --project ID --name FootLeft --name FootRight --make-unique --roughness 0.45
+  arachne project save --project ID --output result.zip
+
+从空工程建模（Y 向上，尺寸为旋转前局部包围盒，单位米；平面使用 X、Z）
+  arachne project create --file design.json --name Kite
+  arachne part add --file design.json --name Body --shape sphere
+  arachne part transform --file design.json --name Body --size 1.6,0.8,2
+  arachne part material --file design.json --name Body --material Shell --color '#eceae1' --metallic 0.1 --roughness 0.4
+  arachne project save --file design.json --output Kite.zip
+  批量创建：part add --from parts.json --file design.json，数组项含 name、shape，可含 position、size、rotation、material。
+
 材质编辑速查（完整子命令参数见下方）
   arachne material set --name \"工程名称\" --layer \"图层全名\" --expect-roughness <旧值> --roughness <新值> --json
   arachne material inspect --name \"工程名称\" --object \"物体名\" --slot \"槽名\" --layer \"图层名\" --json
@@ -32,8 +49,8 @@ set 保存后从正式工程回读核对。回执 verification 即本次核对�
 #[derive(Parser)]
 #[command(
     name = "arachne",
-    version,
-    about = "查询 Arachne 工程与材质，并将指定图层的修改写入工程",
+    version = local_workbench::app_version(),
+    about = "创建可编辑部件并保存工作台工程，查询工程与修改材质",
     flatten_help = true,
     help_template = ROOT_HELP
 )]
@@ -53,7 +70,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 查询工程
+    /// 创建、变换和查询建模源稿的部件
+    #[command(subcommand)]
+    Part(scene::Edit),
+    /// 新建、保存和查询工程
     #[command(subcommand, flatten_help = true)]
     Project(Project),
     /// 查询物体、材质槽与图层，修改指定图层
@@ -62,6 +82,12 @@ enum Command {
 }
 #[derive(Subcommand)]
 enum Project {
+    /// 打开工程包为独立的可编辑工作副本
+    Open { archive: PathBuf },
+    /// 新建空的建模工程源稿
+    Create(scene::Create),
+    /// 保存为工作台可重开的原生工程包
+    Save(scene::Save),
     /// 列出可打开的工程
     List,
 }
@@ -253,7 +279,20 @@ fn access(data: &Path) -> Result<Access, Error> {
 }
 
 fn run(cli: Cli) -> Result<Value, Error> {
+    let scene_error = |e: Box<dyn std::error::Error>| Error::new("scene", e.to_string());
+    let configured = cli
+        .data_dir
+        .or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
+    let project = cli.project.as_deref();
     let request = match cli.command {
+        Command::Project(Project::Open { archive }) => {
+            return registered_scene::open(&archive, configured).map_err(scene_error)
+        }
+        Command::Project(Project::Create(c)) => return scene::create(c).map_err(scene_error),
+        Command::Project(Project::Save(c)) => {
+            return scene::save(c, project, configured).map_err(scene_error)
+        }
+        Command::Part(c) => return scene::edit(c, project, configured).map_err(scene_error),
         Command::Project(Project::List) => Request::Projects,
         Command::Material(Material::Inspect {
             name,
@@ -292,9 +331,6 @@ fn run(cli: Cli) -> Result<Value, Error> {
             if_revision,
         },
     };
-    let configured = cli
-        .data_dir
-        .or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
     let (data, id) = location(
         cli.project.as_deref(),
         configured,
@@ -363,6 +399,14 @@ fn print_layer(row: &Value) {
 fn output(value: &Value, json_output: bool) {
     if json_output {
         println!("{value}");
+        return;
+    }
+    if value.get("partCount").is_some()
+        || value.get("archive").is_some()
+        || value.get("selected").is_some()
+        || value.get("opened").is_some()
+    {
+        println!("{}", serde_json::to_string_pretty(value).unwrap());
         return;
     }
     if let Some(reason) = value["writeBlocker"]["message"].as_str() {
