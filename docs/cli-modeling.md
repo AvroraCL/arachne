@@ -57,6 +57,12 @@ arachne project checkpoint --project ID --if-revision N
 arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 ```
 
+下图是将机壳主漆由蓝灰改为棕色后，重开工程并以 128 采样得到的渲染结果。改漆前后，凸边磨损的粗糙度图逐字节一致。
+
+![棕色机壳与保留原材质的六枚螺钉](images/housing-repaint-render.png)
+
+[改漆前的颜色通道](images/housing-color-before.png) · [改漆后的颜色通道](images/housing-color-after.png) · [重开后的粗糙度通道](images/housing-roughness.png)
+
 新建源稿采用 v2 尺寸语义，`size` 对应旋转前的实际尺寸，平面的厚度为零。v1 源稿继续使用旧比例。查询两种源稿都可以读取 `localDimensions` 查看实际尺寸。
 
 开发版离线打开工程会调用工作台的 Node 运行时，默认从 PATH 查找，也可通过 `ARACHNE_NODE` 指定。打包版使用随应用附带的运行时。独立数据目录使用 `ARACHNE_DATA_DIR`。
