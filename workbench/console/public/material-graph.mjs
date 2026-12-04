@@ -1,4 +1,6 @@
 import {materialGraphSchema,processMaterialGraph,processPaintMaterials,processProjectLibrary} from './uv-selection-geometry.mjs';
+import {effectiveBaseValues,paintChannels} from './paint-channels.mjs';
+import {layerIsVisible} from './paint-layer-tree.mjs';
 
 export const {
   nodeTypes,brushNodeTypes,libraryNodeTypes:materialLibraryNodeTypes,portNames,
@@ -17,10 +19,17 @@ export function makeNode(type,x=40,y=40,id=globalThis.crypto.randomUUID()){
 export function makeGraphNode(graph,type,x=40,y=40,id=globalThis.crypto.randomUUID()){
   return newNode(domainOf(graph),type,x,y,id);
 }
-function defaultGraph(preset,values){
-  return processMaterialGraph({domain:material,action:'edit',operation:{kind:'defaultGraph',preset,values}});
+function defaultGraph(preset,values,channels){
+  return processMaterialGraph({domain:material,action:'edit',operation:{kind:'defaultGraph',preset,values,channels}});
 }
 export const defaultMaterialGraph=()=>defaultGraph('material');
+export function defaultPaintStackGraph(paint){
+  const visible=paint.layers.filter(layer=>layer.opacity!==0);
+  const inputs=visible.filter(layer=>layer.kind!=='group'&&
+    (layer.kind!=='paint'||layer.strokes?.length)&&layerIsVisible(visible,layer));
+  const channels=paintChannels.filter(key=>inputs.some(layer=>layer.channels?.[key]&&(layer.channelOpacity?.[key]??1)>0));
+  return defaultGraph('material',effectiveBaseValues(paint),channels);
+}
 export const defaultLibraryMaterial=values=>defaultGraph('libraryMaterial',values??{});
 export const defaultBrushGraph=settings=>defaultGraph('brush',settings??{});
 

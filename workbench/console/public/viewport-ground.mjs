@@ -137,7 +137,8 @@ export function createInfiniteGrid() {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
   mesh.name = 'Viewport grid';
   mesh.frustumCulled = false;
-  mesh.renderOrder = 2;
+  // Opaque meshes already wrote depth; blended meshes must composite over the grid.
+  mesh.renderOrder = -1;
   mesh.raycast = () => {};
   mesh.onBeforeRender = (renderer, scene, camera) => {
     updateCamera(values, camera, mesh.userData.height || 0);

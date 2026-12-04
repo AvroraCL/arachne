@@ -28,12 +28,6 @@
 .render-result-compare-labels span{padding:3px 6px;border-radius:3px;background:#202020cc;color:#ccc;font-size:11px}
 .render-result-compare-labels[hidden]{display:none}
 .render-result-empty{margin:0;color:#aaa;font-size:13px}
-.render-result-status{
-  display:flex;align-items:center;gap:10px;min-height:24px;padding:3px 8px;
-  border-top:1px solid var(--area-line);background:#292929;color:#b8b8b8;font-size:12px
-}
-.render-result-status>output:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.render-result-status>span,.render-result-zoom{white-space:nowrap;font-variant-numeric:tabular-nums}
 .area-header-tools .render-result-download{
   display:inline-flex;align-items:center;min-height:var(--chrome-control);padding:2px 6px;
   border-radius:var(--chrome-radius);color:var(--chrome-text);text-decoration:none;white-space:nowrap

@@ -1,10 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
+import {compileMaterialGraph,defaultMaterialGraph,defaultPaintStackGraph,makeNode} from '../public/material-graph.mjs';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {textureColorSpaces} from '../public/image-color-spaces.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+
+test('the automatic stack graph connects only channels from contributing layers',()=>{
+  const paint={base:{color:'#2a4866',metallic:.18,roughness:.64},layers:[]};
+  const empty=defaultPaintStackGraph(paint);
+  assert.deepEqual(empty.nodes.map(node=>node.type),['pbr','output']);
+  assert.equal(empty.nodes[0].params.color,'#2a4866');
+  assert.equal(empty.nodes[0].params.roughness,.64);
+  assert.equal(empty.links.length,1);
+  assert.ok(compileMaterialGraph(empty));
+  paint.layers=[
+    {id:'folder',kind:'group',visible:true,opacity:0},
+    {id:'nested',kind:'fill',visible:true,opacity:1,parentId:'folder',channels:{normal:true}},
+    {id:'off',kind:'fill',visible:false,opacity:1,channels:{emission:true}},
+    {id:'blank',kind:'paint',visible:true,opacity:1,channels:{color:true},strokes:[]},
+    {id:'coating',kind:'fill',visible:true,opacity:1,channels:{roughness:true,metallic:true},channelOpacity:{metallic:0}}
+  ];
+  const layered=defaultPaintStackGraph(paint);
+  assert.deepEqual(layered.links.filter(link=>link.from.node==='paint').map(link=>link.to.port),['roughness']);
+  assert.ok(compileMaterialGraph(layered));
+  paint.layers.at(-1).visible=false;
+  assert.deepEqual(defaultPaintStackGraph(paint),empty);
+});
 
 test('Rust material bake writes packed channels and top-down UV diagnostics with verified hashes',()=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`

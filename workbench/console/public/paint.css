@@ -280,7 +280,13 @@ button[aria-pressed=true]{background:#393939;color:#eee;box-shadow:none}
 #uv-view{display:grid;place-items:center}
 #texture{max-width:100%;max-height:100%;object-fit:contain}
 #viewport-status,footer{margin:0;padding:5px 10px;color:var(--ui-muted);font-size:var(--paint-font-caption,12px)}
-footer:empty{display:none}
+footer:empty,.workbench-status:has(#status:empty):has(#cli-material-notice[hidden]){display:none}
+.workbench-status{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
+#cli-material-notice:not([hidden]){display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+#cli-material-notice output{overflow-wrap:anywhere}
+#cli-material-notice :is(button,summary){font:inherit;color:var(--ui-muted);cursor:pointer}
+#cli-material-notice details{position:relative}
+#cli-material-notice details span{position:absolute;bottom:calc(100% + 8px);right:0;width:max-content;max-width:70vw;background:#303030;padding:8px 12px;border-radius:4px;z-index:5}
 footer{border-top:1px solid #2b2b2b;color:#eee}
 #layers{display:grid;gap:3px;margin:7px 0 3px}
 #layers button{width:100%;justify-content:flex-start;text-align:left;min-width:0;background:#202020;padding:4px 7px}

@@ -117,9 +117,20 @@ async function strokeWorkflow(){
 }
 async function recoveryWorkflow(){
  const mixed=await create('恢复混合任务'),healthy=await create('恢复正常任务');
+ const blocked=await create('恢复草稿路径异常'),malformed=await create('恢复记录截断');
  const completedBackup=await completed(healthy,(await queue(healthy,'backup')).id);
  await stop();
- const record=(doc,id)=>path.join(dir,'projects',doc.id,'jobs',id,'job.json');
+ const folder=doc=>path.join(dir,'projects',doc.id);
+ const blockedDraft=path.join(folder(blocked),'project-draft.json');
+ await fs.mkdir(blockedDraft);
+ const preservedDraftFile=path.join(blockedDraft,'original.txt');
+ await fs.writeFile(preservedDraftFile,'原始内容');
+ const journal=path.join(folder(malformed),'.save-pending.json');
+ await fs.writeFile(journal,'{"version":');
+ const preservedFiles=[preservedDraftFile,journal,...[blocked,malformed].flatMap(doc=>
+  ['project.json','history.json'].map(name=>path.join(folder(doc),name)))];
+ const originalBytes=await Promise.all(preservedFiles.map(file=>fs.readFile(file)));
+ const record=(doc,id)=>path.join(folder(doc),'jobs',id,'job.json');
  const truncated=record(mixed,'truncated'),incomplete=record(mixed,'incomplete'),running=record(mixed,'running');
  for(const file of [truncated,incomplete,running])await fs.mkdir(path.dirname(file),{recursive:true});
  await fs.writeFile(truncated,'{"id":');
@@ -127,6 +138,11 @@ async function recoveryWorkflow(){
  await fs.writeFile(running,JSON.stringify({id:'running',projectId:mixed.id,status:'running',type:'paint-backup',
   revision:mixed.revision,stage:'运行中',created:new Date().toISOString()}));
  await start();
+ const listings=await api('/api/projects');
+ assert.ok(listings.some(item=>item.id===mixed.id));
+ assert.ok(listings.some(item=>item.id===healthy.id));
+ assert.ok(listings.every(item=>item.id!==blocked.id&&item.id!==malformed.id));
+ assert.equal((await api(project(healthy))).revision,healthy.revision);
  assert.equal((await api(paint(mixed))).document.id,mixed.id);
  assert.equal((await job(mixed,'running')).status,'interrupted');
  assert.equal((await job(healthy,completedBackup.id)).status,'completed');
@@ -149,7 +165,9 @@ async function recoveryWorkflow(){
  assert.equal((await job(mixed,'incomplete')).status,'corrupt');
  assert.equal(await fs.readFile(truncated,'utf8'),'{"id":');
  assert.equal(await fs.readFile(incomplete,'utf8'),'{"status":"completed"}');
- console.log('STARTUP RECOVERY PASS');
+ assert.ok((await fs.stat(blockedDraft)).isDirectory());
+ assert.deepEqual(await Promise.all(preservedFiles.map(file=>fs.readFile(file))),originalBytes);
+ console.log('STARTUP RECOVERY PASS: normal projects open; unreadable drafts and truncated journals keep their original files');
 }
 async function queueWorkflow(){
  const doc=await create('长时间渲染'),other=await create('独立备份');
@@ -209,7 +227,9 @@ async function queueWorkflow(){
 try{
  await start();
  await recoveryWorkflow();
- if(!process.argv.includes('--queue-only'))await strokeWorkflow();
- if(!process.argv.includes('--strokes-only'))await queueWorkflow();
+ if(!process.argv.includes('--recovery-only')){
+  if(!process.argv.includes('--queue-only'))await strokeWorkflow();
+  if(!process.argv.includes('--strokes-only'))await queueWorkflow();
+ }
 }
 finally{if(server)await stop();}

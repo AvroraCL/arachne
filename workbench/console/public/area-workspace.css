@@ -5,13 +5,26 @@
   display:block;padding:0;background:var(--area-line);overflow:hidden;
 }
 #editor-parking{display:none!important}
-.custom-select-menu.editor-type-menu{--select-menu-width:468px;--select-menu-gap:3px;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:6px;padding:6px;border:1px solid #191919;border-radius:4px;background:#2b2b2b;box-shadow:0 4px 12px #0006;animation:editor-picker-enter 90ms ease-out both;user-select:none}
-.custom-select-menu.editor-type-menu:focus{outline:none}
+.custom-select-menu.editor-type-menu{
+  --select-menu-width:468px;--select-menu-gap:3px;--menu-gap:5px;
+  grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:10px;padding:6px;
+  background:#242424;
+}
 .editor-type-menu .custom-select-group{display:flex;flex-direction:column;min-width:0;gap:1px}
-.editor-type-menu .custom-select-group-title{position:sticky;top:0;z-index:1;margin:0 5px 4px;padding:4px 3px 7px;border-bottom:1px solid #ffffff10;background:#2b2b2b;color:#9d9d9d;font-size:12px;font-weight:400;user-select:none}
-@media(max-width:560px){.custom-select-menu.editor-type-menu{--select-menu-width:236px;grid-template-columns:1fr;gap:8px}}
-@keyframes editor-picker-enter{from{opacity:0}to{opacity:1}}
-@media(prefers-reduced-motion:reduce){.custom-select-menu.editor-type-menu{animation:none}}
+.editor-type-menu .custom-select-group-title{
+  margin:0 5px 3px;padding:3px 2px 5px;border-bottom:1px solid #ffffff12;
+  color:#a3a3a3;font-size:var(--paint-font-caption);
+}
+.editor-type-menu .custom-select-group>.custom-select-option{
+  min-height:calc(var(--chrome-control) - 4px);padding:2px 6px;
+  background:transparent;color:var(--chrome-text);font-size:var(--paint-font-ui);line-height:1.35;
+}
+.custom-select-menu.editor-type-menu .custom-select-option.active:not(:disabled){background:#373737;color:#fff}
+.custom-select-menu.editor-type-menu .custom-select-option[aria-selected=true]:not(:disabled){background:var(--chrome-selected);color:#fff}
+.editor-type-menu .custom-select-option[aria-selected=true]>.select-option-icon{color:inherit}
+@media(max-width:480px){
+  .custom-select-menu.editor-type-menu{--select-menu-width:228px;grid-template-columns:minmax(0,1fr);gap:6px}
+}
 .area-layout{width:100%;height:100%;min-height:0;min-width:0;overflow:hidden}
 .area-layout>.editor-area{height:100%}
 .area-split{display:grid;min-width:0;min-height:0;width:100%;height:100%;gap:0}
@@ -37,13 +50,22 @@
 .area-header .area-icon-button{display:grid;place-items:center;width:28px;min-width:28px;padding:4px}
 .area-icon-button .chrome-icon{width:17px;height:17px}
 .area-header input[type=search]{width:150px;max-width:180px;padding:3px 8px;background:#242424;border:1px solid #414141;border-radius:4px}
-.area-header .shader-toolbar{flex:1 0 320px;gap:4px}
+.area-header .shader-toolbar{flex:1 0 auto;justify-content:flex-end;gap:4px}
+.area-header .shader-target-controls{
+  position:absolute;left:50%;translate:-50% 0;z-index:1;
+  width:max-content;max-width:calc(100% - 520px);
+}
+.area-header .shader-target-controls>.custom-select{flex:0 1 auto;min-width:0}
+@container(max-width:720px){
+  .area-header:has(.shader-target-controls:not([hidden])){
+    height:calc(var(--chrome-header-height) + var(--chrome-control) + 3px);
+    padding-bottom:calc(var(--chrome-control) + 5px);
+  }
+  .area-header .shader-target-controls{bottom:2px;max-width:calc(100% - 12px)}
+}
 .area-header .shader-toolbar :is(.shader-collapse,.shader-editor-title){display:none}
-.area-header .shader-toolbar .shader-material{font-size:12px;margin:0 6px 0 auto;text-align:right;min-width:50px}
-.area-header .shader-toolbar .custom-select{min-width:54px;max-width:80px}
-.area-header .shader-toolbar .custom-select:has(select[aria-label="添加材质节点"]){min-width:56px}
+.area-header .shader-toolbar .shader-material{display:none}
 .area-header .shader-toolbar .shader-icon-button{width:26px;min-width:26px;padding:4px}
-.area-header-controls:has(>select[aria-label="节点编辑目标"]),.area-header-controls:has(>.custom-select>select[aria-label="节点编辑目标"]){max-width:150px}
 .area-header-tools:has(.shader-toolbar){gap:6px}
 .area-header input[type=color]{width:28px;height:24px;min-height:24px;padding:0;border:1px solid #666;border-radius:3px}
 .area-content{position:relative;display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
@@ -97,9 +119,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .property-editor-tab{position:relative;display:grid;place-items:center;width:30px;min-width:30px;min-height:30px;height:30px;padding:5px;border:0;border-radius:3px;background:transparent;color:#999}
 .property-editor-tab .chrome-icon{width:19px;height:19px}
 .property-editor-tab:hover{background:#383838;color:#ddd}
-.property-editor-tab[aria-selected=true]{background:transparent;color:#f2f2f2}
-.property-editor-tab[aria-selected=true]::after{content:"";position:absolute;inset-inline-end:1px;top:50%;transform:translateY(-50%);width:2px;height:12px;border-radius:2px;background:#bdbdbd}
-.property-editor-tab[aria-selected=true]:hover{background:#333}
+.property-editor-tab[aria-selected=true]{background:var(--chrome-selected);color:#f2f2f2}
 .property-editor-tab:focus-visible{outline:1px solid var(--paint-focus,#aaa);outline-offset:-2px}
 .property-editor-main{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
 .property-editor-heading{display:flex;flex-direction:column;padding:5px 9px 6px}
@@ -190,10 +210,6 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .area-content .shader-splitter{display:none}
 .area-content .shader-editor[data-maximized]{position:relative!important;inset:auto!important}
 .area-content .shader-stage{background-color:#242424}
-.area-content .shader-status{min-height:24px;height:24px;background:#292929;padding:2px 9px;border-color:var(--area-line)}
-.area-content .shader-status :is(button,span){font-size:12px}
-.area-content .shader-status button{min-height:20px;padding-block:0}
-.area-content .shader-status .shader-hint{font-size:11px;opacity:.65}
 .area-content>[data-panel]{display:flex!important;flex:1;min-width:0;min-height:0;border:0;background:var(--area-bg)}
 .area-content>[data-panel]>.dock-title{display:none}
 .area-content>[data-panel]>.dock-content{display:flex;flex:1;flex-direction:column;min-height:0;padding:8px;overflow:auto}
@@ -256,12 +272,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .editor-viewport .vp-axis text{fill:#161616;font:600 11px var(--ui-font);pointer-events:none}
 .editor-viewport .vp-axis [data-front=true] circle{fill:var(--axis-color)}.editor-viewport .vp-axis [data-front=false] text{fill:var(--axis-color)}
 .editor-viewport .vp-axis g:is(:hover,:focus-visible) circle{stroke:#fff;stroke-width:1.8}
-.editor-preview-status{display:flex;align-items:center;gap:9px;flex:0 0 28px;min-height:28px;padding:2px 9px;font-size:12px;color:#999;background:#292929;border-top:1px solid var(--area-line)}
-.editor-preview-status>:is(.editor-message,.material-picker-status){flex:1;min-width:0;margin:0;padding:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:#929292;font-size:12px}
-.editor-preview-status>.material-picker-status{color:#d5d5d5}
-.editor-preview-status>output:not(.editor-message){min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums;color:#bbb}
-.editor-preview-status button{flex:none;min-height:22px;padding:1px 5px;font-size:12px;white-space:nowrap}
-.editor-preview-status.is-transforming>.editor-message{color:#ddd}
+.editor-preview-status button{padding-inline:5px}
 .editor-viewport[data-modal-transform=translate]>canvas{cursor:move}
 .editor-viewport[data-modal-transform=rotate]>canvas{cursor:crosshair}
 .editor-viewport[data-modal-transform=scale]>canvas{cursor:nwse-resize}
@@ -277,7 +288,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .area-content .tool-rail .tool-label{display:none}
 .area-content[data-legacy-canvas]>#uv-view{grid-area:2/2/3/3;position:relative;display:grid!important;place-items:center;min-width:0;min-height:0;width:100%;height:100%;overflow:hidden}
 .area-content #uv-view[hidden]{display:none!important}
-.area-content[data-legacy-canvas]>.view-status{grid-area:3/2/4/3;min-height:24px;gap:6px;padding:1px 8px;background:#292929;font-size:12px;border-top:1px solid #171717}
+.area-content[data-legacy-canvas]>.view-status{grid-area:3/2/4/3}
 .area-content .tool-rail #paint-color-controls{flex:none;width:36px;height:54px;margin:9px 0 0}
 .area-content #paint-color-controls .foreground-swatch{left:0;top:0;width:23px;height:23px}
 .area-content #paint-color-controls .background-swatch{left:10px;top:11px;width:23px;height:23px}
@@ -318,7 +329,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 /* The project name belongs to the app bar; image areas keep only view controls. */
 .modular-workspace :is(.workspace-switch,#canvas-document-tab,#focus-views){display:none!important}
 .area-content[data-legacy-canvas]>.view-status{flex-wrap:nowrap}
-.area-content[data-legacy-canvas]>.view-status #canvas-status{flex:none;min-height:26px;gap:10px}
+.area-content[data-legacy-canvas]>.view-status #canvas-status{flex:none;min-height:0;gap:10px}
 .area-content[data-legacy-canvas]>.view-status #canvas-status label{padding:0;gap:4px}
 .area-content[data-legacy-canvas]>.view-status .workspace-range-field{flex:none;width:64px;min-width:64px;--paint-control-height:24px}
 .area-content[data-legacy-canvas]>.view-status #canvas-zoom-percent{width:64px;min-height:24px;padding:2px 5px;font-size:12px}
@@ -345,7 +356,6 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .editor-scene-list [data-object-hidden] .editor-layer-name{color:#858585}
 .editor-scene-list .editor-visibility{min-height:28px;border:0;background:none;border-radius:3px;color:#a9a9a9}
 .editor-scene-list .editor-visibility:hover{background:#ffffff12;color:#fff}
-.editor-scene-status{display:block;flex:none;padding:4px 10px;min-height:25px;border-top:1px solid var(--area-line);color:#a3a3a3;font-size:12px;font-variant-numeric:tabular-nums;background:#282828}
 .editor-scene-list .editor-outline-root{position:sticky;top:-5px;z-index:2;display:flex;align-items:center;gap:6px;flex:none;min-height:30px;padding:3px 32px 3px 4px;border:0;border-bottom:1px solid #ffffff08;border-radius:0;background:#2a2a2a;color:#ddd;text-align:left;font-weight:500}
 .editor-scene-list button.editor-outline-root:hover{background:#333}
 .editor-scene-list .editor-layer-row{min-height:28px;flex:none}

@@ -22,7 +22,7 @@
   ],
   "material": {
     "reroute": {"name":"重定向","inputs":{"input":"any"},"outputs":{"output":"any"},"defaults":{}},
-    "paint": {"name":"涂装结果","inputs":{}},
+    "paint": {"name":"图层合成","inputs":{}},
     "color": {"name":"颜色","inputs":{},"outputs":{"color":"color"},"defaults":{"color":"#808080"}},
     "value": {"name":"数值","inputs":{},"outputs":{"value":"scalar"},"defaults":{"value":0.5}},
     "uv": {"name":"UV 坐标","inputs":{},"outputs":{"uv":"vector"},"defaults":{}},

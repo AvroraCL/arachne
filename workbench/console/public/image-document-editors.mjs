@@ -289,7 +289,7 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   parameterStrip.append(scrollBack,parameters,scrollForward,brushOptions);
   const rail=el('aside','document-tools'),toolList=el('div','document-tool-list');
-  const stage=el('div','editor-image-stage document-image-stage'),canvas=el('canvas'),empty=el('div','document-empty'),status=el('output','editor-message');
+  const stage=el('div','editor-image-stage document-image-stage'),canvas=el('canvas'),empty=el('div','document-empty'),status=el('output','editor-message editor-status-text');
   const uvGuideImage=el('img','document-uv-guide'),uvGuideNotice=el('output','document-uv-guide-notice');
   uvGuideImage.alt='';uvGuideImage.draggable=false;uvGuideImage.hidden=uvGuideNotice.hidden=true;
   uvGuideNotice.setAttribute('role','status');
@@ -459,7 +459,7 @@ export function createDocumentEditor(ctx,bridge){
   };
   parameters.append(controls.bar);
   options.append(toolName,editTarget,parameterStrip,viewOptions);
-  const footer=el('div','document-status-bar'),clipboardNotice=el('output','document-clipboard-notice');
+  const footer=el('div','editor-status-bar document-status-bar'),clipboardNotice=el('output','document-clipboard-notice');
   let clipboardTimer;
   function clearClipboardNotice(){clearTimeout(clipboardTimer);clipboardNotice.textContent='';}
   function reportClipboard(origin,text){

@@ -756,7 +756,15 @@
     <div class="paint-form-footer"><span role="alert"></span><button type="submit" class="primary">应用</button></div>
   </form>
 </dialog>
-<footer id="status" role="status"></footer>
+<footer class="workbench-status">
+  <span id="status" role="status"></span>
+  <div id="cli-material-notice" hidden>
+    <output aria-live="polite"></output>
+    <button type="button" data-locate>定位图层</button>
+    <details><summary>核对结果</summary><span></span></details>
+    <button type="button" data-dismiss aria-label="关闭修改提示">×</button>
+  </div>
+</footer>
 <script type="module" src="/paint-ui.mjs"></script>
 </body>
 </html>

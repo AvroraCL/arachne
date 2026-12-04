@@ -70,6 +70,36 @@ try{
   const list=page.getByRole('listbox');
   const trigger=(area,name)=>area.getByRole('button',{name,exact:true});
   const hasFocus=control=>control.evaluate(element=>element===document.activeElement);
+  async function checkStatusBars(size){
+    async function styles(editor){
+      const bar=page.locator(`.editor-area[data-editor="${editor}"] .editor-status-bar:visible`).first();
+      return bar.evaluate(element=>{
+        const css=getComputedStyle(element);
+        return {
+          height:element.getBoundingClientRect().height,
+          ...Object.fromEntries(['backgroundColor','borderTopWidth','borderTopColor','paddingLeft',
+            'paddingRight','fontSize','lineHeight','alignItems','color'].map(key=>[key,css[key]]))
+        };
+      });
+    }
+    async function changeEditor(from,to){
+      const area=page.locator(`.editor-area[data-editor="${from}"]:visible`).first();
+      await trigger(area,'编辑器类型').click();
+      await list.getByRole('option',{name:to,exact:true}).click();
+    }
+    await page.locator('[data-area-mode=modeling]').click();
+    const expected=await styles('viewport');
+    assert.deepEqual(await styles('scene'),expected);
+    assert.deepEqual(await styles('shader'),expected);
+    await changeEditor('scene','UV 编辑器');
+    assert.deepEqual(await styles('uv'),expected);
+    await page.screenshot({path:path.join(evidence,'status-bars-'+size+'.png')});
+    await changeEditor('uv','渲染结果');
+    assert.deepEqual(await styles('renderResult'),expected);
+    await changeEditor('renderResult','大纲视图');
+    await page.locator('[data-area-mode=drawing]').click();
+    assert.deepEqual(await styles('image'),expected);
+  }
   async function exerciseMenu(control,choice,previous,size){
     const name=await control.getAttribute('aria-label');
     await control.click();
@@ -274,8 +304,8 @@ try{
   }
   for(const [size,dimensions] of [['wide',{width:1440,height:940}],['narrow',{width:900,height:630}]]){
     await page.setViewportSize(dimensions);
+    await checkStatusBars(size);
     await menuAndSelection(size);
-    const statusHeights=[];
     for(const workspace of ['modeling','material','drawing']){
       await show(workspace);
       if(workspace==='drawing')assert.equal(await shelf('图片').getAttribute('aria-selected'),'true');
@@ -283,8 +313,6 @@ try{
       await checkVisiblePickers(page.locator('#workspace'));
       const widths=await page.evaluate(()=>({document:document.documentElement.scrollWidth,window:innerWidth}));
       assert.ok(widths.document<=widths.window);
-      const statuses=page.locator(':is(.document-status-bar,.editor-preview-status,.shader-status,.editor-scene-footer):visible');
-      statusHeights.push(...await statuses.evaluateAll(bars=>bars.map(bar=>bar.getBoundingClientRect().height)));
       if(workspace==='drawing'){
         await contextPreview(page.locator('.document-layer-name:visible').first(),size,'drawing');
         const fit=await page.locator('.document-layer-actions:visible').first().evaluate(bar=>{
@@ -333,8 +361,6 @@ try{
       }
       await page.screenshot({path:path.join(evidence,workspace+'-'+size+'.png')});
     }
-    assert.ok(statusHeights.length>=4);
-    assert.equal(new Set(statusHeights).size,1,'status bars have the same rendered height');
   }
   const imageEditor=page.locator('.editor-area[data-editor=image]').first();
   const toolOptions=imageEditor.getByRole('group',{name:'图像工具选项',exact:true});
@@ -389,7 +415,7 @@ try{
   await page.getByRole('option',{name:'材质节点编辑器',exact:true}).click();
   await secondary.locator('.shader-editor').waitFor();
   await canvas.focus();
-  await secondary.getByRole('button',{name:'启用节点材质',exact:true}).focus();
+  await secondary.locator('.shader-stage').focus();
   for(const action of ['copyMerged','pasteInPlace'])
     assert.equal(await page.evaluate(action=>window.arachneNativeHost.command(action,{nativeEdit:true}),action),false);
   await canvas.focus();

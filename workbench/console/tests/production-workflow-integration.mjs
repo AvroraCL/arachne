@@ -445,6 +445,35 @@ try{
   assert.deepEqual(pageErrors,[]);
   await editor().locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+continued.revision+'"]').waitFor({timeout:60000});
   await page.screenshot({path:path.join(evidence,'04-restored-continue.png')});
+
+  const saveRoute=restoredRoute+'/paint/save-checkpoint';
+  const formalBefore=await read(restored.origin,saveRoute);
+  assert.equal(formalBefore.revision,recovered.revision);
+  const reopened=await browser.newPage();
+  await reopened.addInitScript(()=>localStorage.setItem('arachne-project-autosave-v1',JSON.stringify({enabled:false,minutes:1})));
+  await reopened.clock.install();
+  let checkpointReads=0;
+  await reopened.route(restored.origin+saveRoute,route=>{
+    if(route.request().method()==='GET'&&++checkpointReads===1)
+      return route.fulfill({status:503,json:{error:'临时无法读取正式保存状态'}});
+    return route.continue();
+  });
+  await reopened.goto(restored.origin+'/paint.html?project='+restoredId);
+  await reopened.locator('#project-save-state[data-state=error]').waitFor();
+  assert.equal(await reopened.locator('#project-last-save').textContent(),'—');
+  await reopened.clock.fastForward(7000);
+  await reopened.locator('#project-save-state[data-state=draft]').waitFor();
+  assert.equal(checkpointReads,2);
+  await reopened.clock.fastForward(65000);
+  assert.deepEqual(await read(restored.origin,saveRoute),formalBefore);
+  await reopened.locator('#project-autosave').check();
+  await reopened.clock.fastForward(2000);
+  await reopened.clock.fastForward(65000);
+  await reopened.locator('#project-save-state[data-state=saved]').waitFor();
+  assert.equal((await read(restored.origin,saveRoute)).revision,continued.revision);
+  await reopened.close();
+  console.log('PASS formal checkpoint refresh after a failed read and autosave of an existing draft');
+
   console.log('PASS workbench draw, mask, batch copy/delete, undo/redo, link, save, process restart, portable 4K export and independent editable restore');
   console.log('Verified package:',JSON.stringify(checked));
 }catch(error){console.error(logs);throw error;}

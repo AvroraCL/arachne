@@ -183,7 +183,16 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     const section=el('section','editor-area');section.dataset.areaId=area.id;section.dataset.editor=area.editor;section.setAttribute('aria-label',editorNames[area.editor]);
     const header=el('header','area-header'),select=el('select'),body=el('div','area-content');
     select.setAttribute('aria-label','编辑器类型');select.dataset.searchable='false';
-    for(const [label,ids] of [['视图',['viewport','image','uv','renderResult']],['制作',['shader','layers','properties','imageLayers','imageProperties']],['工程',['scene','renderSettings','library','console']]]){const group=el('optgroup');group.label=label;for(const id of ids)group.append(new Option(editorNames[id],id));select.append(group);}select.value=area.editor;
+    for(const [label,ids] of [
+      ['视图与画布',['viewport','image','uv','renderResult']],
+      ['材质与图层',['shader','layers','properties','imageLayers','imageProperties']],
+      ['工程工具',['scene','renderSettings','library','console']]
+    ]){
+      const group=el('optgroup');group.label=label;
+      for(const id of ids)group.append(new Option(editorNames[id],id));
+      select.append(group);
+    }
+    select.value=area.editor;
     const actions=menuFor(area.id),title=el('span','area-local-title'),caption=el('span','area-caption',areaCaptions[area.editor]),tools=el('div','area-header-tools');
     const restore=el('button','area-restore');restore.type='button';restore.title='返回布局 · Ctrl Space';restore.hidden=true;
     restore.innerHTML=areaIcons.restore;restore.append(el('span','','返回布局'));restore.onclick=()=>maximize(area.id);

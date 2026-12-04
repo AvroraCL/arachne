@@ -255,6 +255,14 @@ Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿�
 
 MCP 使用 stdio。源码工作区先构建原生工具，再运行 `workbench/console/arachne-paint-tools mcp --write`（Windows 使用 `arachne-paint-tools.exe`）。省略 `--write` 时只读。源码版可用 `ARACHNE_PORT` 指定服务端口，桌面版通过随包的 `ArachneMCP` 连接正在运行的同一构建。
 
+编辑多纹理集时，先用 `paint_texture_sets(projectId)` 读取物体的材质槽、共享的纹理集和按从底到顶排列的图层。使用查询返回的修订和图层 ID，通过 `paint_edit` 提交槽内命令。例如只改卡扣某一层的粗糙度：
+
+```json
+{"op":"textureSet","name":"Latch","edit":{"op":"update","id":"查询返回的图层ID","patch":{"values":{"roughness":0.37}}}}
+```
+
+将这条命令放入 `operations` 数组。再次查询可核对结果，使用同一材质槽的物体会共享这次修改。
+
 运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。可运行 `npm --prefix workbench/console run verify:native-render` 验收旧模型提示、内置视口、4K 烘焙和 PNG 出图。完整示例流程使用 `npm run verify:demo`。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。
 
 ## 许可

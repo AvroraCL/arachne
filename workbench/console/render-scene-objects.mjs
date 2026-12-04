@@ -1,3 +1,4 @@
+import {hasMaterialMask} from './public/paint-layer-tree.mjs';
 import {stat} from 'node:fs/promises';
 import path from 'node:path';
 import {inspectRenderSceneFile} from './model-binding.mjs';
@@ -27,4 +28,21 @@ export async function renderSceneObjects(doc){
   cache.set(key,pending);
   if(cache.size>8)cache.delete(cache.keys().next().value);
   return pending;
+}
+
+export async function textureSetInventory(doc){
+  const scene=await renderSceneObjects(doc),primary=doc.source.material;
+  const names=new Set([primary,...scene.objectSlots.flatMap(object=>object.slots)]);
+  const sets=Array.from(names,name=>{
+    const stack=name===primary?doc.paint:doc.paint.textureSets?.[name];
+    const slot=scene.textureSlots[name];
+    return {name,primary:name===primary,paintable:name===primary||Boolean(slot),
+      layers:(stack?.layers??[]).map(layer=>{
+        const {id,name,kind,parentId,locked,visible,channels,values,maps,documentMaps}=layer;
+        return {id,name,kind,parentId,locked,visible,channels,values,maps,documentMaps,
+          mask:hasMaterialMask(layer)?{enabled:layer.maskEnabled!==false,base:layer.maskBase,image:layer.mask,
+            effects:layer.maskEffects?.length??0,strokeRecords:layer.maskStrokes?.length??0}:null};
+      })};
+  });
+  return {projectId:doc.id,revision:doc.revision,objects:scene.objectSlots,textureSets:sets};
 }

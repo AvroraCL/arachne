@@ -158,7 +158,15 @@ function applyTextureSet(doc,operation,compact,seeds,registered){
   const {name,edit}=operation;
   const primary=processTextureSets({action:'edit',primary:doc.source.material,command:{keys:patchKeys(operation),name,
     editOp:edit?.op,kind:edit?.kind,patchKeys:patchKeys(edit?.patch),target:edit?.target,uv:edit?.stroke?.uv}});
-  if(primary){applyOperations(doc,[edit],undefined,{compact});return;}
+  function applySlotEdit(target){
+    let operation=edit;
+    if(edit.op==='update'&&patchKeys(edit.patch?.values)?.length){
+      const layer=target.paint.layers.find(layer=>layer.id===edit.id);
+      operation={...edit,patch:{...edit.patch,values:{...layer?.values,...edit.patch.values}}};
+    }
+    applyOperations(target,[operation],undefined,{compact});
+  }
+  if(primary){applySlotEdit(doc);return;}
   const glb=doc.source.format==='glb',slot=registered?.textureSlots[name];
   const seed=seeds?.slots.get(name)?.paint;
   const existingAssets=Object.fromEntries(Object.values(seed?.assets??{}).map(({id})=>[id,asset(doc,id)]));
@@ -169,8 +177,11 @@ function applyTextureSet(doc,operation,compact,seeds,registered){
     doc.paint.textureSets={...doc.paint.textureSets,[name]:{base:setup.base,layers:setup.layers}};
   }
   const scoped=scopedTextureSet(doc,name);
-  applyOperations(scoped,[edit],undefined,{compact});
-  if(scoped.paint.layers.length)doc.paint.textureSets[name]={base:scoped.paint.base,layers:scoped.paint.layers};
+  applySlotEdit(scoped);
+  if(scoped.paint.layers.length||scoped.paint.materialGraph){
+    const {base,layers,materialGraph}=scoped.paint;
+    doc.paint.textureSets[name]={base,layers,...(materialGraph?{materialGraph}:{})};
+  }
   else{
     delete doc.paint.textureSets[name];
     if(!Object.keys(doc.paint.textureSets).length)delete doc.paint.textureSets;
@@ -189,6 +200,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true}={}
       const {textureSets,materialGraph,baseChannels,...shared}=doc.paint;
       const stack={...shared,...sets[name]};
       validateMaterialStack({...doc,paint:stack},{checkPending});
+      compileMaterialGraph(stack.materialGraph,stack.assets);
     }
   }
   validateObjectNames(doc.paint.objectNames);
@@ -820,14 +832,16 @@ export async function importPaint(doc,request){
     return applyImportedPaint(current,request,stagedPaintAsset(current,stage,asset,name));
   });
 }
-function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,imageLayer},png){
+function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,textureSet,imageLayer},png){
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageLayer===undefined?null:fields(imageLayer,['documentId','layerId','x','y','scale','index','parentId']);
   if(image&&(image.x!==undefined||image.y!==undefined)&&(!unit(image.x)||!unit(image.y)))throw Error('图像图层放置参数无效');
   if(image?.scale!==undefined&&!ranged(image.scale,1/4096,4))throw Error('图像图层缩放无效');
-  if(image&&(maskLayerId!==undefined||placement!==undefined||nodeId!==undefined||materialId!==undefined))throw Error('请选择单个图像导入目标');
+  if(image&&(maskLayerId!==undefined||placement!==undefined||nodeId!==undefined||materialId!==undefined||textureSet!==undefined))throw Error('请选择单个图像导入目标');
   if(materialId!==undefined&&(typeof materialId!=='string'||!Object.hasOwn(doc.paint.materials??{},materialId)||nodeId===undefined))throw Error('节点材质不存在');
-  const targetGraph=materialId===undefined?doc.paint.materialGraph:doc.paint.materials[materialId].graph;
+  if(textureSet!==undefined&&(materialId!==undefined||nodeId===undefined))throw Error('请选择单个材质槽的图像节点');
+  const graphIn=project=>materialId===undefined?textureSetDocument(project,textureSet).paint.materialGraph:project.paint.materials[materialId].graph;
+  const targetGraph=graphIn(doc);
   const imageNode=nodeId===undefined?null:targetGraph?.nodes.find(node=>node.id===nodeId&&node.type==='image');
   if(nodeId!==undefined&&(!imageNode||maskLayerId!==undefined||placement!==undefined))throw Error('请选择单个图像节点导入 PNG');
   const place=placement===undefined?null:fields(placement,['x','y','parentId']);
@@ -841,7 +855,7 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
     return {document:doc,asset:entry};
   }
   return writePaintAsset(doc,revision,png,image?'导入图像图层':place?'导入并放置画布图片':target?'保存图层蒙版':imageNode?'导入节点图像':'导入涂装素材',p=>{
-    if(imageNode){(materialId===undefined?p.paint.materialGraph:p.paint.materials[materialId].graph).nodes.find(node=>node.id===nodeId).params.asset=entry.id;validate(p);}
+    if(imageNode){graphIn(p).nodes.find(node=>node.id===nodeId).params.asset=entry.id;validate(p);}
     if(target)p.paint.layers.find(layer=>layer.id===target.id).mask=entry.id;
     if(image)applyOperations(p,[{op:'image',action:'addLayer',documentId:image.documentId,layerId:image.layerId,kind:'image',
       index:image.index,parentId:image.parentId,patch:{asset:entry.id,name:label,...(image.x===undefined?{}:{x:image.x,y:image.y}),

@@ -101,6 +101,8 @@ function readAutoSave(){
 }
 let autoSave=readAutoSave();
 let checkpoint=null,checkpointSaving=false,checkpointError='',nextAutoSave=0;
+const checkpointReadDelay=5000;
+let checkpointRead=null,checkpointReadError='',nextCheckpointRead=0;
 let snapshotTag=null,projectGeneration=0,refreshSequence=0,appliedRefresh=0;
 let selection=new Set(),selectionAnchor=null,layerRename=null;
 let assetGridKey='';
@@ -279,8 +281,9 @@ function renderProjectState(){
   const pending=checkpointSaving||projectWrites.get(doc?.id)||strokes.some(item=>item.saving);
   const strokeError=strokes.find(item=>item.failure)?.failure.message;
   const layoutError=desktopWorkspace?.failure?.message||areaSystem?.areas.layoutSaveError?.message;
-  const projectError=projectSaveErrors.get(doc?.id)||checkpointError,failure=strokeError||projectError||layoutError;
-  const failureLabel=strokeError?'笔触未保存':projectError?'工程保存失败':'布局未保存';
+  const projectError=projectSaveErrors.get(doc?.id)||checkpointError;
+  const failure=strokeError||projectError||checkpointReadError||layoutError;
+  const failureLabel=strokeError?'笔触未保存':projectError?'工程保存失败':checkpointReadError?'无法读取保存状态':'布局未保存';
   const dirty=!!doc&&doc.revision!==checkpoint?.revision;
   const state=!doc?'empty':pending?'saving':failure?'error':desktopWorkspace?.saving?'saving':dirty?'draft':'saved';
   const label={empty:'',saving:pending?'正在保存…':'正在保存布局…',
@@ -307,7 +310,7 @@ async function api(url,data,signal){
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);renderProjectState();}
   try{
-    const response=await fetch(url,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
+    const response=await fetch(url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
       ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
     const result=await responseJson(response);
     if(id){
@@ -594,7 +597,13 @@ shaderEditor=createShaderEditor({host:$('shader-editor'),read:()=>doc,busy:()=>b
     const data=await pngData(file);
     await api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),name:file.name,data});
   },$('shader-error')),
-  save:(graph,origin)=>run(async()=>{if(doc.id!==origin.id)throw Error('当前工程已切换');await api(route()+'/commands',{revision:origin.revision,operations:[origin.target?{op:'library',library:origin.target.library,id:origin.target.id,action:'update',patch:{graph}}:{op:'shader',graph}]});approvedPreviewId=null;},$('shader-error'))});
+  save:(graph,origin,basePatch)=>run(async()=>{
+    if(doc.id!==origin.id)throw Error('当前工程已切换');
+    const edit=origin.target?{op:'library',library:origin.target.library,id:origin.target.id,action:'update',patch:{graph}}:
+      basePatch?{op:'base',patch:basePatch}:{op:'shader',graph};
+    await api(route()+'/commands',{revision:origin.revision,operations:[edit]});
+    approvedPreviewId=null;
+  },$('shader-error'))});
 let placeImage=null,replaceProjection=null;
 const surfaceTools=createSurfaceTools({viewport,host:$('viewport'),uvHost:$('uv-view'),isHandHeld:()=>uvHandHeld||uvZoomTool,onIdle:()=>libraryUI?.sync(),
   uvClip:()=>uvSelection.clip(),
@@ -637,7 +646,10 @@ libraryUI=createPaintLibrary({host:$('paint-library'),read:()=>doc,fillDestinati
   canEdit:()=>!!doc&&!busy&&!shaderEditor?.isEditing()&&!surfaceTools.isEditing()&&!modeler.isDragging()&&!maskEditor.isOpen(),
   selectedLayer:()=>layer(),brushSettings:()=>areaSystem?.brushSettings()||surfaceTools.getSettings(),applyBrush:settings=>surfaceTools.setSettings(settings),
   write:operations=>run(()=>command(operations)),
-  openNodes:()=>areaSystem?.areas.openEditor('shader'),
+  openNodes:()=>{
+    areaSystem?.areas.openEditor('shader');
+    areaSystem?.areas.editors().find(editor=>editor.kind==='shader')?.showResource();
+  },
   changed:options=>{updatePaintDraft(null);shaderEditor?.sync();areaSystem?.resourceChanged(options);},
   applyMaterial:applyLibraryFill
 });
@@ -1585,7 +1597,7 @@ function render(keepLayerRows=false){
   renderProjection();
   renderAssets();renderAssetRoles();renderProperties();uvSelection.sync();renderJobs();
   surfaceTools.render();
-  renderCanvasChrome();areaSystem?.sync();
+  renderCanvasChrome();areaSystem?.sync();syncCliReceipt();
 }
 function renderAssetRoles(){
   const l=selection.size===1?layer():null,select=$('asset-role'),previous=select.value;
@@ -1805,6 +1817,47 @@ function renderDelivery(j,active,last){
 function deliveryLink(text,url){
   const node=link(text,url);node.target='_blank';return node;
 }
+const cliNotice=$('cli-material-notice'),cliText=cliNotice.querySelector('output'),cliLocate=cliNotice.querySelector('[data-locate]');
+let cliEvents=null,cliReceipt=null,observedReceipt=null;
+function clearCliReceipt(){
+  cliReceipt=observedReceipt=null;cliNotice.hidden=true;cliNotice.querySelector('details').open=false;
+}
+function syncCliReceipt(){
+  if(!cliReceipt)return;
+  if(doc.id!==cliReceipt.project||doc.revision>cliReceipt.revision){clearCliReceipt();return;}
+  cliLocate.disabled=doc.revision!==cliReceipt.revision;
+  if(cliLocate.disabled||observedReceipt===cliReceipt)return;
+  const receipt=observedReceipt=cliReceipt;
+  showCliChange(receipt,'正在更新材质视口');
+  areaSystem?.observeMaterialFrame(receipt,phase=>{
+    if(cliReceipt===receipt)showCliChange(receipt,phase);
+  });
+}
+function showCliChange(receipt,phase){
+  const values=receipt.changes.map(({field,before,after})=>(names[field.split('.')[1]]??field)+' '+before+' → '+after);
+  cliText.textContent=['CLI 已修改 '+receipt.slot+' / '+receipt.layer,values.join('，'),phase].filter(Boolean).join(' · ');
+}
+function watchCliEdits(){
+  cliEvents?.close();const events=cliEvents=new EventSource(route()+'/material-events?since='+doc.revision);
+  events.onmessage=event=>{
+    const receipt=JSON.parse(event.data);
+    if(events!==cliEvents||receipt.project!==doc.id||receipt.revision<doc.revision)return;
+    cliReceipt=receipt;cliNotice.hidden=false;cliNotice.querySelector('details').open=false;
+    const checks=[receipt.otherSlotsUnchanged&&'其他材质槽未改动',receipt.maskUnchanged&&'目标图层蒙版未改动'].filter(Boolean);
+    cliNotice.querySelector('details span').textContent='已回读正式工程 r'+receipt.revision+' · '+checks.join(' · ');
+    showCliChange(receipt,'正在更新工作台');syncCliReceipt();
+    if(doc.revision<receipt.revision)void pollProject();
+  };
+}
+cliNotice.querySelector('[data-dismiss]').onclick=clearCliReceipt;
+cliLocate.onclick=()=>{
+  if(!cliReceipt||doc.revision!==cliReceipt.revision)return;
+  if(busy||hasActiveEdits()||!areaSystem?.revealMaterialLayer(cliReceipt.slot,cliReceipt.layerId)){
+    $('status').textContent='暂时无法定位图层，请先结束当前编辑';return;
+  }
+};
+window.addEventListener('pagehide',()=>cliEvents?.close());
+window.addEventListener('pageshow',event=>{if(event.persisted&&doc)watchCliEdits();});
 async function refresh({signal}={}){
   if(!doc)return;
   const {revision}=doc,generation=projectGeneration,sequence=++refreshSequence;
@@ -1832,7 +1885,10 @@ async function refresh({signal}={}){
     return refreshGeometry();
   }
   const changed=doc.revision!==returnedRevision;
-  if(changed)approvedPreviewId=null;
+  if(changed){
+    approvedPreviewId=null;
+    if(!checkpointSaving)void refreshSaveCheckpoint();
+  }
   const previousLayers=doc.paint.layers;
   if(document)doc=document;
   if(changed){
@@ -1896,6 +1952,9 @@ async function run(action,errorOutput=null,{backgroundStroke=false}={}){
 async function projects(){
   return (await api('/api/projects')).filter(project=>project.workflowType==='pbr_paint');
 }
+function readSaveCheckpoint(id){
+  return api('/api/projects/'+id+'/paint/save-checkpoint',undefined,AbortSignal.timeout(checkpointReadDelay));
+}
 async function load(id,{initialLayer}={}){
   if(checkpointSaving||hasPendingProjectWrites())throw Error('正在保存工程，请稍后再切换');
   if(areaSystem?.strokeSaveStatus().some(item=>item.pending))throw Error('请先保存或放弃待保存的笔触，再切换工程');
@@ -1905,11 +1964,11 @@ async function load(id,{initialLayer}={}){
   let next=await api(url);
   if(next.workflowType!=='pbr_paint')throw Error('请选择涂装工程');
   if(!next.paint.workingColorSpace)next=await api(url+'/paint/working-color-space',{});
-  let snapshot,readError='';
-  try{snapshot=await api(url+'/paint/save-checkpoint');}
+  let snapshot=null,readError='';
+  try{snapshot=await readSaveCheckpoint(id);}
   catch(error){readError=error.message;}
-  checkpoint=snapshot??{revision:next.revision,savedAt:next.updated};
-  checkpointError=readError;nextAutoSave=0;
+  checkpoint=snapshot;checkpointError='';nextAutoSave=0;
+  checkpointRead=null;checkpointReadError=readError;nextCheckpointRead=performance.now()+checkpointReadDelay;
   replaceProjection=null;
   modeler.close();
   uvSelection.clear();
@@ -1919,7 +1978,7 @@ async function load(id,{initialLayer}={}){
   setTextPlacement(false);
   clearTimeout(autoTimer);
   liveView.clear();
-  doc=next;projectGeneration++;snapshotTag=null;projectSaveErrors.delete(id);
+  doc=next;projectGeneration++;snapshotTag=null;projectSaveErrors.delete(id);clearCliReceipt();watchCliEdits();
   setLayerSearch(false,false);
   pendingBackupId=null;
   collapsedFolders=new Set();
@@ -3374,10 +3433,26 @@ window.addEventListener('storage',event=>{
 });
 
 const writingProject=()=>busy||savingImageStroke||hasPendingProjectWrites();
+async function refreshSaveCheckpoint(){
+  const read=checkpointRead=readSaveCheckpoint(doc.id);
+  try{
+    const saved=await read;
+    if(checkpointRead!==read)return;
+    checkpoint=saved;checkpointReadError='';
+  }catch(error){
+    if(checkpointRead===read)checkpointReadError=error.message;
+  }finally{
+    if(checkpointRead===read){
+      checkpointRead=null;
+      nextCheckpointRead=performance.now()+checkpointReadDelay;
+      renderProjectState();
+    }
+  }
+}
 async function saveWorkbench({automatic=false}={}){
   if(!doc||checkpointSaving)return false;
   const id=doc.id;
-  checkpointSaving=true;checkpointError='';renderProjectState();
+  checkpointRead=null;checkpointSaving=true;checkpointError='';renderProjectState();
   try{
     if(!automatic){
       if(await areaSystem?.saveStrokes({retry:true})===false)return false;
@@ -3390,6 +3465,7 @@ async function saveWorkbench({automatic=false}={}){
     }
     if(doc?.id!==id)return false;
     checkpoint=await api(route()+'/save-checkpoint',{revision:doc.revision});
+    checkpointReadError='';
     return true;
   }catch(error){
     checkpointError=error.message;
@@ -3402,7 +3478,9 @@ async function saveWorkbench({automatic=false}={}){
 }
 setInterval(()=>{
   renderLastProjectSave();
-  if(!doc||!autoSave.enabled||doc.revision===checkpoint?.revision){nextAutoSave=0;return;}
+  if(doc&&!checkpoint&&!checkpointSaving&&!checkpointRead&&performance.now()>=nextCheckpointRead)
+    void refreshSaveCheckpoint();
+  if(!doc||!checkpoint||!autoSave.enabled||doc.revision===checkpoint.revision){nextAutoSave=0;return;}
   const now=Date.now();
   nextAutoSave||=now+autoSave.minutes*60000;
   if(now>=nextAutoSave&&!checkpointSaving&&!writingProject()&&!hasActiveEdits()&&!document.querySelector('dialog[open]')&&
@@ -3419,7 +3497,7 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
   if(checkpointSaving||busy||hasPendingProjectWrites())return {state:'saving'};
   if(strokes.some(item=>item.saving))return {state:'saving'};
   if(strokes.some(item=>item.failure)||desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
-  if(checkpointError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
+  if(checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
   if(document.querySelector('dialog[open]:not(#task-monitor)')||hasActiveEdits())return {state:'editing'};
   if(jobs.some(job=>['queued','running'].includes(job.status)))return {state:'jobs'};
   return {state:'ready'};
@@ -3495,6 +3573,9 @@ if(!areaSystem&&doc&&Object.hasOwn(areaViews,requestedArea))selectWorkArea(reque
 areaSystem?.sync();
 async function pollProject(){
   if(document.hidden||!doc||busy||polling)return;
+  if(cliReceipt&&doc.revision<cliReceipt.revision&&hasActiveEdits()){
+    showCliChange(cliReceipt,'结束当前编辑后同步');return;
+  }
   polling=true;
   try{await refresh();}
   catch(error){$('status').textContent=error.message;}

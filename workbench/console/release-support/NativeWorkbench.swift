@@ -86,6 +86,7 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                           backing: .buffered, defer: false)
         super.init()
         configuration.userContentController.add(self, name: "arachne")
+        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "arachneImageClipboard")
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "arachneNodeClipboard")
         #if ARACHNE_DEV
         let diagnostic="""
@@ -187,17 +188,6 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         #if ARACHNE_DEV
         if body["type"] as? String == "diagnostic", let value=body["message"] as? String { fputs("WebKit: \(value)\n",stderr);return }
         #endif
-        if body["type"] as? String == "imageClipboard" {
-            guard let encoded = body["png"] as? String, encoded.utf8.count <= 32*1024*1024,
-                  let png = Data(base64Encoded: encoded), png.count >= 24, png.count <= 24*1024*1024,
-                  Array(png.prefix(8)) == [137,80,78,71,13,10,26,10] else { return }
-            let width = png[16..<20].reduce(0) { ($0 << 8) | Int($1) }
-            let height = png[20..<24].reduce(0) { ($0 << 8) | Int($1) }
-            guard (1...4096).contains(width), (1...4096).contains(height) else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(png, forType: .png)
-            return
-        }
         guard body["type"] as? String == "project",
               let id = body["id"] as? String, id.range(of: "^[A-Za-z0-9_-]{1,100}$", options: .regularExpression) != nil,
               let name = body["name"] as? String, name.count <= 200 else { return }
@@ -213,6 +203,23 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "arachneImageClipboard" {
+            guard trusted(message.frameInfo), window.isKeyWindow,
+                  let encoded = message.body as? String, encoded.utf8.count <= 32*1024*1024,
+                  let png = Data(base64Encoded: encoded), png.count >= 24, png.count <= 24*1024*1024,
+                  Array(png.prefix(16)) == [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82] else {
+                replyHandler(false, nil); return
+            }
+            let width = png[16..<20].reduce(0) { ($0 << 8) | Int($1) }
+            let height = png[20..<24].reduce(0) { ($0 << 8) | Int($1) }
+            guard (1...8192).contains(width), (1...8192).contains(height) else {
+                replyHandler(false, nil); return
+            }
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            replyHandler(pasteboard.setData(png, forType: .png), nil)
+            return
+        }
         guard message.name == "arachneNodeClipboard", trusted(message.frameInfo), window.isKeyWindow,
               let body = message.body as? [String: Any], let action = body["action"] as? String else {
             replyHandler(nil, "剪贴板需要工作台处于前台"); return

@@ -176,7 +176,11 @@ pub(super) fn node(
     Ok(json!({"id":id,"type":kind,"x":x,"y":y,"params":params}))
 }
 
-pub(super) fn default_graph(preset: &Preset, values: &Map<String, Value>) -> Value {
+pub(super) fn default_graph(
+    preset: &Preset,
+    values: &Map<String, Value>,
+    channels: Option<&[String]>,
+) -> Value {
     let link = |from: &str, to: &str, port: &str| json!({"from":{"node":from,"port":port},"to":{"node":to,"port":port}});
     let material_node = |kind, x, y| node(Domain::Material, kind, kind, x, y).unwrap();
     let (domain, nodes, links) = match preset {
@@ -184,18 +188,22 @@ pub(super) fn default_graph(preset: &Preset, values: &Map<String, Value>) -> Val
             let mut links = SCHEMA.material["paint"]
                 .outputs
                 .keys()
+                .filter(|port| channels.is_none_or(|channels| channels.contains(port)))
                 .map(|port| link("paint", "pbr", port))
                 .collect::<Vec<_>>();
+            let mut nodes = Vec::new();
+            if !links.is_empty() {
+                nodes.push(material_node("paint", 40., 90.));
+            }
+            let mut pbr = material_node("pbr", 360., 60.);
+            if channels.is_some() {
+                let params = pbr["params"].as_object_mut().unwrap();
+                params.extend(values.clone());
+                params.retain(|key, value| SCHEMA.optional_pbr.get(key) != Some(value));
+            }
+            nodes.extend([pbr, material_node("output", 680., 80.)]);
             links.push(link("pbr", "output", "surface"));
-            (
-                Domain::Material,
-                vec![
-                    material_node("paint", 40., 90.),
-                    material_node("pbr", 360., 60.),
-                    material_node("output", 680., 80.),
-                ],
-                links,
-            )
+            (Domain::Material, nodes, links)
         }
         Preset::LibraryMaterial => {
             let mut pbr = material_node("pbr", 40., 40.);

@@ -203,5 +203,16 @@ export function mountTextureSets(ctx,bridge){
     surface.setAttribute('aria-pressed','true');status.textContent='在视口中绘制「'+slot+'」的蒙版';
   };
   const unsub=project.subscribe(sync);sync();
-  return ()=>{disposed=true;disarm();slotRequest?.abort();maskRequest?.abort();unsub();root.remove();};
+  return {
+    reveal(name,id){
+      if(writing||ink||toggle.hidden)return false;
+      const doc=project.document,stack=name===doc.source.material?doc.paint:doc.paint.textureSets?.[name];
+      if(!stack?.layers.some(layer=>layer.id===id))return false;
+      disarm();slot=name;currentLayer.set(name,id);key=null;
+      if(body.hidden)toggle.click();
+      sync();slots.value=name;syncSelectMenu(slots);
+      root.scrollIntoView({block:'nearest'});return true;
+    },
+    dispose(){disposed=true;disarm();slotRequest?.abort();maskRequest?.abort();unsub();root.remove();}
+  };
 }

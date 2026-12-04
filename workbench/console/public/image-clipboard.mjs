@@ -17,20 +17,24 @@ export async function clipboardPngSize(file){
   return clipboardPngGeometry(new Uint8Array(await file.slice(0,24).arrayBuffer()));
 }
 
-function writeDesktopImage(png){
+function writeDesktopImage(png,signal){
   const write=window.arachneDesktop?.writeImageClipboard;
-  if(write)return png.then(file=>file.arrayBuffer()).then(bytes=>write(bytes));
-  const mac=window.webkit?.messageHandlers?.arachne;
-  if(!mac)return null;
-  return png.then(file=>new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onerror=()=>reject(reader.error);
-    reader.onload=()=>{
-      try{mac.postMessage({type:'imageClipboard',png:String(reader.result).split(',',2)[1]});resolve();}
-      catch(error){reject(error);}
-    };
-    reader.readAsDataURL(file);
-  }));
+  const handlers=window.webkit?.messageHandlers,mac=handlers?.arachneImageClipboard;
+  if(!write&&!mac&&!handlers?.arachne)return null;
+  return png.then(async file=>{
+    if(!write&&!mac)throw Error('请更新阿拉克涅桌面版以使用系统剪贴板');
+    if(file.size>clipboardImageLimit)throw Error('内容超过 24 MiB，无法写入系统剪贴板，可在阿拉克涅内粘贴');
+    const bytes=write?await file.arrayBuffer():await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(reader.error);
+      reader.onload=()=>resolve(String(reader.result).split(',',2)[1]);
+      reader.readAsDataURL(file);
+    });
+    signal.throwIfAborted();
+    const written=await (write?write(bytes):mac.postMessage(bytes));
+    signal.throwIfAborted();
+    return written;
+  });
 }
 
 export function copyImagePixels(origin,region,{merged=false,cut=false}={}){
@@ -55,9 +59,9 @@ export function copyImagePixels(origin,region,{merged=false,cut=false}={}){
     return clipboard;
   })();
   const png=copied.then(value=>value.file);
-  const desktop=writeDesktopImage(png);
+  const desktop=writeDesktopImage(png,controller.signal);
   const delivered=desktop?Promise.all([copied,desktop]).then(([value,written])=>{
-    if(written===false)throw Error('系统剪贴板写入失败，可在阿拉克涅内粘贴');
+    if(written!==true)throw Error('系统剪贴板写入失败，可在阿拉克涅内粘贴');
     return value;
   }):copied;
   if(!desktop&&navigator.clipboard?.write&&typeof ClipboardItem==='function'){

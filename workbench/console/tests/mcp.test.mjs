@@ -30,6 +30,11 @@ test('native MCP keeps stdio negotiation, tool schemas and read-only permissions
     serverInfo:{name:'arachne-web-paint',version:APP_VERSION}});
   const tools=replies[2].result.tools;
   assert.ok(tools.every(tool=>!Object.hasOwn(tool,'write')));
+  const inventory=tools.find(tool=>tool.name==='paint_texture_sets');
+  assert.deepEqual(inventory.inputSchema.required,['projectId']);
+  const operation=tools.find(tool=>tool.name==='paint_edit').inputSchema.properties.operations.items;
+  assert.ok(operation.properties.op.enum.includes('textureSet'));
+  assert.ok(operation.properties.edit.properties.op.enum.includes('update'));
   const render=tools.find(({name})=>name==='paint_render').inputSchema.properties.settings.properties;
   assert.deepEqual(render.pngSpace.enum,Object.keys(renderPngSpaces));
   assert.deepEqual(render.exrSpace.enum,Object.keys(exrSpaces));

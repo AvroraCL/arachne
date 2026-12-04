@@ -1071,14 +1071,29 @@ async function verifyMultiMaterialPick(){
     await users.getByText('饰片',{exact:true}).waitFor();
     assert.deepEqual((await users.locator('li').allTextContents()).sort(),['双色试片','饰片'].sort());
     const shader=page.locator('.editor-area[data-editor=shader]');
-    assert.equal(await shader.locator('.shader-material').innerText(),'主材质 · 表面材料');
-    assert.equal(await shader.getByRole('button',{name:'启用节点材质'}).getAttribute('title'),'为「表面材料」启用节点');
+    const nodeRoughness=shader.getByLabel('模型材质粗糙度');
+    await nodeRoughness.waitFor();
+    const nodeName=shader.getByRole('textbox',{name:'节点资源名称'});
+    assert.equal(await nodeName.inputValue(),'遮挡材料');
+    const nodeTarget=shader.getByRole('button',{name:'节点编辑材质'});
+    await nodeTarget.click();
+    await page.getByRole('option',{name:/遮挡材料.*2 个物体共用/}).waitFor();
+    await page.keyboard.press('Escape');
+    const nodeSlot=shader.getByRole('button',{name:'节点编辑器材质槽'});
+    await nodeSlot.click();await page.getByRole('option',{name:/槽 .*表面材料/}).click();
+    assert.equal(await nodeName.inputValue(),'表面材料');
+    await nodeSlot.click();await page.getByRole('option',{name:/槽 .*遮挡材料/}).click();
+    assert.equal(Number(await nodeRoughness.inputValue()),.7);
+    assert.equal((await api('/api/projects/'+doc.id)).paint.materialGraph,undefined);
     const saved=page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
-    await rough.fill('.24');await rough.press('Enter');assert.ok((await saved).ok());
+    await nodeRoughness.fill('.24');await nodeRoughness.blur();assert.ok((await saved).ok());
     const changed=await api('/api/projects/'+doc.id);
     assert.equal(changed.paint.sourceMaterials['遮挡材料'].roughness,.24);
     assert.deepEqual(changed.paint.layers,doc.paint.layers);
     await hit(.36);await inspector.getByRole('button',{name:'打开材质工作区'}).waitFor();assert.equal(await slot.innerText(),'表面材料');
+    await shader.locator('[data-node=pbr]').waitFor();
+    assert.deepEqual(await shader.locator('.shader-stage .shader-node').evaluateAll(nodes=>nodes.map(node=>node.dataset.node)),['pbr','output']);
+    assert.equal(await nodeName.inputValue(),'表面材料');
     await hit(.775);await workspace('material');await view.waitFor();
     const picked=page.locator('.surface-properties:visible').getByLabel('模型材质粗糙度');
     await picked.waitFor();assert.equal(Number(await picked.inputValue()),.24);
@@ -1093,7 +1108,7 @@ async function verifyMultiMaterialPick(){
     await workspace('modeling');await rough.waitFor();assert.equal(await slot.innerText(),'遮挡材料');
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
     await until(async()=>Number(await rough.inputValue())===.7,10000);
-    assert.deepEqual((await api('/api/projects/'+doc.id)).paint,doc.paint);
+    assert.deepEqual((await api('/api/projects/'+doc.id)).paint,{...doc.paint,workingColorSpace:'srgb'});
     await slot.click();await page.getByRole('option',{name:'表面材料',exact:true}).click();
     await inspector.getByRole('button',{name:'打开材质工作区'}).click();await view.waitFor();
     await page.locator('.editor-area[data-editor=properties]').getByText('请选择材质图层',{exact:true}).filter({visible:true}).waitFor();
@@ -1116,6 +1131,77 @@ async function verifyMultiMaterialPick(){
     await focusedObject.waitFor();
     assert.equal((await api('/api/projects/'+doc.id)).revision,beforeFocus.revision);
     console.log('PASS material focus centers the picked object when another visible object shares its material');
+    const seeded=await api('/api/projects/'+doc.id+'/paint/commands',{revision:beforeFocus.revision,operations:[
+      {op:'textureSet',name:'遮挡材料',edit:{op:'add',kind:'fill',patch:{name:'节点验收图层',channels:{color:false,metallic:false,roughness:true}}}}
+    ]});
+    await workspace('modeling');
+    await until(async()=>await nodeName.inputValue()==='遮挡材料');
+    assert.equal((await api('/api/projects/'+doc.id)).revision,seeded.revision);
+    await shader.getByLabel('图层合成节点',{exact:true}).waitFor();
+    const wires=()=>shader.locator('.shader-wires path[data-link]').evaluateAll(paths=>paths.map(path=>JSON.parse(path.dataset.link)));
+    const paintWire=['paint','roughness','pbr','roughness'];
+    const outputWire=['pbr','surface','output','surface'];
+    await until(async()=>JSON.stringify(await wires())===JSON.stringify([paintWire,outputWire]),10000);
+    const metal=shader.getByLabel('基础 PBR 金属度',{exact:true});
+    const [baseSave]=await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST'),
+      metal.fill('.32').then(()=>metal.blur())
+    ]);
+    assert.ok(baseSave.ok());
+    const baseEdited=await api('/api/projects/'+doc.id);
+    assert.equal(baseEdited.paint.textureSets['遮挡材料'].base.metallic,.32);
+    assert.equal(baseEdited.paint.textureSets['遮挡材料'].materialGraph,undefined);
+    const localGraph=page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
+    await shader.getByRole('button',{name:'添加材质节点',exact:true}).click();
+    await page.getByRole('option',{name:'数值',exact:true}).click();
+    assert.ok((await localGraph).ok());
+    const withGraph=await api('/api/projects/'+doc.id);
+    assert.equal(withGraph.paint.materialGraph,undefined);
+    assert.ok(withGraph.paint.textureSets['遮挡材料'].materialGraph.nodes.some(node=>node.type==='value'));
+    const authored=withGraph.paint.textureSets['遮挡材料'].materialGraph;
+    assert.deepEqual(authored.links.map(({from,to})=>[from.node,from.port,to.node,to.port]),[paintWire,outputWire]);
+    console.log('PASS default material graph, source parameters and independently editable texture-set nodes');
+
+    const selector=shader.getByRole('button',{name:'着色器类型',exact:true});
+    await selector.click();
+    const types=page.locator('.custom-select-menu:visible').getByRole('option');
+    assert.deepEqual(await types.evaluateAll(options=>options.map(option=>option.getAttribute('aria-label'))),['物体','世界环境']);
+    await page.screenshot({path:path.join(data,'shader-type-menu.png')});
+    await types.getByText('世界环境',{exact:true}).click();
+    await shader.getByLabel('世界环境节点画布').waitFor();
+    assert.equal((await api('/api/projects/'+doc.id)).revision,withGraph.revision);
+    const environment=shader.getByLabel('环境强度',{exact:true});
+    assert.equal(await environment.inputValue(),'1');
+    const [lightingSave]=await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST',{timeout:8000}),
+      environment.fill('1.5').then(()=>environment.press('Enter'))
+    ]);
+    assert.ok(lightingSave.ok());
+    const lit=await api('/api/projects/'+doc.id);
+    assert.equal(lit.paint.renderLighting.environmentStrength,1.5);
+    assert.deepEqual(lit.paint.textureSets,withGraph.paint.textureSets);
+    await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
+    await until(async()=>Number(await environment.inputValue())===1,10000);
+    await selector.click();await page.getByRole('option',{name:'物体',exact:true}).click();
+    await until(async()=>await nodeName.inputValue()==='遮挡材料');
+    assert.ok(await shader.locator('[data-type=value]').isVisible());
+    console.log('PASS object and world selector, world edits and undo preserve the active material graph');
+    const valueNode=authored.nodes.find(node=>node.type==='value');
+    const manual={...authored,links:[
+      {from:{node:valueNode.id,port:'value'},to:{node:'pbr',port:'roughness'}},authored.links.at(-1)
+    ]};
+    const layer=withGraph.paint.textureSets['遮挡材料'].layers.find(layer=>layer.name==='节点验收图层');
+    const current=await api('/api/projects/'+doc.id);
+    await api('/api/projects/'+doc.id+'/paint/commands',{revision:current.revision,operations:[
+      {op:'textureSet',name:'遮挡材料',edit:{op:'shader',graph:manual}},
+      {op:'textureSet',name:'遮挡材料',edit:{op:'update',id:layer.id,patch:{channels:{...layer.channels,color:true,roughness:false}}}}
+    ]});
+    const manualWire=[valueNode.id,'value','pbr','roughness'];
+    await until(async()=>JSON.stringify(await wires()).includes(valueNode.id),10000);
+    const reopened=await api('/api/projects/'+doc.id);
+    assert.deepEqual(reopened.paint.textureSets['遮挡材料'].materialGraph,manual);
+    assert.deepEqual(await wires(),[manualWire,outputWire]);
+    console.log('PASS empty material, per-channel automatic wiring, and authored links after a layer channel change');
   }finally{await page.close();}
 }
 
@@ -2219,6 +2305,9 @@ try{
   else if(process.argv.includes('--source-mark-only')){
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     await verifyMarkedMaterialInspection();
+  }else if(process.argv.includes('--shader-slots-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    await verifyMultiMaterialPick();
   }else if(process.argv.includes('--material-inspection-only')){
     const response=await fetch(origin+'/api/projects/model-import?material=1',{
       method:'POST',headers:{'Content-Type':'model/gltf-binary',Origin:origin},body:model.bytes

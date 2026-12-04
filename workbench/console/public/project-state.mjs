@@ -51,7 +51,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
       emit('brushDraft',owner);return true;
     },
     setNodeDraft(owner,origin,operation){
-      const {op,library,id}=operation??{};
+      const {op,library,id}=operation?.op==='textureSet'?operation.edit:operation??{};
       if(!updateDraft('node',owner,origin,operation,{op,library,id}))return false;
       draft(operation||null);return true;
     },

@@ -11,7 +11,7 @@ import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPai
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {resolvePaintRenderSettings} from './render-options.mjs';
-import {renderSceneObjects} from './render-scene-objects.mjs';
+import {renderSceneObjects,textureSetInventory} from './render-scene-objects.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +50,16 @@ function paintRevisionMatches({id,revision},version){
 function sendDesktopProfile(res,action,input){
   const {status=200,...profile}=callProjectStorage(DATA,action,input);
   send(res,profile.error&&status===200?400:status,profile);
+}
+// Only the latest verified edit is needed to catch a workbench reconnecting mid-command.
+const materialListeners=new Set(),lastMaterialEdit=new Map();
+function announceMaterialEdit(receipt){
+  const {project,revision,slot,layerId,layer,changes,verification}=receipt;
+  const event='id: '+revision+'\ndata: '+JSON.stringify({project,revision,slot,layerId,layer,
+    changes:changes.map(({field,before,after})=>({field,before,after})),
+    maskUnchanged:verification.maskUnchanged,otherSlotsUnchanged:verification.otherSlotsUnchanged})+'\n\n';
+  lastMaterialEdit.set(project,{revision,event});
+  for(const listener of materialListeners)if(listener.project===project)listener.res.write(event);
 }
 function sendPaintSnapshot(req,res,id,url){
   const known=url.searchParams.get("knownRevision");
@@ -293,7 +303,10 @@ const server=http.createServer(async(req,res)=>{
         input:JSON.stringify([input.request,new Date().toISOString()]),maxBuffer:64*1024*1024
       }));
       if(result.Err){const e=result.Err;send(res,e.code==='not_found'?404:['conflict','unsaved_draft'].includes(e.code)?409:422,e);}
-      else send(res,200,result.Ok);
+      else{
+        if(result.Ok.changed)announceMaterialEdit(result.Ok);
+        send(res,200,result.Ok);
+      }
       return;
     }
     if(parts[1]!=='projects'){send(res,404,{error:'接口不存在'});return;}
@@ -311,6 +324,15 @@ const server=http.createServer(async(req,res)=>{
       const document=readProjectBytes(id);
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
       res.end(document);return;
+    }
+    if(req.method==='GET'&&action==='paint'&&parts.length===5&&parts[4]==='material-events'){
+      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+      res.write(': connected\n\n');
+      const listener={project:id,res};materialListeners.add(listener);
+      res.on('close',()=>materialListeners.delete(listener));
+      const last=lastMaterialEdit.get(id),seen=Number(req.headers['last-event-id']??url.searchParams.get('since'));
+      if(last&&last.revision>seen)res.write(last.event);
+      return;
     }
     if(req.method==='GET'&&action==='paint'&&parts.length===4){sendPaintSnapshot(req,res,id,url);return;}
     // A POST may wait for its body while another request edits this project.
@@ -350,6 +372,7 @@ const server=http.createServer(async(req,res)=>{
         res.end(preview);return;
       }
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id,doc));return;}
+      if(req.method==='GET'&&operation==='texture-sets'&&parts.length===5){send(res,200,await textureSetInventory(doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
       if(req.method==='GET'&&operation==='model-log'){file(res,modelGeometryLog(doc,url.searchParams.get('binding')));return;}

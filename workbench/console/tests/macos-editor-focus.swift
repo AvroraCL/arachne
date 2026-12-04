@@ -102,15 +102,12 @@ import WebKit
         _ = try await js("""
             document.querySelector('[data-area-mode=modeling]').click();
             """)
-        try await waitFor("Enable the material node editor") {
-            try await js("""
-                const button = Array.from(document.querySelectorAll('[data-editor=shader] button')).find(button => button.textContent.trim()==='启用节点材质');
-                if (!button) return !!document.querySelector('.shader-node');
-                button.click(); return true;
-                """) as? Bool == true
+        try await waitFor("Show material nodes without activating them") {
+            try await js("return document.querySelectorAll('.editor-area[data-editor=shader] .shader-node').length > 1") as? Bool == true
         }
-        try await waitFor("Persist default material nodes") { try await nodes() > 1 }
-        let baseline = try await nodes()
+        let baseline = try await js("return document.querySelectorAll('.editor-area[data-editor=shader] .shader-node').length") as? Int ?? 0
+        let savedNodeCount = try await nodes()
+        precondition(savedNodeCount == 0, "Opening the editor must not save the default graph")
         try await waitFor("Focus the loaded node canvas") {
             try await js("""
                 const stage=document.querySelector('[data-editor=shader] .shader-stage');
@@ -155,7 +152,7 @@ import WebKit
         workbench.perform("paste")
         try await waitFor("Paste nodes only into the active editor") { try await nodes() == 2 * baseline - 1 }
         workbench.perform("undo")
-        try await waitFor("Undo the complete node paste in one step") { try await nodes() == baseline }
+        try await waitFor("Undo the complete node paste in one step") { try await nodes() == savedNodeCount }
         _ = try await js("""
             const input = document.createElement('input'); input.id='native-focus-probe';
             input.style.cssText = 'position:fixed;z-index:2147483647;left:20px;top:75px;width:240px';
@@ -169,7 +166,7 @@ import WebKit
         }
         workbench.perform("paste")
         try await waitFor("Paste back to the same text input without changing the project") {
-            guard try await nodes() == baseline else { return false }
+            guard try await nodes() == savedNodeCount else { return false }
             return try await js("return document.getElementById('native-focus-probe').value") as? String == text
         }
         _ = try await js("""
@@ -266,6 +263,21 @@ import WebKit
             fputs("Image copy diagnosis: \(diagnosis ?? "unavailable"), clipboard changed: \(pasteboard.changeCount != beforeCopy)\n", stderr)
             throw error
         }
+        let wideWritten = try await js("""
+            const canvas=document.createElement('canvas');
+            canvas.width=5000; canvas.height=32;
+            const ctx=canvas.getContext('2d'); ctx.fillStyle='#4080c0'; ctx.fillRect(0,0,5000,32);
+            return await window.webkit.messageHandlers.arachneImageClipboard.postMessage(canvas.toDataURL('image/png').split(',')[1]);
+            """) as? Bool
+        let widePNG = pasteboard.data(forType: .png)
+        if wideWritten == true { testPNG = widePNG }
+        precondition(wideWritten == true && widePNG.flatMap { NSBitmapImageRep(data: $0) }?.pixelsWide == 5000,
+                     "The native reply must confirm the new wide PNG is already on the clipboard")
+        let rejected = try await js("""
+            return await window.webkit.messageHandlers.arachneImageClipboard.postMessage('invalid');
+            """) as? Bool
+        precondition(rejected == false && pasteboard.data(forType: .png) == widePNG,
+                     "A rejected clipboard request must leave the previous content intact")
         workbench.perform("save")
         try await waitFor("Publish the drawing draft using the native Save command") {
             try await js("return document.getElementById('project-save-state').dataset.state==='saved'") as? Bool == true
@@ -274,7 +286,7 @@ import WebKit
             workbench.prepareToQuit { continuation.resume(returning: $0) }
         }
         precondition(closing == "ready", "Saved changes should leave the native window ready to quit")
-        print("PASS native WebKit image paste/copy, saved document and quit check")
+        print("PASS native WebKit image paste/copy, wide PNG acknowledgement and rejection, saved document and quit check")
     }
 
     @MainActor static func main() {

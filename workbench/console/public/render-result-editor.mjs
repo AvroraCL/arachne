@@ -24,7 +24,7 @@ export function createRenderResultEditor(ctx,source){
   wipeHandle.setAttribute('aria-valuemin','0');wipeHandle.setAttribute('aria-valuemax','100');
   const labels=el('div','render-result-compare-labels'),left=el('span'),right=el('span');labels.hidden=true;labels.append(left,right);
   stage.append(image,reference,empty,wipeHandle,labels);
-  const bar=el('div','render-result-status'),message=el('output'),meta=el('span'),zoomStatus=el('output','render-result-zoom');
+  const bar=el('div','editor-status-bar render-result-status'),message=el('output','editor-status-text'),meta=el('span','editor-status-value'),zoomStatus=el('output','render-result-zoom');
   message.setAttribute('aria-live','polite');zoomStatus.setAttribute('aria-label','渲染缩放比例');
   bar.append(message,meta,zoomStatus);host.append(stage,bar);
   let projectId=state.projectId||null,selectedId=state.jobId||null,key='',job=null,drag=null,visible=true;

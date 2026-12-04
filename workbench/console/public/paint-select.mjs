@@ -179,15 +179,19 @@ export function syncSelectMenu(select){
   const control=controls.get(select);
   if(!control)return;
   const {button,wrapper,iconOnly,optionIcon,triggerIcon}=control,option=select.selectedOptions[0],value=option?.label||'';
+  const triggerLabel=option?.dataset.triggerLabel||value;
   if(iconOnly||optionIcon){
     const icon=triggerIcon||(option?optionIcon?.(option)||'':'');
-    if(control.icon!==icon||control.label!==value){
+    if(control.icon!==icon||control.label!==triggerLabel){
       button.innerHTML=icon;
-      if(!iconOnly)button.append(document.createTextNode(value));
-      control.icon=icon;control.label=value;
+      if(!iconOnly){
+        const name=document.createElement('span');
+        name.className='select-trigger-label';name.textContent=triggerLabel;button.append(name);
+      }
+      control.icon=icon;control.label=triggerLabel;
     }
   }
-  else button.textContent=value;
+  else button.textContent=triggerLabel;
   button.title=select.title||value;
   button.setAttribute('aria-description',value);
   if(select.hasAttribute('aria-label'))button.setAttribute('aria-label',select.getAttribute('aria-label'));

@@ -1087,7 +1087,7 @@ export function createPaintModeling(report, project = {}) {
     },
     setMaterialSlot(id,name){
       const node=objects.get(id);
-      if(active&&node&&mode==='object'&&!gesture&&!saving){materialSlots.set(node,name);notify();}
+      if(active&&node&&!gesture&&!saving&&!pendingOperation){materialSlots.set(node,name);notify();}
     },
     open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform}){

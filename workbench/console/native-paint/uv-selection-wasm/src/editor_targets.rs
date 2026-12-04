@@ -17,6 +17,7 @@ fn pin(value: &Value) -> Option<Value> {
     let (library, id) = (value["library"].as_str()?, value["id"].as_str()?);
     match library {
         "output" if id == "output" => {}
+        "slots" if !id.is_empty() => {}
         "materials" | "brushes" if identifier(id) => {}
         _ => return None,
     }

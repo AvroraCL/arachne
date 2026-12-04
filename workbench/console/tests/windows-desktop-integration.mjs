@@ -362,24 +362,26 @@ try{
   console.log('PASS native Edit menu cuts, pastes, undoes and redoes focused Chinese text without editing the project');
   await page.locator('[data-area-mode=modeling]').click();
   const shader=page.locator('.editor-area[data-editor=shader]').first();
-  await shader.getByRole('button',{name:'启用节点材质',exact:true}).click();
   const nodes=shader.locator('.shader-node'),nodeStage=shader.locator('.shader-stage');
   await nodes.first().waitFor();
   const baselineGraph=(await read('/api/projects/'+id)).paint.materialGraph;
+  const baselineCount=await nodes.count();
+  assert.equal(baselineGraph,undefined);
   await nodeStage.focus();
   await editMenu('全选');
-  await page.waitForFunction(count=>document.querySelectorAll('.shader-node.selected').length===count,baselineGraph.nodes.length);
+  await page.waitForFunction(count=>document.querySelectorAll('.shader-node.selected').length===count,baselineCount);
   await editMenu('复制');
   const nodeText=await waitFor(async()=>await desktop.evaluate(async({clipboard})=>{
     const text=await clipboard.readText();return text.startsWith('arachne-material-nodes/v1\n')?text:null;
   }),'native menu copied graph nodes');
-  assert.equal(JSON.parse(nodeText.split('\n').slice(1).join('\n')).nodes.length,baselineGraph.nodes.length-1);
+  const fragment=JSON.parse(nodeText.split('\n').slice(1).join('\n'));
+  assert.equal(fragment.nodes.length,baselineCount-1);
   await editMenu('粘贴');
   const pastedGraph=await waitFor(async()=>{
     const graph=(await read('/api/projects/'+id)).paint.materialGraph;
-    return graph.nodes.length===2*baselineGraph.nodes.length-1&&graph;
+    return graph?.nodes.length===2*baselineCount-1&&graph;
   },'native menu pasted into the focused graph');
-  assert.ok(pastedGraph.links.length>baselineGraph.links.length);
+  assert.ok(pastedGraph.links.length>fragment.links.length);
   await editMenu('撤销');
   await waitFor(async()=>JSON.stringify((await read('/api/projects/'+id)).paint.materialGraph)===JSON.stringify(baselineGraph),
     'native undo restored the graph as one edit');

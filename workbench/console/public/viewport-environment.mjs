@@ -77,10 +77,12 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     sync,
     get: () => settings,
     drawRenderOverlays(action) {
-      const floorVisible=floor.visible,shadows=renderer.shadowMap.enabled;
+      const floorVisible=floor.visible,shadows=renderer.shadowMap.enabled,gridOrder=grid.renderOrder;
       floor.visible=false;grid.userData.overRender=true;renderer.shadowMap.enabled=false;
+      // The traced image is already on the canvas; let the depth pass precede the grid.
+      grid.renderOrder=2;
       try{return action();}
-      finally{floor.visible=floorVisible;grid.userData.overRender=false;renderer.shadowMap.enabled=shadows;}
+      finally{floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;renderer.shadowMap.enabled=shadows;}
     },
     dispose() {
       for (const object of [floor, grid]) {

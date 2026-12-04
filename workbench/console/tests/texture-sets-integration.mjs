@@ -11,7 +11,9 @@ import {pythonExecutable} from './python-runtime.mjs';
 import {captureRenderPreset,restoreArchivedPaint,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 import {processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
+import {defaultMaterialGraph} from '../public/material-graph.mjs';
 import {renderPathTrace} from '../path-trace-render.mjs';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import {verifyRegisteredViewport} from '../model-binding.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -19,7 +21,8 @@ import {chromium} from 'playwright-core';
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
 const hiddenRenderSmoke=process.argv.includes('--hidden-render-smoke');
 const hiddenBakeSmoke=process.argv.includes('--hidden-bake-smoke');
-const materialCli=process.argv.includes('--material-cli');
+const cliWorkbench=process.argv.includes('--material-cli-ui');
+const materialCli=cliWorkbench||process.argv.includes('--material-cli');
 const commandsOnly=materialCli||hiddenRenderSmoke||hiddenBakeSmoke||process.argv.includes('--commands-only');
 async function launchFixture(directory){
   const probe=net.createServer().listen(0,'127.0.0.1');
@@ -160,10 +163,13 @@ async function verifyTextureCommands(doc,route){
     patch:{...(materialCli?{name:name==='Latch'?'卡扣表面':'外壳表面'}:{}),
       channels:{color:true,metallic:materialCli&&name==='Latch',roughness:true},values:{color,metallic:0,roughness}}});
   const sample=(bytes,x)=>Array.from(bytes.subarray((128*256+x)*6,(128*256+x)*6+5));
-  const frame=async textureSet=>{
+  const frame=async (textureSet,operation)=>{
     const r=await fetch(origin+paint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
-      body:JSON.stringify({revision:doc.revision,resolution:256,textureSet})});
-    assert.equal(r.status,200,r.ok?'':await r.text());
+      body:JSON.stringify({revision:doc.revision,resolution:256,textureSet,operation})});
+    if(!r.ok){
+      const state=await json(paint+'/model-state');
+      assert.fail(await r.text()+(state.logUrl?'\n'+await fetch(origin+state.logUrl).then(log=>log.text()):''));
+    }
     return Buffer.from(await r.arrayBuffer());
   };
   await assert.rejects(commands(add('不存在','#1876eb',.81)),/没有可绘制的原 UV/);
@@ -188,6 +194,75 @@ async function verifyTextureCommands(doc,route){
   const masked=await frame('Latch');
   assert.deepEqual(sample(masked,69),[24,118,235,0,207]);
   assert.deepEqual(sample(masked,186),[30,154,83,0,102]);
+  if(cliWorkbench){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const page=await browser.newPage({viewport:{width:1350,height:860}});
+    const errors=[];page.on('pageerror',error=>errors.push(error.message));
+    await page.goto(origin+'/paint.html?project='+doc.id);
+    await page.locator('[data-area-mode=material]').click();
+    const view=page.locator('.editor-viewport[data-state=ready]').first();await view.waitFor();
+    const panel=page.locator('.texture-set-editor').first();
+    await panel.getByRole('button',{name:'纹理集',exact:true}).click();
+    const slot=panel.getByLabel('纹理集材质槽',{exact:true}).first();
+    await page.waitForFunction(()=>document.querySelector('.texture-set-editor select')?.value==='Shell');
+    const exe=path.join(path.dirname(paintToolsExecutable()),process.platform==='win32'?'arachne.exe':'arachne');
+    const set=value=>JSON.parse(execFileSync(exe,['--data-dir',data,'material','set','--project',doc.id,
+      '--slot','Latch','--layer-id',ink.id,'--roughness',value,'--json'],{encoding:'utf8'}));
+    const notice=page.locator('#cli-material-notice');
+    const displayed=value=>page.waitForFunction(value=>{
+      const output=document.querySelector('#cli-material-notice output')?.textContent??'';
+      return output.includes('→ '+value)&&output.includes('材质视口已更新');
+    },value,{timeout:30000});
+    await page.locator('#project-save-button').click();
+    doc=await json(route);
+    await until(async()=>(await json(paint+'/save-checkpoint')).revision===doc.revision,'保存工作台工程');
+    set('.80');await displayed('0.8');
+    // Compare the scene pixels; the orientation widget also contains red and blue.
+    const scenePixels=()=>view.locator('canvas').first().screenshot({style:'.editor-viewport > :not(canvas){visibility:hidden !important}'});
+    const before=await scenePixels();
+    const saved=set('.37');await displayed('0.37');
+    assert.equal(await slot.inputValue(),'Shell');
+    const after=await scenePixels();
+    const changed=await page.evaluate(async urls=>{
+      const images=await Promise.all(urls.map(async url=>{
+        const image=new Image();image.src='data:image/png;base64,'+url;await image.decode();
+        const canvas=new OffscreenCanvas(image.width,image.height),ctx=canvas.getContext('2d');
+        ctx.drawImage(image,0,0);return ctx.getImageData(0,0,image.width,image.height);
+      }));
+      const [a,b]=images;if(a.width!==b.width||a.height!==b.height)throw Error('视口尺寸变化');
+      const counts={shell:0,latch:0,changedShell:0,changedLatch:0};
+      for(let i=0;i<a.data.length;i+=4){
+        const r=a.data[i],g=a.data[i+1],blue=a.data[i+2];
+        const different=r!==b.data[i]||g!==b.data[i+1]||blue!==b.data[i+2];
+        if(r>g+25&&r>blue+25){counts.shell++;if(different)counts.changedShell++;}
+        if(blue>r+25&&blue>g+20){counts.latch++;if(different)counts.changedLatch++;}
+      }
+      return counts;
+    },[before,after].map(image=>image.toString('base64')));
+    console.log('Twin Panels viewport pixels',changed);
+    assert.ok(changed.shell>100&&changed.latch>100&&changed.changedLatch>100);
+    assert.equal(changed.changedShell,0);
+    await notice.getByText('核对结果').click();
+    assert.match(await notice.locator('details span').innerText(),/其他材质槽未改动.*蒙版未改动/);
+    await notice.getByRole('button',{name:'定位图层'}).click();
+    assert.equal(await slot.inputValue(),'Latch');assert.equal(await panel.locator('select[aria-label="纹理集图层"]').inputValue(),ink.id);
+    assert.equal(await panel.getByLabel('粗糙度',{exact:true}).inputValue(),'0.37');
+    const edited=structuredClone(doc.paint);edited.textureSets.Latch.layers.at(-1).values.roughness=.37;
+    doc=await json(route);
+    assert.deepEqual(doc.paint,edited);
+    assert.deepEqual(await frame('Shell'),shell);
+    assert.deepEqual(sample(await frame('Latch'),186),sample(masked,186));
+    for(const [direction,value] of [['undo',.8],['redo',.37]]){
+      await page.getByText('编辑',{exact:true}).filter({visible:true}).first().click();
+      await page.locator('#'+direction).click();
+      await page.waitForFunction(value=>document.querySelector('.texture-set-editor [name=roughness]')?.value===String(value),value);
+      edited.textureSets.Latch.layers.at(-1).values.roughness=value;
+      assert.deepEqual((await json(route)).paint,edited);
+    }
+    assert.equal(await notice.isVisible(),false);assert.deepEqual(errors,[]);
+    console.log('PASS CLI r'+saved.revision+' rendered in open viewport, Shell selection preserved, locate Latch, UI undo/redo and full paint equality');
+    return;
+  }
   if(materialCli){
     const {checkMaterialCli}=await import('./material-cli-check.mjs');
     return checkMaterialCli({data,doc,paint,json,frame,shell,masked,ink,stop:()=>stopFixture(server),
@@ -201,6 +276,62 @@ async function verifyTextureCommands(doc,route){
   doc=await json(route);
   assert.deepEqual(await frame('Latch'),masked);
   assert.deepEqual(await frame('Shell'),shell);
+
+  // Exercise the shipped MCP entry, discovering the target entirely from its inventory.
+  const mcp=(name,args={},write=false)=>{
+    const messages=[{id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}},
+      {method:'notifications/initialized'},{id:2,method:'tools/call',params:{name,arguments:{projectId:doc.id,...args}}}];
+    const out=execFileSync(paintToolsExecutable(),['mcp',...(write?['--write']:[])],{
+      env:{...process.env,ARACHNE_PORT:new URL(origin).port},encoding:'utf8',
+      input:messages.map(message=>JSON.stringify({jsonrpc:'2.0',...message})).join('\n')+'\n'});
+    const result=JSON.parse(out.trim().split('\n').at(-1)).result;
+    assert.ok(!result.isError,result.content[0].text);return JSON.parse(result.content[0].text);
+  };
+  const inventory=mcp('paint_texture_sets');
+  const object=inventory.objects.find(object=>object.name==='Twin panels');
+  assert.deepEqual(object.slots,['Shell','Latch']);
+  const latch=inventory.textureSets.find(set=>set.name==='Latch'&&object.slots.includes(set.name));
+  const finish=latch.layers.find(layer=>layer.mask?.strokeRecords&&layer.channels.roughness);
+  assert.equal(finish.values.roughness,.81);
+  const beforeEdit=structuredClone(doc.paint);
+  assert.throws(()=>mcp('paint_edit',{revision:inventory.revision,operations:[scoped('Shell',
+    {op:'update',id:finish.id,patch:{values:{roughness:.37}}})]},true),/图层/);
+  const expected=structuredClone(doc.paint);
+  expected.textureSets[latch.name].layers.find(layer=>layer.id===finish.id).values.roughness=.37;
+  doc=mcp('paint_edit',{revision:inventory.revision,operations:[scoped(latch.name,
+    {op:'update',id:finish.id,patch:{values:{roughness:.37}}})]},true);
+  assert.deepEqual(doc.paint,expected);
+  const checked=mcp('paint_texture_sets');
+  assert.equal(checked.revision,inventory.revision+1);
+  assert.deepEqual(checked.textureSets,inventory.textureSets.map(set=>set===latch?
+    {...set,layers:set.layers.map(layer=>layer===finish?{...layer,values:{...layer.values,roughness:.37}}:layer)}:set));
+  const revised=await frame('Latch');
+  assert.deepEqual(sample(revised,69),[24,118,235,0,94]);
+  assert.deepEqual(sample(revised,186),sample(masked,186));
+  assert.deepEqual(await frame('Shell'),shell);
+  doc=mcp('paint_undo',{revision:checked.revision},true);
+  assert.deepEqual(doc.paint,beforeEdit);
+  assert.deepEqual(await frame('Latch'),masked);
+  doc=mcp('paint_redo',{revision:doc.revision},true);
+  assert.deepEqual(doc.paint,expected);
+  doc=mcp('paint_undo',{revision:doc.revision},true);
+  console.log('PASS MCP: discover slots and mask, edit one roughness, read back; Shell identical, Latch roughness 207 -> 94, masked 102 -> 102');
+  const graph=defaultMaterialGraph();
+  assert.deepEqual(await frame('Latch',{op:'shader',graph}),masked);
+  graph.links=graph.links.filter(link=>!(link.to.node==='pbr'&&link.to.port==='roughness'));
+  graph.nodes.find(node=>node.type==='pbr').params.roughness=.28;
+  const draft=await frame('Latch',{op:'shader',graph});
+  assert.deepEqual(sample(draft,69),[24,118,235,0,71]);
+  await commands(scoped('Latch',{op:'shader',graph}));
+  assert.deepEqual((await json(route)).paint.textureSets.Latch.materialGraph,graph);
+  assert.equal(doc.paint.materialGraph,undefined);
+  assert.deepEqual(await frame('Latch'),draft);
+  assert.deepEqual(await frame('Shell'),shell);
+  doc=await json(paint+'/undo',{revision:doc.revision});
+  assert.deepEqual(await frame('Latch'),masked);
+  doc=await json(paint+'/redo',{revision:doc.revision});
+  assert.deepEqual(await frame('Latch'),draft);
+  doc=await json(paint+'/undo',{revision:doc.revision});
   console.log('PASS textured slot seeding, source roughness, independent UV masks, undo, redo and reopened pixels');
   const finished=({id})=>until(async()=>{
     const job=await json(route+'/jobs/'+id);

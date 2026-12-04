@@ -54,6 +54,7 @@ pub(super) enum Operation {
         preset: schema::Preset,
         #[serde(default)]
         values: Map<String, Value>,
+        channels: Option<Vec<String>>,
     },
     Paste {
         fragment: Value,
@@ -182,7 +183,9 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
             x,
             y,
         } => schema::node(request.domain, node_type, id, *x, *y).map_err(str::to_owned),
-        Operation::DefaultGraph { preset, values } => Ok(schema::default_graph(preset, values)),
+        Operation::DefaultGraph { preset, values, channels } => {
+            Ok(schema::default_graph(preset, values, channels.as_deref()))
+        }
         Operation::Paste {
             fragment,
             ids,

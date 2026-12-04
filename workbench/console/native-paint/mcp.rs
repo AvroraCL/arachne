@@ -163,6 +163,7 @@ impl Session {
         match name {
             "paint_get" => return get(&paint),
             "paint_history" => return get(&format!("{paint}/history")),
+            "paint_texture_sets" => return get(&format!("{paint}/texture-sets")),
             "paint_render_objects" => return get(&format!("{paint}/render-objects")),
             "paint_job" => return get(&format!("{root}/jobs/{}", component(args, "jobId")?)),
             "paint_import_png" => return post(&format!("{paint}/assets"), png_upload(args)?),

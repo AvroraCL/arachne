@@ -3,24 +3,30 @@ import {chromeMenuTop,fitMenuAxis,menuFocusIndex} from './uv-selection-geometry.
 
 const svg=content=>`<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${content}</svg>`;
 export const areaIcons={
-  viewport:workspaceIcons.object,maximize:workspaceIcons.orthographic,image:workspaceIcons.image,uv:workspaceIcons.grid,renderResult:workspaceIcons.rendered,
+  viewport:svg('<path d="m10 2.7 7.2 4.1-7.2 4.1-7.2-4.1Z" fill="currentColor"/><path d="M2.8 7v6.2l7.2 4.1 7.2-4.1V7M10 11v6.3"/>'),
+  image:svg('<rect x="2.5" y="3.5" width="15" height="13" rx="1.6"/><path d="m3 14 4.4-4.8 3.2 3.1 2.4-1.9 4 3.6"/><circle cx="13.1" cy="7.3" r="1.35" fill="currentColor" stroke="none"/>'),
+  uv:svg('<path d="m4.2 4.6 10.4-1 1.6 11.8-11.4 1-0.6-11.8Zm.6 11.8 9.8-12.8"/><path d="M4.2 4.6h.01m10.4-1h.01m1.6 11.8h.01m-11.4 1h.01" stroke-width="3"/>'),
+  renderResult:svg('<path d="M10.7 4H4a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 4 16h12a1.5 1.5 0 0 0 1.5-1.5V9M6 12.5h8"/><path d="M14.4 2.3 15.7 5l2.7 1.3-2.7 1.3-1.3 2.7-1.3-2.7-2.7-1.3L13.1 5Z" fill="currentColor" stroke="none"/>'),
+  shader:svg('<rect x="2.5" y="3.3" width="6.2" height="5.2" rx="1" fill="currentColor"/><rect x="11.3" y="11.5" width="6.2" height="5.2" rx="1"/><path d="M8.7 6h3.8a2 2 0 0 1 2 2v3.5"/>'),
+  layers:svg('<path d="m2.8 6.6 7.2-3.4 7.2 3.4-7.2 3.6Z" fill="currentColor"/><path d="m3 10.2 7 3.6 7-3.6m-14 3.7 7 3.6 7-3.6"/>'),
+  properties:svg('<circle cx="6.5" cy="10" r="4"/><path d="M6.5 6a4 4 0 0 1 0 8Z" fill="currentColor" stroke="none"/><path d="M12.8 7h4.7m-4.7 6h4.7"/>'),
+  imageLayers:svg('<rect x="2.5" y="3" width="11.6" height="10.4" rx="1.4"/><path d="M6 16.8h9.9a1.6 1.6 0 0 0 1.6-1.6V6.4M3 11l3.2-3 2.2 2.1 1.4-1.2 3.8 2.1"/>'),
+  imageProperties:svg('<path d="M7.5 3.5H4A1.5 1.5 0 0 0 2.5 5v10A1.5 1.5 0 0 0 4 16.5h3.5m5-13H16A1.5 1.5 0 0 1 17.5 5v10a1.5 1.5 0 0 1-1.5 1.5h-3.5M5.5 10h9m-4 3h4"/><circle cx="7.2" cy="7" r="1.1" fill="currentColor" stroke="none"/>'),
+  scene:svg('<path d="M4 5.3V15h4.5M4 10h4.5m2-5h6.8m-5.5 5h5.5m-5.5 5h5.5"/><path d="M2.7 3.3h2.6v2.6H2.7zM8 8.8h2.4v2.4H8zM8 13.8h2.4v2.4H8z" fill="currentColor" stroke="none"/>'),
+  renderSettings:svg('<path d="M3 5.3h14M3 10h14M3 14.7h14"/><path d="M7 3.6V7m6 1.3v3.4m-4 1.3v3.4" stroke-width="2.7"/>'),
+  library:svg('<rect x="2.8" y="3.2" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="11.2" y="3.2" width="6" height="6" rx="1.2"/><rect x="2.8" y="11.6" width="6" height="5.2" rx="1.2"/><rect x="11.2" y="11.6" width="6" height="5.2" rx="1.2"/>'),
+  console:svg('<rect x="2.5" y="4.1" width="15" height="11.8" rx="1.7"/><path d="m5.7 7.6 2.5 2.3-2.5 2.3M10.5 12.2h3.7"/>'),
+  maximize:workspaceIcons.orthographic,
   restore:svg('<path d="M3 8h5V3m9 9h-5v5M8 8 3 3m9 9 5 5"/>'),
-  shader:svg('<circle cx="5" cy="5" r="2.2"/><circle cx="15" cy="10" r="2.2"/><circle cx="5" cy="15" r="2.2"/><path d="m7 6 6 3M7 14l6-3"/>'),
   collection:svg('<path d="M3 7h14v9H3ZM6 7V4h8v3M3 10h14M8 12h4"/>'),
-  scene:svg('<rect x="2" y="3" width="4" height="4" rx=".7"/><path d="M8 5h9M4 7v8h4M4 11h4"/><rect x="8" y="9" width="4" height="4" rx=".7"/><path d="M14 11h3M10 15h7"/>'),
-  properties:svg('<path d="M3 5h14M3 10h14M3 15h14"/><rect x="6" y="3" width="3" height="4" rx=".6" fill="#303030"/><rect x="12" y="8" width="3" height="4" rx=".6" fill="#303030"/><rect x="5" y="13" width="3" height="4" rx=".6" fill="#303030"/>'),
-  layers:workspaceIcons.fillLayer,library:svg('<rect x="3" y="3" width="5" height="6" rx=".7"/><rect x="12" y="3" width="5" height="6" rx=".7"/><rect x="3" y="12" width="5" height="5" rx=".7"/><rect x="12" y="12" width="5" height="5" rx=".7"/>'),
-  console:svg('<path d="m4 5 5 5-5 5M11 15h5"/>'),
   pause:svg('<path d="M7 5v10m6-10v10" stroke-width="2.5"/>'),
   play:svg('<path d="m7 4 9 6-9 6Z" fill="currentColor" stroke="none"/>'),
-  renderSettings:svg('<rect x="2.5" y="5" width="15" height="11" rx="1.5"/><path d="M6 5 7 3.5h6L14 5"/><circle cx="10" cy="10.5" r="3"/>'),
   splitX:svg('<rect x="2.5" y="3" width="15" height="14" rx="1"/><path d="M10 3v14"/>'),
   splitY:svg('<rect x="2.5" y="3" width="15" height="14" rx="1"/><path d="M2.5 10h15"/>'),
   join:svg('<path d="M8 3H3v14h5M12 3h5v14h-5M7 10h6m-3-3 3 3-3 3"/>'),
   swap:svg('<path d="M3 6h14m-4-4 4 4-4 4M17 14H3m4-4-4 4 4 4"/>'),
   more:svg('<circle cx="4" cy="10" r=".8" fill="currentColor"/><circle cx="10" cy="10" r=".8" fill="currentColor"/><circle cx="16" cy="10" r=".8" fill="currentColor"/>')
 };
-areaIcons.imageLayers=workspaceIcons.image;areaIcons.imageProperties=areaIcons.properties;
 export const areaCaptions={viewport:'三维视图',image:'图像',uv:'UV',renderResult:'渲染结果',shader:'节点',scene:'大纲',properties:'材质属性',layers:'材质图层',imageProperties:'图像属性',imageLayers:'图像图层',library:'资源',renderSettings:'属性',console:'控制台'};
 
 export function headerControls(ctx,...nodes){

@@ -58,12 +58,12 @@ export function setupPaintAreas(hooks){
       if(sourcePaint!==doc.paint){
         sourcePaint=doc.paint;mainSources=materialImageSources(sourcePaint.imageDocuments,sourcePaint.layers);
       }
-      const imageDraft=edit?.op==='image'?op:null;
+      const slotDraft=['image','textureSet'].includes(edit?.op)?op:null;
       for(const editor of visibleEditors){
-        if(editor.kind==='viewport'&&editor.isReady())editor.viewport.previewSlotEdit(imageDraft);
-        if(editor.kind==='uv')editor.previewSlotEdit?.(imageDraft);
+        if(editor.kind==='viewport'&&editor.isReady())editor.viewport.previewSlotEdit(slotDraft);
+        if(editor.kind==='uv')editor.previewSlotEdit?.(slotDraft);
       }
-      if(edit?.op==='image'&&!Object.hasOwn(mainSources,edit.documentId)){
+      if(edit?.op==='textureSet'||edit?.op==='image'&&!Object.hasOwn(mainSources,edit.documentId)){
         if(!mainDraft)return;
         op=null;
       }
@@ -130,6 +130,9 @@ export function setupPaintAreas(hooks){
         .map(editor=>editor.viewport.beginSourcePreview(name));
       return patch=>{for(const preview of previews)preview(patch);};
     },
+    selectShaderSurface:(picked,name)=>{
+      if(preferredViewport?.inspectModelSurface(name,picked.sourceLabel,picked.objectId))project.notifyView('surfacePick');
+    },
     inspectSource:target=>{
       const view=visibleEditors.includes(preferredViewport)&&preferredViewport.isReady()?preferredViewport:
         visibleEditors.find(editor=>editor.kind==='viewport'&&editor.isReady());
@@ -188,7 +191,7 @@ export function setupPaintAreas(hooks){
     validateSurface:async(hit,origin)=>{const r=await fetch('/api/projects/'+origin.id+'/paint/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,pickUv:[hit.u,hit.v]})});if(!r.ok)throw Error('工程表面已变化，请重新放置贴花');const [code]=new Uint8Array(await r.arrayBuffer());if(code!==0)throw Error('此落点属于保护区、共享 UV 或不可写区域');},
     saveModel:(modeling,origin)=>write(()=>hooks.api('/api/projects/'+origin.id+'/paint/model',{revision:origin.revision,modeling})),
     importNode:async(file,nodeId,origin)=>{
-      const data=await hooks.pngData(file);await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),name:file.name,data}));return true;
+      const data=await hooks.pngData(file);await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data}));return true;
     },
     importAsset:file=>write(()=>hooks.importAsset(file,file.name)),
     async importBrushImage(file,origin){
@@ -346,6 +349,19 @@ export function setupPaintAreas(hooks){
     maskTarget({openViewport=true,mode='mask'}={}){if(openViewport&&!materialViewport())areas.openEditor('viewport');materialViewport()?.setPaintMode(mode);project.setEditorDomain('material');},
     reproject(layerId){const target=targetViewport();if(!target)throw Error('请先打开三维视口');target.reproject(layerId);},
     openImage(documentId){if(documentId&&!areas.switchWorkspace('drawing'))return;areas.openEditor('image');if(documentId)project.selectImage({documentId,layerId:null,target:'pixels'});project.setEditorDomain('image');},
+    revealMaterialLayer(slot,id){
+      if(!areas.switchWorkspace('material'))return false;
+      areas.openEditor('layers',{placement:'sidebar'});
+      const editor=areas.active?.revealMaterialLayer?areas.active:areas.editors().find(e=>e.revealMaterialLayer);
+      if(!editor?.revealMaterialLayer(slot,id))return false;
+      if(slot===project.document.source.material)project.selectLayer(id);
+      return true;
+    },
+    observeMaterialFrame(receipt,update){
+      const editor=visibleEditors.find(e=>e===preferredViewport&&e.isReady?.())??visibleEditors.find(e=>e.kind==='viewport'&&e.isReady());
+      if(!editor){update('');return;}
+      editor.viewport.observeMaterialFrame(receipt,update);
+    },
     openMaterialPainting(){areas.openEditor('viewport');materialViewport()?.setPaintMode('paint');project.setEditorDomain('material');},
     async addImageAsset(asset){const origin=imageSelectionOrigin(project),item=project.document?.paint.assets?.[asset];if(!project.document?.paint.imageDocuments?.[origin.documentId])throw Error('请先新建或打开图像文档');if(!item)throw Error('图片素材不存在');await addImageAssetToDocument(project,origin,asset,item.name);},
     sync(){const doc=hooks.read();if(!doc)return;const opening=lastProject!==doc.id;if(opening){lastProject=doc.id;sharedPreview.clear();}project.publish(doc);if(opening&&(areas.active?.kind==='image'||areas.name==='drawing'))project.setEditorDomain('image');project.selectedLayer(hooks.layerId());const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null);syncPreviews();areas.sync();},

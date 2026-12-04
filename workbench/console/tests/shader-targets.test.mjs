@@ -19,3 +19,14 @@ test('legacy single-project pin migrates once without leaking to the next projec
 test('a pinned resource keeps its last name when deleted or renamed',()=>{
  const targets=createShaderTargets(),doc={id:'a',paint:{materials:{metal:{name:'旧名称'}}}};targets.set(doc,{library:'materials',id:'metal'});assert.equal(targets.current(doc).name,'旧名称');doc.paint.materials.metal.name='新名称';assert.equal(targets.current(doc).name,'新名称');delete doc.paint.materials.metal;assert.equal(targets.current(doc).name,'新名称');assert.equal(createShaderTargets(targets.snapshot()).current(doc).name,'新名称');
 });
+
+test('a GLB slot pin retains its authored name across reopen and project switches',()=>{
+ const doc={id:'panels'},pin={library:'slots',id:'卡扣 · Latch / 02'};
+ const targets=createShaderTargets();
+ targets.set(doc,pin);
+ const reopened=createShaderTargets(targets.snapshot());
+ assert.deepEqual(reopened.current(doc),pin);
+ assert.equal(reopened.current({id:'other'}),null);
+ reopened.set(doc,null);assert.equal(reopened.current(doc),null);
+ targets.dispose();reopened.dispose();
+});
