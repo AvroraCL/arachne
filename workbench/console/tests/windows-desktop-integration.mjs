@@ -399,8 +399,10 @@ try{
     const area=screen.getPrimaryDisplay().workArea;
     const win=BrowserWindow.getAllWindows()[0];
     const [minimumWidth,minimumHeight]=win.getMinimumSize();
-    const width=Math.min(area.width,Math.max(minimumWidth,Math.min(area.width-24,1060)));
-    const height=Math.min(area.height,Math.max(minimumHeight,Math.min(area.height-24,680)));
+    // Exercise the full work-area boundary on the compact 125% CI display,
+    // independently of the application's native minimum size.
+    const width=area.width<=900?area.width:Math.min(area.width,Math.max(minimumWidth,Math.min(area.width-24,1060)));
+    const height=area.height<=600?area.height:Math.min(area.height,Math.max(minimumHeight,Math.min(area.height-24,680)));
     win.setBounds({x:area.x+Math.min(12,area.width-width),y:area.y+Math.min(12,area.height-height),width,height});
   });
   if(screenshots){

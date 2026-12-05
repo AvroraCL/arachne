@@ -14,7 +14,10 @@ export function restoreWindowState(saved,workAreas,primary){
     const pixels=overlap(prior,area);
     if(pixels>largest){largest=pixels;target=area;}
   }
-  const minWidth=Math.min(minimum.width,target.width),minHeight=Math.min(minimum.height,target.height);
+  // Leave resizing room on compact displays. Using the whole work area as the
+  // native minimum lets Windows frame/DPI rounding push the window off-screen.
+  const minWidth=Math.min(minimum.width,Math.max(1,target.width-32));
+  const minHeight=Math.min(minimum.height,Math.max(1,target.height-32));
   const width=clamp(prior?.width??size.width,minWidth,target.width);
   const height=clamp(prior?.height??size.height,minHeight,target.height);
   const x=largest?clamp(prior.x,target.x,target.x+target.width-width):target.x+Math.floor((target.width-width)/2);

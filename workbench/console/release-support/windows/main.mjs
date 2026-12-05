@@ -221,7 +221,7 @@ async function start(){
   app.on('web-contents-created',(_event,contents)=>restrictNavigation(contents));
   const {bounds,minWidth,minHeight,maximized}=restoreWindowState(state.window,
     screen.getAllDisplays().map(display=>display.workArea),screen.getPrimaryDisplay().workArea);
-  const win=main=new BrowserWindow({title:appName,icon,...bounds,minWidth,minHeight,
+  const win=main=new BrowserWindow({title:appName,icon,...bounds,
     ...(process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{color:'#1b1b1b',symbolColor:'#dddddd',height:44}}:{}),
     backgroundColor:'#212121',show:false,webPreferences:{preload:path.join(import.meta.dirname,'preload.cjs'),
       contextIsolation:true,sandbox:true,nodeIntegration:false,webviewTag:false,navigateOnDragDrop:false}});
@@ -299,7 +299,8 @@ async function start(){
   buildMenus();
   if(process.platform==='win32')bindTitleMenus(win);
   win.once('ready-to-show',()=>{
-    // Apply the saved outer bounds after Windows has attached the native menu and frame.
+    // Install outer-window constraints after the title bar and menus are configured.
+    win.setMinimumSize(minWidth,minHeight);
     win.setBounds(bounds);
     if(maximized)win.maximize();
     focus();
