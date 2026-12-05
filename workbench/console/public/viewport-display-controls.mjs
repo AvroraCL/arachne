@@ -161,7 +161,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   document.addEventListener('keydown',event=>{
     if((event.target===document.body||event.target.classList?.contains('source-material-fields'))&&['c','m'].includes(event.key.toLowerCase())&&view.matches(':hover'))viewportKey(event);
   },{signal});
-  return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,
+  return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,setSceneSettings:scene.setSettings,
     getState:()=>({display:mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
     close(){for(const details of root.querySelectorAll('details[open]'))details.open=false;},
     dispose(){lifecycle.abort();scene.dispose();root.remove();}};

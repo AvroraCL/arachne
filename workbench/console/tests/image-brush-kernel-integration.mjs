@@ -101,7 +101,9 @@ async function run(){
       }
       if(typeof url==='string'&&url.endsWith('/image-live')&&response.ok&&window.brushBurst){
         const {resolution,revision,window:region,operation,operations}=JSON.parse(options.body);
-        if((resolution===4096||region&&!operation&&!operations)&&[window.brushBurst.heldRevision,window.brushBurst.heldRevision+3].includes(revision)){
+        // Hold saved detail only. A 4K draft can still be the fast lane's
+        // response when a stroke crosses the currently cached brush tile.
+        if(!operation&&!operations&&(resolution===4096||region)&&[window.brushBurst.heldRevision,window.brushBurst.heldRevision+3].includes(revision)){
           const read=response.arrayBuffer.bind(response);
           response.arrayBuffer=async ()=>{
             const data=await read();
@@ -217,6 +219,63 @@ async function run(){
   await editor.getByRole('button',{name:'实际像素',exact:true}).click();
   await layer.locator('.document-layer-select').click();
   await editor.getByRole('button',{name:'画笔',exact:true}).click();
+  if(process.argv.includes('--contacts')){
+    await nextRevision(()=>editor.getByRole('button',{name:'应用至材质',exact:true}).click());
+    await editor.getByLabel('图像前景色',{exact:true}).fill('#ff135b');
+    await numeric(editor,'像素半径',6);
+    const reference=await hash();
+    for(const viewport of [false,true]){
+      if(viewport){
+        const panel=page.locator('.editor-area[data-editor=imageProperties] select[aria-label="编辑器类型"]');
+        await panel.selectOption('viewport',{force:true});
+        await page.locator('.editor-area[data-editor=viewport] .editor-viewport[data-state=ready]').waitFor();
+      }
+      for(let pass=0;pass<counts;pass++){
+        const revision=doc.revision;
+        let release;
+        const gate=new Promise(resolve=>{release=resolve;});
+        await page.route('**/paint/commands',async route=>{await gate;await route.continue();},{times:1});
+        const contact=async(u,v)=>{
+          await page.mouse.move(...await point(u,v));
+          await armProbe('pointerdown',u,v);await page.mouse.down();
+          await page.waitForFunction(()=>window.brushBench.downHit!=null);
+          return page.evaluate(()=>window.brushBench.downHit);
+        };
+        try{
+          const down=await contact(.435,.47);
+          await armProbe('pointermove',.45,.47);
+          await page.mouse.move(...await point(.45,.47));
+          await page.waitForFunction(()=>window.brushBench.contact?.hit!=null);
+          const move=await page.evaluate(()=>window.brushBench.contact.hit);
+          await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.up()]);
+          const next=await contact(.445,.51);
+          await page.mouse.up();
+          assert.equal((await api(route)).revision,revision,'second stroke visible before the first save');
+          console.log('CONTACT',JSON.stringify({viewport,pass,down,move,next}));
+        }finally{release();}
+        await page.waitForFunction(()=>document.querySelector('.document-image-stage')?.dataset.pendingStrokes==='0');
+        doc=await api(route);assert.equal(doc.revision,revision+2);await wait4K();
+        await compareCanvas();
+        await stage.focus();
+        await nextRevision(()=>page.keyboard.press(mod+'+z'));
+        await nextRevision(()=>page.keyboard.press(mod+'+z'));
+        assert.equal(await hash(),reference);
+      }
+    }
+    const beforePanel=doc.revision,gate=Promise.withResolvers();
+    await page.route('**/paint/commands',async route=>{await gate.promise;await route.continue();},{times:1});
+    try{
+      await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.click(...await point(.435,.47))]);
+      const blend=page.locator('.document-layer-controls select').first();
+      assert.equal(await blend.isEnabled(),true);
+      await blend.selectOption('multiply',{force:true});
+    }finally{gate.resolve();}
+    await page.waitForFunction(async({url,revision})=>{
+      const saved=await (await fetch(url)).json();
+      return saved.revision===revision+2&&saved.paint.imageDocuments.design.layers[0].blend==='multiply';
+    },{url:route,revision:beforePanel});
+    assert.deepEqual(errors,[]);return;
+  }
   if(longLine){
     if(maskLine){
       await layer.locator('.document-layer-mask').click({modifiers:['Alt']});
@@ -239,9 +298,11 @@ async function run(){
           for(const site of sites){
             if(site.event!==undefined||e.clientX-left<site.x-.5)continue;
             site.event=performance.now();
-            // Probe ahead of the tip, before this event's coverage has been drawn.
-            const siteX=site.x+2;
-            site.skip=changed(ctx.getImageData(x+siteX,y,1,1).data,0,siteX);
+            // Measure contact at the cursor. A point ahead of a fine pen can
+            // legitimately remain untouched until the next input event.
+            // A wide or feathered tip may already cover the site at contact.
+            site.alreadyVisible=changed(ctx.getImageData(x+site.x,y,1,1).data,0,site.x);
+            if(site.alreadyVisible)site.hit=site.event;
           }
         }
         document.addEventListener('pointermove',move,true);
@@ -250,8 +311,8 @@ async function run(){
           if(this!==ctx||c.width!==4096)return;
           const now=performance.now(),[dx,dy]=args;
           for(const site of sites){
-            if(site.skip||site.event===undefined||site.hit!==undefined)continue;
-            const siteX=site.x+2;
+            if(site.event===undefined||site.hit!==undefined)continue;
+            const siteX=site.x;
             if(x+siteX<dx||x+siteX>=dx+image.width||y<dy||y>=dy+image.height)continue;
             if(changed(ctx.getImageData(x+siteX,y,1,1).data,0,siteX))site.hit=now;
           }
@@ -259,7 +320,7 @@ async function run(){
         window.motionTailReady=()=>sites.at(-1).hit!==undefined;
         window.finishMotion=()=>{
           prototype.putImageData=put;document.removeEventListener('pointermove',move,true);
-          return sites.filter(s=>s.hit!==undefined).map(s=>({x:s.x,ms:+(s.hit-s.event).toFixed(2)}));
+          return sites.filter(s=>s.hit!==undefined).map(s=>({x:s.x,ms:+(s.hit-s.event).toFixed(2),alreadyVisible:s.alreadyVisible}));
         };
       },{left,top,length});
       await page.mouse.down();await page.mouse.move(left+length,top,{steps:35});
@@ -269,6 +330,7 @@ async function run(){
       await nextRevision(()=>page.mouse.up());
       const settled=Math.round(performance.now()-released);
       assert.ok(times.length>=15,'crossing pixels reached the drawing canvas');
+      assert.ok(times.some(site=>!site.alreadyVisible),'the canvas painted newly reached pixels during the stroke');
       console.log('MOTION',maskLine?'mask':'ink',length,pass,JSON.stringify({times,settled}));
       if(maskLine&&pass===counts)await compareCanvas('ink');
       await stage.focus();await nextRevision(()=>page.keyboard.press(mod+'+z'));

@@ -106,3 +106,5 @@ THE SOFTWARE.
 原生 MCP 通过 `ureq` 请求本机工作台，通过 `uuid` 为任务生成请求编号。[版权与许可](workbench/console/release-support/licenses/Rust-MCP-LICENSES.txt)随两种桌面包分发。
 
 Rust 终端命令使用 clap 解析参数、time 生成 UTC 保存时间。[CLI 依赖许可](workbench/console/release-support/licenses/Rust-CLI-LICENSES.txt)
+
+封闭网格的布尔差集使用 Manifold 3.3.2。桌面包随组件分发 Apache License 2.0，位置为 `node_modules/manifold-3d/LICENSE`。[Manifold 源码](https://github.com/elalish/manifold)

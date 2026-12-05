@@ -1900,6 +1900,10 @@ function materialBuffer(length){
   return new Uint8Array(kernel.memory.buffer,materialPointer,length);
 }
 
+export function preferredBrushTileSide(radius,feather){
+  return kernel.preferred_brush_tile_side(radius,feather);
+}
+
 export function brushTileCacheChoice(x,y,current,previous,loading,side){
   const positions=coordinates(8);
   positions.set([x,y,current?.x,current?.y,previous?.x,previous?.y,loading?.x,loading?.y]);

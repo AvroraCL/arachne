@@ -4,7 +4,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {freezeOriginalBinding} from './paint-surface-bindings.mjs';
+import {freezeOriginalBinding,pinSurfaceInputs} from './paint-surface-bindings.mjs';
 import {checkedProjectColorSpace} from './public/image-color-spaces.mjs';
 
 const execute=promisify(execFile);
@@ -45,19 +45,28 @@ export async function importModelProject(input,scratch,format,{name,preserveText
 }
 
 export async function updateProjectGlb(doc,revision,input,scratch,editPaint,materialForks){
+  return updateRegistration(doc,revision,input,scratch,{editPaint,materialForks});
+}
+export async function registerMeshEdit(doc,revision,input,scratch){
+  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true});
+}
+async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
-  const {id,workflowType,source,modeling,paint}=doc;
+  const snapshot=authoredTopology?structuredClone(doc):doc;
+  if(authoredTopology)pinSurfaceInputs(snapshot);
+  const {id,workflowType,source,modeling,paint}=snapshot;
   const {sourceMaterials,surfaceBindings}=paint??{};
-  atomic(config,{workflowType,source,modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,data:DATA});
+  atomic(config,{workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound}}=await runGlbRegistration('update-model-registration',config);
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{
+    if(authoredTopology){pinSurfaceInputs(next);delete next.modeling;}
     freezeOriginalBinding(next.paint,oldSha);
     editPaint?.(next);
     next.source=registered;
     if(rebound)next.modeling=rebound;
     return next;
-  },'更新工程模型'));
+  },authoredTopology?'编辑网格':'更新工程模型'));
 }
 export async function publishWithRegistration(folder,create){
   try{return await create();}

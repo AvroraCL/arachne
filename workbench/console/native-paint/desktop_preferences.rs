@@ -30,6 +30,14 @@ const EDITORS: [(&str, &str); 13] = [
 
 type Result<T> = std::result::Result<T, String>;
 
+const SHORTCUTS: &str = include_str!("shortcut-groups.json");
+#[derive(serde::Deserialize)]
+struct ShortcutGroup {
+    label: String,
+    keys: Vec<String>,
+    actions: Vec<(String,String,String)>,
+}
+
 fn merge(
     input: &Value,
     mut defaults: Value,
@@ -63,14 +71,32 @@ fn choices(input: &Value, key: &str, options: &[&str], message: &str) -> Result<
 
 fn preferences(input: &Value) -> Result<Value> {
     const UNKNOWN: &str = "设置包含未知选项";
-    let value = merge(
+    let mut value = merge(
         input,
         json!({"density":"compact","motion":"system","startupArea":"last",
-        "autoDetail":true,"detailDelay":900}),
+        "autoDetail":true,"detailDelay":900,"historyLimit":50,"autoSave":null,
+        "invertZoom":false,"laptopViews":false,"orbitSelection":false,"bindings":{}}),
         UNKNOWN,
         |_| UNKNOWN.into(),
     )?;
     let invalid = "设置选项无效：";
+    let groups: Vec<ShortcutGroup> = serde_json::from_str(SHORTCUTS).expect("shortcut catalog");
+    let raw = value["bindings"].as_object().ok_or("键位设置无效")?;
+    let mut bindings = Map::new();
+    for group in groups {
+        let mut used = HashSet::new();
+        for (id, _, default) in group.actions {
+            let key = match raw.get(&id) {
+                Some(value) => value.as_str().ok_or("快捷键无效")?,
+                None => &default,
+            };
+            if !group.keys.iter().any(|allowed| allowed == key) { return Err("快捷键无效".into()); }
+            if !used.insert(key.to_owned()) { return Err(format!("{}内的快捷键 {} 重复", group.label,key)); }
+            bindings.insert(id,json!(key));
+        }
+    }
+    if raw.keys().any(|key| !bindings.contains_key(key)) { return Err("未知的快捷键命令".into()); }
+    value["bindings"]=Value::Object(bindings);
     choices(&value, "density", &["compact", "comfortable"], invalid)?;
     choices(&value, "motion", &["system", "full", "reduced"], invalid)?;
     choices(
@@ -84,6 +110,17 @@ fn preferences(input: &Value) -> Result<Value> {
     }
     if !in_range(&value["detailDelay"], 300., 5000., true) {
         return Err("设置数值超出范围".into());
+    }
+    if !in_range(&value["historyLimit"], 5., 1000., true) {
+        return Err("历史记录上限须为 5 到 1000 的整数".into());
+    }
+    for field in ["invertZoom", "laptopViews", "orbitSelection"] {
+        if !value[field].is_boolean() { return Err("导航选项无效".into()); }
+    }
+    let save = &value["autoSave"];
+    if !save.is_null() && !(save.as_object().is_some_and(|v| v.len() == 2)
+        && save["enabled"].is_boolean() && matches!(save["minutes"].as_u64(), Some(1 | 3 | 5 | 10 | 15))) {
+        return Err("自动保存设置无效".into());
     }
     Ok(value)
 }
@@ -180,6 +217,10 @@ fn display(input: &Value) -> Result<Value> {
 fn settings(raw: &Value) -> Result<Value> {
     let invalid = || "请选择有效的阿拉克涅设置文件".to_owned();
     let object = raw.as_object().ok_or_else(invalid)?;
+    if raw["version"].as_f64() == Some(2.) {
+        if object.len() != 2 { return Err(invalid()); }
+        return Ok(json!({"version":2, "preferences":preferences(&raw["preferences"])?}));
+    }
     if raw["version"].as_f64() != Some(1.)
         || object
             .keys()
@@ -260,6 +301,20 @@ fn layout(raw: &Value) -> Result<Value> {
 
 pub(crate) fn normalize(operation: &str, value: &Value) -> Result<Value> {
     match operation {
+        "shortcut-groups" => serde_json::from_str(SHORTCUTS).map_err(|e| e.to_string()),
+        "stored-preferences" | "stored-settings" => {
+            let (path, kind) = if operation == "stored-preferences" {
+                ("/historyLimit", "preferences")
+            } else {
+                ("/preferences/historyLimit", "settings")
+            };
+            if value.pointer(path).is_some_and(|limit| in_range(limit, 1., 4., true)) {
+                let mut migrated = value.clone();
+                *migrated.pointer_mut(path).unwrap() = json!(5);
+                return normalize(kind, &migrated);
+            }
+            normalize(kind, value)
+        }
         "preferences" => preferences(value),
         "brush" => brush(value),
         "display" => display(value),

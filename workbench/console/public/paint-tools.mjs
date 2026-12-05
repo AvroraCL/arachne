@@ -3,7 +3,7 @@ import {paintChannels,effectiveValues} from './paint-channels.mjs';
 import {Vector3} from 'three';
 import {setSelectValue} from './paint-select.mjs';
 import {brushTipDefaults} from './material-graph.mjs';
-import {prepareMoveKernel,recordBrushInput,recordMaterialBrushStamp,sampleMaterialBrushSegment,thinBrushHistory} from './image-move-kernel.mjs';
+import {brushInputBuffer,prepareMoveKernel,recordBrushInput,recordMaterialBrushStamp,sampleMaterialBrushSegment,thinBrushHistory} from './image-move-kernel.mjs';
 
 await prepareMoveKernel();
 
@@ -148,14 +148,14 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     saveBrush();
   };
   restoreBrush();
-  function uvPoint(x,y,coordinates=canvasCoordinates(uvCanvas)){
+  function uvPoint(x,y,coordinates=canvasCoordinates(uvCanvas),bounds=uvBounds?.()??[0,0,1,1]){
     const [u,v]=coordinates.fromClient(x,y);
-    const [left,top,right,bottom]=uvBounds?.()??[0,0,1,1];
+    const [left,top,right,bottom]=bounds;
     return u>=left&&u<=right&&v>=top&&v<=bottom?[u,v]:null;
   }
-  function trackUVCursor(event,x=event.clientX,y=event.clientY){
+  function trackUVCursor(event,x=event.clientX,y=event.clientY,defer=false){
     uvHover={x,y,buttons:event.buttons,sampling:event.altKey,penPressure:event.pointerType==='pen'?event.pressure:null,overControls:uvControl(event)};
-    refreshUVCursor();
+    if(!defer)refreshUVCursor(gesture?.state);
   }
   function refreshUVCursor(state){
     if(tipGesture){drawTipGesture();return;}
@@ -286,6 +286,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
   }
   function cancel({preserveMode=false}={}){
     const prior=gesture;
+    if(prior?.previewFrame)cancelAnimationFrame(prior.previewFrame);
     gesture=null;
     const adjusting=finishTipGesture(false);
     clearUVCursor();
@@ -309,8 +310,9 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
   }
   function drawingSamples(g,events,x,y,pressure,finish=false){
     const coordinates=canvasCoordinates(uvCanvas);
+    const bounds=uvBounds?.()??[0,0,1,1];
     function point(x,y,value){
-      const [u,v]=uvPoint(x,y,coordinates)??[NaN,NaN];
+      const [u,v]=uvPoint(x,y,coordinates,bounds)??[NaN,NaN];
       return [u,v,value??NaN];
     }
     const points=events.map(sample=>point(sample.clientX,sample.clientY,pressure===null?null:clamp(sample.pressure,0,1)));
@@ -339,9 +341,22 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     gesture.axis=undefined;
     return true;
   }
-  function strokeOp(g){
+  function strokeOp(g,finished=false){
     const {breaks,...stroke}=g.stroke;
-    return {op:'stroke',id:g.layerId,target:g.target,stroke:{...stroke,stamps:stroke.stamps.slice(),...(breaks?.length?{breaks:breaks.slice()}:{})}};
+    const snapshot={...stroke,stamps:finished?stroke.stamps:stroke.stamps.slice()};
+    if(breaks?.length)snapshot.breaks=finished?breaks:breaks.slice();
+    if(g.isDrawing)snapshot[brushInputBuffer]=stroke.stamps;
+    return {op:'stroke',id:g.layerId,target:g.target,stroke:snapshot};
+  }
+  function scheduleStrokePreview(g){
+    if(g.previewFrame)return;
+    g.previewFrame=requestAnimationFrame(()=>{
+      g.previewFrame=0;
+      if(gesture===g){
+        if(g.previewDirty){g.previewDirty=false;preview(strokeOp(g),g.state);}
+        if(g.uv)refreshUVCursor(g.state);
+      }
+    });
   }
   function transformOp(g){
     return {op:'update',id:g.layerId,patch:{projector:g.projector}};
@@ -364,8 +379,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     return {op:'stroke',id:state.layer.id,target,stroke:{
       uv:true,rect,...shape,opacity:options.opacity??amount(opacity),...params}};
   }
-  function beginStroke(event,uv=false){
-    const state=context();
+  function beginStroke(event,uv=false,state=context()){
     if(!(uv?state.uvEnabled:state.enabled)||state.strokeEnabled===false||!state.layer||state.layer.locked||!brushMode()||(pixelBrush()&&state.layer.kind!=='paint')||state.layer.visible===false)return;
     const target=pixelBrush()?'material':'mask',params=strokeInk(state.layer,target,state);
     if(!params)return;
@@ -389,8 +403,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
         ...(pressure!==null&&sizePressure?{pressureMode:pressureControl.checked?'both':'size'}:{}),
         ...(clone?{clone}:{}),
         ...(uv?{uv:true,...clip}:mirrorX?{mirrorX}:{}),...params}};
-    hideCursors();
-    if(uv)trackUVCursor(event);
+    if(!uv)hideCursors();
     if(isDrawing)drawingSamples(gesture,[],event.clientX,event.clientY,pressure);
     else stamp(gesture,event.clientX,event.clientY,pressure??NaN);
     if(gesture.stroke.stamps.length){
@@ -398,6 +411,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       if(gesture.anchor)operation.stroke.stamps.unshift(gesture.anchor);
       preview(operation,state);
     }
+    if(uv)trackUVCursor(event);
     event.target.focus({preventScroll:true});
     event.target.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopImmediatePropagation();
@@ -468,7 +482,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       event.preventDefault();event.stopImmediatePropagation();
       return;
     }
-    if(!event.altKey)beginStroke(event,true);
+    if(!event.altKey)beginStroke(event,true,state);
   }
   function begin(event){
     if(event.button!==0||event.altKey||gesture||!event.target.matches('canvas'))return;
@@ -513,14 +527,15 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     }
     const dx=x-g.x,dy=y-g.y;
     if(g.stroke){
-      if(g.uv)trackUVCursor(event,x,y);
+      if(g.uv)trackUVCursor(event,x,y,true);
       if(g.isDrawing){
         const pressure=g.pressure===null?null:clamp(event.pressure,0,1);
         const events=g.axisStart?[]:event.getCoalescedEvents?.()||[];
         if(g.anchor&&Math.hypot(event.clientX-g.x,event.clientY-g.y)>=3)g.anchor=null;
         const added=!g.anchor&&drawingSamples(g,events,x,y,pressure);
         g.pressure=pressure;
-        if(added)preview(strokeOp(g),g.state);
+        if(added)g.previewDirty=true;
+        scheduleStrokePreview(g);
         event.preventDefault();event.stopImmediatePropagation();
         return;
       }
@@ -528,12 +543,13 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       const spacing=coordinates?Math.max(.35,g.stroke.radius*coordinates.width*.35):3;
       const pressure=g.pressure===null?null:clamp(event.pressure,0,1);
       const samples=sampleMaterialBrushSegment([g.x,g.y,g.pressure??NaN],[x,y,pressure??NaN],spacing,g.uv);
-      if(!samples.length)return;
+      if(!samples.length){if(g.uv)scheduleStrokePreview(g);return;}
       const length=g.stroke.stamps.length;
       for(let i=0;i<samples.length&&g.stroke.stamps.length<1024;i+=3)
         stamp(g,samples[i],samples[i+1],samples[i+2],coordinates);
       g.x=x;g.y=y;g.pressure=pressure;
-      if(length!==g.stroke.stamps.length)preview(strokeOp(g),g.state);
+      if(length!==g.stroke.stamps.length)g.previewDirty=true;
+      if(g.uv||g.previewDirty)scheduleStrokePreview(g);
     }else{
       const original=g.original;
       const patch={};
@@ -565,6 +581,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       return;
     }
     gesture=null;
+    if(g.previewFrame)cancelAnimationFrame(g.previewFrame);
     if(g.uv){
       if(event.type==='pointerup')trackUVCursor(event);
       else clearUVCursor();
@@ -581,11 +598,11 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
           brushAnchor={key:g.anchorKey,point:g.stroke.stamps.at(-1)};
           if(g.anchor)g.stroke.stamps.unshift(g.anchor);
         }
-        commit(strokeOp(g),g.state);
+        commit(strokeOp(g,true),g.state);
       }
       else if(g.projector!==undefined&&g.projector!==g.original)commit(transformOp(g),g.state);
     }else preview(null,g.state);
-    onIdle();
+    onIdle(!!g.stroke);
     event.preventDefault();event.stopImmediatePropagation();
   }
   gizmo.addEventListener('pointerdown',event=>{

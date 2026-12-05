@@ -215,6 +215,8 @@ fn main() -> ExitCode {
         [command, archive, output] if command == "unpack-release" => release_zip::extract(Path::new(archive), Path::new(output)),
         [command, directory, archive] if command == "pack-release" => release_zip::pack(Path::new(directory), Path::new(archive)),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),
+        [command, png, ico, flag] if command == "release-ico" && flag == "--desktop" =>
+            arachne_paint::write_desktop_ico(Path::new(png), Path::new(ico)),
         [command, style, fallback, primary, previous @ ..] if command == "prepare-text-asset"
             && matches!(previous.len(), 0 | 2) => {
             let previous = match previous {

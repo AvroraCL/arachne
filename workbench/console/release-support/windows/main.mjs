@@ -9,7 +9,9 @@ import {downloadTarget} from './download-target.mjs';
 import {checkRendererClose} from './close-check.mjs';
 
 const userRoot=desktopUserRoot();
-const appName='阿拉克涅',projectId=/^[\w-]{1,100}$/;
+const appName=app.getName(),projectId=/^[\w-]{1,100}$/;
+// Keep the localized Windows display name out of the HTTP product token.
+app.userAgentFallback=app.userAgentFallback.replace(/[^\x20-\x7e]/g,'');
 const {ClipboardItem}=createRequire(import.meta.url)('electron');
 const stateFile=path.join(userRoot,'desktop.json');
 const icon=path.join(import.meta.dirname,'arachne.ico');
@@ -78,6 +80,44 @@ function buildMenus(){
     {label:'窗口',submenu:[command('工作区布局…','workspaceLayouts'),separator,{label:'最小化',role:'minimize'},{label:'切换全屏',role:'togglefullscreen'},{label:'关闭窗口',role:'close'}]}
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+}
+
+function bindTitleMenus(win){
+  win.setAutoHideMenuBar(false);
+  win.setMenuBarVisibility(false);
+  ipcMain.handle('arachne:title-menu',async(event,group,items,x,y,sequence)=>{
+    const trusted=()=>!win.isDestroyed()&&event.sender===win.webContents&&
+      event.senderFrame===win.webContents.mainFrame&&sameOrigin(win.webContents.getURL());
+    if(!trusted()||!['文件','编辑','渲染','窗口'].includes(group)||!Array.isArray(items)||
+      ![x,y].every(Number.isFinite)||!Number.isSafeInteger(sequence))return;
+    const template=(rows,depth)=>rows.slice(0,80).flatMap(item=>{
+      if(item.separator)return [{type:'separator'}];
+      if(typeof item.label!=='string')return [];
+      const label=item.label.slice(0,100).replaceAll('&','&&');
+      if(Array.isArray(item.children)&&depth===0)return [{label,enabled:item.enabled!==false,submenu:template(item.children,1)}];
+      if(!Number.isSafeInteger(item.index))return [];
+      return [{label,enabled:item.enabled!==false,
+        ...(typeof item.checked==='boolean'?{type:'checkbox',checked:item.checked}:{}),
+        ...(typeof item.accelerator==='string'&&/^(CmdOrCtrl\+)?(Shift\+)?([A-Z]|F3)$/.test(item.accelerator)
+          ?{accelerator:item.accelerator,registerAccelerator:false}:{}),
+        click:()=>{if(trusted())void win.webContents.executeJavaScript(
+          'window.arachneTitleSelection?.('+sequence+','+item.index+')',true).catch(console.error);}}];
+    });
+    const entries=template(items,0);
+    while(entries.at(-1)?.type==='separator')entries.pop();
+    const extra={文件:['显示工程目录','退出'],编辑:['剪切','复制','粘贴','全选'],窗口:['最小化','切换全屏','关闭窗口']}[group];
+    if(extra){
+      const native=Menu.getApplicationMenu().items.find(item=>item.label===group).submenu;
+      entries.push({type:'separator'});
+      for(const label of extra){
+        const item=native.items.find(entry=>entry.label===label);
+        if(item)entries.push(item.role?{label,role:item.role}:{label,accelerator:item.accelerator,registerAccelerator:false,click:item.click});
+      }
+    }
+    if(!entries.length)return;
+    const popup=Menu.buildFromTemplate(entries),zoom=win.webContents.getZoomFactor();
+    await new Promise(resolve=>popup.popup({window:win,x:Math.round(x*zoom),y:Math.round(y*zoom),callback:resolve}));
+  });
 }
 
 async function canClose(win){
@@ -182,6 +222,7 @@ async function start(){
   const {bounds,minWidth,minHeight,maximized}=restoreWindowState(state.window,
     screen.getAllDisplays().map(display=>display.workArea),screen.getPrimaryDisplay().workArea);
   const win=main=new BrowserWindow({title:appName,icon,...bounds,minWidth,minHeight,
+    ...(process.platform==='win32'?{titleBarStyle:'hidden',titleBarOverlay:{color:'#1b1b1b',symbolColor:'#dddddd',height:44}}:{}),
     backgroundColor:'#212121',show:false,webPreferences:{preload:path.join(import.meta.dirname,'preload.cjs'),
       contextIsolation:true,sandbox:true,nodeIntegration:false,webviewTag:false,navigateOnDragDrop:false}});
   win.on('page-title-updated',event=>event.preventDefault());
@@ -256,7 +297,13 @@ async function start(){
     return !win.isDestroyed()&&trustedClipboard(event)&&win.isFocused()?png:null;
   });
   buildMenus();
-  win.once('ready-to-show',()=>{if(maximized)win.maximize();focus();});
+  if(process.platform==='win32')bindTitleMenus(win);
+  win.once('ready-to-show',()=>{
+    // Apply the saved outer bounds after Windows has attached the native menu and frame.
+    win.setBounds(bounds);
+    if(maximized)win.maximize();
+    focus();
+  });
   await win.loadURL(target.href);
   if(service.owned)void service.exit.then(()=>{
     if(quitStarted||closing)return;
@@ -266,7 +313,6 @@ async function start(){
   });
 }
 
-app.setName('Arachne');
 app.setAppUserModelId('com.arachne.workbench.windows');
 const profile=path.join(userRoot,'desktop');
 fs.mkdirSync(profile,{recursive:true});

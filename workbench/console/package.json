@@ -1,6 +1,6 @@
 {
   "name": "arachne-console",
-  "version": "0.0.2",
+  "version": "0.0.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -31,17 +31,22 @@
     "verify:stability": "node tests/stability-workflow-integration.mjs && node tests/render-stability-integration.mjs",
     "verify:workspace": "node tests/workspace-appearance-integration.mjs",
     "verify:mac-desktop": "node tests/macos-desktop-integration.mjs",
-    "verify:model-import": "node tests/model-import-integration.mjs"
+    "verify:model-import": "node tests/model-import-integration.mjs",
+    "verify:hard-surface": "node tests/hard-surface-integration.mjs"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
+    "manifold-3d": "3.3.2",
     "playwright-core": "1.58.2",
     "three": "0.180.0",
     "three-gpu-pathtracer": "0.0.24",
     "three-mesh-bvh": "0.9.1",
     "xatlas-web": "0.1.0"
   },
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "devDependencies": {
+    "resedit": "3.1.1"
+  }
 }

@@ -1,7 +1,7 @@
 {
   "name": "arachne-desktop",
-  "productName": "Arachne",
-  "version": "0.0.2",
+  "productName": "Arachne 阿拉克涅",
+  "version": "0.0.6",
   "private": true,
   "type": "module",
   "main": "main.mjs",

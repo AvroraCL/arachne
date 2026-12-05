@@ -1,5 +1,11 @@
 # 用 CLI 制作部件模型
 
+先确定要操作哪一份工程。用 `part list --file design.json` 看建模源稿，用 `part list --project ID` 看已登记的工作副本，用 `part list --archive panel.zip` 看交付包。直接返工 ZIP 时，用 `--output` 指定新包。
+
+`arachne project list` 会显示实际查询的数据目录，即使目录为空。从源码仓库根目录运行 `arachne project list --data-dir workbench/console/data` 可查看本地网页版的工程。其他位置可用 `--data-dir` 或 `ARACHNE_DATA_DIR` 指定目录，显式参数优先。`--json` 的列表回执包含 `dataDir` 和 `projects`。
+
+自动化脚本可从标准输出读取成功回执，从标准错误读取 `--json` 的失败回执。源稿部件重名返回 `duplicate_part`（退出码 2），拒绝覆盖已有输出返回 `already_exists`（4）。辅助程序无法启动时返回 `worker_start`，已启动但以失败状态退出时返回 `worker_failed`，两者的退出码均为 1。材质条件写入遇到修订冲突时返回 `conflict`（4）。
+
 在含有 `arachne` 和 `arachne-paint-tools` 的工作台工具目录运行。所有建模命令都可以加 `--json` 获取回执。建模源稿是普通文件，可在没有运行工作台时编辑。
 
 ```sh
@@ -73,3 +79,27 @@ arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 cargo build --locked --release -p arachne_paint -p arachne-cli --bin arachne-paint-tools --bin arachne
 cargo test --locked --release -p arachne-cli --test registered_parts -- --ignored
 ```
+## 编辑工程中的网格
+
+从工作台打开 GLB 涂装工程后，`arachne mesh` 与网页使用相同的网格操作和修订检查。离线使用时加 `--data-dir` 指向工程数据目录。下例对节点 0、第一个几何图元的第一个三角形所属的整个面挤出 10 mm。请使用当前工程的实际修订。
+
+```json
+{"revision":1,"operation":{"type":"extrude","node":0,"primitive":0,"triangles":[0],"mm":10}}
+```
+
+```powershell
+arachne mesh --project <工程ID> --request edit.json --json
+```
+
+| type | 参数 | 输入 |
+|---|---|---|
+| extrude / inset | triangles、mm | 选区三角形行号从零开始，自动扩展到登记多边形。负挤出沿反法线移动 |
+| bevel | edge、mm、segments | 每两个渲染顶点索引指定一条边；可同时选择多条凸边，1–32 段 |
+| loop | edge、factor | 闭合四边面环或开放四边面带，沿有向种子边的位置在 0 与 1 之间 |
+| mirror | axis、mm、uniqueMaterial | 局部镜像轴、镜像平面有向偏移、是否独立材质 |
+| array | axis、mm、count、uniqueMaterial | 局部轴、有向间距、含原件的总数 2–128 |
+| difference | cutter | 保留的切割体节点编号，支持由多个材质图元组成的封闭壳体；保留原有表面材质，孔壁使用目标 primitive 的材质 |
+
+CLI 的 X、Y、Z 对应 GLB 局部轴。网页沿用工作台的 Blender Z 向上显示。距离均以毫米输入，已缩放物体也按实际尺寸求值。共享材质的镜像和阵列共用 UV，独立材质槽从源 GLB 材质复制。
+
+请求中加入 `"preview":true` 可读取求值结果而不保存。预览包含 UV 和法线。大型预览可同时指定 `"previewEncoding":"indexed32"`，取得 Base64 编码的小端 Float32 顶点、法线和 UV，以及 Uint32 三角索引和高亮三角序号。用 `{"revision":2,"history":true}` 读取操作栈。修改已有记录时，沿用该项的 operation，修改参数，并在请求顶层加入从零开始的 `index`。对原件上的面或边编辑并同步到镜像和阵列时，在请求顶层加入 `"beforeModifiers":true`。后续步骤的选区无法对应时，操作会报告冲突。ZIP 保存和重开沿用 `arachne project save` 和 `arachne project open`。

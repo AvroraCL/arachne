@@ -25,18 +25,18 @@ export function storedProjectHistory(index){
   return {version:2,undo:[],redo:[],snapshots:{undo:index.undo,redo:index.redo}};
 }
 
-export function listProjectHistory(folder,current){
-  const index=history(folder,1,null)??history(folder,1,[current,adjustments]);
+export function listProjectHistory(folder,current,limit=50){
+  const index=history(folder,1,limit)??history(folder,1,[current,adjustments]);
   return {revision:current.revision,...index};
 }
 export const restoreProjectHistory=(folder,current,direction,steps=1,updated=null)=>
   history(folder,2,[options(),current,direction,steps,updated]);
 
-export const commitProjectRevision=(folder,expected,after,updated,operation,draft=false)=>
-  history(folder,4,[{...options(),draft},expected,after,updated,operation]);
+export const commitProjectRevision=(folder,expected,after,updated,operation,draft=false,limit=50)=>
+  history(folder,4,[{...options(),draft,limit},expected,after,updated,operation]);
 
-export const moveProjectHistory=(folder,id,expected,direction,steps,updated)=>
-  history(folder,5,[options(),id,expected??null,direction??null,steps,updated]);
+export const moveProjectHistory=(folder,id,expected,direction,steps,updated,limit=50)=>
+  history(folder,5,[{...options(),limit},id,expected??null,direction??null,steps,updated]);
 
 export function pruneHistorySnapshots(folder,index){
   try{

@@ -18,6 +18,9 @@ if(request.archive){
   }finally{await fs.rm(dir,{recursive:true,force:true})}
 }else if(request.checkpoint!==undefined){
   console.log(JSON.stringify(saveProjectCheckpoint(request.id,request.checkpoint)));
+}else if(request.meshEdit){
+  const {editProjectMesh}=await import('./mesh-edit.mjs');
+  console.log(JSON.stringify(await editProjectMesh(read(request.id),request.meshEdit)));
 }else if(request.commands){
   const doc=read(request.id),body=request.commands;
   const scene=await renderSceneObjects(doc);

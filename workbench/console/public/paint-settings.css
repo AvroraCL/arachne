@@ -23,13 +23,13 @@
 #settings-form{min-width:0;overflow:auto;padding:22px 26px 28px;overscroll-behavior:contain}
 #settings-form h2{margin:0 0 5px;font-size:17px;font-weight:600;color:#eee}
 .settings-hint{margin:0 0 22px;color:#999;font-size:var(--paint-font-caption,12px);line-height:1.8}
-#settings-form section>label{display:grid;grid-template-columns:minmax(110px,1fr) minmax(150px,1.4fr);align-items:center;gap:18px;margin:0 0 17px;color:#c9c9c9;font-size:var(--paint-font-ui,13px)}
-#settings-form section>label>span{display:flex;align-items:center;gap:10px;min-width:0}
+#settings-form .settings-field>label{display:grid;grid-template-columns:minmax(110px,1fr) minmax(150px,1.4fr);align-items:center;gap:18px;margin:0 0 17px;color:#c9c9c9;font-size:var(--paint-font-ui,13px)}
+#settings-form .settings-field>label>span{display:flex;align-items:center;gap:10px;min-width:0}
 #settings-form input[type=range]{width:100%;min-width:0;cursor:ew-resize}
 #settings-form output{color:inherit;font-size:var(--paint-font-ui,13px);font-variant-numeric:tabular-nums}
 #settings-form .custom-select{width:100%;--select-height:30px}
 #settings-form input[type=color]{justify-self:end;width:68px;height:28px;padding:3px;border:1px solid #555;border-radius:5px;background:#292929;cursor:pointer}
-#settings-form section>label.settings-check{display:flex;gap:9px;margin-bottom:17px}
+#settings-form .settings-field>label.settings-check{display:flex;gap:9px;margin-bottom:17px}
 #settings-form input[type=checkbox]{width:14px;height:14px;margin:0}
 .settings-shortcuts{display:grid;grid-template-columns:1fr auto;gap:12px 20px;margin:0;font-size:var(--paint-font-ui,13px)}
 .settings-shortcuts dt{color:#aaa}.settings-shortcuts dd{margin:0;text-align:right;color:#ddd;font-variant-numeric:tabular-nums}
@@ -48,7 +48,19 @@
   #settings-dialog{width:calc(100vw - 16px);height:calc(100dvh - 20px);min-height:min(260px,calc(100dvh - 20px));resize:none}
   .settings-body{grid-template-columns:100px minmax(0,1fr)}
   .settings-body>nav{padding:12px 6px}.settings-body>nav>button{padding:5px 10px}
-  #settings-form{padding:18px 16px}#settings-form section>label{grid-template-columns:1fr;gap:8px}
+  #settings-form{padding:18px 16px}#settings-form .settings-field>label{grid-template-columns:1fr;gap:8px}
   #settings-dialog>footer output{display:none}#reset-settings{margin-right:auto}
   .settings-shortcuts{grid-template-columns:1fr;gap:6px}.settings-shortcuts dd{text-align:left;margin-bottom:8px}
 }
+
+.settings-field{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:start;gap:8px}
+.settings-field>.settings-reset-field{background:transparent;color:#aaa;padding:0;min-width:24px;min-height:24px;opacity:0}
+.settings-field:hover>.settings-reset-field,.settings-field:focus-within>.settings-reset-field{opacity:1}
+.settings-search{position:relative;padding:8px 14px;border-bottom:1px solid #ffffff12}
+#settings-search{width:100%}
+#settings-results{position:absolute;z-index:5;left:14px;right:14px;max-height:220px;overflow:auto;background:#292929;border:1px solid #555;border-radius:5px}
+#settings-results .picker-row{padding:6px 10px}
+#settings-results [aria-selected=true]{background:#414141}
+#settings-import-tools{padding:8px 16px}
+#settings-form h2{margin-bottom:14px}
+#settings-form h3{font-size:var(--paint-font-ui,13px);font-weight:600;margin:18px 0 12px}

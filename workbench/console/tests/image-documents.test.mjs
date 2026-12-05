@@ -650,6 +650,8 @@ test('live requests validate mixed stroke targets, image windows and material pr
  assert.throws(()=>image({operations:Array(17).fill(ink)}),/笔触批次无效/);
  assert.throws(()=>image({window:[3585,0,512]}),/局部预览范围无效/);
  assert.deepEqual(image({brushTile:{layerId:'ink',window:[3584,0,512]}}).imageBrushTile.window,[3584,0,512]);
+ assert.deepEqual(image({brushTile:{layerId:'ink',window:[3840,0,256]}}).imageBrushTile.window,[3840,0,256]);
+ assert.throws(()=>image({brushTile:{layerId:'ink',window:[3841,0,256]}}),/笔刷局部底图范围无效/);
  assert.throws(()=>image({operation:ink,brushTile:{layerId:'ink',window:[0,0,512]}}),/笔刷局部底图范围无效/);
  assert.throws(()=>image({histogram:true}),/图像直方图采样参数无效/);
  const surface={op:'stroke',id:'fill',target:'material',stroke:{}};
@@ -732,6 +734,32 @@ test('paired move snapshot keeps individual native pixels and layer order',async
    expected.push(tile.subarray(1));
  }
  assert.deepEqual(gunzipSync(await livePaint(input)),Buffer.concat(expected));
+});
+
+test('small native brush tiles match a crop of all five full tile planes',async t=>{
+ const paint=defaults();edit(paint,'create');
+ for(const [layerId,x] of [['under',.47],['ink',.52],['over',.56]]){
+   edit(paint,'addLayer',{layerId,kind:'shape',patch:{x,y:.5,scale:1,
+     shape:{kind:'rectangle',width:280,height:190,fill:'#438caf',stroke:null,strokeWidth:0,cornerRadius:0}}});
+ }
+ edit(paint,'createMask',{layerId:'ink',rect:[.49,.47,.55,.53],reveal:true});
+ edit(paint,'updateLayer',{layerId:'ink',patch:{maskFeather:8}});
+ const doc={id:'brush-tile-sizes',revision:1,paint};
+ const read=async window=>gunzipSync(await livePaint(imageDocumentInput(doc,{documentId:'doc',revision:1,
+   brushTile:{layerId:'ink',window}})));
+ t.after(stopLivePaint);
+ const full=await read([1792,1792,512]),small=await read([1920,1920,256]);
+ assert.equal(full.readUInt32LE(0),15);assert.equal(small.readUInt32LE(0),15);
+ let largeOffset=4,smallOffset=4;
+ for(const lanes of [4,4,4,1,1]){
+   const bytes=lanes*4;
+   for(let y=0;y<256;y++){
+     const src=largeOffset+((y+128)*512+128)*bytes,dst=smallOffset+y*256*bytes;
+     assert.deepEqual(small.subarray(dst,dst+256*bytes),full.subarray(src,src+256*bytes));
+   }
+   largeOffset+=512*512*bytes;smallOffset+=256*256*bytes;
+ }
+ assert.equal(largeOffset,full.length);assert.equal(smallOffset,small.length);
 });
 
 test('rectangular move planes keep native mask pixels across tile seams and grid edges',async t=>{

@@ -72,7 +72,13 @@ export function createNativeWorkbench({window,document,status,flush,imageCommand
 export function notifyNativeProject(window,project){
   if(!project?.id)return;
   try{
-    if(window.arachneDesktop)window.arachneDesktop.notifyProject(project.id,project.name||'');
+    if(window.arachneDesktop){
+      if(window.arachneDesktop.openTitleMenu){
+        const title=project.name?project.name+' · Arachne 阿拉克涅':'Arachne 阿拉克涅';
+        if(window.document.title!==title)window.document.title=title;
+      }
+      window.arachneDesktop.notifyProject(project.id,project.name||'');
+    }
     else window.webkit?.messageHandlers?.arachne?.postMessage({type:'project',id:project.id,name:project.name||''});
   }catch{}
 }

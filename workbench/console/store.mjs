@@ -101,6 +101,19 @@ function finishRevision({logWarning,pruneWarning}){
   if(pruneWarning)console.warn('无法清理已移出撤销历史的快照',pruneWarning);
   if(logWarning)console.warn('工程已保存，无法写入操作日志',logWarning);
 }
+const settingsFile=path.join(DATA,'workbench-settings.json');
+let retainedHistory=null;
+function historyLimit(){
+  const file=fs.statSync(settingsFile,{bigint:true,throwIfNoEntry:false});
+  if(!file){retainedHistory=null;return 50;}
+  const version=`${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+  if(retainedHistory?.version===version)return retainedHistory.limit;
+  const profile=callProjectStorage(DATA,'load-settings',null);
+  // Keep existing history when a damaged preference file cannot supply its limit.
+  const limit=profile.error?1000:profile.settings?.preferences.historyLimit??50;
+  retainedHistory={version,limit};
+  return limit;
+}
 export function commit(id,expected,mutator,summary){
   return commitCurrent(read(id),expected,mutator,summary);
 }
@@ -110,7 +123,7 @@ export function commitCurrent(before,expected,mutator,summary){
   if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(structuredClone(before));
   const folder=projectDir(before.id),updated=new Date().toISOString();
-  const saved=commitProjectRevision(folder,expected,next,updated,{summary},usesRecoveryDraft(before));
+  const saved=commitProjectRevision(folder,expected,next,updated,{summary},usesRecoveryDraft(before),historyLimit());
   next.revision=saved.revision;next.updated=updated;
   finishRevision(saved);
   return next;
@@ -124,9 +137,22 @@ export function upgradeProjectImageColors(id){
   replaceJsonFile(draftFile(id),{...doc,source:portableSource(doc.source)});
   return doc;
 }
-export function projectHistory(id,current=read(id)){return listProjectHistory(projectDir(id),current);}
+export function projectHistory(id,current=read(id)){return listProjectHistory(projectDir(id),current,historyLimit());}
+export async function historySnapshotUsage(id){
+  const folder=path.join(projectDir(id),'history-snapshots');
+  let files;
+  try{files=await fs.promises.readdir(folder,{withFileTypes:true});}
+  catch(error){if(error.code==='ENOENT')return {bytes:0};throw error;}
+  let bytes=0;
+  for(const file of files){
+    if(!file.isFile()||!/^[a-f0-9]{64}\.json\.gz$/.test(file.name))continue;
+    try{bytes+=(await fs.promises.stat(path.join(folder,file.name))).size;}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+  }
+  return {bytes};
+}
 export function travel(id,expected,direction,steps=1){
-  const result=moveProjectHistory(projectDir(id),id,expected,direction,steps,new Date().toISOString());
+  const result=moveProjectHistory(projectDir(id),id,expected,direction,steps,new Date().toISOString(),historyLimit());
   finishRevision(result);
   return result.restored;
 }

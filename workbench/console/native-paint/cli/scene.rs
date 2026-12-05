@@ -159,7 +159,7 @@ pub fn create(c: Create) -> Result<Value> {
     }
     let _lock = lock(&c.src.file)?;
     if c.src.file.try_exists()? {
-        return Err("源稿已存在".into());
+        return Err(super::output_exists(&c.src.file).into());
     }
     let s = Scene {
         format: FORMAT.into(),
@@ -412,10 +412,13 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
     if c.output.extension().and_then(|p| p.to_str()) != Some("zip") {
         return Err("工程输出须使用 .zip".into());
     }
-    if c.output.try_exists()?
-        && Some(c.output.canonicalize()?) == file.map(Path::canonicalize).transpose()?
-    {
-        return Err("输出与源稿不能相同".into());
+    if c.output.try_exists()? {
+        if !c.replace {
+            return Err(super::output_exists(&c.output).into());
+        }
+        if Some(c.output.canonicalize()?) == file.map(Path::canonicalize).transpose()? {
+            return Err("输出与源稿不能相同".into());
+        }
     }
     let parent = c
         .output
@@ -465,9 +468,10 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
     let status = Command::new(&tool)
         .arg("pack-workbench-project")
         .arg(cfg)
-        .output()?;
+        .output()
+        .map_err(|e| super::worker_start(tool.as_os_str(), e))?;
     if !status.status.success() {
-        return Err(String::from_utf8_lossy(&status.stderr).into_owned().into());
+        return Err(super::worker_failed(tool.as_os_str(), &status).into());
     }
     let archive = out.join("project.zip");
     super::registered_scene::verify(&tool, &archive, &root, &doc)?;

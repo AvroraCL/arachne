@@ -871,6 +871,11 @@ try{
   await page.getByRole('button',{name:'设置',exact:true}).click();
   const settings=page.locator('#settings-dialog');
   await settings.waitFor();
+  const search=settings.getByRole('combobox',{name:'搜索设置或快捷键'});
+  await search.fill('撤销');await search.press('Enter');
+  const limit=settings.getByRole('spinbutton',{name:'历史记录上限'});
+  assert.equal(await limit.evaluate(input=>input===document.activeElement),true);
+  await settings.getByRole('tab',{name:'界面'}).click();
   await settings.getByRole('button',{name:'界面密度'}).click();
   await page.getByRole('option',{name:'舒适',exact:true}).click();
   await settings.getByRole('button',{name:'保存设置',exact:true}).click();

@@ -16,6 +16,9 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const marqueeMode={object:0,vertex:1,edge:2,face:3};
 const pixelsPerStrip=32768;
+// The gesture's append-only input buffer identifies its snapshots in memory.
+// Replacing the buffer during thinning invalidates the local raster cursor.
+export const brushInputBuffer=Symbol('brushInputBuffer');
 
 function copyTexturePatch(target,texture,x,y,width,height){
   // Copy at most one period on each axis, starting at the patch origin.
@@ -27,9 +30,9 @@ function copyTexturePatch(target,texture,x,y,width,height){
   }
 }
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,move_strip_is_opaque,
   brush_tile_origin,record_uv_brush_input,sample_material_brush_segment,record_material_brush_stamp,thin_uv_brush_history,
-  plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
+  plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,extend_brush_coverage,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   query_model_marquee,build_viewport_polygons,
   transform_viewport_points,transform_viewport_vertices,viewport_vertex_span}){
@@ -280,6 +283,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     for(const [i,plane] of planes.entries())
       geometry.set([...plane.bounds,plane.clear?4:blendMode[plane.blend]??0,Number(Boolean(plane.underlay))],i*6);
     const indices=new Uint32Array(memory.buffer,orderAt,recordCount);
+    let opaque=Boolean(backdrop?.checkOpaque);
     indices.set(foreground);indices.set(ordered,foreground.length);
     for(let i=0;i<restorations.length;i++)indices[blendCount+i]=sources.length+i;
     for(let row=0;row<height;row+=stripRows){
@@ -309,13 +313,15 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         blend_move_stack(spriteAt,patchAt,width,rows,planesAt,foreground.length,ordered.length,arenaAt,pixels,linear,encoded);
       }
       data.set(bytes.subarray(patchAt,patchAt+length),first);
+      if(opaque)opaque=Boolean(move_strip_is_opaque(patchAt,width*rows));
     }
+    return opaque;
   }
   function frontPlane({ink,window:[x,y,width,height=width],blend,underlay}){
     return {bytes:ink,bounds:[x,y,x+width,y+height],stride:width,blend,underlay};
   }
   function band(sprite,patch,x,y,left,top,plane,transfer,backdrop){
-    moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true,backdrop);
+    return moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true,backdrop);
   }
   function stack(sprite,patch,x,y,left,top,front,layers,transfer,backdrop){
     const sources=[],indices=new Map();
@@ -328,7 +334,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     const foreground=front.map(plane=>index(frontPlane(plane)));
     const ordered=layers?.map(index)??[];
-    moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,false,backdrop);
+    return moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,false,backdrop);
   }
   function decodeBrushImage(rgba,isTip,packed=false){
     const compact=isTip&&packed;
@@ -370,13 +376,16 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     brush_tile_origin(spriteAt,x,y,previous?.[0]??x,previous?.[1]??y,grid,side);
     return new Uint32Array(memory.buffer,spriteAt,2);
   }
-  function brush(tile,edits,state,images,transfer,commit=false,clipToTile=false){
+  function brush(tile,edits,state,images,transfer,commit=false,clipToTile=false,progress){
     if(!compose_brush_tile||!rasterize_brush_coverage_v3||!edits.length)return;
-    const grid=4096,stride=512,strokeBytes=88,specBytes=144;
+    if(!extend_brush_coverage||edits.length!==1||commit)progress=null;
+    const grid=4096,stride=tile.side??512,strokeBytes=88,specBytes=144;
     const settingsAt=spriteAt+32,filterAt=settingsAt+32,editsAt=filterAt+16;
     const strokesAt=editsAt+80*edits.length,specsAt=strokesAt+strokeBytes*edits.length;
     const samplesAt=specsAt+specBytes*edits.length;
-    const pointCount=edits.reduce((count,{stroke})=>count+stroke.stamps.length,0);
+    const prefix=progress?.previous;
+    const first=prefix?prefix.count-1:0;
+    const pointCount=edits.reduce((count,{stroke})=>count+stroke.stamps.length,0)-first;
     const amountsAt=samplesAt+32*pointCount;
     buffer(amountsAt,transfer);
     let sampleOffset=0;
@@ -387,16 +396,18 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         shape?.roundness??1,shape?.scatter??0,shape?.grain??0,shape?.seed??0,
         stroke.pressureMode==='size'?1:stroke.pressureMode==='both'?2:0,
         ...(stroke.clip??[0,0,1,1]),stroke.opacity,stroke.value??0]);
-      const count=stroke.stamps.length,pointsAt=samplesAt+32*sampleOffset;
+      const count=stroke.stamps.length-first,pointsAt=samplesAt+32*sampleOffset;
       const flags=(stroke.erase?1:0)|(stroke.preserveAlpha?2:0)|(target==='mask'?4:0)|(shape?.tipAsset?8:0);
       const color=stroke.color?parseInt(stroke.color.slice(1),16):0xffffffff;
       new Uint32Array(memory.buffer,at+128,4).set([count,flags,color,0]);
       const points=new Float64Array(memory.buffer,pointsAt,4*count);
       let split=0;
-      for(const [j,[u,v,pressure=1]] of stroke.stamps.entries()){
+      while(stroke.breaks?.[split]<first)split++;
+      for(let j=first;j<stroke.stamps.length;j++){
+        const [u,v,pressure=1]=stroke.stamps[j];
         const start=j===stroke.breaks?.[split];
         if(start)split++;
-        const at=j*4;
+        const at=(j-first)*4;
         points[at]=u;points[at+1]=v;points[at+2]=pressure;points[at+3]=+start;
       }
       sampleOffset+=count;
@@ -435,8 +446,10 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     });
     end=Math.ceil(end/8)*8;
     if(sources.some(source=>!source))return;
+    const cursorAt=reserve(32);
     const inputAt=reserve(Math.max(...sources.map(source=>source.bytes)));
     scratch(end);
+    const offset=(y-tile.y)*stride+x-tile.x;
     new Float64Array(memory.buffer,settingsAt,4).set([
       state.layer.opacity,state.layer.maskEnabled?(state.layer.maskDensity??1):0,+Boolean(state.inspect),edge]);
     for(const [i,{stroke}] of edits.entries()){
@@ -451,11 +464,25 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         if(cropped)copyTexturePatch(target,texture,x,y,textureWidth,textureHeight);
         else target.set(texture.data);
       }
-      rasterize_brush_coverage_v3(spriteAt,strokesAt+strokeBytes*i,stampStarts[i],stroke.stamps.length,tipAt,tip?.w??0,tip?.h??0,packedTip,
-        textureAt,textureWidth,textureHeight,cropped?x:0,cropped?y:0,amountsAt+i*area*4);
+      const inputs=[spriteAt,strokesAt+strokeBytes*i,stampStarts[i],stroke.stamps.length-first,tipAt,tip?.w??0,tip?.h??0,packedTip,
+        textureAt,textureWidth,textureHeight,cropped?x:0,cropped?y:0,amountsAt+i*area*4];
+      if(!progress){rasterize_brush_coverage_v3(...inputs);continue;}
+      const cursor=new Float64Array(memory.buffer,cursorAt,4);
+      const amounts=new Float32Array(memory.buffer,amountsAt,area);
+      cursor.set(prefix?.cursor??[0,0,0,0]);
+      if(prefix)for(let row=0;row<h;row++){
+        const start=offset+row*stride;
+        amounts.set(prefix.coverage.subarray(start,start+w),row*w);
+      }
+      if(!extend_brush_coverage(...inputs,cursorAt)){
+        progress.previous=null;
+        return brush(tile,edits,state,images,transfer,commit,clipToTile,progress);
+      }
+      const coverage=prefix?.coverage??new Float32Array(stride*stride);
+      for(let row=0;row<h;row++)coverage.set(amounts.subarray(row*w,(row+1)*w),offset+row*stride);
+      progress.next={coverage,cursor:cursor.slice(),count:stroke.stamps.length};
     }
     const packed=locations.map((at,i)=>at?new Float32Array(memory.buffer,at,area*lanes[i]):null);
-    const offset=(y-tile.y)*stride+x-tile.x;
     for(const [i,plane] of packed.entries()){
       if(!plane)continue;
       const step=w*lanes[i];
@@ -492,10 +519,10 @@ export function prepareMoveKernel(){
 }
 
 export function blendOverlayBand(...inputs){
-  composite.band(...inputs);
+  return composite.band(...inputs);
 }
 
-export function blendMoveStack(...inputs){composite.stack(...inputs);}
+export function blendMoveStack(...inputs){return composite.stack(...inputs);}
 export function movePaintedBounds(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds);}
 export function moveHasPaintedPixels(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds,true);}
 export function moveKernelReady(){return Boolean(composite);}

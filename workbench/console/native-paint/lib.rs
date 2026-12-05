@@ -322,7 +322,7 @@ mod glb_scene;
 mod glb_topology;
 mod registered_glb;
 mod release_icon;
-pub use release_icon::write_release_ico;
+pub use release_icon::{write_desktop_ico,write_release_ico};
 pub use registered_glb::registered_uv_matches;
 pub use glb_topology::write_registered_topology;
 mod uv_gutter;

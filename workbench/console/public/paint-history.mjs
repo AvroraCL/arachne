@@ -1,55 +1,89 @@
-export function setupPaintHistory({trigger,read,load,restore,canEdit=()=>true}){
-  const dialog=document.createElement('dialog');dialog.id='history-dialog';dialog.setAttribute('aria-label','历史记录');
-  const header=document.createElement('header'),title=document.createElement('h2'),close=document.createElement('button');title.textContent='历史记录';close.textContent='×';close.type='button';close.setAttribute('aria-label','关闭历史记录');header.append(title,close);
-  const info=document.createElement('p');info.className='history-info';
-  const help=document.createElement('p');help.className='history-help';help.textContent='撤销包含所选记录及之后的操作；重做执行到所选记录。';
-  const columns=document.createElement('div');columns.className='history-columns';
-  const error=document.createElement('output');error.id='history-error';error.setAttribute('role','alert');
-  dialog.append(header,info,help,columns,error);document.body.append(dialog);
-  let snapshot=null,project=null,token=0,writing=false;
+// A history entry names the operation that produced a state. Undoing that
+// operation would land one state earlier than the row the user selected.
+function timeline({undo,redo}){
+  return [
+    {label:'最早可用状态',offset:-undo.length},
+    ...[...undo].reverse().map(entry=>({...entry,offset:1-entry.steps})),
+    ...redo.map(entry=>({...entry,offset:entry.steps}))
+  ];
+}
+
+export function setupPaintHistory({anchor,trigger,panel,read,load,restore,canEdit=()=>true}){
+  const list=panel.querySelector('.history-states'),error=panel.querySelector('#history-error');
+  const isOpen=()=>panel.matches(':popover-open');
+  let project=null,snapshot=null,request=0,writing=false;
+  function position(){
+    const rect=anchor.getBoundingClientRect();
+    panel.style.right=Math.max(6,innerWidth-rect.right)+'px';
+    panel.style.top=rect.bottom+4+'px';
+    panel.style.maxHeight=Math.max(0,innerHeight-rect.bottom-12)+'px';
+  }
   function controls(){
-    const available=!writing&&canEdit()&&snapshot?.revision===read()?.revision&&project===read()?.id;
-    for(const button of columns.querySelectorAll('button'))button.disabled=!available;
+    const disabled=writing||!canEdit()||snapshot?.revision!==read()?.revision;
+    for(const row of list.querySelectorAll('button'))row.disabled=disabled;
   }
-  function render(){
-    info.textContent=`可撤销 ${snapshot.undoCount} 步 · 可重做 ${snapshot.redoCount} 步`;
-    columns.replaceChildren(...['undo','redo'].map(direction=>{
-      const section=document.createElement('section'),heading=document.createElement('h3'),list=document.createElement('ol');heading.textContent=direction==='undo'?'撤销':'重做';
-      for(const item of snapshot[direction]){
-        const row=document.createElement('li'),button=document.createElement('button'),label=document.createElement('strong'),detail=document.createElement('span'),steps=document.createElement('small');
-        const action=direction==='undo'?'撤销':'重做';button.type='button';button.dataset.direction=direction;button.dataset.steps=String(item.steps);button.setAttribute('aria-label',`${action} ${item.steps} 步：${item.label}`);
-        label.textContent=item.label;detail.textContent=item.detail;steps.textContent=`${action} ${item.steps} 步`;button.append(label,detail,steps);row.append(button);list.append(row);
-        const origin={id:project,revision:snapshot.revision};
-        button.onclick=async()=>{
-          if(writing||!canEdit())return;
-          if(read()?.id!==origin.id||read()?.revision!==origin.revision){error.textContent='历史记录已变化，请重新选择';void refresh(true);return;}
-          writing=true;error.textContent='';controls();
-          try{const ok=await restore(direction,item.steps,origin);if(ok===true)dialog.close();else{if(!error.textContent)error.textContent='请先结束当前操作，再恢复历史';await refresh(true);}}
-          catch(failure){error.textContent=failure.message;await refresh(true);}
-          finally{writing=false;controls();}
-        };
-      }
-      if(!snapshot[direction].length){const empty=document.createElement('p');empty.className='history-empty';empty.textContent=direction==='undo'?'还没有可撤销的操作':'没有待重做的操作';section.append(heading,empty);}
-      else section.append(heading,list);
-      return section;
-    }));controls();
+  async function select(offset,origin){
+    if(writing||!canEdit()||origin.id!==read()?.id)return;
+    if(origin.revision!==read()?.revision){await refresh();return;}
+    if(!offset){panel.hidePopover();return;}
+    writing=true;error.textContent='';controls();
+    try{
+      const ok=await restore(offset<0?'undo':'redo',Math.abs(offset),origin);
+      if(!isOpen()||project!==origin.id)return;
+      if(ok){panel.hidePopover();return;}
+      if(!error.textContent)error.textContent='请先结束当前操作，再切换历史状态';
+    }catch(failure){error.textContent=failure.message;}
+    finally{writing=false;}
+    if(isOpen()&&project===origin.id)await refresh();
   }
-  async function refresh(keepError=false){
-    const id=read()?.id;if(!id)return;
-    const request=++token;if(!keepError)error.textContent='';info.textContent='正在读取历史…';
-    try{const next=await load(id);if(request!==token||!dialog.open||id!==read()?.id)return;snapshot=next;project=id;render();}
-    catch(failure){if(request===token){error.textContent=failure.message;info.textContent='历史记录暂时不可用';}}
+  async function refresh(){
+    const token=++request,id=project,revision=read()?.revision;
+    snapshot=null;list.textContent='正在读取历史…';
+    try{
+      const next=await load(id);
+      if(token!==request||!isOpen()||id!==read()?.id)return;
+      if(revision!==read().revision&&next.revision!==read().revision)return refresh();
+      snapshot=next;
+      const origin={id,revision:next.revision};
+      list.replaceChildren(...timeline(next).map(({label,detail,offset})=>{
+        const row=document.createElement('button'),name=document.createElement('span');
+        row.type='button';row.dataset.direction=offset<0?'undo':offset>0?'redo':'current';
+        row.dataset.steps=String(Math.abs(offset));
+        if(!offset)row.setAttribute('aria-current','step');
+        name.textContent=label;row.append(name);
+        const description=detail?.split(' · ').filter(part=>!/^\d+ 个图层$/.test(part)).join(' · ');
+        if(description){const note=document.createElement('small');note.textContent=description;row.append(note);row.title=label+' · '+description;}
+        row.onclick=()=>void select(offset,origin);
+        return row;
+      }));
+      controls();
+      const current=list.querySelector('[aria-current]');
+      current.focus({preventScroll:true});
+      current.scrollIntoView({block:'nearest'});
+    }catch(failure){
+      if(token===request&&isOpen()){list.replaceChildren();error.textContent=failure.message;}
+    }
   }
-  trigger.onclick=()=>{
-    if(!read()||!canEdit()||document.querySelector('dialog[open]'))return;
-    document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
-    project=read().id;snapshot=null;columns.replaceChildren();dialog.showModal();void refresh();
-  };
-  close.onclick=()=>dialog.close();dialog.addEventListener('cancel',event=>{if(writing)event.preventDefault();});
-  dialog.addEventListener('close',()=>{token++;trigger.closest('details')?.querySelector('summary')?.focus();});
-  return {isOpen:()=>dialog.open,sync(){
-    trigger.disabled=!read()||!canEdit();if(!dialog.open||writing)return;
-    if(project!==read()?.id){dialog.close();return;}
+  trigger.onclick=()=>{document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);anchor.click();};
+  panel.addEventListener('beforetoggle',event=>{
+    request++;
+    if(event.newState==='closed'){snapshot=null;return;}
+    if(!read()||!canEdit()||writing||document.querySelector('dialog[open]')){event.preventDefault();return;}
+    project=read().id;error.textContent='';position();void refresh();
+  });
+  window.addEventListener('resize',()=>{if(isOpen())position();});
+  panel.addEventListener('keydown',event=>{
+    const rows=[...list.querySelectorAll('button:enabled')],index=rows.indexOf(document.activeElement);
+    if(!rows.length||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+    event.preventDefault();event.stopPropagation();
+    const target={Home:0,End:rows.length-1,ArrowDown:Math.min(index+1,rows.length-1),ArrowUp:Math.max(0,index-1)};
+    rows[target[event.key]].focus();
+  });
+  return {isOpen,sync(){
+    trigger.disabled=anchor.disabled=!read()||!canEdit();
+    if(!isOpen())return;
+    if(project!==read()?.id){panel.hidePopover();return;}
+    if(writing)return;
     if(snapshot&&snapshot.revision!==read()?.revision)void refresh();else controls();
   }};
 }

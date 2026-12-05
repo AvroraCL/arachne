@@ -40,6 +40,8 @@ pub(crate) struct Config {
     #[serde(default)]
     pub(crate) material_forks: Vec<MaterialFork>,
     pub(crate) previous_model: Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) authored_topology: bool,
     pub(crate) retention: Option<Retention>,
     pub(crate) target_material: Option<String>,
     texture_import: Option<TextureImport>,
@@ -271,6 +273,27 @@ fn verify_update(config: &Config, model: &RegisteredGlb<'_>, metadata: &SceneMet
 fn verify_replacement(
     config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str,
 ) -> Result<()> {
+    if !config.authored_topology {
+        verify_layout(config, previous, model, metadata, uv)?;
+    }
+    for (name, material) in metadata.names.iter().zip(&metadata.materials) {
+        if config.transmission_materials.contains(name)
+            && !field::<Object>(material, "extensions")?.unwrap_or_default().contains_key("KHR_materials_transmission")
+        {
+            return Err(format!("「{name}」已调整透射，请保留源材质的透射通道或先恢复材质参数").into());
+        }
+        if config.marked_materials.contains(name)
+            && field::<Object>(material, "pbrMetallicRoughness")?.unwrap_or_default().contains_key("baseColorTexture")
+        {
+            return Err(format!("「{name}」已使用附属材质标记，请保留纯色底材或先移除标记").into());
+        }
+    }
+    Ok(())
+}
+
+fn verify_layout(
+    config: &Config, previous: &RegisteredGlb<'_>, model: &RegisteredGlb<'_>, metadata: &SceneMetadata, uv: &str,
+) -> Result<()> {
     let old_doc: Object = serde_json::from_slice(previous.metadata)?;
     let names: Vec<Object> = field(&old_doc, "nodes")?.ok_or(LAYOUT_CHANGED)?;
     if previous.plan.nodes.len() != model.plan.nodes.len()
@@ -299,18 +322,6 @@ fn verify_replacement(
     }
     if previous.uv_digest()? != uv {
         return Err("三角形索引或原 UV 已改变。请保留拓扑与 UV 后再更新，或另建工程".into());
-    }
-    for (name, material) in metadata.names.iter().zip(&metadata.materials) {
-        if config.transmission_materials.contains(name)
-            && !field::<Object>(material, "extensions")?.unwrap_or_default().contains_key("KHR_materials_transmission")
-        {
-            return Err(format!("「{name}」已调整透射，请保留源材质的透射通道或先恢复材质参数").into());
-        }
-        if config.marked_materials.contains(name)
-            && field::<Object>(material, "pbrMetallicRoughness")?.unwrap_or_default().contains_key("baseColorTexture")
-        {
-            return Err(format!("「{name}」已使用附属材质标记，请保留纯色底材或先移除标记").into());
-        }
     }
     if !config.position_replay.is_empty() {
         let (mut a, mut b) = (Replay::new(previous)?, Replay::new(model)?);

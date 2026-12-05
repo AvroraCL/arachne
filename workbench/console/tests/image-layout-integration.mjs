@@ -382,9 +382,17 @@ image.save(sys.stdout.buffer,format='PNG')
   if(process.argv.includes('--move-feedback')){
     const stage=editor.locator('.document-image-stage');
     const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
-    await select('logo').click();
     await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();
     await ready();
+    async function screenPixel(x,y){
+      const shot=await page.screenshot({clip:{x:Math.floor(x),y:Math.floor(y),width:1,height:1}});
+      return page.evaluate(async data=>{
+        const bitmap=await createImageBitmap(await (await fetch('data:image/png;base64,'+data)).blob());
+        const ctx=new OffscreenCanvas(1,1).getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+        return [...ctx.getImageData(0,0,1,1).data];
+      },shot.toString('base64'));
+    }
+    await select('logo').click();
     for(let n=0;n<4;n++){
       const rect=await canvas.boundingBox();
       const at=(u,v)=>[rect.x+u*rect.width,rect.y+v*rect.height];
@@ -397,19 +405,16 @@ image.save(sys.stdout.buffer,format='PNG')
           window.moveTime=new Promise(resolve=>{
             document.addEventListener('pointermove',()=>{
               const start=performance.now();
-              let write;
-              const put=ctx.putImageData;
-              ctx.putImageData=function(...args){
-                const result=put.apply(this,args);
-                write=performance.now()-start;
-                return result;
-              };
               function see(){
                 const frame=performance.now();
-                const [r,,b,a]=ctx.getImageData(Math.floor(u*c.width),Math.floor(v*c.height),1,1).data;
+                const surface=c.parentNode.querySelector('.document-move-plane canvas');
+                const rect=surface?.getBoundingClientRect();
+                const cached=rect&&x>=rect.left&&x<rect.right&&y>=rect.top&&y<rect.bottom;
+                const [r,,b,a]=cached?surface.getContext('2d').getImageData(
+                  Math.floor((x-rect.left)*surface.width/rect.width),Math.floor((y-rect.top)*surface.height/rect.height),1,1).data:
+                  ctx.getImageData(Math.floor(u*c.width),Math.floor(v*c.height),1,1).data;
                 if(b>160&&r<110&&a>180){
-                  ctx.putImageData=put;
-                  resolve({write,observed:performance.now()-start,readback:performance.now()-frame});
+                  resolve({cached:Boolean(cached),observed:performance.now()-start,readback:performance.now()-frame});
                 }
                 else requestAnimationFrame(see);
               }
@@ -425,6 +430,11 @@ image.save(sys.stdout.buffer,format='PNG')
           throw Error('拖动后没有读到标记像素 '+JSON.stringify({errors,diagnostic}));
         }
         motion.push(elapsed);
+        assert.ok(elapsed.cached,'moving the isolated logo reuses its prepared canvas surface');
+        if(n===0&&motion.length===4){
+          const pixel=await screenPixel(...b);
+          assert.ok(pixel[2]>160&&pixel[0]<110,'the blue logo is visible in the composited browser screenshot: '+pixel);
+        }
       }
       await stage.evaluate((el,revision)=>{
         window.moveReady=new Promise(resolve=>{
@@ -441,6 +451,7 @@ image.save(sys.stdout.buffer,format='PNG')
       },doc.revision+1);
       const released=performance.now();await page.mouse.up();
       await waitRevision('移动标志');await ready();
+      assert.equal(await stage.locator('.document-move-plane').count(),0);
       console.log('MOVE',n,JSON.stringify({motion,ready:performance.now()-released,canvasReady:await page.evaluate(()=>window.moveReady)}));
       assert.ok(Math.abs(layer('logo').x-.42)<.005);
       const colors=await sampleArtwork([[.42,.35],[.23,.30]]);
@@ -461,13 +472,23 @@ image.save(sys.stdout.buffer,format='PNG')
       await ready();await (await prepared).finished();
       await page.route('**/image-live',r=>r.request().postDataJSON().operation?.action==='layoutLayers'?r.abort():r.continue());
       const rect=await canvas.boundingBox(),at=(u,v)=>[rect.x+u*rect.width,rect.y+v*rect.height];
-      const pixel=(u,v)=>canvas.evaluate((c,[u,v])=>[...c.getContext('2d').getImageData(Math.floor(u*c.width),Math.floor(v*c.height),1,1).data],[u,v]);
+      const pixel=(u,v)=>canvas.evaluate((c,[u,v])=>{
+        const base=c.getBoundingClientRect(),x=base.left+u*base.width,y=base.top+v*base.height;
+        const tile=c.parentNode.querySelector('.document-move-plane canvas'),box=tile?.getBoundingClientRect();
+        if(box&&x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom)
+          return [...tile.getContext('2d').getImageData(Math.floor((x-box.left)*tile.width/box.width),Math.floor((y-box.top)*tile.height/box.height),1,1).data];
+        return [...c.getContext('2d').getImageData(Math.floor(u*c.width),Math.floor(v*c.height),1,1).data];
+      },[u,v]);
       const start=await pixel(.42,.35),background=await pixel(.27,.35);
       assert.notDeepEqual(start,background);
       await page.mouse.move(...at(.42,.35));await page.mouse.down();await page.mouse.move(...at(.27,.35));
+      assert.equal(await stage.locator('.document-move-plane canvas').count(),1,'opaque composite is presented in a bounded surface');
       assert.deepEqual(await pixel(.27,.35),start);
+      const shown=await screenPixel(...at(.27,.35));
+      assert.ok(shown.every((value,i)=>Math.abs(value-start[i])<=1),'on-screen blend matches the reference pixel');
       assert.deepEqual(await pixel(.42,.35),background);
       await page.keyboard.press('Escape');await page.mouse.up();
+      assert.equal(await stage.locator('.document-move-plane').count(),0);
       assert.deepEqual(await pixel(.27,.35),background);
       assert.deepEqual(await pixel(.42,.35),start);
       console.log('PASS translucent move over colored background and immediate cancel with worker drafts unavailable');
@@ -789,6 +810,7 @@ assert np.count_nonzero((p[:,:,2]>180)&(p[:,:,1]<135)&(p[:,:,3]>250))>10000
     await stage.focus();
     await page.keyboard.press('Enter');
     await waitRevision('确认图层变形');
+    await editor.locator('.document-image-stage[data-preview-revision="'+doc.revision+'"]').waitFor();
   }
   async function exportWarp(name){
     const response=await fetch(origin+paint+'/image-export',{method:'POST',headers,
@@ -872,6 +894,7 @@ assert second[y-2:y+3,x-2:x+3].all() and not first[y,x],(x,y,b)
   await select('logo').click();
   await editor.getByRole('button',{name:'矩形选区',exact:true}).click();
   await drag([.25,.22],[.36,.44]);
+  await stage.locator('.area-selection-overlay').waitFor();
   await panel.getByRole('button',{name:'添加蒙版',exact:true}).click();
   await waitRevision('从选区创建蒙版');
   const properties=page.locator('.editor-area[data-editor=imageProperties]').first();
@@ -972,6 +995,7 @@ with Image.open(sys.argv[1]) as before, Image.open(sys.argv[2]) as after:
   await panel.getByRole('button',{name:'添加蒙版',exact:true}).click();
   await waitRevision('重开后复用命名选区');
   assert.deepEqual(layer('strip').maskStrokes[0].rect,regions[0].rect);
+  await row('strip').locator('.document-layer-mask[aria-pressed=true]').waitFor();
   await editor.getByRole('button',{name:'矩形选区',exact:true}).click();
   await openSelections();
   await savedSelections.getByRole('button',{name:'删除选区 编号留白',exact:true}).click();

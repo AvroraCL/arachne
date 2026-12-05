@@ -10,26 +10,21 @@ use std::{
     process::{Command, Stdio},
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-fn io_error(e: arachne_paint::material_command::Error) -> String {
-    e.message
-}
 
 fn pipe_bytes(mut cmd: Command, input: &Value) -> Result<Vec<u8>> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(|e| super::worker_start(cmd.get_program(), e))?;
     let mut stdin = child.stdin.take().unwrap();
     let payload = serde_json::to_vec(input)?;
     let write = std::thread::spawn(move || stdin.write_all(&payload));
     let out = child.wait_with_output()?;
     let written = write.join().map_err(|_| "命令输入失败")?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr)
-            .trim()
-            .to_owned()
-            .into());
+        return Err(super::worker_failed(cmd.get_program(), &out).into());
     }
     written?;
     Ok(out.stdout)
@@ -54,7 +49,7 @@ pub(super) fn tools_directory() -> Result<PathBuf> {
 }
 
 fn offline_command(data: &Path) -> Result<Command> {
-    let ws = workspace().map_err(io_error)?;
+    let ws = workspace()?;
     let resources = ws.parent().ok_or("找不到工作台目录")?;
     let bundled = if cfg!(windows) {
         resources.with_file_name("Arachne.exe")
@@ -69,12 +64,23 @@ fn offline_command(data: &Path) -> Result<Command> {
             .unwrap_or_else(|| "node".into())
     };
     let tool_dir = tools_directory()?;
+    // Keep an explicitly relative runtime path relative to the caller, even
+    // though the worker below starts inside the console directory.
+    let node = if cfg!(windows) && node.is_relative() && node.components().count() > 1 {
+        std::path::absolute(node)?
+    } else {
+        node
+    };
     let mut cmd = Command::new(node);
     if cfg!(windows) {
-        cmd.env("ELECTRON_RUN_AS_NODE", "1");
+        // Node's entry-point resolver can reject Windows verbatim paths.
+        cmd.env("ELECTRON_RUN_AS_NODE", "1")
+            .current_dir(ws.join("workbench/console"))
+            .arg("cli-project-offline.mjs");
+    } else {
+        cmd.arg(ws.join("workbench/console/cli-project-offline.mjs"));
     }
-    cmd.arg(ws.join("workbench/console/cli-project-offline.mjs"))
-        .env("ARACHNE_DATA_DIR", data)
+    cmd.env("ARACHNE_DATA_DIR", data)
         .env("ARACHNE_ALLOW_EXTERNAL_DATA", "1")
         .env(
             "ARACHNE_PAINT_KERNEL",
@@ -93,7 +99,7 @@ fn offline(data: &Path, input: &Value) -> Result<Value> {
 }
 
 pub fn paint_command(id: &str, data: &Path, body: Value) -> Result<Value> {
-    match access(data).map_err(io_error)? {
+    match access(data)? {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
             &format!("/api/projects/{id}/paint/commands"),
             body.as_object().unwrap().clone(),
@@ -102,14 +108,25 @@ pub fn paint_command(id: &str, data: &Path, body: Value) -> Result<Value> {
     }
 }
 
+pub fn mesh_edit(project: Option<&str>, configured: Option<PathBuf>, input: Value) -> Result<Value> {
+    let fields = input.as_object().ok_or("网格操作请求必须是 JSON 对象")?;
+    let (data, id) = location(project, configured, false)?;
+    let data = data.canonicalize()?;
+    match access(&data)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/paint/mesh-edit"), fields.clone()),
+        Access::Offline(_guard) => offline(&data, &json!({"id":id,"meshEdit":input})),
+    }
+}
+
 pub fn checkpoint(
     project: Option<&str>,
     configured: Option<PathBuf>,
     revision: u64,
 ) -> Result<Value> {
-    let (data, id) = location(project, configured, false).map_err(io_error)?;
+    let (data, id) = location(project, configured, false)?;
     let data = data.canonicalize()?;
-    match access(&data).map_err(io_error)? {
+    match access(&data)? {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
             &format!("/api/projects/{id}/paint/save-checkpoint"),
             json!({"revision":revision}).as_object().unwrap().clone(),
@@ -119,7 +136,7 @@ pub fn checkpoint(
 }
 
 pub fn preview_bytes(id: &str, data: &Path, body: Value) -> Result<Vec<u8>> {
-    match access(data).map_err(io_error)? {
+    match access(data)? {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post_preview(id, &body),
         Access::Offline(_guard) => {
             pipe_bytes(offline_command(data)?, &json!({"id":id,"preview":body}))
@@ -129,10 +146,10 @@ pub fn preview_bytes(id: &str, data: &Path, body: Value) -> Result<Vec<u8>> {
 
 pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
     let input = archive.canonicalize()?;
-    let (data, _) = location(None, configured, true).map_err(io_error)?;
+    let (data, _) = location(None, configured, true)?;
     fs::create_dir_all(data.join("projects"))?;
     let data = data.canonicalize()?;
-    let owner = access(&data).map_err(io_error)?;
+    let owner = access(&data)?;
     let doc = match &owner {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.upload_zip(&input)?,
         Access::Offline(_) => offline(&data, &json!({"archive":input}))?,
@@ -140,9 +157,9 @@ pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
     Ok(json!({"opened":true,"project":doc["id"],"name":doc["name"],"revision":doc["revision"]}))
 }
 pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) -> Result<Value> {
-    let (data, id) = location(project, configured, false).map_err(io_error)?;
+    let (data, id) = location(project, configured, false)?;
     let data = data.canonicalize()?;
-    match access(&data).map_err(io_error)? {
+    match access(&data)? {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
             &format!("/api/projects/{id}/part-edit"),
             request.as_object().unwrap().clone(),
@@ -151,15 +168,14 @@ pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) 
     }
 }
 pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(Value, PathBuf)> {
-    let (data, id) = location(project, configured, false).map_err(io_error)?;
+    let (data, id) = location(project, configured, false)?;
     let data = data.canonicalize()?;
-    let doc = match access(&data).map_err(io_error)? {
+    let doc = match access(&data)? {
         Access::Desktop(lock) => {
             Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}"), None)?
         }
         Access::Offline(_guard) => {
-            let layout =
-                arachne_project_transaction::workspace_layout(&workspace().map_err(io_error)?)?;
+            let layout = arachne_project_transaction::workspace_layout(&workspace()?)?;
             let raw = arachne_project_transaction::open_registered_project(
                 &data.join("projects"),
                 &id,
@@ -179,7 +195,7 @@ pub fn verify(tool: &Path, archive: &Path, root: &Path, doc: &Value) -> Result<(
         .arg(archive)
         .arg(root.join("verify"))
         .arg(projects);
-    let layout = arachne_project_transaction::workspace_layout(&workspace().map_err(io_error)?)?;
+    let layout = arachne_project_transaction::workspace_layout(&workspace()?)?;
     let checked = piped(cmd, &json!({"layout":layout,"preferred":[]}))?;
     let m = &checked["manifest"];
     let sha = doc["source"]["reviewSource"]

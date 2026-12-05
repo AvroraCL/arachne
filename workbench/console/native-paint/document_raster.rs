@@ -479,7 +479,8 @@ pub(crate) fn render_document_strip(
 pub(crate) fn render_brush_preview(
     input: &DocumentInput, layer_id: &str, [x, y, side]: [usize; 3],
 ) -> Result<Vec<u8>> {
-    if side != 512 || x > EDITING_SIDE - side || y > EDITING_SIDE - side {
+    if !crate::brush_tile_wire::BRUSH_TILE_SIDES.contains(&(side as u64))
+        || x > EDITING_SIDE - side || y > EDITING_SIDE - side {
         return Err("笔刷局部底图范围无效".into());
     }
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);

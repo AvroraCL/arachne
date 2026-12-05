@@ -16,7 +16,17 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 
-const LIMIT: usize = 50;
+const MIN_LIMIT: usize = 5;
+const MAX_LIMIT: usize = 1000;
+fn default_limit() -> usize { 50 }
+fn read_limit<'de, D: Deserializer<'de>>(input: D) -> Result<usize, D::Error> {
+    let limit = usize::deserialize(input)?;
+    if (MIN_LIMIT..=MAX_LIMIT).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(serde::de::Error::custom("invalid history limit"))
+    }
+}
 const SNAPSHOTS: &str = "history-snapshots";
 
 #[derive(Deserialize, Serialize)]
@@ -66,6 +76,8 @@ struct Options {
     adjustments: Adjustments,
     #[serde(default)]
     draft: bool,
+    #[serde(default = "default_limit", deserialize_with = "read_limit")]
+    limit: usize,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -104,7 +116,7 @@ fn read_index(input: &[u8]) -> Option<History<'_>> {
         if undo.is_empty() && redo.is_empty() {
             let index: Index = serde_json::from_str(fields.get("snapshots")?.get()).ok()?;
             if [&index.undo, &index.redo].iter().any(|stack| {
-                stack.len() > LIMIT || stack.iter().any(|entry| !valid_hash(&entry.hash))
+                stack.len() > MAX_LIMIT || stack.iter().any(|entry| !valid_hash(&entry.hash))
             }) {
                 return None;
             }
@@ -126,8 +138,34 @@ fn read_index_file() -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn trim(stack: &mut Vec<Entry>) {
-    stack.drain(..stack.len().saturating_sub(LIMIT));
+fn trim<T>(stack: &mut Vec<T>, limit: usize) {
+    stack.drain(..stack.len().saturating_sub(limit));
+}
+
+// Prefer the nearest undo states; keep the nearest redo states in the remaining space.
+fn limit_history(history: &mut History<'_>, limit: usize) -> bool {
+    fn limit_stacks<T>(undo: &mut Vec<T>, redo: &mut Vec<T>, limit: usize) -> bool {
+        if undo.len() + redo.len() <= limit { return false; }
+        trim(undo, limit);
+        trim(redo, limit - undo.len());
+        true
+    }
+    match history {
+        History::Indexed(index) => limit_stacks(&mut index.undo, &mut index.redo, limit),
+        History::Legacy(index) => limit_stacks(&mut index.undo, &mut index.redo, limit),
+    }
+}
+
+#[derive(Serialize)]
+struct StoredIndex<'a> {
+    version: u8,
+    undo: [(); 0],
+    redo: [(); 0],
+    snapshots: &'a Index,
+}
+
+fn stored_index(index: &Index) -> Option<Vec<u8>> {
+    serde_json::to_vec(&StoredIndex { version: 2, undo: [], redo: [], snapshots: index }).ok()
 }
 
 fn document_id(document: &Document<'_>) -> Option<String> {
@@ -160,7 +198,7 @@ fn migrate(history: History<'_>, current: &RawValue, options: &Options) -> Optio
     };
     let id = document_id(&serde_json::from_str(current.get()).ok()?)?;
     let stack = |states: &[&RawValue], reverse| -> Option<Vec<Entry>> {
-        let states = &states[states.len().saturating_sub(LIMIT)..];
+        let states = &states[states.len().saturating_sub(options.limit)..];
         states
             .iter()
             .enumerate()
@@ -197,7 +235,7 @@ fn append_index(
 ) -> Option<Index> {
     let mut index = migrate(history, before, options)?;
     index.undo.push(entry(before, after, options, false)?);
-    trim(&mut index.undo);
+    trim(&mut index.undo, options.limit);
     index.redo.clear();
     Some(index)
 }
@@ -240,7 +278,7 @@ fn legacy_changes(
     states
         .iter()
         .rev()
-        .take(LIMIT)
+        .take(MAX_LIMIT)
         .scan(current, |neighbor, &state| {
             let (before, after) = if undo {
                 (state, *neighbor)
@@ -253,7 +291,19 @@ fn legacy_changes(
         .collect()
 }
 
-fn listing(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+fn listing(mut history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+    if let Ok(limit) = serde_json::from_slice::<usize>(bytes) {
+        if !(MIN_LIMIT..=MAX_LIMIT).contains(&limit) { return None; }
+        if limit_history(&mut history, limit) {
+            let record = match &history {
+                History::Indexed(index) => stored_index(index)?,
+                History::Legacy(index) => serde_json::to_vec(&json!({"undo":index.undo,"redo":index.redo})).ok()?,
+            };
+            crate::transaction::replace_staged_file("history.json", &record).ok()?;
+            if let History::Indexed(index) = &history { prune_index(index).ok()?; }
+        }
+        if matches!(history, History::Legacy(_)) { return Some(b"null".to_vec()); }
+    }
     let legacy = match history {
         History::Indexed(index) => {
             return serde_json::to_vec(&Listing {
@@ -356,13 +406,6 @@ fn publish_revision(
         #[serde(skip_serializing_if = "Option::is_none")]
         restored: Option<Document<'a>>,
     }
-    #[derive(Serialize)]
-    struct Stored<'a> {
-        version: u8,
-        undo: [(); 0],
-        redo: [(); 0],
-        snapshots: &'a Index,
-    }
     let revision = revision(&document)?;
     let time: &str = serde_json::from_str(document.get("updated").copied()?.get()).ok()?;
     let source = match layout.map_raw_source(document.get("source")?, true) {
@@ -374,13 +417,7 @@ fn publish_revision(
     let mut project = serde_json::to_vec_pretty(&document).ok()?;
     project.push(b'\n');
     document.insert("source".into(), resolved);
-    let mut history = serde_json::to_vec(&Stored {
-        version: 2,
-        undo: [],
-        redo: [],
-        snapshots: index,
-    })
-    .ok()?;
+    let mut history = stored_index(index)?;
     history.push(b'\n');
     match save(&history, &project, draft) {
         Ok(_) => {}
@@ -594,7 +631,7 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn restore_with(
-    history: History<'_>,
+    mut history: History<'_>,
     current: &RawValue,
     options: &Options,
     direction: &RawValue,
@@ -604,9 +641,10 @@ fn restore_with(
 ) -> Option<Vec<u8>> {
     let direction = serde_json::from_str::<Direction>(direction.get());
     let steps = serde_json::from_str::<usize>(steps.get());
-    let (Ok(direction), Ok(steps @ 1..=LIMIT)) = (direction, steps) else {
-        return history_error("历史操作需要 1–50 个完整步骤");
+    let (Ok(direction), Ok(steps @ 1..=MAX_LIMIT)) = (direction, steps) else {
+        return history_error("历史操作需要 1–1000 个完整步骤");
     };
+    limit_history(&mut history, options.limit);
     let (undo, redo) = match &history {
         History::Indexed(index) => (index.undo.len(), index.redo.len()),
         History::Legacy(index) => (index.undo.len(), index.redo.len()),
@@ -621,7 +659,7 @@ fn restore_with(
     if steps > count {
         return history_error(format!("当前只能{label} {count} 步"));
     }
-    let start = count.min(LIMIT).checked_sub(steps)?;
+    let start = count.checked_sub(steps)?;
     let mut index = migrate(history, current, options)?;
     let (from, to) = match direction {
         Direction::Undo => (&mut index.undo, &mut index.redo),
@@ -657,7 +695,6 @@ fn restore_with(
         std::mem::swap(&mut entry.hash, &mut hash);
         to.push(entry);
     }
-    trim(to);
     finish(restored, index, direction, steps)
 }
 

@@ -214,6 +214,8 @@ npm start
 
 安装 Node.js 24、Rust 1.89 或更新版本的 MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。
 
+构建 FreeType 和 libpng 需要能解开 `.tar.xz` 的 tar。如果 Windows 自带的 tar 报缺少 xz 或解包卡住，可安装 XZ Utils 并重新打开 PowerShell，然后设置 `$env:ARACHNE_TAR = 'C:\Program Files\Git\usr\bin\tar.exe'`，路径按 Git for Windows 的实际安装位置调整。
+
 在仓库根目录打开 PowerShell：
 
 ```powershell

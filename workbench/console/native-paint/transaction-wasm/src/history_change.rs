@@ -610,13 +610,9 @@ pub(super) fn describe(
     }
     labels.truncate(3);
     let detail = if changes.is_empty() {
-        let layers = right
-            .iter()
-            .filter(|layer| token(layer, "kind") != "\"group\"")
-            .count();
         let model = fields(after.get("modeling"))?;
         let steps = array(model.get("steps"))?.len();
-        let mut parts = vec![format!("{layers} 个图层")];
+        let mut parts = Vec::new();
         for (count, label) in [
             (strokes + mask_strokes, "条绘制记录"),
             (steps, "项模型编辑"),

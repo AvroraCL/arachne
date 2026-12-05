@@ -98,10 +98,11 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
 }
 
 pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> Result<Value> {
-    if args.output.extension().and_then(|ext| ext.to_str()) != Some("png")
-        || args.output.try_exists()?
-    {
-        return Err("请使用尚不存在的 .png 输出文件".into());
+    if args.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
+        return Err(super::Error::new("usage", "预览输出须使用 .png").into());
+    }
+    if args.output.try_exists()? {
+        return Err(super::output_exists(&args.output).into());
     }
     let (doc, data) = registered_scene::snapshot(project, data)?;
     let id = doc["id"].as_str().ok_or("缺少工程 ID")?;

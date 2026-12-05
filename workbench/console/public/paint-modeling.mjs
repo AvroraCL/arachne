@@ -27,9 +27,9 @@ export function createPaintModeling(report, project = {}) {
     const mesh=meshes[index];
     if(kind===0)return {mesh,indices:[a]};
     if(kind===1)return {mesh,indices:[a,b]};
-    if(kind===2)return {mesh,indices:meshTopology(mesh).faces.get(a|0).triangles};
+    if(kind===2)return {mesh,polygon:a,indices:meshTopology(mesh).faces.get(a|0).triangles};
     const start=3*a;
-    return {mesh,indices:mesh.geometry.index?.array.subarray(start,start+3)??[start,start+1,start+2]};
+    return {mesh,triangle:a,indices:mesh.geometry.index?.array.subarray(start,start+3)??[start,start+1,start+2]};
   });
   const welds = new WeakMap(), materialSlots = new WeakMap();
   const point = new THREE.Vector3();
@@ -39,6 +39,7 @@ export function createPaintModeling(report, project = {}) {
   let visibilityState = null, localCamera = null;
   let primitiveCache = new WeakMap(), objectAliases = null;
   let linkedSelection=null;
+  let restoreSelection=null;
 
   function notify() {
     const objectLabel = selectedObjects.size>1 ? '已选 '+selectedObjects.size+' 个物体' : object?.name;
@@ -137,6 +138,18 @@ export function createPaintModeling(report, project = {}) {
       topologyRequest = null;
       if (mode==='edit') {
         selected.clear();
+        if(restoreSelection&&restoreSelection.projectId===currentProject&&restoreSelection.revision===project.read?.()?.revision){
+          const {node,primitive,triangles}=restoreSelection;
+          const owner=objects.get(node),mesh=meshes.find(m=>ownerOf(m)===owner&&Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
+          if(owner&&mesh){
+            assignObjectSelection('assign',[owner],owner);
+            if(element==='face')for(const row of triangles){
+              const polygon=meshTopology(mesh)?.polygonIds?.[row];
+              selected.pick(mesh.userData.modelingMesh,owner.id,polygon==null?3:2,polygon??row,0,undefined,undefined,undefined,undefined,polygon??row);
+            }
+          }
+        }
+        restoreSelection=null;
         updateSelection();
       } else notify();
     }
@@ -566,9 +579,8 @@ export function createPaintModeling(report, project = {}) {
     updateModelWorldBounds(parts,bounds);
   }
 
-  function frameSelection(id) {
-    if (id !== undefined) return frameObjects([id]);
-    if (!active || gesture || saving || !object) return false;
+  function selectionBounds() {
+    if (!active || gesture || saving || !object) return null;
     const bounds = new THREE.Box3();
     if (mode === 'edit' && selected.size) {
       for (const {mesh,indices} of selected.values()) {
@@ -578,7 +590,13 @@ export function createPaintModeling(report, project = {}) {
       root.updateMatrixWorld(true);
       boundSelectedObjects(selectedObjects,bounds);
     }
-    if (bounds.isEmpty()) return false;
+    return bounds.isEmpty()?null:bounds;
+  }
+
+  function frameSelection(id) {
+    if (id !== undefined) return frameObjects([id]);
+    const bounds=selectionBounds();
+    if(!bounds)return false;
     if (bounds.getSize(point).lengthSq()<.0001) bounds.expandByScalar(.05);
     context.frameBounds(bounds);
     return true;
@@ -1076,6 +1094,71 @@ export function createPaintModeling(report, project = {}) {
   }
 
   return {
+    reselectMesh(doc){restoreSelection={...doc.meshSelection,projectId:doc.id,revision:doc.revision};},
+    meshOperation(type){
+      if(!active||!object||gesture||saving||pendingOperation)return null;
+      const node=object.userData.modelingId;
+      if(node<0)return null;
+      if(['mirror','array','difference'].includes(type)){
+        const parts=meshes.filter(m=>ownerOf(m)===object);
+        return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
+      }
+      const edge=type==='bevel'||type==='loop';
+      if(mode!=='edit'||element!==(edge?'edge':'face')||!selected.size||topologyState!=='ready')return null;
+      const entries=Array.from(selected.values()),mesh=entries[0].mesh;
+      if(entries.some(e=>e.mesh!==mesh))return null;
+      const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
+      if(!Number.isInteger(primitive))return null;
+      if(edge)return type==='bevel'||entries.length===1
+        ?{type,node,primitive,edge:entries.flatMap(entry=>Array.from(entry.indices))}:null;
+      const polygons=new Set(entries.map(e=>e.polygon)),rows=entries.flatMap(e=>e.triangle==null?[]:[e.triangle]);
+      meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(polygons.has(id))rows.push(i);});
+      return rows.length?{type,node,primitive,triangles:rows}:null;
+    },
+    previewMesh(op,parts){
+      const ghosts=[],hidden=new Map();
+      for(const {node,primitive,positions,normals,uvs,indices,affected,encoding,materialName,replaceNode} of parts){
+        const sources=meshes.filter(m=>ownerOf(m)?.userData.modelingId===node);
+        if(replaceNode)for(const source of sources)hidden.set(source,source.visible);
+        const sameSlot=m=>m.userData.original.userData.viewportOriginalMaterials?.some(mat=>(mat.userData.sourceMaterial||mat.name)===materialName);
+        const byIndex=sources.find(m=>Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
+        const mesh=(byIndex&&sameSlot(byIndex)?byIndex:sources.find(sameSlot))??byIndex??sources[0];
+        if(!mesh)continue;
+        const decode=(value,Type)=>encoding==='indexed32'
+          ?new Type((Uint8Array.fromBase64?Uint8Array.fromBase64(value):Uint8Array.from(atob(value),c=>c.charCodeAt(0))).buffer):Type.from(value);
+        const geometry=new THREE.BufferGeometry();
+        geometry.setAttribute('position',new THREE.BufferAttribute(decode(positions,Float32Array),3));
+        geometry.setAttribute('uv',new THREE.BufferAttribute(decode(uvs,Float32Array),2));
+        geometry.setAttribute('normal',new THREE.BufferAttribute(decode(normals,Float32Array),3));
+        const index=indices?decode(indices,Uint32Array):null;
+        if(index)geometry.setIndex(new THREE.BufferAttribute(index,1));
+        const lit=mesh.userData.original.userData.viewportOriginalMaterials;
+        const paintMaterial=lit?.find(mat=>(mat.userData.sourceMaterial||mat.name)===materialName)??lit?.[0]??mesh.material;
+        const ghost=new THREE.Mesh(geometry,paintMaterial);
+        ghost.layers.mask=mesh.layers.mask;
+        ghost.userData.meshPaintPreview=true;
+        if(Array.isArray(mesh.material))geometry.addGroup(0,index?.length??geometry.attributes.position.count,0);
+        ghosts.push(ghost);
+        const changed=decode(affected,Uint32Array);
+        if(changed.length){
+          const lines=new THREE.BufferGeometry(),edges=new Uint32Array(changed.length*6);
+          changed.forEach((triangle,i)=>{
+            const t=triangle*3,a=index?.[t]??t,b=index?.[t+1]??t+1,c=index?.[t+2]??t+2;
+            edges.set([a,b,b,c,c,a],i*6);
+          });
+          lines.setAttribute('position',geometry.attributes.position);
+          lines.setIndex(new THREE.BufferAttribute(edges,1));
+          ghost.add(new THREE.LineSegments(lines,new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false})));
+        }
+        ghost.matrix.copy(mesh.matrix);ghost.matrixAutoUpdate=false;mesh.parent.add(ghost);hidden.set(mesh,mesh.visible);
+      }
+      if(!ghosts.length)throw Error('当前视口没有可预览的物体');
+      if(op.type==='difference')for(const m of meshes)if(ownerOf(m)?.userData.modelingId===op.cutter)hidden.set(m,m.visible);
+      for(const m of hidden.keys())m.visible=false;
+      context.request();
+      return ()=>{for(const ghost of ghosts){ghost.removeFromParent();for(const line of ghost.children){line.geometry.dispose();line.material.dispose();}ghost.geometry.dispose();}
+        for(const [m,v] of hidden)m.visible=v;context?.request();};
+    },
     syncDocument(){if(active&&!gesture&&!saving&&readDraft()){error='已同步工程建模修改';replay();}},
     setObjectSelection(ids,activeId,materialName){
       if(!active||gesture||saving)return;
@@ -1089,6 +1172,7 @@ export function createPaintModeling(report, project = {}) {
       const node=objects.get(id);
       if(active&&node&&!gesture&&!saving&&!pendingOperation){materialSlots.set(node,name);notify();}
     },
+    selectionCenter:()=>selectionBounds()?.getCenter(new THREE.Vector3()),
     open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform}){
       showOverlays=overlays;showGizmo=transform;

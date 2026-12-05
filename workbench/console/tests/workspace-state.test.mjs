@@ -185,6 +185,21 @@ test('queued edits reject stale origins and queued undo never travels into anoth
   const queued=state.travel('undo');state.publish({id:'b',revision:0,paint:{}});await assert.rejects(queued,/切换/);assert.equal(state.document.id,'b');assert.equal(state.document.revision,0);
 });
 
+test('an image panel edit waits for stroke receipts and rejects unrelated revisions',async()=>{
+  for(const [receipts,expected] of [[[5,6],true],[[6],false]]){
+    const gate=Promise.withResolvers(),writes=[];
+    const state=createProjectState({draft(){},pendingImageStrokes:()=>({ids:receipts.map(String),saved:gate.promise}),
+      write:async(_ops,origin)=>{writes.push(origin.revision);return {id:'a',revision:origin.revision+1,paint:{}};}});
+    state.publish({id:'a',revision:4,paint:{}});
+    const edit=state.commands([{op:'image',action:'updateLayer'}]);
+    assert.deepEqual(writes,[]);
+    state.publish({id:'a',revision:6,paint:{},strokeSaveReceipts:[5,6].map(revision=>({id:String(revision),revision}))});
+    gate.resolve(true);
+    if(expected){await edit;assert.deepEqual(writes,[6]);}
+    else {await assert.rejects(edit,/修订/);assert.deepEqual(writes,[]);}
+  }
+});
+
 test('reopening the same project supersedes pending writes and history requests',async()=>{
   const response=Promise.withResolvers(),started=Promise.withResolvers();
   let writes=0,travels=0;

@@ -31,6 +31,11 @@ export function setupPaintAreas(hooks){
     if(ok!==true)throw failure||Error('操作未完成，请结束当前编辑后重试');return value;
   };
   const project=createProjectState({
+    pendingImageStrokes:()=>{
+      const pending=areas.editors().map(editor=>editor.pendingStrokeWrite?.()).filter(Boolean);
+      if(pending.length)return {ids:pending.flatMap(write=>write.ids),
+        saved:Promise.all(pending.map(write=>write.saved)).then(results=>results.every(Boolean))};
+    },
     write:(operations,origin)=>write(()=>{
       const operation=operations.length===1?operations[0]:null;
       const endpoint='/api/projects/'+origin.id+'/paint/';
@@ -138,7 +143,7 @@ export function setupPaintAreas(hooks){
         visibleEditors.find(editor=>editor.kind==='viewport'&&editor.isReady());
       return view?.viewport.sourceMaterial(target)||null;
     },
-    saveStateChanged:hooks.saveStateChanged,imagePanelBusy:hooks.imagePanelBusy,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
+    saveStateChanged:hooks.saveStateChanged,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
     openMaterial(layerId){
       if(layerId==null){switchWorkspace('material');return;}
       if(areas.switchWorkspace('material'))project.selectLayer(layerId);
@@ -190,6 +195,14 @@ export function setupPaintAreas(hooks){
     placeSourceMark:(origin,name,image,projector)=>write(()=>hooks.api('/api/projects/'+origin.id+'/paint/source-mark',{revision:origin.revision,name,image,projector})),
     validateSurface:async(hit,origin)=>{const r=await fetch('/api/projects/'+origin.id+'/paint/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,pickUv:[hit.u,hit.v]})});if(!r.ok)throw Error('工程表面已变化，请重新放置贴花');const [code]=new Uint8Array(await r.arrayBuffer());if(code!==0)throw Error('此落点属于保护区、共享 UV 或不可写区域');},
     saveModel:(modeling,origin)=>write(()=>hooks.api('/api/projects/'+origin.id+'/paint/model',{revision:origin.revision,modeling})),
+    editMesh:(origin,body,committed)=>{
+      const action=async()=>{
+        const result=await hooks.api('/api/projects/'+origin.id+'/paint/mesh-edit',{...body,previewEncoding:body.preview?'indexed32':undefined,revision:origin.revision});
+        if(result.meshSelection)committed?.(result);
+        return result;
+      };
+      return body.preview||body.history?action():write(action);
+    },
     importNode:async(file,nodeId,origin)=>{
       const data=await hooks.pngData(file);await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data}));return true;
     },
@@ -325,6 +338,10 @@ export function setupPaintAreas(hooks){
   syncWorkspaceButtons();hooks.workspaceChanged?.(areas.name,false);
   function materialViewport(){const editors=areas.editors();return preferredViewport&&editors.includes(preferredViewport)?preferredViewport:editors.find(e=>e.kind==='viewport');}
   function targetViewport(){const target=materialViewport();return target?.isReady()?target:areas.editors().find(e=>e.kind==='viewport'&&e.isReady());}
+  function brushEditor(){
+    const editors=areas.editors();
+    return editors.includes(preferredCanvas)&&preferredCanvas.getBrushSettings?preferredCanvas:editors.find(editor=>editor.getBrushSettings);
+  }
   return {project,areas,
     layerPlacementView:()=>(preferredLayers??visibleEditors.find(editor=>editor.kind==='layers'))?.placementView,
     editorCommand(action,focused){
@@ -345,7 +362,11 @@ export function setupPaintAreas(hooks){
       return true;
     },
     materialSelectionChanged(){project.selectedLayer(hooks.layerId(),undefined,{force:true});},
-    brushSettings(){const editors=areas.editors(),target=preferredCanvas&&editors.includes(preferredCanvas)?preferredCanvas:editors.find(editor=>['viewport','image','uv'].includes(editor.kind));return target?.getBrushSettings?.()||null;},
+    brushSettings:()=>brushEditor()?.getBrushSettings()||null,
+    importToolSettings(tools){
+      if(tools.brush)brushEditor()?.setBrushSettings?.(tools.brush);
+      if(tools.display)materialViewport()?.setSceneSettings?.(tools.display);
+    },
     maskTarget({openViewport=true,mode='mask'}={}){if(openViewport&&!materialViewport())areas.openEditor('viewport');materialViewport()?.setPaintMode(mode);project.setEditorDomain('material');},
     reproject(layerId){const target=targetViewport();if(!target)throw Error('请先打开三维视口');target.reproject(layerId);},
     openImage(documentId){if(documentId&&!areas.switchWorkspace('drawing'))return;areas.openEditor('image');if(documentId)project.selectImage({documentId,layerId:null,target:'pixels'});project.setEditorDomain('image');},
@@ -368,10 +389,9 @@ export function setupPaintAreas(hooks){
     retainMaterialForRenderEdit(id,from,to){renderEdit={id,from,to};},
     materialDraftContext:()=>materialVisible?previewContext(inspection):null,
     acceptExternalDraft:operation=>project.acceptExternalDraft(operation),draftPreview:operation=>activePreview().update(operation),
-    busyChanged(domain){
+    busyChanged(){
       for(const editor of areas.editors()){
-        if(['imageLayers','imageProperties'].includes(editor.kind)||
-           domain!=='image'&&['shader','layers'].includes(editor.kind))editor.sync?.();
+        if(['imageLayers','imageProperties','shader','layers'].includes(editor.kind))editor.sync?.();
       }
     },
     resourceChanged(options){if(applying)return;const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null,undefined,options);},

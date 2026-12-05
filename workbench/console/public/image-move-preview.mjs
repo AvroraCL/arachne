@@ -33,12 +33,16 @@ export function isMoveSelection(source,tr){
 }
 
 export function createMovePreview(onReady){
-  let cache=null,next=null;
+  let cache=null,next=null,floating=null;
+  function hideFloating(){
+    floating?.remove();floating=null;
+  }
   function release(entry){
     if(!entry)return;
     entry.controller?.abort();entry.plan.close();
   }
   function clear(){
+    hideFloating();
     release(cache);release(next);
     cache=next=null;
   }
@@ -132,59 +136,89 @@ export function createMovePreview(onReady){
     entry.loading=true;
     entry.loaded=load().catch(error=>{if(!controller.signal.aborted)console.warn('无法预备移动图层像素',error);}).finally(()=>{
       entry.loading=false;
-      if(entry===cache&&source.front.size)onReady();
+      if(entry===cache)onReady();
     });
     return entry.loaded;
   }
 
+  function preparePixels(state,ctx,image,base){
+    if(!moveKernelReady()||!cache||cache.source!==state.moveSource||cache.key!==state.key)return false;
+    if(cache.parts.some(part=>!part.source.separate&&!part.back))return false;
+    const [ox,oy]=documentFrame(state.imageGeometry);
+    for(const [index,part] of cache.parts.entries()){
+      if(part.sprite||part.painted===null)continue;
+      const ink=part.ink??base,[ix,iy,stride]=part.ink?part.source.window:[ox,oy,image.width];
+      part.painted=movePaintedBounds(ink,stride,ix,iy,part.source.bounds)??null;
+      if(!part.painted)continue;
+      cache.plan.painted(index,part.painted);
+      const [l,t,r,b]=part.painted;
+      const sprite=ctx.createImageData(r-l,b-t,{colorSpace:image.colorSpace});
+      for(let y=t;y<b;y++){
+        const offset=((y-iy)*stride+l-ix)*4;
+        sprite.data.set(ink.subarray(offset,offset+(r-l)*4),(y-t)*(r-l)*4);
+      }
+      part.sprite=sprite;
+      if(cache.source.ids.size===1&&cache.parts.length===1&&part.source.separate)displaySurface(part,ctx);
+    }
+    return true;
+  }
+  function displaySurface(part,ctx){
+    if(!part.surface){
+      const {width,height}=part.sprite;
+      const surface=ctx.canvas.ownerDocument.createElement('canvas');
+      surface.width=width;surface.height=height;
+      surface.getContext('2d',{colorSpace:ctx.getContextAttributes().colorSpace,willReadFrequently:true}).putImageData(part.sprite,0,0);
+      part.surface=surface;
+    }
+    return part.surface;
+  }
   function draw(state,op,ctx,image,base,beforeDraw){
     const tr=op?.action==='layoutLayers'&&op.transforms.length===1&&op.transforms[0];
     if(!isMoveSelection(state.moveSource,tr)||!moveKernelReady())return;
     prepare(state);
+    if(!preparePixels(state,ctx,image,base))return;
     const [ox,oy]=documentFrame(state.imageGeometry);
-    for(const [index,part] of cache.parts.entries()){
-      const {source,back}=part;
-      if(!source.separate&&!back)return;
-      if(part.painted===undefined){
-        const [ix,iy,stride]=part.ink?source.window:[ox,oy,image.width];
-        part.painted=movePaintedBounds(part.ink??base,stride,ix,iy,source.bounds);
-        if(part.painted)cache.plan.painted(index,part.painted);
-      }
-    }
     const frame=cache.plan.frame(tr.offset,[ox,oy,image.width,image.height]);
     if(!frame)return;
     const moving=frame.map(view=>{
       const part=cache.parts[view.part];
-      if(!part.sprite){
-        const ink=part.ink??base,[ix,iy,stride]=part.ink?part.source.window:[ox,oy,image.width];
-        const [l,t,r,b]=part.painted;
-        const sprite=ctx.createImageData(r-l,b-t,{colorSpace:image.colorSpace});
-        for(let y=t;y<b;y++){
-          const offset=((y-iy)*stride+l-ix)*4;
-          sprite.data.set(ink.subarray(offset,offset+(r-l)*4),(y-t)*(r-l)*4);
-        }
-        part.sprite=sprite;
-      }
       return {...view,part,front:view.front.map(id=>cache.front.get(id))};
     });
-    beforeDraw();
-    // First uncover every original position, then paint the complete selection.
-    // A destination may pass directly over another selected item's old position.
-    for(const {part,original:[left,top,width,height]} of moving){
-      if(!part.back)ctx.clearRect(left,top,width,height);
-      else{
-        const [tx,ty,side]=part.source.window;
-        const background=part.background??=new ImageData(new Uint8ClampedArray(part.back.buffer,part.back.byteOffset,part.back.byteLength),side,side);
-        ctx.putImageData(background,tx-ox,ty-oy,left+ox-tx,top+oy-ty,width,height);
+    const single=cache.source.ids.size===1&&cache.parts.length===1&&moving.length===1;
+    function uncover(){
+      // Remove all selected items before drawing any of their destinations.
+      for(const {part,original:[left,top,width,height]} of moving){
+        if(!part.back)ctx.clearRect(left,top,width,height);
+        else{
+          const [tx,ty,side]=part.source.window;
+          const background=part.background??=new ImageData(new Uint8ClampedArray(part.back.buffer,part.back.byteOffset,part.back.byteLength),side,side);
+          ctx.putImageData(background,tx-ox,ty-oy,left+ox-tx,top+oy-ty,width,height);
+        }
       }
     }
+    function present(surface,view,x,y){
+      const canvas=ctx.canvas,continuing=floating?.firstChild===surface;
+      beforeDraw(continuing);
+      if(floating?.firstChild!==surface){
+        hideFloating();uncover();
+        floating=canvas.ownerDocument.createElement('div');
+        floating.className='document-move-plane';floating.setAttribute('aria-hidden','true');
+        Object.assign(floating.style,{width:canvas.style.width,height:canvas.style.height,transform:canvas.style.transform});
+        floating.append(surface);canvas.after(floating);
+      }
+      surface.style.width=100*surface.width/image.width+'%';
+      surface.style.height=100*surface.height/image.height+'%';
+      surface.style.transform='translate3d('+100*(x-ox)/surface.width+'%,'+100*(y-oy)/surface.height+'%,0)';
+      return [{original:view.original,destination:view.damage,empty:view.empty,floating:true,x:x-ox,y:y-oy}];
+    }
+    if(!single){beforeDraw();uncover();}
     const planes=moving.map(({part})=>{
       const bounds=part.painted;
       if(!part.back)return {bounds,clear:true};
       const [x,y,stride]=part.source.window;
       return {bytes:part.back,bounds,origin:[x,y],stride};
     });
-    const backdrop={bytes:base,origin:[ox,oy],stride:image.width,planes};
+    const backdrop={bytes:base,origin:[ox,oy],stride:image.width,planes,checkOpaque:single};
     const stack=cache.source.stack?.map(id=>{
       const item=moving.find(m=>m.part.source.id===id);
       if(item)return {bytes:item.part.sprite.data,bounds:item.destination,stride:item.part.sprite.width,blend:'normal',order:moving.indexOf(item)};
@@ -196,8 +230,14 @@ export function createMovePreview(onReady){
     }).filter(Boolean);
     for(const [order,{part,destination,visible,front,empty}] of moving.entries()){
       const [x,y]=destination;
-      if(empty){ctx.putImageData(part.sprite,x-ox,y-oy);continue;}
-      if(!visible)continue;
+      if(empty){
+        if(single)return present(displaySurface(part,ctx),moving[order],x,y);
+        ctx.putImageData(part.sprite,x-ox,y-oy);continue;
+      }
+      if(!visible){
+        if(single){beforeDraw();uncover();}
+        continue;
+      }
       const [left,top,right,bottom]=visible;
       const width=right-left,height=bottom-top;
       const patch=part.patch?.width===width&&part.patch.height===height?part.patch:
@@ -208,9 +248,19 @@ export function createMovePreview(onReady){
       // Higher selected sprites are drawn in their own pass.
       const layers=overlays.length?stack.filter(l=>l.order===undefined||l.order<=order):null;
       const transfer=workingColorCurve(state.colorSpace);
-      if(front.length===1&&layers?.length===2)
-        blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer,backdrop);
-      else blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer,backdrop);
+      const opaque=front.length===1&&layers?.length===2
+        ?blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer,backdrop)
+        :blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer,backdrop);
+      // The exact Rust composite can cover an arbitrary background when every
+      // output pixel is opaque. Translucent output needs replacement on canvas.
+      if(opaque){
+        const surface=part.compositeSurface??=ctx.canvas.ownerDocument.createElement('canvas');
+        if(surface.width!==width)surface.width=width;
+        if(surface.height!==height)surface.height=height;
+        surface.getContext('2d',{colorSpace:ctx.getContextAttributes().colorSpace}).putImageData(patch,0,0);
+        return present(surface,moving[order],left,top);
+      }
+      if(single){beforeDraw();uncover();}
       ctx.putImageData(patch,left-ox,top-oy);
       // A higher moving sprite must see the pixels of a lower one at the
       // destination, including any stationary layers between them.
@@ -222,10 +272,15 @@ export function createMovePreview(onReady){
     return cache?.source===source&&cache.parts.every(p=>p.source.separate||p.back)&&
       cache.plan.readyForRepeat();
   }
-  function waitingForFront(state,operation){
+  function waitingForMovePixels(state,operation){
     const source=state.moveSource,tr=operation?.transforms?.length===1&&operation.transforms[0];
     if(!source?.moveTiles||cache?.source!==source||!cache.loading||!isMoveSelection(source,tr))return false;
-    return cache.plan.waitingForFront(tr.offset);
+    return cache.parts.some(part=>!part.source.separate&&!part.back)||cache.plan.waitingForFront(tr.offset);
   }
-  return {prepare,draw,clear,readyForRepeat,waitingForFront};
+  function flatten(ctx,region){
+    if(!floating||!region?.floating)return;
+    ctx.drawImage(floating.firstChild,region.x,region.y);
+    region.floating=false;hideFloating();
+  }
+  return {prepare,preparePixels,draw,clear,hideFloating,flatten,readyForRepeat,waitingForMovePixels};
 }

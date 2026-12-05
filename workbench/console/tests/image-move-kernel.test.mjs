@@ -2,9 +2,51 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import test from 'node:test';
-import {decodeComponent,encodeComponent,writeDisplayRGB} from '../public/image-display-rgb.mjs';
+import {decodeComponent,encodeComponent,workingColorCurve,writeDisplayRGB} from '../public/image-display-rgb.mjs';
 import {bindMoveKernel} from '../public/image-move-kernel.mjs';
 import {selectionBrushMask} from '../public/uv-selection-geometry.mjs';
+
+test('incremental Rust coverage reproduces full strokes through pressure, scatter, breaks and overlapping segments',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {brush}=bindMoveKernel(instance.exports);
+  const tile={x:0,y:0,active:new Float32Array(512*512*4)};
+  const state={layer:{opacity:1},space:'srgb'},transfer=workingColorCurve('srgb'),images=new Map();
+  const points=[[60,70,.4],[182,112,.9],[100,78,.3],[92,137,.8],[200,81,.6],[206,83,.75]];
+  const frame=new Uint8Array(512*512*4),expected=new Uint8Array(frame.length);
+  function draw(target,{box:[x,y,width,height],pixels}){
+    for(let i=0;i<height;i++)target.set(pixels.subarray(i*width*4,(i+1)*width*4),((i+y)*512+x)*4);
+  }
+  let previous;
+  for(let count=1;count<=points.length;count++){
+    const stroke={radius:7/4096,spacing:.17,flow:.43,hardness:.31,opacity:.75,color:'#ad3198',
+      pressureMode:'both',tip:{angle:32,roundness:.7,scatter:.3,seed:981},breaks:count>3?[3]:[],
+      stamps:points.slice(0,count).map(([x,y,p])=>[x/4096,y/4096,p])};
+    const edits=[{target:'pixels',stroke}],progress={previous};
+    const full=brush(tile,edits,state,images,transfer);
+    const part=brush(tile,edits,state,images,transfer,false,false,progress);
+    if(count===points.length)assert.ok(part.box[2]<full.box[2]/3);
+    draw(frame,part);draw(expected,full);
+    assert.deepEqual(frame,expected);
+    previous=progress.next;
+  }
+});
+
+test('a large brush replays the tile when the authored spacing budget changes',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {brush}=bindMoveKernel(instance.exports);
+  const tile={x:0,y:0,active:new Float32Array(512*512*4)};
+  const transfer=workingColorCurve('srgb'),state={layer:{opacity:1},space:'srgb'},images=new Map();
+  const stroke={stamps:[[.01,.02],[.04,.02]],radius:400/4096,spacing:.05,flow:.5,hardness:.5,opacity:.8,color:'#654321'};
+  const edit={target:'pixels',stroke},first={};
+  brush(tile,[edit],state,images,transfer,false,true,first);
+  stroke.stamps.push([.11,.02]);
+  const progress={previous:first.next};
+  const resumed=brush(tile,[edit],state,images,transfer,false,true,progress);
+  assert.equal(progress.previous,null);
+  assert.deepEqual(resumed,brush(tile,[edit],state,images,transfer,false,true));
+});
 
 test('Rust pen subdivision preserves the open and closed path vertices',async()=>{
   const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
@@ -208,6 +250,21 @@ test('drag backdrop restores vacated rows and overlays prior movers before blend
     compose({data:expected,width,height});
     compose({data:actual,width,height},backdrop);
     assert.deepEqual(actual,expected);
+  }
+});
+
+test('a floating composite requires complete opacity across every rendered strip',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {stack}=bindMoveKernel(instance.exports);
+  const width=2,height=130,data=new Uint8ClampedArray(width*height*4);
+  const sprite={width,height,data};
+  const backdrop={origin:[0,0],stride:width,bytes:new Uint8Array(data.length).fill(255),planes:[],checkOpaque:true};
+  const patch={width,height,data:data.slice()};
+  const compose=()=>stack(sprite,patch,0,0,0,0,[],null,curve('srgb'),backdrop);
+  assert.equal(compose(),true);
+  for(const row of [0,64,129]){
+    const alpha=row*width*4+3;
+    backdrop.bytes[alpha]=254;assert.equal(compose(),false);backdrop.bytes[alpha]=255;
   }
 });
 
