@@ -204,6 +204,9 @@ impl Patch<'_> {
         let top = self.y.max((y - reach).floor() as usize);
         let right = (self.x + self.width).min((x + reach).ceil() as usize);
         let bottom = (self.y + self.height).min((y + reach).ceil() as usize);
+        if left >= right || top >= bottom {
+            return;
+        }
         for row in top..bottom {
             let dy = (row as f64 + 0.5 - y) / radius;
             for col in left..right {
@@ -241,9 +244,27 @@ pub unsafe extern "C" fn rasterize_brush_coverage_v3(
     texture: *const f32, texture_width: usize,
     texture_height: usize, texture_x: usize, texture_y: usize, coverage: *mut f32,
 ) {
+    let mut cursor = [0.0; 4];
+    unsafe { extend_brush_coverage(frame, stroke, points, count, tip, tip_width, tip_height,
+        tip_is_packed, texture, texture_width, texture_height, texture_x, texture_y, coverage, &mut cursor) };
+}
+
+/// Extend an existing tile using the previous endpoint, spacing remainder and
+/// scatter index. A changed spacing budget requires replay from the beginning.
+///
+/// # Safety
+/// The pixel and input buffers follow the same contract as rasterize_brush_coverage_v3.
+/// The cursor is disjoint and initially zero, or belongs to this stroke's prefix.
+#[no_mangle]
+pub unsafe extern "C" fn extend_brush_coverage(
+    frame: &[u32; 4], stroke: &Stroke, points: *const [f64; 4], count: usize,
+    tip: *const u8, tip_width: usize, tip_height: usize, tip_is_packed: bool,
+    texture: *const f32, texture_width: usize, texture_height: usize, texture_x: usize,
+    texture_y: usize, coverage: *mut f32, cursor: &mut [f64; 4],
+) -> bool {
     let [x, y, width, height] = frame.map(|v| v as usize);
     let coverage = unsafe { from_raw_parts_mut(coverage, width * height) };
-    coverage.fill(0.0);
+    let [mut length, mut remaining, previous_index, previous_minimum] = *cursor;
     let points = unsafe { from_raw_parts(points, count) };
     let tip = Tip {
         data: if tip_is_packed {
@@ -258,7 +279,6 @@ pub unsafe extern "C" fn rasterize_brush_coverage_v3(
         width: texture_width, height: texture_height, origin: [texture_x, texture_y],
     };
     let mut patch = Patch { coverage, x, y, width, height };
-    let mut length = 0.0;
     for pair in points.windows(2) {
         if pair[1][3] == 0.0 {
             length += (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
@@ -267,18 +287,26 @@ pub unsafe extern "C" fn rasterize_brush_coverage_v3(
     let diameter = 2.0 * stroke.radius;
     let budget = (128_000_000.0 / (diameter * diameter)).clamp(256.0, 16000.0);
     let minimum = (1.0_f64).max(length / budget);
+    if previous_minimum != 0.0 && previous_minimum != minimum {
+        return false;
+    }
+    if previous_minimum == 0.0 {
+        patch.coverage.fill(0.0);
+    }
     let step = |pressure: f64| {
         minimum.max(diameter * stroke.spacing * if stroke.pressure != 0.0 { pressure.max(0.05) } else { 1.0 })
     };
-    let mut index = 0;
+    let mut index = previous_index as u32;
     let mut visit = |point| {
         index += 1;
         patch.stamp(stroke, &tip, &texture, point, index);
     };
-    if let Some(&[x, y, p, _]) = points.first() {
-        visit([x, y, p]);
+    if previous_minimum == 0.0 {
+        if let Some(&[x, y, p, _]) = points.first() {
+            visit([x, y, p]);
+            remaining = step(p);
+        }
     }
-    let mut remaining = points.first().map_or(minimum, |point| step(point[2]));
     for pair in points.windows(2) {
         let [x, y, p, start] = pair[1];
         if start != 0.0 {
@@ -297,4 +325,6 @@ pub unsafe extern "C" fn rasterize_brush_coverage_v3(
         }
         remaining -= distance;
     }
+    *cursor = [length, remaining, f64::from(index), minimum];
+    true
 }

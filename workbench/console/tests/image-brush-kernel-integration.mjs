@@ -217,6 +217,63 @@ async function run(){
   await editor.getByRole('button',{name:'实际像素',exact:true}).click();
   await layer.locator('.document-layer-select').click();
   await editor.getByRole('button',{name:'画笔',exact:true}).click();
+  if(process.argv.includes('--contacts')){
+    await nextRevision(()=>editor.getByRole('button',{name:'应用至材质',exact:true}).click());
+    await editor.getByLabel('图像前景色',{exact:true}).fill('#ff135b');
+    await numeric(editor,'像素半径',6);
+    const reference=await hash();
+    for(const viewport of [false,true]){
+      if(viewport){
+        const panel=page.locator('.editor-area[data-editor=imageProperties] select[aria-label="编辑器类型"]');
+        await panel.selectOption('viewport',{force:true});
+        await page.locator('.editor-area[data-editor=viewport] .editor-viewport[data-state=ready]').waitFor();
+      }
+      for(let pass=0;pass<counts;pass++){
+        const revision=doc.revision;
+        let release;
+        const gate=new Promise(resolve=>{release=resolve;});
+        await page.route('**/paint/commands',async route=>{await gate;await route.continue();},{times:1});
+        const contact=async(u,v)=>{
+          await page.mouse.move(...await point(u,v));
+          await armProbe('pointerdown',u,v);await page.mouse.down();
+          await page.waitForFunction(()=>window.brushBench.downHit!=null);
+          return page.evaluate(()=>window.brushBench.downHit);
+        };
+        try{
+          const down=await contact(.435,.47);
+          await armProbe('pointermove',.45,.47);
+          await page.mouse.move(...await point(.45,.47));
+          await page.waitForFunction(()=>window.brushBench.contact?.hit!=null);
+          const move=await page.evaluate(()=>window.brushBench.contact.hit);
+          await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.up()]);
+          const next=await contact(.445,.51);
+          await page.mouse.up();
+          assert.equal((await api(route)).revision,revision,'second stroke visible before the first save');
+          console.log('CONTACT',JSON.stringify({viewport,pass,down,move,next}));
+        }finally{release();}
+        await page.waitForFunction(()=>document.querySelector('.document-image-stage')?.dataset.pendingStrokes==='0');
+        doc=await api(route);assert.equal(doc.revision,revision+2);await wait4K();
+        await compareCanvas();
+        await stage.focus();
+        await nextRevision(()=>page.keyboard.press(mod+'+z'));
+        await nextRevision(()=>page.keyboard.press(mod+'+z'));
+        assert.equal(await hash(),reference);
+      }
+    }
+    const beforePanel=doc.revision,gate=Promise.withResolvers();
+    await page.route('**/paint/commands',async route=>{await gate.promise;await route.continue();},{times:1});
+    try{
+      await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.click(...await point(.435,.47))]);
+      const blend=page.locator('.document-layer-controls select').first();
+      assert.equal(await blend.isEnabled(),true);
+      await blend.selectOption('multiply',{force:true});
+    }finally{gate.resolve();}
+    await page.waitForFunction(async({url,revision})=>{
+      const saved=await (await fetch(url)).json();
+      return saved.revision===revision+2&&saved.paint.imageDocuments.design.layers[0].blend==='multiply';
+    },{url:route,revision:beforePanel});
+    assert.deepEqual(errors,[]);return;
+  }
   if(longLine){
     if(maskLine){
       await layer.locator('.document-layer-mask').click({modifiers:['Alt']});

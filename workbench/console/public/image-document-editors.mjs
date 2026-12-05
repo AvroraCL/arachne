@@ -659,9 +659,13 @@ export function createDocumentEditor(ctx,bridge){
         !Object.values(layer.styles??{}).some(effect=>effect.enabled)&&image.layers.every(l=>l===layer||!l.visible||!l.opacity)&&
         !project.imageContext.inspectMask&&x===0&&y===0&&w===editingSide&&h===editingSide?live.getFrame():undefined,
       tip:imageControls.tipAsset.select.value,texture:imageControls.textureAsset.select.value,space:imageCompositionSpace(image),inspect:!!project.imageContext.inspectMask,center:[(x+w/2)/4096,(y+h/2)/4096]};
-  });
-  stage.addEventListener('pointermove',event=>{
+  },()=>live.brushTileReady());
+  function preparePointerTile(event){
     if(event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event),!!event.buttons);
+  }
+  stage.addEventListener('pointermove',preparePointerTile,{capture:true,signal:life.signal});
+  stage.addEventListener('pointerdown',event=>{
+    if(event.button===0&&event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event));
   },{capture:true,signal:life.signal});
   let moveSelection;
   function selectedMoveSource(image,ids,doc){
@@ -671,7 +675,7 @@ export function createDocumentEditor(ctx,bridge){
     }
     return moveSelection.source;
   }
-  const live=createLiveView({opacityPreview:true,localBrush:edits=>brushTiles.render(edits),rgba:true,viewport:{showLivePaint(){}},canvas,guide:el('canvas'),
+  const live=createLiveView({opacityPreview:true,localBrush:(edits,displayed)=>brushTiles.render(edits,displayed),rgba:true,viewport:{showLivePaint(){}},canvas,guide:el('canvas'),
     context:()=>{
       const doc=project.document,c=project.imageContext;
       const image=currentDocument(project);
@@ -755,9 +759,18 @@ export function createDocumentEditor(ctx,bridge){
     bridge.saveStateChanged();
   }
   const journal=createStrokeDraftJournal(id=>`arachne-image-stroke-draft:${id}:${ctx.workspaceName}:${ctx.areaId}`);
+  let strokeControlsFrame=0;
+  function syncStrokeControls(){
+    syncStrokeSave();
+    if(strokeControlsFrame)return;
+    strokeControlsFrame=requestAnimationFrame(()=>{
+      strokeControlsFrame=0;
+      if(!disposed)sync();
+    });
+  }
   const strokeQueue=createImageStrokeQueue({read:()=>project.document,readLatest:bridge.readStrokeProject,
     write:(operation,origin)=>project.commands([operation],origin),
-    onPreview:syncStrokePreview,onStateChange:()=>{sync();syncStrokeSave();},
+    onPreview:syncStrokePreview,onStateChange:syncStrokeControls,
     onError:error=>{if(!disposed&&!strokeQueue.failure)ctx.error(error);},
     onDraftChange:journal.write
   });
@@ -854,7 +867,7 @@ export function createDocumentEditor(ctx,bridge){
     if(sample.clip)apply(sample.clip);
     else if(commit)void sample.done.then(apply);
   }
-  painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,settingsKey:'arachne-document-brush:'+ctx.areaId,preserveUnavailableMode:true,stickySample:true,sampleAnyLayer:true,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.pendingSample()?null:selection?.clip(),onIdle:()=>{sync();syncStrokeSave();},
+  painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,settingsKey:'arachne-document-brush:'+ctx.areaId,preserveUnavailableMode:true,stickySample:true,sampleAnyLayer:true,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.pendingSample()?null:selection?.clip(),onIdle:stroke=>{if(stroke)syncStrokeControls();else{sync();syncStrokeSave();}},
     context:brushContext,uvBounds:()=>documentClip(currentDocument(project)),cloneTool:()=>cloneTool,
     preview:(op,origin)=>imageStroke(op,origin,false),
     commit:(op,origin)=>imageStroke(op,origin,true),sample:sampleImage,place:()=>{}});
@@ -1874,7 +1887,7 @@ export function createDocumentEditor(ctx,bridge){
   const unsub=project.subscribe(event=>sync(event.kind==='resource'));sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
   return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
-    flushStrokeSave:()=>strokeQueue.flush(),retryStrokeSave,
+    flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
     getSelection(origin){return shown&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId&&

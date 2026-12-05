@@ -31,6 +31,11 @@ export function setupPaintAreas(hooks){
     if(ok!==true)throw failure||Error('操作未完成，请结束当前编辑后重试');return value;
   };
   const project=createProjectState({
+    pendingImageStrokes:()=>{
+      const pending=areas.editors().map(editor=>editor.pendingStrokeWrite?.()).filter(Boolean);
+      if(pending.length)return {ids:pending.flatMap(write=>write.ids),
+        saved:Promise.all(pending.map(write=>write.saved)).then(results=>results.every(Boolean))};
+    },
     write:(operations,origin)=>write(()=>{
       const operation=operations.length===1?operations[0]:null;
       const endpoint='/api/projects/'+origin.id+'/paint/';
@@ -138,7 +143,7 @@ export function setupPaintAreas(hooks){
         visibleEditors.find(editor=>editor.kind==='viewport'&&editor.isReady());
       return view?.viewport.sourceMaterial(target)||null;
     },
-    saveStateChanged:hooks.saveStateChanged,imagePanelBusy:hooks.imagePanelBusy,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
+    saveStateChanged:hooks.saveStateChanged,legacyCameraProject:hooks.legacyCameraProject,renderSettings:hooks.renderSettings,renderResults:hooks.renderResults,
     openMaterial(layerId){
       if(layerId==null){switchWorkspace('material');return;}
       if(areas.switchWorkspace('material'))project.selectLayer(layerId);
@@ -384,10 +389,9 @@ export function setupPaintAreas(hooks){
     retainMaterialForRenderEdit(id,from,to){renderEdit={id,from,to};},
     materialDraftContext:()=>materialVisible?previewContext(inspection):null,
     acceptExternalDraft:operation=>project.acceptExternalDraft(operation),draftPreview:operation=>activePreview().update(operation),
-    busyChanged(domain){
+    busyChanged(){
       for(const editor of areas.editors()){
-        if(['imageLayers','imageProperties'].includes(editor.kind)||
-           domain!=='image'&&['shader','layers'].includes(editor.kind))editor.sync?.();
+        if(['imageLayers','imageProperties','shader','layers'].includes(editor.kind))editor.sync?.();
       }
     },
     resourceChanged(options){if(applying)return;const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null,undefined,options);},

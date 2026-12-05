@@ -3,7 +3,7 @@ import {createEditorProjectKernel} from './uv-selection-geometry.mjs';
 const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
 
 // Shared authoritative project and change notifications. Editor view state lives elsewhere.
-export function createProjectState({write,travel,draft,selectLayer,selectResource,beforeTravel}){
+export function createProjectState({write,travel,draft,selectLayer,selectResource,beforeTravel,pendingImageStrokes}){
   let imageContext=null,imageEditor=null,editorDomain='material';
   let doc=null,layerId=null,resource=null,frame=null,scene=null,previewStatus=null,brushDraft=null;
   const project=createEditorProjectKernel();
@@ -58,8 +58,20 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     acceptExternalDraft:acceptDraft,
     async commands(operations,origin){
       origin={...(origin??this.origin())};
-      const source=revision(origin),visit=project.apply({action:'write',origin:source});
+      let source=revision(origin);
+      const visit=project.apply({action:'write',origin:source});
       if(visit===null)throw Error('工程修订已变化，请重新编辑');
+      // Drain before entering the write queue. Each pending stroke needs the
+      // same queue to obtain its own revision and undo entry.
+      if(!origin.strokeRequestId&&operations.every(op=>op.op==='image')){
+        const pending=pendingImageStrokes?.();
+        if(pending){
+          if(!await pending.saved)throw Error('请先保存或恢复待处理的笔触');
+          const next=project.apply({action:'afterStrokes',origin:source,visit,ids:pending.ids,receipts:doc?.strokeSaveReceipts??[]});
+          if(next===null)throw Error('工程修订已变化，请重新编辑');
+          origin.revision=next;source=revision(origin);
+        }
+      }
       return enqueue(async()=>{
         if(project.apply({action:'write',origin:source,visit})===null)throw Error('工程修订已变化，请重新编辑');
         const result=await write(operations,origin);

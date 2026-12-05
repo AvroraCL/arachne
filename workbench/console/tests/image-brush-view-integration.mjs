@@ -256,11 +256,15 @@ ImageDraw.Draw(grain).rectangle((0,0,31,63),fill=0)
 grain.save(sys.argv[2])
 `,tipFile,grainFile],{stdio:'inherit'});
   await numeric(tips,'笔尖角度',0);await numeric(tips,'圆度',100);
-  await editor.locator('input[aria-label="选择图片笔尖文件"]').setInputFiles(tipFile);
+  async function importBrushImage(label,file){
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),tips.getByRole('button',{name:label,exact:true}).click()]);
+    await chooser.setFiles(file);
+  }
+  await importBrushImage('导入图片笔尖…',tipFile);
   await saved('导入自定义笔尖');
   const tipId=Object.keys(doc.paint.assets).find(id=>doc.paint.assets[id].name==='双齿磨损笔尖.png');
   assert.ok(tipId);
-  await editor.locator('input[aria-label="选择笔刷纹理文件"]').setInputFiles(grainFile);
+  await importBrushImage('导入笔刷纹理…',grainFile);
   await saved('导入纹理');
   const grainId=Object.keys(doc.paint.assets).find(id=>doc.paint.assets[id].name==='交替明暗纹理.png');
   assert.ok(grainId);

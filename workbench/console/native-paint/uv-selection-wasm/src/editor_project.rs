@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 #[derive(Deserialize, PartialEq)]
 struct Revision {
@@ -48,6 +49,12 @@ enum Request {
         origin: Option<Revision>,
         visit: Option<u64>,
     },
+    AfterStrokes {
+        origin: Revision,
+        visit: u64,
+        ids: HashSet<String>,
+        receipts: Vec<StrokeReceipt>,
+    },
     History {
         origin: Option<Revision>,
         visit: u64,
@@ -58,6 +65,12 @@ enum Request {
 struct Target {
     library: Option<String>,
     id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StrokeReceipt {
+    id: String,
+    revision: u64,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -273,6 +286,17 @@ impl EditorProject {
                 let valid =
                     visit.is_none_or(|visit| visit == self.visit) && self.matches(origin.as_ref());
                 json!(valid.then_some(self.visit))
+            }
+            Ok(Request::AfterStrokes { origin, visit, ids, receipts }) => {
+                let revision = self.in_visit(visit, &origin).and_then(|current| {
+                    let steps = current.revision.checked_sub(origin.revision)?;
+                    let owned: HashSet<_> = receipts.iter()
+                        .filter(|r| ids.contains(&r.id) && r.revision > origin.revision && r.revision <= current.revision)
+                        .map(|r| r.revision)
+                        .collect();
+                    (owned.len() as u64 == steps).then_some(current.revision)
+                });
+                json!(revision)
             }
             Ok(Request::History { origin, visit }) => json!(origin
                 .as_ref()

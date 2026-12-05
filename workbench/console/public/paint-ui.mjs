@@ -1929,7 +1929,7 @@ async function run(action,errorOutput=null,{backgroundStroke=false}={}){
   if(maskEditor.isOpen()){ $('mask-status').textContent='请先保存或取消当前蒙版';return; }
   const focusedProperties=document.activeElement?.closest('form[data-material-properties]');
   if(backgroundStroke){
-    savingImageStroke=true;areaSystem?.busyChanged('image');
+    savingImageStroke=true;
   }
   else{
     busy=true;$('status').textContent='';$('delivery-error').textContent='';
@@ -1943,7 +1943,7 @@ async function run(action,errorOutput=null,{backgroundStroke=false}={}){
   }
   finally{
     if(backgroundStroke){
-      savingImageStroke=false;areaSystem?.busyChanged('image');
+      savingImageStroke=false;
     }
     else{busy=false;syncBusyControls();}
     surfaceTools.render();uvSelection.sync();areaSystem?.sync();
@@ -3385,7 +3385,6 @@ document.querySelector('.canvas-document-icon').innerHTML=workspaceIcons.image;
 document.querySelectorAll('select').forEach(enhanceSelectMenu);
 
 areaSystem=setupPaintAreas({read:()=>doc,initial:workArea,restoreActive:preferences.startupArea==='last',legacyCameraProject:restoreWorkbenchSession().projectId,desktopWorkspace,run,api,pngData,importAsset,importProjectMaps,busy:()=>busy,
-  imagePanelBusy:()=>busy||savingImageStroke,
   readStrokeProject:async id=>{
     if(doc?.id!==id)throw Error('请在原工程中恢复笔触');
     await refresh({signal:AbortSignal.timeout(10000)});

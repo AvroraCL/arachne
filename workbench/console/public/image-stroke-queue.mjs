@@ -140,6 +140,7 @@ export function createImageStrokeQueue({read,readLatest,write,onPreview,onStateC
   return {accepts,operations,preview,submit,retry,discard,restore,
     confirmedOperation:revision=>receipt(read(),pending[0])?.revision===revision?pending[0]?.operation:null,
     flush:()=>task||Promise.resolve(!pending.length),
+    pendingWrite:()=>pending.length?{ids:pending.map(entry=>entry.requestId),saved:task||Promise.resolve(false)}:null,
     get size(){return pending.length;},get saving(){return !!task;},get failure(){return failure;},get canRebase(){return canRebase;},
     get target(){
       return pending.length?[lineage.target[0],...strokeTarget(pending[0].operation).slice(1)]:lineage?.target.slice()??null;

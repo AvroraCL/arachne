@@ -42,7 +42,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   const lanes=createLivePreviewTransport();
   let intent=null,baseFrame=null,frame=null,drawn=null;
   let image=null,imageSpace=null,imageUsesPixels=false,guideFrame=null,detailTimer=null,retryTimer=null,retrying=null;
-  let localInk=null,moveDirty=null;
+  let localInk=null,moveDirty=null,brushConfirmation=null;
   const moves=rgba&&createMovePreview(()=>{
     const state=context();
     if(!state||intent?.key!==state.key)return;
@@ -91,6 +91,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
 
   function cancelRetry(){if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retrying=null;}
   function cancelPending(){
+    clearTimeout(brushConfirmation);brushConfirmation=null;
     lanes.retireFast();
     lanes.detail?.controller.abort();
     cancelRetry();intent=null;detailFailure=null;fastFailure=null;
@@ -366,7 +367,34 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     return false;
   }
 
+  function drawBrush(state,strokes){
+    const sameCanvas=frame?.request.id===state.id&&frame.request.documentId===state.documentId&&frame.request.inspectMask===state.inspectMask;
+    const displayed=localInk?.request??patched?.request;
+    const [width,height]=previewDimensions(state.imageGeometry,detailSize);
+    const keepPixels=displayed?.key===state.key&&canvas.width===width&&canvas.height===height;
+    const patch=localBrush(strokes,keepPixels?displayed.operation:null);
+    if(patch&&(sameCanvas||patch.empty)){
+      restoreMove();
+      const [ox,oy]=documentFrame(state.imageGeometry),[x,y,w,h]=patch.box;
+      if(!sameCanvas&&!keepPixels){canvas.width=width;canvas.height=height;}
+      else if(canvas.width!==width||canvas.height!==height){
+        const previous=page.createElement('canvas');
+        previous.width=canvas.width;previous.height=canvas.height;
+        previous.getContext('2d',{colorSpace:canvasSpace}).drawImage(canvas,0,0);
+        canvas.width=width;canvas.height=height;
+        ctx.drawImage(previous,0,0,width,height);
+      }
+      const space=state.inspectMask?null:state.colorSpace,displaySpace=imageDisplaySpace(space,canvasSpace);
+      const dirty=new ImageData(patch.pixels,w,h,{colorSpace:displaySpace});
+      if(space&&space!=='srgb'&&space!=='linear')writeDisplayRGB(dirty.data,patch.pixels,space,state.gamutWarning,displaySpace);
+      ctx.putImageData(dirty,x-ox,y-oy);
+      localInk={request:intent};
+      return patch.complete===true;
+    }
+  }
+
   function requestFrame(state,operation,size,savedWindow,movePreparation){
+    clearTimeout(brushConfirmation);brushConfirmation=null;
     cancelRetry();fastFailure=null;
     // Consecutive moves in one gesture can display intermediate frames. A
     // cancel, revision change or source switch invalidates the whole gesture.
@@ -400,27 +428,16 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       // would make that same worker finish a render before it can supply it.
       intent.waitingMove=true;lanes.retireFast();return;
     }
-    if(operation&&localBrush){
-      const sameCanvas=frame?.request.id===state.id&&frame.request.documentId===state.documentId&&frame.request.inspectMask===state.inspectMask;
-      const patch=localBrush(strokes);
-      if(patch&&(sameCanvas||patch.empty)){
-        restoreMove();
-        const [ox,oy]=documentFrame(state.imageGeometry),[x,y,w,h]=patch.box;
-        const [width,height]=previewDimensions(state.imageGeometry,detailSize);
-        if(!sameCanvas){canvas.width=width;canvas.height=height;}
-        else if(canvas.width!==width||canvas.height!==height){
-          const previous=page.createElement('canvas');
-          previous.width=canvas.width;previous.height=canvas.height;
-          previous.getContext('2d',{colorSpace:canvasSpace}).drawImage(canvas,0,0);
-          canvas.width=width;canvas.height=height;
-          ctx.drawImage(previous,0,0,width,height);
-        }
-        const space=state.inspectMask?null:state.colorSpace,displaySpace=imageDisplaySpace(space,canvasSpace);
-        const dirty=new ImageData(patch.pixels,w,h,{colorSpace:displaySpace});
-        if(space&&space!=='srgb'&&space!=='linear')writeDisplayRGB(dirty.data,patch.pixels,space,state.gamutWarning,displaySpace);
-        ctx.putImageData(dirty,x-ox,y-oy);
-        localInk={request:intent};
-      }
+    if(operation&&localBrush&&drawBrush(state,strokes)){
+      // Exact local pixels are visible. Give subsequent input and tile reads
+      // priority; confirm the most recent stationary draft with the worker.
+      const request=intent;
+      lanes.dropPending();
+      brushConfirmation=setTimeout(()=>{
+        brushConfirmation=null;
+        if(intent===request&&context()?.key===request.key)send(request);
+      },50);
+      return;
     }
     if(!operation&&baseFrame&&baseFrame.request.size>=size&&
        (baseFrame.request.key===state.key||baseFrame.request.key===state.reuseKey)){
@@ -498,7 +515,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(!state)return;
       moves&&moves.prepare(state);warmOpacity(state);
       if(intent?.key!==state.key)requestSaved(state);
-      else if(retryTimer===null&&fastFailure?.request!==intent&&detailFailure?.key!==state.key&&frame?.request!==intent&&patched?.request!==intent&&!intent?.localOpacity&&!lanes.pending&&!lanes.fast&&!lanes.detail&&!moveDirty)requestFrame(state,intent.operation);
+      else if(brushConfirmation===null&&retryTimer===null&&fastFailure?.request!==intent&&detailFailure?.key!==state.key&&frame?.request!==intent&&patched?.request!==intent&&!intent?.localOpacity&&!lanes.pending&&!lanes.fast&&!lanes.detail&&!moveDirty)requestFrame(state,intent.operation);
       draw();
       if(!lanes.fast&&!lanes.pending){
         if(retryTimer!==null&&retrying?.request===intent)status('retrying',retrying.message,intent.size);
@@ -585,6 +602,11 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const preparation=handoff.prepare&&moves.prepare(state,true);
       requestFrame(state,null,detailSize,handoff.window?saved.window:undefined,preparation);
       return true;
+    },
+    brushTileReady(){
+      const state=context(),operation=intent?.operation;
+      if(state&&operation&&intent.key===state.key&&localBrush)
+        drawBrush(state,Array.isArray(operation)?operation:[operation]);
     },
     update(operation,committedStroke){
       const state=context();
