@@ -1,6 +1,6 @@
 {
   "name": "arachne-console",
-  "version": "0.0.2",
+  "version": "0.0.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -45,5 +45,8 @@
     "three-mesh-bvh": "0.9.1",
     "xatlas-web": "0.1.0"
   },
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "devDependencies": {
+    "resedit": "3.1.1"
+  }
 }

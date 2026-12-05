@@ -15,7 +15,7 @@ $app = Join-Path $root '应用 文件'
 $profile = Join-Path $root '工程 数据'
 $executable = Join-Path $app 'Arachne.exe'
 $uninstaller = Join-Path $app 'Uninstall.exe'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) '阿拉克涅\阿拉克涅.lnk'
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Arachne 阿拉克涅\Arachne 阿拉克涅.lnk'
 New-Item -ItemType Directory -Path $root | Out-Null
 
 Add-Type -TypeDefinition @'
@@ -74,7 +74,7 @@ try {
     if ((Get-ItemProperty -LiteralPath $uninstallKey).InstallLocation -ne $app) {
         throw 'The Windows uninstall entry points to a different folder'
     }
-    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayName -cne '阿拉克涅') {
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayName -cne 'Arachne 阿拉克涅') {
         throw 'The Windows uninstall entry does not preserve the Chinese product name'
     }
     if (!(Test-Path -LiteralPath $shortcut)) { throw 'The Start menu shortcut is missing' }
@@ -114,8 +114,12 @@ try {
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayIcon -ne $icon) {
         throw 'The Windows uninstall entry points to a different icon'
     }
-    foreach ($size in 16,24,32,48,64,128,256) { [ShellIcon]::Verify($icon, $size) }
-    Write-Host 'PASS Windows loaded the installed ICO at all seven sizes'
+    foreach ($size in 16,20,24,28,32,36,40,48,64,128,256) { [ShellIcon]::Verify($icon, $size) }
+    $version = (Get-Item -LiteralPath $executable).VersionInfo
+    if ($version.ProductName -cne 'Arachne 阿拉克涅' -or $version.FileVersion -ne (Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion) {
+        throw 'Executable branding does not match the installed product'
+    }
+    Write-Host 'PASS Windows loaded the desktop icon and recognized the product version'
     if (Test-Path -LiteralPath (Join-Path $resources 'runtime\python')) {
         throw 'The installer unexpectedly bundled a standalone Python runtime'
     }

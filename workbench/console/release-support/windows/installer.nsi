@@ -1,6 +1,9 @@
 Unicode True
 RequestExecutionLevel user
 ManifestDPIAware true
+!ifdef SIGN_NODE
+  !uninstfinalize '"${SIGN_NODE}" "${SIGN_SCRIPT}" "%1"' = 0
+!endif
 SetCompressor /SOLID zlib
 
 !include "MUI2.nsh"
@@ -8,16 +11,17 @@ SetCompressor /SOLID zlib
 !include "x64.nsh"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Arachne"
 !define MUI_ICON "${APP_ICON}"
+!define MUI_UNICON "${APP_ICON}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Arachne.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "打开阿拉克涅"
+!define MUI_FINISHPAGE_RUN_TEXT "打开 ${PRODUCT_NAME}"
 
-Name "阿拉克涅 ${VERSION}"
+Name "${PRODUCT_NAME} ${VERSION}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\Arachne"
 InstallDirRegKey HKCU "${UNINSTALL}" "InstallLocation"
 VIProductVersion "${PRODUCT_VERSION}"
-VIAddVersionKey /LANG=2052 "ProductName" "阿拉克涅"
-VIAddVersionKey /LANG=2052 "FileDescription" "阿拉克涅 Windows 桌面版安装程序"
+VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey /LANG=2052 "FileDescription" "${PRODUCT_NAME} Windows 桌面版安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Arachne contributors"
 
@@ -38,7 +42,7 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Section "阿拉克涅"
+Section "${PRODUCT_NAME}"
   SetShellVarContext current
   IfFileExists "$INSTDIR\Arachne.exe" 0 copy_files
   ClearErrors
@@ -54,9 +58,11 @@ copy_files:
   SetOutPath "$INSTDIR"
   File /r "${BUNDLE_FILES}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateDirectory "$SMPROGRAMS\阿拉克涅"
-  CreateShortCut "$SMPROGRAMS\阿拉克涅\阿拉克涅.lnk" "$INSTDIR\Arachne.exe" "" "$INSTDIR\resources\app\arachne.ico"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "阿拉克涅"
+  Delete "$SMPROGRAMS\阿拉克涅\阿拉克涅.lnk"
+  RMDir "$SMPROGRAMS\阿拉克涅"
+  CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\Arachne.exe" "" "$INSTDIR\resources\app\arachne.ico"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${PRODUCT_NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\resources\app\arachne.ico"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
@@ -101,7 +107,7 @@ remove_files:
   Delete "$INSTDIR\vulkan-1.dll"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\阿拉克涅\阿拉克涅.lnk"
-  RMDir "$SMPROGRAMS\阿拉克涅"
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${PRODUCT_NAME}"
   DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd

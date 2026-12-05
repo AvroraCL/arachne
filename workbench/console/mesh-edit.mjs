@@ -21,7 +21,7 @@ export async function editProjectMesh(doc,request){
     const {stdout}=await run(process.execPath,[path.join(import.meta.dirname,'mesh-edit-worker.mjs'),file,config,output,...(baked?[baked]:[])],
       {env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},windowsHide:true,timeout:120000,maxBuffer:64*1024*1024})
       .catch(e=>{throw Error(e.stderr?.trim().slice(0,400)||'网格求值失败或超时');});
-    const result=JSON.parse(stdout);
+    const result=JSON.parse(request.preview&&!request.history?await fs.readFile(output,'utf8'):stdout);
     if(request.preview){
       const layers=new Set();
       for(const {materialName} of result.parts){

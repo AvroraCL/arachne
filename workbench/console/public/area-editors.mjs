@@ -133,8 +133,13 @@ export function registerAreaEditors(registry,bridge){
     const cursorMenu=createContextActions('三维游标',ctx.error);
     const selectionMenu=createContextActions('建模选择',ctx.error);
     const meshMenu=createContextActions('网格',ctx.error);
+    let previewingMesh=false;
     const meshDialog=createMeshOperationDialog({request:(origin,body)=>bridge.editMesh(origin,body,doc=>modeler.reselectMesh(doc)),
-      preview:(op,parts)=>modeler.previewMesh(op,parts),
+      preview:(op,parts)=>{
+        const clear=modeler.previewMesh(op,parts);
+        previewingMesh=true;syncRenderPreview();
+        return ()=>{clear();previewingMesh=false;syncRenderPreview();};
+      },
       focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})});
     const openMesh=op=>meshDialog.open(op,project.origin(),modelState?.sceneItems??[]);
     const smoothing=createMeshSmoothingDialog({smooth:options=>modeler.smooth(options),
@@ -434,7 +439,7 @@ export function registerAreaEditors(registry,bridge){
     display.refresh();
     function syncRenderPreview(retry=false){
       const doc=project.document;
-      const enabled=shown&&display?.mode==='path-traced'&&doc?.id===projectId&&view.dataset.state==='ready';
+      const enabled=shown&&!previewingMesh&&display?.mode==='path-traced'&&doc?.id===projectId&&view.dataset.state==='ready';
       const sampling=bridge.renderSettings?.readViewportSampling?.()||viewportSamplingDefaults;
       const suspended=enabled&&(!!display.channel||!!bridge.materialPreview().inspection||modeler.isDragging()||painter.isEditing()||marquee.isDragging());
       const rig=enabled&&display.projectLighting?{

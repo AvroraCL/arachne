@@ -87,12 +87,12 @@ export function occupiedUv(file,part){
   if(part.attributes.TEXCOORD_0==null)return [];
   const uv=rows(file,part.attributes.TEXCOORD_0,'VEC2');
   const indices=part.indices==null?uv.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
-  const rectangles=[];
+  const footprints=[];
   for(let i=0;i<indices.length;i+=3){
     const tri=indices.slice(i,i+3).map(j=>uv[j]);
-    rectangles.push([Math.min(...tri.map(p=>p[0])),Math.min(...tri.map(p=>p[1])),Math.max(...tri.map(p=>p[0])),Math.max(...tri.map(p=>p[1]))]);
+    footprints.push(tri.map(([u,v])=>new Vector2(u,v)));
   }
-  return rectangles;
+  return footprints;
 }
 export function boundary(faces){
   const edges=new Map();

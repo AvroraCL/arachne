@@ -23,6 +23,8 @@
 <link rel="stylesheet" href="/render-result-editor.css">
 <link rel="stylesheet" href="/image-documents.css">
 <link rel="stylesheet" href="/paint-responsive.css">
+<link rel="stylesheet" href="/windows-titlebar.css">
+<script type="module" src="/windows-titlebar.mjs"></script>
 <link rel="icon" href="/arachne-icon.png" type="image/png">
 <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/","three/examples/jsm/":"/vendor/three/examples/jsm/","three-gpu-pathtracer":"/vendor/three-gpu-pathtracer/build/index.module.js","three-mesh-bvh":"/vendor/three-mesh-bvh/build/index.module.js"}}</script>
 </head>
@@ -93,6 +95,7 @@
     <button type="button" data-area-mode="material" aria-pressed="false" disabled>材质</button>
     <button type="button" data-area-mode="drawing" aria-pressed="true" disabled>绘制</button>
   </nav>
+  <span class="window-project-title" hidden></span>
   <div class="project-tools" role="group" aria-label="工程保存">
     <button id="render-background-status" type="button" aria-haspopup="dialog" hidden>
       <svg viewBox="0 0 20 20" class="chrome-icon" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="15" height="11" rx="1.5"/><path d="M6 5 7 3.5h6L14 5"/><circle cx="10" cy="10.5" r="3"/></svg>

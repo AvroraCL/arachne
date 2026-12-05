@@ -7,13 +7,16 @@ import path from 'node:path';
 import {registry} from 'playwright-core/lib/server/registry/index';
 import {stageReleaseDemo} from './release-demo.mjs';
 import {paintKernelName,paintToolsName} from '../paint-tools.mjs';
+import metadata from '../release-support/windows/app.json' with {type:'json'};
+import {windowsSigning} from './windows-signing.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
+import {Data,NtExecutable,NtExecutableResource,Resource} from 'resedit';
 
 const root=path.resolve(import.meta.dirname,'..');
 const output=path.resolve(process.env.ARACHNE_PACKAGE_OUTPUT_DIR||path.join(root,'release'));
 const cache=path.resolve(process.env.ARACHNE_WIN_RUNTIME_CACHE||path.join(os.tmpdir(),'arachne-windows-runtime'));
-const baseName='Arachne-'+APP_VERSION+'-windows-x64';
+const baseName=metadata.productName+'-'+APP_VERSION+'-windows-x64';
 const electron='45.3.0';
 const electronArchive=['electron-v'+electron+'-win32-x64.zip','https://github.com/electron/electron/releases/download/v'+electron+'/',
   'b43b532e712a4323f4224627b73808a039c9769fdf7ba1dbc3cb49c1dbfa350b'];
@@ -74,7 +77,6 @@ try{
   const bundle=path.join(staging,baseName),resources=path.join(bundle,'resources');
   const extract=(file,target)=>run(hostTool,['unpack-release',file,target]);
   extract(electronZip,bundle);
-  await fs.rename(path.join(bundle,'electron.exe'),path.join(bundle,'Arachne.exe'));
   await fs.rm(path.join(resources,'default_app.asar'),{force:true});
 
   const renderBrowser=process.env.ARACHNE_PACKAGE_WIN_BROWSER||
@@ -107,15 +109,40 @@ try{
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));
   for(const name of ['main.mjs','preload.cjs','window-state.mjs','download-target.mjs','close-check.mjs','native-service.mjs'])await copy(path.join(native,name),path.join(app,name));
   run(hostTool,['release-ico',
-    path.join(root,'public/arachne-icon.png'),path.join(app,'arachne.ico')]);
+    path.join(native,'arachne-desktop.png'),path.join(app,'arachne.ico'),'--desktop']);
+  const runtime=path.join(bundle,'electron.exe');
+  const executable=NtExecutable.from(await fs.readFile(runtime),{ignoreCert:true});
+  const resourcesPE=NtExecutableResource.from(executable);
+  const icons=Data.IconFile.from(await fs.readFile(path.join(app,'arachne.ico'))).icons.map(item=>item.data);
+  const groups=Resource.IconGroupEntry.fromEntries(resourcesPE.entries);
+  const versions=Resource.VersionInfo.fromEntries(resourcesPE.entries);
+  if(!groups.length||!versions.length)throw Error('Electron runtime lacks Windows icon or version resources');
+  for(const {id,lang} of groups)Resource.IconGroupEntry.replaceIconsForResource(resourcesPE.entries,id,lang,icons);
+  for(const version of versions){
+    for(const language of version.getAllLanguagesForStringValues()){
+      version.setFileVersion(PACKAGE_VERSION.split('-')[0],language.lang);
+      version.setProductVersion(PACKAGE_VERSION.split('-')[0],language.lang);
+      version.setStringValues(language,{ProductName:metadata.productName,FileDescription:metadata.productName,
+        InternalName:'Arachne',OriginalFilename:'Arachne.exe',CompanyName:'Arachne contributors',
+        ProductVersion:APP_VERSION,FileVersion:PACKAGE_VERSION});
+    }
+    version.outputToResourceEntries(resourcesPE.entries);
+  }
+  resourcesPE.outputResource(executable);
+  await fs.writeFile(path.join(bundle,'Arachne.exe'),Buffer.from(executable.generate()));
+  await fs.unlink(runtime);
   const mcp=await fs.readFile(path.join(native,'ArachneMCP.cmd'),'utf8');
   await fs.writeFile(path.join(bundle,'ArachneMCP.cmd'),mcp.replace(/\r?\n/g,'\r\n'));
   await copy(path.join(native,'Windows.md'),path.join(bundle,'使用说明.md'));
   const sourceCommit=run('git',['rev-parse','HEAD'],{stdio:'pipe',encoding:'utf8'}).trim();
-  const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,buildId:randomUUID(),sourceCommit,platform:'windows-x64',
+  const sourceDirty=Boolean(run('git',['status','--porcelain'],{stdio:'pipe',encoding:'utf8'}).trim());
+  const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,buildId:randomUUID(),sourceCommit,sourceDirty,platform:'windows-x64',
     electron,inputs,created:new Date().toISOString()};
   await write(path.join(resources,'build-info.json'),info);
 
+  const signer=windowsSigning();
+  if(signer)for(const file of ['Arachne.exe','bin/arachne.exe','resources/workspace/workbench/console/arachne-paint-tools.exe',
+    'resources/workspace/workbench/console/arachne_paint.dll'])signer.sign(path.join(bundle,file));
   console.log('Compressing Windows desktop package');
   const packed=path.join(staging,baseName+'.zip');
   run(hostTool,['pack-release',bundle,packed]);

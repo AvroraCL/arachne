@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,loadPart,writer,boundary,triangles} from '../mesh-glb.mjs';
+import {unpack,loadPart,writer,boundary,triangles,encodeMesh} from '../mesh-glb.mjs';
+import {Vector2,Vector3} from 'three';
+import {chartFaces} from '../mesh-operators.mjs';
+import {previewGeometry} from '../mesh-preview.mjs';
+import {combinePrimitives} from '../mesh-boolean.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 
 const cube=()=>execFileSync(paintToolsExecutable(),['primitive-glb','cube','盖板']);
@@ -65,4 +69,59 @@ test('切割体阵列从六孔改八孔，保留原始操作并排除导出场�
     const m=part(result.bytes);near(volume(m)*.025,.2-count*.06*.08*.1);
     assert.deepEqual(unpack(result.bytes).doc.scenes[0].nodes,[0]);assert.equal(boundary([...m.faces.values()]).length,0);
   }
+});
+
+test('凹槽允许回改宽度并保留深度',async()=>{
+  const bytes=cube(),first={type:'inset',mm:50,triangles:[0]};
+  const inset=await edit(bytes,first),groove=await edit(inset.bytes,{type:'extrude',mm:-10,triangles:inset.selection.triangles});
+  const widened=await edit(groove.bytes,{...first,mm:60},0);
+  near(volume(part(widened.bytes)),8-1.88**2*.01);
+  assert.equal(meshHistory(widened.bytes)[1].mm,-10);
+  assert.equal(boundary([...part(widened.bytes).faces.values()]).length,0);
+});
+
+test('UV 三角形仅占图集一半时，在空白半区安置新面',()=>{
+  const corner=(x,y)=>({uv:new Vector2(x,y),p:new Vector3(x,y,0)});
+  const triangle=[corner(0,0),corner(1,0),corner(0,1)];
+  for(const shared of [true,false]){
+    const fresh=[corner(0,0),corner(.1,0),corner(0,.1)];
+    const mesh={faces:new Map([[1,fresh]]),reservedUv:[]};
+    if(shared)mesh.reservedUv.push(triangle.map(c=>c.uv));else mesh.faces.set(0,triangle);
+    chartFaces(mesh,[fresh]);assert.ok(fresh.every(c=>c.uv.x+c.uv.y>1));
+  }
+});
+
+test('盖板整圈多段倒角构成封闭实体；开放四边面带也可滑移',async()=>{
+  const bytes=cube(),m=part(bytes),face=[...m.faces.values()][0];
+  const edge=face.flatMap((c,i)=>[m.renderIds.indexOf(c.id),m.renderIds.indexOf(face[(i+1)%face.length].id)]);
+  const beveled=part((await edit(bytes,{type:'bevel',mm:40,segments:3,edge})).bytes);
+  assert.equal(boundary([...beveled.faces.values()]).length,0);
+  assert.ok(beveled.faces.size>10&&volume(beveled)<8);
+  const plane=execFileSync(paintToolsExecutable(),['primitive-glb','plane','薄板']);
+  const p=part(plane),side=[...p.faces.values()][0].slice(0,2).map(c=>p.renderIds.indexOf(c.id));
+  const divided=part((await edit(plane,{type:'loop',edge:side,factor:.3})).bytes);
+  assert.equal(divided.faces.size,2);
+});
+
+test('多材质拼缝可以参加布尔开孔，保留原材质槽和孔壁',async()=>{
+  const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin);
+  const m=part(bytes),faces=[...m.faces];
+  file.doc.materials.push({...file.doc.materials[0],name:'侧壁'});
+  file.doc.meshes[0].primitives=[faces.slice(0,3),faces.slice(3)].map((rows,i)=>
+    encodeMesh({...m,faces:new Map(rows),material:i},out));
+  file.doc.nodes.push({mesh:0,name:'多材质切割体',scale:[.3,2,.3]});file.doc.scenes[0].nodes.push(1);
+  const result=await edit(out.finish(),{type:'difference',cutter:1});
+  const after=unpack(result.bytes),parts=[0,1].map(i=>loadPart(after,0,i));
+  assert.deepEqual(parts.map(p=>p.material),[0,1]);
+  const solid=combinePrimitives(parts);
+  assert.equal(boundary([...solid.faces.values()]).length,0);near(volume(solid),8-.6*.6*2);
+});
+
+test('交互预览超过 166666 个三角形仍返回完整索引、UV 和法线',()=>{
+  const face=[{p:new Vector3(),uv:new Vector2()},{p:new Vector3(1,0,0),uv:new Vector2(1,0)},
+    {p:new Vector3(0,1,0),uv:new Vector2(0,1)}];
+  const count=166667,faces=new Map();for(let i=0;i<count;i++)faces.set(i,face);
+  const preview=previewGeometry({faces},true);
+  for(const [key,n] of Object.entries({positions:9,normals:9,uvs:6,indices:3}))
+    assert.equal(Buffer.from(preview[key],'base64').length,count*n*4);
 });

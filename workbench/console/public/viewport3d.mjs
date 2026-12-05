@@ -53,7 +53,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
    if(!material){renderer.render(scene,camera);return;}
    const saved=[];
    (previewModel||model)?.traverseVisible(object=>{
-     if(!object.isMesh)return;
+     if(!object.isMesh||object.userData.meshPaintPreview)return;
      const original=object.material;
      saved.push([object,original]);
      if(Array.isArray(original)){

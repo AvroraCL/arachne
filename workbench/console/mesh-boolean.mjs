@@ -5,6 +5,27 @@ import {polygonNormal,triangles} from './mesh-glb.mjs';
 import {chartFaces} from './mesh-operators.mjs';
 
 let kernel;
+export function combinePrimitives(parts){
+  const faces=new Map(),slots=new Map(),seams=new Map();
+  let nextVertex=0;
+  for(const [slot,part] of parts.entries()){
+    const local=new Map(),added=new Map();
+    for(const face of part.faces.values()){
+      const id=faces.size;slots.set(id,slot);
+      const merged=face.map(c=>{
+        const key=c.p.toArray().join(',');
+        if(!local.has(c.id)){
+          const vertex=seams.get(key)??nextVertex++;
+          local.set(c.id,vertex);added.set(key,vertex);
+        }
+        return {...c,id:local.get(c.id)};
+      });
+      merged.sourceTriangles=face.sourceTriangles;faces.set(id,merged);
+    }
+    for(const [key,id] of added)seams.set(key,id);
+  }
+  return {faces,slots};
+}
 function checkIntersections(tris){
   tris.sort((a,b)=>a.box.min.x-b.box.min.x);
   let comparisons=0;
@@ -18,7 +39,7 @@ function checkIntersections(tris){
     }
   }
 }
-export async function subtractMesh(target,cutter,matrix){
+export async function subtractMesh(target,cutter,matrix,wallSlot=0){
   const lib=await (kernel??=Module().then(lib=>{lib.setup();return lib;}));
   const first=lib.Manifold.reserveIDs(2),owned=[];
   const area=(a,b,c)=>b.clone().sub(a).cross(c.clone().sub(a)).length()/2;
@@ -55,7 +76,7 @@ export async function subtractMesh(target,cutter,matrix){
     if(!(a.volume()-result.volume()>Math.max(1e-16,a.volume()*1e-12)))throw Error('切割体未穿入目标实体');
     const raw=result.getMesh(),verts=raw.vertProperties,stride=raw.numProp,canonical=new Map(),walls=[];
     raw.mergeFromVert.forEach((v,i)=>canonical.set(v,raw.mergeToVert[i]));
-    const origins=new Map();
+    const origins=new Map(),outputSlots=new Map();
     target.faces.clear();target.nextFace=0;target.nextVertex=verts.length/stride;
     for(let run=0;run<raw.runOriginalID.length;run++){
       for(let i=raw.runIndex[run];i<raw.runIndex[run+1];i+=3){
@@ -63,13 +84,18 @@ export async function subtractMesh(target,cutter,matrix){
           const j=index*stride;return {id:canonical.get(index)??index,p:new Vector3(...verts.subarray(j,j+3)),
             uv:new Vector2(verts[j+3],verts[j+4]),n:cut?null:new Vector3(...verts.subarray(j+5,j+8)).normalize()};
         });
-        polygonNormal(face);target.faces.set(target.nextFace++,face);
+        polygonNormal(face);const id=target.nextFace++;target.faces.set(id,face);
+        outputSlots.set(id,cut?wallSlot:(target.slots?.get(raw.faceID[i/3])??0));
         if(cut)walls.push(face);
         else{const id=raw.faceID[i/3];origins.set(face,id);
           remainingArea.set(id,(remainingArea.get(id)??0)+area(...face.map(c=>c.p)));}
       }
     }
-    chartFaces(target,walls);
+    if(target.slots){
+      const sameMaterial=new Map([...target.faces].filter(([id])=>target.materials[outputSlots.get(id)]===target.materials[wallSlot]));
+      chartFaces({...target,faces:sameMaterial},walls);
+      target.slots=outputSlots;
+    }else chartFaces(target,walls);
     target.affected=new Set(walls);
     for(const [face,id] of origins)if(Math.abs(originalArea.get(id)-remainingArea.get(id))>Math.max(1e-13,originalArea.get(id)*1e-5))
       target.affected.add(face);

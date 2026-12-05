@@ -94,12 +94,12 @@ arachne mesh --project <工程ID> --request edit.json --json
 | type | 参数 | 输入 |
 |---|---|---|
 | extrude / inset | triangles、mm | 选区三角形行号从零开始，自动扩展到登记多边形。负挤出沿反法线移动 |
-| bevel | edge、mm、segments | 两个渲染顶点索引，1–32 段 |
-| loop | edge、factor | 闭合四边面环，沿有向种子边的位置在 0 与 1 之间 |
+| bevel | edge、mm、segments | 每两个渲染顶点索引指定一条边；可同时选择多条凸边，1–32 段 |
+| loop | edge、factor | 闭合四边面环或开放四边面带，沿有向种子边的位置在 0 与 1 之间 |
 | mirror | axis、mm、uniqueMaterial | 局部镜像轴、镜像平面有向偏移、是否独立材质 |
 | array | axis、mm、count、uniqueMaterial | 局部轴、有向间距、含原件的总数 2–128 |
-| difference | cutter | 保留的切割体节点编号，孔壁使用目标材质 |
+| difference | cutter | 保留的切割体节点编号，支持由多个材质图元组成的封闭壳体；保留原有表面材质，孔壁使用目标 primitive 的材质 |
 
 CLI 的 X、Y、Z 对应 GLB 局部轴。网页沿用工作台的 Blender Z 向上显示。距离均以毫米输入，已缩放物体也按实际尺寸求值。共享材质的镜像和阵列共用 UV，独立材质槽从源 GLB 材质复制。
 
-请求中加入 `"preview":true` 可读取求值结果而不保存。用 `{"revision":2,"history":true}` 读取操作栈。修改已有记录时，沿用该项的 operation，修改参数，并在请求顶层加入从零开始的 `index`。对原件上的面或边编辑并同步到镜像和阵列时，在请求顶层加入 `"beforeModifiers":true`。后续步骤的选区无法对应时，操作会报告冲突。ZIP 保存和重开沿用 `arachne project save` 和 `arachne project open`。
+请求中加入 `"preview":true` 可读取求值结果而不保存。预览包含 UV 和法线。大型预览可同时指定 `"previewEncoding":"indexed32"`，取得 Base64 编码的小端 Float32 顶点、法线和 UV，以及 Uint32 三角索引和高亮三角序号。用 `{"revision":2,"history":true}` 读取操作栈。修改已有记录时，沿用该项的 operation，修改参数，并在请求顶层加入从零开始的 `index`。对原件上的面或边编辑并同步到镜像和阵列时，在请求顶层加入 `"beforeModifiers":true`。后续步骤的选区无法对应时，操作会报告冲突。ZIP 保存和重开沿用 `arachne project save` 和 `arachne project open`。

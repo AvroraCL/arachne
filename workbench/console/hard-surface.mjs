@@ -2,7 +2,7 @@ import {Matrix3,Vector3} from 'three';
 import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,occupiedUv} from './mesh-glb.mjs';
 import {editMesh} from './mesh-operators.mjs';
-import {subtractMesh} from './mesh-boolean.mjs';
+import {combinePrimitives,subtractMesh} from './mesh-boolean.mjs';
 
 const key='arachneHardSurface';
 const types=new Set(['extrude','inset','bevel','loop','mirror','array','difference']);
@@ -38,13 +38,23 @@ function changeSteps(previous,request){
   for(const indices of [selection,edge])if(indices!==undefined&&(!Array.isArray(indices)||indices.length>250000||
     indices.some(i=>!Number.isSafeInteger(i)||i<0)))throw Error('网格选区无效');
   const uniqueMaterial=operation.uniqueMaterial===true;
-  const op={type,node,primitive,triangles:selection,edge,mm,factor,count,axis,cutter,segments,uniqueMaterial};
+  const op={type,node,primitive,triangles:selection,edge,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
   if(index==null){if(steps.length>=100)throw Error('操作已达 100 步');steps.push(op);}
   else{
     const old=steps[index];
     if(!Number.isInteger(index)||!old||old.type!==type||old.node!==node||old.primitive!==primitive)throw Error('操作记录已变化');
-    if(steps.slice(index+1).some(s=>s.node===node&&(s.edge||s.triangles)))
-      throw Error('后续步骤引用了此物体的选区，请从最后一个选区操作开始调整');
+    // Inset width, loop fraction and same-direction extrusion keep face and vertex numbering.
+    // A boolean remesh can break that correspondence, including when this node is its cutter.
+    const stable=type==='inset'||type==='loop'||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
+    const unstable=new Set(stable?[]:[node]),changed=new Set([node]);
+    for(const later of steps.slice(index+1)){
+      if(unstable.has(later.node)&&(later.edge||later.triangles))
+        throw Error('后续步骤引用了可能改变的网格选区，请先调整该步骤');
+      if(later.type==='difference'&&(changed.has(later.cutter)||changed.has(later.node))){
+        changed.add(later.node);unstable.add(later.node);
+      }
+      if(changed.has(later.node)&&later.type==='bevel')unstable.add(later.node);
+    }
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
   }
   return steps;
@@ -116,7 +126,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   const primitiveCount=node=>Math.max(doc.meshes[doc.nodes[node].mesh].primitives.length,
     ...[...changed.values()].filter(p=>p.node===node).map(p=>p.i+1));
   function reserveAtlas(node,i,mesh){
-    const rectangles=[],visited=new Set();
+    const footprints=[],visited=new Set();
     doc.nodes.forEach((obj,id)=>{
       if(obj.mesh==null||hidden.has(id))return;
       for(let k=0;k<primitiveCount(id);k++){
@@ -125,17 +135,17 @@ export async function evaluateMesh(bytes,request,bakedBytes){
         if(edited){
           if(edited.material!==mesh.material)continue;
           for(const face of edited.faces.values()){
-            const u=face.map(c=>c.uv.x),v=face.map(c=>c.uv.y);
-            rectangles.push([Math.min(...u),Math.min(...v),Math.max(...u),Math.max(...v)]);
+            if(mesh.legacyAtlas)footprints.push(face.map(c=>c.uv));
+            else for(const tri of triangles(face))footprints.push(tri.map(j=>face[j].uv));
           }
         }else{
           const original=doc.meshes[obj.mesh].primitives[k];
           if(visited.has(original)||original.material!==mesh.material)continue;
-          visited.add(original);for(const rect of occupiedUv(file,original))rectangles.push(rect);
+          visited.add(original);for(const tri of occupiedUv(file,original))footprints.push(tri);
         }
       }
     });
-    mesh.reservedUv=rectangles;
+    mesh.reservedUv=footprints;
   }
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
@@ -160,7 +170,8 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   let selectedFaces,selection;
   for(const [step,op] of steps.entries()){
     applyFrames(step);
-    const target=part(op.node,op.primitive),world=worldMatrix(doc,op.node);
+    let target=part(op.node,op.primitive);
+    const world=worldMatrix(doc,op.node);
     op.nodeName=doc.nodes[op.node].name;
     const beforeFaces=new Set(target.faces.values());
     if(step===insert){
@@ -175,14 +186,37 @@ export async function evaluateMesh(bytes,request,bakedBytes){
       if(op.edge)op.edge=op.edge.map(i=>renderedVertices[i]);
       if((op.triangles??op.edge).includes(undefined))throw Error('请选择原件上的面或边，再同步修改副本');
     }
+    target.legacyAtlas=op.uvLayout!==2;
     if(['extrude','inset','bevel','difference'].includes(op.type))reserveAtlas(op.node,op.primitive,target);
     if(step===steps.length-1&&op.triangles)selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
     if(op.type==='difference'){
       const cutter=doc.nodes[op.cutter];
       if(!Number.isInteger(op.cutter)||op.cutter===op.node||!cutter||cutter.children?.length||
-        cutter.mesh==null||primitiveCount(op.cutter)!==1||primitiveCount(op.node)!==1)throw Error('请选择独立的单材质实体和叶节点切割体');
+        cutter.mesh==null)throw Error('请选择独立实体和叶节点切割体');
       op.cutterName=cutter.name;
-      await subtractMesh(target,part(op.cutter,0),world.clone().invert().multiply(worldMatrix(doc,op.cutter)));
+      const gather=node=>Array.from({length:primitiveCount(node)},(_,i)=>part(node,i));
+      const inputs=gather(op.node),cutters=gather(op.cutter);
+      const cutterMesh=cutters.length===1?cutters[0]:combinePrimitives(cutters);
+      const matrix=world.clone().invert().multiply(worldMatrix(doc,op.cutter));
+      if(inputs.length===1)await subtractMesh(target,cutterMesh,matrix);
+      else{
+        const merged=combinePrimitives(inputs);
+        merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;
+        await subtractMesh(merged,cutterMesh,matrix,op.primitive);
+        const outputs=inputs.map(m=>({...m,faces:new Map(),affected:new Set(),nextFace:merged.nextFace,nextVertex:merged.nextVertex}));
+        for(const [id,face] of merged.faces){
+          const slot=outputs[merged.slots.get(id)];slot.faces.set(id,face);if(merged.affected.has(face))slot.affected.add(face);
+        }
+        // A completely removed material has no legal glTF primitive. Compact the slots for subsequent edits.
+        const survivors=outputs.flatMap((m,i)=>m.faces.size?[i]:[]);
+        const obj=doc.nodes[op.node],source=doc.meshes[obj.mesh];
+        obj.mesh=doc.meshes.push({...source,primitives:survivors.map(i=>structuredClone(source.primitives[i]??{}))})-1;
+        inputs.forEach((_,i)=>changed.delete(op.node+':'+i));
+        for(const [i,old] of survivors.entries()){
+          indexSelection(outputs[old]);changed.set(op.node+':'+i,{node:op.node,i,mesh:outputs[old]});
+        }
+        target=outputs[survivors[0]];
+      }
       hidden.add(op.cutter);
     }else if(['array','mirror'].includes(op.type)){
       const axis=['X','Y','Z'].indexOf(op.axis);if(axis<0)throw Error('局部轴无效');
@@ -222,6 +256,12 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     }
   }
   applyFrames(steps.length);
+  const faceCount=[...changed.values()].filter(p=>p.node===selection.node).reduce((n,p)=>n+p.mesh.faces.size,0);
+  const completeNodes=new Map();
+  for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
+  const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,
+    replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
+  if(request.preview)return {faceCount,steps,selection,visibleParts};
   const out=writer(doc,file.bin),privateNodes=new Set();
   for(const {node,i,mesh} of changed.values()){
     const object=doc.nodes[node];
@@ -235,9 +275,6 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   for(const scene of doc.scenes)if(scene.nodes)scene.nodes=scene.nodes.filter(n=>!hidden.has(n));
   for(const node of doc.nodes)if(node.children)node.children=node.children.filter(n=>!hidden.has(n));
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:file.bin.length,steps,frames}};
-  const faceCount=[...changed.values()].filter(p=>p.node===selection.node).reduce((n,p)=>n+p.mesh.faces.size,0);
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,steps,selection,
-    visibleParts:[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,
-      materialName:doc.materials?.[p.mesh.material]?.name}))};
+  return {bytes:bytesOut,faceCount,steps,selection,visibleParts};
 }

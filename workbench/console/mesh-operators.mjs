@@ -1,5 +1,6 @@
 import {Vector2,Vector3} from 'three';
-import {boundary,edgeKey,polygonNormal} from './mesh-glb.mjs';
+import {bevelEdges} from './mesh-bevel.mjs';
+import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
 
 function distance(value){
   if(!Number.isFinite(value)||Math.abs(value)<0.000001||Math.abs(value)>1e7)throw Error('请输入有效的非零距离（毫米）');
@@ -15,12 +16,31 @@ export function chartFaces(mesh,faces){
   if(!faces.length)return;
   const size=128,used=new Uint8Array(size*size),fresh=new Set(faces);
   const cell=x=>Math.max(0,Math.min(size-1,Math.floor(x*size)));
-  for(const [a,b,c,d] of mesh.reservedUv??[])for(let y=cell(b);y<=cell(d);y++)used.fill(1,y*size+cell(a),y*size+cell(c)+1);
+  function reserve(points){
+    const ys=points.map(p=>p.y),min=Math.min(...ys),max=Math.max(...ys);
+    const xs=points.map(p=>p.x);
+    for(let y=cell(min);y<=cell(max);y++){
+      let left=Math.min(...xs),right=Math.max(...xs);
+      if(!mesh.legacyAtlas){
+        const low=y/size,high=(y+1)/size;
+        left=Infinity;right=-Infinity;
+        const include=x=>{left=Math.min(left,x);right=Math.max(right,x);};
+        points.forEach((a,i)=>{
+          const b=points[(i+1)%points.length];
+          if(a.y>=low&&a.y<=high)include(a.x);
+          for(const height of [low,high])if((a.y<height&&b.y>=height)||(b.y<height&&a.y>=height))
+            include(a.x+(b.x-a.x)*(height-a.y)/(b.y-a.y));
+        });
+        if(left>right)continue;
+      }
+      used.fill(1,y*size+cell(left),y*size+cell(right)+1);
+    }
+  }
+  for(const footprint of mesh.reservedUv??[])reserve(footprint);
   for(const face of mesh.faces.values()){
     if(fresh.has(face))continue;
-    let x0=size,x1=0,y0=size,y1=0;
-    for(const {uv} of face){x0=Math.min(x0,cell(uv.x));x1=Math.max(x1,cell(uv.x));y0=Math.min(y0,cell(uv.y));y1=Math.max(y1,cell(uv.y));}
-    for(let y=y0;y<=y1;y++)used.fill(1,y*size+x0,y*size+x1+1);
+    if(mesh.legacyAtlas)reserve(face.map(c=>c.uv));
+    else for(const tri of triangles(face))reserve(tri.map(i=>face[i].uv));
   }
   const tiles=[];
   for(const width of [8,4,2,1]){
@@ -110,18 +130,40 @@ function ring(mesh,op){
     if(!cuts.has(key))cuts.set(key,mesh.nextVertex++);
     return lerp(u,v,factor,cuts.get(key));
   }
-  do{
-    const id=sides.get(a+','+b),face=mesh.faces.get(id);
-    if(!face||face.length!==4||seen.has(id))throw Error('仅支持闭合且无分叉的四边面环');
-    seen.add(id);
-    const [u,v,w,x]=oriented(face,a,b),p=cut(u,v),q=cut(x,w);
-    mesh.faces.set(id,[u,p,q,x]);addFace(mesh,[p,v,w,q]);
-    a=x.id;b=w.id;
-  }while(edgeKey(a,b)!==start);
-  if(a!==edge[0])throw Error('面环方向不一致');
+  let quadCount=0;
+  function walk(reverse){
+    [a,b]=reverse?[edge[1],edge[0]]:edge;
+    const split=(left,right)=>reverse?cut(right,left):cut(left,right);
+    do{
+      const id=sides.get(a+','+b);
+      if(id==null)return false;
+      const face=mesh.faces.get(id);
+      if(seen.has(id))throw Error('面带存在分叉或重复面');
+      const f=oriented(face,a,b);
+      if(f.length!==4){
+        // Terminate the strip without leaving a T-junction against the neighbouring polygon.
+        mesh.faces.set(id,[f[0],split(f[0],f[1]),...f.slice(1)]);
+        return false;
+      }
+      seen.add(id);quadCount++;
+      const [u,v,w,x]=f,p=split(u,v),q=split(x,w);
+      mesh.faces.set(id,[u,p,q,x]);addFace(mesh,[p,v,w,q]);
+      a=x.id;b=w.id;
+    }while(edgeKey(a,b)!==start);
+    if(a!==(reverse?edge[1]:edge[0]))throw Error('面环方向不一致');
+    return true;
+  }
+  if(!walk(false))walk(true);
+  if(!quadCount)throw Error('选边两侧没有可环切的四边面');
 }
 
 function bevel(mesh,op){
+  const edges=op.edge?.map(i=>mesh.renderIds[i]);
+  if(!edges?.length||edges.length%2||edges.includes(undefined))throw Error('请选择有效的边');
+  const incident=id=>[...mesh.faces.values()].filter(f=>f.some(c=>c.id===id)).length;
+  if(edges.length>2||edges.some(id=>incident(id)!==3)){
+    const walls=bevelEdges(mesh,edges,distance(op.mm),op.segments??1);chartFaces(mesh,walls);return;
+  }
   const [a,b]=selectedEdge(mesh,op),width=distance(op.mm);
   if(width<=0)throw Error('倒角宽度必须为正');
   const segments=op.segments??1;

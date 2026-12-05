@@ -104,17 +104,25 @@ try{
   assert.equal((await read('/api/health')).localOnly,true);
   if(process.platform==='win32'){
     assert.equal(await page.evaluate(()=>window.devicePixelRatio),1.25);
+    assert.equal(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMenuBarVisible()),false);
+    await page.waitForFunction(()=>{
+      const overlay=navigator.windowControlsOverlay,save=document.querySelector('.project-tools');
+      return overlay?.visible&&save.getBoundingClientRect().right<=overlay.getTitlebarAreaRect().right&&
+        getComputedStyle(document.querySelector('.paint-menubar')).getPropertyValue('app-region')==='drag';
+    });
     const cdp=await page.context().newCDPSession(page);
     const size=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
     const readViewport=()=>page.locator('.editor-viewport').first().evaluate(host=>({
       cssWidth:host.clientWidth,pixelWidth:host.querySelector('canvas').width,ratio:Number(host.dataset.pixelRatio)
     }));
     await cdp.send('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:2,mobile:false});
-    const high=await waitFor(async()=>{const value=await readViewport();return value.ratio===2&&value;},'200% viewport scale');
-    assert.equal(high.pixelWidth,Math.floor(high.cssWidth*2));
+    const waitForViewportScale=ratio=>waitFor(async()=>{
+      const viewport=await readViewport();
+      return viewport.ratio===ratio&&viewport.cssWidth>0&&viewport.pixelWidth===Math.floor(viewport.cssWidth*ratio);
+    },'viewport drawing buffer at '+ratio+'x');
+    await waitForViewportScale(2);
     await cdp.send('Emulation.clearDeviceMetricsOverride');
-    const restored=await waitFor(async()=>{const value=await readViewport();return value.ratio===1.25&&value;},'restored 125% viewport scale');
-    assert.equal(restored.pixelWidth,Math.floor(restored.cssWidth*1.25));
+    await waitForViewportScale(1.25);
     await cdp.detach();
     console.log('PASS Windows 125% to 200% viewport buffer update and scale restoration');
   }
@@ -147,6 +155,7 @@ try{
   assert.equal(project.source.format,'glb');
   const target=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getTitle());
   assert.match(target,/桌面验收/);
+  if(process.platform==='win32')assert.equal(await page.locator('.window-project-title').innerText(),target);
   console.log('PASS native File menu and Chinese project name');
   const paint='/api/projects/'+id+'/paint';
   async function job(action,data){

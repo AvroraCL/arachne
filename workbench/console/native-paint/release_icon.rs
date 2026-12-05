@@ -13,12 +13,22 @@ pub fn write_release_ico(
     source: &Path,
     destination: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    encode_icon(source, destination, false)
+}
+
+pub fn write_desktop_ico(source: &Path, destination: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    encode_icon(source, destination, true)
+}
+
+fn encode_icon(source: &Path, destination: &Path, desktop: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut image = open_raster(source)?;
     let info = image.info();
     let shape =
         crate::glb_image::checked_size(info.width, info.height).map_err(|_| "图标源 PNG 太大")?;
     let [width, height] = shape;
-    let targets: Vec<_> = if width.min(height) < SIZES[0] && width.max(height) <= 256 {
+    let targets: Vec<_> = if desktop {
+        [16, 20, 24, 28, 32, 36, 40, 48, 64, 128, 256].map(|side| [side, side]).to_vec()
+    } else if width.min(height) < SIZES[0] && width.max(height) <= 256 {
         vec![shape]
     } else {
         SIZES
@@ -36,11 +46,21 @@ pub fn write_release_ico(
     };
     let pixels = read_png_rgba(&mut image, true)?;
     let premultiplied: Vec<_> = pixels.iter().copied().map(premultiply).collect();
-    let region = [0.0, 0.0, width as f32, height as f32];
+    let full = [0.0, 0.0, width as f32, height as f32];
+    let region = if desktop {
+        if width != height { return Err("桌面品牌图标需要正方形源图".into()); }
+        // Trim only the common transparent border, preserving the original center and shadow.
+        let margin = pixels.iter().enumerate().filter(|(_, p)| p[3] != 0)
+            .map(|(i, _)| {
+                let (x, y) = (i % width, i / width);
+                x.min(y).min(width - 1 - x).min(height - 1 - y)
+            }).min().ok_or("桌面品牌图标完全透明")?;
+        [margin as f32, margin as f32, (width-margin) as f32, (height-margin) as f32]
+    } else { full };
     let mut frames = Vec::with_capacity(targets.len());
     for target @ [w, h] in targets {
         let resized;
-        let pixels = if target == shape {
+        let pixels = if target == shape && region == full {
             &pixels[..]
         } else {
             let mut frame = lanczos_rgba(&premultiplied, shape, target, region);

@@ -55,5 +55,19 @@ for source in (logo, sample):
             assert actual.size == expected.size == size
             assert actual.tobytes() == expected.tobytes(), (source.name, size)
         assert next_offset == len(data)
+
+desktop = temp / 'desktop.ico'
+master = logo.parent.parent / 'release-support/windows/arachne-desktop.png'
+run([tool, 'release-ico', master, desktop, '--desktop'], check=True)
+with Image.open(desktop) as icon:
+    assert icon.ico.sizes() == {(s,s) for s in (16,20,24,28,32,36,40,48,64,128,256)}
+    for size in icon.ico.sizes():
+        side = size[0]
+        alpha = icon.ico.getimage(size).getchannel('A')
+        left, top, right, bottom = alpha.point(lambda a: 255 if a >= 128 else 0).getbbox()
+        assert (left, top, right, bottom) == (0, 0, side, side), size
+        coverage = sum(alpha.histogram()[i] * i for i in range(256)) / (255 * side * side)
+        assert abs(coverage - .895) < .005, (size, coverage)
+        assert alpha.getpixel((0,0)) < 16, size
 `,tool,logo,temp]);
 });

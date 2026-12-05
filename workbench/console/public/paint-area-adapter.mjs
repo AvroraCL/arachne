@@ -192,7 +192,7 @@ export function setupPaintAreas(hooks){
     saveModel:(modeling,origin)=>write(()=>hooks.api('/api/projects/'+origin.id+'/paint/model',{revision:origin.revision,modeling})),
     editMesh:(origin,body,committed)=>{
       const action=async()=>{
-        const result=await hooks.api('/api/projects/'+origin.id+'/paint/mesh-edit',{...body,revision:origin.revision});
+        const result=await hooks.api('/api/projects/'+origin.id+'/paint/mesh-edit',{...body,previewEncoding:body.preview?'indexed32':undefined,revision:origin.revision});
         if(result.meshSelection)committed?.(result);
         return result;
       };

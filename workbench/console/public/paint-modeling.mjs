@@ -1096,7 +1096,7 @@ export function createPaintModeling(report, project = {}) {
       if(node<0)return null;
       if(['mirror','array','difference'].includes(type)){
         const parts=meshes.filter(m=>ownerOf(m)===object);
-        return mode==='object'&&parts.length>0&&(type!=='difference'||parts.length===1)?{type,node,primitive:0}:null;
+        return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
       }
       const edge=type==='bevel'||type==='loop';
       if(mode!=='edit'||element!==(edge?'edge':'face')||!selected.size||topologyState!=='ready')return null;
@@ -1104,32 +1104,54 @@ export function createPaintModeling(report, project = {}) {
       if(entries.some(e=>e.mesh!==mesh))return null;
       const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
       if(!Number.isInteger(primitive))return null;
-      if(edge)return entries.length===1?{type,node,primitive,edge:Array.from(entries[0].indices)}:null;
+      if(edge)return type==='bevel'||entries.length===1
+        ?{type,node,primitive,edge:entries.flatMap(entry=>Array.from(entry.indices))}:null;
       const polygons=new Set(entries.map(e=>e.polygon)),rows=entries.flatMap(e=>e.triangle==null?[]:[e.triangle]);
       meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(polygons.has(id))rows.push(i);});
       return rows.length?{type,node,primitive,triangles:rows}:null;
     },
     previewMesh(op,parts){
       const ghosts=[],hidden=new Map();
-      for(const {node,primitive,positions,affected} of parts){
+      for(const {node,primitive,positions,normals,uvs,indices,affected,encoding,materialName,replaceNode} of parts){
         const sources=meshes.filter(m=>ownerOf(m)?.userData.modelingId===node);
-        const mesh=sources.find(m=>Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive)??sources[0];
+        if(replaceNode)for(const source of sources)hidden.set(source,source.visible);
+        const sameSlot=m=>m.userData.original.userData.viewportOriginalMaterials?.some(mat=>(mat.userData.sourceMaterial||mat.name)===materialName);
+        const byIndex=sources.find(m=>Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
+        const mesh=(byIndex&&sameSlot(byIndex)?byIndex:sources.find(sameSlot))??byIndex??sources[0];
         if(!mesh)continue;
-        const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-        geometry.computeVertexNormals();
-        const base=mesh.material?.color??new THREE.Color(0xb7bbc0),highlight=new THREE.Color(0xe69a45);
-        const colors=new Float32Array(positions.length),changed=new Set(affected);
-        for(let i=0;i<colors.length;i+=3)(changed.has(Math.floor(i/9))?highlight:base).toArray(colors,i);
-        geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
-        const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.75});
-        const ghost=new THREE.Mesh(geometry,material);ghosts.push(ghost);
+        const decode=(value,Type)=>encoding==='indexed32'
+          ?new Type((Uint8Array.fromBase64?Uint8Array.fromBase64(value):Uint8Array.from(atob(value),c=>c.charCodeAt(0))).buffer):Type.from(value);
+        const geometry=new THREE.BufferGeometry();
+        geometry.setAttribute('position',new THREE.BufferAttribute(decode(positions,Float32Array),3));
+        geometry.setAttribute('uv',new THREE.BufferAttribute(decode(uvs,Float32Array),2));
+        geometry.setAttribute('normal',new THREE.BufferAttribute(decode(normals,Float32Array),3));
+        const index=indices?decode(indices,Uint32Array):null;
+        if(index)geometry.setIndex(new THREE.BufferAttribute(index,1));
+        const lit=mesh.userData.original.userData.viewportOriginalMaterials;
+        const paintMaterial=lit?.find(mat=>(mat.userData.sourceMaterial||mat.name)===materialName)??lit?.[0]??mesh.material;
+        const ghost=new THREE.Mesh(geometry,paintMaterial);
+        ghost.layers.mask=mesh.layers.mask;
+        ghost.userData.meshPaintPreview=true;
+        if(Array.isArray(mesh.material))geometry.addGroup(0,index?.length??geometry.attributes.position.count,0);
+        ghosts.push(ghost);
+        const changed=decode(affected,Uint32Array);
+        if(changed.length){
+          const lines=new THREE.BufferGeometry(),edges=new Uint32Array(changed.length*6);
+          changed.forEach((triangle,i)=>{
+            const t=triangle*3,a=index?.[t]??t,b=index?.[t+1]??t+1,c=index?.[t+2]??t+2;
+            edges.set([a,b,b,c,c,a],i*6);
+          });
+          lines.setAttribute('position',geometry.attributes.position);
+          lines.setIndex(new THREE.BufferAttribute(edges,1));
+          ghost.add(new THREE.LineSegments(lines,new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false})));
+        }
         ghost.matrix.copy(mesh.matrix);ghost.matrixAutoUpdate=false;mesh.parent.add(ghost);hidden.set(mesh,mesh.visible);
       }
       if(!ghosts.length)throw Error('当前视口没有可预览的物体');
       if(op.type==='difference')for(const m of meshes)if(ownerOf(m)?.userData.modelingId===op.cutter)hidden.set(m,m.visible);
       for(const m of hidden.keys())m.visible=false;
       context.request();
-      return ()=>{for(const ghost of ghosts){ghost.removeFromParent();ghost.material.dispose();ghost.geometry.dispose();}
+      return ()=>{for(const ghost of ghosts){ghost.removeFromParent();for(const line of ghost.children){line.geometry.dispose();line.material.dispose();}ghost.geometry.dispose();}
         for(const [m,v] of hidden)m.visible=v;context?.request();};
     },
     syncDocument(){if(active&&!gesture&&!saving&&readDraft()){error='已同步工程建模修改';replay();}},

@@ -1,0 +1,14 @@
+html[data-windows-titlebar] .paint-menubar{
+  app-region:drag;flex-wrap:nowrap;width:100vw;min-height:44px;padding-block:0;
+  padding-inline-end:calc(8px + 100vw - var(--caption-available,100vw));
+}
+html[data-windows-titlebar] .paint-menubar :is(nav,.project-tools,.paint-menu-content){app-region:no-drag}
+html[data-windows-titlebar] .window-project-title{
+  flex:1 1 0;min-width:24px;text-align:center;padding-inline:8px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ui-muted);font-size:var(--paint-font-caption,12px);
+}
+html[data-windows-titlebar] .app-menus summary[aria-expanded=true]{background:var(--paint-hover)}
+@media(max-width:1050px){
+  html[data-windows-titlebar] .area-switch button{padding-inline:9px}
+  html[data-windows-titlebar] .project-tools{gap:4px;padding-inline-start:0}
+}

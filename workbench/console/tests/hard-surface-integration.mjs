@@ -52,9 +52,21 @@ try{
   await area.getByRole('button',{name:'网格',exact:true}).click();
   await page.getByRole('menuitem',{name:'挤出面区域…'}).click();
   const dialog=page.getByRole('dialog',{name:'挤出面区域'});
+  await page.evaluate(async()=>{
+    const {Mesh}=await import('three'),before=Mesh.prototype.onBeforeRender;
+    Mesh.prototype.onBeforeRender=function(renderer,scene,camera,geometry,material,...rest){
+      if(this.userData.meshPaintPreview)window.checkedMeshPaint={
+        map:!!material.map,uv:geometry.attributes.uv?.count,index:geometry.index?.count,
+        highlight:this.children.some(child=>child.isLineSegments)
+      };
+      return before.call(this,renderer,scene,camera,geometry,material,...rest);
+    };
+  });
   await dialog.getByRole('button',{name:'预览',exact:true}).click();
   await dialog.getByRole('alert').filter({hasText:'10 个面'}).waitFor();
   assert.match(await dialog.getByRole('alert').innerText(),/盖板编号/);
+  await page.waitForFunction(()=>window.checkedMeshPaint?.map&&window.checkedMeshPaint?.highlight&&
+    window.checkedMeshPaint.uv>0&&window.checkedMeshPaint.index>0,{},{timeout:30000});
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
   assert.equal((await read()).revision,doc.revision);
   await canvas.press('e');await dialog.getByRole('button',{name:'应用',exact:true}).click();
@@ -114,9 +126,10 @@ try{
   const asset=await (await post(endpoint+'assets',{revision:six.revision,name:'盖板标记.png',data:png})).json();
   const marked=await (await post(endpoint+'commands',{revision:asset.document.revision,operations:[{op:'add',kind:'decal',
     patch:{name:'盖板编号',image:asset.asset.id,projector:{center:[.75,-.35,.05],normal:[0,0,1],up:[0,1,0],size:.18,depth:.08,rotation:0}}}]})).json();
-  async function bakeMark(revision){
-    const preview=await finished(await (await post(endpoint+'preview',{revision,requestId:crypto.randomUUID()})).json(),'/api/projects/'+housing.id);
-    const file=path.join(data,'编号-'+revision+'.png');await fs.writeFile(file,Buffer.from(await (await fetch(origin+preview.colorUrl)).arrayBuffer()));
+  async function bakeMark(revision,id=housing.id){
+    const projectRoute='/api/projects/'+id;
+    const preview=await finished(await (await post(projectRoute+'/paint/preview',{revision,requestId:crypto.randomUUID()})).json(),projectRoute);
+    const file=path.join(data,id+'-编号-'+revision+'.png');await fs.writeFile(file,Buffer.from(await (await fetch(origin+preview.colorUrl)).arrayBuffer()));
     return file;
   }
   const sixPixels=await bakeMark(marked.revision),change={revision:marked.revision,index:0,operation:{...array,count:8}};
@@ -127,13 +140,30 @@ try{
   assert.deepEqual(unpack(shell).doc.scenes[0].nodes,[0]);
   assert.equal(boundary([...loadPart(unpack(shell),0).faces.values()]).length,0);
   const eightPixels=await bakeMark(eight.revision);
-  execFileSync(pythonExecutable(),['-c',[
+  const compareMark=(before,after)=>execFileSync(pythonExecutable(),['-c',[
     'from PIL import Image','import numpy as np, sys',
     'def mark(path):','    rgb=np.asarray(Image.open(path).convert("RGB"))',
     '    return (rgb[:,:,0]>150) & (rgb[:,:,1]<110) & (rgb[:,:,2]<100)',
     'a,b=map(mark,sys.argv[1:])','assert a.sum()>100, "projected label missing"',
     'assert np.array_equal(a,b), "painted label moved"'
-  ].join('\n'),sixPixels,eightPixels]);
+  ].join('\n'),before,after]);
+  compareMark(sixPixels,eightPixels);
+  const lid=await create(),lidRoute='/api/projects/'+lid.id+'/paint/';
+  const meshEdit=async(revision,operation,index)=>(await post(lidRoute+'mesh-edit',{revision,operation,index})).json();
+  const insetOp={node:0,primitive:0,type:'inset',mm:50,triangles:[0]};
+  const inset=await meshEdit(lid.revision,insetOp);
+  const groove=await meshEdit(inset.revision,{node:0,primitive:0,type:'extrude',mm:-10,triangles:inset.meshSelection.triangles});
+  const label=await (await post(lidRoute+'assets',{revision:groove.revision,name:'编号.png',data:png})).json();
+  const painted=await (await post(lidRoute+'commands',{revision:label.document.revision,operations:[{op:'add',kind:'decal',
+    patch:{name:'盖板编号',image:label.asset.id,projector:{center:[0,0,1],normal:[0,0,1],up:[0,1,0],size:.25,depth:.08,rotation:0}}}]})).json();
+  const before=await bakeMark(painted.revision,lid.id);
+  const wider=await meshEdit(painted.revision,{...insetOp,mm:60},0);
+  compareMark(before,await bakeMark(wider.revision,lid.id));
+  const model=Buffer.from(await (await post(lidRoute+'model-glb',{revision:wider.revision})).arrayBuffer());
+  assert.deepEqual(meshHistory(model).map(s=>s.mm),[60,-10]);
+  const reverted=await (await post(lidRoute+'undo',{revision:wider.revision})).json();
+  assert.equal(reverted.source.files[reverted.source.reviewSource],painted.source.files[painted.source.reviewSource]);
+  console.log('PASS 带编号盖板由 50 改 60 mm、保留 10 mm 凹深、编号像素和一步撤销');
   console.log('PASS 六孔改八孔后，重新烘焙的 4K 贴图中投影编号像素逐点一致');
   console.log('PASS 已登记工程中调整隐藏切割体的阵列，预览高亮孔壁，导出封闭外壳');
 }finally{
