@@ -678,9 +678,18 @@ try{
   assert.deepEqual(adjusted.paint.layers,kept.paint.layers.map(layer=>layer.id===nextTrial.id?{...layer,opacity:.42}:layer));
   const historyDialog=packedPage.locator('#history-dialog');
   for(const direction of ['undo','redo']){
-    await packedPage.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();
-    await packedPage.locator('#open-history').click();
-    await historyDialog.locator('[data-direction="'+direction+'"][data-steps="2"]').click();
+    if(direction==='undo')await packedPage.locator('#project-history-button').click();
+    else{
+      await packedPage.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();
+      await packedPage.locator('#open-history').click();
+    }
+    const selectedState=historyDialog.locator('[data-direction="'+direction+'"][data-steps="2"]');
+    await selectedState.waitFor();
+    const history=await api(newRoute+'/paint/history');
+    const expectedLabel=direction==='undo'?(history.undo[2]?.label??'最早可用状态'):history.redo[1].label;
+    assert.equal(await selectedState.locator('span').textContent(),expectedLabel);
+    assert.equal(await historyDialog.locator('[aria-current=step]').count(),1);
+    await selectedState.click();
     await historyDialog.waitFor({state:'hidden'});
     await (direction==='undo'?secondFolder.locator('.editor-layer-name[aria-pressed=true]'):secondTrial).waitFor();
   }

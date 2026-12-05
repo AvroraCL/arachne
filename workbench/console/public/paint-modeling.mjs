@@ -579,9 +579,8 @@ export function createPaintModeling(report, project = {}) {
     updateModelWorldBounds(parts,bounds);
   }
 
-  function frameSelection(id) {
-    if (id !== undefined) return frameObjects([id]);
-    if (!active || gesture || saving || !object) return false;
+  function selectionBounds() {
+    if (!active || gesture || saving || !object) return null;
     const bounds = new THREE.Box3();
     if (mode === 'edit' && selected.size) {
       for (const {mesh,indices} of selected.values()) {
@@ -591,7 +590,13 @@ export function createPaintModeling(report, project = {}) {
       root.updateMatrixWorld(true);
       boundSelectedObjects(selectedObjects,bounds);
     }
-    if (bounds.isEmpty()) return false;
+    return bounds.isEmpty()?null:bounds;
+  }
+
+  function frameSelection(id) {
+    if (id !== undefined) return frameObjects([id]);
+    const bounds=selectionBounds();
+    if(!bounds)return false;
     if (bounds.getSize(point).lengthSq()<.0001) bounds.expandByScalar(.05);
     context.frameBounds(bounds);
     return true;
@@ -1167,6 +1172,7 @@ export function createPaintModeling(report, project = {}) {
       const node=objects.get(id);
       if(active&&node&&!gesture&&!saving&&!pendingOperation){materialSlots.set(node,name);notify();}
     },
+    selectionCenter:()=>selectionBounds()?.getCenter(new THREE.Vector3()),
     open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform}){
       showOverlays=overlays;showGizmo=transform;

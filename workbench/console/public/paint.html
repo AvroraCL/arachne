@@ -121,13 +121,19 @@
       <button id="project-save-button" type="button" aria-label="保存工程" title="保存工程 · ⌘ / Ctrl + S" disabled>
         <svg class="chrome-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h8.5l2 2V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5Z M5 2.5V6h5V2.5 M5 13.5v-4h6v4"/></svg>
       </button>
-      <div class="project-save-readout">
+      <button id="project-history-button" class="project-save-readout" type="button" aria-label="历史记录" title="历史记录" aria-haspopup="dialog" popovertarget="history-dialog" disabled>
         <time id="project-last-save" aria-label="上次保存">—</time>
         <output id="project-save-state" aria-label="工程保存状态" aria-live="polite"></output>
-      </div>
+        <svg class="chrome-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
     </div>
   </div>
 </header>
+<section id="history-dialog" popover="auto" role="dialog" aria-labelledby="history-title">
+  <h2 id="history-title">历史记录</h2>
+  <div class="history-states"></div>
+  <output id="history-error" role="alert"></output>
+</section>
 <main id="workspace" data-work-area="drawing" hidden>
   <aside class="tool-rail" aria-label="制作工具">
     <button id="uv-select-tool" data-drawing-only type="button" title="矩形选区 · M · Shift 框选正方形" aria-label="矩形选区" aria-pressed="false">⬚</button>
@@ -406,12 +412,13 @@
 </main>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <header><div><strong id="settings-title">设置</strong><small>阿拉克涅工作台 · <a href="/license" target="_blank" rel="noopener">GPL-3.0-only</a></small></div><button id="close-settings" type="button" aria-label="关闭设置">✕</button></header>
+  <div class="settings-search"><input id="settings-search" type="search" role="combobox" aria-label="搜索设置或快捷键" aria-controls="settings-results" aria-autocomplete="list" aria-expanded="false" placeholder="搜索设置或快捷键"><div id="settings-results" role="listbox" hidden></div><span id="settings-search-message" role="status"></span></div>
   <div class="settings-body">
     <nav role="tablist" aria-label="设置分类" aria-orientation="vertical">
       <button id="settings-tab-interface" type="button" role="tab" data-settings-tab="interface" aria-controls="settings-interface" aria-selected="true">界面</button>
-      <button id="settings-tab-brush" type="button" role="tab" data-settings-tab="brush" aria-controls="settings-brush" aria-selected="false" tabindex="-1">绘制</button>
-      <button id="settings-tab-viewport" type="button" role="tab" data-settings-tab="viewport" aria-controls="settings-viewport" aria-selected="false" tabindex="-1">视口</button>
-      <button id="settings-tab-preview" type="button" role="tab" data-settings-tab="preview" aria-controls="settings-preview" aria-selected="false" tabindex="-1">预览</button>
+      <button id="settings-tab-saving" type="button" role="tab" data-settings-tab="saving" aria-controls="settings-saving" aria-selected="false" tabindex="-1">编辑与保存</button>
+      <button id="settings-tab-input" type="button" role="tab" data-settings-tab="input" aria-controls="settings-input" aria-selected="false" tabindex="-1">输入与导航</button>
+      <button id="settings-tab-preview" type="button" role="tab" data-settings-tab="preview" aria-controls="settings-preview" aria-selected="false" tabindex="-1">性能与预览</button>
       <button id="settings-tab-shortcuts" type="button" role="tab" data-settings-tab="shortcuts" aria-controls="settings-shortcuts" aria-selected="false" tabindex="-1">快捷键</button>
       <div class="settings-transfer"><button id="import-settings" type="button">导入设置…</button><button id="export-settings" type="button">导出设置</button><input id="settings-file" type="file" accept=".json,application/json" aria-label="导入设置文件" hidden></div>
     </nav>
@@ -422,43 +429,35 @@
         <label>动态效果<select data-group="preferences" data-setting="motion" aria-label="动态效果"><option value="system">跟随系统</option><option value="full">开启</option><option value="reduced">关闭</option></select></label>
         <label>启动区域<select data-group="preferences" data-setting="startupArea" aria-label="启动区域"><option value="last">上次使用的区域</option><option value="modeling">建模</option><option value="material">材质</option><option value="drawing">绘制</option></select></label>
       </section>
-      <section id="settings-brush" role="tabpanel" aria-labelledby="settings-tab-brush" data-settings-section="brush" hidden>
-        <h2>绘制</h2><p class="settings-hint">与顶部工具栏使用同一套画笔参数。</p>
-        <label>二维笔刷半径<span><input data-group="brush" data-setting="uvRadius" aria-label="二维笔刷半径" type="range" min="2" max="256" step="1"><output></output></span></label>
-        <label>三维笔刷半径<span><input data-group="brush" data-setting="worldRadius" aria-label="三维笔刷半径" type="range" min=".02" max=".65" step=".01"><output></output></span></label>
-        <label>硬度<span><input data-group="brush" data-setting="hardness" aria-label="画笔硬度" type="range" min="0" max="1" step=".05"><output></output></span></label>
-        <label>强度<span><input data-group="brush" data-setting="opacity" aria-label="画笔强度" type="range" min=".05" max="1" step=".05"><output></output></span></label>
-        <label class="settings-check"><input data-group="brush" data-setting="pressure" type="checkbox">压感控制强度</label>
-        <label class="settings-check"><input data-group="brush" data-setting="mirror" type="checkbox">三维笔刷左右镜像</label>
+      <section id="settings-saving" role="tabpanel" aria-labelledby="settings-tab-saving" data-settings-section="saving" hidden>
+        <h2>编辑与保存</h2>
+        <label class="settings-check"><input type="checkbox" data-group="autoSave" data-setting="enabled" aria-label="自动保存正式工程">自动保存正式工程</label>
+        <label>自动保存间隔<select data-group="autoSave" data-setting="minutes" aria-label="自动保存间隔"></select></label>
+        <p class="settings-hint">关闭自动保存后，编辑仍会写入恢复草稿。</p>
+        <label>历史记录上限<input type="number" min="5" max="1000" step="1" required data-group="preferences" data-setting="historyLimit" aria-label="历史记录上限" aria-describedby="history-limit-hint"></label>
+        <p id="history-limit-hint" class="settings-hint">每个工程可保留 5–1000 步。调低后，下次编辑或查看工程历史时会清除超出的记录，优先保留最近的撤销步骤。</p>
+        <p id="settings-history-usage" class="settings-hint" role="status"></p>
       </section>
-      <section id="settings-viewport" role="tabpanel" aria-labelledby="settings-tab-viewport" data-settings-section="viewport" hidden>
-        <h2>视口</h2><p class="settings-hint">与三维视口的显示侧栏同步。</p>
-        <label>环境光<select data-group="display" data-setting="environment" aria-label="环境光"><option value="studio">棚拍</option><option value="soft">柔光</option><option value="daylight">日光</option></select></label>
-        <label>环境旋转<span><input data-group="display" data-setting="rotation" aria-label="环境旋转" type="range" min="0" max="360" step="1"><output></output></span></label>
-        <label>环境反射<span><input data-group="display" data-setting="environmentStrength" aria-label="环境反射" type="range" min="0" max="3" step=".05"><output></output></span></label>
-        <label>灯光强度<span><input data-group="display" data-setting="lightStrength" aria-label="灯光强度" type="range" min="0" max="4" step=".05"><output></output></span></label>
-        <label>曝光<span><input data-group="display" data-setting="exposure" aria-label="视口曝光" type="range" min="-4" max="4" step=".1"><output></output></span></label>
-        <label>背景<select data-group="display" data-setting="background" aria-label="视口背景"><option value="gradient">渐变</option><option value="solid">纯色</option><option value="transparent">棋盘格</option></select></label>
-        <label>背景颜色<input data-group="display" data-setting="backgroundColor" aria-label="背景颜色" type="color"></label>
-        <label>渐变顶部<input data-group="display" data-setting="backgroundTop" aria-label="渐变顶部颜色" type="color"></label>
-        <label class="settings-check"><input data-group="display" data-setting="grid" type="checkbox">显示网格</label>
-        <label class="settings-check"><input data-group="display" data-setting="ground" type="checkbox">地面与阴影</label>
-        <label>地面颜色<input data-group="display" data-setting="groundColor" aria-label="地面颜色" type="color"></label>
-        <label>地面高度<span><input data-group="display" data-setting="groundHeight" aria-label="地面高度" type="range" min="-.5" max=".5" step=".01"><output></output></span></label>
-        <label>地面粗糙度<span><input data-group="display" data-setting="groundRoughness" aria-label="地面粗糙度" type="range" min="0" max="1" step=".05"><output></output></span></label>
+      <section id="settings-input" role="tabpanel" aria-labelledby="settings-tab-input" data-settings-section="input" hidden>
+        <h2>输入与导航</h2>
+        <label class="settings-check"><input type="checkbox" data-group="preferences" data-setting="invertZoom">反转三维视口缩放方向</label>
+        <label class="settings-check"><input type="checkbox" data-group="preferences" data-setting="orbitSelection">绕选中物体旋转</label>
+        <label class="settings-check"><input type="checkbox" data-group="preferences" data-setting="laptopViews">无小键盘视图快捷键</label>
+        <p class="settings-hint">启用后可在「快捷键」中设置前视、右视和顶视的组合键。单按数字仍可切换点、边、面。</p>
       </section>
       <section id="settings-preview" role="tabpanel" aria-labelledby="settings-tab-preview" data-settings-section="preview" hidden>
-        <h2>实时预览</h2>
+        <h2>性能与预览</h2>
         <label class="settings-check"><input id="settings-auto-detail" data-group="preferences" data-setting="autoDetail" type="checkbox">全分辨率预览</label>
         <label>材质预览停笔等待<span><input id="settings-detail-delay" data-group="preferences" data-setting="detailDelay" aria-label="材质预览停笔等待时间" type="range" min="300" max="5000" step="100"><output></output></span></label>
         <p class="settings-hint">开启后，二维画布按文档尺寸更新。材质预览在停笔后按所设时间更新 4K 贴图。</p>
       </section>
       <section id="settings-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" data-settings-section="shortcuts" hidden>
-        <h2>快捷键参考</h2><p class="settings-hint">⌘ 对应 Mac；Windows 与 Linux 使用 Ctrl。</p>
-        <dl class="settings-shortcuts"><dt>打开设置</dt><dd>⌘ / Ctrl + ,</dd><dt>搜索命令</dt><dd>F3 / ⌘ 或 Ctrl + K</dd><dt>打开工程</dt><dd>⌘ / Ctrl + O</dd><dt>画笔／橡皮／抓手</dt><dd>B / E / H</dd><dt>矩形选区／套索</dt><dd>M / L</dd><dt>自由变换</dt><dd>⌘ / Ctrl + T</dd><dt>交换颜色／恢复黑白</dt><dd>X / D</dd><dt>取样／缩放</dt><dd>I / Z</dd><dt>调整笔刷大小</dt><dd>[ / ]</dd><dt>临时抓手</dt><dd>空格 + 拖动</dd><dt>适应画布／实际大小</dt><dd>⌘ / Ctrl + 0 / 1</dd><dt>撤销／重做</dt><dd>⌘Z / ⇧⌘Z</dd><dt>物体／编辑模式</dt><dd>Tab</dd><dt>点／边／面</dt><dd>1 / 2 / 3</dd><dt>移动／旋转／缩放</dt><dd>G / R / S</dd><dt>约束轴／切换坐标</dt><dd>X / Y / Z；重复按同一轴</dd><dt>平面约束</dt><dd>Shift + X / Y / Z</dd><dt>确认／取消变换</dt><dd>Enter / Esc；左键 / 右键</dd><dt>精调／增量吸附</dt><dd>Shift / Ctrl</dd><dt>输入下一数值分量</dt><dd>Tab</dd><dt>前／右／顶视</dt><dd>小键盘 1 / 3 / 7</dd><dt>视口显示侧栏</dt><dd>N</dd></dl>
+        <h2>快捷键</h2><p class="settings-hint">可按命令名称或按键搜索。</p>
+        <dl class="settings-shortcuts"><dt>打开设置</dt><dd>Mod+,</dd><dt>搜索命令</dt><dd>F3 / Mod+K</dd><dt>打开工程</dt><dd>Mod+O</dd><dt>矩形选区／套索</dt><dd>M / L</dd><dt>自由变换</dt><dd>Mod+T</dd><dt>交换颜色／恢复黑白</dt><dd>X / D</dd><dt>取样／缩放</dt><dd>I / Z</dd><dt>调整笔刷大小</dt><dd>[ / ]</dd><dt>临时抓手</dt><dd>空格 + 拖动</dd><dt>适应画布／实际大小</dt><dd>Mod+0 / Mod+1</dd><dt>撤销／重做</dt><dd>Mod+Z / Mod+Shift+Z</dd><dt>物体／编辑模式</dt><dd>Tab</dd><dt>点／边／面</dt><dd>1 / 2 / 3</dd><dt>移动／旋转／缩放</dt><dd>G / R / S</dd><dt>约束轴／切换坐标</dt><dd>X / Y / Z；重复按同一轴</dd><dt>平面约束</dt><dd>Shift + X / Y / Z</dd><dt>确认／取消变换</dt><dd>Enter / Esc；左键 / 右键</dd><dt>精调／增量吸附</dt><dd>Shift / Ctrl</dd><dt>输入下一数值分量</dt><dd>Tab</dd><dt>前／右／顶视</dt><dd>小键盘 1 / 3 / 7</dd><dt>视口显示侧栏</dt><dd>N</dd></dl>
       </section>
     </form>
   </div>
+  <label id="settings-import-tools" hidden><input type="checkbox">同时应用旧备份中的画笔和视口参数</label>
   <p id="settings-error" role="alert"></p>
   <footer><button id="reset-settings" type="button">恢复默认</button><output id="settings-save-state">设置保存在此浏览器</output><button id="cancel-settings" type="button">取消</button><button id="save-settings" type="submit" form="settings-form" class="primary">保存设置</button></footer>
 </dialog>

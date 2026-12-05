@@ -6,7 +6,7 @@ import {menuShortcut} from './menu-shortcut.mjs';
 import {connectDesktopWorkspace} from './paint-desktop-workspace.mjs';
 import {isSelectionAsset} from './uv-selection-region.mjs';
 import {compositionKey} from './text-input.mjs';
-import {connectDesktopSettings} from './paint-desktop-settings.mjs';
+import {connectPaintSettings,policyRevisionKey} from './paint-desktop-settings.mjs';
 import {setupProjectFiles} from './paint-project-files.mjs';
 import {textureExportPresets} from './texture-export-presets.mjs';
 import {maskEffectLabels,maskEffectBlends,maskEffectBlendLabel,maskEffectLimit,maskGeneratorFields,newMaskEffect} from './paint-mask-effects.mjs';
@@ -53,7 +53,7 @@ import {createSurfaceTools} from './paint-tools.mjs';
 import {setupPaintLayout} from './paint-layout.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
 import {setupWorkspaceMotion} from './paint-workspace-motion.mjs';
-import {loadPreferences,applyAppearance} from './paint-preferences.mjs';
+import {drawingToolKey,loadPreferences,applyAppearance} from './paint-preferences.mjs';
 import {setupPaintSettings} from './paint-settings.mjs';
 import {enhanceSelectMenu,setSelectValue,syncSelectMenu} from './paint-select.mjs';
 import {scrubNumber} from './studio-fields.mjs';
@@ -61,7 +61,7 @@ import {decorateWorkspaceButtons,workspaceIcons} from './workspace-icons.mjs';
 import {layerParent,layerChildren,layerIsVisible,layerLockOwner,materialLayerRows,paintAnchorSources,hasMaterialMask as hasLayerMask} from './paint-layer-tree.mjs';
 import {libraryFill,materialDragType} from './smart-material-placement.mjs';
 import {createMaterialLayerDrag,materialLayerDrop} from './material-layer-drag.mjs';
-import {navigationCommand,projectionCamera} from './viewport-navigation.mjs';
+import {navigationCommand,laptopViewCommand,setNavigationPreferences,projectionCamera} from './viewport-navigation.mjs';
 import {canvasZoomPercent,canvasScale,zoomCanvas,resizeCanvas} from './paint-canvas-navigation.mjs';
 import {createPaintColors,maskGray} from './paint-colors.mjs';
 import {createMaskThumbnails} from './paint-mask-thumbnails.mjs';
@@ -69,7 +69,7 @@ import {startAssetDrag,currentAssetDrag,endAssetDrag,hasAssetDrag,readAssetDrag}
 
 const $=id=>document.getElementById(id);
 for(const key of document.querySelectorAll('.app-menus kbd[data-shortcut]'))key.textContent=menuShortcut(key.dataset.shortcut);
-const [desktopSettings,desktopWorkspace]=await Promise.all([connectDesktopSettings(window,localStorage),connectDesktopWorkspace(window)]);
+const [desktopSettings,desktopWorkspace]=await Promise.all([connectPaintSettings(window,localStorage),connectDesktopWorkspace(window)]);
 let preferences=desktopSettings?.initial?.preferences||loadPreferences(localStorage);
 applyAppearance(preferences);
 const names={...Object.fromEntries(paintChannels.map(k=>[k,channelSpecs[k].name])),x:'横向中心',y:'纵向中心',scale:'缩放',rotation:'旋转角度'};
@@ -99,7 +99,7 @@ function readAutoSave(){
   }catch{}
   return defaultAutoSave;
 }
-let autoSave=readAutoSave();
+let autoSave=preferences.autoSave??readAutoSave(),savingAutoSave=false;
 let checkpoint=null,checkpointSaving=false,checkpointError='',nextAutoSave=0;
 const checkpointReadDelay=5000;
 let checkpointRead=null,checkpointReadError='',nextCheckpointRead=0;
@@ -188,6 +188,7 @@ if(Object.hasOwn(areaViews,startingArea)){workArea=startingArea;view=areaViews[w
 const workspaceMotion=setupWorkspaceMotion({switcher:document.querySelector('.area-switch'),workspace:$('workspace'),initialArea:workArea,initialMotion:preferences.motion});
 let viewportLoad=null;
 const viewport=createViewport({
+  selectionCenter:()=>modeler.selectionCenter(),
   host:$('viewport'),animateAxes:true,onStatus:text=>$('viewport-status').textContent=text,
   onModelingPick:event=>{
     if(workArea!=='modeling')return false;
@@ -2096,7 +2097,7 @@ updatedGlb.onchange=async()=>{
   if(saved)$('status').textContent='工程模型已更新 · 可撤销';
 };
 
-historyPanel=setupPaintHistory({trigger:$('open-history'),read:()=>doc,load:id=>api('/api/projects/'+id+'/paint/history'),canEdit:()=>!busy&&!modeler.isDragging()&&!surfaceTools.isEditing()&&!uvSelection.isDragging()&&!uvSelection.isTransforming(),
+historyPanel=setupPaintHistory({anchor:$('project-history-button'),trigger:$('open-history'),panel:$('history-dialog'),read:()=>doc,load:id=>api('/api/projects/'+id+'/paint/history'),canEdit:()=>!busy&&!modeler.isDragging()&&!surfaceTools.isEditing()&&!uvSelection.isDragging()&&!uvSelection.isTransforming(),
   restore:(direction,steps,origin)=>travelWithLayerSelection(()=>run(async()=>{
     if(doc.id!==origin.id)throw Error('当前工程已切换');
     await api('/api/projects/'+origin.id+'/paint/'+direction,{revision:origin.revision,steps});
@@ -2384,7 +2385,7 @@ document.addEventListener('keydown',event=>{
     event.preventDefault();return;
   }
   if(event.repeat)return;
-  if(event.code.startsWith('Numpad')&&workArea!=='drawing'){navigateViewport(event);return;}
+  if((event.code.startsWith('Numpad')||laptopViewCommand(event))&&workArea!=='drawing'){navigateViewport(event);return;}
   if(workArea==='modeling'&&event.code==='KeyH'&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!$('viewport').hidden){
     if(event.altKey?modeler.showAll():modeler.hideSelection())event.preventDefault();
     return;
@@ -2468,11 +2469,12 @@ document.addEventListener('keydown',event=>{
      !surfaceTools.isEditing()&&!uvSelection.isDragging()){
     event.preventDefault();uvHandHeld=true;$('uv-view').classList.add('hand-held');return;
   }
-  if(key==='h'){event.preventDefault();activateSurface('orbit');}
-  if(key==='b'&&(layer()?.kind==='paint'||paintTarget==='mask'&&layer())){
+  const brushKey=workArea==='drawing'?drawingToolKey(event,preferences.bindings):key;
+  if(brushKey==='h'){event.preventDefault();activateSurface('orbit');}
+  if(brushKey==='b'&&(layer()?.kind==='paint'||paintTarget==='mask'&&layer())){
     event.preventDefault();chooseBrush(false);
   }
-  if(key==='e'&&(layer()?.kind==='paint'||paintTarget==='mask'&&layer())){
+  if(brushKey==='e'&&(layer()?.kind==='paint'||paintTarget==='mask'&&layer())){
     event.preventDefault();chooseBrush(true);
   }
   if(key==='4'&&workArea==='material'&&layer()){event.preventDefault();activateSurface('fill');}
@@ -2808,9 +2810,8 @@ function selectWorkArea(next){
   $('workspace').dataset.workArea=next;
   $('uv-view').setAttribute('aria-label',next==='drawing'?'贴图画布':'UV 视图');
   $('surface-orbit').querySelector('.tool-label').textContent=next==='drawing'?'抓手':'查看';
-  $('surface-orbit').title=next==='drawing'?'抓手 · H':'查看模型 · H';
+  syncBrushShortcutTitles(next);
   $('surface-paint').querySelector('.tool-label').textContent=next==='drawing'?'画笔':'三维画笔';
-  $('surface-paint').title=next==='drawing'?'画笔 · B · Shift 拖动直线':'三维画笔 · B';
   $('surface-mask').querySelector('.tool-label').textContent=next==='drawing'?'蒙版':'三维蒙版笔刷';
   $('surface-mask').title=next==='drawing'?'蒙版笔刷 · Shift 拖动直线':'三维蒙版笔刷';
   const tools=$('surface-tool-buttons');
@@ -3342,21 +3343,34 @@ uvPane.onpointerup=uvPane.onpointercancel=uvPane.onlostpointercapture=()=>{
 };
 const paintLayout=setupPaintLayout({surfaceIsEditing:()=>surfaceTools.isEditing()||uvSelection.isDragging()});
 const paintDisplay=setupPaintDisplay(viewport,surfaceTools.isEditing);
-const settingsSnapshot=()=>({version:1,preferences:{...preferences},brush:surfaceTools.getSettings(),display:paintDisplay.getSettings()});
-function applySettings(bundle){
-  preferences=bundle.preferences;applyAppearance(preferences);workspaceMotion.setMotion(preferences.motion);
-  surfaceTools.setSettings(bundle.brush);paintDisplay.setSettings(bundle.display);
+const settingsSnapshot=()=>({version:2,preferences:{...preferences,autoSave:{...autoSave}}});
+function syncBrushShortcutTitles(area){
+  const keys=preferences.bindings;
+  $('surface-orbit').title=area==='drawing'?'抓手 · '+keys.hand:'查看模型 · H';
+  $('surface-paint').title=area==='drawing'?'画笔 · '+keys.brush+' · Shift 拖动直线':'三维画笔 · B';
+  $('uv-eraser-tool').title='橡皮擦 · '+keys.eraser+' · Shift 拖动直线';
+}
+function applySettings(bundle,tools){
+  preferences=bundle.preferences;setNavigationPreferences(preferences);applyAppearance(preferences);workspaceMotion.setMotion(preferences.motion);
+  syncBrushShortcutTitles(workArea);
+  const policy=preferences.autoSave??autoSave;
+  if(policy.enabled!==autoSave.enabled||policy.minutes!==autoSave.minutes)nextAutoSave=0;
+  autoSave={...policy};syncAutoSaveControls();
+  if(tools?.brush)surfaceTools.setSettings(tools.brush);
+  if(tools?.display)paintDisplay.setSettings(tools.display);
+  if(tools)areaSystem?.importToolSettings(tools);
   liveView.preferencesChanged();areaSystem?.preferencesChanged();
 }
-if(desktopSettings?.initial)applySettings(desktopSettings.initial);
-if(desktopSettings?.migrate)void desktopSettings.save(settingsSnapshot()).catch(()=>{});
+applySettings(desktopSettings.initial,desktopSettings.legacyTools);
+const refreshSettings=()=>desktopSettings.refresh(settingsSnapshot().preferences);
 setupPaintSettings({
   snapshot:settingsSnapshot,
-  canOpen:()=>!busy&&!drag&&!modelMarquee&&!modeler.isDragging()&&!surfaceTools.isEditing()&&!uvSelection.isDragging()&&!uvSelection.isTransforming()&&!propertyDraft,
+  canOpen:()=>!busy&&!savingAutoSave&&!drag&&!modelMarquee&&!modeler.isDragging()&&!surfaceTools.isEditing()&&!uvSelection.isDragging()&&!uvSelection.isTransforming()&&!propertyDraft,
   apply:applySettings,
-  save:desktopSettings?.save,
-  refresh:desktopSettings?.refresh,
-  storageLabel:desktopSettings?'设置保存在本机':'设置保存在此浏览器'
+  save:desktopSettings.save,
+  refresh:refreshSettings,
+  historyUsage:()=>doc?api(route()+'/history-usage'):null,
+  storageLabel:desktopSettings.desktop?'设置保存在本机':'保存策略由本机共享'
 });
 decorateWorkspaceButtons(document,{
   '#model-frame-selection':'focus','#model-box-select':'marquee','#uv-select-tool':'marquee','#uv-lasso-tool':'lasso',
@@ -3419,17 +3433,35 @@ function syncAutoSaveControls(){
   $('project-autosave-interval').textContent=interval;
   menu.title='自动保存间隔 · '+interval;
 }
-function setAutoSave(settings){
-  try{localStorage.setItem(autoSaveKey,JSON.stringify(settings));autoSave=settings;nextAutoSave=0;}
-  catch{$('status').textContent='无法保存自动保存设置，请检查浏览器存储空间';}
-  syncAutoSaveControls();
+async function setAutoSave(change){
+  if(savingAutoSave)return;
+  savingAutoSave=true;autoSaveControl.disabled=true;
+  for(const button of autoSaveIntervals)button.disabled=true;
+  try{
+    const latest=await refreshSettings();
+    latest.preferences.autoSave={...(latest.preferences.autoSave??autoSave),...change};
+    applySettings(await desktopSettings.save(latest));
+  }catch(error){$('status').textContent=error.message;}
+  finally{
+    savingAutoSave=false;autoSaveControl.disabled=false;
+    for(const button of autoSaveIntervals)button.disabled=false;
+    syncAutoSaveControls();
+  }
 }
-autoSaveControl.onchange=()=>setAutoSave({...autoSave,enabled:autoSaveControl.checked});
-for(const button of autoSaveIntervals)button.onclick=()=>setAutoSave({...autoSave,minutes:+button.dataset.autosaveMinutes});
-syncAutoSaveControls();
+autoSaveControl.onchange=()=>void setAutoSave({enabled:autoSaveControl.checked});
+for(const button of autoSaveIntervals)button.onclick=()=>void setAutoSave({minutes:+button.dataset.autosaveMinutes});
+async function syncSavedPreferences(){
+  if(savingAutoSave||$('settings-dialog').open)return;
+  try{
+    const local=desktopSettings.desktop?preferences:loadPreferences(localStorage);
+    const latest=await desktopSettings.refresh({...local,autoSave:local.autoSave??autoSave});
+    if(!savingAutoSave&&!$('settings-dialog').open&&JSON.stringify(latest)!==JSON.stringify(settingsSnapshot()))
+      applySettings(latest);
+  }catch{}
+}
+window.addEventListener('focus',syncSavedPreferences);
 window.addEventListener('storage',event=>{
-  if(event.key!==autoSaveKey)return;
-  autoSave=readAutoSave();nextAutoSave=0;syncAutoSaveControls();
+  if(event.key===policyRevisionKey||event.key==='arachne-paint-preferences-v1')void syncSavedPreferences();
 });
 
 const writingProject=()=>busy||savingImageStroke||hasPendingProjectWrites();

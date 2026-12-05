@@ -30,6 +30,7 @@ import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
 import {callProjectStorage,projectSnapshot} from "./project-transaction.mjs";
 import {acquireServiceProfile} from './service-owner.mjs';
+import {historySnapshotUsage} from './store.mjs';
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
 
@@ -373,6 +374,7 @@ const server=http.createServer(async(req,res)=>{
         res.end(preview);return;
       }
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id,doc));return;}
+      if(req.method==='GET'&&operation==='history-usage'){send(res,200,await historySnapshotUsage(id));return;}
       if(req.method==='GET'&&operation==='texture-sets'&&parts.length===5){send(res,200,await textureSetInventory(doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}

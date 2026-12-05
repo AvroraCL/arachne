@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {alignedCamera,projectionCamera,movedCamera,navigationCommand,configureNavigation,attachOrbitInput} from '../public/viewport-navigation.mjs';
+import {alignedCamera,projectionCamera,movedCamera,navigationCommand,configureNavigation,attachOrbitInput,setNavigationPreferences} from '../public/viewport-navigation.mjs';
+import {normalizePreferences,preferenceDefaults} from '../public/paint-preferences.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const pose={eye:[6,5,-12],target:[2,1,3],up:[0,1,0],projection:'perspective',fov:38,orthoHeight:10};
@@ -46,4 +47,21 @@ test('actual OrbitControls: Shift MMB pans, MMB rotates, Ctrl MMB zooms, LMB lea
   if(expected==='select'){near(camera.position.distanceTo(eye),0);near(controls.target.distanceTo(target),0);}
   controls.dispose();
  }
+});
+test('navigation preferences keep element shortcuts and use the selected pivot only for orbit',()=>{
+  setNavigationPreferences(normalizePreferences({laptopViews:true,invertZoom:true,orbitSelection:true,bindings:{top:'Alt+8'}}));
+  try{
+    assert.equal(navigationCommand({code:'Digit8',altKey:true}),'top');
+    assert.equal(navigationCommand({code:'Digit7',altKey:true}),null);
+    assert.equal(navigationCommand({code:'Digit1'}),null);
+    const el=new Surface(),camera=new THREE.PerspectiveCamera(),pivot=new THREE.Vector3(1,2,3);
+    camera.position.set(5,5,10);
+    const controls=new OrbitControls(camera,el);configureNavigation(controls);
+    attachOrbitInput(el,()=>controls,()=>pivot);
+    pointer(el,'pointerdown',{button:1,shiftKey:true});pointer(el,'pointerup',{button:1});
+    assert.ok(!controls.target.equals(pivot));
+    pointer(el,'pointerdown',{button:1});
+    assert.ok(controls.target.equals(pivot));assert.equal(controls.zoomSpeed,-1);
+    pointer(el,'pointerup',{button:1});controls.dispose();
+  }finally{setNavigationPreferences(preferenceDefaults);}
 });

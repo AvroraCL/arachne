@@ -51,7 +51,8 @@ impl Profile {
         let current = revision(&saved["revision"])
             .filter(|value| *value > 0)
             .ok_or(self.bad_revision)?;
-        Ok((current, normalize(self.kind, &saved[self.kind])?))
+        let kind = if self.kind == "settings" { "stored-settings" } else { self.kind };
+        Ok((current, normalize(kind, &saved[self.kind])?))
     }
 
     fn reply(&self, revision: u64, content: Value) -> Value {

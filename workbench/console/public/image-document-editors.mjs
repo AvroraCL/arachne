@@ -1,3 +1,4 @@
+import {drawingToolKey} from './paint-preferences.mjs';
 import {createBrushTiles} from './image-brush-tile.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
@@ -1056,6 +1057,14 @@ export function createDocumentEditor(ctx,bridge){
     const control=elements[id];control.textContent=label;chromeButton(control,icon,label);
     control.title=label+' · '+key;control.setAttribute('aria-keyshortcuts',key);
   }
+  function syncBrushKeys(){
+    const keys=bridge.preferences().bindings;
+    if(!keys)return;
+    for(const [id,title,action] of [['surface-paint','画笔','brush'],['uv-eraser-tool','橡皮擦','eraser'],['surface-orbit','抓手','hand']]){
+      elements[id].title=title+' · '+keys[action];elements[id].setAttribute('aria-keyshortcuts',keys[action]);
+    }
+  }
+  syncBrushKeys();
   const rotateView=chromeButton(button('旋转视图',()=>{selection.stop();setMode('rotateView');stage.focus({preventScroll:true});}),'rotateView');
   rotateView.title='旋转视图 · R · 拖动旋转 · Shift 每 15°';
   rotateView.setAttribute('aria-keyshortcuts','R');
@@ -1650,7 +1659,7 @@ export function createDocumentEditor(ctx,bridge){
   }
   function handleKey(event){
     if(event.defaultPrevented||compositionKey(event)||event.target.closest('input,textarea,select,.custom-select,[contenteditable]'))return false;
-    const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
+    const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
     if(key==='escape'&&stopAdjustmentPick()){
       event.preventDefault();event.stopPropagation();return true;
     }
@@ -1863,7 +1872,7 @@ export function createDocumentEditor(ctx,bridge){
     brushTiles.prepare();uvGuide.sync();
   }
   const unsub=project.subscribe(event=>sync(event.kind==='resource'));sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),preferencesChanged:()=>live.preferencesChanged(),activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),

@@ -224,9 +224,48 @@ test('native travel retains project color space, legacy editability and linear d
 });
 
 function opacityHistory(revision,undoCount,redoCount){
-  const entries=count=>Array.from({length:count},(_,i)=>({steps:i+1,label:'图层属性或顺序',detail:'1 个图层'}));
+  const entries=count=>Array.from({length:count},(_,i)=>({steps:i+1,label:'图层属性或顺序',detail:''}));
   return {revision,undoCount,redoCount,undo:entries(undoCount),redo:entries(redoCount)};
 }
+
+test('custom retention supports more than fifty steps and permanently trims undo, redo and snapshots',t=>{
+  const folder=testFolder(t),time='2026-12-05T00:00:00.000Z';
+  const base={...project(0),schemaVersion:1,canvas:{width:256,height:256},layers:[],assets:{},fonts:{}};
+  fs.writeFileSync(path.join(folder,'project.json'),JSON.stringify(base));
+  let current=base;
+  for(let revision=0;revision<53;revision++){
+    const next={...current,name:String(revision+1)};
+    const saved=commitProjectRevision(folder,revision,next,time,{summary:'改名'},false,52);
+    current={...next,revision:saved.revision};
+  }
+  assert.equal(listProjectHistory(folder,current,52).undoCount,52);
+  current=moveProjectHistory(folder,'work',53,'undo',51,time,52).restored;
+  assert.equal(current.name,'2');
+  const shrunk=listProjectHistory(folder,current,5);
+  assert.deepEqual([shrunk.undoCount,shrunk.redoCount],[1,4]);
+  assert.equal(fs.readdirSync(path.join(folder,'history-snapshots')).length,5);
+  assert.deepEqual(listProjectHistory(folder,current,1000),shrunk);
+  current=moveProjectHistory(folder,'work',current.revision,'redo',4,time,5).restored;
+  assert.equal(current.name,'6');
+  current=moveProjectHistory(folder,'work',current.revision,'undo',5,time,5).restored;
+  assert.equal(current.name,'1');
+});
+
+test('a full thousand-step index supports undo and redo across the entire range',t=>{
+  const folder=testFolder(t),time='2026-12-06T00:00:00.000Z';
+  const before={...project(0),schemaVersion:1,canvas:{width:256,height:256},layers:[],assets:{},fonts:{}};
+  const after={...before,...project(1,.5)};
+  const index=appendProjectHistory(folder,before,after);
+  // Repeated states share snapshots on disk but each operation occupies one step.
+  index.undo=Array(1000).fill(index.undo[0]);
+  publish(folder,after,index);
+  assert.equal(listProjectHistory(folder,after,1000).undo.length,1000);
+  const undone=moveProjectHistory(folder,'work',1,'undo',1000,time,1000).restored;
+  assert.deepEqual(undone.paint,before.paint);
+  assert.equal(listProjectHistory(folder,undone,1000).redoCount,1000);
+  const redone=moveProjectHistory(folder,'work',undone.revision,'redo',1000,time,1000).restored;
+  assert.deepEqual(redone.paint,after.paint);
+});
 
 test('legacy undo/redo history migrates and multi-step travel retains labels and current source',t=>{
   const folder=testFolder(t),current=project(4,.4);

@@ -1,0 +1,12 @@
+[
+  {
+    "label": "二维绘制",
+    "keys": ["B", "E", "H", "K", "Q", "Y", "F7", "F8", "F9"],
+    "actions": [["brush", "画笔", "B"], ["eraser", "橡皮擦", "E"], ["hand", "抓手", "H"]]
+  },
+  {
+    "label": "三维视口 · 无小键盘",
+    "keys": ["Alt+0", "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9"],
+    "actions": [["front", "前视", "Alt+1"], ["right", "右视", "Alt+3"], ["top", "顶视", "Alt+7"]]
+  }
+]

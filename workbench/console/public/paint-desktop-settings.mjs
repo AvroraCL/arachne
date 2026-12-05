@@ -1,35 +1,79 @@
-import {normalizeSettingsBundle,preferenceKey,saveSettingsBundle} from './paint-preferences.mjs';
+import {loadPreferences,normalizeSettingsBundle,preferenceDefaults,preferenceKey,saveSettingsBundle} from './paint-preferences.mjs';
 
 const endpoint='/api/desktop-settings';
-const keys=[preferenceKey,'arachne-paint-brush-v1','arachne-paint-display'];
+export const policyRevisionKey='arachne-settings-revision';
 
-export async function connectDesktopSettings(window,storage){
-  if(!window.arachneDesktop&&!window.webkit?.messageHandlers?.arachne)return null;
-  let revision=null,initial=null,legacy=false;
-  try{legacy=keys.some(key=>storage.getItem(key)!==null);}catch{}
+async function request(options){
+  const response=await fetch(endpoint,{...options,signal:AbortSignal.timeout(2000)});
+  const result=await response.json();
+  if(!response.ok)throw Object.assign(Error(result.error||'无法读取本机设置'),{status:response.status});
+  return result;
+}
+const writeProfile=(revision,settings)=>request({method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({revision,settings})});
 
-  async function request(options){
-    const response=await fetch(endpoint,{...options,signal:AbortSignal.timeout(2000)});
-    const result=await response.json();
-    if(!response.ok)throw Object.assign(Error(result.error||'无法读取本机设置'),{status:response.status});
-    return result;
+// The service owns the shared history and autosave policy. Other web preferences
+// are local to the browser. Keep an older desktop profile's tool defaults for migration.
+export async function connectPaintSettings(window,storage){
+  const desktop=!!(window.arachneDesktop||window.webkit?.messageHandlers?.arachne);
+  let profile=null;
+  function bundle(prefs){return {version:2,preferences:prefs};}
+  async function refresh(local){
+    const fetched=await request();
+    if(!profile||fetched.revision>=profile.revision)profile=fetched;
+    const saved=profile.settings?.preferences;
+    if(!saved)return bundle(local);
+    const prefs=desktop?{...saved}:{...local,historyLimit:saved.historyLimit};
+    prefs.autoSave=saved.autoSave??local.autoSave;
+    return bundle(prefs);
   }
-  function accept(result){
-    if(!Number.isSafeInteger(result.revision)||result.revision<0)throw Error('本机设置版本无效');
-    const settings=result.settings===null?null:normalizeSettingsBundle(result.settings);
-    const changed=revision!==result.revision;
-    revision=result.revision;
-    if(changed&&settings)try{saveSettingsBundle(storage,settings);}catch{}
-    return changed?settings:null;
+  async function save(input){
+    const next=normalizeSettingsBundle(input);
+    if(!profile)await refresh(next.preferences);
+    const stored=profile.settings;
+    const prefs=desktop?next.preferences:{...(stored?.preferences??preferenceDefaults),
+      historyLimit:next.preferences.historyLimit,autoSave:next.preferences.autoSave};
+    const before=desktop?null:storage.getItem(preferenceKey);
+    if(!desktop)saveSettingsBundle(storage,next);
+    try{
+      if(JSON.stringify(prefs)!==JSON.stringify(stored?.preferences)){
+        const payload=stored?.version===1?{...stored,preferences:prefs}:bundle(prefs);
+        profile=await writeProfile(profile.revision,payload);
+        try{storage.setItem(policyRevisionKey,String(profile.revision));}catch{}
+      }
+    }catch(error){
+      if(!desktop&&storage.getItem(preferenceKey)===JSON.stringify(next.preferences)){
+        if(before===null)storage.removeItem(preferenceKey);else storage.setItem(preferenceKey,before);
+      }
+      throw error;
+    }
+    if(desktop)try{saveSettingsBundle(storage,next);}catch{}
+    return next;
   }
-  async function refresh(){return accept(await request());}
-  async function save(settings){
-    if(revision===null)await refresh();
-    const result=await request({method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({revision,settings})});
-    return accept(result)||normalizeSettingsBundle(result.settings);
-  }
-  try{initial=await refresh();}
-  catch(error){if(error.status===404)return null;}
-  return {initial,refresh,save,migrate:legacy&&revision===0};
+  const local=loadPreferences(storage);
+  let initial=bundle(local),legacyTools=null;
+  try{
+    initial=await refresh(local);
+    const legacyPolicy=storage.getItem('arachne-project-autosave-v1');
+    if(legacyPolicy&&!profile.settings?.preferences.autoSave){
+      try{
+        const base=profile.settings??bundle(desktop?local:preferenceDefaults);
+        const migrated=normalizeSettingsBundle({...base,preferences:{...base.preferences,autoSave:JSON.parse(legacyPolicy)}});
+        profile=await writeProfile(profile.revision,migrated);
+        initial.preferences.autoSave=profile.settings.preferences.autoSave;
+      }catch(error){
+        if(error.status===409)initial=await refresh(local);
+      }
+    }
+    if(desktop&&!profile.settings&&storage.getItem(preferenceKey)!==null){
+      try{profile=await writeProfile(profile.revision,bundle(local));}
+      catch(error){if(error.status===409)initial=await refresh(local);}
+    }
+    if(desktop&&profile.settings?.version===1){
+      const old=profile.settings;
+      legacyTools={brush:storage.getItem('arachne-paint-brush-v1')===null?old.brush:null,
+        display:storage.getItem('arachne-paint-display')===null?old.display:null};
+    }
+  }catch{}
+  return {desktop,initial,legacyTools,refresh,save};
 }

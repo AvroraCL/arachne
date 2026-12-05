@@ -333,6 +333,10 @@ export function setupPaintAreas(hooks){
   syncWorkspaceButtons();hooks.workspaceChanged?.(areas.name,false);
   function materialViewport(){const editors=areas.editors();return preferredViewport&&editors.includes(preferredViewport)?preferredViewport:editors.find(e=>e.kind==='viewport');}
   function targetViewport(){const target=materialViewport();return target?.isReady()?target:areas.editors().find(e=>e.kind==='viewport'&&e.isReady());}
+  function brushEditor(){
+    const editors=areas.editors();
+    return editors.includes(preferredCanvas)&&preferredCanvas.getBrushSettings?preferredCanvas:editors.find(editor=>editor.getBrushSettings);
+  }
   return {project,areas,
     layerPlacementView:()=>(preferredLayers??visibleEditors.find(editor=>editor.kind==='layers'))?.placementView,
     editorCommand(action,focused){
@@ -353,7 +357,11 @@ export function setupPaintAreas(hooks){
       return true;
     },
     materialSelectionChanged(){project.selectedLayer(hooks.layerId(),undefined,{force:true});},
-    brushSettings(){const editors=areas.editors(),target=preferredCanvas&&editors.includes(preferredCanvas)?preferredCanvas:editors.find(editor=>['viewport','image','uv'].includes(editor.kind));return target?.getBrushSettings?.()||null;},
+    brushSettings:()=>brushEditor()?.getBrushSettings()||null,
+    importToolSettings(tools){
+      if(tools.brush)brushEditor()?.setBrushSettings?.(tools.brush);
+      if(tools.display)materialViewport()?.setSceneSettings?.(tools.display);
+    },
     maskTarget({openViewport=true,mode='mask'}={}){if(openViewport&&!materialViewport())areas.openEditor('viewport');materialViewport()?.setPaintMode(mode);project.setEditorDomain('material');},
     reproject(layerId){const target=targetViewport();if(!target)throw Error('请先打开三维视口');target.reproject(layerId);},
     openImage(documentId){if(documentId&&!areas.switchWorkspace('drawing'))return;areas.openEditor('image');if(documentId)project.selectImage({documentId,layerId:null,target:'pixels'});project.setEditorDomain('image');},
