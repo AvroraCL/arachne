@@ -45,15 +45,23 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   let localInk=null,moveDirty=null,brushConfirmation=null;
   const moves=rgba&&createMovePreview(()=>{
     const state=context();
+    warmMovePixels(state);
     if(!state||intent?.key!==state.key)return;
     if(drawMove(state,intent.operation)){intent.waitingMove=false;return;}
-    if(intent.waitingMove&&!moves.waitingForFront(state,intent.operation))
+    if(intent.waitingMove&&!moves.waitingForMovePixels(state,intent.operation))
       requestFrame(state,intent.operation);
   });
-  function restoreMove(next){
+  function warmMovePixels(state){
+    if(state?.moveSource&&state.moveSource.ids.size===1&&state.moveSource.parts.length===1&&
+       image&&frame===baseFrame&&baseFrame?.request.key===state.key&&baseFrame.request.size===detailSize)
+      moves.preparePixels(state,ctx,image,baseFrame.pixels);
+  }
+  function restoreMove(next,keepFloating=false){
     if(!moveDirty)return;
-    for(const {original,destination,empty} of moveDirty.regions){
+    if(!keepFloating)moves.hideFloating();
+    for(const {original,destination,empty,floating} of moveDirty.regions){
       if(moveDirty.source!==next)ctx.putImageData(image,0,0,...original);
+      if(floating)continue;
       if(empty&&moveDirty.source===next)ctx.clearRect(...destination);
       else ctx.putImageData(image,0,0,...destination);
     }
@@ -164,7 +172,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(!renderCanvas){status();return;}
     if(moveDirty){
       if(frame===baseFrame&&intent?.operation?.action==='layoutLayers')return;
-      moveDirty=null;drawn=null;
+      moves.hideFloating();moveDirty=null;drawn=null;
     }
     const {pixels,request}=frame,{size}=request;
     const channel=state.inspectMask?'color':state.channel;
@@ -292,8 +300,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
           }
           ctx.putImageData(tile,window[0]-ox,window[1]-oy);
           frame=baseFrame={request,pixels:baseFrame.pixels};
+          if(moveDirty)moves.hideFloating();
           patched=localInk=moveDirty=null;detailFailure=null;
-          onFrame({request,pixels:next,window});status();return;
+          warmMovePixels(context());onFrame({request,pixels:next,window});status();return;
         }
         if(patched&&patched.request.key===key&&patched.window.join(',')!==window.join(',')){
           const [left,top,side]=patched.window;
@@ -317,6 +326,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       try{draw();}catch(error){frame=previousFrame;drawn=previousDrawn;throw error;}
       if(!operation){
         baseFrame=candidate;
+        warmMovePixels(context());
         warmOpacity(context());
         if(size===detailSize){
           // A late fast response for this revision must not replace this frame.
@@ -353,8 +363,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const [width,height]=previewDimensions(state.imageGeometry,detailSize);
       saved=wrapRGBA(pixels,width,height,'srgb');
     }
-    const moved=moves.draw(state,operation,ctx,saved,pixels,()=>{
-      if(!reenter){restoreMove(state.moveSource);return;}
+    const moved=moves.draw(state,operation,ctx,saved,pixels,keepFloating=>{
+      if(!reenter){restoreMove(state.moveSource,keepFloating);return;}
+      moves.hideFloating();
       if(canvas.width!==saved.width||canvas.height!==saved.height){canvas.width=saved.width;canvas.height=saved.height;}
       if(image!==saved){image=saved;imageSpace='srgb';imageUsesPixels=true;}
       ctx.putImageData(image,0,0);frame=baseFrame;patched=null;
@@ -423,7 +434,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       opacity?.restore(state);
     }
     if(drawMove(state,operation))return;
-    if(operation?.action==='layoutLayers'&&moveDirty?.source===state.moveSource&&moves?.waitingForFront(state,operation)){
+    if(moves&&operation?.action==='layoutLayers'&&baseFrame?.request.key===state.key&&baseFrame.request.size===detailSize&&
+       !localInk&&moves.waitingForMovePixels(state,operation)){
       // The exact foreground is already queued. Obsolete transform drafts
       // would make that same worker finish a render before it can supply it.
       intent.waitingMove=true;lanes.retireFast();return;
@@ -513,7 +525,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     refresh(){
       const state=context();
       if(!state)return;
-      moves&&moves.prepare(state);warmOpacity(state);
+      moves&&moves.prepare(state);warmMovePixels(state);warmOpacity(state);
       if(intent?.key!==state.key)requestSaved(state);
       else if(brushConfirmation===null&&retryTimer===null&&fastFailure?.request!==intent&&detailFailure?.key!==state.key&&frame?.request!==intent&&patched?.request!==intent&&!intent?.localOpacity&&!lanes.pending&&!lanes.fast&&!lanes.detail&&!moveDirty)requestFrame(state,intent.operation);
       draw();
@@ -574,6 +586,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     },
     moveSaveWindow(operation){
       const state=context(),source=state?.moveSource,tr=operation?.transforms?.[0];
+      if(moveDirty)moves.flatten(ctx,moveDirty.regions[0]);
       if(!state?.nativeCanvas||!source||operation?.action!=='layoutLayers'||operation.transforms.length!==1||
          !isMoveSelection(source,tr)||
          baseFrame?.request.key!==state.key||baseFrame.request.size!==detailSize||frame!==baseFrame||

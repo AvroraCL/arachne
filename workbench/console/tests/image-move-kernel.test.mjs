@@ -253,6 +253,21 @@ test('drag backdrop restores vacated rows and overlays prior movers before blend
   }
 });
 
+test('a floating composite requires complete opacity across every rendered strip',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {stack}=bindMoveKernel(instance.exports);
+  const width=2,height=130,data=new Uint8ClampedArray(width*height*4);
+  const sprite={width,height,data};
+  const backdrop={origin:[0,0],stride:width,bytes:new Uint8Array(data.length).fill(255),planes:[],checkOpaque:true};
+  const patch={width,height,data:data.slice()};
+  const compose=()=>stack(sprite,patch,0,0,0,0,[],null,curve('srgb'),backdrop);
+  assert.equal(compose(),true);
+  for(const row of [0,64,129]){
+    const alpha=row*width*4+3;
+    backdrop.bytes[alpha]=254;assert.equal(compose(),false);backdrop.bytes[alpha]=255;
+  }
+});
+
 test('Rust brush image strips preserve source alpha, luminance rounding and selection masks',async()=>{
   const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
   const {decodeBrushImage}=bindMoveKernel(instance.exports);

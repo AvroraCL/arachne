@@ -3,6 +3,15 @@
 //! caller-provided scratch buffers and keep the Rust heap unused.
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
+/// An opaque composited strip can cover the saved canvas without blending twice.
+///
+/// # Safety
+/// The caller supplies a readable strip of `count` RGBA pixels.
+#[no_mangle]
+pub unsafe extern "C" fn move_strip_is_opaque(pixels: *const [u8; 4], count: usize) -> bool {
+    unsafe { from_raw_parts(pixels, count) }.iter().all(|pixel| pixel[3] == 255)
+}
+
 mod brush_preview;
 mod brush_input;
 mod brush_coverage;

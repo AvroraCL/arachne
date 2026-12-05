@@ -520,6 +520,8 @@ export function createDocumentEditor(ctx,bridge){
     orientImageCanvas(canvas,size*zoom,angle,mirror,gridHeight*zoom,[(x+w/2)/editingSide,(y+h/2)/editingSide]);
     const transform=`translate(-50%,-50%) translate(${pan[0]}px,${pan[1]}px) rotate(${angle}deg) scale(${mirror?-zoom:zoom},${zoom})`;
     canvas.style.transform=transform;
+    const moving=canvas.nextElementSibling;
+    if(moving?.classList.contains('document-move-plane'))Object.assign(moving.style,{width:canvas.style.width,height:canvas.style.height,transform});
     uvGuideImage.style.width=logicalWidth+'px';uvGuideImage.style.height=logicalHeight+'px';
     uvGuideImage.style.transform=transform;
     angleField.value=angle;

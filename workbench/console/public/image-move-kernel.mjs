@@ -30,7 +30,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
   }
 }
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,move_strip_is_opaque,
   brush_tile_origin,record_uv_brush_input,sample_material_brush_segment,record_material_brush_stamp,thin_uv_brush_history,
   plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,extend_brush_coverage,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
@@ -283,6 +283,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     for(const [i,plane] of planes.entries())
       geometry.set([...plane.bounds,plane.clear?4:blendMode[plane.blend]??0,Number(Boolean(plane.underlay))],i*6);
     const indices=new Uint32Array(memory.buffer,orderAt,recordCount);
+    let opaque=Boolean(backdrop?.checkOpaque);
     indices.set(foreground);indices.set(ordered,foreground.length);
     for(let i=0;i<restorations.length;i++)indices[blendCount+i]=sources.length+i;
     for(let row=0;row<height;row+=stripRows){
@@ -312,13 +313,15 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         blend_move_stack(spriteAt,patchAt,width,rows,planesAt,foreground.length,ordered.length,arenaAt,pixels,linear,encoded);
       }
       data.set(bytes.subarray(patchAt,patchAt+length),first);
+      if(opaque)opaque=Boolean(move_strip_is_opaque(patchAt,width*rows));
     }
+    return opaque;
   }
   function frontPlane({ink,window:[x,y,width,height=width],blend,underlay}){
     return {bytes:ink,bounds:[x,y,x+width,y+height],stride:width,blend,underlay};
   }
   function band(sprite,patch,x,y,left,top,plane,transfer,backdrop){
-    moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true,backdrop);
+    return moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true,backdrop);
   }
   function stack(sprite,patch,x,y,left,top,front,layers,transfer,backdrop){
     const sources=[],indices=new Map();
@@ -331,7 +334,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     const foreground=front.map(plane=>index(frontPlane(plane)));
     const ordered=layers?.map(index)??[];
-    moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,false,backdrop);
+    return moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,false,backdrop);
   }
   function decodeBrushImage(rgba,isTip,packed=false){
     const compact=isTip&&packed;
@@ -516,10 +519,10 @@ export function prepareMoveKernel(){
 }
 
 export function blendOverlayBand(...inputs){
-  composite.band(...inputs);
+  return composite.band(...inputs);
 }
 
-export function blendMoveStack(...inputs){composite.stack(...inputs);}
+export function blendMoveStack(...inputs){return composite.stack(...inputs);}
 export function movePaintedBounds(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds);}
 export function moveHasPaintedPixels(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds,true);}
 export function moveKernelReady(){return Boolean(composite);}
