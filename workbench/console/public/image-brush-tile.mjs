@@ -1,10 +1,10 @@
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {brushInputBuffer,brushTileOrigin,compositeBrushTile,decodeBrushImage,decodeBrushTile,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
-import {brushTileCacheChoice,decodeBrushTileReply} from './uv-selection-geometry.mjs';
+import {brushTileCacheChoice,decodeBrushTileReply,preferredBrushTileSide} from './uv-selection-geometry.mjs';
 
 // Only the pixels below the brush are mutable here. The compositor supplies the
 // saved layer, its mask and the composites on either side in linear premultiplied RGBA.
-const side=512,area=side*side,grid=4096;
+const grid=4096;
 
 export function renderBrushTile(tile,edits,state,images,commit=false,clipToTile=false,progress){
   const {layer,space,inspect}=state;
@@ -48,6 +48,7 @@ export function createBrushTiles(read,onReady=()=>{}){
     const {layer}=state;
     for(const [id,isTip] of [[state.tip,true],[state.texture,false]])if(id)loadImage(state,id,isTip);
     if(!layer?.visible||!layer.opacity||layer.blend!=='normal')return;
+    const side=preferredBrushTileSide(state.radius,layer.maskEnabled?layer.maskFeather??0:0),area=side*side;
     const [x,y]=brushTileOrigin(point??state.center,preceding,grid,side);
     const identity=[state.id,state.doc,state.revision,layer.id].join('/');
     if(painted&&painted.key!==identity)painted=null;
@@ -57,14 +58,14 @@ export function createBrushTiles(read,onReady=()=>{}){
     if(source?.size===grid&&!source.operation&&source.id===state.id&&source.revision===state.revision&&
        source.documentId===state.doc&&!source.inspectMask&&flat?.frame!==frame)
       flat={layerKey,frame,revision:source.revision,edits:[]};
-    const choice=brushTileCacheChoice(x,y,tile?.key===identity?tile:null,previous?.key===identity?previous:null,
-      key===identity?loading:null,side);
+    const choice=brushTileCacheChoice(x,y,tile?.key===identity&&tile.side===side?tile:null,
+      previous?.key===identity&&previous.side===side?previous:null,key===identity&&loading?.side===side?loading:null,side);
     if(choice===2)[tile,previous]=[previous,tile];
     if(choice)return;
     loading?.abort();
     key=identity;
     if(state.empty){
-      previous=tile?.key===identity?tile:null;tile={key,x,y,active:new Float32Array(area*4)};
+      previous=tile?.key===identity?tile:null;tile={key,x,y,side,active:new Float32Array(area*4)};
       if(layer.maskEnabled){
         tile.raw=new Float32Array(area).fill(layer.maskBase??1);
         if(layer.maskFeather)tile.soft=tile.raw.slice();
@@ -73,14 +74,14 @@ export function createBrushTiles(read,onReady=()=>{}){
     }
     if(flat?.revision===state.revision){
       const active=decodeBrushTile(flat.frame.pixels,grid,x,y,side,side,workingColorCurve(state.space));
-      const candidate={key,x,y,active};
+      const candidate={key,x,y,side,active};
       if(active&&flat.edits.every(edit=>renderBrushTile(candidate,[edit],state,images,true,true))){
         previous=tile?.key===identity?tile:null;tile=candidate;return;
       }
       flat=null;
 
     }
-    const controller=new AbortController();Object.assign(controller,{x,y});loading=controller;
+    const controller=new AbortController();Object.assign(controller,{x,y,side});loading=controller;
     fetch('/api/projects/'+state.id+'/paint/image-live',{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json'},
       body:JSON.stringify({revision:state.revision,documentId:state.doc,resolution:256,brushTile:{layerId:layer.id,window:[x,y,side]}})})
       .then(async response=>{
@@ -90,10 +91,10 @@ export function createBrushTiles(read,onReady=()=>{}){
         }
         const buffer=await response.arrayBuffer();
         if(controller.signal.aborted)return;
-        if(!buffer.byteLength){tile={key,x,y};return;}
+        if(!buffer.byteLength){tile={key,x,y,side};return;}
         const planes=decodeBrushTileReply(buffer,side);
         previous=tile?.key===identity?tile:null;
-        tile={key:identity,x,y,...planes};
+        tile={key:identity,x,y,side,...planes};
         onReady();
       }).catch(error=>{if(!controller.signal.aborted)console.warn('无法预备局部笔刷像素',error);})
       .finally(()=>{if(loading===controller)loading=null;});

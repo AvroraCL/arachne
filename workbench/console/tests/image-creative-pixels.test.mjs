@@ -144,11 +144,28 @@ async function loadBrushKernel(t){
   return wasm;
 }
 
+test('changing radius or mask feather at a stationary cursor requests the matching tile size',async t=>{
+  await loadBrushKernel(t);
+  const windows=[];
+  t.mock.method(globalThis,'fetch',async (_url,{body})=>{
+    windows.push(JSON.parse(body).brushTile.window);
+    return new Response(null,{status:204});
+  });
+  const layer={id:'ink',visible:true,opacity:1,blend:'normal',maskEnabled:true,maskFeather:0};
+  const state={id:'p',doc:'d',revision:1,layer,radius:3,center:[1,1]};
+  const tiles=createBrushTiles(()=>state);
+  t.after(()=>tiles.dispose());
+  for(const [radius,feather] of [[3,0],[90,0],[3,0],[3,32]]){
+    state.radius=radius;layer.maskFeather=feather;tiles.prepare();
+  }
+  assert.deepEqual(windows,[[3840,3840,256],[3584,3584,512],[3840,3840,256],[3584,3584,512]]);
+});
+
 test('moving the brush between tiles preserves acknowledged ink until the native frame arrives',async t=>{
   await loadBrushKernel(t);
   const layer={id:'ink',kind:'pixel',visible:true,opacity:1,blend:'normal'};
   const request={id:'p',documentId:'d',size:4096,revision:3};
-  const state={id:'p',doc:'d',revision:3,space:'srgb',layer,center:[.5,.5],
+  const state={id:'p',doc:'d',revision:3,space:'srgb',layer,radius:8,center:[.5,.5],
     flatFrame:{request,pixels:new Uint8Array(4096*4096*4)}};
   const tiles=createBrushTiles(()=>state);
   const stroke={action:'stroke',layerId:'ink',target:'pixels',stroke:{stamps:[[.5,.5]],radius:.002,

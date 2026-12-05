@@ -29,6 +29,8 @@ test('local brush tiles retain their float planes without copying and reject mal
   assert.equal(brushTileCacheChoice(0,0,tile,previous,loading,512),1);
   assert.equal(brushTileCacheChoice(256,0,tile,previous,loading,512),3);
   assert.equal(brushTileCacheChoice(384,256,tile,previous,loading,512),0);
+  assert.equal(brushTileCacheChoice(64,64,tile,null,null,256),1);
+  assert.equal(brushTileCacheChoice(128,0,tile,null,null,256),0);
 });
 
 test('layer output selects the render assets and keeps canvas clipping separate from raw cut pixels',()=>{
@@ -818,6 +820,39 @@ test('fast preview can publish while 4K loads and a new stroke rejects its stale
   await finish(3,3);await finish(4,5,4096);
   assert.deepEqual(drawn,[7,8,3,5]);
   view.clear();
+});
+
+test('a clipped local brush tile lets the fast saved frame fill the rest of the stroke',async t=>{
+  const localBrush=()=>({box:[10,10,1,1],pixels:new Uint8ClampedArray([21,21,21,255]),complete:false});
+  const {view,requests,drawn,finish,configure,revise}=fixture(t,true,{rgba:true,localBrush});
+  t.after(()=>view.dispose());
+  configure({documentId:'ink',visiblePixels:[[0,4096],[0,4096]],detailDelay:60_000});
+  view.refresh();await finish(0,10);
+  view.retryDetail();await finish(1,11,4096);
+  const stroke={op:'image',action:'stroke',layerId:'color',target:'pixels',stroke:{radius:.001,stamps:[[.5,.5]]}};
+  view.update(stroke);
+  assert.equal(drawn.at(-1),21);
+  revise(2);view.update(null,structuredClone(stroke));
+  // The obsolete draft still owns the transport until its response settles.
+  await finish(2,19);
+  assert.equal(requests[3].data.revision,2);
+  await finish(3,20);
+  assert.equal(drawn.at(-1),20);
+});
+
+test('consecutive stroke saves show the latest composite when the native canvas is revisions behind',async t=>{
+  const {view,requests,finish,configure,revise,drawn}=fixture(t,true,{rgba:true});
+  t.after(()=>view.dispose());
+  configure({nativeCanvas:true,documentId:'ink',patchLayer:'color',detailDelay:60_000});
+  view.refresh();await finish(0,11,4096);
+  const stroke={op:'image',action:'stroke',layerId:'color',target:'pixels',stroke:{radius:.001,stamps:[[.5,.5]]}};
+  revise(3);view.update(null,stroke);
+  assert.equal(requests[1].data.revision,3);
+  assert.equal(requests[1].data.resolution,256);
+  await finish(1,32);
+  assert.equal(drawn.at(-1),32);
+  view.retryDetail();await finish(2,33,4096);
+  assert.equal(drawn.at(-1),33);
 });
 
 test('an exact stroke patch survives its matching save and yields to the next committed fast frame',async t=>{

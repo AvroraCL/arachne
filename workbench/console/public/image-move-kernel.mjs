@@ -376,7 +376,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
   function brush(tile,edits,state,images,transfer,commit=false,clipToTile=false,progress){
     if(!compose_brush_tile||!rasterize_brush_coverage_v3||!edits.length)return;
     if(!extend_brush_coverage||edits.length!==1||commit)progress=null;
-    const grid=4096,stride=512,strokeBytes=88,specBytes=144;
+    const grid=4096,stride=tile.side??512,strokeBytes=88,specBytes=144;
     const settingsAt=spriteAt+32,filterAt=settingsAt+32,editsAt=filterAt+16;
     const strokesAt=editsAt+80*edits.length,specsAt=strokesAt+strokeBytes*edits.length;
     const samplesAt=specsAt+specBytes*edits.length;

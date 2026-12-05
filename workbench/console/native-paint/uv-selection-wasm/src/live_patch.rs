@@ -9,9 +9,18 @@ pub extern "C" fn brush_tile_cache_choice(positions: &[f64; 8], side: f64) -> u3
     let near = |tile_x: f64, tile_y: f64, distance: f64| {
         (tile_x - x).abs() < distance && (tile_y - y).abs() < distance
     };
-    if near(previous_x, previous_y, side / 4.0) {
+    let reusable = |tile_x: f64, tile_y: f64| {
+        // Origins snap to 64-pixel steps. A small brush fits within the
+        // remaining quarter even after one step along each axis.
+        if side == crate::brush_tile_wire::BRUSH_TILE_SIDES[0] as f64 {
+            (tile_x - x).abs() <= side / 4.0 && (tile_y - y).abs() <= side / 4.0
+        } else {
+            near(tile_x, tile_y, side / 4.0)
+        }
+    };
+    if reusable(previous_x, previous_y) {
         2
-    } else if near(current_x, current_y, side / 4.0) {
+    } else if reusable(current_x, current_y) {
         1
     } else if near(loading_x, loading_y, side / 2.0) {
         3

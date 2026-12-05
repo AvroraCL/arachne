@@ -101,7 +101,9 @@ async function run(){
       }
       if(typeof url==='string'&&url.endsWith('/image-live')&&response.ok&&window.brushBurst){
         const {resolution,revision,window:region,operation,operations}=JSON.parse(options.body);
-        if((resolution===4096||region&&!operation&&!operations)&&[window.brushBurst.heldRevision,window.brushBurst.heldRevision+3].includes(revision)){
+        // Hold saved detail only. A 4K draft can still be the fast lane's
+        // response when a stroke crosses the currently cached brush tile.
+        if(!operation&&!operations&&(resolution===4096||region)&&[window.brushBurst.heldRevision,window.brushBurst.heldRevision+3].includes(revision)){
           const read=response.arrayBuffer.bind(response);
           response.arrayBuffer=async ()=>{
             const data=await read();
@@ -296,9 +298,11 @@ async function run(){
           for(const site of sites){
             if(site.event!==undefined||e.clientX-left<site.x-.5)continue;
             site.event=performance.now();
-            // Probe ahead of the tip, before this event's coverage has been drawn.
-            const siteX=site.x+2;
-            site.skip=changed(ctx.getImageData(x+siteX,y,1,1).data,0,siteX);
+            // Measure contact at the cursor. A point ahead of a fine pen can
+            // legitimately remain untouched until the next input event.
+            // A wide or feathered tip may already cover the site at contact.
+            site.alreadyVisible=changed(ctx.getImageData(x+site.x,y,1,1).data,0,site.x);
+            if(site.alreadyVisible)site.hit=site.event;
           }
         }
         document.addEventListener('pointermove',move,true);
@@ -307,8 +311,8 @@ async function run(){
           if(this!==ctx||c.width!==4096)return;
           const now=performance.now(),[dx,dy]=args;
           for(const site of sites){
-            if(site.skip||site.event===undefined||site.hit!==undefined)continue;
-            const siteX=site.x+2;
+            if(site.event===undefined||site.hit!==undefined)continue;
+            const siteX=site.x;
             if(x+siteX<dx||x+siteX>=dx+image.width||y<dy||y>=dy+image.height)continue;
             if(changed(ctx.getImageData(x+siteX,y,1,1).data,0,siteX))site.hit=now;
           }
@@ -316,7 +320,7 @@ async function run(){
         window.motionTailReady=()=>sites.at(-1).hit!==undefined;
         window.finishMotion=()=>{
           prototype.putImageData=put;document.removeEventListener('pointermove',move,true);
-          return sites.filter(s=>s.hit!==undefined).map(s=>({x:s.x,ms:+(s.hit-s.event).toFixed(2)}));
+          return sites.filter(s=>s.hit!==undefined).map(s=>({x:s.x,ms:+(s.hit-s.event).toFixed(2),alreadyVisible:s.alreadyVisible}));
         };
       },{left,top,length});
       await page.mouse.down();await page.mouse.move(left+length,top,{steps:35});
@@ -326,6 +330,7 @@ async function run(){
       await nextRevision(()=>page.mouse.up());
       const settled=Math.round(performance.now()-released);
       assert.ok(times.length>=15,'crossing pixels reached the drawing canvas');
+      assert.ok(times.some(site=>!site.alreadyVisible),'the canvas painted newly reached pixels during the stroke');
       console.log('MOTION',maskLine?'mask':'ink',length,pass,JSON.stringify({times,settled}));
       if(maskLine&&pass===counts)await compareCanvas('ink');
       await stage.focus();await nextRevision(()=>page.keyboard.press(mod+'+z'));

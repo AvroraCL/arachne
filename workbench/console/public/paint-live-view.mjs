@@ -388,7 +388,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const dirty=new ImageData(patch.pixels,w,h,{colorSpace:displaySpace});
       if(space&&space!=='srgb'&&space!=='linear')writeDisplayRGB(dirty.data,patch.pixels,space,state.gamutWarning,displaySpace);
       ctx.putImageData(dirty,x-ox,y-oy);
-      localInk={request:intent};
+      localInk={request:intent,complete:patch.complete===true};
       return patch.complete===true;
     }
   }
@@ -623,7 +623,10 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
             mask:target==='mask',maskEnabled:!!intent?.maskEnabled}:undefined});
         if(receipt.checkInk||receipt.checkPatch){
           const saved=JSON.stringify(committedStroke);
-          if(receipt.checkInk&&JSON.stringify(localInk.request.operation)===saved)localInk.holdKey=state.key;
+          // A clipped tile, or ink drawn over an older revision, still needs
+          // the fast saved frame to fill the pixels outside this stroke.
+          if(receipt.checkInk&&localInk.complete&&baseFrame?.request.key===localInk.request.key&&
+             JSON.stringify(localInk.request.operation)===saved)localInk.holdKey=state.key;
           if(receipt.checkPatch&&JSON.stringify(patched.request.operation)===saved)patched.holdKey=state.key;
         }
         if(receipt.window){
@@ -631,6 +634,14 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
           const box=liveStrokeWindow([committedStroke],[[0,detailSize],[0,detailSize]],state.strokeBleed);
           if(box){requestFrame(state,null,detailSize,box);return;}
         }
+      }
+      // Several saves can overtake the native frame while their local tiles
+      // cover different areas. Show the latest saved composite while the
+      // detail lane catches up, even if the pen has already been released.
+      if(!operation&&committedStroke&&state.nativeCanvas&&state.detail&&
+         baseFrame?.request.id===state.id&&baseFrame.request.documentId===state.documentId&&
+         baseFrame.request.revision<state.revision-1&&localInk?.holdKey!==state.key&&patched?.holdKey!==state.key){
+        requestFrame(state,null,fastSize(state));return;
       }
       if(!operation&&intent?.key===state.key&&!intent.operation&&
          (lanes.detail===intent&&!intent.controller.signal.aborted||frame?.request===intent&&!moveDirty))return;

@@ -231,7 +231,7 @@ fn validate_image(request: Image) -> Result<(), &'static str> {
             || before_adjustment
             || resolution != 256
             || !brush_tile["layerId"].is_string()
-            || !valid_window(&brush_tile["window"], &[512]))
+            || !valid_window(&brush_tile["window"], &crate::brush_tile_wire::BRUSH_TILE_SIDES))
     {
         return Err("笔刷局部底图范围无效");
     }

@@ -651,7 +651,8 @@ export function createDocumentEditor(ctx,bridge){
     const [x,y,w,h]=documentFrame(image);
     if(w!==image.width||h!==image.height||!Number.isInteger(x)||!Number.isInteger(y))return null;
     return {id:project.document.id,revision:project.document.revision,doc:project.imageContext.documentId,
-      layer,empty:image.layers.every(l=>!l.visible||l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!l.maskStrokes?.length&&!l.maskGradient&&!l.parentId&&!Object.values(l.styles??{}).some(e=>e.enabled)),
+      layer,radius:Number(elements['brush-uv-radius'].value),
+      empty:image.layers.every(l=>!l.visible||l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!l.maskStrokes?.length&&!l.maskGradient&&!l.parentId&&!Object.values(l.styles??{}).some(e=>e.enabled)),
       // A sole, unmasked pixel layer is already available in the saved native frame.
       // Its bytes are used for feedback only. The worker confirms the saved pixels.
       flatFrame:layer.kind==='pixel'&&layer.opacity===1&&layer.blend==='normal'&&!layer.maskEnabled&&
