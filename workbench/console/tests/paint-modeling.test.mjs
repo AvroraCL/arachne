@@ -129,6 +129,16 @@ test('edit selection keeps authored aliases, local weld scopes and ordered repre
     apply(0,'edge','subtract',edge);
     assert.equal(selection.size,0);
 
+    // A seam can report the same authored edge from both primitives.
+    for(const mesh of [0,1])apply(mesh,'edge','toggle',edge);
+    selection.finishBox('toggle');
+    assert.equal(selection.size,1);
+    apply(1,'edge','intersect',edge);
+    selection.finishBox('intersect');
+    assert.equal(selection.size,1);
+    selection.finishBox('intersect');
+    assert.equal(selection.size,0);
+
     selection.pick(0,owner,0,0,0,41);
     selection.pick(0,owner,0,2,0,-1,0);
     selection.pick(1,owner,0,2,0,-1,0);

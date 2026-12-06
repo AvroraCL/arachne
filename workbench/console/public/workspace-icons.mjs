@@ -1,5 +1,9 @@
 const svg = content => `<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${content}</svg>`;
 
+// Boolean selection glyphs are drawn at their displayed size on a 16 px grid.
+const boxSelection = (result, guide = '') => `<svg class="chrome-icon" viewBox="0 0 16 16" fill="currentColor" stroke="none" aria-hidden="true" focusable="false">${guide && `<path d="${guide}" opacity=".45"/>`}<path d="${result}" fill-rule="evenodd"/></svg>`;
+const twoBoxes = 'M1 1h9v9H1z M6 6h9v9H6z';
+
 export const workspaceIcons = {
   vertexSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><rect x="2" y="4.5" width="4.2" height="4.2" rx=".6" fill="currentColor" stroke="none"/>'),
   edgeSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><path d="M4 6.5V17" stroke-width="3"/>'),
@@ -47,6 +51,13 @@ export const workspaceIcons = {
   history: svg('<path d="M3 8a7 7 0 1 1 0 5 M3 3v5h5 M10 6v4l3 2"/>'),
   pen: svg('<path d="m12 4 4 4 M4 12l9-9 4 4-9 9-5 1 1-5Z"/>'),
   text: svg('<path d="M3 5h14 M10 5v11 M7 16h6 M3 5v2 M17 5v2"/>'),
+  ruler: svg('<path d="M3 3v14h14L3 3Zm3 7v4h4Z" fill="currentColor" fill-opacity=".22"/><path d="M7 17v-2m3 2v-2m3 2v-2M3 7h2m-2 3h2"/>'),
+  boxTool: svg('<path d="M2.5 4V2.5H5m2 0h3m2 0h3m2 0h.5V5m0 2v3m0 2v3m0 2v.5H15m-2 0h-3m-2 0H5m-2 0h-.5V15m0-2v-3m0-2V6"/><path d="m7 5.8 6.8 5.5-3.1.5-1.7 3.3Z" fill="currentColor" stroke="none"/>'),
+  boxReplace: boxSelection('M1 1h14v14H1z M3 3v10h10V3z'),
+  boxExtend: boxSelection('M1 1h9v5h5v9H6v-5H1z'),
+  boxSubtract: boxSelection('M1 1h9v5H6v4H1z', twoBoxes),
+  boxToggle: boxSelection(twoBoxes),
+  boxIntersect: boxSelection('M6 6h4v4H6z', twoBoxes),
   marquee: svg('<rect x="3" y="3" width="14" height="14" stroke-dasharray="2 2"/>'),
   colorRange: svg('<circle cx="8" cy="7" r="3"/><circle cx="12" cy="7" r="3"/><circle cx="10" cy="11" r="3"/><path d="M4 16h12"/>'),
   wand: svg('<path d="m3 16 9-9 2 2-9 9zM10 9l2 2M15 2v3m-1.5-1.5h3M17 11v3m-1.5-1.5h3M7 3v3M5.5 4.5h3"/>'),

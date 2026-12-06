@@ -31,6 +31,8 @@ test('model visibility distinguishes inherited hiding, isolation and original vi
  assert.deepEqual(state.selection('assign',[],hidden,[hidden,child,child]),{selected:[child],active:child});
  assert.deepEqual(state.selection('extend',[child],child,[group,child]),{selected:[child,group],active:child});
  assert.deepEqual(state.selection('subtract',[child,group],child,[child]),{selected:[group],active:group});
+ assert.deepEqual(state.selection('intersect',[group,child],group,[child]),{selected:[child],active:child});
+ assert.deepEqual(state.selection('toggle',[child],child,[group,child]),{selected:[group],active:group});
  state.update('leave');
  state.update('show',[hidden]);
  assert.equal(state.hasHidden,true);

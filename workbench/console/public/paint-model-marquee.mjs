@@ -1,4 +1,4 @@
-export function createViewportMarquee({host,button,canStart,select,onChange,signal}){
+export function createViewportMarquee({host,button,canStart,activeOperation=()=>null,pick,select,onChange,signal}){
   const overlay=document.createElement('span');
   overlay.className='editor-model-marquee';
   overlay.hidden=true;
@@ -23,12 +23,16 @@ export function createViewportMarquee({host,button,canStart,select,onChange,sign
     const [x,y]=point(event,drag.bounds),[startX,startY]=drag.start;
     return [Math.min(x,startX),Math.min(y,startY),Math.max(x,startX),Math.max(y,startY)];
   }
-  const cancel=()=>{if(!armed)return false;setArmed(false);return true;};
+  const cancel=()=>{if(!armed&&!drag)return false;setArmed(false);return true;};
   host.addEventListener('pointerdown',event=>{
-    if(!armed||drag||!canStart()||![0,1].includes(event.button)||!event.target.matches('canvas'))return;
+    const operation=armed?null:activeOperation();
+    if((!armed&&!operation)||drag||!canStart()||event.altKey||!(armed?[0,1].includes(event.button):event.button===0)||!event.target.matches('canvas'))return;
     const bounds=event.target.getBoundingClientRect();
     if(!bounds.width||!bounds.height)return;
-    drag={pointer:event.pointerId,bounds,start:point(event,bounds),action:event.shiftKey||event.button===1?'subtract':'extend'};
+    const action=armed?(event.shiftKey||event.button===1?'subtract':'extend'):
+      event.ctrlKey||event.metaKey?'subtract':event.shiftKey?'extend':operation;
+    drag={pointer:event.pointerId,bounds,start:point(event,bounds),action,persistent:!armed};
+    event.target.focus({preventScroll:true});
     host.setPointerCapture(event.pointerId);
     stop(event);
   },{capture:true,signal});
@@ -41,10 +45,11 @@ export function createViewportMarquee({host,button,canStart,select,onChange,sign
   },{capture:true,signal});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])host.addEventListener(type,event=>{
     if(drag?.pointer!==event.pointerId)return;
-    const [left,top,right,bottom]=boundsFor(event),{bounds,action}=drag;
+    const [left,top,right,bottom]=boundsFor(event),{bounds,action,persistent}=drag;
     setArmed(false);
     if(type==='pointerup'&&(right-left)*bounds.width>=3&&(bottom-top)*bounds.height>=3)
       select([left*2-1,1-bottom*2,right*2-1,1-top*2],action);
+    else if(type==='pointerup'&&persistent)pick(event);
     stop(event);
   },{capture:true,signal});
   host.addEventListener('contextmenu',event=>{if(cancel())stop(event);},{capture:true,signal});

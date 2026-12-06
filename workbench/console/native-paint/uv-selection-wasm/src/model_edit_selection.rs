@@ -64,6 +64,8 @@ impl EditSelection {
             3 if !self.excluded.contains(&key) && !self.items.contains_key(&key) => {
                 self.items.insert(key, item);
             }
+            5 if self.excluded.insert(key) => self.apply(4, key, item),
+            6 => { self.excluded.insert(key); }
             4 => {
                 if self.items.shift_remove(&key).is_none() {
                     self.items.insert(key, item);
@@ -104,6 +106,10 @@ pub extern "C" fn reset_model_edit_selection(state: &mut EditSelection, action: 
         0 => state.items.clear(),
         1 => state.excluded = std::mem::take(&mut state.items).into_keys().collect(),
         2 => state.excluded.clear(),
+        3 => {
+            state.items.retain(|key, _| state.excluded.contains(key));
+            state.excluded.clear();
+        }
         _ => (),
     }
 }

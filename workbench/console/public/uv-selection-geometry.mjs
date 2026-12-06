@@ -547,7 +547,7 @@ export function openModelVisibility(root){
   kernel.index_model_owners(hierarchyPointer, flagsAt, count, ownersAt);
   const owners = new Uint32Array(hierarchyData.buffer, ownersAt, ownerWords).slice();
   const actions={init:0,toggle:1,hide:2,show:3,reset:4,isolate:5,leave:6};
-  const selectionActions={all:0,invert:1,replace:2,extend:3,subtract:4,assign:5,prune:6};
+  const selectionActions={all:0,invert:1,replace:2,extend:3,subtract:4,assign:5,prune:6,intersect:7,toggle:8};
   const names=['outside','hidden','inherited','visible'];
   let local=false,hasHidden=false;
   function update(action,targets=[]){
@@ -858,7 +858,7 @@ export function visitModelEditElements(geometry, topology, kind, filter, visit){
   }
 }
 
-const editActions={add:0,extend:1,subtract:2,invert:3};
+const editActions={add:0,extend:1,subtract:2,invert:3,toggle:5,intersect:6};
 export function createModelEditSelection(resolveItem){
   let handle=0,snapshot=null;
   function allocate(){
@@ -888,6 +888,7 @@ export function createModelEditSelection(resolveItem){
     clear(){reset(0);},
     invert(){reset(1);},
     finishInvert(){reset(2);},
+    finishBox(action){reset(action==='intersect'?3:2);},
     retain(meshes){
       if(!this.size)return;
       if(!meshes.length){reset(0);return;}

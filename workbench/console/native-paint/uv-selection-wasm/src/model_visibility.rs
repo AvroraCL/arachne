@@ -259,6 +259,16 @@ pub unsafe extern "C" fn plan_model_object_selection(
                 .filter(|&index| !remove[index as usize])
                 .collect()
         }
+        7 | 8 => {
+            let hits = selection_members(count, targets);
+            let was_selected = selection_members(count, previous);
+            let mut result: Vec<_> = previous.iter().copied()
+                .filter(|&i| hits[i as usize] == (action == 7)).collect();
+            if action == 8 {
+                result.extend(targets.iter().copied().filter(|&i| !was_selected[i as usize]));
+            }
+            result
+        }
         6 => previous
             .iter()
             .copied()

@@ -448,7 +448,7 @@ export function createPaintModeling(report, project = {}) {
     camera.updateMatrixWorld();
     root.updateMatrixWorld(true);
     const clip=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    const transform=new THREE.Matrix4(),subtract=action==='subtract';
+    const transform=new THREE.Matrix4();
     if(action==='replace'&&mode==='edit')selected.clear();
     const hits=new Set();
     for(const mesh of meshes){
@@ -456,12 +456,13 @@ export function createPaintModeling(report, project = {}) {
       const owner=ownerOf(mesh);
       if(!owner||(mode==='edit'?owner!==object:hits.has(owner)))continue;
       const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
-      if(mode==='edit')applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect)},subtract?'subtract':'add');
+      if(mode==='edit')applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect)},action==='replace'||action==='extend'?'add':action);
       else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
     }
     if(mode==='object')assignObjectSelection(action,hits);
     error='';selectionVersion++;
     updateSelection();
+    else if(action==='toggle'||action==='intersect')selected.finishBox(action);
     return true;
   }
 
