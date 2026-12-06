@@ -28,6 +28,20 @@ Take the brief “Repaint R17 brown and keep the old damage beside the latch.”
 
 The last check needs judgment. A darker brown might make a scratch look too strong. An artist may choose to soften it even when every value is correct. That is a fresh art decision and deserves a separate entry from the time spent fixing an edit to the wrong layer. For the same reason, count the agent’s lookups, failed commands and readback checks when comparing interfaces. Counting only the final successful write hides much of the cost these tools are meant to address. [R17 color and roughness comparison](images/r17-repaint-channels.webp) · [Latch detail](images/r17-latch.webp)
 
+### Paired study record and analysis plan (proposed)
+
+For each independent asset, prepare a deliverable brief and an answer key reserved for the scorer. A lens-seat task might specify the reference plane, displacement direction, units and tolerance. Keep lens world coordinates, mark coverage, cameras and lights as checks. Calibrate the scorer with one acceptable result and deliberately flawed copies, including a correct recess with a displaced cap mark or a lighting edit that conceals a geometry error. Have an artist establish that both hosts can represent the task and record any conversion or approximation. Each model sees the brief, the asset and the help normally available through its interface. Give each attempt a fresh session and project copy.
+
+| Unit | Minimum record |
+| --- | --- |
+| Matched block | Task, asset and independent scorer versions, model and inference settings, host and tool versions, input mapping, hardware, time limit, pricing basis and run order |
+| Attempt | Individual acceptance checks, termination reason, elapsed and render times, calls and retries, input, output and available reasoning tokens, cache accounting, human interventions and the editable output |
+| Delivery review | Anonymous candidates under fixed cameras, independent preferences or ties, individual defects, human correction time and eventual acceptance |
+
+Choose one primary outcome in advance, for example **meeting all hard constraints and reopening successfully within the time limit**. For model $m$, environment $h$ and asset $a$, let $Y_{m,h,a}$ be the pass rate over independent runs for that asset. Report the paired difference $D_m=\operatorname{mean}_a(Y_{m,A,a}-Y_{m,B,a})$, where A is the Arachne native environment and B is Blender MCP. For two models, $D_2-D_1$ estimates interaction on the pass-rate scale. Weight assets and factor levels equally for main effects or declare the weights in advance. Resample by asset for confidence intervals, keeping all models and environments for an asset together. Repeated runs on a single gimbal estimate variability for that gimbal alone.
+
+Failed attempts still incur inference, tool and labor costs. If an artist has yet to finish a failed asset, mark delivery time as unobserved. Report success by the deadline, resources already spent on failures and the time-to-ship distribution among accepted results. A useful budget measure is total expense across all attempts divided by the number accepted, with the task mix stated. It is undefined if none pass. This keeps cheap failures in the accounting.
+
 ## Longer-term research
 
 **Keep the relationships that matter to the artist.** A serial number belongs on a particular cover. A scratch runs across the stripe and lettering. The rivets keep their own metal finish. We want a project to retain relationships and constraints the artist has agreed to. This is what we mean by a *design intent representation* (DIR). If those dependencies can drive the work, changing the stripe color could update just the layers and maps that depend on it. Channel references and masks exist today. A general representation of intent and an executable dependency graph are research goals.
