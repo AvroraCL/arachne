@@ -43,29 +43,38 @@ export function attachOrbitInput(canvas, getControls, selectionCenter) {
 }
 
 
-export function bindViewDrag(button,{ready,start,move,end}){
-  let pointer=null,x,y,moved=false;
+export function bindViewDrag(button,{ready,start,move,end,accept=event=>event.button===0,capture=false}){
+  let pointer=null,x,y,moved=false,listeners;
   button.addEventListener('pointerdown',event=>{
-    if(pointer!==null||!event.isPrimary||event.button!==0||!ready())return;
+    if(pointer!==null||!event.isPrimary||!accept(event)||!ready())return;
     pointer=event.pointerId;x=event.clientX;y=event.clientY;moved=false;
     button.setPointerCapture(pointer);
-    event.preventDefault();
-  });
+    listeners=new AbortController();
+    window.addEventListener('keydown',key=>{
+      if(key.key==='Escape'){key.preventDefault();key.stopImmediatePropagation();finish(true);}
+    },{capture:true,signal:listeners.signal});
+    window.addEventListener('blur',()=>finish(true),{signal:listeners.signal});
+    event.preventDefault();event.stopPropagation();
+  },{capture});
   function update(event){
     if(event.pointerId!==pointer)return;
     const dx=event.clientX-x,dy=event.clientY-y;
+    if(!moved&&Math.hypot(dx,dy)<3)return;
     if(!dx&&!dy)return;
     if(!moved){moved=true;start();button.dataset.dragging='';}
     move(dx,dy);
     x=event.clientX;y=event.clientY;
   }
-  button.addEventListener('pointermove',update);
-  function finish(event){
-    if(event.pointerId!==pointer)return;
-    if(event.type==='pointerup')update(event);
-    pointer=null;
-    if(moved){delete button.dataset.dragging;end();}
-    if(button.hasPointerCapture(event.pointerId))button.releasePointerCapture(event.pointerId);
+  function finish(cancelled){
+    const id=pointer;
+    pointer=null;listeners.abort();
+    if(moved){delete button.dataset.dragging;end(cancelled);}
+    if(button.hasPointerCapture(id))button.releasePointerCapture(id);
   }
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,finish);
+  button.addEventListener('pointermove',update);
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,event=>{
+    if(event.pointerId!==pointer)return;
+    if(type==='pointerup')update(event);
+    finish(type!=='pointerup');
+  });
 }

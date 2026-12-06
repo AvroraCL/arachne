@@ -108,3 +108,7 @@ THE SOFTWARE.
 Rust 终端命令使用 clap 解析参数、time 生成 UTC 保存时间。[CLI 依赖许可](workbench/console/release-support/licenses/Rust-CLI-LICENSES.txt)
 
 封闭网格的布尔差集使用 Manifold 3.3.2。桌面包随组件分发 Apache License 2.0，位置为 `node_modules/manifold-3d/LICENSE`。[Manifold 源码](https://github.com/elalish/manifold)
+
+### Blender 视口导航图标
+
+缩放、平移、相机、投影和相机锁使用 Blender Authors 的 [Blender 5.2.0 导航 SVG](https://github.com/blender/blender/tree/v5.2.0/release/datafiles/icons_svg)。工作台保留路径和变换，移除了编辑器元数据并使用当前界面颜色。[上游许可声明](https://github.com/blender/blender/blob/v5.2.0/COPYING)

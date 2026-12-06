@@ -22,7 +22,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
-export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false}){
+export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false}){
   const modelKernel = prepareMoveKernel();
   let colorWatcher,displayColorPreference='auto';
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
@@ -75,7 +75,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   const materials=new Map(),materialUsers=new Map(),loader=createViewportModelLoader(),gizmoState={instance:null};
   const state=(text,kind='info')=>onStatus(text,kind);
   function drawAxis(){
-    const root=host.querySelector('.vp-axis');
+    const root=axisRoot??host.querySelector('.vp-axis');
     if(!root||!camera)return;
     gizmoState.instance??=createAxisGizmo({
       root,getCamera:()=>camera,frameAxis,isMoving:()=>!!axisMotion,
@@ -701,6 +701,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   }
   function frameAxis(axis,sign){
     if(!model)return;
+    onAxisAlign?.();
     alignViewport(new THREE.Vector3().setComponent(axis,sign).toArray(),
       axis===1?topUp.clone().multiplyScalar(sign).toArray():[0,1,0],true);
   }

@@ -7,7 +7,6 @@ export async function verifyMeshWeld(page,origin,post,until){
   const imported=await(await post('/api/projects/model-import',seamModel(.0005,{folded:true}),'model/gltf-binary')).json();
   const route='/api/projects/'+imported.id,url=origin+'/paint.html?project='+imported.id;
   const shot={projection:'perspective',eye:[3,2,4],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4};
-  const doc=await(await post(route+'/paint/commands',{revision:imported.revision,operations:[{op:'renderCamera',camera:shot}]})).json();
   const read=async()=>await(await fetch(origin+route)).json();
   async function model(){
     const document=await read(),response=await post(route+'/paint/model-glb',{revision:document.revision});
@@ -25,6 +24,16 @@ export async function verifyMeshWeld(page,origin,post,until){
   const before=await model();
   await page.goto(url);await page.locator('[data-area-mode=modeling]').click();
   const area=page.locator('.editor-area[data-editor=viewport]').first(),canvas=area.locator('.editor-viewport[data-state=ready] canvas').first(),msg=area.locator('.editor-message');
+  await canvas.waitFor();
+  const emptyCamera=area.getByRole('button',{name:'相机视图',exact:true});
+  assert.equal(await emptyCamera.isDisabled(),true);
+  const buttonBox=await emptyCamera.boundingBox();
+  await page.mouse.click(buttonBox.x+buttonBox.width/2,buttonBox.y+buttonBox.height/2);
+  assert.equal(await area.locator('[data-camera-frame]').count(),0);
+  await canvas.press('Numpad0');
+  assert.equal(await area.locator('[data-camera-frame]').count(),0);
+  const doc=await(await post(route+'/paint/commands',{revision:imported.revision,operations:[{op:'renderCamera',camera:shot}]})).json();
+  await page.reload();
   await canvas.waitFor();await page.getByLabel('场景物体列表',{exact:true}).getByText('双面接缝',{exact:true}).click();
   await area.getByRole('button',{name:'交互模式',exact:true}).click();
   await page.getByRole('option',{name:'编辑模式',exact:true}).click();
@@ -50,8 +59,7 @@ export async function verifyMeshWeld(page,origin,post,until){
       return prior.call(this,renderer,scene,camera,...args);
     }
   });
-  await canvas.press('Numpad7');await page.waitForFunction(()=>!!window.seamTestPoint);
-  await delay(350);
+  await canvas.press('Numpad7');await page.waitForFunction(()=>window.seamTestPoint&&document.querySelector('.editor-viewport[data-camera-view=top][data-projection=orthographic]'));
   const clickAt=(x,z)=>page.evaluate(([x,z])=>window.seamTestPoint(x,z),[x,z]);
   // Pick both endpoints from inside the left face. The right UV island stays unselected.
   await page.mouse.click(...await clickAt(-.012,.986));
@@ -107,7 +115,7 @@ export async function verifyMeshWeld(page,origin,post,until){
   }
   assert.deepEqual(welded.normals,before.normals);
   // Navigate the finished weld from an axis tip, including a release over a tip.
-  const view=area.locator('.editor-viewport'),axis=view.locator('.vp-axis');
+  const view=area.locator('.editor-viewport'),axis=area.locator('.vp-axis');
   const tip=name=>axis.locator('[data-axis="'+name+'"] circle');
   const clickTip=name=>tip(name).click();
   const namedView=name=>until(async()=>await view.getAttribute('data-camera-view')===name);
@@ -137,7 +145,7 @@ export async function verifyMeshWeld(page,origin,post,until){
   const released=await eye();
   await page.mouse.up();await delay(250);
   assert.deepEqual(await eye(),released);await namedView('user');
-  const nav=view.getByRole('group',{name:'视口导航'}),projection=nav.getByRole('button',{name:'正交视图'});
+  const nav=area.getByRole('group',{name:'视口导航'}),projection=nav.getByRole('button',{name:'正交视图'});
   async function dragControl(name,dx,dy){
     const [x,y]=await centerOf(nav.getByRole('button',{name}));
     await page.mouse.move(x,y);await page.mouse.down();
@@ -164,6 +172,15 @@ export async function verifyMeshWeld(page,origin,post,until){
   const beforeShot=await eye(),cameraButton=nav.getByRole('button',{name:'相机视图'});
   await cameraButton.click();await until(async()=>(await eye()).every((v,i)=>Math.abs(v-shot.eye[i])<1e-5));
   assert.equal(await cameraButton.getAttribute('aria-pressed'),'true');
+  const lock=nav.getByRole('button',{name:'锁定相机到视图'});
+  const navBounds=await nav.boundingBox(),beforeFrame=await canvas.boundingBox();
+  assert.equal(await lock.getAttribute('aria-pressed'),'false');
+  assert.equal(await projection.isVisible(),false);
+  await dragControl('平移视图',-32,16);await dragControl('缩放视图',0,-45);
+  assert.ok((await canvas.boundingBox()).width>beforeFrame.width);
+  assert.deepEqual(await nav.boundingBox(),navBounds);
+  assert.ok((await eye()).every((v,i)=>Math.abs(v-shot.eye[i])<1e-5));
+  assert.equal((await read()).revision,weldRevision);
   await cameraButton.click();await until(async()=>(await eye()).every((v,i)=>Math.abs(v-beforeShot[i])<1e-5));
   assert.equal(await cameraButton.getAttribute('aria-pressed'),'false');
   await projection.click();await until(async()=>await projection.getAttribute('aria-pressed')==='true');
@@ -198,5 +215,19 @@ export async function verifyMeshWeld(page,origin,post,until){
   await travel('Control+z',welded);await travel('Control+z',before);
   await travel('Control+Shift+z',welded);await travel('Control+Shift+z',moved);
   await page.reload();await canvas.waitFor();assert.deepEqual(await model(),moved);
+  await cameraButton.click();await lock.click();
+  assert.equal(await lock.getAttribute('aria-pressed'),'true');
+  const cameraRevision=(await read()).revision;
+  const [lx,ly]=await centerOf(nav.getByRole('button',{name:'平移视图'}));
+  await page.mouse.move(lx,ly);await page.mouse.down();await page.mouse.move(lx-36,ly+18,{steps:4});
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.equal((await read()).revision,cameraRevision);
+  await dragControl('平移视图',-36,18);
+  await until(async()=>(await read()).revision===cameraRevision+1);
+  assert.notDeepEqual((await read()).paint.renderCamera.eye,shot.eye);
+  await cameraButton.click();await canvas.press('Control+z');
+  await until(async()=>(await read()).revision>cameraRevision+1);
+  assert.deepEqual((await read()).paint.renderCamera.eye,shot.eye);
+  console.log('PASS 相机锁拖动、Esc 取消、单步撤销恢复原机位');
   console.log('PASS 按距离合并实时计数、拖动共边、UV 与贴图、两次撤销重做及重开');
 }

@@ -25,6 +25,8 @@ import {createMaterialMapDialog} from './material-map-dialog.mjs';
 import {defaultLibraryMaterial,defaultBrushGraph} from './paint-library.mjs';
 import {createBrushBinding} from './paint-brush-binding.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {viewIcons} from './viewport-navigation-icons.mjs';
+import {sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {bindViewDrag,navigationCommand} from './viewport-navigation.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
 import {layerIsVisible,layerLockOwner,hasMaterialMask} from './paint-layer-tree.mjs';
@@ -84,7 +86,7 @@ export function registerAreaEditors(registry,bridge){
     let picking=false,sampledBrush=null,pickerMessage='',navigating=false,wheelTimer=null,display,textureMessage='';
     const projectViews=createViewportProjectViews(state,bridge.legacyCameraProject);
     let cameraFrame=false,returnCamera=null,renderPaused=false,projectCameraView=false,projectCameraKey='';
-    let surfaceToRestore=null;
+    let surfaceToRestore=null,cameraLocked=false,framePan=[0,0],frameZoom=1;
     function rememberView(){
       if(projectId&&view.dataset.state==='ready')projectViews.remember(projectId,{
         camera:viewport.readCamera(),cameraFrame,returnCamera,projectCameraView,renderPaused,
@@ -92,9 +94,9 @@ export function registerAreaEditors(registry,bridge){
       });
     }
     const inModeling=()=>mode==='object'||mode==='edit';
-    const toolbar=el('div','editor-toolbar'),view=el('div','editor-viewport'),axis=el('div','vp-axis'),status=el('output','editor-message editor-status-text');axis.dataset.axisSpace='blender';view.append(axis);
+    const toolbar=el('div','editor-toolbar'),view=el('div','editor-viewport'),axis=el('div','vp-axis'),status=el('output','editor-message editor-status-text');axis.dataset.axisSpace='blender';
     const stage=el('div','editor-viewport-stage'),frameCaption=el('span','camera-frame-caption');
-    stage.append(view,frameCaption);frameCaption.hidden=true;
+    stage.append(view,frameCaption,axis);frameCaption.hidden=true;
     const controls=surfaceControls(view),elements=controls.elements;elements['brush-uv-radius'].closest('label').hidden=true;
     for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']){
       view.addEventListener(type,event=>{
@@ -214,26 +216,60 @@ export function registerAreaEditors(registry,bridge){
     chromeButton(boxSelect,'marquee','框选');boxSelect.setAttribute('aria-keyshortcuts','B');boxSelect.setAttribute('aria-pressed','false');
     const nav=el('div','viewport-nav');
     nav.setAttribute('role','group');nav.setAttribute('aria-label','视口导航');
-    const zoomButton=chromeButton(button('',null,'上下拖动缩放 · ↑ 放大，↓ 缩小'),'zoomView','缩放视图');
-    const panButton=chromeButton(button('',null,'拖动平移 · 方向键微调'),'hand','平移视图');
-    const frameButton=chromeButton(button('',toggleProjectFrame,'相机视图 · 小键盘 0'),'renderCamera','相机视图');
-    const projectionButton=chromeButton(button('',()=>navigate('projection'),'切换透视／正交 · 小键盘 5'),'projectionView','正交视图');
-    frameButton.setAttribute('aria-pressed','false');
-    projectionButton.dataset.vpOrtho='';
-    projectionButton.setAttribute('aria-pressed','false');
-    nav.append(zoomButton,panButton,frameButton,projectionButton);view.append(nav);
-    const canDragView=()=>view.dataset.state==='ready'&&!modeler.isDragging()&&!painter.isEditing()&&!marquee.isDragging();
-    for(const [control,move] of [
-      [zoomButton,(_dx,dy)=>viewport.navigate('zoom',canvasWheelFactor(-dy,2/view.clientHeight))],
-      [panButton,(dx,dy)=>viewport.navigate('pan',[dx,dy])]
+    function navButton(icon,label,title,action){
+      const control=button('',action,title);
+      control.innerHTML=viewIcons[icon];control.setAttribute('aria-label',label);
+      nav.append(control);return control;
+    }
+    const zoomButton=navButton('zoom','缩放视图','上下拖动缩放');
+    const panButton=navButton('pan','平移视图','拖动平移');
+    const frameButton=navButton('camera_unselected','相机视图','相机视图 · 小键盘 0',toggleProjectFrame);
+    const projectionButton=navButton('perspective','正交视图','切换透视／正交 · 小键盘 5',()=>navigate('projection'));
+    const lockButton=navButton('unlocked','锁定相机到视图','导航时移动工程相机',()=>{
+      cameraLocked=!cameraLocked;syncCameraFrame();
+    });
+    stage.append(nav);
+    const canDragView=()=>view.dataset.state==='ready'&&!modeler.isDragging()&&!painter.isEditing()&&!marquee.isDragging()&&!focusGesture.armed()&&!regionGesture.armed();
+    function moveView(command,amount){
+      if(cameraFrame&&!cameraLocked){
+        if(command==='pan')framePan=framePan.map((v,i)=>v+amount[i]);
+        else frameZoom=Math.min(6,Math.max(.1,frameZoom/amount));
+        updateFramePlacement();
+      }else viewport.navigate(command,amount);
+    }
+    function updateFramePlacement(){
+      view.style.transform=cameraFrame?`translate(${framePan[0]}px,${framePan[1]}px) scale(${frameZoom})`:'';
+    }
+    const panFrame=event=>event.target.tagName==='CANVAS'&&event.shiftKey&&
+      (event.button===1||event.button===0&&event.altKey)&&cameraFrame&&!cameraLocked;
+    stage.addEventListener('wheel',event=>{
+      if(!cameraFrame||cameraLocked||event.target.tagName!=='CANVAS'||!canDragView())return;
+      event.preventDefault();event.stopPropagation();
+      moveView('zoom',canvasWheelFactor(-event.deltaY,.0015,event.deltaMode,stage.clientHeight,2));
+    },{capture:true,passive:false,signal});
+    for(const [control,move,options] of [
+      [zoomButton,(_dx,dy)=>moveView('zoom',canvasWheelFactor(-dy,2/stage.clientHeight))],
+      [panButton,(dx,dy)=>moveView('pan',[dx,dy])],
+      [stage,(dx,dy)=>moveView('pan',[dx,dy]),{capture:true,accept:panFrame}]
     ]){
-      const interaction=active=>view.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active}}));
-      bindViewDrag(control,{ready:canDragView,start:()=>interaction(true),move,end:()=>interaction(false)});
+      let initial;
+      bindViewDrag(control,{...options,ready:canDragView,start:()=>{
+        initial={camera:viewport.readCamera(),pan:[...framePan],zoom:frameZoom};
+        navigating=true;syncRenderPreview();
+      },move,end:cancelled=>{
+        navigating=false;
+        if(cancelled){
+          if(cameraFrame&&!cameraLocked){framePan=initial.pan;frameZoom=initial.zoom;updateFramePlacement();}
+          else viewport.applyCamera(initial.camera);
+        }else saveLockedCamera();
+        syncRenderPreview();
+      }});
+      if(control===stage)continue;
       control.addEventListener('keydown',event=>{
         const delta={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[event.key];
         if(!delta||!canDragView()||(control===zoomButton&&!delta[1]))return;
         event.preventDefault();event.stopPropagation();
-        markCameraFree();move(...delta);
+        move(...delta);saveLockedCamera();
       });
     }
     const bookmarkMenu=createContextActions('查看已存机位',ctx.error);
@@ -276,7 +312,7 @@ export function registerAreaEditors(registry,bridge){
     pickerStatus.setAttribute('role','status');
     exitInspection.hidden=retry.hidden=pickerStatus.hidden=true;
     previewBar.append(status,pickerStatus,resolution,retry,exitInspection);host.append(numeric,controls.bar,stage,previewBar);headerControls(ctx,toolbar);
-    const viewport=createViewport({host:view,selectionCenter:()=>modeler.selectionCenter(),animateAxes:true,localUI:true,onRenderPreviewStatus:syncPreviewStatus,onStatus:(text,kind)=>{
+    const viewport=createViewport({host:view,axisRoot:axis,onAxisAlign:leaveCameraFrame,selectionCenter:()=>modeler.selectionCenter(),animateAxes:true,localUI:true,onRenderPreviewStatus:syncPreviewStatus,onStatus:(text,kind)=>{
       // Background texture updates must not erase selection or transform feedback.
       textureMessage=text;
       if(kind==='error'||view.dataset.state!=='ready')status.textContent=text;
@@ -291,11 +327,34 @@ export function registerAreaEditors(registry,bridge){
       commit:(focusDistance,origin)=>project.commands([{op:'renderOptics',optics:{
         ...(project.document?.paint.renderOptics||renderOpticsDefaults),enabled:true,focusMode:'distance',focusDistance
       }}],origin),changed:syncCameraFrame,error:ctx.error});
+    function syncNavIcon(control,icon){
+      if(control.dataset.icon===icon)return;
+      control.dataset.icon=icon;control.innerHTML=viewIcons[icon];
+    }
+    function syncProjectionControl(){
+      const ortho=view.dataset.projection==='orthographic';
+      syncNavIcon(projectionButton,ortho?'ortho':'perspective');
+      projectionButton.setAttribute('aria-pressed',String(ortho));
+    }
+    function saveLockedCamera(){
+      if(!cameraLocked||!projectCameraView)return;
+      const pose=viewport.readCamera(),saved=project.document?.paint.renderCamera;
+      if(!saved||sameDeliveryCamera(saved,pose))return;
+      void project.commands([{op:'renderCamera',camera:pose}],project.origin()).catch(ctx.error);
+    }
     function syncCameraFrame(){
       stage.toggleAttribute('data-camera-frame',cameraFrame);
+      updateFramePlacement();syncProjectionControl();
+      syncNavIcon(frameButton,cameraFrame?'camera':'camera_unselected');
+      projectionButton.hidden=cameraFrame;lockButton.hidden=!cameraFrame;
+      lockButton.disabled=!projectCameraView;
+      lockButton.setAttribute('aria-pressed',String(cameraLocked));
+      syncNavIcon(lockButton,cameraLocked?'locked':'unlocked');
       frameButton.setAttribute('aria-pressed',String(cameraFrame));
-      frameButton.disabled=view.dataset.state!=='ready';
-      bookmarks.disabled=frameButton.disabled;
+      const ready=view.dataset.state==='ready';
+      frameButton.disabled=!ready||(!cameraFrame&&!project.document?.paint.renderCamera);
+      frameButton.title=cameraFrame?'退出相机视图 · 小键盘 0':project.document?.paint.renderCamera?'进入相机视图 · 小键盘 0':'场景中没有相机';
+      bookmarks.disabled=!ready;
       bookmarks.hidden=!project.document?.paint.renderBookmarks?.length;
       frameCaption.hidden=!cameraFrame;
       if(cameraFrame){
@@ -317,17 +376,20 @@ export function registerAreaEditors(registry,bridge){
     }
     function toggleCameraFrame(camera,enabled=!cameraFrame,followProject=true){
       if(view.dataset.state!=='ready'||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing())return false;
-      if(enabled&&camera){
+      if(enabled){
+        if(!camera)return false;
         if(!returnCamera)returnCamera=viewport.readCamera();
         projectCameraView=followProject;projectCameraKey=followProject?JSON.stringify(camera):'';viewport.applyCamera(camera);
       }
       if(!enabled&&returnCamera){viewport.applyCamera(returnCamera);returnCamera=null;}
       if(!enabled){projectCameraView=false;projectCameraKey='';}
-      cameraFrame=enabled;syncCameraFrame();onChange();return true;
+      cameraLocked=false;frameZoom=1;framePan=[0,0];cameraFrame=enabled;syncCameraFrame();onChange();return true;
     }
-    function markCameraFree(){
-      if(!projectCameraView)return;
-      projectCameraView=false;projectCameraKey='';syncCameraFrame();onChange();
+    function markCameraFree(){if(!cameraLocked)leaveCameraFrame();}
+    function leaveCameraFrame(){
+      if(!cameraFrame)return;
+      // Orbit from the current shot. The camera button alone restores the previous view.
+      returnCamera=null;toggleCameraFrame(null,false);
     }
     function syncProjectCamera(){
       if(!projectCameraView||view.dataset.state!=='ready')return;
@@ -345,8 +407,6 @@ export function registerAreaEditors(registry,bridge){
     }
     const drawRenderRegion=camera=>armCameraTool(camera,regionGesture);
     const pickRenderFocus=camera=>armCameraTool(camera,focusGesture);
-    view.addEventListener('pointerdown',event=>{if(event.target.closest('.vp-axis'))markCameraFree();},{capture:true,signal});
-    view.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key)&&event.target.closest('.vp-axis'))markCameraFree();},{capture:true,signal});
     const cameraFrameObserver=new ResizeObserver(syncCameraFrame);
     cameraFrameObserver.observe(stage);
     const modeler=createPaintModeling(next=>{
@@ -646,7 +706,9 @@ export function registerAreaEditors(registry,bridge){
         // the live pick through update/undo, and verify its source label on load.
         if(picked&&picked.projectId===doc.id&&doc.source.format==='glb')
           surfaceToRestore={...picked,binding:doc.source.files[doc.source.reviewSource]};
-        cameraFrame=savedView?.cameraFrame===true;returnCamera=savedView?.returnCamera||null;
+        returnCamera=savedView?.returnCamera||null;
+        cameraFrame=savedView?.cameraFrame===true&&!!returnCamera;
+        cameraLocked=false;framePan=[0,0];frameZoom=1;
         projectCameraView=cameraFrame&&savedView?.projectCameraView===true;
         projectCameraKey='';renderPaused=savedView?.renderPaused===true;
         marquee.cancel();regionGesture.cancel();focusGesture.cancel();placement=null;
@@ -680,7 +742,6 @@ export function registerAreaEditors(registry,bridge){
       reconcilePaintTarget();
       display.setChannels(viewport.inspectionChannels(doc.paint));
       syncSceneCursor();
-      frameButton.disabled=false;
       if(doc.revision!==revision&&!modeler.isDragging()&&!painter.isEditing()){marquee.cancel();revision=doc.revision;viewport.syncDocument(doc);modeler.syncDocument();}
       brushBinding.sync(reselect);
       maskInk.value=String(Math.round(bridge.maskInk()));elements['brush-ink'].value=maskInk.value;syncSelectMenu(maskInk);
@@ -691,14 +752,19 @@ export function registerAreaEditors(registry,bridge){
     }
     function navigate(command){
       if(!command||view.dataset.state!=='ready'||modeler.isDragging()||painter.isEditing())return false;
-      if(command!=='local')markCameraFree();
+      if(command==='zoomIn'||command==='zoomOut'){
+        moveView('zoom',command==='zoomIn'?.82:1/.82);saveLockedCamera();return true;
+      }
+      const orbit=['orbitLeft','orbitRight','orbitUp','orbitDown','opposite'].includes(command);
+      if(orbit){
+        markCameraFree();viewport.navigate(command);saveLockedCamera();return true;
+      }
+      if(command!=='local')leaveCameraFrame();
       if(['front','back','left','right','top','bottom'].includes(command))viewport.direction(command);
       else if(command==='projection')viewport.projection(!viewport.getState().orthographic);
       else if(command==='fit')viewport.fit();
       else if(command==='focus'){if(!inModeling()||!modeler.frameSelection())viewport.focusSelected();}
       else if(command==='local')return inModeling()&&modeler.toggleLocalView();
-      else if(command==='zoomIn'||command==='zoomOut')viewport.navigate('zoom',command==='zoomIn'?.82:1/.82);
-      else if(['orbitLeft','orbitRight','orbitUp','orbitDown','opposite'].includes(command))viewport.navigate(command);
       else return false;
       return true;
     }
@@ -772,8 +838,8 @@ export function registerAreaEditors(registry,bridge){
       wheelTimer=setTimeout(()=>{wheelTimer=null;syncRenderPreview();},110);
       syncRenderPreview();
     },{capture:true,passive:true,signal});
-    view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();syncRenderPreview();},{signal});
-    view.addEventListener('viewport-camera',()=>{modeler.syncCamera();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
+    view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();else saveLockedCamera();syncRenderPreview();},{signal});
+    view.addEventListener('viewport-camera',()=>{syncProjectionControl();modeler.syncCamera();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
     const subscription=project.subscribe(event=>{
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}

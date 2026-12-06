@@ -263,22 +263,29 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .editor-viewport>canvas{display:block;width:100%;height:100%;outline:none}
 .editor-viewport[data-tool=sample]>canvas{cursor:crosshair;touch-action:none}
 .editor-viewport .studio-view-label{position:absolute;top:10px;left:10px;pointer-events:none;color:#ccc;font-size:12px;background:#2229;padding:3px 6px;border-radius:3px}
-.editor-viewport .vp-axis{position:absolute;top:7px;right:12px;z-index:6;width:78px;height:78px;border-radius:50%;touch-action:none;user-select:none;cursor:grab}
-.editor-viewport .viewport-nav{position:absolute;right:37px;top:86px;z-index:6;display:flex;flex-direction:column;gap:3px;max-height:calc(100% - 88px);overflow-y:auto;scrollbar-width:none}
-.editor-viewport .viewport-nav[hidden],.editor-viewport:not([data-state=ready]) .viewport-nav{display:none}
-.editor-viewport .viewport-nav button{display:grid;place-items:center;flex:none;width:28px;height:28px;min-height:0;padding:0;border:0;border-radius:50%;background:#242424b8;color:#d3d3d3;touch-action:none;user-select:none}
-.editor-viewport .viewport-nav button svg{width:16px;height:16px;pointer-events:none}
-.editor-viewport .viewport-nav button:is(:hover,:focus-visible,[aria-pressed=true],[data-dragging]){background:#505050;color:#fff}
-.editor-viewport .viewport-nav button:first-child{cursor:ns-resize}
-.editor-viewport .viewport-nav button:nth-child(2){cursor:grab}
-.editor-viewport .viewport-nav button:nth-child(2)[data-dragging]{cursor:grabbing}
-.editor-viewport .vp-axis svg{display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
-.editor-viewport .vp-axis[data-dragging],.editor-viewport .vp-axis[data-dragging] circle{cursor:grabbing}
-.editor-viewport .vp-axis line{stroke:var(--axis-color);stroke-width:1.25;opacity:.55}
-.editor-viewport .vp-axis circle{fill:#272727;stroke:var(--axis-color);stroke-width:1.25;pointer-events:auto;cursor:pointer}
-.editor-viewport .vp-axis text{fill:#161616;font:600 11px var(--ui-font);pointer-events:none}
-.editor-viewport .vp-axis [data-front=true] circle{fill:var(--axis-color)}.editor-viewport .vp-axis [data-front=false] text{fill:var(--axis-color)}
-.editor-viewport .vp-axis g:is(:hover,:focus-visible) circle{stroke:#fff;stroke-width:1.8}
+.editor-viewport-stage>.vp-axis{position:absolute;top:7px;right:12px;z-index:6;width:78px;height:78px;border-radius:50%;touch-action:none;user-select:none;cursor:grab}
+.editor-viewport-stage>.viewport-nav{position:absolute;right:9px;top:94px;z-index:6;display:flex;flex-direction:column;gap:2px;width:28px;max-height:calc(100% - 88px);overflow-y:auto;scrollbar-width:none;border-radius:14px;background:#0005;box-shadow:inset 0 0 0 1px #0003}
+.editor-viewport-stage>.viewport-nav button[hidden],.editor-viewport-stage>.viewport-nav[hidden],.editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>.viewport-nav{display:none}
+.editor-viewport-stage>.viewport-nav button{display:grid;place-items:center;flex:none;width:28px;height:28px;min-height:0;margin:0;padding:0;border:0;border-radius:50%;box-shadow:none;background:transparent;color:#bebebe;touch-action:none;user-select:none}
+.editor-viewport-stage>.viewport-nav button svg{width:17px;height:17px;pointer-events:none}
+.editor-viewport-stage>.viewport-nav button:enabled:is(:hover,:focus-visible,[data-dragging]){background:#ffffff18;color:#fff}
+.editor-viewport-stage>.viewport-nav button[aria-pressed=true]{color:#f1f1f1;background:#ffffff10}
+.editor-viewport-stage>.viewport-nav button:disabled{color:#777;opacity:1;cursor:default}
+.editor-viewport-stage>.viewport-nav button:first-child{cursor:ns-resize}
+.editor-viewport-stage>.viewport-nav button:nth-child(2){cursor:grab}
+.editor-viewport-stage>.viewport-nav button:nth-child(2)[data-dragging]{cursor:grabbing}
+.editor-viewport-stage>.vp-axis:is(:hover,:focus-within,[data-dragging]){background:#aaa3}
+.editor-viewport-stage>.vp-axis svg{display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
+.editor-viewport-stage>.vp-axis[data-dragging],.editor-viewport-stage>.vp-axis[data-dragging] circle{cursor:grabbing}
+.editor-viewport-stage>.vp-axis line{stroke:var(--axis-color);stroke-width:1.25;opacity:.55}
+.editor-viewport-stage>.vp-axis circle{fill:#272727;stroke:var(--axis-color);stroke-width:1.25;pointer-events:auto;cursor:pointer}
+.editor-viewport-stage>.vp-axis text{fill:#161616;font:600 11px var(--ui-font);pointer-events:none}
+.editor-viewport-stage>.vp-axis [data-axis$="+"] circle{fill:var(--axis-color)}
+.editor-viewport-stage>.vp-axis [data-axis$="-"] circle{fill:color-mix(in srgb,var(--axis-color) 25%,#282828);r:6.8px}
+.editor-viewport-stage>.vp-axis [data-axis$="-"] line{display:none}
+.editor-viewport-stage>.vp-axis [data-axis$="-"] text{fill:var(--axis-color)}
+.editor-viewport-stage>.vp-axis [data-front=false]{opacity:.72}
+.editor-viewport-stage>.vp-axis g:is(:hover,:focus-visible) circle{stroke:#fff;stroke-width:1.8}
 .editor-preview-status button{padding-inline:5px}
 .editor-viewport[data-modal-transform=translate]>canvas{cursor:move}
 .editor-viewport[data-modal-transform=rotate]>canvas{cursor:crosshair}
@@ -429,7 +436,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .viewport-display-field output{width:30px;flex:none;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
 .viewport-display-check input{accent-color:var(--chrome-active-marker)}
 .viewport-display-fields>button,.viewport-display-render-settings:not([hidden]){display:flex;align-items:center;gap:6px;text-align:left}
-.editor-viewport .vp-axis[hidden]{display:none}
+.editor-viewport-stage>.vp-axis[hidden]{display:none}
 @container(max-width:410px){
   .viewport-display-controls{gap:3px}
   #workspace .area-header .viewport-display-controls .viewport-display-button,.viewport-display-arrow{width:22px}
