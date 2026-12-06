@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="439" viewBox="0 0 800 439" role="img" aria-labelledby="title desc"><title id="title">同一任务的四种实验条件</title><desc id="desc">拟议的双因素实验。行是模型，列是环境。</desc>
+<rect x="0" y="0" width="800" height="439" rx="8" fill="#172027"/>
+<g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif">
+<text x="27" y="45" font-size="31" font-weight="650" fill="#f3f6f5" text-anchor="start">同一任务的四种实验条件</text>
+<text x="29" y="84" font-size="22" font-weight="400" fill="#bdc9c9" text-anchor="start">C 表示交付成本，每格使用独立工程副本和新会话。</text>
+<text x="304" y="137" font-size="23" font-weight="600" fill="#f3f6f5" text-anchor="middle">A · Arachne 原生环境</text>
+<text x="624" y="137" font-size="23" font-weight="600" fill="#f3f6f5" text-anchor="middle">B · Blender MCP</text>
+<text x="27" y="196" font-size="22" font-weight="600" fill="#f3f6f5" text-anchor="start">模型 1</text>
+<rect x="151" y="154" width="307" height="65" rx="5" fill="#24333c"/>
+<text x="304" y="196" font-size="27" font-weight="600" fill="#75d9c8" text-anchor="middle">C(1, A)</text>
+<rect x="471" y="154" width="307" height="65" rx="5" fill="#24333c"/>
+<text x="624" y="196" font-size="27" font-weight="600" fill="#75d9c8" text-anchor="middle">C(1, B)</text>
+<text x="27" y="277" font-size="22" font-weight="600" fill="#f3f6f5" text-anchor="start">模型 2</text>
+<rect x="151" y="235" width="307" height="65" rx="5" fill="#24333c"/>
+<text x="304" y="277" font-size="27" font-weight="600" fill="#f1bb79" text-anchor="middle">C(2, A)</text>
+<rect x="471" y="235" width="307" height="65" rx="5" fill="#24333c"/>
+<text x="624" y="277" font-size="27" font-weight="600" fill="#f1bb79" text-anchor="middle">C(2, B)</text>
+<rect x="28" y="329" width="744" height="1" rx="0" fill="#42515b"/>
+<text x="28" y="368" font-size="22" font-weight="650" fill="#f3f6f5" text-anchor="start">行内配对</text>
+<text x="214" y="368" font-size="21" font-weight="400" fill="#bdc9c9" text-anchor="start">Δ₁ = C(1, A) − C(1, B)     ·     Δ₂ = C(2, A) − C(2, B)</text>
+<text x="28" y="408" font-size="22" font-weight="650" fill="#f3f6f5" text-anchor="start">两行比较</text>
+<text x="214" y="408" font-size="21" font-weight="400" fill="#bdc9c9" text-anchor="start">Δ₂ − Δ₁ 衡量环境差异如何随模型改变。</text>
+</g>
+</svg>
