@@ -120,6 +120,15 @@ pub extern "C" fn move_viewport_camera(
             scaled(offset, factor)
         }
         3 => scaled(offset, -1.0),
+        8 => {
+            // Use the same turn per viewport height as the middle-button orbit.
+            let radians = 2.0 * PI / height.max(1.0);
+            let yawed = rotate(offset, up, -x * radians);
+            let forward = normalized(yawed);
+            let polar = dot(up, forward).clamp(-1.0, 1.0).acos();
+            let pitch = (polar - y * radians).clamp(1e-6, PI - 1e-6) - polar;
+            rotate(yawed, normalized(cross(up, forward)), pitch)
+        }
         4 => rotate(offset, up, angle),
         5 => rotate(offset, up, -angle),
         _ => {

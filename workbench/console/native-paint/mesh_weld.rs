@@ -8,6 +8,8 @@ use std::io::{Read, Write};
 #[derive(Deserialize)]
 struct Request {
     distance: f64,
+    #[serde(default)]
+    centroid: bool,
     points: Vec<(usize, [f64; 3])>,
     #[serde(default)]
     faces: Vec<(usize, Vec<usize>)>,
@@ -27,6 +29,7 @@ struct Plan {
     shading: shading::Shading,
     // Sorted input order gives a repeatable survivor when multiple vertices qualify.
     merges: Vec<(usize, usize)>,
+    centers: Vec<(usize, [f64; 3])>,
     // Original corner indices to keep in each affected polygon.
     faces: Vec<(usize, Vec<usize>)>,
 }
@@ -48,12 +51,12 @@ fn plan(mut request: Request) -> Result<Plan, &'static str> {
         Ok(grid.map(|v| v as i64))
     };
     let mut cells = HashMap::<[i64; 3], Vec<(usize, [f64; 3], bool)>>::new();
-    // Unselected vertices can receive any number of selected vertices, but never move or merge with each other.
-    for (id, p) in request.fixed {
+    // Unselected vertices can receive any number of selected vertices, but never merge with each other.
+    for &(id, p) in &request.fixed {
         cells.entry(cell(p)?).or_default().push((id, p, true));
     }
     let mut merges = Vec::new();
-    for (id, p) in request.points {
+    for &(id, p) in &request.points {
         let [x, y, z] = cell(p)?;
         let mut nearest_fixed = None::<(f64, usize)>;
         let mut target = None::<usize>;
@@ -86,6 +89,21 @@ fn plan(mut request: Request) -> Result<Plan, &'static str> {
         }
     }
     let targets: HashMap<_, _> = merges.iter().copied().collect();
+    // Measure all neighbors in their original positions. Move each survivor only
+    // after its group is complete, giving each topological vertex one vote.
+    let mut centers = Vec::new();
+    if request.centroid && !merges.is_empty() {
+        let positions: HashMap<_, _> = request.points.into_iter().chain(request.fixed).collect();
+        let mut groups = std::collections::BTreeMap::new();
+        for &(id, target) in &merges {
+            let (sum, count) = groups.entry(target).or_insert((positions[&target], 1usize));
+            for (axis, value) in sum.iter_mut().enumerate() {
+                *value += positions[&id][axis];
+            }
+            *count += 1;
+        }
+        centers.extend(groups.into_iter().map(|(id, (sum, n))| (id, sum.map(|v| v / n as f64))));
+    }
     let mut faces = Vec::new();
     for (face, ids) in request.faces {
         if !ids.iter().any(|id| targets.contains_key(id)) {
@@ -120,6 +138,7 @@ fn plan(mut request: Request) -> Result<Plan, &'static str> {
     );
     Ok(Plan {
         merges,
+        centers,
         faces,
         shading,
     })

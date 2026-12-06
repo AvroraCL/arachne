@@ -4,8 +4,10 @@ import {unpack,loadPart} from '../mesh-glb.mjs';
 import {seamModel} from './mesh-seam-fixture.mjs';
 
 export async function verifyMeshWeld(page,origin,post,until){
-  const doc=await(await post('/api/projects/model-import',seamModel(),'model/gltf-binary')).json();
-  const route='/api/projects/'+doc.id,url=origin+'/paint.html?project='+doc.id;
+  const imported=await(await post('/api/projects/model-import',seamModel(.0005,{folded:true}),'model/gltf-binary')).json();
+  const route='/api/projects/'+imported.id,url=origin+'/paint.html?project='+imported.id;
+  const shot={projection:'perspective',eye:[3,2,4],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4};
+  const doc=await(await post(route+'/paint/commands',{revision:imported.revision,operations:[{op:'renderCamera',camera:shot}]})).json();
   const read=async()=>await(await fetch(origin+route)).json();
   async function model(){
     const document=await read(),response=await post(route+'/paint/model-glb',{revision:document.revision});
@@ -15,6 +17,7 @@ export async function verifyMeshWeld(page,origin,post,until){
     return {
       points:faces.map(face=>face.map(c=>c.p.toArray())),
       ids:faces.map(face=>face.map(c=>c.id)),
+      normals:faces.map(face=>face.map(c=>c.n.toArray())),
       uv:faces.map(face=>face.map(c=>c.uv.toArray())),
       img:file.bin.subarray(image.byteOffset,image.byteOffset+image.byteLength)
     };
@@ -31,6 +34,16 @@ export async function verifyMeshWeld(page,origin,post,until){
     const {Mesh,Vector3}=await import('three');const prior=Mesh.prototype.onBeforeRender;
     Mesh.prototype.onBeforeRender=function(renderer,scene,camera,...args){
       if(this.userData.original&&this.isMesh&&this.geometry.attributes.position?.count===8){
+        window.seamEye=camera.position.toArray();
+        window.selectedSeamPoints=()=>{
+          const points=[];
+          scene.traverse(obj=>{
+            if(!obj.isPoints||!obj.userData.indexedPosition||obj.renderOrder<5)return;
+            for(const i of obj.geometry.index.array)points.push(new Vector3().fromBufferAttribute(obj.geometry.attributes.position,i).toArray());
+          });
+          return points.sort((a,b)=>a[2]-b[2]);
+        };
+        window.seamNormal=this.geometry.attributes.normal.getX(1);
         const rect=renderer.domElement.getBoundingClientRect();
         window.seamTestPoint=(x,z)=>{const p=new Vector3(x,0,z).applyMatrix4(this.matrixWorld).project(camera);return [rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2]};
       }
@@ -47,20 +60,44 @@ export async function verifyMeshWeld(page,origin,post,until){
   try{await page.mouse.click(...await clickAt(-.012,-.986));}finally{await page.keyboard.up('Shift');}
   await msg.filter({hasText:'已选 2 点'}).waitFor();
   await area.getByRole('button',{name:'网格',exact:true}).click();
-  await page.getByRole('menuitem',{name:'按距离合并…'}).click();
-  const dlg=page.getByRole('dialog',{name:'按距离合并'}),alert=dlg.getByRole('alert');
-  await alert.filter({hasText:'将合并 0 个顶点'}).waitFor();
-  const include=dlg.getByRole('checkbox',{name:'未选中',exact:true});
-  assert.equal(await include.isChecked(),false);
-  await dlg.getByRole('spinbutton').fill('1');await alert.filter({hasText:'将合并 0 个顶点'}).waitFor();
-  await include.check();await alert.filter({hasText:'将合并 2 个顶点'}).waitFor();
-  await include.uncheck();await alert.filter({hasText:'将合并 0 个顶点'}).waitFor();
-  await include.check();await alert.filter({hasText:'将合并 2 个顶点'}).waitFor();
+  await page.getByRole('menuitem',{name:'按距离合并',exact:true}).click();
+  const panel=area.getByLabel('调整按距离合并'),status=panel.locator('output');
+  const count=n=>status.filter({hasText:'已合并 '+n+' 个顶点'}).waitFor();
+  const include=panel.getByRole('checkbox',{name:'未选中项'}),centroid=panel.getByRole('checkbox',{name:'向质心合并'}),sharp=panel.getByRole('checkbox',{name:'锐边'});
+  assert.equal(await centroid.isChecked(),true);assert.equal(await include.isChecked(),false);assert.equal(await sharp.isChecked(),false);
+  await count(0);await panel.getByRole('spinbutton').fill('1');await count(0);
   assert.equal((await read()).revision,doc.revision);
-  await dlg.getByRole('button',{name:'预览',exact:true}).click();
-  await alert.filter({hasText:'2 个顶点 · 2 个面'}).waitFor();
-  await dlg.getByRole('button',{name:'应用',exact:true}).click();await dlg.waitFor({state:'hidden'});
-  await until(async()=>(await read()).revision===doc.revision+1);
+  await include.check();await count(2);
+  const centered=await model();
+  for(const i of [1,2])assert.equal(centered.points[0][i][0],before.points[1][0][0]/2);
+  const bar=panel.locator('.workspace-range-field').first(),box=await bar.boundingBox(),saved=(await read()).revision;
+  const sx=box.x+box.width*.7,sy=box.y+box.height/2;
+  await page.mouse.move(sx,sy);await page.mouse.down();await page.mouse.move(sx-75,sy,{steps:8});
+  await status.filter({hasText:/^合并 0 个顶点$/}).waitFor();
+  assert.equal((await read()).revision,saved);
+  await page.mouse.up();await count(0);
+  await panel.getByRole('spinbutton').fill('1');await count(2);
+  await include.uncheck();await count(0);assert.deepEqual((await model()).points,before.points);
+  await include.check();await count(2);
+  await centroid.uncheck();await count(2);
+  // Sample the rendered highlight just inside the orange face at the same camera.
+  const highlight=async normals=>{
+    await page.waitForFunction(nx=>Math.abs(window.seamNormal-nx)<1e-5,normals[0][1][0]);
+    await canvas.waitFor();
+    const [x,y]=await clickAt(-.09,.05);
+    const png=await page.screenshot({clip:{x:Math.floor(x)-4,y:Math.floor(y)-4,width:9,height:9}});
+    return page.evaluate(async encoded=>{
+      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+encoded)).blob());
+      const ctx=new OffscreenCanvas(9,9).getContext('2d');ctx.drawImage(image,0,0);
+      const pixels=ctx.getImageData(0,0,9,9).data;image.close();
+      return [0,1,2].map(c=>Math.round(pixels.filter((_,i)=>i%4===c).reduce((a,b)=>a+b,0)/81));
+    },png.toString('base64'));
+  };
+  const smooth=await model(),off=await highlight(smooth.normals);
+  await sharp.check();await count(2);
+  const on=await highlight(before.normals);
+  assert.ok(on.some((v,i)=>Math.abs(v-off[i])>4),'焊缝附近应有可见的着色差异 '+JSON.stringify({off,on}));
+  console.log('焊缝像素 RGB',off,on);
   const welded=await model();assert.deepEqual(welded.uv,before.uv);assert.deepEqual(welded.img,before.img);
   assert.equal(new Set(welded.ids.flat()).size,6);
   assert.deepEqual(welded.points[1],before.points[1]);
@@ -68,6 +105,77 @@ export async function verifyMeshWeld(page,origin,post,until){
     const expected=x===0?before.points[1].find(([rx,ry,rz])=>rx<.001&&ry===y&&rz===z):[x,y,z];
     assert.deepEqual(welded.points[0][corner],expected);
   }
+  assert.deepEqual(welded.normals,before.normals);
+  // Navigate the finished weld from an axis tip, including a release over a tip.
+  const view=area.locator('.editor-viewport'),axis=view.locator('.vp-axis');
+  const tip=name=>axis.locator('[data-axis="'+name+'"] circle');
+  const clickTip=name=>tip(name).click();
+  const namedView=name=>until(async()=>await view.getAttribute('data-camera-view')===name);
+  await msg.filter({hasText:'已选 2 点'}).waitFor();
+  const selectedEnds=()=>page.evaluate(()=>window.selectedSeamPoints());
+  const expectedEnds=[welded.points[0][2],welded.points[0][1]];
+  assert.deepEqual(await selectedEnds(),expectedEnds);
+  const weldRevision=(await read()).revision;
+  await clickTip('X+');await namedView('side');
+  await clickTip('X+');await namedView('left');
+  const centerOf=async locator=>{const b=await locator.boundingBox();return [b.x+b.width/2,b.y+b.height/2];};
+  const [gx,gy]=await centerOf(tip('X-')),height=await view.evaluate(el=>el.clientHeight);
+  const eye=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done(window.seamEye))));
+  await page.mouse.move(gx,gy);await page.mouse.down();
+  await page.mouse.move(gx,gy+height/16,{steps:5});
+  const oblique=await eye();
+  await page.mouse.move(gx-height/4,gy+height/16,{steps:8});
+  assert.ok(Math.hypot(...(await eye()).map((v,i)=>v-oblique[i]))>.1);
+  const grazing=await highlight(before.normals);
+  await page.mouse.move(gx-height,gy+height/16,{steps:24});
+  await page.mouse.up();await namedView('user');
+  assert.ok(Math.hypot(...(await eye()).map((v,i)=>v-oblique[i]))<1e-4);
+  // End a separate drag over its original axis tip in an oblique view.
+  const [tx,ty]=await centerOf(tip('Z+'));
+  await page.mouse.move(tx,ty);await page.mouse.down();
+  await page.mouse.move(tx-30,ty,{steps:4});await page.mouse.move(tx,ty,{steps:4});
+  const released=await eye();
+  await page.mouse.up();await delay(250);
+  assert.deepEqual(await eye(),released);await namedView('user');
+  const nav=view.getByRole('group',{name:'视口导航'}),projection=nav.getByRole('button',{name:'正交视图'});
+  async function dragControl(name,dx,dy){
+    const [x,y]=await centerOf(nav.getByRole('button',{name}));
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:6});await page.mouse.up();
+    await eye();
+  }
+  const span=async()=>{
+    const a=await clickAt(0,-1),b=await clickAt(0,1);
+    return Math.hypot(a[0]-b[0],a[1]-b[1]);
+  };
+  await clickTip('Z+');await namedView('top');
+  const beforeZoom=await span();
+  await dragControl('缩放视图',0,-40);
+  assert.ok(await span()>beforeZoom*1.05,'向上拖动应放大焊缝');
+  const originalPoint=await clickAt(0,0);
+  await dragControl('平移视图',-48,24);
+  const panned=await clickAt(0,0);
+  assert.ok(Math.abs(panned[0]-originalPoint[0]+48)<1&&Math.abs(panned[1]-originalPoint[1]-24)<1,'焊缝应跟随平移指针');
+  await projection.click();await until(async()=>await view.getAttribute('data-projection')==='perspective');
+  assert.equal(await projection.getAttribute('aria-pressed'),'false');
+  const perspectiveSpan=await span();
+  await dragControl('缩放视图',0,40);
+  assert.ok(await span()<perspectiveSpan*.96,'透视下向下拖动应缩小焊缝');
+  const beforeShot=await eye(),cameraButton=nav.getByRole('button',{name:'相机视图'});
+  await cameraButton.click();await until(async()=>(await eye()).every((v,i)=>Math.abs(v-shot.eye[i])<1e-5));
+  assert.equal(await cameraButton.getAttribute('aria-pressed'),'true');
+  await cameraButton.click();await until(async()=>(await eye()).every((v,i)=>Math.abs(v-beforeShot[i])<1e-5));
+  assert.equal(await cameraButton.getAttribute('aria-pressed'),'false');
+  await projection.click();await until(async()=>await projection.getAttribute('aria-pressed')==='true');
+  assert.equal(await panel.isVisible(),true);
+  assert.equal(await panel.getByRole('spinbutton').inputValue(),'1');
+  assert.equal(await centroid.isChecked(),false);assert.equal(await include.isChecked(),true);assert.equal(await sharp.isChecked(),true);
+  await msg.filter({hasText:'已选 2 点'}).waitFor();await count(2);
+  assert.deepEqual(await selectedEnds(),expectedEnds);
+  assert.equal((await read()).revision,weldRevision);
+  await namedView('top');
+  console.log('PASS 坐标球完整环绕、拖回轴端松手、正反视图及焊接选择保持', {top:on,grazing});
+  await travel('Control+z',before);await travel('Control+Shift+z',welded);
   await area.getByRole('button',{name:'选择边',exact:true}).click();
   const hit=await clickAt(-.016,.08);
   await page.mouse.click(...hit);await msg.filter({hasText:'已选 1 边'}).waitFor();

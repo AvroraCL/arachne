@@ -114,16 +114,16 @@ function historyLimit(){
   retainedHistory={version,limit};
   return limit;
 }
-export function commit(id,expected,mutator,summary){
-  return commitCurrent(read(id),expected,mutator,summary);
+export function commit(id,expected,mutator,summary,weldStart){
+  return commitCurrent(read(id),expected,mutator,summary,weldStart);
 }
 // Use a document read after the caller's last await. Native storage rechecks
 // the expected revision on disk before publishing the edit.
-export function commitCurrent(before,expected,mutator,summary){
+export function commitCurrent(before,expected,mutator,summary,weldStart){
   if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(structuredClone(before));
   const folder=projectDir(before.id),updated=new Date().toISOString();
-  const saved=commitProjectRevision(folder,expected,next,updated,{summary},usesRecoveryDraft(before),historyLimit());
+  const saved=commitProjectRevision(folder,expected,next,updated,{summary},usesRecoveryDraft(before),historyLimit(),weldStart);
   next.revision=saved.revision;next.updated=updated;
   finishRevision(saved);
   return next;

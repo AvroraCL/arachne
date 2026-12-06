@@ -38,10 +38,12 @@ export function createMeshOperationDialog({request,preview,focus}){
     }
     if(type==='weld'){
       numeric('mm','合并距离（局部 mm）',op.mm??.1,'any',0);
+      const centroid=document.createElement('input');centroid.type='checkbox';centroid.checked=op.centroid===true;
+      field('centroid','向质心合并',centroid);
       const checkbox=document.createElement('input');
       checkbox.type='checkbox';checkbox.checked=op.useUnselected===true;
-      checkbox.title='允许选中顶点焊到附近的未选中顶点，保留未选中顶点的位置';
-      field('useUnselected','未选中',checkbox);
+      checkbox.title='允许选中顶点焊到附近的未选中顶点；关闭向质心合并时保留目标位置';
+      field('useUnselected','未选中项',checkbox);
       const sharp=document.createElement('input');
       sharp.type='checkbox';sharp.checked=op.sharpEdges===true;
       sharp.title='在焊缝两侧的自定义法线不连续时保留分离法线，并标记锐边';
@@ -62,6 +64,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(axis)op.axis={X:'X',Y:'Z',Z:'Y'}[axis];
     if(fields.mm)op.mm=fields.mm.valueAsNumber*(axis==='Y'?-1:1);
     if(op.type==='weld'&&!(op.mm>0))throw Error('合并距离必须大于零');
+    if(fields.centroid)op.centroid=fields.centroid.checked;
     if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;
     if(fields.useUnselected)op.useUnselected=fields.useUnselected.checked;
     if(fields.factor)op.factor=fields.factor.valueAsNumber/100;

@@ -12,6 +12,9 @@ try{
         node,primitive,materialName,replaceNode,...previewGeometry(mesh,request.previewEncoding==='indexed32')
       }));
       await fs.writeFile(output,JSON.stringify({parts,faceCount:result.faceCount,mergedCount:result.mergedCount}));
-    }else{await fs.writeFile(output,result.bytes);console.log(JSON.stringify({selection:result.selection}));}
+    }else{
+      if(result.bytes)await fs.writeFile(output,result.bytes);
+      console.log(JSON.stringify({selection:result.selection,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined}));
+    }
   }
 }catch(error){console.error(error.message);process.exitCode=1;}

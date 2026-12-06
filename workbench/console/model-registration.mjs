@@ -47,10 +47,10 @@ export async function importModelProject(input,scratch,format,{name,preserveText
 export async function updateProjectGlb(doc,revision,input,scratch,editPaint,materialForks){
   return updateRegistration(doc,revision,input,scratch,{editPaint,materialForks});
 }
-export async function registerMeshEdit(doc,revision,input,scratch){
-  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true});
+export async function registerMeshEdit(doc,revision,input,scratch,weldStart){
+  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true,weldStart});
 }
-async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false}){
+async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false,weldStart}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
   const snapshot=authoredTopology?structuredClone(doc):doc;
@@ -66,7 +66,7 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
     next.source=registered;
     if(rebound)next.modeling=rebound;
     return next;
-  },authoredTopology?'编辑网格':'更新工程模型'));
+  },authoredTopology?'编辑网格':'更新工程模型',weldStart));
 }
 export async function publishWithRegistration(folder,create){
   try{return await create();}

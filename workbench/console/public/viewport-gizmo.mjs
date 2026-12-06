@@ -5,7 +5,7 @@ const svgNode=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
 const axisNames='XYZ';
 const viewNames={'X+':'右视','X-':'左视','Z+':'顶视','Z-':'底视'};
 
-export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
+export function createAxisGizmo({root,getCamera,frameAxis,beginOrbit,orbit,endOrbit,isMoving=()=>false}){
   const blenderAxes=root.dataset.axisSpace==='blender';
   // Blender world (X, Y, Z) maps to viewport (X, Z-up, -Y).
   const axes=blenderAxes?[[0,1],[2,-1],[1,1]]:[[0,1],[1,1],[2,1]];
@@ -16,6 +16,51 @@ export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
   root.setAttribute('role','group');
   root.setAttribute('aria-label','视角方向导航');
 
+  root.setAttribute('aria-description','拖动环绕，点击轴端对齐，再点一次查看反面');
+  root.title='拖动环绕视图';
+  let gesture=null;
+  const axisAt=target=>target?.closest('g[data-axis]');
+
+  root.addEventListener('pointerdown',event=>{
+    if(gesture||event.button!==0||!event.isPrimary)return;
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,axis:axisAt(event.target),dragging:false};
+    // Axis groups are reordered as the view turns. Capture on the stationary widget.
+    root.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  function move(event){
+    if(gesture?.id!==event.pointerId)return;
+    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+    if(!gesture.dragging){
+      if(Math.hypot(dx,dy)<4)return;
+      gesture.dragging=true;
+      beginOrbit();
+      root.dataset.dragging='';
+    }
+    if(dx||dy)orbit(dx,dy);
+    gesture.x=event.clientX;gesture.y=event.clientY;
+  }
+  root.addEventListener('pointermove',move);
+  function finish(event){
+    if(gesture?.id!==event.pointerId)return;
+    const released=event.type==='pointerup';
+    if(released)move(event);
+    const {axis,dragging}=gesture;
+    gesture=null;
+    delete root.dataset.dragging;
+    if(dragging)endOrbit();
+    else if(released&&axis&&axis===axisAt(document.elementFromPoint(event.clientX,event.clientY))){
+      align(items.find(item=>item.group===axis),event.shiftKey);
+    }
+    if(root.hasPointerCapture(event.pointerId))root.releasePointerCapture(event.pointerId);
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])root.addEventListener(type,finish);
+
+  function align(item,shiftKey){
+    const reverse=shiftKey||(blenderAxes&&!isMoving()&&item.depth>.9999);
+    frameAxis(item.component,item.direction*(reverse?-1:1));
+  }
   for(const [axis,[component,orientation]] of axes.entries()){
     for(const sign of [-1,1]){
       const name=axisNames[axis],group=svgNode('g'),title=svgNode('title');
@@ -36,10 +81,9 @@ export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
       function activate(event){
         event.preventDefault();
         event.stopPropagation();
-        const reverse=event.shiftKey||(blenderAxes&&!isMoving()&&item.depth>.9999);
-        frameAxis(component,item.direction*(reverse?-1:1));
+        align(item,event.shiftKey);
       }
-      group.addEventListener('click',activate);
+      group.addEventListener('click',event=>{if(event.detail===0)activate(event);});
       group.addEventListener('keydown',event=>{
         if(event.key==='Enter'||event.key===' ')activate(event);
       });

@@ -397,7 +397,7 @@
     background:transparent;color:var(--ui-muted);
   }
   & .area-header-controls{gap:4px}
-  & .viewport-camera-bookmarks[aria-haspopup],& .viewport-display-arrow{
+  & .viewport-display-arrow{
     width:18px;--menu-trigger-padding:0;--menu-chevron-position:center;
   }
   & .viewport-display-group .viewport-display-button{height:var(--chrome-control);min-height:var(--chrome-control)}

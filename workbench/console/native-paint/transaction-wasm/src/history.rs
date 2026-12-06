@@ -31,6 +31,8 @@ const SNAPSHOTS: &str = "history-snapshots";
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weld_start: Option<u64>,
     hash: String,
     label: String,
     #[serde(deserialize_with = "read_detail")]
@@ -72,6 +74,8 @@ type Document<'a> = IndexMap<String, &'a RawValue>;
 
 #[derive(Deserialize)]
 struct Options {
+    #[serde(default, rename = "weldStart")]
+    weld_start: Option<u64>,
     layout: Layout,
     adjustments: Adjustments,
     #[serde(default)]
@@ -185,6 +189,7 @@ fn entry(
     };
     let Change { label, detail } = describe(before, after, &options.adjustments).ok()?;
     Some(Entry {
+        weld_start: None,
         hash: save_snapshot(snapshot, &options.layout)?,
         label,
         detail,
@@ -473,7 +478,18 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
     document.insert("updated".into(), time);
     let record = read_index_file()?;
     let history = read_index(&record)?;
-    let index = append_index(history, before, after, &options)?;
+    let mut index = if options.weld_start.is_some_and(|start| start != expected) {
+        let index = migrate(history, before, &options)?;
+        if !index.redo.is_empty() || index.undo.last().and_then(|e| e.weld_start) != options.weld_start {
+            return history_error("焊接之后已有其他操作，请重新选择顶点");
+        }
+        index
+    } else {
+        append_index(history, before, after, &options)?
+    };
+    if let Some(start) = options.weld_start {
+        index.undo.last_mut()?.weld_start = Some(start);
+    }
     publish_revision(&options.layout, document, &index, operation, false, options.draft)
 }
 
@@ -692,6 +708,7 @@ fn restore_with(
     }
     let mut hash = save_snapshot(current, &options.layout)?;
     for mut entry in from.drain(start..).rev() {
+        entry.weld_start = None;
         std::mem::swap(&mut entry.hash, &mut hash);
         to.push(entry);
     }

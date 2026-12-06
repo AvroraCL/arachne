@@ -21,6 +21,13 @@ export function configureNavigation(controls) {
   controls.mouseButtons = {LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: null};
 }
 
+export function useOrbitPivot(controls,selectionCenter){
+  if(preferences.orbitSelection){
+    const center=selectionCenter?.();
+    if(center)controls.target.copy(center);
+  }
+}
+
 export function attachOrbitInput(canvas, getControls, selectionCenter) {
   const updateZoom=()=>{getControls().zoomSpeed=preferences.invertZoom?-1:1;};
   canvas.addEventListener('wheel',updateZoom,{capture:true,passive:true});
@@ -28,12 +35,37 @@ export function attachOrbitInput(canvas, getControls, selectionCenter) {
     const controls = getControls();
     updateZoom();
     const orbit=(event.button===1||event.button===0&&event.altKey)&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey;
-    if(orbit&&controls.enabled&&preferences.orbitSelection){
-      const center=selectionCenter?.();
-      if(center)controls.target.copy(center);
-    }
+    if(orbit&&controls.enabled)useOrbitPivot(controls,selectionCenter);
     controls.mouseButtons.MIDDLE = event.ctrlKey || event.metaKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
     controls.mouseButtons.LEFT = event.altKey ? (event.ctrlKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE) : null;
     canvas.focus({preventScroll: true});
   }, true);
+}
+
+
+export function bindViewDrag(button,{ready,start,move,end}){
+  let pointer=null,x,y,moved=false;
+  button.addEventListener('pointerdown',event=>{
+    if(pointer!==null||!event.isPrimary||event.button!==0||!ready())return;
+    pointer=event.pointerId;x=event.clientX;y=event.clientY;moved=false;
+    button.setPointerCapture(pointer);
+    event.preventDefault();
+  });
+  function update(event){
+    if(event.pointerId!==pointer)return;
+    const dx=event.clientX-x,dy=event.clientY-y;
+    if(!dx&&!dy)return;
+    if(!moved){moved=true;start();button.dataset.dragging='';}
+    move(dx,dy);
+    x=event.clientX;y=event.clientY;
+  }
+  button.addEventListener('pointermove',update);
+  function finish(event){
+    if(event.pointerId!==pointer)return;
+    if(event.type==='pointerup')update(event);
+    pointer=null;
+    if(moved){delete button.dataset.dragging;end();}
+    if(button.hasPointerCapture(event.pointerId))button.releasePointerCapture(event.pointerId);
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,finish);
 }

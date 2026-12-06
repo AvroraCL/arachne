@@ -139,10 +139,18 @@ export function createPaintModeling(report, project = {}) {
       if (mode==='edit') {
         selected.clear();
         if(restoreSelection&&restoreSelection.projectId===currentProject&&restoreSelection.revision===project.read?.()?.revision){
-          const {node,primitive,triangles}=restoreSelection;
+          const {node,primitive,triangles,vertices}=restoreSelection;
           const owner=objects.get(node),mesh=meshes.find(m=>ownerOf(m)===owner&&Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
           if(owner&&mesh){
             assignObjectSelection('assign',[owner],owner);
+            if(element==='vertex'&&vertices){
+              const sources=meshTopology(mesh)?.vertices;
+              for(const index of vertices){
+                const source=sources?.[index];
+                selected.pick(mesh.userData.modelingMesh,owner.id,0,index,0,source,
+                  source>=0?undefined:welded(mesh)[index]);
+              }
+            }
             if(element==='face')for(const row of triangles){
               const polygon=meshTopology(mesh)?.polygonIds?.[row];
               selected.pick(mesh.userData.modelingMesh,owner.id,polygon==null?3:2,polygon??row,0,undefined,undefined,undefined,undefined,polygon??row);

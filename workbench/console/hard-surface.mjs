@@ -43,6 +43,7 @@ function changeSteps(previous,request){
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
   if(type==='weld'){
+    op.centroid=operation.centroid===true;
     op.useUnselected=operation.useUnselected===true;
     op.sharpEdges=operation.sharpEdges===true;
   }
@@ -63,7 +64,7 @@ function changeSteps(previous,request){
       if(changed.has(later.node)&&later.type==='bevel')unstable.add(later.node);
     }
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
-    if(type==='weld')Object.assign(steps[index],{useUnselected:op.useUnselected,sharpEdges:op.sharpEdges});
+    if(type==='weld')Object.assign(steps[index],{centroid:op.centroid,useUnselected:op.useUnselected,sharpEdges:op.sharpEdges});
   }
   return steps;
 }
@@ -93,7 +94,7 @@ function weldMesh(mesh,op,countOnly){
     if(!countOnly&&face.some(c=>ids.has(c.id)))faces.push([id,face.map(c=>c.id)]);
   }
   if(points.size!==ids.size)throw Error('选区含未连接到表面的顶点');
-  const input={distance:op.mm/1000,points:Array.from(points,([id,p])=>[id,p.toArray()]),faces};
+  const input={distance:op.mm/1000,centroid:!countOnly&&op.centroid,points:Array.from(points,([id,p])=>[id,p.toArray()]),faces};
   if(op.useUnselected)input.fixed=Array.from(fixed,([id,p])=>[id,p.toArray()]);
   // Recorded welds from before the sharp-edge option kept all corner normals.
   if(!countOnly&&op.sharpEdges!==undefined){
@@ -130,7 +131,13 @@ function weldMesh(mesh,op,countOnly){
     if(indices.length===before.length)after.sourceTriangles=before.sourceTriangles;
     mesh.faces.set(id,after);
   }
-  return targets.size;
+  if(plan.centers.length){
+    const centers=new Map(plan.centers.map(([id,xyz])=>[id,new Vector3(...xyz)]));
+    for(const face of mesh.faces.values())for(const c of face){
+      if(centers.has(c.id))c.p=centers.get(c.id);
+    }
+  }
+  return {count:targets.size,survivors:new Set(Array.from(ids,id=>targets.get(id)??id))};
 }
 export async function evaluateMesh(bytes,request,bakedBytes){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
@@ -231,7 +238,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
       }
     }
   }
-  let selectedFaces,selection,mergedCount;
+  let selectedFaces,selectedVertices,selection,mergedCount;
   const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
     applyFrames(step);
@@ -256,11 +263,15 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     if(step===steps.length-1&&op.triangles)selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
     if(op.type==='weld'){
       const counting=step===requestedStep&&request.preview&&request.countOnly;
-      const count=weldMesh(target,op,counting);
+      const {count,survivors}=weldMesh(target,op,counting);
+      if(step===steps.length-1)selectedVertices=survivors;
       if(counting)return {mergedCount:count,visibleParts:[]};
       if(step===requestedStep){
         mergedCount=count;
-        if(!count&&!request.preview&&request.index==null)throw Error('当前距离内没有可合并的顶点');
+        if(!count&&!request.preview&&request.index==null){
+          if(request.weldStart!=null)return {mergedCount:0};
+          throw Error('当前距离内没有可合并的顶点');
+        }
       }
       if(!target.faces.size)throw Error('合并后没有剩余面，请缩小距离');
     }else if(op.type==='difference'){
@@ -327,6 +338,10 @@ export async function evaluateMesh(bytes,request,bakedBytes){
       const selected=[];
       if(selectedFaces)target.triFaces.forEach((id,i)=>{if(selectedFaces.delete(id))selected.push(i);});
       selection={node:op.node,primitive:op.primitive,triangles:selected};
+      if(selectedVertices){
+        selection.vertices=[];
+        target.renderIds.forEach((id,i)=>{if(selectedVertices.delete(id))selection.vertices.push(i);});
+      }
     }
   }
   applyFrames(steps.length);
@@ -350,5 +365,5 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   for(const node of doc.nodes)if(node.children)node.children=node.children.filter(n=>!hidden.has(n));
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:file.bin.length,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,steps,selection,visibleParts};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts};
 }

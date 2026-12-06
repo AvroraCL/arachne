@@ -30,6 +30,8 @@ export const workspaceIcons = {
   lock: svg('<rect x="4.5" y="8.5" width="11" height="8" rx="1.5"/><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5M10 12v1.4"/>'),
   unlock: svg('<rect x="4.5" y="8.5" width="11" height="8" rx="1.5"/><path d="M7 8.5V6a3 3 0 0 1 5.8-1M10 12v1.4"/>'),
   focus: svg('<path d="M7 3H3v4 M13 3h4v4 M3 13v4h4 M17 13v4h-4"/><circle cx="10" cy="10" r="2.5"/>'),
+  zoomView: svg('<circle cx="8.5" cy="8.5" r="5.4"/><path d="m12.5 12.5 4.1 4.1M6 8.5h5m-2.5-2.5v5"/>'),
+  projectionView: svg('<path d="M6.1 4.5h7.8l3.6 11H2.5zM4.8 9h10.4M8.7 4.5l-1.1 11M11.3 4.5l1.1 11"/>'),
   search: svg('<circle cx="8.8" cy="8.8" r="4.8"/><path d="m12.3 12.3 4.1 4.1"/>'),
   star: svg('<path d="m10 3 2.2 4.5 4.9.7-3.55 3.5.84 4.9L10 14.3l-4.39 2.3.84-4.9L2.9 8.2l4.9-.7Z"/>'),
   starFilled: svg('<path d="m10 3 2.2 4.5 4.9.7-3.55 3.5.84 4.9L10 14.3l-4.39 2.3.84-4.9L2.9 8.2l4.9-.7Z" fill="currentColor"/>'),

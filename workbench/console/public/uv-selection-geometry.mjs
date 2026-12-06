@@ -47,7 +47,7 @@ function readPairs(data,offset,count){
 
 const viewportCommands=[null,'maximize','front','back','right','left','top','bottom','projection','focus','fit',
   'local','zoomIn','zoomOut','orbitLeft','orbitRight','orbitUp','orbitDown','opposite','hide'];
-const cameraMoves={pan:1,zoom:2,opposite:3,orbitLeft:4,orbitRight:5,orbitUp:6,orbitDown:7};
+const cameraMoves={pan:1,zoom:2,opposite:3,orbitLeft:4,orbitRight:5,orbitUp:6,orbitDown:7,orbitDrag:8};
 
 export function viewportNavigationCommand({code,ctrlKey,metaKey,altKey,shiftKey}){
   if(!code)return null;
@@ -73,7 +73,7 @@ export const viewportCameraAlignment=(camera,direction,up,ortho=true)=>cameraPos
   kernel.align_viewport_camera(pointer,ortho,pointer+96,pointer+120);
 });
 export const viewportCameraMove=(camera,command,amount=1,height=1)=>cameraPose(camera,(_,pointer)=>{
-  const [x,y]=command==='pan'?amount:[amount,0];
+  const [x,y]=Array.isArray(amount)?amount:[amount,0];
   kernel.move_viewport_camera(pointer,cameraMoves[command],x,y,height);
 });
 

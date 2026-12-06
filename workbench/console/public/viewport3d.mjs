@@ -6,7 +6,7 @@ import {renderChannel} from './paint-live-raster.mjs';
 import {applyModelState} from './paint-model-state.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
-import {configureNavigation,attachOrbitInput,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
+import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
 import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
@@ -74,7 +74,26 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   let sourcePreview=null;
   const materials=new Map(),materialUsers=new Map(),loader=createViewportModelLoader(),gizmoState={instance:null};
   const state=(text,kind='info')=>onStatus(text,kind);
-  function drawAxis(){const root=host.querySelector('.vp-axis');if(!root||!camera)return;gizmoState.instance??=createAxisGizmo({root,getCamera:()=>camera,frameAxis,isMoving:()=>!!axisMotion});gizmoState.instance.draw();}
+  function drawAxis(){
+    const root=host.querySelector('.vp-axis');
+    if(!root||!camera)return;
+    gizmoState.instance??=createAxisGizmo({
+      root,getCamera:()=>camera,frameAxis,isMoving:()=>!!axisMotion,
+      beginOrbit(){
+        if(axisMotion)applyCamera(cameraState());
+        useOrbitPivot(controls,selectionCenter);
+        controls.update();
+        controls.dispatchEvent({type:'start'});
+      },
+      orbit(dx,dy){
+        const pose=movedCamera(cameraState(),'orbitDrag',[dx,dy],host.clientHeight);
+        camera.position.fromArray(pose.eye);
+        controls.update();
+      },
+      endOrbit(){controls.dispatchEvent({type:'end'});}
+    });
+    gizmoState.instance.draw();
+  }
   function updateViewLabel(){
     if(!camera||!controls)return;
     let label=host.querySelector('.studio-view-label');
@@ -716,7 +735,21 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
     host.addEventListener('wheel',interrupt,{capture:true,passive:true});
   }
   function projection(value){if(!renderer||orthographic===value)return;applyCamera(projectionCamera(cameraState(),value));}
-  function navigate(command,amount=1){if(!model)return;applyCamera(movedCamera(cameraState(),command,amount,host.clientHeight));}
+  function navigate(command,amount=1){
+    if(!model)return;
+    if(axisMotion)applyCamera(cameraState());
+    const next=movedCamera(cameraState(),command,amount,host.clientHeight);
+    if(command!=='pan'&&command!=='zoom'){applyCamera(next);return;}
+    camera.position.fromArray(next.eye);
+    controls.target.fromArray(next.target);
+    if(command==='zoom'&&camera.isOrthographicCamera){
+      camera.userData.half=next.orthoHeight/2;
+      camera.zoom=1;
+      syncProjection();
+    }
+    controls.update();
+    scheduleFrame(false);
+  }
 
   function select(name,label=null,id=null){
     const changed=selected!==name;selected=name;pickedObject=label!=null?{label,id}:null;
