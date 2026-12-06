@@ -294,14 +294,28 @@ try{
   const entry=radius.getByRole('spinbutton',{name:'输入数值'});
   await entry.fill('180');await entry.press('Enter');
   const addMask=panel().getByRole('button',{name:'添加蒙版',exact:true});
-  let releaseColorStroke;
-  const colorStrokeGate=new Promise(resolve=>{releaseColorStroke=resolve;});
-  const holdColorStroke=async intercepted=>{
-    const response=await intercepted.fetch();
-    await colorStrokeGate;
-    await intercepted.fulfill({response});
+  const writes=[];
+  const recordWrite=response=>{
+    if(response.url()!==commandUrl)return;
+    const {operations,revision}=response.request().postDataJSON();
+    writes.push([operations[0].action,revision,response.status()]);
   };
-  await page.route(commandUrl,holdColorStroke);
+  page.on('response',recordWrite);
+  // Pause delivery of the first stroke acknowledgement inside the page. Keep
+  // the real HTTP request, background polling and subsequent edits untouched.
+  await page.evaluate(url=>{
+    const original=window.fetch;
+    const gate=Promise.withResolvers();
+    window.releaseColorStroke=gate.resolve;
+    window.fetch=async(input,init)=>{
+      if(new URL(input,location.href).href!==url||!init?.body||!JSON.parse(init.body).strokeRequestId)
+        return original(input,init);
+      window.fetch=original;
+      const response=await original(input,init);
+      await gate.promise;
+      return response;
+    };
+  },commandUrl);
   let drawn;
   try{
     await brush(page,canvas(),[.37,.5],[.63,.5]);
@@ -311,10 +325,17 @@ try{
     await addMask.click();
     assert.equal((await readDoc()).revision,drawn.revision,'蒙版必须等待前一笔的写入回执');
   }finally{
-    releaseColorStroke();
-    await page.unrouteAll({behavior:'wait'});
+    await page.evaluate(()=>window.releaseColorStroke());
   }
-  await row(baseId).getByRole('button',{name:/选择蒙版/}).and(panel().locator('[aria-pressed=true]')).waitFor();
+  try{
+    await row(baseId).getByRole('button',{name:/选择蒙版/}).and(panel().locator('[aria-pressed=true]')).waitFor();
+  }catch(error){
+    const current=await readDoc();
+    console.error('Queued mask edit',JSON.stringify({strokeRevision:drawn.revision,revision:current.revision,
+      maskEnabled:layer(current,baseId).maskEnabled,status:await page.locator('#status').textContent(),
+      panel:await panel().innerText(),writes,pageErrors}));
+    throw error;
+  }finally{page.off('response',recordWrite);}
   const withMask=await readDoc();
   assert.equal(withMask.revision,drawn.revision+1);
   assert.deepEqual(layer(withMask,baseId).strokes,layer(drawn,baseId).strokes);
