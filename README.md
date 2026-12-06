@@ -1,6 +1,21 @@
+<div align="center">
+
+<img src="workbench/console/public/arachne-icon.png" alt="Arachne" width="88" height="88">
+
 # 阿拉克涅 · Arachne
 
+*以几何为经纬，以图像为丝线，让机器学会编织。*
+
+[![Source version 0.0.6](https://img.shields.io/badge/source-0.0.6-586575?style=flat-square&logo=github&logoColor=white)](package.json)
+[![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](WORKBENCH.zh-CN.md#apple-silicon-macos)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](WORKBENCH.zh-CN.md#windows-x64-开发环境)
+[![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](WORKBENCH.zh-CN.md#从源码运行)
+[![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](WORKBENCH.zh-CN.md#从源码运行)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
+
 [English](README.en.md) · [使用手册](WORKBENCH.zh-CN.md) · [从源码启动](#从源码启动)
+
+</div>
 
 Arachne 是给设计师和 AI Agent 用的本地设计工作台。你可以在一个工程里改模型、做 PBR 材质、画二维贴图，再把模型转到光下检查。设计师用画布、视口和图层工作，Agent 可以从终端找到同一件作品里的部件和材质，改完交回设计师继续做。
 
@@ -30,11 +45,23 @@ arachne material inspect --name "潮位站 R17 · 季检后的遥测接线盒" -
 arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --color "#824c32" --json
 ```
 
-在示例副本里，面漆从 `#205453` 变成了 `#824c32`。CLI 从保存后的工程读回颜色，并核对了其他涂装数据。这层的粗糙度来自贴图，查询结果也会告诉你为什么不能直接填一个新数值。打开同一工程的工作台会显示改了哪一层，你可以定位过去、转动模型看漆面，或撤销这次修改。[CLI 安装说明](workbench/console/release-support/使用说明.md#终端操作材质) · [更多命令与返工示例](docs/cli-modeling.md)
+在这份工程里，外壳材质槽 `Housing` 有 49 个图层条目。改色命令找到指定的面漆层，从正式保存的工程里读回新值，同时核对其余涂装数据。如果另一位作者也在编辑，可以给写入加上 `--if-revision` 和刚查到的修订号。对方先保存了，命令会报冲突，设计师刚补的那一笔也就不会被一条过期指令盖掉。
+
+![同一份 R17 工程输出的三张 UV 预览，从左到右是原面漆颜色、改后颜色和粗糙度。](docs/images/r17-repaint-channels.webp)
+
+*左、中是面漆从深绿 `#205453` 改成棕色 `#824c32` 前后的颜色通道，右边是粗糙度。我们把同一材质槽改色前后的粗糙度各输出成一张 512 × 512 预览，两张图的每个像素都相同。*
+
+要是反馈改成“让这层漆更亮一些”，操作就不同了。查询能看到粗糙度由贴图控制，直接写一个数值会被拒绝。此时可以回到工作台，看究竟是整片粉末漆该更光滑，还是只有被手经常碰到的部位该磨亮。打开同一工程的设计师可以定位到 Agent 改过的图层，在灯光下判断，或撤销这次改色。[CLI 安装说明](workbench/console/release-support/使用说明.md#终端操作材质) · [更多命令与返工示例](docs/cli-modeling.md)
 
 ## 打开作品看看
 
-**Mavic 4 Pro 外观习作**按公开照片估形。值得近看的是三摄云台。把主摄凹槽加深后，回到原机位，比较镜片、消光内壁和面框之间的距离。工程保留了侧盖上的校准标记、机壳粗糙度蒙版和两个机位。更新外部 GLB 时，物体层级、网格、材质槽、三角形索引和原 UV 要能对上。[精修工程 ZIP](examples/mavic-4-pro-studio.zip?raw=true) · [建模源稿与返工步骤](examples/mavic-4-pro-studio/README.md)
+### Mavic 4 Pro，涂装完成后再改镜座
+
+这件按公开照片估形的外观习作里，有两次修改来自不同地方。作者先在工作台把右侧云台轴盖缩到初版直径的 78%，沿盖边放了一枚白色和琥珀色的校准标记。后来从「Infinity · 镜组」机位看，主摄还可以再往里收，于是回到建模源稿，把镜座内缩量从 1.8 调到 2.5 个源稿单位，重新生成 GLB。
+
+在原工程选「文件 → 更新工程模型」，工作台会在新模型上重放缩盖的步骤，标记沿用原来占据的 UV 区域。回到同一机位，看镜片前方多出来的内壁，再看侧盖标记与盖边的距离。撤销这次更新，镜座回到上一版，先前缩过的侧盖和标记还在。整机机位、灯光和机壳的粗糙度蒙版也随工程保留。
+
+这条路适合保留物体层级、网格、材质槽、三角形索引和原 UV 的返工。重新拓扑或重排 UV 之后，旧标记该落在哪片新表面，需要另行处理。如果源稿和工作台改到了同一组绝对顶点，更新会指出冲突的物体。[精修工程 ZIP](examples/mavic-4-pro-studio.zip?raw=true) · [建模源稿、旧版与复现步骤](examples/mavic-4-pro-studio/README.md)
 
 ![Mavic 4 Pro 云台同机位返工对照，可观察镜座深度和侧盖标记](docs/images/mavic-4-pro-projection-update.webp)
 
@@ -42,11 +69,9 @@ arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --lay
 
 ## 接下来想解决什么
 
-现在，图像与材质通道之间的引用、可编辑的建模步骤和带修订检查的 CLI 写入，已经能帮作者做局部返工。往后我们想让工程也记住“为什么这样做”。比如“换拉花颜色，但保留跨过色带的那道划痕”。如果设计师和 Agent 同时改了那块表面，作者应该能看见两份修改在哪里相遇，再决定怎么合在一起。
+R17 的漆色能单独替换，是因为作者把颜色、粗糙度和磨损分开做了。还有些决定只存在于作者脑子里，比如“校准标记要贴着盖边，开盖时拧松螺钉的手会蹭过这里”。以后若把盖板加宽，我们希望工程能记住哪些东西该跟着盖边走，哪些手绘痕迹该留在原处。如果设计师刚补过掉漆，Agent 又挪了标记，两份修改重叠的地方应当能单独拿出来看，由设计师决定。记录这些意图、沿依赖关系局部更新、合并两个人做的修改，都是接下来的研究题目。
 
-另一个问题来自制作本身。一个人反复在不同机壳上校正贴花，也许值得把这几步做成工具。它是否好用，要看下一个作者拿到另一件资产，能不能用更少的返工交出同样好的成品。[设计理念与研究方向](docs/design-direction.zh-CN.md)
-
-*以几何为经纬，以图像为丝线，让机器学会编织。*
+怎么判断这值得做？拿两份相同的工程，让同一个模型按同一简报改镜座。查帮助、操作、失败重试和人工补救都计入成本。交回设计师时，再量镜片的位置、从原机位看标记是否拉伸，记录还要修多久才能交稿。如果很多作品都卡在同一步，就把这一步做成小工具，换一件资产再试。某个作者对这台云台的偏好可以随工程保存；能跨作品减少返工的做法，才值得大家一起维护。[设计理念与研究方向](docs/design-direction.zh-CN.md)
 
 ## 从源码启动
 

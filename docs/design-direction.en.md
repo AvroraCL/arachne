@@ -16,6 +16,18 @@ Take a real revision request. Give the same AI model the same starting asset, br
 
 Start with the work. Measure lens placement, check the mark for stretching and ask an artist to judge the finish and framing under fixed lighting. Record elapsed time, tokens, inference and tool execution costs, retries and human interventions. Then hand the file to an artist and time the cleanup it takes to make it client-ready. That last figure matters when deciding whether a tool saves enough work to justify maintaining it.
 
+### Three checks for one revision
+
+Take the brief “Repaint R17 brown and keep the old damage beside the latch.” Three different checks tell us how well the work went.
+
+| Question | What to look at |
+| --- | --- |
+| Which layer did the command edit? | Record the project revision, material slot, layer and color before and after. Two parts can look as if they share a finish. This record identifies the one that actually changed. |
+| Did the saved edit produce the expected pixels? | Export the color and roughness channels on the same UVs at the same resolution before and after. The paint color should change, the scratches should stay in place and the roughness previews should match pixel for pixel. Matching layer names or file sizes tells us little here. |
+| Can the next artist deliver it and still revise it? | Look at the exposed aluminum against the brown paint under the original lighting, then inspect the chip in the latch close-up. Reopen the file and find the layer. If a second edit requires repainting the damage or reconstructing layers, count that time as rework. |
+
+The last check needs judgment. A darker brown might make a scratch look too strong. An artist may choose to soften it even when every value is correct. That is a fresh art decision and deserves a separate entry from the time spent fixing an edit to the wrong layer. For the same reason, count the agent’s lookups, failed commands and readback checks when comparing interfaces. Counting only the final successful write hides much of the cost these tools are meant to address. [R17 color and roughness comparison](images/r17-repaint-channels.webp) · [Latch detail](images/r17-latch.webp)
+
 ## Longer-term research
 
 **Keep the relationships that matter to the artist.** A serial number belongs on a particular cover. A scratch runs across the stripe and lettering. The rivets keep their own metal finish. We want a project to retain relationships and constraints the artist has agreed to. This is what we mean by a *design intent representation* (DIR). If those dependencies can drive the work, changing the stripe color could update just the layers and maps that depend on it. Channel references and masks exist today. A general representation of intent and an executable dependency graph are research goals.
