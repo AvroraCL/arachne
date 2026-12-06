@@ -1,52 +1,76 @@
-<div align="center">
-
-<img src="workbench/console/public/arachne-icon.png" alt="Arachne" width="88" height="88">
-
 # 阿拉克涅 · Arachne
 
-[![Source version 0.0.6](https://img.shields.io/badge/source-0.0.6-586575?style=flat-square&logo=github&logoColor=white)](package.json)
-[![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](WORKBENCH.zh-CN.md#apple-silicon-macos)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](WORKBENCH.zh-CN.md#windows-x64-开发环境)
-[![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](WORKBENCH.zh-CN.md#从源码运行)
-[![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](WORKBENCH.zh-CN.md#从源码运行)
-[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
+[English](README.en.md) · [使用手册](WORKBENCH.zh-CN.md) · [从源码启动](#从源码启动)
 
-为三维模型制作涂装的本地工作台
+Arachne 是给设计师和 AI Agent 用的本地设计工作台。你可以在一个工程里改模型、做 PBR 材质、画二维贴图，再把模型转到光下检查。设计师用画布、视口和图层工作，Agent 可以从终端找到同一件作品里的部件和材质，改完交回设计师继续做。
 
-[English](README.en.md) · [使用手册](WORKBENCH.zh-CN.md) · [反馈问题](https://github.com/AvroraCL/arachne/issues)
+![Arachne 材质工作区。视口里是深绿色的 R17 接线盒，右侧展开了挡盐网、积盐和开盖磨损的图层。](docs/images/r17-workbench.png)
 
-</div>
+*R17 潮位站接线盒，截自工作台。盖边露出的铝、压扣周围的碰伤和盖上的校准标签都还可以改。* [下载这份可编辑工程](examples/tide-station-r17.zip?raw=true)
 
-阿拉克涅让你在同一个工程里画贴图、调材质、看模型。比如做一套机身涂装，你可以在二维画布上摆好编号和色带，再转动模型，看看色带绕过曲面时有没有错位。要改编号，只需回到它所在的图层。
+## 一件作品，从造型到交付
 
-![Mavic 4 Pro 整机外观习作](docs/images/mavic-4-pro.webp)
+- **改造型。** 从基础体或 SVG 轮廓起步，也可以导入已有的 GLB。在盖板上内插、向里挤出做凹槽，用阵列排好散热孔。孔数需要调整时，可以回到建模操作栈改参数。
+- **做表面。** 外壳和卡扣可以各用一套材质图层。给漆面加粗糙度，把露底的金属限制在凸边，再用笔把过于整齐的磨损擦掉。填充层可以沿 UV 铺图，也可以用三平面投影绕过折角。
+- **画图案。** 按需要的宽高建图像，把编号留在文字层，把色带和标志放在各自的图层。用选区和软蒙版修边，把图像绑定到材质通道，就能在模型上检查接缝，以后也能回来改字。
+- **看成品，交源稿。** 存下整机和细节机位，检查单个贴图通道，输出 PNG 或场景线性的 OpenEXR。交付时可以导出 GLB 和 4K PBR 贴图，也可以给同事一份能重开、能改层的工程 ZIP。
 
-**DJI Mavic 4 Pro 外观习作（精修版）**。机身按纵向截面放样，三摄共用开孔面框，镜片、消光内壁和金属电机罩分别赋材质。工程带有可编辑的机壳粗糙度蒙版、整机和云台两个机位。几何依据公开照片估形。 [官方外观参考](https://www.dji.com/mavic-4-pro) · [镜组特写](docs/images/mavic-4-pro-optics.webp) · [侧盖投影标记与镜座返工对照](docs/images/mavic-4-pro-projection-update.webp) · [建模源稿](examples/mavic-4-pro-studio) · [可编辑工程 ZIP](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/mavic-4-pro-studio.zip)
+## 为什么把这些工具放在一起
 
-![汐羽 04 海岸巡检机](docs/images/tidewing-04.webp)
+做一块检修盖，很自然会在 Blender 里修倒角，在 Substance 3D Painter 里画磨损，在 Photoshop 里排字。麻烦常出在最后一句反馈：“编号往左一点，盖边再收窄些。”这时得找回文字源稿，重新导贴图和网格，还得确认刚刚调好的磨痕落在原处。Arachne 优先把这种需要来回改的步骤放进同一份工程。
 
-**汐羽 04** 从一张原创 SVG 轮廓图起步。工作台把机壳、机臂、桨叶和护框挤出成独立网格，再用三个材质层画出握持区的亮面、散热盖边的盐迹和开盖细划。[查看机盖细节](docs/images/tidewing-04-hatch.webp) · [同机位倒角修正对照（左前右后）](docs/images/tidewing-04-bevel.webp)
+Agent 也会在交接处花时间。即使它会操作每个软件，也得先弄清哪个导出文件是最新版、哪个材质槽属于外壳、哪层控制高光。Arachne 的 Rust 命令行工具可以直接查这些对象，也可以创建和变换部件、修改材质。这些命令到底省了多少返工，要拿同一件作品来比。
 
-用「文件 → 新建工程 → 选择模型」载入 SVG。选择部件，调整底部高度、厚度和倒角，转动试装预览后创建工程；「保存轮廓设置」可保留挤出参数。要继续修改涂装，请用「文件 → 打开涂装 ZIP」。[建模轮廓 SVG](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/tidewing-04.svg) · [可编辑工程 ZIP](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/tidewing-04.zip)
+### 试着只换面漆颜色
 
-![检修后的 R17 潮位遥测接线盒](docs/images/r17-tide-station.webp)
+打开上面的 R17 示例。在材质区找到「01 · 深海绿粉末面漆」，可以直接点色块改色。装好 CLI 后，也可以让 Agent 对同一工程执行下面的命令。第一条查这一层及其可改的通道，第二条只改面漆颜色。
 
-*R17 潮位遥测接线盒，使用工作台自带的示例模型制作。搭扣附近露出铝底，侧面均压孔后有挡盐网，校准箔上的日期仍可编辑。*
+```sh
+arachne material inspect --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --json
+arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --color "#824c32" --json
+```
 
-细节图　[搭扣与开盖磨损](docs/images/r17-latch.webp) · [校准箔与自检键](docs/images/r17-calibration.webp) · [探头与数据接线口](docs/images/r17-connectors.webp)
+在示例副本里，面漆从 `#205453` 变成了 `#824c32`。CLI 从保存后的工程读回颜色，并核对了其他涂装数据。这层的粗糙度来自贴图，查询结果也会告诉你为什么不能直接填一个新数值。打开同一工程的工作台会显示改了哪一层，你可以定位过去、转动模型看漆面，或撤销这次修改。[CLI 安装说明](workbench/console/release-support/使用说明.md#终端操作材质) · [更多命令与返工示例](docs/cli-modeling.md)
 
-用「文件 → 打开涂装 ZIP」可继续编辑这件作品。[下载 R17 示例工程（7 MB）](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/tide-station-r17.zip)
+## 打开作品看看
 
-## 可以用它做什么
+**Mavic 4 Pro 外观习作**按公开照片估形。值得近看的是三摄云台。把主摄凹槽加深后，回到原机位，比较镜片、消光内壁和面框之间的距离。工程保留了侧盖上的校准标记、机壳粗糙度蒙版和两个机位。更新外部 GLB 时，物体层级、网格、材质槽、三角形索引和原 UV 要能对上。[精修工程 ZIP](examples/mavic-4-pro-studio.zip?raw=true) · [建模源稿与返工步骤](examples/mavic-4-pro-studio/README.md)
 
-- **画贴图。** 在 4K 画布上组合图片、形状和渐变，用选区和蒙版修边，再把图像文档绑定到模型的材质通道。
-- **做表面材质。** 分层调节颜色、金属度和粗糙度，让漆面和裸露的金属对光线有不同的反应。用磨损蒙版露出凸边的底材，把满意的图层组合存为智能材质。
-- **出图和交付。** 在三维视口检查各个通道，调好相机与灯光，输出 PNG 或 OpenEXR。需要交给别人继续做时，可以把模型、PBR 贴图和可编辑工程一起打包。
+![Mavic 4 Pro 云台同机位返工对照，可观察镜座深度和侧盖标记](docs/images/mavic-4-pro-projection-update.webp)
 
-## 第一次使用
+**汐羽 04 海岸巡检机**从原创 SVG 轮廓挤出机壳和机臂。握持区被手套磨亮，散热盖边积了盐，检修口旁留着开盖的细划。打开工程，分别开关这三个材质层，比看一张成品图更容易分清每一层做了什么。[机盖特写](docs/images/tidewing-04-hatch.webp) · [轮廓 SVG](examples/tidewing-04.svg) · [可编辑工程 ZIP](examples/tidewing-04.zip?raw=true)
 
-工作台支持 Apple Silicon Mac 和 Windows x64，也可以在浏览器里连接本机运行的服务。从源码启动，请选对应平台的说明：[macOS](WORKBENCH.zh-CN.md#apple-silicon-macos) · [Windows](WORKBENCH.zh-CN.md#windows-x64-开发环境)。
+## 接下来想解决什么
 
-打开工作台后，把自己的 GLB 拖进窗口，选择要涂装的材质。如果手边没有模型，在「文件 → 新建涂装工程」里选一个立方体就能开始。先给它加一层颜色，再拖动粗糙度、转一转视角，就能看到表面高光的变化。
+现在，图像与材质通道之间的引用、可编辑的建模步骤和带修订检查的 CLI 写入，已经能帮作者做局部返工。往后我们想让工程也记住“为什么这样做”。比如“换拉花颜色，但保留跨过色带的那道划痕”。如果设计师和 Agent 同时改了那块表面，作者应该能看见两份修改在哪里相遇，再决定怎么合在一起。
 
-[完整操作与构建指南](WORKBENCH.zh-CN.md) · [GPL-3.0-only 许可证](LICENSE) · [第三方组件](THIRD_PARTY.md)
+另一个问题来自制作本身。一个人反复在不同机壳上校正贴花，也许值得把这几步做成工具。它是否好用，要看下一个作者拿到另一件资产，能不能用更少的返工交出同样好的成品。[设计理念与研究方向](docs/design-direction.zh-CN.md)
+
+*以几何为经纬，以图像为丝线，让机器学会编织。*
+
+## 从源码启动
+
+当前源码版本为 **0.0.6**，仍在开发中。桌面端面向 Apple Silicon Mac 和 Windows x64，浏览器版连接本机服务。GitHub Releases 目前没有公开安装包，可下载源码或自行构建桌面版。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](WORKBENCH.zh-CN.md#windows-x64-桌面版)
+
+在仓库根目录执行。**Apple Silicon Mac** 需要 macOS 14 或更新版本、Node.js 24、当前稳定版 Rust（含 Cargo）和 Xcode Command Line Tools。
+
+```sh
+npm --prefix workbench/console ci
+cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- native
+npm start
+```
+
+**Windows x64** 安装 Node.js 24、稳定版 Rust 的 MSVC 工具链及 Visual Studio C++ 生成工具，然后在 PowerShell 运行以下命令。
+
+```powershell
+npm.cmd run setup:win
+npm.cmd run start:win
+```
+
+打开[本机工作台](http://127.0.0.1:8766/)，选「文件 → 打开涂装 ZIP」，直接选下载好的示例 ZIP。用源码版跑上面的 CLI 示例时，在仓库根目录用 `workbench/console/arachne`（Windows 为 `.\workbench\console\arachne.exe`），两条命令都加上 `--data-dir workbench/console/data`。需要正式出图时，先运行 `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`。
+
+## 参与项目
+
+如果制作中有一步特别费劲，欢迎带一份可公开的小工程或前后对照图来提 Issue。写清想改哪里、哪些部分需要保留，以及在哪一步遇到了问题。也欢迎提交修复、示例或文档改进。[反馈问题](https://github.com/AvroraCL/arachne/issues) · [提交改动](https://github.com/AvroraCL/arachne/pulls)
+
+Arachne 自有源码采用 GPL-3.0-only。随附的开源组件和字体保留各自许可。[许可证](LICENSE) · [第三方声明](THIRD_PARTY.md)

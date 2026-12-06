@@ -1,86 +1,76 @@
-<div align="center">
-
-<img src="workbench/console/public/arachne-icon.png" alt="Arachne" width="88" height="88">
-
 # Arachne
 
-[![Source version 0.0.6](https://img.shields.io/badge/source-0.0.6-586575?style=flat-square&logo=github&logoColor=white)](package.json)
-[![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#apple-silicon-macos)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#windows-x64)
-[![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#run-from-source)
-[![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#run-from-source)
-[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
+[简体中文](README.md) · [Run from source](#run-from-source) · [Workbench manual in Chinese](WORKBENCH.zh-CN.md)
 
-A local workspace for texturing 3D models
+Arachne is a local design workbench for artists and AI agents. Model a part, build its PBR materials, draw the graphics in 2D, then turn it under the light. The mesh, paint layers and lettering stay together in one editable project. Artists work on the canvas and in the viewport. An agent can work on the same parts and materials from the command line.
 
-[简体中文](README.md) · [Run from source](#run-from-source) · [Report an issue](https://github.com/AvroraCL/arachne/issues)
+![The R17 tide station in Arachne’s material workspace, with the painted enclosure in the viewport and layers for salt deposits and service wear at right.](docs/images/r17-workbench.png)
 
-</div>
-
-Paint textures, edit materials and inspect the model in the same project. For an aircraft livery, for example, you can lay out numbers and stripes on the 2D canvas, then turn the model to see how the stripes wrap around the fuselage. If a number needs to move, its layer is still editable.
-
-![Mavic 4 Pro exterior study](docs/images/mavic-4-pro.webp)
-
-**DJI Mavic 4 Pro exterior study, revised.** Lofted fuselage sections, a shared three-aperture camera bezel, coated glass, matte optical wells and separate motor finishes. The project includes an editable shell roughness mask and two saved cameras. Geometry was estimated from public photographs. [Product reference](https://www.dji.com/mavic-4-pro) · [Camera close-up](docs/images/mavic-4-pro-optics.webp) · [Lens recess revision](docs/images/mavic-4-pro-optics-revision.webp) · [Model source](examples/mavic-4-pro-studio) · [Editable project ZIP](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/mavic-4-pro-studio.zip)
-
-![Tidewing 04 coastal inspection quadcopter](docs/images/tidewing-04.webp)
-
-**Tidewing 04** started as an original SVG drawing. Arachne extruded the shell, arms, blades and guards into separate meshes. Three editable material layers add polished grips, dried salt around the service hatch and tool scratches. [Hatch detail](docs/images/tidewing-04-hatch.webp) · [Bevel shading before and after](docs/images/tidewing-04-bevel.webp)
-
-Load the SVG in the New Project dialog. Select a part to set its elevation, thickness and bevel, then rotate the assembly to inspect the fit. Save the SVG settings to revisit the profiles, or open the project ZIP to continue painting. [Modeling profiles (SVG)](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/tidewing-04.svg) · [Editable project (ZIP)](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/tidewing-04.zip)
-
-![R17 tide station telemetry enclosure after service](docs/images/r17-tide-station.webp)
-
-*R17 tide station, painted and rendered on the bundled example model. Worn paint exposes aluminum beside the latch. The side vents reveal a salt screen, and the calibration date remains editable.*
-
-Detail views · [Latch and lid wear](docs/images/r17-latch.webp) · [Calibration foil and self-test button](docs/images/r17-calibration.webp) · [Probe and data connectors](docs/images/r17-connectors.webp)
-
-Open the project from the File menu to edit the finish, calibration date and saved shots. [Download the R17 sample project (7 MB)](https://raw.githubusercontent.com/AvroraCL/arachne/main/examples/tide-station-r17.zip)
+*The R17 telemetry enclosure, open in the workbench. You can still edit the bare aluminum on the lid edge, the chips around the latch and the calibration label.* [Download the editable project](examples/tide-station-r17.zip?raw=true)
 
 ## What you can make
 
-- **Layered textures.** Combine images, shapes and gradients on a 4K canvas. Use selections and masks to trim an edge, then bind the texture document to a material channel.
-- **Surface finishes.** Adjust color, metallic and roughness by layer so paint and bare metal catch the light differently. Reveal metal along raised edges with a wear mask, and save a layer group as a reusable smart material.
-- **Renders and editable projects.** Inspect individual channels in the viewport, set the camera and lights, and render a PNG or OpenEXR. To hand off the work, package the model, PBR textures and editable project together.
+- **Shape a part.** Start with a primitive or an SVG profile, or bring in a GLB. Inset a face and extrude it inward to recess a cover. Use an array to space the vents, then revisit the operation stack when the vent count changes.
+- **Build a finish.** Give the housing and latch their own material stacks. Lay a rough topcoat over metal, let the metal show through on raised edges, then brush away some wear where it looks too regular. Fill layers support UV and triplanar projection.
+- **Draw the graphics.** Make a texture document at the size you need. Keep the serial number as text and the stripe and logo on separate layers. Refine an edge with a soft mask, bind the image to a material channel and inspect the seam on the model. The lettering is still there to edit.
+- **Deliver the work.** Bookmark a wide shot and a detail view, inspect individual channels and render to PNG or scene-linear OpenEXR. Hand off a GLB and 4K PBR maps, or send a project ZIP that another artist can reopen with its layers intact.
 
-## Try it
+## Why keep these jobs together?
 
-Arachne runs on Apple Silicon Macs and Windows x64. You can also use a browser to access the workbench running on your computer.
+A service cover might start in Blender, pick up its chipped paint in Substance 3D Painter and get its lettering in Photoshop. That works well until the last review asks for a narrower bevel and a serial number a little further left. Now someone has to find the type layer, export the maps again and check where the old scratches land on the revised mesh. Those trips back through the work are what Arachne is built around.
 
-Drag a GLB into the workbench and choose a material to paint. If you don’t have a model handy, start a paint project from the File menu and choose the cube. Add a fill layer, adjust its roughness and rotate the view to see how the highlight changes.
+An agent has to reconstruct the handoff too. Which export is current? Which material belongs to the housing? Is its roughness set by a number or a texture? Arachne’s Rust CLI can look up the housing, its material slots and their layer settings in the project. It can also create parts, transform them and edit materials. How much time that saves depends on the work and on the quality of what comes back.
+
+### Try a repaint
+
+Open the R17 sample above. In the material workspace, the layer named **01 · 深海绿粉末面漆** holds the deep green topcoat. You can change its swatch by hand. With the CLI installed, an agent can inspect the same layer and change just its color. The commands use the names stored in the sample.
+
+```sh
+arachne material inspect --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --json
+arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --color "#824c32" --json
+```
+
+On a fresh copy, this changes the topcoat from `#205453` to `#824c32`. The CLI reads the saved project back and checks the rest of the paint data against the original. The inspection also explains why a roughness edit by number would be refused here. A map drives that channel. With the project open, the workbench shows which layer changed. Jump to it, check the finish under the light or undo the edit. [CLI installation notes (Chinese)](workbench/console/release-support/使用说明.md#终端操作材质) · [Modeling and material commands](docs/cli-modeling.md)
+
+## Projects you can take apart
+
+**Mavic 4 Pro exterior study.** The proportions were estimated from public photographs. Look closely at the three-camera gimbal. The main lens sits deeper in its recess after a geometry revision. The calibration mark on the side cap, the shell’s roughness mask and both camera bookmarks travel with the project. Updating the external GLB requires matching object hierarchies, meshes, material slots, triangle indices and original UVs. [Studio project ZIP](examples/mavic-4-pro-studio.zip?raw=true) · [Model source and revision notes](examples/mavic-4-pro-studio/README.md)
+
+![Matching views of the Mavic camera assembly before and after the lens recess edit, with the calibration mark on the side cap.](docs/images/mavic-4-pro-projection-update.webp)
+
+**Tidewing 04 coastal inspection drone.** The shell and arms started as original SVG profiles. Toggle the three finish layers to see where a gloved hand polished the housing, salt dried around the hatch and a tool scratched the inspection port. [Hatch detail](docs/images/tidewing-04-hatch.webp) · [SVG profiles](examples/tidewing-04.svg) · [Editable project ZIP](examples/tidewing-04.zip?raw=true)
+
+## Where this is going
+
+Linked textures, editable modeling steps and revision-checked material edits already help with local changes. A harder question is how a project might remember the reason for an edit. “Change the stripe color and keep the scratch that crosses it” says more than a list of changed pixels. If an artist and an agent both touch that surface, the artist should be able to see where the edits meet and choose what to keep.
+
+We also want making things in Arachne to shape its tools. If several artists keep correcting the same decal placement by hand, those corrections might make a good tool. The test is whether it helps the next artist deliver a different asset with less rework. [Design notes and research directions](docs/design-direction.en.md)
+
+*Geometry is the warp, images are the weft. We’re teaching the machine to weave.*
 
 ## Run from source
 
-Clone the repository, then run the commands for your platform from its root.
+The current source version is **0.0.6**, in early development. Desktop builds target Apple Silicon Macs and Windows x64. The browser workbench runs against a local service. There are currently no public installers on GitHub Releases. You can download the source or build a desktop package. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
-### Apple Silicon macOS
-
-Use macOS 14 or later, Node.js 24, Rust 1.89 or later with Cargo, and the Xcode Command Line Tools.
+Run these commands from the repository root. On **Apple Silicon macOS**, use macOS 14 or later, Node.js 24, current stable Rust with Cargo, and the Xcode Command Line Tools.
 
 ```sh
 npm --prefix workbench/console ci
 cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- native
-npm run seed:demo
 npm start
 ```
 
-### Windows x64
-
-Install Node.js 24, the Rust 1.89 or later MSVC toolchain with Cargo, and Visual Studio C++ Build Tools. Open PowerShell in the repository root. The setup command builds the Rust library.
+On **Windows x64**, install Node.js 24, the stable Rust MSVC toolchain and the Visual Studio C++ Build Tools, then open PowerShell.
 
 ```powershell
 npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-If the workbench reports an incompatible Rust tool after a source update, rebuild it using the Cargo command on Mac or rerun the setup command on Windows.
+Open the [local workbench](http://127.0.0.1:8766/). Choose **文件 → 打开涂装 ZIP** (File → Open paint ZIP) and select a downloaded sample without unpacking it. To try the CLI example from a source checkout, invoke `workbench/console/arachne` (on Windows, `.\workbench\console\arachne.exe`) from the repository root and add `--data-dir workbench/console/data` to both commands. For final renders from source, install the render browser with `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
 
-Open the [local workbench](http://127.0.0.1:8766/) and choose the demo or import your own GLB. The default project directory is `workbench/console/data`. For final renders from a source checkout, install the render browser with `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
+## Contributing
 
-## Desktop builds
+If a step in a real job costs you an afternoon, we’d like to see it. A small project you can share, or a pair of before-and-after images, helps explain what you tried to change, what needed to stay put and where the workflow broke down. Fixes, sample projects and documentation improvements are welcome. [Issues](https://github.com/AvroraCL/arachne/issues) · [Pull requests](https://github.com/AvroraCL/arachne/pulls)
 
-The project also builds an Apple Silicon Mac app and a Windows x64 installer or portable ZIP. Python 3.12 with the dependencies in `workbench/console/requirements.txt` is used by reference tests. See the [Mac build instructions (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) or the [Windows packaging instructions (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版).
-
-## License
-
-Arachne’s own source code is licensed under [GPL-3.0-only](LICENSE). Third-party components and fonts retain their [respective licenses](THIRD_PARTY.md).
+Arachne’s own source is licensed under GPL-3.0-only. The bundled libraries and fonts retain their respective licenses. [License](LICENSE) · [Third-party notices](THIRD_PARTY.md)
