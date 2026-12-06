@@ -302,19 +302,22 @@ try{
     await intercepted.fulfill({response});
   };
   await page.route(commandUrl,holdColorStroke);
+  let drawn;
   try{
     await brush(page,canvas(),[.37,.5],[.63,.5]);
-    const drawn=await until(async()=>{const doc=await readDoc();return layer(doc,baseId).strokes?.length===1&&doc;},'保存颜色笔触');
+    drawn=await until(async()=>{const doc=await readDoc();return layer(doc,baseId).strokes?.length===1&&doc;},'保存颜色笔触');
     assert.ok(layer(drawn,baseId).strokes[0].stamps.length>1);
-    assert.equal(await addMask.isDisabled(),true);
     assert.equal(await select(baseId).isEnabled(),true);
+    await addMask.click();
+    assert.equal((await readDoc()).revision,drawn.revision,'蒙版必须等待前一笔的写入回执');
   }finally{
     releaseColorStroke();
     await page.unrouteAll({behavior:'wait'});
   }
-  await until(()=>addMask.isEnabled(),'界面确认笔触后可添加蒙版');
-  await addMask.click();
   await row(baseId).getByRole('button',{name:/选择蒙版/}).and(panel().locator('[aria-pressed=true]')).waitFor();
+  const withMask=await readDoc();
+  assert.equal(withMask.revision,drawn.revision+1);
+  assert.deepEqual(layer(withMask,baseId).strokes,layer(drawn,baseId).strokes);
   await canvas().focus();await page.keyboard.press('d');
   await brush(page,canvas(),[.50,.46],[.50,.54]);
   const masked=await until(async()=>{const doc=await readDoc();return layer(doc,baseId).maskStrokes?.length===1&&doc;},'绘制黑色蒙版修边');
@@ -467,6 +470,10 @@ try{
   await reopened.clock.fastForward(65000);
   assert.deepEqual(await read(restored.origin,saveRoute),formalBefore);
   await reopened.locator('#project-autosave').check();
+  // Enabling autosave persists the shared policy asynchronously. Start the
+  // simulated interval only after the UI has applied that acknowledgement.
+  await reopened.locator('#project-autosave:checked:enabled').waitFor();
+  assert.deepEqual((await read(restored.origin,'/api/desktop-settings')).settings.preferences.autoSave,{enabled:true,minutes:1});
   await reopened.clock.fastForward(2000);
   await reopened.clock.fastForward(65000);
   await reopened.locator('#project-save-state[data-state=saved]').waitFor();
