@@ -11,7 +11,7 @@ try{
       const parts=result.visibleParts.map(({node,primitive,mesh,materialName,replaceNode})=>({
         node,primitive,materialName,replaceNode,...previewGeometry(mesh,request.previewEncoding==='indexed32')
       }));
-      await fs.writeFile(output,JSON.stringify({parts,faceCount:result.faceCount}));
+      await fs.writeFile(output,JSON.stringify({parts,faceCount:result.faceCount,mergedCount:result.mergedCount}));
     }else{await fs.writeFile(output,result.bytes);console.log(JSON.stringify({selection:result.selection}));}
   }
 }catch(error){console.error(error.message);process.exitCode=1;}

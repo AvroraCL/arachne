@@ -118,7 +118,28 @@ export function registerAreaEditors(registry,bridge){
       }).catch(ctx.error);
     },{signal});
     const modes=choice('交互模式',[['view','查看'],['object','物体模式'],['edit','编辑模式'],['paint','材质绘制'],['mask','蒙版绘制'],['fill','蒙版填充'],['place','贴花放置']],mode,next=>void chooseMode(next));
-    const component=choice('选择类型',[['vertex','点'],['edge','边'],['face','面']],state.element||'vertex',value=>{modeler.setElement(value);onChange();});
+    const elementModes=[['vertex','顶点','1'],['edge','边','2'],['face','面','3']];
+    let selectedElement=state.element||'vertex';
+    const component=el('div','mesh-element-modes');
+    component.setAttribute('role','group');
+    component.setAttribute('aria-label','选择类型');
+    function chooseElement(value){
+      if(mode!=='edit'||view.dataset.state!=='ready'||modeler.isDragging())return;
+      modeler.setElement(value);
+      if(modelState?.element===value&&selectedElement!==value){selectedElement=value;onChange();}
+    }
+    for(const [value,label,key] of elementModes){
+      const control=button('',()=>{
+        chooseElement(value);
+        view.querySelector('canvas')?.focus({preventScroll:true});
+      },'选择'+label+' · '+key);
+      chromeButton(control,value+'Select','选择'+label);
+      control.dataset.element=value;
+      control.setAttribute('aria-keyshortcuts',key);
+      control.setAttribute('aria-pressed',String(value===selectedElement));
+      control.disabled=true;
+      component.append(control);
+    }
     function resetNumeric(){for(const i of axes){i.value=tool.value==='scale'?'1':'0';i.dispatchEvent(new Event('range-ui'));}}
     const tool=choice('变换工具',[['translate','移动'],['rotate','旋转'],['scale','缩放']],state.tool||'translate',value=>{modeler.setTool(value);resetNumeric();onChange();});
     for(const option of tool.options)option.dataset.shortcut={translate:'G',rotate:'R',scale:'S'}[option.value];
@@ -147,7 +168,7 @@ export function registerAreaEditors(registry,bridge){
     const meshButton=button('网格',()=>{
       const anchor=meshButton.getBoundingClientRect();
       meshMenu.open({clientX:anchor.left,clientY:anchor.bottom},'网格',[
-        ...(mode==='edit'?['extrude','inset','bevel','loop']:['mirror','array','difference']).map(type=>{
+        ...(mode==='edit'?['extrude','inset','bevel','loop','weld']:['mirror','array','difference']).map(type=>{
           const op=modeler.meshOperation(type);return {label:meshLabels[type]+'…',enabled:!!op,
             shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
         }),
@@ -305,7 +326,11 @@ export function registerAreaEditors(registry,bridge){
       view.dataset.modalTransform=next.modal?.tool||'';
       previewBar.classList.toggle('is-transforming',!!next.modal);
       if(tool.value!==next.tool){tool.value=next.tool;resetNumeric();}
-      for(const control of [tool,modes,component]){control.disabled=next.dragging;syncSelectMenu(control);}
+      for(const control of [tool,modes]){control.disabled=next.dragging;syncSelectMenu(control);}
+      for(const control of component.children){
+        control.disabled=next.dragging||view.dataset.state!=='ready';
+        control.setAttribute('aria-pressed',String(control.dataset.element===next.element));
+      }
       for(const field of axes)field.disabled=next.dragging;
       apply.disabled=!next.hasTransformTarget||next.dragging;selectButton.disabled=boxSelect.disabled=!canBoxSelect();
       meshButton.disabled=next.dragging||next.topologyState==='loading';
@@ -545,7 +570,7 @@ export function registerAreaEditors(registry,bridge){
       marquee.cancel();cursorMenu.close();selectionMenu.close();meshMenu.close();
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
-        if(['object','edit'].includes(mode)){modeler.open(viewport.modelingContext(),project.document.id);modeler.setMode(mode);modeler.setElement(component.value);modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);}
+        if(['object','edit'].includes(mode)){modeler.open(viewport.modelingContext(),project.document.id);modeler.setMode(mode);modeler.setElement(selectedElement);modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);}
         else modeler.close();
       }
       foreground.hidden=mode!=='paint';visible(maskInk,['mask','fill'].includes(mode));numeric.hidden=!inModeling();controls.bar.hidden=!['paint','mask'].includes(mode);visible(component,mode==='edit');visible(tool,inModeling());visible(orientation,inModeling());visible(transformPivot,inModeling());cursorButton.hidden=selectButton.hidden=boxSelect.hidden=!inModeling();selectButton.disabled=boxSelect.disabled=!canBoxSelect();syncPicker();onChange();
@@ -691,7 +716,7 @@ export function registerAreaEditors(registry,bridge){
       }
       else if(inModeling()&&!mod&&!event.altKey&&!event.shiftKey&&key==='b'){if(!event.repeat&&marquee.toggle())event.preventDefault();}
       else if(mode==='object'&&!mod&&!event.shiftKey&&event.code==='KeyH'){if(event.altKey?modeler.showAll():modeler.hideSelection())event.preventDefault();}
-      else if(!mod&&!event.altKey&&!event.shiftKey&&event.code.startsWith('Digit')&&['1','2','3'].includes(key)&&mode==='edit'){component.value={1:'vertex',2:'edge',3:'face'}[key];syncSelectMenu(component);modeler.setElement(component.value);event.preventDefault();}
+      else if(!mod&&!event.altKey&&!event.shiftKey&&event.code.startsWith('Digit')&&['1','2','3'].includes(key)&&mode==='edit'){chooseElement(elementModes[Number(key)-1][0]);event.preventDefault();}
       else{
         const plain=!mod&&!event.altKey&&!event.shiftKey;
         if(plain&&event.code==='Numpad0'){
@@ -751,7 +776,7 @@ export function registerAreaEditors(registry,bridge){
       },
       setSceneSettings:display.setSceneSettings,showRenderCamera:(camera,followProject=true)=>toggleCameraFrame(camera,true,followProject),drawRenderRegion,pickRenderFocus,wantsLiveDetail:()=>true,preferencesChanged:()=>syncRenderPreview(),getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),isReady:()=>view.dataset.state==='ready',setPaintMode:setMode,reproject(layerId){placement={...project.origin(),layerId};setMode('place');status.textContent='点击模型表面重新放置贴花 · Esc 取消';},sync:()=>void sync().catch(ctx.error),activate(){publishScene();},
       editCommand(name){if(name==='undo'&&painter.isEditing())return painter.cancel({preserveMode:true});},
-      getState(){rememberView();return {mode,element:component.value,tool:tool.value,orientation:orientation.value,pivot:transformPivot.value,
+      getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,orientation:orientation.value,pivot:transformPivot.value,
         ...display.getState(),projectViews:projectViews.snapshot()};},
       isEditing:()=>meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       setVisible(visible){

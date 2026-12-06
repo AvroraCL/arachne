@@ -1,6 +1,9 @@
 const svg = content => `<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${content}</svg>`;
 
 export const workspaceIcons = {
+  vertexSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><rect x="2" y="4.5" width="4.2" height="4.2" rx=".6" fill="currentColor" stroke="none"/>'),
+  edgeSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><path d="M4 6.5V17" stroke-width="3"/>'),
+  faceSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17m0-10.5L16.5 3" opacity=".65"/><path d="M4 6.5h9V17H4z" fill="currentColor"/>'),
   meshObject: svg('<path d="M3 4.5h14L10 16Z" fill="currentColor" fill-opacity=".12" stroke-width="1.5"/><g fill="currentColor" stroke="none"><rect x="1.3" y="2.8" width="3.4" height="3.4"/><rect x="15.3" y="2.8" width="3.4" height="3.4"/><rect x="8.3" y="14.3" width="3.4" height="3.4"/></g>'),
   copy: svg('<rect x="6.5" y="6.5" width="10.5" height="10.5" rx="1.2"/><path d="M4 13V4h9"/>'),
   paste: svg('<path d="M7 5H4v12h12V5h-3"/><rect x="7" y="3" width="6" height="4" rx="1"/><path d="M7 11h6m-6 3h4"/>'),

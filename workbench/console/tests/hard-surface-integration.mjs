@@ -10,6 +10,7 @@ import {chromium} from 'playwright-core';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {meshHistory} from '../hard-surface.mjs';
 import {unpack,writer,loadPart,boundary} from '../mesh-glb.mjs';
+import {verifyMeshWeld} from './mesh-weld-integration.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..'),data=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅-网格-'));
@@ -41,13 +42,22 @@ try{
   const read=async()=>await (await fetch(origin+route)).json();
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1500,height:950}});page.setDefaultTimeout(45000);
+  const seamPage=await browser.newPage({viewport:{width:1500,height:950}});
+  try{await verifyMeshWeld(seamPage,origin,post,until);}
+  finally{await seamPage.close();}
   await page.goto(origin+'/paint.html?project='+doc.id);
   await page.locator('[data-area-mode=modeling]').click();
   const area=page.locator('.editor-area[data-editor=viewport]').first(),canvas=area.locator('.editor-viewport[data-state=ready] canvas').first();
   await canvas.click();
   await area.getByRole('button',{name:'交互模式',exact:true}).click();
   await page.getByRole('option',{name:'编辑模式',exact:true}).click();
-  await area.getByRole('button',{name:'选择类型',exact:true}).click();await page.getByRole('option',{name:'面',exact:true}).click();
+  const elements=area.getByRole('group',{name:'选择类型'}),pressed=elements.getByRole('button',{pressed:true});
+  await elements.getByRole('button',{name:'选择边',exact:true}).click();
+  assert.equal(await pressed.getAttribute('aria-label'),'选择边');
+  await canvas.press('1');
+  assert.equal(await pressed.getAttribute('aria-label'),'选择顶点');
+  await canvas.press('3');
+  assert.equal(await pressed.getAttribute('aria-label'),'选择面');
   await until(async()=>{await canvas.click();return (await area.locator('.editor-message').innerText()).includes('已选 1 面');});
   await area.getByRole('button',{name:'网格',exact:true}).click();
   await page.getByRole('menuitem',{name:'挤出面区域…'}).click();

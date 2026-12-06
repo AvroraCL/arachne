@@ -111,7 +111,7 @@ function ordered(edges){
   if(next.size||vertex!==result[0].id)throw Error('多边形具有多个边界环');
   return result;
 }
-export function loadPart(file,node,primitive=0){
+export function loadPart(file,node,primitive=0,useAccessorIds=false){
   const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
   if(!part||obj.skin!=null||part.targets||part.extensions||!([undefined,4].includes(part.mode))||
     Object.keys(part.attributes).some(k=>!['POSITION','NORMAL','TEXCOORD_0'].includes(k)))
@@ -120,7 +120,7 @@ export function loadPart(file,node,primitive=0){
     normals=a.NORMAL==null?null:rows(file,a.NORMAL,'VEC3');
   const weld=doc.accessors[a.POSITION].extras?.arachneVertexGroups,ids=new Map();
   const corners=pos.map((p,i)=>{
-    const key=weld?weld[i]:p.join(',');
+    const key=weld?weld[i]:useAccessorIds?i:p.join(',');
     if(!ids.has(key))ids.set(key,i);
     return {p:new Vector3(...p),id:ids.get(key),uv:new Vector2(...uv[i]),n:normals?new Vector3(...normals[i]):null};
   });
@@ -142,7 +142,11 @@ export function loadPart(file,node,primitive=0){
     }
     return [id,face];
   }));
-  return {faces,triFaces,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
+  const sharpEdges=part.extras?.arachneSharpEdges?.map(pair=>{
+    if(!Array.isArray(pair)||pair.length!==2||pair.some(i=>!Number.isSafeInteger(i)||!corners[i]))throw Error('网格锐边索引无效');
+    return pair.map(i=>corners[i].id).sort((a,b)=>a-b);
+  });
+  return {faces,triFaces,sharpEdges,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
 }
 export function encodeMesh(mesh,out){
   const p=[],n=[],uv=[],ids=[],groups=[],first=new Map(),indices=[];
@@ -156,6 +160,15 @@ export function encodeMesh(mesh,out){
     for(const tri of triangles(face)){indices.push(...tri.map(i=>base+i));groups.push(group);}
   }
   if(!p.length||p.length>3000000)throw Error('几何结果为空或超过一百万个渲染顶点');
+  const extras={arachneFaceGroups:groups};
+  if(mesh.sharpEdges){
+    const marked=new Set(mesh.sharpEdges.map(([a,b])=>edgeKey(a,b)));
+    extras.arachneSharpEdges=[];
+    for(const face of mesh.faces.values())face.forEach((c,i)=>{
+      const d=face[(i+1)%face.length];
+      if(marked.delete(edgeKey(c.id,d.id)))extras.arachneSharpEdges.push([first.get(c.id),first.get(d.id)]);
+    });
+  }
   return {attributes:{POSITION:out.attribute(p,'VEC3',5126,{arachneVertexGroups:ids}),NORMAL:out.attribute(n,'VEC3',5126),
-    TEXCOORD_0:out.attribute(uv,'VEC2',5126)},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras:{arachneFaceGroups:groups}};
+    TEXCOORD_0:out.attribute(uv,'VEC2',5126)},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras};
 }

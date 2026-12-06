@@ -125,3 +125,61 @@ test('交互预览超过 166666 个三角形仍返回完整索引、UV 和法线
   for(const [key,n] of Object.entries({positions:9,normals:9,uvs:6,indices:3}))
     assert.equal(Buffer.from(preview[key],'base64').length,count*n*4);
 });
+
+test('按距离焊接只处理选中点，预览与提交一致，UV 岛和原贴图独立保留',async()=>{
+  const {seamModel}=await import('./mesh-seam-fixture.mjs');
+  for(const gap of [.0005,0]){
+    const bytes=seamModel(gap),operation={node:0,type:'weld',vertices:[1,2,4,7],mm:1};
+    const count=async patch=>(await evaluateMesh(bytes,{preview:true,countOnly:true,operation:{...operation,...patch}})).mergedCount;
+    assert.equal(await count({vertices:[4,7]}),0);
+    assert.equal(await count({vertices:[1,2],useUnselected:true}),2);
+    assert.equal(await count({vertices:[1],useUnselected:true}),1);
+    const selectedSide={...operation,vertices:[1,2],useUnselected:true};
+    const anchored=await edit(bytes,selectedSide);
+    const positions=buf=>[...loadPart(unpack(buf),0,0,true).faces.values()].map(face=>face.map(c=>c.p.toArray()));
+    const [moving,fixed]=positions(anchored.bytes);
+    assert.deepEqual(fixed,positions(bytes)[1]);
+    assert.equal(moving.filter(p=>fixed.some(q=>p.every((v,i)=>v===q[i]))).length,2);
+    assert.equal(meshHistory(anchored.bytes)[0].useUnselected,true);
+    const disabled=await edit(anchored.bytes,{...selectedSide,useUnselected:false},0);
+    assert.deepEqual(positions(disabled.bytes),positions(bytes));
+    assert.equal(new Set(part(disabled.bytes).renderIds).size,8);
+    if(gap)assert.equal(await count({mm:.1}),0);
+    assert.equal(await count({}),2);
+    await assert.rejects(edit(bytes,{...operation,vertices:[4,7]}),/没有可合并/);
+    const result=await edit(bytes,operation),out=unpack(result.bytes),source=unpack(bytes);
+    const m=loadPart(out,0),[left,right]=[...m.faces.values()];
+    const same=left.filter(c=>right.some(d=>d.id===c.id));
+    assert.equal(same.length,2);assert.equal(m.faces.size,2);
+    assert.ok(same.every(c=>Math.abs(c.uv.x-.4)<1e-6&&right.some(d=>c.id===d.id&&d.p.equals(c.p)&&Math.abs(d.uv.x-.6)<1e-6)));
+    const pixels=file=>{const view=file.doc.bufferViews[file.doc.images[0].bufferView];return file.bin.subarray(view.byteOffset,view.byteOffset+view.byteLength);};
+    assert.deepEqual(pixels(out),pixels(source));assert.deepEqual(out.doc.materials,source.doc.materials);
+    assert.deepEqual(meshHistory(result.bytes)[0].vertices,operation.vertices);
+  }
+});
+
+test('折叠接缝按自定义法线标记锐边，平滑只影响新焊缝，贴图与 UV 独立',async()=>{
+  const {seamModel}=await import('./mesh-seam-fixture.mjs');
+  const bytes=seamModel(.0005,{folded:true});
+  const op={node:0,type:'weld',vertices:[1,2],useUnselected:true,mm:1};
+  const corners=buf=>[...part(buf).faces.values()].flat();
+  const source=corners(bytes);
+  const smooth=await edit(bytes,{...op,sharpEdges:false});
+  const sharp=await edit(smooth.bytes,{...op,sharpEdges:true},0);
+  const a=corners(smooth.bytes),b=corners(sharp.bytes);
+  assert.equal(part(sharp.bytes).sharpEdges.length,1);
+  assert.equal(part(smooth.bytes).sharpEdges?.length??0,0);
+  for(let i=0;i<8;i++){
+    assert.ok(b[i].n.equals(source[i].n));assert.ok(b[i].p.equals(a[i].p));
+    assert.ok(b[i].uv.equals(source[i].uv)&&a[i].uv.equals(source[i].uv));
+    if([1,2,4,7].includes(i))assert.ok(a[i].n.distanceTo(b[i].n)>.1);
+    else assert.ok(a[i].n.equals(b[i].n));
+  }
+  assert.ok(a[1].n.equals(a[4].n)&&a[2].n.equals(a[7].n));
+  const noNormals=await edit(seamModel(.0005,{folded:true,normals:false}),{...op,sharpEdges:true});
+  assert.equal(part(noNormals.bytes).sharpEdges?.length??0,0);
+  const continuous=unpack(bytes),out=writer(continuous.doc,continuous.bin);
+  continuous.doc.meshes[0].primitives[0].attributes.NORMAL=out.attribute(Array.from({length:8},()=>[0,1,0]).flat(),'VEC3',5126);
+  const aligned=await edit(out.finish(),{...op,sharpEdges:true});
+  assert.equal(part(aligned.bytes).sharpEdges?.length??0,0);
+});

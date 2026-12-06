@@ -1104,11 +1104,12 @@ export function createPaintModeling(report, project = {}) {
         return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
       }
       const edge=type==='bevel'||type==='loop';
-      if(mode!=='edit'||element!==(edge?'edge':'face')||!selected.size||topologyState!=='ready')return null;
+      if(mode!=='edit'||element!==(type==='weld'?'vertex':edge?'edge':'face')||!selected.size||topologyState!=='ready')return null;
       const entries=Array.from(selected.values()),mesh=entries[0].mesh;
       if(entries.some(e=>e.mesh!==mesh))return null;
       const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
       if(!Number.isInteger(primitive))return null;
+      if(type==='weld')return {type,node,primitive,vertices:entries.map(entry=>entry.indices[0])};
       if(edge)return type==='bevel'||entries.length===1
         ?{type,node,primitive,edge:entries.flatMap(entry=>Array.from(entry.indices))}:null;
       const polygons=new Set(entries.map(e=>e.polygon)),rows=entries.flatMap(e=>e.triangle==null?[]:[e.triangle]);

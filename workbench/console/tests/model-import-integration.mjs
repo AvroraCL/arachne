@@ -1409,20 +1409,17 @@ async function verifyModelEditing(reopened,cube){
   await dragModelBox();
   await cubeEditor.getByRole('button',{name:'交互模式',exact:true}).click();
   await reopened.getByRole('option',{name:'编辑模式',exact:true}).click();
-  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
-  await reopened.getByRole('option',{name:'面',exact:true}).click();
+  await cubeEditor.getByRole('button',{name:'选择面',exact:true}).click();
   const selectionStatus=cubeEditor.locator('.editor-message');
   await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
   for(const [kind,count] of [['面',6],['边',12],['点',8]]){
-    await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
-    await reopened.getByRole('option',{name:kind,exact:true}).click();
+    await cubeEditor.getByRole('button',{name:'选择'+(kind==='点'?'顶点':kind),exact:true}).click();
     await dragModelBox();
     await selectionStatus.filter({hasText:'已选 '+count+' '+kind}).waitFor();
     await dragModelBox(true);
     await selectionStatus.filter({hasText:'已选 0 '+kind}).waitFor();
   }
-  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
-  await reopened.getByRole('option',{name:'面',exact:true}).click();
+  await cubeEditor.getByRole('button',{name:'选择面',exact:true}).click();
   console.log('PASS viewport box selection hits objects, polygon faces, boundary edges and welded vertices, with Shift subtraction');
   await cubeCanvas.click();
   await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();

@@ -1,4 +1,4 @@
-export const meshLabels={extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集'};
+export const meshLabels={extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -6,7 +6,8 @@ export function createMeshOperationDialog({request,preview,focus}){
   document.body.append(dialog);
   const form=dialog.querySelector('form'),content=form.querySelector('.paint-form-content'),status=form.querySelector('[role=alert]');
   let origin,source,index,objects,version=0,pending=false,clear=null,fields={};
-  function resetPreview(){version++;clear?.();clear=null;status.textContent='';}
+  let countTimer,countInFlight=false,countQueued=false;
+  function resetPreview(){clearTimeout(countTimer);countQueued=false;version++;clear?.();clear=null;status.textContent='';}
   function field(name,text,input){
     const label=document.createElement('label');label.append(text,input);content.append(label);fields[name]=input;return input;
   }
@@ -35,6 +36,17 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('mm',label+'（mm）',op.mm==null?(type==='mirror'?0:10):op.mm*(axis==='Y'&&fields.axis?-1:1),'any',
         type==='bevel'||type==='inset'?0.000001:undefined);
     }
+    if(type==='weld'){
+      numeric('mm','合并距离（局部 mm）',op.mm??.1,'any',0);
+      const checkbox=document.createElement('input');
+      checkbox.type='checkbox';checkbox.checked=op.useUnselected===true;
+      checkbox.title='允许选中顶点焊到附近的未选中顶点，保留未选中顶点的位置';
+      field('useUnselected','未选中',checkbox);
+      const sharp=document.createElement('input');
+      sharp.type='checkbox';sharp.checked=op.sharpEdges===true;
+      sharp.title='在焊缝两侧的自定义法线不连续时保留分离法线，并标记锐边';
+      field('sharpEdges','锐边',sharp);
+    }
     if(type==='bevel')numeric('segments','段数',op.segments??1,1,1,32);
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
     if(index==null&&['extrude','inset','loop','bevel'].includes(type))
@@ -49,6 +61,9 @@ export function createMeshOperationDialog({request,preview,focus}){
     const op={...source},axis=fields.axis?.value;
     if(axis)op.axis={X:'X',Y:'Z',Z:'Y'}[axis];
     if(fields.mm)op.mm=fields.mm.valueAsNumber*(axis==='Y'?-1:1);
+    if(op.type==='weld'&&!(op.mm>0))throw Error('合并距离必须大于零');
+    if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;
+    if(fields.useUnselected)op.useUnselected=fields.useUnselected.checked;
     if(fields.factor)op.factor=fields.factor.valueAsNumber/100;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
@@ -72,7 +87,7 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(isPreview){
         clear=preview(body.operation,result.parts);
         const layers=result.paintLayers??[];
-        status.textContent=result.faceCount+' 个面'+(layers.length?' · 请核对高亮区域的涂装：'+layers.join('、'):'');
+        status.textContent=(body.operation.type==='weld'?'将合并 '+result.mergedCount+' 个顶点 · ':'')+result.faceCount+' 个面'+(layers.length?' · 请核对高亮区域的涂装：'+layers.join('、'):'');
       }
       else dialog.close();
     }catch(e){
@@ -85,7 +100,27 @@ export function createMeshOperationDialog({request,preview,focus}){
     }
     finally{if(token===version){pending=false;for(const el of form.elements)el.disabled=false;}}
   }
-  form.oninput=resetPreview;form.onsubmit=e=>{e.preventDefault();void apply(false);};
+  async function updateCount(){
+    if(countInFlight){countQueued=true;return;}
+    if(!dialog.open||source?.type!=='weld'||pending||!form.checkValidity())return;
+    const token=version;
+    countInFlight=true;
+    try{
+      const result=await request(origin,{...payload(),preview:true,countOnly:true});
+      if(dialog.open&&token===version)status.textContent='将合并 '+result.mergedCount+' 个顶点';
+    }catch(error){if(dialog.open&&token===version)status.textContent=error.message;}
+    finally{
+      countInFlight=false;
+      if(countQueued){countQueued=false;void updateCount();}
+    }
+  }
+  function scheduleCount(){
+    resetPreview();
+    if(source?.type!=='weld'||!form.checkValidity())return;
+    status.textContent='正在计算合并数量…';
+    countTimer=setTimeout(updateCount,120);
+  }
+  form.oninput=scheduleCount;form.onsubmit=e=>{e.preventDefault();void apply(false);};
   form.elements.preview.onclick=()=>void apply(true);form.elements.cancel.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(pending==='save')e.preventDefault();};
   dialog.onclose=()=>{resetPreview();pending=false;for(const el of form.elements)el.disabled=false;focus();};
@@ -94,7 +129,7 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(dialog.open)return;
       origin=context;objects=items;index=undefined;resetPreview();content.replaceChildren();
       const title=meshLabels[op?.type]??'建模操作栈';form.querySelector('h2').textContent=title;dialog.setAttribute('aria-label',title);
-      controls(op);dialog.showModal();
+      controls(op);dialog.showModal();if(op?.type==='weld')scheduleCount();
       if(!op){
         const token=version;
         try{
@@ -102,7 +137,7 @@ export function createMeshOperationDialog({request,preview,focus}){
           if(!steps.length){status.textContent='当前工程没有网格操作';return;}
           const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+' · '+meshLabels[s.type]+' · '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
           selector.parentElement.dataset.history='';
-          const choose=()=>{resetPreview();index=Number(selector.value);controls(steps[index]);};selector.onchange=choose;choose();
+          const choose=()=>{resetPreview();index=Number(selector.value);controls(steps[index]);if(source.type==='weld')scheduleCount();};selector.onchange=choose;choose();
         }catch(e){if(dialog.open)status.textContent=e.message;}
       }
     },

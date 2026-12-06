@@ -1,0 +1,131 @@
+//! Weld selected topological vertices. Face-corner indices stay separate for UVs and normals.
+#[path = "mesh_weld_normals.rs"]
+mod shading;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+
+#[derive(Deserialize)]
+struct Request {
+    distance: f64,
+    points: Vec<(usize, [f64; 3])>,
+    #[serde(default)]
+    faces: Vec<(usize, Vec<usize>)>,
+    #[serde(default)]
+    fixed: Vec<(usize, [f64; 3])>,
+    #[serde(default)]
+    shading: Vec<shading::Face>,
+    #[serde(default)]
+    sharp: bool,
+    #[serde(default)]
+    marked: Vec<[usize; 2]>,
+}
+
+#[derive(Serialize)]
+struct Plan {
+    #[serde(flatten)]
+    shading: shading::Shading,
+    // Sorted input order gives a repeatable survivor when multiple vertices qualify.
+    merges: Vec<(usize, usize)>,
+    // Original corner indices to keep in each affected polygon.
+    faces: Vec<(usize, Vec<usize>)>,
+}
+
+fn plan(mut request: Request) -> Result<Plan, &'static str> {
+    let distance = request.distance;
+    if !distance.is_finite() || distance <= 0.0 {
+        return Err("合并距离必须大于零");
+    }
+    request.points.sort_unstable_by_key(|p| p.0);
+    let cell = |p: [f64; 3]| {
+        let grid = p.map(|v| (v / distance).floor());
+        if grid
+            .iter()
+            .any(|v| !v.is_finite() || v.abs() >= i64::MAX as f64)
+        {
+            return Err("该距离超出当前坐标的计算精度");
+        }
+        Ok(grid.map(|v| v as i64))
+    };
+    let mut cells = HashMap::<[i64; 3], Vec<(usize, [f64; 3], bool)>>::new();
+    // Unselected vertices can receive any number of selected vertices, but never move or merge with each other.
+    for (id, p) in request.fixed {
+        cells.entry(cell(p)?).or_default().push((id, p, true));
+    }
+    let mut merges = Vec::new();
+    for (id, p) in request.points {
+        let [x, y, z] = cell(p)?;
+        let mut nearest_fixed = None::<(f64, usize)>;
+        let mut target = None::<usize>;
+        for i in x - 1..=x + 1 {
+            for j in y - 1..=y + 1 {
+                for k in z - 1..=z + 1 {
+                    if let Some(points) = cells.get(&[i, j, k]) {
+                        for &(other, q, fixed) in points {
+                            let d = (p[0] - q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]);
+                            if d > distance {
+                                continue;
+                            }
+                            if fixed {
+                                let candidate = (d, other);
+                                if nearest_fixed.is_none_or(|best| candidate < best) {
+                                    nearest_fixed = Some(candidate);
+                                }
+                            } else {
+                                target = Some(target.map_or(other, |old| old.min(other)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(other) = nearest_fixed.map(|(_, id)| id).or(target) {
+            merges.push((id, other));
+        } else {
+            cells.entry([x, y, z]).or_default().push((id, p, false));
+        }
+    }
+    let targets: HashMap<_, _> = merges.iter().copied().collect();
+    let mut faces = Vec::new();
+    for (face, ids) in request.faces {
+        if !ids.iter().any(|id| targets.contains_key(id)) {
+            continue;
+        }
+        let mapped: Vec<_> = ids
+            .iter()
+            .map(|id| *targets.get(id).unwrap_or(id))
+            .collect();
+        let mut keep: Vec<_> = (0..ids.len())
+            .filter(|&i| i == 0 || mapped[i] != mapped[i - 1])
+            .collect();
+        if keep.len() > 1 && mapped[*keep.last().unwrap()] == mapped[keep[0]] {
+            keep.pop();
+        }
+        if keep.len() < 3 {
+            keep.clear();
+        } else {
+            let mut seen = HashSet::new();
+            if !keep.iter().all(|&i| seen.insert(mapped[i])) {
+                return Err("合并会将一个面夹成多个环，请缩小距离或分次选择");
+            }
+        }
+        faces.push((face, keep));
+    }
+    let shading = shading::resolve(
+        &request.shading,
+        &targets,
+        &faces,
+        request.sharp,
+        &request.marked,
+    );
+    Ok(Plan {
+        merges,
+        faces,
+        shading,
+    })
+}
+
+pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let result = plan(serde_json::from_reader(input)?)?;
+    Ok(serde_json::to_writer(output, &result)?)
+}

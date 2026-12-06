@@ -45,6 +45,13 @@
 #workspace .area-header .library-tabs button[aria-selected=true]{border-color:transparent;background:var(--chrome-selected)}
 #workspace .editor-list button[aria-pressed=true]{border-color:transparent;background:var(--chrome-selected)}
 
+#workspace .mesh-element-modes:not([hidden]){display:inline-flex;align-items:center;flex:none;gap:1px;border-radius:var(--chrome-radius);background:var(--chrome-button)}
+#workspace .area-header .mesh-element-modes .area-icon-button{display:grid;place-items:center;width:var(--chrome-control);height:var(--chrome-control);padding:0;border:0}
+#workspace .area-header .mesh-element-modes .area-icon-button:not(:first-child){border-top-left-radius:0;border-bottom-left-radius:0}
+#workspace .area-header .mesh-element-modes .area-icon-button:not(:last-child){border-top-right-radius:0;border-bottom-right-radius:0}
+#workspace .mesh-element-modes .chrome-icon{width:16px;height:16px}
+#workspace .mesh-element-modes{--chrome-selected:#626262}
+
 /* One dropdown treatment for model modes, image tools, library and inspector. */
 #workspace .custom-select{
   --select-height:var(--chrome-control);--select-start-padding:7px;

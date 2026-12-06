@@ -1,11 +1,13 @@
 import {Matrix3,Vector3} from 'three';
+import {spawnSync} from 'node:child_process';
+import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,occupiedUv} from './mesh-glb.mjs';
 import {editMesh} from './mesh-operators.mjs';
 import {combinePrimitives,subtractMesh} from './mesh-boolean.mjs';
 
 const key='arachneHardSurface';
-const types=new Set(['extrude','inset','bevel','loop','mirror','array','difference']);
+const types=new Set(['extrude','inset','bevel','loop','mirror','array','difference','weld']);
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
   const json=JSON.stringify(doc,(k,v)=>{
@@ -33,12 +35,17 @@ export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
 function changeSteps(previous,request){
   const steps=structuredClone(previous),{operation,index}=request;
   if(!operation||!types.has(operation.type)||!Number.isSafeInteger(operation.node)||operation.node<0)throw Error('建模操作或物体无效');
-  const {type,node,primitive=0,triangles:selection,edge,mm,factor,count,axis,cutter,segments}=operation;
+  const {type,node,primitive=0,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments}=operation;
   if(!Number.isSafeInteger(primitive)||primitive<0)throw Error('网格编号无效');
-  for(const indices of [selection,edge])if(indices!==undefined&&(!Array.isArray(indices)||indices.length>250000||
+  for(const indices of [selection,edge,vertices])if(indices!==undefined&&(!Array.isArray(indices)||indices.length>250000||
     indices.some(i=>!Number.isSafeInteger(i)||i<0)))throw Error('网格选区无效');
+  if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
-  const op={type,node,primitive,triangles:selection,edge,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  if(type==='weld'){
+    op.useUnselected=operation.useUnselected===true;
+    op.sharpEdges=operation.sharpEdges===true;
+  }
   if(index==null){if(steps.length>=100)throw Error('操作已达 100 步');steps.push(op);}
   else{
     const old=steps[index];
@@ -48,7 +55,7 @@ function changeSteps(previous,request){
     const stable=type==='inset'||type==='loop'||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
     const unstable=new Set(stable?[]:[node]),changed=new Set([node]);
     for(const later of steps.slice(index+1)){
-      if(unstable.has(later.node)&&(later.edge||later.triangles))
+      if(unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
         throw Error('后续步骤引用了可能改变的网格选区，请先调整该步骤');
       if(later.type==='difference'&&(changed.has(later.cutter)||changed.has(later.node))){
         changed.add(later.node);unstable.add(later.node);
@@ -56,6 +63,7 @@ function changeSteps(previous,request){
       if(changed.has(later.node)&&later.type==='bevel')unstable.add(later.node);
     }
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
+    if(type==='weld')Object.assign(steps[index],{useUnselected:op.useUnselected,sharpEdges:op.sharpEdges});
   }
   return steps;
 }
@@ -72,6 +80,57 @@ function indexSelection(mesh){
     mesh.renderIds.push(...face.map(c=>c.id));
     for(const tri of triangles(face))mesh.triFaces.push(id);
   }
+}
+function weldMesh(mesh,op,countOnly){
+  const ids=new Set(op.vertices.map(i=>mesh.renderIds[i]));
+  if(ids.has(undefined))throw Error('顶点选区已变化，请重新选择');
+  const points=new Map(),fixed=new Map(),faces=[];
+  for(const [id,face] of mesh.faces){
+    for(const c of face){
+      if(ids.has(c.id))points.set(c.id,c.p);
+      else if(op.useUnselected)fixed.set(c.id,c.p);
+    }
+    if(!countOnly&&face.some(c=>ids.has(c.id)))faces.push([id,face.map(c=>c.id)]);
+  }
+  if(points.size!==ids.size)throw Error('选区含未连接到表面的顶点');
+  const input={distance:op.mm/1000,points:Array.from(points,([id,p])=>[id,p.toArray()]),faces};
+  if(op.useUnselected)input.fixed=Array.from(fixed,([id,p])=>[id,p.toArray()]);
+  // Recorded welds from before the sharp-edge option kept all corner normals.
+  if(!countOnly&&op.sharpEdges!==undefined){
+    input.sharp=op.sharpEdges;
+    input.marked=mesh.sharpEdges;
+    input.shading=Array.from(mesh.faces,([id,face])=>[id,face.map(c=>[c.id,c.n?.toArray()??null])]);
+  }
+  const native=spawnSync(paintToolsExecutable(),['mesh-weld'],{input:JSON.stringify(input),encoding:'utf8',maxBuffer:64*1024*1024,windowsHide:true});
+  if(native.error)throw native.error;
+  if(native.status!==0)throw Error(native.stderr.trim()||'网格焊接失败');
+  const plan=JSON.parse(native.stdout);
+  const targets=new Map(plan.merges);
+  const edits=new Map();
+  for(const [faceId,i,n] of plan.normals){
+    if(!edits.has(faceId))edits.set(faceId,new Map());
+    edits.get(faceId).set(i,new Vector3(...n));
+  }
+  for(const [faceId,changes] of edits){
+    const before=mesh.faces.get(faceId);
+    const after=before.map((c,i)=>changes.has(i)?{...c,n:changes.get(i)}:c);
+    after.sourceTriangles=before.sourceTriangles;
+    mesh.faces.set(faceId,after);
+  }
+  if(mesh.sharpEdges?.length||plan.sharp.length){
+    const mapped=(mesh.sharpEdges??[]).map(edge=>edge.map(id=>targets.get(id)??id).sort((a,b)=>a-b));
+    mesh.sharpEdges=mapped.concat(plan.sharp);
+  }
+  for(const [id,indices] of plan.faces){
+    if(!indices.length){mesh.faces.delete(id);continue;}
+    const before=mesh.faces.get(id),after=indices.map(i=>{
+      const c=before[i],target=targets.get(c.id);
+      return target==null?c:{...c,id:target,p:fixed.get(target)??points.get(target)};
+    });
+    if(indices.length===before.length)after.sourceTriangles=before.sourceTriangles;
+    mesh.faces.set(id,after);
+  }
+  return targets.size;
 }
 export async function evaluateMesh(bytes,request,bakedBytes){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
@@ -118,9 +177,14 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     }
     if(changes.length)frames.push({at:previous?.steps.length??0,changes});
   }
+  // Without authored groups, the viewport identifies vertices by accessor row.
+  // Follow the same rule for a weld on untouched geometry, including exact duplicates.
   function part(node,i){
     const k=node+':'+i;
-    if(!changed.has(k))changed.set(k,{node,i,mesh:loadPart(file,node,i)});
+    if(!changed.has(k)){
+      const first=steps.find(op=>op.node===node&&(op.primitive===i||['mirror','array','difference'].includes(op.type))||op.type==='difference'&&op.cutter===node);
+      changed.set(k,{node,i,mesh:loadPart(file,node,i,first?.type==='weld')});
+    }
     return changed.get(k).mesh;
   }
   const primitiveCount=node=>Math.max(doc.meshes[doc.nodes[node].mesh].primitives.length,
@@ -167,7 +231,8 @@ export async function evaluateMesh(bytes,request,bakedBytes){
       }
     }
   }
-  let selectedFaces,selection;
+  let selectedFaces,selection,mergedCount;
+  const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
     applyFrames(step);
     let target=part(op.node,op.primitive);
@@ -189,7 +254,16 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     target.legacyAtlas=op.uvLayout!==2;
     if(['extrude','inset','bevel','difference'].includes(op.type))reserveAtlas(op.node,op.primitive,target);
     if(step===steps.length-1&&op.triangles)selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
-    if(op.type==='difference'){
+    if(op.type==='weld'){
+      const counting=step===requestedStep&&request.preview&&request.countOnly;
+      const count=weldMesh(target,op,counting);
+      if(counting)return {mergedCount:count,visibleParts:[]};
+      if(step===requestedStep){
+        mergedCount=count;
+        if(!count&&!request.preview&&request.index==null)throw Error('当前距离内没有可合并的顶点');
+      }
+      if(!target.faces.size)throw Error('合并后没有剩余面，请缩小距离');
+    }else if(op.type==='difference'){
       const cutter=doc.nodes[op.cutter];
       if(!Number.isInteger(op.cutter)||op.cutter===op.node||!cutter||cutter.children?.length||
         cutter.mesh==null)throw Error('请选择独立实体和叶节点切割体');
@@ -261,7 +335,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
   const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,
     replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
-  if(request.preview)return {faceCount,steps,selection,visibleParts};
+  if(request.preview)return {faceCount,mergedCount,steps,selection,visibleParts};
   const out=writer(doc,file.bin),privateNodes=new Set();
   for(const {node,i,mesh} of changed.values()){
     const object=doc.nodes[node];
