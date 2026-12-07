@@ -2,6 +2,7 @@ import {syncSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
 import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {inspectGltf,inspectObj} from './uv-selection-geometry.mjs';
+import {createModelFileBrowser} from './model-file-browser.mjs';
 
 const defaultProjectName='示例模型 · PBR 涂装';
 const MiB=1024*1024;
@@ -88,7 +89,7 @@ function acceptFileDrop(host,enabled,receive){
   });
 }
 
-function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,error,check,defaultLabel,defaultHint,optional,onFile,commit}){
+function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,error,check,defaultLabel,defaultHint,optional,requiresFile=()=>!optional,onFile,onExternalSelection,commit}){
   let selected=null,request=0,validating=false,working=false,invalid=false,staged=[];
   const chooseLabel=choose.textContent;
   function sync(){
@@ -96,13 +97,14 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
     close.disabled=working;
     choose.disabled=working;
     if(clear){clear.hidden=!selected&&!invalid;clear.disabled=working;}
-    submit.disabled=pending||invalid||!optional&&!selected;
+    submit.disabled=pending||invalid||requiresFile()&&!selected;
     const file=selected?.file||(!validating&&staged.find(item=>modelExtension.test(item.name)));
-    label.textContent=file?.name||defaultLabel;
+    label.textContent=file?.name||(optional&&requiresFile()?'尚未选择模型':defaultLabel);
     label.title=file?.name||'';
     if(optional)choose.textContent=file&&!/\.(glb|svg)$/i.test(file.name)?'添加文件…':chooseLabel;
     size.textContent=validating?'正在检查文件…':selected?
-      [fileSize(selected.size),selected.attachments?.length?selected.attachments.length+' 个配套文件':''].filter(Boolean).join(' · '):defaultHint;
+      [fileSize(selected.size),selected.attachments?.length?selected.attachments.length+' 个配套文件':''].filter(Boolean).join(' · '):
+      optional&&requiresFile()?'可将文件拖入窗口':defaultHint;
     size.title=selected?.attachments?.map(file=>file.name).join('\n')||'';
     drop.setAttribute('aria-busy',String(pending));
   }
@@ -113,21 +115,23 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
     onFile?.(null);sync();
   }
 
-  async function receive(files){
-    if(!files.length||working||!dialog.open)return;
+  async function receive(source){
+    if(working||!dialog.open||Array.isArray(source)&&!source.length)return;
     const token=++request;
-    if(optional){
-      const adding=staged.some(file=>modelExtension.test(file.name)&&!/\.(glb|svg)$/i.test(file.name))&&
-        !files.some(file=>modelExtension.test(file.name));
-      const keys=new Set(files.map(file=>fileNameKey(file.name)));
-      staged=adding?[...staged.filter(file=>!keys.has(fileNameKey(file.name))),...files]:files;
-      files=staged;
-    }
     validating=true;invalid=false;error.textContent='';sync();
     try{
+      let files=typeof source==='function'?await source():source;
+      if(token!==request||!dialog.open)return;
+      if(optional){
+        const adding=staged.some(file=>modelExtension.test(file.name)&&!/\.(glb|svg)$/i.test(file.name))&&
+          !files.some(file=>modelExtension.test(file.name));
+        const keys=new Set(files.map(file=>fileNameKey(file.name)));
+        staged=adding?[...staged.filter(file=>!keys.has(fileNameKey(file.name))),...files]:files;
+        files=staged;
+      }
       const next=await check(files);
       if(token!==request||!dialog.open)return;
-      selected=next;onFile?.(next);
+      selected=next;onFile?.(next);return true;
     }catch(failure){
       if(token===request&&dialog.open){selected=null;onFile?.(null);invalid=true;error.textContent=failure.message;}
     }finally{
@@ -136,27 +140,32 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
   }
 
   choose.onclick=()=>input.click();
-  input.onchange=()=>{const files=[...input.files];input.value='';void receive(files);};
+  function receiveExternal(files){
+    if(files.length){onExternalSelection?.();void receive(files);}
+  }
+  input.onchange=()=>{const files=[...input.files];input.value='';receiveExternal(files);};
   if(clear)clear.onclick=reset;
   close.onclick=()=>dialog.close();
   dialog.addEventListener('cancel',event=>{if(working)event.preventDefault();});
   dialog.addEventListener('close',()=>{
     if(!dialog.open){request++;selected=null;staged=[];input.value='';drop.removeAttribute('data-file-drop');}
   });
-  acceptFileDrop(drop,()=>dialog.open&&!working,files=>void receive(files));
+  acceptFileDrop(drop,()=>dialog.open&&!working,receiveExternal);
   dialog.querySelector('form').onsubmit=async event=>{
     event.preventDefault();
     if(submit.disabled||working)return;
     working=true;error.textContent='';
     const title=submit.textContent;
-    submit.textContent=optional?'正在创建…':'正在恢复…';sync();
+    submit.textContent=optional?(requiresFile()?'正在导入…':'正在创建…'):'正在恢复…';sync();
+    const browser=dialog.querySelector('#model-file-browser');if(browser)browser.inert=true;
     try{if(await commit(selected,error))dialog.close();}
-    finally{working=false;submit.textContent=title;sync();}
+    finally{working=false;if(browser)browser.inert=false;submit.textContent=title;sync();}
   };
-  return files=>{
+  const open=files=>{
     reset();dialog.showModal();
     if(files?.length)void receive(files);
   };
+  return {open,receive,confirm(){if(!submit.disabled)submit.click();}};
 }
 
 export function setupProjectFiles({canOpen,create,restore,notice}){
@@ -233,13 +242,16 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
   }
   template.onchange=()=>suggest(templateName());
   const modelInput=byId('new-paint-model'),defaultModelAccept=modelInput.accept;
+  const dialog=byId('new-paint-dialog'),drop=byId('new-paint-model-drop'),close=byId('new-paint-close');
+  const originalDrop=drop.previousElementSibling,header=dialog.querySelector('header'),footer=dialog.querySelector('.paint-form-footer');
   let modelFormat;
   const newDialog=fileDialog({
     dialog:byId('new-paint-dialog'),input:modelInput,drop:byId('new-paint-model-drop'),
     label:byId('new-paint-model-label'),size:byId('new-paint-model-size'),
     choose:byId('choose-new-paint-model'),clear:byId('clear-new-paint-model'),
     close:byId('new-paint-close'),submit:byId('new-paint-submit'),error:byId('new-paint-error'),
-    check:files=>checkModel(files,modelFormat),
+    onExternalSelection:()=>browser.clear(),
+    check:files=>checkModel(files,modelFormat),requiresFile:()=>!!modelFormat,
     defaultLabel:'导入自有模型',defaultHint:'拖入 GLB、glTF、OBJ 或 SVG 轮廓',optional:true,
     onFile(model){
       clearProfile();
@@ -257,16 +269,15 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
         });
       }
       materialRow.hidden=!model;
-      upAxisRow.hidden=model?.format!=='obj';
-      modelHint.hidden=!model||['glb','svg'].includes(model.format);
-      modelHint.textContent=model?.format==='obj'?'可同时选择 OBJ、MTL 和引用的图片。':'请一并选择 glTF 引用的 BIN 和图片。';
-      sourceTextures.closest('label').hidden=!model||!!profile;
-      sourceTextures.checked=true;
-      upAxis.value='y';syncSelectMenu(upAxis);
-      templateRow.hidden=!!model;
+      const format=model?.format??modelFormat;
+      upAxisRow.hidden=format!=='obj';
+      modelHint.hidden=!['obj','gltf'].includes(format);
+      modelHint.textContent=format==='obj'?'可同时选择 OBJ、MTL 和引用的图片。':'请一并选择 glTF 引用的 BIN 和图片。';
+      sourceTextures.closest('label').hidden=!format||format==='svg';
+      templateRow.hidden=!!model||!!modelFormat;
       material.replaceChildren(new Option('自动选择',''),...(model?.entries||[]).map(([id,title])=>new Option(title,id)));
       syncSelectMenu(material);
-      suggest(model?.file.name.replace(modelExtension,'').trim().slice(0,100)||templateName());
+      suggest(model?.file.name.replace(modelExtension,'').trim().slice(0,100)||(modelFormat?'':templateName()));
     },
     async commit(model,error){
       const value=name.value.trim();
@@ -290,6 +301,10 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
       }
     }
   });
+  const browser=createModelFileBrowser(byId('model-file-browser'),newDialog);
+  acceptFileDrop(byId('model-file-browser'),()=>dialog.open&&!byId('model-file-browser').inert,files=>{browser.clear();void newDialog.receive(files);});
+  dialog.addEventListener('close',()=>{if(!dialog.open)browser.close();});
+  byId('clear-new-paint-model').addEventListener('click',()=>browser.clear());
   const importDialog=fileDialog({
     dialog:byId('paint-import-dialog'),input:byId('paint-import-file'),drop:byId('paint-import-drop'),
     label:byId('paint-import-label'),size:byId('paint-import-size'),choose:byId('choose-paint-import'),
@@ -310,13 +325,23 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
     if(which==='model'){
       template.value='demo';syncSelectMenu(template);
       name.value=suggested=defaultProjectName;
-      modelFormat=format;
-      const picker=modelPickers[format];
+      sourceTextures.checked=true;upAxis.value='y';syncSelectMenu(upAxis);
+      modelFormat=format||files?.find(file=>modelExtension.test(file.name))?.name.match(modelExtension)?.[1].toLowerCase();
+      const picker=modelPickers[modelFormat];
+      name.placeholder=picker?'使用模型文件名':'';
       modelInput.accept=picker?.accept??defaultModelAccept;
       modelInput.multiple=picker?.multiple??true;
-      newDialog(files);name.select();
-      if(picker)modelInput.click();
-    }else importDialog(files);
+      dialog.classList.toggle('model-import',!!picker);
+      dialog.querySelector('.model-options-title').hidden=!picker;
+      byId('new-paint-title').textContent=picker?'导入模型 · '+picker.label:'新建涂装工程';
+      byId('new-paint-submit').textContent=picker?'导入 '+picker.label:'创建';
+      byId('clear-new-paint-model').textContent=picker?'清除':'使用模板';
+      close.textContent=picker?'取消':'关闭';
+      if(picker){footer.prepend(drop);footer.append(close);browser.open(modelFormat,picker.accept);}
+      else{originalDrop.after(drop);header.append(close);browser.close();}
+      newDialog.open(files);
+      if(picker)byId('model-file-browser').querySelector('input[type=search]').focus();else name.select();
+    }else importDialog.open(files);
   }
 
   byId('new').onclick=()=>show('model');

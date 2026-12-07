@@ -21,13 +21,13 @@ if(openMenu){
       if(el.tagName==='HR')return [{separator:true}];
       if(el.classList.contains('paint-menu-branch')){
         const trigger=el.querySelector('button');
-        return [{label:trigger.textContent.trim(),enabled:!trigger.disabled,children:entries(el.querySelector('.paint-menu-content'))}];
+        return [{id:trigger.id,label:trigger.textContent.trim(),enabled:!trigger.disabled,children:entries(el.querySelector('.paint-menu-content'))}];
       }
       if(!el.matches('button,a,label'))return [];
       const control=el.querySelector('input')??el,copy=el.cloneNode(true);
       copy.querySelectorAll('kbd,svg,input').forEach(child=>child.remove());
       const accelerator=el.querySelector('kbd')?.dataset.shortcut?.replace('Mod','CmdOrCtrl');
-      return [{index:actions.push(control)-1,label:copy.textContent.trim(),accelerator,
+      return [{id:el.id,index:actions.push(control)-1,label:copy.textContent.trim(),accelerator,
         enabled:!control.disabled&&(!el.matches('a')||el.hasAttribute('href')),
         ...(control.type==='checkbox'?{checked:control.checked}:{})}];
     });

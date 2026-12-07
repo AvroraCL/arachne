@@ -9,6 +9,7 @@ import {stageReleaseDemo} from './release-demo.mjs';
 import {paintKernelName,paintToolsName} from '../paint-tools.mjs';
 import metadata from '../release-support/windows/app.json' with {type:'json'};
 import {windowsSigning} from './windows-signing.mjs';
+import {windowsMenuIcons} from './windows-menu-icons.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 import {Data,NtExecutable,NtExecutableResource,Resource} from 'resedit';
@@ -107,6 +108,7 @@ try{
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));
+  await write(path.join(app,'menu-icons.json'),await windowsMenuIcons());
   for(const name of ['main.mjs','preload.cjs','window-state.mjs','download-target.mjs','close-check.mjs','native-service.mjs'])await copy(path.join(native,name),path.join(app,name));
   run(hostTool,['release-ico',
     path.join(native,'arachne-desktop.png'),path.join(app,'arachne.ico'),'--desktop']);

@@ -90,6 +90,12 @@ image.save(sys.stdout.buffer,format='PNG')
   const text=await api(paint+'/text',{revision:doc.revision,documentId:'layout',placement:{x:.62,y:.28},
     text:{content:'A-12',fontSize:300,weight:700,align:'center',color:'#d5eaf7'}},201);
   doc=text.document;
+  const pixelMove=process.argv.includes('--pixel-move-feedback');
+  if(pixelMove){
+    await commands(...layers(doc).filter(l=>l.visible).map(l=>op('updateLayer',{layerId:l.id,patch:{visible:false}})),
+      add('drawing','像素图案','pixel'),
+      op('stroke',{layerId:'drawing',target:'pixels',stroke:{uv:true,rect:[.20,.25,.30,.35],opacity:1,color:'#295dfc',erase:false}}));
+  }
   const original=structuredClone(layers(doc));
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
   const page=await browser.newPage({viewport:{width:1440,height:940}});
@@ -115,6 +121,93 @@ image.save(sys.stdout.buffer,format='PNG')
   await editor.getByRole('button',{name:'移动图层',exact:true,pressed:true}).waitFor();
   const box=await canvas.boundingBox();
   const point=([x,y])=>[box.x+x*box.width,box.y+y*box.height];
+  async function screenPixel(x,y){
+    const shot=await page.screenshot({clip:{x:Math.floor(x),y:Math.floor(y),width:1,height:1}});
+    return page.evaluate(async data=>{
+      const bitmap=await createImageBitmap(await (await fetch('data:image/png;base64,'+data)).blob());
+      const ctx=new OffscreenCanvas(1,1).getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+      return [...ctx.getImageData(0,0,1,1).data];
+    },shot.toString('base64'));
+  }
+  if(pixelMove){
+    const stage=editor.locator('.document-image-stage');
+    const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
+    await select('drawing').click();
+    await ready();
+    await editor.getByRole('button',{name:'联合变换',exact:true}).waitFor();
+    await until(()=>editor.getByRole('button',{name:'联合变换',exact:true}).isEnabled(),'像素层选框');
+    const outline=stage.locator('.document-layout-outline');
+    const initial=await outline.getAttribute('points');
+    let drafts=0;
+    await page.route('**/image-live',route=>{
+      if(route.request().postDataJSON().operation?.action==='layoutLayers'){drafts++;return route.abort();}
+      return route.continue();
+    });
+    const displayed=(u,v)=>screenPixel(...point([u,v]));
+    const ink=await displayed(.25,.30),back=await displayed(.45,.30);
+    assert.ok(ink[2]>200&&ink[0]<70);
+    assert.notDeepEqual(back,ink);
+    const drag=async()=>{
+      await page.mouse.move(...point([.25,.30]));await page.mouse.down();
+      await stage.evaluate(el=>{
+        window.firstMoveFrame=new Promise(resolve=>document.addEventListener('pointermove',event=>{
+          requestAnimationFrame(()=>{
+            const box=el.querySelector('.document-move-plane canvas')?.getBoundingClientRect();
+            resolve(Boolean(box&&box.left<event.clientX&&event.clientX<box.right&&box.top<event.clientY&&event.clientY<box.bottom));
+          });
+        },{once:true,capture:true}));
+      });
+      await page.mouse.move(...point([.45,.30]));
+      assert.notEqual(await outline.getAttribute('points'),initial);
+      assert.deepEqual(await displayed(.45,.30),ink,'图案必须随选框出现在拖动目标位置');
+      assert.ok(await page.evaluate(()=>window.firstMoveFrame),'第一个绘制周期内图案应到达指针位置');
+      assert.notDeepEqual(await displayed(.25,.30),ink,'原位置必须露出背景');
+    };
+    await drag();await page.keyboard.press('Escape');await page.mouse.up();
+    assert.deepEqual(await displayed(.25,.30),ink);
+    let unblockSave;
+    const held=new Promise(r=>{unblockSave=r;});
+    await page.route('**/paint/commands',async route=>{
+      await held;await route.continue();
+    },{times:1});
+    const revision=doc.revision;
+    try{
+      await drag();await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.up()]);
+      await page.mouse.down();await page.mouse.move(...point([.62,.30]),{steps:4});
+      assert.deepEqual(await displayed(.62,.30),ink,'上一次移动仍在写入时可以立即再拖');
+      await page.keyboard.press('Escape');await page.mouse.up();
+      assert.deepEqual(await displayed(.45,.30),ink,'取消第二次拖动应恢复到第一次松手位置');
+      await page.mouse.move(...point([.45,.30]));await page.mouse.down();await page.mouse.move(...point([.62,.30]));await page.mouse.up();
+    }finally{unblockSave();}
+    doc=await until(async()=>{const current=await api(route);return current.revision===revision+2&&current;},'两次拖动分别写入历史');
+    await ready();assert.deepEqual(await displayed(.62,.30),ink);
+    await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤销第二次移动');await ready();
+    assert.deepEqual(await displayed(.45,.30),ink);
+    await page.keyboard.press(modifier+'+z');await waitRevision('撤销第一次移动');await ready();
+    assert.deepEqual(await displayed(.25,.30),ink);
+    const nextRevision=doc.revision+1;
+    let releaseFrame;
+    const pendingFrame=new Promise(r=>{releaseFrame=r;});
+    const savedFrame=request=>{
+      if(!request.url().endsWith('/image-live'))return false;
+      const payload=request.postDataJSON();
+      return payload.revision===nextRevision&&!payload.operation&&payload.resolution===4096;
+    };
+    await page.route('**/image-live',async route=>{
+      if(savedFrame(route.request()))await pendingFrame;
+      await route.fallback();
+    });
+    try{
+      await drag();await Promise.all([page.waitForRequest(savedFrame),page.mouse.up()]);
+      await waitRevision('写入完成但全尺寸图像仍在传输');
+      await page.mouse.down();await page.mouse.move(...point([.62,.30]));
+      assert.deepEqual(await displayed(.62,.30),ink,'等待新版本的 4K 画面时仍可继续拖动');
+      releaseFrame();await page.keyboard.press('Escape');await page.mouse.up();
+    }finally{releaseFrame();}
+    await ready();assert.deepEqual(await displayed(.45,.30),ink);
+    assert.equal(drafts,0);
+    assert.deepEqual(errors,[]);console.log('PASS pixel layer follows its outline without worker drafts, cancel, save and undo');return;
+  }
   if(process.argv.includes('--joint-feedback')){
     const stage=editor.locator('.document-image-stage');
     const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
@@ -192,11 +285,21 @@ image.save(sys.stdout.buffer,format='PNG')
     await commands({...add('backdrop','有色底板','shape',{shape:{...shape,width:4096,height:4096,fill:'#487242'},x:.5,y:.5,scale:1}),index:0},
       op('updateLayer',{layerId:'logo',patch:{x:.42,y:.35,opacity:.5}}),
       add('front-swatch','半透明校色条','shape',{shape:{...shape,width:1400,height:260,fill:'#f09b34'},x:.27,y:.68,scale:.30,opacity:.55}));
-    const frontLoaded=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postDataJSON()?.isolatedImageLayer==='front-swatch'
-      &&r.request().postDataJSON().window&&r.status()===200);
-    await page.reload();await select('logo').click();await select(text.layerId).click({modifiers:[modifier]});
-    await canvas.focus();await page.keyboard.press('v');await ready();
-    await (await frontLoaded).finished();
+    async function selectPairWithForeground(id,strip=false){
+      await page.reload();await select('logo').click();
+      await editor.getByRole('button',{name:'移动图层',exact:true}).click();await ready();
+      // Reload may briefly restore the old pair. Only accept a request made
+      // after selecting the pair that will actually be dragged.
+      const requested=page.waitForRequest(request=>{
+        if(!request.url().endsWith('/image-live'))return false;
+        const payload=request.postDataJSON();
+        return payload.revision===doc.revision&&payload.isolatedImageLayer===id&&payload.window&&(!strip||payload.window.length===4);
+      });
+      await select(text.layerId).click({modifiers:[modifier]});
+      const response=await (await requested).response();
+      assert.ok(response?.ok());await response.finished();return response;
+    }
+    await selectPairWithForeground('front-swatch');
     const rect=await canvas.boundingBox();
     const at=(u,v)=>[rect.x+u*rect.width,rect.y+v*rect.height];
     const sample=(u,v)=>canvas.evaluate((c,[u,v])=>[...c.getContext('2d').getImageData(Math.floor(u*c.width),Math.floor(v*c.height),1,1).data],[u,v]);
@@ -259,9 +362,7 @@ image.save(sys.stdout.buffer,format='PNG')
       {...add('midband','半透明色带','shape',{x:.56,y:.49,scale:.47,opacity:.55,
         shape:{...shape,width:1250,height:530,fill:'#23bee8'}}),index:layers(doc).findIndex(l=>l.id===text.layerId)});
     const baseLayers=structuredClone(layers(doc)),revision=doc.revision;
-    const band=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postDataJSON()?.isolatedImageLayer==='midband'&&r.ok());
-    await page.reload();await select('logo').click();await select(text.layerId).click({modifiers:[modifier]});
-    await canvas.focus();await page.keyboard.press('v');await ready();await (await band).finished();
+    await selectPairWithForeground('midband');
     await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();
     const letter=await canvas.evaluate(c=>{
       const left=1560,top=2360,w=760,h=330,d=c.getContext('2d').getImageData(left,top,w,h).data;
@@ -320,13 +421,7 @@ image.save(sys.stdout.buffer,format='PNG')
       if(blend==='overlay')await commands(op('updateLayer',{layerId:'backdrop',patch:{opacity:.75}}));
       await commands(op('updateLayer',{layerId:'midband',patch:{blend,
         ...(blend==='overlay'?{shape:{...layer('midband').shape,width:3900}}:{})}}));
-      const bandPlane=page.waitForResponse(r=>r.url().endsWith('/image-live')&&
-        r.request().postDataJSON()?.isolatedImageLayer==='midband'&&r.ok()&&
-        (blend!=='overlay'||r.request().postDataJSON().window?.length===4));
-      await page.reload();await select('logo').click();await select(text.layerId).click({modifiers:[modifier]});
-      await editor.getByRole('button',{name:'移动图层',exact:true}).click();await ready();
-      const response=await bandPlane;
-      await response.finished();
+      const response=await selectPairWithForeground('midband',blend==='overlay');
       if(blend==='overlay'){
         const window=response.request().postDataJSON().window;
         assert.ok(window[2]>1536);
@@ -384,14 +479,6 @@ image.save(sys.stdout.buffer,format='PNG')
     const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
     await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();
     await ready();
-    async function screenPixel(x,y){
-      const shot=await page.screenshot({clip:{x:Math.floor(x),y:Math.floor(y),width:1,height:1}});
-      return page.evaluate(async data=>{
-        const bitmap=await createImageBitmap(await (await fetch('data:image/png;base64,'+data)).blob());
-        const ctx=new OffscreenCanvas(1,1).getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
-        return [...ctx.getImageData(0,0,1,1).data];
-      },shot.toString('base64'));
-    }
     await select('logo').click();
     for(let n=0;n<4;n++){
       const rect=await canvas.boundingBox();

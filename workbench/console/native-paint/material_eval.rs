@@ -2,6 +2,7 @@
 
 use crate::color_pixels::{texture_decode_table, LINEAR_BYTES, SRGB_BYTES};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
+use crate::material_atlas::Positions;
 use crate::material_mix::WorkingPixel;
 use crate::material_noise::arachne_material_noise_v1;
 use crate::material_ramp::{
@@ -93,6 +94,7 @@ enum Node {
     Map(Source, [f64; 4]),
     Wave(Source, Source, Source, u8, u8),
     Noise(Source, Source, f64, f64),
+    Noise3d(Source, f64, f64),
     Image(Source, usize, bool),
     Separate(Source),
     Combine([Source; 3]),
@@ -128,6 +130,7 @@ pub struct Plan {
     slots: usize,
     fused: bool,
     saturating_indices: bool,
+    needs_positions: bool,
 }
 
 fn scalar(param: &Value) -> Result<Scalar> {
@@ -171,6 +174,7 @@ impl Plan {
             slots: 0,
             fused,
             saturating_indices,
+            needs_positions: false,
         };
         let table = &*SRGB_BYTES;
         let mut published: HashMap<String, Vec<(&str, Port)>> = HashMap::new();
@@ -265,18 +269,20 @@ impl Plan {
                     ));
                     fields(&[("value", slot(Kind::Scalar)), ("color", slot(Kind::Color))])
                 }
-                "noise" => {
+                "noise" | "noise3d" => {
                     let detail = number("detail")?;
                     let roughness = number("roughness")?;
                     if !(0.0..=15.0).contains(&detail) || !(0.0..=1.0).contains(&roughness) {
                         return Err(INVALID);
                     }
-                    plan.nodes.push(Node::Noise(
-                        get("uv", Source::Uv)?,
-                        get("scale", s("scale")?)?,
-                        detail,
-                        roughness,
-                    ));
+                    let scale = get("scale", s("scale")?)?;
+                    let node = if kind == "noise3d" {
+                        plan.needs_positions = true;
+                        Node::Noise3d(scale, detail, roughness)
+                    } else {
+                        Node::Noise(get("uv", Source::Uv)?, scale, detail, roughness)
+                    };
+                    plan.nodes.push(node);
                     fields(&[("value", slot(Kind::Scalar))])
                 }
                 "image" if p["asset"].as_str().is_some_and(|asset| !asset.is_empty()) => {
@@ -552,17 +558,30 @@ impl BakeGraph {
         })
     }
 
+    pub(crate) fn needs_positions(&self) -> bool {
+        self.plan.needs_positions
+    }
+
     pub(crate) fn evaluate(
         &self,
         paint: &[WorkingPixel],
         indices: &[i64],
         side: usize,
         uv: Option<&[[f64; 2]]>,
+        positions: Option<&Positions>,
         out: &mut [WorkingPixel],
     ) -> Result<()> {
         assert_eq!(paint.len(), indices.len());
         assert_eq!(paint.len(), out.len());
         assert!(uv.is_none_or(|uv| uv.len() == paint.len()));
+        let points = if self.needs_positions() {
+            let positions = positions.ok_or("三维噪声缺少已登记的模型坐标")?;
+            indices.iter().map(|&index| positions.point(index as usize).map(|v| {
+                if v.is_finite() { v as f32 } else { 0.0 }
+            })).collect()
+        } else {
+            Vec::new()
+        };
         let images: Vec<_> = self
             .images
             .iter()
@@ -591,16 +610,15 @@ impl BakeGraph {
         // The Arc-owned images and typed slices outlive this call. The output
         // slice has exclusive access and uses the same layout as the input.
         let success = unsafe {
-            arachne_evaluate_material_plan_v1(
+            evaluate_tile(
                 &self.plan,
-                images.as_ptr(),
-                images.len(),
+                &images,
                 &samples,
                 14,
-                indices.as_ptr(),
-                paint.len(),
+                indices,
                 &[side as i64; 2],
-                uv.as_ref().map_or(null(), std::ptr::from_ref),
+                uv.as_ref(),
+                &points,
                 out.as_mut_ptr().cast(),
             )
         };
@@ -662,6 +680,7 @@ fn with_large_uv(
 }
 
 struct Tile<'a> {
+    points: &'a [[f32; 3]],
     count: usize,
     size: [i64; 2],
     indices: &'a [i64],
@@ -869,6 +888,11 @@ impl Tile<'_> {
                     };
                     self.slots.push(self.arena.floats(result, 1));
                 }
+                Node::Noise3d(scale, detail, roughness) => {
+                    let scale = self.get(*scale).f32_values(self.count);
+                    let values = crate::material_noise::noise3(self.points, &scale, *detail, *roughness);
+                    self.slots.push(self.arena.floats(values, 1));
+                }
                 Node::Image(source, index, srgb) => {
                     let uv = self.get(*source);
                     let image = &images[*index];
@@ -1064,7 +1088,7 @@ pub unsafe extern "C" fn arachne_evaluate_material_plan_v1(
     uv: *const GraphSamples,
     out: *mut c_void,
 ) -> bool {
-    if image_count != plan.images
+    if plan.needs_positions || image_count != plan.images
         || atlas.iter().any(|&axis| axis < 1)
         || !matches!(width, 3 | 4 | 5 | 8 | 9 | 12 | 13 | 14)
         || paint.kind > 1
@@ -1074,10 +1098,20 @@ pub unsafe extern "C" fn arachne_evaluate_material_plan_v1(
     if count == 0 {
         return true;
     }
-    let uv = unsafe { uv.as_ref() }.map(|&data| Field { data, weak: false });
     let indices = unsafe { from_raw_parts(indices, count) };
     let images = unsafe { from_raw_parts(images, image_count) };
+    unsafe { evaluate_tile(plan, images, paint, width, indices, atlas, uv.as_ref(), &[], out) }
+}
+
+unsafe fn evaluate_tile(
+    plan: &Plan, images: &[ImageField], paint: &GraphSamples, width: usize, indices: &[i64],
+    atlas: &[i64; 2], uv: Option<&GraphSamples>, points: &[[f32; 3]], out: *mut c_void,
+) -> bool {
+    let count = indices.len();
+    if count == 0 { return true; }
+    let uv = uv.map(|&data| Field { data, weak: false });
     let mut tile = Tile {
+        points,
         count,
         width,
         indices,

@@ -66,6 +66,9 @@ export function firstMaterialInsertion(graph,nodeId,candidates,assets={}){
 export function cutMaterialWires(graph,keys,assets={}){
   return editNodeGraph(graph,{kind:'cutWires',keys:[...keys]},assets);
 }
+export function muteMaterialWires(graph,keys,assets={}){
+  return editNodeGraph(graph,{kind:'muteWires',keys:[...keys]},assets);
+}
 
 export function editMaterialRamp(params,edit){
   return processMaterialGraph({domain:'f_16xl',action:'edit',operation:{kind:'ramp',params,edit}});

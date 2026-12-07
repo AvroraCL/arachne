@@ -70,7 +70,7 @@ impl Positions {
             Self::Wide(values) => (values.as_ptr().cast(), true),
         }
     }
-    fn point(&self, i: usize) -> [f64; 3] {
+    pub(crate) fn point(&self, i: usize) -> [f64; 3] {
         match self {
             Self::Narrow(values) => values[i].map(f64::from),
             Self::Wide(values) => values[i],

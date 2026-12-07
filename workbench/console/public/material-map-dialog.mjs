@@ -1,6 +1,7 @@
 import {channelSpecs,paintChannels} from './paint-channels.mjs';
 import {groupMaterialMaps,mappedLibraryMaterial,packedMaterialLayouts,planMaterialMapSelection} from './paint-library-maps.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {workspaceIcons} from './workspace-icons.mjs';
 
 const skip='@skip',chooseLayout='@layout';
 const layoutChoices=Object.entries(packedMaterialLayouts).map(([id,layout])=>[id,layout.label]);
@@ -29,7 +30,8 @@ export function createMaterialMapDialog({read,origin,save,upload}){
     const row=el('label','material-map-row',label);
     control.setAttribute('aria-label',label);row.append(control);content.append(row);
     if(control.tagName==='SELECT')enhanceSelectMenu(control,maps?{
-      menuClass:'material-map-select-menu',optionDetail:describeOption
+      menuClass:'material-map-select-menu',optionDetail:describeOption,
+      menuIcon:option=>workspaceIcons[option.value===skip?'close':option.value?'image':'search']
     }:undefined);
     return row;
   }

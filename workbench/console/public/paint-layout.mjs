@@ -1,4 +1,5 @@
 import {setSelectValue} from './paint-select.mjs';
+import {decorateTitleMenus} from './title-menu-icons.mjs';
 
 const $=id=>document.getElementById(id);
 const defaults={left:[],right:['layers','properties'],bottom:['assets']};
@@ -81,6 +82,7 @@ function bindSplitter(handle,{axis,measure,range,set,save,reset,sign=1}){
 }
 
 export function setupPaintLayout({surfaceIsEditing}){
+  decorateTitleMenus();
   const workspace=$('workspace'),guide=$('dock-guide'),views=document.querySelector('.view-panes');
   const focusButton=$('focus-views'),windowMenu=$('window-menu'),uv=$('uv-view');
   const zones={left:$('left-dock'),right:$('paint-inspector'),bottom:$('bottom-dock')};
@@ -316,16 +318,22 @@ export function setupPaintLayout({surfaceIsEditing}){
   },true);
   const importTrigger=$('file-import-trigger'),importOptions=$('file-import-options');
   const importBranch=importTrigger.parentElement;
+  let importHoverTimer;
   const setImportOpen=open=>{
+    clearTimeout(importHoverTimer);
     importOptions.hidden=!open;
     importTrigger.setAttribute('aria-expanded',String(open));
   };
   importTrigger.onclick=event=>{
-    setImportOpen(true);
-    if(!event.detail)importOptions.querySelector('button:enabled')?.focus();
+    const open=importOptions.hidden;
+    setImportOpen(open);
+    if(open&&!event.detail)importOptions.querySelector('button:enabled')?.focus();
   };
-  importBranch.onpointerenter=event=>{if(event.pointerType==='mouse')setImportOpen(true);};
+  importBranch.onpointerenter=event=>{
+    if(event.pointerType==='mouse'&&importOptions.hidden)importHoverTimer=setTimeout(()=>setImportOpen(true),180);
+  };
   importBranch.onpointerleave=event=>{
+    clearTimeout(importHoverTimer);
     if(event.pointerType==='mouse'&&!importOptions.contains(document.activeElement))setImportOpen(false);
   };
   importBranch.onfocusout=event=>{if(!importBranch.contains(event.relatedTarget))setImportOpen(false);};

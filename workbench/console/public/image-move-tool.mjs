@@ -80,7 +80,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     state.ids,state.origin?.layerId,state.origin?.target]);
   const identity=(pivot=[0,0])=>({pivot,offset:[0,0],scale:1,angle:0});
   const plan=state=>state.mask?{roots:[state.mask],targets:[]}:imageLayoutTargets(state.image.layers,state.ids);
-  const boundsFor=(state,layer)=>placedImageBounds(layer,state.assets)??measurements.get(layer.id);
+  const boundsFor=(state,layer)=>state.pixelBounds&&state.ids[0]===layer.id?state.pixelBounds:
+    placedImageBounds(layer,state.assets)??measurements.get(layer.id);
   const selectedBounds=(state,roots)=>state.mask?[{id:state.mask.id,bounds:[0,0,1,1]}]:
     roots.map(root=>({id:root.id,bounds:rootLayoutBounds(state.image.layers,root,layer=>boundsFor(state,layer))})).filter(item=>item.bounds);
   const point=event=>{
@@ -112,6 +113,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       boundsRequest?.abort();boundsRequest=null;measurements=new Map();measurementError=null;measurementKey=key;
     }
     const layers=state.image?.layers.filter(layer=>layer.kind==='pixel'&&!measurements.has(layer.id)&&
+      !(state.pixelBounds&&state.ids[0]===layer.id)&&
       (layer.raster||layer.strokes?.length))??[];
     if(!layers.length||boundsRequest||measurementError)return;
     const controller=new AbortController();boundsRequest=controller;
@@ -140,7 +142,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft)return;
     const {offset,scale,angle}=draft.transform;
     for(const [key,value] of Object.entries({x:offset[0]*4096,y:offset[1]*4096,scale:scale*100,angle})){
-      if(document.activeElement!==values[key])values[key].value=Number(value.toFixed(2));
+      const field=values[key],number=Number(value.toFixed(2));
+      if(document.activeElement!==field&&field.valueAsNumber!==number)field.value=number;
     }
   }
   function layout(){
@@ -173,7 +176,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     snapLabel.hidden=arrangeButton.hidden=!!state.mask;
     arrangeButton.disabled=!ready||items.length<2;
     guideButton.disabled=!state.image;
-    const svgPoint=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
+    positionOverlay(bounds,overlayCoordinates());
+  }
+  function overlayCoordinates(){
+    return canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
+  }
+  function positionOverlay(bounds,svgPoint){
     guides.replaceChildren();
     for(const [i,axis] of ['x','y'].entries()){
       for(const value of guidesVisible?referenceLines[axis]:[]){
@@ -205,7 +213,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const {roots}=plan(state),items=selectedBounds(state,roots);
     const rect=event.currentTarget.getBoundingClientRect();
     arrangeMenu.open({clientX:rect.left,clientY:rect.bottom},'对齐与分布',alignments.map(([action,label])=>({
-      label,enabled:items.length>=(action.startsWith('space')?3:2),run:()=>{
+      label,icon:action,enabled:items.length>=(action.startsWith('space')?3:2),run:()=>{
         const transforms=alignImageBounds(items,action);
         if(transforms.length)return commit(command(state,transforms),state.origin);
       }
@@ -215,7 +223,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const rect=event.currentTarget.getBoundingClientRect(),point=lastPointer??[.5,.5];
     const actions=['x','y'].map((axis,i)=>{
       const position=imageLayoutGuide(point[i]);
-      return {label:(i?'水平':'垂直')+'参考线 · '+position*editingSide+' px',
+      return {label:(i?'水平':'垂直')+'参考线 · '+position*editingSide+' px',icon:i?'guideY':'guideX',
         run(){
           if(!referenceLines[axis].includes(position))referenceLines[axis].push(position);
           guidesVisible=true;onChange();layout();
@@ -223,19 +231,19 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     });
     guideMenu.open({clientX:rect.left,clientY:rect.bottom},'参考线',[
       ...actions,null,
-      {label:guidesVisible?'隐藏参考线':'显示参考线',run(){guidesVisible=!guidesVisible;onChange();layout();}},
-      {label:'清除参考线',enabled:referenceLines.x.length+referenceLines.y.length>0,
+      {label:guidesVisible?'隐藏参考线':'显示参考线',icon:guidesVisible?'hidden':'eye',run(){guidesVisible=!guidesVisible;onChange();layout();}},
+      {label:'清除参考线',icon:'trash',enabled:referenceLines.x.length+referenceLines.y.length>0,
         run(){referenceLines.x=[];referenceLines.y=[];onChange();layout();}}
     ]);
   }
   function makeDraft(state){
     if(!state.enabled){if(state.reason)onError(Error(state.reason));return null;}
-    let roots;
-    try{({roots}=plan(state));}catch(error){onError(error);return null;}
-    const items=selectedBounds(state,roots);
-    if(!items.length||items.length!==roots.length){onError(Error('请等待所选图层的边界就绪'));return null;}
+    let selection;
+    try{selection=plan(state);}catch(error){onError(error);return null;}
+    const items=selectedBounds(state,selection.roots);
+    if(!items.length||items.length!==selection.roots.length){onError(Error('请等待所选图层的边界就绪'));return null;}
     const bounds=unionImageBounds(items.map(item=>item.bounds));
-    return {state,bounds,transform:{...identity(boundsCenter(bounds)),layerIds:state.ids}};
+    return {state,bounds,targets:selection.targets,transform:{...identity(boundsCenter(bounds)),layerIds:state.ids}};
   }
   function startTransform(){
     if(!active||draft||gesture)return false;
@@ -252,11 +260,14 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function update(transform){
     if(!draft)return;
     if(transform.scale<.05||transform.scale>8||Math.abs(transform.angle)>360||transform.offset.some(value=>Math.abs(value)>8))return;
-    const {targets}=plan(draft.state);
-    if(targets.some(layer=>layer.scale!==undefined&&(layer.scale*transform.scale<1/4096||layer.scale*transform.scale>4)))return;
+    if(draft.targets.some(layer=>layer.scale!==undefined&&(layer.scale*transform.scale<1/4096||layer.scale*transform.scale>4)))return;
+    // The first update opens the transform controls. During the gesture their
+    // layout is stable; read coordinates before moving the preview surface.
+    const currentDraft=draft,coordinates=transformOptions.hidden?null:overlayCoordinates();
     draft.transform=transform;
     preview(isChanged(transform)?command(draft.state,[transform]):null);
-    layout();
+    if(coordinates&&draft===currentDraft)positionOverlay(draft.bounds,coordinates);
+    else layout();
   }
   function release(){
     const pointer=gesture?.pointer;
@@ -290,7 +301,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     let snapInput;
     if(!state.mask&&snap.checked&&allowSnap){
       const rect=canvasCoordinates(canvas);
-      const ignored=new Set(plan(state).targets.map(layer=>layer.id));
+      const ignored=new Set(draft.targets.map(layer=>layer.id));
       const nearby=state.image.layers.filter(layer=>layoutKinds.includes(layer.kind)&&!ignored.has(layer.id)&&layerIsVisible(state.image.layers,layer))
         .map(layer=>boundsFor(state,layer)).filter(Boolean);
       snapInput={bounds:draft.bounds,nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};

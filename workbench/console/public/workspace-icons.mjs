@@ -1,5 +1,12 @@
 const svg = content => `<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${content}</svg>`;
 
+const alignPaths={
+  start:'M3 2v16m0-12h13v3H3zm0 6h8v3H3z',
+  center:'M10 2v16M3 5h14v3H3zm3 7h8v3H6z',
+  end:'M17 2v16M4 6h13v3H4zm5 6h8v3H9z',
+  space:'M2 4v12m16-12v12M5 6h3v8H5zm7 0h3v8h-3z'
+};
+
 // Boolean selection glyphs are drawn at their displayed size on a 16 px grid.
 const boxSelection = (result, guide = '') => `<svg class="chrome-icon" viewBox="0 0 16 16" fill="currentColor" stroke="none" aria-hidden="true" focusable="false">${guide && `<path d="${guide}" opacity=".45"/>`}<path d="${result}" fill-rule="evenodd"/></svg>`;
 const twoBoxes = 'M1 1h9v9H1z M6 6h9v9H6z';
@@ -10,6 +17,35 @@ export const workspaceIcons = {
   vertexSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><rect x="2" y="4.5" width="4.2" height="4.2" rx=".6" fill="currentColor" stroke="none"/>'),
   edgeSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><path d="M4 6.5V17" stroke-width="3"/>'),
   faceSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17m0-10.5L16.5 3" opacity=".65"/><path d="M4 6.5h9V17H4z" fill="currentColor"/>'),
+  ...Object.fromEntries(Object.entries(alignPaths).flatMap(([key,d])=>[
+    [key+'X',svg(`<path d="${d}"/>`)],[key+'Y',svg(`<path transform="rotate(90 10 10)" d="${d}"/>`)]
+  ])),
+  plane: svg('<path d="m2 13 5-7h11l-5 7Z" fill="currentColor" fill-opacity=".12"/>'),
+  sphere: svg('<circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3.4" ry="7.5"/><path d="M3 7q7 4 14 0M3 13q7 3 14 0"/>'),
+  cylinder: svg('<ellipse cx="10" cy="5" rx="6.2" ry="2.6"/><path d="M3.8 5v10a6.2 2.6 0 0 0 12.4 0V5"/>'),
+  vertex: svg('<rect x="3" y="3" width="14" height="14" rx="1" opacity=".5"/><circle cx="3.5" cy="3.5" r="2" fill="currentColor"/>'),
+  edge: svg('<rect x="3" y="3" width="14" height="14" rx="1" opacity=".5"/><path d="M3 3h14" stroke-width="3"/>'),
+  face: svg('<rect x="3" y="3" width="14" height="14" rx="1" fill="currentColor" fill-opacity=".45"/>'),
+  extrude: svg('<path d="m3 9 7-3 7 3-7 3Zm0 0v5l7 3 7-3V9m-7 3v5M10 7V1m-2 2 2-2 2 2"/>'),
+  inset: svg('<path d="M3 3h14v14H3zM7 7h6v6H7zM3 3l4 4m6 6 4 4m0-14-4 4M3 17l4-4"/>'),
+  bevel: svg('<path d="M3 4h9l5 5v8H3zM12 4l-4 4 5 5 4-4" fill="currentColor" fill-opacity=".12"/>'),
+  loop: svg('<path d="m3 5 12-2 2 12-12 2Z"/><path d="m8 4 2 12" stroke-width="2.4"/>'),
+  array: svg('<path d="M2 9h6v7H2zM6 6h6v7H9m1-10h6v7h-3"/>'),
+  difference: svg('<path d="M3 7h7v4h4v6H3z" fill="currentColor" fill-opacity=".18"/><rect x="10" y="3" width="7" height="8" stroke-dasharray="1.8 2"/>'),
+  smooth: svg('<path d="M2 14c4 0 4-8 8-8s4 5 8 5"/><circle cx="3" cy="14" r="1.2"/><circle cx="10" cy="6" r="1.2"/><circle cx="17" cy="11" r="1.2"/>'),
+  axes: svg('<path d="M7 13V3m0 10h10m-10 0-4 4m2-12 2-2 2 2m6 6 2 2-2 2"/>'),
+  fileNew: svg('<path d="M4 2h8l4 4v12H4zM12 2v5h4M7 12h6m-3-3v6"/>'),
+  save: svg('<path d="M3 3h11l3 3v11H3zM6 3v5h7V3M6 17v-6h8v6"/>'),
+  undo: svg('<path d="m7 3-5 5 5 5M2 8h8c5 0 7 3 7 7"/>'),
+  redo: svg('<path d="m13 3 5 5-5 5m5-5h-8c-5 0-7 3-7 7"/>'),
+  cut: svg('<circle cx="5" cy="14.5" r="2.4"/><circle cx="15" cy="14.5" r="2.4"/><path d="m6.5 12.5 9-10m-2 10-9-10"/>'),
+  exportFile: svg('<path d="M10 13V2m-4 4 4-4 4 4M3 12v5h14v-5"/>'),
+  layout: svg('<rect x="2.5" y="3" width="15" height="14" rx="1"/><path d="M12 3v14M3 12h9"/>'),
+  minimize: svg('<path d="M4 14h12"/>'),
+  guideX: svg('<path d="M10 2v16M3 5h4m6 0h4" stroke-dasharray="3 1.5"/>'),
+  guideY: svg('<path d="M2 10h16M5 3v4m0 6v4" stroke-dasharray="3 1.5"/>'),
+  normal: svg('<path d="m2 13 7 4 9-5-7-4Z"/><path d="M10 12V2m-3 3 3-3 3 3"/>'),
+  emission: svg('<circle cx="10" cy="10" r="3.4"/><path d="M10 1v3m0 12v3M1 10h3m12 0h3M3.5 3.5l2 2m9 9 2 2m0-13-2 2m-9 9-2 2"/>'),
   meshObject: svg('<path d="M3 4.5h14L10 16Z" fill="currentColor" fill-opacity=".12" stroke-width="1.5"/><g fill="currentColor" stroke="none"><rect x="1.3" y="2.8" width="3.4" height="3.4"/><rect x="15.3" y="2.8" width="3.4" height="3.4"/><rect x="8.3" y="14.3" width="3.4" height="3.4"/></g>'),
   copy: svg('<rect x="6.5" y="6.5" width="10.5" height="10.5" rx="1.2"/><path d="M4 13V4h9"/>'),
   paste: svg('<path d="M7 5H4v12h12V5h-3"/><rect x="7" y="3" width="6" height="4" rx="1"/><path d="M7 11h6m-6 3h4"/>'),
@@ -126,3 +162,10 @@ export function decorateWorkspaceButtons(root, selectors) {
     }
   }
 }
+
+export function optionIcons(keys){
+  return option=>workspaceIcons[keys[option.value]];
+}
+
+export const channelMenuIcon=optionIcons({'':'material',color:'colorRange',metallic:'material',roughness:'rendered',normal:'normal',
+  height:'moveUp',emission:'emission',alpha:'alphaLock',ao:'gradient',coverage:'marquee'});

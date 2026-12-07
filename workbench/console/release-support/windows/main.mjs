@@ -7,6 +7,8 @@ import {startNativeService} from './native-service.mjs';
 import {restoreWindowState} from './window-state.mjs';
 import {downloadTarget} from './download-target.mjs';
 import {checkRendererClose} from './close-check.mjs';
+import {titleMenuIcons,nativeExtraIcons} from '../workspace/workbench/console/public/title-menu-icons.mjs';
+import menuGlyphs from './menu-icons.json' with {type:'json'};
 
 const userRoot=desktopUserRoot();
 const appName=app.getName(),projectId=/^[\w-]{1,100}$/;
@@ -85,6 +87,17 @@ function buildMenus(){
 function bindTitleMenus(win){
   win.setAutoHideMenuBar(false);
   win.setMenuBarVisibility(false);
+  const icons=new Map();
+  function glyph(name){
+    if(!Object.hasOwn(menuGlyphs,name))return {};
+    const theme=nativeTheme.shouldUseDarkColors?'dark':'light',key=theme+name;
+    if(!icons.has(key)){
+      const image=nativeImage.createEmpty();
+      menuGlyphs[name][theme].forEach((png,index)=>image.addRepresentation({scaleFactor:index+1,dataURL:'data:image/png;base64,'+png}));
+      icons.set(key,image);
+    }
+    return {icon:icons.get(key)};
+  }
   ipcMain.handle('arachne:title-menu',async(event,group,items,x,y,sequence)=>{
     const trusted=()=>!win.isDestroyed()&&event.sender===win.webContents&&
       event.senderFrame===win.webContents.mainFrame&&sameOrigin(win.webContents.getURL());
@@ -94,9 +107,10 @@ function bindTitleMenus(win){
       if(item.separator)return [{type:'separator'}];
       if(typeof item.label!=='string')return [];
       const label=item.label.slice(0,100).replaceAll('&','&&');
-      if(Array.isArray(item.children)&&depth===0)return [{label,enabled:item.enabled!==false,submenu:template(item.children,1)}];
+      const artwork=glyph(titleMenuIcons[item.id]);
+      if(Array.isArray(item.children)&&depth===0)return [{label,...artwork,enabled:item.enabled!==false,submenu:template(item.children,1)}];
       if(!Number.isSafeInteger(item.index))return [];
-      return [{label,enabled:item.enabled!==false,
+      return [{label,...artwork,enabled:item.enabled!==false,
         ...(typeof item.checked==='boolean'?{type:'checkbox',checked:item.checked}:{}),
         ...(typeof item.accelerator==='string'&&/^(CmdOrCtrl\+)?(Shift\+)?([A-Z]|F3)$/.test(item.accelerator)
           ?{accelerator:item.accelerator,registerAccelerator:false}:{}),
@@ -111,7 +125,7 @@ function bindTitleMenus(win){
       entries.push({type:'separator'});
       for(const label of extra){
         const item=native.items.find(entry=>entry.label===label);
-        if(item)entries.push(item.role?{label,role:item.role}:{label,accelerator:item.accelerator,registerAccelerator:false,click:item.click});
+        if(item)entries.push({label,...glyph(nativeExtraIcons[label]),...(item.role?{role:item.role}:{accelerator:item.accelerator,registerAccelerator:false,click:item.click})});
       }
     }
     if(!entries.length)return;

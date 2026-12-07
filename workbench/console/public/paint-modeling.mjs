@@ -16,7 +16,7 @@ const identity = new THREE.Matrix4();
 
 export function createPaintModeling(report, project = {}) {
   let context, root, decorations, gizmo, pivot, origins, overlaysGroup, gizmoGroup, active = false;
-  let showOverlays=true,showGizmo=true;
+  let showOverlays=true,showGizmo=true,showWire=false;
   let currentProject, storageKey, storageSnapshot, undo = [], redo = [], gesture = null, saving = false, error = '';
   let pendingOperation=null,queuedHistory=[];
   let mode = 'object', element = 'vertex', tool = 'translate', orientation = 'global', pivotMode = 'median', object = null;
@@ -143,7 +143,8 @@ export function createPaintModeling(report, project = {}) {
           const owner=objects.get(node),mesh=meshes.find(m=>ownerOf(m)===owner&&Number(m.userData.original.userData.modelingPrimitive?.split(':')[1])===primitive);
           if(owner&&mesh){
             assignObjectSelection('assign',[owner],owner);
-            if(element==='vertex'&&vertices){
+            if(restoreSelection.added==='geometry')applyElements(mesh,{},'add');
+            else if(element==='vertex'&&vertices){
               const sources=meshTopology(mesh)?.vertices;
               for(const index of vertices){
                 const source=sources?.[index];
@@ -159,7 +160,7 @@ export function createPaintModeling(report, project = {}) {
         }
         restoreSelection=null;
         updateSelection();
-      } else notify();
+      } else {context.request();notify();}
     }
   }
 
@@ -1039,14 +1040,14 @@ export function createPaintModeling(report, project = {}) {
     overlaysGroup.add(origins.group);
     decorations.add(gizmoGroup,overlaysGroup);
     view.scene.add(decorations);
-    view.showModelingPreview(root);
+    view.showModelingPreview(root,meshTopology);
     gizmo.addEventListener('change',view.request);
     gizmo.addEventListener('mouseDown',startTransform);
     gizmo.addEventListener('objectChange',previewTransform);
     gizmo.addEventListener('mouseUp',()=>finishTransform());
     view.canvas.addEventListener('pointercancel',cancelTransform);
     active = true;
-    if(restoreSelection?.object){
+    if(restoreSelection?.object||restoreSelection?.added==='object'){
       if(restoreSelection.projectId===projectId&&restoreSelection.revision===project.read?.()?.revision){
         const added=objects.get(restoreSelection.node);
         if(added)assignObjectSelection('assign',[added],added);
@@ -1056,7 +1057,7 @@ export function createPaintModeling(report, project = {}) {
     if (!readDraft()) undo = recoverDraft(JSON.stringify(undo));
     if (undo.length) replay();
     else updateSelection();
-    if (mode==='edit') void prepareTopology(projectId);
+    if (mode==='edit'||showWire) void prepareTopology(projectId);
   }
 
   function close() {
@@ -1193,9 +1194,10 @@ export function createPaintModeling(report, project = {}) {
     },
     selectionCenter:()=>selectionBounds()?.getCenter(new THREE.Vector3()),
     open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
-    setDisplayHelpers({overlays,transform}){
-      showOverlays=overlays;showGizmo=transform;
+    setDisplayHelpers({overlays,transform,wire}){
+      showOverlays=overlays;showGizmo=transform;showWire=wire;
       if(!active)return;
+      if(showWire)void prepareTopology(currentProject);
       overlaysGroup.visible=showOverlays;gizmoGroup.visible=showGizmo;
       if(!saving&&!gesture)gizmo.enabled=showGizmo;
       context.request();

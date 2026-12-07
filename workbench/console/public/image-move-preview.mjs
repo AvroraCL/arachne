@@ -1,7 +1,7 @@
 // Prepare the moving layer and the exposed background once per selection.
 // The saved canvas supplies the background outside the original layer bounds.
 import {placedImageBounds} from './image-layout.mjs';
-import {documentFrame} from './image-document-size.mjs';
+import {documentFrame,editingSide} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {createMoveFramePlan,planImageMoveSource} from './uv-selection-geometry.mjs';
@@ -150,6 +150,7 @@ export function createMovePreview(onReady){
       const ink=part.ink??base,[ix,iy,stride]=part.ink?part.source.window:[ox,oy,image.width];
       part.painted=movePaintedBounds(ink,stride,ix,iy,part.source.bounds)??null;
       if(!part.painted)continue;
+      part.uvBounds=part.painted.map(value=>value/editingSide);
       cache.plan.painted(index,part.painted);
       const [l,t,r,b]=part.painted;
       const sprite=ctx.createImageData(r-l,b-t,{colorSpace:image.colorSpace});
@@ -272,6 +273,9 @@ export function createMovePreview(onReady){
     return cache?.source===source&&cache.parts.every(p=>p.source.separate||p.back)&&
       cache.plan.readyForRepeat();
   }
+  function singleBounds(key,id){
+    if(cache?.key===key&&cache.source.ids.size===1&&cache.source.ids.has(id))return cache.parts[0]?.uvBounds;
+  }
   function waitingForMovePixels(state,operation){
     const source=state.moveSource,tr=operation?.transforms?.length===1&&operation.transforms[0];
     if(!source?.moveTiles||cache?.source!==source||!cache.loading||!isMoveSelection(source,tr))return false;
@@ -282,5 +286,5 @@ export function createMovePreview(onReady){
     ctx.drawImage(floating.firstChild,region.x,region.y);
     region.floating=false;hideFloating();
   }
-  return {prepare,preparePixels,draw,clear,hideFloating,flatten,readyForRepeat,waitingForMovePixels};
+  return {prepare,preparePixels,draw,clear,hideFloating,flatten,readyForRepeat,waitingForMovePixels,singleBounds};
 }

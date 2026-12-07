@@ -111,7 +111,7 @@ function ordered(edges){
   if(next.size||vertex!==result[0].id)throw Error('多边形具有多个边界环');
   return result;
 }
-export function loadPart(file,node,primitive=0,useAccessorIds=false){
+export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTemplate=false){
   const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
   if(!part||obj.skin!=null||part.targets||part.extensions||!([undefined,4].includes(part.mode))||
     Object.keys(part.attributes).some(k=>!['POSITION','NORMAL','TEXCOORD_0'].includes(k)))
@@ -137,8 +137,10 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false){
     if(tris.length>1){
       const indices=new Map(face.map((c,i)=>[c.id,i]));
       const source=tris.map(tri=>tri.map(c=>indices.get(c.id)));
-      if(source.some(tri=>tri.includes(undefined)))throw Error('多边形有内部顶点，当前工具无法无损重建');
-      face.sourceTriangles=source;
+      if(source.some(tri=>tri.includes(undefined))){
+        // The native cylinder caps have an interior fan vertex and planar UVs.
+        if(!planarTemplate)throw Error('多边形有内部顶点，当前工具无法无损重建');
+      }else face.sourceTriangles=source;
     }
     return [id,face];
   }));

@@ -58,7 +58,7 @@ fn active_channels(input: &Input) -> Vec<&'static str> {
                 || nodes
                     .clone()
                     .any(|node| node["type"] == "pbr" && node["params"].get(key).is_some())
-                || links.clone().any(|link| link["to"]["port"] == key)
+                || links.clone().any(|link| link["muted"] != true && link["to"]["port"] == key)
         })
         .collect()
 }

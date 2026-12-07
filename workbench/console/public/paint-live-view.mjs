@@ -584,15 +584,28 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const state=context();
       return state&&!state.inspectMask&&frame?.request.key===state.key?sampleMaterialFrame(frame,u,v):null;
     },
+    preparedPixelBounds(origin){
+      const frame=baseFrame?.request;
+      if(frame&&frame.id===origin?.id&&frame.revision===origin.revision&&frame.documentId===origin.documentId)
+        return moves.singleBounds(frame.key,origin.layerId);
+    },
     moveSaveWindow(operation){
       const state=context(),source=state?.moveSource,tr=operation?.transforms?.[0];
-      if(moveDirty)moves.flatten(ctx,moveDirty.regions[0]);
+      const region=moveDirty?.regions[0];
+      const pixelId=region?.floating&&source?.ids.size===1&&state.imageDocument?.layers.find(layer=>source.ids.has(layer.id)&&layer.kind==='pixel')?.id;
+      if(region&&!pixelId)moves.flatten(ctx,region);
       if(!state?.nativeCanvas||!source||operation?.action!=='layoutLayers'||operation.transforms.length!==1||
          !isMoveSelection(source,tr)||
          baseFrame?.request.key!==state.key||baseFrame.request.size!==detailSize||frame!==baseFrame||
          drawn?.pixels!==baseFrame.pixels||patched||localInk)return;
       const window=liveMoveWindow(source.bounds,tr.offset);
       const local=!!moveDirty&&moves.readyForRepeat(source);
+      if(local&&pixelId){
+        // Keep the displayed sprite attached between gestures. Pixel layers
+        // have ink bounds in the saved frame rather than placement coordinates.
+        return {state,frame:baseFrame,local,window,pixelBounds:moves.singleBounds(state.key,pixelId)};
+      }
+      if(region&&pixelId)moves.flatten(ctx,region);
       if(window)return {state,frame:baseFrame,local,window};
       if(moveDirty)return {state,frame:baseFrame,local};
     },

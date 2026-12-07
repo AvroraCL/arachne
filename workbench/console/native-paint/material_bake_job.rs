@@ -585,7 +585,8 @@ impl Layer {
                     graph_texels.push(texels[row as usize] as i64);
                 }
                 let output = &mut graph_work[..samples.rows.len()];
-                graph.evaluate(&paint, &graph_texels, tile.side, Some(&samples.uv), output)?;
+                graph.evaluate(&paint, &graph_texels, tile.side, Some(&samples.uv),
+                    Some(&scene.atlas.positions), output)?;
                 (Some(&*output), Vec::new())
             } else {
                 (
@@ -660,6 +661,7 @@ impl Layer {
                 tile.texels,
                 tile.side,
                 mapped.as_deref(),
+                tile.surface.map(|scene| &scene.atlas.positions),
                 graph_work,
             )?;
             for fill in &self.channels {
@@ -996,6 +998,12 @@ impl Stack {
             mask_cache: RefCell::default(),
             references,
         })
+    }
+
+    fn graph_needs_positions(&self) -> bool {
+        self.graph.as_ref().is_some_and(BakeGraph::needs_positions)
+            || self.layers.iter().flatten().any(|layer|
+                layer.graph.as_ref().is_some_and(|graph| graph.needs_positions()))
     }
 
     fn projection_normals(&self) -> Option<bool> {
@@ -1399,7 +1407,7 @@ impl Stack {
                 if let Some(source) = &mut graph_source {
                     pack_bake_pixels(result, &mut source[start..start + out.len()], false);
                 }
-                graph.evaluate(result, &texels, side, None, graph_work)?;
+                graph.evaluate(result, &texels, side, None, surface.map(|scene| &scene.atlas.positions), graph_work)?;
                 pack_material_pixels(graph_work, out, true);
             } else {
                 pack_material_pixels(result, out, true);
@@ -1473,9 +1481,9 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
         None,
     )?;
     println!("material-bake");
-    let ordinary_masks = (!has_requested_surface).then(ordinary).transpose()?;
-    let triplanar = stack.projection_normals().is_some();
-    let surface_scope = triplanar
+    let surface_texture = stack.projection_normals().is_some() || stack.graph_needs_positions();
+    let ordinary_masks = (!has_requested_surface && !surface_texture).then(ordinary).transpose()?;
+    let surface_scope = surface_texture
         || decal_scope
         || stack
             .layers
@@ -1500,7 +1508,7 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
         )?;
         let side = scene.atlas.side;
         let mut pixels = stack.bake(side, Some(&scene), true)?;
-        if triplanar {
+        if surface_texture {
             extend_bake_gutter(
                 &scene.atlas,
                 &mut pixels.maps,
@@ -1573,11 +1581,11 @@ impl MaterialPreview {
             StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer },
             resources.as_deref_mut(),
         )?;
-        let triplanar = stack.projection_normals().is_some();
-        let eligible_surface = uv_guide || triplanar || geometry_layers
+        let surface_texture = stack.projection_normals().is_some() || stack.graph_needs_positions();
+        let eligible_surface = uv_guide || surface_texture || geometry_layers
             || stack.layers.iter().flatten().any(|layer| layer.mask_plan.generated());
         let scene = stack.load_scene(source, step, eligible_surface, &surface_sources, current, resources)?;
-        let gutter = if triplanar && !inspecting { 32 / step } else { 0 };
+        let gutter = if surface_texture && !inspecting { 32 / step } else { 0 };
         match live_format.as_str() {
             "legacy" => stack.write_preview::<6>(&scene, gutter, uv_guide, output),
             "pbr8" => stack.write_preview::<15>(&scene, gutter, uv_guide, output),

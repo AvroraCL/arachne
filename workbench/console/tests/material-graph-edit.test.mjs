@@ -1,8 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
+import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
+import {materialLinkKey,muteMaterialWires} from '../public/material-graph-edit.mjs';
 import {connectMaterialPorts,editMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from '../public/material-graph-edit.mjs';
 import {defaultBrushGraph,evaluateBrushGraph} from '../public/paint-library.mjs';
+
+test('muted wires retain their socket, disappear from evaluation and toggle back exactly',()=>{
+  const graph=defaultMaterialGraph();
+  graph.nodes.push(makeNode('value',0,0,'amount'));
+  const wired=connectMaterialPorts(graph,{node:'amount',port:'value'},{node:'pbr',port:'roughness'});
+  const key=materialLinkKey(wired.links.find(link=>link.from.node==='amount'));
+  const muted=muteMaterialWires(wired,[key]);
+  assert.equal(muted.links.find(link=>link.from.node==='amount').muted,true);
+  const plan=compileMaterialGraph(muted);
+  assert.equal(plan.nodes.some(n=>n.id==='amount'),false);
+  assert.equal(plan.nodes.find(n=>n.id==='pbr').inputs.roughness,undefined);
+  assert.deepEqual(muteMaterialWires(muted,[key]),wired);
+  const copy=duplicateMaterialNodes(muted,['pbr']);
+  assert.ok(copy.graph.links.some(l=>copy.selection.includes(l.to.node)&&l.from.node==='amount'&&l.muted));
+  assert.throws(()=>muteMaterialWires(wired,[materialLinkKey(wired.links.find(l=>l.to.node==='output'))]),/输出/);
+});
 
 test('brush links use the same atomic replacement and preserve the required brush output',()=>{
   const graph=defaultBrushGraph();graph.nodes.push(makeNode('value',0,0,'value'));

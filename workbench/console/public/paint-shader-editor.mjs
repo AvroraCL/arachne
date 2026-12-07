@@ -2,18 +2,28 @@ import {materialRampEditor} from './material-ramp-editor.mjs';
 import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
-import {cutMaterialWires,materialLinkKey,firstMaterialInsertion,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
+import {cutMaterialWires,muteMaterialWires,materialLinkKey,firstMaterialInsertion,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
 import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nearestNodePort,nodeViewPoint,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultPaintStackGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {createContextActions} from './area-chrome.mjs';
-import {workspaceIcons} from './workspace-icons.mjs';
+import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {readNodeClipboard,writeNodeClipboard} from './node-clipboard.mjs';
 
 const labels={...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
 const operations={add:'加',subtract:'减',multiply:'乘',divide:'除',minimum:'最小值',maximum:'最大值'};
+// Blender 5.1 node_add_menu_shader.py, restricted to nodes this graph can create.
+const wireStroke=kind=>['cut','mute','reroute-cut'].includes(kind);
+const nodeMenuGroups=[
+  ['输入',['color','uv','value','paint','brush']],['输出',['output']],['着色器',['pbr']],
+  ['颜色',['ramp','mix','combineColor','separateColor']],['纹理',['image','noise','noise3d','wave']],
+  ['实用工具',[['数学',['math']],['矢量',['mapping']]]],['布局',['reroute']]
+];
+const nodeIcons={reroute:'chain',paint:'fillLayer',color:'colorRange',value:'adjustment',uv:'grid',mapping:'transform',
+  wave:'smooth',noise:'rendered',noise3d:'rendered',image:'image',separateColor:'colorRange',combineColor:'colorRange',
+  mix:'adjustment',math:'plus',ramp:'gradient',pbr:'material',brush:'brush',output:'exportFile'};
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 // The world exposes the renderer's existing environment, whose connection is fixed.
 const worldTypes={
@@ -41,20 +51,19 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   const originCurrent=value=>JSON.stringify(currentOrigin())===JSON.stringify(value);
   let origin=null,graph=null,implicitStack=null,key='',selected=null,selection=new Set(),gesture=null,writing=false,cursor=null,sourceFields;
   const contextMenu=createContextActions('节点上下文菜单',showError);
+  const addMenu=createContextActions('添加节点',showError,'shader-node-menu');
   const toolbar=el('div','shader-toolbar'),toggle=el('button','shader-collapse','▾'),title=el('strong','shader-editor-title','着色器编辑器');
   toggle.type='button';toggle.title='折叠着色器编辑器';
-  const material=el('span','shader-material'),add=el('select'),frame=el('button','','全部显示'),actions=el('select');
+  const material=el('span','shader-material'),add=el('button','shader-add','添加'),frame=el('button','','全部显示'),actions=el('select');
   function iconButton(button,icon,label){button.type='button';button.classList.add('shader-icon-button');button.innerHTML=workspaceIcons[icon];button.setAttribute('aria-label',label);button.title=label;return button;}
   iconButton(frame,'fit','全部显示');
   const focus=iconButton(el('button'),'focus','聚焦所选节点'),maximize=iconButton(el('button'),'orthographic','最大化着色器编辑器');
   maximize.setAttribute('aria-pressed','false');
-  add.setAttribute('aria-label','添加材质节点');add.append(new Option('添加',''));
-  for(const [type,spec] of Object.entries(nodeTypes))if(type!=='output')add.append(new Option(spec.name,type));
+  add.type='button';add.setAttribute('aria-label','添加材质节点');addMenu.bindTrigger(add);
   actions.setAttribute('aria-label','节点操作');actions.append(new Option('节点',''),new Option('复制所选节点 · Shift D','duplicate'),new Option('删除所选节点 · Delete','remove'),new Option('还原涂装连接','reset'));actions.options[0].disabled=true;
   actions.options[1].dataset.shortcut='Shift D';actions.options[2].dataset.shortcut='Delete';
   frame.title='显示所有节点 · Home';
   toolbar.append(toggle,title,add,actions,material,frame,focus,maximize);
-  add.dataset.searchable='true';
   const stage=el('div','shader-stage'),world=el('div','shader-world'),wireCanvas=document.createElementNS('http://www.w3.org/2000/svg','svg');wireCanvas.classList.add('shader-wires');
   const wires=document.createElementNS(wireCanvas.namespaceURI,'g');wireCanvas.append(wires);
   stage.append(wireCanvas,world);stage.tabIndex=0;stage.setAttribute('aria-label','材质节点画布');
@@ -62,12 +71,14 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   help.title='拖动输入线头改接，放空断开 · Ctrl 拖输出换源 · 拖线时 Alt 交换 · Shift 右键划线重定向 · Ctrl 右键划线切断 · 节点拖到亮线自动插入，Alt 仅移动 · Esc / 右键取消 · Alt 点击输入断开 · Shift 多选 · Shift D 复制 · Home 全部显示';
   const zoomOut=el('button','','−'),zoomValue=el('button','','100%'),zoomIn=el('button','','＋');
   for(const [button,label] of [[zoomOut,'缩小节点画布'],[zoomValue,'节点画布缩放'],[zoomIn,'放大节点画布']]){button.type='button';button.setAttribute('aria-label',label);}
-  zoomValue.title='恢复 100%';zoom.append(zoomOut,zoomValue,zoomIn);hint.append(summary,help,zoom);
+  zoomValue.title='恢复 100%';zoom.append(zoomOut,zoomValue,zoomIn);
   const empty=el('div','shader-welcome'),emptyTitle=el('strong'),emptyHelp=el('span');empty.append(emptyTitle,emptyHelp);
   const error=el('output','shader-error');error.id=host.id==='shader-editor'?'shader-error':(host.id||crypto.randomUUID())+'-error';error.setAttribute('role','status');
+  hint.append(summary,help,error,zoom);
   const marquee=el('div','shader-marquee');marquee.hidden=true;world.append(marquee);
   const splitter=el('div','shader-splitter');splitter.tabIndex=0;splitter.setAttribute('role','separator');splitter.setAttribute('aria-label','着色器编辑器高度');splitter.setAttribute('aria-orientation','horizontal');
-  host.append(splitter,toolbar,empty,stage,hint,error);enhanceSelectMenu(add);enhanceSelectMenu(actions);
+  host.append(splitter,toolbar,empty,stage,hint);
+  enhanceSelectMenu(actions,{menuIcon:optionIcons({'':'meshObject',duplicate:'copy',remove:'trash',reset:'refresh'})});
   const imageFile=el('input');imageFile.type='file';imageFile.accept='image/png';imageFile.hidden=true;host.append(imageFile);let imageTarget=null;
   imageFile.oncancel=()=>{imageTarget=null;};
   imageFile.onchange=async()=>{
@@ -117,7 +128,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     const r=stage.getBoundingClientRect();
     return nodeViewPoint(e.clientX-r.left,e.clientY-r.top,pose);
   }
-  function showError(e){error.textContent=e?.message||e||'';error.dataset.tone=e instanceof Error?'error':'info';}
+  function showError(e){error.title=error.textContent=e?.message||e||'';error.dataset.tone=e instanceof Error?'error':'info';}
   function allowed(){const t=readTarget();return !!read()&&!busy()&&!writing&&!t?.missing&&!t?.source&&!t?.world;}
   function portCenter(node,port,direction){
     const button=world.querySelector(`[data-node="${node}"] [data-port="${port}"][data-direction="${direction}"]`);
@@ -142,6 +153,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         wireCubics.push({key,cubic});
         path.dataset.link=key;path.dataset.type=socketSpecs.get(link.from.node).outputs[link.from.port];
         path.classList.toggle('selected',selection.has(link.from.node)||selection.has(link.to.node));
+        path.classList.toggle('muted',link.muted===true);
         path.classList.toggle('cut',gesture?.cut?.has(key)||false);
         path.classList.toggle('inserting',!!gesture?.insertion&&materialLinkKey(gesture.insertion.link)===key);
         wires.append(path);
@@ -150,11 +162,11 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     for(const {a,b} of extra?(Array.isArray(extra)?extra:[extra]):[]){
       const path=wirePath(nodeWireCubic(a,b));path.classList.add('pending');wires.append(path);
     }
-    if(['cut','reroute-cut'].includes(gesture?.kind)&&gesture.points.length>1){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',gesture.points.map((p,i)=>`${i?'L':'M'}${p.x},${p.y}`).join(' '));path.classList.add('cut-stroke');wires.append(path);}
+    if(wireStroke(gesture?.kind)&&gesture.points.length>1){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',gesture.points.map((p,i)=>`${i?'L':'M'}${p.x},${p.y}`).join(' '));path.classList.add('cut-stroke');wires.append(path);}
   }
   async function commit(next,expected=origin,basePatch){
     if(!allowed())return false;
-    try{if(!originCurrent(expected))throw Error('工程修订或编辑目标已变化，请重新编辑');compileMaterialGraph(next,read().paint.assets);writing=true;controls();showError('正在保存节点材质…');const ok=await save(next,expected,basePatch);if(ok===false)throw Error(error.textContent||'节点材质未保存');writing=false;key='';sync();showError('');return true;}
+    try{if(!originCurrent(expected))throw Error('工程修订或编辑目标已变化，请重新编辑');compileMaterialGraph(next,read().paint.assets);writing=true;controls();showError('');const ok=await save(next,expected,basePatch);if(ok===false)throw Error(error.textContent||'节点材质未保存');writing=false;key='';sync();showError('');return true;}
     catch(e){showError(e);writing=false;key='';sync();draft(null,expected);return false;}
     finally{writing=false;controls();onIdle();}
   }
@@ -258,7 +270,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         const row=el('div','shader-port-row out');row.append(el('span','',portNames[port]),socket(node,port,'out',type));outputs.append(row);
       }
       if(outputs.children.length)box.append(outputs);
-      const params=el('div','shader-params'),incoming=new Map(graph.links.filter(link=>link.to.node===node.id).map(link=>[link.to.port,link.from]));
+      const params=el('div','shader-params'),incoming=new Map(graph.links.filter(link=>link.to.node===node.id&&!link.muted).map(link=>[link.to.port,link.from]));
       if(node.type==='environment'){
         params.classList.add('shader-environment-fields');sourceFields=mountEnvironment(params);
         box.append(params);world.append(box);continue;
@@ -314,7 +326,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
             input.step='any';
             input.dataset.scrubSpeed=['uvRadius','smoothing','tipAngle','roundness','scatter','grain'].includes(param)?'1':param==='rotation'?'.5':'.01';
             const limits=node.type==='brush'?brushParamRanges[param]:
-              node.type==='noise'&&param==='detail'?[0,15]:['factor','metallic','roughness','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
+              ['noise','noise3d'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
             if(limits)[input.min,input.max]=limits.map(String);
           }
         }
@@ -354,7 +366,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(disposed)return;
     const doc=read(),resource=readTarget(),next=JSON.stringify([doc?.id,doc?.revision,resource||doc?.paint.materialGraph,doc?.paint.assets]);
     if(next===key||gesture||writing){controls();return;}
-    contextMenu.close();
+    contextMenu.close();addMenu.close();if(armedWire)armWire(null);
     const previousOrigin=origin;
     key=next;target=resource;nodeTypes=target?.world?worldTypes:target?.library?libraryNodeTypes(target.library):materialNodeTypes;
     const original=doc?.source?.material;
@@ -365,7 +377,6 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     emptyTitle.textContent=target?.missing?target.library?'资源不可用':'材质不可用':'材质节点';
     emptyHelp.textContent=target?.missing?target.library?'资源已删除，请撤销删除或选择其他节点目标。':'当前物体没有可显示的材质槽。':'打开工程以编辑材质节点。';
     add.setAttribute('aria-label',target?.library==='brushes'?'添加笔刷节点':'添加材质节点');
-    add.replaceChildren(new Option('添加',''),...Object.entries(nodeTypes).filter(([type])=>type!=='output').map(([type,spec])=>new Option(spec.name,type)));syncSelectMenu(add);
     title.textContent=target?.library==='brushes'?'笔刷节点编辑器':'着色器编辑器';
     actions.options[3].textContent=target?.library?'重置节点':'还原涂装连接';
     host.dataset.resource=target?.world?'world':target?.library||'output';
@@ -384,9 +395,35 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(graph&&(frameDefault||implicitTopologyChanged))requestAnimationFrame(()=>{if(!disposed&&poseProject===view)frameNodes();});
     if(previousOrigin&&JSON.stringify(previousOrigin)!==JSON.stringify(origin))draft(null,previousOrigin);
   }
-  add.onchange=()=>{
-    const type=add.value;add.value='';syncSelectMenu(add);void addNode(type,cursor);
-  };
+  function addItems(at){
+    function items(entries){
+      return entries.flatMap(entry=>{
+        if(Array.isArray(entry)){
+          const [label,group]=entry,children=items(group);
+          return children.length?[{label,children}]:[];
+        }
+        if(!nodeTypes[entry])return [];
+        if(entry==='output')return [{label:nodeTypes.output.name,icon:nodeIcons.output,enabled:false,title:'此节点树已有唯一的输出节点'}];
+        return [{label:nodeTypes[entry].name,icon:nodeIcons[entry],keywords:entry,run:()=>addNode(entry,at)}];
+      });
+    }
+    return items(nodeMenuGroups);
+  }
+  function openAdd(event,at){
+    if(allowed()&&graph)addMenu.open(event,null,addItems(at),{search:'搜索可添加的节点'});
+  }
+  add.onclick=()=>{const rect=add.getBoundingClientRect();openAdd({clientX:rect.left,clientY:rect.bottom},cursor);};
+  function canvasAnchor(){
+    const rect=stage.getBoundingClientRect();
+    return cursor?{clientX:rect.x+pose.x+cursor.x*pose.scale,clientY:rect.y+pose.y+cursor.y*pose.scale}:
+      {clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2};
+  }
+  function findNode(event){
+    contextMenu.open(event,'查找节点',graph.nodes.map(node=>({
+      label:nodeTypes[node.type].name,keywords:node.id,icon:nodeIcons[node.type],
+      run:()=>{select([node.id]);reveal([node.id]);stage.focus();}
+    })),{search:'搜索画布中的节点',focusSearch:true});
+  }
   async function addNode(type,at){
     if(!type||!allowed())return;
     try{
@@ -503,7 +540,14 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     sync();
   }
-  let suppressContextUntil=0;
+  let suppressContextUntil=0,armedWire=null;
+  const navigationHint=help.textContent;
+  function armWire(kind){
+    armedWire=kind;
+    stage.toggleAttribute('data-cutting',!!kind);
+    help.textContent=kind?(kind==='mute'?'屏蔽或恢复连接':'切断连接')+' · 左键拖过连线，Esc 取消':navigationHint;
+    if(kind)stage.focus();
+  }
   stage.addEventListener('contextmenu',e=>{
     if(gesture&&['link','reverse-link','output-link','node'].includes(gesture.kind)){
       if(!e.ctrlKey)cancelGesture();
@@ -522,19 +566,27 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         {label:'删除所选节点',shortcut:'Delete',enabled:canRemove(),run:removeSelection},null);
       items.push({label:'聚焦所选节点',icon:'focus',run:()=>frameNodes(selection)});
     }else if(allowed()){
-      items.push({label:'添加节点',icon:'add',run:()=>contextMenu.open(e,'添加节点',
-        Object.entries(nodeTypes).filter(([type])=>type!=='output').map(([type,spec])=>({label:spec.name,run:()=>addNode(type,at)})))},
-        {label:'粘贴节点',run:()=>pasteSelection(at)},null);
+      items.push({label:'添加',icon:'plus',shortcut:'Shift A',children:addItems(at),search:'搜索可添加的节点'},
+        {label:'粘贴',icon:'paste',shortcut:'Ctrl V',run:()=>pasteSelection(at)},null);
+    }
+    if(!node){
+      items.push({label:'查找…',icon:'search',shortcut:'Ctrl F',run:()=>findNode(e)});
+      if(allowed())items.push(null,
+        {label:'切断连接',icon:'cut',shortcut:'Ctrl 拖动右键',run:()=>armWire('cut')},
+        {label:'屏蔽连接',icon:'chain',shortcut:'Ctrl Alt 拖动右键',run:()=>armWire('mute')});
     }
     items.push({label:'全部显示',icon:'fit',shortcut:'Home',run:()=>frameNodes()});
-    contextMenu.open(e,node?(selection.size>1?'已选 '+selection.size+' 个节点':node.getAttribute('aria-label')):'节点画布',items);
+    contextMenu.open(e,node?(selection.size>1?'已选 '+selection.size+' 个节点':node.getAttribute('aria-label')):'节点',items);
   });
   // A second mouse button does not emit pointerdown while LMB is held.
-  stage.addEventListener('mousedown',e=>{if(e.button===2&&gesture&&!['cut','reroute-cut'].includes(gesture.kind)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();}},true);
+  stage.addEventListener('mousedown',e=>{if(e.button===2&&gesture&&!wireStroke(gesture.kind)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();}},true);
   stage.addEventListener('pointerdown',e=>{
     if(e.button===2&&gesture){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();return;}
-    if(e.button===2&&(e.ctrlKey||e.shiftKey)&&!e.altKey&&graph&&!gesture&&allowed()&&!e.target.closest('.shader-node')){
-      suppressContextUntil=performance.now()+500;gesture={kind:e.ctrlKey?'cut':'reroute-cut',pointer:e.pointerId,points:[point(e)],curves:cutCurves(),cut:new Set(),crossings:[]};
+    if(e.button===2&&armedWire){armWire(null);suppressContextUntil=performance.now()+500;e.preventDefault();return;}
+    const kind=e.button===0?armedWire:e.button!==2?null:e.ctrlKey?(e.altKey?'mute':'cut'):e.shiftKey&&!e.altKey?'reroute-cut':null;
+    if(kind&&graph&&!gesture&&allowed()&&(armedWire||!e.target.closest('.shader-node'))){
+      if(armedWire)armWire(null);
+      suppressContextUntil=performance.now()+500;gesture={kind,button:e.button,pointer:e.pointerId,points:[point(e)],curves:cutCurves(),cut:new Set(),crossings:[]};
       stage.dataset.cutting='';e.preventDefault();e.stopPropagation();stage.focus();stage.setPointerCapture(e.pointerId);return;
     }
     if(e.button===1&&graph&&!gesture)startPan(e);
@@ -590,14 +642,14 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       const {rect:[left,top,width,height],indices}=marqueeNodeView(gesture.boxes,gesture.start,cursor);
       marquee.hidden=false;Object.assign(marquee.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'});
       select(new Set([...gesture.initial,...indices.map(index=>gesture.boxes[index].id)]));
-    }else if(['cut','reroute-cut'].includes(gesture.kind))moveCut(gesture,cursor);
+    }else if(wireStroke(gesture.kind))moveCut(gesture,cursor);
     else {gesture.moved||=Math.hypot(e.clientX-gesture.start.x,e.clientY-gesture.start.y)>3;if(gesture.moved)previewLink(gesture,e);}
   };
   stage.onpointerup=e=>{
     if(!gesture||gesture.pointer!==e.pointerId)return;
     if(gesture.kind==='pan'){finishPan();return;}
-    if(['cut','reroute-cut'].includes(gesture.kind)&&e.button!==2||['link','reverse-link','output-link'].includes(gesture.kind)&&e.button!==0)return;
-    if(['cut','reroute-cut'].includes(gesture.kind))moveCut(gesture,point(e));
+    if(wireStroke(gesture.kind)&&e.button!==gesture.button||['link','reverse-link','output-link'].includes(gesture.kind)&&e.button!==0)return;
+    if(wireStroke(gesture.kind))moveCut(gesture,point(e));
     const g=gesture;gesture=null;marquee.hidden=true;
     g.curves?.dispose();
     stage.removeAttribute('data-cutting');
@@ -611,9 +663,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       if(!g.moved&&Math.hypot(e.clientX-g.start.x,e.clientY-g.start.y)<=3){lines();return;}
       const target=linkTarget(e);
       try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets));}catch(error){showError(error);lines();}
-    }else if(['cut','reroute-cut'].includes(g.kind)){
+    }else if(wireStroke(g.kind)){
       suppressContextUntil=performance.now()+500;
-      try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):cutMaterialWires(graph,g.cut,read().paint.assets));}catch(error){showError(error);lines();}
+      try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):(g.kind==='mute'?muteMaterialWires:cutMaterialWires)(graph,g.cut,read().paint.assets));}catch(error){showError(error);lines();}
     }else if(g.kind==='marquee'&&Math.hypot(cursor.x-g.start.x,cursor.y-g.start.y)<3)select(g.initial);
   };
   stage.onpointercancel=e=>{if(gesture?.pointer===e.pointerId)cancelGesture();};
@@ -623,19 +675,21 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     const k=e.key.toLowerCase(),modifier=e.metaKey||e.ctrlKey;
     if(gesture&&k!=='escape'){if(modifier&&k==='z'){cancelGesture();return;}e.preventDefault();e.stopPropagation();return;}
     if(k===' '){space=true;e.preventDefault();}
-    if(k==='escape'){cancelGesture();key='';sync();draft(null);e.preventDefault();}
+    if(k==='escape'){if(armedWire)armWire(null);cancelGesture();key='';sync();draft(null);e.preventDefault();}
     if(k==='delete'||k==='backspace'){removeSelection();e.preventDefault();}
     if(k==='home'){frame.click();e.preventDefault();}
     if(modifier&&!e.shiftKey&&['a','c','v','x'].includes(k)){
       editCommand({a:'selectAll',c:'copy',v:'paste',x:'cut'}[k]);e.preventDefault();
     }
     if(e.shiftKey&&!modifier&&k==='d'){void cloneSelection();e.preventDefault();}
-    if(e.shiftKey&&!modifier&&k==='a'){add.closest('.custom-select').querySelector('button').click();e.preventDefault();}
+    if(e.shiftKey&&!modifier&&k==='a'){openAdd(canvasAnchor(),cursor);e.preventDefault();}
+    if(graph&&modifier&&!e.shiftKey&&k==='f'){findNode(canvasAnchor());e.preventDefault();}
     if(e.defaultPrevented||!modifier)e.stopPropagation();
   };
   stage.onkeyup=e=>{if(e.key===' ')space=false;};
   stage.onblur=()=>{space=false;};
-  window.addEventListener('blur',()=>{space=false;cancelGesture();},{signal});
+  stage.addEventListener('blur',()=>{if(armedWire)armWire(null);});
+  window.addEventListener('blur',()=>{space=false;if(armedWire)armWire(null);cancelGesture();},{signal});
   window.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&gesture?.kind==='pan'){e.preventDefault();e.stopPropagation();cancelGesture();}
   },{capture:true,signal});
@@ -658,5 +712,5 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(target===undefined)return;e.preventDefault();e.stopPropagation();resizeHeight(target);rememberHeight();
   };
   const observer=new ResizeObserver(()=>lines());observer.observe(stage);
-  return {sync,editCommand,frameAll:()=>frameNodes(),getViewState:()=>({pose:{...pose},collapsed}),dispose(){contextMenu.dispose();rememberPose();cancelGesture();cancelResize();sourceFields?.dispose?.();disposed=true;lifecycle.abort();clearTimeout(poseTimer);observer.disconnect();host.replaceChildren();},isEditing:()=>!!gesture||writing};
+  return {sync,editCommand,frameAll:()=>frameNodes(),getViewState:()=>({pose:{...pose},collapsed}),dispose(){contextMenu.dispose();addMenu.dispose();rememberPose();cancelGesture();cancelResize();sourceFields?.dispose?.();disposed=true;lifecycle.abort();clearTimeout(poseTimer);observer.disconnect();host.replaceChildren();},isEditing:()=>!!gesture||writing};
 }

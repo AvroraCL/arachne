@@ -1155,7 +1155,8 @@ async function verifyMultiMaterialPick(){
     assert.equal(baseEdited.paint.textureSets['遮挡材料'].materialGraph,undefined);
     const localGraph=page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
     await shader.getByRole('button',{name:'添加材质节点',exact:true}).click();
-    await page.getByRole('option',{name:'数值',exact:true}).click();
+    await page.getByRole('menuitem',{name:'输入',exact:true}).hover();
+    await page.getByRole('menuitem',{name:'数值',exact:true}).click();
     assert.ok((await localGraph).ok());
     const withGraph=await api('/api/projects/'+doc.id);
     assert.equal(withGraph.paint.materialGraph,undefined);
@@ -2267,6 +2268,148 @@ try{
       throw error;
     }
     await assert.rejects(fs.stat(marker),{code:'ENOENT'});
+  }else if(process.argv.includes('--orthographic-grid-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const page=await browser.newPage();
+    await page.goto(origin+'/paint.html');
+    const {verifyOrthographicGrid}=await import('./orthographic-grid.mjs');
+    await verifyOrthographicGrid(page);
+  }else if(process.argv.includes('--view-pie-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube'});
+    await page.goto(origin+'/paint.html?project='+project.id);
+    const view=page.locator('.editor-viewport[data-state=ready]').first();await view.waitFor();
+    const rect=await view.boundingBox(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+    const pie=page.getByRole('menu',{name:'视角轮盘'});
+    await page.mouse.move(x,y);await page.keyboard.press('Backquote');await pie.waitFor();
+    assert.equal(await pie.getByRole('menuitem').count(),8);
+    const cameraItem=pie.getByRole('menuitem',{name:'相机视图'}),hint=pie.getByRole('status');
+    assert.ok(await cameraItem.isDisabled());
+    await cameraItem.hover();await hint.getByText('场景中没有相机',{exact:true}).waitFor();
+    assert.equal(await cameraItem.getAttribute('title'),null);
+    await pie.getByRole('menuitem',{name:'聚焦所选'}).hover();await hint.getByText('请先选择物体',{exact:true}).waitFor();
+    await page.mouse.move(x,y);await hint.getByText('单击选择 · Esc 取消',{exact:true}).waitFor();
+    await pie.getByRole('menuitem',{name:'顶视图'}).click();
+    await until(async()=>await view.getAttribute('data-camera-view')==='top');
+    let currentLabel='顶视图';
+    for(const [label,direction] of [['底视图','bottom'],['前视图','front'],['后视图','back'],['右视图','side']]){
+      await page.mouse.move(x,y);await page.keyboard.press('Backquote');
+      await pie.getByText('当前：'+currentLabel+' · 正交',{exact:true}).waitFor();
+      const current=pie.locator('[aria-current="true"]'),target=pie.getByRole('menuitem',{name:label});
+      await target.hover();assert.equal(await current.getAttribute('aria-label'),currentLabel);
+      await hint.getByText('确认 · '+label,{exact:true}).waitFor();
+      await until(async()=>await target.evaluate(el=>getComputedStyle(el).backgroundColor)!==await current.evaluate(el=>getComputedStyle(el).backgroundColor));
+      await target.click();
+      await until(async()=>await view.getAttribute('data-camera-view')===direction);
+      currentLabel=label;
+    }
+    await page.mouse.move(x,y);await page.keyboard.down('Backquote');
+    await pie.waitFor();await page.mouse.move(x-60,y);await page.keyboard.up('Backquote');
+    await until(async()=>await view.getAttribute('data-camera-view')==='left');
+    await page.mouse.move(x,y);
+    await view.locator('canvas').first().dispatchEvent('keydown',{key:'·',code:'Unidentified'});
+    await pie.dispatchEvent('keyup',{key:'·',code:'Unidentified'});await pie.waitFor();
+    await page.keyboard.press('Escape');await pie.waitFor({state:'hidden'});
+    assert.equal(await view.getAttribute('data-camera-view'),'left');
+    await page.keyboard.press('NumpadDecimal');assert.equal(await pie.count(),0);
+    const search=page.getByRole('searchbox',{name:'搜索物体'});await search.click();
+    await page.mouse.move(x+1,y);await search.press('Backquote');assert.equal(await pie.count(),0);
+    const route='/api/projects/'+project.id;
+    await api(route+'/paint/commands',{revision:(await api(route)).revision,operations:[{op:'renderCamera',
+      camera:{projection:'perspective',eye:[3,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4}}]});
+    await page.reload();await view.waitFor();await page.mouse.move(x,y);await page.keyboard.press('Backquote');
+    await cameraItem.click();
+    await page.mouse.move(x,y);await page.keyboard.press('Backquote');
+    await pie.getByText('当前：相机视图',{exact:true}).waitFor();
+    const leaveCamera=pie.getByRole('menuitem',{name:'退出相机视图'});
+    assert.equal(await leaveCamera.getAttribute('aria-current'),'true');await leaveCamera.click();
+    console.log('PASS 视角轮盘八方向、轻点、按住滑选、中文间隔号、取消与输入隔离');
+  }else if(process.argv.includes('--file-browser-only')){
+    const folder=path.join(data,'模型目录'),sub=path.join(folder,'零件');
+    await fs.mkdir(sub,{recursive:true});
+    await fs.writeFile(path.join(sub,'试件.glb'),sampleModel().bytes);
+    await fs.writeFile(path.join(sub,'损坏.glb'),'bad');
+    await fs.writeFile(path.join(sub,'非模型.txt'),'');
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const page=await browser.newPage({viewport:{width:1280,height:800}});
+    const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube'});
+    await page.goto(origin+'/paint.html?project='+project.id);
+    await page.locator('.editor-viewport[data-state=ready]').first().waitFor();
+    for(const [label,format] of [['glTF','glTF'],['OBJ','OBJ'],['SVG 轮廓','SVG'],['GLB','GLB']]){
+      await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
+      await page.locator('#file-import-trigger').press('ArrowRight');
+      const item=page.getByRole('menuitem',{name:label,exact:true});
+      const clipped=await item.evaluate(button=>[button,...button.querySelectorAll('span')].some(el=>el.clientWidth>0&&el.scrollWidth>el.clientWidth+1));
+      assert.equal(clipped,false,label+' 菜单文字被截断');
+      await item.press('Enter');
+      const opened=page.getByRole('dialog',{name:'导入模型 · '+format,exact:true});
+      await opened.waitFor();
+      if(format!=='GLB')await opened.getByRole('button',{name:'取消',exact:true}).click();
+    }
+    const dialog=page.getByRole('dialog',{name:'导入模型 · GLB'}),files=dialog.locator('.model-browser-entries');
+    const submit=dialog.getByRole('button',{name:'导入 GLB',exact:true});
+    assert.ok(await submit.isDisabled());
+    await dialog.locator('input[webkitdirectory]').setInputFiles(folder);
+    const directory=files.getByRole('button',{name:'零件'});
+    await directory.click();
+    assert.equal(await directory.getAttribute('aria-pressed'),'true');
+    const address=dialog.getByRole('textbox',{name:'目录路径'});
+    assert.equal(await address.inputValue(),'/模型目录');
+    await directory.dblclick();
+    await dialog.getByRole('button',{name:'列表视图'}).click();
+    assert.equal(await files.getByRole('button',{name:'非模型.txt'}).count(),0);
+    const search=dialog.getByRole('searchbox');
+    await address.press('Control+f');assert.ok(await search.evaluate(el=>document.activeElement===el));
+    await search.fill('试*.GLB');assert.equal(await files.getByRole('button').allTextContents().then(names=>names.join()),'试件.glb');
+    await search.fill('无匹配');await dialog.getByText('没有匹配的文件或文件夹').waitFor();await search.fill('');
+    await search.press('Alt+ArrowUp');await directory.waitFor();
+    await directory.press('Alt+ArrowLeft');
+    const broken=files.getByRole('button',{name:'损坏.glb'});
+    await broken.dblclick();await dialog.getByText('请选择有效的 GLB 2.0 模型').waitFor();
+    assert.ok(await submit.isDisabled());
+    await broken.press('Control+l');assert.ok(await address.evaluate(el=>document.activeElement===el));
+    await address.fill('/模型目录/找不到');await address.press('Enter');
+    await until(async()=>await address.getAttribute('aria-invalid')==='true');await address.press('Escape');
+    assert.equal(await address.inputValue(),'/模型目录/零件');
+    await address.fill('..');await address.press('Enter');await directory.waitFor();
+    await address.fill('/模型目录/零件');await address.press('Enter');
+    const model=files.getByRole('button',{name:'试件.glb'});
+    await model.click();await until(()=>submit.isEnabled());
+    assert.equal(await dialog.locator('#new-paint-name').inputValue(),'试件');
+    await model.dblclick();await dialog.waitFor({state:'hidden',timeout:90000});
+    const imported=await api('/api/projects/'+new URL(page.url()).searchParams.get('project'));
+    assert.notEqual(imported.id,project.id);assert.equal(imported.name,'试件');
+    console.log('PASS 模型导入窗口、目录导航、格式过滤、搜索和 GLB 工程创建');
+    // Chromium's origin-private filesystem supplies real directory handles without an OS chooser.
+    await page.addInitScript(()=>{
+      window.showDirectoryPicker=async()=>{
+        const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('轮廓素材',{create:true});
+        const shape=await dir.getFileHandle('轮廓.svg',{create:true}),out=await shape.createWritable();
+        await out.write('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="20" fill="#6688aa"/></svg>');await out.close();
+        return dir;
+      };
+    });
+    const openSvg=async()=>{
+      await page.reload();await page.locator('.editor-viewport[data-state=ready]').first().waitFor();
+      await page.locator('.paint-menu summary').getByText('文件',{exact:true}).click();
+      await page.locator('#file-import-trigger').press('ArrowRight');
+      await page.locator('#import-model-svg').press('Enter');
+    };
+    await openSvg();
+    const svg=page.getByRole('dialog',{name:'导入模型 · SVG'});
+    await svg.getByRole('button',{name:'打开文件夹',exact:true}).click();
+    await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).waitFor();
+    await svg.getByRole('button',{name:'切换当前目录书签'}).click();
+    const bookmark=svg.locator('.model-browser-side section').filter({hasText:'书签'}).getByRole('button',{name:'轮廓素材'});
+    await bookmark.waitFor();await svg.getByRole('button',{name:'取消'}).click();
+    await openSvg();await bookmark.click();
+    await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).click();
+    await svg.getByLabel('轮廓试装预览').waitFor();
+    await svg.locator('.model-browser-entries').getByRole('button',{name:'轮廓.svg'}).press('Enter');
+    await svg.waitFor({state:'hidden',timeout:90000});
+    assert.equal((await api('/api/projects/'+new URL(page.url()).searchParams.get('project'))).name,'轮廓');
+    console.log('PASS 目录句柄、书签跨刷新、SVG 轮廓预览与导入');
   }else if(process.argv.includes('--model-update-only'))await verifyModelUpdate();
   else if(process.argv.includes('--obj-sidecars-only')){
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});

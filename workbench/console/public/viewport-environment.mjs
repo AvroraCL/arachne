@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
-import {sceneOptions} from './scene-options.mjs';
-import {createInfiniteGround, createInfiniteGrid} from './viewport-ground.mjs';
+import {sceneOptions,SCENE_DEFAULTS} from './scene-options.mjs';
+import {createInfiniteGround, createInfiniteGrid, createWorldAxes} from './viewport-ground.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
-export function createViewportEnvironment({renderer, scene, host, bounds, request}) {
+export function createViewportEnvironment({renderer, scene, host, bounds, request, getTarget}) {
   let settings = sceneOptions();
   const lights = scene.children.filter(object => object.isDirectionalLight);
   const ambient = scene.children.find(object => object.isHemisphereLight);
@@ -22,8 +22,10 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
   scene.environment = reflections.texture;
 
   const floor = createInfiniteGround();
-  const grid = createInfiniteGrid();
-  scene.add(floor, grid);
+  const grid = createInfiniteGrid(getTarget);
+  const axes = createWorldAxes(getTarget);
+  const wireBackground=new THREE.Color('#3f3f3f');
+  scene.add(floor, grid, axes);
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   function sync() {
@@ -44,6 +46,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     const model = plan.model;
     floor.visible = current.ground && !!model;
     grid.visible = current.grid && !!model;
+    axes.visible = current.grid;
     if (!model) { request(); return; }
     const {center,radius,shadowExtent,shadowNear,shadowFar,shadowNormalBias} = model;
     lights.forEach((light, index) => {
@@ -65,7 +68,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     floor.userData.height = model.floor;
     floor.material.color.set(current.groundColor);
     floor.material.roughness = current.groundRoughness;
-    grid.userData.height = model.grid;
+    grid.userData.height = current.ground ? model.grid : 0;
     grid.userData.step = model.gridStep;
     grid.userData.radius = radius;
     grid.userData.center = center;
@@ -76,16 +79,29 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     set(raw) { settings = sceneOptions(raw); sync(); },
     sync,
     get: () => settings,
+    drawWireframe(through,draw){
+      const depthTest=grid.material.depthTest,background=scene.background,floorVisible=floor.visible;
+      if(settings.background===SCENE_DEFAULTS.background&&settings.backgroundColor===SCENE_DEFAULTS.backgroundColor&&settings.backgroundTop===SCENE_DEFAULTS.backgroundTop)
+        scene.background=wireBackground;
+      grid.userData.wireframe=true;
+      floor.visible=false;
+      if(through)grid.material.depthTest=axes.material.depthTest=false;
+      try{return draw();}finally{
+        grid.material.depthTest=axes.material.depthTest=depthTest;grid.userData.wireframe=false;
+        scene.background=background;floor.visible=floorVisible;
+      }
+    },
     drawRenderOverlays(action) {
       const floorVisible=floor.visible,shadows=renderer.shadowMap.enabled,gridOrder=grid.renderOrder;
+      const axesOrder=axes.renderOrder;
       floor.visible=false;grid.userData.overRender=true;renderer.shadowMap.enabled=false;
       // The traced image is already on the canvas; let the depth pass precede the grid.
-      grid.renderOrder=2;
+      grid.renderOrder=2;axes.renderOrder=3;
       try{return action();}
-      finally{floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;renderer.shadowMap.enabled=shadows;}
+      finally{floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;axes.renderOrder=axesOrder;renderer.shadowMap.enabled=shadows;}
     },
     dispose() {
-      for (const object of [floor, grid]) {
+      for (const object of [floor, grid, axes]) {
         scene.remove(object);
         object.geometry.dispose();
         object.material.dispose();

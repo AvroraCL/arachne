@@ -216,6 +216,28 @@ try{
     await show('modeling');
     const model=page.locator('.editor-area[data-editor=viewport]').first();
     const header=model.locator(':scope > .area-header');
+    const missing=await page.locator('.app-menus .paint-menu-content :is(button,a)').evaluateAll(rows=>
+      rows.filter(row=>!row.querySelector(':scope > svg.chrome-icon')).map(row=>row.id));
+    assert.deepEqual(missing,[],'Every top-level command and import format has artwork');
+    for(const name of ['添加','物体','交互模式','变换枢轴']){
+      await trigger(header,name).click();
+      const rows=page.locator('.scene-context-menu:popover-open [role=menuitem],.custom-select-menu [role=option]');
+      const icons=await rows.evaluateAll(rows=>rows.map(row=>{
+        const icon=row.querySelector('svg.chrome-icon');
+        return icon?.getBoundingClientRect().width===16&&icon.getAttribute('aria-hidden')==='true'?icon.innerHTML:null;
+      }));
+      assert.ok(icons.length>0&&icons.every(Boolean),name+' has a visible icon on every item, including disabled commands');
+      if(name==='添加')assert.equal(new Set(icons.slice(0,4)).size,4,'the four primitives have distinct silhouettes');
+      await trigger(header,name).click();
+      assert.equal(await rows.count(),0,name+' collapses on the second click');
+      await trigger(header,name).click();
+      assert.ok(await rows.count(),name+' opens again on the third click');
+      await page.keyboard.press('Escape');
+    }
+    await trigger(header,'添加').click();await trigger(header,'物体').click();
+    assert.equal(await trigger(header,'添加').getAttribute('aria-expanded'),'false');
+    assert.equal(await trigger(header,'物体').getAttribute('aria-expanded'),'true');
+    await trigger(header,'物体').click();
     await page.mouse.move(0,0);
     const surface=button=>button.evaluate(el=>{
       const style=getComputedStyle(el);
@@ -226,9 +248,15 @@ try{
     const idle=await plain();assert.equal(idle[0],'rgba(0, 0, 0, 0)');
     await more.hover();assert.deepEqual(await plain(),idle);
     await more.click();assert.ok(await more.evaluate(el=>el.parentElement.open));assert.deepEqual(await plain(),idle);
-    await more.click();assert.equal(await more.evaluate(el=>el.parentElement.open),false);
     await more.click();
-    await page.keyboard.press('Escape');
+    assert.equal(await more.evaluate(el=>el.parentElement.open),false,'area menu collapses on the second click');
+    const file=page.locator('.app-menus summary').filter({hasText:'文件'}),importer=page.locator('#file-import-trigger');
+    await file.click();await importer.click();assert.equal(await importer.getAttribute('aria-expanded'),'true');
+    await importer.click();assert.equal(await importer.getAttribute('aria-expanded'),'false');
+    assert.equal(await file.evaluate(el=>el.parentElement.open),true,'closing the import submenu preserves the File menu');
+    await file.hover();await importer.hover();await page.locator('#file-import-options').waitFor();
+    await importer.click();assert.equal(await importer.getAttribute('aria-expanded'),'false','click also closes a hover-opened submenu');
+    await file.click();
     const outline=page.getByRole('searchbox',{name:'搜索物体',exact:true}),properties=page.getByRole('searchbox',{name:'搜索当前属性',exact:true});
     const left=input=>input.evaluate(el=>el.closest('.editor-search-field').getBoundingClientRect().left);
     assert.ok(Math.abs(await left(outline)-await left(properties))<2,'sidebar searches share a leading edge');

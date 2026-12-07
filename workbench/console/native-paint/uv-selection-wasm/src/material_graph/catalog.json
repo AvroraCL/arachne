@@ -29,6 +29,7 @@
     "mapping": {"name":"映射","inputs":{"uv":"vector"},"outputs":{"uv":"vector"},"defaults":{"x":0,"y":0,"scale":1,"rotation":0}},
     "wave": {"name":"波纹纹理","inputs":{"uv":"vector","scale":"scalar","phase":"scalar"},"outputs":{"value":"scalar","color":"color"},"defaults":{"pattern":"bands-x","profile":"sine","scale":5,"phase":0}},
     "noise": {"name":"噪声纹理","inputs":{"uv":"vector","scale":"scalar"},"outputs":{"value":"scalar"},"defaults":{"scale":5,"detail":2,"roughness":0.5}},
+    "noise3d": {"name":"三维噪声纹理（模型坐标）","inputs":{"scale":"scalar"},"outputs":{"value":"scalar"},"defaults":{"scale":5,"detail":2,"roughness":0.5}},
     "image": {"name":"图像纹理","inputs":{"uv":"vector"},"outputs":{"color":"color","alpha":"scalar","value":"scalar"},"defaults":{"asset":"","colorSpace":"srgb"}},
     "separateColor": {"name":"分离 RGB","inputs":{"color":"color"},"outputs":{"red":"scalar","green":"scalar","blue":"scalar"},"defaults":{"color":"#000000"}},
     "combineColor": {"name":"合并 RGB","inputs":{"red":"scalar","green":"scalar","blue":"scalar"},"outputs":{"color":"color"},"defaults":{"red":0,"green":0,"blue":0}},

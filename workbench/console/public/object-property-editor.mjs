@@ -1,5 +1,5 @@
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
-import {workspaceIcons} from './workspace-icons.mjs';
+import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
@@ -149,7 +149,9 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
   function reset(){for(const input of fields){input.value=tool.value==='scale'?'1':'0';input.dispatchEvent(new Event('range-ui'));}}
   tool.addEventListener('change',()=>{reset();onChange();});space.addEventListener('change',onChange);reset();
   const apply=el('button','','应用变换'),hint=el('p','object-property-hint','输入相对变换；修改会保存到工程。'),message=el('output','editor-message');
-  apply.type='submit';body.append(apply,hint,message);root.append(info,transform);host.append(root);enhanceSelectMenu(tool);enhanceSelectMenu(space);
+  apply.type='submit';body.append(apply,hint,message);root.append(info,transform);host.append(root);
+  enhanceSelectMenu(tool,{menuIcon:optionIcons({translate:'move',rotate:'rotate',scale:'scale'})});
+  enhanceSelectMenu(space,{menuIcon:optionIcons({global:'world',local:'axes'})});
   const surface=el('details','render-settings-section'),surfaceBody=el('div','render-settings-body');
   const surfaceTitle=el('summary','','表面材质');
   surface.open=true;surface.append(surfaceTitle,surfaceBody);root.insertBefore(surface,transform);

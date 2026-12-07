@@ -57,7 +57,7 @@ import {drawingToolKey,loadPreferences,applyAppearance} from './paint-preference
 import {setupPaintSettings} from './paint-settings.mjs';
 import {enhanceSelectMenu,setSelectValue,syncSelectMenu} from './paint-select.mjs';
 import {scrubNumber} from './studio-fields.mjs';
-import {decorateWorkspaceButtons,workspaceIcons} from './workspace-icons.mjs';
+import {channelMenuIcon,decorateWorkspaceButtons,workspaceIcons} from './workspace-icons.mjs';
 import {layerParent,layerChildren,layerIsVisible,layerLockOwner,materialLayerRows,paintAnchorSources,hasMaterialMask as hasLayerMask} from './paint-layer-tree.mjs';
 import {libraryFill,materialDragType} from './smart-material-placement.mjs';
 import {createMaterialLayerDrag,materialLayerDrop} from './material-layer-drag.mjs';
@@ -1698,13 +1698,13 @@ function renderPaintBackups(){
   const latest=backups.find(job=>job.status==='completed'&&job.archiveUrl);
   const start=$('create-paint-backup'),download=$('download-paint-backup'),log=$('paint-backup-log');
   start.disabled=!!active;
-  start.textContent=active?'正在生成副本…':'生成工程副本';
+  start.querySelector('span').textContent=active?'正在生成副本…':'生成工程副本';
   download.hidden=!latest;
   if(latest){
     const safeName=doc.name.replace(/[\\/:*?"<>|]+/g,'-');
     download.href=latest.archiveUrl;
     download.download=safeName+'-r'+latest.revision+'.zip';
-    download.textContent='下载工程副本 · r'+latest.revision;
+    download.querySelector('span').textContent='下载工程副本 · r'+latest.revision;
     download.title=latest.portable?'含原模型、图层和素材，可在另一台电脑恢复':'恢复时需要本机原登记模型';
   }
   const failed=backups[0]&&['failed','cancelled','interrupted'].includes(backups[0].status)?backups[0]:null;
@@ -1819,6 +1819,9 @@ function deliveryLink(text,url){
   const node=link(text,url);node.target='_blank';return node;
 }
 const cliNotice=$('cli-material-notice'),cliText=cliNotice.querySelector('output'),cliLocate=cliNotice.querySelector('[data-locate]');
+const workbenchStatus=$('status');
+new MutationObserver(()=>{workbenchStatus.title=workbenchStatus.textContent;})
+  .observe(workbenchStatus,{childList:true,characterData:true,subtree:true});
 let cliEvents=null,cliReceipt=null,observedReceipt=null;
 function clearCliReceipt(){
   cliReceipt=observedReceipt=null;cliNotice.hidden=true;cliNotice.querySelector('details').open=false;
@@ -1836,7 +1839,7 @@ function syncCliReceipt(){
 }
 function showCliChange(receipt,phase){
   const values=receipt.changes.map(({field,before,after})=>(names[field.split('.')[1]]??field)+' '+before+' → '+after);
-  cliText.textContent=['CLI 已修改 '+receipt.slot+' / '+receipt.layer,values.join('，'),phase].filter(Boolean).join(' · ');
+  cliText.title=cliText.textContent=['CLI 已修改 '+receipt.slot+' / '+receipt.layer,values.join('，'),phase].filter(Boolean).join(' · ');
 }
 function watchCliEdits(){
   cliEvents?.close();const events=cliEvents=new EventSource(route()+'/material-events?since='+doc.revision);
@@ -3382,6 +3385,7 @@ decorateWorkspaceButtons(document,{
   '#uv-locate':'focus','#uv-pin-clear':'close','#toggle-layer-search':'search'
 });
 document.querySelector('.canvas-document-icon').innerHTML=workspaceIcons.image;
+for(const id of ['channel','layer-channel'])enhanceSelectMenu($(id),{menuIcon:channelMenuIcon});
 document.querySelectorAll('select').forEach(enhanceSelectMenu);
 
 areaSystem=setupPaintAreas({read:()=>doc,initial:workArea,restoreActive:preferences.startupArea==='last',legacyCameraProject:restoreWorkbenchSession().projectId,desktopWorkspace,run,api,pngData,importAsset,importProjectMaps,busy:()=>busy,

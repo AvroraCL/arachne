@@ -103,7 +103,7 @@ impl Layer {
             && !self.detached_mask
             && !self.styled
             && !self.warped
-            && matches!(self.kind.as_str(), "shape" | "image")
+            && matches!(self.kind.as_str(), "shape" | "image" | "pixel")
     }
 }
 
@@ -211,7 +211,20 @@ impl Request {
         if !layer.eligible() {
             return None;
         }
-        let bounds = pixel_bounds(layer.bounds?);
+        let bounds = if layer.kind == "pixel" {
+            // With only this layer visible, the saved frame already contains
+            // its isolated ink. The alpha scan finds the exact sprite even
+            // after raster imports, erasing or earlier transformations.
+            if ids.len() != 1
+                || self.layers.iter().any(|other| other.shown && other.id != layer.id)
+                || frame != [0, 0, SIDE, SIDE]
+            {
+                return None;
+            }
+            frame
+        } else {
+            pixel_bounds(layer.bounds?)
+        };
         if bounds[0] < frame[0]
             || bounds[1] < frame[1]
             || bounds[2] > frame[2]

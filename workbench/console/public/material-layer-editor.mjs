@@ -1,7 +1,7 @@
 import {headerControls} from './area-chrome.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {layerLockOwner,layerParent,materialLayerRows} from './paint-layer-tree.mjs';
-import {workspaceIcons} from './workspace-icons.mjs';
+import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 
 function element(tag,className,text){
@@ -37,7 +37,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   tools.append(search,add);
   host.append(body,status);
   headerControls(ctx,tools);
-  enhanceSelectMenu(add);
+  enhanceSelectMenu(add,{menuIcon:optionIcons({paint:'brush',fill:'fillLayer',group:'folder'})});
 
   const collapsedByProject=new Map(Object.entries(state.collapsedByProject||{}).slice(-12)
     .filter(([,ids])=>Array.isArray(ids)).map(([id,ids])=>[id,new Set(ids)]));

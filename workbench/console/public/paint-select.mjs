@@ -33,7 +33,7 @@ function openMenu(select,wrapper,button){
   const menu=document.createElement('div');
   menu.id='paint-select-menu-'+(++sequence);
   menu.className='custom-select-menu';
-  const {menuClass,optionIcon,optionDetail}=controls.get(select);
+  const {menuClass,menuIcon,optionDetail}=controls.get(select);
   if(menuClass)menu.classList.add(menuClass);
   menu.setAttribute('role','listbox');
   menu.setAttribute('aria-label',button.getAttribute('aria-label'));
@@ -86,12 +86,11 @@ function openMenu(select,wrapper,button){
         image.src=detail.image;image.onerror=()=>{image.hidden=true;};
         thumb.append(image);item.prepend(thumb);
       }
-    }else{
-      if(optionIcon){
-        const icon=document.createElement('span');icon.className='select-option-icon';
-        icon.setAttribute('aria-hidden','true');icon.innerHTML=optionIcon(option)||'';item.append(icon);
-      }
-      item.append(label);
+    }else item.append(label);
+    const glyph=!detail?.image&&menuIcon?.(option);
+    if(glyph){
+      const icon=document.createElement('span');icon.className='select-option-icon';
+      icon.setAttribute('aria-hidden','true');icon.innerHTML=glyph;item.prepend(icon);
     }
     const mark=document.createElement('span');mark.className='select-option-check';
     mark.setAttribute('aria-hidden','true');mark.textContent='✓';item.append(mark);
@@ -204,7 +203,7 @@ export function setSelectValue(select,value){
   syncSelectMenu(select);
 }
 
-export function enhanceSelectMenu(select,{menuClass='',optionIcon=null,optionDetail=null,iconOnly=false,triggerIcon=''}={}){
+export function enhanceSelectMenu(select,{menuClass='',optionIcon=null,menuIcon=optionIcon,optionDetail=null,iconOnly=false,triggerIcon=''}={}){
   if(controls.has(select)||select.multiple||select.size>1||select.hasAttribute('data-no-custom-select'))return;
   const wrapper=document.createElement('span'),button=document.createElement('button');
   const label=select.labels[0];
@@ -221,7 +220,7 @@ export function enhanceSelectMenu(select,{menuClass='',optionIcon=null,optionDet
   }
   select.before(wrapper);wrapper.append(select,button);
   select.tabIndex=-1;select.setAttribute('aria-hidden','true');
-  controls.set(select,{button,wrapper,menuClass,optionIcon,optionDetail,iconOnly,triggerIcon});
+  controls.set(select,{button,wrapper,menuClass,optionIcon,menuIcon,optionDetail,iconOnly,triggerIcon});
   syncSelectMenu(select);
   select.addEventListener('change',()=>syncSelectMenu(select));
   new MutationObserver(()=>{

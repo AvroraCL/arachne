@@ -1,6 +1,7 @@
 import {bindMaterialTile,syncFillAction} from './smart-material-placement.mjs';
 import {createMaterialMapDialog} from './material-map-dialog.mjs';
 import {chromeButton} from './area-chrome.mjs';
+import {optionIcons} from './workspace-icons.mjs';
 import {defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph} from './paint-library.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
 import {enhanceSelectMenu,setSelectValue} from './paint-select.mjs';
@@ -45,7 +46,8 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
   const scopeSelect=el('select');scopeSelect.setAttribute('aria-label','资源库范围');scopeSelect.append(new Option('当前项目','project'),new Option('个人','personal'));scopeSelect.value=scope;
   const savePersonal=button('保存到个人库',()=>void personal.save(kind,kind==='images'?selectedImage():picked));
   const resourceActions=[create,fromMaps,capture,duplicate,rename,remove,apply,nodes,output,savePersonal];
-  tools.append(...resourceActions);bar.append(tabs,scopeSelect,search,tools);host.append(bar,grid);enhanceSelectMenu(scopeSelect);scopeSelect.closest('.custom-select').classList.add('library-scope');
+  tools.append(...resourceActions);bar.append(tabs,scopeSelect,search,tools);host.append(bar,grid);
+  enhanceSelectMenu(scopeSelect,{menuIcon:optionIcons({project:'folder',personal:'star'})});scopeSelect.closest('.custom-select').classList.add('library-scope');
   scopeSelect.onchange=()=>{if(!canEdit()){setSelectValue(scopeSelect,scope);return;}selectionGeneration++;scope=scopeSelect.value;
     if(scope==='project'&&kind==='smartMaterials'){kind='materials';picked=null;remember();}
     try{localStorage.setItem('arachne-library-scope',scope);}catch{}sync();changed();rememberView();};

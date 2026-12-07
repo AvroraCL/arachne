@@ -21,7 +21,11 @@
 .shader-toolbar .shader-icon-button:is(:hover,[aria-pressed=true]):not(:disabled){background:#414141;color:#eee}
 .shader-toolbar .shader-icon-button:disabled{opacity:.3}
 .shader-toolbar .custom-select{--select-height:28px;--select-arrow-padding:22px;--select-arrow-inset:7px;--select-start-padding:8px;flex:none;width:auto;min-width:66px;max-width:100px}
-.shader-toolbar .custom-select:has(select[aria-label="添加材质节点"]){min-width:76px}
+.shader-add{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;background:transparent;border:0;color:inherit}
+.shader-add::after{content:'';border:3px solid transparent;border-top-color:currentColor;transform:translateY(2px)}
+.scene-context-menu .node-menu-search{margin:2px 3px 4px;width:calc(100% - 6px);min-width:0}
+.scene-context-menu kbd .chrome-icon{width:12px;height:12px;vertical-align:middle}
+.scene-context-menu button[aria-expanded=true]{background:var(--chrome-hover)}
 .shader-toolbar .custom-select-button{min-height:28px;padding:3px 22px 3px 8px;background-color:transparent;border-color:transparent;font-size:13px}
 .shader-toolbar .custom-select-button:hover:not(:disabled){background-color:#383838}
 .shader-material{display:block;flex:1;min-width:0;max-width:360px;margin-left:auto;margin-right:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:#a5a5a5;font-size:12px}
@@ -43,6 +47,7 @@
 .shader-wires path{fill:none;stroke:#c1b778;stroke-width:1.6;opacity:.76;vector-effect:non-scaling-stroke}
 .shader-wires path[data-type=scalar]{stroke:#b3b3b3}.shader-wires path[data-type=surface]{stroke:#91b59a}.shader-wires path[data-type=vector]{stroke:#bf94ab}
 .shader-wires path.selected{stroke-width:2;opacity:1}
+.shader-wires path.muted{stroke:#999;stroke-dasharray:5 4;opacity:.5}
 .shader-wires path.pending{stroke:#eee;stroke-width:2;opacity:1;stroke-dasharray:5 4}
 .shader-wires path.cut{stroke:#eee;opacity:1;stroke-dasharray:3 3}
 .shader-wires path.cut-stroke{stroke:#ddd;stroke-width:1.2;stroke-dasharray:4 3;opacity:1}
@@ -55,7 +60,7 @@
 }
 .shader-node.selected{border-color:#999;box-shadow:0 2px 5px #0005}
 /* Title colors identify node families; sockets and wires use their own data types. */
-.shader-node:is([data-type=image],[data-type=noise],[data-type=wave]){--node-title:#a45825}
+.shader-node:is([data-type=image],[data-type=noise],[data-type=noise3d],[data-type=wave]){--node-title:#a45825}
 .shader-node:is([data-type=pbr],[data-type=environment]){--node-title:#357a43}
 .shader-node:is([data-type=output],[data-type=worldOutput]){--node-title:#9b4058}
 .shader-node:is([data-type=paint],[data-type=brush]){--node-title:#287878}
@@ -107,7 +112,8 @@
 .shader-zoom{display:flex;align-items:center;margin-left:auto;gap:1px}
 .shader-zoom button{min-width:24px;padding-inline:5px}
 .shader-zoom button:nth-child(2){min-width:46px}
-.shader-error{display:block;flex:none;font-size:12px;color:#bbb;padding:4px 12px;background:#303030;border-top:1px solid #151515}
+.shader-status:has(.shader-error:not(:empty)) :is(.shader-summary,.shader-hint){display:none}
+.shader-error{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#bbb}
 .shader-error[data-tone=error]{color:#edbc98}
 .shader-error:empty{display:none}
 .shader-splitter{position:absolute;z-index:9;left:0;right:0;top:-4px;height:8px;cursor:ns-resize}

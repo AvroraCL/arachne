@@ -1,7 +1,7 @@
 :root{--paint-hover:#353535;--paint-selected:#414141;--paint-state-border:#525252;--paint-focus:#8a8a8a}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;-webkit-user-select:none;user-select:none}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;-webkit-user-select:none;user-select:none}
 :is(input,textarea,[contenteditable],pre,code,#status,#delivery-error,#task){-webkit-user-select:text;user-select:text}
 header,.bar{display:flex;align-items:center;gap:6px}
 header{padding:8px 12px;border-bottom:1px solid #2b2b2b;flex-wrap:wrap}
@@ -280,10 +280,12 @@ button[aria-pressed=true]{background:#393939;color:#eee;box-shadow:none}
 #uv-view{display:grid;place-items:center}
 #texture{max-width:100%;max-height:100%;object-fit:contain}
 #viewport-status,footer{margin:0;padding:5px 10px;color:var(--ui-muted);font-size:var(--paint-font-caption,12px)}
-footer:empty,.workbench-status:has(#status:empty):has(#cli-material-notice[hidden]){display:none}
-.workbench-status{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
-#cli-material-notice:not([hidden]){display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-#cli-material-notice output{overflow-wrap:anywhere}
+footer:empty{display:none}
+.workbench-status{box-sizing:border-box;display:flex;align-items:center;gap:12px;height:var(--chrome-status-height,24px);min-height:0;padding-block:0}
+.workbench-status #status,#cli-material-notice output{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.workbench-status #status:empty{display:none}
+#cli-material-notice:not([hidden]){display:flex;align-items:center;gap:8px;min-width:0}
+#cli-material-notice :is(button,details){flex:none;white-space:nowrap}
 #cli-material-notice :is(button,summary){font:inherit;color:var(--ui-muted);cursor:pointer}
 #cli-material-notice details{position:relative}
 #cli-material-notice details span{position:absolute;bottom:calc(100% + 8px);right:0;width:max-content;max-width:70vw;background:#303030;padding:8px 12px;border-radius:4px;z-index:5}

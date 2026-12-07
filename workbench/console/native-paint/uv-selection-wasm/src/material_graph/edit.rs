@@ -81,6 +81,7 @@ pub(super) enum Operation {
     CutWires {
         keys: Vec<String>,
     },
+    MuteWires { keys: Vec<String> },
     #[cfg(target_arch = "wasm32")]
     Ramp {
         params: super::ramp_edit::Ramp,
@@ -246,6 +247,18 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
                 .map(|key| serde_json::from_str::<[&str; 4]>(key).map_err(|_| "待切断连线已变化"))
                 .collect::<Result<_, _>>()?;
             edit_parsed_links(request, graph, &removed, Vec::new())
+        }
+        Operation::MuteWires { keys } => {
+            let crossed = keys.iter().map(|id| serde_json::from_str::<[&str; 4]>(id))
+                .collect::<Result<HashSet<_>, _>>().map_err(|_| "待屏蔽连线已变化")?;
+            for value in graph["links"].as_array_mut().ok_or(GRAPH)? {
+                if crossed.contains(&key(&Link::parse(value)?)) {
+                    if value["muted"] == true { value.as_object_mut().unwrap().remove("muted"); }
+                    else { value["muted"] = json!(true); }
+                }
+            }
+            request.compile(&graph)?;
+            Ok(graph)
         }
         #[cfg(target_arch = "wasm32")]
         Operation::Ramp { params, edit } => Ok(json!(params.apply(edit))),
@@ -501,10 +514,10 @@ fn paste_nodes(
         else {
             return Err("节点副本包含外部连线".into());
         };
-        new_links.push(json!({
-            "from":{"node":from, "port":link.from.port},
-            "to":{"node":to, "port":link.to.port}
-        }));
+        let mut copy = link.value.clone();
+        copy["from"]["node"] = json!(from);
+        copy["to"]["node"] = json!(to);
+        new_links.push(copy);
     }
     if include_dependencies {
         for link in links(&graph)? {
@@ -512,9 +525,9 @@ fn paste_nodes(
                 .get(link.to.node)
                 .filter(|_| !mapping.contains_key(link.from.node))
             {
-                new_links.push(json!({
-                    "from":link.from.value, "to":{"node":to, "port":link.to.port}
-                }));
+                let mut copy = link.value.clone();
+                copy["to"]["node"] = json!(to);
+                new_links.push(copy);
             }
         }
     }
@@ -629,10 +642,11 @@ impl<'a> Insertion<'a> {
             .filter(|key| !self.occupied.contains(key.as_str()))
         {
             for output in self.spec.outputs.keys() {
-                let add = [
+                let mut add = [
                     json!({"from": edge.from.value, "to":{"node":self.id, "port":input}}),
                     json!({"from":{"node":self.id, "port":output}, "to":edge.to.value}),
                 ];
+                if edge.value["muted"] == true { add[1]["muted"] = json!(true); }
                 let add = add.iter().map(Link::parse).collect::<Result<Vec<_>, _>>()?;
                 let links = replace_links(&self.previous, &removed, add);
                 if self.request.compile_links(&self.nodes, &links).is_ok() {

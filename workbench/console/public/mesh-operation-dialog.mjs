@@ -1,4 +1,5 @@
-export const meshLabels={addPrimitive:'添加网格物体',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
+import {modelTemplates} from './model-templates.mjs';
+export const meshLabels={addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -142,7 +143,13 @@ export function createMeshOperationDialog({request,preview,focus}){
           if(!steps.length){status.textContent='当前工程没有网格操作';return;}
           const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+' · '+meshLabels[s.type]+' · '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
           selector.parentElement.dataset.history='';
-          const choose=()=>{resetPreview();index=Number(selector.value);controls(steps[index]);if(source.type==='weld')scheduleCount();};selector.onchange=choose;choose();
+          const choose=()=>{
+            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive';
+            controls(added?null:step);
+            form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=added;
+            if(step.type==='weld')scheduleCount();
+            if(added)status.textContent=modelTemplates[step.shape]+' · 游标位置 ('+step.position.join(', ')+')';
+          };selector.onchange=choose;choose();
         }catch(e){if(dialog.open)status.textContent=e.message;}
       }
     },

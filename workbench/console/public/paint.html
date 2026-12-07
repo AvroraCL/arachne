@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/paint-properties.css">
 <link rel="stylesheet" href="/paint-chrome.css">
 <link rel="stylesheet" href="/paint-dialogs.css">
+<link rel="stylesheet" href="/model-file-browser.css">
 <link rel="stylesheet" href="/paint-color-picker.css">
 <link rel="stylesheet" href="/paint-render-results.css">
 <link rel="stylesheet" href="/render-result-editor.css">
@@ -47,17 +48,17 @@
           <svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m-3-3 3 3 3-3M4 11v5h12v-5"/></svg><span>导入模型</span>
         </button>
         <div id="file-import-options" class="paint-menu-content" role="menu" aria-labelledby="file-import-trigger" hidden>
-          <button id="import-model-glb" data-model-format="glb" type="button" role="menuitem" aria-haspopup="dialog">GLB…</button>
-          <button id="import-model-gltf" data-model-format="gltf" type="button" role="menuitem" aria-haspopup="dialog">glTF…</button>
-          <button id="import-model-obj" data-model-format="obj" type="button" role="menuitem" aria-haspopup="dialog">OBJ…</button>
-          <button id="import-model-svg" data-model-format="svg" type="button" role="menuitem" aria-haspopup="dialog">SVG 轮廓…</button>
+          <button id="import-model-glb" data-model-format="glb" type="button" role="menuitem" aria-haspopup="dialog">GLB</button>
+          <button id="import-model-gltf" data-model-format="gltf" type="button" role="menuitem" aria-haspopup="dialog">glTF</button>
+          <button id="import-model-obj" data-model-format="obj" type="button" role="menuitem" aria-haspopup="dialog">OBJ</button>
+          <button id="import-model-svg" data-model-format="svg" type="button" role="menuitem" aria-haspopup="dialog">SVG 轮廓</button>
         </div>
       </div>
       <button id="open-image-file" type="button" aria-haspopup="dialog" title="将图片导入为图像文档" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="m3 14 4-4 3 3 2-2 5 4"/><circle cx="12.5" cy="8" r="1"/></svg><span>导入图像</span></button>
       <button id="open-delivery" type="button" aria-haspopup="dialog" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V3m-3 3 3-3 3 3M4 11v5h12v-5"/></svg><span>导出</span></button>
       <button id="model-export" type="button" title="导出当前建模修订、原 UV 和源材质" hidden disabled>导出源材质 GLB</button>
-      <button id="create-paint-backup" type="button" disabled>生成工程副本</button>
-      <a id="download-paint-backup" hidden>下载工程副本</a>
+      <button id="create-paint-backup" type="button" disabled><span>生成工程副本</span></button>
+      <a id="download-paint-backup" hidden><span>下载工程副本</span></a>
       <a id="paint-backup-log" target="_blank" hidden>查看副本日志</a>
       <hr>
     </div></details>
@@ -673,7 +674,10 @@
 <dialog id="new-paint-dialog" class="paint-form-dialog" aria-labelledby="new-paint-title">
   <form id="new-paint-form">
     <header><h2 id="new-paint-title">新建涂装工程</h2><button id="new-paint-close" type="button">关闭</button></header>
+    <div class="model-import-body">
+    <section id="model-file-browser" aria-label="模型文件浏览器" hidden></section>
     <div class="paint-form-content">
+      <strong class="model-options-title" hidden>导入选项</strong>
       <label>工程名称<input id="new-paint-name" type="text" maxlength="100" required autofocus></label>
       <label>工作色彩空间<select id="new-paint-working-space" aria-label="工程工作色彩空间"></select></label>
       <label class="new-paint-template-row">模型模板<select id="new-paint-template" aria-label="模型模板"></select></label>
@@ -702,6 +706,7 @@
       <label class="new-paint-material-row" hidden>向上轴<select id="new-paint-up-axis" aria-label="向上轴"><option value="y">Y 向上</option><option value="z">Z 向上</option></select></label>
       <label class="new-paint-material-row" hidden>保留源贴图<input id="new-paint-source-textures" type="checkbox" checked title="将源贴图导入为可编辑填充层"></label>
       <p class="project-copy-source" id="new-paint-sidecar-hint" hidden></p>
+    </div>
     </div>
     <div class="paint-form-footer"><span id="new-paint-error" role="alert"></span><button id="new-paint-submit" type="submit" class="primary">创建</button></div>
   </form>

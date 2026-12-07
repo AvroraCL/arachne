@@ -30,8 +30,179 @@ async function api(route,body,status=200){
   assert.equal(response.status,status,JSON.stringify(result).slice(0,500));
   return result;
 }
-try{
-  await until(()=>fetch(base+'/api/health').then(r=>r.ok,()=>false),'工作台启动');
+async function verifyStatusGeometry(page,editor){
+  const stage=editor.locator('.shader-stage');
+  const bounds=()=>stage.evaluate(canvas=>[document.querySelector('#workspace'),canvas].map(el=>{
+    const {x,y,width,height}=el.getBoundingClientRect();return [x,y,width,height];
+  }));
+  const add=editor.getByRole('button',{name:'添加材质节点'});
+  await add.click();
+  await page.getByRole('menuitem',{name:'输入',exact:true}).hover();
+  const before=await bounds();
+  let release,received;
+  const requestStarted=new Promise(resolve=>{received=resolve;});
+  const pending=new Promise(resolve=>{release=resolve;});
+  const intercept=async route=>{received();await pending;await route.continue();};
+  await page.route('**/paint/commands',intercept);
+  const saved=page.waitForResponse(r=>r.url().endsWith('/paint/commands'));
+  await page.getByRole('menuitem',{name:'数值',exact:true}).click();
+  await requestStarted;
+  const during=await bounds();release();
+  assert.ok((await saved).ok());
+  await until(()=>add.isEnabled(),'保存完毕');
+  await page.unroute('**/paint/commands',intercept);
+  assert.deepEqual(during,before,'节点保存期间工作区与画布应保持原尺寸');
+  assert.deepEqual(await bounds(),before,'保存完成时画布应保持原尺寸');
+  await page.route('**/paint/commands',route=>route.fulfill({
+    status:400,json:{error:'节点保存失败，'.repeat(30)+'请重试'}
+  }),{times:1});
+  await add.click();await page.getByRole('menuitem',{name:'输入',exact:true}).hover();
+  await page.getByRole('menuitem',{name:'数值',exact:true}).click();
+  const error=editor.locator('.shader-error[data-tone=error]');
+  await error.waitFor();
+  assert.deepEqual(await bounds(),before,'错误提示应在原有状态栏内显示');
+  assert.equal(await error.getAttribute('title'),await error.textContent());
+  const status=page.locator('#status');
+  await status.evaluate(el=>{el.textContent='正在导出模型与源材质…'.repeat(100);});
+  assert.deepEqual(await bounds(),before,'全局状态切换不应挤压工作区');
+  await status.evaluate(el=>{el.textContent='';});
+  assert.deepEqual(await bounds(),before,'清除全局状态时工作区应保持原尺寸');
+}
+
+async function verifyNodeMenus(){
+  const doc=await api('/api/projects',{workflowType:'pbr_paint',name:'节点菜单验收',modelTemplate:'plane'},201);
+  const route='/api/projects/'+doc.id,graph=defaultMaterialGraph();
+  const amount=makeNode('value',-360,400,'amount');amount.params.value=.8;
+  graph.nodes.push(amount);graph.nodes.find(n=>n.id==='pbr').params.roughness=.2;
+  graph.links=graph.links.filter(l=>l.to.port!=='roughness');
+  graph.links.push({from:{node:'amount',port:'value'},to:{node:'pbr',port:'roughness'}});
+  await api(route+'/paint/commands',{revision:doc.revision,operations:[{op:'shader',graph}]});
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(base+'/paint.html?project='+doc.id);
+  await page.locator('[data-area-mode=modeling]').click();
+  const editor=page.locator('.editor-area[data-editor=shader]').first(),stage=editor.locator('.shader-stage');
+  await verifyStatusGeometry(page,editor);
+  const item=name=>page.getByRole('menuitem',{name,exact:true});
+  async function roughness(){
+    const {revision}=await api(route);
+    const res=await fetch(base+route+'/paint/live',{method:'POST',headers,body:JSON.stringify({revision,resolution:256,format:'pbr8'})});
+    assert.ok(res.ok,res.ok?'':await res.text());
+    return new Uint8Array(await res.arrayBuffer())[(128*256+128)*15+4];
+  }
+  await stage.focus();await page.keyboard.press('Control+Space');await stage.focus();await page.keyboard.press('Home');
+  const add=editor.getByRole('button',{name:'添加材质节点'});
+  await add.click();await item('纹理').waitFor();await add.click();await item('纹理').waitFor({state:'hidden'});
+  await stage.click({button:'right',position:{x:14,y:16}});
+  await item('添加').hover();await item('实用工具').hover();await item('矢量').hover();await item('映射').waitFor();
+  await item('纹理').hover();await item('三维噪声纹理（模型坐标）').click();
+  await editor.locator('.shader-node[data-type=noise3d]').waitFor();
+  await stage.focus();await page.keyboard.press('Shift+A');
+  await page.getByRole('searchbox',{name:'搜索可添加的节点'}).fill('波纹');
+  await item('波纹纹理').click();await editor.locator('.shader-node[data-type=wave]').waitFor();
+  await stage.focus();await page.keyboard.press('Control+f');
+  await page.getByRole('searchbox',{name:'搜索画布中的节点'}).fill('amount');
+  await page.keyboard.press('Enter');await editor.locator('.shader-node.selected[data-node=amount]').waitFor();
+  await stage.focus();await page.keyboard.press('Home');
+  const wire=editor.locator('.shader-wires path[data-link*="amount"]');
+  async function cross(modifiers){
+    const [a,b]=await until(()=>wire.evaluate(path=>{
+      const len=path.getTotalLength(),screen=t=>path.getPointAtLength(len*t).matrixTransform(path.getScreenCTM());
+      const p=screen(.5),q=screen(.51),d=Math.hypot(q.x-p.x,q.y-p.y);
+      const points=[-14,14].map(s=>[p.x+s*(q.y-p.y)/d,p.y-s*(q.x-p.x)/d]);
+      return points.every(([x,y])=>path.closest('.shader-stage')?.contains(document.elementFromPoint(x,y)))&&points;
+    }),'可见的节点连线');
+    for(const key of modifiers)await page.keyboard.down(key);
+    await page.mouse.move(...a);const button=modifiers.length?'right':'left';
+    await page.mouse.down({button});await page.mouse.move(...b,{steps:6});
+    assert.ok(await wire.evaluate(el=>el.classList.contains('cut')),'划过的连线应高亮');
+    await page.mouse.up({button});
+    for(const key of modifiers.reverse())await page.keyboard.up(key);
+  }
+  assert.equal(await roughness(),204);
+  await cross(['Control','Alt']);await editor.locator('path.muted').waitFor({state:'attached'});
+  assert.equal(await roughness(),51);
+  await page.reload();await editor.locator('path.muted').waitFor({state:'attached'});
+  await editor.getByRole('button',{name:'全部显示',exact:true}).click();
+  await stage.click({button:'right',position:{x:14,y:16}});
+  await item('屏蔽连接').click();
+  await editor.locator('.shader-stage[data-cutting]').waitFor();
+  await cross([]);
+  await editor.locator('path.muted').waitFor({state:'detached'});
+  const end=await api(route);assert.ok(end.paint.materialGraph.links.some(l=>l.from.node==='amount'&&!l.muted));
+  assert.equal(await roughness(),204);
+  await cross(['Control']);await wire.waitFor({state:'detached'});assert.equal(await roughness(),51);
+  assert.deepEqual(errors,[]);
+  console.log('PASS 节点上下文三级分类、再次点击收回、Shift A 搜索添加、Ctrl F 定位及划线屏蔽、重开和恢复。');
+}
+
+async function verifySpatialNoise(){
+  const project=await api('/api/projects',{workflowType:'pbr_paint',name:'模型坐标接缝验收',modelTemplate:'cube'},201);
+  const route='/api/projects/'+project.id,paint=route+'/paint';
+  const graph=defaultMaterialGraph(),noise=makeNode('noise3d',32,64,'spatial');
+  noise.params.scale=1.35;
+  graph.nodes.push(noise);
+  graph.links=graph.links.filter(link=>link.to.port!=='roughness');
+  graph.links.push({from:{node:'spatial',port:'value'},to:{node:'pbr',port:'roughness'}});
+  const doc=await api(paint+'/commands',{revision:project.revision,operations:[{op:'shader',graph}]});
+  assert.deepEqual((await api(route)).paint.materialGraph,doc.paint.materialGraph);
+  const response=await fetch(base+paint+'/live',{method:'POST',headers,
+    body:JSON.stringify({revision:doc.revision,resolution:256,format:'pbr8'})});
+  assert.equal(response.status,200,response.ok?'':await response.text());
+  await fs.writeFile(path.join(data,'cube.raw'),Buffer.from(await response.arrayBuffer()));
+  const job=await api(paint+'/preview',{revision:doc.revision,requestId:'spatial-noise'},202);
+  let baked;
+  for(let attempt=0;attempt<600&&!baked;attempt++){
+    const state=await api(route+'/jobs/'+job.id);
+    if(state.status==='failed')throw Error(state.error);
+    if(state.status==='completed')baked=state;
+    else await delay(250);
+  }
+  assert.ok(baked,'4K bake completed');
+  const roughness=await fetch(base+baked.materialUrls.roughness);
+  assert.ok(roughness.ok);
+  await fs.writeFile(path.join(data,'cube.png'),Buffer.from(await roughness.arrayBuffer()));
+  execFileSync(pythonExecutable(),['-B','-c',`
+import json, sys
+from pathlib import Path
+import numpy as np
+from PIL import Image
+from tests.python_reference.paint_kernel import read_registration_cache
+root, source = Path(sys.argv[1]), json.loads(sys.argv[2])
+cache = Path(source['cacheRun'])
+report = json.loads((cache/'geometry_report.json').read_bytes())
+slot = next(slot for slot in report['materials'] if slot['name'] == source['material'])
+atlas = read_registration_cache(cache/'mapping'/(slot['file']+'.npz'), 'owner','xyz',step=16,atlas=True)
+# Registration rows start at the bottom. Both published images start at the top.
+owner, xyz = atlas['owner'].reshape(256,256)[::-1], atlas['xyz'].reshape(256,256,3)[::-1]
+live = np.fromfile(root/'cube.raw',np.uint8).reshape(256,256,15)[:,:,4].astype(int)
+rough = np.asarray(Image.open(root/'cube.png'))
+assert rough.shape == (4096,4096)
+valid = owner >= 0
+np.testing.assert_array_equal(rough[7::16,8::16][valid],live[valid])
+# Blender 5.1.2 CPU Cycles, explicit Combine XYZ -> 3D Noise Fac -> Emission.
+# Six registered points, one on each face; scale 1.35, detail 2, roughness 0.5.
+probes = [(43,25),(39,111),(27,205),(185,50),(175,120),(210,230)]
+np.testing.assert_array_equal([live[y,x] for y,x in probes],[163,137,116,109,111,98])
+# Pair edge samples on perpendicular faces using the registered XYZ, independent of chart orientation.
+norm = np.argmax(abs(xyz),axis=2)
+edges = valid & (np.sort(abs(xyz),axis=2)[:,:,1] > .965)
+y,x = np.where(edges)
+points, values, normals = xyz[y,x], live[y,x], norm[y,x]
+diff = []
+for i, point in enumerate(points):
+    neighbors = (normals!=normals[i]) & ((abs(x-x[i])+abs(y-y[i]))>40)
+    near = np.flatnonzero(neighbors & (np.linalg.norm(points-point,axis=1)<.03))
+    if len(near): diff.append(abs(values[i]-values[near[0]]))
+assert len(diff)>200 and np.percentile(diff,95)<14, (len(diff),np.percentile(diff,95) if diff else None)
+assert all(np.ptp(live[valid & (norm==axis)])>65 for axis in range(3))
+print('PASS spatial noise: %d seam pairs, p95 delta %.1f/255, %d exact live/bake samples' %
+      (len(diff),np.percentile(diff,95),valid.sum()))
+`,data,JSON.stringify((await api(route)).source)],{cwd:new URL('..',import.meta.url),stdio:'inherit'});
+}
+
+async function verifyProceduralEditor(){
   const project=await api('/api/projects',{workflowType:'pbr_paint',name:'渐变材质试板',modelTemplate:'plane'},201);
   const route='/api/projects/'+project.id,paint=route+'/paint';
   // Build the registered surface through the same endpoint used by the viewport.
@@ -134,7 +305,8 @@ with Image.open(sys.argv[1]) as im:
     assert im.getpixel((2048,2048))==(198,48,24), im.getpixel((2048,2048))
 `,file]);
   await shader.getByRole('button',{name:'添加材质节点'}).click();
-  await changed(()=>page.getByRole('option',{name:'噪声纹理',exact:true}).click());
+  await page.getByRole('menuitem',{name:'纹理',exact:true}).hover();
+  await changed(()=>page.getByRole('menuitem',{name:'噪声纹理',exact:true}).click());
   const noise=shader.locator('[data-type=noise].shader-node');
   await stage.focus();await page.keyboard.press('Home');
   async function wire(source,output,target,port,{fromDirection='out',toDirection='in',modifier,valid}={}){
@@ -201,7 +373,8 @@ assert dr.max()<=2,(dr.mean(),dr.max())
 `,data]);
   console.log('PASS 单个噪声分支驱动渐变颜色和粗糙度，修改尺度、撤销重做、重开及同 UV 的实时与 4K 像素。');
   await shader.getByRole('button',{name:'添加材质节点'}).click();
-  await changed(()=>page.getByRole('option',{name:'波纹纹理',exact:true}).click());
+  await page.getByRole('menuitem',{name:'纹理',exact:true}).hover();
+  await changed(()=>page.getByRole('menuitem',{name:'波纹纹理',exact:true}).click());
   await stage.focus();await page.keyboard.press('Control+Space');
   const wave=shader.locator('.shader-node[data-type=wave]'),pbr=shader.locator('[data-node=pbr]');
   await stage.focus();await page.keyboard.press('Home');
@@ -362,6 +535,14 @@ assert np.array_equal(color[...,0],color[...,1]) and np.array_equal(color[...,1]
   console.log('PASS Alt 交换、Ctrl 批量换源、反向连线及不兼容插口，预览、撤销重做和重开一致。');
   assert.deepEqual(errors,[]);
   console.log('PASS 添加、调色、移动并重排色标，移除、撤销、重做和重开。4K 烘焙中心为 (198,48,24)。');
+}
+try{
+  await until(()=>fetch(base+'/api/health').then(r=>r.ok,()=>false),'工作台启动');
+  if(process.argv.includes('--node-menu-only'))await verifyNodeMenus();
+  else {
+    await verifySpatialNoise();
+    if(!process.argv.includes('--spatial-only'))await verifyProceduralEditor();
+  }
 }finally{
   await browser?.close();server.kill('SIGTERM');
 }

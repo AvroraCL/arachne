@@ -1,6 +1,7 @@
 import {areaIcons,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
 import {channelSpecs} from './paint-channels.mjs';
+import {channelMenuIcon} from './workspace-icons.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
 const icon=content=>`<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${content}</svg>`;
@@ -53,6 +54,8 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   };
   const savedMode=state.display==='cycles'?'path-traced':state.display;
   let mode=Object.hasOwn(modes,savedMode)?savedMode:'material',xray=state.xray===true,projectLighting=state.projectLighting!==false;
+  let wireXray=state.wireXray??true;
+  let wireCreases=state.wireCreases===true,previousShading='solid';
   let channel=(mode==='material'||mode==='path-traced')&&Object.hasOwn(channelSpecs,state.channelDisplay)?state.channelDisplay:'',channels=[];
   let overlays=state.overlays!==false,gizmos=state.gizmos!==false,axis=state.axis!==false,transform=state.transformGizmo!==false;
   const gizmoGroup=group('操纵器');
@@ -73,23 +76,29 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   }
   overlayMenu.content.append(field(source,'grid'));
 
-  const xrayButton=toggle('透视（X-Ray）',icons.xray,()=>{xray=!xray;update();});
+  function toggleXray(){if(mode==='wire')wireXray=!wireXray;else xray=!xray;update();}
+  const xrayButton=toggle('透视（X-Ray）',icons.xray,toggleXray);
+  xrayButton.title+=' · Alt Z';
   root.append(xrayButton);
   const shading=group('着色方式'),buttons=new Map();
   for(const [value,label] of Object.entries(modes)){
     const button=toggle(label,icons[value],()=>{
       if(mode===value&&!channel)return;
+      if(value==='wire'&&mode!=='wire')previousShading=mode;
       mode=value;channel='';update();onMode();
     });
     if(value==='path-traced')button.title='渲染预览 · 路径追踪';
+    if(value==='wire')button.title+=' · Shift Z';
     buttons.set(value,button);shading.append(button);
   }
   const shadingMenu=menu(shading,'着色设置');
+  const creaseRow=check(shadingMenu.content,'仅显示折边',wireCreases,value=>{wireCreases=value;update();});
+  creaseRow.title='显示边界和折边，隐藏共面三角形之间的边';
   const channelLabel=el('label','viewport-display-field'),channelSelect=document.createElement('select');
   channelSelect.setAttribute('aria-label','视口材质通道');
   channelLabel.append('查看通道',channelSelect);shadingMenu.content.append(channelLabel);
   channelSelect.onchange=()=>setChannel(channelSelect.value);
-  enhanceSelectMenu(channelSelect);
+  enhanceSelectMenu(channelSelect,{menuIcon:channelMenuIcon});
   const colorRow=el('label','viewport-display-field'),colorSelect=document.createElement('select');
   colorSelect.setAttribute('aria-label','视口显示空间');
   const autoColor=new Option('跟随屏幕','auto');
@@ -117,14 +126,16 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
 
   function refresh(){
     const canXray=mode==='wire'||mode==='solid';
-    pressed(gizmoButton,gizmos);pressed(overlayButton,overlays);pressed(xrayButton,canXray&&xray);
+    const through=mode==='wire'?wireXray:canXray&&xray;
+    creaseRow.hidden=mode!=='wire';
+    pressed(gizmoButton,gizmos);pressed(overlayButton,overlays);pressed(xrayButton,through);
     xrayButton.disabled=!canXray;
     for(const [value,button] of buttons)pressed(button,mode===value);
     channelSelect.value=channel;syncSelectMenu(channelSelect);
     renderSettings.hidden=useProject.hidden=mode!=='path-traced';
     fields.hidden=mode==='path-traced'&&projectLighting;
     view.dataset.shading=mode;
-    change({mode,channel,xray:canXray&&xray,overlays,axis:gizmos&&axis,transform:gizmos&&transform});
+    change({mode,channel,xray:through,wireCreases,overlays,axis:gizmos&&axis,transform:gizmos&&transform});
   }
   function update(){refresh();ctx.onChange();}
   function setChannel(next){
@@ -142,8 +153,14 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   }
   function viewportKey(event){
     const key=event.key.toLowerCase();
-    if(!['n','c','m'].includes(key)||event.defaultPrevented||event.repeat||event.isComposing||event.keyCode===229||event.altKey||event.metaKey||event.ctrlKey||
+    if(!['n','c','m','z'].includes(key)||event.defaultPrevented||event.repeat||event.isComposing||event.keyCode===229||event.metaKey||event.ctrlKey||
        event.target.closest('input,select,textarea,[contenteditable]')||document.querySelector('dialog[open],.custom-select-menu')||isEditing())return;
+    if(key==='z'){
+      if(event.altKey&&!event.shiftKey&&!xrayButton.disabled){event.preventDefault();event.stopPropagation();toggleXray();}
+      if(event.shiftKey&&!event.altKey){event.preventDefault();event.stopPropagation();buttons.get(mode==='wire'?previousShading:'wire').click();}
+      return;
+    }
+    if(event.altKey)return;
     if(key==='c'&&channels.length){
       const at=channels.indexOf(channel);
       const index=at<0?(event.shiftKey?channels.length-1:0):(at+(event.shiftKey?-1:1)+channels.length)%channels.length;
@@ -159,10 +176,10 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   // A committed value leaves focus on its property group or on the page.
   // Hovering the viewport can inspect channels without picking another surface.
   document.addEventListener('keydown',event=>{
-    if((event.target===document.body||event.target.classList?.contains('source-material-fields'))&&['c','m'].includes(event.key.toLowerCase())&&view.matches(':hover'))viewportKey(event);
+    if((event.target===document.body||event.target.classList?.contains('source-material-fields'))&&['c','m','z'].includes(event.key.toLowerCase())&&view.matches(':hover'))viewportKey(event);
   },{signal});
   return {get mode(){return mode;},get channel(){return channel;},get projectLighting(){return projectLighting;},refresh,setChannels,setSceneSettings:scene.setSettings,
-    getState:()=>({display:mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
+    getState:()=>({display:mode,displayColorPreference:colorSelect.value,channelDisplay:channel,xray,wireXray,wireCreases,overlays,gizmos,axis,transformGizmo:transform,projectLighting,scene:scene.getSettings()}),
     close(){for(const details of root.querySelectorAll('details[open]'))details.open=false;},
     dispose(){lifecycle.abort();scene.dispose();root.remove();}};
 }

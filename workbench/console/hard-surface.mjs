@@ -1,10 +1,11 @@
-import {Matrix3,Vector3} from 'three';
+import {Matrix3,Matrix4,Vector3} from 'three';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,occupiedUv} from './mesh-glb.mjs';
 import {editMesh} from './mesh-operators.mjs';
 import {combinePrimitives,subtractMesh} from './mesh-boolean.mjs';
+import {primitiveGlb} from './primitive-model.mjs';
 
 import {prepareScenePrimitives,appendScenePrimitive} from './mesh-primitives.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
@@ -40,9 +41,10 @@ function changeSteps(previous,request,nextNode){
   if(index==null&&steps.length>=100)throw Error('操作已达 100 步');
   if(operation?.type==='addPrimitive'){
     if(index!=null||request.preview||request.beforeModifiers)throw Error('新增物体只支持直接添加');
-    const {shape,position=[0,0,0]}=operation;
+    const {shape,position=[0,0,0],node}=operation;
     if(typeof shape!=='string'||!Object.hasOwn(modelTemplates,shape)||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite))throw Error('几何体类型或位置无效');
-    steps.push({type:'addPrimitive',node:nextNode,shape,position});
+    if(node!=null&&(!Number.isSafeInteger(node)||node<0||node>=nextNode))throw Error('添加网格的目标物体无效');
+    steps.push(node==null?{type:'addPrimitive',node:nextNode,shape,position}:{type:'addPrimitive',editObject:true,node,shape,position});
     return steps;
   }
   if(!operation||!types.has(operation.type)||!Number.isSafeInteger(operation.node)||operation.node<0)throw Error('建模操作或物体无效');
@@ -154,7 +156,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
   const steps=changeSteps(previous?.steps??[],request,current.doc.nodes.length);
   const file=previous?.base??current,{doc}=file,baseMetadata=Buffer.from(JSON.stringify(doc));
-  const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps);
+  const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps.filter(op=>op.editObject==null));
   const frames=previous?.frames??[],changed=new Map(),hidden=new Set();
   let insert=-1;
   if(request.beforeModifiers&&request.index==null){
@@ -251,12 +253,47 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     }
   }
   let selectedFaces,selectedVertices,selection,mergedCount;
+  const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
     applyFrames(step);
-    if(op.type==='addPrimitive'){
+    if(op.type==='addPrimitive'&&op.editObject==null){
       op.nodeName=appendScenePrimitive(doc,templates,op);
       if(step===steps.length-1)selection={node:op.node,object:true};
+      continue;
+    }
+    if(op.type==='addPrimitive'){
+      const label=modelTemplates[op.shape];
+      if(!editableTemplates.has(op.shape))editableTemplates.set(op.shape,unpack(await primitiveGlb(op.shape)));
+      const mesh=loadPart(editableTemplates.get(op.shape),0,0,false,true);
+      // Scene cursors use Blender Z-up coordinates; registered GLBs use Y-up.
+      const [x,y,z]=op.position,offset=new Vector3(x,z,-y);
+      const unique=(items,base)=>{
+        const names=new Set(items.map(item=>item.name));
+        let name=base,n=0;
+        while(names.has(name))name=base+'.'+String(++n).padStart(3,'0');
+        return name;
+      };
+      if(op.editObject){
+        const object=doc.nodes[op.node];
+        if(object?.mesh==null||object.skin!=null||doc.meshes[object.mesh].primitives.some(p=>p.targets))throw Error('请先选择可编辑的静态网格物体');
+        op.primitive=primitiveCount(op.node);
+        const local=worldMatrix(doc,op.node).invert();
+        transform(mesh,local.multiply(new Matrix4().makeTranslation(offset)));
+      }else{
+        const name=unique(doc.nodes,label);
+        const meshIndex=doc.meshes.push({name,primitives:[]})-1;
+        op.node=doc.nodes.push({name,mesh:meshIndex,translation:offset.toArray()})-1;
+        (doc.scenes[doc.scene??0].nodes??=[]).push(op.node);
+        op.primitive=0;
+      }
+      op.nodeName=doc.nodes[op.node].name;
+      const mats=doc.materials??=[];
+      const material=editableTemplates.get(op.shape).doc.materials[0],name=unique(mats,label+'材质');
+      mesh.material=mats.push({...material,name,extras:{...material.extras,sourceMaterial:name}})-1;
+      indexSelection(mesh);
+      changed.set(op.node+':'+op.primitive,{node:op.node,i:op.primitive,mesh});
+      if(step===steps.length-1)selection={node:op.node,primitive:op.primitive,added:op.editObject?'geometry':'object',triangles:[]};
       continue;
     }
     let target=part(op.node,op.primitive);

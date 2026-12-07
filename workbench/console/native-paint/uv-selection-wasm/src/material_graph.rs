@@ -165,7 +165,8 @@ struct Link<'a> {
 
 impl<'a> Link<'a> {
     fn parse(link: &'a Value) -> Result<Self, &'static str> {
-        exact(link, &["from", "to"]).ok_or(LINK)?;
+        exact(link, &["from", "to", "muted"]).ok_or(LINK)?;
+        if link.get("muted").is_some_and(|v| !v.is_boolean()) { return Err(LINK); }
         Ok(Self {
             from: Endpoint::parse(&link["from"])?,
             to: Endpoint::parse(&link["to"])?,
@@ -383,6 +384,11 @@ impl Request {
         for i in 0..nodes.len() {
             visit(i, nodes, &inputs, &mut states, &mut order)?;
         }
+        // Keep physical wires typed and acyclic, including muted ones. Evaluation
+        // follows only enabled wires, so the destination uses its authored default.
+        for link in links.iter().filter(|link| link.value["muted"] == true) {
+            inputs[nodes.get_index_of(link.to.node).unwrap()].shift_remove(link.to.port);
+        }
         if !inputs[output_index].contains_key(if brush { "brush" } else { "surface" }) {
             return Err(if brush {
                 "笔刷输出需要连接笔刷参数"
@@ -521,7 +527,7 @@ impl Request {
                 let [min, max] = SCHEMA.brush_ranges[key];
                 (in_range(value, min, max), "笔刷参数超出范围")
             }
-            ("noise", "detail") => (in_range(value, 0.0, 15.0), "噪声细节须在 0 到 15 之间"),
+            ("noise" | "noise3d", "detail") => (in_range(value, 0.0, 15.0), "噪声细节须在 0 到 15 之间"),
             (_, key) if defaults[key].is_boolean() => (value.is_boolean(), "笔刷开关无效"),
             (_, key) if defaults[key].is_string() => (color(value), "节点颜色无效"),
             (

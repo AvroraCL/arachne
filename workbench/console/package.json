@@ -47,6 +47,7 @@
   },
   "license": "GPL-3.0-only",
   "devDependencies": {
-    "resedit": "3.1.1"
+    "resedit": "3.1.1",
+    "sharp": "0.35.6"
   }
 }

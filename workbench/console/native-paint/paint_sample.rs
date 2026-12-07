@@ -475,21 +475,54 @@ impl PaintTransform {
         let selection = Selection {
             frame, texels: source.ids, selected: Membership::PositiveAlpha(plane.alpha), coverage: None,
         };
-        let mut ids = Vec::with_capacity(source.ids.len());
-        let mut moved = PaintChannel::with_capacity(source.ids.len(), plane.components);
-        // Every authored pixel is selected. Keep the exact sampler, while
-        // writing straight into the new sparse channel instead of merging it
-        // over a second copy of the same layer with zero coverage.
-        self.visit_tile(&selection, None, bounds, linear, |id, taps| {
-            let alpha = taps.component(plane.alpha, 1, 0);
-            if alpha > 0.0 {
-                ids.push(id);
-                moved.alpha.push(alpha);
-                for component in 0..plane.components {
-                    moved.values.push(taps.component(plane.pixels, plane.components, component));
+        let [left, right, top, bottom] = bounds;
+        let height = bottom.saturating_sub(top);
+        let area = right.saturating_sub(left) * height;
+        let sample_rows = |first, last, capacity| {
+            let mut ids = Vec::with_capacity(capacity);
+            let mut colors = PaintChannel::with_capacity(capacity, plane.components);
+            self.visit_tile(&selection, None, [left, right, first, last], linear, |id, taps| {
+                let alpha = taps.component(plane.alpha, 1, 0);
+                if alpha > 0.0 {
+                    ids.push(id);
+                    colors.alpha.push(alpha);
+                    for component in 0..plane.components {
+                        colors.values.push(taps.component(plane.pixels, plane.components, component));
+                    }
                 }
-            }
-        });
+            });
+            (ids, colors)
+        };
+        // Each row band reads the same immutable source. Joining in scan order
+        // preserves sorted IDs and the sampler's exact per-pixel rounding.
+        let bands = (area / (128 * 1024)).min(height).min(8);
+        let workers = if bands > 1 {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(bands))
+        } else {
+            1
+        };
+        let capacity = source.ids.len().min(area);
+        let (ids, moved) = if workers == 1 {
+            sample_rows(top, bottom, capacity)
+        } else {
+            std::thread::scope(|scope| {
+                let rows = height.div_ceil(workers);
+                let sample = &sample_rows;
+                let jobs: Vec<_> = (top..bottom).step_by(rows).map(|first| {
+                    let last = (first + rows).min(bottom);
+                    scope.spawn(move || sample(first, last, capacity.div_ceil(workers)))
+                }).collect();
+                let mut ids = Vec::with_capacity(capacity);
+                let mut colors = PaintChannel::with_capacity(capacity, plane.components);
+                for job in jobs {
+                    let (part, band) = job.join().expect("pixel translation worker panicked");
+                    ids.extend(part);
+                    colors.alpha.extend(band.alpha);
+                    colors.values.extend(band.values);
+                }
+                (ids, colors)
+            })
+        };
         let mut paint = SparsePaint { ids, ..SparsePaint::default() };
         paint.channels[0] = Some(moved);
         Some(paint)
@@ -681,12 +714,12 @@ mod tests {
 
     #[test]
     fn whole_layer_move_matches_sparse_merge() {
-        for grid in [[80, 80, 0, 0], [80, 128, 29, 17]] {
+        for grid in [[80, 80, 0, 0], [80, 128, 29, 17], [641, 641, 0, 0]] {
             let frame = PaintFrame::from_grid(grid);
             let mut paint = SparsePaint::default();
             let mut channel = PaintChannel::with_capacity(0, 3);
-            for row in 4..76 {
-                for col in 1..53 {
+            for row in 4..frame.height - 4 {
+                for col in 1..frame.width - 27 {
                     if (row + col) % 7 == 0 {
                         continue;
                     }

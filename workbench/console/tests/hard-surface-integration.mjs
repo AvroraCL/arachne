@@ -30,6 +30,44 @@ async function post(route,data,format='application/json'){
   const res=await fetch(origin+route,{method:'POST',headers:{Origin:origin,'Content-Type':format},body:format==='application/json'?JSON.stringify(data):data});
   if(!res.ok)throw Error(await res.text());return res;
 }
+async function verifyAddMesh(original){
+  const route='/api/projects/'+original.id+'/paint/';
+  const cursor=[2,-3,1];
+  await post(route+'commands',{revision:original.revision,operations:[{op:'sceneCursor',position:cursor}]});
+  const page=await browser.newPage({viewport:{width:1500,height:950}});
+  try{
+    await page.goto(origin+'/paint.html?project='+original.id);
+    await page.locator('[data-area-mode=modeling]').click();
+    const area=page.locator('.editor-area[data-editor=viewport]').first(),view=area.locator('.editor-viewport[data-state=ready]');
+    const canvas=view.locator('canvas').first(),add=area.getByRole('button',{name:'添加',exact:true});
+    const choose=async label=>{
+      const result=page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit'));
+      await page.getByRole('menuitem',{name:label,exact:true}).click();
+      const response=await result,body=await response.json();assert.ok(response.ok(),JSON.stringify(body));return body;
+    };
+    await canvas.press('Shift+a');
+    const made=await choose('立方体'),node=made.meshSelection.node;
+    await until(async()=>await view.getAttribute('data-active-object')===String(node));
+    const glb=async revision=>unpack(Buffer.from(await (await post(route+'model-glb',{revision})).arrayBuffer()));
+    const object=(await glb(made.revision)).doc.nodes[node];assert.deepEqual(object.translation??object.matrix.slice(12,15),[2,1,3]);
+    await canvas.press('Tab');
+    await add.click();
+    const edited=await choose('平面');
+    await area.locator('.editor-message').filter({hasText:/已选 [1-9]\d* 点/}).waitFor();
+    const file=await glb(edited.revision);
+    assert.equal(file.doc.nodes.length,2);assert.equal(file.doc.meshes[file.doc.nodes[node].mesh].primitives.length,2);
+    const undone=await (await post(route+'undo',{revision:edited.revision})).json();
+    assert.equal(undone.source.reviewSource,made.source.reviewSource);
+    const redone=await (await post(route+'redo',{revision:undone.revision})).json();
+    const archive=path.join(data,'游标建模.zip');cli('project','save','--project',original.id,'--output',archive);
+    const reopened=cli('project','open',archive);
+    const restored=unpack(Buffer.from(await (await post('/api/projects/'+reopened.project+'/paint/model-glb',{revision:reopened.revision})).arrayBuffer()));
+    assert.deepEqual(restored.doc.nodes,file.doc.nodes);
+    assert.deepEqual(restored.doc.meshes,file.doc.meshes);
+    assert.equal(redone.source.reviewSource,edited.source.reviewSource);
+    console.log('PASS 游标处添加物体、编辑模式添加几何、自动选择、撤销重做与工程 ZIP 重开');
+  }finally{await page.close();}
+}
 try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false));
   const cube=execFileSync(paintToolsExecutable(),['primitive-glb','cube','盖板']);
@@ -41,6 +79,7 @@ try{
     id:layer.paint.layers[0].id,stroke:{radius:.12,hardness:.9,opacity:1,value:1,stamps:[[0,1,0,0,1,0]]}}]})).json();
   const read=async()=>await (await fetch(origin+route)).json();
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  await verifyAddMesh(await create());
   const page=await browser.newPage({viewport:{width:1500,height:950}});page.setDefaultTimeout(45000);
   const seamPage=await browser.newPage({viewport:{width:1500,height:950}});
   try{await verifyMeshWeld(seamPage,origin,post,until);}
