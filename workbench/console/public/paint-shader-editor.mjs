@@ -7,6 +7,7 @@ import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNod
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultPaintStackGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {createContextActions} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {readNodeClipboard,writeNodeClipboard} from './node-clipboard.mjs';
@@ -39,6 +40,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   };
   const originCurrent=value=>JSON.stringify(currentOrigin())===JSON.stringify(value);
   let origin=null,graph=null,implicitStack=null,key='',selected=null,selection=new Set(),gesture=null,writing=false,cursor=null,sourceFields;
+  const contextMenu=createContextActions('节点上下文菜单',showError);
   const toolbar=el('div','shader-toolbar'),toggle=el('button','shader-collapse','▾'),title=el('strong','shader-editor-title','着色器编辑器');
   toggle.type='button';toggle.title='折叠着色器编辑器';
   const material=el('span','shader-material'),add=el('select'),frame=el('button','','全部显示'),actions=el('select');
@@ -200,13 +202,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     showError(`已复制 ${fragment.nodes.length} 个节点`);
     return true;
   }
-  async function pasteSelection(){
+  async function pasteSelection(at=cursor){
     if(!allowed()||!graph)return;
     try{
       const target={...origin};
       const text=await readNodeClipboard(window);
       if(!originCurrent(target)||!allowed())throw Error('工程已变化，请在当前工程重新粘贴');
-      const result=pasteMaterialNodes(graph,parseMaterialClipboard(text),read().paint.assets,cursor||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(50-pose.y)/pose.scale});
+      const result=pasteMaterialNodes(graph,parseMaterialClipboard(text),read().paint.assets,at||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(50-pose.y)/pose.scale});
       select(result.selection);if(await commit(result.graph))reveal(result.selection);
     }catch(e){showError(e);}
   }
@@ -352,6 +354,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(disposed)return;
     const doc=read(),resource=readTarget(),next=JSON.stringify([doc?.id,doc?.revision,resource||doc?.paint.materialGraph,doc?.paint.assets]);
     if(next===key||gesture||writing){controls();return;}
+    contextMenu.close();
     const previousOrigin=origin;
     key=next;target=resource;nodeTypes=target?.world?worldTypes:target?.library?libraryNodeTypes(target.library):materialNodeTypes;
     const original=doc?.source?.material;
@@ -381,14 +384,17 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(graph&&(frameDefault||implicitTopologyChanged))requestAnimationFrame(()=>{if(!disposed&&poseProject===view)frameNodes();});
     if(previousOrigin&&JSON.stringify(previousOrigin)!==JSON.stringify(origin))draft(null,previousOrigin);
   }
-  add.onchange=async()=>{
-    const type=add.value;add.value='';syncSelectMenu(add);if(!type||!allowed())return;
+  add.onchange=()=>{
+    const type=add.value;add.value='';syncSelectMenu(add);void addNode(type,cursor);
+  };
+  async function addNode(type,at){
+    if(!type||!allowed())return;
     try{
-      const next=structuredClone(graph),position=vacantMaterialPosition(next.nodes,cursor||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(60-pose.y)/pose.scale},sizes());
+      const next=structuredClone(graph),position=vacantMaterialPosition(next.nodes,at||{x:(stage.clientWidth/2-pose.x)/pose.scale,y:(60-pose.y)/pose.scale},sizes());
       const node=makeNode(type,position.x,position.y);next.nodes.push(node);select([node.id]);
       if(await commit(next))reveal([node.id]);
     }catch(e){showError(e);}
-  };
+  }
   function removeSelection(){if(!allowed()||!canRemove())return;try{void commit(removeMaterialNodes(graph,selection,read().paint.assets));}catch(e){showError(e);}}
   actions.onchange=()=>{
     const action=actions.value;actions.value='';syncSelectMenu(actions);if(!allowed())return;
@@ -498,7 +504,31 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     sync();
   }
   let suppressContextUntil=0;
-  stage.addEventListener('contextmenu',e=>{if(gesture&&['link','reverse-link','output-link','node'].includes(gesture.kind)){if(!e.ctrlKey)cancelGesture();suppressContextUntil=performance.now()+500;}if(performance.now()<suppressContextUntil||['cut','reroute-cut'].includes(gesture?.kind)){e.preventDefault();e.stopPropagation();}});
+  stage.addEventListener('contextmenu',e=>{
+    if(gesture&&['link','reverse-link','output-link','node'].includes(gesture.kind)){
+      if(!e.ctrlKey)cancelGesture();
+      suppressContextUntil=performance.now()+500;
+    }
+    if(performance.now()<suppressContextUntil||gesture){
+      e.preventDefault();e.stopPropagation();return;
+    }
+    if(!graph||e.target.closest('input,textarea,select,[contenteditable],.custom-select,.workspace-range-field'))return;
+    e.preventDefault();e.stopPropagation();stage.focus({preventScroll:true});
+    const node=e.target.closest('.shader-node'),items=[],at=point(e);
+    if(node){
+      if(!selection.has(node.dataset.node))select([node.dataset.node]);
+      if(allowed())items.push(
+        {label:'复制所选节点',shortcut:'Shift D',enabled:!actions.options[1].disabled,run:cloneSelection},
+        {label:'删除所选节点',shortcut:'Delete',enabled:canRemove(),run:removeSelection},null);
+      items.push({label:'聚焦所选节点',icon:'focus',run:()=>frameNodes(selection)});
+    }else if(allowed()){
+      items.push({label:'添加节点',icon:'add',run:()=>contextMenu.open(e,'添加节点',
+        Object.entries(nodeTypes).filter(([type])=>type!=='output').map(([type,spec])=>({label:spec.name,run:()=>addNode(type,at)})))},
+        {label:'粘贴节点',run:()=>pasteSelection(at)},null);
+    }
+    items.push({label:'全部显示',icon:'fit',shortcut:'Home',run:()=>frameNodes()});
+    contextMenu.open(e,node?(selection.size>1?'已选 '+selection.size+' 个节点':node.getAttribute('aria-label')):'节点画布',items);
+  });
   // A second mouse button does not emit pointerdown while LMB is held.
   stage.addEventListener('mousedown',e=>{if(e.button===2&&gesture&&!['cut','reroute-cut'].includes(gesture.kind)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();e.stopPropagation();}},true);
   stage.addEventListener('pointerdown',e=>{
@@ -628,5 +658,5 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(target===undefined)return;e.preventDefault();e.stopPropagation();resizeHeight(target);rememberHeight();
   };
   const observer=new ResizeObserver(()=>lines());observer.observe(stage);
-  return {sync,editCommand,frameAll:()=>frameNodes(),getViewState:()=>({pose:{...pose},collapsed}),dispose(){rememberPose();cancelGesture();cancelResize();sourceFields?.dispose?.();disposed=true;lifecycle.abort();clearTimeout(poseTimer);observer.disconnect();host.replaceChildren();},isEditing:()=>!!gesture||writing};
+  return {sync,editCommand,frameAll:()=>frameNodes(),getViewState:()=>({pose:{...pose},collapsed}),dispose(){contextMenu.dispose();rememberPose();cancelGesture();cancelResize();sourceFields?.dispose?.();disposed=true;lifecycle.abort();clearTimeout(poseTimer);observer.disconnect();host.replaceChildren();},isEditing:()=>!!gesture||writing};
 }

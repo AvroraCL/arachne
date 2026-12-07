@@ -67,8 +67,8 @@ export async function verifyMeshWeld(page,origin,post,until){
   await page.keyboard.down('Shift');
   try{await page.mouse.click(...await clickAt(-.012,-.986));}finally{await page.keyboard.up('Shift');}
   await msg.filter({hasText:'已选 2 点'}).waitFor();
-  await area.getByRole('button',{name:'网格',exact:true}).click();
-  await page.getByRole('menuitem',{name:'按距离合并',exact:true}).click();
+  await page.mouse.click(...await clickAt(-.4,0),{button:'right'});
+  await page.getByRole('menu',{name:'视口操作'}).getByRole('menuitem',{name:'按距离合并',exact:true}).click();
   const panel=area.getByLabel('调整按距离合并'),status=panel.locator('output');
   const count=n=>status.filter({hasText:'已合并 '+n+' 个顶点'}).waitFor();
   const include=panel.getByRole('checkbox',{name:'未选中项'}),centroid=panel.getByRole('checkbox',{name:'向质心合并'}),sharp=panel.getByRole('checkbox',{name:'锐边'});

@@ -326,7 +326,7 @@ export function createPaintModeling(report, project = {}) {
     }
     return {hit,cursor,camera,width,height};
   }
-  function pick(event) {
+  function pick(event, contextMenu=false) {
     if (!active || saving || (mode==='edit'&&topologyState==='loading')) return;
     // TransformControls can grab a tap over a nearby part before its handle moves.
     const handleTap=mode==='object'&&gizmo.dragging&&gesture&&!gesture.keyboard&&!gesture.moved;
@@ -338,6 +338,7 @@ export function createPaintModeling(report, project = {}) {
     }
     error = '';
     if (!hit?.face) {
+      if(contextMenu)return false;
       if (mode === 'object' && !event.shiftKey) {
         object = null;
         selectedObjects.clear();
@@ -349,9 +350,10 @@ export function createPaintModeling(report, project = {}) {
     const owner = ownerOf(hit.object);
     if (!owner) return;
     if (mode === 'object') {
+      if(contextMenu&&selectedObjects.has(owner))return true;
       const material=hit.object.userData.original?.userData.viewportOriginalMaterials?.[hit.face.materialIndex];
       selectObject(owner.userData.modelingId,event.shiftKey,material?.userData.sourceMaterial||material?.name);
-      return;
+      return true;
     }
     if (object !== owner || !event.shiftKey) selected.clear();
     if (object !== owner) {

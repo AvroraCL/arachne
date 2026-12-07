@@ -264,7 +264,7 @@ try{
     await selectMenu.click();
     assert.equal(await selectMenu.getAttribute('aria-expanded'),'true');
     assert.equal((await surface(selectMenu))[2],reference[2],size+' expanded selection menu keeps its chevron');
-    assert.ok(await page.getByRole('menu',{name:'建模选择'}).getByRole('menuitem',{name:'全选',exact:true}).isVisible());
+    assert.ok(await page.getByRole('menu',{name:'建模选择'}).getByRole('menuitem',{name:'按名称选择…'}).isVisible());
     await selectMenu.click();
     assert.equal(await selectMenu.getAttribute('aria-expanded'),'false');
     assert.equal(await page.getByRole('menu',{name:'建模选择'}).isVisible(),false);

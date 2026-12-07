@@ -1023,7 +1023,7 @@ async function verifyMultiMaterialPick(){
   // Split the existing test rectangle at its diagonal. Both materials belong to one object.
   const {gltf,binary}=sampleModel();
   gltf.nodes=[{name:'双色试片',mesh:0}];gltf.scenes[0].nodes=[0];
-  gltf.meshes.length=1;gltf.accessors[2].count=3;
+  gltf.meshes.length=1;gltf.meshes[0].name='试片网格';gltf.accessors[2].count=3;
   gltf.accessors.push({...gltf.accessors[2],byteOffset:6});
   const primitives=gltf.meshes[0].primitives;
   primitives.push({...primitives[0],material:1,indices:3});
@@ -1082,6 +1082,8 @@ async function verifyMultiMaterialPick(){
     const nodeSlot=shader.getByRole('button',{name:'节点编辑器材质槽'});
     await nodeSlot.click();await page.getByRole('option',{name:/槽 .*表面材料/}).click();
     assert.equal(await nodeName.inputValue(),'表面材料');
+    const path=shader.getByLabel('节点编辑路径').locator('.shader-path-name');
+    assert.deepEqual(await path.allTextContents(),['双色试片','试片网格','表面材料']);
     await nodeSlot.click();await page.getByRole('option',{name:/槽 .*遮挡材料/}).click();
     assert.equal(Number(await nodeRoughness.inputValue()),.7);
     assert.equal((await api('/api/projects/'+doc.id)).paint.materialGraph,undefined);

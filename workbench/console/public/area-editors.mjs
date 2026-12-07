@@ -195,6 +195,7 @@ export function registerAreaEditors(registry,bridge){
     });
     const cursorMenu=createContextActions('三维游标',ctx.error);
     const selectionMenu=createContextActions('建模选择',ctx.error,'model-command-list');
+    const viewportMenu=createContextActions('视口操作',ctx.error);
     const meshMenu=createContextActions('建模操作',ctx.error,'model-command-list');
     const viewMenu=createContextActions('视图',ctx.error,'model-command-list');
     const addMenu=createContextActions('添加',ctx.error,'model-command-list');
@@ -545,7 +546,7 @@ export function registerAreaEditors(registry,bridge){
         frameObjects:frameSceneObjects,
         setMaterialSlot:modeler.setMaterialSlot,
         materialUsers:viewport.materialUsers(),
-        inspectObject:id=>{const info=modeler.inspectObject(id);return info?{...info,label:project.document?.paint.objectNames?.[info.label]||info.label}:null;},
+        inspectObject:id=>{const info=modeler.inspectObject(id);return info?{...info,meshName:viewport.meshName(id),label:project.document?.paint.objectNames?.[info.label]||info.label}:null;},
         setVisibility:(ids,value)=>{setMode('object');return modeler.setObjectVisibility(ids,value);},
         transformObject:(id,kind,values,space)=>modeler.transformObject(id,kind,values,space),
         showAll:()=>{setMode('object');modeler.showAll();}
@@ -704,15 +705,43 @@ export function registerAreaEditors(registry,bridge){
       ]);
       return true;
     }
+    function openNameSelection(){
+      const doc=project.document,binding=modelState.binding;
+      const dialog=el('dialog','paint-form-dialog'),form=el('form'),header=el('header'),body=el('div','paint-form-content'),footer=el('footer');
+      dialog.setAttribute('aria-label','按名称选择');
+      header.append(el('h2','','按名称选择'));
+      const label=el('label','','名称包含'),input=el('input'),count=el('output'),submit=el('button','','选择匹配物体');
+      input.type='search';input.autofocus=true;submit.type='submit';
+      label.append(input);body.append(label,count);footer.append(button('取消',()=>dialog.close()),submit);
+      form.append(header,body,footer);dialog.append(form);document.body.append(dialog);
+      const matches=()=>{
+        if(!input.value.trim()||!canBoxSelect()||mode!=='object'||project.document?.id!==doc.id||modelState.binding!==binding)return [];
+        const visible=modelState.sceneItems.filter(item=>modelState.visibility.get(item.id)==='visible');
+        return filterSearch(visible,searchTerms(input.value),item=>project.document.paint.objectNames?.[item.label]||item.label).map(item=>item.id);
+      };
+      input.oninput=()=>{const n=matches().length;count.textContent='匹配 '+n+' 个可见物体';submit.disabled=!n;};
+      form.onsubmit=event=>{
+        event.preventDefault();const ids=matches();
+        if(ids.length)modeler.setObjectSelection(ids,ids.includes(modelState.activeId)?modelState.activeId:ids[0]);
+        dialog.close();
+      };
+      const close=()=>dialog.close();
+      input.onkeydown=event=>{if(event.key==='Escape'&&!compositionKey(event)){event.preventDefault();event.stopPropagation();close();}};
+      signal.addEventListener('abort',close,{once:true});
+      dialog.addEventListener('close',()=>{signal.removeEventListener('abort',close);dialog.remove();view.querySelector('canvas')?.focus({preventScroll:true});},{once:true});
+      input.oninput();dialog.showModal();
+    }
     function openSelectionMenu(){
       if(!canBoxSelect())return false;
       const anchor=selectButton.getBoundingClientRect(),edit=mode==='edit';
       const apply=action=>()=>{action();view.querySelector('canvas')?.focus({preventScroll:true});};
-      selectionMenu.open({clientX:anchor.left,clientY:anchor.bottom},'选择',[
-        {label:'全选',icon:'marquee',shortcut:'A',run:apply(()=>modeler.selectAll())},
-        {label:'取消选择',icon:'close',shortcut:'Alt A',run:apply(()=>modeler.selectAll(false))},
-        {label:'反选',icon:'invert',shortcut:'Ctrl I',run:apply(()=>modeler.invertSelection())},
-        ...(edit?[null,{label:'选择关联',icon:'shader',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:apply(()=>modeler.selectLinked())}]:[])
+      selectionMenu.open({clientX:anchor.left,clientY:anchor.bottom},null,[
+        {label:'全选',shortcut:'A',run:apply(()=>modeler.selectAll())},
+        {label:'取消选择',shortcut:'Alt A',run:apply(()=>modeler.selectAll(false))},
+        {label:'反选',shortcut:'Ctrl I',run:apply(()=>modeler.invertSelection())},
+        null,{label:'框选',shortcut:'B',run:apply(()=>{if(!marquee.isArmed())marquee.toggle();})},null,
+        edit?{label:'选择关联',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:apply(()=>modeler.selectLinked())}
+          :{label:'按名称选择…',run:openNameSelection}
       ]);
       return true;
     }
@@ -729,7 +758,31 @@ export function registerAreaEditors(registry,bridge){
       if(view.hasPointerCapture(cursorPointer))view.releasePointerCapture(cursorPointer);cursorPointer=null;event.stopImmediatePropagation();
     },{capture:true,signal});
     view.addEventListener('contextmenu',event=>{
-      if(event.shiftKey&&event.target.matches('canvas')&&inModeling())event.preventDefault();
+      if(!event.target.matches('canvas')||(!inModeling()&&mode!=='view'))return;
+      event.preventDefault();
+      if(event.shiftKey||event.altKey||!canDragView()||bridge.busy()||marquee.isArmed())return;
+      const items=[];
+      let title='视口';
+      if(mode==='object'){
+        if(modeler.pick(event,true)){
+          title=modelState.selectedIds.length>1?'已选 '+modelState.selectedIds.length+' 个物体':'物体';
+          items.push({label:'进入编辑模式',shortcut:'Tab',run:()=>setMode('edit')},
+            {label:'聚焦所选物体',icon:'focus',run:()=>navigate('focus')},
+            {label:'隐藏所选物体',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['mirror','array','difference']),null);
+        }
+        items.push({label:'显示全部物体',shortcut:'Alt H',run:()=>modeler.showAll()});
+      }else if(mode==='edit'){
+        if(!modelState.elementCount)modeler.pick(event,true);
+        const [element,label]=elementModes.find(([value])=>value===selectedElement);
+        title=label+' · 已选 '+modelState.elementCount;
+        items.push(...meshActions({vertex:['weld'],edge:['bevel','loop'],face:['extrude','inset']}[element]),
+          {label:'选择关联',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:()=>modeler.selectLinked()},
+          {label:'聚焦所选元素',icon:'focus',enabled:!!modelState.elementCount,run:()=>navigate('focus')},null,
+          {label:'返回物体模式',shortcut:'Tab',run:()=>setMode('object')});
+      }
+      items.push({label:'适应整个模型',icon:'fit',run:()=>navigate('fit')});
+      view.querySelector('canvas').focus({preventScroll:true});
+      viewportMenu.open(event,title,items);
     },{signal});
     async function chooseMode(next){
       if(!['paint','mask','fill'].includes(next)){setMode(next);return;}
@@ -747,7 +800,7 @@ export function registerAreaEditors(registry,bridge){
     function setMode(next){
       if(next!==mode&&mode==='view'&&viewport.pickedSurface()){viewport.select(null);project.notifyView('surfacePick');}
       if(modeler.isDragging()||painter.isEditing()){modes.value=mode;syncSelectMenu(modes);return;}
-      marks.cancel();marquee.cancel();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
+      marks.cancel();marquee.cancel();viewportMenu.close();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
       if(mode!==next)weld.close();
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
@@ -938,7 +991,7 @@ export function registerAreaEditors(registry,bridge){
     const subscription=project.subscribe(event=>{
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}
-      if(event.kind==='project'){weld.sync();syncProjectCamera();syncCameraFrame();}
+      if(event.kind==='project'){viewportMenu.close();weld.sync();syncProjectCamera();syncCameraFrame();}
       if(event.kind==='selection'){layerGeneration++;setPicking(false);}
       if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&['object','edit'].includes(mode)){
         const ids=(project.scene.selectedLabels||[]).map(label=>modelState?.sceneItems.find(item=>item.label===label)?.id).filter(id=>id!==undefined);
@@ -979,7 +1032,7 @@ export function registerAreaEditors(registry,bridge){
         if(visible)void sync().catch(ctx.error);
         else{display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;clearTimeout(wheelTimer);viewportMenu.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{
@@ -1142,6 +1195,26 @@ export function registerAreaEditors(registry,bridge){
       draft:(graph,origin)=>{if(disposed)return;if(origin?.target?.library==='brushes')project.setBrushDraft(ctx.areaId,origin,graph);else project.setNodeDraft(ctx.areaId,origin,graph?operation(graph,origin):null);},
       save:async(graph,origin,basePatch)=>{await project.commands([operation(graph,origin,basePatch)],origin);return true;},
       importImage:(file,nodeId,origin)=>bridge.importNode(file,nodeId,origin),viewAsset:bridge.viewAsset});
+    const path=el('ol','shader-context-path');
+    path.setAttribute('aria-label','节点编辑路径');
+    canvas.querySelector('.shader-stage').append(path);
+    let lastPath='';
+    function showPath(parts){
+      const key=JSON.stringify(parts);
+      if(lastPath===key)return;
+      lastPath=key;
+      path.replaceChildren(...parts.map(([icon,kind,name],i)=>{
+        const item=el('li'),symbol=el('span','shader-path-icon');
+        if(i){
+          const arrow=el('span','shader-path-separator');
+          arrow.innerHTML=workspaceIcons.chevron;arrow.setAttribute('aria-hidden','true');item.append(arrow);
+        }
+        symbol.innerHTML=workspaceIcons[icon];symbol.setAttribute('aria-hidden','true');
+        item.append(symbol,el('span','shader-path-name',name));
+        item.setAttribute('aria-label',kind+' · '+name);
+        return item;
+      }));
+    }
     const nodeTools=canvas.querySelector('.shader-toolbar');
     nodeTools.querySelector('[aria-label="最大化着色器编辑器"]').onclick=ctx.maximize;
     chooser.append(...nodeTools.querySelectorAll('.custom-select'));
@@ -1189,6 +1262,21 @@ export function registerAreaEditors(registry,bridge){
       }
       target.value=value;
       const entry=ref.library==='slots'?null:doc.paint[ref.library]?.[ref.id];
+      if(!objectMode)showPath([['world','环境','世界环境']]);
+      else if(ref.library!=='slots'){
+        const brush=ref.library==='brushes';
+        showPath([[brush?'brush':'material',brush?'笔刷':'材质',entry?.name||'资源不可用']]);
+      }else{
+        const parts=[];
+        if(!fixed&&!manual&&selection?.name===ref.id){
+          const objectName=selection.object?.label||selection.picked?.objectName;
+          const meshName=selection.object?.meshName||selection.picked?.meshName;
+          if(objectName)parts.push(['object','物体',objectName]);
+          if(meshName)parts.push(['meshObject','网格',meshName]);
+        }
+        if(ref.id)parts.push(['material','材质',ref.id]);
+        showPath(parts);
+      }
       if(editingName&&(editingName.value!==value||editingName.origin.id!==doc.id))editingName=null;
       if(!editingName)nameField.value=entry?.name??target.selectedOptions[0]?.label??'';
       nameField.readOnly=!entry||locked();
