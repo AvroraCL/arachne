@@ -460,9 +460,9 @@ export function createPaintModeling(report, project = {}) {
       else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
     }
     if(mode==='object')assignObjectSelection(action,hits);
+    else if(action==='toggle'||action==='intersect')selected.finishBox(action);
     error='';selectionVersion++;
     updateSelection();
-    else if(action==='toggle'||action==='intersect')selected.finishBox(action);
     return true;
   }
 
@@ -1044,6 +1044,13 @@ export function createPaintModeling(report, project = {}) {
     gizmo.addEventListener('mouseUp',()=>finishTransform());
     view.canvas.addEventListener('pointercancel',cancelTransform);
     active = true;
+    if(restoreSelection?.object){
+      if(restoreSelection.projectId===projectId&&restoreSelection.revision===project.read?.()?.revision){
+        const added=objects.get(restoreSelection.node);
+        if(added)assignObjectSelection('assign',[added],added);
+      }
+      restoreSelection=null;
+    }
     if (!readDraft()) undo = recoverDraft(JSON.stringify(undo));
     if (undo.length) replay();
     else updateSelection();

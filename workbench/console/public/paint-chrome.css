@@ -439,6 +439,24 @@
 }
 .transform-tool-menu .chrome-icon{display:block;width:16px;height:16px}
 .custom-select-menu.transform-tool-menu{--select-menu-width:144px;--select-menu-gap:3px;gap:1px;padding:4px}
+.scene-context-menu.model-command-list{min-width:166px}
+.model-command-list button[role=menuitem]{grid-template-columns:minmax(0,1fr) auto;min-height:24px;padding:2px 10px}
+.model-command-list .scene-menu-icon{display:none}
+.model-command-list button[role=menuitem]>kbd{grid-column:2}
+.model-command-list hr{margin:3px 4px}
+
+/* Mode selection in the 3D viewport. */
+.custom-select-menu.viewport-mode-menu{
+  --select-menu-width:132px;--select-menu-gap:2px;gap:0;padding:4px;background:#252525;border-radius:4px;
+}
+.custom-select-menu.viewport-mode-menu>.custom-select-option{
+  grid-template-columns:16px minmax(0,1fr);gap:7px;min-height:24px;padding:2px 6px;border-radius:3px;
+}
+.custom-select-menu.viewport-mode-menu>.custom-select-option[aria-selected=true]:enabled{
+  background:var(--chrome-selected);color:white;
+}
+.viewport-mode-menu .custom-select-option>.select-option-check{display:none}
+.viewport-mode-menu .custom-select-option>.select-option-icon{color:inherit}
 .custom-select-menu:focus{outline:none}
 .custom-select-menu .custom-select-option{
   display:grid;grid-template-columns:var(--option-icon-width,var(--menu-icon)) minmax(0,1fr) 12px;align-items:center;transition:none;

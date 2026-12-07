@@ -1,6 +1,5 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {DATA} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 
@@ -16,6 +15,7 @@ export async function primitiveGlb(kind){
 
 const registrations=new Map();
 async function registerPrimitive(kind){
+  const {DATA}=await import('./store.mjs');
   const {stdout}=await execute(paintToolsExecutable(),['register-primitive',DATA,kind,modelTemplates[kind],'--owned'],
     {windowsHide:true,timeout:180000}).catch(error=>{throw Error(error.stderr?.trim()||'无法登记模型模板');});
   return JSON.parse(stdout);

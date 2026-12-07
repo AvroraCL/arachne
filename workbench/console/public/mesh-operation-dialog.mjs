@@ -1,4 +1,4 @@
-export const meshLabels={extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
+export const meshLabels={addPrimitive:'添加网格物体',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -24,7 +24,9 @@ export function createMeshOperationDialog({request,preview,focus}){
   function controls(op){
     source=op;fields={};
     content.querySelectorAll('label:not([data-history])').forEach(el=>el.remove());
-    if(!op)return;
+    const creation=op?.type==='addPrimitive';
+    form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=creation;
+    if(!op||creation)return;
     const {type}=op;
     // UI axes follow Blender's Z-up frame. The project file uses glTF Y-up.
     const axis={X:'X',Y:'Z',Z:'Y'}[op.axis]??'X';
@@ -78,7 +80,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     return {operation:op,index,beforeModifiers:fields.scope?.value==='source',useCurrentMesh:fields.reset?.checked===true};
   }
   async function apply(isPreview){
-    if(!source||pending||!form.reportValidity())return;
+    if(!source||source.type==='addPrimitive'||pending||!form.reportValidity())return;
     resetPreview();const token=version;
     try{
       const body=payload();pending=isPreview?'preview':'save';

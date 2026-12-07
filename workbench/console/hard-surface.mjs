@@ -6,6 +6,9 @@ import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,occupiedUv} from
 import {editMesh} from './mesh-operators.mjs';
 import {combinePrimitives,subtractMesh} from './mesh-boolean.mjs';
 
+import {prepareScenePrimitives,appendScenePrimitive} from './mesh-primitives.mjs';
+import {modelTemplates} from './public/model-templates.mjs';
+
 const key='arachneHardSurface';
 const types=new Set(['extrude','inset','bevel','loop','mirror','array','difference','weld']);
 function sceneDigest(doc,parts){
@@ -32,8 +35,16 @@ function recipe(file,reset=false){
   return {steps:recipe.steps,base,frames:recipe.frames??[]};
 }
 export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
-function changeSteps(previous,request){
+function changeSteps(previous,request,nextNode){
   const steps=structuredClone(previous),{operation,index}=request;
+  if(index==null&&steps.length>=100)throw Error('操作已达 100 步');
+  if(operation?.type==='addPrimitive'){
+    if(index!=null||request.preview||request.beforeModifiers)throw Error('新增物体只支持直接添加');
+    const {shape,position=[0,0,0]}=operation;
+    if(typeof shape!=='string'||!Object.hasOwn(modelTemplates,shape)||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite))throw Error('几何体类型或位置无效');
+    steps.push({type:'addPrimitive',node:nextNode,shape,position});
+    return steps;
+  }
   if(!operation||!types.has(operation.type)||!Number.isSafeInteger(operation.node)||operation.node<0)throw Error('建模操作或物体无效');
   const {type,node,primitive=0,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments}=operation;
   if(!Number.isSafeInteger(primitive)||primitive<0)throw Error('网格编号无效');
@@ -47,7 +58,7 @@ function changeSteps(previous,request){
     op.useUnselected=operation.useUnselected===true;
     op.sharpEdges=operation.sharpEdges===true;
   }
-  if(index==null){if(steps.length>=100)throw Error('操作已达 100 步');steps.push(op);}
+  if(index==null)steps.push(op);
   else{
     const old=steps[index];
     if(!Number.isInteger(index)||!old||old.type!==type||old.node!==node||old.primitive!==primitive)throw Error('操作记录已变化');
@@ -141,8 +152,9 @@ function weldMesh(mesh,op,countOnly){
 }
 export async function evaluateMesh(bytes,request,bakedBytes){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
-  const steps=changeSteps(previous?.steps??[],request);
+  const steps=changeSteps(previous?.steps??[],request,current.doc.nodes.length);
   const file=previous?.base??current,{doc}=file,baseMetadata=Buffer.from(JSON.stringify(doc));
+  const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps);
   const frames=previous?.frames??[],changed=new Map(),hidden=new Set();
   let insert=-1;
   if(request.beforeModifiers&&request.index==null){
@@ -242,6 +254,11 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
     applyFrames(step);
+    if(op.type==='addPrimitive'){
+      op.nodeName=appendScenePrimitive(doc,templates,op);
+      if(step===steps.length-1)selection={node:op.node,object:true};
+      continue;
+    }
     let target=part(op.node,op.primitive);
     const world=worldMatrix(doc,op.node);
     op.nodeName=doc.nodes[op.node].name;
@@ -363,7 +380,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   }
   for(const scene of doc.scenes)if(scene.nodes)scene.nodes=scene.nodes.filter(n=>!hidden.has(n));
   for(const node of doc.nodes)if(node.children)node.children=node.children.filter(n=>!hidden.has(n));
-  doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:file.bin.length,steps,frames}};
+  doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
   return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts};
 }

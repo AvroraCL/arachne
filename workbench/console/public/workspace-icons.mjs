@@ -5,6 +5,8 @@ const boxSelection = (result, guide = '') => `<svg class="chrome-icon" viewBox="
 const twoBoxes = 'M1 1h9v9H1z M6 6h9v9H6z';
 
 export const workspaceIcons = {
+  objectMode: svg('<path d="M2.5 7V2.5H7m6 0h4.5V7m0 6v4.5H13m-6 0H2.5V13" stroke-width="1.8"/><rect x="5" y="5" width="10" height="10" rx=".6" fill="currentColor" stroke="none"/>'),
+  editMode: svg('<path d="M4 4h12v12H4z" stroke-width="1.8"/><path d="M2 2h4v4H2zm12 0h4v4h-4zm0 12h4v4h-4zM2 14h4v4H2z" fill="currentColor" stroke="none"/>'),
   vertexSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><rect x="2" y="4.5" width="4.2" height="4.2" rx=".6" fill="currentColor" stroke="none"/>'),
   edgeSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17H4zM4 6.5h9V17m0-10.5L16.5 3" opacity=".6"/><path d="M4 6.5V17" stroke-width="3"/>'),
   faceSelect: svg('<path d="M4 6.5 7.5 3h9v10L13 17m0-10.5L16.5 3" opacity=".65"/><path d="M4 6.5h9V17H4z" fill="currentColor"/>'),

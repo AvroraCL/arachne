@@ -226,6 +226,8 @@ try{
     const idle=await plain();assert.equal(idle[0],'rgba(0, 0, 0, 0)');
     await more.hover();assert.deepEqual(await plain(),idle);
     await more.click();assert.ok(await more.evaluate(el=>el.parentElement.open));assert.deepEqual(await plain(),idle);
+    await more.click();assert.equal(await more.evaluate(el=>el.parentElement.open),false);
+    await more.click();
     await page.keyboard.press('Escape');
     const outline=page.getByRole('searchbox',{name:'搜索物体',exact:true}),properties=page.getByRole('searchbox',{name:'搜索当前属性',exact:true});
     const left=input=>input.evaluate(el=>el.closest('.editor-search-field').getBoundingClientRect().left);
@@ -246,7 +248,7 @@ try{
       });
       assert.deepEqual(style,[30,'rgba(0, 0, 0, 0)','none','4px','1px'],size+' compact editor switcher');
     }
-    for(const name of ['建模选择','变换工具','变换坐标系','变换枢轴','三维游标','操纵器设置','叠加层设置','着色设置'])
+    for(const name of ['视图','建模选择','添加','物体','变换工具','变换坐标系','变换枢轴','三维游标','操纵器设置','叠加层设置','着色设置'])
       assert.deepEqual(await surface(trigger(header,name)),reference,size+' collapsed '+name);
     assert.equal(await trigger(header,'框选').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
     const pressed=header.locator('.viewport-display-button[aria-pressed=true]').first();
@@ -261,7 +263,12 @@ try{
     const selectMenu=trigger(header,'建模选择');
     await selectMenu.click();
     assert.equal(await selectMenu.getAttribute('aria-expanded'),'true');
-    assert.equal((await surface(selectMenu))[2],reference[2],'The disclosure arrow persists on hover and open');
+    assert.equal((await surface(selectMenu))[2],reference[2],size+' expanded selection menu keeps its chevron');
+    assert.ok(await page.getByRole('menu',{name:'建模选择'}).getByRole('menuitem',{name:'全选',exact:true}).isVisible());
+    await selectMenu.click();
+    assert.equal(await selectMenu.getAttribute('aria-expanded'),'false');
+    assert.equal(await page.getByRole('menu',{name:'建模选择'}).isVisible(),false);
+    await selectMenu.click();
     await page.keyboard.press('Escape');
     assert.equal(await selectMenu.getAttribute('aria-expanded'),'false');
     await exerciseMenu(trigger(model,'变换工具'),'旋转','移动',size);

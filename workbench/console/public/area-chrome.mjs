@@ -42,6 +42,22 @@ export function leaseHeader(ctx,node){
   return ()=>{node.classList.remove('area-header-controls');parent.insertBefore(node,next?.parentNode===parent?next:null);};
 }
 const menuPositions=new WeakMap();
+// Native light dismissal can close the popover before its trigger receives click.
+function bindPopoverToggle(trigger,popup){
+  let openOnPress=false;
+  trigger.addEventListener('pointerdown',event=>{
+    openOnPress=event.button===0&&popup.matches(':popover-open');
+  });
+  trigger.addEventListener('pointercancel',()=>{openOnPress=false;});
+  trigger.addEventListener('click',event=>{
+    const open=popup.matches(':popover-open'),dismiss=open||(event.detail>0&&openOnPress);
+    openOnPress=false;
+    if(!dismiss)return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if(open)popup.hidePopover();
+  },{capture:true});
+}
 export function openChromeMenu(menu,point){
   const state=menuPositions.get(menu);if(!state)return;
   state.point=point;menu.open=true;state.focusOnOpen='first';
@@ -60,6 +76,7 @@ export function chromeMenu(menu,content){
     content.style.top=(y===undefined?chromeMenuTop(r.top,r.bottom,height,innerHeight):fitMenuAxis(y,innerHeight,height))+'px';
     if(state.focusOnOpen){focusEnd(state.focusOnOpen==='last');state.focusOnOpen=null;}
   }};menuPositions.set(menu,state);
+  if(summary)bindPopoverToggle(summary,content);
   summary?.addEventListener('pointerdown',()=>{state.point=null;});
   summary?.addEventListener('keydown',event=>{
     if(!['ArrowDown','ArrowUp'].includes(event.key)||event.altKey||event.metaKey||event.ctrlKey)return;
@@ -95,8 +112,8 @@ export function followMenuPointer(menu){
     if(row&&row!==document.activeElement)row.focus({preventScroll:true});
   });
 }
-export function createContextActions(label,onError){
-  const menu=document.createElement('div');menu.className='scene-context-menu';menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label',label);document.body.append(menu);
+export function createContextActions(label,onError,menuClass){
+  const menu=document.createElement('div');menu.className='scene-context-menu';if(menuClass)menu.classList.add(menuClass);menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label',label);document.body.append(menu);
   followMenuPointer(menu);
   const close=()=>{if(menu.matches(':popover-open'))menu.hidePopover();};
   menu.onkeydown=event=>{
@@ -106,12 +123,14 @@ export function createContextActions(label,onError){
     buttons[menuFocusIndex(buttons.length,index,event.key,true)]?.focus();
   };
   return {bindTrigger(button){
+    bindPopoverToggle(button,menu);
     button.classList.add('context-menu-trigger');
     button.setAttribute('aria-haspopup','menu');
     button.setAttribute('aria-expanded','false');
     menu.addEventListener('beforetoggle',event=>button.setAttribute('aria-expanded',String(event.newState==='open')));
   },open(event,title,actions){
-    close();menu.replaceChildren();const heading=document.createElement('div');heading.className='scene-context-title';heading.textContent=title;menu.append(heading);
+    close();menu.replaceChildren();
+    if(title){const heading=document.createElement('div');heading.className='scene-context-title';heading.textContent=title;menu.append(heading);}
     for(const item of actions){
       if(!item){menu.append(document.createElement('hr'));continue;}
       const button=document.createElement('button'),icon=document.createElement('span'),text=document.createElement('span'),shortcut=document.createElement('kbd');

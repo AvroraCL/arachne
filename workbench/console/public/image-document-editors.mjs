@@ -199,7 +199,6 @@ export function createDocumentEditor(ctx,bridge){
   const download=button('导出 PNG',()=>downloadDocument(),'导出当前图像 PNG');
   const exportMenu=createContextActions('图像导出选项',error=>ctx.error(error));
   const exportOptions=button('',()=>{
-    if(exportOptions.getAttribute('aria-expanded')==='true'){exportMenu.close();return;}
     const image=currentDocument(project),origin=imageSelectionOrigin(project);
     if(!image)return;
     const rect=exportGroup.getBoundingClientRect();
@@ -2040,7 +2039,7 @@ export function createImagePanel(type,ctx){
   if(addGroup)addGroup.title='新建图层组 · Shift 点击将所选图层成组';
   const adjustmentsMenu=type==='layers'?createContextActions('调整图层类型',failure=>ctx.error(failure)):null;
   const addAdjustment=type==='layers'?chromeButton(button('新建调整图层',openAdjustments),'adjustment'):null;
-  addAdjustment?.setAttribute('aria-haspopup','menu');
+  if(addAdjustment)adjustmentsMenu.bindTrigger(addAdjustment);
   if(addAdjustment)addAdjustment.title='新建调整或滤镜图层';
   if(add){
     actions.setAttribute('role','group');

@@ -183,3 +183,24 @@ test('折叠接缝按自定义法线标记锐边，平滑只影响新焊缝，�
   const aligned=await edit(out.finish(),{...op,sharpEdges:true});
   assert.equal(part(aligned.bytes).sharpEdges?.length??0,0);
 });
+
+test('新增网格保留原几何与操作栈，重复添加后仍可单独编辑',async()=>{
+  const original=await edit(cube(),{type:'inset',mm:100,triangles:[0]});
+  const add=(bytes,shape)=>evaluateMesh(bytes,{operation:{type:'addPrimitive',shape,position:[2,3,4]}});
+  const first=await add(original.bytes,'cube'),second=await add(first.bytes,'cube');
+  const file=unpack(second.bytes),describe=(bytes,node)=>Array.from(loadPart(unpack(bytes),node).faces.values(),
+    face=>face.map(c=>[...c.p.toArray(),...c.n.toArray(),...c.uv.toArray()]));
+  assert.deepEqual(describe(second.bytes,0),describe(original.bytes,0));
+  assert.deepEqual(file.doc.scenes[0].nodes,[0,1,2]);
+  assert.deepEqual(file.doc.nodes[1].translation,[2,4,-3]);
+  assert.deepEqual(file.doc.nodes.map(n=>n.name),['盖板','立方体','立方体.001']);
+  assert.notEqual(file.doc.meshes[1].primitives[0].material,file.doc.meshes[2].primitives[0].material);
+  for(const node of [1,2]){
+    const material=file.doc.materials[file.doc.meshes[file.doc.nodes[node].mesh].primitives[0].material];
+    assert.equal(material.extras.sourceMaterial,material.name);
+  }
+  const revised=await edit(second.bytes,{node:1,type:'extrude',mm:100,triangles:[0,1]});
+  assert.notDeepEqual(describe(revised.bytes,1),describe(second.bytes,1));
+  assert.deepEqual(describe(revised.bytes,2),describe(second.bytes,2));
+  assert.deepEqual(meshHistory(revised.bytes).map(step=>step.type),['inset','addPrimitive','addPrimitive','extrude']);
+});

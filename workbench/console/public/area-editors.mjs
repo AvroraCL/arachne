@@ -15,6 +15,7 @@ import {createViewport} from './viewport3d.mjs';
 import {modelPivotLabels} from './paint-model-transform.mjs';
 import {createPaintModeling} from './paint-modeling.mjs';
 import {createMeshSmoothingDialog} from './mesh-smoothing-dialog.mjs';
+import {modelTemplates} from './model-templates.mjs';
 import {createWeldPanel} from './mesh-weld-panel.mjs';
 import {createMeshOperationDialog,meshLabels} from './mesh-operation-dialog.mjs';
 import {createModelToolbar,createViewMarks} from './viewport-model-toolbar.mjs';
@@ -121,7 +122,7 @@ export function registerAreaEditors(registry,bridge){
         const added=doc.paint.layers.at(-1);if(!disposed&&project.document?.id===origin.id&&project.layerId===selected&&project.document.paint.layers.some(l=>l.id===added?.id))project.selectLayer(added.id);
       }).catch(ctx.error);
     },{signal});
-    const modes=choice('交互模式',[['view','查看'],['object','物体模式'],['edit','编辑模式'],['paint','材质绘制'],['mask','蒙版绘制'],['fill','蒙版填充'],['place','贴花放置']],mode,next=>void chooseMode(next));
+    const modes=choice('交互模式',[['object','物体模式'],['edit','编辑模式'],['paint','材质绘制'],['mask','蒙版绘制'],['fill','蒙版填充'],['place','贴花放置'],['view','查看']],mode,next=>void chooseMode(next));
     const elementModes=[['vertex','顶点','1'],['edge','边','2'],['face','面','3']];
     let selectedElement=state.element||'vertex';
     const component=el('div','mesh-element-modes');
@@ -193,8 +194,44 @@ export function registerAreaEditors(registry,bridge){
       resetNumeric();syncSceneCursor();onChange();
     });
     const cursorMenu=createContextActions('三维游标',ctx.error);
-    const selectionMenu=createContextActions('建模选择',ctx.error);
-    const meshMenu=createContextActions('网格',ctx.error);
+    const selectionMenu=createContextActions('建模选择',ctx.error,'model-command-list');
+    const meshMenu=createContextActions('建模操作',ctx.error,'model-command-list');
+    const viewMenu=createContextActions('视图',ctx.error,'model-command-list');
+    const addMenu=createContextActions('添加',ctx.error,'model-command-list');
+    function commandHeading(label,menu,items){
+      const trigger=button(label,()=>{
+        const rect=trigger.getBoundingClientRect();
+        menu.open({clientX:rect.left,clientY:rect.bottom},null,items());
+      });
+      menu.bindTrigger(trigger);
+      return trigger;
+    }
+    const viewButton=commandHeading('视图',viewMenu,()=>[
+      {label:'适应整个模型',run:()=>navigate('fit')},
+      {label:'聚焦所选',shortcut:'.',enabled:!!modelState?.hasTransformTarget,run:()=>navigate('focus')},null,
+      {label:'前视图',run:()=>navigate('front')},{label:'右视图',run:()=>navigate('right')},{label:'顶视图',run:()=>navigate('top')},null,
+      {label:'透视／正交',run:()=>navigate('projection')},
+      {label:cameraFrame?'退出相机视图':'进入相机视图',shortcut:'小键盘 0',enabled:!frameButton.disabled,run:()=>toggleProjectFrame()}
+    ]);
+    async function addPrimitive(shape){
+      await weld.finish();
+      const origin=project.origin(),position=project.document.paint.sceneCursor??[0,0,0];
+      return bridge.editMesh(origin,{operation:{type:'addPrimitive',shape,position}},doc=>{
+        if(project.document?.id!==origin.id)return;
+        modeler.reselectMesh(doc);
+        if(mode==='edit')setMode('object');
+      });
+    }
+    const addButton=commandHeading('添加',addMenu,()=>[
+      ...Object.entries(modelTemplates).map(([shape,label])=>({label,
+        enabled:project.document?.source.format==='glb'&&!project.document.source.preservedSurface&&!bridge.busy(),
+        run:()=>addPrimitive(shape)})),null,
+      {label:'材质绘制层',enabled:!createPaintLayer.disabled&&!bridge.busy(),run:addPaintLayer},
+      {label:'从当前视角创建相机',enabled:!project.document?.paint.renderCamera&&!bridge.busy(),run:()=>{
+        const camera=viewport.readCamera();
+        if(camera&&!project.document.paint.renderCamera)return project.commands([{op:'renderCamera',camera}],project.origin());
+      }}
+    ]);
     let previewingMesh=false;
     const meshDialog=createMeshOperationDialog({request:(origin,body)=>bridge.editMesh(origin,body,doc=>modeler.reselectMesh(doc)),
       preview:(op,parts)=>{
@@ -213,19 +250,21 @@ export function registerAreaEditors(registry,bridge){
     };
     const smoothing=createMeshSmoothingDialog({smooth:options=>modeler.smooth(options),
       focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})});
-    const meshButton=button('网格',()=>{
-      const anchor=meshButton.getBoundingClientRect();
-      meshMenu.open({clientX:anchor.left,clientY:anchor.bottom},'网格',[
-        ...(mode==='edit'?['extrude','inset','bevel','loop','weld']:['mirror','array','difference']).map(type=>{
-          const op=modeler.meshOperation(type);return {label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
-            shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
-        }),
-        ...(mode==='edit'?[{label:'平滑顶点…',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[]),
-        {label:'建模操作栈…',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
-      ]);
-    });
-    meshMenu.bindTrigger(meshButton);
-    meshButton.hidden=!inModeling();
+    function meshActions(types){
+      return types.map(type=>{
+        const op=modeler.meshOperation(type);
+        return {label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
+          shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
+      });
+    }
+    const meshButton=commandHeading('物体',meshMenu,()=>[
+      ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','loop','weld']),
+        {label:'平滑顶点…',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
+        {label:'隐藏所选物体',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
+        {label:'显示全部物体',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
+        ...meshActions(['mirror','array','difference'])
+      ]),null,{label:'建模操作栈…',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
+    ]);
     const selectButton=button('选择',openSelectionMenu,'建模选择');
     selectButton.setAttribute('aria-label','建模选择');
     selectionMenu.bindTrigger(selectButton);
@@ -240,7 +279,7 @@ export function registerAreaEditors(registry,bridge){
     const clearSample=button('清除材质取样',()=>{sampledBrush=null;syncPicker();});
     chromeButton(clearSample,'close');
     const maskInk=choice('蒙版画笔颜色',[['0','黑色 · 遮盖'],['1','白色 · 恢复']],String(Math.round(bridge.maskInk())),value=>bridge.setMaskInk(Number(value)));
-    const createPaintLayer=button('＋ 材质绘制层',async()=>{
+    async function addPaintLayer(){
       if(bridge.busy()||!bridge.canAddMaterialLayer())return;
       try{
         const origin=project.origin(),before=new Set(project.document.paint.layers.map(l=>l.id)),selection=layerGeneration,interaction=modeGeneration;
@@ -249,7 +288,8 @@ export function registerAreaEditors(registry,bridge){
         if(selection!==layerGeneration){status.textContent='已新建材质绘制层，保留当前选择';return;}
         project.selectLayer(added.id);if(interaction===modeGeneration)setMode('paint');
       }catch(error){ctx.error(error);}
-    });
+    }
+    const createPaintLayer=button('＋ 材质绘制层',addPaintLayer);
     const boxSelect=button('框选',()=>marquee.toggle(),'框选 · B · Shift 或中键减选');
     chromeButton(boxSelect,'marquee','框选');boxSelect.setAttribute('aria-keyshortcuts','B');boxSelect.setAttribute('aria-pressed','false');
     const nav=el('div','viewport-nav');
@@ -323,8 +363,10 @@ export function registerAreaEditors(registry,bridge){
       })));
     });
     bookmarks.textContent='机位';bookmarks.setAttribute('aria-label','查看已存机位');bookmarkMenu.bindTrigger(bookmarks);
-    toolbar.append(modes,component,selectButton,meshButton,tool,orientation,transformPivot,cursorButton,boxSelect,foreground,materialPicker,clearSample,maskInk,createPaintLayer,
+    toolbar.append(modes,component,viewButton,selectButton,addButton,meshButton,tool,orientation,transformPivot,cursorButton,boxSelect,foreground,materialPicker,clearSample,maskInk,createPaintLayer,
       chromeButton(button('适应',()=>{markCameraFree();viewport.fit();}),'fit'),bookmarks);
+    const modeIcons={object:'objectMode',edit:'editMode',paint:'brush',mask:'mask',fill:'paintBucket',place:'image',view:'eye'};
+    enhanceSelectMenu(modes,{menuClass:'viewport-mode-menu',optionIcon:option=>workspaceIcons[modeIcons[option.value]]});
     const transformIcons={translate:workspaceIcons.move,rotate:workspaceIcons.rotate,scale:workspaceIcons.scale};
     enhanceSelectMenu(tool,{menuClass:'transform-tool-menu',optionIcon:option=>transformIcons[option.value]});
     transformPivot.dataset.searchable='false';
@@ -396,6 +438,7 @@ export function registerAreaEditors(registry,bridge){
       const ready=view.dataset.state==='ready';
       frameButton.disabled=!ready||(!cameraFrame&&!project.document?.paint.renderCamera);
       frameButton.title=cameraFrame?'退出相机视图 · 小键盘 0':project.document?.paint.renderCamera?'进入相机视图 · 小键盘 0':'场景中没有相机';
+      viewButton.disabled=addButton.disabled=!ready||modeler.isDragging()||painter.isEditing();
       bookmarks.disabled=!ready;
       bookmarks.hidden=!project.document?.paint.renderBookmarks?.length;
       frameCaption.hidden=!cameraFrame;
@@ -427,12 +470,12 @@ export function registerAreaEditors(registry,bridge){
       if(!enabled){projectCameraView=false;projectCameraKey='';}
       cameraLocked=false;frameZoom=1;framePan=[0,0];cameraFrame=enabled;syncCameraFrame();onChange();return true;
     }
+    const marks=createViewMarks(view,viewport,()=>inModeling()&&canDragView()&&!marquee.isArmed()?viewportTool:null,signal);
     function markCameraFree(){if(!cameraLocked)leaveCameraFrame();}
     function leaveCameraFrame(){
       if(!cameraFrame)return;
       // Orbit from the current shot. The camera button alone restores the previous view.
       returnCamera=null;toggleCameraFrame(null,false);
-    const marks=createViewMarks(view,viewport,()=>inModeling()&&canDragView()&&!marquee.isArmed()?viewportTool:null,signal);
     }
     function syncProjectCamera(){
       if(!projectCameraView||view.dataset.state!=='ready')return;
@@ -467,6 +510,7 @@ export function registerAreaEditors(registry,bridge){
       }
       for(const field of axes)field.disabled=next.dragging;
       apply.disabled=!next.hasTransformTarget||next.dragging;selectButton.disabled=boxSelect.disabled=!canBoxSelect();
+      viewButton.disabled=addButton.disabled=view.dataset.state!=='ready'||next.dragging;
       meshButton.disabled=next.dragging||next.topologyState==='loading';
       view.toggleAttribute('data-local-view',next.localActive);
       syncToolUI();if(inModeling())showModelStatus();
@@ -703,7 +747,7 @@ export function registerAreaEditors(registry,bridge){
     function setMode(next){
       if(next!==mode&&mode==='view'&&viewport.pickedSurface()){viewport.select(null);project.notifyView('surfacePick');}
       if(modeler.isDragging()||painter.isEditing()){modes.value=mode;syncSelectMenu(modes);return;}
-      marks.cancel();marquee.cancel();cursorMenu.close();selectionMenu.close();meshMenu.close();
+      marks.cancel();marquee.cancel();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
       if(mode!==next)weld.close();
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
@@ -711,7 +755,9 @@ export function registerAreaEditors(registry,bridge){
         else modeler.close();
       }
       foreground.hidden=mode!=='paint';visible(maskInk,['mask','fill'].includes(mode));controls.bar.hidden=!['paint','mask'].includes(mode);visible(component,mode==='edit');visible(tool,inModeling());visible(orientation,inModeling());visible(transformPivot,inModeling());cursorButton.hidden=selectButton.hidden=boxSelect.hidden=!inModeling();selectButton.disabled=boxSelect.disabled=!canBoxSelect();syncPicker();onChange();
-      meshButton.hidden=!inModeling();
+      addButton.hidden=meshButton.hidden=!inModeling();
+      meshButton.textContent=meshButton.title=mode==='edit'?'网格':'物体';
+      createPaintLayer.hidden=inModeling();
       syncToolUI();syncHandles();syncSceneCursor();syncRenderPreview();
     }
     function releaseFrame(){
@@ -839,9 +885,13 @@ export function registerAreaEditors(registry,bridge){
         if(!event.repeat&&setPicking(key!=='escape'&&!picking))event.preventDefault();
         event.stopPropagation();return;
       }
+      if(key==='escape'&&marks.cancel()){event.preventDefault();event.stopPropagation();return;}
       if(marquee.isArmed()){
         if(key==='escape'||key==='b'&&!event.repeat)marquee.cancel();
         event.preventDefault();event.stopPropagation();return;
+      }
+      if(inModeling()&&key==='t'&&!mod&&!event.altKey&&!event.shiftKey&&!modeler.isDragging()){
+        if(!event.repeat){railHidden=!railHidden;syncToolUI();}event.preventDefault();return;
       }
       if(inModeling()&&!mod&&!event.altKey&&event.shiftKey&&key==='s'&&openCursorMenu()){
         event.preventDefault();event.stopPropagation();return;
@@ -868,14 +918,10 @@ export function registerAreaEditors(registry,bridge){
         }
         const command=plain&&key==='/'?'local':plain&&key==='.'?'focus':navigationCommand(event);
         if(navigate(command))event.preventDefault();
-      if(key==='escape'&&marks.cancel()){event.preventDefault();event.stopPropagation();return;}
       }
       event.stopPropagation();
     },{signal});
     window.addEventListener('blur',()=>{painter.cancel({preserveMode:true});navigating=false;syncRenderPreview();},{signal});
-      if(inModeling()&&key==='t'&&!mod&&!event.altKey&&!event.shiftKey&&!modeler.isDragging()){
-        if(!event.repeat){railHidden=!railHidden;syncToolUI();}event.preventDefault();return;
-      }
     // A paused image can outlive the current pose. Allow orbiting, but never pick through the old image.
     for(const type of ['pointerdown','pointerup'])view.addEventListener(type,event=>{
       if(view.dataset.renderPhase!=='paused'||event.target.tagName!=='CANVAS'||event.button!==0||event.altKey)return;
@@ -933,7 +979,7 @@ export function registerAreaEditors(registry,bridge){
         if(visible)void sync().catch(ctx.error);
         else{display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;clearTimeout(wheelTimer);cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{
