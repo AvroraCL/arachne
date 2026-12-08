@@ -15,7 +15,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let options={enabled:false},status=off,engine=null,loading=false,failed=false,disposed=false;
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
-  let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null;
+  let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
   const cameraWorld=new THREE.Matrix4(),cameraProjection=new THREE.Matrix4(),drawingSize=new THREE.Vector2();
 
   function publish(phase,text='',samples=0){
@@ -29,6 +29,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       delete host.dataset.renderResolution;
       delete host.dataset.renderDenoised;
       delete host.dataset.renderConverged;
+      delete host.dataset.renderHoldout;
     }else{
       host.dataset.renderBackend='path-tracer';
       host.dataset.renderPhase=phase;
@@ -40,12 +41,14 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     adaptiveSampler?.dispose();
     engine?.dispose();
     denoiseMaterial?.dispose();
+    holdoutMaterial?.dispose();
     environment?.dispose();
     ground?.geometry.dispose();
     ground?.material.dispose();
     engine=scene=sceneRoot=library=environment=ground=renderAppearance=previousCamera=lensCamera=null;
     presented=null;
     denoiseMaterial=null;
+    holdoutMaterial=null;
     adaptiveSampler=null;
     denoiseStart=Infinity;
     lights=[];
@@ -152,20 +155,35 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     }else placeStudioGround(ground,bounds,settings.groundColor,settings.groundRoughness,settings.groundHeight-.003);
   }
 
+  function meshOwnerName(object,root){
+    for(let cursor=object;cursor&&cursor!==root;cursor=cursor.parent){
+      const label=cursor.userData?.original?.userData?.modelingLabel||cursor.userData?.modelingLabel||cursor.name;
+      if(label)return label;
+    }
+    return '';
+  }
+
   function syncScene(root,camera,bounds,settings,sourceLights){
     const meshes=[],imported=[],project=options.project;
+    const excludedSet=new Set(options.restrictions?.excluded||[]);
+    const holdoutSet=new Set(options.restrictions?.holdout||[]);
+    if(holdoutSet.size)host.dataset.renderHoldout='1';
+    else delete host.dataset.renderHoldout;
     const showGround=project?studioGroundVisible(project.lighting,project.transparent):settings.ground;
     root.updateWorldMatrix(true,true);
     root.traverseVisible(object=>{
-      if(object.isMesh)meshes.push(object);
-      else if(project&&(object.isDirectionalLight||object.isSpotLight||object.isPointLight||object.isRectAreaLight))imported.push(object);
+      if(object.isMesh){
+        const ownerName=meshOwnerName(object,root);
+        if(excludedSet.size&&excludedSet.has(ownerName))return;
+        meshes.push({mesh:object,holdout:holdoutSet.has(ownerName)});
+      }else if(project&&(object.isDirectionalLight||object.isSpotLight||object.isPointLight||object.isRectAreaLight))imported.push(object);
     });
     if(!meshes.length&&!showGround)return false;
-    const nextMesh=JSON.stringify([showGround?[project?project.lighting.ground:[settings.groundColor,settings.groundHeight,settings.groundRoughness],bounds.min,bounds.max]:null,meshes.map(mesh=>[
+    const nextMesh=JSON.stringify([showGround?[project?project.lighting.ground:[settings.groundColor,settings.groundHeight,settings.groundRoughness],bounds.min,bounds.max]:null,meshes.map(({mesh,holdout})=>[
       mesh.id,mesh.geometry.id,mesh.geometry.attributes.position.version,mesh.matrixWorld.elements,
-      [mesh.material].flat().map(material=>material.id)
+      holdout?'holdout':[mesh.material].flat().map(material=>material.id)
     ])]);
-    const materials=[...new Set(meshes.flatMap(mesh=>mesh.material))];
+    const materials=[...new Set(meshes.flatMap(({mesh,holdout})=>holdout?[]:mesh.material))];
     const nextMaterial=JSON.stringify(materials.map(material=>[
       material.id,material.version,Object.values(material).filter(value=>value?.isTexture)
         .map(texture=>[texture.id,texture.version])
@@ -181,8 +199,16 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     const rebuild=nextMesh!==meshSignature;
     if(rebuild){
       for(const child of [...scene.children])if(child.isMesh)child.removeFromParent();
-      for(const mesh of meshes){
-        const surface=new THREE.Mesh(mesh.geometry,mesh.material);
+      for(const {mesh,holdout} of meshes){
+        let mat=mesh.material;
+        if(holdout){
+          if(!holdoutMaterial){
+            holdoutMaterial=new THREE.MeshStandardMaterial({color:0x000000,roughness:1,metalness:0});
+            holdoutMaterial.matte=true;
+          }
+          mat=holdoutMaterial;
+        }
+        const surface=new THREE.Mesh(mesh.geometry,mat);
         surface.matrixAutoUpdate=false;
         surface.matrix.copy(mesh.matrixWorld);
         scene.add(surface);
@@ -238,7 +264,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       }
       if(retry){release();failed=false;}
       if(retry||previous.enabled!==next.enabled||previous.paused!==next.paused||previous.suspended!==next.suspended||
-         JSON.stringify(previous.project)!==JSON.stringify(next.project))request();
+         JSON.stringify(previous.project)!==JSON.stringify(next.project)||
+         JSON.stringify(previous.restrictions)!==JSON.stringify(next.restrictions))request();
       else if(previous.interacting!==next.interacting||
          JSON.stringify(previous.sampling)!==JSON.stringify(next.sampling))accumulate();
     },

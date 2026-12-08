@@ -37,6 +37,7 @@ export function createPaintModeling(report, project = {}) {
   let helper, marker, sceneItems = [];
   let topologyState = 'idle', topologyMeta = null, topologyRequest = null, selectionVersion=0;
   let visibilityState = null, localCamera = null;
+  let excludedNames = new Set(), unselectableNames = new Set();
   let primitiveCache = new WeakMap(), objectAliases = null;
   let linkedSelection=null;
   let restoreSelection=null;
@@ -372,7 +373,7 @@ export function createPaintModeling(report, project = {}) {
     const ndc = new THREE.Vector2();
     const pickAt = (x,y) => {
       raycaster.setFromCamera(ndc.set(x/width*2-1,1-y/height*2),camera);
-      return raycaster.intersectObject(root,true).find(hit=>context.pickVisible(hit.object,root)&&inLocalView(hit.object));
+      return raycaster.intersectObject(root,true).find(hit=>context.pickVisible(hit.object,root)&&inLocalView(hit.object)&&isSelectable(hit.object));
     };
     let hit = pickAt(cursor.x,cursor.y);
     if (!hit && near) {
@@ -496,8 +497,10 @@ export function createPaintModeling(report, project = {}) {
   function assignObjectSelection(action,targets=[],preferred=object){
     const plan=visibilityState.selection(action,selectedObjects,preferred,targets);
     selectedObjects.clear();
-    for(const node of plan.selected)selectedObjects.add(node);
-    object=plan.active;
+    for(const node of plan.selected){
+      if(isSelectable(node))selectedObjects.add(node);
+    }
+    object=plan.active&&selectedObjects.has(plan.active)?plan.active:([...selectedObjects].at(-1)??null);
   }
 
   function boxSelect(rect,action){
@@ -511,7 +514,7 @@ export function createPaintModeling(report, project = {}) {
     if(action==='replace'&&mode==='edit')selected.clear();
     const hits=new Set();
     for(const mesh of meshes){
-      if(!isVisible(mesh)||!inLocalView(mesh))continue;
+      if(!isVisible(mesh)||!inLocalView(mesh)||!isSelectable(mesh))continue;
       const owner=ownerOf(mesh);
       if(!owner||(mode==='edit'?owner!==object:hits.has(owner)))continue;
       const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
@@ -557,12 +560,29 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
 
+  function sourceNameOf(node) {
+    return node?.userData?.original?.userData?.modelingLabel || node?.userData?.modelingLabel || node?.name || '';
+  }
+
+  function isExcluded(node) {
+    if (!excludedNames.size) return false;
+    const owner = ownerOf(node) || node;
+    return excludedNames.has(sourceNameOf(owner));
+  }
+
+  function isSelectable(node) {
+    if (isExcluded(node)) return false;
+    if (!unselectableNames.size) return true;
+    const owner = ownerOf(node) || node;
+    return !unselectableNames.has(sourceNameOf(owner));
+  }
+
   function isVisible(node) {
-    return visibilityState.visible(node);
+    return visibilityState.visible(node) && !isExcluded(node);
   }
 
   function inLocalView(node) {
-    return visibilityState.inLocal(node);
+    return visibilityState.inLocal(node) && !isExcluded(node);
   }
 
   function applyLocalView() {
@@ -570,6 +590,27 @@ export function createPaintModeling(report, project = {}) {
       mesh.layers.mask = inLocalView(mesh) ? mesh.userData.originalLayers : 0;
     }
     context.request();
+  }
+
+  function setSceneRestrictions({excluded = [], unselectable = []} = {}) {
+    const nextEx = new Set(excluded), nextUn = new Set(unselectable);
+    const sameSet = (a, b) => a.size === b.size && [...a].every(v => b.has(v));
+    if (sameSet(excludedNames, nextEx) && sameSet(unselectableNames, nextUn)) return;
+    excludedNames = nextEx;
+    unselectableNames = nextUn;
+    if (!active) return;
+    applyLocalView();
+    let pruned = false;
+    for (const node of [...selectedObjects]) {
+      if (!isSelectable(node)) { selectedObjects.delete(node); pruned = true; }
+    }
+    if (object && !selectedObjects.has(object)) {
+      object = [...selectedObjects].at(-1) ?? null;
+      selected.clear();
+      pruned = true;
+    }
+    if (pruned) updateSelection();
+    else notify();
   }
 
   function leaveLocalView() {
@@ -1103,6 +1144,7 @@ export function createPaintModeling(report, project = {}) {
     gizmo.addEventListener('mouseUp',()=>finishTransform());
     view.canvas.addEventListener('pointercancel',cancelTransform);
     active = true;
+    if (excludedNames.size) applyLocalView();
     if(restoreSelection?.object||restoreSelection?.added==='object'){
       if(restoreSelection.projectId===projectId&&restoreSelection.revision===project.read?.()?.revision){
         const added=objects.get(restoreSelection.node);
@@ -1249,7 +1291,7 @@ export function createPaintModeling(report, project = {}) {
       if(active&&node&&!gesture&&!saving&&!pendingOperation){materialSlots.set(node,name);notify();}
     },
     selectionCenter:()=>selectionBounds()?.getCenter(new THREE.Vector3()),
-    open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
+    open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,setSceneRestrictions,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform,wire}){
       showOverlays=overlays;showGizmo=transform;showWire=wire;
       if(!active)return;

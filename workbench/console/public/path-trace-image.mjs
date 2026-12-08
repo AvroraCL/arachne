@@ -25,13 +25,16 @@ async function loadModel(input){
   const stacks=new Map([[input.material,input.maps],...Object.entries(input.textureSets??{})]);
   const materials=new Map([...stacks.keys()].map(name=>[name,new Set()]));
   const registered=new Set();
+  const holdoutNames=new Set(input.holdout||[]);
   root.traverse(node=>{
     const binding=gltf.parser.associations.get(node);
     if(binding?.nodes!==undefined){
       const name=gltf.parser.json.nodes[binding.nodes]?.name;
       if(binding.meshes!==undefined)node.userData.modelingObject=binding.nodes;
       if(name!==undefined&&(Object.hasOwn(input.visibility,name)?input.visibility[name]:input.defaultVisibility[name])===false)node.visible=false;
+      if(name!==undefined&&holdoutNames.has(name))node.userData.arachneHoldout=true;
     }
+    if(node.parent?.userData?.arachneHoldout)node.userData.arachneHoldout=true;
     if(node.isMesh)for(const material of [node.material].flat()){
       registered.add(renderMaterialName(material));
     }
@@ -77,6 +80,13 @@ async function loadModel(input){
       if(maps.alpha){material.alphaMap=maps.alpha;material.opacity=1;material.transparent=material.alphaTest===0;material.depthWrite=!material.transparent;}
       material.needsUpdate=true;
     }
+  }
+  if(holdoutNames.size){
+    const holdoutMat=new THREE.MeshStandardMaterial({color:0x000000,roughness:1,metalness:0});
+    holdoutMat.matte=true;
+    root.traverse(node=>{
+      if(node.isMesh&&node.userData?.arachneHoldout)node.material=holdoutMat;
+    });
   }
   return {root,bounds};
 }

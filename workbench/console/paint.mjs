@@ -9,7 +9,7 @@ import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImag
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
-import {validateSceneCollections,applySceneCollectionsCommand} from './public/scene-collections.mjs';
+import {validateSceneCollections,applySceneCollectionsCommand,excludedObjectNames,holdoutObjectNames} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
 import {compileMaterialGraph,compilePaintMaterials} from './public/material-graph.mjs';
@@ -1161,13 +1161,17 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const settings=j.paintSettings,bookmark=j.renderBookmark;
   const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,renderVisibility:visibility,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
+  const colExcluded=excludedObjectNames(doc.paint.sceneCollections);
+  const colHoldout=[...holdoutObjectNames(doc.paint.sceneCollections)];
+  const effectiveVisibility=colExcluded.size?{...(visibility||{}),...Object.fromEntries([...colExcluded].map(n=>[n,false]))}:visibility;
   const {renderer,files,scene,proof}=await preparePathTraceInput({
-    settings,bookmark,options:{lighting,appearance,optics,visibility,region,bookmarks},
+    settings,bookmark,options:{lighting,appearance,optics,visibility:effectiveVisibility,region,bookmarks},
     material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,modeling:doc.modeling,
     model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},defaultVisibility:model.metadata.render_visibility,
     bake:report,textureSetBakes:textureSetBakes??{},textureRoot:input,
     assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets
   },{signal});
+  if(colHoldout.length)renderer.holdout=colHoldout;
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
   let render;
   try{
