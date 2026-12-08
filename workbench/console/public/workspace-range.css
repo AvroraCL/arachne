@@ -1,14 +1,14 @@
 /* Compact numeric bars shared by tools, dialogs and viewport panels. */
 span.workspace-range-field{
-  --range-fill:0%;--range-ink:#3c3c3c;--range-track:#272727;
+  --range-fill:0%;--range-ink:#4c4c4c;--range-track:#2a2a2a;
   position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
-  flex:1 1 0%;width:100%;min-width:0;height:var(--paint-control-height,28px);min-height:var(--paint-control-height,28px);overflow:hidden;
-  border:1px solid #ffffff0b;border-radius:4px;color:#d4d4d4;
+  flex:1 1 0%;width:100%;min-width:0;height:var(--paint-control-height,26px);min-height:var(--paint-control-height,26px);overflow:hidden;
+  border:1px solid #161616;border-radius:4px;color:#dedede;
   background:linear-gradient(to right,var(--range-ink) 0 var(--range-fill),var(--range-track) var(--range-fill) 100%);
-  box-shadow:none;vertical-align:middle;cursor:ew-resize;
+  box-shadow:inset 0 1px 0 #ffffff0a;vertical-align:middle;cursor:ew-resize;
 }
-span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#414141;border-color:#4a4a4a;color:#e0e0e0}
-span.workspace-range-field:has(>input:active:not(:disabled)){--range-ink:#474747;border-color:#666;color:#eee}
+span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#585858;--range-track:#323232;border-color:#4e4e4e;color:#f2f2f2}
+span.workspace-range-field:has(>input:active:not(:disabled)){--range-ink:#4772b3;border-color:#6b9be0;color:#fff}
 span.workspace-range-field:has(>input:focus-visible){outline:1px solid var(--paint-focus,#8a8a8a);outline-offset:-1px}
 span.workspace-range-field:has(>input:disabled){opacity:.35;cursor:default}
 span.workspace-range-field::after{
@@ -43,8 +43,8 @@ span.workspace-range-field>:is(output,.workspace-range-value){
   span.workspace-range-field:has(>input:focus-visible){outline-color:Highlight}
 }
 
-span.workspace-range-field[data-dragging]{--range-ink:#474747;border-color:#666;color:#eee}
-span.workspace-range-field[data-editing]{border-color:var(--paint-focus,#8a8a8a);background:#222;outline:none}
+span.workspace-range-field[data-dragging]{--range-ink:#4772b3;border-color:#6b9be0;color:#fff}
+span.workspace-range-field[data-editing]{border-color:#6b9be0;background:#1e1e1e;outline:none}
 span.workspace-range-field[data-editing]::after{display:none}
 span.workspace-range-field>input[type=number].workspace-range-editor{
   position:absolute;inset:0;z-index:2;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:100%;min-height:0;

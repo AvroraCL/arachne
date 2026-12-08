@@ -133,9 +133,41 @@ export function createSourceMaterialFields(sourceControls,project,readTarget,err
 export function createObjectPropertyEditor({host,project,state={},onChange,error,beginSourcePreview,viewAsset,getTarget,getPaintSelection,openPaintLayers}){
   const root=el('div','object-property-editor'),info=el('details','render-settings-section');root.tabIndex=-1;info.open=true;
   info.append(el('summary','','物体'));const infoBody=el('div','render-settings-body');info.append(infoBody);
-  const name=el('span','render-settings-readout'),position=el('span','object-position');
-  row(infoBody,'名称',name);row(infoBody,'世界位置',position);
-  const transform=el('details','render-settings-section');transform.open=state.transformOpen!==false;
+  const name=el('span','render-settings-readout');
+  row(infoBody,'名称',name);
+  const positionRow=el('div','render-settings-row object-position-row');
+  positionRow.dataset.search='世界位置 位置 X Y Z';
+  const positionStack=el('div','object-axis-stack');
+  positionStack.setAttribute('role','group');positionStack.setAttribute('aria-label','世界位置');
+  const positionFields=[];
+  for(const [index,axis] of ['X','Y','Z'].entries()){
+    const cell=el('label','object-axis-field');
+    cell.dataset.axis=axis.toLowerCase();
+    const tag=el('span','object-axis-tag',axis);
+    const input=el('input');
+    input.type='number';input.step='any';input.value='0';
+    input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';
+    input.setAttribute('aria-label','世界位置 '+axis);
+    cell.append(tag,input);
+    positionStack.append(cell);
+    positionFields.push(input);
+    input.addEventListener('change',()=>{
+      if(pending)return;
+      const target=getTarget(),origin=project.document,scene=project.scene,current=lastStatus?.info;
+      const next=input.valueAsNumber;
+      if(!current||!Number.isFinite(next)){refresh();return;}
+      const delta=[0,0,0];delta[index]=next-current.position[index];
+      if(Math.abs(delta[index])<1e-7){refresh();return;}
+      if(!target||target.projectId!==origin?.id||target.binding!==scene?.binding||!scene.inspectObject?.(target.id)){error(Error('物体目标已变化，请重新选择'));refresh();return;}
+      pending=true;for(const f of positionFields)f.disabled=true;apply.disabled=true;message.textContent='正在保存…';
+      Promise.resolve().then(()=>scene.transformObject(target.id,'translate',delta,'global')).then(()=>{
+        message.textContent='';
+      }).catch(failure=>{message.textContent=failure.message;error(failure);}).finally(()=>{pending=false;refresh();});
+    });
+  }
+  positionRow.append(el('span','','位置'),positionStack);
+  infoBody.append(positionRow);
+  const transform=el('details','render-settings-section');transform.open=state.transformOpen===true;
   transform.addEventListener('toggle',()=>onChange());transform.append(el('summary','','变换增量'));
   const body=el('form','render-settings-body');transform.append(body);
   const tool=el('select'),space=el('select');tool.setAttribute('aria-label','物体变换类型');space.setAttribute('aria-label','物体变换坐标系');
@@ -144,7 +176,9 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
   tool.value=['translate','rotate','scale'].includes(state.tool)?state.tool:'translate';space.value=state.space==='local'?'local':'global';
   row(body,'类型',tool);row(body,'坐标系',space);
   const fields=[];for(const axis of ['X','Y','Z']){
-    const input=el('input');input.type='number';input.step='any';input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';input.setAttribute('aria-label','物体变换 '+axis);fields.push(input);row(body,axis,input);
+    const input=el('input');input.type='number';input.step='any';input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';input.setAttribute('aria-label','物体变换 '+axis);fields.push(input);
+    const item=row(body,axis,input).parentElement;
+    item.dataset.axis=axis.toLowerCase();
   }
   function reset(){for(const input of fields){input.value=tool.value==='scale'?'1':'0';input.dispatchEvent(new Event('range-ui'));}}
   tool.addEventListener('change',()=>{reset();onChange();});space.addEventListener('change',onChange);reset();
@@ -188,13 +222,15 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
     const targetChanged=key!==targetKey;
     if(targetChanged){targetKey=key;reset();message.textContent='';}
     const current=lastStatus?.info||null;name.textContent=current?.label||'—';
-    if(current){
-      position.replaceChildren(...current.position.map((value,index)=>{
-        const axis=el('span','object-position-axis');
-        axis.append(el('em','','XYZ'[index]),' ',String(Number(value.toFixed(4))));
-        return axis;
-      }));
-    }else position.textContent='—';
+    const disabled=!current||pending||scene?.dragging||scene?.mode!=='object';
+    for(const [index,input] of positionFields.entries()){
+      if(document.activeElement!==input&&!input.closest('.workspace-range-field[data-dragging]')){
+        input.value=current?String(Number(current.position[index].toFixed(4))):'0';
+        input.dispatchEvent(new Event('range-ui'));
+      }
+      input.disabled=!!disabled;
+      input.title=scene?.mode==='edit'?'请先切换到物体模式':'输入或左右拖动修改世界位置 '+'XYZ'[index];
+    }
     const slots=current?.materials||[];
     surface.hidden=!slots.length;
     if(slots.length){
@@ -221,7 +257,6 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
       syncSelectMenu(slot);
     }
     sourceEditor.sync();
-    const disabled=!current||pending||scene?.dragging||scene?.mode!=='object';
     apply.disabled=!!disabled;apply.title=scene?.mode==='edit'?'请先切换到物体模式':'';
     for(const input of fields)input.disabled=!!disabled;tool.disabled=space.disabled=!!disabled;syncSelectMenu(tool);syncSelectMenu(space);
   }

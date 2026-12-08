@@ -44,9 +44,9 @@
 .shader-stage[data-panning],.shader-stage[data-panning] *{cursor:grabbing!important}
 .shader-world{position:absolute;inset:0;overflow:visible}
 .shader-wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.shader-wires path{fill:none;stroke:#c1b778;stroke-width:1.6;opacity:.76;vector-effect:non-scaling-stroke}
-.shader-wires path[data-type=scalar]{stroke:#b3b3b3}.shader-wires path[data-type=surface]{stroke:#91b59a}.shader-wires path[data-type=vector]{stroke:#bf94ab}
-.shader-wires path.selected{stroke-width:2;opacity:1}
+.shader-wires path{fill:none;stroke:#c7c729;stroke-width:1.8;opacity:.82;vector-effect:non-scaling-stroke}
+.shader-wires path[data-type=scalar]{stroke:#a1a1a1}.shader-wires path[data-type=surface]{stroke:#63c763}.shader-wires path[data-type=vector]{stroke:#6363c7}
+.shader-wires path.selected{stroke-width:2.3;opacity:1;filter:drop-shadow(0 0 2px #ffffff44)}
 .shader-wires path.muted{stroke:#999;stroke-dasharray:5 4;opacity:.5}
 .shader-wires path.pending{stroke:#eee;stroke-width:2;opacity:1;stroke-dasharray:5 4}
 .shader-wires path.cut{stroke:#eee;opacity:1;stroke-dasharray:3 3}
@@ -55,10 +55,10 @@
 .shader-port[data-link-target]::after{border-color:#eee;outline:1px solid #999;outline-offset:1px}
 .shader-port[data-link-invalid]::after{border-style:dashed;border-color:#aaa}
 .shader-node{
-  position:absolute;box-sizing:border-box;width:224px;background:#303030;border:1px solid #121212;border-radius:5px;
-  box-shadow:0 2px 5px #0005;overflow:visible;user-select:none;
+  position:absolute;box-sizing:border-box;width:224px;background:#303030;border:1px solid #141414;border-radius:6px;
+  box-shadow:0 4px 14px #0008;overflow:visible;user-select:none;
 }
-.shader-node.selected{border-color:#999;box-shadow:0 2px 5px #0005}
+.shader-node.selected{border-color:#f0f0f0;box-shadow:0 0 0 1px #ffffff77,0 6px 18px #000a}
 /* Title colors identify node families; sockets and wires use their own data types. */
 .shader-node:is([data-type=image],[data-type=noise],[data-type=noise3d],[data-type=wave]){--node-title:#a45825}
 .shader-node:is([data-type=pbr],[data-type=environment]){--node-title:#357a43}
@@ -68,9 +68,9 @@
 .shader-node:is([data-type=color],[data-type=mix],[data-type=ramp]){--node-title:#8b6c22}
 .shader-node:is([data-type=value],[data-type=math],[data-type=separateColor],[data-type=combineColor]){--node-title:#686868}
 .shader-node-title{
-  display:flex;align-items:center;gap:7px;box-sizing:border-box;min-height:32px;padding:5px 10px;
-  font-size:13px;font-weight:600;color:#fff;background:var(--node-title,#3d3d3d);border-bottom:1px solid #252525;
-  border-radius:4px 4px 0 0;cursor:grab;
+  display:flex;align-items:center;gap:7px;box-sizing:border-box;min-height:30px;padding:4px 10px;
+  font-size:13px;font-weight:600;color:#fff;background:var(--node-title,#3d3d3d);border-bottom:1px solid #1f1f1f;
+  box-shadow:inset 0 1px 0 #ffffff22;border-radius:5px 5px 0 0;cursor:grab;
 }
 .shader-node-title:active{cursor:grabbing}
 .shader-node-icon{display:grid;place-items:center;flex:none;width:15px;opacity:.85}
@@ -88,11 +88,11 @@
 .shader-link-source::before{content:'↳';margin-right:5px;color:#737373}
 .shader-unlinked{color:#777;text-align:right;font-size:12px}
 .shader-port{
-  --socket:#c1b778;position:absolute;box-sizing:border-box;display:grid;place-items:center;z-index:1;
+  --socket:#c7c729;position:absolute;box-sizing:border-box;display:grid;place-items:center;z-index:1;
   width:20px;height:26px;min-width:20px!important;min-height:26px!important;margin:0;
   top:50%;transform:translateY(-50%);padding:0!important;background:transparent!important;border:0!important;border-radius:0;box-shadow:none!important;cursor:crosshair;
 }
-.shader-port[data-type=scalar]{--socket:#b1b1b1}.shader-port[data-type=surface]{--socket:#91b59a}.shader-port[data-type=vector]{--socket:#bf94ab}
+.shader-port[data-type=scalar]{--socket:#a1a1a1}.shader-port[data-type=surface]{--socket:#63c763}.shader-port[data-type=vector]{--socket:#6363c7}
 .shader-port::after{content:'';box-sizing:border-box;width:9px;height:9px;border:1.5px solid var(--socket);border-radius:50%;background:#303030;box-shadow:0 0 0 1px #1d1d1d}
 .shader-port[data-linked]::after{background:var(--socket)}
 .shader-port:hover::after,.shader-port:focus-visible::after{box-shadow:none;border-color:#ddd}

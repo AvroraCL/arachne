@@ -1,13 +1,14 @@
 /* Shared editor chrome. Workspace presets change layout, not control styling.
    Keep content previews, node sockets, masks and transform handles independent. */
 :root{
-  --chrome-header:#303030;--chrome-panel-title:#2d2d2d;--chrome-line:#1b1b1b;
-  --chrome-button:#383838;--chrome-field:#222222;--chrome-hover:#414141;
-  --chrome-selected:#4a4a4a;--chrome-text:#d8d8d8;--chrome-radius:3px;
-  --chrome-item-hover:#2f2f2f;--chrome-item-selected:#383838;
-  --chrome-active-marker:#bdbdbd;--chrome-focus:#cecece;
+  --chrome-header:#2b2b2b;--chrome-panel-title:#282828;--chrome-line:#151515;
+  --chrome-button:#383838;--chrome-field:#1e1e1e;--chrome-hover:#454545;
+  --chrome-accent:#4772b3;--chrome-accent-hover:#5480c4;
+  --chrome-selected:#4772b3;--chrome-text:#e0e0e0;--chrome-radius:4px;
+  --chrome-item-hover:#31353b;--chrome-item-selected:#2f4464;
+  --chrome-active-marker:#6b9be0;--chrome-focus:#6b9be0;
   --menu-icon:16px;--menu-gap:7px;--menu-inset:7px;
-  --chrome-status-height:26px;--chrome-control:28px;--chrome-header-height:34px;--chrome-section-height:30px;
+  --chrome-status-height:24px;--chrome-control:26px;--chrome-header-height:32px;--chrome-section-height:28px;
 }
 :root[data-ui-density=comfortable]{
   --chrome-status-height:30px;--chrome-control:32px;--chrome-header-height:38px;--chrome-section-height:34px;
@@ -50,7 +51,7 @@
 #workspace .area-header .mesh-element-modes .area-icon-button:not(:first-child){border-top-left-radius:0;border-bottom-left-radius:0}
 #workspace .area-header .mesh-element-modes .area-icon-button:not(:last-child){border-top-right-radius:0;border-bottom-right-radius:0}
 #workspace .mesh-element-modes .chrome-icon{width:16px;height:16px}
-#workspace .mesh-element-modes{--chrome-selected:#626262}
+#workspace .mesh-element-modes{--chrome-selected:var(--chrome-accent)}
 
 /* One dropdown treatment for model modes, image tools, library and inspector. */
 #workspace .custom-select{
@@ -240,8 +241,8 @@
 #workspace .editor-scene-list .outline-indent:has(+.outline-disclosure-space:empty)>.branch::after{
   inset-inline-end:calc(4px - var(--outline-step));
 }
-#workspace .editor-list.editor-scene-list .editor-layer-row[data-selected-object]{background:#363636;--outline-line:#616161}
-#workspace .editor-list.editor-scene-list .editor-layer-row[data-active-object]{background:#505050;--outline-line:#868686}
+#workspace .editor-list.editor-scene-list .editor-layer-row[data-selected-object]{background:#2c3a4f;--outline-line:#55729a}
+#workspace .editor-list.editor-scene-list .editor-layer-row[data-active-object]{background:#355078;--outline-line:#6e94c9}
 #workspace .editor-scene-list [data-selected-object] .editor-object-icon{color:#f29b48}
 #workspace .editor-scene-list [data-active-object] .editor-object-icon{color:#ffb43d}
 #workspace .editor-scene-list [data-selected-object] .editor-object-label{color:#e7e7e7}

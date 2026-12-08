@@ -151,12 +151,19 @@ export function registerAreaEditors(registry,bridge){
     const isTransformTool=value=>['translate','rotate','scale'].includes(value);
     let toolOverlays=true,transformHandles=true;
     const selectionInfo=el('span','model-selection-readout');
+    const shortcutHints=el('span','viewport-shortcut-hints');shortcutHints.setAttribute('aria-hidden','true');
     const modelTools=createModelToolbar(activateTool,operation=>{
       boxOperation=operation;syncToolUI();view.querySelector('canvas')?.focus({preventScroll:true});onChange();
     },type=>{
       if(!inModeling()||mode!=='edit'||bridge.busy()||modeler.isDragging())return;
       const op=modeler.meshOperation(type);
-      if(op)void openMesh(op).catch(ctx.error);
+      if(op){void openMesh(op).catch(ctx.error);return;}
+      const targetElement={extrude:'face',inset:'face',bevel:'edge',loop:'edge',weld:'vertex'}[type];
+      const elementLabel={face:'面',edge:'边',vertex:'点'}[targetElement];
+      const actionLabel={extrude:'挤出 (E)',inset:'内插 (I)',bevel:'倒角 (Ctrl+B)',loop:'环切 (Ctrl+R)',weld:'合并顶点'}[type];
+      if(targetElement&&selectedElement!==targetElement)chooseElement(targetElement);
+      status.textContent=`已切到${elementLabel}选择：选中${elementLabel}后即可${actionLabel}`;
+      view.querySelector('canvas')?.focus({preventScroll:true});
     });
     stage.append(modelTools.rail,selectionInfo);
     function syncToolUI(){
@@ -185,6 +192,22 @@ export function registerAreaEditors(registry,bridge){
         toolWrap.toggleAttribute('data-tool-inactive',inactive);
         tool.title=inactive?'默认变换工具 · 当前为'+({select:'框选',cursor:'游标',annotate:'标注',measure:'测量'}[viewportTool]||'其他')+'工具，点击可切回变换':'变换工具 · G / R / S';
         syncSelectMenu(tool);
+      }
+      if(shortcutHints){
+        const hints=modeling
+          ?(mode==='edit'
+            ?[['1/2/3','点边面'],['E','挤出'],['I','内插'],['Ctrl+B','倒角'],['Ctrl+R','环切'],['Tab','物体']]
+            :[['左键','选择'],['中键','旋转'],['Shift+中键','平移'],['G/R/S','变换'],['Shift+A','添加'],['Tab','编辑']])
+          :[['中键','旋转'],['Shift+中键','平移'],['[ / ]','笔刷大小'],['X','黑白']];
+        const key=hints.map(h=>h[0]).join('|');
+        if(shortcutHints.dataset.key!==key){
+          shortcutHints.dataset.key=key;
+          shortcutHints.replaceChildren(...hints.map(([k,label])=>{
+            const item=el('span','viewport-shortcut-item');
+            item.append(el('kbd','',k),el('span','',label));
+            return item;
+          }));
+        }
       }
     }
     function syncHandles(){
@@ -430,7 +453,7 @@ export function registerAreaEditors(registry,bridge){
     const exitInspection=button('',bridge.clearMaterialInspection),pickerStatus=el('span','editor-status-text material-picker-status');
     pickerStatus.setAttribute('role','status');
     exitInspection.hidden=retry.hidden=pickerStatus.hidden=true;
-    previewBar.append(status,pickerStatus,resolution,retry,exitInspection);stage.insertBefore(numeric,modelTools.rail);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
+    previewBar.append(status,pickerStatus,shortcutHints,resolution,retry,exitInspection);stage.insertBefore(numeric,modelTools.rail);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
     const viewport=createViewport({host:view,axisRoot:axis,onAxisAlign:leaveCameraFrame,selectionCenter:()=>modeler.selectionCenter(),animateAxes:true,localUI:true,onRenderPreviewStatus:syncPreviewStatus,onStatus:(text,kind)=>{
       // Background texture updates must not erase selection or transform feedback.
       textureMessage=text;

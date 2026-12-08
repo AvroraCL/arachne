@@ -7,11 +7,11 @@ const tools=[
   ['annotate','视口标注','pen'],['measure','测量距离','ruler'],
 ];
 const editMeshTools=[
-  ['extrude','挤出区域 · E','extrude','请先选择面'],
-  ['inset','内插面 · I','inset','请先选择面'],
-  ['bevel','边倒角 · Ctrl+B','bevel','请先选择边'],
-  ['loop','环切并滑移 · Ctrl+R','loop','请先选择边'],
-  ['weld','按距离合并顶点','vertex','请先选择顶点'],
+  ['extrude','挤出区域 · E','extrude','点击切换到面选择，选中面后即可挤出'],
+  ['inset','内插面 · I','inset','点击切换到面选择，选中面后即可内插'],
+  ['bevel','边倒角 · Ctrl+B','bevel','点击切换到边选择，选中边后即可倒角'],
+  ['loop','环切并滑移 · Ctrl+R','loop','点击切换到边选择，选中边后即可环切'],
+  ['weld','按距离合并顶点','vertex','点击切换到点选择，选中顶点后即可合并'],
 ];
 const operations=[
   ['replace','替换选择','boxReplace'],['extend','添加到选择','boxExtend'],
@@ -56,7 +56,8 @@ export function createModelToolbar(chooseTool,chooseOperation,runMeshTool){
     if(showEdit){
       for(const button of editGroup.children){
         const canRun=enabled&&Boolean(editState.available?.(button.dataset.meshTool));
-        button.disabled=!canRun;
+        button.disabled=!enabled;
+        button.dataset.ready=String(canRun);
         button.title=canRun?button.dataset.baseTitle:`${button.dataset.baseTitle}（${button.dataset.hint}）`;
       }
     }
