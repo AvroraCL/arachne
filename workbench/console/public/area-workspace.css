@@ -321,6 +321,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .camera-focus-overlay{position:absolute;inset:0;z-index:12;outline:none;cursor:crosshair;touch-action:none}
 .editor-viewport{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden}
 .editor-viewport>canvas{display:block;width:100%;height:100%;outline:none}
+.editor-viewport>canvas[data-scene-helper-hover]{cursor:pointer}
 .editor-viewport[data-tool=sample]>canvas{cursor:crosshair;touch-action:none}
 .editor-viewport .studio-view-label{position:absolute;top:10px;left:10px;pointer-events:none;color:#ccc;font-size:12px;background:#2229;padding:3px 6px;border-radius:3px}
 /* Tool settings float over the view; only the controls intercept the pointer. */

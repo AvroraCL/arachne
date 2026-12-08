@@ -112,8 +112,14 @@ export function registerAreaEditors(registry,bridge){
         event.preventDefault();event.stopImmediatePropagation();
       },{capture:true,signal});
     }
-    view.addEventListener('pointermove',event=>{if(event.target.tagName==='CANVAS')lastPointer={clientX:event.clientX,clientY:event.clientY};},{signal});
-    view.addEventListener('pointerleave',()=>{lastPointer=null;},{signal});
+    view.addEventListener('pointermove',event=>{
+      if(event.target.tagName==='CANVAS'){
+        lastPointer={clientX:event.clientX,clientY:event.clientY};
+        if((mode==='object'||mode==='view')&&!navigating&&!modeler.isDragging()&&!marquee.isDragging()&&!painter.isEditing())
+          viewport.hoverSceneHelper(event);
+      }
+    },{signal});
+    view.addEventListener('pointerleave',()=>{lastPointer=null;viewport.hoverSceneHelper(null);},{signal});
     view.addEventListener('dragover',event=>{if(hasAssetDrag(event.dataTransfer)){event.preventDefault();event.dataTransfer.dropEffect='copy';}},{signal});
     view.addEventListener('drop',event=>{
       if(!hasAssetDrag(event.dataTransfer))return;event.preventDefault();
@@ -523,6 +529,19 @@ export function registerAreaEditors(registry,bridge){
     pickerStatus.setAttribute('role','status');
     exitInspection.hidden=retry.hidden=pickerStatus.hidden=true;
     previewBar.append(status,pickerStatus,shortcutHints,resolution,retry,exitInspection);stage.insertBefore(numeric,modelTools.rail);host.append(controls.bar,stage,previewBar);headerControls(ctx,toolbar);
+    function pickSceneOrModel(event){
+      if(mode==='object'||mode==='view'){
+        const hit=viewport.pickSceneHelper(event);
+        if(hit){
+          if(mode==='object'&&modelState?.selectedIds?.length)modeler.setObjectSelection([],null);
+          project.selectSceneElement?.(hit,'viewport');
+          status.textContent=hit.kind==='light'?'已选中灯光 · 可在右侧灯光属性调整':'已选中摄像机 · 可在右侧摄像机属性调整';
+          return true;
+        }
+        if(project.sceneElement)project.selectSceneElement?.(null,'viewport');
+      }
+      return false;
+    }
     const viewport=createViewport({host:view,axisRoot:axis,onAxisAlign:leaveCameraFrame,selectionCenter:()=>modeler.selectionCenter(),animateAxes:true,localUI:true,onRenderPreviewStatus:syncPreviewStatus,onStatus:(text,kind)=>{
       // Background texture updates must not erase selection or transform feedback.
       textureMessage=text;
@@ -530,15 +549,7 @@ export function registerAreaEditors(registry,bridge){
       else if(!inModeling()&&!placement)status.textContent=frame?'实时材质':text;
     },onSelect:()=>{project.notifyView('surfacePick');onChange();},
     onModelingPick:event=>{
-      if(mode==='object'||mode==='view'){
-        const hit=viewport.pickSceneHelper(event);
-        if(hit){
-          project.selectSceneElement?.(hit,'viewport');
-          status.textContent=hit.kind==='light'?'已选中灯光 · 可在右侧灯光属性调整':'已选中摄像机 · 可在右侧摄像机属性调整';
-          return true;
-        }
-        if(project.sceneElement)project.selectSceneElement?.(null,'viewport');
-      }
+      if(pickSceneOrModel(event))return true;
       if(inModeling()){modeler.pick(event);return true;}
       return mode!=='view';
     }});
@@ -682,7 +693,7 @@ export function registerAreaEditors(registry,bridge){
     }
     const marquee=createViewportMarquee({host:view,button:boxSelect,canStart:canBoxSelect,
       activeOperation:()=>inModeling()&&viewportTool==='select'&&view.dataset.renderPhase!=='paused'&&!focusGesture.armed()&&!regionGesture.armed()?boxOperation:null,
-      pick:event=>modeler.pick(event),select:(rect,action)=>modeler.boxSelect(rect,action),onChange:showModelStatus,signal});
+      pick:event=>{if(!pickSceneOrModel(event))modeler.pick(event);},select:(rect,action)=>{if(project.sceneElement)project.selectSceneElement?.(null,'viewport');modeler.boxSelect(rect,action);},onChange:showModelStatus,signal});
     function frameSceneObjects(ids){
       if(mode!=='object'&&mode!=='edit')setMode('object');
       return modeler.frameObjects(ids);
@@ -693,8 +704,8 @@ export function registerAreaEditors(registry,bridge){
       project.publishScene({...lastScene,owner:ctx.areaId,
         activeLabel:sceneItems.find(item=>item.id===activeId)?.label||null,
         selectedLabels:selectedIds.map(id=>sceneItems.find(item=>item.id===id)?.label).filter(Boolean),
-        select:(id,extend)=>{project.selectSceneElement?.(null,'scene');setMode('object');modeler.selectObject(id,extend);},
-        selectMany:(ids,id)=>{project.selectSceneElement?.(null,'scene');setMode('object');modeler.setObjectSelection(ids,id);},
+        select:(id,extend)=>{if(id!=null)project.selectSceneElement?.(null,'scene');setMode('object');modeler.selectObject(id,extend);},
+        selectMany:(ids,id)=>{if(ids?.length)project.selectSceneElement?.(null,'scene');setMode('object');modeler.setObjectSelection(ids,id);},
         toggle:id=>{setMode('object');modeler.toggleVisibility(id);},
         frame:id=>frameSceneObjects([id]),
         frameObjects:frameSceneObjects,
@@ -2514,6 +2525,10 @@ function createSceneEditor(ctx){
         appendObjectRow({...entry,hasNext:++topIndex<topTotal},filtered);
       }
       const activeEl=project.sceneElement;
+      const selectExtra=next=>{
+        if(project.scene?.selectedIds?.length)project.scene.selectMany([],null);
+        project.selectSceneElement?.(next,'outline');
+      };
       if(hasCamera&&(!query||textMatches('摄像机',query)||textMatches('camera',query))){
         const inCam=!!scene?.inCameraView?.();
         const isSelected=activeEl?.kind==='camera'&&activeEl.id==='main';
@@ -2522,7 +2537,7 @@ function createSceneEditor(ctx){
         row.toggleAttribute('data-active-object',isSelected);
         row.toggleAttribute('data-camera-viewing',inCam);
         row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
-        const nameBtn=button('',()=>project.selectSceneElement?.({kind:'camera',id:'main'},'outline'),'单击选中主摄像机调整属性 · 双击进入相机视图 · 右键管理');
+        const nameBtn=button('',()=>selectExtra({kind:'camera',id:'main'}),'单击选中主摄像机调整属性 · 双击进入相机视图 · 右键管理');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label','摄像机');
         nameBtn.ondblclick=()=>project.scene?.toggleCamera?.();
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
@@ -2539,7 +2554,7 @@ function createSceneEditor(ctx){
         row.dataset.sceneCameraBookmark=entry.id;
         row.toggleAttribute('data-active-object',isSelected);
         row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
-        const nameBtn=button('',()=>project.selectSceneElement?.({kind:'camera',id:entry.id},'outline'),entry.name+' · 单击选中机位调整属性 · 双击进入机位视角');
+        const nameBtn=button('',()=>selectExtra({kind:'camera',id:entry.id}),entry.name+' · 单击选中机位调整属性 · 双击进入机位视角');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',entry.name);
         nameBtn.ondblclick=()=>project.scene?.viewCameraPose?.(entry.camera,false);
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
@@ -2563,7 +2578,7 @@ function createSceneEditor(ctx){
           const nextLights=lighting.lights.map(l=>l.id===light.id?{...l,enabled:!l.enabled}:l);
           void project.commands([{op:'renderLighting',lighting:{...lighting,lights:nextLights}}],origin).catch(ctx.error);
         };
-        const nameBtn=button('',()=>project.selectSceneElement?.({kind:'light',id:light.id},'outline'),light.name+' · 单击选中调整灯光属性，右键重命名或删除');
+        const nameBtn=button('',()=>selectExtra({kind:'light',id:light.id}),light.name+' · 单击选中调整灯光属性，右键重命名或删除');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',light.name);
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons[lightIconFor(light)];
         nameBtn.append(icon,el('span','editor-object-label',light.name));
