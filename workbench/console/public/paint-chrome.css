@@ -274,6 +274,17 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   background:#4772b330;color:#9cc2f8;font-size:9.5px;line-height:1;cursor:pointer;user-select:none;
 }
 #workspace #layers .layer-effects-toggle:hover{background:#4772b366;color:#fff}
+#workspace #layers .layer-anchor-badge{
+  display:inline-flex;align-items:center;flex:none;height:13px;padding:0 4px;border-radius:2px;
+  background:#d89c462e;color:#e8be76;font-size:9.5px;line-height:1;user-select:none;
+}
+.viewport-gesture-hud{
+  position:absolute;z-index:14;left:50%;bottom:36px;transform:translateX(-50%);
+  padding:4px 10px;border-radius:4px;background:#1e1e1ee6;border:1px solid #ffffff1c;
+  color:#f0f0f0;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;
+  pointer-events:none;white-space:nowrap;box-shadow:0 3px 10px #0007;
+}
+.viewport-gesture-hud[hidden]{display:none}
 #workspace #layers .layer-effect-row{position:relative}
 #workspace #layers .layer-effect-row[data-effect-dragging]{opacity:.45}
 #workspace #layers .layer-effect-row[data-effect-drop]::after{

@@ -60,5 +60,5 @@ export function setupPaintDisplay(viewport,surfaceIsEditing,config={}){
   }
   (config.reset||document.getElementById('reset-display')).onclick=()=>{settings=sceneOptions();store();update();};
   update();
-  return {dispose(){lifecycle.abort();if(frame!==null)cancelAnimationFrame(frame);},getSettings:()=>({...settings}),setSettings(raw){settings=sceneOptions(raw);store();update();}};
+  return {dispose(){lifecycle.abort();if(frame!==null)cancelAnimationFrame(frame);},getSettings:()=>({...settings}),previewSettings(raw){settings=sceneOptions(raw);update();},setSettings(raw){settings=sceneOptions(raw);store();update();}};
 }

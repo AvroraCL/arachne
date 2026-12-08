@@ -78,7 +78,7 @@ geometryStatusNodes.retry.onclick=()=>run(async()=>{await post('model-prepare');
 let shaderEditor=null,historyPanel=null,libraryUI=null,areaSystem=null,taskMonitor=null,cameraBatch=null;
 let autoTimer=null,inspectChannel=false,inspectMask=false,isolatedLayerId=null,activeMaskEffect=null;
 const collapsedMaskEffects=new Set();
-let draggedStackEffect=null,stackEffectMarker=null;
+let draggedStackEffect=null,stackEffectMarker=null,copiedMaskSource=null;
 let paintTarget='material';
 const channelShortLabels={color:'色',metallic:'金',roughness:'粗',normal:'法',height:'高',emission:'发',alpha:'透',ao:'遮'};
 const maskGeneratorKinds=new Set(['edgeWear','surfaceNoise','height','facing']);
@@ -1440,6 +1440,67 @@ async function selectMaskTarget(item,{altKey=false,mode='mask',maskBase=undefine
   if(!areaSystem&&workArea==='drawing')$('uv-view').focus({preventScroll:true});
   return true;
 }
+const smartMaskPresets=[
+  {id:'edgeChipping',label:'边缘掉漆',title:'凸边磨损 + 色阶锐化',build:()=>[
+    {...newMaskEffect('edgeWear'),id:crypto.randomUUID(),edge:'convex',angle:22,width:2.5,softness:.45,blend:'replace'},
+    {...newMaskEffect('levels'),id:crypto.randomUUID(),black:.2,white:.78,gamma:1}
+  ]},
+  {id:'cavityDirt',label:'缝隙积垢',title:'凹边积垢 + 表面噪声打散',build:()=>[
+    {...newMaskEffect('edgeWear'),id:crypto.randomUUID(),edge:'concave',angle:18,width:4.5,softness:.7,blend:'replace'},
+    {...newMaskEffect('surfaceNoise'),id:crypto.randomUUID(),scale:42,threshold:.42,softness:.4,blend:'multiply',opacity:.85}
+  ]},
+  {id:'topDust',label:'顶部积灰',title:'朝上表面 + 表面噪声',build:()=>[
+    {...newMaskEffect('facing'),id:crypto.randomUUID(),axis:'z',center:.62,feather:.28,blend:'replace'},
+    {...newMaskEffect('surfaceNoise'),id:crypto.randomUUID(),scale:32,threshold:.45,softness:.45,blend:'multiply',opacity:.75}
+  ]},
+  {id:'bottomGrime',label:'底部泥渍',title:'底部渐变 + 表面噪声',build:()=>[
+    {...newMaskEffect('height'),id:crypto.randomUUID(),axis:'-z',center:.32,feather:.28,blend:'replace'},
+    {...newMaskEffect('surfaceNoise'),id:crypto.randomUUID(),scale:28,threshold:.44,softness:.4,blend:'multiply',opacity:.85}
+  ]},
+  {id:'surfaceMottle',label:'表面斑驳',title:'表面噪声 + 色阶对比',build:()=>[
+    {...newMaskEffect('surfaceNoise'),id:crypto.randomUUID(),scale:24,threshold:.48,softness:.35,blend:'replace'},
+    {...newMaskEffect('levels'),id:crypto.randomUUID(),black:.24,white:.76,gamma:1}
+  ]}
+];
+function availableCopiedMask(target){
+  if(!copiedMaskSource||copiedMaskSource.projectId!==doc?.id||!target||copiedMaskSource.layerId===target.id)return null;
+  const source=doc.paint.layers.find(l=>l.id===copiedMaskSource.layerId);
+  return source&&hasLayerMask(source)?source:null;
+}
+function copyLayerMask(item){
+  if(!doc||!item||!hasLayerMask(item))return;
+  copiedMaskSource={projectId:doc.id,layerId:item.id,name:item.name};
+  $('status').textContent='已复制「'+item.name+'」的蒙版';
+}
+async function pasteLayerMask(item,origin){
+  const source=availableCopiedMask(item);
+  if(!source||!item||lockOwner(item))return;
+  if(await run(()=>command([{op:'transferMask',id:item.id,sourceId:source.id,copy:true}]))&&(!origin||doc?.id===origin.id)){
+    collapsedMaskEffects.delete(item.id);
+    const current=doc.paint.layers.find(l=>l.id===item.id);
+    if(current)await selectMaskTarget(current);
+  }
+}
+async function applySmartMaskPreset(item,preset,origin){
+  if(!item||lockOwner(item))return;
+  const effects=preset.build();
+  const patch={maskEnabled:true,maskBase:0,mask:null,maskEffects:effects};
+  const ops=hasLayerMask(item)?[{op:'removeMask',id:item.id},{op:'update',id:item.id,patch}]:[{op:'update',id:item.id,patch}];
+  if(await run(()=>command(ops))&&(!origin||doc?.id===origin.id)){
+    collapsedMaskEffects.delete(item.id);
+    const current=doc.paint.layers.find(l=>l.id===item.id);
+    if(current)await focusMaskEffect(current,effects[0].id);
+  }
+}
+function smartMaskMenuItems(item,editable,guard,origin){
+  return smartMaskPresets.map(preset=>({
+    label:preset.label,
+    icon:'wand',
+    title:preset.title,
+    enabled:editable,
+    run:guard(()=>applySmartMaskPreset(item,preset,origin))
+  }));
+}
 const materialMaskMenu=createContextActions('蒙版操作',error=>void run(()=>{throw error;}));
 materialMaskMenu.bindTrigger($('add-layer-mask'));
 $('add-layer-mask').onclick=event=>{
@@ -1451,12 +1512,14 @@ $('add-layer-mask').onclick=event=>{
   const edit=(label,icon,action,enabled=true)=>({label,icon,enabled,run:guard(()=>run(action))});
   const act=(label,icon,action,enabled=true)=>({label,icon,enabled,run:guard(action)});
   const hasMask=hasLayerMask(item);
+  const copied=availableCopiedMask(item);
   const addMaskWith=value=>async()=>{
     if(await run(()=>command([{op:'update',id:item.id,patch:{maskEnabled:true,maskBase:value}}]))&&doc?.id===origin.id){
       const current=doc.paint.layers.find(l=>l.id===item.id);
       if(current)await selectMaskTarget(current);
     }
   };
+  const smartSub={label:'智能蒙版预设',icon:'wand',enabled:true,children:smartMaskMenuItems(item,true,guard,origin)};
   const actions=hasMask?[
     act('编辑蒙版','mask',()=>selectMaskTarget(item)),
     act('反相蒙版','maskInvert',()=>invertLayerMask(item,origin)),
@@ -1464,12 +1527,18 @@ $('add-layer-mask').onclick=event=>{
     act('清空为白色蒙版','maskClear',()=>clearLayerMask(item,1)),
     edit(item.maskEnabled===false?'启用蒙版':'停用蒙版','mask',()=>command([{op:'update',id:item.id,patch:{maskEnabled:item.maskEnabled===false}}])),
     null,
+    smartSub,
+    {label:'复制蒙版',icon:'copy',enabled:true,run:()=>copyLayerMask(item)},
+    ...(copied?[act('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(item,origin))]:[]),
+    null,
     edit('删除蒙版','trash',()=>command([{op:'removeMask',id:item.id}]))
   ]:[
     act('添加黑色蒙版','mask',addMaskWith(0)),
     act('添加白色蒙版','mask',addMaskWith(1)),
     null,
-    {label:'添加蒙版生成器 / 效果',icon:'wand',enabled:(item.maskEffects?.length||0)<maskEffectLimit,children:maskEffectMenuItems(item,true,guard,origin)}
+    smartSub,
+    {label:'添加蒙版生成器 / 效果',icon:'wand',enabled:(item.maskEffects?.length||0)<maskEffectLimit,children:maskEffectMenuItems(item,true,guard,origin)},
+    ...(copied?[null,act('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(item,origin))]:[])
   ];
   materialMaskMenu.open(event,hasMask?'蒙版操作':'添加蒙版',actions,{anchor:$('add-layer-mask')});
 };
@@ -2008,6 +2077,12 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
         submeta.append(pills);
       }
     }
+    if(l.anchorPoint){
+      const anchorBadge=element('span','锚点');
+      anchorBadge.className='layer-anchor-badge';
+      anchorBadge.title='已发布涂装锚点，上方图层可在蒙版中「引用锚点」';
+      submeta.append(anchorBadge);
+    }
     const effectCount=hasMask?(l.maskEffects?.length||0):0;
     if(effectCount){
       const collapsed=collapsedMaskEffects.has(l.id);
@@ -2116,7 +2191,16 @@ $('add-layer-effect').onclick=event=>{
   if(!doc||!item||busy||lockOwner(item)||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return;
   const origin={id:doc.id,revision:doc.revision};
   const guard=action=>()=>{if(doc?.id!==origin.id||doc.revision!==origin.revision||busy)throw Error('工程已更新，请重新打开效果菜单');return action();};
-  materialEffectMenu.open(event,'添加蒙版生成器 / 效果',maskEffectMenuItems(item,true,guard,origin),{anchor:$('add-layer-effect')});
+  const items=[...maskEffectMenuItems(item,true,guard,origin)];
+  if(item.kind==='paint'){
+    items.push(null,{
+      label:item.anchorPoint?'取消发布锚点':'添加锚点（供上方蒙版引用）',
+      icon:'chain',
+      enabled:true,
+      run:guard(()=>run(()=>command([{op:'update',id:item.id,patch:{anchorPoint:!item.anchorPoint}}])))
+    });
+  }
+  materialEffectMenu.open(event,'添加效果',items,{anchor:$('add-layer-effect')});
 };
 function openMaskEffectMenu(event,layerId,effectId){
   const item=doc?.paint.layers.find(layer=>layer.id===layerId);
@@ -2208,20 +2292,30 @@ function openMaterialLayerMenu(event,id,rename=startLayerRename){
   }));
   if(single){
     actions.push(null);
+    if(single.kind==='paint')actions.push(
+      edit(single.anchorPoint?'取消发布锚点':'添加锚点（供上方引用）','chain',
+        ()=>command([{op:'update',id:single.id,patch:{anchorPoint:!single.anchorPoint}}]),editable)
+    );
+    const copied=availableCopiedMask(single);
     const effectSubmenu={label:'添加蒙版生成器 / 效果',icon:'wand',enabled:editable&&(single.maskEffects?.length||0)<maskEffectLimit,children:maskEffectMenuItems(single,editable,guard,origin)};
+    const smartSubmenu={label:'智能蒙版预设',icon:'wand',enabled:editable,children:smartMaskMenuItems(single,editable,guard,origin)};
     if(hasLayerMask(single))actions.push(
       effectSubmenu,
+      smartSubmenu,
       name('编辑蒙版','mask',()=>selectMaskTarget(single)),
       name(inspectedMask()?.id===single.id?'退出蒙版查看':'查看蒙版','mask',()=>selectMaskTarget(single,{altKey:true}),true,menuShortcut('Alt+点击缩略图')),
       name('反相蒙版','maskInvert',()=>invertLayerMask(single,origin),editable),
       name('清空蒙版','maskClear',()=>clearLayerMask(single,single.maskBase??0),editable),
       edit(single.maskEnabled===false?'启用蒙版':'停用蒙版','mask',()=>command([{op:'update',id:single.id,patch:{maskEnabled:single.maskEnabled===false}}]),editable),
+      {label:'复制蒙版',icon:'copy',enabled:true,run:()=>copyLayerMask(single)},
+      ...(copied?[name('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(single,origin),editable)]:[]),
       edit('删除蒙版','trash',()=>command([{op:'removeMask',id:single.id}]),editable));
     else{
       for(const [label,value] of [['添加黑色蒙版',0],['添加白色蒙版',1]])actions.push(name(label,'mask',async()=>{
         if(await run(()=>command([{op:'update',id:single.id,patch:{maskEnabled:true,maskBase:value}}]))&&doc?.id===origin.id){const current=doc.paint.layers.find(layer=>layer.id===single.id);if(current)await selectMaskTarget(current);}
       },editable));
-      actions.push(effectSubmenu);
+      actions.push(smartSubmenu,effectSubmenu);
+      if(copied)actions.push(name('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(single,origin),editable));
     }
   }
   actions.push(null,edit(single?.kind==='group'?'解散文件夹':(items.length>1?'删除所选图层':'删除图层'),'trash',

@@ -200,7 +200,9 @@ export function registerAreaEditors(registry,bridge){
           ?(mode==='edit'
             ?[['1/2/3','点边面'],['E','挤出'],['I','内插'],['Ctrl+B','倒角'],['Ctrl+R','环切'],['Tab','物体']]
             :[['左键','选择'],['中键','旋转'],['Shift+中键','平移'],['G/R/S','变换'],['Shift+A','添加'],['Tab','编辑']])
-          :[['中键','旋转'],['Shift+中键','平移'],['[ / ]','笔刷'],['X','黑白'],['C','切通道'],['M','材质']];
+          :(mode==='paint'||mode==='mask'
+            ?[['中键','旋转'],['Shift+右键','旋光'],['Ctrl+右键','笔刷'],['X','黑白'],['C','切通道'],['M','材质']]
+            :[['中键','旋转'],['Shift+中键','平移'],['Shift+右键','旋光'],['C','切通道'],['M','材质']]);
         setShortcutHints(shortcutHints,hints);
       }
     }
@@ -865,7 +867,30 @@ export function registerAreaEditors(registry,bridge){
       ]);
       return true;
     }
+    const gestureHud=el('div','viewport-gesture-hud');gestureHud.hidden=true;stage.append(gestureHud);
+    let rightGesture=null,suppressContextUntil=0;
     view.addEventListener('pointerdown',event=>{
+      if(!inModeling()&&event.button===2&&event.target.matches('canvas')&&view.dataset.state==='ready'&&!painter.isEditing()){
+        if(event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+          const startSettings=display.getSceneSettings();
+          const startRot=startSettings.rotation??0;
+          rightGesture={kind:'env',pointer:event.pointerId,startX:event.clientX,startSettings,startRot,lastRot:startRot};
+          event.preventDefault();event.stopImmediatePropagation();
+          view.setPointerCapture(event.pointerId);
+          gestureHud.textContent='环境光旋转 '+Math.round(startRot)+'°';gestureHud.hidden=false;
+          return;
+        }
+        if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&!event.altKey&&(mode==='paint'||mode==='mask')){
+          const start=painter.getSettings();
+          const startRadius=Number.isFinite(start.worldRadius)?start.worldRadius:.14;
+          const startHardness=Number.isFinite(start.hardness)?start.hardness:1;
+          rightGesture={kind:'brush',pointer:event.pointerId,startX:event.clientX,startY:event.clientY,start,startRadius,startHardness,last:start};
+          event.preventDefault();event.stopImmediatePropagation();
+          view.setPointerCapture(event.pointerId);
+          gestureHud.textContent='笔刷半径 '+startRadius.toFixed(3)+' · 硬度 '+startHardness.toFixed(2);gestureHud.hidden=false;
+          return;
+        }
+      }
       const place=event.button===2&&event.shiftKey||event.button===0&&!event.altKey&&viewportTool==='cursor';
       if(!place||!event.target.matches('canvas')||!canPlaceCursor())return;
       event.preventDefault();event.stopImmediatePropagation();
@@ -873,11 +898,46 @@ export function registerAreaEditors(registry,bridge){
       const position=viewport.cursorPointAt(event.clientX,event.clientY);
       if(position)void saveSceneCursor(position).catch(ctx.error);
     },{capture:true,signal});
+    view.addEventListener('pointermove',event=>{
+      if(!rightGesture||event.pointerId!==rightGesture.pointer)return;
+      event.preventDefault();event.stopImmediatePropagation();
+      if(rightGesture.kind==='env'){
+        const rot=(((rightGesture.startRot+(event.clientX-rightGesture.startX)*0.6)%360)+360)%360;
+        const rounded=Math.round(rot);
+        rightGesture.lastRot=rounded;
+        display.previewSceneSettings({...rightGesture.startSettings,rotation:rounded});
+        gestureHud.textContent='环境光旋转 '+rounded+'°';
+      }else if(rightGesture.kind==='brush'){
+        const dx=event.clientX-rightGesture.startX,dy=event.clientY-rightGesture.startY;
+        const worldRadius=Number(Math.max(0.005,Math.min(1.5,rightGesture.startRadius*Math.exp(dx*0.008))).toFixed(3));
+        const hardness=Number(Math.max(0,Math.min(1,rightGesture.startHardness-dy*0.004)).toFixed(2));
+        rightGesture.last={...rightGesture.start,worldRadius,hardness};
+        painter.setSettings(rightGesture.last,{persist:false});
+        gestureHud.textContent='笔刷半径 '+worldRadius.toFixed(3)+' · 硬度 '+hardness.toFixed(2);
+      }
+    },{capture:true,signal});
     for(const type of ['pointerup','pointercancel'])view.addEventListener(type,event=>{
+      if(rightGesture&&event.pointerId===rightGesture.pointer){
+        const done=rightGesture;rightGesture=null;
+        if(view.hasPointerCapture(done.pointer))view.releasePointerCapture(done.pointer);
+        gestureHud.hidden=true;
+        suppressContextUntil=performance.now()+250;
+        if(type==='pointerup'){
+          if(done.kind==='env')display.setSceneSettings({...done.startSettings,rotation:done.lastRot});
+          else if(done.kind==='brush'){painter.setSettings(done.last,{persist:true});onChange();}
+        }else if(done.kind==='env'){
+          display.previewSceneSettings(done.startSettings);
+        }else if(done.kind==='brush'){
+          painter.setSettings(done.start,{persist:false});
+        }
+        event.stopImmediatePropagation();
+        return;
+      }
       if(event.pointerId!==cursorPointer)return;
       if(view.hasPointerCapture(cursorPointer))view.releasePointerCapture(cursorPointer);cursorPointer=null;event.stopImmediatePropagation();
     },{capture:true,signal});
     view.addEventListener('contextmenu',event=>{
+      if(performance.now()<suppressContextUntil||rightGesture){event.preventDefault();return;}
       if(!event.target.matches('canvas')||(!inModeling()&&mode!=='view'))return;
       event.preventDefault();
       if(event.shiftKey||event.altKey||!canDragView()||bridge.busy()||marquee.isArmed())return;
