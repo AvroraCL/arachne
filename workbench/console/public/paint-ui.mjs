@@ -284,7 +284,7 @@ function renderLastProjectSave(){
 function renderProjectState(){
   const status=$('project-save-state');
   const strokes=areaSystem?.strokeSaveStatus()||[];
-  const pending=checkpointSaving||projectWrites.get(doc?.id)||strokes.some(item=>item.saving);
+  const pending=checkpointSaving||slowProjectWrite||strokes.some(item=>item.saving);
   const strokeError=strokes.find(item=>item.failure)?.failure.message;
   const layoutError=desktopWorkspace?.failure?.message||areaSystem?.areas.layoutSaveError?.message;
   const projectError=projectSaveErrors.get(doc?.id)||checkpointError;
@@ -310,11 +310,26 @@ function renderProjectState(){
   syncModelExportControl();
 }
 const renderOnlyOps=new Set(['renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility','sceneCollections']);
+let slowProjectWrite=false,slowWriteTimer=null;
+function syncSlowWriteIndicator(){
+  const active=(projectWrites.get(doc?.id)||0)>0;
+  if(!active){
+    if(slowWriteTimer){clearTimeout(slowWriteTimer);slowWriteTimer=null;}
+    if(slowProjectWrite){slowProjectWrite=false;renderProjectState();}
+    return;
+  }
+  if(!slowProjectWrite&&!slowWriteTimer){
+    slowWriteTimer=setTimeout(()=>{
+      slowWriteTimer=null;
+      if((projectWrites.get(doc?.id)||0)>0){slowProjectWrite=true;renderProjectState();}
+    },350);
+  }
+}
 async function api(url,data,signal){
   const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|text|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
   const id=write?.[1];
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
-  if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);renderProjectState();}
+  if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);syncSlowWriteIndicator();}
   try{
     const response=await fetch(url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
       ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
@@ -327,7 +342,7 @@ async function api(url,data,signal){
     }
     return result;
   }catch(error){if(id&&!signal?.aborted)projectSaveErrors.set(id,error.message);throw error;}
-  finally{if(id){projectWrites.set(id,projectWrites.get(id)-1);renderProjectState();}}
+  finally{if(id){projectWrites.set(id,projectWrites.get(id)-1);syncSlowWriteIndicator();renderProjectState();}}
 }
 async function responseJson(response){
   const value=await response.json();
@@ -671,7 +686,7 @@ libraryUI=createPaintLibrary({host:$('paint-library'),read:()=>doc,fillDestinati
   importResource:async(item,libraryRevision,placement)=>{const origin={id:doc.id,revision:doc.revision};let result;const ok=await run(async()=>{result=await api('/api/projects/'+origin.id+'/paint/library-import',{revision:origin.revision,libraryRevision,id:item.id,placement});});return ok===true?result:false;},
   canEdit:()=>!!doc&&!busy&&!shaderEditor?.isEditing()&&!surfaceTools.isEditing()&&!modeler.isDragging()&&!maskEditor.isOpen(),
   selectedLayer:()=>layer(),brushSettings:()=>areaSystem?.brushSettings()||surfaceTools.getSettings(),applyBrush:settings=>surfaceTools.setSettings(settings),
-  write:operations=>run(()=>command(operations)),
+  write:operations=>run(()=>command(operations),null,{lightweight:true}),
   openNodes:()=>{
     areaSystem?.areas.openEditor('shader');
     areaSystem?.areas.editors().find(editor=>editor.kind==='shader')?.showResource();
@@ -1181,7 +1196,7 @@ function renderProperties(form=$('properties'),scope=null){
       const alreadySolo=paintChannels.every(k=>!!l.channels[k]===(k===key));
       const standard=new Set(['color','metallic','roughness','normal','height']);
       const next=Object.fromEntries(paintChannels.map(k=>[k,alreadySolo?standard.has(k):k===key]));
-      void run(()=>editTarget({channels:next}));
+      void run(()=>editTarget({channels:next}),null,{lightweight:true});
     },true);
     channels.append(pill);
     if(!enabled||l?.materialId)continue;
@@ -1915,7 +1930,7 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
     title:label+'混合模式',
     ariaLabel:label+'混合模式',
     disabled:!!owner,
-    onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({blend})}]))
+    onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({blend})}]),null,{lightweight:true})
   });
   const opacityControl=createInlineOpacityScrub({
     value:effect.opacity??1,
@@ -1923,12 +1938,12 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
     ariaLabel:label+'强度',
     disabled:!!owner,
     onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:replaceEffect({opacity})}),
-    onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({opacity})}]))
+    onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({opacity})}]),null,{lightweight:true})
   });
   const toggle=localButton('',event=>{
     event.stopPropagation();
     if(owner||busy)return;
-    void run(()=>command([{op:'update',id:l.id,patch:replaceEffect({enabled:!effect.enabled})}]));
+    void run(()=>command([{op:'update',id:l.id,patch:replaceEffect({enabled:!effect.enabled})}]),null,{lightweight:true});
   });
   toggle.className='layer-effect-visibility';
   toggle.innerHTML=effect.enabled?workspaceIcons.eye:workspaceIcons.hidden;
@@ -2025,7 +2040,7 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
         if(busy||maskEditor.isOpen()||surfaceTools.isEditing())return;
         if(event.shiftKey){
           if(owner)return;
-          void run(()=>command([{op:'update',id:l.id,patch:{maskEnabled:l.maskEnabled===false}}]));
+          void run(()=>command([{op:'update',id:l.id,patch:{maskEnabled:l.maskEnabled===false}}]),null,{lightweight:true});
           return;
         }
         void selectMaskTarget(l,{altKey:event.altKey});
@@ -2121,7 +2136,7 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
         title:channelSpecs[blendChannel].name+'混合模式'+(channelInactive?' · 未启用':''),
         ariaLabel:l.name+' · '+channelSpecs[blendChannel].name+'混合模式',
         disabled:!!owner||channelInactive,
-        onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:channel&&channel!=='color'?{channelBlend:{...l.channelBlend,[channel]:blend}}:{blend}}]))
+        onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:channel&&channel!=='color'?{channelBlend:{...l.channelBlend,[channel]:blend}}:{blend}}]),null,{lightweight:true})
       });
     }
 
@@ -2133,13 +2148,13 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
       ariaLabel:l.name+' · '+(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度'),
       disabled:!!owner||channelInactive,
       onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:opacityPatch(opacity)}),
-      onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:opacityPatch(opacity)}]))
+      onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:opacityPatch(opacity)}]),null,{lightweight:true})
     });
 
     const visibility=localButton('',event=>{
       if(event.altKey){toggleLayerIsolation(l);return;}
       clearLayerIsolation();
-      void run(()=>command([{op:'update',id:l.id,patch:{visible:!l.visible}}]));
+      void run(()=>command([{op:'update',id:l.id,patch:{visible:!l.visible}}]),null,{lightweight:true});
     });
     visibility.className='layer-visibility';
     visibility.innerHTML=l.visible?workspaceIcons.eye:workspaceIcons.hidden;
@@ -2673,6 +2688,37 @@ if(cliUndo)cliUndo.onclick=()=>{
 };
 window.addEventListener('pagehide',()=>cliEvents?.close());
 window.addEventListener('pageshow',event=>{if(event.persisted&&doc)watchCliEdits();});
+function applyDocumentUpdate(nextDoc,{checkCheckpoint=false}={}){
+  if(!doc||!nextDoc||nextDoc.id!==doc.id||nextDoc.revision<doc.revision)return false;
+  const changed=doc.revision!==nextDoc.revision;
+  if(changed){
+    approvedPreviewId=null;
+    snapshotTag=null;
+    if(checkCheckpoint&&!checkpointSaving)void refreshSaveCheckpoint();
+  }
+  const previousLayers=doc.paint.layers;
+  doc=nextDoc;
+  if(changed){
+    const active=layer(),parent=active&&layerParent(active);
+    const retained=doc.paint.layers.filter(item=>selection.has(item.id)&&(!active||layerParent(item)===parent)).map(item=>item.id);
+    if(retained.length!==selection.size){
+      // Undoing an inserted layer should leave its folder ready for the next swatch.
+      const removed=!active&&selection.size===1&&paintTarget==='material'?selected:null;
+      let parentId=previousLayers.find(item=>item.id===selected)?.parentId;
+      while(!retained.length&&parentId){
+        if(doc.paint.layers.some(item=>item.id===parentId))retained.push(parentId);
+        else parentId=previousLayers.find(item=>item.id===parentId)?.parentId;
+      }
+      setSelection(retained,{current:active?.id});
+      displacedLayer=removed;
+    }
+    if(viewportReady())viewport.syncDocument(doc);
+    modeler.syncDocument();
+    render();
+  }else renderJobs();
+  schedulePreview(changed);
+  return true;
+}
 async function refresh({signal}={}){
   if(!doc)return;
   const {revision}=doc,generation=projectGeneration,sequence=++refreshSequence;
@@ -2699,32 +2745,8 @@ async function refresh({signal}={}){
     schedulePreview();
     return refreshGeometry();
   }
-  const changed=doc.revision!==returnedRevision;
-  if(changed){
-    approvedPreviewId=null;
-    if(!checkpointSaving)void refreshSaveCheckpoint();
-  }
-  const previousLayers=doc.paint.layers;
-  if(document)doc=document;
-  if(changed){
-    const active=layer(),parent=active&&layerParent(active);
-    const retained=doc.paint.layers.filter(item=>selection.has(item.id)&&(!active||layerParent(item)===parent)).map(item=>item.id);
-    if(retained.length!==selection.size){
-      // Undoing an inserted layer should leave its folder ready for the next swatch.
-      const removed=!active&&selection.size===1&&paintTarget==='material'?selected:null;
-      let parentId=previousLayers.find(item=>item.id===selected)?.parentId;
-      while(!retained.length&&parentId){
-        if(doc.paint.layers.some(item=>item.id===parentId))retained.push(parentId);
-        else parentId=previousLayers.find(item=>item.id===parentId)?.parentId;
-      }
-      setSelection(retained,{current:active?.id});
-      displacedLayer=removed;
-    }
-    if(viewportReady())viewport.syncDocument(doc);
-    modeler.syncDocument();
-    render();
-  }else renderJobs();
-  schedulePreview(changed);
+  if(document)applyDocumentUpdate(document,{checkCheckpoint:true});
+  else{renderJobs();schedulePreview(false);}
   await refreshGeometry();
 }
 async function refreshGeometry(){
@@ -2733,7 +2755,16 @@ async function refreshGeometry(){
     if(generation===projectGeneration&&doc.revision===revision)showGeometryStatus(geometryStatusNodes,geometry);
   }else showGeometryStatus(geometryStatusNodes,null);
 }
-async function run(action,errorOutput=null,{backgroundStroke=false}={}){
+let lightRunQueue=Promise.resolve();
+async function run(action,errorOutput=null,{backgroundStroke=false,lightweight=false}={}){
+  if(lightweight){
+    const task=lightRunQueue.then(()=>runNow(action,errorOutput,{backgroundStroke:false,lightweight:true}));
+    lightRunQueue=task.catch(()=>{});
+    return task;
+  }
+  return runNow(action,errorOutput,{backgroundStroke,lightweight:false});
+}
+async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweight=false}={}){
   if(busy)return;
   if(savingImageStroke){
     if(errorOutput!==false)(errorOutput||$('status')).textContent='正在保存笔触，请稍后再试';
@@ -2744,12 +2775,21 @@ async function run(action,errorOutput=null,{backgroundStroke=false}={}){
   const focusedProperties=document.activeElement?.closest('form[data-material-properties]');
   if(backgroundStroke){
     savingImageStroke=true;
-  }
-  else{
+  }else if(!lightweight){
     busy=true;$('status').textContent='';$('delivery-error').textContent='';
     syncBusyControls();
   }
-  try{await action();await refresh();return true;}
+  try{
+    const result=await action();
+    const returnedDoc=result&&typeof result==='object'&&result.id===doc?.id&&Number.isInteger(result.revision)&&result.paint?result:null;
+    if(returnedDoc){
+      applyDocumentUpdate(returnedDoc);
+      void refreshGeometry();
+    }else{
+      await refresh();
+    }
+    return true;
+  }
   catch(error){
     if(error.status===409)await refresh();
     if(errorOutput!==false)(errorOutput||$(!doc?'welcome-error':$('delivery-dialog').open?'delivery-error':'status')).textContent=error.message;
@@ -2758,10 +2798,11 @@ async function run(action,errorOutput=null,{backgroundStroke=false}={}){
   finally{
     if(backgroundStroke){
       savingImageStroke=false;
+    }else if(!lightweight){
+      busy=false;syncBusyControls();
     }
-    else{busy=false;syncBusyControls();}
     surfaceTools.render();uvSelection.sync();areaSystem?.sync();
-    if(document.activeElement===document.body&&focusedProperties?.getClientRects().length)focusedProperties.focus({preventScroll:true});
+    if(!lightweight&&document.activeElement===document.body&&focusedProperties?.getClientRects().length)focusedProperties.focus({preventScroll:true});
   }
 }
 async function projects(){
@@ -2914,8 +2955,9 @@ updatedGlb.onchange=async()=>{
 historyPanel=setupPaintHistory({anchor:$('project-history-button'),trigger:$('open-history'),panel:$('history-dialog'),read:()=>doc,load:id=>api('/api/projects/'+id+'/paint/history'),canEdit:()=>!busy&&!modeler.isDragging()&&!surfaceTools.isEditing()&&!uvSelection.isDragging()&&!uvSelection.isTransforming(),
   restore:(direction,steps,origin)=>travelWithLayerSelection(()=>run(async()=>{
     if(doc.id!==origin.id)throw Error('当前工程已切换');
-    await api('/api/projects/'+origin.id+'/paint/'+direction,{revision:origin.revision,steps});
+    const restored=await api('/api/projects/'+origin.id+'/paint/'+direction,{revision:origin.revision,steps});
     approvedPreviewId=null;
+    return restored;
   },$('history-error')))});
 const newPaintDialog=$('new-paint-dialog'),importDialog=$('paint-import-dialog');
 setupProjectFiles({canOpen:canOpenProjectDialog,notice:message=>$('status').textContent=message,

@@ -81,6 +81,44 @@ pub fn run(root: &Path) -> io::Result<()> {
     write_reply(call(root, &request))
 }
 
+pub fn run_worker() -> io::Result<()> {
+    let mut stdin = io::stdin().lock();
+    let mut stdout = io::stdout().lock();
+    let mut header = [0u8; 4];
+    loop {
+        match stdin.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        let folder_len = u32::from_be_bytes(header) as usize;
+        if folder_len == 0 || folder_len > 64 * 1024 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid folder length"));
+        }
+        let mut folder_bytes = vec![0u8; folder_len];
+        stdin.read_exact(&mut folder_bytes)?;
+        let folder = String::from_utf8(folder_bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid folder utf8"))?;
+
+        stdin.read_exact(&mut header)?;
+        let payload_len = u32::from_be_bytes(header) as usize;
+        if payload_len > 256 * 1024 * 1024 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "payload too large"));
+        }
+        let mut payload = vec![0u8; payload_len];
+        stdin.read_exact(&mut payload)?;
+
+        let reply = format_reply(call(Path::new(&folder), &payload))?;
+        let reply_len: u32 = reply
+            .len()
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "reply too large"))?;
+        stdout.write_all(&reply_len.to_be_bytes())?;
+        stdout.write_all(&reply)?;
+        stdout.flush()?;
+    }
+}
+
 pub fn registered_project_sources(
     root: &Path, layout: &RawValue, material: &str, preferred: &[String],
 ) -> io::Result<Vec<CatalogSource>> {
@@ -127,17 +165,23 @@ pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<(
     Ok(())
 }
 
-fn write_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<()> {
-    let mut output = io::stdout().lock();
+fn format_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<Vec<u8>> {
     match result {
         Ok(Some(value)) => {
-            output.write_all(b"[")?;
-            output.write_all(&value)?;
-            output.write_all(b"]")
+            let mut out = Vec::with_capacity(value.len() + 2);
+            out.push(b'[');
+            out.extend_from_slice(&value);
+            out.push(b']');
+            Ok(out)
         }
-        Ok(None) => output.write_all(b"[]"),
-        Err(error) => serde_json::to_writer(output, &error).map_err(Into::into),
+        Ok(None) => Ok(b"[]".to_vec()),
+        Err(error) => serde_json::to_vec(&error).map_err(Into::into),
     }
+}
+
+fn write_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    output.write_all(&format_reply(result)?)
 }
 
 fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {

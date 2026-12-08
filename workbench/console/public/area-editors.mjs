@@ -2037,7 +2037,7 @@ function createSceneEditor(ctx){
   const filterControl=filterDetails;
   const addCollectionBtn=button('新建集合',()=>{
     const origin=project.origin();if(!origin)return;
-    void project.commands([{op:'sceneCollections',action:'add',parentId:null}],origin).catch(ctx.error);
+    void project.commands([{op:'sceneCollections',action:'add',parentId:null}],origin,{rebase:true}).catch(ctx.error);
   },'新建集合');
   chromeButton(addCollectionBtn,'collectionNew','新建集合');addCollectionBtn.classList.add('outline-add-collection');
   const hasTypeOrStateFilter=()=>opts.objectFilter!=='all'||!opts.showObjects||!opts.showMeshes||!opts.showChildren;
@@ -2049,12 +2049,10 @@ function createSceneEditor(ctx){
   const renderSources=()=>({source:renderFlags,overrides:project.document?.paint.renderVisibility});
   const renderState=name=>renderObjectVisible(renderFlags,project.document?.paint.renderVisibility,name);
   async function changeRendered(ids,visible,origin=project.origin()){
-    if(!origin||renderPending)return;
+    if(!origin)return;
     const visibility=renderVisibilityPatch(project.scene?.sceneItems||[],ids,visible,renderSources());
     if(!Object.keys(visibility).length)return;
-    renderPending=true;sync();
-    try{await project.commands([{op:'renderVisibility',visibility}],origin);}
-    finally{renderPending=false;if(!renderDisposed)sync();}
+    await project.commands([{op:'renderVisibility',visibility}],origin,{rebase:true});
   }
   function loadRenderFlags(){
     const doc=project.document,sha=doc?.source?.files?.[doc.source.reviewSource];
@@ -2220,7 +2218,7 @@ function createSceneEditor(ctx){
     const op=drag.kind==='objects'
       ?{op:'sceneCollections',action:'assign',objects:drag.sourceLabels,collectionId:targetCollectionId}
       :{op:'sceneCollections',action:'move',id:drag.id,parentId:targetCollectionId};
-    void project.commands([op],origin).catch(ctx.error);
+    void project.commands([op],origin,{rebase:true}).catch(ctx.error);
   }
   function bindOutlineDrop(node,targetCollectionId,{highlight=node}={}){
     node.ondragenter=node.ondragover=event=>{
@@ -2268,7 +2266,7 @@ function createSceneEditor(ctx){
     const ids=selected.includes(item.id)?selected:[item.id];
     const objects=ids.map(id=>items.find(x=>x.id===id)?.sourceLabel).filter(Boolean);
     if(!objects.length)return;
-    void project.commands([{op:'sceneCollections',action:'setObjectFlag',objects,flag,value:nextValue}],origin).catch(ctx.error);
+    void project.commands([{op:'sceneCollections',action:'setObjectFlag',objects,flag,value:nextValue}],origin,{rebase:true}).catch(ctx.error);
   }
   function appendObjectRow({item,depth,ancestorGuides,hasNext,hasChildren,expanded:open,matched},filtered){
     const colData=normalizeSceneCollections(project.document?.paint.sceneCollections);
@@ -2399,7 +2397,7 @@ function createSceneEditor(ctx){
         excludeInput.onclick=event=>event.stopPropagation();
         excludeInput.onchange=()=>{
           const origin=project.origin();if(!origin)return;
-          void project.commands([{op:'sceneCollections',action:'setFlag',id:col.id,flag:'excluded',value:!excludeInput.checked}],origin).catch(ctx.error);
+          void project.commands([{op:'sceneCollections',action:'setFlag',id:col.id,flag:'excluded',value:!excludeInput.checked}],origin,{rebase:true}).catch(ctx.error);
         };
         row.append(excludeInput);
         const nameBtn=button('',()=>{
@@ -2414,7 +2412,7 @@ function createSceneEditor(ctx){
         if(!isOpen&&memberIds.length)nameBtn.append(el('span','outline-fold-count',String(memberIds.length)));
         const selBtn=button('',()=>{
           const origin=project.origin();if(!origin||scene?.dragging)return;
-          void project.commands([{op:'sceneCollections',action:'setFlag',id:col.id,flag:'selectable',value:!colFlags.selectable}],origin).catch(ctx.error);
+          void project.commands([{op:'sceneCollections',action:'setFlag',id:col.id,flag:'selectable',value:!colFlags.selectable}],origin,{rebase:true}).catch(ctx.error);
         },colFlags.inheritedUnselectable?'由父级集合锁定不可选':(colFlags.selectable?'锁定集合内物体防误选 ':'允许选中集合内物体 ')+col.name);
         selBtn.className='editor-visibility editor-selectable';
         selBtn.innerHTML=workspaceIcons[colFlags.selectable?'selectable':'selectableOff'];
@@ -2439,7 +2437,7 @@ function createSceneEditor(ctx){
         renderBtn.disabled=!memberIds.length||!!scene?.dragging||renderPending;
         const holdBtn=button('',()=>{
           const origin=project.origin();if(!origin||scene?.dragging)return;
-          void project.commands([{op:'sceneCollections',action:'setFlag',id:col.id,flag:'holdout',value:!colFlags.holdout}],origin).catch(ctx.error);
+          void project.commands([{op:'sceneCollections',action:'setFlag',id:col.id,flag:'holdout',value:!colFlags.holdout}],origin,{rebase:true}).catch(ctx.error);
         },colFlags.inheritedHoldout?'由父级集合启用阻隔':(colFlags.holdout?'关闭集合阻隔 ':'启用集合阻隔（Holdout 抠洞） ')+col.name);
         holdBtn.className='editor-visibility editor-holdout-visibility';
         holdBtn.innerHTML=workspaceIcons[colFlags.holdout?'holdout':'holdoutOff'];

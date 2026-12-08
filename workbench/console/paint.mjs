@@ -367,7 +367,7 @@ export function applyPlacedMaterial(doc,materialId,placement){
   applyOperations(doc,[libraryFill(doc.paint,materialId,{placement})]);
   return doc.paint.layers.find(layer=>!existing.has(layer.id)).id;
 }
-export function editPaint(doc,{revision,operations,strokeRequestId},registered,textureSeeds){
+export function editPaint(doc,{revision,operations,strokeRequestId},registered,textureSeeds,options={}){
   let receipt;
   if(strokeRequestId!==undefined){
     if(!Array.isArray(operations)||operations.length!==1)
@@ -392,7 +392,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     return edited;
   },Array.isArray(operations)?operations.map(o=>({
     op:o?.op,id:o?.id,...(Array.isArray(o?.ids)?{ids:o.ids}:{})
-  })):[]);
+  })):[],undefined,{deferred:Boolean(options.deferred&&!textureSeeds)});
 }
 function paintBinding(doc){
   const model=modelFingerprint(doc),base=bindingFingerprint(doc);

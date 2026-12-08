@@ -3,6 +3,9 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {constants as buffers} from 'node:buffer';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {runStorageViaWorker, stopProjectStorageWorker} from './project-storage-worker.mjs';
+
+export {stopProjectStorageWorker as stopProjectStorage};
 
 export const invalidProjectTransaction=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
 let kernel,active,previewChunk;
@@ -270,9 +273,17 @@ function rawProjectSnapshot(output){
 }
 
 function runStorage(args,input,decode){
-  const output=execFileSync(paintToolsExecutable(),args,{
-    input,encoding:decode?undefined:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
-  });
+  let output=null;
+  if(args.length===2&&args[0]==='project-storage'&&process.env.ARACHNE_DISABLE_STORAGE_WORKER!=='1'){
+    output=runStorageViaWorker(args[1],input);
+  }
+  if(output===null){
+    output=execFileSync(paintToolsExecutable(),args,{
+      input,encoding:decode?undefined:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
+    });
+  }else if(!decode){
+    output=output.toString('utf8');
+  }
   // Native storage returns one entry containing the resolved document. Keep
   // that JSON as bytes when it is only being sent to the browser.
   const raw=decode?.(output);

@@ -56,7 +56,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
       draft(operation||null);return true;
     },
     acceptExternalDraft:acceptDraft,
-    async commands(operations,origin){
+    async commands(operations,origin,{rebase=false}={}){
       origin={...(origin??this.origin())};
       let source=revision(origin);
       const visit=project.apply({action:'write',origin:source});
@@ -73,6 +73,9 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
         }
       }
       return enqueue(async()=>{
+        if(rebase&&!origin.strokeRequestId&&doc&&doc.id===origin.id&&project.visit()===visit&&doc.revision>origin.revision){
+          origin.revision=doc.revision;source=revision(origin);
+        }
         if(project.apply({action:'write',origin:source,visit})===null)throw Error('工程修订已变化，请重新编辑');
         const result=await write(operations,origin);
         if(result===false)throw Error('工程修改未保存');

@@ -361,6 +361,8 @@ fn main() -> ExitCode {
         })(),
         [command, folder] if command == "project-storage" =>
             arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
+        [command] if command == "project-storage-worker" =>
+            arachne_project_transaction::run_worker().map_err(Into::into),
         [command, data, pid, url, api] if command == "claim-service-profile" => {
             match pid.to_str().and_then(|pid| pid.parse().ok()).zip(url.to_str()) {
                 Some((pid, url)) => service_lock::claim(Path::new(data), pid, url, api),

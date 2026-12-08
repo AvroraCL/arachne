@@ -21,21 +21,23 @@ import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
-import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
+import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
 import {paintToolsExecutable as materialTool} from './paint-tools.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
-import {callProjectStorage,projectSnapshot} from "./project-transaction.mjs";
+import {callProjectStorage,projectSnapshot,stopProjectStorage} from "./project-transaction.mjs";
 import {acquireServiceProfile} from './service-owner.mjs';
 import {historySnapshotUsage} from './store.mjs';
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
 let cliMaterialQueue=Promise.resolve();
 function runMaterialCommandAsync(args,input){
-  const task=cliMaterialQueue.then(()=>new Promise((resolve,reject)=>{
+  const task=cliMaterialQueue.then(()=>{
+    flushAllProjects();
+    return new Promise((resolve,reject)=>{
     const child=spawnMaterialCommand(materialTool(),args,{stdio:['pipe','pipe','pipe'],windowsHide:true});
     const chunks=[],errChunks=[];
     let bytes=0;
@@ -51,7 +53,8 @@ function runMaterialCommandAsync(args,input){
       else resolve(Buffer.concat(chunks).toString('utf8'));
     });
     child.stdin.end(input);
-  }));
+  });
+  });
   cliMaterialQueue=task.catch(()=>{});
   return task;
 }
@@ -215,6 +218,7 @@ const server=http.createServer(async(req,res)=>{
       if(req.headers['content-type']!=='model/gltf-binary'){send(res,415,{error:'请选择 GLB 模型'});return;}
       const revision=url.searchParams.get('revision');
       if(!/^(0|[1-9]\d*)$/.test(revision)||!Number.isSafeInteger(Number(revision)))throw Error('工程修订无效');
+      flushProject(modelUpdate[1]);
       const doc=read(modelUpdate[1]);
       send(res,200,await receiveGlb(req,(input,scratch)=>updateProjectGlb(doc,Number(revision),input,scratch)));return;
     }
@@ -240,6 +244,7 @@ const server=http.createServer(async(req,res)=>{
     if(materialUpload){
       const options=planFileUpload({operation:'materialOptions',contentType:req.headers['content-type'],
         revision:url.searchParams.get('revision')});
+      flushProject(materialUpload[1]);
       send(res,201,await receiveMaterialFiles(req,materialUpload[1],options));return;
     }
     if(['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
@@ -429,10 +434,10 @@ const server=http.createServer(async(req,res)=>{
         const usesScene=b.revision===doc.revision&&Array.isArray(b.operations)&&b.operations.length<=128&&b.operations.some(command=>
           command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
             command?.op==='textureSet'&&command.name!==doc.source.material));
-        if(!usesScene){send(res,200,editPaint(doc,b));return;}
+        if(!usesScene){send(res,200,editPaint(doc,b,undefined,undefined,{deferred:true}));return;}
         const registered=await renderSceneObjects(doc);
         const seeds=await prepareTextureSetMaps(doc,b,registered);
-        try{send(res,200,editPaint(read(id),b,registered,seeds));}
+        try{send(res,200,editPaint(read(id),b,registered,seeds,{deferred:!seeds}));}
         finally{if(seeds)await fs.promises.rm(seeds.folder,{recursive:true,force:true});}
         return;
       }
@@ -554,6 +559,7 @@ const server=http.createServer(async(req,res)=>{
         }finally{res.off('close',disconnect);}
       }
       if(b.revision!==doc.revision){send(res,409,{error:'工程修订已变化',currentRevision:doc.revision});return;}
+      flushProject(id);
       if(operation==='library-import'){send(res,200,personalLibrary.importResource({projectId:id,projectRevision:b.revision,revision:b.libraryRevision,id:b.id,placement:b.placement}));return;}
       if(operation==='mesh-bake'||operation==='mesh-mask'){
         const client=new AbortController();
@@ -664,9 +670,11 @@ async function shutdown(code=0){
   stopping=true;
   server.close();meshMapQueue.close();meshMapShutdown.abort();
   stopLivePaint();stopViewport();stopModelGeometry();stopMeshWorker();
+  try{flushAllProjects();}
+  catch(error){console.error('退出前写入工程恢复草稿失败',error);code=1;}
   try{await stop();}
   catch(error){console.error('无法清理工作台后台任务',error);code=1;}
-  finally{await releaseProfile();process.exit(code);}
+  finally{stopProjectStorage();await releaseProfile();process.exit(code);}
 }
 for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>void shutdown());
 if(process.send){

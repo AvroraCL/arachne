@@ -32,7 +32,7 @@ export function setupPaintAreas(hooks){
   let adjustmentPreview=null;
   let materialStrokes,sourcePaint,mainSources,mainDraft=false;
   const write=async(action,errorOutput,options)=>{
-    let value,failure;const ok=await hooks.run(async()=>{try{value=await action();}catch(error){failure=error;throw error;}},errorOutput,options);
+    let value,failure;const ok=await hooks.run(async()=>{try{value=await action();return value;}catch(error){failure=error;throw error;}},errorOutput,options);
     if(ok!==true)throw failure||Error('操作未完成，请结束当前编辑后重试');return value;
   };
   const project=createProjectState({
@@ -41,16 +41,20 @@ export function setupPaintAreas(hooks){
       if(pending.length)return {ids:pending.flatMap(write=>write.ids),
         saved:Promise.all(pending.map(write=>write.saved)).then(results=>results.every(Boolean))};
     },
-    write:(operations,origin)=>write(()=>{
+    write:(operations,origin)=>{
       const operation=operations.length===1?operations[0]:null;
-      const endpoint='/api/projects/'+origin.id+'/paint/';
-      if(operation?.op==='image'&&Object.hasOwn(imageCombineLabels,operation.action)){
-        const {documentId,action,layerIds,newLayerId}=operation;
-        return hooks.api(endpoint+'image-layer-bake',{revision:origin.revision,documentId,action,layerIds,newLayerId});
-      }
-      return hooks.api(endpoint+'commands',{revision:origin.revision,operations,
-        ...(origin.strokeRequestId?{strokeRequestId:origin.strokeRequestId}:{})});
-    },origin.strokeRequestId?false:undefined,{backgroundStroke:!!origin.strokeRequestId&&operations.every(op=>op.op==='image')}),
+      const isBake=operation?.op==='image'&&Object.hasOwn(imageCombineLabels,operation.action);
+      const isBgStroke=!!origin.strokeRequestId&&operations.every(op=>op.op==='image');
+      return write(()=>{
+        const endpoint='/api/projects/'+origin.id+'/paint/';
+        if(isBake){
+          const {documentId,action,layerIds,newLayerId}=operation;
+          return hooks.api(endpoint+'image-layer-bake',{revision:origin.revision,documentId,action,layerIds,newLayerId});
+        }
+        return hooks.api(endpoint+'commands',{revision:origin.revision,operations,
+          ...(origin.strokeRequestId?{strokeRequestId:origin.strokeRequestId}:{})});
+      },origin.strokeRequestId?false:undefined,{backgroundStroke:isBgStroke,lightweight:!isBake&&!isBgStroke});
+    },
     beforeTravel:async()=>{
       await Promise.all(areas.editors().map(editor=>editor.finishWeld?.()));
       if(materialStrokes.editing)throw Error('请先完成当前材质笔触');
