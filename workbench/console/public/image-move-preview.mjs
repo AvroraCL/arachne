@@ -19,7 +19,7 @@ export function moveSource(image,ids,assets){
       return {id:layer.id,kind:layer.kind,blend:layer.blend,shown,locked:Boolean(layer.locked),
         parented:Boolean(layer.parentId),clipped:Boolean(layer.clipped),adjustedBlend:Boolean(layer.blendIf||layer.edgeDecontaminate),
         detachedMask:Boolean(layer.maskEnabled&&layer.maskLinked===false),styled:hasImageStyle(layer),
-        warped:Boolean(layer.warp),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
+        warped:Boolean(layer.warp||(ids.includes(layer.id)&&layer.kind==='pixel'&&strokes.some(s=>s.transformUV))),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
         raster:Boolean(layer.raster),invert:layer.adjustment?.type==='invert',
         bounds:shown?placedImageBounds(layer,assets):null,strokeBounds};
     })});

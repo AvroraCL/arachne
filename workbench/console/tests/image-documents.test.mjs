@@ -11,7 +11,7 @@ import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
 import {unifyProjectImageColors} from '../public/image-color-spaces.mjs';
-import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintBakeFingerprint,paintInput} from '../paint.mjs';
+import {imageDocumentInput,imageExportInput,imageLayoutProbeInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintBakeFingerprint,paintInput} from '../paint.mjs';
 import {surfaceWorkerFingerprint} from '../project-model.mjs';
 import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defaultMaterialGraph} from '../public/material-graph.mjs';
 import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,imageAdjustmentRamp,validImageAdjustmentField} from '../public/image-adjustments.mjs';
@@ -1349,4 +1349,39 @@ test('batch material plans preserve cached fingerprints and compile reused libra
    renderVisibility:{old:false},renderBookmarks:[],textureSets:{Other:{layers:[]}},sourceMaterials:{Other:{metallic:1}}};
  assert.equal(paintBakeFingerprint({...doc,paint:annotated},'same-binding'),
    legacyHash([surfaceWorkerFingerprint(),'same-binding',lossless]));
+});
+
+test('dragging a pixel layer outside the canvas preserves off-canvas ink and extended bounds',async t=>{
+ t.after(stopLivePaint);
+ const paint=defaults();
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId:'ink',kind:'pixel'});
+ edit(paint,'stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.25,.25,.75,.75],color:'#cc2244',opacity:1,erase:false}});
+ const doc={id:'off-canvas-move',revision:1,paint};
+ const render=()=>livePaint(imageDocumentInput(doc,{documentId:'doc',revision:doc.revision,resolution:64,documentView:true}));
+ const bounds=()=>livePaint(imageLayoutProbeInput(doc,{documentId:'doc',revision:doc.revision,layerIds:['ink']})).then(b=>JSON.parse(b.toString('utf8')).bounds.ink);
+ const before=await render();
+ assert.equal(before.length,64*64*4);
+ // Move halfway off the right edge of the canvas.
+ edit(paint,'layoutLayers',{transforms:[{layerIds:['ink'],pivot:[.5,.5],offset:[.5,0],scale:1,angle:0}]});
+ doc.revision++;
+ const offBounds=await bounds();
+ assert.ok(offBounds[2]>1.2,'extended right bound reaches beyond canvas edge: '+JSON.stringify(offBounds));
+ // Move back to the original spot: zero pixels should be cropped.
+ edit(paint,'layoutLayers',{transforms:[{layerIds:['ink'],pivot:[1,.5],offset:[-.5,0],scale:1,angle:0}]});
+ doc.revision++;
+ const restored=await render();
+ assert.deepEqual(restored,before);
+ // Move off canvas again, paint a new stroke on the visible portion, then drag back: both survive.
+ edit(paint,'layoutLayers',{transforms:[{layerIds:['ink'],pivot:[.5,.5],offset:[.5,0],scale:1,angle:0}]});
+ edit(paint,'stroke',{layerId:'ink',target:'pixels',stroke:{uv:true,rect:[.75,.4,.85,.6],color:'#22cc66',opacity:1,erase:false}});
+ edit(paint,'layoutLayers',{transforms:[{layerIds:['ink'],pivot:[1,.5],offset:[-.5,0],scale:1,angle:0}]});
+ doc.revision++;
+ const afterMixed=await render();
+ // Original right side (around x=44, y=32 in 64x64) that had gone off-canvas is still opaque red.
+ const redPx=(32*64+44)*4;
+ assert.ok(afterMixed[redPx]>180&&afterMixed[redPx+3]===255,'off-canvas original ink survived intervening stroke');
+ // Intervening green stroke shifted left by -0.5 -> sits near x=19, y=32.
+ const greenPx=(32*64+19)*4;
+ assert.ok(afterMixed[greenPx+1]>180&&afterMixed[greenPx+3]===255,'intervening stroke moved back with layer');
 });

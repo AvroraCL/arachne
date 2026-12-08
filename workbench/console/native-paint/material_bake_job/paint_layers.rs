@@ -7,7 +7,7 @@ use crate::material_atlas::MaterialAtlas;
 use crate::material_bake_output::CHANNELS;
 use crate::material_mix::{PaintAnchors, WorkingPixel};
 use crate::paint_batch::{Ink, PaintSamples, SparsePaint};
-use crate::paint_sample::{AuthoredTransform, PaintFrame};
+use crate::paint_sample::{AffineUv, AuthoredTransform, PaintFrame, VirtualFrame};
 use crate::stroke_blocks::decode_strokes;
 use crate::uv_selection::SelectionShape;
 use serde::Deserialize;
@@ -72,12 +72,29 @@ impl PaintLayer {
         };
         let mut paint = SparsePaint::default();
         let mut batch = Vec::with_capacity(8);
+        let mut pending_whole: Option<AffineUv> = None;
+        let flush_whole = |paint: &mut SparsePaint, pending: &mut Option<AffineUv>| -> Result<()> {
+            if let Some(affine) = pending.take() {
+                let side = atlas.side;
+                let frame = VirtualFrame::from_grid([side, side, 0, 0]);
+                affine.apply_virtual(paint, frame, Some(frame), Some(&atlas.allowed))?;
+            }
+            Ok(())
+        };
         for edit in strokes {
             let stroke = match edit {
-                Edit::Stroke(stroke) => stroke,
+                Edit::Stroke(stroke) => {
+                    if pending_whole.is_some() {
+                        paint.replay(atlas.allowed.len(), &batch)?;
+                        batch.clear();
+                        flush_whole(&mut paint, &mut pending_whole)?;
+                    }
+                    stroke
+                }
                 Edit::Clear(clear) => {
                     paint.replay(atlas.allowed.len(), &batch)?;
                     batch.clear();
+                    flush_whole(&mut paint, &mut pending_whole)?;
                     let side = atlas.side;
                     let selection = clear.shape.selection(
                         [side, side, side, side, 0, 0],
@@ -90,8 +107,20 @@ impl PaintLayer {
                 Edit::Transform(transform) => {
                     paint.replay(atlas.allowed.len(), &batch)?;
                     batch.clear();
-                    let side = atlas.side;
                     let uv = transform.uv;
+                    if uv.is_whole_layer() {
+                        let affine = AffineUv::from_authored(&uv)?;
+                        pending_whole = match pending_whole {
+                            Some(prev) => {
+                                let merged = prev.compose(&affine);
+                                (!merged.is_identity()).then_some(merged)
+                            }
+                            None => (!affine.is_identity()).then_some(affine),
+                        };
+                        continue;
+                    }
+                    flush_whole(&mut paint, &mut pending_whole)?;
+                    let side = atlas.side;
                     let selection =
                         uv.selection
                             .selection([side, side, side, side, 0, 0], uv.rect, None)?;
@@ -147,6 +176,7 @@ impl PaintLayer {
             }
         }
         paint.replay(atlas.allowed.len(), &batch)?;
+        flush_whole(&mut paint, &mut pending_whole)?;
         Ok(Self::Sampled(paint))
     }
 

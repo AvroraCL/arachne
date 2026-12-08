@@ -815,6 +815,7 @@ const LAYOUT_ALPHA: f32 = 1.0 / 255.0;
 struct LayoutBounds {
     side: usize,
     edges: [usize; 4],
+    virtual_uv: Option<[f64; 4]>,
 }
 
 impl LayoutBounds {
@@ -829,6 +830,41 @@ impl LayoutBounds {
             bottom = bottom.max(y + 1);
         }
         self.edges = [top, bottom, left, right];
+    }
+
+    pub(crate) fn extend_virtual(
+        &mut self,
+        frame: crate::paint_sample::VirtualFrame,
+        ids: &[i32],
+        alpha: &[f32],
+    ) {
+        let [mut min_rx, mut max_rx] = [isize::MAX, isize::MIN];
+        let [mut min_ry, mut max_ry] = [isize::MAX, isize::MIN];
+        for (&id, &a) in ids.iter().zip(alpha) {
+            if a <= LAYOUT_ALPHA {
+                continue;
+            }
+            let id = id as usize;
+            let rx = frame.left + (id % frame.width) as isize;
+            let ry = frame.bottom + (id / frame.width) as isize;
+            min_rx = min_rx.min(rx);
+            max_rx = max_rx.max(rx);
+            min_ry = min_ry.min(ry);
+            max_ry = max_ry.max(ry);
+        }
+        if min_rx > max_rx {
+            return;
+        }
+        let rw = frame.raster_width as f64;
+        let rh = frame.raster_height as f64;
+        let left = min_rx as f64 / rw;
+        let right = (max_rx + 1) as f64 / rw;
+        let top = (frame.raster_height as isize - 1 - max_ry) as f64 / rh;
+        let bottom = (frame.raster_height as isize - min_ry) as f64 / rh;
+        self.virtual_uv = Some(match self.virtual_uv {
+            Some([l, t, r, b]) => [l.min(left), t.min(top), r.max(right), b.max(bottom)],
+            None => [left, top, right, bottom],
+        });
     }
 }
 
@@ -856,7 +892,7 @@ impl Canvas<'_> {
         {
             // Pixel replay emits the final covered pixels once, so measuring
             // them requires no additional full-size RGBA compositing buffer.
-            let mut bounds = LayoutBounds { side: size, edges: [size, 0, size, 0] };
+            let mut bounds = LayoutBounds { side: size, edges: [size, 0, size, 0], virtual_uv: None };
             self.draw_content(layer, &mut LayerPaint {
                 target: &mut [],
                 measure: Some(&mut bounds),
@@ -867,6 +903,9 @@ impl Canvas<'_> {
                 local: false,
                 picked: 0.0,
             })?;
+            if let Some(uv) = bounds.virtual_uv {
+                return Ok(Some(uv));
+            }
             bounds.edges
         } else {
             let mut scratch = DrawingScratch::anonymous(size * size)?;

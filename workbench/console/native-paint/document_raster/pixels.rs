@@ -6,7 +6,7 @@ use crate::document_dimensions::EDITING_SIDE;
 use crate::drawing_scratch::Pixel;
 use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::paint_batch::{Ink, PaintChannel, PaintSamples, SparsePaint};
-use crate::paint_sample::{clear_coverage, AuthoredTransform, PaintFrame};
+use crate::paint_sample::{clear_coverage, AffineUv, AuthoredTransform, PaintFrame, VirtualFrame};
 use crate::selection::{sparse_bucket_samples, Bucket};
 use crate::stroke_blocks::decode_strokes;
 use crate::uv_selection::SelectionShape;
@@ -99,21 +99,59 @@ impl Flood {
     }
 }
 
+enum CoalescedEdit {
+    Clear(Clear),
+    WholeTransform(AffineUv),
+    SelectionTransform(AuthoredTransform),
+    Stroke(Stroke),
+}
+
+fn coalesce_edits(edits: Vec<Edit>) -> Result<Vec<CoalescedEdit>> {
+    let mut out: Vec<CoalescedEdit> = Vec::with_capacity(edits.len());
+    for edit in edits {
+        match edit {
+            Edit::Transform { uv } if uv.is_whole_layer() => {
+                let affine = AffineUv::from_authored(&uv)?;
+                if let Some(CoalescedEdit::WholeTransform(prev)) = out.last_mut() {
+                    *prev = prev.compose(&affine);
+                    if prev.is_identity() {
+                        out.pop();
+                    }
+                } else if !affine.is_identity() {
+                    out.push(CoalescedEdit::WholeTransform(affine));
+                }
+            }
+            Edit::Transform { uv } => out.push(CoalescedEdit::SelectionTransform(uv)),
+            Edit::Clear(clear) => out.push(CoalescedEdit::Clear(clear)),
+            Edit::Stroke(stroke) => out.push(CoalescedEdit::Stroke(stroke)),
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn window_padding(layer: &Value, strokes: &[Value]) -> Option<(usize, Option<[f64; 4]>)> {
-    let edits = decode_strokes::<Edit>(strokes).ok()?;
+    let edits = coalesce_edits(decode_strokes::<Edit>(strokes).ok()?).ok()?;
     let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
     for edit in edits {
         match edit {
-            Edit::Clear(clear) if clear.selection.feather > 0.0 => return None,
-            Edit::Stroke(stroke)
+            CoalescedEdit::Clear(clear) if clear.selection.feather > 0.0 => return None,
+            CoalescedEdit::Stroke(stroke)
                 if stroke.retouch.is_some()
                     || stroke.flood.is_some()
                     || stroke.geometry.selection.feather > 0.0 =>
             {
                 return None;
             }
-            Edit::Transform { uv } => {
+            CoalescedEdit::WholeTransform(affine) => {
+                if !affine.is_translation_only() {
+                    return None;
+                }
+                let [dx, dy] = affine.translation();
+                let reach = dx.abs().max(dy.abs());
+                padding += (reach * EDITING_SIDE as f64).ceil() as usize + 1;
+            }
+            CoalescedEdit::SelectionTransform(uv) => {
                 if uv.scale != [1.0; 2]
                     || uv.angle != 0.0
                     || uv.selection.feather > 0.0
@@ -133,7 +171,7 @@ pub(super) fn window_padding(layer: &Value, strokes: &[Value]) -> Option<(usize,
     Some((padding, destination))
 }
 
-fn translated_fill_bounds(layer: &Value, edits: &[Edit]) -> Option<[f64; 4]> {
+fn translated_fill_bounds(layer: &Value, edits: &[CoalescedEdit]) -> Option<[f64; 4]> {
     if layer["kind"] != "pixel" || !layer["raster"].is_null() {
         return None;
     }
@@ -141,13 +179,13 @@ fn translated_fill_bounds(layer: &Value, edits: &[Edit]) -> Option<[f64; 4]> {
     let mut moved = false;
     for edit in edits {
         match edit {
-            Edit::Transform { uv } if uv.whole_translation() => {
+            CoalescedEdit::WholeTransform(affine) if affine.is_translation_only() => {
                 let [left, top, right, bottom] = bounds?;
-                let [x, y] = uv.offset.map(|axis| axis * EDITING_SIDE as f64);
+                let [x, y] = affine.translation().map(|axis| axis * EDITING_SIDE as f64);
                 bounds = Some([left + x - 2.0, top + y - 2.0, right + x + 2.0, bottom + y + 2.0]);
                 moved = true;
             }
-            Edit::Stroke(stroke)
+            CoalescedEdit::Stroke(stroke)
                 if stroke.flood.is_none() && stroke.retouch.is_none()
                     && stroke.geometry.selection.feather == 0.0 =>
             {
@@ -197,6 +235,46 @@ fn clear_paint(
     Ok(())
 }
 
+fn clear_paint_virtual(
+    paint: &mut SparsePaint,
+    clear: Clear,
+    grid: [usize; 4],
+    vframe: VirtualFrame,
+    real_frame: VirtualFrame,
+    sources: &mut StrokeSources<'_>,
+) -> Result<()> {
+    let selection = sources.selection(grid, clear.rect, &clear.selection)?;
+    let mask = selection.mask();
+    let weighted = selection.weighted();
+    let [left, low, right, high] = clear.rect;
+    paint.clear(move |id| {
+        let id = id as usize;
+        let (vcol, vrow) = (id % vframe.width, id / vframe.width);
+        let rx = vframe.left + vcol as isize;
+        let ry = vframe.bottom + vrow as isize;
+        if let Some(mask) = &mask {
+            let col = rx - real_frame.left;
+            let row = ry - real_frame.bottom;
+            if col < 0 || row < 0
+                || col >= real_frame.width as isize
+                || row >= real_frame.height as isize
+            {
+                return 0.0;
+            }
+            let value = mask.at(col as usize, row as usize);
+            if weighted {
+                (f64::from(value) / 255.0) as f32
+            } else {
+                u8::from(value != 0) as f32
+            }
+        } else {
+            let (u, v) = vframe.uv(vcol, vrow);
+            u8::from(u >= left && u < right && v >= low && v < high) as f32
+        }
+    });
+    Ok(())
+}
+
 pub(super) fn draw(
     canvas: &Canvas<'_>,
     layer: &mut LayerPaint<'_>,
@@ -204,7 +282,7 @@ pub(super) fn draw(
     strokes: &[Value],
     checkpoint: Option<Vec<Pixel>>,
 ) -> Result<()> {
-    let edits = decode_strokes::<Edit>(strokes)?;
+    let edits = coalesce_edits(decode_strokes::<Edit>(strokes)?)?;
     let [side, resolution, ox, oy] = canvas.grid;
     let destination = canvas.window.and_then(|_| translated_fill_bounds(raw, &edits));
     if let Some(([left, top, width], [x0, y0, x1, y1])) = canvas.window.zip(destination) {
@@ -218,8 +296,8 @@ pub(super) fn draw(
     let sample = layer.local_pixel().filter(|_| checkpoint.is_none() && !replay_full
         && edits.iter().all(|edit| {
             let selection = match edit {
-                Edit::Clear(clear) => &clear.selection,
-                Edit::Stroke(stroke) if stroke.flood.is_none() && stroke.retouch.is_none() => &stroke.geometry.selection,
+                CoalescedEdit::Clear(clear) => &clear.selection,
+                CoalescedEdit::Stroke(stroke) if stroke.flood.is_none() && stroke.retouch.is_none() => &stroke.geometry.selection,
                 _ => return false,
             };
             selection.coverage.is_none() && selection.feather == 0.0
@@ -232,36 +310,57 @@ pub(super) fn draw(
         canvas.grid
     };
     let frame = PaintFrame::from_grid(grid);
-    let atlas = grid[0] * grid[0];
+    let real_frame = VirtualFrame::from_grid(grid);
+    let output_frame = VirtualFrame::from_grid(canvas.grid);
+    let mut vframe = real_frame;
     let mut paint = checkpoint.map(checkpoint_paint).unwrap_or_default();
     let mut sources = StrokeSources::new(canvas.assets);
     let mut retouch_sources = RetouchSources::default();
     let mut batch = Vec::with_capacity(128);
     let mut pixels = 0;
-    for edit in edits {
+    let edit_count = edits.len();
+    for (edit_index, edit) in edits.into_iter().enumerate() {
         let stroke = match edit {
-            Edit::Stroke(stroke) => stroke,
+            CoalescedEdit::Stroke(stroke) => stroke,
             edit => {
-                paint.replay(atlas, &batch)?;
+                paint.replay(vframe.atlas_len(), &batch)?;
                 batch.clear();
                 pixels = 0;
                 match edit {
-                    Edit::Clear(clear) => {
-                        clear_paint(&mut paint, clear, grid, &frame, &mut sources)?
+                    CoalescedEdit::Clear(clear) => {
+                        if vframe == real_frame {
+                            clear_paint(&mut paint, clear, grid, &frame, &mut sources)?;
+                        } else {
+                            clear_paint_virtual(&mut paint, clear, grid, vframe, real_frame, &mut sources)?;
+                        }
                     }
-                    Edit::Transform { uv } => {
+                    CoalescedEdit::WholeTransform(affine) => {
+                        let is_last = edit_index + 1 == edit_count;
+                        let clip = (is_last && layer.measure.is_none() && sample.is_none())
+                            .then_some(output_frame);
+                        vframe = affine.apply_virtual(&mut paint, vframe, clip, None)?;
+                    }
+                    CoalescedEdit::SelectionTransform(uv) => {
+                        if vframe != real_frame {
+                            vframe.clip_paint(&mut paint, real_frame);
+                            vframe = real_frame;
+                        }
                         let selection = sources.selection(grid, uv.rect, &uv.selection)?;
                         uv.apply(&mut paint, &frame, None, selection)?;
                     }
-                    Edit::Stroke(_) => unreachable!(),
+                    CoalescedEdit::Stroke(_) => unreachable!(),
                 }
                 continue;
             }
         };
         if let Some(retouch) = &stroke.retouch {
-            paint.replay(atlas, &batch)?;
+            paint.replay(vframe.atlas_len(), &batch)?;
             batch.clear();
             pixels = 0;
+            if vframe != real_frame {
+                vframe.clip_paint(&mut paint, real_frame);
+                vframe = real_frame;
+            }
             retouch.apply(
                 canvas,
                 &frame,
@@ -273,11 +372,15 @@ pub(super) fn draw(
             )?;
             continue;
         }
-        let (ids, weights) = if let Some(flood) = &stroke.flood {
+        let (mut ids, weights) = if let Some(flood) = &stroke.flood {
             // Sample the source layer at this revision of its history.
-            paint.replay(atlas, &batch)?;
+            paint.replay(vframe.atlas_len(), &batch)?;
             batch.clear();
             pixels = 0;
+            if vframe != real_frame {
+                vframe.clip_paint(&mut paint, real_frame);
+                vframe = real_frame;
+            }
             flood.samples(&stroke.geometry, &paint, grid, canvas.space, &mut sources)?
         } else {
             stroke.geometry.samples(grid, &mut sources)?
@@ -285,6 +388,19 @@ pub(super) fn draw(
         if ids.is_empty() {
             continue;
         }
+        if !vframe.contains(real_frame) {
+            paint.replay(vframe.atlas_len(), &batch)?;
+            batch.clear();
+            pixels = 0;
+            if let Some(expanded) = vframe.union(real_frame) {
+                vframe.remap_paint(&mut paint, expanded);
+                vframe = expanded;
+            } else {
+                vframe.clip_paint(&mut paint, real_frame);
+                vframe = real_frame;
+            }
+        }
+        vframe.remap_ids(&mut ids, real_frame);
         let color = if stroke.erase {
             [0.0; 3]
         } else {
@@ -304,13 +420,21 @@ pub(super) fn draw(
             preserve_alpha: stroke.preserve_alpha,
         });
         if batch.len() == 128 || pixels >= BATCH_PIXELS {
-            paint.replay(atlas, &batch)?;
+            paint.replay(vframe.atlas_len(), &batch)?;
             batch.clear();
             pixels = 0;
         }
     }
-    paint.replay(atlas, &batch)?;
+    paint.replay(vframe.atlas_len(), &batch)?;
     if let Some(color) = &paint.channels[0] {
+        if let Some(bounds) = &mut layer.measure {
+            bounds.extend_virtual(vframe, &paint.ids, &color.alpha);
+            return Ok(());
+        }
+        let ox_i = ox as isize;
+        let oy_i = oy as isize;
+        let side_i = side as isize;
+        let same_output = vframe == output_frame && sample.is_none();
         for (tile, ids) in paint.ids.chunks(DOCUMENT_TILE_PIXELS).enumerate() {
             let start = tile * DOCUMENT_TILE_PIXELS;
             let stop = start + ids.len();
@@ -323,14 +447,17 @@ pub(super) fn draw(
                             return None;
                         }
                         let id = id as usize;
-                        let local = if replay_full {
-                            let (x, y) = (id % resolution, id / resolution);
-                            if x < ox || x >= ox + side || y < oy || y >= oy + side {
+                        let local = if same_output {
+                            id
+                        } else if let Some(target) = sample {
+                            target
+                        } else {
+                            let rx = vframe.left + (id % vframe.width) as isize;
+                            let ry = vframe.bottom + (id / vframe.width) as isize;
+                            if rx < ox_i || rx >= ox_i + side_i || ry < oy_i || ry >= oy_i + side_i {
                                 return None;
                             }
-                            (y - oy) * side + x - ox
-                        } else {
-                            sample.unwrap_or(id)
+                            ((ry - oy_i) * side_i + (rx - ox_i)) as usize
                         };
                         Some((local, [r, g, b, a]))
                     }),

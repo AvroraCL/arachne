@@ -565,12 +565,14 @@ enum Interpolation {
 }
 
 impl AuthoredTransform {
-    pub(crate) fn whole_translation(&self) -> bool {
+    pub(crate) fn is_whole_layer(&self) -> bool {
         self.rect == [0.0, 0.0, 1.0, 1.0]
-            && self.scale == [1.0; 2]
-            && self.angle == 0.0
             && !self.copy
             && self.selection == Default::default()
+    }
+
+    pub(crate) fn whole_translation(&self) -> bool {
+        self.is_whole_layer() && self.scale == [1.0; 2] && self.angle == 0.0
     }
 
     pub(crate) fn apply(
@@ -608,6 +610,470 @@ impl AuthoredTransform {
             *paint = merge_sparse_transform(&source, &placed.samples(&source), placed.erase(self.copy), &present);
         }
         Ok(())
+    }
+}
+
+/// Signed virtual raster frame allowing pixel layers to retain off-canvas ink
+/// across moves, scales, rotations, and subsequent strokes without clipping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VirtualFrame {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) raster_width: usize,
+    pub(crate) raster_height: usize,
+    pub(crate) left: isize,
+    pub(crate) bottom: isize,
+}
+
+impl VirtualFrame {
+    pub(crate) fn from_grid([side, raster, left, bottom]: [usize; 4]) -> Self {
+        Self {
+            width: side,
+            height: side,
+            raster_width: raster,
+            raster_height: raster,
+            left: left as isize,
+            bottom: bottom as isize,
+        }
+    }
+
+    pub(crate) fn uv(&self, col: usize, row: usize) -> (f64, f64) {
+        (
+            ((col as isize + self.left) as f64 + 0.5) / self.raster_width as f64,
+            1.0 - ((row as isize + self.bottom) as f64 + 0.5) / self.raster_height as f64,
+        )
+    }
+
+    pub(crate) fn atlas_len(&self) -> usize {
+        self.width * self.height
+    }
+
+    pub(crate) fn contains(&self, other: Self) -> bool {
+        other.left >= self.left
+            && other.bottom >= self.bottom
+            && other.left + other.width as isize <= self.left + self.width as isize
+            && other.bottom + other.height as isize <= self.bottom + self.height as isize
+    }
+
+    pub(crate) fn union(&self, other: Self) -> Option<Self> {
+        let left = self.left.min(other.left);
+        let bottom = self.bottom.min(other.bottom);
+        let right = (self.left + self.width as isize).max(other.left + other.width as isize);
+        let top = (self.bottom + self.height as isize).max(other.bottom + other.height as isize);
+        let width = (right - left) as usize;
+        let height = (top - bottom) as usize;
+        let area = width.checked_mul(height)?;
+        if area > (i32::MAX as usize / 2) {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            raster_width: self.raster_width,
+            raster_height: self.raster_height,
+            left,
+            bottom,
+        })
+    }
+
+    /// Remap sorted pixel IDs from `self` into a strictly containing frame `next`.
+    pub(crate) fn remap_paint(&self, paint: &mut SparsePaint, next: Self) {
+        if *self == next || paint.ids.is_empty() {
+            return;
+        }
+        let dx = self.left - next.left;
+        let dy = self.bottom - next.bottom;
+        let sw = self.width as isize;
+        let nw = next.width as isize;
+        for id in &mut paint.ids {
+            let v = *id as isize;
+            let col = v % sw + dx;
+            let row = v / sw + dy;
+            *id = (row * nw + col) as i32;
+        }
+    }
+
+    /// Remap pixel IDs generated on `src` into `self` (`self.contains(src)`).
+    pub(crate) fn remap_ids(&self, ids: &mut [i32], src: Self) {
+        if *self == src || ids.is_empty() {
+            return;
+        }
+        let dx = src.left - self.left;
+        let dy = src.bottom - self.bottom;
+        let sw = src.width as isize;
+        let nw = self.width as isize;
+        for id in ids {
+            let v = *id as isize;
+            let col = v % sw + dx;
+            let row = v / sw + dy;
+            *id = (row * nw + col) as i32;
+        }
+    }
+
+    /// Filter a sparse paint down to `target`, discarding pixels outside `target`.
+    pub(crate) fn clip_paint(&self, paint: &mut SparsePaint, target: Self) {
+        if *self == target || paint.ids.is_empty() {
+            return;
+        }
+        let sw = self.width as isize;
+        let tw = target.width as isize;
+        let th = target.height as isize;
+        let dx = self.left - target.left;
+        let dy = self.bottom - target.bottom;
+        let mut keep = Vec::with_capacity(paint.ids.len());
+        let mut next_ids = Vec::with_capacity(paint.ids.len());
+        for (i, &id) in paint.ids.iter().enumerate() {
+            let v = id as isize;
+            let col = v % sw + dx;
+            let row = v / sw + dy;
+            if (0..tw).contains(&col) && (0..th).contains(&row) {
+                keep.push(i);
+                next_ids.push((row * tw + col) as i32);
+            }
+        }
+        paint.ids = next_ids;
+        for (slot, channel) in paint.channels.iter_mut().enumerate() {
+            let Some(channel) = channel else { continue; };
+            let comps = crate::paint_batch::COMPONENTS[slot];
+            let mut next_alpha = Vec::with_capacity(keep.len());
+            let mut next_values = Vec::with_capacity(keep.len() * comps);
+            for &i in &keep {
+                next_alpha.push(channel.alpha[i]);
+                next_values.extend_from_slice(&channel.values[i * comps..(i + 1) * comps]);
+            }
+            channel.alpha = next_alpha;
+            channel.values = next_values;
+        }
+    }
+}
+
+/// Composable 2D UV affine transform for non-destructive whole-layer moves,
+/// scales, and rotations.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AffineUv {
+    /// Forward matrix `[a, b, c, d, tx, ty]`:
+    /// `u' = a*u + b*v + tx`, `v' = c*u + d*v + ty`.
+    matrix: [f64; 6],
+    pub(crate) linear: bool,
+}
+
+impl AffineUv {
+    pub(crate) fn from_authored(uv: &AuthoredTransform) -> Result<Self, &'static str> {
+        if uv.scale.iter().any(|axis| !(0.05..=8.0).contains(&axis.abs())) {
+            return Err("选区变换缩放无效");
+        }
+        let [left, low_v, right, high_v] = uv.rect;
+        let [cx, cy] = uv.pivot.unwrap_or([(left + right) / 2.0, (low_v + high_v) / 2.0]);
+        let [dx, dy] = uv.offset;
+        let [sx, sy] = uv.scale;
+        let rad = uv.angle.to_radians();
+        let (cos, sin) = (rad.cos(), rad.sin());
+        let a = sx * cos;
+        let b = -sy * sin;
+        let c = sx * sin;
+        let d = sy * cos;
+        let tx = cx + dx - a * cx - b * cy;
+        let ty = cy + dy - c * cx - d * cy;
+        Ok(Self {
+            matrix: [a, b, c, d, tx, ty],
+            linear: matches!(uv.interpolation, Some(Interpolation::Linear)),
+        })
+    }
+
+    pub(crate) fn compose(&self, next: &Self) -> Self {
+        let [a1, b1, c1, d1, tx1, ty1] = self.matrix;
+        let [a2, b2, c2, d2, tx2, ty2] = next.matrix;
+        Self {
+            matrix: [
+                a2 * a1 + b2 * c1,
+                a2 * b1 + b2 * d1,
+                c2 * a1 + d2 * c1,
+                c2 * b1 + d2 * d1,
+                a2 * tx1 + b2 * ty1 + tx2,
+                c2 * tx1 + d2 * ty1 + ty2,
+            ],
+            linear: self.linear || next.linear,
+        }
+    }
+
+    pub(crate) fn is_identity(&self) -> bool {
+        let [a, b, c, d, tx, ty] = self.matrix;
+        (a - 1.0).abs() < 1e-12
+            && b.abs() < 1e-12
+            && c.abs() < 1e-12
+            && (d - 1.0).abs() < 1e-12
+            && tx.abs() < 1e-12
+            && ty.abs() < 1e-12
+    }
+
+    pub(crate) fn is_translation_only(&self) -> bool {
+        let [a, b, c, d, _, _] = self.matrix;
+        (a - 1.0).abs() < 1e-12
+            && b.abs() < 1e-12
+            && c.abs() < 1e-12
+            && (d - 1.0).abs() < 1e-12
+    }
+
+    pub(crate) fn translation(&self) -> [f64; 2] {
+        [self.matrix[4], self.matrix[5]]
+    }
+
+    fn transform_point(&self, u: f64, v: f64) -> (f64, f64) {
+        let [a, b, c, d, tx, ty] = self.matrix;
+        (a * u + b * v + tx, c * u + d * v + ty)
+    }
+
+    fn inverse(&self) -> Option<[f64; 6]> {
+        let [a, b, c, d, tx, ty] = self.matrix;
+        let det = a * d - b * c;
+        if !det.is_finite() || det.abs() < 1e-15 {
+            return None;
+        }
+        let ia = d / det;
+        let ib = -b / det;
+        let ic = -c / det;
+        let id = a / det;
+        let itx = -(ia * tx + ib * ty);
+        let ity = -(ic * tx + id * ty);
+        Some([ia, ib, ic, id, itx, ity])
+    }
+
+    pub(crate) fn apply_virtual(
+        &self,
+        paint: &mut SparsePaint,
+        src_frame: VirtualFrame,
+        clip_frame: Option<VirtualFrame>,
+        allowed: Option<&[u8]>,
+    ) -> Result<VirtualFrame, &'static str> {
+        let present: Vec<_> = paint
+            .channels
+            .iter()
+            .enumerate()
+            .filter_map(|(index, channel)| channel.is_some().then_some(index))
+            .collect();
+        if paint.ids.is_empty() || present.is_empty() {
+            return Ok(clip_frame.unwrap_or(src_frame));
+        }
+        if self.is_identity() && allowed.is_none() {
+            if let Some(target) = clip_frame {
+                src_frame.clip_paint(paint, target);
+                return Ok(target);
+            }
+            return Ok(src_frame);
+        }
+        let inv = self.inverse().ok_or("选区变换缩放无效")?;
+        let source = Samples::borrow(paint, &present);
+        let [mut min_col, mut max_col, mut min_row, mut max_row] = [usize::MAX, 0, usize::MAX, 0];
+        for (index, &id) in source.ids.iter().enumerate() {
+            if source.planes.iter().any(|plane| plane.alpha[index] > 0.0) {
+                let col = id as usize % src_frame.width;
+                let row = id as usize / src_frame.width;
+                min_col = min_col.min(col);
+                max_col = max_col.max(col);
+                min_row = min_row.min(row);
+                max_row = max_row.max(row);
+            }
+        }
+        if min_col == usize::MAX {
+            *paint = SparsePaint::default();
+            return Ok(clip_frame.unwrap_or(src_frame));
+        }
+        let (left_u, high_v) = src_frame.uv(min_col, min_row);
+        let (right_u, low_v) = src_frame.uv(max_col, max_row);
+        let (rx, ry) = (src_frame.raster_width as f64, src_frame.raster_height as f64);
+        let pad = if self.linear { 1.0 } else { 0.5 };
+        let mut minimum = [f64::INFINITY; 2];
+        let mut maximum = [f64::NEG_INFINITY; 2];
+        for u in [left_u - pad / rx, right_u + pad / rx] {
+            for v in [low_v - pad / ry, high_v + pad / ry] {
+                let (tu, tv) = self.transform_point(u, v);
+                minimum[0] = minimum[0].min(tu);
+                maximum[0] = maximum[0].max(tu);
+                minimum[1] = minimum[1].min(tv);
+                maximum[1] = maximum[1].max(tv);
+            }
+        }
+        let dest_rx0 = (minimum[0] * rx).floor() as isize;
+        let dest_rx1 = (maximum[0] * rx).ceil() as isize;
+        let dest_ry0 = ((1.0 - maximum[1]) * ry).floor() as isize;
+        let dest_ry1 = ((1.0 - minimum[1]) * ry).ceil() as isize;
+
+        let (out_frame, x0, x1, y0, y1) = if let Some(target) = clip_frame {
+            let x0 = (dest_rx0 - target.left).clamp(0, target.width as isize) as usize;
+            let x1 = (dest_rx1 - target.left).clamp(0, target.width as isize) as usize;
+            let y0 = (dest_ry0 - target.bottom).clamp(0, target.height as isize) as usize;
+            let y1 = (dest_ry1 - target.bottom).clamp(0, target.height as isize) as usize;
+            (target, x0, x1, y0, y1)
+        } else {
+            let limit_x = (src_frame.raster_width as isize) * 8;
+            let limit_y = (src_frame.raster_height as isize) * 8;
+            let rx0 = dest_rx0.clamp(-limit_x, limit_x);
+            let rx1 = dest_rx1.clamp(-limit_x, limit_x);
+            let ry0 = dest_ry0.clamp(-limit_y, limit_y);
+            let ry1 = dest_ry1.clamp(-limit_y, limit_y);
+            if rx0 >= rx1 || ry0 >= ry1 {
+                *paint = SparsePaint::default();
+                return Ok(src_frame);
+            }
+            let width = (rx1 - rx0) as usize;
+            let height = (ry1 - ry0) as usize;
+            if width.checked_mul(height).is_none_or(|a| a > (i32::MAX as usize / 2)) {
+                return Err("选区变换超出画布范围");
+            }
+            let tight = VirtualFrame {
+                width,
+                height,
+                raster_width: src_frame.raster_width,
+                raster_height: src_frame.raster_height,
+                left: rx0,
+                bottom: ry0,
+            };
+            (tight, 0, width, 0, height)
+        };
+
+        if x0 >= x1 || y0 >= y1 {
+            *paint = SparsePaint::default();
+            return Ok(out_frame);
+        }
+
+        let height = y1 - y0;
+        let width = x1 - x0;
+        let area = width * height;
+        let linear = self.linear;
+        let texels = source.ids;
+        let planes = &source.planes;
+
+        let sample_rows = |first: usize, last: usize, capacity: usize| {
+            let mut ids = Vec::with_capacity(capacity);
+            let mut out_channels: Vec<_> = planes
+                .iter()
+                .map(|p| PaintChannel::with_capacity(capacity, p.components))
+                .collect();
+            let mut cursors = [[0usize; 2]; 2];
+            let [ia, ib, ic, id_m, itx, ity] = inv;
+            let tap_at = |col: isize, row: isize, weight: f32, cursor: &mut usize| -> Option<(usize, f32)> {
+                if col < 0 || row < 0 {
+                    return None;
+                }
+                let (col, row) = (col as usize, row as usize);
+                if col >= src_frame.width || row >= src_frame.height {
+                    return None;
+                }
+                let key = (row * src_frame.width + col) as i32;
+                *cursor = lower_bound(texels, key, *cursor);
+                if texels.get(*cursor) == Some(&key)
+                    && planes.iter().any(|p| p.alpha[*cursor] > 0.0)
+                {
+                    Some((*cursor, weight))
+                } else {
+                    None
+                }
+            };
+            for row in first..last {
+                for col in x0..x1 {
+                    let out_id = row * out_frame.width + col;
+                    if allowed.is_some_and(|mask| mask[out_id] == 0) {
+                        continue;
+                    }
+                    let (u, v) = out_frame.uv(col, row);
+                    let su = ia * u + ib * v + itx;
+                    let sv = ic * u + id_m * v + ity;
+                    if linear {
+                        let sx = su * rx - 0.5 - src_frame.left as f64;
+                        let sy = (1.0 - sv) * ry - 0.5 - src_frame.bottom as f64;
+                        let (scol, srow) = (sx.floor() as isize, sy.floor() as isize);
+                        let (fx, fy) = (sx - scol as f64, sy - srow as f64);
+                        let mut taps = [(0usize, 0.0f32); 4];
+                        let mut count = 0;
+                        for (dx, wx) in [1.0 - fx, fx].into_iter().enumerate() {
+                            for (dy, wy) in [1.0 - fy, fy].into_iter().enumerate() {
+                                let weight = wx * wy;
+                                if weight > 1e-6 {
+                                    if let Some(tap) = tap_at(
+                                        scol.saturating_add(dx as isize),
+                                        srow.saturating_add(dy as isize),
+                                        weight as f32,
+                                        &mut cursors[dx][dy],
+                                    ) {
+                                        taps[count] = tap;
+                                        count += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if count != 0 {
+                            let taps = &taps[..count];
+                            let any_alpha = planes.iter().any(|p| blend_taps(p.alpha, 1, 0, taps) > 0.0);
+                            if any_alpha {
+                                ids.push(out_id as i32);
+                                for (src_plane, dst_plane) in planes.iter().zip(&mut out_channels) {
+                                    dst_plane.alpha.push(blend_taps(src_plane.alpha, 1, 0, taps));
+                                    for c in 0..src_plane.components {
+                                        dst_plane.values.push(blend_taps(src_plane.pixels, src_plane.components, c, taps));
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let scol = (su * rx).floor() as isize - src_frame.left;
+                        let srow = ((1.0 - sv) * ry).floor() as isize - src_frame.bottom;
+                        if let Some((src_idx, _)) = tap_at(scol, srow, 1.0, &mut cursors[0][0]) {
+                            ids.push(out_id as i32);
+                            for (src_plane, dst_plane) in planes.iter().zip(&mut out_channels) {
+                                dst_plane.alpha.push(src_plane.alpha[src_idx]);
+                                let start = src_idx * src_plane.components;
+                                dst_plane.values.extend_from_slice(&src_plane.pixels[start..start + src_plane.components]);
+                            }
+                        }
+                    }
+                }
+            }
+            (ids, out_channels)
+        };
+
+        let bands = (area / (128 * 1024)).min(height).min(8);
+        let workers = if bands > 1 {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(bands))
+        } else {
+            1
+        };
+        let capacity = source.ids.len().min(area);
+        let (ids, out_channels) = if workers == 1 {
+            sample_rows(y0, y1, capacity)
+        } else {
+            std::thread::scope(|scope| {
+                let rows = height.div_ceil(workers);
+                let sample = &sample_rows;
+                let jobs: Vec<_> = (y0..y1)
+                    .step_by(rows)
+                    .map(|first| {
+                        let last = (first + rows).min(y1);
+                        scope.spawn(move || sample(first, last, capacity.div_ceil(workers)))
+                    })
+                    .collect();
+                let mut ids = Vec::with_capacity(capacity);
+                let mut merged: Vec<_> = planes
+                    .iter()
+                    .map(|p| PaintChannel::with_capacity(capacity, p.components))
+                    .collect();
+                for job in jobs {
+                    let (part_ids, part_channels) = job.join().expect("affine paint worker panicked");
+                    ids.extend(part_ids);
+                    for (dst, src) in merged.iter_mut().zip(part_channels) {
+                        dst.alpha.extend(src.alpha);
+                        dst.values.extend(src.values);
+                    }
+                }
+                (ids, merged)
+            })
+        };
+
+        let mut next_paint = SparsePaint { ids, ..SparsePaint::default() };
+        for (slot, channel) in present.into_iter().zip(out_channels) {
+            next_paint.channels[slot] = Some(channel);
+        }
+        *paint = next_paint;
+        Ok(out_frame)
     }
 }
 
@@ -744,5 +1210,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn off_canvas_whole_layer_roundtrip_preserves_all_pixels() {
+        let grid = [64, 64, 0, 0];
+        let real = VirtualFrame::from_grid(grid);
+        let mut paint = SparsePaint::default();
+        let mut channel = PaintChannel::with_capacity(0, 3);
+        for row in 16..48 {
+            for col in 16..48 {
+                paint.ids.push((row * 64 + col) as i32);
+                channel.alpha.push(1.0);
+                channel.values.extend_from_slice(&[0.2, 0.5, 0.9]);
+            }
+        }
+        paint.channels[0] = Some(channel);
+        let original_ids = paint.ids.clone();
+        let original_alpha = paint.channels[0].as_ref().unwrap().alpha.clone();
+
+        // 1. Consecutive moves off canvas (+0.75) and back (-0.75) compose to identity.
+        let out: AuthoredTransform = serde_json::from_value(serde_json::json!({
+            "rect": [0, 0, 1, 1], "pivot": [0.5, 0.5], "offset": [0.75, 0.0],
+            "scale": [1, 1], "angle": 0, "interpolation": "linear"
+        })).unwrap();
+        let back: AuthoredTransform = serde_json::from_value(serde_json::json!({
+            "rect": [0, 0, 1, 1], "pivot": [0.5, 0.5], "offset": [-0.75, 0.0],
+            "scale": [1, 1], "angle": 0, "interpolation": "linear"
+        })).unwrap();
+        let a_out = AffineUv::from_authored(&out).unwrap();
+        let a_back = AffineUv::from_authored(&back).unwrap();
+        assert!(a_out.compose(&a_back).is_identity());
+
+        // 2. Non-consecutive off-canvas move -> virtual frame -> move back preserves every pixel.
+        let mut staged = SparsePaint {
+            ids: original_ids.clone(),
+            ..SparsePaint::default()
+        };
+        let src_ch = paint.channels[0].as_ref().unwrap();
+        let mut ch_copy = PaintChannel::with_capacity(src_ch.alpha.len(), 3);
+        ch_copy.alpha.extend_from_slice(&src_ch.alpha);
+        ch_copy.values.extend_from_slice(&src_ch.values);
+        staged.channels[0] = Some(ch_copy);
+        let off_frame = a_out.apply_virtual(&mut staged, real, None, None).unwrap();
+        assert!(off_frame.left + off_frame.width as isize > 64);
+        assert!(!staged.ids.is_empty());
+        let restored_frame = a_back.apply_virtual(&mut staged, off_frame, Some(real), None).unwrap();
+        assert_eq!(restored_frame, real);
+        assert_eq!(staged.ids, original_ids);
+        assert_eq!(staged.channels[0].as_ref().unwrap().alpha, original_alpha);
     }
 }

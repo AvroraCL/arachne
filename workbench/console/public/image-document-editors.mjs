@@ -1385,10 +1385,7 @@ export function createDocumentEditor(ctx,bridge){
     const mask=selected?.target==='mask'?editableImageLayer(project):null;
     const run=matchesMoveRun(moveRun)?moveRun:null;
     const selectedOnly=!!run&&pendingImageEdit===run.tail;
-    // A saved pixel move clips ink outside the document. Resume from its
-    // confirmed frame before moving that ink back across the edge.
-    const clipped=run?.pixelBounds?.some(n=>n<0||n>1);
-    const reason=clipped||writing()&&!selectedOnly?'请等待当前编辑完成':mask?.locked?'请先解锁图层':
+    const reason=writing()&&!selectedOnly?'请等待当前编辑完成':mask?.locked?'请先解锁图层':
       mask&&mask.maskLinked!==false?'请先解除蒙版与图层的链接':'';
     const pixelBounds=run?.pixelBounds??(ids.length===1&&image.layers.find(layer=>layer.id===ids[0])?.kind==='pixel'&&live.preparedPixelBounds(origin));
     return {image:run?.image??image,origin:run?.origin??origin,probeRevision:origin?.revision,pixelBounds,

@@ -328,16 +328,17 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!active||!state.enabled||event.button!==0||gesture||state.space||event.target.closest('button,input,.document-save-recovery'))return;
     const at=point(event),handle=event.target.dataset.layoutHandle;
     const outside=outsideImage(at),extend=event.shiftKey||event.metaKey||event.ctrlKey;
-    if(!draft&&outside&&(extend||!state.ids.length&&!clicks.length))return;
+    const items=state.ids.length?selectedBounds(state,planIfAvailable(state)):[];
+    const insideSelected=items.some(({bounds})=>at[0]>=bounds[0]&&at[0]<=bounds[2]&&at[1]>=bounds[1]&&at[1]<=bounds[3]);
+    if(!draft&&outside&&!insideSelected&&(extend||!state.ids.length&&!clicks.length))return;
     event.preventDefault();event.stopImmediatePropagation();stage.focus({preventScroll:true});
     pick?.abort();pick=null;
     if(draft){capture(event,handle==='rotate'?'rotate':handle?'scale':'move',draft,'transform');return;}
     capture(event,'move',null,extend?'extend':'replace');
-    if(outside){gesture.hit=Promise.resolve(null);return;}
-    // In an existing selection, preserve the whole set for a drag. Outside it,
-    // resolve the hit on pointer-down so an unselected layer can be dragged.
-    const items=state.ids.length?selectedBounds(state,planIfAvailable(state)):[];
-    if(!items.some(({bounds})=>at[0]>=bounds[0]&&at[0]<=bounds[2]&&at[1]>=bounds[1]&&at[1]<=bounds[3])){
+    // In an existing selection, preserve the whole set for a drag (including off-canvas bounds).
+    // Outside it, resolve the hit on pointer-down so an unselected layer can be dragged.
+    if(!insideSelected){
+      if(outside){gesture.hit=Promise.resolve(null);return;}
       if(state.selectedOnly){release();return;}
       const g=gesture;
       const controller=new AbortController();pick=controller;
