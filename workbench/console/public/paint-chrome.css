@@ -141,6 +141,17 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .property-inspector .property-channel-switch:hover>span{border-color:transparent;background:var(--chrome-hover)}
 #workspace .property-inspector :is(.property-image-slot,.property-linked-material){border-color:transparent;border-radius:var(--chrome-radius)}
 #workspace .property-inspector .property-image-slot:hover:not(:disabled){border-color:transparent;background:var(--chrome-hover)}
+#workspace .property-empty-state{display:grid;gap:8px;padding:10px 6px;color:#9e9e9e;font-size:12px;line-height:1.5}
+#workspace .property-empty-state>p{margin:0}
+#workspace .property-empty-actions{display:flex;flex-wrap:wrap;gap:6px}
+#workspace .property-empty-actions button{
+  display:inline-flex;align-items:center;gap:5px;min-height:26px;padding:3px 9px;
+  border:0;border-radius:var(--chrome-radius);background:#343434;color:#e4e4e4;font-size:12px;
+}
+#workspace .property-empty-actions button:hover:enabled{background:#4772b3;color:#fff}
+#workspace .property-empty-actions button .chrome-icon{width:14px;height:14px}
+#workspace .property-empty-actions .property-empty-secondary{background:#292929;color:#bdbdbd}
+#workspace .property-empty-actions .property-empty-secondary:hover:enabled{background:#3a3a3a;color:#fff}
 .paint-menubar .app-menus .paint-menu>summary{border:0;border-radius:var(--chrome-radius)}
 /* Preserve focus even on controls with their own contextual CSS. */
 #workspace :is(button,summary,input[type=search]:where(:not(.editor-search-field,.editor-search-field>input))):focus-visible{

@@ -379,13 +379,33 @@ function rememberMaterialTarget(){
   try{if(localStorage.getItem(key)!==value)localStorage.setItem(key,value);}catch{}
 }
 async function selectSurfaceTarget(id,mode){
-  const item=doc?.paint.layers.find(layer=>layer.id===id);
+  let item=doc?.paint.layers.find(layer=>layer.id===id);
+  if(!item&&doc&&!doc.paint.layers.length&&canAddLayer()&&!busy){
+    if(mode==='paint'){
+      if(!await run(()=>addAndSelect(materialLayerOperation('paint'))))return false;
+      item=layer();
+      if(!item||item.kind!=='paint')return false;
+      areaSystem?.materialSelectionChanged();
+      $('status').textContent='';
+      return true;
+    }
+    if(mode==='mask'||mode==='fill'){
+      if(!await run(()=>addAndSelect({op:'add',kind:'fill',parentId:selectedParent(),patch:{maskEnabled:true,maskBase:1}})))return false;
+      item=layer();
+      if(!item)return false;
+      return selectMaskTarget(item,{mode});
+    }
+  }
   if(!item||selection.size!==1){
-    $('status').textContent='请先选择一个材质图层';return false;
+    $('status').textContent=selection.size>1
+      ?'当前同时选中了多个图层，请先在「材质图层」里单选一层'
+      :doc?.paint.layers.length?'请先在「材质图层」里点选一个图层':'还没有材质图层，请先新建填充层或绘制层';
+    return false;
   }
   if(mode==='mask'||mode==='fill')return selectMaskTarget(item,{mode});
   if(item.kind!=='paint'){
-    $('status').textContent='请选择材质绘制层，或新建一层';return false;
+    $('status').textContent=(item.kind==='group'?'文件夹':'填充层')+'不能直接手绘颜色，请切到「蒙版绘制」或新建「材质绘制层」';
+    return false;
   }
   selectMaterialLayerById(id,{});
   return true;
@@ -940,7 +960,40 @@ function renderProperties(form=$('properties'),scope=null){
   if(scoped&&(scope.projectId!==doc.id||scope.layerId!=null&&!l)){
     form.replaceChildren(element('p','固定的材质图层不可用'));return;
   }
-  if(!l){form.replaceChildren(element('p','请选择材质图层'));return;}
+  if(!l){
+    const empty=element('div');empty.className='property-empty-state';
+    const hasLayers=!!doc.paint.layers.length;
+    empty.append(element('p',hasLayers?'当前未选中材质图层，可在上方点选一层或新建：':'还没有材质图层，新建一层即可调材质或手绘：'));
+    const actions=element('div');actions.className='property-empty-actions';
+    const makeBtn=(label,icon,handler)=>{
+      const btn=localButton('',handler);
+      btn.innerHTML=(workspaceIcons[icon]||'')+'<span>'+label+'</span>';
+      btn.disabled=!canAddLayer();
+      return btn;
+    };
+    actions.append(
+      makeBtn('新建填充层','fillLayer',()=>void run(()=>addAndSelect(materialLayerOperation('fill')))),
+      makeBtn('新建绘制层','brush',()=>void run(async()=>{
+        const docId=doc.id,existing=new Set(doc.paint.layers.map(item=>item.id));
+        const result=await addAndSelect(materialLayerOperation('paint'));
+        const created=result.paint.layers.find(item=>!existing.has(item.id));
+        await refresh();
+        if(doc?.id===docId&&created?.id===selected){
+          if(areaSystem)areaSystem.openMaterialPainting();
+          else activateSurface('paint');
+        }
+      }))
+    );
+    if(hasLayers){
+      const top=layerChildren(doc.paint.layers,null).at(-1)||doc.paint.layers.at(-1);
+      const pick=localButton('选中顶层图层',()=>{if(top)selectMaterialLayerById(top.id,{});});
+      pick.className='property-empty-secondary';
+      actions.append(pick);
+    }
+    empty.append(actions);
+    form.replaceChildren(empty);
+    return;
+  }
   const revision=doc.revision,projectId=doc.id;
   const checkTarget=()=>{
     if(!form.isConnected||doc?.id!==projectId||doc.revision!==revision||scope?.layerId!=null&&!doc.paint.layers.some(item=>item.id===scope.layerId))throw Error('属性目标或工程修订已变化，请重新编辑');
