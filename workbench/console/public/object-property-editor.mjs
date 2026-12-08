@@ -188,7 +188,13 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
     const targetChanged=key!==targetKey;
     if(targetChanged){targetKey=key;reset();message.textContent='';}
     const current=lastStatus?.info||null;name.textContent=current?.label||'—';
-    position.textContent=current?current.position.map((value,index)=>'XYZ'[index]+' '+Number(value.toFixed(4))).join('  '):'—';
+    if(current){
+      position.replaceChildren(...current.position.map((value,index)=>{
+        const axis=el('span','object-position-axis');
+        axis.append(el('em','','XYZ'[index]),' ',String(Number(value.toFixed(4))));
+        return axis;
+      }));
+    }else position.textContent='—';
     const slots=current?.materials||[];
     surface.hidden=!slots.length;
     if(slots.length){

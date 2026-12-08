@@ -718,9 +718,10 @@ export function createDocumentEditor(ctx,bridge){
     onStatus:(text,error,detail)=>{if(disposed)return;if(!detail){previewCaption='';status.title=status.textContent=text;return;}const {size=0,revision,phase,message,failedSize}=detail;stage.dataset.previewSize=String(size);stage.dataset.previewRevision=String(revision??'');stage.dataset.previewPhase=phase||'';status.title=message||text;
       if(sampleNotice.dataset.pending&&sampleFrame(imageOrigin()))showSampleNotice();
       const [pw,ph]=previewDimensions(currentDocument(project),size);
-      const actual=size?`实际预览 ${pw} × ${ph}${size===4096&&pw===4096&&ph===4096?' · 4K':''}`:'等待实时预览',suffix=phase==='refining'&&size>0&&size!==editingSide?' · 正在更新图像…':phase==='retrying'?' · 预览暂不可用，正在重试…':phase==='error'?` · ${failedSize===4096?'全尺寸更新失败':'预览更新失败'} · 点击重试`:'';
+      const actual=size?`实际预览 ${pw} × ${ph}${size===4096&&pw===4096&&ph===4096?' · 4K':''}`:phase==='error'||phase==='retrying'?'':phase==='ready'?'画布就绪':'正在渲染画布…';
+      const suffix=phase==='refining'&&size>0&&size!==editingSide?'正在更新图像…':phase==='retrying'?'预览暂不可用，正在重试…':phase==='error'?`${failedSize===4096?'全尺寸更新失败':'预览更新失败'} · 点击重试`:'';
       const target=detail.displaySpace==='display-p3'?'Display P3':detail.displaySpace==='srgb'?'sRGB':'';
-      previewCaption=actual+(target?' · '+target+' 预览':'')+suffix;status.tabIndex=phase==='error'?0:-1;if(phase==='error')status.setAttribute('role','button');else status.removeAttribute('role');updateViewStatus();}});
+      previewCaption=[actual,target&&target+' 预览',suffix].filter(Boolean).join(' · ');status.tabIndex=phase==='error'?0:-1;if(phase==='error')status.setAttribute('role','button');else status.removeAttribute('role');updateViewStatus();}});
   let brushPreview=[],brushPreviewRevision=null;
   function syncStrokePreview(){
     if(disposed||!shown)return;
@@ -3056,33 +3057,9 @@ export function createImagePanel(type,ctx){
       curveEditor?.dispose();curveEditor=null;
       body.replaceChildren();
       const layerType={pixel:'像素层',image:'图像层',gradient:'渐变填充',adjustment:'调整图层',shape:'形状层',group:'图层组'};
-      body.append(el('strong','document-properties-heading',c?.target==='mask'?'图层蒙版':layer?layer.text?'文字层':layerType[layer.kind]:'图像文档'));
-      addControl(body,'文档名称','text',image.name,name=>command(project,{action:'update',patch:{name}}));
-      const working=doc.paint.workingColorSpace;
-      const profile=imageColorSpaces.find(([id])=>id===image.colorSpace)[1];
-      const space=image.colorSpace==='linear'?'通道数据（线性）':
-        (working?'工程工作空间':'文档色彩空间')+' · '+profile;
-      body.append(el('div','document-muted',space));
-      const refs=doc.paint.layers.flatMap(layer=>Object.entries(layer.documentMaps??{}).filter(([,id])=>id===c.documentId).map(([channel])=>({layer,channel})));
-      const documentActions=el('div','document-property-actions');
-      const duplicate=button('复制图像',()=>{
-        const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID();
-        duplicate.disabled=true;
-        void run(async()=>{
-          await commandAt(project,origin,{action:'duplicate',newDocumentId:documentId});
-          const current=imageSelectionOrigin(project);
-          if(!disposed&&current.id===origin.id&&current.documentId===origin.documentId&&current.layerId===origin.layerId&&current.target===origin.target)
-            selectImage(project,{documentId,layerId:origin.layerId,target:'pixels'});
-        }).finally(()=>{if(duplicate.isConnected)duplicate.disabled=documents.length>=imageDocumentLimit||!!ctx.busy?.();});
-      });
-      duplicate.disabled=busy||documents.length>=imageDocumentLimit;
-      duplicate.title=documents.length>=imageDocumentLimit?'工程最多包含 16 个图像文档':'复制图像的全部图层和蒙版';
-      const remove=button('删除图像',()=>void run(()=>command(project,{action:'remove'})),'删除图像文档');
-      const embeddedUsers=Object.values(doc.paint.imageDocuments).some(source=>source.layers.some(l=>l.embedded?.documentId===c.documentId));
-      remove.disabled=!!refs.length||embeddedUsers;remove.title=embeddedUsers?'源稿仍被内嵌实例引用':refs.length?'请先解除材质通道引用':'删除图像文档';
-      documentActions.append(duplicate,remove);
-      body.append(el('div','document-muted',`${image.width} × ${image.height} · RGBA`),documentActions);
-      if(layer){addControl(body,'图层名称','text',layer.name,name=>command(project,{action:'updateLayer',layerId:layer.id,patch:{name}}),{disabled:!!lockOwner});addControl(body,'锁定图层','checkbox',layer.locked,locked=>command(project,{action:'updateLayer',layerId:layer.id,patch:{locked}}),{disabled:!!lockOwner&&lockOwner!==layer});
+      if(layer){
+        body.append(el('strong','document-properties-heading',c?.target==='mask'?'图层蒙版':layer.text?'文字层':layerType[layer.kind]));
+        addControl(body,'图层名称','text',layer.name,name=>command(project,{action:'updateLayer',layerId:layer.id,patch:{name}}),{disabled:!!lockOwner});addControl(body,'锁定图层','checkbox',layer.locked,locked=>command(project,{action:'updateLayer',layerId:layer.id,patch:{locked}}),{disabled:!!lockOwner&&lockOwner!==layer});
         if(layer.adjustment&&c.target!=='mask')renderAdjustment(layer,busy);
         if(layer.shape&&c.target!=='mask')renderShape(layer,busy);
         if(c.target!=='mask'&&!['group','adjustment'].includes(layer.kind))renderBlendIf(layer,!!lockOwner||busy);
@@ -3145,6 +3122,32 @@ export function createImagePanel(type,ctx){
         }
         if(layer.kind==='image'&&c.target!=='mask'){for(const [name,key,min,max] of [['位置 X','x',0,1],['位置 Y','y',0,1],['缩放','scale',1/4096,4],['旋转','rotation',-360,360]])addControl(body,name,'number',layer[key],value=>command(project,{action:'updateLayer',layerId:layer.id,patch:{[key]:value}}),{min,max,step:'any'});}
       }
+      body.append(el('strong','document-properties-heading','图像文档'));
+      addControl(body,'文档名称','text',image.name,name=>command(project,{action:'update',patch:{name}}));
+      const working=doc.paint.workingColorSpace;
+      const profile=imageColorSpaces.find(([id])=>id===image.colorSpace)[1];
+      const space=image.colorSpace==='linear'?'通道数据（线性）':
+        (working?'工程工作空间':'文档色彩空间')+' · '+profile;
+      body.append(el('div','document-muted',space));
+      const refs=doc.paint.layers.flatMap(layer=>Object.entries(layer.documentMaps??{}).filter(([,id])=>id===c.documentId).map(([channel])=>({layer,channel})));
+      const documentActions=el('div','document-property-actions');
+      const duplicate=button('复制图像',()=>{
+        const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID();
+        duplicate.disabled=true;
+        void run(async()=>{
+          await commandAt(project,origin,{action:'duplicate',newDocumentId:documentId});
+          const current=imageSelectionOrigin(project);
+          if(!disposed&&current.id===origin.id&&current.documentId===origin.documentId&&current.layerId===origin.layerId&&current.target===origin.target)
+            selectImage(project,{documentId,layerId:origin.layerId,target:'pixels'});
+        }).finally(()=>{if(duplicate.isConnected)duplicate.disabled=documents.length>=imageDocumentLimit||!!ctx.busy?.();});
+      });
+      duplicate.disabled=busy||documents.length>=imageDocumentLimit;
+      duplicate.title=documents.length>=imageDocumentLimit?'工程最多包含 16 个图像文档':'复制图像的全部图层和蒙版';
+      const remove=button('删除图像',()=>void run(()=>command(project,{action:'remove'})),'删除图像文档');
+      const embeddedUsers=Object.values(doc.paint.imageDocuments).some(source=>source.layers.some(l=>l.embedded?.documentId===c.documentId));
+      remove.disabled=!!refs.length||embeddedUsers;remove.title=embeddedUsers?'源稿仍被内嵌实例引用':refs.length?'请先解除材质通道引用':'删除图像文档';
+      documentActions.append(duplicate,remove);
+      body.append(el('div','document-muted',`${image.width} × ${image.height} · RGBA`),documentActions);
       body.append(el('strong','document-properties-heading','材质引用'));for(const {layer,channel} of refs){
         const reference=el('div','document-reference');reference.append(el('span','',layer.name+' · '+channelSpecs[channel].name));
         reference.append(button('定位',()=>ctx.openMaterial?.(layer.id),'定位材质图层 '+layer.name));

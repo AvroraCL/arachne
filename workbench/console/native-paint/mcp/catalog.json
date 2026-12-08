@@ -1928,6 +1928,20 @@
           "roughness": 0.5
         }
       },
+      "noise3d": {
+        "name": "三维噪声纹理（模型坐标）",
+        "inputs": {
+          "scale": "scalar"
+        },
+        "outputs": {
+          "value": "scalar"
+        },
+        "defaults": {
+          "scale": 5,
+          "detail": 2,
+          "roughness": 0.5
+        }
+      },
       "image": {
         "name": "图像纹理",
         "inputs": {

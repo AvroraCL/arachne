@@ -33,7 +33,7 @@ function openMenu(select,wrapper,button){
   const menu=document.createElement('div');
   menu.id='paint-select-menu-'+(++sequence);
   menu.className='custom-select-menu';
-  const {menuClass,menuIcon,optionDetail}=controls.get(select);
+  const {menuClass,menuIcon,optionDetail,reselect}=controls.get(select);
   if(menuClass)menu.classList.add(menuClass);
   menu.setAttribute('role','listbox');
   menu.setAttribute('aria-label',button.getAttribute('aria-label'));
@@ -107,7 +107,7 @@ function openMenu(select,wrapper,button){
       if(select.disabled||item.disabled)return;
       closeMenu(true);
       // Re-selecting the current item is navigation, not an edit or new revision.
-      if(select.selectedIndex===index)return;
+      if(select.selectedIndex===index&&!reselect)return;
       select.selectedIndex=index;syncSelectMenu(select);
       select.dispatchEvent(new Event('input',{bubbles:true}));
       select.dispatchEvent(new Event('change',{bubbles:true}));
@@ -203,7 +203,7 @@ export function setSelectValue(select,value){
   syncSelectMenu(select);
 }
 
-export function enhanceSelectMenu(select,{menuClass='',optionIcon=null,menuIcon=optionIcon,optionDetail=null,iconOnly=false,triggerIcon=''}={}){
+export function enhanceSelectMenu(select,{menuClass='',optionIcon=null,menuIcon=optionIcon,optionDetail=null,iconOnly=false,triggerIcon='',reselect=false}={}){
   if(controls.has(select)||select.multiple||select.size>1||select.hasAttribute('data-no-custom-select'))return;
   const wrapper=document.createElement('span'),button=document.createElement('button');
   const label=select.labels[0];
@@ -220,7 +220,7 @@ export function enhanceSelectMenu(select,{menuClass='',optionIcon=null,menuIcon=
   }
   select.before(wrapper);wrapper.append(select,button);
   select.tabIndex=-1;select.setAttribute('aria-hidden','true');
-  controls.set(select,{button,wrapper,menuClass,optionIcon,menuIcon,optionDetail,iconOnly,triggerIcon});
+  controls.set(select,{button,wrapper,menuClass,optionIcon,menuIcon,optionDetail,iconOnly,triggerIcon,reselect});
   syncSelectMenu(select);
   select.addEventListener('change',()=>syncSelectMenu(select));
   new MutationObserver(()=>{

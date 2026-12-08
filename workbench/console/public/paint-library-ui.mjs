@@ -129,7 +129,11 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     if(picked&&!current()){picked=null;brushKey='';}
     const item=current();
     if(scope==='project'&&kind==='brushes'&&item&&canEdit()){const key=JSON.stringify([project,picked,item.graph]);if(key!==brushKey){applyBrush(evaluateBrushGraph(item.graph));brushKey=key;}}
-    const images=kind==='images',isPersonal=scope==='personal';document.getElementById('image-library').hidden=!images||isPersonal;grid.hidden=images||isPersonal;
+    const images=kind==='images',isPersonal=scope==='personal';
+    const imageLibrary=document.getElementById('image-library');
+    imageLibrary.hidden=!images||isPersonal;
+    if(imageLibrary._leasedShelf)imageLibrary._leasedShelf.hidden=!images||isPersonal;
+    grid.hidden=images||isPersonal;
     document.getElementById('shader-editor').toggleAttribute('data-library-open',!isPersonal&&!!item&&nodesOpen);
     personal.set({kind,query:search.value,active:isPersonal});
     for(const b of tabs.children){

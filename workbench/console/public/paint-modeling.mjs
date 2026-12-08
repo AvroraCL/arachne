@@ -229,6 +229,59 @@ export function createPaintModeling(report, project = {}) {
     helper = null;
   }
 
+  function creaseEdgeIndices(mesh, thresholdDegrees = 1) {
+    const geometry = mesh.geometry;
+    const position = geometry?.attributes?.position;
+    if (!position || position.count < 3) return null;
+    const index = geometry.index?.array;
+    const triCount = Math.floor((index ? index.length : position.count) / 3);
+    if (!triCount) return null;
+    const alias = mesh.userData.original ? welded(mesh) : weldModelPositions(position);
+    const vertexCount = alias.length;
+    const threshold = Math.cos(thresholdDegrees * Math.PI / 180);
+    const ax = new THREE.Vector3(), bx = new THREE.Vector3(), cx = new THREE.Vector3();
+    const ab = new THREE.Vector3(), ac = new THREE.Vector3();
+    const edges = new Map();
+    for (let t = 0; t < triCount; t++) {
+      const i0 = index ? index[t * 3] : t * 3;
+      const i1 = index ? index[t * 3 + 1] : t * 3 + 1;
+      const i2 = index ? index[t * 3 + 2] : t * 3 + 2;
+      ax.fromBufferAttribute(position, i0);
+      bx.fromBufferAttribute(position, i1);
+      cx.fromBufferAttribute(position, i2);
+      ab.subVectors(bx, ax);
+      ac.subVectors(cx, ax).cross(ab);
+      const len = ac.length();
+      const nx = len > 1e-12 ? ac.x / len : 0;
+      const ny = len > 1e-12 ? ac.y / len : 0;
+      const nz = len > 1e-12 ? ac.z / len : 0;
+      const tri = [i0, i1, i2];
+      for (let e = 0; e < 3; e++) {
+        const ra = tri[e], rb = tri[(e + 1) % 3];
+        const wa = alias[ra], wb = alias[rb];
+        if (wa === wb) continue;
+        const key = Math.min(wa, wb) * vertexCount + Math.max(wa, wb);
+        const existing = edges.get(key);
+        if (!existing) {
+          edges.set(key, {ra, rb, nx, ny, nz, count: 1, keep: true});
+        } else {
+          existing.count++;
+          if (existing.count === 2) {
+            const dot = existing.nx * nx + existing.ny * ny + existing.nz * nz;
+            existing.keep = dot < threshold;
+          } else {
+            existing.keep = true;
+          }
+        }
+      }
+    }
+    const out = [];
+    for (const entry of edges.values()) {
+      if (entry.keep) out.push(entry.ra, entry.rb);
+    }
+    return out.length ? new Uint32Array(out) : null;
+  }
+
   function makeHelpers() {
     clearHelpers();
     origins.setObjects(mode==='object'?[...selectedObjects]:object?[object]:[],object);
@@ -237,7 +290,10 @@ export function createPaintModeling(report, project = {}) {
     helper = new THREE.Group();
     object.traverseVisible(mesh => {
       if (!mesh.isMesh) return;
-      const edgeIndices = meshTopology(mesh)?.edgeIndices;
+      const topology = meshTopology(mesh);
+      const triCount = Math.floor((mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3);
+      const hasFaceGroups = !!topology?.faces && topology.faces.size < triCount;
+      const edgeIndices = hasFaceGroups ? topology.edgeIndices : (creaseEdgeIndices(mesh) ?? topology?.edgeIndices);
       let overlay;
       if (edgeIndices?.length) {
         const shape=indexedModelOverlay(mesh,edgeIndices);

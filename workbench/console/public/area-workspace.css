@@ -143,7 +143,9 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .property-editor .property-editor-material form.editor-properties.property-inspector .property-target{display:none!important}
 .property-editor-drawing .document-panel{overflow:visible;padding:4px 3px}
 .property-editor-drawing-tools .editor-toolbar{margin-bottom:4px;padding:3px 4px;border:0;background:transparent}
-.object-position{color:#bbb;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.5}
+.object-position{display:flex;flex-wrap:wrap;gap:2px 10px;color:#ccc;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.5}
+.object-position-axis{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}
+.object-position-axis em{font-style:normal;color:#888;font-size:11px}
 .object-property-hint{margin:7px 0;color:#999;font-size:12px;line-height:1.45}
 .source-material-users{margin:0 0 4px;color:#aaa;font-size:12px}
 .source-material-users summary{width:fit-content;cursor:pointer}
@@ -223,11 +225,19 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .area-header .library-tabs button[aria-selected=true]{background:#4a4a4a;color:#fff;border:0}
 .area-header .library-actions{flex:none;gap:4px;flex-wrap:nowrap;margin-left:auto}
 .area-header .library-actions>button{padding-inline:8px}
+.area-header .shelf-header{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0;padding:0;border:0}
+.area-header .shelf-header[hidden]{display:none}
+.area-header .shelf-actions{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
+.area-header .shelf-header input{max-width:150px;min-height:26px;font-size:12px}
+.area-header .shelf-header .upload{display:inline-flex;align-items:center;min-height:26px;padding:0 8px;border-radius:3px;font-size:12px;white-space:nowrap}
+.area-header .area-toolbar-menu:not(:has(button:not([hidden]))){display:none}
 .area-header .layer-heading{gap:5px;flex:1}
 .area-header .layer-heading-actions{margin-left:auto;gap:4px;display:flex;align-items:center}
 .area-header .layer-heading .custom-select{flex:none;min-width:max-content}
 .area-header #add-folder{width:27px;min-width:27px;padding:4px}
 .modular-workspace #layers{gap:2px;margin:5px 0}
+.modular-workspace #layers:empty::after{content:'暂无材质图层，点击右下角新建填充层或绘制层';display:block;padding:18px 10px;color:#7a7a7a;font-size:12px;text-align:center}
+.modular-workspace #layer-search-empty:not([hidden])+#layers:empty::after{display:none}
 .modular-workspace #layers .layer-row{min-height:36px;grid-template-columns:24px minmax(0,1fr) 22px 32px;gap:3px}
 .modular-workspace #layers .layer-row[data-folder]{grid-template-columns:24px 17px minmax(0,1fr) 22px 32px;column-gap:2px}
 .modular-workspace #layers .layer-select{min-height:36px;gap:7px;padding:3px 5px;border-radius:3px;background:transparent}
@@ -278,6 +288,8 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .model-tool-rail button svg{width:23px;height:23px}
 .model-tool-rail button:enabled:hover,.model-selection-options button:enabled:hover{background:#505050;color:#fff}
 .model-tool-rail button[aria-pressed=true],.model-selection-options button[aria-pressed=true]{background:#475d76;color:#fff}
+.area-header .custom-select[data-tool-inactive] .custom-select-button{opacity:.58}
+.area-header .custom-select[data-tool-inactive] .custom-select-button:is(:hover,:focus-visible){opacity:1}
 .model-view-marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden}
 .model-view-marks path{fill:none;stroke:#e9a254;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .model-view-marks path[data-kind=measure]{stroke:#e4e4e4;stroke-width:1.5}

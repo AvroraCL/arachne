@@ -219,7 +219,22 @@ export function leaseLibraryHeader(ctx,panel){
   }
   menu.append(summary,content);actions.append(menu);chromeMenu(menu,content);content.addEventListener('click',event=>{if(event.target.closest('button'))menu.open=false;});
   const search=bar.querySelector('input[type=search]'),fill=actions.querySelector('[data-library-fill]');
-  const browse=libraryBrowseControls(ctx,search,fill);
+  const shelf=panel.querySelector('#image-library > .shelf-header'),shelfParent=shelf?.parentNode,shelfNext=shelf?.nextSibling;
+  if(shelf&&shelfParent){
+    shelfParent._leasedShelf=shelf;
+    shelf.hidden=!!shelfParent.hidden;
+  }
+  const browse=libraryBrowseControls(ctx,search,fill,shelf);
   const restore=leaseHeader(ctx,bar);
-  return ()=>{restore();bar.insertBefore(search,actions);actions.replaceChildren(...original);browse.remove();};
+  return ()=>{
+    restore();
+    bar.insertBefore(search,actions);
+    actions.replaceChildren(...original);
+    if(shelf&&shelfParent){
+      if(shelfParent._leasedShelf===shelf)delete shelfParent._leasedShelf;
+      shelf.hidden=false;
+      shelfParent.insertBefore(shelf,shelfNext?.parentNode===shelfParent?shelfNext:null);
+    }
+    browse.remove();
+  };
 }

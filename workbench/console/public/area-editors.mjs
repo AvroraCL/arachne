@@ -172,6 +172,13 @@ export function registerAreaEditors(registry,bridge){
         selectionInfo.textContent='('+modelState.selectedIds.length+') 场景集合'+(name?' | '+(project.document?.paint.objectNames?.[name]||name):'');
       }
       modelTools.sync(viewportTool,boxOperation,ready&&!modelState?.dragging);
+      const toolWrap=tool?.closest('.custom-select');
+      if(toolWrap){
+        const inactive=modeling&&!isTransformTool(viewportTool);
+        toolWrap.toggleAttribute('data-tool-inactive',inactive);
+        tool.title=inactive?'默认变换工具 · 当前为'+({select:'框选',cursor:'游标',annotate:'标注',measure:'测量'}[viewportTool]||'其他')+'工具，点击可切回变换':'变换工具 · G / R / S';
+        syncSelectMenu(tool);
+      }
     }
     function syncHandles(){
       modeler.setDisplayHelpers({overlays:toolOverlays,transform:transformHandles&&isTransformTool(viewportTool),wire:display?.mode==='wire'});
@@ -388,7 +395,7 @@ export function registerAreaEditors(registry,bridge){
     enhanceSelectMenu(modes,{menuClass:'viewport-mode-menu',optionIcon:option=>workspaceIcons[modeIcons[option.value]]});
     const transformIcons={translate:workspaceIcons.move,rotate:workspaceIcons.rotate,scale:workspaceIcons.scale};
     enhanceSelectMenu(orientation,{menuIcon:optionIcons({global:'world',local:'axes'})});
-    enhanceSelectMenu(tool,{menuClass:'transform-tool-menu',optionIcon:option=>transformIcons[option.value]});
+    enhanceSelectMenu(tool,{menuClass:'transform-tool-menu',optionIcon:option=>transformIcons[option.value],reselect:true});
     transformPivot.dataset.searchable='false';
     enhanceSelectMenu(transformPivot,{iconOnly:true,triggerIcon:workspaceIcons.transformPivot,
       menuIcon:optionIcons({median:'transformPivot',bounds:'fit',active:'vertex',cursor:'pivot'})});

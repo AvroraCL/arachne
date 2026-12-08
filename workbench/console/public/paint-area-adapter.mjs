@@ -244,7 +244,9 @@ export function setupPaintAreas(hooks){
       properties:()=>({nodes:[panels.properties],kind:'properties'}),
       layers:ctx=>{
         const controls=panels.layers.querySelector('.layer-heading'),restore=leaseHeader(ctx,controls);
-        chromeButton(controls.querySelector('#add-folder'),'plus');
+        const addFolder=controls.querySelector('#add-folder');
+        chromeButton(addFolder,'folder','新建文件夹');
+        addFolder.title='新建文件夹 · ⌘G';
         return {nodes:[panels.layers],kind:'layers',placementView:hooks.layerPlacementView,
           ...hooks.mountLayerList(ctx.state),dispose:restore};
       },
