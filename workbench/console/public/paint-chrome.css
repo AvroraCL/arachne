@@ -281,6 +281,11 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .editor-scene-list .editor-layer-row:is(:hover,[data-selected-object])>.editor-visibility{color:#d7d7d7}
 #workspace .editor-scene-list .editor-layer-row>.editor-visibility:hover:not(:disabled){background:#ffffff16;color:white}
 #workspace .editor-scene-list .editor-layer-row[data-render-excluded]>.editor-render-visibility{color:#e4b085}
+#workspace .editor-scene-list .editor-collection-row .editor-object-icon{color:#c6d4e6}
+#workspace .editor-scene-list [data-scene-camera] .editor-object-icon{color:#63c77a}
+#workspace .editor-scene-list [data-scene-light-id] .editor-object-icon{color:#e6c86e}
+#workspace .editor-scene-list [data-light-disabled] .editor-layer-name{opacity:.52}
+#workspace .area-header .outline-add-collection{width:26px;min-width:26px;padding:0;display:grid;place-items:center}
 /* A common baseline and surface for adjacent editor status bars. */
 #workspace.modular-workspace :is(.editor-status-bar,.view-status):not([hidden]){
   box-sizing:border-box;display:flex;align-items:center;gap:8px;flex:none;min-width:0;

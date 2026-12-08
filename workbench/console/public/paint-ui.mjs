@@ -304,7 +304,7 @@ function renderProjectState(){
   $('update-project-model').hidden=doc?.source.format!=='glb';
   syncModelExportControl();
 }
-const renderOnlyOps=new Set(['renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility']);
+const renderOnlyOps=new Set(['renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility','sceneCollections']);
 async function api(url,data,signal){
   const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|text|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
   const id=write?.[1];

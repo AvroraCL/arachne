@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
+import {applySceneCollectionsCommand,collectionObjectIds,validateSceneCollections} from '../public/scene-collections.mjs';
 const items=[{id:1,label:'机体',parentId:null},{id:2,label:'左翼',parentId:1},{id:3,label:'翼尖',parentId:2},{id:4,label:'座舱',parentId:null}];
 test('outline uses real parents, keeps sibling order, and folding preserves the source',()=>{
   const original=JSON.stringify(items);assert.deepEqual(outlineRows(items).map(r=>[r.item.id,r.depth,r.hasChildren]),[[1,0,true],[2,1,true],[3,2,false],[4,0,false]]);
@@ -40,4 +41,23 @@ test('viewport fallback IDs and keyboard selection preserve the order of visible
   assert.deepEqual(outlineStep([-8,-12],-8,true,[-8],true),{selected:[-8,-12],active:-12});
   assert.deepEqual(outlineStep([-8,-12],null,false,[],false),{selected:[-12],active:-12});
   assert.equal(outlineStep([],null,true,[],true),null);
+});
+test('scene collections add, nest, rename, assign objects, and safely reparent on removal',()=>{
+  let state=applySceneCollectionsCommand(undefined,{action:'add',id:'c1',objects:['Housing']});
+  assert.deepEqual(state,{collections:[{id:'c1',name:'集合 1',parentId:null}],members:{Housing:'c1'}});
+  state=applySceneCollectionsCommand(state,{action:'add',id:'c2',parentId:'c1',objects:['Cover']});
+  assert.equal(state.collections[1].name,'集合 2');
+  const sceneItems=[{id:1,label:'Housing'},{id:2,label:'Cover'}];
+  assert.deepEqual(collectionObjectIds(state,'c1',sceneItems),[1,2]);
+  assert.deepEqual(collectionObjectIds(state,'c2',sceneItems),[2]);
+  state=applySceneCollectionsCommand(state,{action:'rename',id:'c1',name:'外壳组'});
+  assert.equal(state.collections[0].name,'外壳组');
+  // Removing parent collection keeps child collection and objects safe at root.
+  state=applySceneCollectionsCommand(state,{action:'remove',id:'c1'});
+  assert.deepEqual(state.collections,[{id:'c2',name:'集合 2',parentId:null}]);
+  assert.deepEqual(state.members,{Cover:'c2'});
+  state=applySceneCollectionsCommand(state,{action:'assign',objects:['Cover'],collectionId:null});
+  assert.deepEqual(state.members,{});
+  assert.equal(applySceneCollectionsCommand(state,{action:'remove',id:'c2'}),undefined);
+  assert.throws(()=>validateSceneCollections({collections:[{id:'a',name:'A',parentId:'a'}],members:{}}),/层级无效/);
 });

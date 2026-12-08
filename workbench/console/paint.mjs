@@ -9,6 +9,7 @@ import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImag
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
+import {validateSceneCollections,applySceneCollectionsCommand} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
 import {compileMaterialGraph,compilePaintMaterials} from './public/material-graph.mjs';
@@ -204,6 +205,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true}={}
     }
   }
   validateObjectNames(doc.paint.objectNames);
+  validateSceneCollections(doc.paint.sceneCollections);
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark&&(!asset(doc,mark.image)||!asset(doc,mark.coverage)))throw Error('缺少投影标记素材');
   if(doc.paint.sourceMaterials!==undefined)checkSourceMaterials(doc.paint.sourceMaterials,doc.source?.material);
   if(checkRender)normalizeProjectRender(doc.paint);
@@ -269,6 +271,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       continue;
     }
     if(op==='renameObjects'){validateObjectNames(o.names);if(!o.names||!Object.keys(o.names).length)throw Error('请选择物体');p.objectNames={...p.objectNames,...o.names};continue;}
+    if(op==='sceneCollections'){const updated=applySceneCollectionsCommand(p.sceneCollections,o);if(updated)p.sceneCollections=updated;else delete p.sceneCollections;continue;}
     if(isProjectRenderCommand(op)){
       applyProjectRender(p,o,registered?.visibility);
       continue;

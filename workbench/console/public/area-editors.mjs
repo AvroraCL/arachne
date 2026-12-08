@@ -52,7 +52,9 @@ import {createRenderRegionGesture} from './render-region-gesture.mjs';
 import {createCameraFocusGesture} from './camera-focus-gesture.mjs';
 import {renderOpticsDefaults} from './render-optics.mjs';
 import {createRenderResultEditor} from './render-result-editor.mjs';
-import {checkRenderLighting,renderLightingDefaults,renderLightingLimits} from './render-lighting.mjs';
+import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightLimit} from './render-lighting.mjs';
+import {renderBookmarkLimit} from './paint-delivery-options.mjs';
+import {normalizeSceneCollections,collectionObjectIds} from './scene-collections.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function visible(control,on){control.hidden=!on;(control.closest('.custom-select')||control).hidden=!on;}
 function button(text,action,title=text){const b=el('button','',text);b.type='button';b.title=title;b.onclick=action;return b;}
@@ -262,18 +264,84 @@ export function registerAreaEditors(registry,bridge){
         view.querySelector('canvas')?.focus({preventScroll:true});
       });
     }
-    const addItems=()=>[
-      ...Object.entries(modelTemplates).map(([shape,label])=>({label,icon:shape==='cube'?'object':shape,
-        enabled:canAddPrimitive()&&!bridge.busy(),
-        run:()=>addPrimitive(shape)})),null,
-      {label:'材质绘制层',icon:'layers',enabled:!createPaintLayer.disabled&&!bridge.busy(),run:addPaintLayer},
-      {label:'从当前视角创建相机',icon:'renderCamera',enabled:!project.document?.paint.renderCamera&&!bridge.busy(),run:()=>{
-        const camera=viewport.readCamera();
-        if(camera&&!project.document.paint.renderCamera)return project.commands([{op:'renderCamera',camera}],project.origin());
-      }}
+    const blenderLightTemplates=[
+      {kind:'point',label:'点光',icon:'lightPoint',width:.14,height:.14,intensity:4.5,color:'#fffaf2'},
+      {kind:'sun',label:'日光',icon:'lightSun',width:.45,height:.45,intensity:5.5,color:'#fff4de',position:[3.2,-2.4,4.8]},
+      {kind:'spot',label:'聚光',icon:'lightSpot',width:.35,height:.35,intensity:3.8,color:'#ffffff',position:[1.2,-2.2,2.8]},
+      {kind:'area',label:'面光',icon:'lightArea',width:1.6,height:1.2,intensity:1.8,color:'#ffffff'}
     ];
+    async function addSceneLight(spec){
+      const origin=project.origin();if(!origin||bridge.busy())return;
+      const current=project.document?.paint.renderLighting||renderLightingDefaults;
+      const base=current.preset==='custom'?[...(current.lights||[])]:(current.preset!=='source'?presetRenderLights(current.preset):[]);
+      if(base.length>=renderLightLimit)throw Error('最多可添加 '+renderLightLimit+' 盏灯光');
+      const taken=new Set(base.map(l=>l.name));
+      let n=1;while(taken.has(spec.label+' '+n))n++;
+      const name=spec.label+' '+n;
+      const cursor=project.document?.paint.sceneCursor;
+      const fallbackPos=[[1.8,-1.6,2.2],[-1.9,-1.2,1.5],[-.8,2.0,2.0],[2.2,1.4,1.8],[-2.2,1.6,2.4],[0,-2.4,2.6],[1.6,2.2,1.4],[-1.4,-2.2,2.4]];
+      let position=spec.position?[...spec.position]:[...fallbackPos[base.length%fallbackPos.length]];
+      if(Array.isArray(cursor)&&Math.hypot(...cursor)>=.1){
+        position=cursor.map(v=>Math.max(-12,Math.min(12,Number(v.toFixed(3)))));
+      }
+      const nextLight={id:crypto.randomUUID(),name,enabled:true,color:spec.color,position,intensity:spec.intensity,width:spec.width,height:spec.height};
+      const lighting={...current,preset:'custom',lights:[...base,nextLight]};
+      await project.commands([{op:'renderLighting',lighting}],origin);
+      status.textContent='已添加'+name+'（共 '+lighting.lights.length+' 盏）· 已显示在大纲与渲染属性中';
+    }
+    async function applyLightPreset(preset,label){
+      const origin=project.origin();if(!origin||bridge.busy())return;
+      const current=project.document?.paint.renderLighting||renderLightingDefaults;
+      await project.commands([{op:'renderLighting',lighting:{...current,preset,lights:undefined}}],origin);
+      status.textContent='已切换布光为「'+label+'」';
+    }
+    async function addOrUpdateCamera(asBookmark=false){
+      const origin=project.origin();if(!origin||bridge.busy())return;
+      const camera=viewport.readCamera();if(!camera)return;
+      if(asBookmark){
+        const existing=project.document?.paint.renderBookmarks||[];
+        if(existing.length>=renderBookmarkLimit)throw Error('最多可保存 '+renderBookmarkLimit+' 个机位');
+        const taken=new Set(existing.map(b=>b.name));
+        let n=1;while(taken.has('相机 '+n))n++;
+        const name='相机 '+n;
+        await project.commands([{op:'renderBookmark',action:'add',id:crypto.randomUUID(),patch:{name,camera}}],origin);
+        status.textContent='已新建机位「'+name+'」';
+      }else{
+        const had=!!project.document?.paint.renderCamera;
+        await project.commands([{op:'renderCamera',camera}],origin);
+        status.textContent=had?'已更新主摄像机到当前视角 · 按小键盘 0 切换':'已创建摄像机 · 按小键盘 0 进入相机视图';
+      }
+    }
+    const addItems=()=>{
+      const hasCam=!!project.document?.paint.renderCamera;
+      const currentLights=project.document?.paint.renderLighting?.preset==='custom'?(project.document.paint.renderLighting.lights||[]).length:0;
+      const canAddLight=!!project.document&&!bridge.busy()&&currentLights<renderLightLimit;
+      const bookmarkCount=project.document?.paint.renderBookmarks?.length||0;
+      return [
+        {label:'网格',icon:'object',children:Object.entries(modelTemplates).map(([shape,label])=>({
+          label,icon:shape==='cube'?'object':shape,
+          enabled:canAddPrimitive()&&!bridge.busy(),
+          run:()=>addPrimitive(shape)
+        }))},
+        {label:'灯光',icon:'lightSun',children:[
+          ...blenderLightTemplates.map(spec=>({
+            label:spec.label,icon:spec.icon,enabled:canAddLight,
+            run:()=>addSceneLight(spec)
+          })),null,
+          {label:'摄影棚三点布光',icon:'lightArea',enabled:!!project.document&&!bridge.busy(),run:()=>applyLightPreset('studio','摄影棚')},
+          {label:'柔光箱布光',icon:'lightArea',enabled:!!project.document&&!bridge.busy(),run:()=>applyLightPreset('soft','柔光')},
+          {label:'日光环境',icon:'lightSun',enabled:!!project.document&&!bridge.busy(),run:()=>applyLightPreset('daylight','日光')}
+        ]},
+        {label:'摄像机',icon:'renderCamera',children:[
+          {label:hasCam?'更新主摄像机到当前视角':'摄像机（当前视角）',icon:'renderCamera',enabled:!!project.document&&!bridge.busy(),run:()=>addOrUpdateCamera(false)},
+          {label:'添加新机位（多相机）',icon:'plus',enabled:!!project.document&&!bridge.busy()&&bookmarkCount<renderBookmarkLimit,run:()=>addOrUpdateCamera(true)},null,
+          {label:cameraFrame?'退出相机视图':'进入相机视图',icon:'renderCamera',shortcut:'小键盘 0',enabled:!frameButton.disabled,run:()=>toggleProjectFrame()}
+        ]},null,
+        {label:'材质绘制层',icon:'layers',enabled:!createPaintLayer.disabled&&!bridge.busy(),run:addPaintLayer}
+      ];
+    };
     const addButton=commandHeading('添加',addMenu,addItems);
-    addButton.title='添加网格 · Shift A';addButton.setAttribute('aria-keyshortcuts','Shift+A');
+    addButton.title='添加网格、灯光与摄像机 · Shift A';addButton.setAttribute('aria-keyshortcuts','Shift+A');
     function openAdd(at){
       if(!inModeling()||addButton.disabled||bridge.busy())return false;
       const anchor=addButton.getBoundingClientRect();
@@ -598,7 +666,10 @@ export function registerAreaEditors(registry,bridge){
         inspectObject:id=>{const info=modeler.inspectObject(id);return info?{...info,meshName:viewport.meshName(id),label:project.document?.paint.objectNames?.[info.label]||info.label}:null;},
         setVisibility:(ids,value)=>{setMode('object');return modeler.setObjectVisibility(ids,value);},
         transformObject:(id,kind,values,space)=>modeler.transformObject(id,kind,values,space),
-        showAll:()=>{setMode('object');modeler.showAll();}
+        showAll:()=>{setMode('object');modeler.showAll();},
+        toggleCamera:()=>toggleProjectFrame(),
+        readCamera:()=>viewport.readCamera(),
+        inCameraView:()=>!!cameraFrame
       });
     }
     function currentSample(layer){
@@ -1755,7 +1826,9 @@ function createLibraryEditor(ctx,bridge){
 }
 function createSceneEditor(ctx){
   const {host,project,state}=ctx,toolbar=el('div','editor-toolbar editor-scene-tools'),search=el('input'),searchField=el('div','editor-search-field editor-scene-search'),list=el('div','editor-scroll editor-list editor-scene-list'),status=el('output','editor-status-text editor-scene-status');
-  const closed=new Set(Array.isArray(state.collapsed)?state.collapsed.slice(0,1000):[]);let rootClosed=state.rootCollapsed===true,structureKey='',treeSelection=null,treeActive=null,restoredScroll=false;
+  const closed=new Set(Array.isArray(state.collapsed)?state.collapsed.slice(0,1000):[]);
+  const colClosed=new Set(Array.isArray(state.collapsedCollections)?state.collapsedCollections.slice(0,500):[]);
+  let rootClosed=state.rootCollapsed===true,structureKey='',treeSelection=null,treeActive=null,restoredScroll=false;
   const empty=[],rowViews=new Map();let sourceItems=null,names=null,items=empty,itemKey='',itemVersion=0,matches=0,lastScene=null,lastTree=null,lastActive=null,sceneRoot=null;
   let renderFlags=null,renderSource=null,renderPending=false,renderDisposed=false,lastRenderKey='',renderRetryAt=0;
   const arrow='<svg class="chrome-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
@@ -1770,11 +1843,16 @@ function createSceneEditor(ctx){
   enhanceSelectMenu(filter,{menuClass:'outline-filter-menu',iconOnly:true,triggerIcon:workspaceIcons.filter,
     menuIcon:optionIcons({all:'object',visible:'eye',hidden:'hidden',selected:'marquee',active:'focus'})});
   const filterControl=filter.closest('.custom-select');filterControl.classList.add('outline-filter');
+  const addCollectionBtn=button('新建集合',()=>{
+    const origin=project.origin();if(!origin)return;
+    void project.commands([{op:'sceneCollections',action:'add',parentId:null}],origin).catch(ctx.error);
+  },'新建集合');
+  chromeButton(addCollectionBtn,'collectionNew','新建集合');addCollectionBtn.classList.add('outline-add-collection');
   const filtering=()=>!!search.value.trim()||filter.value!=='all';
   const footer=el('div','editor-status-bar editor-scene-footer');
   footer.append(status,locate,show);
   searchField.addEventListener('click',event=>{if(!clear.contains(event.target))search.focus();});
-  list.tabIndex=0;list.setAttribute('aria-label','场景物体列表');toolbar.append(searchField,filterControl);host.append(toolbar,list,footer);
+  list.tabIndex=0;list.setAttribute('aria-label','场景物体列表');toolbar.append(searchField,filterControl,addCollectionBtn);host.append(toolbar,list,footer);
   const renderSources=()=>({source:renderFlags,overrides:project.document?.paint.renderVisibility});
   const renderState=name=>renderObjectVisible(renderFlags,project.document?.paint.renderVisibility,name);
   async function changeRendered(ids,visible,origin=project.origin()){
@@ -1798,7 +1876,16 @@ function createSceneEditor(ctx){
     }).catch(unavailable);
   }
   const contextMenu=createSceneContextMenu({host,project,ctx,renderFlags:renderSources,changeRendered});
-  list.addEventListener('contextmenu',event=>{const row=event.target.closest('[data-scene-object-id]');contextMenu.open(event,row?Number(row.dataset.sceneObjectId):null,treeSelection);});
+  list.addEventListener('contextmenu',event=>{
+    const colRow=event.target.closest('[data-scene-collection-id]');
+    if(colRow){contextMenu.open(event,{kind:'collection',id:colRow.dataset.sceneCollectionId},treeSelection);return;}
+    const camRow=event.target.closest('[data-scene-camera]');
+    if(camRow){contextMenu.open(event,{kind:'camera'},treeSelection);return;}
+    const lightRow=event.target.closest('[data-scene-light-id]');
+    if(lightRow){contextMenu.open(event,{kind:'light',id:lightRow.dataset.sceneLightId},treeSelection);return;}
+    const row=event.target.closest('[data-scene-object-id]');
+    contextMenu.open(event,row?Number(row.dataset.sceneObjectId):null,treeSelection);
+  });
   const rowFor=id=>rowViews.get(id)?.row;
   const rowIds=()=>[...rowViews.keys()];
   const activeId=()=>treeSelection?treeActive:project.scene?.activeId;
@@ -1843,9 +1930,18 @@ function createSceneEditor(ctx){
   }
   list.addEventListener('keydown',event=>{
     const scene=project.scene;if(!scene||scene.dragging||event.metaKey||event.ctrlKey||event.isComposing)return;
-    const row=event.target.closest('[data-scene-object-id]'),id=row?Number(row.dataset.sceneObjectId):activeId(),keyName=event.key;
+    const row=event.target.closest('[data-scene-object-id]'),colRow=event.target.closest('[data-scene-collection-id]'),lightRow=event.target.closest('[data-scene-light-id]');
+    const id=row?Number(row.dataset.sceneObjectId):activeId(),keyName=event.key;
     const stop=()=>{event.preventDefault();event.stopPropagation();};
-    if(keyName==='F2'&&!event.altKey){stop();const rect=(row||list).getBoundingClientRect();contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},id,treeSelection);host.querySelector('.scene-context-menu [role=menuitem]')?.click();return;}
+    if(keyName==='F2'&&!event.altKey){
+      stop();
+      const anchor=colRow||lightRow||row||list,rect=anchor.getBoundingClientRect();
+      const target=colRow?{kind:'collection',id:colRow.dataset.sceneCollectionId}:lightRow?{kind:'light',id:lightRow.dataset.sceneLightId}:id;
+      contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},target,treeSelection);
+      const renameBtn=host.querySelector('.scene-context-menu [aria-keyshortcuts="F2"]')||host.querySelector('.scene-context-menu [role=menuitem]');
+      renameBtn?.click();
+      return;
+    }
     if(!event.altKey&&(keyName==='Home'||event.shiftKey&&keyName.toLowerCase()==='a'||['NumpadAdd','NumpadSubtract'].includes(event.code))){
       stop();
       if(filtering())return;
@@ -1874,44 +1970,173 @@ function createSceneEditor(ctx){
   function clearSearch(){
     search.value='';changed();search.focus({preventScroll:true});
   }
+  function lightIconFor(name){
+    if(name.startsWith('点光'))return 'lightPoint';
+    if(name.startsWith('日光'))return 'lightSun';
+    if(name.startsWith('聚光'))return 'lightSpot';
+    return 'lightArea';
+  }
+  function makeGuideIndent(guides,hasNext){
+    const indent=el('span','outline-indent');indent.setAttribute('aria-hidden','true');
+    const clipped=guides.slice(-19);
+    indent.style.setProperty('--outline-depth',String(clipped.length+1));
+    for(const continues of clipped)indent.append(el('span',continues?'outline-guide continues':'outline-guide'));
+    indent.append(el('span',hasNext?'outline-guide branch continues':'outline-guide branch'));
+    return indent;
+  }
+  function appendObjectRow({item,depth,ancestorGuides,hasNext,hasChildren,expanded:open,matched},filtered){
+    const row=el('div','editor-layer-row'),name=button('',event=>{
+      const scene=project.scene;if(!scene||scene.dragging)return;
+      const extend=event?.shiftKey||event?.metaKey||event?.ctrlKey;
+      if(scene.visibility.get(item.id)==='visible'&&(!extend||treeSelection===null)){treeSelection=null;scene.select(item.id,extend);}
+      else{const next=objectClickSelection(treeSelection||scene.selectedIds,treeSelection?treeActive:scene.activeId,item.id,extend);treeSelection=next.selected;treeActive=next.active;sync();}
+      rowFor(item.id)?.querySelector('.editor-layer-name')?.focus({preventScroll:true});
+    }),eye=button('',()=>project.scene?.toggle(item.id)),render=button('',()=>{
+      const scene=project.scene,value=renderState(item.sourceLabel),selected=treeSelection||scene?.selectedIds||[];
+      if(scene&&value!==null)void changeRendered(selected.includes(item.id)?selected:[item.id],!value).catch(ctx.error);
+    });
+    row.toggleAttribute('data-ancestor-match',!matched);row.dataset.outlineDepth=String(depth);row.dataset.sceneObjectId=String(item.id);
+    row.append(makeGuideIndent(ancestorGuides,hasNext));
+    if(hasChildren&&!filtered){const fold=button('',event=>setFold(item.id,open,event.shiftKey));fold.className='outline-disclosure';fold.innerHTML=arrow;fold.setAttribute('aria-expanded',String(open));fold.setAttribute('aria-label',(open?'折叠 ':'展开 ')+item.label);fold.title='Shift + 单击递归展开或折叠';row.append(fold);}
+    else{const slot=el('span','outline-disclosure-space');if(hasChildren){slot.classList.add('outline-disclosure');slot.dataset.expanded='';slot.innerHTML=arrow;}row.append(slot);}
+    name.classList.add('editor-layer-name');name.setAttribute('aria-label',item.label);const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.meshObject;name.append(icon,el('span','editor-object-label',item.label));name.ondblclick=()=>project.scene?.frame(item.id);
+    eye.classList.add('editor-visibility');render.classList.add('editor-visibility','editor-render-visibility');
+    row.append(name,eye,render);list.append(row);rowViews.set(item.id,{row,name,eye,render,label:item.label,sourceLabel:item.sourceLabel,visibility:null,rendered:undefined,signature:''});
+  }
   function rebuildRows(query,filterIds){
     const focus=document.activeElement,rootFocused=!!sceneRoot&&focus===sceneRoot,previousRow=focus?.closest('[data-scene-object-id]'),focused=previousRow?.parentElement===list?Number(previousRow.dataset.sceneObjectId):null;
     const focusSelector=focus?.matches('button.outline-disclosure')?'button.outline-disclosure':focus?.matches('.editor-render-visibility')?'.editor-render-visibility':focus?.matches('.editor-visibility')?'.editor-visibility:not(.editor-render-visibility)':'.editor-layer-name';
     const scroll=restoredScroll?list.scrollTop:state.scroll||0;restoredScroll||=items.length>0;list.replaceChildren();rowViews.clear();sceneRoot=null;
     const filtered=filtering(),rows=outlineRows(items,{query,filterIds,collapsed:[...closed]}),expanded=!rootClosed||filtered;
-    if(items.length){
+    const colData=normalizeSceneCollections(project.document?.paint.sceneCollections);
+    const hasCamera=!!project.document?.paint.renderCamera;
+    const customLights=project.document?.paint.renderLighting?.preset==='custom'?(project.document.paint.renderLighting.lights||[]):[];
+    const hasExtras=colData.collections.length>0||hasCamera||customLights.length>0;
+    if(items.length||hasExtras){
       const root=sceneRoot=filtered?el('div'):button('',event=>setFold(null,expanded,event.shiftKey));root.className='editor-outline-root';root.toggleAttribute('data-expanded',expanded);
-      if(!filtered){root.setAttribute('aria-expanded',String(expanded));root.setAttribute('aria-label',expanded?'折叠场景':'展开场景');root.title='Shift + 单击递归展开或折叠';}
+      if(!filtered){root.setAttribute('aria-expanded',String(expanded));root.setAttribute('aria-label',expanded?'折叠场景':'展开场景');root.title='Shift + 单击递归展开或折叠 · 右键新建集合';}
       const disclosure=el('span','outline-disclosure');disclosure.innerHTML=arrow;
       const icon=el('span','editor-object-icon');icon.innerHTML=areaIcons.collection;
       const count=el('span','outline-fold-count',items.length+' 个物体');
       root.append(disclosure,icon,el('span','','场景集合'),count);list.append(root);
     }
-    if(expanded)for(const {item,depth,ancestorGuides,hasNext,hasChildren,expanded:open,matched} of rows){
-      const row=el('div','editor-layer-row'),name=button('',event=>{
-        const scene=project.scene;if(!scene||scene.dragging)return;
-        const extend=event?.shiftKey||event?.metaKey||event?.ctrlKey;
-        if(scene.visibility.get(item.id)==='visible'&&(!extend||treeSelection===null)){treeSelection=null;scene.select(item.id,extend);}
-        else{const next=objectClickSelection(treeSelection||scene.selectedIds,treeSelection?treeActive:scene.activeId,item.id,extend);treeSelection=next.selected;treeActive=next.active;sync();}
-        rowFor(item.id)?.querySelector('.editor-layer-name')?.focus({preventScroll:true});
-      }),eye=button('',()=>project.scene?.toggle(item.id)),render=button('',()=>{
-        const scene=project.scene,value=renderState(item.sourceLabel),selected=treeSelection||scene?.selectedIds||[];
-        if(scene&&value!==null)void changeRendered(selected.includes(item.id)?selected:[item.id],!value).catch(ctx.error);
-      });
-      row.toggleAttribute('data-ancestor-match',!matched);row.dataset.outlineDepth=String(depth);row.dataset.sceneObjectId=String(item.id);
-      const indent=el('span','outline-indent');indent.setAttribute('aria-hidden','true');
-      const guides=ancestorGuides.slice(-19);
-      indent.style.setProperty('--outline-depth',String(guides.length+1));
-      for(const continues of guides)indent.append(el('span',continues?'outline-guide continues':'outline-guide'));
-      indent.append(el('span',hasNext?'outline-guide branch continues':'outline-guide branch'));row.append(indent);
-      if(hasChildren&&!filtered){const fold=button('',event=>setFold(item.id,open,event.shiftKey));fold.className='outline-disclosure';fold.innerHTML=arrow;fold.setAttribute('aria-expanded',String(open));fold.setAttribute('aria-label',(open?'折叠 ':'展开 ')+item.label);fold.title='Shift + 单击递归展开或折叠';row.append(fold);}
-      else{const slot=el('span','outline-disclosure-space');if(hasChildren){slot.classList.add('outline-disclosure');slot.dataset.expanded='';slot.innerHTML=arrow;}row.append(slot);}
-      name.classList.add('editor-layer-name');name.setAttribute('aria-label',item.label);const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.meshObject;name.append(icon,el('span','editor-object-label',item.label));name.ondblclick=()=>project.scene?.frame(item.id);
-      eye.classList.add('editor-visibility');render.classList.add('editor-visibility','editor-render-visibility');
-      row.append(name,eye,render);list.append(row);rowViews.set(item.id,{row,name,eye,render,label:item.label,sourceLabel:item.sourceLabel,visibility:null,rendered:undefined,signature:''});
+    if(expanded){
+      const scene=project.scene;
+      const byCol=new Map();
+      const rootObjects=[];
+      for(const r of rows){
+        const assigned=colData.members[r.item.sourceLabel]??null;
+        if(assigned&&colData.collections.some(c=>c.id===assigned)){
+          if(!byCol.has(assigned))byCol.set(assigned,[]);
+          byCol.get(assigned).push(r);
+        }else rootObjects.push(r);
+      }
+      const childColsOf=parentId=>colData.collections.filter(c=>(c.parentId??null)===parentId);
+      const topCols=childColsOf(null);
+      const extraSceneRows=(hasCamera?1:0)+customLights.length;
+
+      function renderCollection(col,guides,hasNextSibling){
+        const childCols=childColsOf(col.id);
+        const colRows=byCol.get(col.id)||[];
+        const memberIds=collectionObjectIds(colData,col.id,items);
+        if(filtered&&!childCols.length&&!colRows.length&&!col.name.toLowerCase().includes(query.toLowerCase()))return;
+        const isOpen=filtered||!colClosed.has(col.id);
+        const hasKids=childCols.length>0||colRows.length>0;
+        const row=el('div','editor-layer-row editor-collection-row');
+        row.dataset.sceneCollectionId=col.id;
+        row.append(makeGuideIndent(guides,hasNextSibling));
+        if(hasKids&&!filtered){
+          const fold=button('',()=>{if(colClosed.has(col.id))colClosed.delete(col.id);else colClosed.add(col.id);changed();});
+          fold.className='outline-disclosure';fold.innerHTML=arrow;
+          fold.setAttribute('aria-expanded',String(isOpen));fold.setAttribute('aria-label',(isOpen?'折叠 ':'展开 ')+col.name);
+          row.append(fold);
+        }else{
+          const slot=el('span','outline-disclosure-space');
+          if(hasKids){slot.classList.add('outline-disclosure');slot.dataset.expanded='';slot.innerHTML=arrow;}
+          row.append(slot);
+        }
+        const nameBtn=button('',()=>{
+          if(!scene||scene.dragging||!memberIds.length)return;
+          const visibleIds=memberIds.filter(id=>scene.visibility.get(id)==='visible');
+          const sel=visibleIds.length?visibleIds:memberIds;
+          selectRows(sel,sel[0]);
+        },col.name+' · 点击选中集合内物体，右键管理集合');
+        nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',col.name);
+        const icon=el('span','editor-object-icon');icon.innerHTML=areaIcons.collection;
+        nameBtn.append(icon,el('span','editor-object-label',col.name));
+        if(!isOpen&&memberIds.length)nameBtn.append(el('span','outline-fold-count',String(memberIds.length)));
+        const anyVisible=memberIds.some(id=>scene?.visibility.get(id)==='visible');
+        const eye=button('',()=>{
+          if(!scene||scene.dragging||!memberIds.length)return;
+          scene.setVisibility(memberIds,!anyVisible);
+        },(anyVisible?'隐藏集合 ':'显示集合 ')+col.name);
+        eye.className='editor-visibility';eye.innerHTML=workspaceIcons[anyVisible||!memberIds.length?'eye':'hidden'];eye.disabled=!memberIds.length||!!scene?.dragging;
+        const anyRendered=memberIds.some(id=>{
+          const item=items.find(x=>x.id===id);
+          return item&&renderState(item.sourceLabel)!==false;
+        });
+        const renderBtn=button('',()=>{
+          if(!scene||scene.dragging||!memberIds.length)return;
+          void changeRendered(memberIds,!anyRendered).catch(ctx.error);
+        },(anyRendered?'从渲染排除集合 ':'加入渲染集合 ')+col.name);
+        renderBtn.className='editor-visibility editor-render-visibility';
+        renderBtn.innerHTML=workspaceIcons[anyRendered||!memberIds.length?'renderCamera':'renderCameraOff'];
+        renderBtn.disabled=!memberIds.length||!!scene?.dragging||renderPending;
+        row.append(nameBtn,eye,renderBtn);
+        list.append(row);
+        if(isOpen){
+          const nextGuides=[...guides,hasNextSibling];
+          const totalKids=childCols.length+colRows.length;
+          let idx=0;
+          for(const child of childCols){renderCollection(child,nextGuides,++idx<totalKids);}
+          for(const entry of colRows){
+            appendObjectRow({...entry,ancestorGuides:[...nextGuides,...entry.ancestorGuides],hasNext:++idx<totalKids},filtered);
+          }
+        }
+      }
+
+      const topTotal=topCols.length+rootObjects.length+extraSceneRows;
+      let topIndex=0;
+      for(const col of topCols){renderCollection(col,[],++topIndex<topTotal);}
+      for(const entry of rootObjects){
+        appendObjectRow({...entry,hasNext:++topIndex<topTotal},filtered);
+      }
+      if(hasCamera&&(!filtered||'摄像机camera'.includes(query.toLowerCase()))){
+        const inCam=!!scene?.inCameraView?.();
+        const row=el('div','editor-layer-row editor-scene-extra-row');
+        row.dataset.sceneCamera='';row.toggleAttribute('data-active-object',inCam);
+        row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
+        const nameBtn=button('',()=>project.scene?.toggleCamera?.(),'点击切换相机视图 · 小键盘 0 · 右键管理摄像机');
+        nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label','摄像机');
+        const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
+        nameBtn.append(icon,el('span','editor-object-label','摄像机'));
+        const camBtn=button('',()=>project.scene?.toggleCamera?.(),inCam?'退出相机视图':'进入相机视图');
+        camBtn.className='editor-visibility editor-render-visibility';camBtn.innerHTML=workspaceIcons.renderCamera;
+        row.append(nameBtn,camBtn);list.append(row);
+      }
+      for(const light of customLights){
+        if(filtered&&!light.name.toLowerCase().includes(query.toLowerCase()))continue;
+        const row=el('div','editor-layer-row editor-scene-extra-row');
+        row.dataset.sceneLightId=light.id;row.toggleAttribute('data-light-disabled',!light.enabled);
+        row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
+        const toggleLight=()=>{
+          const origin=project.origin(),lighting=project.document?.paint.renderLighting;
+          if(!origin||lighting?.preset!=='custom')return;
+          const nextLights=lighting.lights.map(l=>l.id===light.id?{...l,enabled:!l.enabled}:l);
+          void project.commands([{op:'renderLighting',lighting:{...lighting,lights:nextLights}}],origin).catch(ctx.error);
+        };
+        const nameBtn=button('',toggleLight,light.name+' · 单击开关灯光，右键重命名或删除');
+        nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',light.name);
+        const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons[lightIconFor(light.name)];
+        nameBtn.append(icon,el('span','editor-object-label',light.name));
+        const eye=button('',toggleLight,light.enabled?'停用灯光':'启用灯光');
+        eye.className='editor-visibility';eye.innerHTML=workspaceIcons[light.enabled?'eye':'hidden'];
+        const spacer=el('span','editor-visibility');spacer.setAttribute('aria-hidden','true');
+        row.append(nameBtn,eye,spacer);list.append(row);
+      }
     }
     matches=filtered?rows.filter(row=>row.matched).length:items.length;
-    if(!items.length||filtered&&!matches)list.append(el('p','editor-message',project.scene?'没有匹配的物体':'三维视口载入后显示场景物体'));
+    if(!items.length&&!hasExtras||filtered&&!matches&&!colData.collections.length&&!hasCamera&&!customLights.length)list.append(el('p','editor-message',project.scene?'没有匹配的物体':'三维视口载入后显示场景物体'));
     list.scrollTop=scroll;ctx.title.textContent=items.length+' 个物体';
     if(rootFocused||focused!==null){
       const nextFocus=focused!==null?rowFor(focused)?.querySelector(focusSelector):null;
@@ -1929,7 +2154,10 @@ function createSceneEditor(ctx){
     // Selection and visibility updates should keep row identity, scroll and keyboard focus.
     const selection=new Set(treeSelection||scene?.selectedIds||empty),active=activeId();
     const filterIds=filter.value==='all'?null:items.filter(item=>passesFilter(item.id,scene,selection)).map(item=>item.id);
-    const structure=JSON.stringify([scene?.projectId,scene?.binding,!!scene,itemVersion,query,rootClosed,[...closed],filterIds]),rebuilt=structure!==structureKey;
+    const colKey=JSON.stringify(project.document?.paint.sceneCollections||null);
+    const extraKey=JSON.stringify([!!project.document?.paint.renderCamera,!!scene?.inCameraView?.(),project.document?.paint.renderLighting?.preset==='custom'?project.document.paint.renderLighting.lights:null]);
+    const structure=JSON.stringify([scene?.projectId,scene?.binding,!!scene,itemVersion,query,rootClosed,[...closed],[...colClosed],filterIds,colKey,extraKey]),rebuilt=structure!==structureKey;
+    addCollectionBtn.disabled=!project.document||!!scene?.dragging;
     filterControl.toggleAttribute('data-filter-active',filterIds!==null);
     if(rebuilt){structureKey=structure;rebuildRows(query,filterIds===null?null:new Set(filterIds));}
     const renderKey=JSON.stringify([renderSource,!!renderFlags,renderPending,project.document?.paint.renderVisibility]);
@@ -1966,7 +2194,7 @@ function createSceneEditor(ctx){
     sync();
   });
   sync();headerControls(ctx,toolbar);
-  return {sync,getState:()=>({query:search.value,objectFilter:filter.value,scroll:list.scrollTop,rootCollapsed:rootClosed,collapsed:[...closed]}),dispose(){renderDisposed=true;unsub();contextMenu.dispose();}};
+  return {sync,getState:()=>({query:search.value,objectFilter:filter.value,scroll:list.scrollTop,rootCollapsed:rootClosed,collapsed:[...closed],collapsedCollections:[...colClosed]}),dispose(){renderDisposed=true;unsub();contextMenu.dispose();}};
 }
 function createConsoleEditor(ctx){
   const {host,project,state}=ctx,toolbar=el('div','editor-toolbar'),input=el('textarea','editor-console-input'),log=el('div','editor-console-log');host.classList.add('editor-console');input.setAttribute('aria-label','工程命令 JSON');input.spellcheck=false;input.value=state.text||JSON.stringify([{op:'base',patch:{color:'#637e89',metallic:.15,roughness:.62}}],null,2);

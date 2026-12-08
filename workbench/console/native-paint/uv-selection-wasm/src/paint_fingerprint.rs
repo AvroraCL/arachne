@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 const BAKE_EXCLUDED: &[&str] = &[
     "objectNames",
+    "sceneCollections",
     "sceneCursor",
     "renderBookmarks",
     "renderCamera",
