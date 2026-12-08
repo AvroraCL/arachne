@@ -115,6 +115,17 @@ export function applySceneCollectionsCommand(current, command) {
       }
     }
     state.collections = nextCollections;
+  } else if (action === 'move') {
+    const target = byId.get(command.id);
+    if (!target) throw Error('集合不存在');
+    const parentId = command.parentId ?? null;
+    if (parentId !== null) {
+      if (!byId.has(parentId)) throw Error('目标父级集合不存在');
+      if (collectionSubtreeIds(collections, target.id).has(parentId)) {
+        throw Error('不能将集合移入自身或子集合');
+      }
+    }
+    target.parentId = parentId;
   } else if (action === 'assign') {
     const targetId = command.collectionId ?? null;
     if (targetId !== null && !byId.has(targetId)) throw Error('目标集合不存在');

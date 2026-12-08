@@ -54,7 +54,7 @@ import {renderOpticsDefaults} from './render-optics.mjs';
 import {createRenderResultEditor} from './render-result-editor.mjs';
 import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightLimit} from './render-lighting.mjs';
 import {renderBookmarkLimit} from './paint-delivery-options.mjs';
-import {normalizeSceneCollections,collectionObjectIds} from './scene-collections.mjs';
+import {normalizeSceneCollections,collectionObjectIds,collectionSubtreeIds} from './scene-collections.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function visible(control,on){control.hidden=!on;(control.closest('.custom-select')||control).hidden=!on;}
 function button(text,action,title=text){const b=el('button','',text);b.type='button';b.title=title;b.onclick=action;return b;}
@@ -2036,6 +2036,74 @@ function createSceneEditor(ctx){
     if(name.startsWith('聚光'))return 'lightSpot';
     return 'lightArea';
   }
+  let outlineDrag=null,outlineDropTarget=null;
+  function clearOutlineDrop(){
+    outlineDropTarget?.removeAttribute('data-outline-drop');
+    outlineDropTarget=null;
+  }
+  function clearOutlineDrag(){
+    if(outlineDrag){
+      for(const node of outlineDrag.nodes||[])node.removeAttribute('data-outline-dragging');
+    }
+    outlineDrag=null;
+    clearOutlineDrop();
+  }
+  function canDropOutlineTo(targetCollectionId){
+    if(!outlineDrag||!project.document||project.scene?.dragging)return false;
+    const colData=normalizeSceneCollections(project.document.paint.sceneCollections);
+    if(outlineDrag.kind==='objects'){
+      return outlineDrag.sourceLabels.some(src=>(colData.members[src]??null)!==targetCollectionId);
+    }
+    if(outlineDrag.kind==='collection'){
+      const col=colData.collections.find(c=>c.id===outlineDrag.id);
+      if(!col||(col.parentId??null)===targetCollectionId)return false;
+      if(targetCollectionId&&collectionSubtreeIds(colData.collections,col.id).has(targetCollectionId))return false;
+      return true;
+    }
+    return false;
+  }
+  function commitOutlineDrop(targetCollectionId){
+    if(!canDropOutlineTo(targetCollectionId))return;
+    const drag=outlineDrag,origin=project.origin();
+    clearOutlineDrag();
+    if(!origin)return;
+    if(targetCollectionId)colClosed.delete(targetCollectionId);
+    const op=drag.kind==='objects'
+      ?{op:'sceneCollections',action:'assign',objects:drag.sourceLabels,collectionId:targetCollectionId}
+      :{op:'sceneCollections',action:'move',id:drag.id,parentId:targetCollectionId};
+    void project.commands([op],origin).catch(ctx.error);
+  }
+  function bindOutlineDrop(node,targetCollectionId,{highlight=node}={}){
+    node.ondragenter=node.ondragover=event=>{
+      if(!canDropOutlineTo(targetCollectionId))return;
+      event.preventDefault();event.stopPropagation();
+      event.dataTransfer.dropEffect='move';
+      if(outlineDropTarget!==highlight){
+        clearOutlineDrop();
+        outlineDropTarget=highlight;
+        highlight.setAttribute('data-outline-drop','');
+      }
+    };
+    node.ondragleave=event=>{
+      if(outlineDropTarget===highlight&&!node.contains(event.relatedTarget))clearOutlineDrop();
+    };
+    node.ondrop=event=>{
+      if(!canDropOutlineTo(targetCollectionId))return;
+      event.preventDefault();event.stopPropagation();
+      commitOutlineDrop(targetCollectionId);
+    };
+  }
+  list.ondragover=event=>{
+    if(event.target!==list||!canDropOutlineTo(null))return;
+    event.preventDefault();event.dataTransfer.dropEffect='move';
+    if(sceneRoot&&outlineDropTarget!==sceneRoot){
+      clearOutlineDrop();outlineDropTarget=sceneRoot;sceneRoot.setAttribute('data-outline-drop','');
+    }
+  };
+  list.ondrop=event=>{
+    if(event.target!==list||!canDropOutlineTo(null))return;
+    event.preventDefault();commitOutlineDrop(null);
+  };
   function makeGuideIndent(guides,hasNext){
     const indent=el('span','outline-indent');indent.setAttribute('aria-hidden','true');
     const clipped=guides.slice(-19);
@@ -2062,6 +2130,23 @@ function createSceneEditor(ctx){
     name.classList.add('editor-layer-name');name.setAttribute('aria-label',item.label);const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.meshObject;name.append(icon,el('span','editor-object-label',item.label));name.ondblclick=()=>project.scene?.frame(item.id);
     eye.classList.add('editor-visibility');render.classList.add('editor-visibility','editor-render-visibility');
     row.append(name,eye,render);list.append(row);rowViews.set(item.id,{row,name,eye,render,label:item.label,sourceLabel:item.sourceLabel,visibility:null,rendered:undefined,signature:''});
+    row.draggable=true;
+    row.ondragstart=event=>{
+      const scene=project.scene;
+      if(!scene||scene.dragging||event.target.closest('.editor-visibility,.outline-disclosure')){event.preventDefault();return;}
+      const currentSel=treeSelection||scene.selectedIds||[];
+      const ids=currentSel.includes(item.id)?currentSel:[item.id];
+      const sourceLabels=ids.map(id=>items.find(x=>x.id===id)?.sourceLabel).filter(Boolean);
+      if(!sourceLabels.length){event.preventDefault();return;}
+      const nodes=ids.map(id=>rowFor(id)).filter(Boolean);
+      outlineDrag={kind:'objects',ids,sourceLabels,nodes};
+      for(const n of nodes)n.setAttribute('data-outline-dragging','');
+      event.dataTransfer.effectAllowed='move';
+      event.dataTransfer.setData('application/x-arachne-scene-objects',JSON.stringify(sourceLabels));
+    };
+    row.ondragend=clearOutlineDrag;
+    const ownerCol=normalizeSceneCollections(project.document?.paint.sceneCollections).members[item.sourceLabel]??null;
+    bindOutlineDrop(row,ownerCol,{highlight:ownerCol?(list.querySelector(`[data-scene-collection-id="${CSS.escape(ownerCol)}"]`)||row):(sceneRoot||row)});
   }
   function rebuildRows(query,filterIds){
     const focus=document.activeElement,rootFocused=!!sceneRoot&&focus===sceneRoot,previousRow=focus?.closest('[data-scene-object-id]'),focused=previousRow?.parentElement===list?Number(previousRow.dataset.sceneObjectId):null;
@@ -2079,6 +2164,7 @@ function createSceneEditor(ctx){
       const icon=el('span','editor-object-icon');icon.innerHTML=areaIcons.collection;
       const count=el('span','outline-fold-count',items.length+' 个物体');
       root.append(disclosure,icon,el('span','','场景集合'),count);list.append(root);
+      bindOutlineDrop(root,null);
     }
     if(expanded){
       const scene=project.scene;
@@ -2144,6 +2230,16 @@ function createSceneEditor(ctx){
         renderBtn.disabled=!memberIds.length||!!scene?.dragging||renderPending;
         row.append(nameBtn,eye,renderBtn);
         list.append(row);
+        row.draggable=true;
+        row.ondragstart=event=>{
+          if(project.scene?.dragging||event.target.closest('.editor-visibility,.outline-disclosure')){event.preventDefault();return;}
+          outlineDrag={kind:'collection',id:col.id,nodes:[row]};
+          row.setAttribute('data-outline-dragging','');
+          event.dataTransfer.effectAllowed='move';
+          event.dataTransfer.setData('application/x-arachne-scene-collection',col.id);
+        };
+        row.ondragend=clearOutlineDrag;
+        bindOutlineDrop(row,col.id);
         if(isOpen){
           const nextGuides=[...guides,hasNextSibling];
           const totalKids=childCols.length+colRows.length;
