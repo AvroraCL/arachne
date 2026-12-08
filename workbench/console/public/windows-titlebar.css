@@ -1,5 +1,5 @@
 html[data-windows-titlebar] .paint-menubar{
-  app-region:drag;flex-wrap:nowrap;width:100vw;min-height:44px;padding-block:0;
+  app-region:drag;flex-wrap:nowrap;width:100vw;min-height:34px;padding-block:0;
   padding-inline-end:calc(8px + 100vw - var(--caption-available,100vw));
 }
 html[data-windows-titlebar] .paint-menubar :is(nav,.project-tools,.paint-menu-content){app-region:no-drag}

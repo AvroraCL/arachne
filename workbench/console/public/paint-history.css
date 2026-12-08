@@ -1,6 +1,6 @@
 .paint-menubar #project-history-button{
   box-sizing:border-box;inline-size:8.5em;
-  grid-template-columns:5px minmax(0,1fr) 12px;min-height:var(--paint-compact-height);padding:0 4px;
+  grid-template-columns:5px minmax(0,1fr) 12px;min-height:24px;padding:0 4px;
   background:transparent;border:0;color:var(--ui-muted);font:inherit;font-size:var(--paint-font-caption,12px);text-align:left
 }
 #project-history-button>output{overflow:hidden;text-overflow:ellipsis}

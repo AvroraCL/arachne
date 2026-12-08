@@ -2,13 +2,13 @@
    Density changes spacing, keeping labels and values readable in both modes. */
 :root{
   --paint-font-body:14px;--paint-font-ui:13px;--paint-font-caption:12px;
-  --paint-control-height:32px;--paint-compact-height:28px;--paint-header-height:44px;
+  --paint-control-height:32px;--paint-compact-height:28px;--paint-header-height:34px;
   --paint-layer-height:40px;--paint-object-height:32px;--paint-tool-height:38px;
   --paint-panel-padding:12px;--paint-field-gap:8px;--paint-section-gap:16px;
   --paint-number-width:84px;--paint-title-height:36px;
 }
 :root[data-ui-density=comfortable]{
-  --paint-control-height:36px;--paint-compact-height:32px;--paint-header-height:48px;
+  --paint-control-height:36px;--paint-compact-height:32px;--paint-header-height:38px;
   --paint-layer-height:44px;--paint-object-height:36px;--paint-tool-height:42px;
   --paint-panel-padding:14px;--paint-field-gap:10px;--paint-section-gap:20px;
   --paint-number-width:92px;--paint-title-height:38px;
@@ -19,14 +19,14 @@ body :is(button,input,select){line-height:1.4}
 body button{min-height:var(--paint-control-height);padding:5px 10px}
 body label{color:#c6c6c6}
 body :is(input[type=number],output,.workspace-range-value){font-variant-numeric:tabular-nums}
-.paint-menubar{min-height:var(--paint-header-height);padding-inline:10px}
-.paint-menubar button,.paint-menu summary{font-size:var(--paint-font-ui);min-height:var(--paint-compact-height)}
-.paint-menu summary{display:flex;align-items:center;padding:4px 10px}
+.paint-menubar{min-height:var(--paint-header-height);padding-inline:8px}
+.paint-menubar button,.paint-menu summary{font-size:var(--paint-font-ui);min-height:24px}
+.paint-menu summary{display:flex;align-items:center;padding:2px 8px}
 .paint-menu-content{min-width:200px;padding:6px;gap:2px}
 .paint-menu-content :is(button,a,label){min-height:var(--paint-control-height);padding:5px 10px;font-size:var(--paint-font-ui);gap:20px}
 .paint-menu-content kbd{font-size:var(--paint-font-caption)}
 #project-save-state{color:#aaa}
-.area-switch button{padding-inline:16px}
+.area-switch button{min-height:22px;padding:1px 12px}
 .view-tools{gap:6px;padding:7px 10px}
 .view-tools button,.view-tools select{min-height:var(--paint-compact-height);font-size:var(--paint-font-ui);padding:3px 9px}
 .model-view-tools{gap:6px}
