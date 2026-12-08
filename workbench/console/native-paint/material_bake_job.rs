@@ -36,8 +36,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -219,11 +218,11 @@ struct TileCoordinates<'a> {
 }
 
 struct ProjectionScene {
-    atlas: Rc<MaterialAtlas>,
-    mesh: Option<Rc<MaterialMesh>>,
+    atlas: Arc<MaterialAtlas>,
+    mesh: Option<Arc<MaterialMesh>>,
     frames: Option<RegisteredFillFrames>,
     mask_angles: Vec<[f32; 3]>,
-    mask_cache: RefCell<PreviewMasks>,
+    mask_cache: Mutex<PreviewMasks>,
     references: HashMap<String, FixedTop>,
 }
 
@@ -237,8 +236,8 @@ struct AtlasKey {
 }
 
 struct PreviewResources {
-    atlases: IndexMap<AtlasKey, Rc<MaterialAtlas>>,
-    meshes: IndexMap<(PathBuf, PathBuf), Rc<MaterialMesh>>,
+    atlases: IndexMap<AtlasKey, Arc<MaterialAtlas>>,
+    meshes: IndexMap<(PathBuf, PathBuf), Arc<MaterialMesh>>,
     images: MaterialImageCache,
     document: Option<PreviewDocument>,
 }
@@ -251,34 +250,34 @@ impl PreviewResources {
         }
     }
 
-    fn atlas(&mut self, source: &Source, step: usize, top: bool) -> Result<Rc<MaterialAtlas>> {
+    fn atlas(&mut self, source: &Source, step: usize, top: bool) -> Result<Arc<MaterialAtlas>> {
         let key = AtlasKey { cache: source.cache_run.clone(), bundle: source.bundle.clone(),
             material: source.material.clone(), step, top };
         if let Some(atlas) = self.atlases.shift_remove(&key) {
-            self.atlases.insert(key, Rc::clone(&atlas));
+            self.atlases.insert(key, Arc::clone(&atlas));
             return Ok(atlas);
         }
-        let atlas = Rc::new(MaterialAtlas::bake_surface(
+        let atlas = Arc::new(MaterialAtlas::bake_surface(
             key.cache.clone(), key.bundle.clone(), key.material.clone(), step, top,
         )?);
         if self.atlases.len() == 2 {
             self.atlases.shift_remove_index(0);
         }
-        self.atlases.insert(key, Rc::clone(&atlas));
+        self.atlases.insert(key, Arc::clone(&atlas));
         Ok(atlas)
     }
 
-    fn mesh(&mut self, source: &Source) -> Result<Rc<MaterialMesh>> {
+    fn mesh(&mut self, source: &Source) -> Result<Arc<MaterialMesh>> {
         let key = (source.bundle.clone(), source.cache_run.join("mapping/faces.npz"));
         if let Some(mesh) = self.meshes.shift_remove(&key) {
-            self.meshes.insert(key, Rc::clone(&mesh));
+            self.meshes.insert(key, Arc::clone(&mesh));
             return Ok(mesh);
         }
-        let mesh = Rc::new(MaterialMesh::load(&key.0, &key.1)?);
+        let mesh = Arc::new(MaterialMesh::load(&key.0, &key.1)?);
         if self.meshes.len() == 2 {
             self.meshes.shift_remove_index(0);
         }
-        self.meshes.insert(key, Rc::clone(&mesh));
+        self.meshes.insert(key, Arc::clone(&mesh));
         Ok(mesh)
     }
 }
@@ -478,7 +477,7 @@ impl Layer {
                 MaskStrokes::Authored(_) => unreachable!("stroke masks are sampled before baking"),
             });
             let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
-            let mut cache = scene.mask_cache.borrow_mut();
+            let mut cache = scene.mask_cache.lock().expect("mask cache poisoned");
             let atlas = &scene.atlas;
             let mesh = scene.mesh.as_deref();
             let angles = &scene.mask_angles;
@@ -899,7 +898,7 @@ impl Stack {
             Some(if let Some(resources) = preview.as_deref_mut() {
                 resources.mesh(&source)?
             } else {
-                Rc::new(MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))?)
+                Arc::new(MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))?)
             })
         } else { None };
         let mut surfaces = MaskSurfaces::new(
@@ -912,7 +911,7 @@ impl Stack {
         let atlas = if let Some(resources) = preview {
             resources.atlas(&source, step, needs_top)?
         } else {
-            Rc::new(MaterialAtlas::bake_surface(
+            Arc::new(MaterialAtlas::bake_surface(
                 source.cache_run, source.bundle, source.material, step, needs_top,
             )?)
         };
@@ -995,7 +994,7 @@ impl Stack {
             mesh: primary_mesh,
             frames,
             mask_angles,
-            mask_cache: RefCell::default(),
+            mask_cache: Mutex::default(),
             references,
         })
     }
@@ -1355,63 +1354,104 @@ impl Stack {
             });
         }
         const TILE: usize = 32768;
-        let mut pixels = vec![[0; STRIDE]; side * side];
-        let mut working = vec![[0.0; 14]; TILE];
+        let total = side * side;
+        let mut pixels = vec![[0; STRIDE]; total];
         let needs_graph = self.graph.is_some()
             || self
                 .layers
                 .iter()
                 .flatten()
                 .any(|layer| layer.graph.is_some());
-        let mut graph_work = vec![[0.0; 14]; if needs_graph { TILE } else { 0 }];
-        let mut graph_source = (capture_graph && self.graph.is_some()).then(|| vec![[0; 14]; side * side]);
-        let mut written = vec![0; if surface.is_some() { side * side } else { 0 }];
-        let ids: Vec<_> = (0..TILE as isize).collect();
-        let mut texels = Vec::with_capacity(if needs_graph { TILE } else { 0 });
+        let mut graph_source = (capture_graph && self.graph.is_some()).then(|| vec![[0; 14]; total]);
+        let mut written = vec![0; if surface.is_some() { total } else { 0 }];
         let edge = (side - 1) as f64;
-        for (tile, out) in pixels.chunks_mut(TILE).enumerate() {
-            let start = tile * TILE;
-            let uv: Vec<_> = (start..start + out.len())
-                .map(|index| {
+        let tile_count = total.div_ceil(TILE);
+        let workers = if tile_count > 1 {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(tile_count).min(8))
+        } else {
+            1
+        };
+        let bake_band = |band_start: usize,
+                         out_band: &mut [[u8; STRIDE]],
+                         mut written_band: Option<&mut [u8]>,
+                         mut graph_band: Option<&mut [[u8; 14]]>|
+         -> Result<()> {
+            let mut working = vec![[0.0; 14]; TILE];
+            let mut graph_work = vec![[0.0; 14]; if needs_graph { TILE } else { 0 }];
+            let ids: Vec<_> = (0..TILE as isize).collect();
+            let mut texels = Vec::with_capacity(if needs_graph { TILE } else { 0 });
+            let mut uv = Vec::with_capacity(TILE);
+            for (local_tile, out) in out_band.chunks_mut(TILE).enumerate() {
+                let local_start = local_tile * TILE;
+                let start = band_start + local_start;
+                uv.clear();
+                uv.extend((start..start + out.len()).map(|index| {
                     [
                         (index % side) as f64 / edge,
                         1.0 - (index / side) as f64 / edge,
                     ]
-                })
-                .collect();
-            let result = &mut working[..out.len()];
-            let graph_work = &mut graph_work[..if needs_graph { out.len() } else { 0 }];
-            if needs_graph {
-                texels.clear();
-                texels.extend(start as i64..(start + out.len()) as i64);
-            }
-            self.tile(
-                &TileCoordinates {
-                    side,
-                    uv: &uv,
-                    ids: &ids[..out.len()],
-                    texels: &texels,
-                    surface,
-                    start,
-                    anchors: RefCell::default(),
-                },
-                result,
-                graph_work,
-                if written.is_empty() {
-                    &mut []
-                } else {
-                    &mut written[start..start + out.len()]
-                },
-            )?;
-            if let Some(graph) = &self.graph {
-                if let Some(source) = &mut graph_source {
-                    pack_bake_pixels(result, &mut source[start..start + out.len()], false);
+                }));
+                let result = &mut working[..out.len()];
+                let graph_work = &mut graph_work[..if needs_graph { out.len() } else { 0 }];
+                if needs_graph {
+                    texels.clear();
+                    texels.extend(start as i64..(start + out.len()) as i64);
                 }
-                graph.evaluate(result, &texels, side, None, surface.map(|scene| &scene.atlas.positions), graph_work)?;
-                pack_material_pixels(graph_work, out, true);
-            } else {
-                pack_material_pixels(result, out, true);
+                let tile_written: &mut [u8] = match written_band.as_deref_mut() {
+                    Some(slice) => &mut slice[local_start..local_start + out.len()],
+                    None => &mut [],
+                };
+                self.tile(
+                    &TileCoordinates {
+                        side,
+                        uv: &uv,
+                        ids: &ids[..out.len()],
+                        texels: &texels,
+                        surface,
+                        start,
+                        anchors: RefCell::default(),
+                    },
+                    result,
+                    graph_work,
+                    tile_written,
+                )?;
+                if let Some(graph) = &self.graph {
+                    if let Some(source) = graph_band.as_deref_mut() {
+                        pack_bake_pixels(result, &mut source[local_start..local_start + out.len()], false);
+                    }
+                    graph.evaluate(result, &texels, side, None, surface.map(|scene| &scene.atlas.positions), graph_work)?;
+                    pack_material_pixels(graph_work, out, true);
+                } else {
+                    pack_material_pixels(result, out, true);
+                }
             }
+            Ok(())
+        };
+        if workers <= 1 {
+            bake_band(0, &mut pixels, (!written.is_empty()).then_some(written.as_mut_slice()), graph_source.as_deref_mut())?;
+        } else {
+            let tiles_per = tile_count.div_ceil(workers);
+            let band_len = tiles_per * TILE;
+            let mut out_iter = pixels.chunks_mut(band_len);
+            let mut written_iter = (!written.is_empty()).then(|| written.chunks_mut(band_len));
+            let mut graph_iter = graph_source.as_deref_mut().map(|g| g.chunks_mut(band_len));
+            std::thread::scope(|scope| -> Result<()> {
+                let mut jobs = Vec::with_capacity(workers);
+                let mut band_start = 0;
+                for out_band in &mut out_iter {
+                    let len = out_band.len();
+                    let w_band = written_iter.as_mut().and_then(Iterator::next);
+                    let g_band = graph_iter.as_mut().and_then(Iterator::next);
+                    let start = band_start;
+                    band_start += len;
+                    let run = &bake_band;
+                    jobs.push(scope.spawn(move || run(start, out_band, w_band, g_band).map_err(|e| e.to_string())));
+                }
+                for job in jobs {
+                    job.join().map_err(|_| "材质烘焙工作线程异常退出")??;
+                }
+                Ok(())
+            })?;
         }
         Ok(BakePixels {
             maps: pixels,
@@ -1516,7 +1556,7 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
                 32 / step,
             );
         }
-        let atlas = Rc::try_unwrap(scene.atlas).map_err(|_| "烘焙的 UV 图集仍在使用")?;
+        let atlas = Arc::try_unwrap(scene.atlas).map_err(|_| "烘焙的 UV 图集仍在使用")?;
         let masks = atlas.into_masks(std::mem::take(&mut pixels.written), surface_scope);
         (side, pixels, masks)
     } else {

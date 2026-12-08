@@ -1,8 +1,10 @@
 import Module from 'manifold-3d';
+import {spawnSync} from 'node:child_process';
 import {Box3,Vector2,Vector3} from 'three';
 import {ExtendedTriangle} from 'three-mesh-bvh';
 import {polygonNormal,triangles} from './mesh-glb.mjs';
 import {chartFaces} from './mesh-operators.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 
 let kernel;
 export function combinePrimitives(parts){
@@ -26,7 +28,35 @@ export function combinePrimitives(parts){
   }
   return {faces,slots};
 }
-function checkIntersections(tris){
+function checkIntersectionsNative(tris){
+  const count=tris.length;
+  if(count<2)return true;
+  let exe;
+  try{exe=paintToolsExecutable();}catch{return false;}
+  const idsBytes=count*12,vertsBytes=count*72;
+  const buf=Buffer.allocUnsafe(4+idsBytes+vertsBytes);
+  buf.writeUInt32LE(count,0);
+  let ioff=4,voff=4+idsBytes;
+  for(let i=0;i<count;i++){
+    const {ids,points}=tris[i];
+    buf.writeUInt32LE(ids[0]>>>0,ioff);
+    buf.writeUInt32LE(ids[1]>>>0,ioff+4);
+    buf.writeUInt32LE(ids[2]>>>0,ioff+8);
+    ioff+=12;
+    const [a,b,c]=points;
+    buf.writeDoubleLE(a.x,voff);buf.writeDoubleLE(a.y,voff+8);buf.writeDoubleLE(a.z,voff+16);
+    buf.writeDoubleLE(b.x,voff+24);buf.writeDoubleLE(b.y,voff+32);buf.writeDoubleLE(b.z,voff+40);
+    buf.writeDoubleLE(c.x,voff+48);buf.writeDoubleLE(c.y,voff+56);buf.writeDoubleLE(c.z,voff+64);
+    voff+=72;
+  }
+  const run=spawnSync(exe,['mesh-intersect'],{input:buf,windowsHide:true,maxBuffer:1024*1024});
+  if(run.error||run.status!==0)return false;
+  const reply=run.stdout.toString('utf8').trim();
+  if(reply==='intersect')throw Error('实体包含自交或互相接触的独立表面');
+  return reply==='ok';
+}
+function checkIntersectionsFallback(raw){
+  const tris=raw.map(({ids,points})=>({ids,triangle:new ExtendedTriangle(...points),box:new Box3().setFromPoints(points)}));
   tris.sort((a,b)=>a.box.min.x-b.box.min.x);
   let comparisons=0;
   for(let i=0;i<tris.length;i++){
@@ -38,6 +68,9 @@ function checkIntersections(tris){
       if(a.triangle.intersectsTriangle(b.triangle))throw Error('实体包含自交或互相接触的独立表面');
     }
   }
+}
+function checkIntersections(tris){
+  if(!checkIntersectionsNative(tris))checkIntersectionsFallback(tris);
 }
 export async function subtractMesh(target,cutter,matrix,wallSlot=0){
   const lib=await (kernel??=Module().then(lib=>{lib.setup();return lib;}));
@@ -55,7 +88,7 @@ export async function subtractMesh(target,cutter,matrix,wallSlot=0){
       }
       for(const tri of triangles(face)){
         const points=tri.map(i=>face[i].p);
-        collision.push({triangle:new ExtendedTriangle(...points),box:new Box3().setFromPoints(points),ids:tri.map(i=>face[i].id)});
+        collision.push({points,ids:tri.map(i=>face[i].id)});
         if(transform&&transform.determinant()<0)tri.reverse();
         indices.push(...tri.map(i=>i+start));
         faceIDs.push(faceID);

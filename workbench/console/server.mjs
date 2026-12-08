@@ -2,7 +2,7 @@ import {editRegisteredParts} from './cli-part-edit.mjs';
 import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {importModelProject,updateProjectGlb} from './model-registration.mjs';
-import {editProjectMesh} from './mesh-edit.mjs';
+import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
@@ -642,7 +642,7 @@ async function shutdown(code=0){
   if(stopping)return;
   stopping=true;
   server.close();meshMapQueue.close();meshMapShutdown.abort();
-  stopLivePaint();stopViewport();stopModelGeometry();
+  stopLivePaint();stopViewport();stopModelGeometry();stopMeshWorker();
   try{await stop();}
   catch(error){console.error('无法清理工作台后台任务',error);code=1;}
   finally{await releaseProfile();process.exit(code);}

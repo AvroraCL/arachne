@@ -97,8 +97,8 @@ fn perlin3(point: [f32; 3]) -> f32 {
 }
 
 pub(crate) fn noise3(points: &[[f32; 3]], scale: &[f32], detail: f64, roughness: f64) -> Vec<f32> {
-    let mut values = Vec::with_capacity(points.len());
-    fbm(points, scale, detail, roughness, perlin3, |v| values.push(v));
+    let mut values = vec![0.0_f32; points.len()];
+    fbm_slice(points, scale, detail, roughness, perlin3, &mut values, |slot, v| *slot = v);
     values
 }
 
@@ -114,12 +114,10 @@ pub unsafe extern "C" fn arachne_material_noise_v1(
     let (uv, scale, output) = unsafe {
         (from_raw_parts(uv, count), from_raw_parts(scale, scale_count), from_raw_parts_mut(output, count))
     };
-    let mut output = output.iter_mut();
-    fbm(uv, scale, detail, roughness, perlin, |v| { output.next().unwrap().write(v); });
+    fbm_slice(uv, scale, detail, roughness, perlin, output, |slot, v| { slot.write(v); });
 }
 
-fn fbm<const N: usize>(points: &[[f32; N]], scale: &[f32], detail: f64, roughness: f64,
-    perlin: impl Fn([f32; N]) -> f32, mut output: impl FnMut(f32)) {
+fn fbm_params(detail: f64, roughness: f64) -> ([f32; 15], usize, f32, Option<(f32, f32, f32)>) {
     // Store octave gains in their original sample precision. Their sum and
     // the fractional octave's normalization are computed in f64 as before.
     let mut amplitudes = [0.0_f32; 15];
@@ -136,11 +134,20 @@ fn fbm<const N: usize>(points: &[[f32; N]], scale: &[f32], detail: f64, roughnes
         let next = gain * roughness;
         (next as f32, (0.5 / (weight + next)) as f32, fraction as f32)
     });
-    for (i, point) in points.iter().enumerate() {
-        let scale = scale[if scale.len() == 1 { 0 } else { i }];
+    (amplitudes, whole, normalize, fractional)
+}
+
+fn fbm_chunk<const N: usize, O>(
+    points: &[[f32; N]], scale: &[f32], offset: usize,
+    amplitudes: &[f32], normalize: f32, fractional: Option<(f32, f32, f32)>,
+    perlin: impl Fn([f32; N]) -> f32, output: &mut [O], write: impl Fn(&mut O, f32),
+) {
+    let single_scale = scale.len() == 1;
+    for (i, (point, slot)) in points.iter().zip(output.iter_mut()).enumerate() {
+        let scale = scale[if single_scale { 0 } else { offset + i }];
         let mut coords = point.map(|axis| axis * scale);
         let mut total = perlin(coords);
-        for &amplitude in &amplitudes[..whole] {
+        for &amplitude in amplitudes {
             coords = coords.map(|value| value * 2.0);
             total += perlin(coords) * amplitude;
         }
@@ -149,6 +156,37 @@ fn fbm<const N: usize>(points: &[[f32; N]], scale: &[f32], detail: f64, roughnes
             let high = 0.5 + (total + perlin(coords.map(|value| value * 2.0)) * amplitude) * normalization;
             value += fraction * (high - value);
         }
-        output(value);
+        write(slot, value);
     }
+}
+
+fn fbm_slice<const N: usize, O: Send>(
+    points: &[[f32; N]], scale: &[f32], detail: f64, roughness: f64,
+    perlin: impl Fn([f32; N]) -> f32 + Sync, output: &mut [O], write: impl Fn(&mut O, f32) + Sync,
+) {
+    let (amplitudes, whole, normalize, fractional) = fbm_params(detail, roughness);
+    let octaves = &amplitudes[..whole];
+    let bands = (points.len() / 16384).min(8);
+    let workers = if bands > 1 {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(bands))
+    } else {
+        1
+    };
+    if workers <= 1 {
+        fbm_chunk(points, scale, 0, octaves, normalize, fractional, perlin, output, write);
+        return;
+    }
+    let chunk = points.len().div_ceil(workers);
+    let perlin = &perlin;
+    let write = &write;
+    std::thread::scope(|scope| {
+        let mut offset = 0;
+        for (pts, out) in points.chunks(chunk).zip(output.chunks_mut(chunk)) {
+            let start = offset;
+            offset += pts.len();
+            scope.spawn(move || {
+                fbm_chunk(pts, scale, start, octaves, normalize, fractional, perlin, out, write);
+            });
+        }
+    });
 }

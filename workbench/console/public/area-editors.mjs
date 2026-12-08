@@ -153,6 +153,10 @@ export function registerAreaEditors(registry,bridge){
     const selectionInfo=el('span','model-selection-readout');
     const modelTools=createModelToolbar(activateTool,operation=>{
       boxOperation=operation;syncToolUI();view.querySelector('canvas')?.focus({preventScroll:true});onChange();
+    },type=>{
+      if(!inModeling()||mode!=='edit'||bridge.busy()||modeler.isDragging())return;
+      const op=modeler.meshOperation(type);
+      if(op)void openMesh(op).catch(ctx.error);
     });
     stage.append(modelTools.rail,selectionInfo);
     function syncToolUI(){
@@ -171,7 +175,10 @@ export function registerAreaEditors(registry,bridge){
         const name=modelState.sceneItems.find(o=>o.id===modelState.activeId)?.label;
         selectionInfo.textContent='('+modelState.selectedIds.length+') 场景集合'+(name?' | '+(project.document?.paint.objectNames?.[name]||name):'');
       }
-      modelTools.sync(viewportTool,boxOperation,ready&&!modelState?.dragging);
+      modelTools.sync(viewportTool,boxOperation,ready&&!modelState?.dragging,{
+        visible:modeling&&mode==='edit',
+        available:type=>!bridge.busy()&&!!modeler?.meshOperation?.(type)
+      });
       const toolWrap=tool?.closest('.custom-select');
       if(toolWrap){
         const inactive=modeling&&!isTransformTool(viewportTool);

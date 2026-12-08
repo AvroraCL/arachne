@@ -1818,21 +1818,37 @@ function renderDelivery(j,active,last){
 function deliveryLink(text,url){
   const node=link(text,url);node.target='_blank';return node;
 }
-const cliNotice=$('cli-material-notice'),cliText=cliNotice.querySelector('output'),cliLocate=cliNotice.querySelector('[data-locate]');
+const cliNotice=$('cli-material-notice'),cliText=cliNotice.querySelector('output'),cliLocate=cliNotice.querySelector('[data-locate]'),cliUndo=cliNotice.querySelector('[data-undo]');
 const workbenchStatus=$('status');
 new MutationObserver(()=>{workbenchStatus.title=workbenchStatus.textContent;})
   .observe(workbenchStatus,{childList:true,characterData:true,subtree:true});
-let cliEvents=null,cliReceipt=null,observedReceipt=null;
+let cliEvents=null,cliReceipt=null,observedReceipt=null,cliFlashTimer=null;
+function flashCliLayer(layerId){
+  if(!layerId)return;
+  clearTimeout(cliFlashTimer);
+  const selector=`[data-layer-id="${CSS.escape(layerId)}"],[data-material-layer-id="${CSS.escape(layerId)}"]`;
+  const rows=[...document.querySelectorAll(selector)];
+  for(const row of rows){
+    row.removeAttribute('data-cli-flash');
+    void row.offsetWidth;
+    row.setAttribute('data-cli-flash','');
+    row.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  if(rows.length)cliFlashTimer=setTimeout(()=>{for(const row of rows)row.removeAttribute('data-cli-flash');},2400);
+}
 function clearCliReceipt(){
   cliReceipt=observedReceipt=null;cliNotice.hidden=true;cliNotice.querySelector('details').open=false;
 }
 function syncCliReceipt(){
   if(!cliReceipt)return;
   if(doc.id!==cliReceipt.project||doc.revision>cliReceipt.revision){clearCliReceipt();return;}
-  cliLocate.disabled=doc.revision!==cliReceipt.revision;
-  if(cliLocate.disabled||observedReceipt===cliReceipt)return;
+  const ready=doc.revision===cliReceipt.revision;
+  cliLocate.disabled=!ready;
+  if(cliUndo)cliUndo.disabled=!ready||busy;
+  if(!ready||observedReceipt===cliReceipt)return;
   const receipt=observedReceipt=cliReceipt;
   showCliChange(receipt,'正在更新材质视口');
+  flashCliLayer(receipt.layerId);
   areaSystem?.observeMaterialFrame(receipt,phase=>{
     if(cliReceipt===receipt)showCliChange(receipt,phase);
   });
@@ -1859,6 +1875,11 @@ cliLocate.onclick=()=>{
   if(busy||hasActiveEdits()||!areaSystem?.revealMaterialLayer(cliReceipt.slot,cliReceipt.layerId)){
     $('status').textContent='暂时无法定位图层，请先结束当前编辑';return;
   }
+  requestAnimationFrame(()=>flashCliLayer(cliReceipt?.layerId));
+};
+if(cliUndo)cliUndo.onclick=()=>{
+  if(!cliReceipt||doc.revision!==cliReceipt.revision||busy||hasActiveEdits())return;
+  $('undo')?.click();
 };
 window.addEventListener('pagehide',()=>cliEvents?.close());
 window.addEventListener('pageshow',event=>{if(event.persisted&&doc)watchCliEdits();});

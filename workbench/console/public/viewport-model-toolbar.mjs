@@ -6,12 +6,19 @@ const tools=[
   ['translate','移动工具','move'],['rotate','旋转工具','rotate'],['scale','缩放工具','scale'],
   ['annotate','视口标注','pen'],['measure','测量距离','ruler'],
 ];
+const editMeshTools=[
+  ['extrude','挤出区域 · E','extrude','请先选择面'],
+  ['inset','内插面 · I','inset','请先选择面'],
+  ['bevel','边倒角 · Ctrl+B','bevel','请先选择边'],
+  ['loop','环切并滑移 · Ctrl+R','loop','请先选择边'],
+  ['weld','按距离合并顶点','vertex','请先选择顶点'],
+];
 const operations=[
   ['replace','替换选择','boxReplace'],['extend','添加到选择','boxExtend'],
   ['subtract','从选择中减去','boxSubtract'],['toggle','切换框内选择','boxToggle'],
   ['intersect','与选择相交','boxIntersect']
 ];
-export function createModelToolbar(chooseTool,chooseOperation){
+export function createModelToolbar(chooseTool,chooseOperation,runMeshTool){
   function group(label,items,choose){
     const bar=document.createElement('div');
     bar.setAttribute('role','toolbar');bar.setAttribute('aria-label',label);
@@ -25,9 +32,33 @@ export function createModelToolbar(chooseTool,chooseOperation){
   }
   const rail=group('建模工具',tools,chooseTool),options=group('框选方式',operations,chooseOperation);
   rail.className='model-tool-rail';options.className='model-selection-options';
-  function sync(tool,operation,enabled){
-    for(const [bar,value] of [[rail,tool],[options,operation]])for(const button of bar.children){
-      button.disabled=!enabled;button.setAttribute('aria-pressed',String(button.dataset.value===value));
+  const editGroup=document.createElement('div');
+  editGroup.className='model-edit-tools';editGroup.hidden=true;
+  editGroup.setAttribute('role','group');editGroup.setAttribute('aria-label','编辑模式建模工具');
+  for(const [value,name,icon,hint] of editMeshTools){
+    const button=document.createElement('button');
+    button.type='button';button.dataset.meshTool=value;button.dataset.baseTitle=name;button.dataset.hint=hint;
+    button.title=name;button.setAttribute('aria-label',name);button.innerHTML=workspaceIcons[icon];
+    button.onclick=()=>runMeshTool?.(value);
+    editGroup.append(button);
+  }
+  rail.append(editGroup);
+  function sync(tool,operation,enabled,editState){
+    for(const button of rail.children){
+      if(button===editGroup)continue;
+      button.disabled=!enabled;button.setAttribute('aria-pressed',String(button.dataset.value===tool));
+    }
+    for(const button of options.children){
+      button.disabled=!enabled;button.setAttribute('aria-pressed',String(button.dataset.value===operation));
+    }
+    const showEdit=Boolean(editState?.visible);
+    editGroup.hidden=!showEdit;
+    if(showEdit){
+      for(const button of editGroup.children){
+        const canRun=enabled&&Boolean(editState.available?.(button.dataset.meshTool));
+        button.disabled=!canRun;
+        button.title=canRun?button.dataset.baseTitle:`${button.dataset.baseTitle}（${button.dataset.hint}）`;
+      }
     }
   }
   return {rail,options,sync};

@@ -98,29 +98,107 @@ pub extern "C" fn arachne_gaussian_box_v1(radius: f64, edge: &mut f64) -> usize 
     half
 }
 
+#[derive(Copy, Clone)]
+struct SharedPixels(*mut f32, usize);
+unsafe impl Send for SharedPixels {}
+unsafe impl Sync for SharedPixels {}
+
+impl BoxPass {
+    fn new(padding: usize, width: usize, edge: f64, scratch_size: usize, strip: usize) -> Self {
+        Self {
+            padding,
+            width,
+            edge: edge as f32,
+            divisor: width as f64 + 2.0 * edge,
+            samples: vec![0.0; scratch_size],
+            totals: vec![0.0; scratch_size + strip],
+        }
+    }
+}
+
 pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: usize, half: usize, edge: f64) {
     let padding = half + 1;
     let box_width = 2 * half + 1;
     let row_length = width * channels;
     let strip = (32 * channels).min(row_length);
     let scratch_size = ((height + 2 * padding) * strip).max((width + 2 * padding) * channels);
-    let mut pass = BoxPass {
-        padding,
-        width: box_width,
-        edge: edge as f32,
-        divisor: box_width as f64 + 2.0 * edge,
-        samples: vec![0.0; scratch_size],
-        totals: vec![0.0; scratch_size + strip],
+    let area = height.saturating_mul(width);
+    let bands = (area / (64 * 1024)).min(8);
+    let workers = if bands > 1 {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(bands))
+    } else {
+        1
     };
+    if workers <= 1 {
+        let mut pass = BoxPass::new(padding, box_width, edge, scratch_size, strip);
+        for _ in 0..3 {
+            if height > 1 {
+                for start in (0..row_length).step_by(strip) {
+                    pass.lines(pixels, start, row_length, height, strip.min(row_length - start));
+                }
+            }
+            if width > 1 {
+                for row in 0..height {
+                    pass.lines(pixels, row * row_length, channels, width, channels);
+                }
+            }
+        }
+        return;
+    }
+    let strip_count = row_length.div_ceil(strip);
+    let v_workers = workers.min(strip_count);
+    let h_workers = workers.min(height);
     for _ in 0..3 {
         if height > 1 {
-            for start in (0..row_length).step_by(strip) {
-                pass.lines(pixels, start, row_length, height, strip.min(row_length - start));
+            if v_workers <= 1 {
+                let mut pass = BoxPass::new(padding, box_width, edge, scratch_size, strip);
+                for start in (0..row_length).step_by(strip) {
+                    pass.lines(pixels, start, row_length, height, strip.min(row_length - start));
+                }
+            } else {
+                let strips_per = strip_count.div_ceil(v_workers);
+                let shared = SharedPixels(pixels.as_mut_ptr(), pixels.len());
+                std::thread::scope(|scope| {
+                    for worker in 0..v_workers {
+                        let first_strip = worker * strips_per;
+                        let last_strip = (first_strip + strips_per).min(strip_count);
+                        if first_strip >= last_strip {
+                            continue;
+                        }
+                        scope.spawn(move || {
+                            let shared = shared;
+                            let mut pass = BoxPass::new(padding, box_width, edge, (height + 2 * padding) * strip, strip);
+                            // SAFETY: Each worker operates strictly on disjoint column offsets
+                            // [first_strip * strip .. last_strip * strip) within every row.
+                            let buf = unsafe { std::slice::from_raw_parts_mut(shared.0, shared.1) };
+                            for s in first_strip..last_strip {
+                                let start = s * strip;
+                                pass.lines(buf, start, row_length, height, strip.min(row_length - start));
+                            }
+                        });
+                    }
+                });
             }
         }
         if width > 1 {
-            for row in 0..height {
-                pass.lines(pixels, row * row_length, channels, width, channels);
+            if h_workers <= 1 {
+                let mut pass = BoxPass::new(padding, box_width, edge, (width + 2 * padding) * channels, channels);
+                for row in 0..height {
+                    pass.lines(pixels, row * row_length, channels, width, channels);
+                }
+            } else {
+                let rows_per = height.div_ceil(h_workers);
+                std::thread::scope(|scope| {
+                    for band in pixels.chunks_mut(rows_per * row_length) {
+                        let band_rows = band.len() / row_length;
+                        scope.spawn(move || {
+                            let mut pass = BoxPass::new(padding, box_width, edge, (width + 2 * padding) * channels, channels);
+                            for row in 0..band_rows {
+                                pass.lines(band, row * row_length, channels, width, channels);
+                            }
+                        });
+                    }
+                });
             }
         }
     }

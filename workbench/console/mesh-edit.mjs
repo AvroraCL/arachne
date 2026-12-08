@@ -1,30 +1,105 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import readline from 'node:readline';
+import {spawn} from 'node:child_process';
 import {DATA} from './store.mjs';
 import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
 
-const run=promisify(execFile);
+const WORKER_SCRIPT=path.join(import.meta.dirname,'mesh-edit-worker.mjs');
+const WORKER_TIMEOUT=120000;
+let worker=null,nextId=1,queue=Promise.resolve();
+
+function startMeshWorker(){
+  if(worker)return worker;
+  const child=spawn(process.execPath,[WORKER_SCRIPT,'--persistent'],{
+    env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
+    stdio:['pipe','pipe','pipe'],
+    windowsHide:true
+  });
+  let current=null,stderr='';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-1200);});
+  const setActiveRef=active=>{
+    const method=active?'ref':'unref';
+    child[method]?.();child.stdin?.[method]?.();child.stdout?.[method]?.();child.stderr?.[method]?.();
+  };
+  setActiveRef(false);
+  const failAll=message=>{
+    if(worker?.child===child)worker=null;
+    setActiveRef(false);
+    if(current){
+      const pending=current;current=null;
+      clearTimeout(pending.timer);
+      pending.reject(Error(message||stderr.trim().slice(0,400)||'网格求值失败或超时'));
+    }
+  };
+  const lines=readline.createInterface({input:child.stdout,crlfDelay:Infinity});
+  lines.on('line',line=>{
+    if(!current)return;
+    let reply;
+    try{reply=JSON.parse(line);}catch{return;}
+    if(reply.id!==current.id)return;
+    const pending=current;current=null;
+    clearTimeout(pending.timer);
+    setActiveRef(false);
+    if(reply.ok)pending.resolve(reply.result);
+    else pending.reject(Error(reply.error||'网格求值失败'));
+  });
+  child.on('error',error=>failAll(error.message));
+  child.on('exit',()=>failAll());
+  worker={
+    child,
+    run(job){
+      return new Promise((resolve,reject)=>{
+        const id=nextId++;
+        const timer=setTimeout(()=>{
+          if(current?.id!==id)return;
+          child.kill();
+          failAll('网格求值失败或超时');
+        },WORKER_TIMEOUT);
+        current={id,resolve,reject,timer};
+        setActiveRef(true);
+        try{child.stdin.write(JSON.stringify({id,...job})+'\n');}
+        catch(error){failAll(error.message);}
+      });
+    },
+    stop(){
+      if(worker?.child===child)worker=null;
+      lines.close();
+      child.kill();
+    }
+  };
+  return worker;
+}
+
+export function stopMeshWorker(){
+  worker?.stop();
+}
+process.once('beforeExit',stopMeshWorker);
+process.once('exit',stopMeshWorker);
+
+function runMeshJob(job){
+  const task=queue.then(()=>startMeshWorker().run(job));
+  queue=task.catch(()=>{});
+  return task;
+}
+
 export async function editProjectMesh(doc,request){
   if(request.revision!==doc.revision)throw Object.assign(Error('工程修订已变化，请重新选择'),{status:409});
   if(doc.source?.format!=='glb'||doc.source.preservedSurface)throw Error('网格编辑需要原生 GLB 涂装工程');
   const {weldStart}=request;
   if(weldStart!=null&&(request.operation?.type!=='weld'||!Number.isSafeInteger(weldStart)||weldStart<0||
     (request.index==null?weldStart!==doc.revision:weldStart>=doc.revision)))throw Error('焊接会话与当前操作不一致');
-  const dir=await fs.mkdtemp(path.join(DATA,'.mesh-edit-'));
+  const needsDir=!request.history&&(!request.preview||!!doc.modeling?.steps?.length);
+  const dir=needsDir?await fs.mkdtemp(path.join(DATA,'.mesh-edit-')):null;
   try{
-    const signal=AbortSignal.timeout(120000);
+    const signal=AbortSignal.timeout(WORKER_TIMEOUT);
     const {file}=await registeredViewportModel(doc,{signal});
     const baked=doc.modeling?.steps?.length&&!request.history?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
-    const config=path.join(dir,'operation.json'),output=path.join(dir,'edited.glb');
-    await fs.writeFile(config,JSON.stringify(request));
-    const {stdout}=await run(process.execPath,[path.join(import.meta.dirname,'mesh-edit-worker.mjs'),file,config,output,...(baked?[baked]:[])],
-      {env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},windowsHide:true,timeout:120000,maxBuffer:64*1024*1024})
-      .catch(e=>{throw Error(e.stderr?.trim().slice(0,400)||'网格求值失败或超时');});
-    const result=JSON.parse(request.preview&&!request.history?await fs.readFile(output,'utf8'):stdout);
+    const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
+    const result=await runMeshJob({file,request,output,baked});
     if(request.preview){
       const layers=new Set();
       for(const {materialName} of result.parts){
@@ -39,5 +114,5 @@ export async function editProjectMesh(doc,request){
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
     const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart);
     return {...saved,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
-  }finally{await fs.rm(dir,{recursive:true,force:true});}
+  }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }
