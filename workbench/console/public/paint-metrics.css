@@ -83,7 +83,7 @@ body :is(input[type=number],output,.workspace-range-value){font-variant-numeric:
 :is(#properties,.editor-properties) label{gap:var(--paint-field-gap);margin:6px 0;min-height:var(--paint-control-height);font-size:var(--paint-font-ui)}
 :is(#properties,.editor-properties) :is(input:not([type=checkbox]),select,.custom-select-button){min-height:var(--paint-control-height);font-size:var(--paint-font-ui);padding:5px 8px}
 :is(#properties,.editor-properties) input[type=color]{height:var(--paint-control-height);padding:0}
-:is(#properties,.editor-properties) input[type=checkbox]{width:15px;height:15px;flex:none}
+:is(#properties,.editor-properties) input[type=checkbox]{width:14px;height:14px;flex:none}
 :is(#properties,.editor-properties) .bar{gap:8px;margin-top:12px}
 .property-material{margin:var(--paint-section-gap) 0;padding:4px 9px 8px}
 .property-material legend{font-size:var(--paint-font-ui);padding:0 6px}

@@ -55,3 +55,19 @@ test('SP-style material channel texture slots align left and keep map actions in
   assert.match(uiJs,/property-slot-clear/);
   assert.match(uiJs,/property-channel-uniform/);
 });
+
+test('layer mask thumbnails, folder badges, and checkboxes avoid chalky wireframes and odd-pixel scaling',async()=>{
+  const [chromeCss,metricsCss,iconsJs,uiJs]=await Promise.all([
+    readCss('paint-chrome.css'),
+    readCss('paint-metrics.css'),
+    fs.readFile(path.join(publicDir,'workspace-icons.mjs'),'utf8'),
+    fs.readFile(path.join(publicDir,'paint-ui.mjs'),'utf8')
+  ]);
+  assert.match(chromeCss,/#workspace #layers \.layer-mask canvas\{[^}]*border:0;[^}]*background:#141414/);
+  assert.doesNotMatch(chromeCss,/#workspace #layers \.layer-mask canvas\{[^}]*#ffffff18/);
+  assert.match(chromeCss,/#workspace #layers \.layer-thumb\.folder-thumb\{[^}]*linear-gradient/);
+  assert.match(iconsJs,/folderThumb:/);
+  assert.match(uiJs,/workspaceIcons\.folderThumb/);
+  assert.match(chromeCss,/center\/12px 12px no-repeat/);
+  assert.match(metricsCss,/input\[type=checkbox\]\{width:14px;height:14px;flex:none\}/);
+});

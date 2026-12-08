@@ -2134,7 +2134,7 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
     const thumbnail=element(l.kind==='decal'?'img':'span');
     thumbnail.className='layer-thumb';
     if(l.kind==='decal'){thumbnail.src=route()+'/assets/'+l.image;thumbnail.alt='';}
-    else if(folder){thumbnail.classList.add('folder-thumb');thumbnail.innerHTML=workspaceIcons.folder;}
+    else if(folder){thumbnail.classList.add('folder-thumb');thumbnail.toggleAttribute('data-open',open);thumbnail.innerHTML=workspaceIcons.folderThumb;}
     else if(l.kind==='paint'||l.materialId){const canvas=element('canvas');canvas.width=canvas.height=64;canvas.dataset.layerPreview='';canvas.setAttribute('aria-hidden','true');thumbnail.append(canvas);}
     else thumbnail.style.background=l.values.color;
     thumbBtn.append(thumbnail);
