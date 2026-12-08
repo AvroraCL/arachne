@@ -200,7 +200,8 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   };
   let busy=false;
 
-  const root=el('aside','vp-npanel');
+  const root=el('div','vp-npanel');
+  root.setAttribute('role','complementary');
   root.setAttribute('aria-label','3D 视口侧边栏');
 
   const pullBtn=el('button','vp-npanel-pull');
@@ -252,9 +253,9 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
 
   // ── TAB 1: 条目 (Item) ─────────────────────────────────────────────────
   const itemPane=tabPanels.get('item');
-  const targetBadge=el('div','vp-npanel-target-hint');
-  targetBadge.hidden=true;
-  itemPane.append(targetBadge);
+  const emptyCard=el('div','vp-npanel-empty-card','请在场景中选择物体、灯光或摄像机');
+  emptyCard.hidden=true;
+  itemPane.append(emptyCard);
 
   const transformCard=createCard('变换',true);
   itemPane.append(transformCard.card);
@@ -527,19 +528,14 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     };
 
     if(!t){
-      targetBadge.hidden=false;
-      targetBadge.textContent='未选择物体、灯光或摄像机';
-      posGroup.fields.forEach(f=>f.set(NaN,{isDisabled:true}));
-      rotGroup.fields.forEach(f=>f.set(NaN,{isDisabled:true}));
-      scaleGroup.fields.forEach(f=>f.set(NaN,{isDisabled:true}));
-      dimGroup.heading.hidden=dimGroup.grid.hidden=true;
-      rotOrderSelect.disabled=true;syncSelectMenu(rotOrderSelect);
+      emptyCard.hidden=false;
+      transformCard.card.hidden=true;
       lockSync('position',posGroup.lockBtns,true);
       lockSync('rotation',rotGroup.lockBtns,true);
       lockSync('scale',scaleGroup.lockBtns,true);
     }else if(t.kind==='object'){
-      targetBadge.hidden=false;
-      targetBadge.textContent='物体 · '+t.object.label;
+      emptyCard.hidden=true;
+      transformCard.card.hidden=false;
       const obj=t.object;
       posGroup.fields.forEach((f,i)=>f.set(obj.position[i],{isDisabled:busy||locks.position[i]}));
       rotGroup.fields.forEach((f,i)=>f.set(obj.rotation[i],{isDisabled:busy||locks.rotation[i]}));
@@ -552,9 +548,8 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
       lockSync('scale',scaleGroup.lockBtns,false);
     }else if(t.kind==='light'){
       const kind=resolvedLightKind(t.light);
-      const kindLabel={point:'点光',sun:'日光',spot:'聚光',area:'面光'}[kind]||'灯光';
-      targetBadge.hidden=false;
-      targetBadge.textContent=kindLabel+' · '+t.light.name;
+      emptyCard.hidden=true;
+      transformCard.card.hidden=false;
       const aimRot=lightAimRotation(t.light.position,rotationOrder);
       posGroup.fields.forEach((f,i)=>f.set(t.light.position[i],{isDisabled:busy||locks.position[i]}));
       rotGroup.fields.forEach((f,i)=>f.set(aimRot[i],{isDisabled:true}));
@@ -567,8 +562,8 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
       lockSync('rotation',rotGroup.lockBtns,true);
       lockSync('scale',scaleGroup.lockBtns,!canScale);
     }else if(t.kind==='camera'){
-      targetBadge.hidden=false;
-      targetBadge.textContent='摄像机 · '+t.name;
+      emptyCard.hidden=true;
+      transformCard.card.hidden=false;
       const pose=cameraBlenderPose(t.camera,rotationOrder);
       posGroup.fields.forEach((f,i)=>f.set(pose?pose.position[i]:NaN,{isDisabled:busy||locks.position[i]}));
       rotGroup.fields.forEach((f,i)=>f.set(pose?pose.rotation[i]:NaN,{isDisabled:true}));
