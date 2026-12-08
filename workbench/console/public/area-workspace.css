@@ -113,9 +113,10 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .editor-toolbar label{display:flex;align-items:center;gap:5px;font-size:13px}
 .editor-toolbar input[type=number]{width:72px}.editor-toolbar input[type=color]{width:30px;height:26px;padding:0}
 .editor-toolbar label>.workspace-range-field{flex:none;width:72px;min-width:72px;--paint-control-height:28px}
-.editor-scroll{flex:1;min-height:0;overflow:auto;padding:10px 12px}
+.editor-scroll{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;padding:10px 6px 10px 12px}
 .property-editor{display:flex;flex:1;min-width:0;min-height:0;background:#292929;color:var(--area-text);user-select:none}
-.property-editor-rail{display:flex;flex:none;flex-direction:column;align-items:center;gap:3px;width:38px;padding:7px 3px;overflow-y:auto;background:#242424;border-right:1px solid #191919;scrollbar-width:thin}
+.property-editor-rail{display:flex;flex:none;flex-direction:column;align-items:center;gap:3px;width:38px;padding:7px 3px;overflow-x:hidden;overflow-y:auto;background:#242424;border-right:1px solid #191919;scrollbar-width:none}
+.property-editor-rail::-webkit-scrollbar,.model-tool-options::-webkit-scrollbar,.model-tool-rail::-webkit-scrollbar,.editor-viewport-stage>.viewport-nav::-webkit-scrollbar,.area-content[data-legacy-canvas]>.tool-rail::-webkit-scrollbar{display:none}
 .property-editor-tab{position:relative;display:grid;place-items:center;width:30px;min-width:30px;min-height:30px;height:30px;padding:5px;border:0;border-radius:3px;background:transparent;color:#999}
 .property-editor-tab .chrome-icon{width:19px;height:19px}
 .property-editor-tab:hover{background:#383838;color:#ddd}
@@ -134,7 +135,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .property-editor-pin[aria-pressed=true]{background:#494949;color:#eee}
 .property-editor-pin:disabled{opacity:.3}
 .property-editor-search{display:flex;align-items:center}
-.property-editor-scroll{padding:0 7px 14px;overflow:auto}
+.property-editor-scroll{padding:0 2px 14px 7px;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
 .property-editor-panel[hidden],.property-editor-empty[hidden],.property-editor-footer[hidden],.render-settings-section[hidden],.render-settings-row[hidden]{display:none}
 .property-editor-panel [hidden]{display:none!important}
 .property-editor-empty{margin:8px 5px;color:#999;font-size:12px}
@@ -227,7 +228,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .area-content .shader-stage{background-color:#242424}
 .area-content>[data-panel]{display:flex!important;flex:1;min-width:0;min-height:0;border:0;background:var(--area-bg)}
 .area-content>[data-panel]>.dock-title{display:none}
-.area-content>[data-panel]>.dock-content{display:flex;flex:1;flex-direction:column;min-height:0;padding:8px;overflow:auto}
+.area-content>[data-panel]>.dock-content{display:flex;flex:1;flex-direction:column;min-height:0;padding:8px 3px 8px 8px;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
 .area-content>[data-panel=assets]>.dock-content{padding:0}
 .area-content .library-grid{gap:10px;padding:12px}
 .area-content .library-tile{width:108px;border:1px solid transparent;background:#2b2b2b;border-radius:4px}
@@ -362,7 +363,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .area-header .view-tools{gap:5px;min-height:0!important;padding:0!important;flex-wrap:nowrap!important}
 .area-content #surface-tools{min-height:36px!important;padding:3px 8px!important;gap:6px!important;background:#2b2b2b;border-bottom:1px solid #171717}
 .area-content #surface-tools>:is(span,label){padding:2px 4px}
-.area-content[data-legacy-canvas]>.tool-rail{grid-area:2/1/4/2;display:flex!important;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;width:44px;height:100%;min-height:0;padding:5px 3px;border:0;border-right:1px solid #171717;background:#292929;overflow-x:hidden;overflow-y:auto}
+.area-content[data-legacy-canvas]>.tool-rail{grid-area:2/1/4/2;display:flex!important;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;width:44px;height:100%;min-height:0;padding:5px 3px;border:0;border-right:1px solid #171717;background:#292929;overflow-x:hidden;overflow-y:auto;scrollbar-width:none}
 .area-content .tool-rail button{flex:none;width:32px!important;min-width:32px!important;min-height:32px;padding:5px}
 .area-content .tool-rail .tool-label{display:none}
 .area-content[data-legacy-canvas]>#uv-view{grid-area:2/2/3/3;position:relative;display:grid!important;place-items:center;min-width:0;min-height:0;width:100%;height:100%;overflow:hidden}

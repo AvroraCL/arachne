@@ -431,7 +431,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .custom-select-menu.outline-filter-menu{--select-menu-width:132px;--select-menu-align:right}
 #workspace .editor-scene-list{
   --outline-row:25px;--outline-eye:26px;--outline-step:16px;--outline-start:6px;--outline-line:#4b4b4b;
-  padding:0;gap:0;background:#282828;scrollbar-gutter:auto;
+  padding:0;gap:0;background:#282828;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;
 }
 #workspace .editor-scene-list:focus-visible{outline:1px solid var(--paint-focus,#8a8a8a);outline-offset:-1px}
 #workspace .editor-scene-list .editor-outline-root{
@@ -513,8 +513,46 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 #workspace .area-header .outline-filter-trigger .chrome-icon{width:14px;height:14px}
 #workspace .area-header .outline-filter-caret{width:10px;height:10px;opacity:.82}
+/* Reserve stable scrollbar gutters on vertical scrolling chrome so panels,
+   lists, popovers and dialogs never shift horizontally across overflow thresholds. */
+:is(
+  aside,
+  .dock-content,
+  #model-outliner ul,
+  #display-options,
+  .viewport-display-options,
+  .library-grid,
+  .history-states,
+  .shader-ramp-stops,
+  .outline-filter-popover,
+  .area-menu-content,
+  .area-toolbar-menu-content,
+  .scene-context-menu,
+  .custom-select-menu,
+  .paint-color-picker,
+  .settings-body>nav,
+  #settings-form,
+  #settings-results,
+  #delivery-dialog .delivery-content,
+  .paint-form-content,
+  #project-dialog .project-dialog-content,
+  .picker-results,
+  .workspace-layout-body,
+  .task-monitor-list,
+  .model-browser-side,
+  .model-browser-main,
+  .paint-render-body,
+  .document-selection-library-list
+){
+  overflow-x:hidden;
+  overflow-y:auto;
+  scrollbar-gutter:stable;
+  overscroll-behavior:contain;
+}
+.library-grid{padding:12px 5px 12px 12px}
+#settings-form{padding:22px 18px 28px 26px}
 .outline-filter-popover{
-  position:fixed;inset:auto;margin:0;width:220px;max-height:calc(100vh - 16px);overflow:auto;
+  position:fixed;inset:auto;margin:0;width:220px;max-height:calc(100vh - 16px);overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;
   padding:8px 10px 10px;border:1px solid #151515;border-radius:5px;
   background:#222222;color:#dcdcdc;box-shadow:0 6px 18px #0009;
   font-size:12px;line-height:1.35;

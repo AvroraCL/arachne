@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {test} from 'node:test';
+
+const publicDir=path.resolve(import.meta.dirname,'../public');
+const readCss=name=>fs.readFile(path.join(publicDir,name),'utf8');
+
+test('global scrollbar theme avoids disabling webkit custom scrollbars in Chromium',async()=>{
+  const theme=await readCss('workspace-theme.css');
+  assert.match(theme,/@supports\s+selector\(::-webkit-scrollbar\)/);
+  assert.match(theme,/@supports\s+not\s+selector\(::-webkit-scrollbar\)/);
+  assert.match(theme,/::-webkit-scrollbar-thumb\s*\{[^}]*background-clip:\s*content-box/);
+});
+
+test('vertical workspace panels and outliner reserve stable scrollbar gutters without layout shift',async()=>{
+  const [area,chrome,imageDocs]=await Promise.all([
+    readCss('area-workspace.css'),
+    readCss('paint-chrome.css'),
+    readCss('image-documents.css')
+  ]);
+  assert.match(area,/\.editor-scroll\{[^}]*scrollbar-gutter:stable/);
+  assert.match(area,/\.property-editor-scroll\{[^}]*scrollbar-gutter:stable/);
+  assert.match(area,/\.area-content>\[data-panel\]>\.dock-content\{[^}]*scrollbar-gutter:stable/);
+  assert.match(chrome,/#workspace \.editor-scene-list\{[^}]*scrollbar-gutter:stable/);
+  assert.doesNotMatch(chrome,/#workspace \.editor-scene-list\{[^}]*scrollbar-gutter:auto/);
+  assert.match(imageDocs,/\.domain-material-pane>\[data-panel\]>\.dock-content\{[^}]*scrollbar-gutter:stable/);
+  assert.match(imageDocs,/\.texture-set-body\{[^}]*scrollbar-gutter:stable/);
+  // Narrow icon rails should hide scrollbars cleanly instead of squeezing centered icons.
+  assert.match(area,/\.property-editor-rail\{[^}]*scrollbar-width:none/);
+  assert.match(imageDocs,/\.document-tool-list\{[^}]*scrollbar-width:none/);
+});
+
+test('slider edit inputs match their field height and override inspector input minimums',async()=>{
+  const [rangeCss,propsCss,responsiveCss]=await Promise.all([
+    readCss('workspace-range.css'),
+    readCss('paint-properties.css'),
+    readCss('paint-responsive.css')
+  ]);
+  assert.match(rangeCss,/workspace-range-editor\{[^}]*min-height:0!important/);
+  assert.match(rangeCss,/workspace-range-editor\{[^}]*height:100%!important/);
+  assert.match(propsCss,/\.property-channel \.workspace-range-field\{[^}]*--paint-control-height:26px/);
+  assert.match(responsiveCss,/\.property-channel \.workspace-range-field\{[^}]*--paint-control-height:25px/);
+});

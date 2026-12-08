@@ -160,8 +160,9 @@
 }
 .document-tool-list{
   min-height:0;overflow:hidden auto;overscroll-behavior-y:contain;scroll-padding-block:4px;
-  scrollbar-width:thin;scrollbar-color:#565656 transparent;
+  scrollbar-width:none;
 }
+.document-tool-list::-webkit-scrollbar{display:none}
 .document-tool-group{display:grid;justify-items:center;gap:1px;padding-block:3px}
 .document-tool-group+.document-tool-group::before{
   content:'';width:19px;height:1px;margin-block:0 3px;background:#ffffff1c;
@@ -281,7 +282,7 @@
 .document-color-actions .chrome-icon{width:14px;height:14px;stroke-width:1.65}
 .domain-material-pane{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;overflow:hidden}
 .domain-material-pane>[data-panel]{display:flex!important;flex:1;min-height:0;flex-direction:column;border:0;background:#242424}
-.domain-material-pane>[data-panel]>.dock-title{display:none}.domain-material-pane>[data-panel]>.dock-content{display:flex;flex:1;min-height:0;flex-direction:column;padding:6px;overflow:auto}
+.domain-material-pane>[data-panel]>.dock-title{display:none}.domain-material-pane>[data-panel]>.dock-content{display:flex;flex:1;min-height:0;flex-direction:column;padding:6px 2px 6px 6px;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
 .layer-stack-owner:not([hidden]){display:flex;align-items:baseline;gap:6px;flex:none;padding:4px 8px 2px;font-size:12px}
 .layer-stack-owner>span:first-child{flex:none;color:var(--paint-muted,#aaa)}
 .layer-stack-owner>span:last-child{min-width:0;overflow-wrap:anywhere}
@@ -584,7 +585,7 @@
   white-space:nowrap;color:var(--ui-secondary);font-size:var(--paint-font-caption);font-weight:400
 }
 .texture-set-editor [hidden]{display:none}
-.texture-set-body{display:grid;align-content:start;gap:5px;min-height:0;overflow:auto;padding:6px}
+.texture-set-body{display:grid;align-content:start;gap:5px;min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;padding:6px 2px 6px 6px}
 .texture-set-body label{
   display:grid;grid-template-columns:minmax(4em,35%) minmax(0,1fr);gap:6px;align-items:center;
   font-size:var(--paint-font-ui);color:var(--ui-secondary)

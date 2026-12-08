@@ -46,7 +46,7 @@
   }
   #workspace .property-inspector .property-color-control input[type=color]{width:23px;height:24px;min-height:24px}
   #workspace .property-inspector .property-color-value{font-size:12px;padding-inline:3px}
-  #workspace .property-inspector .property-channel .workspace-range-field{height:25px;min-height:25px}
+  #workspace .property-inspector .property-channel .workspace-range-field{--paint-control-height:25px;height:25px;min-height:25px}
 }
 
 /* Horizontal scrolling remains available by wheel, trackpad, middle drag and Tab. */
