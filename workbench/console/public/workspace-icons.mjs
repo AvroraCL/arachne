@@ -104,6 +104,8 @@ export const workspaceIcons = {
   marquee: svg('<rect x="3" y="3" width="14" height="14" stroke-dasharray="2 2"/>'),
   colorRange: svg('<circle cx="8" cy="7" r="3"/><circle cx="12" cy="7" r="3"/><circle cx="10" cy="11" r="3"/><path d="M4 16h12"/>'),
   wand: svg('<path d="m3 16 9-9 2 2-9 9zM10 9l2 2M15 2v3m-1.5-1.5h3M17 11v3m-1.5-1.5h3M7 3v3M5.5 4.5h3"/>'),
+  maskInvert: svg('<circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 0 0 14Z" fill="currentColor" stroke="none"/>'),
+  maskClear: svg('<rect x="3" y="3" width="14" height="14" rx="2"/><path d="m7 7 6 6m0-6-6 6"/>'),
   chain: svg('<path d="M8.3 12l3.4-4m-6 2.3-1.5 1.8a3 3 0 0 0 4.6 3.8l1.5-1.8m-.6-8.2 1.5-1.8a3 3 0 1 1 4.6 3.8l-1.5 1.8"/>'),
   chainOff: svg('<path d="m5.4 10.6-1.2 1.5a3 3 0 0 0 4.6 3.8l1.2-1.5m0-8.8 1.2-1.5a3 3 0 1 1 4.6 3.8l-1.2 1.5M3 4l14 12"/>'),
   marqueeAdd: svg('<rect x="2.5" y="2.5" width="10" height="10" rx=".4"/><rect x="7.5" y="7.5" width="10" height="10" rx=".4"/><path d="M13 12.5v4m-2-2h4"/>'),

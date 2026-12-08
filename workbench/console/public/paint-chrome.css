@@ -176,7 +176,82 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 #workspace .material-tree-icon,#workspace .material-tree-lock{display:flex;flex:none;color:#a8a8a8}
 #workspace .material-tree-lock{width:17px}
-#workspace #layers .layer-title,#workspace .editor-material-tree .material-tree-name{
+#workspace #layers .layer-row{align-items:center}
+#workspace #layers .layer-select{display:flex;align-items:center;gap:7px;padding:4px 5px}
+#workspace #layers .layer-meta{display:flex;flex-direction:column;min-width:0;flex:1;gap:2px}
+#workspace #layers .layer-head{display:flex;align-items:center;gap:4px;min-width:0}
+#workspace #layers .layer-head>small{flex:none;color:#999;font-size:10px}
+#workspace #layers .layer-title{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:12.5px;line-height:15px;text-align:start;
+}
+#workspace #layers .layer-submeta{
+  display:flex;align-items:center;gap:4px;min-width:0;
+  font-size:10px;line-height:12px;color:#9c9c9c;
+}
+#workspace #layers .layer-channel-pills{display:inline-flex;align-items:center;gap:2px;min-width:0;overflow:hidden}
+#workspace #layers .layer-channel-pill{
+  display:inline-grid;place-items:center;flex:none;min-width:14px;height:13px;padding:0 2.5px;
+  border-radius:2px;background:#ffffff12;color:#b8b8b8;font-size:9.5px;line-height:1;
+}
+#workspace #layers .layer-blend-tag{
+  margin-inline-start:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:#9a9a9a;font-variant-numeric:tabular-nums;
+}
+#workspace #layers .layer-thumb{width:26px;height:26px;border-radius:3px;border:1px solid #ffffff16;box-sizing:border-box}
+#workspace #layers .layer-thumb[data-active]{border-color:#7eb0ff;box-shadow:0 0 0 1px #7eb0ff;outline:none}
+#workspace #layers .layer-mask[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px #7eb0ff;border-radius:3px}
+#workspace #layers .layer-mask[data-mask-effects]::before{
+  content:'';position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;
+  background:#7eb0ff;box-shadow:0 0 0 1px #1d1d1d;pointer-events:none;
+}
+#workspace #layers .layer-row[data-active-layer] .layer-channel-pill{background:#ffffff1d;color:#e2ecf9}
+#workspace #layers .layer-row[data-active-layer] .layer-blend-tag{color:#c7d9f0}
+#workspace #layers .layer-effect-row{
+  display:grid;grid-template-columns:12px 22px minmax(0,1fr) 22px;align-items:center;gap:2px;
+  min-height:24px;padding:1px 4px 1px calc(16px + var(--layer-depth,0)*9px);
+  border-radius:2px;background:#ffffff04;
+}
+#workspace #layers .layer-effect-row:hover{background:var(--chrome-item-hover)}
+#workspace #layers .layer-effect-row[data-active-effect]{background:#2b4263;color:#fff}
+#workspace #layers .layer-effect-row[data-inherited-hidden]{opacity:.52}
+#workspace #layers .layer-effect-row:is([data-effect-disabled],[data-mask-disabled]) .layer-effect-select{opacity:.48}
+#workspace #layers .layer-effect-branch{position:relative;width:12px;height:22px;pointer-events:none}
+#workspace #layers .layer-effect-branch::before{content:'';position:absolute;left:5px;top:-3px;bottom:50%;border-left:1px solid #555}
+#workspace #layers .layer-effect-row:has(+.layer-effect-row) .layer-effect-branch::before{bottom:-3px}
+#workspace #layers .layer-effect-branch::after{content:'';position:absolute;left:5px;right:0;top:50%;border-top:1px solid #555}
+#workspace #layers .layer-effect-row>button{
+  min-height:22px;padding:0;border:0;border-radius:2px;background:transparent;color:inherit;
+}
+#workspace #layers .layer-effect-visibility,
+#workspace #layers .layer-effect-delete{display:grid;place-items:center;width:22px;height:22px;color:#9c9c9c}
+#workspace #layers .layer-effect-visibility .chrome-icon,
+#workspace #layers .layer-effect-delete .chrome-icon{width:13px;height:13px}
+#workspace #layers .layer-effect-visibility:hover:enabled,
+#workspace #layers .layer-effect-delete:hover:enabled{background:#ffffff14;color:#fff}
+#workspace #layers .layer-effect-delete{opacity:0}
+#workspace #layers .layer-effect-row:is(:hover,:focus-within,[data-active-effect]) .layer-effect-delete{opacity:.78}
+#workspace #layers .layer-effect-row .layer-effect-delete:disabled{opacity:.25}
+#workspace #layers .layer-effect-select{
+  display:flex;align-items:center;gap:5px;width:100%;min-width:0;padding:1px 4px;
+  font-size:12px;color:#d2d2d2;text-align:start;
+}
+#workspace #layers .layer-effect-row[data-active-effect] .layer-effect-select{color:#fff}
+#workspace #layers .layer-effect-icon{display:grid;place-items:center;flex:none;width:13px;height:13px;color:#8ab4ee}
+#workspace #layers .layer-effect-icon .chrome-icon{width:13px;height:13px}
+#workspace #layers .layer-effect-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#workspace #layers .layer-effect-meta{
+  margin-inline-start:auto;flex:none;font-size:10.5px;color:#8e8e8e;font-variant-numeric:tabular-nums;
+}
+#workspace #layers .layer-effect-row[data-active-effect] .layer-effect-meta{color:#c7d9f0}
+#drawing-layer-actions{justify-content:flex-start;gap:2px;padding:3px 6px}
+#add-layer-effect{order:1}
+#add-layer-mask{order:2}
+#fill{order:3}
+#paint-layer{order:4}
+#delete-material-layer{order:99;margin-inline-start:auto}
+#add-layer-effect[aria-expanded=true]{background:#4772b3;color:#fff}
+#workspace .editor-material-tree .material-tree-name{
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;overflow-wrap:anywhere;line-height:14px;text-align:start;white-space:normal
 }

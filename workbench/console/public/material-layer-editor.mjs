@@ -136,8 +136,8 @@ export function createMaterialLayerEditor(ctx,bridge){
     return true;
   }
   body.oncontextmenu=event=>{
-    const id=event.target.closest('[data-material-layer-id]')?.dataset.materialLayerId;
-    if(id)bridge.openMaterialLayerMenu?.(event,id,beginRename);
+    const id=event.target.closest('[data-material-layer-id]')?.dataset.materialLayerId||null;
+    bridge.openMaterialLayerMenu?.(event,id,beginRename);
   };
   body.onkeydown=event=>{
     if(event.key==='F2'&&!event.target.closest('input')&&(bridge.layerSelection?.().length??1)===1&&beginRename(project.layerId)){
