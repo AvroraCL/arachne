@@ -333,10 +333,6 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
 
   // ── TAB 1: 条目 (Item) ─────────────────────────────────────────────────
   const itemPane=tabPanels.get('item');
-  const emptyCard=el('div','vp-npanel-empty-card','请在场景中选择物体、灯光或摄像机');
-  emptyCard.hidden=true;
-  itemPane.append(emptyCard);
-
   const transformCard=createCard('变换',true);
   itemPane.append(transformCard.card);
 
@@ -585,20 +581,23 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     if(changed)onChange?.();
   }
 
-  function syncTabs(){
+  function syncTabs(hasItem=!!currentTarget()){
+    const itemBtn=tabButtons.get('item');
+    itemBtn.hidden=!hasItem;
+    const effectiveTab=!hasItem&&activeTab==='item'?'tool':activeTab;
     for(const [key,btn] of tabButtons){
-      const selected=open&&activeTab===key;
+      const selected=open&&effectiveTab===key&&!btn.hidden;
       btn.setAttribute('aria-selected',String(selected));
       tabPanels.get(key).hidden=!selected;
     }
   }
 
   function sync(){
-    syncTabs();
+    const t=currentTarget();
+    syncTabs(!!t);
     if(!open)return;
 
     // 1. Sync Item tab
-    const t=currentTarget();
     const lockSync=(groupKey,btns,disableAll)=>{
       btns.forEach((btn,i)=>{
         const locked=locks[groupKey][i];
@@ -609,13 +608,8 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     };
 
     if(!t){
-      emptyCard.hidden=false;
       transformCard.card.hidden=true;
-      lockSync('position',posGroup.lockBtns,true);
-      lockSync('rotation',rotGroup.lockBtns,true);
-      lockSync('scale',scaleGroup.lockBtns,true);
     }else if(t.kind==='object'){
-      emptyCard.hidden=true;
       transformCard.card.hidden=false;
       const obj=t.object;
       posGroup.fields.forEach((f,i)=>f.set(obj.position[i],{isDisabled:busy||locks.position[i]}));
@@ -629,7 +623,6 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
       lockSync('scale',scaleGroup.lockBtns,false);
     }else if(t.kind==='light'){
       const kind=resolvedLightKind(t.light);
-      emptyCard.hidden=true;
       transformCard.card.hidden=false;
       const aimRot=lightAimRotation(t.light.position,rotationOrder);
       posGroup.fields.forEach((f,i)=>f.set(t.light.position[i],{isDisabled:busy||locks.position[i]}));
@@ -643,7 +636,6 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
       lockSync('rotation',rotGroup.lockBtns,true);
       lockSync('scale',scaleGroup.lockBtns,!canScale);
     }else if(t.kind==='camera'){
-      emptyCard.hidden=true;
       transformCard.card.hidden=false;
       const pose=cameraBlenderPose(t.camera,rotationOrder);
       posGroup.fields.forEach((f,i)=>f.set(pose?pose.position[i]:NaN,{isDisabled:busy||locks.position[i]}));
