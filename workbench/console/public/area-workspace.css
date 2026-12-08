@@ -251,7 +251,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .area-header .layer-heading .custom-select{flex:none;min-width:max-content}
 .area-header #add-folder{width:27px;min-width:27px;padding:4px}
 .modular-workspace #layers{gap:2px;margin:5px 0}
-.modular-workspace #layers:empty::after{content:'暂无材质图层，右键空白处或点击下方按钮新建';display:block;padding:18px 10px;color:#7a7a7a;font-size:12px;text-align:center}
+.modular-workspace #layers:empty::after{content:'暂无材质图层，右键空白处或点击上方工具栏新建';display:block;padding:18px 10px;color:#7a7a7a;font-size:12px;text-align:center}
 .modular-workspace #layer-search-empty:not([hidden])+#layers:empty::after{display:none}
 .modular-workspace #layers .layer-row{min-height:36px;grid-template-columns:24px minmax(0,1fr) 22px 32px;gap:3px}
 .modular-workspace #layers .layer-row[data-folder]{grid-template-columns:24px 17px minmax(0,1fr) 22px 32px;column-gap:2px}

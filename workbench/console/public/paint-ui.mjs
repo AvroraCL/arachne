@@ -1372,7 +1372,39 @@ async function selectMaskTarget(item,{altKey=false,mode='mask',maskBase=undefine
   if(!areaSystem&&workArea==='drawing')$('uv-view').focus({preventScroll:true});
   return true;
 }
-$('add-layer-mask').onclick=event=>void selectMaskTarget(layer(),{maskBase:event.altKey?0:undefined});
+const materialMaskMenu=createContextActions('蒙版操作',error=>void run(()=>{throw error;}));
+materialMaskMenu.bindTrigger($('add-layer-mask'));
+$('add-layer-mask').onclick=event=>{
+  const item=selection.size===1?layer():null;
+  if(!doc||!item||busy||lockOwner(item)||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return;
+  if(event.altKey){void selectMaskTarget(item,{maskBase:0});return;}
+  const origin={id:doc.id,revision:doc.revision};
+  const guard=action=>()=>{if(doc?.id!==origin.id||doc.revision!==origin.revision||busy)throw Error('工程已更新，请重新打开蒙版菜单');return action();};
+  const edit=(label,icon,action,enabled=true)=>({label,icon,enabled,run:guard(()=>run(action))});
+  const act=(label,icon,action,enabled=true)=>({label,icon,enabled,run:guard(action)});
+  const hasMask=hasLayerMask(item);
+  const addMaskWith=value=>async()=>{
+    if(await run(()=>command([{op:'update',id:item.id,patch:{maskEnabled:true,maskBase:value}}]))&&doc?.id===origin.id){
+      const current=doc.paint.layers.find(l=>l.id===item.id);
+      if(current)await selectMaskTarget(current);
+    }
+  };
+  const actions=hasMask?[
+    act('编辑蒙版','mask',()=>selectMaskTarget(item)),
+    act('反相蒙版','maskInvert',()=>invertLayerMask(item,origin)),
+    act('清空为黑色蒙版','maskClear',()=>clearLayerMask(item,0)),
+    act('清空为白色蒙版','maskClear',()=>clearLayerMask(item,1)),
+    edit(item.maskEnabled===false?'启用蒙版':'停用蒙版','mask',()=>command([{op:'update',id:item.id,patch:{maskEnabled:item.maskEnabled===false}}])),
+    null,
+    edit('删除蒙版','trash',()=>command([{op:'removeMask',id:item.id}]))
+  ]:[
+    act('添加黑色蒙版','mask',addMaskWith(0)),
+    act('添加白色蒙版','mask',addMaskWith(1)),
+    null,
+    {label:'添加蒙版生成器 / 效果',icon:'wand',enabled:(item.maskEffects?.length||0)<maskEffectLimit,children:maskEffectMenuItems(item,true,guard,origin)}
+  ];
+  materialMaskMenu.open(event,hasMask?'蒙版操作':'添加蒙版',actions,{anchor:$('add-layer-mask')});
+};
 async function addQuickMaskEffect(item,kind,origin){
   if(!item||lockOwner(item))return;
   const effects=item.maskEffects||[];
@@ -1425,10 +1457,32 @@ function deleteMaterialLayers(ids){
   if(!items.length||items.some(lockOwner))return;
   return run(()=>command(items.map(item=>({op:'remove',id:item.id}))));
 }
-$('delete-material-layer').onclick=()=>{
-  if(!doc||busy||!selection.size)return;
-  void deleteMaterialLayers([...selection]);
-};
+function deleteCurrentMaterialTarget(){
+  if(!doc||busy||!selection.size||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return;
+  const active=selection.size===1?layer():null;
+  if(active&&!lockOwner(active)&&paintTarget==='mask'){
+    if(activeMaskEffect?.layerId===active.id){
+      const effects=active.maskEffects||[];
+      const idx=effects.findIndex((effect,i)=>(effect.id||'legacy-'+i)===activeMaskEffect.effectId);
+      if(idx>=0){
+        activeMaskEffect=null;
+        return run(()=>command([{op:'update',id:active.id,patch:{maskEffects:effects.filter((_,i)=>i!==idx)}}]));
+      }
+    }
+    if(hasLayerMask(active)){
+      activeMaskEffect=null;
+      return run(()=>command([{op:'removeMask',id:active.id}]));
+    }
+  }
+  return deleteMaterialLayers([...selection]);
+}
+$('delete-material-layer').onclick=()=>{void deleteCurrentMaterialTarget();};
+$('layers').addEventListener('keydown',event=>{
+  if(event.key!=='Delete'&&event.key!=='Backspace')return;
+  if(event.target.closest('input,select,textarea'))return;
+  event.preventDefault();
+  void deleteCurrentMaterialTarget();
+});
 function clearLayerIsolation(){
   if(!isolatedLayerId)return;
   isolatedLayerId=null;
@@ -1561,12 +1615,140 @@ function renderLayers(){
   syncLayerSelection();
   replacementFocus?.focus({preventScroll:true});
 }
+function createInlineBlendSelect({value,choices,title,ariaLabel,disabled,onChange}){
+  const select=element('select');
+  select.className='layer-inline-blend';
+  select.setAttribute('aria-label',ariaLabel);
+  select.title=title;
+  for(const [key,label] of choices)select.append(new Option(label,key));
+  select.value=value;
+  select.disabled=disabled;
+  const stop=event=>event.stopPropagation();
+  select.addEventListener('pointerdown',stop);
+  select.addEventListener('click',stop);
+  select.addEventListener('dblclick',stop);
+  select.onchange=event=>{
+    event.stopPropagation();
+    if(!disabled&&!busy)void onChange(select.value);
+  };
+  select.addEventListener('wheel',event=>{
+    if(disabled||busy||document.activeElement!==select)return;
+    event.preventDefault();event.stopPropagation();
+    const next=Math.max(0,Math.min(select.options.length-1,select.selectedIndex+(event.deltaY>0?1:-1)));
+    if(next!==select.selectedIndex){select.selectedIndex=next;void onChange(select.value);}
+  },{passive:false});
+  return select;
+}
+function createInlineOpacityScrub({value,title,ariaLabel,disabled,onDraft,onCommit}){
+  const initialPct=Math.round(Math.max(0,Math.min(1,value??1))*100);
+  const control=element('div');
+  control.className='layer-inline-opacity';
+  control.tabIndex=disabled?-1:0;
+  control.setAttribute('role','slider');
+  control.setAttribute('aria-label',ariaLabel);
+  control.setAttribute('aria-valuemin','0');
+  control.setAttribute('aria-valuemax','100');
+  control.setAttribute('aria-valuenow',String(initialPct));
+  control.title=title+(disabled?'':' · 左右拖动调节 · 单击输入');
+  control.toggleAttribute('data-disabled',disabled);
+  control.style.setProperty('--opacity-pct',initialPct+'%');
+  const label=element('span',String(initialPct));
+  label.className='layer-opacity-value';
+  control.append(label);
+  let editing=false;
+  const setDisplay=pct=>{
+    control.style.setProperty('--opacity-pct',pct+'%');
+    control.setAttribute('aria-valuenow',String(pct));
+    label.textContent=String(pct);
+  };
+  function openInput(){
+    if(editing||disabled||busy)return;
+    editing=true;
+    const input=element('input');
+    input.type='number';input.min='0';input.max='100';input.step='1';
+    input.value=String(initialPct);
+    input.className='layer-opacity-input';
+    input.setAttribute('aria-label',ariaLabel);
+    label.hidden=true;control.append(input);
+    const finish=save=>{
+      if(!editing)return;
+      editing=false;
+      const parsed=Math.round(Math.max(0,Math.min(100,input.valueAsNumber)));
+      input.remove();label.hidden=false;
+      if(save&&Number.isFinite(parsed)&&parsed!==initialPct){
+        setDisplay(parsed);
+        void onCommit(parsed/100);
+      }else setDisplay(initialPct);
+    };
+    input.onblur=()=>finish(true);
+    input.onkeydown=event=>{
+      event.stopPropagation();
+      if(event.key==='Enter'){event.preventDefault();finish(true);}
+      else if(event.key==='Escape'){event.preventDefault();finish(false);control.focus({preventScroll:true});}
+    };
+    input.onclick=event=>event.stopPropagation();
+    input.onpointerdown=event=>event.stopPropagation();
+    input.focus({preventScroll:true});
+    input.select();
+  }
+  control.addEventListener('pointerdown',event=>{
+    event.stopPropagation();
+    if(disabled||busy||editing||event.button!==0)return;
+    event.preventDefault();
+    const startX=event.clientX;
+    let moved=false,currentPct=initialPct;
+    control.setPointerCapture(event.pointerId);
+    const onMove=e=>{
+      const dx=e.clientX-startX;
+      if(!moved&&Math.abs(dx)<3)return;
+      moved=true;
+      control.dataset.scrubbing='';
+      const step=e.shiftKey?.25:1;
+      const next=Math.round(Math.max(0,Math.min(100,initialPct+dx*step)));
+      if(next!==currentPct){
+        currentPct=next;
+        setDisplay(currentPct);
+        onDraft?.(currentPct/100);
+      }
+    };
+    const cleanup=(commit)=>{
+      control.removeEventListener('pointermove',onMove);
+      control.removeEventListener('pointerup',onUp);
+      control.removeEventListener('pointercancel',onCancel);
+      delete control.dataset.scrubbing;
+      if(control.hasPointerCapture(event.pointerId))control.releasePointerCapture(event.pointerId);
+      if(!moved){
+        if(commit)openInput();
+        return;
+      }
+      onDraft?.(null);
+      if(commit&&currentPct!==initialPct)void onCommit(currentPct/100);
+      else setDisplay(initialPct);
+    };
+    const onUp=()=>cleanup(true);
+    const onCancel=()=>cleanup(false);
+    control.addEventListener('pointermove',onMove);
+    control.addEventListener('pointerup',onUp);
+    control.addEventListener('pointercancel',onCancel);
+  });
+  control.addEventListener('click',event=>event.stopPropagation());
+  control.addEventListener('dblclick',event=>{event.stopPropagation();openInput();});
+  control.addEventListener('keydown',event=>{
+    if(disabled||busy||editing)return;
+    if(event.key==='Enter'){event.preventDefault();openInput();return;}
+    const delta=event.key==='ArrowRight'||event.key==='ArrowUp'?(event.shiftKey?10:1):
+      event.key==='ArrowLeft'||event.key==='ArrowDown'?(event.shiftKey?-10:-1):0;
+    if(!delta)return;
+    event.preventDefault();event.stopPropagation();
+    const next=Math.max(0,Math.min(100,initialPct+delta));
+    if(next!==initialPct){setDisplay(next);void onCommit(next/100);}
+  });
+  return control;
+}
 function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,index){
   const effectId=effect.id||'legacy-'+index;
   const label=maskEffectLabels[effect.kind]||effect.kind;
   const mode=effect.blend||'replace';
-  const modeLabel=maskEffectBlendLabel(mode)||mode;
-  const pct=Math.round((effect.opacity??1)*100);
   const sub=element('div');
   sub.className='layer-effect-row';
   sub.dataset.effectLayerId=l.id;
@@ -1577,131 +1759,62 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
   sub.toggleAttribute('data-mask-disabled',l.maskEnabled===false);
   sub.toggleAttribute('data-inherited-hidden',!l.visible||!visible);
   const branch=element('span');branch.className='layer-effect-branch';branch.setAttribute('aria-hidden','true');
-  const toggle=localButton('',event=>{
-    event.stopPropagation();
-    if(owner||busy)return;
-    const next=(l.maskEffects||[]).map((item,i)=>i===index?{...item,enabled:!item.enabled}:item);
-    void run(()=>command([{op:'update',id:l.id,patch:{maskEffects:next}}]));
-  });
-  toggle.className='layer-effect-visibility';
-  toggle.innerHTML=effect.enabled?workspaceIcons.eye:workspaceIcons.hidden;
-  toggle.disabled=!!owner;
-  toggle.title=(effect.enabled?'停用 ':'启用 ')+label;
-  toggle.setAttribute('aria-label',toggle.title);
   const select=localButton('',()=>{
     if(busy||maskEditor.isOpen()||surfaceTools.isEditing())return;
     void focusMaskEffect(l,effectId);
   });
   select.className='layer-effect-select';
   select.setAttribute('aria-pressed','false');
-  select.title=label+' · '+modeLabel+' · '+pct+'% · 点击编辑参数';
+  const anchorSource=effect.kind==='anchor'?doc.paint.layers.find(item=>item.id===effect.source)?.name:null;
+  select.title=label+(anchorSource?' · '+anchorSource:'')+' · 点击编辑参数';
   const icon=element('span');icon.className='layer-effect-icon';icon.innerHTML=workspaceIcons[maskEffectIcon(effect.kind)]||'';
-  const name=element('span',label);name.className='layer-effect-name';
-  const metaText=effect.kind==='anchor'
-    ?(doc.paint.layers.find(item=>item.id===effect.source)?.name||modeLabel)
-    :(pct<100?modeLabel+' · '+pct+'%':modeLabel);
-  const meta=element('span',metaText);meta.className='layer-effect-meta';
-  select.append(icon,name,meta);
-  const del=localButton('',event=>{
+  const name=element('span',anchorSource?label+' · '+anchorSource:label);name.className='layer-effect-name';
+  select.append(icon,name);
+  const replaceEffect=patch=>({maskEffects:(l.maskEffects||[]).map((item,i)=>i===index?{...item,...patch}:item)});
+  const blendControl=createInlineBlendSelect({
+    value:mode,
+    choices:maskEffectBlends,
+    title:label+'混合模式',
+    ariaLabel:label+'混合模式',
+    disabled:!!owner,
+    onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({blend})}]))
+  });
+  const opacityControl=createInlineOpacityScrub({
+    value:effect.opacity??1,
+    title:label+'强度',
+    ariaLabel:label+'强度',
+    disabled:!!owner,
+    onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:replaceEffect({opacity})}),
+    onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({opacity})}]))
+  });
+  const toggle=localButton('',event=>{
     event.stopPropagation();
     if(owner||busy)return;
-    const next=(l.maskEffects||[]).filter((_,i)=>i!==index);
-    if(activeMaskEffect?.layerId===l.id&&activeMaskEffect?.effectId===effectId)activeMaskEffect=null;
-    void run(()=>command([{op:'update',id:l.id,patch:{maskEffects:next}}]));
+    void run(()=>command([{op:'update',id:l.id,patch:replaceEffect({enabled:!effect.enabled})}]));
   });
-  del.className='layer-effect-delete';
-  del.innerHTML=workspaceIcons.trash;
-  del.disabled=!!owner;
-  del.title='删除 '+label;
-  del.setAttribute('aria-label','删除 '+label);
-  sub.append(branch,toggle,select,del);
+  toggle.className='layer-effect-visibility';
+  toggle.innerHTML=effect.enabled?workspaceIcons.eye:workspaceIcons.hidden;
+  toggle.disabled=!!owner;
+  toggle.title=(effect.enabled?'停用 ':'启用 ')+label;
+  toggle.setAttribute('aria-label',toggle.title);
+  sub.append(branch,select,blendControl,opacityControl,toggle);
   return sub;
 }
 function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filtering){
-    const node=localButton('',event=>selectMaterialLayerById(l.id,event));
-    node.className='layer-select';
-    node.ondblclick=event=>{if(event.target.closest('.layer-title'))startLayerRename(l.id);};
     const folder=l.kind==='group';
     const inheritedLock=!!owner&&owner!==l;
-    const thumbnail=element(l.kind==='decal'?'img':'span');
-    thumbnail.className='layer-thumb';
-    if(l.kind==='decal'){thumbnail.src=route()+'/assets/'+l.image;thumbnail.alt='';}
-    else if(folder){thumbnail.classList.add('folder-thumb');thumbnail.innerHTML=workspaceIcons.folder;}
-    else if(l.kind==='paint'||l.materialId){const canvas=element('canvas');canvas.width=canvas.height=64;canvas.dataset.layerPreview='';canvas.setAttribute('aria-hidden','true');thumbnail.append(canvas);}
-    else thumbnail.style.background=l.values.color;
-    const meta=element('span');meta.className='layer-meta';
-    const head=element('span');head.className='layer-head';
-    const title=element('span',l.name);title.className='layer-title';title.title=l.name;
-    head.append(title);
-    if(!l.visible)head.append(element('small','隐藏'));
-    meta.append(head);
-    const submeta=element('span');submeta.className='layer-submeta';
-    if(folder){
-      const count=layerChildren(doc.paint.layers,l.id).length;
-      const folderPct=Math.round((l.opacity??1)*100);
-      const parts=[];
-      if(count)parts.push(count+' 项');
-      if(folderPct<100)parts.push(folderPct+'%');
-      if(parts.length)submeta.append(element('span',parts.join(' · ')));
-    }else if(channel){
-      const active=!!l.channels?.[channel];
-      const modeKey=layerChannelBlend(l,channel);
-      const modeName=channelBlendChoices(channel).find(([k])=>k===modeKey)?.[1]||modeKey;
-      const pct=Math.round((l.channelOpacity?.[channel]??1)*100);
-      const tag=element('span',active?modeName+' · '+pct+'%':'未启用');
-      tag.className='layer-blend-tag';
-      submeta.append(tag);
-    }else{
-      const activeChannels=paintChannels.filter(key=>l.channels?.[key]);
-      if(activeChannels.length){
-        const pills=element('span');pills.className='layer-channel-pills';
-        pills.title='已启用通道：'+activeChannels.map(key=>names[key]).join(' / ');
-        for(const key of activeChannels){
-          const pill=element('span',channelShortLabels[key]||key[0].toUpperCase());
-          pill.className='layer-channel-pill';
-          pill.dataset.channel=key;
-          pills.append(pill);
-        }
-        submeta.append(pills);
-      }
-      const modeKey=layerChannelBlend(l,'color');
-      const pct=Math.round((l.opacity??1)*100);
-      if(modeKey!=='normal'||pct<100){
-        const modeName=channelBlendChoices('color').find(([k])=>k===modeKey)?.[1]||modeKey;
-        const tag=element('span',modeKey!=='normal'?(pct<100?modeName+' · '+pct+'%':modeName):pct+'%');
-        tag.className='layer-blend-tag';
-        submeta.append(tag);
-      }
-    }
-    if(submeta.childElementCount)meta.append(submeta);
-    node.append(thumbnail,meta);
-    node.title=channel
-      ?(l.channels?.[channel]?names[channel]+' · '+Number(((l.channelOpacity?.[channel]??1)*100).toFixed(2))+'%':names[channel]+' · 未启用')
-      :'双击名称重命名 · ⌘ / Ctrl 多选 · Shift 连续选择';
+    const hasMask=hasLayerMask(l);
+    const channelInactive=!!channel&&!folder&&!l.channels?.[channel];
     const row=element('div');row.className='layer-row';row.dataset.layerId=l.id;
     row.toggleAttribute('data-folder',folder);
+    row.toggleAttribute('data-has-mask',hasMask);
     row.style.setProperty('--layer-depth',depth);
+    row.toggleAttribute('data-layer-hidden',!l.visible);
     row.toggleAttribute('data-inherited-hidden',l.visible&&!visible);
-    row.toggleAttribute('data-channel-inactive',!!channel&&!folder&&!l.channels?.[channel]);
+    row.toggleAttribute('data-channel-inactive',channelInactive);
     row.toggleAttribute('data-locked',!!owner);
-    const visibility=localButton('',event=>{
-      if(event.altKey){toggleLayerIsolation(l);return;}
-      clearLayerIsolation();
-      void run(()=>command([{op:'update',id:l.id,patch:{visible:!l.visible}}]));
-    });
-    visibility.className='layer-visibility';
-    visibility.innerHTML=l.visible?workspaceIcons.eye:workspaceIcons.hidden;
-    const visibilityLabel=(l.visible?'隐藏 ':'显示 ')+l.name;
-    visibility.title=visibilityLabel+' · Alt 点击独显';
-    visibility.setAttribute('aria-label',visibilityLabel);
-    const lock=localButton('',()=>void run(()=>command([{op:'update',id:l.id,patch:{locked:!l.locked}}])));
-    lock.className='layer-lock';
-    lock.innerHTML=owner?workspaceIcons.lock:workspaceIcons.unlock;
-    lock.title=inheritedLock?'由「'+owner.name+'」锁定':(l.locked?'解锁 ':'锁定 ')+l.name;
-    lock.setAttribute('aria-label',lock.title);
-    lock.disabled=inheritedLock;
-    row.append(visibility,node,lock);
-    node.draggable=!owner;
+
+    const thumbs=element('div');thumbs.className='layer-thumbs';
     if(folder){
       const collapsed=!open;
       const disclosure=localButton('',()=>{
@@ -1719,34 +1832,127 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
       disclosure.setAttribute('aria-label',(collapsed?'展开 ':'收起 ')+l.name);
       disclosure.setAttribute('aria-expanded',String(!collapsed));
       disclosure.disabled=filtering;
-      row.insertBefore(disclosure,node);
+      thumbs.append(disclosure);
     }
-    const hasMask=hasLayerMask(l);
-    row.toggleAttribute('data-has-mask',hasMask);
-    if(folder&&!hasMask){materialLayerDrag.bind(node,row,l.id,layerPlacementView);return row;}
-    const maskButton=localButton(hasMask?'':'＋',event=>{
-      if(busy||maskEditor.isOpen()||surfaceTools.isEditing())return;
-      if(hasMask&&event.shiftKey){
-        if(owner)return;
-        void run(()=>command([{op:'update',id:l.id,patch:{maskEnabled:l.maskEnabled===false}}]));
-        return;
-      }
-      void selectMaskTarget(l,{altKey:event.altKey});
-    });
-    const maskLabel=(hasMask?'绘制蒙版 · ':'添加蒙版 · ')+l.name;
-    maskButton.className='layer-mask';maskButton.title=hasMask?maskLabel+' · Option 单击查看 · Shift 单击启用或停用 · 拖动移动 · Option 拖动复制':maskLabel+' · Alt 点击添加黑色蒙版';
-    maskButton.draggable=hasMask;
-    maskButton.disabled=!!owner&&!hasMask;
-    maskButton.toggleAttribute('data-mask-disabled',l.maskEnabled===false);
-    maskButton.toggleAttribute('data-mask-effects',!!l.maskEffects?.length);
-    maskButton.setAttribute('aria-label',maskLabel);
+    const thumbBtn=localButton('',event=>selectMaterialLayerById(l.id,event));
+    thumbBtn.className='layer-thumb-btn';
+    thumbBtn.setAttribute('aria-label','选择图层内容 · '+l.name);
+    thumbBtn.title='编辑图层内容 · '+l.name;
+    const thumbnail=element(l.kind==='decal'?'img':'span');
+    thumbnail.className='layer-thumb';
+    if(l.kind==='decal'){thumbnail.src=route()+'/assets/'+l.image;thumbnail.alt='';}
+    else if(folder){thumbnail.classList.add('folder-thumb');thumbnail.innerHTML=workspaceIcons.folder;}
+    else if(l.kind==='paint'||l.materialId){const canvas=element('canvas');canvas.width=canvas.height=64;canvas.dataset.layerPreview='';canvas.setAttribute('aria-hidden','true');thumbnail.append(canvas);}
+    else thumbnail.style.background=l.values.color;
+    thumbBtn.append(thumbnail);
+    thumbs.append(thumbBtn);
+
+    let maskButton=null;
     if(hasMask){
+      maskButton=localButton('',event=>{
+        if(busy||maskEditor.isOpen()||surfaceTools.isEditing())return;
+        if(event.shiftKey){
+          if(owner)return;
+          void run(()=>command([{op:'update',id:l.id,patch:{maskEnabled:l.maskEnabled===false}}]));
+          return;
+        }
+        void selectMaskTarget(l,{altKey:event.altKey});
+      });
+      const maskLabel='绘制蒙版 · '+l.name;
+      maskButton.className='layer-mask';
+      maskButton.title=maskLabel+' · Alt 单击查看 · Shift 单击启停 · 拖动移动 · Alt 拖动复制';
+      maskButton.draggable=true;
+      maskButton.toggleAttribute('data-mask-disabled',l.maskEnabled===false);
+      maskButton.toggleAttribute('data-mask-effects',!!l.maskEffects?.length);
+      maskButton.setAttribute('aria-label',maskLabel);
       const image=element('canvas');image.width=image.height=64;image.setAttribute('aria-hidden','true');
-      maskButton.replaceChildren(image);
+      maskButton.append(image);
+      maskButton.setAttribute('aria-pressed',String(paintTarget==='mask'&&selected===l.id));
+      thumbs.append(maskButton);
     }
-    if(hasMask)maskButton.setAttribute('aria-pressed',String(paintTarget==='mask'&&selected===l.id));
-    row.append(maskButton);
-    materialLayerDrag.bind(node,row,l.id,{...layerPlacementView,mask:maskButton});
+
+    const node=localButton('',event=>selectMaterialLayerById(l.id,event));
+    node.className='layer-select';
+    node.ondblclick=event=>{if(event.target.closest('.layer-title'))startLayerRename(l.id);};
+    node.draggable=!owner;
+    const meta=element('span');meta.className='layer-meta';
+    const head=element('span');head.className='layer-head';
+    const title=element('span',l.name);title.className='layer-title';title.title=l.name;
+    head.append(title);
+    if(owner){
+      const lockBadge=element('span');lockBadge.className='layer-lock-badge';
+      lockBadge.innerHTML=workspaceIcons.lock;
+      lockBadge.title=inheritedLock?'由「'+owner.name+'」锁定':'图层已锁定（右键可解锁）';
+      head.append(lockBadge);
+    }
+    meta.append(head);
+    const submeta=element('span');submeta.className='layer-submeta';
+    if(folder){
+      const count=layerChildren(doc.paint.layers,l.id).length;
+      if(count)submeta.append(element('span',count+' 个图层'));
+    }else{
+      const activeChannels=paintChannels.filter(key=>l.channels?.[key]);
+      if(activeChannels.length){
+        const pills=element('span');pills.className='layer-channel-pills';
+        pills.title='已启用通道：'+activeChannels.map(key=>names[key]).join(' / ');
+        for(const key of activeChannels){
+          const pill=element('span',channelShortLabels[key]||key[0].toUpperCase());
+          pill.className='layer-channel-pill';
+          pill.dataset.channel=key;
+          if(channel&&channel===key)pill.dataset.activeChannel='';
+          pills.append(pill);
+        }
+        submeta.append(pills);
+      }
+    }
+    if(submeta.childElementCount)meta.append(submeta);
+    node.append(meta);
+    node.title=channel
+      ?(l.channels?.[channel]?names[channel]+' · '+Math.round((l.channelOpacity?.[channel]??1)*100)+'%':names[channel]+' · 未启用')
+      :'双击名称重命名 · 右键更多操作 · 拖动排序';
+
+    const blendChannel=channel||'color';
+    let blendControl;
+    if(folder){
+      blendControl=element('span','穿透');
+      blendControl.className='layer-inline-blend-spacer';
+      blendControl.title='文件夹穿透混合';
+    }else{
+      const modeKey=layerChannelBlend(l,blendChannel);
+      blendControl=createInlineBlendSelect({
+        value:modeKey,
+        choices:channelBlendChoices(blendChannel),
+        title:channelSpecs[blendChannel].name+'混合模式'+(channelInactive?' · 未启用':''),
+        ariaLabel:l.name+' · '+channelSpecs[blendChannel].name+'混合模式',
+        disabled:!!owner||channelInactive,
+        onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:channel&&channel!=='color'?{channelBlend:{...l.channelBlend,[channel]:blend}}:{blend}}]))
+      });
+    }
+
+    const opacityValue=channel&&!folder?(l.channelOpacity?.[channel]??1):(l.opacity??1);
+    const opacityPatch=opacity=>channel&&!folder?{channelOpacity:{...l.channelOpacity,[channel]:opacity}}:{opacity};
+    const opacityControl=createInlineOpacityScrub({
+      value:opacityValue,
+      title:(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度')+(channelInactive?' · 未启用':''),
+      ariaLabel:l.name+' · '+(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度'),
+      disabled:!!owner||channelInactive,
+      onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:opacityPatch(opacity)}),
+      onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:opacityPatch(opacity)}]))
+    });
+
+    const visibility=localButton('',event=>{
+      if(event.altKey){toggleLayerIsolation(l);return;}
+      clearLayerIsolation();
+      void run(()=>command([{op:'update',id:l.id,patch:{visible:!l.visible}}]));
+    });
+    visibility.className='layer-visibility';
+    visibility.innerHTML=l.visible?workspaceIcons.eye:workspaceIcons.hidden;
+    const visibilityLabel=(l.visible?'隐藏 ':'显示 ')+l.name;
+    visibility.title=visibilityLabel+' · Alt 点击独显';
+    visibility.setAttribute('aria-label',visibilityLabel);
+
+    row.append(thumbs,node,blendControl,opacityControl,visibility);
+    materialLayerDrag.bind(node,row,l.id,{...layerPlacementView,...(maskButton?{mask:maskButton}:{})});
     return row;
 }
 function isLayerUnder(layer,folder){
@@ -3573,10 +3779,16 @@ function renderCanvasChrome(){
   $('canvas-document-name').textContent=doc.name;
   $('canvas-document-channel').textContent=paintTarget==='mask'?'蒙版 · 8 位':$('channel').value==='color'?'颜色 · RGB / 8':(names[$('channel').value]||'写入诊断')+' · 8 位';
   const selectedItems=doc?doc.paint.layers.filter(item=>selection.has(item.id)):[];
-  const singleEditable=!!doc&&!busy&&selection.size===1&&!!layer()&&!lockOwner(layer())&&!uvSelection.isTransforming();
+  const activeItem=selection.size===1?layer():null;
+  const singleEditable=!!doc&&!busy&&!!activeItem&&!lockOwner(activeItem)&&!uvSelection.isTransforming();
   $('add-layer-mask').disabled=!singleEditable;
-  $('add-layer-effect').disabled=!singleEditable||(layer()?.maskEffects?.length||0)>=maskEffectLimit;
-  $('delete-material-layer').disabled=!doc||busy||!selectedItems.length||selectedItems.some(lockOwner)||uvSelection.isTransforming();
+  $('add-layer-effect').disabled=!singleEditable||(activeItem?.maskEffects?.length||0)>=maskEffectLimit;
+  const deleteBtn=$('delete-material-layer');
+  deleteBtn.disabled=!doc||busy||!selectedItems.length||selectedItems.some(lockOwner)||uvSelection.isTransforming();
+  const deleteHint=activeItem&&paintTarget==='mask'
+    ?(activeMaskEffect?.layerId===activeItem.id?'删除选中的蒙版效果 · Delete':hasLayerMask(activeItem)?'删除选中的蒙版 · Delete':'删除所选图层 · Delete')
+    :'删除所选图层 · Delete';
+  deleteBtn.title=deleteHint;deleteBtn.setAttribute('aria-label',deleteHint);
   renderPaintColors();
   const kind=$('uv-view').dataset.selectionTool;
   const mode=$('viewport').dataset.tool;
@@ -3774,7 +3986,7 @@ decorateWorkspaceButtons(document,{
   '#uv-transform-tool':'transform','#uv-text-tool':'text','#surface-orbit':'hand',
   '#uv-zoom-tool':'search',
   '#surface-paint':'brush','#surface-sample':'eyedropper','#surface-mask':'mask',
-  '#uv-eraser-tool':'eraser','#fill':'fillLayer','#paint-layer':'plus','#asset-view':'image',
+  '#uv-eraser-tool':'eraser','#fill':'fillLayer','#paint-layer':'brush','#asset-view':'image',
   '#add-layer-effect':'wand','#add-layer-mask':'mask','#delete-material-layer':'trash',
   '#uv-locate':'focus','#uv-pin-clear':'close','#toggle-layer-search':'search'
 });

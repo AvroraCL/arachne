@@ -19,7 +19,12 @@ export function setupPaintAreas(hooks){
   const rail=workspace.querySelector('.tool-rail'),viewTools=workspace.querySelector('.view-tools'),surfaceTools=$('surface-tools'),status=workspace.querySelector('.view-status');
   const uv=$('uv-view');
   for(const id of ['drawing-layer-settings','drawing-layer-actions','uv-add-image'])$(id).removeAttribute('data-drawing-only');
-  for(const id of ['fill','paint-layer'])$('drawing-layer-actions').append($(id));
+  const layerActions=$('drawing-layer-actions');
+  const channelControl=$('layer-channel').closest('.custom-select')||$('layer-channel');
+  layerActions.prepend(channelControl);
+  for(const id of ['paint-layer','fill','add-folder'])layerActions.append($(id));
+  chromeButton($('add-folder'),'folder','新建文件夹');
+  $('add-folder').title='新建文件夹 · ⌘G';
   $('apply-asset').textContent='应用到材质图层';
   for(const child of [...workspace.children])parking.append(child);workspace.append(parking);
   let applying=false,lastProject=null,preferredViewport=null,preferredCanvas=null,preferredLayers=null;
@@ -244,9 +249,6 @@ export function setupPaintAreas(hooks){
       properties:()=>({nodes:[panels.properties],kind:'properties'}),
       layers:ctx=>{
         const controls=panels.layers.querySelector('.layer-heading'),restore=leaseHeader(ctx,controls);
-        const addFolder=controls.querySelector('#add-folder');
-        chromeButton(addFolder,'folder','新建文件夹');
-        addFolder.title='新建文件夹 · ⌘G';
         return {nodes:[panels.layers],kind:'layers',placementView:hooks.layerPlacementView,
           ...hooks.mountLayerList(ctx.state),dispose:restore};
       },
