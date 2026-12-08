@@ -157,7 +157,7 @@
   overflow:hidden;overflow-wrap:anywhere;line-height:14px;text-align:start;white-space:normal
 }
 #workspace :is(.editor-material-tree .editor-layer-row[data-active-layer],#layers .layer-row[data-active-layer]){
-  box-shadow:inset 2px 0 var(--chrome-active-marker)
+  background:#355078
 }
 #workspace .editor-material-tree .editor-layer-row[data-folded-selection] .material-tree-icon{color:#eee}
 #workspace .editor-material-tree .editor-layer-row[data-inherited-hidden] .material-tree-name{color:#999}
@@ -328,7 +328,7 @@
   #workspace .library-tile{width:100%}
 }
 #workspace :is(.library-tile:hover>.library-name,#assets button:hover>span){background:var(--chrome-item-hover)}
-#workspace :is(.library-tile[aria-pressed=true]>.library-name,#assets button[aria-pressed=true]>span){background:var(--chrome-item-selected);color:#eee;box-shadow:inset 2px 0 var(--chrome-active-marker)}
+#workspace :is(.library-tile[aria-pressed=true]>.library-name,#assets button[aria-pressed=true]>span){background:var(--chrome-accent);color:#fff}
 @media(prefers-reduced-motion:no-preference){
   #workspace :is(.library-name,#assets button>span){transition:background-color 100ms,color 100ms}
 }

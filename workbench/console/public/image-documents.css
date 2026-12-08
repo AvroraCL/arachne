@@ -598,7 +598,7 @@
 .texture-set-body [data-remove]{margin-inline-start:auto}
 .texture-set-body .chrome-icon{width:15px;height:15px}
 .texture-set-body :is([data-add],[data-remove],[data-surface]):hover:enabled{background:var(--chrome-hover)}
-.texture-set-body [data-surface][aria-pressed=true]{background:var(--chrome-item-selected);box-shadow:inset 2px 0 var(--chrome-active-marker);color:#fff}
+.texture-set-body [data-surface][aria-pressed=true]{background:var(--chrome-item-selected);color:#fff}
 .texture-set-body canvas{display:block;width:min(100%,224px);height:auto;aspect-ratio:1;touch-action:none;cursor:crosshair;justify-self:center;background:var(--chrome-field)}
 .texture-set-body :is(input,canvas):focus-visible{outline:1px solid var(--chrome-focus);outline-offset:-2px}
 .texture-set-body output{color:var(--ui-secondary);font-size:var(--paint-font-caption);overflow-wrap:anywhere}
