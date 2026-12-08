@@ -334,7 +334,7 @@ footer{border-top:1px solid #2b2b2b;color:#eee}
 :is(#properties,.editor-properties) input[type=color]::-webkit-color-swatch-wrapper{padding:0}
 :is(#properties,.editor-properties) input[type=color]::-webkit-color-swatch{border:0}
 :is(#properties,.editor-properties) input[type=color]::-moz-color-swatch{border:0}
-:is(#properties,.editor-properties) input[type=checkbox]{width:auto;margin:2px 3px}
+:is(#properties,.editor-properties) input[type=checkbox]{margin:2px 3px}
 :is(#properties,.editor-properties) .bar{flex-wrap:wrap;margin-top:8px}
 .upload{display:inline-flex;position:relative;background:#272727;padding:5px 9px;border-radius:6px;cursor:pointer}
 .upload:has(input:focus-visible){outline:1px solid var(--paint-focus);outline-offset:-1px}

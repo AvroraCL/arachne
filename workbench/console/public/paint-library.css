@@ -41,7 +41,7 @@
 #shader-editor[data-library-open]{display:flex;flex-direction:column}
 #shader-editor[data-library-open][data-maximized]{position:absolute;inset:0;height:auto!important;z-index:30}
 .shader-port[data-type=brush]{background:#a3b2a2}.shader-wires path[data-type=brush]{stroke:#a3b2a2}
-.shader-parameter-row input[type=checkbox]{appearance:auto;width:16px!important;min-height:16px!important;height:16px!important;justify-self:end;accent-color:#b9b9b9}
+.shader-parameter-row input[type=checkbox]{width:14px!important;min-height:14px!important;height:14px!important;justify-self:end}
 
 .library-tile:focus-visible>.library-name{background:var(--chrome-item-hover,#3b3b3b);color:#eee}
 
