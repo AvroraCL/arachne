@@ -11,6 +11,7 @@ import {createImageEdgeTool} from './image-edge-tool.mjs';
 import {createImagePenTool} from './image-pen-tool.mjs';
 import {createImageCanvasText} from './image-canvas-text.mjs';
 import {createImageUVGuide} from './image-uv-guide.mjs';
+import {createImageRulers} from './image-rulers.mjs';
 import {canvasCoordinates,canvasPoint,orientImageCanvas} from './image-canvas-coordinates.mjs';
 import {copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
 import {compositionKey} from './text-input.mjs';
@@ -537,7 +538,7 @@ export function createDocumentEditor(ctx,bridge){
     updateViewStatus();
     painter?.refreshUVCursor();
     live?.interactionResolutionChanged();
-    selection?.sync();gradientTool?.layout();cloneTool?.layout();shapeTool?.layout();moveTool?.layout();warpTool?.layout();canvasText?.layout();penTool?.layout();edgeTool?.sync();layoutBrushOptions();ctx.onChange();
+    selection?.sync();gradientTool?.layout();cloneTool?.layout();shapeTool?.layout();moveTool?.layout();warpTool?.layout();canvasText?.layout();penTool?.layout();edgeTool?.sync();rulers?.layout();layoutBrushOptions();ctx.onChange();
   }
   const imageOrigin=()=>({id:project.document?.id,revision:project.document?.revision,imageDocumentId:project.imageContext?.documentId});
   const mapOperation=(op,origin)=>op?surfaceToImageCommand(op,origin?.imageDocumentId||project.imageContext?.documentId):null;
@@ -1239,7 +1240,7 @@ export function createDocumentEditor(ctx,bridge){
     shapeTool?.setActive(next==='shape');
     syncBrushImages();
     syncToolName();
-    controls.bar.hidden=!['paint','mask','clone','heal','spot'].includes(next);painter.render();canvasText?.layout();layoutBrushOptions();ctx.onChange();
+    controls.bar.hidden=!['paint','mask','clone','heal','spot'].includes(next);painter.render();canvasText?.layout();rulers?.sync();layoutBrushOptions();ctx.onChange();
   }
   function setAngle(value){
     angle=Number((((value+180)%360+360)%360-180).toFixed(1));
@@ -1275,12 +1276,20 @@ export function createDocumentEditor(ctx,bridge){
     gamutWarning=gamutToggle.checked;live.displayChanged();updateViewStatus();ctx.onChange();
   };
   gamutLabel.append(gamutToggle);
-  viewPopup.append(angleLabel,mirrorView,resetView,gamutLabel);viewMenu.append(viewSummary,viewPopup);
+  const rulerLabel=el('label','','显示标尺 (Ctrl+R)'),rulerCheck=el('input');
+  rulerCheck.type='checkbox';
+  const guidesLabel=el('label','','显示参考线 (Ctrl+;)'),guidesCheck=el('input');
+  guidesCheck.type='checkbox';
+  viewPopup.append(angleLabel,mirrorView,resetView,gamutLabel,rulerLabel,guidesLabel);viewMenu.append(viewSummary,viewPopup);
   viewMenu.addEventListener('toggle',()=>viewSummary.setAttribute('aria-expanded',String(viewMenu.open)),{signal});
   chromeMenu(viewMenu,viewPopup);
   chromeButton(fitCanvas,'fit');fitCanvas.append(el('span','document-fit-label','适应画布'));
   fitCanvas.title='适应画布 · Ctrl 0 / ⌘0';fitCanvas.setAttribute('aria-keyshortcuts','Control+0 Meta+0');
   actualSize.title='实际像素 · Ctrl 1 / ⌘1';actualSize.setAttribute('aria-keyshortcuts','Control+1 Meta+1');
+  const rulerToggle=chromeButton(button('标尺',()=>rulers.setVisible(!rulers.visible)),'ruler');
+  rulerToggle.classList.add('document-ruler-toggle');
+  rulerToggle.title='显示/隐藏标尺 · Ctrl R / ⌘R · 从标尺拖出参考线，右键切换单位';
+  rulerToggle.setAttribute('aria-keyshortcuts','Control+R Meta+R');
   const uvToggle=chromeButton(button('原 UV 参考',()=>{}),'grid');
   uvToggle.classList.add('document-uv-toggle');
   const uvGuide=createImageUVGuide({image:uvGuideImage,toggle:uvToggle,notice:uvGuideNotice,onChange:ctx.onChange,enabled:state.uvGuide===true,
@@ -1290,7 +1299,27 @@ export function createDocumentEditor(ctx,bridge){
       return {id:doc.id,visible:shown&&!!currentDocument(project)&&!project.imageContext?.inspectMask,
         key:JSON.stringify([doc.id,doc.source.files?.[doc.source.reviewSource],doc.source.uvSha256,doc.modeling?.steps])};
     }});
-  viewOptions.append(viewMenu,uvToggle,fitCanvas,actualSize);
+  function syncRulerControls(){
+    rulerToggle.setAttribute('aria-pressed',String(rulers.visible));
+    rulerCheck.checked=rulers.visible;
+    guidesCheck.checked=rulers.guidesVisible;
+  }
+  const rulers=createImageRulers({
+    stage,canvas,
+    getDocument:()=>currentDocument(project),
+    getDocumentId:()=>project.imageContext?.documentId,
+    getMode:()=>mode,
+    getAngle:()=>angle,
+    saved:state.rulers,
+    onChange:()=>{syncRulerControls();ctx.onChange();},
+    onError:ctx.error,
+    signal
+  });
+  rulerLabel.append(rulerCheck);guidesLabel.append(guidesCheck);
+  rulerCheck.onchange=()=>rulers.setVisible(rulerCheck.checked);
+  guidesCheck.onchange=()=>rulers.setGuidesVisible(guidesCheck.checked);
+  syncRulerControls();
+  viewOptions.append(viewMenu,rulerToggle,uvToggle,fitCanvas,actualSize);
   function fitSelection(){
     const region=selection.clip();
     if(!region||selection.isDragging()||selection.isTransforming())return false;
@@ -1302,12 +1331,12 @@ export function createDocumentEditor(ctx,bridge){
     layout();
     return true;
   }
-  function drawingGesture(){return painter.isEditing()||bucketTool?.isEditing()||gradientTool?.isEditing()||shapeTool?.isEditing()||moveTool?.isEditing()||warpTool?.isEditing()||canvasText?.isEditing()||penTool?.isEditing()||edgeTool?.isEditing();}
+  function drawingGesture(){return painter.isEditing()||bucketTool?.isEditing()||gradientTool?.isEditing()||shapeTool?.isEditing()||moveTool?.isEditing()||warpTool?.isEditing()||canvasText?.isEditing()||penTool?.isEditing()||edgeTool?.isEditing()||rulers?.isDragging();}
   function pointerAngle(event,center){
     return Math.atan2(event.clientY-center[1],event.clientX-center[0])*180/Math.PI;
   }
   stage.addEventListener('pointerdown',event=>{
-    if(canvas.hidden||event.target.closest('button,input,select,textarea')||drawingGesture()||selection.isDragging())return;
+    if(canvas.hidden||event.target.closest('button,input,select,textarea,.document-rulers,.document-guide-line')||drawingGesture()||selection.isDragging())return;
     const rotating=mode==='rotateView'&&!space&&event.button===0&&!canvas.hidden;
     const panning=event.button===1||event.button===0&&(space||mode==='orbit'&&!event.target.closest('svg'));
     if(!rotating&&!panning)return;
@@ -1777,6 +1806,8 @@ export function createDocumentEditor(ctx,bridge){
       else if(key==='d'&&event.shiftKey)handled=selection.reselect();
       else if(key==='d')selection.clear();
       else if(key==='t')handled=startImageTransform();
+      else if(key==='r'&&!event.shiftKey){rulers.setVisible(!rulers.visible);}
+      else if((key===';'||event.code==='Semicolon')&&!event.shiftKey){rulers.setGuidesVisible(!rulers.guidesVisible);}
       else if(event.code==='Digit0'&&event.shiftKey)handled=fitSelection();
       else if(key==='0')fitCanvas.click();
       else if(key==='1')actualSize.click();
@@ -1907,10 +1938,10 @@ export function createDocumentEditor(ctx,bridge){
     if(!image){live.clear();previewCaption='';status.textContent='';delete stage.dataset.previewSize;delete stage.dataset.previewRevision;}
     ctx.title.textContent=image?image.name+' · RGBA':'';syncToolName();painter.render();selection.sync();renderSelectionLibrary();syncColors();syncClipboard();syncStrokePreview();
     if(!matchesMoveRun(moveRun)){moveRun=null;if(!pendingMoveWindow)live.refresh();}
-    brushTiles.prepare();uvGuide.sync();
+    brushTiles.prepare();uvGuide.sync();rulers.sync();
   }
   const unsub=project.subscribe(event=>sync(event.kind==='resource'));sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
@@ -1948,7 +1979,7 @@ export function createDocumentEditor(ctx,bridge){
       if(!visible){stopAdjustmentPick();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
       if(visible)sync();
     },
-    dispose(){disposed=true;clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
+    dispose(){disposed=true;clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
 }
 
 export function createImagePanel(type,ctx){

@@ -460,7 +460,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     return true;
   }
   function beginUV(event){
-    if(gesture||tipGesture||isHandHeld()||uvControl(event))return;
+    if(gesture||tipGesture||isHandHeld()||uvControl(event)||event.target?.closest?.('.document-rulers,.document-guide-line'))return;
     const state=context();
     if(!state.uvEnabled)return;
     const uv=uvPoint(event.clientX,event.clientY);

@@ -156,7 +156,8 @@ export const workspaceIcons = {
   settings: svg('<path d="m8 3 .5-1h3l.5 2 2 .8 2-.5 1.5 2.6-1.5 1.4V11l1.5 1.4-1.5 2.6-2-.5-2 .8-.5 2h-3l-.5-2-2-.8-2 .5-1.5-2.6L4 11V8.3L2.5 7 4 4.3l2 .5 2-.8Z"/><circle cx="10" cy="9.7" r="2.5"/>'),
   plus: svg('<path d="M10 4v12 M4 10h12"/>'),
   info: svg('<circle cx="10" cy="10" r="7"/><path d="M10 9v5 M10 6h.01"/>'),
-  refresh: svg('<path d="M16.5 8A6.5 6.5 0 0 0 5 5L2.5 8 M2.5 3v5h5 M3.5 12A6.5 6.5 0 0 0 15 15l2.5-3 M17.5 17v-5h-5"/>')
+  refresh: svg('<path d="M16.5 8A6.5 6.5 0 0 0 5 5L2.5 8 M2.5 3v5h5 M3.5 12A6.5 6.5 0 0 0 15 15l2.5-3 M17.5 17v-5h-5"/>'),
+  ruler: svg('<path d="M3 4h14v12H3z" opacity=".18" fill="currentColor" stroke="none"/><path d="M3 3h14v4H7v10H3V3Zm4 0v2.5M10.5 3v2M14 3v2.5M3 10.5h2M3 14h2.5"/>')
 };
 
 export function decorateWorkspaceButtons(root, selectors) {

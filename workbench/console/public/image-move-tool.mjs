@@ -325,7 +325,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const outsideImage=at=>at.some(n=>n<0||n>1);
   stage.addEventListener('pointerdown',event=>{
     const state=context();
-    if(!active||!state.enabled||event.button!==0||gesture||state.space||event.target.closest('button,input,.document-save-recovery'))return;
+    if(!active||!state.enabled||event.button!==0||gesture||state.space||event.target.closest('button,input,.document-save-recovery,.document-rulers,.document-guide-line'))return;
     const at=point(event),handle=event.target.dataset.layoutHandle;
     const outside=outsideImage(at),extend=event.shiftKey||event.metaKey||event.ctrlKey;
     const items=state.ids.length?selectedBounds(state,planIfAvailable(state)):[];
