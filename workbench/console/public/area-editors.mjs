@@ -21,6 +21,7 @@ import {createMeshOperationDialog,meshLabels} from './mesh-operation-dialog.mjs'
 import {createModelToolbar,createViewMarks} from './viewport-model-toolbar.mjs';
 import {createViewportMarquee} from './paint-model-marquee.mjs';
 import {createViewportDisplayControls} from './viewport-display-controls.mjs';
+import {createViewportSidebar} from './viewport-sidebar.mjs';
 import {bindViewportViewPie} from './viewport-view-pie.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
 import {createShaderEditor} from './paint-shader-editor.mjs';
@@ -257,7 +258,8 @@ export function registerAreaEditors(registry,bridge){
       {label:'聚焦所选',icon:'focus',shortcut:'.',enabled:!!modelState?.hasTransformTarget,run:()=>navigate('focus')},null,
       {label:'前视图',icon:'axes',run:()=>navigate('front')},{label:'右视图',icon:'axes',run:()=>navigate('right')},{label:'顶视图',icon:'axes',run:()=>navigate('top')},null,
       {label:'透视／正交',icon:'world',run:()=>navigate('projection')},
-      {label:cameraFrame?'退出相机视图':'进入相机视图',icon:'renderCamera',shortcut:'小键盘 0',enabled:!frameButton.disabled,run:()=>toggleProjectFrame()}
+      {label:cameraFrame?'退出相机视图':'进入相机视图',icon:'renderCamera',shortcut:'小键盘 0',enabled:!frameButton.disabled,run:()=>toggleProjectFrame()},null,
+      {label:sidebar?.isOpen()?'隐藏侧边栏':'显示侧边栏',icon:'axes',shortcut:'N',run:()=>sidebar?.toggle()}
     ]);
     viewButton.title='视图 · 按数字 1 左侧的键打开视角轮盘';
     function canAddPrimitive(){
@@ -620,6 +622,7 @@ export function registerAreaEditors(registry,bridge){
       }
       regionGesture.sync(cameraFrame);
       syncViewportSceneHelpers();
+      sidebar?.sync();
       syncRenderPreview();
     }
     function toggleProjectFrame(){
@@ -636,6 +639,22 @@ export function registerAreaEditors(registry,bridge){
       if(!enabled){projectCameraView=false;projectCameraKey='';}
       cameraLocked=false;frameZoom=1;framePan=[0,0];cameraFrame=enabled;syncCameraFrame();onChange();return true;
     }
+    const sidebar=createViewportSidebar({
+      stage,project,viewport,state,onChange,signal,
+      actions:{
+        error:ctx.error,
+        inspectActiveObject:order=>modelState?.activeId!=null?modeler.inspectObject(modelState.activeId,order):null,
+        transformObject:(id,kind,values,space)=>modeler.transformObject(id,kind,values,space),
+        readToolState:()=>({viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value}),
+        setBoxOperation:op=>{boxOperation=op;syncToolUI();sidebar.sync();onChange();},
+        setOrientation:val=>{if(modeler.setOrientation(val)){orientation.value=val;syncSelectMenu(orientation);resetNumeric();sidebar.sync();onChange();}},
+        setPivot:val=>{if(modeler.setPivot(val)){transformPivot.value=val;syncSelectMenu(transformPivot);resetNumeric();syncSceneCursor();sidebar.sync();onChange();}},
+        readCameraLock:()=>({locked:cameraLocked,available:cameraFrame&&projectCameraView}),
+        setCameraLocked:val=>{if(cameraFrame&&projectCameraView){cameraLocked=!!val;syncCameraFrame();}},
+        canEditCursor:()=>canPlaceCursor(),
+        saveSceneCursor
+      }
+    });
     const marks=createViewMarks(view,viewport,()=>inModeling()&&canDragView()&&!marquee.isArmed()?viewportTool:null,signal);
     function markCameraFree(){if(!cameraLocked)leaveCameraFrame();}
     function leaveCameraFrame(){
@@ -680,6 +699,7 @@ export function registerAreaEditors(registry,bridge){
       meshButton.disabled=next.dragging||next.topologyState==='loading';
       view.toggleAttribute('data-local-view',next.localActive);
       syncToolUI();if(inModeling())showModelStatus();
+      sidebar?.sync();
       syncRenderPreview();
       if(next.sceneItems.length){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
     },{signal,read:()=>project.document,save:(modeling,rev,id)=>bridge.saveModel(modeling,{id,revision:rev}),travel:direction=>project.travel(direction)});
@@ -1194,6 +1214,10 @@ export function registerAreaEditors(registry,bridge){
       if(inModeling()&&key==='t'&&!mod&&!event.altKey&&!event.shiftKey&&!modeler.isDragging()){
         if(!event.repeat){railHidden=!railHidden;syncToolUI();}event.preventDefault();return;
       }
+      if(key==='n'&&!mod&&!event.altKey&&!event.shiftKey&&!modeler.isDragging()&&!painter.isEditing()){
+        if(!event.repeat)sidebar.toggle();
+        event.preventDefault();event.stopPropagation();return;
+      }
       if(inModeling()&&!mod&&!event.altKey&&event.shiftKey&&key==='s'&&openCursorMenu()){
         event.preventDefault();event.stopPropagation();return;
       }
@@ -1238,13 +1262,13 @@ export function registerAreaEditors(registry,bridge){
       syncRenderPreview();
     },{capture:true,passive:true,signal});
     view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();else saveLockedCamera();syncRenderPreview();},{signal});
-    view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
+    view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();sidebar.sync();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
     const subscription=project.subscribe(event=>{
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}
-      if(event.kind==='view'&&event.source==='cameraGuides'){cameraGuidesOverlay.hidden=!(cameraFrame&&project.cameraGuides);return;}
-      if(event.kind==='sceneElement'){syncViewportSceneHelpers();return;}
-      if(event.kind==='project'){viewportMenu.close();weld.sync();syncProjectCamera();syncCameraFrame();}
+      if(event.kind==='view'&&event.source==='cameraGuides'){cameraGuidesOverlay.hidden=!(cameraFrame&&project.cameraGuides);sidebar.sync();return;}
+      if(event.kind==='sceneElement'){syncViewportSceneHelpers();sidebar.sync();return;}
+      if(event.kind==='project'){viewportMenu.close();weld.sync();syncProjectCamera();syncCameraFrame();sidebar.sync();}
       if(event.kind==='selection'){layerGeneration++;setPicking(false);}
       if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&['object','edit'].includes(mode)){
         const ids=(project.scene.selectedLabels||[]).map(label=>modelState?.sceneItems.find(item=>item.label===label)?.id).filter(id=>id!==undefined);
@@ -1277,7 +1301,7 @@ export function registerAreaEditors(registry,bridge){
       finishWeld:weld.finish,
       editCommand(name){if(name==='undo'&&painter.isEditing())return painter.cancel({preserveMode:true});},
       getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value,
-        ...display.getState(),projectViews:projectViews.snapshot()};},
+        ...sidebar.getState(),...display.getState(),projectViews:projectViews.snapshot()};},
       isEditing:()=>meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       setVisible(visible){
         if(shown===visible)return;
@@ -1285,7 +1309,7 @@ export function registerAreaEditors(registry,bridge){
         if(visible)void sync().catch(ctx.error);
         else{display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;clearTimeout(wheelTimer);viewportMenu.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;clearTimeout(wheelTimer);viewportMenu.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();bookmarkMenu.dispose();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();sidebar.dispose();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{
