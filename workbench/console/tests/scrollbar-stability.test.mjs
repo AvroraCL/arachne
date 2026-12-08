@@ -42,3 +42,16 @@ test('slider edit inputs match their field height and override inspector input m
   assert.match(propsCss,/\.property-channel \.workspace-range-field\{[^}]*--paint-control-height:26px/);
   assert.match(responsiveCss,/\.property-channel \.workspace-range-field\{[^}]*--paint-control-height:25px/);
 });
+
+test('SP-style material channel texture slots align left and keep map actions inline',async()=>{
+  const [propsCss,chromeCss,uiJs]=await Promise.all([
+    readCss('paint-properties.css'),
+    readCss('paint-chrome.css'),
+    fs.readFile(path.join(publicDir,'paint-ui.mjs'),'utf8')
+  ]);
+  assert.match(propsCss,/\.property-slot-card>button\.property-image-slot\{[^}]*justify-content:flex-start/);
+  assert.match(chromeCss,/\.property-slot-card>button\.property-image-slot\{[^}]*justify-content:flex-start/);
+  assert.match(uiJs,/function propertySlotCard\(/);
+  assert.match(uiJs,/property-slot-clear/);
+  assert.match(uiJs,/property-channel-uniform/);
+});
