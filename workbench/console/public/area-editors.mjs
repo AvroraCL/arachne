@@ -639,10 +639,14 @@ export function registerAreaEditors(registry,bridge){
       if(!enabled){projectCameraView=false;projectCameraKey='';}
       cameraLocked=false;frameZoom=1;framePan=[0,0];cameraFrame=enabled;syncCameraFrame();onChange();return true;
     }
+    let stageHovered=false;
+    stage.addEventListener('pointerenter',()=>{stageHovered=true;},{signal});
+    stage.addEventListener('pointerleave',()=>{stageHovered=false;},{signal});
     const sidebar=createViewportSidebar({
       stage,project,viewport,state,onChange,signal,
       actions:{
         error:ctx.error,
+        focusCanvas:()=>view.querySelector('canvas')?.focus({preventScroll:true}),
         inspectActiveObject:order=>modelState?.activeId!=null?modeler.inspectObject(modelState.activeId,order):null,
         transformObject:(id,kind,values,space)=>modeler.transformObject(id,kind,values,space),
         readToolState:()=>({viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value}),
@@ -655,6 +659,17 @@ export function registerAreaEditors(registry,bridge){
         saveSceneCursor
       }
     });
+    // Blender-style hover-region N shortcut works whenever the pointer is over this 3D viewport.
+    window.addEventListener('keydown',event=>{
+      if(!shown||!stageHovered||event.defaultPrevented||event.isComposing||event.repeat)return;
+      if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
+      if(event.key.toLowerCase()!=='n')return;
+      if(event.target.closest?.('input,select,.custom-select,textarea,[contenteditable]')||document.querySelector('dialog[open]'))return;
+      if(host.contains(event.target))return;
+      if(view.dataset.state!=='ready'||modeler.isDragging()||painter.isEditing())return;
+      sidebar.toggle();
+      event.preventDefault();event.stopPropagation();
+    },{signal});
     const marks=createViewMarks(view,viewport,()=>inModeling()&&canDragView()&&!marquee.isArmed()?viewportTool:null,signal);
     function markCameraFree(){if(!cameraLocked)leaveCameraFrame();}
     function leaveCameraFrame(){
