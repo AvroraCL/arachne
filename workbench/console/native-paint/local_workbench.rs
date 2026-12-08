@@ -99,6 +99,14 @@ impl Workbench {
     pub(crate) fn post(&self, route: &str, data: Map<String, Value>) -> Result<Value> {
         self.request(route, Some(data))
     }
+
+    pub(crate) fn get_bytes(&self, route: &str, limit: u64) -> Result<Vec<u8>> {
+        let mut res = self.client.get(format!("{}{route}", self.base)).call()?;
+        if !res.status().is_success() {
+            return Err(format!("下载失败（{}）{}", res.status(), res.body_mut().read_to_string()?).into());
+        }
+        Ok(res.body_mut().with_config().limit(limit).read_to_vec()?)
+    }
 }
 
 pub(crate) fn app_version() -> &'static str {

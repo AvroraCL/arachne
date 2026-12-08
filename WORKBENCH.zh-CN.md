@@ -253,17 +253,7 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿拉克涅的黑底蓝点图标。图标随源码提供，打包时直接使用。
 
-在终端运行 `arachne project list` 可以查看工程，`arachne material slots` 和 `arachne material layers` 可以定位到一个材质槽内的图层。源码构建后的命令在 `workbench/console/arachne`，用 `--data-dir workbench/console/data` 选择源码控制台的数据。桌面包使用用户数据目录。安装方式、写入命令和退出码见[终端操作材质](workbench/console/release-support/使用说明.md#终端操作材质)。
-
-MCP 使用 stdio。源码工作区先构建原生工具，再运行 `workbench/console/arachne-paint-tools mcp --write`（Windows 使用 `arachne-paint-tools.exe`）。省略 `--write` 时只读。源码版可用 `ARACHNE_PORT` 指定服务端口，桌面版通过随包的 `ArachneMCP` 连接正在运行的同一构建。
-
-编辑多纹理集时，先用 `paint_texture_sets(projectId)` 读取物体的材质槽、共享的纹理集和按从底到顶排列的图层。使用查询返回的修订和图层 ID，通过 `paint_edit` 提交槽内命令。例如只改卡扣某一层的粗糙度：
-
-```json
-{"op":"textureSet","name":"Latch","edit":{"op":"update","id":"查询返回的图层ID","patch":{"values":{"roughness":0.37}}}}
-```
-
-将这条命令放入 `operations` 数组。再次查询可核对结果，使用同一材质槽的物体会共享这次修改。
+在终端运行 `arachne project list` 可以查看工程，`arachne material inspect`、`arachne material slots` 和 `arachne material layers` 可以定位到材质槽与图层；`arachne project history / undo / redo` 管理工程历史；`arachne render start --wait --output shot.png` 可通过运行中的工作台拍出 3D 路径追踪成品图；`arachne asset import` 与 `arachne text set` 可导入贴图素材和编辑文字层。源码构建后的命令在 `workbench/console/arachne`，用 `--data-dir workbench/console/data` 选择源码控制台的数据。桌面包使用用户数据目录。安装方式、写入命令和退出码见[终端操作材质](workbench/console/release-support/使用说明.md#终端操作材质)与[CLI 建模与返工](docs/cli-modeling.md)。
 
 运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。可运行 `npm --prefix workbench/console run verify:native-render` 验收旧模型提示、内置视口、4K 烘焙和 PNG 出图。完整示例流程使用 `npm run verify:demo`。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。
 

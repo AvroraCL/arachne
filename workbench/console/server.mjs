@@ -23,7 +23,7 @@ import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
-import {execFileSync as runMaterialCommand} from 'node:child_process';
+import {spawn as spawnMaterialCommand} from 'node:child_process';
 import {paintToolsExecutable as materialTool} from './paint-tools.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
@@ -33,6 +33,28 @@ import {acquireServiceProfile} from './service-owner.mjs';
 import {historySnapshotUsage} from './store.mjs';
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
+let cliMaterialQueue=Promise.resolve();
+function runMaterialCommandAsync(args,input){
+  const task=cliMaterialQueue.then(()=>new Promise((resolve,reject)=>{
+    const child=spawnMaterialCommand(materialTool(),args,{stdio:['pipe','pipe','pipe'],windowsHide:true});
+    const chunks=[],errChunks=[];
+    let bytes=0;
+    child.stdout.on('data',chunk=>{
+      bytes+=chunk.length;
+      if(bytes>64*1024*1024){child.kill();reject(Error('材质命令回执超出大小限制'));return;}
+      chunks.push(chunk);
+    });
+    child.stderr.on('data',chunk=>errChunks.push(chunk));
+    child.on('error',reject);
+    child.on('close',code=>{
+      if(code!==0)reject(Error(Buffer.concat(errChunks).toString('utf8').trim()||`材质命令退出异常 (${code})`));
+      else resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    child.stdin.end(input);
+  }));
+  cliMaterialQueue=task.catch(()=>{});
+  return task;
+}
 
 const colorProfiles=installedProfileCatalog();
 const personalLibrary=createPersonalLibrary({root:path.join(DATA,'personal-library'),readProject:read,projectFolder:projectDir,commitProject:commit,validatePaint:validateProjectPaint});
@@ -300,10 +322,9 @@ const server=http.createServer(async(req,res)=>{
       if(typeof input.project!=='string'||(!catalogQuery&&!/^[\w-]{1,100}$/.test(input.project))){
         send(res,400,{code:'usage',message:'工程 ID 无效'});return;
       }
-      // Synchronous publication shares the service mutation turn with GUI saves and undo.
-      const result=JSON.parse(runMaterialCommand(materialTool(),['material-command',DATA,workspaceRoot,input.project],{
-        input:JSON.stringify([input.request,new Date().toISOString()]),maxBuffer:64*1024*1024
-      }));
+      // Serialized async execution preserves ordering without stalling the HTTP event loop.
+      const result=JSON.parse(await runMaterialCommandAsync(['material-command',DATA,workspaceRoot,input.project],
+        JSON.stringify([input.request,new Date().toISOString()])));
       if(result.Err){const e=result.Err;send(res,e.code==='not_found'?404:['conflict','unsaved_draft'].includes(e.code)?409:422,e);}
       else{
         if(result.Ok.changed)announceMaterialEdit(result.Ok);

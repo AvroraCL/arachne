@@ -6,7 +6,6 @@ mod icc_profiles;
 mod json_utf16;
 mod native_runtime;
 mod local_workbench;
-mod mcp;
 mod model_build_request;
 mod multipart_upload;
 mod owned_worker;
@@ -59,8 +58,6 @@ fn main() -> ExitCode {
         [command, input, output] if command == "edit-project-parts" =>
             arachne_paint::part_edit::run(Path::new(input), Path::new(output), io::stdin().lock(), io::stdout().lock()),
         [command] if command == "release-workbench" => release_supervisor::run(),
-        [command, arguments @ ..] if command == "mcp" || command == "mcp-release" =>
-            mcp::run(command == "mcp-release", arguments),
         [command, folders @ ..] if command == "list-installed-icc" && folders.len() % 2 == 0 =>
             arachne_paint::list_installed_profiles(folders, io::stdout().lock()).map_err(Into::into),
         [command, path] if command == "read-installed-icc" => {

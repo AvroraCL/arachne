@@ -135,6 +135,88 @@ pub fn checkpoint(
     }
 }
 
+pub fn history(project: Option<&str>, configured: Option<PathBuf>) -> Result<Value> {
+    let (data, id) = location(project, configured, false)?;
+    let data = data.canonicalize()?;
+    match access(&data)? {
+        Access::Desktop(lock) => {
+            Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}/paint/history"), None)
+        }
+        Access::Offline(_guard) => offline(&data, &json!({"id":id,"history":true})),
+    }
+}
+
+pub fn travel(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+    direction: &str,
+    if_revision: Option<u64>,
+    steps: Option<u64>,
+) -> Result<Value> {
+    let (doc, data) = snapshot(project, configured)?;
+    let id = doc["id"].as_str().ok_or("缺少工程 ID")?;
+    let revision = if_revision
+        .or(doc["revision"].as_u64())
+        .ok_or("缺少工程修订")?;
+    let mut body = json!({"revision":revision,"requestId":uuid::Uuid::new_v4().to_string()});
+    if let Some(steps) = steps {
+        body["steps"] = json!(steps);
+    }
+    let result = match access(&data)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/paint/{direction}"),
+            body.as_object().unwrap().clone(),
+        )?,
+        Access::Offline(_guard) => offline(
+            &data,
+            &json!({"id":id,"travel":{"direction":direction,"revision":revision,"steps":steps}}),
+        )?,
+    };
+    Ok(json!({
+        "project": id,
+        "action": direction,
+        "previousRevision": revision,
+        "revision": result["revision"],
+        "steps": steps.unwrap_or(1)
+    }))
+}
+
+pub fn import_asset(id: &str, data: &Path, body: Value) -> Result<Value> {
+    match access(data)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/paint/assets"),
+            body.as_object().unwrap().clone(),
+        ),
+        Access::Offline(_guard) => offline(data, &json!({"id":id,"importAsset":body})),
+    }
+}
+
+pub fn save_text(id: &str, data: &Path, body: Value) -> Result<Value> {
+    match access(data)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/paint/text"),
+            body.as_object().unwrap().clone(),
+        ),
+        Access::Offline(_guard) => offline(data, &json!({"id":id,"saveText":body})),
+    }
+}
+
+pub fn desktop_workbench(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+) -> Result<(Workbench, String, PathBuf)> {
+    let (data, id) = location(project, configured, false)?;
+    let data = data.canonicalize()?;
+    match access(&data)? {
+        Access::Desktop(lock) => Ok((Workbench::from_url(&lock.url)?, id, data)),
+        Access::Offline(_) => Err(super::Error::new(
+            "service",
+            "渲染需要连接运行中的阿拉克涅工作台，请先启动工作台服务",
+        )
+        .into()),
+    }
+}
+
 pub fn preview_bytes(id: &str, data: &Path, body: Value) -> Result<Vec<u8>> {
     match access(data)? {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post_preview(id, &body),

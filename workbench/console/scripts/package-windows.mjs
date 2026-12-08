@@ -133,8 +133,6 @@ try{
   resourcesPE.outputResource(executable);
   await fs.writeFile(path.join(bundle,'Arachne.exe'),Buffer.from(executable.generate()));
   await fs.unlink(runtime);
-  const mcp=await fs.readFile(path.join(native,'ArachneMCP.cmd'),'utf8');
-  await fs.writeFile(path.join(bundle,'ArachneMCP.cmd'),mcp.replace(/\r?\n/g,'\r\n'));
   await copy(path.join(native,'Windows.md'),path.join(bundle,'使用说明.md'));
   const sourceCommit=run('git',['rev-parse','HEAD'],{stdio:'pipe',encoding:'utf8'}).trim();
   const sourceDirty=Boolean(run('git',['status','--porcelain'],{stdio:'pipe',encoding:'utf8'}).trim());

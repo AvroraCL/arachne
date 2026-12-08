@@ -178,7 +178,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool { openWorkspace();return false }
     func applicationDidChangeScreenParameters(_ notification:Notification) { workbench?.fitWindowToScreen() }
 
-    // The owned service can also be used by MCP or another project window.
+    // The owned service can also be used by the CLI or another project window.
     // Check all projects before stopping it, not just the currently open one.
     func serviceActivity(_ completion:@escaping (String)->Void) {
         guard let address=url, var base=URLComponents(url:address,resolvingAgainstBaseURL:false) else { completion("unavailable");return }
@@ -244,12 +244,6 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
 
 @main struct ArachneLauncher {
     static func main() {
-        if URL(fileURLWithPath:CommandLine.arguments[0]).lastPathComponent == "ArachneMCP" {
-            let args=[nativeTool.path,"mcp-release"]+Array(CommandLine.arguments.dropFirst())
-            let pointers=args.map { strdup($0) }+[nil]
-            pointers.withUnsafeBufferPointer { _ = execv(nativeTool.path,$0.baseAddress!) }
-            fputs("Cannot start bundled MCP runtime\n",stderr);exit(1)
-        }
         let app=NSApplication.shared,delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()
     }
 }

@@ -103,7 +103,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-原生 MCP 通过 `ureq` 请求本机工作台，通过 `uuid` 为任务生成请求编号。[版权与许可](workbench/console/release-support/licenses/Rust-MCP-LICENSES.txt)随两种桌面包分发。
+原生本机工作台客户端通过 `ureq` 请求本机服务，通过 `uuid` 生成任务请求编号。[版权与许可](workbench/console/release-support/licenses/Rust-MCP-LICENSES.txt)随两种桌面包分发。
 
 Rust 终端命令使用 clap 解析参数、time 生成 UTC 保存时间。[CLI 依赖许可](workbench/console/release-support/licenses/Rust-CLI-LICENSES.txt)
 

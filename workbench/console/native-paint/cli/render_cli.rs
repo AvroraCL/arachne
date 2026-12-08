@@ -1,0 +1,345 @@
+//! Path-traced 3D rendering and render job control via the running workbench.
+use super::{local_workbench::Workbench, registered_scene, Error};
+use clap::{Args, Subcommand};
+use serde_json::{json, Map, Value};
+use std::{
+    error::Error as StdError,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Box<dyn StdError>>;
+
+const MAX_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(Subcommand)]
+pub enum Render {
+    /// 提交单张路径追踪 3D 出图任务（可加 --wait 等待完成并下载 PNG）
+    Start(Start),
+    /// 批量渲染已保存的相机机位
+    Batch(Batch),
+    /// 查询可渲染物体、默认机位和已存相机书签
+    Objects,
+    /// 查询或等待出图任务状态
+    Status(Status),
+    /// 取消运行中的出图任务
+    Cancel(JobControl),
+    /// 重试失败或已取消的出图任务
+    Retry(JobControl),
+}
+
+#[derive(Args)]
+pub struct Start {
+    /// 渲染设置 JSON 文件（包含 width、height、samples、camera 等）
+    #[arg(long)]
+    settings: Option<PathBuf>,
+    /// 输出宽度（像素）
+    #[arg(long)]
+    width: Option<u32>,
+    /// 输出高度（像素）
+    #[arg(long)]
+    height: Option<u32>,
+    /// 路径追踪采样数
+    #[arg(long)]
+    samples: Option<u32>,
+    /// 启用透明背景
+    #[arg(long)]
+    transparent: bool,
+    /// 使用工程已保存的默认相机
+    #[arg(long)]
+    use_project_camera: bool,
+    /// 使用工程已保存的渲染预设
+    #[arg(long)]
+    use_project_preset: bool,
+    /// 指定工程修订号
+    #[arg(long)]
+    if_revision: Option<u64>,
+    /// 阻塞等待渲染完成
+    #[arg(long)]
+    wait: bool,
+    /// 渲染完成后将成品图保存到此路径（自动启用 --wait）
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// 允许覆盖已有的 --output 文件
+    #[arg(long)]
+    replace: bool,
+    /// 最长等待秒数（默认 600 秒）
+    #[arg(long, default_value_t = 600)]
+    timeout: u64,
+}
+
+#[derive(Args)]
+pub struct Batch {
+    /// 渲染设置 JSON 文件
+    #[arg(long)]
+    settings: Option<PathBuf>,
+    /// 指定要渲染的相机书签 ID，可重复；省略时按工作台默认书签
+    #[arg(long = "bookmark")]
+    bookmarks: Vec<String>,
+    /// 指定工程修订号
+    #[arg(long)]
+    if_revision: Option<u64>,
+    /// 等待所有批量渲染任务完成
+    #[arg(long)]
+    wait: bool,
+    /// 最长等待秒数（默认 1200 秒）
+    #[arg(long, default_value_t = 1200)]
+    timeout: u64,
+}
+
+#[derive(Args)]
+pub struct Status {
+    /// 出图任务 ID
+    #[arg(long)]
+    job: String,
+    /// 等待任务到达终态
+    #[arg(long)]
+    wait: bool,
+    /// 任务完成后将成品图保存到此路径（自动启用 --wait）
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// 允许覆盖已有的 --output 文件
+    #[arg(long)]
+    replace: bool,
+    /// 最长等待秒数（默认 600 秒）
+    #[arg(long, default_value_t = 600)]
+    timeout: u64,
+}
+
+#[derive(Args)]
+pub struct JobControl {
+    /// 出图任务 ID
+    #[arg(long)]
+    job: String,
+    /// 指定工程修订号
+    #[arg(long)]
+    if_revision: Option<u64>,
+}
+
+fn validate_job_id(id: &str) -> Result<&str> {
+    if (1..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        Ok(id)
+    } else {
+        Err(Error::new("usage", "无效的任务 ID").into())
+    }
+}
+
+fn read_settings(path: Option<&Path>) -> Result<Map<String, Value>> {
+    match path {
+        Some(file) => {
+            let value: Value = serde_json::from_slice(&fs::read(file)?)?;
+            Ok(value
+                .as_object()
+                .ok_or_else(|| Error::new("usage", "渲染设置文件必须是 JSON 对象"))?
+                .clone())
+        }
+        None => Ok(Map::new()),
+    }
+}
+
+fn wait_for_job(workbench: &Workbench, project_id: &str, job_id: &str, timeout_secs: u64) -> Result<Value> {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let route = format!("/api/projects/{project_id}/jobs/{job_id}");
+    loop {
+        let job = workbench.request(&route, None)?;
+        let status = job["status"].as_str().unwrap_or("");
+        if matches!(status, "completed" | "failed" | "cancelled" | "interrupted" | "corrupt") {
+            return Ok(job);
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::new("timeout", format!("等待出图任务 {job_id} 超时")).into());
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn find_render_artifact(job: &Value) -> Option<String> {
+    if let Some(files) = job["artifacts"].as_array() {
+        for item in files {
+            if let Some(name) = item["name"].as_str().or_else(|| item.as_str()) {
+                if name.ends_with(".png") {
+                    return Some(name.to_owned());
+                }
+            }
+        }
+        if let Some(first) = files.first().and_then(|item| item["name"].as_str().or_else(|| item.as_str())) {
+            return Some(first.to_owned());
+        }
+    }
+    if let Some(outputs) = job["outputs"].as_object() {
+        for key in ["png", "image", "exr"] {
+            if let Some(name) = outputs.get(key).and_then(Value::as_str) {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn download_job_output(
+    workbench: &Workbench,
+    project_id: &str,
+    job: &Value,
+    output: &Path,
+    replace: bool,
+) -> Result<String> {
+    if !replace && output.try_exists()? {
+        return Err(super::output_exists(output).into());
+    }
+    let status = job["status"].as_str().unwrap_or("");
+    if status != "completed" {
+        let msg = job["error"].as_str().unwrap_or("渲染任务未成功完成");
+        return Err(Error::new("render_failed", msg).into());
+    }
+    let job_id = job["id"].as_str().ok_or("缺少任务 ID")?;
+    let artifact = find_render_artifact(job).ok_or("渲染任务没有可下载的成品文件")?;
+    let bytes = workbench.get_bytes(
+        &format!("/api/projects/{project_id}/jobs/{job_id}/files/{artifact}"),
+        MAX_DOWNLOAD_BYTES,
+    )?;
+    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = if replace {
+        fs::File::create(output)?
+    } else {
+        fs::File::create_new(output)?
+    };
+    file.write_all(&bytes)?;
+    Ok(artifact)
+}
+
+pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) -> Result<Value> {
+    let (workbench, id, _data) = registered_scene::desktop_workbench(project, configured)?;
+    let root = format!("/api/projects/{id}");
+    let paint = format!("{root}/paint");
+    match command {
+        Render::Objects => workbench.request(&format!("{paint}/render-objects"), None),
+        Render::Status(args) => {
+            let job_id = validate_job_id(&args.job)?;
+            let mut job = if args.wait || args.output.is_some() {
+                wait_for_job(&workbench, &id, job_id, args.timeout)?
+            } else {
+                workbench.request(&format!("{root}/jobs/{job_id}"), None)?
+            };
+            if let Some(out) = &args.output {
+                let artifact = download_job_output(&workbench, &id, &job, out, args.replace)?;
+                job["downloadedArtifact"] = json!(artifact);
+                job["savedOutput"] = json!(out);
+            }
+            Ok(job)
+        }
+        Render::Cancel(args) => {
+            let job_id = validate_job_id(&args.job)?;
+            let doc = workbench.request(&root, None)?;
+            let revision = args
+                .if_revision
+                .or(doc["revision"].as_u64())
+                .ok_or("缺少工程修订")?;
+            let mut body = Map::new();
+            body.insert("revision".into(), json!(revision));
+            body.insert("jobId".into(), json!(job_id));
+            workbench.post(&format!("{paint}/render-cancel"), body)
+        }
+        Render::Retry(args) => {
+            let job_id = validate_job_id(&args.job)?;
+            let doc = workbench.request(&root, None)?;
+            let revision = args
+                .if_revision
+                .or(doc["revision"].as_u64())
+                .ok_or("缺少工程修订")?;
+            let mut body = Map::new();
+            body.insert("revision".into(), json!(revision));
+            body.insert("jobId".into(), json!(job_id));
+            body.insert("requestId".into(), json!(Uuid::new_v4().to_string()));
+            workbench.post(&format!("{paint}/render-retry"), body)
+        }
+        Render::Start(args) => {
+            if let Some(out) = &args.output {
+                if !args.replace && out.try_exists()? {
+                    return Err(super::output_exists(out).into());
+                }
+            }
+            let doc = workbench.request(&root, None)?;
+            let revision = args
+                .if_revision
+                .or(doc["revision"].as_u64())
+                .ok_or("缺少工程修订")?;
+            let mut settings = read_settings(args.settings.as_deref())?;
+            if let Some(w) = args.width {
+                settings.insert("width".into(), json!(w));
+            }
+            if let Some(h) = args.height {
+                settings.insert("height".into(), json!(h));
+            }
+            if let Some(s) = args.samples {
+                settings.insert("samples".into(), json!(s));
+            }
+            if args.transparent {
+                settings.insert("transparent".into(), json!(true));
+            }
+            let mut body = Map::new();
+            body.insert("revision".into(), json!(revision));
+            body.insert("requestId".into(), json!(Uuid::new_v4().to_string()));
+            if !settings.is_empty() {
+                body.insert("settings".into(), Value::Object(settings));
+            }
+            if args.use_project_camera {
+                body.insert("useProjectCamera".into(), json!(true));
+            }
+            if args.use_project_preset {
+                body.insert("useProjectPreset".into(), json!(true));
+            }
+            let submitted = workbench.post(&format!("{paint}/render"), body)?;
+            if !args.wait && args.output.is_none() {
+                return Ok(submitted);
+            }
+            let job_id = submitted["id"].as_str().ok_or("出图接口未返回任务 ID")?;
+            let mut job = wait_for_job(&workbench, &id, job_id, args.timeout)?;
+            if let Some(out) = &args.output {
+                let artifact = download_job_output(&workbench, &id, &job, out, args.replace)?;
+                job["downloadedArtifact"] = json!(artifact);
+                job["savedOutput"] = json!(out);
+            }
+            Ok(job)
+        }
+        Render::Batch(args) => {
+            let doc = workbench.request(&root, None)?;
+            let revision = args
+                .if_revision
+                .or(doc["revision"].as_u64())
+                .ok_or("缺少工程修订")?;
+            let settings = read_settings(args.settings.as_deref())?;
+            let mut body = Map::new();
+            body.insert("revision".into(), json!(revision));
+            body.insert("requestId".into(), json!(Uuid::new_v4().to_string()));
+            if !settings.is_empty() {
+                body.insert("settings".into(), Value::Object(settings));
+            }
+            if !args.bookmarks.is_empty() {
+                body.insert("bookmarkIds".into(), json!(args.bookmarks));
+            }
+            let submitted = workbench.post(&format!("{paint}/render-batch"), body)?;
+            if !args.wait {
+                return Ok(submitted);
+            }
+            let mut finished = Vec::new();
+            if let Some(jobs) = submitted["jobs"].as_array() {
+                for entry in jobs {
+                    if let Some(job_id) = entry["id"].as_str() {
+                        finished.push(wait_for_job(&workbench, &id, job_id, args.timeout)?);
+                    }
+                }
+            }
+            Ok(json!({"project": id, "jobs": finished}))
+        }
+    }
+}

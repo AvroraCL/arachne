@@ -64,6 +64,7 @@ version = "0.1.0"
 dependencies = [
  "arachne_paint",
  "arachne_project_transaction",
+ "base64 0.22.1",
  "clap",
  "libc",
  "serde",

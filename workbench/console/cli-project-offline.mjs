@@ -1,8 +1,8 @@
 // Called while the native CLI owns the same process lock as the workbench.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {DATA,read,saveProjectCheckpoint} from './store.mjs';
-import {restorePaint,editPaint,prepareTextureSetMaps,textureSetDocument,livePaintInput} from './paint.mjs';
+import {DATA,read,saveProjectCheckpoint,projectHistory,travel} from './store.mjs';
+import {restorePaint,editPaint,importPaint,savePaintText,prepareTextureSetMaps,textureSetDocument,livePaintInput} from './paint.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 import {livePaint,stopLivePaint} from './paint-live.mjs';
@@ -18,6 +18,15 @@ if(request.archive){
   }finally{await fs.rm(dir,{recursive:true,force:true})}
 }else if(request.checkpoint!==undefined){
   console.log(JSON.stringify(saveProjectCheckpoint(request.id,request.checkpoint)));
+}else if(request.history){
+  console.log(JSON.stringify(projectHistory(request.id)));
+}else if(request.travel){
+  const {direction,revision,steps}=request.travel;
+  console.log(JSON.stringify(travel(request.id,revision,direction,steps)));
+}else if(request.importAsset){
+  console.log(JSON.stringify(await importPaint(read(request.id),request.importAsset)));
+}else if(request.saveText){
+  console.log(JSON.stringify(await savePaintText(read(request.id),request.saveText)));
 }else if(request.meshEdit){
   const {editProjectMesh}=await import('./mesh-edit.mjs');
   console.log(JSON.stringify(await editProjectMesh(read(request.id),request.meshEdit)));

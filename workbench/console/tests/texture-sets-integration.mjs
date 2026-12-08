@@ -277,45 +277,43 @@ async function verifyTextureCommands(doc,route){
   assert.deepEqual(await frame('Latch'),masked);
   assert.deepEqual(await frame('Shell'),shell);
 
-  // Exercise the shipped MCP entry, discovering the target entirely from its inventory.
-  const mcp=(name,args={},write=false)=>{
-    const messages=[{id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}},
-      {method:'notifications/initialized'},{id:2,method:'tools/call',params:{name,arguments:{projectId:doc.id,...args}}}];
-    const out=execFileSync(paintToolsExecutable(),['mcp',...(write?['--write']:[])],{
-      env:{...process.env,ARACHNE_PORT:new URL(origin).port},encoding:'utf8',
-      input:messages.map(message=>JSON.stringify({jsonrpc:'2.0',...message})).join('\n')+'\n'});
-    const result=JSON.parse(out.trim().split('\n').at(-1)).result;
-    assert.ok(!result.isError,result.content[0].text);return JSON.parse(result.content[0].text);
-  };
-  const inventory=mcp('paint_texture_sets');
+  // Exercise the shipped Rust CLI entry, discovering the target from its inventory.
+  const cliBin=path.join(path.dirname(paintToolsExecutable()),process.platform==='win32'?'arachne.exe':'arachne');
+  const cli=args=>JSON.parse(execFileSync(cliBin,['--data-dir',data,'--project',doc.id,'--json',...args],{encoding:'utf8'}));
+  const inventory=cli(['material','inspect']);
   const object=inventory.objects.find(object=>object.name==='Twin panels');
   assert.deepEqual(object.slots,['Shell','Latch']);
-  const latch=inventory.textureSets.find(set=>set.name==='Latch'&&object.slots.includes(set.name));
-  const finish=latch.layers.find(layer=>layer.mask?.strokeRecords&&layer.channels.roughness);
-  assert.equal(finish.values.roughness,.81);
+  const latch=inventory.slots.find(set=>set.name==='Latch'&&object.slots.includes(set.name));
+  const finish=latch.layers.find(layer=>layer.mask?.summary&&layer.values?.roughness===.81);
+  assert.ok(finish,'expected masked Latch finish layer');
   const beforeEdit=structuredClone(doc.paint);
-  assert.throws(()=>mcp('paint_edit',{revision:inventory.revision,operations:[scoped('Shell',
-    {op:'update',id:finish.id,patch:{values:{roughness:.37}}})]},true),/图层/);
+  assert.throws(()=>cli(['material','set','--slot','Shell','--layer-id',finish.id,'--roughness','0.37','--if-revision',String(inventory.revision)]),/.+/);
   const expected=structuredClone(doc.paint);
   expected.textureSets[latch.name].layers.find(layer=>layer.id===finish.id).values.roughness=.37;
-  doc=mcp('paint_edit',{revision:inventory.revision,operations:[scoped(latch.name,
-    {op:'update',id:finish.id,patch:{values:{roughness:.37}}})]},true);
+  const setReceipt=cli(['material','set','--slot',latch.name,'--layer-id',finish.id,'--roughness','0.37','--if-revision',String(inventory.revision)]);
+  assert.equal(setReceipt.changed,true);
+  doc=await json(route);
   assert.deepEqual(doc.paint,expected);
-  const checked=mcp('paint_texture_sets');
+  const checked=cli(['material','inspect']);
   assert.equal(checked.revision,inventory.revision+1);
-  assert.deepEqual(checked.textureSets,inventory.textureSets.map(set=>set===latch?
-    {...set,layers:set.layers.map(layer=>layer===finish?{...layer,values:{...layer.values,roughness:.37}}:layer)}:set));
   const revised=await frame('Latch');
   assert.deepEqual(sample(revised,69),[24,118,235,0,94]);
   assert.deepEqual(sample(revised,186),sample(masked,186));
   assert.deepEqual(await frame('Shell'),shell);
-  doc=mcp('paint_undo',{revision:checked.revision},true);
+  const hist=cli(['project','history']);
+  assert.ok(Array.isArray(hist.undo)&&hist.undo.length>=1);
+  const undone=cli(['project','undo','--if-revision',String(checked.revision)]);
+  assert.equal(undone.action,'undo');
+  doc=await json(route);
   assert.deepEqual(doc.paint,beforeEdit);
   assert.deepEqual(await frame('Latch'),masked);
-  doc=mcp('paint_redo',{revision:doc.revision},true);
+  const redone=cli(['project','redo','--if-revision',String(doc.revision)]);
+  assert.equal(redone.action,'redo');
+  doc=await json(route);
   assert.deepEqual(doc.paint,expected);
-  doc=mcp('paint_undo',{revision:doc.revision},true);
-  console.log('PASS MCP: discover slots and mask, edit one roughness, read back; Shell identical, Latch roughness 207 -> 94, masked 102 -> 102');
+  cli(['project','undo','--if-revision',String(doc.revision)]);
+  doc=await json(route);
+  console.log('PASS CLI: discover slots and mask, edit one roughness, history/undo/redo; Shell identical, Latch roughness 207 -> 94, masked 102 -> 102');
   const graph=defaultMaterialGraph();
   assert.deepEqual(await frame('Latch',{op:'shader',graph}),masked);
   graph.links=graph.links.filter(link=>!(link.to.node==='pbr'&&link.to.port==='roughness'));

@@ -4,7 +4,9 @@ mod coatings;
 #[allow(dead_code)]
 #[path = "../local_workbench.rs"]
 mod local_workbench;
+mod media_cli;
 mod registered_scene;
+mod render_cli;
 mod scene;
 #[allow(dead_code)]
 #[path = "../service_lock.rs"]
@@ -109,6 +111,15 @@ enum Command {
     /// 查询物体、材质槽与图层，修改指定图层
     #[command(subcommand, flatten_help = true)]
     Material(Material),
+    /// 路径追踪 3D 渲染出图、批量机位出图与任务管理
+    #[command(subcommand, flatten_help = true)]
+    Render(render_cli::Render),
+    /// 导入和管理工程图片素材
+    #[command(subcommand, flatten_help = true)]
+    Asset(media_cli::Asset),
+    /// 创建或更新可编辑文字图层
+    #[command(subcommand, flatten_help = true)]
+    Text(media_cli::Text),
 }
 #[derive(Subcommand)]
 enum Project {
@@ -122,6 +133,22 @@ enum Project {
     Checkpoint {
         #[arg(long)]
         if_revision: u64,
+    },
+    /// 查看可撤销／重做的工程历史记录
+    History,
+    /// 撤销指定步数的工程修改
+    Undo {
+        #[arg(long)]
+        if_revision: Option<u64>,
+        #[arg(long)]
+        steps: Option<u64>,
+    },
+    /// 重做指定步数的工程修改
+    Redo {
+        #[arg(long)]
+        if_revision: Option<u64>,
+        #[arg(long)]
+        steps: Option<u64>,
     },
     /// 列出可打开的工程
     List,
@@ -376,6 +403,26 @@ fn run(cli: Cli) -> Result<Value, Error> {
             return registered_scene::checkpoint(project, configured, if_revision)
                 .map_err(scene_error)
         }
+        Command::Project(Project::History) => {
+            return registered_scene::history(project, configured).map_err(scene_error)
+        }
+        Command::Project(Project::Undo { if_revision, steps }) => {
+            return registered_scene::travel(project, configured, "undo", if_revision, steps)
+                .map_err(scene_error)
+        }
+        Command::Project(Project::Redo { if_revision, steps }) => {
+            return registered_scene::travel(project, configured, "redo", if_revision, steps)
+                .map_err(scene_error)
+        }
+        Command::Render(c) => {
+            return render_cli::run(project, configured, c).map_err(scene_error)
+        }
+        Command::Asset(c) => {
+            return media_cli::run_asset(project, configured, c).map_err(scene_error)
+        }
+        Command::Text(c) => {
+            return media_cli::run_text(project, configured, c).map_err(scene_error)
+        }
         Command::Part(c) => return scene::edit(c, project, configured).map_err(scene_error),
         Command::Material(Material::Fill(fill)) => {
             return coatings::fill(project, configured, fill).map_err(scene_error)
@@ -509,6 +556,12 @@ fn output(value: &Value, json_output: bool) {
         || value.get("savedAt").is_some()
         || value.get("createdLayer").is_some()
         || value.get("preview").is_some()
+        || value.get("action").is_some()
+        || value.get("undo").is_some()
+        || value.get("status").is_some()
+        || value.get("jobs").is_some()
+        || value.get("asset").is_some()
+        || value.get("textSaved").is_some()
     {
         println!("{}", serde_json::to_string_pretty(value).unwrap());
         return;
