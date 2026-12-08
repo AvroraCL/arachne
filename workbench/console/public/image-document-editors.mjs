@@ -1,4 +1,5 @@
 import {drawingToolKey} from './paint-preferences.mjs';
+import {setShortcutHints} from './area-chrome.mjs';
 import {createBrushTiles} from './image-brush-tile.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
@@ -460,6 +461,7 @@ export function createDocumentEditor(ctx,bridge){
   parameters.append(controls.bar);
   options.append(toolName,editTarget,parameterStrip,viewOptions);
   const footer=el('div','editor-status-bar document-status-bar'),clipboardNotice=el('output','document-clipboard-notice');
+  const shortcutHints=el('span','editor-shortcut-hints');shortcutHints.setAttribute('aria-hidden','true');
   let clipboardTimer;
   function clearClipboardNotice(){clearTimeout(clipboardTimer);clipboardNotice.textContent='';}
   function reportClipboard(origin,text){
@@ -467,7 +469,7 @@ export function createDocumentEditor(ctx,bridge){
     clearClipboardNotice();clipboardNotice.textContent=text;
     clipboardTimer=setTimeout(clearClipboardNotice,3500);
   }
-  footer.append(clipboardNotice,status);
+  footer.append(clipboardNotice,status,shortcutHints);
   host.classList.add('document-editor');host.append(options,rail,stage,footer,importInput,openInput);elements['live-uv']=canvas;elements['viewport']=controls.dummy;elements['uv-brush-cursor'].className='area-uv-cursor';stage.append(elements['uv-brush-cursor']);
   let mode=state.tool||'orbit',selectionShape=Object.hasOwn(selectionNames,state.selectionTool)?state.selectionTool:'rect',space=false,nav=null,pan=state.pan||[0,0],zoom=state.zoom||1,selection=null,disposed=false,shown=true,lastImage='',lastTarget=null,lastProject=null,sourceKey='',restoredProject=null;
   let angle=state.angle??0,mirror=state.mirror===true,gamutWarning=state.gamutWarning===true;
@@ -1191,6 +1193,15 @@ export function createDocumentEditor(ctx,bridge){
       if(targetLayerName.textContent!==layer.name)targetLayerName.textContent=layer.name;
       if(targetKind.textContent!==label)targetKind.textContent=label;
       editTarget.title=layer.name+' · '+label;
+    }
+    if(shortcutHints){
+      const brushMode=['paint','mask','clone','heal','spot'].includes(mode);
+      const hints=transforming
+        ?[['Enter','确认'],['Esc','取消'],['Shift','等比']]
+        :brushMode
+          ?[['空格','平移'],['滚轮','缩放'],['[ / ]','笔刷大小'],['Alt','吸色'],['X','前背景色']]
+          :[['空格','平移'],['滚轮','缩放'],['B','画笔'],['M','选区'],['V','变换'],['X','前背景色']];
+      setShortcutHints(shortcutHints,hints);
     }
     if(toolName.textContent===caption)return;
     toolName.textContent=caption;

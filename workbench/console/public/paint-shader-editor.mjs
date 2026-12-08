@@ -7,7 +7,7 @@ import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNod
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultPaintStackGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
-import {createContextActions} from './area-chrome.mjs';
+import {createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {readNodeClipboard,writeNodeClipboard} from './node-clipboard.mjs';
@@ -67,7 +67,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   const stage=el('div','shader-stage'),world=el('div','shader-world'),wireCanvas=document.createElementNS('http://www.w3.org/2000/svg','svg');wireCanvas.classList.add('shader-wires');
   const wires=document.createElementNS(wireCanvas.namespaceURI,'g');wireCanvas.append(wires);
   stage.append(wireCanvas,world);stage.tabIndex=0;stage.setAttribute('aria-label','材质节点画布');
-  const hint=el('div','editor-status-bar shader-status'),summary=el('span','editor-status-value shader-summary'),help=el('span','editor-status-text shader-hint','中键平移 · 滚轮缩放 · Shift A 添加'),zoom=el('div','shader-zoom');
+  const hint=el('div','editor-status-bar shader-status'),summary=el('span','editor-status-value shader-summary'),help=el('span','editor-shortcut-hints shader-hint'),zoom=el('div','shader-zoom');
+  help.setAttribute('aria-hidden','true');
+  setShortcutHints(help,[['中键','平移'],['滚轮','缩放'],['Shift+A','添加'],['Shift+D','复制'],['Home','全部']]);
   help.title='拖动输入线头改接，放空断开 · Ctrl 拖输出换源 · 拖线时 Alt 交换 · Shift 右键划线重定向 · Ctrl 右键划线切断 · 节点拖到亮线自动插入，Alt 仅移动 · Esc / 右键取消 · Alt 点击输入断开 · Shift 多选 · Shift D 复制 · Home 全部显示';
   const zoomOut=el('button','','−'),zoomValue=el('button','','100%'),zoomIn=el('button','','＋');
   for(const [button,label] of [[zoomOut,'缩小节点画布'],[zoomValue,'节点画布缩放'],[zoomIn,'放大节点画布']]){button.type='button';button.setAttribute('aria-label',label);}

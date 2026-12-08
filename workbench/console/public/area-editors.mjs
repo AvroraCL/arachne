@@ -9,7 +9,7 @@ import {createMaterialLayerEditor} from './material-layer-editor.mjs';
 import {bindMaterialTile,syncFillAction} from './smart-material-placement.mjs';
 import {paintChannels,channelSpecs} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
-import {headerControls,libraryBrowseControls,chromeButton,areaIcons,createContextActions} from './area-chrome.mjs';
+import {headerControls,libraryBrowseControls,chromeButton,areaIcons,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {modelPivotLabels} from './paint-model-transform.mjs';
@@ -151,7 +151,7 @@ export function registerAreaEditors(registry,bridge){
     const isTransformTool=value=>['translate','rotate','scale'].includes(value);
     let toolOverlays=true,transformHandles=true;
     const selectionInfo=el('span','model-selection-readout');
-    const shortcutHints=el('span','viewport-shortcut-hints');shortcutHints.setAttribute('aria-hidden','true');
+    const shortcutHints=el('span','editor-shortcut-hints');shortcutHints.setAttribute('aria-hidden','true');
     const modelTools=createModelToolbar(activateTool,operation=>{
       boxOperation=operation;syncToolUI();view.querySelector('canvas')?.focus({preventScroll:true});onChange();
     },type=>{
@@ -199,15 +199,7 @@ export function registerAreaEditors(registry,bridge){
             ?[['1/2/3','点边面'],['E','挤出'],['I','内插'],['Ctrl+B','倒角'],['Ctrl+R','环切'],['Tab','物体']]
             :[['左键','选择'],['中键','旋转'],['Shift+中键','平移'],['G/R/S','变换'],['Shift+A','添加'],['Tab','编辑']])
           :[['中键','旋转'],['Shift+中键','平移'],['[ / ]','笔刷大小'],['X','黑白']];
-        const key=hints.map(h=>h[0]).join('|');
-        if(shortcutHints.dataset.key!==key){
-          shortcutHints.dataset.key=key;
-          shortcutHints.replaceChildren(...hints.map(([k,label])=>{
-            const item=el('span','viewport-shortcut-item');
-            item.append(el('kbd','',k),el('span','',label));
-            return item;
-          }));
-        }
+        setShortcutHints(shortcutHints,hints);
       }
     }
     function syncHandles(){
@@ -1493,7 +1485,9 @@ function createImageEditor(ctx,bridge,uv){
   let disposed=false,shown=true,space=false,nav=null,zoom=state.zoom||1,pan=state.pan||[0,0],mode=state.tool||'orbit',channel=state.channel||'color',frame=null,drawnChannel=null;
   const toolbar=el('div','editor-toolbar'),stage=el('div','editor-image-stage'),canvas=el('canvas');
   const footer=el('div','editor-status-bar'),status=el('output','editor-message editor-status-text');
-  canvas.setAttribute('aria-label',uv?'UV 画布':'图像画布');stage.tabIndex=0;stage.append(canvas);footer.append(status);
+  const uvShortcutHints=el('span','editor-shortcut-hints');uvShortcutHints.setAttribute('aria-hidden','true');
+  setShortcutHints(uvShortcutHints,[['空格','平移'],['滚轮','缩放'],['Home','适应']]);
+  canvas.setAttribute('aria-label',uv?'UV 画布':'图像画布');stage.tabIndex=0;stage.append(canvas);footer.append(status,uvShortcutHints);
   host.append(toolbar,stage,footer);
   const controls=surfaceControls(controlsHost()),elements=controls.elements;elements['brush-radius'].closest('label').hidden=true;elements['uv-brush-cursor'].className='area-uv-cursor';stage.append(elements['uv-brush-cursor']);elements['live-uv']=canvas;elements['viewport']=controls.dummy;
   function controlsHost(){const dummy=el('div');return dummy;}

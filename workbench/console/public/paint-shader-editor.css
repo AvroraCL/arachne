@@ -109,7 +109,8 @@
 .shader-params .workspace-range-field{height:28px;min-height:28px;--paint-control-height:28px;--range-ink:#4b4b4b;--range-track:#3c3c3c;border-color:#ffffff08;border-radius:3px}
 .shader-params input[type=color]{height:27px;min-height:27px;padding:0;border:1px solid #555;border-radius:3px;cursor:pointer}
 .shader-params input[type=color]::-webkit-color-swatch-wrapper{padding:0}.shader-params input[type=color]::-webkit-color-swatch{border:0;border-radius:2px}.shader-params input[type=color]::-moz-color-swatch{border:0;border-radius:2px}
-.shader-zoom{display:flex;align-items:center;margin-left:auto;gap:1px}
+.shader-summary{flex:1;min-width:0}
+.shader-zoom{display:flex;align-items:center;gap:1px}
 .shader-zoom button{min-width:24px;padding-inline:5px}
 .shader-zoom button:nth-child(2){min-width:46px}
 .shader-status:has(.shader-error:not(:empty)) :is(.shader-summary,.shader-hint){display:none}

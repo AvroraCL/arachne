@@ -238,3 +238,18 @@ export function leaseLibraryHeader(ctx,panel){
     browse.remove();
   };
 }
+export function setShortcutHints(host,items){
+  const key=items.map(([k,label])=>k+'\t'+label).join('\n');
+  if(host.dataset.shortcutKey===key)return;
+  host.dataset.shortcutKey=key;
+  host.replaceChildren(...items.map(([k,label])=>{
+    const item=document.createElement('span');
+    item.className='editor-shortcut-item';
+    const keyEl=document.createElement('kbd');
+    keyEl.textContent=k;
+    const textEl=document.createElement('span');
+    textEl.textContent=label;
+    item.append(keyEl,textEl);
+    return item;
+  }));
+}

@@ -276,6 +276,19 @@
   border:0;border-radius:var(--chrome-radius);background:transparent;color:inherit;font:inherit;
 }
 #workspace .editor-status-bar button:hover:enabled{background:var(--chrome-hover);color:#eee}
+.editor-shortcut-hints{
+  display:inline-flex;align-items:center;gap:10px;margin-inline-start:auto;flex:none;
+  color:#8c8c8c;font-size:11px;line-height:1;white-space:nowrap;overflow:hidden;user-select:none;
+}
+.editor-shortcut-item{display:inline-flex;align-items:center;gap:4px;flex:none}
+.editor-shortcut-item kbd,.image-viewer kbd{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:16px;height:16px;padding:0 4px;
+  border:1px solid #3c3c3c;border-radius:3px;background:#252525;
+  box-shadow:inset 0 -1px 0 #171717;color:#c6c6c6;
+  font:500 10px/1 var(--ui-font,system-ui);font-variant-numeric:tabular-nums;
+}
+@container(max-width:740px){.editor-shortcut-hints{display:none}}
 #workspace .editor-scene-footer .area-icon-button{display:grid;place-items:center;width:22px;padding-inline:0}
 #workspace .editor-scene-footer .area-icon-button svg{width:15px;height:15px}
 #workspace .editor-scene-footer .area-icon-button:disabled{opacity:.38}
