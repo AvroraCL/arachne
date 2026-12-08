@@ -200,7 +200,7 @@ export function registerAreaEditors(registry,bridge){
           ?(mode==='edit'
             ?[['1/2/3','点边面'],['E','挤出'],['I','内插'],['Ctrl+B','倒角'],['Ctrl+R','环切'],['Tab','物体']]
             :[['左键','选择'],['中键','旋转'],['Shift+中键','平移'],['G/R/S','变换'],['Shift+A','添加'],['Tab','编辑']])
-          :[['中键','旋转'],['Shift+中键','平移'],['[ / ]','笔刷大小'],['X','黑白']];
+          :[['中键','旋转'],['Shift+中键','平移'],['[ / ]','笔刷'],['X','黑白'],['C','切通道'],['M','材质']];
         setShortcutHints(shortcutHints,hints);
       }
     }

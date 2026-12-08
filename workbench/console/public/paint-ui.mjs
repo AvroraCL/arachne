@@ -77,6 +77,8 @@ const geometryStatusNodes={status:$('model-geometry-status'),retry:$('model-geom
 geometryStatusNodes.retry.onclick=()=>run(async()=>{await post('model-prepare');liveView.refresh();});
 let shaderEditor=null,historyPanel=null,libraryUI=null,areaSystem=null,taskMonitor=null,cameraBatch=null;
 let autoTimer=null,inspectChannel=false,inspectMask=false,isolatedLayerId=null,activeMaskEffect=null;
+const collapsedMaskEffects=new Set();
+let draggedStackEffect=null,stackEffectMarker=null;
 let paintTarget='material';
 const channelShortLabels={color:'色',metallic:'金',roughness:'粗',normal:'法',height:'高',emission:'发',alpha:'透',ao:'遮'};
 const maskGeneratorKinds=new Set(['edgeWear','surfaceNoise','height','facing']);
@@ -793,6 +795,24 @@ $('brush-ink').onchange=()=>{
 const effectAxes=[['z','朝上'],['-z','朝下'],['x','X 正向'],['-x','X 负向'],['y','Y 正向'],['-y','Y 负向']];
 const meshMaps=createMeshMapDialog({read:()=>doc,api,refresh,assetUrl});
 bindNormalBakeDialog({read:()=>doc,refresh,assetUrl});
+function appendMaskEffectParameters(body,effect,label,mode,sources,change,numeric,summary=null){
+  body.append(field(label+'合成','select',mode,blend=>change({blend}),{choices:maskEffectBlends}),
+    numeric('opacity',label+'强度',{min:0,max:1}));
+  if(effect.kind==='anchor'){
+    body.append(field('来源锚点','select',effect.source,source=>change({source}),{choices:sources.map(layer=>[layer.id,layer.name])}),
+      field('锚点取样','select',effect.channel,channel=>change({channel}),{choices:[['coverage','颜色笔触覆盖'],['luminance','颜色亮度']]}));
+    if(summary)summary.textContent=sources.find(layer=>layer.id===effect.source)?.name||summary.textContent;
+  }else if(effect.kind==='levels'){
+    body.append(numeric('black','输入黑点',{min:0,max:effect.white-.0001}),numeric('white','输入白点',{min:effect.black+.0001,max:1}),
+      numeric('gamma','中间调',{min:.1,max:5}));
+  }else if(['height','facing'].includes(effect.kind)){
+    body.append(field(label+'方向','select',effect.axis,axis=>change({axis}),{choices:effectAxes}),
+      numeric('center','阈值',{min:0,max:1}),numeric('feather','过渡',{min:.01,max:1}));
+  }else if(Object.hasOwn(maskGeneratorFields,effect.kind)){
+    for(const {key,label:fieldLabel,choices,min,max,step,dragSpeed} of maskGeneratorFields[effect.kind])
+      body.append(choices?field(fieldLabel,'select',effect[key],value=>change({[key]:value}),{choices}):numeric(key,fieldLabel,{min,max,step,dragSpeed}));
+  }
+}
 function renderMaskEffects(form,l,editTarget,liveField){
   const effects=l.maskEffects||[],stack=element('section'),states=form.propertySections??={};
   const sources=paintAnchorSources(doc.paint.layers,l).reverse();
@@ -919,22 +939,7 @@ function renderMaskEffects(form,l,editTarget,liveField){
     action('删除'+label,'trash',()=>applyEffects(effects.filter((_,i)=>i!==index)));
     row.append(controls);
     const numeric=(key,name,options)=>liveField(name,'number',effect[key],value=>replaceEffect({[key]:value}),{...options,previewMask:true});
-    body.append(field(label+'合成','select',mode,blend=>change({blend}),{choices:maskEffectBlends}),
-      numeric('opacity',label+'强度',{min:0,max:1}));
-    if(effect.kind==='anchor'){
-      body.append(field('来源锚点','select',effect.source,source=>change({source}),{choices:sources.map(layer=>[layer.id,layer.name])}),
-        field('锚点取样','select',effect.channel,channel=>change({channel}),{choices:[['coverage','颜色笔触覆盖'],['luminance','颜色亮度']]}));
-      summary.textContent=sources.find(layer=>layer.id===effect.source)?.name||summary.textContent;
-    }else if(effect.kind==='levels'){
-      body.append(numeric('black','输入黑点',{min:0,max:effect.white-.0001}),numeric('white','输入白点',{min:effect.black+.0001,max:1}),
-        numeric('gamma','中间调',{min:.1,max:5}));
-    }else if(['height','facing'].includes(effect.kind)){
-      body.append(field(label+'方向','select',effect.axis,axis=>change({axis}),{choices:effectAxes}),
-        numeric('center','阈值',{min:0,max:1}),numeric('feather','过渡',{min:.01,max:1}));
-    }else if(Object.hasOwn(maskGeneratorFields,effect.kind)){
-      for(const {key,label,choices,min,max,step,dragSpeed} of maskGeneratorFields[effect.kind])
-        body.append(choices?field(label,'select',effect[key],value=>change({[key]:value}),{choices}):numeric(key,label,{min,max,step,dragSpeed}));
-    }
+    appendMaskEffectParameters(body,effect,label,mode,sources,change,numeric,summary);
     section.append(row,body);stack.append(section);
   }
   if(effects.length){
@@ -1026,6 +1031,58 @@ function renderProperties(form=$('properties'),scope=null){
     section.append(actions);return;
   }
   const maskTarget=(scoped?scope.target:paintTarget)==='mask'&&!!l;
+  const focusedEffectId=maskTarget?(scoped?scope.effectId:(activeMaskEffect?.layerId===l.id?activeMaskEffect.effectId:null)):null;
+  const maskEffectsList=l.maskEffects||[];
+  const focusedEffectIndex=focusedEffectId?maskEffectsList.findIndex((effect,i)=>(effect.id||'legacy-'+i)===focusedEffectId):-1;
+  if(maskTarget&&focusedEffectIndex>=0){
+    const effect=maskEffectsList[focusedEffectIndex];
+    const label=maskEffectLabels[effect.kind]||effect.kind;
+    const mode=effect.blend||'replace';
+    const sources=paintAnchorSources(doc.paint.layers,l).reverse();
+    propertyHeading(form,{name:label,type:l.name+' · 蒙版效果',icon:maskEffectIcon(effect.kind),scope:undefined});
+    const nav=element('div');nav.className='property-effect-bar';
+    const back=localButton('',()=>{
+      activeMaskEffect=null;
+      render();areaSystem?.materialSelectionChanged();
+    });
+    back.className='property-effect-back';back.dataset.lockAction='view';
+    back.innerHTML=workspaceIcons.return+'<span>返回蒙版</span>';
+    back.title='返回查看完整蒙版设置';
+    const replaceEffect=patch=>({maskEffects:maskEffectsList.map((item,i)=>i===focusedEffectIndex?{...item,...patch}:item)});
+    const change=patch=>editTarget(replaceEffect(patch));
+    const applyEffects=next=>editTarget({maskEffects:next});
+    const enabledToggle=field('启用','checkbox',effect.enabled,enabled=>change({enabled}));
+    enabledToggle.classList.add('property-effect-enabled');
+    const ops=element('div');ops.className='property-effect-ops';
+    const opBtn=(name,icon,handler,disabled=false)=>{
+      const control=button('',handler);control.className='mask-effect-action';
+      control.innerHTML=workspaceIcons[icon];control.title=name;control.setAttribute('aria-label',name);control.disabled=disabled;ops.append(control);
+    };
+    for(const [delta,text,icon] of [[1,'上移','moveUp'],[-1,'下移','moveDown']]){
+      opBtn(text+label,icon,()=>{
+        const next=maskEffectsList.slice();
+        [next[focusedEffectIndex],next[focusedEffectIndex+delta]]=[next[focusedEffectIndex+delta],next[focusedEffectIndex]];
+        return applyEffects(next);
+      },focusedEffectIndex+delta<0||focusedEffectIndex+delta>=maskEffectsList.length);
+    }
+    opBtn('复制'+label,'copy',()=>{
+      const id=crypto.randomUUID(),next=maskEffectsList.slice();
+      next.splice(focusedEffectIndex+1,0,{...structuredClone(effect),id});
+      activeMaskEffect={layerId:l.id,effectId:id};
+      return applyEffects(next);
+    },maskEffectsList.length>=maskEffectLimit);
+    opBtn('删除'+label,'trash',()=>{
+      activeMaskEffect=null;
+      return applyEffects(maskEffectsList.filter((_,i)=>i!==focusedEffectIndex));
+    });
+    nav.append(back,enabledToggle,ops);
+    form.append(nav);
+    const section=propertySection(form,'focused-effect',label+'参数',{open:true});
+    const numeric=(key,name,options)=>liveField(name,'number',effect[key],value=>replaceEffect({[key]:value}),{...options,previewMask:true});
+    appendMaskEffectParameters(section,effect,label,mode,sources,change,numeric);
+    renderPropertyLock(form,l||null,scoped?1:selection.size);
+    return;
+  }
   propertyHeading(form,{name:l.name,
     type:maskTarget?'蒙版':({fill:'填充',paint:'绘制',decal:'投影',group:'文件夹'}[l?.kind]||'填充'),
     icon:maskTarget?'mask':({paint:'brush',decal:'image',group:'fillLayer'}[l?.kind]||'fillLayer'),
@@ -1068,6 +1125,36 @@ function renderProperties(form=$('properties'),scope=null){
     general.append(field('名称','text',l.name,name=>editTarget({name})),visibility,
       liveField('整层不透明度','number',l.opacity,opacity=>({opacity}),{min:0,max:1}));
   }
+  if(!maskTarget&&l.kind==='fill'){
+    const tiling=l.tiling||{repeat:1,rotation:0,offsetX:0,offsetY:0};
+    const projection=l.fillProjection||{mode:'uv',scale:1,rotation:[0,0,0],blend:.5};
+    const tri=projection.mode==='triplanar';
+    const group=propertySection(form,'uv','填充投影',{open:tri||!!l.tiling||!!l.materialId||!!Object.keys(l.maps||{}).length});
+    group.append(field('投影方式','select',projection.mode,mode=>editTarget({fillProjection:{...projection,mode}}),
+      {choices:[['uv','UV'],['triplanar','三平面']]}));
+    if(tri){
+      group.append(liveField('投影缩放','number',projection.scale,scale=>({fillProjection:{...projection,scale}}),
+        {min:.03125,max:20,dragSpeed:.01}));
+      for(const [i,axis] of ['X','Y','Z'].entries()){
+        group.append(liveField('旋转 '+axis+' (°)','number',projection.rotation[i],angle=>({
+          fillProjection:{...projection,rotation:projection.rotation.map((v,j)=>i===j?angle:v)}
+        }),{min:-360,max:360,dragSpeed:.5}));
+      }
+      group.append(liveField('轴向混合','number',projection.blend,blend=>({fillProjection:{...projection,blend}}),{min:0,max:1,dragSpeed:.01}));
+    }else group.append(field('重复平铺','checkbox',!!l.tiling,enabled=>editTarget({tiling:enabled?tiling:null})));
+    if(!tri&&l.tiling){
+      const separate=tiling.repeatY!==undefined;
+      group.append(field('独立控制 X / Y','checkbox',separate,enabled=>{
+        const {repeatY,...common}=tiling;
+        return editTarget({tiling:enabled?{...common,repeatY:tiling.repeat}:common});
+      }));
+      for(const [key,label,min,max,speed] of [
+        ['repeat',separate?'横向重复':'重复次数',.05,32,.035],
+        ...(separate?[['repeatY','纵向重复',.05,32,.035]]:[]),
+        ['rotation','旋转角度',-360,360,.5],['offsetX','横向偏移',-1,1,.008],['offsetY','纵向偏移',-1,1,.008]
+      ])group.append(liveField(label,'number',tiling[key],value=>({tiling:{...tiling,[key]:value}}),{min,max,dragSpeed:speed}));
+    }
+  }
   const material=maskTarget?null:propertySection(form,'material','材质');
   const channels=element('div');channels.className='property-channel-switches';channels.setAttribute('role','group');channels.setAttribute('aria-label','材质通道');
   material?.append(channels);
@@ -1085,7 +1172,18 @@ function renderProperties(form=$('properties'),scope=null){
     if(!material)break;
     const enabled=l.channels[key]===true;
     const toggle=field('启用'+names[key],'checkbox',enabled,value=>editTarget({channels:{...l.channels,[key]:value}}));
-    channels.append(propertyChannelSwitch(toggle,names[key]));
+    const pill=propertyChannelSwitch(toggle,names[key]);
+    pill.title=names[key]+' · Alt 点击独选此通道';
+    pill.addEventListener('click',event=>{
+      if(!event.altKey)return;
+      event.preventDefault();event.stopPropagation();
+      if(busy||lockOwner(l))return;
+      const alreadySolo=paintChannels.every(k=>!!l.channels[k]===(k===key));
+      const standard=new Set(['color','metallic','roughness','normal','height']);
+      const next=Object.fromEntries(paintChannels.map(k=>[k,alreadySolo?standard.has(k):k===key]));
+      void run(()=>editTarget({channels:next}));
+    },true);
+    channels.append(pill);
     if(!enabled||l?.materialId)continue;
     const section=element('fieldset');section.className='property-channel';section.dataset.channel=key;
     section.title=names[key]+' · '+(channelSpecs[key].srgb?'sRGB':key==='normal'?'OpenGL 切线空间':'线性');
@@ -1167,36 +1265,6 @@ function renderProperties(form=$('properties'),scope=null){
     })){
       const label=l.space==='uv'?{x:'画布位置 X',y:'画布位置 Y',scale:'图片缩放',rotation:'旋转角度'}[key]:names[key];
       projection.append(liveField(label,'number',l[key],value=>({[key]:value}),range));
-    }
-  }
-  if(!maskTarget&&l.kind==='fill'){
-    const tiling=l.tiling||{repeat:1,rotation:0,offsetX:0,offsetY:0};
-    const projection=l.fillProjection||{mode:'uv',scale:1,rotation:[0,0,0],blend:.5};
-    const tri=projection.mode==='triplanar';
-    const group=propertySection(form,'uv','填充投影',{open:tri||!!l.tiling||!!l.materialId||!!Object.keys(l.maps||{}).length});
-    group.append(field('投影方式','select',projection.mode,mode=>editTarget({fillProjection:{...projection,mode}}),
-      {choices:[['uv','UV'],['triplanar','三平面']]}));
-    if(tri){
-      group.append(liveField('投影缩放','number',projection.scale,scale=>({fillProjection:{...projection,scale}}),
-        {min:.03125,max:20,dragSpeed:.01}));
-      for(const [i,axis] of ['X','Y','Z'].entries()){
-        group.append(liveField('旋转 '+axis+' (°)','number',projection.rotation[i],angle=>({
-          fillProjection:{...projection,rotation:projection.rotation.map((v,j)=>i===j?angle:v)}
-        }),{min:-360,max:360,dragSpeed:.5}));
-      }
-      group.append(liveField('轴向混合','number',projection.blend,blend=>({fillProjection:{...projection,blend}}),{min:0,max:1,dragSpeed:.01}));
-    }else group.append(field('重复平铺','checkbox',!!l.tiling,enabled=>editTarget({tiling:enabled?tiling:null})));
-    if(!tri&&l.tiling){
-      const separate=tiling.repeatY!==undefined;
-      group.append(field('独立控制 X / Y','checkbox',separate,enabled=>{
-        const {repeatY,...common}=tiling;
-        return editTarget({tiling:enabled?{...common,repeatY:tiling.repeat}:common});
-      }));
-      for(const [key,label,min,max,speed] of [
-        ['repeat',separate?'横向重复':'重复次数',.05,32,.035],
-        ...(separate?[['repeatY','纵向重复',.05,32,.035]]:[]),
-        ['rotation','旋转角度',-360,360,.5],['offsetX','横向偏移',-1,1,.008],['offsetY','纵向偏移',-1,1,.008]
-      ])group.append(liveField(label,'number',tiling[key],value=>({tiling:{...tiling,[key]:value}}),{min,max,dragSpeed:speed}));
     }
   }
   addMaskProperties();
@@ -1427,6 +1495,7 @@ async function addQuickMaskEffect(item,kind,origin){
     patch.maskEnabled=true;
   }
   if(await run(()=>command([{op:'update',id:item.id,patch}]))&&(!origin||doc?.id===origin.id)){
+    collapsedMaskEffects.delete(item.id);
     const current=doc.paint.layers.find(layer=>layer.id===item.id);
     if(current)await focusMaskEffect(current,effect.id);
   }
@@ -1604,7 +1673,7 @@ function renderLayers(){
     }
     nodes.push(row);
     const effects=hasLayerMask(entry.layer)?(entry.layer.maskEffects||[]):[];
-    if(effects.length){
+    if(effects.length&&!collapsedMaskEffects.has(entry.layer.id)){
       for(const [index,effect] of [...effects.entries()].reverse()){
         nodes.push(renderLayerEffectRow(entry,effect,index));
       }
@@ -1798,6 +1867,40 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
   toggle.title=(effect.enabled?'停用 ':'启用 ')+label;
   toggle.setAttribute('aria-label',toggle.title);
   sub.append(branch,select,blendControl,opacityControl,toggle);
+  const effects=l.maskEffects||[];
+  if(!owner&&effects.length>1){
+    const clearMarker=()=>{stackEffectMarker?.removeAttribute('data-effect-drop');stackEffectMarker=null;};
+    const planDrop=event=>{
+      if(!draggedStackEffect||draggedStackEffect.layerId!==l.id)return null;
+      event.preventDefault();event.stopPropagation();
+      if(draggedStackEffect.index===index){event.dataTransfer.dropEffect='none';clearMarker();return null;}
+      const bounds=sub.getBoundingClientRect();
+      const side=event.clientY<bounds.top+bounds.height/2?'above':'below';
+      const remaining=effects.filter((_,i)=>i!==draggedStackEffect.index);
+      remaining.splice(remaining.indexOf(effects[index])+(side==='above'?1:0),0,effects[draggedStackEffect.index]);
+      if(remaining.every((item,i)=>item===effects[i])){event.dataTransfer.dropEffect='none';clearMarker();return null;}
+      if(stackEffectMarker!==sub)clearMarker();
+      stackEffectMarker=sub;sub.dataset.effectDrop=side;event.dataTransfer.dropEffect='move';
+      return remaining;
+    };
+    sub.draggable=true;
+    sub.ondragstart=event=>{
+      if(busy||event.target.closest('select,input,.layer-inline-opacity')||!event.dataTransfer){event.preventDefault();return;}
+      event.stopPropagation();
+      draggedStackEffect={layerId:l.id,index};
+      sub.dataset.effectDragging='';
+      event.dataTransfer.effectAllowed='move';
+      event.dataTransfer.setData('application/x-arachne-stack-effect',l.id+':'+effectId);
+    };
+    sub.ondragend=()=>{draggedStackEffect=null;clearMarker();delete sub.dataset.effectDragging;};
+    sub.ondragover=planDrop;
+    sub.ondragleave=event=>{if(stackEffectMarker===sub&&!sub.contains(event.relatedTarget))clearMarker();};
+    sub.ondrop=event=>{
+      const next=planDrop(event);
+      draggedStackEffect=null;clearMarker();
+      if(next)void run(()=>command([{op:'update',id:l.id,patch:{maskEffects:next}}]));
+    };
+  }
   return sub;
 }
 function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filtering){
@@ -1904,6 +2007,24 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
         }
         submeta.append(pills);
       }
+    }
+    const effectCount=hasMask?(l.maskEffects?.length||0):0;
+    if(effectCount){
+      const collapsed=collapsedMaskEffects.has(l.id);
+      const badge=element('span',(collapsed?'▸ ':'▾ ')+effectCount+' 效果');
+      badge.className='layer-effects-toggle';
+      badge.setAttribute('role','button');
+      badge.tabIndex=0;
+      badge.title=(collapsed?'展开':'收起')+' '+effectCount+' 个蒙版效果';
+      const toggleCollapse=event=>{
+        event.stopPropagation();event.preventDefault();
+        if(collapsedMaskEffects.has(l.id))collapsedMaskEffects.delete(l.id);
+        else collapsedMaskEffects.add(l.id);
+        renderLayers();
+      };
+      badge.onclick=toggleCollapse;
+      badge.onkeydown=event=>{if(event.key==='Enter'||event.key===' ')toggleCollapse(event);};
+      submeta.append(badge);
     }
     if(submeta.childElementCount)meta.append(submeta);
     node.append(meta);
@@ -4023,7 +4144,7 @@ areaSystem=setupPaintAreas({read:()=>doc,initial:workArea,restoreActive:preferen
   colorPair:target=>paintColors.pair(target),setColor:(target,slot,value)=>changePaintColors(()=>paintColors.set(target,slot,value),target),
   colorKey:(key,target)=>changePaintColors(target=>key==='x'?paintColors.swap(target):paintColors.reset(target),target),
   workspaceChanged:(name,animate=true)=>workspaceMotion.sync(name,{animate}),
-  contextChanged:renderAssetRoles,renderProperties,propertyKey:()=>[doc?.id,doc?.revision,selected,paintTarget,selection.size,workArea],propertyTarget:()=>({layerId:selected,target:paintTarget,multiple:selection.size>1}),
+  contextChanged:renderAssetRoles,renderProperties,propertyKey:()=>[doc?.id,doc?.revision,selected,paintTarget,activeMaskEffect?.layerId===selected?activeMaskEffect.effectId:'',selection.size,workArea],propertyTarget:()=>({layerId:selected,target:paintTarget,effectId:activeMaskEffect?.layerId===selected?activeMaskEffect.effectId:null,multiple:selection.size>1}),
   viewAsset:showAsset,error:message=>$('status').textContent=message,remember:rememberWorkbenchSession,
   activateImage:()=>!!doc&&selectWorkArea('drawing'),
   releaseImage:()=>{surfaceTools.cancel();uvSelection.stop();},

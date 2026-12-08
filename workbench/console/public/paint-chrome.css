@@ -269,6 +269,30 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace #layers .layer-channel-pill[data-active-channel]{background:#4772b388;color:#fff}
 #workspace #layers .layer-row[data-active-layer] .layer-channel-pill{background:#ffffff1d;color:#e2ecf9}
 #workspace #layers .layer-row[data-active-layer] .layer-channel-pill[data-active-channel]{background:#7eb0ff55;color:#fff}
+#workspace #layers .layer-effects-toggle{
+  display:inline-flex;align-items:center;flex:none;height:13px;padding:0 4px;border-radius:2px;
+  background:#4772b330;color:#9cc2f8;font-size:9.5px;line-height:1;cursor:pointer;user-select:none;
+}
+#workspace #layers .layer-effects-toggle:hover{background:#4772b366;color:#fff}
+#workspace #layers .layer-effect-row{position:relative}
+#workspace #layers .layer-effect-row[data-effect-dragging]{opacity:.45}
+#workspace #layers .layer-effect-row[data-effect-drop]::after{
+  content:'';position:absolute;left:20px;right:4px;height:2px;border-radius:1px;background:#7eb0ff;pointer-events:none;z-index:2;
+}
+#workspace #layers .layer-effect-row[data-effect-drop=above]::after{top:-1px}
+#workspace #layers .layer-effect-row[data-effect-drop=below]::after{bottom:-1px}
+#workspace .property-effect-bar{
+  display:flex;align-items:center;gap:6px;padding:5px 8px;
+  border-bottom:1px solid #ffffff0d;background:#262626;
+}
+#workspace .property-effect-back{
+  display:inline-flex;align-items:center;gap:4px;min-height:22px;padding:2px 7px;
+  border:0;border-radius:3px;background:#333;color:#d6d6d6;font-size:11.5px;
+}
+#workspace .property-effect-back:hover:enabled{background:#444;color:#fff}
+#workspace .property-effect-back .chrome-icon{width:12px;height:12px}
+#workspace .property-effect-enabled{display:flex!important;align-items:center;gap:4px;margin:0!important;font-size:11.5px;color:#c8c8c8}
+#workspace .property-effect-ops{display:flex;align-items:center;gap:2px;margin-inline-start:auto}
 #workspace #layers .layer-inline-blend{
   width:62px;min-width:62px;height:20px;min-height:20px;padding:0 14px 0 4px;
   border:1px solid #ffffff12;border-radius:2px;
