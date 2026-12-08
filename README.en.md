@@ -13,168 +13,87 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#run-from-source)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[简体中文](README.md) · [Run from source](#run-from-source) · [Workbench manual in Chinese](WORKBENCH.zh-CN.md)
+[简体中文](README.md) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
 
 </div>
 
-**Arachne is a local design workbench for artists and AI agents.** A single editable project holds the geometry, physically based rendering (PBR) materials, 2D artwork and textures.
+**Arachne is a local-first design workbench for artists and AI agents.** 3D modeling, physically based rendering (PBR) texturing, 2D painting, and path-traced rendering all live inside a single editable project, powered by a native Rust engine and CLI.
 
-It also serves as an experimental platform for AI-native design. Can an agent identify the exact part an artist sees in the viewport? Can the artist pick up a surface the agent edited and carry on painting? The projects below let you inspect both sides of that handoff.
+It also serves as an experimental platform for **AI-native design execution**: can an agent address the exact part an artist sees in the viewport? Can the artist pick up a surface the agent just edited and keep painting? Open any project below to inspect both sides of that handoff.
 
-[Editable projects](#projects-you-can-take-apart) · [Execution environment](#the-design-execution-environment) · [Design intent and collaboration](#design-intent-and-collaboration) · [Evaluation](#measuring-design-productivity)
+![Arachne material workspace showing the deep-green R17 tide station enclosure in 4K PBR, with the Substance 3D Painter-style layer stack, dual thumbnails, anchor badges, procedural mask effect sub-rows, and inline blend/opacity controls on the right.](docs/images/r17-workbench.png)
 
-![The R17 tide station in Arachne’s material workspace, with the painted enclosure in the viewport and layers for salt deposits and service wear at right.](docs/images/r17-workbench.png)
+*The R17 telemetry enclosure in Arachne’s 4K real-time material viewport. The bare aluminum along the lid edge, latch dent anchor, and silk-screened calibration markings all remain editable layers.* [Download the editable project](examples/tide-station-r17.zip?raw=true)
 
-*The R17 telemetry enclosure, open in the workbench. You can still edit the bare aluminum on the lid edge, the chips around the latch and the calibration label.* [Download the editable project](examples/tide-station-r17.zip?raw=true)
+---
 
 ## What you can make
 
-- **Shape a part.** Start with a primitive or an SVG profile, or bring in a GLB. Inset a face and extrude it inward to recess a cover. Use an array to space the vents, then revisit the operation stack when the vent count changes.
-- **Build a finish.** Give the housing and latch their own material stacks. Lay a rough topcoat over metal, let the metal show through on raised edges, then brush away some wear where it looks too regular. Fill layers support UV and triplanar projection.
-- **Draw the graphics.** Make a texture document at the size you need. Keep the serial number as text and the stripe and logo on separate layers. Refine an edge with a soft mask, bind the image to a material channel and inspect the seam on the model. The lettering is still there to edit.
-- **Deliver the work.** Bookmark a wide shot and a detail view, inspect individual channels and render to PNG or scene-linear OpenEXR. Hand off a GLB and 4K PBR maps, or send a project ZIP that another artist can reopen with its layers intact.
+- **Modeling & Scene (Blender-inspired).** Start from primitives, SVG profiles, or imported GLBs. Organize objects with Outliner collections, add meshes, lights, and cameras via `Shift + A`, and sculpt in Edit Mode (extrude, inset, bevel, loop cut, array, Boolean) on top of a revisit-able operation stack.
+- **PBR Material Stack (Substance 3D Painter-inspired).** Dedicated multi-channel stacks per material slot. A single top toolbar pairs channel switching with layer/mask/effect actions; each layer displays side-by-side content and mask thumbnails on the left and inline blend modes, scrubbable opacity bars, and visibility toggles on the right—aligned column-for-column with draggable, collapsible mask effect sub-rows. Includes edge wear, surface noise, height/facing gradients, levels, invert, paint anchor points, 1-click Smart Mask presets, copy/paste masks, and UV/triplanar projection.
+- **Non-Cropping 2D Painting & Textures.** Independent multi-layer image documents with brushes, selections, soft masks, editable text layers, and lossless off-canvas movement—bound directly to any PBR channel so seams can be checked live on the 3D mesh.
+- **Rendering & Native Rust CLI.** Bookmark cameras, author custom lighting and path-traced renders (PNG or scene-linear OpenEXR), export GLB + 4K PBR maps, or hand off an editable project ZIP. Agents share the same project semantics through a native async Rust CLI covering inspection, material writes, history/undo/redo, assets/text, and 3D rendering—guarded by revision conflict checks.
+
+<details>
+<summary><strong>Quick Shortcuts (Viewport / Material / Modeling)</strong></summary>
+
+| Context | Shortcut | Action |
+| --- | --- | --- |
+| 3D Navigation | `MMB` / `Shift + MMB` / `Scroll` | Orbit / Pan / Zoom |
+| Environment Sweep | `Shift + Right-Drag` | Rotate HDRI environment lighting live in the viewport |
+| Brush Control | `Ctrl + Right-Drag` (or `[` / `]`) | Drag horizontally for radius, vertically for hardness; `X` flips mask ink |
+| Channel Inspection | `C` / `M` | Cycle Base Color, Roughness, Metallic, Normal, Height / Return to Material |
+| Layer Stack | `Alt + Click` channel / eye / mask | Solo a PBR channel / Solo a layer / Inspect mask; `Delete` removes focused effect, mask, or layer |
+| Modeling | `Tab` / `G` `R` `S` / `Shift + A` | Toggle Object & Edit Mode / Move, Rotate, Scale / Add mesh, lights & camera |
+
+</details>
+
+---
 
 ## Projects you can take apart
 
 ### R17 enclosure · Repaint the topcoat
 
-Open the R17 sample above. In the material workspace, the layer named **01 · 深海绿粉末面漆** holds the deep green topcoat. You can change its swatch by hand. With the CLI installed, an agent can inspect the same layer and change just its color. The commands use the names stored in the sample.
+Open the R17 sample above. In the material workspace, the layer named **01 · 深海绿粉末面漆** holds the deep green topcoat. You can change its swatch by hand—or let an agent inspect and repaint the exact layer through the native Rust CLI:
 
 ```sh
 arachne material inspect --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --json
 arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --layer "01 · 深海绿粉末面漆" --color "#824c32" --json
 ```
 
-The housing material slot, `Housing`, contains 49 layer entries. The command finds the named coat, reads the new color back from the saved project and checks the rest of the paint data. If another artist is working on the file, pass the revision you just inspected with `--if-revision`. If they saved a brushstroke in the meantime, the write reports a conflict and leaves their edit in place.
+The `Housing` material slot contains 49 layer entries. The write resolves the named coat, reads back the saved color, and verifies the remaining paint stack is untouched. Passing `--if-revision` with the inspected revision guards against concurrent edits: if an artist saves a brushstroke first, the stale command is rejected rather than overwriting human work.
 
 ![R17 UV previews before and after the repaint. Of 262,144 pixels per preview, 258,993 changed in color and zero changed in roughness.](docs/images/r17-edit-en.webp)
 
-*Measured edit · The topcoat changed from `#205453` to `#824c32`. Both revisions were exported at 512 × 512 from the same slot for each channel. A pixel counts once if any RGBA component differs. The denominator includes pixels outside the UV islands, so the proportion does not measure repainted surface area.*
+*Measured edit · The topcoat changed from `#205453` to `#824c32`. Both revisions were exported at 512 × 512 from the same slot and channel. Any RGBA component change counts once (the denominator includes texels outside UV islands and is not a surface-area ratio).*
 
-A request to “make the finish a little glossier” calls for a different edit. Inspection shows that a texture drives roughness on this layer, so writing a single roughness value is refused. Back in the workbench, an artist can judge whether the whole powder coat should be smoother or just the places a hand rubs against. With the same project open, they can jump to the layer the agent edited, check the finish under the light or undo the repaint. [CLI installation notes (Chinese)](workbench/console/release-support/使用说明.md#终端操作材质) · [Modeling and material commands](docs/cli-modeling.md)
+A request to “make the finish a little glossier” behaves differently: inspection shows a texture drives roughness on this layer, so writing a flat number is refused. Back in the workbench, an artist can jump straight to the agent-edited layer, judge the roughness under rotated light, or undo the repaint in one step. [CLI installation notes (Chinese)](workbench/console/release-support/使用说明.md#终端操作材质) · [Modeling and material commands](docs/cli-modeling.md)
 
 ### Mavic 4 Pro · Revise the lens seat after painting
 
-Two edits to this exterior study, modeled by eye from public photographs, came from different places. In the workbench the artist reduced the right gimbal cap to 78% of its original diameter and placed a white and amber calibration mark near its rim. Looking through the saved **Infinity · 镜组** camera, the main lens could sit a little deeper. That meant going back to the modeling source, changing the recess from 1.8 to 2.5 source units and generating a fresh GLB.
+Two edits to this exterior study, modeled by eye from public photographs, came from different places. First, in the workbench, the artist scaled the right gimbal cap to 78% of its original diameter and placed a white-and-amber calibration mark near its rim. Later, inspecting through the saved **Infinity · 镜组** camera, the main lens needed to sit deeper—so the modeling source was revised from `1.8` to `2.5` recess units and re-exported as GLB.
 
-Choose **文件 → 更新工程模型** (File → Update project model) in the existing project. Arachne replays the cap edit on the new mesh and keeps the mark on its original patch of UVs. Return to the same shot. Look at how much inner wall shows ahead of the lens, then at the gap between the mark and the cap rim. Undo the model update and the lens seat goes back one revision. The smaller cap and its mark survive. The wide shot, lighting and shell roughness mask stay with the project too.
+Choosing **文件 → 更新工程模型** (File → Update project model) replays the cap edit on the updated mesh while keeping the calibration mark on its original UVs. Undo returns the lens seat to the previous revision without losing the cap scale, calibration mark, cameras, lights, or shell roughness mask.
 
-This works when the object hierarchy, meshes, material slots, triangle indices and original UVs still correspond. Retopology or a new UV layout leaves a separate problem of finding the mark’s new surface. If the source and an absolute vertex edit in the workbench both move the same vertices, the update identifies the object in conflict. [Studio project ZIP](examples/mavic-4-pro-studio.zip?raw=true) · [Model source, earlier revision and steps to reproduce](examples/mavic-4-pro-studio/README.md)
+This workflow applies when object hierarchy, material slots, triangle indices, and base UVs remain aligned; if both source and workbench edit the same absolute vertices, the update flags the conflicting object. [Studio project ZIP](examples/mavic-4-pro-studio.zip?raw=true) · [Model source, earlier revision and steps to reproduce](examples/mavic-4-pro-studio/README.md)
 
 ![Matching views of the Mavic camera assembly before and after the lens recess edit, with the calibration mark on the side cap.](docs/images/mavic-4-pro-projection-update.webp)
 
 ### Tidewing 04 · From profile to paint
 
-The shell and arms started as original SVG profiles. Toggle the three finish layers to see where a gloved hand polished the housing, salt dried around the hatch and a tool scratched the inspection port. [Hatch detail](docs/images/tidewing-04-hatch.webp) · [SVG profiles](examples/tidewing-04.svg) · [Editable project ZIP](examples/tidewing-04.zip?raw=true)
+The shell and arms started as original SVG profiles. Toggle the three finish layers to see where a gloved hand polished the housing, salt dried around the hatch, and a tool scratched the inspection port. [Hatch detail](docs/images/tidewing-04-hatch.webp) · [SVG profiles](examples/tidewing-04.svg) · [Editable project ZIP](examples/tidewing-04.zip?raw=true)
 
-## The design execution environment
-
-Digital content creation (DCC) tools organize work around human perception and interaction. An artist selects an edge in Blender, paints wear along it in Substance 3D Painter and sets the serial number in Photoshop. A mesh and a set of textures can convey the shape and color faithfully. What often gets left behind is which edge catches the screwdriver, which number still has an editable type layer, and which UV layout belongs to the approved finish. Artists reconstruct those links from memory. An agent pays for that reconstruction in inference, tool calls and sometimes a plausible render of the wrong revision.
-
-A **design execution harness** is the set of facilities that determines what an operator can observe, which edits they can express, when those edits are valid, and how to verify or undo the result. The two operators share project objects and the meaning of operations. Each can use an interface suited to the task.
-
-- **Graphical user interface (GUI).** An artist selects a surface, paints a mask, judges a highlight or resumes work on a layer the agent just edited.
-- **Command-line interface (CLI).** The Rust CLI addresses parts, slots, layers and channels. It accepts project IDs to resolve ambiguous names and returns machine-readable receipts.
-- **Model Context Protocol (MCP).** Clients use this protocol to discover and call external tools. Blender MCP supplies the comparison interface in the proposed study. Shared-material handling and stale-write checks depend on the host and the tools it exposes. [MCP tools specification](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
-
-Mesh operations, material bindings and revision history determine which edits can be reproduced. A color assigned to a particular layer at a given revision can be verified by reading the saved project. Reproducing a path-traced image also requires control over sampling and render settings.
-
-A **design primitive** is an operation with an explicit target, parameters and outcome. Rotate two parts about a mount’s local axis. Derive a material from a shared slot and apply it to just the selected feet. Composing these operations gives the model a larger set of designs it can express and check within a working session. Rotating the lens and its rim together, for instance, makes it practical to try two angles without reconstructing their relative pose after each trial. The project supplies the coordinate frames, parent relationships and material bindings. [Part revision commands](docs/cli-modeling.md) · [Geometry and material regression cases](workbench/console/native-paint/cli/tests/registered_parts.rs)
-
-### Implementation and research status
-
-| Status | Scope |
-| --- | --- |
-| Implemented | Visual workspaces, CLI inspection, revision-conditional writes, readback and undo. Supported fields in one material command are validated and committed together. [Write checks](workbench/console/tests/material-cli-check.mjs) |
-| Experimental | Part-relative transforms and material derivation on an archive copy, with checks after reopening. [Archive implementation](workbench/console/native-paint/cli/archive_parts.rs) |
-| Under study | Progressive disclosure of valid actions and parameters, routing between material and mask tools, intent constraints, execution traces and model–environment interaction. |
-| Long-term research | Merging across topology changes, reusing skills across assets and extending primitives under artist review. |
-
-A material write resolves the target and input revision, validates and commits the change, then reads back the saved state. A stale revision can be rejected before writing. A committed material edit can be undone in the workbench. The receipt establishes what was checked. Reviewing the work establishes whether the change meets the brief.
-
-Native operations give the harness access to project semantics. External exchange still uses formats including GLB, PNG and OpenEXR. The viewport, solid Boolean operations, image codecs and path tracer build on existing open-source work. A practical reason to maintain a new primitive is that it solves a recurring production problem those components otherwise leave to the artist. [Third-party components and licenses](THIRD_PARTY.md)
-
-## Design intent and collaboration
-
-### Design intent representation (DIR)
-
-*Under study.*
-
-The same pixels on a vehicle door could come from a hand-painted stripe, a decal or a procedural graphic constrained to the door outline. Widen the door and those three designs may need to behave differently. **The finished pixels do not uniquely determine the author’s intent.** DIR is a proposed intermediate representation that an author can declare, inspect and revise. It would record semantic identity (for instance, “the number on the right service cover”), geometric anchors and coordinate frames, material properties, dependencies, constraints and the scope of manual overrides. A name or triangle index captures only part of that identity.
-
-Consider “recolor the livery and keep the wear.” Keeping the number clear of the panel seam can be a hard constraint. Its apparent margin can be a soft target with a tolerance. The coat supplies the color, a wear mask exposes metal, and a scratch the artist painted can survive as an editable override. An **executable design dependency graph** would connect these declarations to computations. A color edit would invalidate the composites and previews that depend on that value. Moving the seam would trigger a placement solve and a check of the surface that carries the scratch.
-
-Propagating those changes and reusing valid results is the proposed form of incremental compilation. A full evaluation at the same revision provides a correctness check. Terms such as “balanced” or “weathered” admit many solutions. Reproducible execution needs units, frames, tolerances and a place for the author to resolve ambiguity. Channel references and modeling history exist today. A general DIR evaluator is a research goal. [Mokhov, Mitchell and Peyton Jones on build systems, 2018](https://simon.peytonjones.org/build-systems-a-la-carte/)
-
-### Semantic three-way merge
-
-*Long-term research.*
-
-Let **Base** be the gimbal both authors opened, **Human Patch** the chipped paint an artist added to the cap rim, and **Agent Patch** the operations that shrink the cap and move its mark. Conventional three-way merge uses a common ancestor to identify both sets of edits. A design project poses another question. Changes in separate files may place a mark over a screw. Conversely, a color edit and a roughness edit that touch the same UV patch may coexist. [Git merge](https://git-scm.com/docs/git-merge) · [OpenUSD on layers and the composition of opinions](https://openusd.org/release/glossary.html)
-
-Our proposed merge would resolve both patches to objects, channels and surface regions, then identify invalidated dependencies. A local brushstroke needs its binding to the surface. A group-scale operation also affects its children through inherited transforms. When a geometric anchor and its semantic role, such as “cap rim,” still agree, the artist could preview a local reprojection and inspect clearance, seam crossings and occlusion. Retopology, repacked UVs or several equally plausible target surfaces call for showing the original override, candidate placements and affected region for human confirmation. The Mavic project above demonstrates replay with **known surface correspondence**, a concrete baseline for the broader merge problem.
-
-## How production can inform the tools
-
-### Structured execution trace (SET)
-
-*Under study.*
-
-A proposed trace record links the actor, input revision, operation type, target and parameters, result and output revision, elapsed time, available model costs and causal predecessors. Author-declared intent, inferred intent and unknown intent need distinct entries. Readback can tell us that a recolor succeeded. When an artist then softens a scratch, they may be correcting an error or making a fresh decision about the new palette. An undo count cannot distinguish the two. Modeling history, CLI receipts and revision checks already supply some evidence. A unified trace across interfaces remains a research design. [W3C PROV-DM on entities, activities and provenance](https://www.w3.org/TR/prov-dm/)
-
-Replay would also need the input assets, tool versions and relevant seeds or sampling settings. With those fixed, a causal record could distinguish a wrong target from stale state, a tool failure or an aesthetic revision, and attribute human cleanup time accordingly. A commercial project’s trace can disclose geometry or a production method even without the final render. Local storage, per-project consent and deletion are requirements for any proposed collection. Basic analysis can use target types, changes and costs. Exporting geometry, textures, prompts or identifying client information would require separate authorization. These are research constraints on a future trace facility.
-
-### From skills to primitives
-
-*Long-term research.*
-
-One decal placement belongs to an asset. Type height and clearance rules for a product family can belong to a project. Promotion to a global skill requires evidence that a procedure transfers. For instance, parameterize a repeated 12-pixel shift as placement in the rim’s local frame, then try it on held-out assets with different sizes, orientations and UV layouts.
-
-A **minimum description length (MDL)** criterion suggests comparing the length of the skill definition, calls and exceptions with that of recording the edits individually. A shorter description earns a trial. Quality, human time saved and maintenance cost determine promotion. Skills that accumulate exceptions or cause rework should be demoted or retired. [Grünwald’s MDL tutorial](https://homepages.cwi.nl/~pdg/ftp/mdlintro.pdf) · [Ellis et al., DreamCoder, on learning reusable program abstractions](https://arxiv.org/abs/2006.08381)
-
-If traces repeatedly show artists reconstructing the same local frame, the missing piece might be a design primitive. A candidate operation could be exercised on isolated projects, compared with the old workflow for pixel and geometric error, time and memory, then reviewed by artists for its behavior and undo boundary. This is the intended sense in which making work can improve the tools used to make it.
-
-## Measuring design productivity
-
-### A model-by-harness experiment
-
-*Under study.*
-
-**Research hypotheses.** A model that costs more per inference might interpret “preserve the original mask” more accurately, waste fewer actions and require less specialist cleanup, yielding a lower total delivery cost. A native harness might amplify that capability by making more candidate designs feasible within budget. The reverse interaction is also plausible. A stronger model might reconstruct context from a general interface so well that the relative advantage of a specialized harness shrinks. Agent–computer interfaces have been studied empirically in software engineering. Their effects on design work require independent measurement. [Yang et al., SWE-agent](https://arxiv.org/abs/2405.15793)
-
-The proposed experiment crosses two factors, **model and execution environment**. Each model receives the same task in native Arachne and through a pinned Blender MCP implementation. Calibrate equivalent editable assets, units and materials first. Hold the brief, permissions, budget and cameras fixed. [Blender MCP comparator](https://github.com/ahujasid/mcp-for-blender)
-
-![Paired experimental design. Each of two models uses Arachne and Blender MCP. Compare delivery costs within each model, then compare the two differences.](docs/images/model-harness-design-en.svg)
-
-*Experimental design · Symbols denote mean delivery costs to be estimated. Compare environments within rows and models within columns. The difference between the two row contrasts estimates the interaction on the cost scale. Each main effect averages differences over the levels of the other factor.*
-
-A whole-system comparison also changes the host application and asset representation. To attribute an effect to one mechanism, run **ablations** on the same Arachne backend. Split a combined lookup, omit the extra verification summary from a receipt, or compare a full command list with on-demand disclosure, one change at a time. Preserve the operations, revision protections and independent scorer. Record tool use, failures and the delivered artifact. Where a task cannot be expressed on one side, report capability coverage and the failure. A protocol name alone cannot explain an outcome.
-
-### From project correctness to a shippable asset
-
-The proposed **benchmark** spans recoloring, revising a lens assembly, modeling to a specification and open-ended design. Set the protected elements, deliverables and scoring rules for each task before running it.
-
-| Dimension | Measurement |
-| --- | --- |
-| Geometry and constraints | Measure lens displacement, mounting-axis angular error and deviation from the target surface in common units and frames. Score editable and protected regions separately. Report hard-constraint violations and deviations from soft tolerances. |
-| Textures and views | Fix filtering, color space and texel density when sampling a seam intended to be continuous. Exclude deliberate material boundaries. Save close-ups from fixed cameras under fixed lights to compare placement and occlusion across views. |
-| Art direction | Have professional designers compare anonymized views in randomized left/right order. Score specific features such as readable lens depth and wear that follows an edge. Record ties and disagreements. Report aesthetic preference separately. |
-| Production efficiency | Separate input, output and available reasoning tokens. Document cache accounting and leave missing counts blank. Include discovery, execution, verification, retries and human interventions. Keep failures and timeouts. Time rendering separately. |
-| Delivery cost | Measure human correction time from handoff to acceptance and total time from brief to acceptance (time-to-ship). Price inference, execution resources and labor at stated rates without double counting. Keep undelivered attempts in the failure rate. |
-
-Pair trials by asset, randomize order, pin model and tool versions, inference budget and lighting, and log controllable seeds, cold or warm starts and residual randomness. Use pilot variability and a minimum practically meaningful paired difference to choose sample size. Report denominators, failure categories, effect sizes and confidence intervals clustered by independent asset. Extra views of the same asset do not increase the independent sample size.
-
-Among outcomes meeting the delivery threshold, inspect the **Pareto frontier** for cost, time and quality to identify options that improve at least one dimension without worsening another. This is an experimental design. The R17 pixel comparison establishes a property of one edit. It cannot estimate a model main effect or a commercial cost advantage. [Worked example of an acceptance review](docs/design-direction.en.md)
+---
 
 ## Run from source
 
-The current source version is **0.0.6**, in early development. Desktop builds target Apple Silicon Macs and Windows x64. The browser workbench runs against a local service. There are currently no public installers on GitHub Releases. You can download the source or build a desktop package. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
+The current source version is **0.0.6**, in active development. Desktop builds target Apple Silicon Macs and Windows x64, and the browser workbench connects to the local service. There are no public GitHub Releases installers yet; run from source or build a desktop package locally. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
-Run these commands from the repository root.
+Run these commands from the repository root:
 
 ### Apple Silicon macOS
 
-Use macOS 14 or later, Node.js 24, current stable Rust with Cargo, and the Xcode Command Line Tools.
+Requires macOS 14+, Node.js 24+, current stable Rust (with Cargo), and Xcode Command Line Tools.
 
 ```sh
 npm --prefix workbench/console ci
@@ -184,17 +103,116 @@ npm start
 
 ### Windows x64
 
-Install Node.js 24, the stable Rust MSVC toolchain and the Visual Studio C++ Build Tools, then open PowerShell.
+Install Node.js 24+, the stable Rust MSVC toolchain, and Visual Studio C++ Build Tools, then run in PowerShell:
 
 ```powershell
 npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-Open the [local workbench](http://127.0.0.1:8766/). Choose **文件 → 打开涂装 ZIP** (File → Open paint ZIP) and select a downloaded sample without unpacking it. To try the CLI example from a source checkout, invoke `workbench/console/arachne` (on Windows, `.\workbench\console\arachne.exe`) from the repository root and add `--data-dir workbench/console/data` to both commands. For final renders from source, install the render browser with `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
+Open the [local workbench](http://127.0.0.1:8766/), choose **文件 → 打开涂装 ZIP** (File → Open paint ZIP), and pick any downloaded sample ZIP directly. To run the CLI examples from source, invoke `workbench/console/arachne` (Windows: `.\workbench\console\arachne.exe`) from the repo root with `--data-dir workbench/console/data`. For final path-traced renders from source, install the render browser via `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
+
+---
+
+## The design execution environment
+
+> **Core problem:** Exported meshes and textures capture only the final appearance—leaving behind structure, author intent, and editable boundaries. Artists rebuild those links from memory; agents pay for that reconstruction in inference, tool errors, and fragile outputs.
+
+Traditional digital content creation (DCC) software is built around human perception: select a cover edge in Blender, paint edge wear in Substance 3D Painter, set serial numbers in Photoshop. Looking only at exported files, it is hard to tell which edge catches a screwdriver, which label still has an editable text layer, or which UV layout matches an approved finish. Even an agent that clicks every control accurately can still return a plausible render backed by an uneditable project.
+
+A **design execution harness** is the shared infrastructure that determines what an operator can observe, which edits they can express, when an edit is valid, and how to verify or undo the result. Human artists and agents share project objects and operation semantics through interfaces tailored to each:
+
+- **Graphical user interface (GUI):** Select surfaces, paint masks, sweep environment lighting, and seamlessly pick up layers an agent just modified.
+- **Native Rust CLI:** Address projects by ID, parts, material slots, layers, and channels with async execution, revision-conditional writes, undo/redo, assets/text, 3D rendering, and machine-readable JSON receipts.
+- **External protocol baseline (e.g., MCP):** In the proposed comparison study below, a pinned Blender MCP setup serves as an external general-protocol baseline; shared-material derivation and stale-write checks still depend on host semantics. [MCP tools specification](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
+
+A **design primitive** is an operation with an explicit target, parameters, and outcome—such as rotating two parts about a mount’s local axis, or deriving a material from a shared slot for only the selected feet. Embedding coordinate frames, parent hierarchy, and material bindings in project data expands the set of candidates a model can express and check within a session. [Part revision commands](docs/cli-modeling.md) · [Geometry and material regression cases](workbench/console/native-paint/cli/tests/registered_parts.rs)
+
+### Implementation and research status
+
+| Status | Scope |
+| --- | --- |
+| **Implemented** | Blender/SP-style visual workspaces, parallel Rust baking & BVH geometry engine, non-cropping 2D canvas, and full native async Rust CLI (inspection, revision-conditional writes, readback, undo/redo, assets/text, and 3D rendering). [Write checks](workbench/console/tests/material-cli-check.mjs) |
+| **Experimental** | Part-relative transforms and material derivation on an archive copy, verified after reopening. [Archive implementation](workbench/console/native-paint/cli/archive_parts.rs) |
+| **Under study** | Progressive disclosure of valid actions and parameters, routing between material and mask tools, Design Intent Representation (DIR), Structured Execution Traces (SET), and model–harness experiments. |
+| **Long-term research** | Semantic merging across topology changes, cross-asset skill promotion, and artist-reviewed primitive extensions. |
+
+Every material write resolves target and input revision, validates and commits atomically, and reads back saved state—rejecting stale revisions while keeping committed changes undoable in the workbench. Receipts confirm what was checked programmatically; visual review confirms whether the result meets the brief. External interchange stays on standard GLB, PNG, and OpenEXR formats while reusing proven open-source viewport, Boolean, codec, and path-tracing components. [Third-party components and licenses](THIRD_PARTY.md)
+
+## Design intent and collaboration
+
+### Design intent representation (DIR)
+
+*Under study · Thesis: **Finished pixels do not uniquely determine author intent.***
+
+The same pixels on a vehicle door can come from a hand-painted stripe, a decal, or a procedural graphic constrained to the door outline—yet widening the door demands three different behaviors. DIR proposes an inspectable, editable intermediate representation recording semantic identity (e.g., “number on the right service cover”), geometric anchors and local frames, material properties, dependencies, constraints, and the scope of manual overrides.
+
+For “recolor the livery and keep the wear,” staying clear of the seam is a hard constraint and visual margin is a soft target with tolerance; the coat supplies color, the wear mask reveals metal, and artist-painted scratches persist as editable overrides. An **executable design dependency graph** connects declarations to incremental evaluation: recoloring invalidates only dependent composites, while moving a seam triggers placement re-solving and scratch-surface checks.
+
+Full evaluation at the same revision checks incremental correctness. Aesthetic terms like “balanced” or “weathered” require units, reference frames, tolerances, and explicit human tie-breakers. Channel references and modeling history exist today; a general DIR solver remains a research goal. [Mokhov, Mitchell and Peyton Jones on build systems, 2018](https://simon.peytonjones.org/build-systems-a-la-carte/)
+
+### Semantic three-way merge
+
+*Long-term research · Thesis: **Design merging must check how concurrent edits meet in 3D space and semantics, not just file diffs.***
+
+Let **Base** be the gimbal both authors opened, **Human Patch** the edge chipping an artist painted on the cap rim, and **Agent Patch** the cap scale and mark shift. Edits touching separate data sections can still collide visually (e.g., covering a screw), whereas color and roughness edits on the same UV island can often coexist cleanly. [Git merge](https://git-scm.com/docs/git-merge) · [OpenUSD on layers and the composition of opinions](https://openusd.org/release/glossary.html)
+
+Our proposed merge maps both patches to objects, channels, and surface regions, then locates invalidated dependencies: local brushstrokes keep surface bindings and group transforms propagate to children. Where geometric and semantic anchors still align, local reprojection previews clearance, seam crossings, and occlusion; where retopology, UV repacking, or ambiguity occurs, candidates and conflict zones are handed to the author. The Mavic project above demonstrates replay under **known surface correspondence**, forming a concrete baseline.
+
+## How production can inform the tools
+
+### Structured execution trace (SET)
+
+*Under study · Thesis: **Undo counts alone cannot distinguish error recovery from aesthetic iteration.***
+
+A proposed trace record links actor, input/output revisions, operation type and parameters, elapsed time, model cost, and causal predecessors—explicitly separating declared intent, inferred intent, and unknown intent. After a verified recolor, an artist softening scratches might be fixing a mistake or responding to the new palette. Modeling history, CLI receipts, and revision checks already supply partial evidence; unified cross-interface tracing remains a research design. [W3C PROV-DM provenance model](https://www.w3.org/TR/prov-dm/)
+
+Causal replay also requires fixed input assets, tool versions, and seeds/sampling settings so human cleanup time can be attributed cleanly across wrong targets, stale state, tool failures, and aesthetic revisions. Because commercial traces can reveal geometry or craft secrets, any proposed collection requires **local storage, per-project opt-in, and full deletion**: default analytics retain only target types, change summaries, and costs, while exporting geometry, textures, prompts, or client identifiers requires separate authorization.
+
+### From skills to primitives
+
+*Long-term research · Thesis: **Recurring manual workarounds across traces signal a missing design primitive.***
+
+A single decal coordinate belongs to an asset; type height and clearance rules belong to a product family; promotion to a global skill requires generalization to held-out assets with new sizes, orientations, and UVs.
+
+A **minimum description length (MDL)** criterion compares the description length of “skill definition + parameters + exceptions” against recording raw edits individually, while quality, human time saved, and maintenance cost govern promotion or retirement. [Grünwald’s MDL tutorial](https://homepages.cwi.nl/~pdg/ftp/mdlintro.pdf) · [Ellis et al., DreamCoder](https://arxiv.org/abs/2006.08381)
+
+When traces repeatedly show authors reconstructing the same local frame by hand, a candidate primitive can be evaluated on isolated projects for pixel/geometric error, speed, and memory, then reviewed by artists for behavior and undo boundaries—closing the loop from production back into tooling.
+
+## Measuring design productivity
+
+### A model-by-harness experiment
+
+*Under study · Hypothesis: **Model capability and native harness design interact non-trivially on total delivery cost.***
+
+A pricier model per call may interpret “preserve the original mask” accurately enough to cut rework and lower total delivery cost, and a native harness may amplify that advantage by expanding feasible exploration within budget. Conversely, a stronger model may reconstruct context well enough over a general interface to narrow the harness gap. Agent–computer interfaces have been studied empirically in software engineering; 3D design requires independent measurement. [Yang et al., SWE-agent](https://arxiv.org/abs/2405.15793)
+
+The proposed experiment crosses **model × execution environment**, running each model on calibrated equivalent tasks in native Arachne and a pinned Blender MCP baseline with fixed briefs, units, materials, permissions, budgets, and cameras. [Blender MCP comparator](https://github.com/ahujasid/mcp-for-blender)
+
+![Paired experimental design. Each of two models uses Arachne and Blender MCP. Compare delivery costs within each model, then compare the two differences.](docs/images/model-harness-design-en.svg)
+
+*Experimental design · Symbols denote mean delivery costs to be estimated. Compare environments within rows and models within columns; the difference of row contrasts estimates interaction on the cost scale, while main effects average across the other factor.*
+
+Because whole-system comparisons also change host software and asset representation, mechanism attribution uses **single-factor ablations** on the same Arachne backend (splitting combined lookups, omitting receipt summaries, or toggling on-demand command disclosure) under identical revision guards and independent scoring, reporting capability coverage separately whenever one side cannot express a task.
+
+### From project correctness to a shippable asset
+
+The proposed **benchmark** spans recoloring, lens-seat revision, specification modeling, and open-ended design, with protected elements, deliverables, and rubrics fixed before execution:
+
+| Dimension | Measurement |
+| --- | --- |
+| **Geometry & constraints** | Measure displacement, mounting-axis angular error, and surface deviation in common units/frames; score editable vs. protected regions and report hard-constraint violations vs. soft tolerances. |
+| **Textures & views** | Fix filtering, color space, and texel density across continuous seams (excluding deliberate material boundaries); capture fixed-camera, fixed-light close-ups for placement and occlusion checks. |
+| **Art direction** | Blind side-by-side reviews by professional designers with randomized left/right order, scoring concrete cues (readable lens depth, edge-aligned wear) while tracking ties and aesthetic preference separately. |
+| **Production efficiency** | Separate input, output, and reasoning tokens (with cache accounting); count discovery, execution, verification, retries, and human interventions, keeping failures/timeouts and timing renders separately. |
+| **Delivery cost** | Separate handoff-to-acceptance human cleanup time from total time-to-ship; price inference, compute, and labor transparently, keeping undelivered trials in the failure rate. |
+
+Pair trials by asset, randomize run order, pin versions/budgets/lighting/seeds, size samples from pilot variance, and cluster confidence intervals by independent asset. Plot the **Pareto frontier** of cost, time, and quality across threshold-passing runs. Note: the R17 pixel comparison above verifies one local edit and does not estimate model main effects or commercial cost advantages. [Worked example of an acceptance review](docs/design-direction.en.md)
+
+---
 
 ## Contributing
 
-If a step in a real job costs you an afternoon, we’d like to see it. A small project you can share, or a pair of before-and-after images, helps explain what you tried to change, what needed to stay put and where the workflow broke down. Fixes, sample projects and documentation improvements are welcome. [Issues](https://github.com/AvroraCL/arachne/issues) · [Pull requests](https://github.com/AvroraCL/arachne/pulls)
+If a real production step costs you an afternoon, open an issue with a small shareable project or before/after screenshots explaining what you tried to change, what had to stay put, and where the workflow broke down. Fixes, sample projects, and documentation improvements are welcome. [Issues](https://github.com/AvroraCL/arachne/issues) · [Pull requests](https://github.com/AvroraCL/arachne/pulls)
 
-Arachne’s own source is licensed under GPL-3.0-only. The bundled libraries and fonts retain their respective licenses. [License](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+Arachne’s own source is licensed under GPL-3.0-only; bundled libraries and fonts retain their respective licenses. [License](LICENSE) · [Third-party notices](THIRD_PARTY.md)
