@@ -23,7 +23,7 @@ export function createPropertyEditorFrame({host,searchHost,state={},areaId,onCha
   let categoryChanged=()=>{},pinChanged=()=>{};pin.addEventListener('click',()=>pinChanged());
   for(const item of categories){
     const tab=el('button','property-editor-tab'),panel=el('div','property-editor-panel');
-    tab.type='button';tab.setAttribute('role','tab');tab.setAttribute('aria-label',item.label);tab.title=item.label;tab.innerHTML=item.icon;
+    tab.type='button';tab.dataset.category=item.key;tab.setAttribute('role','tab');tab.setAttribute('aria-label',item.label);tab.title=item.label;tab.innerHTML=item.icon;
     tab.id=`property-tab-${areaId}-${item.key}`;panel.id=`property-panel-${areaId}-${item.key}`;
     tab.setAttribute('aria-controls',panel.id);panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',tab.id);
     tab.addEventListener('click',()=>select(item.key));rail.append(tab);scroll.insertBefore(panel,empty);tabs.set(item.key,tab);panels.set(item.key,panel);

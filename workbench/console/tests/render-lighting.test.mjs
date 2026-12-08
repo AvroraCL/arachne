@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Box3,Vector3} from 'three';
-import {checkRenderLighting,presetRenderLights,renderLightingDefaults} from '../public/render-lighting.mjs';
+import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderSceneLightPlan,resolvedLightKind} from '../public/render-lighting.mjs';
+import {focalLengthFromFov,fovFromFocalLength} from '../public/render-optics.mjs';
 import {projectLightRig,studioGroundVisible,createStudioGround,placeStudioGround} from '../public/path-trace-lighting.mjs';
 import {processRenderLighting,viewportGridFade} from '../public/uv-selection-geometry.mjs';
 import {sceneOptions} from '../public/scene-options.mjs';
@@ -75,4 +76,42 @@ test('the viewport shares the render rig and derives helper geometry from its mo
   assert.equal(viewportGridFade(radius,floor+1,floor),80);
   assert.equal(viewportGridFade(radius,floor+20,floor),160);
   assert.equal(processRenderLighting({operation:'viewport',settings}).model,null);
+});
+
+test('physical light kinds instantiate distinct Three.js lights and scene plan keeps disabled lights for helpers',()=>{
+  const setup=checkRenderLighting({...renderLightingDefaults,preset:'custom',lights:[
+    {id:'l-pt',name:'点光 1',kind:'point',enabled:true,color:'#fff0dd',position:[1,-1,2],intensity:3,width:.2,height:.2},
+    {id:'l-sun',name:'日光 1',kind:'sun',enabled:true,color:'#fff4de',position:[2,-2,4],intensity:4,width:.4,height:.4},
+    {id:'l-spot',name:'聚光 1',kind:'spot',enabled:true,color:'#ffffff',position:[1,-2,3],intensity:3.5,width:.3,height:.3,spotAngle:60,spotBlend:.25},
+    {id:'l-area',name:'面光 1',kind:'area',enabled:false,color:'#d8e8ff',position:[-2,1,2],intensity:2,width:1.4,height:.8}
+  ]});
+  assert.equal(setup.lights[0].kind,'point');
+  assert.equal(setup.lights[2].spotAngle,60);
+  assert.equal(setup.lights[2].spotBlend,.25);
+  assert.equal(resolvedLightKind(setup.lights[1]),'sun');
+  assert.throws(()=>checkRenderLighting({...setup,lights:[{...setup.lights[0],kind:'laser'}]}),/区域灯/);
+  assert.throws(()=>checkRenderLighting({...setup,lights:[{...setup.lights[2],spotAngle:200}]}),/区域灯/);
+
+  const rig=projectLightRig(setup,new Vector3(0,0,0),2);
+  assert.equal(rig.length,3);
+  assert.equal(rig[0].isPointLight,true);
+  assert.equal(rig[1].isDirectionalLight,true);
+  assert.equal(rig[2].isSpotLight,true);
+  assert.ok(Math.abs(rig[2].angle-Math.PI/6)<1e-6);
+  assert.equal(rig[2].penumbra,.25);
+
+  const scenePlan=renderSceneLightPlan(setup,[0,0,0],2);
+  assert.equal(scenePlan.length,4);
+  assert.equal(scenePlan[3].enabled,false);
+  assert.equal(scenePlan[3].kind,'area');
+});
+
+test('Rust 36mm full-frame focal length and vertical FOV convert accurately',()=>{
+  const fov50=fovFromFocalLength(50,16/9);
+  assert.ok(fov50>22&&fov50<24,'50mm on 16:9 horizontal-fit 36mm sensor is ~22.9 deg vertical FOV');
+  const back50=focalLengthFromFov(fov50,16/9);
+  assert.ok(Math.abs(back50-50)<1e-6);
+  const fov35=fovFromFocalLength(35,4/3);
+  const back35=focalLengthFromFov(fov35,4/3);
+  assert.ok(Math.abs(back35-35)<1e-6);
 });

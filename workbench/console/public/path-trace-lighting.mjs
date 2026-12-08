@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {renderLightPlan,renderLightingDefaults} from './render-lighting.mjs';
+import {renderLightPlan,renderLightingDefaults,resolvedLightKind} from './render-lighting.mjs';
 import {displayParameters,renderAppearanceDefaults} from './render-appearance.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
@@ -14,10 +14,27 @@ export function projectTone(appearance=renderAppearanceDefaults,toneMappingExpos
 
 export function projectLightRig(settings,center,radius){
   return renderLightPlan(settings||renderLightingDefaults,center.toArray(),radius).map(spec=>{
-    const light=new THREE.RectAreaLight(spec.color,spec.intensity,spec.width,spec.height);
+    const kind=resolvedLightKind(spec);
+    let light;
+    if(kind==='point'){
+      light=new THREE.PointLight(spec.color,spec.intensity*Math.max(1,radius*radius));
+      light.position.fromArray(spec.position);
+    }else if(kind==='sun'){
+      light=new THREE.DirectionalLight(spec.color,spec.intensity);
+      light.position.fromArray(spec.position);
+      light.target.position.copy(center);
+    }else if(kind==='spot'){
+      const angle=THREE.MathUtils.degToRad(Math.max(1,Math.min(175,spec.spotAngle??45))/2);
+      light=new THREE.SpotLight(spec.color,spec.intensity*Math.max(1,radius*radius),0,angle,spec.spotBlend??.15);
+      light.position.fromArray(spec.position);
+      light.target.position.copy(center);
+    }else{
+      light=new THREE.RectAreaLight(spec.color,spec.intensity,spec.width,spec.height);
+      light.position.fromArray(spec.position);
+      light.lookAt(center);
+    }
     light.name=spec.name;
-    light.position.fromArray(spec.position);
-    light.lookAt(center);
+    light.userData.lightKind=kind;
     return light;
   });
 }

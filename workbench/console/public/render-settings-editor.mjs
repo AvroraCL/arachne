@@ -9,10 +9,10 @@ import {createObjectPropertyEditor} from './object-property-editor.mjs';
 import {createMaterialResourceProperties} from './material-resource-properties.mjs';
 import {renderLimits,renderFormats,fillPngSpaceSelect} from './render-limits.mjs';
 import {viewportSamplingDefaults} from './viewport-sampling.mjs';
-import {renderOpticsDefaults,renderOpticsFields} from './render-optics.mjs';
+import {renderOpticsDefaults,renderOpticsFields,focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {renderAppearanceDefaults,renderAppearanceLimits,renderTransforms,renderLooks} from './render-appearance.mjs';
-import {studioGroundDefaults,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightingPresets,renderLightLimit,renderLightRanges} from './render-lighting.mjs';
+import {studioGroundDefaults,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightingPresets,renderLightKinds,renderLightLimit,renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
@@ -23,10 +23,12 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     {key:'render',label:'渲染属性',icon:areaIcons.renderSettings},
     {key:'output',label:'输出属性',icon:workspaceIcons.image},
     {key:'object',label:'物体属性',icon:workspaceIcons.object},
+    {key:'light',label:'灯光属性',icon:workspaceIcons.lightSun},
+    {key:'camera',label:'摄像机属性',icon:workspaceIcons.renderCamera},
     {key:'material',label:'材质属性',icon:workspaceIcons.material},
     {key:'drawing',label:'绘制属性',icon:workspaceIcons.brush}
   ]});
-  const categories=['render','output','object','material','drawing'],pins=Object.create(null);
+  const categories=['render','output','object','light','camera','material','drawing'],pins=Object.create(null);
   if(state.pins&&typeof state.pins==='object'&&!Array.isArray(state.pins))for(const key of categories){
     const target=state.pins[key];if(target&&typeof target==='object'&&!Array.isArray(target))pins[key]=structuredClone(target);
   }
@@ -569,6 +571,332 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
       frame.select('material',{focus:true});
     }
   });
+
+  // ── Dedicated Blender-style Light Data tab ─────────────────────────────
+  const lightDataSection=section('light','lightData','灯光');
+  const lightTypeGroup=el('div','blender-type-switch');
+  lightTypeGroup.setAttribute('role','radiogroup');lightTypeGroup.setAttribute('aria-label','灯光类型');
+  lightTypeGroup.dataset.search='灯光类型 点光 日光 聚光 面光';
+  const lightKindIcons={point:'lightPoint',sun:'lightSun',spot:'lightSpot',area:'lightArea'};
+  const lightTypeButtons=new Map();
+  let currentLightStatus=null;
+  async function editSelectedLight(patch){
+    const current=settings.projectLighting?.();
+    const id=currentLightStatus?.light?.id;
+    if(current?.preset!=='custom'||!id)return;
+    const nextLights=current.lights.map(item=>item.id===id?{...item,...patch}:item);
+    return editLighting({lights:nextLights});
+  }
+  for(const [kind,label] of Object.entries(renderLightKinds)){
+    const btn=el('button','blender-type-btn');btn.type='button';btn.setAttribute('role','radio');
+    btn.dataset.lightKind=kind;btn.setAttribute('aria-checked','false');btn.title=label;
+    const icon=el('span','blender-type-icon');icon.innerHTML=workspaceIcons[lightKindIcons[kind]];
+    btn.append(icon,el('span','',label));
+    btn.onclick=()=>{
+      const light=currentLightStatus?.light;
+      if(!light||resolvedLightKind(light)===kind)return;
+      const patch={kind};
+      if(kind==='spot'){
+        if(light.spotAngle===undefined)patch.spotAngle=45;
+        if(light.spotBlend===undefined)patch.spotBlend=.15;
+      }
+      void editSelectedLight(patch);
+    };
+    lightTypeButtons.set(kind,btn);
+    lightTypeGroup.append(btn);
+  }
+  lightDataSection.append(lightTypeGroup);
+  const ldName=el('input');ldName.type='text';ldName.maxLength=60;ldName.setAttribute('aria-label','灯光名称');
+  ldName.onchange=()=>void editSelectedLight({name:ldName.value.trim()||currentLightStatus?.light?.name||'灯光'});
+  row(lightDataSection,'名称',ldName);
+  const ldEnabled=check(lightDataSection,'enabled','启用灯光',editSelectedLight);
+  const ldColorWrap=el('div','blender-color-field');
+  const ldColor=el('input');ldColor.type='color';ldColor.setAttribute('aria-label','灯光颜色');
+  const ldColorHex=el('span','blender-color-hex','#FFFFFF');
+  ldColor.onchange=()=>{ldColorHex.textContent=ldColor.value.toUpperCase();void editSelectedLight({color:ldColor.value});};
+  ldColorWrap.append(ldColor,ldColorHex);
+  const ldColorRow=el('div','render-settings-row');ldColorRow.dataset.search='灯光颜色 颜色';
+  ldColorRow.append(el('span','','颜色'),ldColorWrap);lightDataSection.append(ldColorRow);
+  const ldIntensity=number(lightDataSection,'intensity','强度',...renderLightRanges.intensity,.03,.01,editSelectedLight);
+  const ldAreaWidth=number(lightDataSection,'width','灯宽',...renderLightRanges.size,.03,.01,editSelectedLight);
+  const ldAreaHeight=number(lightDataSection,'height','灯高',...renderLightRanges.size,.03,.01,editSelectedLight);
+  const ldPointRadius=number(lightDataSection,'width','光源半径',...renderLightRanges.size,.02,.01,patch=>editSelectedLight({width:patch.width,height:patch.width}));
+  const ldSpotAngle=number(lightDataSection,'spotAngle','光锥角度 (°)',...renderLightRanges.spotAngle,.5,.5,editSelectedLight);
+  const ldSpotBlend=number(lightDataSection,'spotBlend','边缘柔和',...renderLightRanges.spotBlend,.01,.01,editSelectedLight);
+  const ldSunHint=el('p','render-camera-state','无限远平行光，位置仅决定光线照射方向。');
+  lightDataSection.append(ldSunHint);
+
+  const lightTransformSection=section('light','lightTransform','位置与操作');
+  const ldPosRow=el('div','render-settings-row object-position-row');ldPosRow.dataset.search='位置 X Y Z 相对位置';
+  const ldPosStack=el('div','object-axis-stack');
+  const ldPosInputs=['x','y','z'].map((axis,i)=>{
+    const field=el('label','object-axis-field');field.dataset.axis=axis;
+    const tag=el('span','object-axis-tag',axis.toUpperCase());
+    const input=el('input');
+    Object.assign(input,{type:'number',min:String(renderLightRanges.position[0]),max:String(renderLightRanges.position[1]),step:'0.01'});
+    input.dataset.scrubNumber='';input.dataset.scrubSpeed='0.03';input.setAttribute('aria-label','灯光位置 '+axis.toUpperCase());
+    input.addEventListener('change',()=>{
+      const light=currentLightStatus?.light,v=input.valueAsNumber;
+      if(!light||!Number.isFinite(v))return;
+      const clamped=Math.max(renderLightRanges.position[0],Math.min(renderLightRanges.position[1],v));
+      void editSelectedLight({position:light.position.map((c,j)=>j===i?clamped:c)});
+    });
+    field.append(tag,input);ldPosStack.append(field);return input;
+  });
+  ldPosRow.append(el('span','','相对位置'),ldPosStack);
+  lightTransformSection.append(ldPosRow);
+  const ldActions=el('div','render-settings-camera-actions');ldActions.dataset.search='复制灯光 删除灯光';
+  const ldDuplicate=el('button','','复制灯光');ldDuplicate.type='button';
+  ldDuplicate.onclick=()=>{
+    const current=settings.projectLighting?.(),light=currentLightStatus?.light;
+    if(!light||current?.preset!=='custom'||current.lights.length>=renderLightLimit)return;
+    const id=crypto.randomUUID();
+    const copy={...structuredClone(light),id,name:light.name+' 副本',position:[
+      Math.max(renderLightRanges.position[0],Math.min(renderLightRanges.position[1],Number((light.position[0]+.45).toFixed(3)))),
+      light.position[1],light.position[2]
+    ]};
+    void editLighting({lights:[...current.lights,copy]}).then(()=>project.selectSceneElement?.({kind:'light',id},'duplicate'));
+  };
+  const ldDelete=el('button','','删除灯光');ldDelete.type='button';
+  ldDelete.onclick=()=>{
+    const current=settings.projectLighting?.(),light=currentLightStatus?.light;
+    if(!light||current?.preset!=='custom')return;
+    const next=current.lights.filter(item=>item.id!==light.id);
+    project.selectSceneElement?.(next[0]?{kind:'light',id:next[0].id}:null,'delete');
+    void editLighting({lights:next});
+  };
+  ldActions.append(ldDuplicate,ldDelete);
+  lightTransformSection.append(ldActions);
+
+  function syncLightData(lightStatus){
+    currentLightStatus=lightStatus?.available?lightStatus:null;
+    const light=currentLightStatus?.light;
+    if(!light)return;
+    const kind=resolvedLightKind(light);
+    for(const [k,btn] of lightTypeButtons){
+      const active=k===kind;
+      btn.setAttribute('aria-checked',String(active));
+      btn.disabled=lightingPending;
+    }
+    ldName.disabled=ldEnabled.disabled=ldColor.disabled=lightingPending;
+    if(document.activeElement!==ldName||lightingPending)ldName.value=light.name;
+    ldEnabled.checked=light.enabled;
+    ldColor.value=light.color;
+    ldColorHex.textContent=light.color.toUpperCase();
+    const setNum=(input,val)=>{
+      input.disabled=lightingPending;
+      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=String(Number(Number(val).toFixed(3)));
+    };
+    setNum(ldIntensity,light.intensity);
+    setNum(ldAreaWidth,light.width);
+    setNum(ldAreaHeight,light.height);
+    setNum(ldPointRadius,light.width);
+    setNum(ldSpotAngle,light.spotAngle??45);
+    setNum(ldSpotBlend,light.spotBlend??.15);
+    ldAreaWidth.closest('.render-settings-row').toggleAttribute('data-field-hidden',kind!=='area');
+    ldAreaHeight.closest('.render-settings-row').toggleAttribute('data-field-hidden',kind!=='area');
+    ldPointRadius.closest('.render-settings-row').toggleAttribute('data-field-hidden',kind!=='point');
+    ldSpotAngle.closest('.render-settings-row').toggleAttribute('data-field-hidden',kind!=='spot');
+    ldSpotBlend.closest('.render-settings-row').toggleAttribute('data-field-hidden',kind!=='spot');
+    ldSunHint.hidden=kind!=='sun';
+    ldPosInputs.forEach((input,i)=>setNum(input,light.position[i]));
+    const count=settings.projectLighting?.()?.lights?.length||0;
+    ldDuplicate.disabled=lightingPending||count>=renderLightLimit;
+    ldDelete.disabled=lightingPending;
+  }
+
+  // ── Dedicated Blender-style Camera Data tab ────────────────────────────
+  let currentCameraStatus=null,camDataPending=false;
+  async function editSelectedCamera(patch){
+    const info=currentCameraStatus;
+    if(!info||camDataPending)return;
+    camDataPending=true;syncCameraData(info);
+    try{
+      if(info.cameraId==='main'){
+        await settings.setCameraLens(patch);
+      }else if(info.bookmark){
+        const origin=project.origin();
+        if(origin)await project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{camera:{...info.camera,...patch}}}],origin);
+      }
+    }catch(error){ctx.error(error);}
+    finally{camDataPending=false;refresh();}
+  }
+  const camLensSection=section('camera','cameraLens','镜头');
+  const cdName=el('input');cdName.type='text';cdName.maxLength=80;cdName.setAttribute('aria-label','机位名称');
+  cdName.onchange=()=>{
+    const info=currentCameraStatus,name=cdName.value.trim();
+    if(!info?.bookmark||!name||name===info.bookmark.name){cdName.value=info?.bookmark?.name||'';return;}
+    const origin=project.origin();
+    if(origin)void project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{name}}],origin).catch(ctx.error);
+  };
+  const cdNameRow=row(camLensSection,'机位名称',cdName).closest('.render-settings-row');
+  const cdProjGroup=el('div','blender-type-switch blender-type-switch--two');
+  cdProjGroup.setAttribute('role','radiogroup');cdProjGroup.setAttribute('aria-label','相机投影方式');
+  cdProjGroup.dataset.search='投影 透视 正交';
+  const cdProjButtons=new Map();
+  for(const [proj,label] of [['perspective','透视'],['orthographic','正交']]){
+    const btn=el('button','blender-type-btn','',label);btn.type='button';btn.setAttribute('role','radio');
+    btn.setAttribute('aria-checked','false');
+    btn.onclick=()=>{if(currentCameraStatus?.camera?.projection!==proj)void editSelectedCamera({projection:proj});};
+    cdProjButtons.set(proj,btn);cdProjGroup.append(btn);
+  }
+  const cdProjRow=el('div','render-settings-row');cdProjRow.dataset.search='投影 透视 正交';
+  cdProjRow.append(el('span','','类型'),cdProjGroup);camLensSection.append(cdProjRow);
+  const cdFocal=number(camLensSection,'focal','焦距 (mm)',10,250,.5,.5,({focal})=>{
+    const {width:rw=1200,height:rh=900}=settings.read();
+    const fov=fovFromFocalLength(focal,rw/Math.max(rh,1));
+    if(Number.isFinite(fov))return editSelectedCamera({fov:Number(fov.toFixed(3))});
+  });
+  const cdFocalPresets=el('div','blender-focal-presets');cdFocalPresets.dataset.search='焦距预设 24mm 35mm 50mm 85mm';
+  const cdFocalButtons=[24,35,50,85].map(mm=>{
+    const btn=el('button','blender-focal-pill',mm+'mm');btn.type='button';btn.dataset.focal=String(mm);
+    btn.onclick=()=>{
+      const {width:rw=1200,height:rh=900}=settings.read();
+      const fov=fovFromFocalLength(mm,rw/Math.max(rh,1));
+      if(Number.isFinite(fov))void editSelectedCamera({fov:Number(fov.toFixed(3))});
+    };
+    cdFocalPresets.append(btn);return btn;
+  });
+  const cdPresetRow=el('div','render-settings-row');cdPresetRow.dataset.search='焦距预设 广角 标准 人像';
+  cdPresetRow.append(el('span','','常用焦段'),cdFocalPresets);camLensSection.append(cdPresetRow);
+  const cdFov=number(camLensSection,'fov','垂直视角 (°)',5,120,.25,.1,({fov})=>editSelectedCamera({fov}));
+  const cdOrtho=number(camLensSection,'orthoHeight','正交高度',.00001,1e6,.2,.00001,({orthoHeight})=>editSelectedCamera({orthoHeight}));
+
+  const camDofSection=section('camera','cameraDof','景深',true);
+  const cdDofEnabled=check(camDofSection,'enabled','启用景深',({enabled})=>setOptics({enabled}));
+  const cdDofFields=el('div','render-optics-fields');camDofSection.append(cdDofFields);
+  const cdFocusMode=el('select');cdFocusMode.setAttribute('aria-label','景深对焦方式');
+  cdFocusMode.append(new Option('相机目标点','target'),new Option('手动距离','distance'));
+  cdFocusMode.onchange=()=>void setOptics({focusMode:cdFocusMode.value});
+  row(cdDofFields,'对焦方式',cdFocusMode);
+  const cdFocusDistance=number(cdDofFields,'focusDistance','对焦距离',...renderOpticsFields.focusDistance,.05,.001,setOptics);
+  const cdFStop=number(cdDofFields,'fStop','光圈 F 值',...renderOpticsFields.fStop,.02,.01,setOptics);
+  const cdBlades=el('select');cdBlades.setAttribute('aria-label','景深光圈叶片');cdBlades.dataset.searchable='false';
+  cdBlades.append(new Option('圆形','0'),...Array.from({length:14},(_,i)=>new Option(String(i+3),String(i+3))));
+  cdBlades.onchange=()=>void setOptics({blades:Number(cdBlades.value)});
+  row(cdDofFields,'光圈叶片',cdBlades);
+  const cdPickFocusWrap=el('div','render-settings-camera-actions');cdPickFocusWrap.dataset.search='拾取对焦距离';
+  const cdPickFocus=el('button','','在视口拾取对焦距离');cdPickFocus.type='button';
+  cdPickFocus.onclick=async()=>{try{await settings.pickFocus();}catch(error){ctx.error(error);}};
+  cdPickFocusWrap.append(cdPickFocus);cdDofFields.append(cdPickFocusWrap);
+
+  const camViewSection=section('camera','cameraDisplay','视口显示与机位',true);
+  const cdGuidesInput=el('input');cdGuidesInput.type='checkbox';cdGuidesInput.setAttribute('aria-label','三分构图线');
+  cdGuidesInput.onchange=()=>project.setCameraGuides?.(cdGuidesInput.checked);
+  row(camViewSection,'三分构图线',cdGuidesInput).closest('label').classList.add('render-settings-check');
+  const cdBookmarkPins=el('div','render-bookmark-details');camViewSection.append(cdBookmarkPins);
+  const cdPinLighting=el('input');cdPinLighting.type='checkbox';cdPinLighting.setAttribute('aria-label','机位独立布光');
+  cdPinLighting.onchange=()=>{
+    const entry=currentCameraStatus?.bookmark,origin=project.origin();
+    if(!entry||!origin)return;
+    void project.commands([{op:'renderBookmark',action:'update',id:entry.id,patch:{lighting:cdPinLighting.checked?currentLighting():null}}],origin).catch(ctx.error);
+  };
+  row(cdBookmarkPins,'镜头独立布光',cdPinLighting).closest('label').classList.add('render-settings-check');
+  const cdPinOptics=el('input');cdPinOptics.type='checkbox';cdPinOptics.setAttribute('aria-label','机位独立景深');
+  cdPinOptics.onchange=()=>{
+    const entry=currentCameraStatus?.bookmark,origin=project.origin();
+    if(!entry||!origin)return;
+    void project.commands([{op:'renderBookmark',action:'update',id:entry.id,patch:{optics:cdPinOptics.checked?currentOptics():null}}],origin).catch(ctx.error);
+  };
+  row(cdBookmarkPins,'镜头独立景深',cdPinOptics).closest('label').classList.add('render-settings-check');
+
+  const cdActions=el('div','render-settings-camera-actions');cdActions.dataset.search='进入相机视图 退出相机视图 用当前视角更新 设为主摄像机 新建机位 批量出图 删除机位';
+  const cdViewBtn=el('button','','进入相机视图');cdViewBtn.type='button';
+  cdViewBtn.onclick=()=>{
+    const info=currentCameraStatus;if(!info)return;
+    if(info.cameraId==='main')project.scene?.toggleCamera?.();
+    else if(info.camera)project.scene?.viewCameraPose?.(info.camera,false);
+  };
+  const cdUpdateBtn=el('button','','用当前视角更新');cdUpdateBtn.type='button';
+  cdUpdateBtn.onclick=()=>{
+    const info=currentCameraStatus,pose=settings.viewportCamera?.(),origin=project.origin();
+    if(!info||!pose||!origin)return;
+    if(info.cameraId==='main')void project.commands([{op:'renderCamera',camera:pose}],origin).catch(ctx.error);
+    else void project.commands([{op:'renderBookmark',action:'update',id:info.bookmark.id,patch:{camera:pose}}],origin).catch(ctx.error);
+  };
+  const cdSetMainBtn=el('button','','设为主摄像机');cdSetMainBtn.type='button';
+  cdSetMainBtn.onclick=()=>{
+    const entry=currentCameraStatus?.bookmark,origin=project.origin();
+    if(!entry||!origin)return;
+    const cmds=[{op:'renderCamera',camera:entry.camera}];
+    if(lightingDiffers(entry))cmds.push({op:'renderLighting',lighting:entry.lighting});
+    if(opticsDiffer(entry))cmds.push({op:'renderOptics',optics:entry.optics==='source'?null:entry.optics});
+    void project.commands(cmds,origin).then(()=>{if(project.document?.id===origin.id)settings.set({framing:'saved'});}).catch(ctx.error);
+  };
+  const cdBatchBtn=el('button','','批量出图…');cdBatchBtn.type='button';
+  cdBatchBtn.onclick=()=>settings.openBatch();
+  const cdRemoveBtn=el('button','','删除机位');cdRemoveBtn.type='button';
+  cdRemoveBtn.onclick=()=>{
+    const info=currentCameraStatus,origin=project.origin();
+    if(!info||!origin)return;
+    if(info.cameraId==='main'){
+      project.selectSceneElement?.(null,'delete');
+      void project.commands([{op:'renderCamera',camera:null}],origin).catch(ctx.error);
+    }else{
+      project.selectSceneElement?.(project.document?.paint.renderCamera?{kind:'camera',id:'main'}:null,'delete');
+      void project.commands([{op:'renderBookmark',action:'remove',id:info.bookmark.id}],origin).catch(ctx.error);
+    }
+  };
+  cdActions.append(cdViewBtn,cdUpdateBtn,cdSetMainBtn,cdBatchBtn,cdRemoveBtn);
+  camViewSection.append(cdActions);
+
+  function syncCameraData(camStatus){
+    currentCameraStatus=camStatus?.available?camStatus:null;
+    const cam=currentCameraStatus?.camera;
+    if(!cam)return;
+    const isMain=currentCameraStatus.cameraId==='main';
+    const isPersp=cam.projection!=='orthographic';
+    cdNameRow.toggleAttribute('data-field-hidden',isMain);
+    if(!isMain&&document.activeElement!==cdName)cdName.value=currentCameraStatus.bookmark?.name||'';
+    for(const [p,btn] of cdProjButtons){
+      btn.setAttribute('aria-checked',String(cam.projection===p));
+      btn.disabled=camDataPending;
+    }
+    const {width:rw=1200,height:rh=900}=settings.read();
+    const focalMm=focalLengthFromFov(cam.fov||38,rw/Math.max(rh,1));
+    const setNum=(input,val)=>{
+      input.disabled=camDataPending;
+      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=String(val);
+    };
+    cdFocal.closest('.render-settings-row').toggleAttribute('data-field-hidden',!isPersp);
+    cdPresetRow.toggleAttribute('data-field-hidden',!isPersp);
+    cdFov.closest('.render-settings-row').toggleAttribute('data-field-hidden',!isPersp);
+    cdOrtho.closest('.render-settings-row').toggleAttribute('data-field-hidden',isPersp);
+    if(Number.isFinite(focalMm))setNum(cdFocal,Number(focalMm.toFixed(1)));
+    setNum(cdFov,Number((cam.fov||38).toFixed(2)));
+    setNum(cdOrtho,Number((cam.orthoHeight||2).toFixed(4)));
+    for(const btn of cdFocalButtons){
+      const targetMm=Number(btn.dataset.focal);
+      btn.setAttribute('aria-pressed',String(Number.isFinite(focalMm)&&Math.abs(focalMm-targetMm)<1.2));
+      btn.disabled=camDataPending;
+    }
+    const optics=opticsPending?pendingOptics:settings.projectOptics?.(),optVals=optics||renderOpticsDefaults;
+    cdDofEnabled.checked=!!optics?.enabled;cdDofEnabled.disabled=opticsPending||!project.document;
+    cdDofFields.hidden=!optics?.enabled;
+    cdFocusMode.value=optVals.focusMode;cdBlades.value=String(optVals.blades);
+    cdFocusMode.disabled=cdBlades.disabled=opticsPending;
+    for(const control of [cdFocusMode,cdBlades])syncSelectMenu(control);
+    for(const [k,input] of [['focusDistance',cdFocusDistance],['fStop',cdFStop]]){
+      input.disabled=opticsPending;
+      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=String(optVals[k]);
+    }
+    cdFocusDistance.closest('.render-settings-row').toggleAttribute('data-optics-inactive',optVals.focusMode!=='distance');
+    cdPickFocus.disabled=opticsPending||!settings.canUseViewport?.();
+
+    cdGuidesInput.checked=project.cameraGuides!==false;
+    cdBookmarkPins.hidden=isMain;
+    if(!isMain&&currentCameraStatus.bookmark){
+      cdPinLighting.checked=!!currentCameraStatus.bookmark.lighting;
+      cdPinOptics.checked=!!currentCameraStatus.bookmark.optics;
+    }
+    const inCam=!!project.scene?.inCameraView?.();
+    cdViewBtn.textContent=isMain?(inCam?'退出相机视图':'进入相机视图'):'查看此机位';
+    cdViewBtn.disabled=!settings.canUseViewport?.();
+    cdUpdateBtn.disabled=!settings.canUseViewport?.()||camDataPending;
+    cdSetMainBtn.hidden=isMain;
+    cdBatchBtn.hidden=!(project.document?.paint.renderBookmarks?.length);
+    cdRemoveBtn.textContent=isMain?'移除摄像机':'删除机位';
+  }
   const materialHost=el('div','property-editor-material');frame.panel('material').append(materialHost);
   const materialEditor=adapters.material(materialHost,state.material||{},()=>status('material').available&&target('material')?.kind!=='resource'?target('material'):null);
   const resourceHost=el('div','property-editor-material-resource');frame.panel('material').append(resourceHost);
@@ -591,6 +919,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   function selectionKeys(){
     const scene=project.scene;return {project:project.document?.id||null,
       object:JSON.stringify([scene?.projectId,scene?.binding,scene?.activeId,scene?.selectedIds,scene?.selectionVersion]),
+      light:JSON.stringify(capture('light')),camera:JSON.stringify(capture('camera')),
       material:JSON.stringify(capture('material')),drawing:JSON.stringify(capture('drawing'))};
   }
   function searchText(node){
@@ -611,8 +940,8 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
       const titleMatch=group.dataset.searchTitle.toLocaleLowerCase().includes(query),rows=[...group.querySelectorAll('.render-settings-row,.render-settings-hardware,.render-settings-camera-actions')];
       let found=titleMatch;
       for(const item of rows){
-        const visible=!item.hasAttribute('data-viewport-option-off')&&
-          (!query||titleMatch||item.dataset.search.toLocaleLowerCase().includes(query));
+        const visible=!item.hasAttribute('data-viewport-option-off')&&!item.hasAttribute('data-field-hidden')&&
+          (!query||titleMatch||(item.dataset.search||'').toLocaleLowerCase().includes(query));
         item.hidden=!visible;found||=visible;
       }
       group.hidden=!statusFor(group.dataset.category).available||!!query&&!found;
@@ -645,6 +974,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     if(previous&&next.project===previous.project){
       let changed=null;
       if(surfacePick&&adapters.pickedSurface())changed='material';
+      else if(event?.kind==='sceneElement'&&project.sceneElement)changed=project.sceneElement.kind==='light'?'light':'camera';
       else if(event?.kind==='scene'&&next.object!==previous.object&&capture('object'))changed='object';
       else if(event?.kind==='imageSelection'&&(event.force||next.drawing!==previous.drawing)&&capture('drawing'))changed='drawing';
       else if(event?.kind==='resource'&&materialResource&&(event.force||next.material!==previous.material))changed='material';
@@ -660,14 +990,16 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
       const value=target(category),current=statuses[category]=status(category,value),message=unavailable[category];
       message.hidden=current.available;message.textContent=current.reason||'';
       if(category==='object'){objectHost.hidden=!current.available;objectEditor.refresh(current);}
+      if(category==='light'){syncLightData(current);}
+      if(category==='camera'){syncCameraData(current);}
       if(category==='material'){
         const resource=value?.kind==='resource';materialHost.hidden=!current.available||resource;resourceHost.hidden=!current.available||!resource;
         materialEditor.sync();resourceEditor.sync(current);
       }
       if(category==='drawing'){drawingHost.hidden=!current.available;drawingTools.hidden=!current.available||!!pins.drawing;drawingEditor.sync();}
       if(category===frame.category){
-        const types={render:'场景',output:'场景',object:'物体',material:'材质图层',drawing:'绘制图层'};
-        const icons={render:workspaceIcons.object,output:workspaceIcons.object,object:workspaceIcons.object,material:workspaceIcons.material,drawing:workspaceIcons.brush};
+        const types={render:'场景',output:'场景',object:'物体',light:'灯光',camera:'摄像机',material:'材质图层',drawing:'绘制图层'};
+        const icons={render:workspaceIcons.object,output:workspaceIcons.object,object:workspaceIcons.object,light:workspaceIcons.lightSun,camera:workspaceIcons.renderCamera,material:workspaceIcons.material,drawing:workspaceIcons.brush};
         frame.setContext({type:current.type||types[category],name:current.name||value?.name||'未选择',icon:icons[category]});
         frame.setPin({pinned:!!pins[category],available:current.available});
       }

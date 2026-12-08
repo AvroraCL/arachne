@@ -52,7 +52,7 @@ import {createRenderRegionGesture} from './render-region-gesture.mjs';
 import {createCameraFocusGesture} from './camera-focus-gesture.mjs';
 import {renderOpticsDefaults} from './render-optics.mjs';
 import {createRenderResultEditor} from './render-result-editor.mjs';
-import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightLimit} from './render-lighting.mjs';
+import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightLimit,resolvedLightKind} from './render-lighting.mjs';
 import {renderBookmarkLimit} from './paint-delivery-options.mjs';
 import {normalizeSceneCollections,collectionObjectIds,collectionSubtreeIds,collectionEffectiveFlags,objectEffectiveFlags,excludedObjectNames,unselectableObjectNames,holdoutObjectNames} from './scene-collections.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
@@ -101,6 +101,9 @@ export function registerAreaEditors(registry,bridge){
     const inModeling=()=>mode==='object'||mode==='edit';
     const toolbar=el('div','editor-toolbar'),view=el('div','editor-viewport'),axis=el('div','vp-axis'),status=el('output','editor-message editor-status-text');axis.dataset.axisSpace='blender';
     const stage=el('div','editor-viewport-stage'),frameCaption=el('span','camera-frame-caption');
+    const cameraGuidesOverlay=el('div','camera-frame-guides');
+    cameraGuidesOverlay.setAttribute('aria-hidden','true');cameraGuidesOverlay.hidden=true;
+    view.append(cameraGuidesOverlay);
     stage.append(view,frameCaption,axis);frameCaption.hidden=true;
     const controls=surfaceControls(view),elements=controls.elements;elements['brush-uv-radius'].closest('label').hidden=true;
     for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']){
@@ -286,10 +289,12 @@ export function registerAreaEditors(registry,bridge){
       if(Array.isArray(cursor)&&Math.hypot(...cursor)>=.1){
         position=cursor.map(v=>Math.max(-12,Math.min(12,Number(v.toFixed(3)))));
       }
-      const nextLight={id:crypto.randomUUID(),name,enabled:true,color:spec.color,position,intensity:spec.intensity,width:spec.width,height:spec.height};
+      const nextLight={id:crypto.randomUUID(),name,kind:spec.kind,enabled:true,color:spec.color,position,intensity:spec.intensity,width:spec.width,height:spec.height,
+        ...(spec.kind==='spot'?{spotAngle:45,spotBlend:.15}:{})};
       const lighting={...current,preset:'custom',lights:[...base,nextLight]};
       await project.commands([{op:'renderLighting',lighting}],origin);
-      status.textContent='已添加'+name+'（共 '+lighting.lights.length+' 盏）· 已显示在大纲与渲染属性中';
+      project.selectSceneElement?.({kind:'light',id:nextLight.id},'add');
+      status.textContent='已添加'+name+'（共 '+lighting.lights.length+' 盏）· 已在三维视口与属性面板选中';
     }
     async function applyLightPreset(preset,label){
       const origin=project.origin();if(!origin||bridge.busy())return;
@@ -305,12 +310,14 @@ export function registerAreaEditors(registry,bridge){
         if(existing.length>=renderBookmarkLimit)throw Error('最多可保存 '+renderBookmarkLimit+' 个机位');
         const taken=new Set(existing.map(b=>b.name));
         let n=1;while(taken.has('相机 '+n))n++;
-        const name='相机 '+n;
-        await project.commands([{op:'renderBookmark',action:'add',id:crypto.randomUUID(),patch:{name,camera}}],origin);
-        status.textContent='已新建机位「'+name+'」';
+        const name='相机 '+n,id=crypto.randomUUID();
+        await project.commands([{op:'renderBookmark',action:'add',id,patch:{name,camera}}],origin);
+        project.selectSceneElement?.({kind:'camera',id},'add');
+        status.textContent='已新建机位「'+name+'」· 可在三维视口与属性面板调整';
       }else{
         const had=!!project.document?.paint.renderCamera;
         await project.commands([{op:'renderCamera',camera}],origin);
+        project.selectSceneElement?.({kind:'camera',id:'main'},'add');
         status.textContent=had?'已更新主摄像机到当前视角 · 按小键盘 0 切换':'已创建摄像机 · 按小键盘 0 进入相机视图';
       }
     }
@@ -522,7 +529,19 @@ export function registerAreaEditors(registry,bridge){
       if(kind==='error'||view.dataset.state!=='ready')status.textContent=text;
       else if(!inModeling()&&!placement)status.textContent=frame?'实时材质':text;
     },onSelect:()=>{project.notifyView('surfacePick');onChange();},
-    onModelingPick:event=>{if(inModeling()){modeler.pick(event);return true;}return mode!=='view';}});
+    onModelingPick:event=>{
+      if(mode==='object'||mode==='view'){
+        const hit=viewport.pickSceneHelper(event);
+        if(hit){
+          project.selectSceneElement?.(hit,'viewport');
+          status.textContent=hit.kind==='light'?'已选中灯光 · 可在右侧灯光属性调整':'已选中摄像机 · 可在右侧摄像机属性调整';
+          return true;
+        }
+        if(project.sceneElement)project.selectSceneElement?.(null,'viewport');
+      }
+      if(inModeling()){modeler.pick(event);return true;}
+      return mode!=='view';
+    }});
     const regionGesture=createRenderRegionGesture({host:view,signal,read:()=>project.document?.paint.renderRegion,
       origin:project.origin,commit:(region,origin)=>project.commands([{op:'renderRegion',region}],origin),
       changed:syncCameraFrame,error:ctx.error});
@@ -546,8 +565,23 @@ export function registerAreaEditors(registry,bridge){
       if(!saved||sameDeliveryCamera(saved,pose))return;
       void project.commands([{op:'renderCamera',camera:pose}],project.origin()).catch(ctx.error);
     }
+    function syncViewportSceneHelpers(){
+      const doc=project.document;
+      if(!doc||view.dataset.state!=='ready')return;
+      const {width=1200,height=900}=bridge.renderSettings?.read()||{};
+      viewport.syncSceneHelpers({
+        lighting:doc.paint?.renderLighting||null,
+        renderCamera:doc.paint?.renderCamera||null,
+        bookmarks:doc.paint?.renderBookmarks||[],
+        activeElement:project.sceneElement||null,
+        inCameraView:!!cameraFrame,
+        aspect:width/Math.max(height,1)
+      });
+    }
     function syncCameraFrame(){
       stage.toggleAttribute('data-camera-frame',cameraFrame);
+      stage.toggleAttribute('data-camera-locked',cameraFrame&&cameraLocked);
+      cameraGuidesOverlay.hidden=!(cameraFrame&&project.cameraGuides);
       updateFramePlacement();syncProjectionControl();
       syncNavIcon(frameButton,cameraFrame?'camera':'camera_unselected');
       projectionButton.hidden=cameraFrame;lockButton.hidden=!cameraFrame;
@@ -571,9 +605,10 @@ export function registerAreaEditors(registry,bridge){
         }
         frameCaption.textContent=regionGesture.armed()?'拖出渲染区域 · Esc 取消':
           focusGesture.armed()?(focusGesture.missed()?'未拾取到模型 · 重新点击或 Esc':'点击模型设置对焦距离 · Esc 取消'):
-            (projectCameraView?'工程相机':'相机取景框')+' · '+width+' × '+height;
+            (projectCameraView?(cameraLocked?'工程相机（锁定跟随）':'工程相机'):'相机取景框')+' · '+width+' × '+height;
       }
       regionGesture.sync(cameraFrame);
+      syncViewportSceneHelpers();
       syncRenderPreview();
     }
     function toggleProjectFrame(){
@@ -658,8 +693,8 @@ export function registerAreaEditors(registry,bridge){
       project.publishScene({...lastScene,owner:ctx.areaId,
         activeLabel:sceneItems.find(item=>item.id===activeId)?.label||null,
         selectedLabels:selectedIds.map(id=>sceneItems.find(item=>item.id===id)?.label).filter(Boolean),
-        select:(id,extend)=>{setMode('object');modeler.selectObject(id,extend);},
-        selectMany:(ids,id)=>{setMode('object');modeler.setObjectSelection(ids,id);},
+        select:(id,extend)=>{project.selectSceneElement?.(null,'scene');setMode('object');modeler.selectObject(id,extend);},
+        selectMany:(ids,id)=>{project.selectSceneElement?.(null,'scene');setMode('object');modeler.setObjectSelection(ids,id);},
         toggle:id=>{setMode('object');modeler.toggleVisibility(id);},
         frame:id=>frameSceneObjects([id]),
         frameObjects:frameSceneObjects,
@@ -670,6 +705,7 @@ export function registerAreaEditors(registry,bridge){
         transformObject:(id,kind,values,space)=>modeler.transformObject(id,kind,values,space),
         showAll:()=>{setMode('object');modeler.showAll();},
         toggleCamera:()=>toggleProjectFrame(),
+        viewCameraPose:(camera,followProject=false)=>toggleCameraFrame(camera,true,followProject),
         readCamera:()=>viewport.readCamera(),
         inCameraView:()=>!!cameraFrame
       });
@@ -1075,6 +1111,7 @@ export function registerAreaEditors(registry,bridge){
         modeler.setSceneRestrictions({excluded,unselectable});
       }
       if(doc.revision!==revision&&!modeler.isDragging()&&!painter.isEditing()){marquee.cancel();revision=doc.revision;viewport.syncDocument(doc);modeler.syncDocument();}
+      syncViewportSceneHelpers();
       brushBinding.sync(reselect);
       maskInk.value=String(Math.round(bridge.maskInk()));elements['brush-ink'].value=maskInk.value;syncSelectMenu(maskInk);
       if(!shown)return;
@@ -1190,10 +1227,12 @@ export function registerAreaEditors(registry,bridge){
       syncRenderPreview();
     },{capture:true,passive:true,signal});
     view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();else saveLockedCamera();syncRenderPreview();},{signal});
-    view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
+    view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
     const subscription=project.subscribe(event=>{
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}
+      if(event.kind==='view'&&event.source==='cameraGuides'){cameraGuidesOverlay.hidden=!(cameraFrame&&project.cameraGuides);return;}
+      if(event.kind==='sceneElement'){syncViewportSceneHelpers();return;}
       if(event.kind==='project'){viewportMenu.close();weld.sync();syncProjectCamera();syncCameraFrame();}
       if(event.kind==='selection'){layerGeneration++;setPicking(false);}
       if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&['object','edit'].includes(mode)){
@@ -2072,6 +2111,8 @@ function createSceneEditor(ctx){
     if(colRow){contextMenu.open(event,{kind:'collection',id:colRow.dataset.sceneCollectionId},treeSelection);return;}
     const camRow=event.target.closest('[data-scene-camera]');
     if(camRow){contextMenu.open(event,{kind:'camera'},treeSelection);return;}
+    const bookmarkRow=event.target.closest('[data-scene-camera-bookmark]');
+    if(bookmarkRow){contextMenu.open(event,{kind:'bookmarkCamera',id:bookmarkRow.dataset.sceneCameraBookmark},treeSelection);return;}
     const lightRow=event.target.closest('[data-scene-light-id]');
     if(lightRow){contextMenu.open(event,{kind:'light',id:lightRow.dataset.sceneLightId},treeSelection);return;}
     const row=event.target.closest('[data-scene-object-id]');
@@ -2137,13 +2178,13 @@ function createSceneEditor(ctx){
   }
   list.addEventListener('keydown',event=>{
     const scene=project.scene;if(!scene||scene.dragging||event.metaKey||event.ctrlKey||event.isComposing)return;
-    const row=event.target.closest('[data-scene-object-id]'),colRow=event.target.closest('[data-scene-collection-id]'),lightRow=event.target.closest('[data-scene-light-id]');
+    const row=event.target.closest('[data-scene-object-id]'),colRow=event.target.closest('[data-scene-collection-id]'),lightRow=event.target.closest('[data-scene-light-id]'),bookmarkRow=event.target.closest('[data-scene-camera-bookmark]');
     const id=row?Number(row.dataset.sceneObjectId):activeId(),keyName=event.key;
     const stop=()=>{event.preventDefault();event.stopPropagation();};
     if(keyName==='F2'&&!event.altKey){
       stop();
-      const anchor=colRow||lightRow||row||list,rect=anchor.getBoundingClientRect();
-      const target=colRow?{kind:'collection',id:colRow.dataset.sceneCollectionId}:lightRow?{kind:'light',id:lightRow.dataset.sceneLightId}:id;
+      const anchor=colRow||lightRow||bookmarkRow||row||list,rect=anchor.getBoundingClientRect();
+      const target=colRow?{kind:'collection',id:colRow.dataset.sceneCollectionId}:lightRow?{kind:'light',id:lightRow.dataset.sceneLightId}:bookmarkRow?{kind:'bookmarkCamera',id:bookmarkRow.dataset.sceneCameraBookmark}:id;
       contextMenu.open({preventDefault(){},stopPropagation(){},clientX:rect.x+30,clientY:rect.y+24},target,treeSelection);
       const renameBtn=host.querySelector('.scene-context-menu [aria-keyshortcuts="F2"]')||host.querySelector('.scene-context-menu [role=menuitem]');
       renameBtn?.click();
@@ -2177,11 +2218,9 @@ function createSceneEditor(ctx){
   function clearSearch(){
     search.value='';changed();search.focus({preventScroll:true});
   }
-  function lightIconFor(name){
-    if(name.startsWith('点光'))return 'lightPoint';
-    if(name.startsWith('日光'))return 'lightSun';
-    if(name.startsWith('聚光'))return 'lightSpot';
-    return 'lightArea';
+  function lightIconFor(light){
+    const kind=resolvedLightKind(light);
+    return {point:'lightPoint',sun:'lightSun',spot:'lightSpot',area:'lightArea'}[kind]||'lightArea';
   }
   let outlineDrag=null,outlineDropTarget=null;
   function clearOutlineDrop(){
@@ -2332,12 +2371,13 @@ function createSceneEditor(ctx){
     const filtered=filtering(),rows=outlineRows(items,{query:customSearch?'':query,collapsed:[...closed],filterIds}),expanded=!rootClosed||filtered;
     const colData=normalizeSceneCollections(project.document?.paint.sceneCollections);
     const hasCamera=opts.showObjects&&opts.showCameras&&!!project.document?.paint.renderCamera;
+    const bookmarkCameras=opts.showObjects&&opts.showCameras?(project.document?.paint.renderBookmarks||[]):[];
     const customLights=opts.showObjects&&opts.showLights&&project.document?.paint.renderLighting?.preset==='custom'?(project.document.paint.renderLighting.lights||[]):[];
     const sortByName=(a,b)=>String(a).localeCompare(String(b),'zh-CN',{numeric:true});
     const sortedCols=cols=>opts.sortAlpha?[...cols].sort((a,b)=>sortByName(a.name,b.name)):cols;
     const sortedRows=entries=>opts.sortAlpha?[...entries].sort((a,b)=>sortByName(a.item.label,b.item.label)):entries;
     const shownCols=opts.showCollections?colData.collections:[];
-    const hasExtras=shownCols.length>0||hasCamera||customLights.length>0;
+    const hasExtras=shownCols.length>0||hasCamera||bookmarkCameras.length>0||customLights.length>0;
     if(items.length||hasExtras){
       const root=sceneRoot=filtered?el('div'):button('',event=>setFold(null,expanded,event.shiftKey));root.className='editor-outline-root';root.toggleAttribute('data-expanded',expanded);
       if(!filtered){root.setAttribute('aria-expanded',String(expanded));root.setAttribute('aria-label',expanded?'折叠场景':'展开场景');root.title='Shift + 单击递归展开或折叠 · 右键新建集合';}
@@ -2361,8 +2401,9 @@ function createSceneEditor(ctx){
       const childColsOf=parentId=>sortedCols(shownCols.filter(c=>(c.parentId??null)===parentId));
       const topCols=childColsOf(null);
       const sortedRootObjects=sortedRows(rootObjects);
+      const sortedBookmarks=opts.sortAlpha?[...bookmarkCameras].sort((a,b)=>sortByName(a.name,b.name)):bookmarkCameras;
       const sortedLights=opts.sortAlpha?[...customLights].sort((a,b)=>sortByName(a.name,b.name)):customLights;
-      const extraSceneRows=(hasCamera?1:0)+sortedLights.length;
+      const extraSceneRows=(hasCamera?1:0)+sortedBookmarks.length+sortedLights.length;
 
       function renderCollection(col,guides,hasNextSibling){
         const childCols=childColsOf(col.id);
@@ -2472,24 +2513,49 @@ function createSceneEditor(ctx){
       for(const entry of sortedRootObjects){
         appendObjectRow({...entry,hasNext:++topIndex<topTotal},filtered);
       }
+      const activeEl=project.sceneElement;
       if(hasCamera&&(!query||textMatches('摄像机',query)||textMatches('camera',query))){
         const inCam=!!scene?.inCameraView?.();
-        const row=el('div','editor-layer-row editor-scene-extra-row');
-        row.dataset.sceneCamera='';row.toggleAttribute('data-active-object',inCam);
+        const isSelected=activeEl?.kind==='camera'&&activeEl.id==='main';
+        const row=el('div','editor-layer-row editor-scene-extra-row editor-scene-camera-row');
+        row.dataset.sceneCamera='main';
+        row.toggleAttribute('data-active-object',isSelected);
+        row.toggleAttribute('data-camera-viewing',inCam);
         row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
-        const nameBtn=button('',()=>project.scene?.toggleCamera?.(),'点击切换相机视图 · 小键盘 0 · 右键管理摄像机');
+        const nameBtn=button('',()=>project.selectSceneElement?.({kind:'camera',id:'main'},'outline'),'单击选中主摄像机调整属性 · 双击进入相机视图 · 右键管理');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label','摄像机');
+        nameBtn.ondblclick=()=>project.scene?.toggleCamera?.();
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
         nameBtn.append(icon,el('span','editor-object-label','摄像机'));
-        const camBtn=button('',()=>project.scene?.toggleCamera?.(),inCam?'退出相机视图':'进入相机视图');
-        camBtn.className='editor-visibility';camBtn.innerHTML=workspaceIcons.renderCamera;
+        const camBtn=button('',()=>{project.selectSceneElement?.({kind:'camera',id:'main'},'outline');project.scene?.toggleCamera?.();},inCam?'退出相机视图（小键盘 0）':'进入相机视图（小键盘 0）');
+        camBtn.className='editor-visibility editor-camera-view-toggle';camBtn.setAttribute('aria-pressed',String(inCam));camBtn.innerHTML=workspaceIcons.renderCamera;
+        const holdoutSpacer=el('span','editor-visibility editor-holdout-visibility');holdoutSpacer.setAttribute('aria-hidden','true');
+        row.append(nameBtn,camBtn,holdoutSpacer);list.append(row);
+      }
+      for(const entry of sortedBookmarks){
+        if(query&&!textMatches(entry.name,query)&&!textMatches('camera',query))continue;
+        const isSelected=activeEl?.kind==='camera'&&activeEl.id===entry.id;
+        const row=el('div','editor-layer-row editor-scene-extra-row editor-scene-camera-row');
+        row.dataset.sceneCameraBookmark=entry.id;
+        row.toggleAttribute('data-active-object',isSelected);
+        row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
+        const nameBtn=button('',()=>project.selectSceneElement?.({kind:'camera',id:entry.id},'outline'),entry.name+' · 单击选中机位调整属性 · 双击进入机位视角');
+        nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',entry.name);
+        nameBtn.ondblclick=()=>project.scene?.viewCameraPose?.(entry.camera,false);
+        const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
+        nameBtn.append(icon,el('span','editor-object-label',entry.name));
+        const camBtn=button('',()=>{project.selectSceneElement?.({kind:'camera',id:entry.id},'outline');project.scene?.viewCameraPose?.(entry.camera,false);},'查看机位 · '+entry.name);
+        camBtn.className='editor-visibility editor-camera-view-toggle';camBtn.innerHTML=workspaceIcons.renderCamera;
         const holdoutSpacer=el('span','editor-visibility editor-holdout-visibility');holdoutSpacer.setAttribute('aria-hidden','true');
         row.append(nameBtn,camBtn,holdoutSpacer);list.append(row);
       }
       for(const light of sortedLights){
         if(query&&!textMatches(light.name,query))continue;
-        const row=el('div','editor-layer-row editor-scene-extra-row');
-        row.dataset.sceneLightId=light.id;row.toggleAttribute('data-light-disabled',!light.enabled);
+        const isSelected=activeEl?.kind==='light'&&activeEl.id===light.id;
+        const row=el('div','editor-layer-row editor-scene-extra-row editor-scene-light-row');
+        row.dataset.sceneLightId=light.id;
+        row.toggleAttribute('data-active-object',isSelected);
+        row.toggleAttribute('data-light-disabled',!light.enabled);
         row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
         const toggleLight=()=>{
           const origin=project.origin(),lighting=project.document?.paint.renderLighting;
@@ -2497,9 +2563,9 @@ function createSceneEditor(ctx){
           const nextLights=lighting.lights.map(l=>l.id===light.id?{...l,enabled:!l.enabled}:l);
           void project.commands([{op:'renderLighting',lighting:{...lighting,lights:nextLights}}],origin).catch(ctx.error);
         };
-        const nameBtn=button('',toggleLight,light.name+' · 单击开关灯光，右键重命名或删除');
+        const nameBtn=button('',()=>project.selectSceneElement?.({kind:'light',id:light.id},'outline'),light.name+' · 单击选中调整灯光属性，右键重命名或删除');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',light.name);
-        const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons[lightIconFor(light.name)];
+        const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons[lightIconFor(light)];
         nameBtn.append(icon,el('span','editor-object-label',light.name));
         const eye=button('',toggleLight,light.enabled?'停用灯光':'启用灯光');
         eye.className='editor-visibility editor-eye-visibility';eye.innerHTML=workspaceIcons[light.enabled?'eye':'hidden'];
@@ -2530,7 +2596,7 @@ function createSceneEditor(ctx){
     const needIds=hasTypeOrStateFilter()||customSearch;
     const filterIds=!needIds?null:items.filter(item=>passesFilter(item.id,scene,selection)&&(!customSearch||textMatches(item.label,query)||textMatches(item.sourceLabel,query))).map(item=>item.id);
     const colKey=JSON.stringify(project.document?.paint.sceneCollections||null);
-    const extraKey=JSON.stringify([!!project.document?.paint.renderCamera,!!scene?.inCameraView?.(),project.document?.paint.renderLighting?.preset==='custom'?project.document.paint.renderLighting.lights:null]);
+    const extraKey=JSON.stringify([!!project.document?.paint.renderCamera,!!scene?.inCameraView?.(),project.sceneElement||null,(project.document?.paint.renderBookmarks||[]).map(b=>[b.id,b.name]),project.document?.paint.renderLighting?.preset==='custom'?project.document.paint.renderLighting.lights:null]);
     const optsKey=JSON.stringify(opts);
     const structure=JSON.stringify([scene?.projectId,scene?.binding,!!scene,itemVersion,query,rootClosed,[...closed],[...colClosed],filterIds,colKey,extraKey,optsKey]),rebuilt=structure!==structureKey;
     addCollectionBtn.disabled=!project.document||!!scene?.dragging;

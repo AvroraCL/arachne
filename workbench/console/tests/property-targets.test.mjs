@@ -39,3 +39,29 @@ test('pinned original materials resolve by project, GLB and name after a differe
   project.document={...project.document,id:'another',source:{reviewSource:'mesh',files:{mesh:'model-a'}}};
   assert.match(propertyTargetStatus('material',project,target,guardedLookup).reason,/其他工程/);
 });
+
+test('light and camera property targets resolve selected elements and detect removal',()=>{
+  const cam={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:2};
+  const doc={id:'p1',name:'测试工程',paint:{
+    renderCamera:cam,
+    renderBookmarks:[{id:'bm-1',name:'特写机位',camera:cam}],
+    renderLighting:{preset:'custom',lights:[{id:'lt-1',name:'主面光',kind:'area',enabled:true,color:'#ffffff',position:[1,1,2],intensity:2,width:1,height:1}]}
+  }};
+  const project={document:doc,sceneElement:{kind:'light',id:'lt-1'}};
+  const lightTarget=capturePropertyTarget('light',project);
+  assert.equal(propertyTargetStatus('light',project,lightTarget).name,'主面光');
+
+  project.sceneElement={kind:'camera',id:'bm-1'};
+  const bmTarget=capturePropertyTarget('camera',project);
+  assert.equal(propertyTargetStatus('camera',project,bmTarget).name,'特写机位');
+  assert.equal(propertyTargetStatus('camera',project,bmTarget).type,'机位摄像机');
+
+  project.sceneElement={kind:'camera',id:'main'};
+  const mainTarget=capturePropertyTarget('camera',project);
+  assert.equal(propertyTargetStatus('camera',project,mainTarget).type,'主摄像机');
+
+  doc.paint.renderLighting.lights=[];
+  assert.match(propertyTargetStatus('light',project,lightTarget).reason,/不存在/);
+  doc.paint.renderBookmarks=[];
+  assert.match(propertyTargetStatus('camera',project,bmTarget).reason,/不存在/);
+});

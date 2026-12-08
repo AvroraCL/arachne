@@ -123,7 +123,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       snapshot={ids:[],projectId:origin.id,revision:origin.revision,binding:scene.binding,x:event.clientX,y:event.clientY};
       const inCam=scene.inCameraView?.();
       menu.replaceChildren();menu.setAttribute('role','menu');menu.setAttribute('aria-label','摄像机操作');
-      menu.append(el('div','scene-context-title','摄像机'));
+      menu.append(el('div','scene-context-title','主摄像机'));
       item(inCam?'退出相机视图':'进入相机视图','renderCamera',()=>current(false).toggleCamera?.(),true,'小键盘 0',{requireIds:false});
       item('更新相机到当前视角','focus',()=>{
         const camera=current(false).readCamera?.();
@@ -131,6 +131,29 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       },true,'',{requireIds:false});
       menu.append(el('hr'));
       item('移除摄像机','trash',()=>project.commands([{op:'renderCamera',camera:null}],origin),true,'',{requireIds:false});
+      menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
+      return;
+    }
+
+    // 2b. Bookmark camera row right-click
+    if(target&&typeof target==='object'&&target.kind==='bookmarkCamera'){
+      const entry=(project.document?.paint.renderBookmarks||[]).find(b=>b.id===target.id);
+      if(!entry)return;
+      snapshot={ids:[],projectId:origin.id,revision:origin.revision,binding:scene.binding,x:event.clientX,y:event.clientY};
+      menu.replaceChildren();menu.setAttribute('role','menu');menu.setAttribute('aria-label','机位摄像机操作');
+      menu.append(el('div','scene-context-title','机位 · '+entry.name));
+      item('进入此机位视角','renderCamera',()=>current(false).viewCameraPose?.(entry.camera,false),true,'',{requireIds:false});
+      item('设为主摄像机','focus',()=>project.commands([{op:'renderCamera',camera:entry.camera}],origin),true,'',{requireIds:false});
+      item('用当前视角更新','focus',()=>{
+        const camera=current(false).readCamera?.();
+        if(camera)return project.commands([{op:'renderBookmark',action:'update',id:entry.id,patch:{camera}}],origin);
+      },true,'',{requireIds:false});
+      item('重命名机位…','text',()=>openSimpleRename({
+        titleText:'重命名机位',labelText:'机位名称',initial:entry.name,maxLength:80,
+        onSubmit:name=>project.commands([{op:'renderBookmark',action:'update',id:entry.id,patch:{name}}],origin)
+      }),true,'F2',{keepOpen:true});
+      menu.append(el('hr'));
+      item('删除机位','trash',()=>project.commands([{op:'renderBookmark',action:'remove',id:entry.id}],origin),true,'',{requireIds:false});
       menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
       return;
     }

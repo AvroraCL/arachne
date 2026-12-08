@@ -11,3 +11,9 @@ export const checkRenderOptics=value=>processRenderCamera({
 export const matchesRenderOptics=(expected,actual)=>processRenderCamera({
   operation:'match',expected:expected||null,actual
 });
+export const focalLengthFromFov=(fov,aspect=16/9,sensorWidth=36)=>processRenderCamera({
+  operation:'focalFromFov',fov,aspect,sensorWidth
+});
+export const fovFromFocalLength=(focalLength,aspect=16/9,sensorWidth=36)=>processRenderCamera({
+  operation:'fovFromFocal',focalLength,aspect,sensorWidth
+});

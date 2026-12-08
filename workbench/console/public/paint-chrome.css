@@ -559,7 +559,10 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .editor-scene-list .editor-layer-row[data-render-excluded]>.editor-render-visibility{color:#e4b085}
 #workspace .editor-scene-list .editor-collection-row .editor-object-icon{color:#c6d4e6}
 #workspace .editor-scene-list [data-scene-camera] .editor-object-icon{color:#63c77a}
+#workspace .editor-scene-list [data-scene-camera-bookmark] .editor-object-icon{color:#5aa974}
+#workspace .editor-scene-list [data-scene-camera-bookmark][data-active-object] .editor-object-icon{color:#7ee09d}
 #workspace .editor-scene-list [data-scene-light-id] .editor-object-icon{color:#e6c86e}
+#workspace .editor-scene-list [data-scene-light-id][data-active-object] .editor-object-icon{color:#ffd86b}
 #workspace .editor-scene-list [data-light-disabled] .editor-layer-name{opacity:.52}
 #workspace .editor-scene-list [data-outline-dragging]{opacity:.42}
 #workspace .editor-scene-list [data-outline-drop]{background:#4772b344!important;box-shadow:inset 0 0 0 1px #7eb0ff!important}

@@ -149,6 +149,7 @@ fn valid(category: &str, target: &Value) -> bool {
         "object" => {
             (target["id"].is_number() || nonempty(&target["id"])) && nonempty(&target["binding"])
         }
+        "light" | "camera" => nonempty(&target["id"]),
         "material" if target["kind"] == "source" => {
             nonempty(&target["name"]) && nonempty(&target["binding"])
         }
@@ -169,6 +170,12 @@ fn capture(category: &str, id: &str, selection: &Value) -> Value {
         "render" | "output" => json!({"projectId":id}),
         "object" if selection.is_object() => json!({"projectId":id,"id":selection["id"],
             "binding":selection["binding"],"name":selection["label"]}),
+        "light" if nonempty(&selection["id"]) => {
+            json!({"projectId":id,"id":selection["id"],"name":selection["name"]})
+        }
+        "camera" if nonempty(&selection["id"]) => {
+            json!({"projectId":id,"id":selection["id"],"name":selection["name"]})
+        }
         "material" if selection["kind"] == "source" => json!({"kind":"source","projectId":id,
             "binding":selection["binding"],"name":selection["name"],"objectName":selection["objectName"]}),
         "material" if selection["kind"] == "resource" && nonempty(&selection["resourceId"]) => {
@@ -199,6 +206,8 @@ fn status(category: &str, project: &Value, target: &Value, scene: &Value) -> Val
     if target.is_null() {
         return unavailable(match category {
             "object" => "请在物体模式中选择物体",
+            "light" => "请在场景大纲或 3D 视口中选择灯光",
+            "camera" => "请在场景大纲或 3D 视口中选择摄像机",
             "drawing" => "请选择图像文档或绘制图层",
             "material" => "请选择材质图层",
             _ => "没有可用的属性目标",
@@ -220,6 +229,8 @@ fn status(category: &str, project: &Value, target: &Value, scene: &Value) -> Val
             unavailable("模型绑定已变化，请取消固定后重新选择")
         }
         "object" => lookup("object", "物体", "固定的物体已不存在"),
+        "light" => lookup("light", "灯光", "固定的灯光已不存在"),
+        "camera" => lookup("camera", "摄像机", "固定的摄像机已不存在"),
         "material" if target["kind"] == "source" => {
             if project["sourceBinding"] != target["binding"] {
                 unavailable("原模型已更新，请重新选择材质")
