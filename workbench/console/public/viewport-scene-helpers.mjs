@@ -338,7 +338,12 @@ export function createViewportSceneHelpers(scene){
       }
     }
 
-    if(renderCamera&&!(inCameraView&&sameCameraEye(renderCamera,currentCamera))){
+    let activeBookmark=null;
+    for(const entry of (bookmarks||[])){
+      if(entry?.camera&&renderCamera&&sameCameraEye(entry.camera,renderCamera)){activeBookmark=entry;break;}
+    }
+
+    if(renderCamera&&!activeBookmark&&!(inCameraView&&sameCameraEye(renderCamera,currentCamera))){
       const selected=activeElement?.kind==='camera'&&activeElement.id==='main';
       const hovered=hoveredElement?.kind==='camera'&&hoveredElement.id==='main';
       addHelper(buildCameraHelper(renderCamera,radius,{id:'main',activeCamera:true,selected,hovered,aspect}));
@@ -346,11 +351,11 @@ export function createViewportSceneHelpers(scene){
 
     for(const entry of (bookmarks||[])){
       if(!entry?.camera)continue;
-      if(renderCamera&&sameCameraEye(entry.camera,renderCamera))continue;
       if(inCameraView&&sameCameraEye(entry.camera,currentCamera))continue;
-      const selected=activeElement?.kind==='camera'&&activeElement.id===entry.id;
+      const isActive=activeBookmark?.id===entry.id;
+      const selected=activeElement?.kind==='camera'&&(activeElement.id===entry.id||(isActive&&activeElement.id==='main'));
       const hovered=hoveredElement?.kind==='camera'&&hoveredElement.id===entry.id;
-      addHelper(buildCameraHelper(entry.camera,radius,{id:entry.id,activeCamera:false,selected,hovered,aspect}));
+      addHelper(buildCameraHelper(entry.camera,radius,{id:entry.id,activeCamera:isActive,selected,hovered,aspect}));
     }
 
     root.traverse(obj=>{

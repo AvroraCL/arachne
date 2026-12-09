@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {worldAxes,modelPivotLabels} from './paint-model-transform.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
+import {sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
@@ -541,6 +542,18 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   clipStack.append(clipNearField.el,clipFarField.el);
   viewCard.body.append(clipHeading,clipStack);
 
+  const activeCamSelect=el('select','vp-npanel-select');
+  activeCamSelect.setAttribute('aria-label','活动摄像机');
+  activeCamSelect.dataset.searchable='false';
+  activeCamSelect.onchange=()=>{
+    if(activeCamSelect.value)void runEdit(()=>actions.activateCamera?.(activeCamSelect.value,{enterView:true,toggleIfActive:false}));
+  };
+  const activeCamRow=el('div','vp-npanel-kv vp-npanel-cam-row');
+  activeCamRow.append(el('span','vp-npanel-kv-label','摄像机'),activeCamSelect);
+  viewCard.body.append(activeCamRow);
+  enhanceSelectMenu(activeCamSelect);
+  let activeCamOptionsKey='';
+
   const lockCamCheck=el('label','vp-npanel-check');
   const lockCamInput=el('input');lockCamInput.type='checkbox';lockCamInput.setAttribute('aria-label','锁定相机到视图');
   lockCamInput.onchange=()=>actions.setCameraLocked?.(lockCamInput.checked);
@@ -669,6 +682,22 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     lockCamInput.checked=!!camLockInfo.locked;
     lockCamInput.disabled=!camLockInfo.available;
     guideInput.checked=project.cameraGuides!==false;
+
+    const mainCam=project.document?.paint?.renderCamera;
+    const bms=project.document?.paint?.renderBookmarks||[];
+    const activeBm=mainCam?bms.find(b=>sameDeliveryCamera(b.camera,mainCam)):null;
+    const camOpts=[];
+    if(mainCam&&!activeBm)camOpts.push(['main','摄像机']);
+    for(const b of bms)camOpts.push([b.id,b.name]);
+    const nextCamKey=JSON.stringify(camOpts);
+    if(nextCamKey!==activeCamOptionsKey){
+      activeCamOptionsKey=nextCamKey;
+      activeCamSelect.replaceChildren(...(camOpts.length?camOpts.map(([id,name])=>new Option(name,id)):[new Option('无摄像机','')]));
+    }
+    activeCamRow.hidden=!camOpts.length;
+    activeCamSelect.value=activeBm?activeBm.id:(mainCam?'main':'');
+    activeCamSelect.disabled=busy||!camOpts.length;
+    syncSelectMenu(activeCamSelect);
     const cursor=project.document?.paint?.sceneCursor||[0,0,0];
     cursorGroup.fields.forEach((f,i)=>f.set(cursor[i],{isDisabled:busy||!actions.canEditCursor?.()}));
     resetCursorBtn.disabled=busy||!project.document?.paint?.sceneCursor;

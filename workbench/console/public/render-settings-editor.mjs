@@ -735,7 +735,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   cdProjGroup.dataset.search='投影 透视 正交';
   const cdProjButtons=new Map();
   for(const [proj,label] of [['perspective','透视'],['orthographic','正交']]){
-    const btn=el('button','blender-type-btn','',label);btn.type='button';btn.setAttribute('role','radio');
+    const btn=el('button','blender-type-btn',label);btn.type='button';btn.setAttribute('role','radio');
     btn.setAttribute('aria-checked','false');
     btn.onclick=()=>{if(currentCameraStatus?.camera?.projection!==proj)void editSelectedCamera({projection:proj});};
     cdProjButtons.set(proj,btn);cdProjGroup.append(btn);
