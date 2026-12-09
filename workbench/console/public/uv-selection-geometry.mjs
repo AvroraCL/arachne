@@ -56,6 +56,14 @@ export function viewportNavigationCommand({code,ctrlKey,metaKey,altKey,shiftKey}
     viewportCommands[kernel.viewport_navigation_command(pointer,length,ctrlKey,metaKey||altKey||shiftKey)]);
 }
 
+const sidebarUnits=['','m','mm','°'];
+export function parseSidebarValue(text,unit){
+  if(!text.trim())return NaN;
+  requireKernel();
+  return withKernelBytes(encoder.encode(text),(pointer,length)=>
+    kernel.parse_sidebar_value(pointer,length,sidebarUnits.indexOf(unit)));
+}
+
 function cameraPose(camera,apply){
   const data=coordinates(18);
   data.set(camera.eye);
@@ -65,6 +73,15 @@ function cameraPose(camera,apply){
   apply(data,coordinatePointer);
   return {...structuredClone(camera),eye:Array.from(data.subarray(0,3)),target:Array.from(data.subarray(3,6)),
     up:Array.from(data.subarray(6,9)),orthoHeight:data[10],projection:data[11]?'orthographic':'perspective'};
+}
+
+export function translateViewportCamera(camera,nextEye){
+  const data=coordinates(9);
+  data.set(camera.eye);
+  data.set(camera.target,3);
+  data.set(nextEye,6);
+  kernel.translate_viewport_camera(coordinatePointer,coordinatePointer+6*8);
+  return {...camera,eye:Array.from(data.subarray(0,3)),target:Array.from(data.subarray(3,6))};
 }
 
 export const viewportCameraProjection=(camera,ortho)=>cameraPose(camera,(_,pointer)=>kernel.project_viewport_camera(pointer,ortho));

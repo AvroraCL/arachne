@@ -4,6 +4,20 @@ import * as THREE from 'three';
 import {alignedCamera,projectionCamera,movedCamera,navigationCommand,configureNavigation,attachOrbitInput,setNavigationPreferences} from '../public/viewport-navigation.mjs';
 import {normalizePreferences,preferenceDefaults} from '../public/paint-preferences.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {parseSidebarValue} from '../public/uv-selection-geometry.mjs';
+
+test('sidebar entries convert lengths into the displayed unit and reject unrelated units',()=>{
+  assert.equal(parseSidebarValue('10mm','m'),.01);
+  assert.equal(parseSidebarValue('-2.5 cm','m'),-.025);
+  assert.equal(parseSidebarValue('0.05m','mm'),50);
+  assert.equal(parseSidebarValue('3.5cm','mm'),35);
+  assert.equal(parseSidebarValue('50','mm'),50);
+  assert.equal(parseSidebarValue('37°','°'),37);
+  assert.equal(parseSidebarValue('0',''),0);
+  for(const [text,unit] of [['','m'],['mm','m'],['12cm','°'],['3m',''],['10oops','m'],['4°','mm']]){
+    assert.ok(Number.isNaN(parseSidebarValue(text,unit)));
+  }
+});
 
 const pose={eye:[6,5,-12],target:[2,1,3],up:[0,1,0],projection:'perspective',fov:38,orthoHeight:10};
 const span=p=>p.projection==='orthographic'?p.orthoHeight:Math.hypot(...p.eye.map((v,i)=>v-p.target[i]))*2*Math.tan(p.fov*Math.PI/360);

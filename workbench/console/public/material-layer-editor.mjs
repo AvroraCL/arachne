@@ -91,7 +91,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   };
   async function createLayer(kind){
     status.textContent='';
-    const origin=project.origin(),generation=selectionGeneration;
+    const origin=project.origin(),generation=selectionGeneration,query=search.value;
     const operation=bridge.materialLayerOperation(kind);
     const existing=new Set(project.document.paint.layers.map(layer=>layer.id));
     const result=await execute([operation],origin);
@@ -99,8 +99,9 @@ export function createMaterialLayerEditor(ctx,bridge){
     const created=result.paint.layers.find(layer=>!existing.has(layer.id));
     if(!created||!project.document.paint.layers.some(layer=>layer.id===created.id))return;
     if(generation!==selectionGeneration){status.textContent='已新建材质图层，保留当前选择';return;}
-    if(collapsedByProject.get(activeProject).delete(operation.parentId))changed();
+    placementView.openFolder(operation.parentId);
     project.selectLayer(created.id);
+    if(search.value===query)placementView.revealPlaced(created.id);
   }
   function finishRename(save,restoreFocus=false){
     const edit=rename;
@@ -137,7 +138,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   }
   body.oncontextmenu=event=>{
     const id=event.target.closest('[data-material-layer-id]')?.dataset.materialLayerId||null;
-    bridge.openMaterialLayerMenu?.(event,id,beginRename);
+    bridge.openMaterialLayerMenu?.(event,id,beginRename,placementView);
   };
   body.onkeydown=event=>{
     if(event.key==='F2'&&!event.target.closest('input')&&(bridge.layerSelection?.().length??1)===1&&beginRename(project.layerId)){
@@ -163,7 +164,7 @@ export function createMaterialLayerEditor(ctx,bridge){
     const spacer=element('span','material-tree-fold-space');
     const icon=element('span','material-tree-icon'),name=element('span','material-tree-name');
     const label=action('',event=>{
-      if(bridge.selectMaterialLayer)bridge.selectMaterialLayer(id,event);
+      if(bridge.selectMaterialLayer)bridge.selectMaterialLayer(id,event,search.value.trim()?visibleRows:null);
       else project.selectLayer(id);
     },'editor-layer-name');
     label.append(icon,name);

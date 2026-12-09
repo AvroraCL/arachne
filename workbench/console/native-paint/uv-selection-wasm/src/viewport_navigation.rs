@@ -72,6 +72,35 @@ impl Camera {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn parse_sidebar_value(input: *const u8, len: usize, field_unit: u32) -> f64 {
+    let Ok(text) = std::str::from_utf8(unsafe { from_raw_parts(input, len) }) else {
+        return f64::NAN;
+    };
+    let text = text.trim();
+    let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '°');
+    let suffix = &text[number.len()..];
+    let Ok(value) = number.trim_end().parse::<f64>() else {
+        return f64::NAN;
+    };
+    // Unitless input is expressed in the unit shown on the field.
+    match (field_unit, suffix) {
+        (0..=3, "") | (1, "m") | (2, "mm") | (3, "°") => value,
+        (1, "cm") => value / 100.0,
+        (1, "mm") => value / 1000.0,
+        (2, "cm") => value * 10.0,
+        (2, "m") => value * 1000.0,
+        _ => f64::NAN,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn translate_viewport_camera(pose: &mut [Point; 2], next_eye: &Point) {
+    let shift = difference(*next_eye, pose[0]);
+    pose[1] = sum(pose[1], shift);
+    pose[0] = *next_eye;
+}
+
+#[no_mangle]
 pub extern "C" fn project_viewport_camera(camera: &mut Camera, orthographic: bool) {
     camera.project(orthographic);
 }

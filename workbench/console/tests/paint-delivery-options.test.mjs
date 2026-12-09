@@ -32,6 +32,7 @@ test('render project edits preserve related settings across undo, redo and reope
     import {atomic,projectDir,read,travel} from './store.mjs';
     import {nativeDemoTemplate} from './scripts/seed-native-demo.mjs';
     import {captureRenderPreset,normalizeProjectRender} from './public/paint-delivery-options.mjs';
+    import {translateViewportCamera} from './public/uv-selection-geometry.mjs';
     import {renderAppearanceDefaults} from './public/render-appearance.mjs';
     import {renderLightingDefaults} from './public/render-lighting.mjs';
     import {renderOpticsDefaults} from './public/render-optics.mjs';
@@ -61,6 +62,14 @@ test('render project edits preserve related settings across undo, redo and reope
     assert.throws(()=>edit({op:'renderCamera',camera:null,extra:undefined}),/不支持的属性/);
     assert.throws(()=>edit({op:'renderVisibility',visibility:{未知:false}}),/找不到渲染物体：未知/);
     assert.equal(read(doc.id).revision,doc.revision);
+    const translated=translateViewportCamera(camera,[13,6,12]);
+    assert.deepEqual(translated,{...camera,eye:[13,6,12],target:[1,0,0]});
+    edit({op:'renderBookmark',action:'update',id:'detail',patch:{camera:translated}},
+      {op:'renderCamera',camera:translated});
+    assert.deepEqual(read(doc.id).paint.renderBookmarks[0].camera,translated);
+    assert.deepEqual(read(doc.id).paint.renderCamera,translated);
+    doc=travel(doc.id,doc.revision,'undo');
+    assert.deepEqual(normalizeProjectRender(read(doc.id).paint,true),settings);
     edit({op:'renderCamera',camera:null},{op:'renderVisibility',visibility:{镜片:true}});
     assert.equal(doc.paint.renderCamera,undefined);
     assert.equal(doc.paint.renderVisibility,undefined);

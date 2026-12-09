@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {worldAxes,modelPivotLabels} from './paint-model-transform.mjs';
 import {cameraPoseFromQuaternion} from './viewport-element-gizmo.mjs';
+import {parseSidebarValue,translateViewportCamera} from './uv-selection-geometry.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
 import {sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
@@ -86,12 +87,21 @@ function createScrubField({label,unit='',decimals=4,step=.01,min=-Infinity,max=I
 
   function clamp(v){return Math.max(min,Math.min(max,v));}
 
+  function commitValue(value){
+    const next=clamp(value);
+    const changed=next!==current;
+    current=next;
+    renderValue(current);
+    if(changed)onCommit?.(current);
+  }
+
   function enterEdit(){
     if(disabled||editing)return;
     editing=true;
     row.setAttribute('data-editing','');
     input.hidden=false;
-    input.value=Number.isFinite(current)?String(Number(current.toFixed(decimals))):'0';
+    input.defaultValue=Number.isFinite(current)?String(Number(current.toFixed(decimals))):'0';
+    input.value=input.defaultValue;
     input.focus();input.select();
   }
 
@@ -100,13 +110,10 @@ function createScrubField({label,unit='',decimals=4,step=.01,min=-Infinity,max=I
     editing=false;
     row.removeAttribute('data-editing');
     input.hidden=true;
-    if(commit){
-      const parsed=Number(input.value.trim().replace(/[°m\s]+$/,''));
+    if(commit&&input.value!==input.defaultValue){
+      const parsed=parseSidebarValue(input.value,unit);
       if(Number.isFinite(parsed)){
-        const next=clamp(parsed);
-        current=next;
-        renderValue(next);
-        onCommit?.(next);
+        commitValue(parsed);
         return;
       }
     }
@@ -146,9 +153,7 @@ function createScrubField({label,unit='',decimals=4,step=.01,min=-Infinity,max=I
     if(event.type==='pointercancel'){renderValue(current);return;}
     if(!done.moved){enterEdit();return;}
     if(Number.isFinite(done.lastValue)&&Math.abs(done.lastValue-done.startValue)>1e-7){
-      current=done.lastValue;
-      renderValue(current);
-      onCommit?.(current);
+      commitValue(done.lastValue);
     }else renderValue(current);
   };
   row.addEventListener('pointerup',finishDrag);
@@ -159,8 +164,7 @@ function createScrubField({label,unit='',decimals=4,step=.01,min=-Infinity,max=I
     else if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
       event.preventDefault();event.stopPropagation();
       const delta=(event.key==='ArrowRight'?1:-1)*step*(event.shiftKey?1:10);
-      const next=clamp((Number.isFinite(current)?current:0)+delta);
-      current=next;renderValue(next);onCommit?.(next);
+      commitValue((Number.isFinite(current)?current:0)+delta);
     }
   });
 
@@ -196,11 +200,16 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   let width=Number.isFinite(state.sidebarWidth)?Math.max(190,Math.min(420,Math.round(state.sidebarWidth))):254;
   let activeTab=['item','tool','view'].includes(state.sidebarTab)?state.sidebarTab:'item';
   let rotationOrder=ROTATION_ORDERS.some(([k])=>k===state.rotationOrder)?state.rotationOrder:'XYZ';
-  const locks={
-    position:[false,false,false],
-    rotation:[false,false,false],
-    scale:[false,false,false]
-  };
+  const locksByTarget=new Map();
+  function locksFor(target){
+    const key=JSON.stringify([project.document.id,target.kind,target.object?.binding,target.object?.id??target.id]);
+    let locks=locksByTarget.get(key);
+    if(!locks){
+      locks={position:[false,false,false],rotation:[false,false,false],scale:[false,false,false]};
+      locksByTarget.set(key,locks);
+    }
+    return locks;
+  }
   let busy=false;
 
   const root=el('div','vp-npanel');
@@ -360,6 +369,9 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
         lockBtn.setAttribute('aria-label','锁定'+title.replace(':','')+' '+axis);
         lockBtn.title='锁定 / 解锁 '+axis+' 轴';
         lockBtn.onclick=()=>{
+          const target=currentTarget();
+          if(!target)return;
+          const locks=locksFor(target);
           locks[groupKey][i]=!locks[groupKey][i];
           sync();
         };
@@ -406,7 +418,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     unit:'m',decimals:4,step:.01,
     onAxisCommit:(index,next)=>{
       const t=currentTarget();
-      if(!t||locks.position[index])return;
+      if(!t||locksFor(t).position[index])return;
       if(t.kind==='object'){
         const delta=[0,0,0];delta[index]=next-t.object.position[index];
         if(Math.abs(delta[index])<1e-6)return;
@@ -419,18 +431,12 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
         const nextLights=t.lighting.lights.map(l=>l.id===t.light.id?{...l,position:nextPos}:l);
         void runEdit(()=>project.commands([{op:'renderLighting',lighting:{...t.lighting,lights:nextLights}}],origin));
       }else if(t.kind==='camera'){
-        const pose=cameraBlenderPose(t.camera,rotationOrder);
-        if(!pose)return;
-        const nextBlender=pose.position.map((v,i)=>i===index?next:v);
         // Convert Blender Z-up [x, y, z] -> Three.js Y-up [x, z, -y]
-        const nextEye=[nextBlender[0],nextBlender[2],-nextBlender[1]];
-        const nextCam={...t.camera,eye:nextEye};
-        const origin=project.origin();
-        if(!origin)return;
-        const cmd=t.id==='main'
-          ?{op:'renderCamera',camera:nextCam}
-          :{op:'renderBookmark',action:'update',id:t.id,patch:{camera:nextCam}};
-        void runEdit(()=>project.commands([cmd],origin));
+        const nextEye=[...t.camera.eye];
+        const worldAxis=[0,2,1][index];
+        nextEye[worldAxis]=index===1?-next:next;
+        const camera=translateViewportCamera(t.camera,nextEye);
+        void runEdit(()=>actions.commitElementTransform(t,{camera}));
       }
     }
   });
@@ -439,7 +445,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     unit:'°',decimals:3,step:.25,
     onAxisCommit:(index,next)=>{
       const t=currentTarget();
-      if(!t||locks.rotation[index])return;
+      if(!t||locksFor(t).rotation[index])return;
       if(t.kind==='object'){
         const deltaDeg=next-t.object.rotation[index];
         if(Math.abs(deltaDeg)<1e-5)return;
@@ -453,13 +459,8 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
         const blenderQuat=new THREE.Quaternion().setFromEuler(euler);
         const invAxes=worldAxes.clone().invert();
         const quatThree=worldAxes.clone().multiply(blenderQuat).multiply(invAxes);
-        const nextCam=cameraPoseFromQuaternion(t.camera,quatThree);
-        const origin=project.origin();
-        if(!origin)return;
-        const cmd=t.id==='main'
-          ?{op:'renderCamera',camera:nextCam}
-          :{op:'renderBookmark',action:'update',id:t.id,patch:{camera:nextCam}};
-        void runEdit(()=>project.commands([cmd],origin));
+        const camera=cameraPoseFromQuaternion(t.camera,quatThree);
+        void runEdit(()=>actions.commitElementTransform(t,{camera}));
       }
     }
   });
@@ -479,7 +480,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     unit:'',decimals:3,step:.01,min:.01,
     onAxisCommit:(index,next)=>{
       const t=currentTarget();
-      if(!t||locks.scale[index])return;
+      if(!t||locksFor(t).scale[index])return;
       if(t.kind==='object'){
         const cur=Math.abs(t.object.scale[index])>1e-5?t.object.scale[index]:1;
         const factor=Math.max(.01,next/cur);
@@ -590,7 +591,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     unit:'m',decimals:4,step:.01,showLocks:false,
     onAxisCommit:(index,next)=>{
       const cur=project.document?.paint?.sceneCursor||[0,0,0];
-      const nextPos=cur.map((v,i)=>i===index?Number(next.toFixed(4)):v);
+      const nextPos=cur.map((v,i)=>i===index?next:v);
       void runEdit(()=>actions.saveSceneCursor?.(nextPos));
     }
   });
@@ -629,6 +630,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     if(!open)return;
 
     // 1. Sync Item tab
+    const locks=t&&locksFor(t);
     const lockSync=(groupKey,btns,disableAll)=>{
       btns.forEach((btn,i)=>{
         const locked=locks[groupKey][i];

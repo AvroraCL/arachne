@@ -366,12 +366,13 @@ function setSelection(ids=[], {current=ids.at(-1)??null,anchor=current,followMat
     isolatedLayerId=null;
   }
 }
-function selectLayer(l,event){
+function selectLayer(l,event,filteredRows){
   const active=layer(),parent=layerParent(l);
   if(active&&layerParent(active)===parent){
     if(event.shiftKey){
-      const siblings=layerChildren(doc.paint.layers,parent).map(item=>item.id);
-      const anchor=siblings.includes(selectionAnchor)?selectionAnchor:active.id;
+      const visible=filteredRows&&new Set(filteredRows.map(row=>row.layer.id));
+      const siblings=layerChildren(doc.paint.layers,parent).map(item=>item.id).filter(id=>!visible||visible.has(id));
+      const anchor=[selectionAnchor,active.id,l.id].find(id=>siblings.includes(id));
       const start=siblings.indexOf(anchor),end=siblings.indexOf(l.id);
       setSelection(siblings.slice(Math.min(start,end),Math.max(start,end)+1),{current:l.id,anchor});return;
     }
@@ -383,10 +384,10 @@ function selectLayer(l,event){
   }
   setSelection([l.id]);
 }
-function selectMaterialLayerById(id,event){
+function selectMaterialLayerById(id,event,filteredRows){
   const item=doc?.paint.layers.find(layer=>layer.id===id);
   if(!item||maskEditor.isOpen()||surfaceTools.isEditing())return;
-  selectLayer(item,event);
+  selectLayer(item,event,filteredRows);
   render(true);
   areaSystem?.materialSelectionChanged();
 }
@@ -1848,7 +1849,7 @@ function renderLayers(){
   stack.dataset.projectId=doc.id;
   const nodes=[];
   for(const entry of rows){
-    const row=renderLayer(entry,channel,filtering),old=previous.get(entry.layer.id);
+    const row=renderLayer(entry,channel,filtering,rows),old=previous.get(entry.layer.id);
     if(old){
       if(focused?.parentElement===old&&focused.matches('button')){
         replacementFocus=row.querySelector('.'+CSS.escape(focused.classList[0]));
@@ -2093,7 +2094,7 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
   }
   return sub;
 }
-function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filtering){
+function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filtering,rows){
     const folder=l.kind==='group';
     const inheritedLock=!!owner&&owner!==l;
     const hasMask=hasLayerMask(l);
@@ -2127,7 +2128,8 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
       disclosure.disabled=filtering;
       thumbs.append(disclosure);
     }
-    const thumbBtn=localButton('',event=>selectMaterialLayerById(l.id,event));
+    const selectRow=event=>selectMaterialLayerById(l.id,event,filtering?rows:null);
+    const thumbBtn=localButton('',selectRow);
     thumbBtn.className='layer-thumb-btn';
     thumbBtn.setAttribute('aria-label','选择图层内容 · '+l.name);
     thumbBtn.title='编辑图层内容 · '+l.name;
@@ -2164,7 +2166,7 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
       thumbs.append(maskButton);
     }
 
-    const node=localButton('',event=>selectMaterialLayerById(l.id,event));
+    const node=localButton('',selectRow);
     node.className='layer-select';
     node.ondblclick=event=>{if(event.target.closest('.layer-title'))startLayerRename(l.id);};
     node.draggable=!owner;
@@ -2363,7 +2365,7 @@ function openMaskEffectMenu(event,layerId,effectId){
     },editable)
   ]);
 }
-function openMaterialLayerMenu(event,id,rename=startLayerRename){
+function openMaterialLayerMenu(event,id,rename=startLayerRename,view=layerPlacementView){
   if(!doc||busy||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming()||event.target.closest('input,select'))return;
   const origin={id:doc.id,revision:doc.revision};
   const guard=action=>()=>{if(doc?.id!==origin.id||doc.revision!==origin.revision||busy)throw Error('工程已更新，请重新打开图层菜单');return action();};
@@ -2371,11 +2373,12 @@ function openMaterialLayerMenu(event,id,rename=startLayerRename){
   if(!id){
     event.preventDefault();event.stopPropagation();
     const canAdd=canAddLayer();
+    const createLayer=kind=>selectNewLayers([materialLayerOperation(kind)],view);
     materialLayerMenu.open(event,'新建材质图层',[
-      edit('新建填充层','fillLayer',()=>addAndSelect(materialLayerOperation('fill')),canAdd),
+      edit('新建填充层','fillLayer',()=>createLayer('fill'),canAdd),
       edit('新建材质绘制层','brush',async()=>{
         const docId=doc.id,existing=new Set(doc.paint.layers.map(l=>l.id));
-        const result=await addAndSelect(materialLayerOperation('paint'));
+        const result=await createLayer('paint');
         const created=result.paint.layers.find(l=>!existing.has(l.id));
         await refresh();
         if(doc?.id===docId&&created?.id===selected){
@@ -2383,7 +2386,7 @@ function openMaterialLayerMenu(event,id,rename=startLayerRename){
           else activateSurface('paint');
         }
       },canAdd),
-      edit('新建文件夹','folder',()=>addAndSelect(materialLayerOperation('group')),canAdd)
+      edit('新建文件夹','folder',()=>createLayer('group'),canAdd)
     ]);
     return;
   }
@@ -3166,6 +3169,7 @@ function materialLayerOperation(kind){
 }
 function addAndSelect(...operations){return selectNewLayers(operations,layerPlacementView);}
 async function selectNewLayers(operations,view){
+  const query=view?.filterText();
   const id=doc.id,generation=layerSelectionGeneration,ids=new Set(doc.paint.layers.map(l=>l.id));
   const next=await command(operations);
   if(doc?.id!==id||layerSelectionGeneration!==generation)return next;
@@ -3176,7 +3180,10 @@ async function selectNewLayers(operations,view){
     setSelection(roots.map(l=>l.id));
     const parentId=layerParent(roots[0]);
     if(parentId)view?.openFolder(parentId);
+    const reveal=query?.trim()&&view.filterText()===query;
     if(doc.revision===next.revision)render();
+    else if(reveal)applyDocumentUpdate(next);
+    if(reveal&&doc.revision===next.revision)view.revealPlaced(selected);
   }
   return next;
 }

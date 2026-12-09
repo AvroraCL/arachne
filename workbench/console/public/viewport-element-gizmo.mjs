@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {worldAxes} from './paint-model-transform.mjs';
+import {translateViewportCamera} from './uv-selection-geometry.mjs';
 import {renderSceneLightPlan,renderLightRanges} from './render-lighting.mjs';
 
 const INV_WORLD_AXES=worldAxes.clone().invert();
@@ -98,11 +99,7 @@ export function createElementGizmo({scene,domElement,getCamera,setNavigation,req
           onLivePreview?.(activeSpec,draftPayload);
         }else if(activeSpec.kind==='camera'){
           if(currentMode==='translate'){
-            const oldEye=new THREE.Vector3(...activeSpec.camera.eye);
-            const delta=pivot.position.clone().sub(oldEye);
-            const nextEye=pivot.position.toArray().map(v=>Number(v.toFixed(5)));
-            const nextTarget=new THREE.Vector3(...activeSpec.camera.target).add(delta).toArray().map(v=>Number(v.toFixed(5)));
-            draftPayload={camera:{...activeSpec.camera,eye:nextEye,target:nextTarget}};
+            draftPayload={camera:translateViewportCamera(activeSpec.camera,pivot.position.toArray())};
           }else{
             draftPayload={camera:cameraPoseFromQuaternion(activeSpec.camera,pivot.quaternion.clone())};
           }

@@ -44,7 +44,7 @@ function ensureChild() {
   if (child && !child.killed && child.exitCode === null) return child;
   readBuf = Buffer.alloc(0);
   const proc = spawn(executable, ['project-storage-worker'], {
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
   });
   child = proc;
