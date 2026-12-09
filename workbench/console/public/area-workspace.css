@@ -314,7 +314,28 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
     linear-gradient(to bottom,transparent calc(33.333% - .5px),rgba(255,255,255,.22) calc(33.333% - .5px),rgba(255,255,255,.22) calc(33.333% + .5px),transparent calc(33.333% + .5px),transparent calc(66.666% - .5px),rgba(255,255,255,.22) calc(66.666% - .5px),rgba(255,255,255,.22) calc(66.666% + .5px),transparent calc(66.666% + .5px));
 }
 .camera-frame-guides[hidden]{display:none}
-.camera-frame-caption{position:absolute;inset:auto 6px 4px;z-index:4;text-align:center;color:#b5b5b5;font-size:11px;line-height:15px;pointer-events:none}
+.camera-frame-caption{position:absolute;inset:auto 6px 8px;z-index:8;text-align:center;color:#d6d6d6;font-size:12px;line-height:18px;pointer-events:none;text-shadow:0 1px 3px #000}
+.camera-frame-hud{
+  position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:8;
+  display:flex;align-items:center;gap:4px;max-width:calc(100% - 24px);
+  padding:3px 6px;border-radius:999px;
+  background:rgba(32,32,32,.86);border:1px solid rgba(255,255,255,.12);
+  box-shadow:0 4px 16px rgba(0,0,0,.45);backdrop-filter:blur(10px);
+  color:#e6e6e6;font-size:12px;user-select:none;
+}
+.camera-frame-hud[hidden]{display:none}
+.camera-frame-hud button{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:22px;height:22px;padding:0 7px;border:0;border-radius:999px;
+  background:transparent;color:#dcdcdc;font-size:12px;white-space:nowrap;cursor:pointer;
+}
+.camera-frame-hud button:hover:not(:disabled){background:rgba(255,255,255,.11);color:#fff}
+.camera-frame-hud button:disabled{opacity:.38;cursor:default}
+.camera-hud-step,.camera-hud-exit{width:22px;padding:0!important;font-size:11px!important}
+.camera-hud-picker{max-width:220px;overflow:hidden;text-overflow:ellipsis;font-weight:500;color:#f4f4f4!important}
+.camera-hud-sep{width:1px;height:13px;background:rgba(255,255,255,.14);flex:none}
+.camera-hud-lock[aria-pressed=true]{background:#c9632b!important;color:#fff!important}
+.camera-hud-size{padding:0 4px;color:#9d9d9d;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .render-region-overlay{position:absolute;inset:0;z-index:5;overflow:hidden;pointer-events:none;outline:none}
 .render-region-overlay[data-armed]{z-index:12;cursor:crosshair;pointer-events:auto;touch-action:none}
 .render-region-box{position:absolute;border:1px dashed #ecad80;box-shadow:0 0 0 200vmax #0003;pointer-events:none}

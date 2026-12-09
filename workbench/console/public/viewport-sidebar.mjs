@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {worldAxes,modelPivotLabels} from './paint-model-transform.mjs';
+import {cameraPoseFromQuaternion} from './viewport-element-gizmo.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
 import {sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
@@ -438,11 +439,28 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     unit:'°',decimals:3,step:.25,
     onAxisCommit:(index,next)=>{
       const t=currentTarget();
-      if(!t||locks.rotation[index]||t.kind!=='object')return;
-      const deltaDeg=next-t.object.rotation[index];
-      if(Math.abs(deltaDeg)<1e-5)return;
-      const delta=[0,0,0];delta[index]=deltaDeg;
-      void runEdit(()=>actions.transformObject(t.object.id,'rotate',delta,'local'));
+      if(!t||locks.rotation[index])return;
+      if(t.kind==='object'){
+        const deltaDeg=next-t.object.rotation[index];
+        if(Math.abs(deltaDeg)<1e-5)return;
+        const delta=[0,0,0];delta[index]=deltaDeg;
+        void runEdit(()=>actions.transformObject(t.object.id,'rotate',delta,'local'));
+      }else if(t.kind==='camera'){
+        const pose=cameraBlenderPose(t.camera,rotationOrder);
+        if(!pose)return;
+        const degs=pose.rotation.map((v,i)=>i===index?next:v);
+        const euler=new THREE.Euler(THREE.MathUtils.degToRad(degs[0]),THREE.MathUtils.degToRad(degs[1]),THREE.MathUtils.degToRad(degs[2]),rotationOrder);
+        const blenderQuat=new THREE.Quaternion().setFromEuler(euler);
+        const invAxes=worldAxes.clone().invert();
+        const quatThree=worldAxes.clone().multiply(blenderQuat).multiply(invAxes);
+        const nextCam=cameraPoseFromQuaternion(t.camera,quatThree);
+        const origin=project.origin();
+        if(!origin)return;
+        const cmd=t.id==='main'
+          ?{op:'renderCamera',camera:nextCam}
+          :{op:'renderBookmark',action:'update',id:t.id,patch:{camera:nextCam}};
+        void runEdit(()=>project.commands([cmd],origin));
+      }
     }
   });
 
@@ -652,12 +670,12 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
       transformCard.card.hidden=false;
       const pose=cameraBlenderPose(t.camera,rotationOrder);
       posGroup.fields.forEach((f,i)=>f.set(pose?pose.position[i]:NaN,{isDisabled:busy||locks.position[i]}));
-      rotGroup.fields.forEach((f,i)=>f.set(pose?pose.rotation[i]:NaN,{isDisabled:true}));
+      rotGroup.fields.forEach((f,i)=>f.set(pose?pose.rotation[i]:NaN,{isDisabled:busy||locks.rotation[i]}));
       scaleGroup.fields.forEach(f=>f.set(1,{isDisabled:true}));
       dimGroup.heading.hidden=dimGroup.grid.hidden=true;
       rotOrderSelect.disabled=false;rotOrderSelect.value=rotationOrder;syncSelectMenu(rotOrderSelect);
       lockSync('position',posGroup.lockBtns,false);
-      lockSync('rotation',rotGroup.lockBtns,true);
+      lockSync('rotation',rotGroup.lockBtns,false);
       lockSync('scale',scaleGroup.lockBtns,true);
     }
 

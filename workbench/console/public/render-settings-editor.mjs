@@ -894,6 +894,11 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     cdViewBtn.disabled=!settings.canUseViewport?.();
     cdUpdateBtn.disabled=!settings.canUseViewport?.()||camDataPending;
     cdSetMainBtn.hidden=isMain;
+    if(!isMain&&currentCameraStatus.bookmark){
+      const isAct=!!project.document?.paint.renderCamera&&sameDeliveryCamera(currentCameraStatus.bookmark.camera,project.document.paint.renderCamera);
+      cdSetMainBtn.disabled=isAct||camDataPending;
+      cdSetMainBtn.textContent=isAct?'当前活动相机':'设为活动相机';
+    }
     cdBatchBtn.hidden=!(project.document?.paint.renderBookmarks?.length);
     cdRemoveBtn.textContent=isMain?'移除摄像机':'删除机位';
   }
