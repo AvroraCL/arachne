@@ -2423,6 +2423,7 @@ function createSceneEditor(ctx){
   function syncFilterControls(){
     objectCheck.input.checked=opts.showObjects;
     meshCheck.input.checked=opts.showMeshes;
+    lightCheck.input.checked=opts.showLights;
     childrenCheck.input.checked=opts.showChildren;
     for(const [key,btn] of Object.entries(restrictionButtons))btn.setAttribute('aria-pressed',String(opts[key]));
     invertBtn.setAttribute('aria-pressed',String(opts.invertFilter));
@@ -2509,6 +2510,16 @@ function createSceneEditor(ctx){
     if(opts.caseSensitive||opts.exactMatch)return textMatches(item.label,query)||textMatches(item.sourceLabel,query);
     return outlineNameMatches(item,query);
   }
+  function passesExtraFilter(selected,visible){
+    let matchesState;
+    switch(opts.objectFilter){
+      case 'selected':case 'active':matchesState=selected;break;
+      case 'visible':matchesState=visible;break;
+      case 'hidden':matchesState=!visible;break;
+      default:return true;
+    }
+    return matchesState!==opts.invertFilter;
+  }
   function passesFilter(id,scene,selection){
     const item=items.find(x=>x.id===id);
     if(!opts.showObjects||!opts.showMeshes)return false;
@@ -2528,9 +2539,34 @@ function createSceneEditor(ctx){
     if(opts.objectFilter!=='all'&&opts.invertFilter)ok=!ok;
     return ok;
   }
-  function focusRow(id,{center=false}={}){const row=rowFor(id);if(!row){list.focus({preventScroll:true});return;}row.querySelector('.editor-layer-name')?.focus({preventScroll:true});row.scrollIntoView({block:center?'center':'nearest',inline:'nearest'});}
+  function selectedLight(){
+    const extra=selectedExtra(),lighting=project.document?.paint.renderLighting;
+    if(extra?.kind==='light'&&lighting?.preset==='custom')return lighting.lights.find(light=>light.id===extra.id);
+  }
+  function focusOutlineRow(row,center=false){
+    if(!row){list.focus({preventScroll:true});return;}
+    row.querySelector('.editor-layer-name')?.focus({preventScroll:true});
+    row.scrollIntoView({block:center?'center':'nearest',inline:'nearest'});
+  }
+  function focusRow(id,{center=false}={}){focusOutlineRow(rowFor(id),center);}
   function locateActive(){
-    const scene=project.scene,id=activeId();if(!scene||id==null)return;
+    const scene=project.scene;
+    if(!scene||scene.dragging)return;
+    const light=selectedLight();
+    if(light){
+      const selector='[data-scene-light-id="'+CSS.escape(light.id)+'"]';
+      if(!list.querySelector(selector)){
+        if(!textMatches(light.name,search.value.trim()))search.value='';
+        opts.showObjects=true;
+        opts.showLights=true;
+        if(!passesExtraFilter(true,light.enabled))opts.objectFilter='all';
+        rootClosed=false;
+        changed();
+      }
+      focusOutlineRow(list.querySelector(selector),true);
+      return;
+    }
+    const id=activeId();
     const target=items.find(item=>item.id===id);
     if(!target)return;
     if(rowFor(id)){focusRow(id,{center:true});return;}
@@ -2763,16 +2799,6 @@ function createSceneEditor(ctx){
     const standaloneCamera=!!paint?.renderCamera&&!activeBookmark;
     const cameraSelected=id=>activeEl?.kind==='camera'&&(activeEl.id===id||(id===activeBookmark?.id&&activeEl.id==='main'));
     const lightSelected=id=>activeEl?.kind==='light'&&activeEl.id===id;
-    function passesExtraFilter(selected,visible){
-      let matchesState;
-      switch(opts.objectFilter){
-        case 'selected':case 'active':matchesState=selected;break;
-        case 'visible':matchesState=visible;break;
-        case 'hidden':matchesState=!visible;break;
-        default:return true;
-      }
-      return matchesState!==opts.invertFilter;
-    }
     const showCamera=opts.showObjects&&opts.showCameras;
     const cameraQuery=textMatches('camera',query);
     const hasCamera=standaloneCamera&&showCamera&&passesExtraFilter(cameraSelected('main'),true)&&(cameraQuery||textMatches('摄像机',query));
@@ -3024,7 +3050,7 @@ function createSceneEditor(ctx){
     if(!rebuilt&&lastScene===scene&&lastTree===treeSelection&&lastActive===treeActive&&lastRenderKey===renderKey)return;
     lastRenderKey=renderKey;
     lastScene=scene;lastTree=treeSelection;lastActive=treeActive;
-    show.disabled=!scene||scene.dragging||!scene.hasHidden;locate.disabled=!scene||scene.dragging||activeId()==null;
+    show.disabled=!scene||scene.dragging||!scene.hasHidden;locate.disabled=!scene||scene.dragging||(active==null&&!selectedLight());
     for(const [id,view] of rowViews){
       const selected=selection.has(id),current=selected&&id===active,visibility=scene.visibility.get(id),visible=visibility==='visible',dragging=!!scene.dragging;
       const rendered=renderState(view.sourceLabel),signature=String(selected)+current+visibility+dragging+rendered+renderPending;
