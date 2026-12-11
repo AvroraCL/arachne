@@ -321,14 +321,17 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .camera-hud-lock[aria-pressed=true]{background:#c9632b!important;color:#fff!important}
 .camera-frame-hud>.custom-select{flex:none}
 .camera-frame-hud>.custom-select:has(.camera-hud-picker){flex:0 1 auto;min-width:48px;max-width:230px}
-.camera-frame-hud .custom-select-button,.camera-frame-hud .camera-hud-size{
-  display:flex;gap:5px;min-height:22px;padding:0 18px 0 6px;border-radius:12px;
+#workspace .camera-frame-hud button[aria-haspopup]{
+  display:flex;gap:5px;min-height:22px;padding:0 18px 0 6px;border:0;border-radius:12px;
+  color:#ccc;font-size:12px;font-weight:400;font-variant-numeric:tabular-nums;
   background:var(--select-chevron) right 3px center / 12px 12px no-repeat;
 }
-.camera-frame-hud .camera-hud-picker+.custom-select-button{display:block;font-weight:500;text-overflow:ellipsis;overflow:hidden}
+#workspace .camera-frame-hud button[aria-haspopup]:hover:not(:disabled),
+#workspace .camera-frame-hud button[aria-expanded=true]{background-color:#ffffff1c}
+#workspace .camera-frame-hud button[aria-haspopup]:hover:not(:disabled){color:#fff}
+#workspace .camera-frame-hud .camera-hud-picker+.custom-select-button{display:block;text-overflow:ellipsis;overflow:hidden}
 .camera-picker-menu{--select-menu-width:220px}
-.camera-frame-hud .camera-hud-size{flex:none;font-variant-numeric:tabular-nums;color:#ccc}
-.camera-frame-hud .camera-hud-size[aria-expanded=true]{background-color:#ffffff1c}
+.camera-frame-hud .camera-hud-size{flex:none}
 .camera-frame-hud .custom-select-button svg{width:14px;height:14px;flex:none}
 @container (max-width:480px){.camera-frame-hud .select-trigger-label,.camera-frame-hud .camera-hud-sep{display:none}}
 @container (max-width:375px){.camera-frame-hud{flex-wrap:wrap;justify-content:center;border-radius:12px}}
