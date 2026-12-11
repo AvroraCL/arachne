@@ -15,6 +15,7 @@ import {pathTraceOptions,resolvePaintRenderSettings} from '../render-options.mjs
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
 import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';
+import {validCameraSize} from '../public/camera-hud.mjs';
 import {checkRenderOptics,matchesRenderOptics,renderOpticsDefaults} from '../public/render-optics.mjs';
 import {checkRenderAppearance,displayParameters,matchesRenderAppearance,renderAppearanceDefaults} from '../public/render-appearance.mjs';
 import {planRenderTextures,processMaterialDelivery,processPathTraceDelivery} from '../public/uv-selection-geometry.mjs';
@@ -421,6 +422,18 @@ test('approved viewport camera is copied and never selects an old texture job',(
   view.eye[0]=99;
   assert.equal(settings.camera.eye[0],12);assert.equal(settings.samples,128);assert.equal(settings.textureJobId,undefined);
   assert.throws(()=>captureDeliverySettings({framing:'viewport'}),/三维视口/);
+});
+test('camera size limits agree with render settings and preserve non-size options',()=>{
+  const source=updateDeliveryOptions({},{width:2400,height:1800,samples:128,framing:'viewport'});
+  for(const [width,height] of [[128,4096],[4096,128],[1920,1080],[1201,901],[1800,2400]]){
+    assert.equal(validCameraSize(width,height),true);
+    const next=deliveryEditorValues(updateDeliveryOptions(source,{width,height}));
+    assert.deepEqual(next,{...deliveryEditorValues(source),width,height});
+  }
+  for(const [width,height] of [[127,720],[960,4097],[NaN,1080],[1920,0],[128.5,256]]){
+    assert.equal(validCameraSize(width,height),false);
+    assert.throws(()=>updateDeliveryOptions(source,{width,height}));
+  }
 });
 test('render editor custom values round-trip into the frozen delivery settings',()=>{
   const changed=updateDeliveryOptions({},{width:1024,height:800,samples:24,framing:'viewport'});

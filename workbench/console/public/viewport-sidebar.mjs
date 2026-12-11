@@ -544,10 +544,14 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   const viewCard=createCard('视图',true);
   viewPane.append(viewCard.card);
 
+  // The camera frame has the output aspect, even when the surrounding stage
+  // is wider or temporarily has no size during layout changes.
+  const lensAspect=()=>actions.readFrameAspect?.()??(stage.clientHeight?stage.clientWidth/stage.clientHeight:0);
   const viewFocalField=createScrubField({
     label:'焦距',unit:'mm',decimals:1,step:.5,min:10,max:250,ariaLabel:'视口相机焦距 (mm)',
     onCommit:mm=>{
-      const aspect=stage.clientWidth/Math.max(stage.clientHeight,1);
+      const aspect=lensAspect();
+      if(!aspect)return;
       const fov=fovFromFocalLength(mm,aspect);
       if(Number.isFinite(fov))viewport.setFov?.(fov);
     }
@@ -695,9 +699,9 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     // 3. Sync View tab
     const camState=viewport.readCamera?.();
     const vpState=viewport.getState?.();
-    const aspect=stage.clientWidth/Math.max(stage.clientHeight,1);
-    const focalMm=camState?.projection==='perspective'?focalLengthFromFov(camState.fov||38,aspect):NaN;
-    viewFocalField.set(focalMm,{isDisabled:!camState||camState.projection!=='perspective'});
+    const aspect=lensAspect();
+    const focalMm=aspect&&camState?.projection==='perspective'?focalLengthFromFov(camState.fov||38,aspect):NaN;
+    viewFocalField.set(focalMm,{isDisabled:!Number.isFinite(focalMm)});
     clipNearField.set(vpState?.clipping?.near??NaN,{isDisabled:true});
     clipFarField.set(vpState?.clipping?.far??NaN,{isDisabled:true});
     const camLockInfo=actions.readCameraLock?.()||{};
