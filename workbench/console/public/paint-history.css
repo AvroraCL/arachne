@@ -11,7 +11,7 @@
 .paint-menubar #project-history-button:is(:hover,:focus-visible):enabled,
 .paint-menubar:has(~ #history-dialog:popover-open) #project-history-button{background:#2f2f2f;color:#efefef}
 #history-dialog{position:fixed;inset:auto;margin:0;width:min(292px,calc(100vw - 12px));padding:4px;
-  border:1px solid #494949;border-radius:6px;background:#262626;color:#ddd;box-shadow:0 6px 20px #0006;font:inherit}
+  border:1px solid transparent;border-radius:6px;background:#262626;color:#ddd;box-shadow:0 6px 20px #0006;font:inherit}
 #history-dialog:popover-open{display:flex;flex-direction:column}
 #history-title{margin:0;padding:6px 9px;font-size:13px;font-weight:600;border-bottom:1px solid #ffffff12}
 .history-states{overflow-y:auto;max-height:22rem;overscroll-behavior:contain;padding:4px 0;font-size:12px;color:#aaa}
@@ -21,7 +21,6 @@
 .history-states button[aria-current]{background:var(--paint-selected);font-weight:600}
 .history-states button[data-direction=redo]{color:#aaa}
 .history-states button:hover:enabled{background:var(--paint-hover)}
-.history-states button:focus-visible{outline:1px solid var(--paint-focus);outline-offset:-1px}
 .history-states :is(span,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .history-states small{max-width:10em;color:#aaa;font-size:11px}
 #history-error{padding:6px 9px;color:#e0b78d;font-size:12px}#history-error:empty{display:none}

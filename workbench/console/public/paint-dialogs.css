@@ -1,7 +1,7 @@
 /* Project, history, settings and export dialogs share the editor controls. */
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog,.image-size-dialog){
   --paint-control-height:var(--chrome-control);--select-height:var(--chrome-control);
-  padding:0;border:1px solid var(--chrome-line);border-radius:4px;
+  padding:0;border:1px solid transparent;border-radius:4px;
   background:#282828;color:var(--chrome-text);box-shadow:0 6px 20px #0007;
   max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);
 }
@@ -38,8 +38,6 @@
 }
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) .custom-select>.custom-select-button:hover:not(:disabled),
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) .custom-select.open>.custom-select-button{background-color:var(--chrome-hover);border-color:transparent}
-:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) :is(button,input):focus-visible,
-.image-size-dialog :is(button,input):focus-visible{outline:1px solid var(--paint-focus);outline-offset:-2px}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) input[type=checkbox],
 .image-size-dialog input[type=checkbox]{width:14px;height:14px;margin:0;flex:none}
 #settings-dialog>footer,#delivery-dialog>.delivery-footer,:is(#new-paint-dialog,#project-copy-dialog) .paint-form-footer{
@@ -129,7 +127,7 @@
 
 .workbench-picker{
   width:min(520px,calc(100vw - 24px));max-height:min(540px,calc(100dvh - 24px));
-  padding:0;border:1px solid var(--chrome-line);border-radius:4px;
+  padding:0;border:1px solid transparent;border-radius:4px;
   background:#282828;color:var(--chrome-text);box-shadow:0 6px 20px #0007;
 }
 .workbench-picker[open]{display:flex;flex-direction:column;overflow:hidden}
@@ -156,7 +154,6 @@
   display:flex;flex:none;align-items:center;gap:7px;margin:8px 10px 5px;padding:0 7px;
   background:var(--chrome-field);border-radius:var(--chrome-radius);color:var(--chrome-text);
 }
-.picker-search:focus-within{outline:1px solid var(--paint-focus)}
 .picker-search>svg{width:15px;height:15px;flex:none;color:var(--chrome-muted,#aaa)}
 .picker-search input{
   min-width:0;width:100%;height:var(--chrome-control);padding:0;
@@ -185,7 +182,7 @@
 .workspace-layout-caption small{font-size:12px;color:#a3a3a3}
 .workspace-layout-map{position:relative;aspect-ratio:1.65;overflow:hidden;border-radius:3px;background:#191919}
 .workspace-layout-tile{
-  position:absolute;display:grid;place-items:center;overflow:hidden;border:1px solid #242424;
+  position:absolute;display:grid;place-items:center;overflow:hidden;border:1px solid transparent;
   background:#3b3b3b;color:#c1c1c1;
 }
 .workspace-layout-tile:is([data-editor=viewport],[data-editor=image],[data-editor=uv]){background:#464646}
@@ -222,21 +219,20 @@
 
 .project-file-drop{
   display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:54px;padding:7px;
-  border:1px dashed var(--chrome-line);border-radius:var(--chrome-radius);
+  border:1px solid transparent;border-radius:var(--chrome-radius);background:var(--chrome-field);
 }
-.project-file-drop[data-file-drop]{border-color:var(--paint-focus);background:var(--chrome-field)}
+.project-file-drop[data-file-drop]{background:var(--chrome-item-selected)}
 .project-file-drop>div{display:grid;gap:3px;flex:1 1 130px;min-width:0}
 .project-file-drop strong{font-size:13px;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .project-file-drop button{flex:none}
-.project-welcome[data-file-drop]{box-shadow:inset 0 0 0 1px var(--paint-focus)}
-.material-map-dialog[data-file-drop]{outline:1px solid var(--paint-focus);outline-offset:-2px}
+.project-welcome[data-file-drop],.material-map-dialog[data-file-drop]{background:var(--chrome-item-selected)}
 
 .project-copy-source{margin:0;color:var(--chrome-muted,#aaa);font-size:12px;overflow-wrap:anywhere}
 
 :is(.new-paint-material-row,.new-paint-template-row)[hidden]{display:none}
 
 #render-batch-dialog{
-  width:min(450px,calc(100vw - 24px));border:1px solid var(--chrome-line);border-radius:4px;
+  width:min(450px,calc(100vw - 24px));border:1px solid transparent;border-radius:4px;
   background:#282828;color:var(--chrome-text);box-shadow:0 6px 20px #0007;overflow:hidden
 }
 #render-batch-dialog>form{display:flex;flex-direction:column;max-height:calc(100dvh - 28px)}

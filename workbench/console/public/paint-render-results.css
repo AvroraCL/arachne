@@ -13,7 +13,7 @@
 }
 #paint-render-dialog{
   width:min(880px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;
-  border:1px solid var(--chrome-line);border-radius:4px;background:#282828;
+  border:1px solid transparent;border-radius:4px;background:#282828;
   color:var(--chrome-text);box-shadow:0 6px 20px #0007
 }
 #paint-render-dialog[open]{display:flex;flex-direction:column}
@@ -50,7 +50,6 @@
 }
 #paint-render-dialog a:not([hidden]){display:inline-flex;align-items:center;text-decoration:none}
 #paint-render-dialog :is(button,a):hover:not(:disabled){background:var(--chrome-hover)}
-#paint-render-dialog :is(button,a):focus-visible{outline:1px solid var(--paint-focus);outline-offset:-2px}
 #paint-render-dialog button.primary{background:var(--chrome-selected)}
 #paint-render-dialog button:disabled{opacity:.48}
 #paint-render-list{display:grid;gap:1px}

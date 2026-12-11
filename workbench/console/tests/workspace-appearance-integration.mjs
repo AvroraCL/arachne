@@ -118,7 +118,12 @@ async function verify(){
     const original=await opacity.inputValue();
     await opacity.press('F2');
     const editor=page.locator('.layer-inline-opacity .workspace-range-editor');
-    await editor.fill('37');await editor.press('Escape');
+    await editor.fill('37');
+    assert.ok(await editor.evaluate(el=>[el,el.parentElement].every(part=>{
+      const css=getComputedStyle(part);
+      return css.outlineStyle==='none'&&(css.borderTopWidth==='0px'||css.borderTopColor==='rgba(0, 0, 0, 0)');
+    })),'editing a slider keeps both the field and its wrapper borderless');
+    await editor.press('Escape');
     assert.equal(await opacity.inputValue(),original);
     await show('modeling');
   }
@@ -282,14 +287,18 @@ async function verify(){
   async function checkSearch(input){
     const read=()=>input.evaluate(el=>{
       const field=el.closest('.editor-search-field'),css=getComputedStyle(field);
-      return [field.getBoundingClientRect().height,css.backgroundImage,css.paddingLeft,css.borderTopColor,getComputedStyle(el).outlineStyle];
+      return [field.getBoundingClientRect().height,css.backgroundImage,css.paddingLeft,css.backgroundColor,
+        getComputedStyle(el).outlineStyle,css.borderTopWidth==='0px'||css.borderTopColor==='rgba(0, 0, 0, 0)'];
     });
     await input.blur();await page.mouse.move(0,0);
     const rest=await read();
     await input.hover();const hover=await read();
     await input.fill('搜索测试');const focus=await read();
     assert.notEqual(hover[3],rest[3],await input.getAttribute('aria-label')+' hover');assert.notEqual(focus[3],hover[3]);
-    assert.equal(focus[4],'none','only the search field edge indicates focus');
+    for(const state of [rest,hover,focus]){
+      assert.equal(state[4],'none','search input has no focus ring');
+      assert.ok(state[5],'search field uses fill instead of a visible border');
+    }
     await input.fill('');await input.blur();
     return [rest,hover,focus];
   }

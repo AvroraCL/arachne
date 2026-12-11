@@ -38,8 +38,8 @@ button {display:inline-flex;align-items:center;justify-content:center;gap:7px;mi
 button:hover {background:#2d2d2d;border-color:transparent;color:var(--ui-text)}
 button:disabled {opacity:.4;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.resizer:focus-visible {outline:2px solid #b5b5b5;outline-offset:2px}
-button.primary {background:#dedede;border-color:#dedede;color:#181818;font-weight:600}
-button.primary:hover {background:#fff;border-color:#fff}
+button.primary {background:#dedede;color:#181818;font-weight:600}
+button.primary:hover {background:#fff}
 input:not([type=checkbox]):not([type=range]):not([type=color]),select,textarea {background:var(--ui-field);border:1px solid transparent;border-radius:var(--ui-radius);padding:8px 10px;color:var(--ui-text);font-size:var(--paint-font-ui,12px)}
 input::placeholder,textarea::placeholder {color:#7e7e7e}
 input[type=checkbox],input[type=range] {accent-color:#d0d0d0}
@@ -72,7 +72,7 @@ h1,h2,h3 {font-weight:600}
 #project-state {font-size:11px;color:#8e8e8e}
 .app-header #new-project {margin-left:auto}
 #document-name {padding-left:16px;margin-left:4px;border-left:1px solid var(--ui-line);color:var(--ui-secondary);font-size:12px}
-.popover {background:#222;border:1px solid var(--ui-line);box-shadow:0 18px 48px #0008;border-radius:12px;padding:6px}
+.popover {background:#222;border:1px solid transparent;box-shadow:0 18px 48px #0008;border-radius:12px;padding:6px}
 .popover button {font-size:12px;min-height:34px;border-radius:7px}
 
 /* Separate editors by restrained gutters, not repeated heavy outlines. */
@@ -106,7 +106,7 @@ h1,h2,h3 {font-weight:600}
 .creation-panel section>button {font-size:12px;min-height:33px}
 .creation-panel .view-heading {margin-top:24px}
 .view-heading span {font-size:10px;background:var(--ui-hover);padding:3px 8px;border-radius:6px;color:var(--ui-muted)}
-#pinned-preview {height:132px;border:1px solid var(--ui-line);border-radius:8px;background:var(--ui-shell);margin:12px 0 4px}
+#pinned-preview {height:132px;border:1px solid transparent;border-radius:8px;background:var(--ui-shell);margin:12px 0 4px}
 #pinned-preview>span {font-size:11px;color:#929292}
 #clear-view {background:transparent;border-color:transparent;color:#a6a6a6;font-size:11px}
 #creative-note {min-height:112px;font-size:12px}
@@ -128,7 +128,7 @@ h1,h2,h3 {font-weight:600}
 .vp-render-modes button,.vp-render-modes button:first-child,.vp-render-modes button:last-child {min-height:28px;padding:4px 8px;background:transparent;border:0;border-radius:7px;font-size:11px}
 .vp-render-modes button[aria-pressed=true] {background:#ffffff1c;color:#fff;box-shadow:0 1px 3px #0003;border:0}
 .vp-render-modes .chrome-icon {width:15px;height:15px;flex-basis:15px}
-.vp-shading-popover {max-height:min(650px,calc(100dvh - 290px));padding:18px;background:#202020;border:1px solid var(--ui-line);border-radius:14px;box-shadow:0 18px 48px #0008}
+.vp-shading-popover {max-height:min(650px,calc(100dvh - 290px));padding:18px;background:#202020;border:1px solid transparent;border-radius:14px;box-shadow:0 18px 48px #0008}
 .vp-shading-popover h3 {font-size:13px;margin-bottom:16px}
 .vp-shading-popover details {padding:10px 0;border-color:var(--ui-line)}
 .vp-shading-popover summary {font-size:12px;color:#d1d1d1}
@@ -206,7 +206,7 @@ footer .version {padding:0;min-width:0;height:auto;border:0;background:transpare
 
 /* A reference image is recognizable before opening its full view. */
 #flow-sidebar .setup-art {display:flex;align-items:center;justify-content:flex-start;gap:15px;width:100%;height:128px;padding:12px;background:var(--ui-hover);border:1px solid transparent;border-radius:10px;margin:0 0 15px;text-align:left}
-.setup-art img {width:70px;height:102px;object-fit:contain;background:#111;border:1px solid #ffffff0e}
+.setup-art img {width:70px;height:102px;object-fit:contain;background:#111;border:1px solid transparent}
 .setup-art span {display:flex;flex-direction:column;gap:7px;min-width:0;align-items:flex-start}
 .setup-art b {font-size:12px;font-weight:600;color:#ddd}
 .setup-art small {font-size:11px;color:#939393;white-space:normal;line-height:1.8}
@@ -224,7 +224,7 @@ footer .version {padding:0;min-width:0;height:auto;border:0;background:transpare
 .recent-item span {font-size:13px}
 .recent-item small {font-size:11px;color:#8e8e8e;margin-top:4px}
 .welcome-foot {font-size:11px;color:#8b8b8b}
-dialog {background:#202020;border:1px solid var(--ui-line);border-radius:16px;box-shadow:0 18px 48px #0008;padding:28px}
+dialog {background:#202020;border:1px solid transparent;border-radius:16px;box-shadow:0 18px 48px #0008;padding:28px}
 dialog::backdrop {background:#0808089c}
 dialog h2,.dialog-title h2 {font-size:18px;font-weight:600}
 dialog p {font-size:12px;color:#aaa}
@@ -250,7 +250,7 @@ dialog p {font-size:12px;color:#aaa}
 .review-references button:hover,#guide-strip button:hover {background:var(--ui-hover);color:var(--ui-text)}
 .art-panel {border-color:var(--ui-line)}
 .image-caption {border-color:var(--ui-line);font-size:11px;background:var(--ui-panel)}
-.vp-navigation-rail {background:#181818e6;border:1px solid #ffffff12;border-radius:10px;padding:5px;box-shadow:0 4px 14px #0003}
+.vp-navigation-rail {background:#181818e6;border:1px solid transparent;border-radius:10px;padding:5px;box-shadow:0 4px 14px #0003}
 .vp-navigation-rail button {border-radius:6px}
 .vp-navigation-rail button:hover {background:#ffffff19}
 .vp-navigation-rail button:nth-child(3),.vp-navigation-rail button:nth-child(6) {border-top-color:#ffffff0f;border-radius:6px}
@@ -260,7 +260,6 @@ dialog p {font-size:12px;color:#aaa}
 .vp-navigation-menu p {border-color:var(--ui-line)}
 .vp-local-badge {border-color:#ffffff20;border-radius:6px}
 .vp-maximized {border-radius:0;box-shadow:none}
-input:not([type=checkbox]):not([type=range]):not([type=color]):hover,select:hover,textarea:hover {border-color:#ffffff1f}
 #flow-sidebar .setup-art:hover {background:var(--ui-active)}
 .version:hover {background:var(--ui-active)}
 button.primary {border-radius:8px;background:#e5e5e5;color:#171717}
@@ -302,8 +301,8 @@ button.primary {border-radius:8px;background:#e5e5e5;color:#171717}
 }
 
 /* Review scope stays visible; a completed process is not artwork approval. */
-.internal-label{font-size:10px;color:#aaa;border:1px solid #414141;padding:3px 7px;border-radius:5px;white-space:nowrap}
-#flow-sidebar #review-summary{padding:14px;border:1px solid #4b4b4b;border-radius:10px;margin-bottom:18px;background:#202020}#review-summary h2{font-size:13px;margin-bottom:8px}#review-summary p,#review-summary li{font-size:11px;color:#bbb;line-height:1.75}#review-summary ul{padding-left:17px;margin:10px 0}#review-summary li+li{margin-top:6px}.scope-status{margin:0;padding:5px 14px;font-size:11px;color:#c6c6c6;border-top:1px solid #303030}.review-references{flex-wrap:wrap}
+.internal-label{font-size:10px;color:#aaa;border:1px solid transparent;padding:3px 7px;border-radius:5px;white-space:nowrap}
+#flow-sidebar #review-summary{padding:14px;border:1px solid transparent;border-radius:10px;margin-bottom:18px;background:#202020}#review-summary h2{font-size:13px;margin-bottom:8px}#review-summary p,#review-summary li{font-size:11px;color:#bbb;line-height:1.75}#review-summary ul{padding-left:17px;margin:10px 0}#review-summary li+li{margin-top:6px}.scope-status{margin:0;padding:5px 14px;font-size:11px;color:#c6c6c6;border-top:1px solid #303030}.review-references{flex-wrap:wrap}
 
 @font-face{
   font-family:'IBM Plex Mono';src:url('./fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf') format('truetype');

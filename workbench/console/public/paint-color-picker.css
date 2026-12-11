@@ -1,7 +1,7 @@
 .paint-color-picker{
   position:fixed;inset:auto;margin:0;width:min(256px,calc(100vw - 14px));
   max-height:calc(100dvh - 14px);overflow:auto;padding:9px;
-  background:#2b2b2b;border:1px solid #171717;border-radius:5px;color:var(--chrome-text,#ddd);
+  background:#2b2b2b;border:1px solid transparent;border-radius:5px;color:var(--chrome-text,#ddd);
   box-shadow:0 6px 18px #0008;font-size:var(--paint-font-ui,13px)
 }
 .paint-color-picker:popover-open{display:grid;gap:8px}
@@ -11,9 +11,11 @@
 .paint-color-heading strong{font-size:13px;font-weight:500}
 .paint-color-space{font-size:11px;color:var(--ui-muted);margin-top:-4px}
 .paint-color-sv canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+input[type=color]::-webkit-color-swatch{border:0}
+input[type=color]::-moz-color-swatch{border:0}
 input[type=color][data-working-space]::-webkit-color-swatch{background:var(--working-swatch)!important}
 input[type=color][data-working-space]::-moz-color-swatch{background:var(--working-swatch)!important}
-.paint-color-sample{width:32px;height:18px;flex:none;border:1px solid #ffffff22;border-radius:2px}
+.paint-color-sample{width:32px;height:18px;flex:none;border:0;border-radius:2px}
 .paint-color-sv{
   position:relative;height:132px;border-radius:3px;overflow:hidden;cursor:crosshair;touch-action:none;
   background:linear-gradient(transparent,#000),linear-gradient(90deg,#fff,hsl(var(--picker-hue) 100% 50%))
@@ -31,15 +33,13 @@ input[type=color][data-working-space]::-moz-color-swatch{background:var(--workin
   min-width:0;height:26px;padding:3px 7px;border:1px solid transparent;border-radius:3px;
   background:var(--chrome-field,#222);color:#eee;font:inherit;font-variant-numeric:tabular-nums;text-transform:uppercase
 }
-.paint-color-text input[aria-invalid=true]{border-color:#b47872}
 .paint-color-rgb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .paint-color-rgb label{display:flex;align-items:center;gap:4px;color:var(--ui-muted);font-size:12px}
 .paint-color-rgb input{appearance:textfield;width:100%;min-width:0;min-height:24px;padding-inline:5px;font:inherit;font-variant-numeric:tabular-nums}
 .paint-color-rgb input::-webkit-inner-spin-button{appearance:none}
-.paint-color-rgb input[aria-invalid=true]{outline:1px solid #b47872}
 .paint-color-recent{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
 .paint-color-picker .paint-color-swatch{
-  width:100%;min-width:0;height:18px;min-height:0;padding:0;border:1px solid #ffffff1a;border-radius:2px
+  width:100%;min-width:0;height:18px;min-height:0;padding:0;border:0;border-radius:2px
 }
 .paint-color-footer{justify-content:flex-end}
 .paint-color-footer button{
@@ -49,8 +49,6 @@ input[type=color][data-working-space]::-moz-color-swatch{background:var(--workin
 .paint-color-footer button.primary{background:var(--chrome-selected,#515151);color:#f0f0f0}
 .paint-color-footer button:hover{background:var(--chrome-hover,#444)}
 .paint-color-error{flex:1;min-width:0;color:#d9a29a;font-size:11px}
-.paint-color-picker :is(button,input,.paint-color-sv):focus-visible,
-input[data-color-open]{outline:1px solid var(--paint-focus,#a1a1a1);outline-offset:1px}
 
 .paint-color-numeric-mode{display:flex;width:fit-content;gap:1px;padding:1px;background:#202020;border-radius:3px}
 .paint-color-numeric-mode button{min-height:20px;padding:1px 7px;border:0;border-radius:2px;background:transparent;color:#b8b8b8;font-size:11px}

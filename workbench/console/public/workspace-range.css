@@ -8,8 +8,9 @@ span.workspace-range-field{
   vertical-align:middle;cursor:ew-resize;
 }
 span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#656565;--range-track:var(--chrome-hover,#454545);border-color:transparent;color:#f2f2f2}
-span.workspace-range-field:has(>input:active:not(:disabled)){--range-ink:#4772b3;border-color:#6b9be0;color:#fff}
-span.workspace-range-field:has(>input:focus-visible){outline:1px solid var(--paint-focus,#8a8a8a);outline-offset:-1px}
+span.workspace-range-field:is([data-dragging],:has(>input:active:not(:disabled)),:has(>input:focus-visible)){
+  --range-ink:var(--chrome-accent,#4772b3);--range-track:var(--chrome-item-selected,#2f4464);color:#fff;
+}
 span.workspace-range-field:has(>input:disabled){opacity:.35;cursor:default}
 span.workspace-range-field::after{
   content:'';position:absolute;top:6px;bottom:6px;left:clamp(0px,var(--range-fill),calc(100% - 1px));
@@ -36,22 +37,20 @@ span.workspace-range-field>:is(output,.workspace-range-value){
 #uv-wipe-control .workspace-range-field{flex:none;width:76px}
 #mask-editor .workspace-range-field{flex:none;width:90px}
 .vp-setting .workspace-range-field{width:110px}
-@media(prefers-reduced-motion:no-preference){span.workspace-range-field{transition:border-color 100ms,color 100ms}}
+@media(prefers-reduced-motion:no-preference){span.workspace-range-field{transition:color 100ms}}
 @media(forced-colors:active){
   span.workspace-range-field{--range-track:Canvas;--range-ink:ButtonFace;border-color:ButtonText;color:ButtonText;forced-color-adjust:none}
-  span.workspace-range-field:has(>input:focus-visible){outline-color:Highlight}
+  span.workspace-range-field:has(>input:focus-visible){outline:1px solid Highlight;outline-offset:-1px}
 }
 
-span.workspace-range-field[data-dragging]{--range-ink:#4772b3;border-color:#6b9be0;color:#fff}
-span.workspace-range-field[data-editing]{border-color:#6b9be0;background:#1e1e1e;outline:none}
+span.workspace-range-field:is([data-editing],[data-number-typing]){background:var(--chrome-edit,#414141);color:#fff}
 span.workspace-range-field[data-editing]::after{display:none}
 span.workspace-range-field>input[type=number].workspace-range-editor{
   position:absolute;inset:0;z-index:2;box-sizing:border-box;width:100%!important;min-width:0!important;max-width:100%;height:100%!important;min-height:0!important;
-  appearance:textfield;margin:0;padding:0 7px!important;border:0!important;border-radius:inherit;background:#242424;
+  appearance:textfield;margin:0;padding:0 7px!important;border:0!important;border-radius:inherit;background:transparent;
   color:#fff;font:inherit;font-size:var(--paint-font-ui,12px)!important;line-height:1!important;font-variant-numeric:tabular-nums;text-align:center;outline:none;cursor:text;
 }
 .workspace-range-editor::-webkit-inner-spin-button,.workspace-range-editor::-webkit-outer-spin-button{appearance:none;margin:0}
-span.workspace-range-field>input.workspace-range-editor[aria-invalid=true]{box-shadow:inset 0 0 0 1px #bbb}
 span.workspace-range-field>input[type=range].workspace-range:disabled{cursor:default!important}
 
 span.workspace-range-field>input.workspace-number-input{position:absolute;inset:0;z-index:1;box-sizing:border-box;min-width:0!important;width:100%!important;height:100%;min-height:0!important;margin:0;padding:0 7px!important;border:0!important;border-radius:inherit;background:transparent!important;color:inherit;font:inherit;font-size:var(--paint-font-ui,13px)!important;font-variant-numeric:tabular-nums;text-align:center;appearance:textfield;outline:none;cursor:ew-resize;touch-action:none;opacity:0}

@@ -3,7 +3,7 @@
 #settings-dialog{
   width:min(780px,calc(100vw - 40px));height:min(620px,calc(100dvh - 48px));min-height:min(360px,calc(100dvh - 20px));
   max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px);margin:auto;padding:0;
-  color:#ddd;background:#202020;border:1px solid #4b4b4b;border-radius:10px;
+  color:#ddd;background:#202020;border:1px solid transparent;border-radius:10px;
   box-shadow:0 8px 24px #0008;overflow:hidden;resize:both;
 }
 #settings-dialog[open]{display:flex;flex-direction:column}
@@ -28,7 +28,7 @@
 #settings-form input[type=range]{width:100%;min-width:0;cursor:ew-resize}
 #settings-form output{color:inherit;font-size:var(--paint-font-ui,13px);font-variant-numeric:tabular-nums}
 #settings-form .custom-select{width:100%;--select-height:30px}
-#settings-form input[type=color]{justify-self:end;width:68px;height:28px;padding:3px;border:1px solid #555;border-radius:5px;background:#292929;cursor:pointer}
+#settings-form input[type=color]{justify-self:end;width:68px;height:28px;padding:3px;border:0;border-radius:5px;background:#292929;cursor:pointer}
 #settings-form .settings-field>label.settings-check{display:flex;gap:9px;margin-bottom:17px}
 #settings-form input[type=checkbox]{width:14px;height:14px;margin:0}
 .settings-shortcuts{display:grid;grid-template-columns:1fr auto;gap:12px 20px;margin:0;font-size:var(--paint-font-ui,13px)}
@@ -58,7 +58,7 @@
 .settings-field:hover>.settings-reset-field,.settings-field:focus-within>.settings-reset-field{opacity:1}
 .settings-search{position:relative;padding:8px 14px;border-bottom:1px solid #ffffff12}
 #settings-search{width:100%}
-#settings-results{position:absolute;z-index:5;left:14px;right:14px;max-height:220px;overflow:auto;background:#292929;border:1px solid #555;border-radius:5px}
+#settings-results{position:absolute;z-index:5;left:14px;right:14px;max-height:220px;overflow:auto;background:#292929;border:1px solid transparent;border-radius:5px}
 #settings-results .picker-row{padding:6px 10px}
 #settings-results [aria-selected=true]{background:#414141}
 #settings-import-tools{padding:8px 16px}

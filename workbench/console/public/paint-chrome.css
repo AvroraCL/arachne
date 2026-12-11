@@ -7,6 +7,7 @@
   --chrome-selected:#4772b3;--chrome-text:#e0e0e0;--chrome-radius:4px;
   --chrome-item-hover:#31353b;--chrome-item-selected:#2f4464;
   --chrome-active-marker:#6b9be0;--chrome-focus:#6b9be0;
+  --chrome-edit:#414141;--chrome-keyboard:#566883;--chrome-invalid:#673c39;
   --menu-icon:16px;--menu-gap:7px;--menu-inset:7px;
   --chrome-status-height:24px;--chrome-control:26px;--chrome-header-height:32px;--chrome-section-height:28px;
 }
@@ -18,31 +19,25 @@ input[type=checkbox]:not(#project-autosave){
   appearance:none;-webkit-appearance:none;box-sizing:border-box;
   display:inline-grid;place-items:center;flex:none;
   width:14px;height:14px;min-width:14px;min-height:14px;margin:0;padding:0;
-  border:1px solid #484848;border-radius:3.5px;
-  background:linear-gradient(180deg,#202020 0%,#282828 100%);
+  border:1px solid transparent;border-radius:3.5px;
+  background:#505050;
   box-shadow:inset 0 1px 1.5px #0000005c;cursor:pointer;vertical-align:middle;
-  transition:background-color 90ms,border-color 90ms,box-shadow 90ms,transform 80ms;
+  transition:background-color 90ms,box-shadow 90ms,transform 80ms;
 }
 input[type=checkbox]:not(#project-autosave):hover:not(:checked):not(:indeterminate):not(:disabled){
-  background:linear-gradient(180deg,#2a2a2a 0%,#333333 100%);border-color:#686868;
+  background:#626262;
 }
 input[type=checkbox]:not(#project-autosave):active:not(:disabled){transform:scale(.93)}
 input[type=checkbox]:not(#project-autosave):checked{
-  border-color:#3a629d;
   box-shadow:inset 0 1px 0 #ffffff34,0 1px 2px #00000048;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.25 5 8.5 9.25 3.75'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,#5b8ad0 0%,#426dab 100%);
 }
 input[type=checkbox]:not(#project-autosave):checked:hover:not(:disabled){
-  border-color:#4e7cc0;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.25 5 8.5 9.25 3.75'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,#6897dd 0%,#4d7abb 100%);
 }
 input[type=checkbox]:not(#project-autosave):indeterminate{
-  border-color:#3a629d;
   box-shadow:inset 0 1px 0 #ffffff34,0 1px 2px #00000048;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,#5b8ad0 0%,#426dab 100%);
-}
-input[type=checkbox]:not(#project-autosave):focus-visible{
-  outline:1.5px solid #7eb0ff;outline-offset:1px;
 }
 input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace :is(#properties,.editor-properties) input[type=checkbox]:not(#project-autosave){
@@ -106,15 +101,15 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .custom-select.open>.custom-select-button{background-color:var(--chrome-hover);border-color:transparent;box-shadow:none}
 #workspace .property-channel .custom-select{--select-height:26px}
 #workspace .property-inspector .property-channel .custom-select-button{min-height:var(--select-height);padding-block:2px}
-/* Header and panel searches use the same icon inset and one focus edge. */
+/* Keep the icon on the field, including searches wrapped around a bare input. */
 #workspace .editor-search-field{
   box-sizing:border-box;min-width:0;height:calc(var(--chrome-control) - 4px);min-height:calc(var(--chrome-control) - 4px);
   padding:0 6px 0 25px;border:1px solid transparent;border-radius:var(--chrome-radius);
   background:var(--chrome-field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23ababab' stroke-width='1.35' stroke-linecap='round'%3E%3Ccircle cx='8.8' cy='8.8' r='4.8'/%3E%3Cpath d='m12.3 12.3 4.1 4.1'/%3E%3C/svg%3E") left 6px center/14px 14px no-repeat;
   color:var(--chrome-text);font:var(--paint-font-caption)/1.3 var(--ui-font);outline:none;box-shadow:none;transition:none
 }
-#workspace .editor-search-field:hover{border-color:#494949}
-#workspace .editor-search-field:focus-within{border-color:var(--chrome-focus);box-shadow:none}
+#workspace .editor-search-field:hover,.picker-search:hover{background-color:#303030}
+#workspace .editor-search-field:focus-within,.picker-search:focus-within{background-color:var(--chrome-edit)}
 #workspace .editor-search-field>input[type=search]{
   flex:1;min-width:0;width:100%;max-width:none;height:100%;min-height:0;padding:0;
   border:0;background:transparent;font:inherit;color:inherit;outline:none;box-shadow:none
@@ -128,7 +123,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 
 /* A single edge identifies a popup; items have no nested outlines. */
 :is(.paint-menu-content,.area-menu-content,.area-toolbar-menu-content,.custom-select-menu,.scene-context-menu){
-  padding:5px;gap:2px;border:1px solid var(--chrome-line);border-radius:4px;
+  padding:5px;gap:2px;border:1px solid transparent;border-radius:4px;
   background:#2b2b2b;box-shadow:0 4px 12px #0006;
 }
 :is(.paint-menu-content,.area-menu-content,.area-toolbar-menu-content) :is(button,a,label),
@@ -171,11 +166,11 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   background:#a83b3236;color:#f3a39b;
 }
 #workspace .property-inspector .property-map-picker>.custom-select-button{
-  min-height:var(--select-height);padding:0;border:1px solid #353535;border-radius:2px;background-color:#1f1f1f;color:#9a9a9a;
+  min-height:var(--select-height);padding:0;border:1px solid transparent;border-radius:2px;background-color:#1f1f1f;color:#9a9a9a;
 }
 #workspace .property-inspector .property-map-picker>.custom-select-button:hover:not(:disabled),
 #workspace .property-inspector .property-map-picker.open>.custom-select-button{
-  border-color:#545454;background-color:#2f2f2f;color:#f0f0f0;
+  background-color:#2f2f2f;color:#f0f0f0;
 }
 #workspace .property-inspector .property-slot-actions .property-map-picker>.custom-select-button{
   border:0;background-color:transparent;color:#9a9a9a;
@@ -196,9 +191,33 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .property-empty-actions .property-empty-secondary{background:#292929;color:#bdbdbd}
 #workspace .property-empty-actions .property-empty-secondary:hover:enabled{background:#3a3a3a;color:#fff}
 .paint-menubar .app-menus .paint-menu>summary{border:0;border-radius:var(--chrome-radius)}
-/* Preserve focus even on controls with their own contextual CSS. */
-#workspace :is(button,summary,input[type=search]:where(:not(.editor-search-field,.editor-search-field>input))):focus-visible{
-  outline:1px solid var(--chrome-focus);outline-offset:-2px;
+
+/* State fills take precedence over local hover/selection colors. Leave the
+   image layer intact for dropdown arrows, search icons and checkmarks. */
+@media (forced-colors:none){
+  :is(a[href],button,summary,input,select,textarea,.vp-npanel-field,.area-corner):focus-visible{
+    outline:none;
+  }
+  :is(button:not(.paint-color-swatch,.shader-port),summary,a[href],.vp-npanel-field,.area-corner):focus-visible,
+  .property-channel-switch:has(input:focus-visible)>span,.upload:has(input:focus-visible){
+    background-color:var(--chrome-keyboard)!important;color:white!important;
+  }
+  :where(input:not([type=checkbox],[type=radio],[type=color],[type=file],[type=range],.workspace-number-input,
+      .picker-search input,.editor-search-field>input),select,textarea):focus{
+    background-color:var(--chrome-edit)!important;
+  }
+  :is(input,textarea)[aria-invalid=true]{background-color:var(--chrome-invalid)!important}
+  input:is([type=checkbox],[type=radio],[type=range]):focus-visible{filter:brightness(1.65)}
+  /* Focus color samples without changing the color they represent. */
+  :is(input[type=color],.paint-color-swatch,.paint-color-sv):focus-visible,input[data-color-open]{
+    outline:none;box-shadow:0 2px 9px #90bcffb3;
+  }
+}
+@media (forced-colors:active){
+  :is(button,summary,input,select,textarea,a[href],.vp-npanel-field):focus-visible,
+  .property-channel-switch:has(input:focus-visible)>span,.upload:has(input:focus-visible){
+    outline:2px solid Highlight!important;outline-offset:-2px;
+  }
 }
 
 /* Lists have one state surface per row, never a second button inside it. */
@@ -239,7 +258,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   order:0;margin-inline-end:auto;min-width:82px;max-width:118px;--select-height:22px;
 }
 #drawing-layer-actions>.custom-select .custom-select-button{
-  background:#1f1f1f;border-color:#ffffff14;font-size:12px;
+  background:#1f1f1f;font-size:12px;
 }
 #drawing-layer-actions>button{
   width:24px;min-width:24px;height:24px;min-height:24px;padding:0;
@@ -277,7 +296,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 #workspace #layers .layer-thumb{
   width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:3px;box-sizing:border-box;overflow:hidden;
-  box-shadow:inset 0 0 0 1px #0000004a,inset 0 1px 0 #ffffff12,0 1px 2px #00000055;
+  box-shadow:0 1px 2px #00000055;
   transition:box-shadow 100ms,background 100ms;
 }
 #workspace #layers .layer-thumb.folder-thumb{
@@ -288,14 +307,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace #layers .layer-thumb.folder-thumb .folder-thumb-icon{width:17px;height:17px;display:block}
 #workspace #layers .layer-thumb.folder-thumb[data-open] .folder-back{fill:#5d7491}
 #workspace #layers .layer-thumb.folder-thumb[data-open] .folder-front{fill:#a9bdd4}
-#workspace #layers .layer-thumb-btn:hover .layer-thumb:not([data-active]){
-  box-shadow:inset 0 0 0 1px #0000004a,0 0 0 1.5px #ffffff24,0 1px 2px #00000055;
-}
 #workspace #layers .layer-thumb-btn:hover .layer-thumb.folder-thumb:not([data-active]){
   background:linear-gradient(180deg,#343942 0%,#282c34 100%);
-}
-#workspace #layers .layer-thumb[data-active]{
-  box-shadow:0 0 0 1.5px #6b9be0,0 0 0 3px #4772b33d;outline:none;
 }
 #workspace #layers .layer-thumb.folder-thumb[data-active]{
   background:linear-gradient(180deg,#3d6196 0%,#2b4874 100%);
@@ -308,15 +321,12 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 #workspace #layers .layer-mask canvas{
   width:24px;height:24px;border:0;border-radius:3px;background:#141414;
-  box-shadow:0 0 0 1px #00000090,inset 0 1px 2px #00000045;
-  transition:box-shadow 100ms;
+  box-shadow:0 1px 2px #00000055;
 }
-#workspace #layers .layer-mask:hover:not([aria-pressed=true]) canvas{
-  box-shadow:0 0 0 1px #00000099,0 0 0 2px #ffffff24;
-}
-#workspace #layers .layer-mask[aria-pressed=true]{box-shadow:none}
-#workspace #layers .layer-mask[aria-pressed=true] canvas{
-  box-shadow:0 0 0 1.5px #6b9be0,0 0 0 3px #4772b33d;
+#workspace #layers :is(.layer-thumb-btn,.layer-mask):hover{background:var(--chrome-hover)}
+#workspace #layers :is(.layer-thumb-btn:has(.layer-thumb[data-active]),.layer-mask[aria-pressed=true]),
+#workspace .document-layer-row[data-active] :is(.document-layer-select,.document-layer-mask)[aria-pressed=true]{
+  background:var(--chrome-accent);
 }
 #workspace #layers .layer-mask[data-mask-effects]::before{
   content:'';position:absolute;top:1px;right:1px;width:6px;height:6px;border-radius:50%;
@@ -358,7 +368,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 }
 .viewport-gesture-hud{
   position:absolute;z-index:14;left:50%;bottom:36px;transform:translateX(-50%);
-  padding:4px 10px;border-radius:4px;background:#1e1e1ee6;border:1px solid #ffffff1c;
+  padding:4px 10px;border-radius:4px;background:#1e1e1ee6;border:1px solid transparent;
   color:#f0f0f0;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;
   pointer-events:none;white-space:nowrap;box-shadow:0 3px 10px #0007;
 }
@@ -488,7 +498,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   --outline-row:25px;--outline-eye:26px;--outline-step:16px;--outline-start:6px;--outline-line:#4b4b4b;
   padding:0;gap:0;background:#282828;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;
 }
-#workspace .editor-scene-list:focus-visible{outline:1px solid var(--paint-focus,#8a8a8a);outline-offset:-1px}
+#workspace .editor-scene-list:focus-visible{outline:none;background:var(--chrome-item-hover)}
+#workspace .editor-scene-list:focus-visible .editor-outline-root{background:var(--chrome-keyboard)}
 #workspace .editor-scene-list .editor-outline-root{
   top:0;width:100%;height:var(--outline-row);min-height:var(--outline-row);justify-content:flex-start;
   padding:0 var(--outline-start);gap:0;border:0;background:#282828;color:#ddd;font-size:13px;font-weight:500;
@@ -528,7 +539,6 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .editor-scene-list [data-selected-object] .editor-object-label{color:#e7e7e7}
 #workspace .editor-scene-list [data-active-object] .editor-object-label{color:white;font-weight:600}
 #workspace .editor-scene-list [data-object-hidden] .editor-layer-name{opacity:.62}
-#workspace .editor-scene-list .editor-layer-row>.editor-layer-name:focus-visible{outline:1px solid var(--chrome-focus);outline-offset:-2px}
 #workspace .editor-scene-list .editor-layer-row>.editor-visibility{
   width:var(--outline-eye);min-width:var(--outline-eye);min-height:var(--outline-row);align-self:stretch;
   padding:0;border:0;border-radius:0;background:none;color:#a9a9a9;
@@ -615,7 +625,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #settings-form{padding:22px 18px 28px 26px}
 .outline-filter-popover{
   position:fixed;inset:auto;margin:0;width:220px;max-height:calc(100vh - 16px);overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;
-  padding:8px 10px 10px;border:1px solid #151515;border-radius:5px;
+  padding:8px 10px 10px;border:1px solid transparent;border-radius:5px;
   background:#222222;color:#dcdcdc;box-shadow:0 6px 18px #0009;
   font-size:12px;line-height:1.35;
 }
@@ -624,7 +634,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .outline-filter-heading:first-child{margin-top:0}
 .outline-restriction-bar{
   display:inline-flex;align-items:center;width:max-content;
-  border-radius:4px;overflow:hidden;border:1px solid #161616;background:#3a3a3a;
+  border-radius:4px;overflow:hidden;border:1px solid transparent;background:#3a3a3a;
 }
 .outline-restriction-btn{
   display:grid;place-items:center;width:28px;min-width:28px;height:24px;min-height:24px;
@@ -647,7 +657,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .outline-filter-sub[data-disabled]{opacity:.42}
 .outline-filter-state-row{display:flex;align-items:center;gap:2px}
 .outline-filter-select{
-  flex:1;min-width:0;height:22px;padding:0 18px 0 6px;border:1px solid #171717;border-radius:3px;
+  flex:1;min-width:0;height:22px;padding:0 18px 0 6px;border:1px solid transparent;border-radius:3px;
   background:#2d2d2d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23999' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 4px center/10px 10px;
   color:#e0e0e0;font-size:12px;appearance:none;cursor:pointer;
 }
@@ -655,10 +665,10 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .outline-filter-select option{background:#242424;color:#e0e0e0}
 .outline-filter-invert{
   display:grid;place-items:center;flex:none;width:24px;min-width:24px;height:22px;min-height:22px;
-  padding:0;border:1px solid #171717;border-radius:3px;background:#353535;color:#c0c0c0;
+  padding:0;border:1px solid transparent;border-radius:3px;background:#353535;color:#c0c0c0;
 }
 .outline-filter-invert:hover:enabled{background:#454545;color:#fff}
-.outline-filter-invert[aria-pressed=true]{background:#4772b3;border-color:#5b88c9;color:#fff}
+.outline-filter-invert[aria-pressed=true]{background:#4772b3;color:#fff}
 .outline-filter-invert:disabled{opacity:.38;cursor:default}
 .outline-filter-invert .chrome-icon{width:14px;height:14px}
 /* A common baseline and surface for adjacent editor status bars. */
@@ -688,7 +698,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .editor-shortcut-item kbd,.image-viewer kbd{
   display:inline-flex;align-items:center;justify-content:center;
   min-width:16px;height:16px;padding:0 4px;
-  border:1px solid #3c3c3c;border-radius:3px;background:#252525;
+  border:1px solid transparent;border-radius:3px;background:#252525;
   box-shadow:inset 0 -1px 0 #171717;color:#c6c6c6;
   font:500 10px/1 var(--ui-font,system-ui);font-variant-numeric:tabular-nums;
 }
@@ -708,12 +718,11 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .scene-context-menu hr{margin:4px 3px;border:0;border-top:1px solid #ffffff0c}
 .scene-rename-form{display:flex;flex-direction:column;gap:8px;min-width:260px;padding:5px}
 .scene-rename-form strong{font-size:13px;font-weight:500}.scene-rename-form label{display:flex;flex-direction:column;gap:5px;color:#bbb}
-.scene-rename-form input{width:100%;min-height:28px;padding:3px 7px;border:1px solid #555;border-radius:3px;background:#202020;color:#eee;font:inherit}
+.scene-rename-form input{width:100%;min-height:28px;padding:3px 7px;border:1px solid transparent;border-radius:3px;background:#202020;color:#eee;font:inherit}
 .scene-rename-form p,.scene-rename-preview{margin:0;max-width:300px;font-size:12px;color:#999;overflow-wrap:anywhere}
 .scene-rename-actions{display:flex;justify-content:flex-end;gap:5px}.scene-rename-actions button{min-height:27px;padding:3px 9px;border:0;border-radius:3px;background:#3b3b3b;color:#ddd;font:inherit}.scene-rename-actions button:hover{background:#4a4a4a}
 /* The material/mask target is independent of whole-layer selection. */
 #workspace #layers .layer-mask[aria-pressed=true]{box-shadow:none;background:linear-gradient(#7392b6,#7392b6) center bottom / 12px 2px no-repeat}
-#workspace #layers .layer-mask:focus-visible{outline:1px solid var(--paint-focus,#7392b6);outline-offset:1px}
 
 /* Resource previews keep their artwork; only the caption carries UI state. */
 /* Put the swatch beside the name in short shelves and narrow side panels. */
@@ -827,14 +836,14 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   &>.custom-select{width:76px;flex:0 0 auto}
   & .custom-select>.custom-select-button{
     box-sizing:border-box;width:100%;height:calc(var(--chrome-control) - 4px);min-height:0;
-    background-color:var(--chrome-field);border:1px solid #474747;border-radius:4px;text-align:left;
+    background-color:var(--chrome-field);border:1px solid transparent;border-radius:4px;text-align:left;
   }
   & .custom-select.open>.custom-select-button,& .custom-select-button:hover:not(:disabled){background-color:#363636}
   &>.custom-select .custom-select-button>.chrome-icon{display:none}
   &>.custom-select .custom-select-button:has(.chrome-icon){justify-content:flex-start}
   & .shader-material-field{
     box-sizing:border-box;display:flex;align-items:stretch;min-width:0;width:166px;
-    height:calc(var(--chrome-control) - 4px);border:1px solid #484848;border-radius:4px;background:#202020;
+    height:calc(var(--chrome-control) - 4px);border:1px solid transparent;border-radius:4px;background:#202020;
   }
   & .shader-material-field>.custom-select{display:flex;flex:0 0 31px;min-width:0}
   & .shader-material-field .custom-select-button:has(>.chrome-icon){
@@ -846,7 +855,6 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
     margin:0;border:0;border-radius:0;background:transparent;color:var(--chrome-text);
     font:inherit;font-size:13px;text-overflow:ellipsis;
   }
-  & .shader-material-name:focus-visible{outline:1px solid var(--chrome-focus);outline-offset:-1px}
   & .shader-material-name:read-only{cursor:default}
   & .shader-material-users:not([hidden]),& .shader-source-link:not([hidden]),& .shader-material-field button.area-icon-button:not([hidden]){
     display:grid;place-items:center;align-self:stretch;box-sizing:border-box;min-width:21px;width:auto;
@@ -902,7 +910,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 :is(.area-menu-content,.area-toolbar-menu-content) button:enabled:focus-visible{background:var(--chrome-hover);outline:0;color:#eee}
 .paint-tooltip{
   position:fixed;inset:auto;margin:0;max-width:min(330px,calc(100vw - 12px));
-  max-height:calc(100dvh - 12px);overflow:hidden;padding:6px 9px;border:1px solid #171717;border-radius:3px;background:#252525;
+  max-height:calc(100dvh - 12px);overflow:hidden;padding:6px 9px;border:1px solid transparent;border-radius:3px;background:#252525;
   color:#d4d4d4;box-shadow:0 3px 9px #0005;font:12px/1.5 var(--ui-font);
   white-space:normal;overflow-wrap:anywhere;pointer-events:none;user-select:none;
 }

@@ -11,7 +11,6 @@
 .model-browser-nav button[aria-pressed=true],#new-paint-dialog .model-import-body button[aria-pressed=true]{background:var(--chrome-item-selected,#536579)}
 .model-list-icon{width:14px;height:12px;background:repeating-linear-gradient(to bottom,currentColor 0 1.5px,transparent 1.5px 4.5px)}
 #new-paint-form .model-browser-nav .model-browser-path{flex:1;min-width:44px;width:0;background:#222}
-#new-paint-form .model-browser-path[aria-invalid=true]{border-color:#c46a64}
 .model-browser-entries:focus:not(:focus-visible){outline:none}
 #new-paint-form .model-browser-nav input{width:clamp(75px,14vw,166px);min-width:0;padding-inline:8px}
 .model-browser-side{min-width:0;overflow:auto;border-right:1px solid var(--chrome-line);background:#303030}
