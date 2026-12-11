@@ -110,7 +110,7 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-Open the [local workbench](http://127.0.0.1:8766/), choose **文件 → 打开涂装 ZIP** (File → Open paint ZIP), and pick any downloaded sample ZIP directly. To run the CLI examples from source, invoke `workbench/console/arachne` (Windows: `.\workbench\console\arachne.exe`) from the repo root with `--data-dir workbench/console/data`. For final path-traced renders from source, install the render browser via `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
+Open the [local workbench](http://127.0.0.1:8766/), choose **文件 → 打开工程文件** (File → Open Project File), and pick any downloaded sample ZIP directly. To run the CLI examples from source, invoke `workbench/console/arachne` (Windows: `.\workbench\console\arachne.exe`) from the repo root with `--data-dir workbench/console/data`. For final path-traced renders from source, install the render browser via `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
 
 ---
 

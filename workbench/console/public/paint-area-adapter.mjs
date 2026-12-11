@@ -53,7 +53,8 @@ export function setupPaintAreas(hooks){
         }
         return hooks.api(endpoint+'commands',{revision:origin.revision,operations,
           ...(origin.strokeRequestId?{strokeRequestId:origin.strokeRequestId}:{})});
-      },origin.strokeRequestId?false:undefined,{backgroundStroke:isBgStroke,lightweight:!isBake&&!isBgStroke});
+      },origin.strokeRequestId?false:undefined,{backgroundStroke:isBgStroke,lightweight:!isBake&&!isBgStroke,
+        imageLayout:operation?.op==='image'&&operation.action==='layoutLayers'});
     },
     beforeTravel:async()=>{
       await Promise.all(areas.editors().map(editor=>editor.finishWeld?.()));
@@ -396,6 +397,10 @@ export function setupPaintAreas(hooks){
     openMaterialPainting(){areas.openEditor('viewport');materialViewport()?.setPaintMode('paint');project.setEditorDomain('material');},
     async addImageAsset(asset){const origin=imageSelectionOrigin(project),item=project.document?.paint.assets?.[asset];if(!project.document?.paint.imageDocuments?.[origin.documentId])throw Error('请先新建或打开图像文档');if(!item)throw Error('图片素材不存在');await addImageAssetToDocument(project,origin,asset,item.name);},
     sync(){const doc=hooks.read();if(!doc)return;const opening=lastProject!==doc.id;if(opening){lastProject=doc.id;sharedPreview.clear();}project.publish(doc);if(opening&&(areas.active?.kind==='image'||areas.name==='drawing'))project.setEditorDomain('image');project.selectedLayer(hooks.layerId());const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null);syncPreviews();areas.sync();},
+    syncImageLayout(doc){
+      project.publishImageLayout(doc);
+      syncPreviews();
+    },
     retainMaterialForRenderEdit(id,from,to){renderEdit={id,from,to};},
     materialDraftContext:()=>materialVisible?previewContext(inspection):null,
     acceptExternalDraft:operation=>project.acceptExternalDraft(operation),draftPreview:operation=>activePreview().update(operation),

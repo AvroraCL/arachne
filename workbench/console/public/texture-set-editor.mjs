@@ -1,7 +1,9 @@
 import {chromeButton,createContextActions} from './area-chrome.mjs';
 import {hasMaterialMask,layerLockOwner} from './paint-layer-tree.mjs';
-import {workspaceIcons} from './workspace-icons.mjs';
-import {syncSelectMenu} from './paint-select.mjs';
+import {layerMixControls} from './material-layer-controls.mjs';
+import {paintChannels,channelSpecs} from './paint-channels.mjs';
+import {workspaceIcons,channelMenuIcon} from './workspace-icons.mjs';
+import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {copyMaskPixels} from './uv-selection-geometry.mjs';
 
 export function mountTextureSets(ctx){
@@ -86,6 +88,12 @@ export function mountTextureLayerStack(ctx){
   list.className='texture-set-list';root.append(tools,list);host.append(root);
   const menu=createContextActions('添加蒙版',ctx.error);
   let slot,active,stack,selection,writing=false,disposed=false;
+  const channel=document.createElement('select');
+  channel.setAttribute('aria-label','图层栈通道');
+  channel.append(new Option('全部通道',''),...paintChannels.map(key=>new Option(channelSpecs[key].name,key)));
+  tools.append(channel);
+  enhanceSelectMenu(channel,{menuIcon:channelMenuIcon});
+  channel.onchange=()=>{stack=null;sync();};
   function tool(icon,label,run){
     const button=document.createElement('button');button.type='button';button.onclick=run;
     chromeButton(button,icon,label);tools.append(button);return button;
@@ -97,7 +105,7 @@ export function mountTextureLayerStack(ctx){
     try{
       const doc=await project.commands([{op:'textureSet',name,edit:operation}],origin);
       if(!disposed&&project.document?.id===doc.id&&before===project.textureSelection)after?.(doc.paint.textureSets[name].layers);
-    }catch(error){ctx.error(error);}
+    }catch(error){stack=null;ctx.error(error);}
     finally{writing=false;if(!disposed)sync();}
   }
   const add=tool('fillLayer','新建填充层',()=>{
@@ -127,6 +135,7 @@ export function mountTextureLayerStack(ctx){
     add.disabled=writing||(!layers&&!!doc.paint.sourceMaterials?.[name]?.mark);
     remove.disabled=writing||!active||!!layerLockOwner(stack,active);
     addMask.disabled=remove.disabled||hasMaterialMask(active);
+    if(channel.disabled!==writing)channel.disabled=writing;
     if(rebuild){
       menu.close();list.replaceChildren();
       for(const layer of [...stack].reverse()){
@@ -134,7 +143,8 @@ export function mountTextureLayerStack(ctx){
         const eye=document.createElement('button');eye.type='button';
         chromeButton(eye,layer.visible===false?'hidden':'eye',(layer.visible===false?'显示 ':'隐藏 ')+layer.name);
         eye.onclick=()=>void edit({op:'update',id:layer.id,patch:{visible:layer.visible===false}});
-        row.append(eye);
+        eye.classList.add('layer-visibility');
+        const thumbs=document.createElement('span');thumbs.className='layer-thumbs';
         for(const target of ['content','mask']){
           if(target==='mask'&&!hasMaterialMask(layer))continue;
           const b=document.createElement('button');b.type='button';b.dataset.target=target;
@@ -142,12 +152,22 @@ export function mountTextureLayerStack(ctx){
           b.setAttribute('aria-label',b.title);
           if(target==='mask')b.innerHTML=workspaceIcons.mask;
           else b.style.backgroundColor=layer.values?.color??'#808080';
-          b.onclick=()=>project.selectTextureSet(name,layer.id,target);row.append(b);
+          b.onclick=()=>project.selectTextureSet(name,layer.id,target);thumbs.append(b);
         }
         const label=document.createElement('button');label.type='button';label.className='texture-set-row';
         label.textContent=layer.name;label.onclick=()=>project.selectTextureSet(name,layer.id);
-        row.append(label);list.append(row);
+        const operation=patch=>({op:'update',id:layer.id,patch});
+        const controls=layerMixControls(layer,channel.value,{
+          locked:!!layerLockOwner(stack,layer),isBusy:()=>writing||disposed||slot!==name,
+          preview:patch=>project.draft(patch&&{op:'textureSet',name,edit:operation(patch)}),
+          commit:patch=>edit(operation(patch))
+        });
+        row.append(thumbs,label,...controls,eye);list.append(row);
       }
+    }
+    for(const input of list.querySelectorAll('.layer-inline-opacity input[type=range],.layer-inline-blend select')){
+      const disabled=writing||input.hasAttribute('data-layer-locked');
+      if(input.disabled!==disabled)input.disabled=disabled;
     }
     if(rebuild||selection!==selected){
       selection=selected;
@@ -156,7 +176,7 @@ export function mountTextureLayerStack(ctx){
         row.classList.toggle('active',current);
         const onMask=selected.target==='mask'&&selected.layerId===active?.id&&hasMaterialMask(active);
         for(const b of row.querySelectorAll('[data-target]'))b.setAttribute('aria-pressed',String(current&&b.dataset.target===(onMask?'mask':'content')));
-        row.lastChild.setAttribute('aria-pressed',String(current));
+        row.querySelector('.texture-set-row').setAttribute('aria-pressed',String(current));
       }
     }
   }
@@ -171,18 +191,19 @@ export function mountTextureLayerProperties(ctx,bridge){
   root.innerHTML=`<div class="texture-set-body">
       <p data-target></p><fieldset hidden><div class="texture-set-parameters" data-content>
         <label>名称<input aria-label="图层名称" name="layerName"></label><label>颜色<span class="texture-set-color"><input aria-label="颜色" name="color" type="color"><span data-hex aria-hidden="true"></span></span></label>
-        <label>粗糙度<input aria-label="粗糙度" name="roughness" type="number" min="0" max="1" step=".01"></label>
+        <label>粗糙度<input aria-label="粗糙度" name="roughness" data-scrub-number type="number" min="0" max="1" step=".01"></label>
         <label>颜色来源<select name="colorImage" aria-label="纹理集颜色来源"></select></label>
         <label>粗糙度来源<select name="roughnessImage" aria-label="纹理集粗糙度来源"></select></label>
       </div>
       <div class="texture-set-parameters" data-mask>
         <label>笔刷模式<select name="ink" aria-label="UV 蒙版"><option value="0">遮盖</option><option value="1">恢复</option></select></label>
-        <label>半径 (px)<input aria-label="笔刷半径（像素）" name="radius" required type="number" min="1" max="512" value="160"></label>
+        <label>半径 (px)<input aria-label="笔刷半径（像素）" name="radius" data-scrub-number data-scrub-suffix=" px" required type="number" min="1" max="512" value="160"></label>
         <button type="button" data-surface aria-pressed="false">${workspaceIcons.mask}视口画蒙版</button>
         <canvas width="256" height="256" aria-label="纹理集 UV 蒙版" tabindex="0"></canvas>
       </div></fieldset>
       <output role="status"></output></div>`;
   host.append(root);
+  root.querySelectorAll('select').forEach(enhanceSelectMenu);
   const canvas=root.querySelector('canvas'),context=canvas.getContext('2d');
   const field=name=>root.querySelector('[name="'+name+'"]'),status=root.querySelector('output');
   const content=root.querySelector('[data-content]'),mask=root.querySelector('[data-mask]'),caption=root.querySelector('[data-target]');

@@ -28,8 +28,11 @@
   --select-height:var(--chrome-control);--select-start-padding:7px;
   --select-arrow-padding:23px;--select-arrow-inset:6px;min-width:0;
 }
-:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) .custom-select>.custom-select-button,
-:is(#settings-form,#new-paint-form) input:not([type=checkbox],[type=range],[type=color]){
+:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) .custom-select>.custom-select-button{
+  min-height:var(--chrome-control);padding-block:2px;border-color:transparent;
+  border-radius:var(--chrome-radius);background-color:var(--chrome-button);font-size:13px;
+}
+:is(#settings-form,#new-paint-form) input:not([type=checkbox],[type=range],[type=color],[type=number]){
   min-height:var(--chrome-control);padding-block:2px;border-color:transparent;
   border-radius:var(--chrome-radius);background-color:var(--chrome-field);font-size:13px;
 }

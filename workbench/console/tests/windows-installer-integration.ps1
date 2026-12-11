@@ -82,6 +82,15 @@ try {
     if ($target -ne $executable) { throw "The Start menu shortcut points to '$target', expected '$executable'" }
     Write-Host 'PASS installer, Chinese install location, executable hash and Start menu shortcut'
 
+    $classes = 'HKCU:\Software\Classes'
+    $association = (Get-Item -LiteralPath "$classes\.arcd").GetValue('')
+    $openCommand = (Get-Item -LiteralPath "$classes\Arachne.Project\shell\open\command").GetValue('')
+    if ($association -ne 'Arachne.Project' -or $openCommand -ne ('"' + $executable + '" "%1"')) {
+        throw 'Invalid .arcd file association'
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $app 'resources\app\arcd-document.ico'))) {
+        throw 'Missing .arcd document icon'
+    }
     $cli = Join-Path $app 'bin\arachne.exe'
     $cliData = Join-Path $profile 'CLI Test Data'
     New-Item -Path $cliData -ItemType Directory -Force | Out-Null
@@ -90,7 +99,7 @@ try {
         throw 'Installed native CLI could not open an empty data directory'
     }
     $sourceFile = Join-Path $cliData '面板源稿.json'
-    $archive = Join-Path $cliData 'Panel artwork.zip'
+    $archive = Join-Path $cliData 'Panel artwork.arcd'
     & $cli project create --file $sourceFile --name Panel --json | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not create the source' }
     & $cli part add --file $sourceFile --name Panel --shape cube --json | Out-Null
@@ -172,6 +181,7 @@ try {
         (Get-FileHash -LiteralPath $project).Hash -ne $savedProject) {
         throw 'Uninstall changed the existing project or desktop settings'
     }
+    if (Test-Path -LiteralPath "$classes\Arachne.Project") { throw 'Uninstall left the .arcd handler installed' }
     Write-Host 'PASS reinstall and uninstall preserve the project and desktop settings'
 } finally {
     Remove-Item Env:ARACHNE_DESKTOP_TEST_PROFILE -ErrorAction SilentlyContinue

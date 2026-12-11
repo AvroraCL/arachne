@@ -37,7 +37,7 @@
       <button id="new" type="button">新建工程</button>
       <button id="open-projects" type="button" aria-haspopup="dialog">打开工程</button>
       <button id="save-workbench" type="button">保存工程 <kbd data-shortcut="Mod+S" aria-hidden="true">⌘ / Ctrl + S</kbd></button>
-      <button id="open-paint-import" type="button" aria-haspopup="dialog">打开涂装 ZIP</button>
+      <button id="open-paint-import" type="button" aria-haspopup="dialog">打开工程文件</button>
       <button id="update-project-model" type="button" hidden>更新工程模型</button>
       <input id="updated-glb-file" type="file" accept=".glb,model/gltf-binary" hidden>
       <button id="open-project-copy" type="button" aria-haspopup="dialog" disabled>另存为工程</button>
@@ -57,8 +57,8 @@
       <button id="open-image-file" type="button" aria-haspopup="dialog" title="将图片导入为图像文档" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="m3 14 4-4 3 3 2-2 5 4"/><circle cx="12.5" cy="8" r="1"/></svg><span>导入图像</span></button>
       <button id="open-delivery" type="button" aria-haspopup="dialog" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V3m-3 3 3-3 3 3M4 11v5h12v-5"/></svg><span>导出</span></button>
       <button id="model-export" type="button" title="导出当前建模修订、原 UV 和源材质" hidden disabled>导出源材质 GLB</button>
-      <button id="create-paint-backup" type="button" disabled><span>生成工程副本</span></button>
-      <a id="download-paint-backup" hidden><span>下载工程副本</span></a>
+      <button id="create-paint-backup" type="button" disabled><span>导出工程文件 (.arcd)</span></button>
+      <a id="download-paint-backup" hidden><span>下载工程文件</span></a>
       <a id="paint-backup-log" target="_blank" hidden>查看副本日志</a>
       <hr>
     </div></details>
@@ -401,9 +401,9 @@
       <div class="welcome-actions">
         <button id="welcome-new" class="primary" type="button">新建工程</button>
         <button id="welcome-open" type="button">打开工程…</button>
-        <button id="welcome-import" type="button">打开涂装 ZIP…</button>
+        <button id="welcome-import" type="button">打开工程文件…</button>
       </div>
-      <small>可拖入 GLB、glTF、OBJ、SVG 轮廓或涂装 ZIP</small>
+      <small>可拖入 GLB、glTF、OBJ、SVG 轮廓或工程文件（.arcd、.zip）</small>
     </header>
     <p id="welcome-error" role="alert"></p>
     <div id="welcome-recent" hidden>
@@ -728,12 +728,12 @@
 </dialog>
 <dialog id="paint-import-dialog" class="paint-form-dialog" aria-labelledby="paint-import-title">
   <form>
-    <header><h2 id="paint-import-title">打开涂装 ZIP</h2><button id="paint-import-close" type="button">关闭</button></header>
+    <header><h2 id="paint-import-title">打开工程文件</h2><button id="paint-import-close" type="button">关闭</button></header>
     <div class="paint-form-content">
-      <div id="paint-import-drop" class="project-file-drop" role="group" aria-label="涂装 ZIP">
-        <div><strong id="paint-import-label">拖入涂装 ZIP</strong><small id="paint-import-size">工程副本或交付包</small></div>
-        <button id="choose-paint-import" type="button">选择 ZIP…</button>
-        <input id="paint-import-file" type="file" accept=".zip,application/zip" aria-label="选择涂装 ZIP" hidden>
+      <div id="paint-import-drop" class="project-file-drop" role="group" aria-label="工程文件">
+        <div><strong id="paint-import-label">拖入 .arcd 或 .zip 文件</strong><small id="paint-import-size">工程副本或交付包</small></div>
+        <button id="choose-paint-import" type="button">选择文件…</button>
+        <input id="paint-import-file" type="file" accept=".arcd,.zip,application/zip" aria-label="选择工程文件" hidden>
       </div>
     </div>
     <div class="paint-form-footer"><span id="paint-import-error" role="alert"></span><button id="paint-import-submit" type="submit" class="primary" disabled>打开</button></div>

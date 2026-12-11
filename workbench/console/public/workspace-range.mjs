@@ -28,7 +28,7 @@ export function numericReadout(value){
 export function setupRangeControls(root=document){
   const inputs=new WeakMap();
   const native=HTMLInputElement.prototype;
-  const numeric=input=>input.type==='number'&&!input.classList.contains('workspace-range-editor')&&(input.hasAttribute('data-scrub-number')||input.matches('#properties input,#model-numeric input,.shader-params input,#drawing-layer-opacity'));
+  const numeric=input=>input.type==='number'&&!input.classList.contains('workspace-range-editor')&&(input.hasAttribute('data-scrub-number')||input.matches('#properties input,#model-numeric input,.shader-params input,#drawing-layer-opacity,.paint-form-dialog input[type=number],#settings-dialog input[type=number],#delivery-dialog input[type=number]'));
   const supported=input=>input.type==='range'||numeric(input);
   function sync(input){
     if(!supported(input))return;

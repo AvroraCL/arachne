@@ -316,6 +316,7 @@ impl Request {
         }
         let mut front = Vec::new();
         let moving_pixel = layer.kind == "pixel";
+        let single_placement = ids.len() == 1 && !moving_pixel;
         let moving_bounds = bounds;
         let pair = moving_pixel && self.layers.iter().filter(|other| other.shown).count() == 2;
         for layer in &self.layers[index + 1..] {
@@ -334,16 +335,21 @@ impl Request {
                 return None;
             }
             let bounds = layer.ink_bounds()?;
-            // With two disjoint normal pixel layers, the displayed frame
-            // already contains the foreground in isolation inside its bounds.
-            let from_saved = pair && layer.kind == "pixel" && layer.blend == "normal"
+            // The obstacle list excludes the mover. A placement contributes
+            // exactly one rectangle, so a second hit rules out isolation.
+            // Pixel strokes may contribute many rectangles for the same layer.
+            let isolated = single_placement
+                && matches!(layer.kind.as_str(), "image" | "shape")
+                && obstacles.is_some_and(|boxes| {
+                    boxes.iter().filter(|&&b| overlaps(bounds, b)).take(2).count() == 1
+                });
+            let from_saved = (pair && layer.kind == "pixel" || isolated) && layer.blend == "normal"
                 && !layer.adjusted_blend && !overlaps(moving_bounds, bounds)
                 && bounds[0] >= frame[0] && bounds[1] >= frame[1]
                 && bounds[2] <= frame[2] && bounds[3] <= frame[3];
             let window = if from_saved {
                 Some(Window::Strip([bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]]))
-            } else if (ids.len() > 1 || moving_pixel)
-                && !layer.adjusted_blend
+            } else if !layer.adjusted_blend
                 && matches!(
                     layer.blend.as_str(),
                     "normal" | "multiply" | "screen" | "overlay"

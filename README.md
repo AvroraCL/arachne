@@ -110,7 +110,7 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-启动后打开[本机工作台](http://127.0.0.1:8766/)，选「文件 → 打开涂装 ZIP」即可直接载入下载好的示例包。若从源码运行上述 CLI 示例，在仓库根目录调用 `workbench/console/arachne`（Windows 为 `.\workbench\console\arachne.exe`），并在命令中加上 `--data-dir workbench/console/data`。需要正式出图时，先安装渲染内核：`npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`。
+启动后打开[本机工作台](http://127.0.0.1:8766/)，选「文件 → 打开工程文件」即可直接载入下载好的示例包。若从源码运行上述 CLI 示例，在仓库根目录调用 `workbench/console/arachne`（Windows 为 `.\workbench\console\arachne.exe`），并在命令中加上 `--data-dir workbench/console/data`。需要正式出图时，先安装渲染内核：`npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`。
 
 ---
 

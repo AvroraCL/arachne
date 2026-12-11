@@ -409,8 +409,8 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
     let file = c.src.file.as_deref();
     let _src = file.map(lock).transpose()?;
     let scene = file.map(read).transpose()?;
-    if c.output.extension().and_then(|p| p.to_str()) != Some("zip") {
-        return Err("工程输出须使用 .zip".into());
+    if !super::is_project_archive(&c.output) {
+        return Err("工程输出须使用 .arcd 或 .zip".into());
     }
     if c.output.try_exists()? {
         if !c.replace {

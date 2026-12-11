@@ -598,9 +598,13 @@
 .texture-slot-layers{overflow:auto;min-height:0}
 .texture-slot-properties{flex:0 1 auto;overflow:auto;min-height:0}
 .texture-slot-properties[hidden],.texture-slot-layers[hidden],.texture-set-parameters[hidden]{display:none}
-.texture-layer-row{display:flex;align-items:center;gap:4px;min-height:var(--chrome-control);padding:2px 4px;border-radius:var(--chrome-radius)}
+.texture-slot-layers .texture-set-list{grid-template-columns:minmax(0,1fr)}
+.texture-slot-layers .editor-toolbar>.custom-select{margin-inline-end:auto}
+.texture-layer-row .layer-visibility{flex:0 0 24px;padding:0}
+.texture-layer-row{display:flex;align-items:center;gap:4px;min-height:36px;padding:2px 4px;border-radius:var(--chrome-radius)}
+.texture-layer-row .layer-thumbs{display:flex;align-items:center;gap:3px}
 .texture-layer-row.active{background:var(--chrome-item-selected)}
-.texture-layer-row .texture-set-row{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.texture-layer-row .texture-set-row{flex:1;display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .texture-layer-thumb{width:22px;height:22px;flex:none;border:0;border-radius:3px;padding:2px;color:var(--chrome-text);background:var(--chrome-field)}
 .texture-layer-thumb .chrome-icon{width:100%;height:100%}
 .texture-layer-thumb[aria-pressed=true]{box-shadow:inset 0 -2px var(--chrome-focus)}

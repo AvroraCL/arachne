@@ -15,14 +15,14 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
   const enqueue=task=>{const result=pending.then(task);pending=result.catch(()=>{});return result;};
   const listeners=new Set();
   const emit=(kind,source,details={})=>{for(const listener of [...listeners])listener({kind,source,...details});};
-  function document(next,visit){
+  function document(next,visit,imageLayout=false){
     if(!next)return;
     const plan=project.apply({action:'publish',next:revision(next),visit});
     if(!plan)return;
     const {switched,clearBrush,clearNode}=plan;
     if(switched){imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;sceneElement=null;previewStatus=null;}
     if(clearBrush)brushDraft=null;
-    const changed=doc!==next;doc=next;if(clearNode)draft(null);if(changed||clearBrush)emit('project');
+    const changed=doc!==next;doc=next;if(clearNode)draft(null);if(changed||clearBrush)emit('project',undefined,imageLayout?{imageLayout:true}:{});
   }
   function updateDraft(kind,owner,origin,preview,operation){
     const target=origin?.target,libraries=kind==='brush'?doc?.paint.brushes:doc?.paint.materials;
@@ -66,6 +66,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     },
     origin:()=>revision(doc),
     publish:next=>document(next),
+    publishImageLayout:next=>document(next,undefined,true),
     notifyView(source){emit('view',source);},
     subscribe(listener){listeners.add(listener);return ()=>listeners.delete(listener);},
     publishFrame(next){if(!project.apply({action:'frame',origin:revision(next?.request)}))return;frame=next;emit('frame');},

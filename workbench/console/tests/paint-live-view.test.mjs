@@ -8,8 +8,51 @@ import {prepareImageSample} from '../public/image-layer-tree.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
 import {encodeStrokeBlock} from '../stroke-compaction.mjs';
-import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {warpPreviewTriangles,createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 import {brushTileCacheChoice,decodeBrushTileReply,processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('GPU mesh reprojects saved UVs with perspective, mesh and smooth geometry',()=>{
+  const placement=[.4,.2,1,0,.5,.5];
+  const quad={mode:'perspective',points:[[0,0],[1,0],[.8,1],[.2,1]]};
+  const vertices=warpPreviewTriangles(placement,null,quad);
+  assert.equal(vertices.length,30);
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,[a,b].join(' vs '));
+  // The two triangles share the same diagonal. At the UV center, projection
+  // shifts y towards the shorter edge; exchanging the two maps inverts w.
+  const inverse=warpPreviewTriangles(placement,quad,null);
+  for(let i=0;i<vertices.length;i+=5){
+    near(vertices[i+4]*inverse[i+4],1);
+    near(vertices[i],inverse[i+2]);near(vertices[i+1],inverse[i+3]);
+  }
+  const w=vertices[14];
+  near((vertices[1]+w*vertices[11])/(1+w),.525);
+  const points=[0,.5,1].flatMap(y=>[0,.5,1].map(x=>[x,y]));
+  points[4]=[.6,.55];
+  const mesh=warpPreviewTriangles(placement,null,{mode:'mesh',points});
+  assert.equal(mesh.length,8*3*5);near(mesh[10],.54);near(mesh[11],.51);
+  const curved=warpPreviewTriangles(placement,null,{mode:'smooth',points,u:[0,.5,1],v:[0,.5,1]});
+  assert.equal(curved.length,32*32*6*5);
+  assert.ok(curved.every(Number.isFinite));
+  near(curved[(15*32+15)*30+10],.54);
+});
+
+test('transformed bounds include new stationary foreground and clip to a cropped document',()=>{
+  const front={id:'glass',bounds:[100,110,130,130],blend:'normal'};
+  const frame=createMoveFramePlan({parts:[{bounds:[16,16,40,40],front:[front]}],
+    front:new Map([['glass',front]]),obstacles:[front.bounds],interleaved:false});
+  const viewport=[10,10,110,110];
+  try{
+    frame.painted(0,[18,18,38,38]);
+    assert.equal(frame.transformed([10,8,122,125],viewport),null);
+    frame.ready('glass');
+    const [hit]=frame.transformed([10,8,122,125],viewport);
+    assert.deepEqual(hit.front,['glass']);assert.equal(hit.empty,false);
+    assert.deepEqual(hit.visible,[10,10,120,120]);
+    assert.deepEqual(hit.original,[8,8,20,20]);
+    assert.equal(frame.transformed([5,6,88,88],viewport)[0].empty,true);
+    assert.equal(frame.transformed([6,6,6,7],viewport),null);
+  }finally{frame.close();}
+});
 
 test('mixed compact and plain move histories preserve ink bounds and off-canvas safeguards',()=>{
   const fill={rect:[.1,.2,.3,.4],uv:true,color:'#3366aa',opacity:1};
@@ -313,6 +356,12 @@ test('move gestures preserve the Shift axis lock and snap authored guides and ne
     transform:{...base,offset:[0,.12109375]},snapped:[null,.37109375]
   });
   assert.deepEqual(imageLayoutGesture(base,'move',start,pointer,false).transform.offset,pointer);
+  const precise=[.12517,-.07113];
+  assert.deepEqual(imageLayoutGesture(base,'move',start,precise,false).transform.offset,precise);
+  assert.deepEqual(imageLayoutGesture(base,'movePixels',start,precise,false).transform.offset,[513/4096,-291/4096]);
+  const guided=imageLayoutGesture(base,'movePixels',start,precise,false,{...snap,guides:{x:[.251]}});
+  assert.equal(guided.snapped[0],.251);
+  assert.equal(guided.transform.offset[0],.251-.125);
   assert.equal(imageLayoutGesture(base,'rotate',[1,0],[.95,.3],true).transform.angle,15);
   assert.equal(imageLayoutGesture(base,'scale',[.125,0],[2,0],false).transform.scale,8);
   assert.deepEqual(imageLayoutNudge(0,1,false),[1/4096,0]);
@@ -778,14 +827,16 @@ test('new strokes abort pending 4K; a late old revision never replaces their fas
 
 
 test('turning auto 4K off cancels pending detail, quick re-enable respects the new idle delay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
   const {view,requests,drawn,finish,configure}=fixture(t,true);
+  configure({detailDelay:900});
   view.refresh();await finish(0,1);
-  for(let i=0;i<60&&requests.length<2;i++)await new Promise(resolve=>setTimeout(resolve,25));
+  t.mock.timers.tick(900);
   configure({detail:false});assert.equal(requests[1].signal.aborted,true);
   configure({detail:true,detailDelay:300});
   await finish(1,9,4096);assert.equal(drawn.at(-1),1);
-  await new Promise(resolve=>setTimeout(resolve,100));assert.equal(requests.length,2);
-  for(let i=0;i<30&&requests.length<3;i++)await new Promise(resolve=>setTimeout(resolve,25));
+  t.mock.timers.tick(299);assert.equal(requests.length,2);
+  t.mock.timers.tick(1);
   assert.equal(requests[2].data.resolution,4096);
   await finish(2,7,4096);assert.equal(drawn.at(-1),7);
   configure({detail:false});view.refresh();assert.equal(drawn.at(-1),7);

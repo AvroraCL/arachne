@@ -572,6 +572,53 @@ pub unsafe extern "C" fn sample_image_warp(
     }
 }
 
+// Reproject the cached, already masked layer from its saved placement to the
+// draft. Quad-to-quad maps are exact with homogeneous interpolation. The mesh
+// diagonal matches TRIANGLES; only curved surfaces need subdivision.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn image_warp_triangles(
+    data: *mut f64, from: u32, fu: usize, fv: usize, to: u32, tu: usize, tv: usize, capacity: usize,
+) -> usize {
+    let length = 6 + fu + fv + tu + tv + 2 * (point_count(from, fu, fv) + point_count(to, tu, tv));
+    // SAFETY: caller passes placement, two packed Warp descriptors, then
+    // capacity writable f64s in a separate suffix of the coordinate arena.
+    let input = unsafe { from_raw_parts(data, length) };
+    let (old, tail) = Warp::read(&input[6..], from, fu, fv);
+    let (new, _) = Warp::read(tail, to, tu, tv);
+    let placement = input[..6].try_into().unwrap();
+    let cells = if from == SMOOTH || to == SMOOTH { 32 }
+        else if from == MESH || to == MESH { 2 } else { 1 };
+    let count = cells * cells * 6;
+    if capacity < count * 5 { return 0; }
+    let output = unsafe { from_raw_parts_mut(data.add(length).cast::<[f64; 5]>(), count) };
+    let weight = |warp: &Warp, [x, y]: Point| match warp {
+        Warp::Quad(q) => 1.0 + q.perspective[0] * x + q.perspective[1] * y,
+        _ => 1.0,
+    };
+    let mut rows = [[ [0.; 5]; 33]; 2];
+    for y in 0..=cells {
+        for x in 0..=cells {
+            let uv = [x as f64 / cells as f64, y as f64 / cells as f64];
+            let (Some(a), Some(b)) = (old.map(uv, false), new.map(uv, false)) else { return 0 };
+            let [u, v] = placed_image_point(placement, a);
+            let [l, t] = placed_image_point(placement, b);
+            let w = weight(&new, uv) / weight(&old, uv);
+            if !w.is_finite() || w <= 0.0 { return 0; }
+            rows[y % 2][x] = [l, t, u, v, w];
+            if x > 0 && y > 0 {
+                let top = &rows[1 - y % 2];
+                let bottom = &rows[y % 2];
+                let start = ((y - 1) * cells + x - 1) * 6;
+                output[start..start + 6].copy_from_slice(&[
+                    top[x - 1], top[x], bottom[x], top[x - 1], bottom[x], bottom[x - 1],
+                ]);
+            }
+        }
+    }
+    count
+}
+
 #[no_mangle]
 pub extern "C" fn image_warp_overlay_lines(kind: u32, nu: usize, nv: usize) -> usize {
     match kind {

@@ -317,7 +317,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       }
       snapInput={bounds:draft.bounds,nearby:draft.nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
     }
-    const {transform,snapped:matches}=imageLayoutGesture(base,'move',start,pointer,shift,snapInput);
+    const layer=draft.targets.length===1&&draft.targets[0];
+    const pixels=gesture?.operation!=='transform'&&!state.mask&&layer&&!layer.maskEnabled&&
+      (layer.kind==='image'||layer.kind==='pixel')&&!layer.warp&&!layer.embedded;
+    const {transform,snapped:matches}=imageLayoutGesture(base,pixels?'movePixels':'move',start,pointer,shift,snapInput);
     snapped=matches;
     return transform;
   }

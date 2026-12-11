@@ -114,9 +114,19 @@ image.save(sys.stdout.buffer,format='PNG')
     }
   }
   const original=structuredClone(layers(doc));
-  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+  const systemGPU=process.argv.includes('--system-gpu');
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,
+    args:systemGPU?[]:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
   const page=await browser.newPage({viewport:{width:1440,height:940}});
   const errors=[],probes=[];page.on('pageerror',error=>errors.push(error.message));
+  const softwareTransform=process.argv.includes('--software-transform');
+  if(softwareTransform)await page.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(kind,...args){
+      if(this.dataset.preview==='webgl2'&&kind==='webgl2')return null;
+      return get.call(this,kind,...args);
+    };
+  });
   if(softOverlap)await page.addInitScript(()=>{
     const put=CanvasRenderingContext2D.prototype.putImageData;
     CanvasRenderingContext2D.prototype.putImageData=function(data,x,y,left,top,width,height){
@@ -158,6 +168,218 @@ image.save(sys.stdout.buffer,format='PNG')
       const ctx=new OffscreenCanvas(1,1).getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
       return [...ctx.getImageData(0,0,1,1).data];
     },shot.toString('base64'));
+  }
+  const canvasDigest=()=>canvas.evaluate(async c=>{
+    const bytes=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))];
+  });
+  if(process.argv.includes('--free-feedback')){
+    const stage=editor.locator('.document-image-stage');
+    const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
+    const handle=stage.locator('.area-selection-overlay [data-handle="se"]');
+    const plane=stage.locator('.document-move-plane canvas[data-preview=webgl2]');
+    let drafts=0;
+    page.on('request',r=>{
+      if(!r.url().endsWith('/image-live'))return;
+      const op=r.postDataJSON().operation;
+      if(op?.action==='transform'||op?.patch?.stretch)drafts++;
+    });
+    async function stretch(){
+      await handle.waitFor({timeout:3000});
+      const b=await handle.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.mouse.move(x+52,y+5,{steps:8});await page.mouse.up();
+      await plane.waitFor({timeout:3000});
+      assert.equal(drafts,0);
+    }
+    await ready();await select('logo').click();
+    const initial=await canvasDigest();
+    await editor.getByRole('button',{name:'自由变换',exact:true}).click();
+    const check=point([.36,.3]),background=await screenPixel(...check);
+    await stretch();
+    const transformed=await screenPixel(...check);
+    assert.notDeepEqual(transformed,background);
+    await page.keyboard.press('Enter');await waitRevision('非等比变换图层');await ready();
+    assert.deepEqual(await screenPixel(...check),transformed);
+    assert.notEqual(layer('logo').stretch[0],layer('logo').stretch[1]);
+    assert.equal(await plane.count(),0);
+    await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤销自由变换');await ready();
+    assert.deepEqual(await canvasDigest(),initial);
+    await commands(add('free','矩形像素','pixel'),op('stroke',{layerId:'free',target:'pixels',stroke:{
+      uv:true,rect:[.48,.65,.60,.75],opacity:1,color:'#295dfc',erase:false}}));
+    await page.reload();await select('free').click();await ready();
+    const base=await canvasDigest();
+    await canvas.focus();await page.keyboard.press('m');
+    await page.mouse.move(...point([.45,.61]));await page.mouse.down();
+    await page.mouse.move(...point([.63,.79]),{steps:4});await page.mouse.up();
+    await page.keyboard.press(modifier+'+t');
+    await stretch();
+    const blue=await screenPixel(...point([.64,.7]));
+    assert.ok(blue[2]>200&&blue[0]<90,JSON.stringify(blue));
+    await page.keyboard.press('Escape');await ready();
+    assert.deepEqual(await canvasDigest(),base);
+    assert.deepEqual(errors,[]);
+    console.log('PASS toolbar nonuniform transform, undo and rectangular pixel transform via Ctrl+T');return;
+  }
+  if(process.argv.includes('--gpu-overlap')){
+    const stage=editor.locator('.document-image-stage');
+    const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
+    await commands(...layers(doc).filter(l=>l.id!=='logo'&&l.visible).map(l=>op('updateLayer',{layerId:l.id,patch:{visible:false}})),
+      {...add('base','底层','shape',{shape:{...shape,width:4096,height:4096,fill:'#2368c4'},x:.5,y:.5,scale:1,opacity:.75}),index:0},
+      op('createMask',{layerId:'logo',rect:[.12,.2,.30,.40],reveal:true}),
+      op('updateLayer',{layerId:'logo',patch:{opacity:.65,maskFeather:48}}),
+      add('front','前景','shape',{shape:{...shape,width:900,height:650,fill:'#ec9817'},x:.63,y:.65,scale:.18,opacity:.55}));
+    const overlay=stage.locator('.document-move-plane canvas[data-preview=webgl2]');
+    let drafts=0;
+    page.on('request',r=>{if(r.url().endsWith('/image-live')&&r.postDataJSON().operation?.action==='layoutLayers')drafts++;});
+    for(const blend of ['normal','multiply','screen','overlay']){
+      if(blend!=='normal')await commands(op('updateLayer',{layerId:'front',patch:{blend}}));
+      const prepared=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postDataJSON().isolatedImageLayer==='front'&&
+        r.request().postDataJSON().revision===doc.revision&&r.ok());
+      await page.reload();await select('logo').click();await canvas.focus();await page.keyboard.press('v');
+      await ready();await (await prepared).finished();
+      await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();
+      const box=await canvas.boundingBox(),at=(u,v)=>[box.x+u*box.width,box.y+v*box.height];
+      const sample=()=>Promise.all([.23,.59,.63,.68,.70].map(u=>screenPixel(...at(u,u===.23 ? .30 : .65))));
+      const before=await sample();
+      await page.mouse.move(...at(.23,.30));await page.mouse.down();await page.mouse.move(...at(.63,.65),{steps:10});
+      await overlay.waitFor({timeout:3000});
+      const preview=await sample();
+      assert.notDeepEqual(preview[2],before[2]);
+      assert.notDeepEqual(preview[0],before[0]);
+      await page.mouse.up();await waitRevision('保存蒙版图层');await ready();
+      const saved=await sample();
+      const diff=Math.max(...preview.flat().map((value,i)=>Math.abs(value-saved.flat()[i])));
+      console.log('GPU_OVERLAP',blend,diff);
+      assert.ok(diff<=3,JSON.stringify({blend,preview,saved}));
+      assert.equal(await overlay.count(),0);
+      await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤销蒙版图层移动');await ready();
+      assert.deepEqual(await sample(),before);
+    }
+    assert.equal(drafts,0);assert.deepEqual(errors,[]);return;
+  }
+  if(process.argv.includes('--transform-feedback')){
+    const stage=editor.locator('.document-image-stage');
+    const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
+    await commands({...add('ground','底板','shape',{shape:{...shape,width:4096,height:4096,fill:'#487242'},x:.5,y:.5,scale:1}),index:0},
+      op('updateLayer',{layerId:'logo',patch:{opacity:.65}}));
+    const prepared=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postDataJSON().isolatedImageLayer==='logo'&&r.ok());
+    await page.reload();await select('logo').click();await canvas.focus();await page.keyboard.press('v');
+    await ready();await (await prepared).finished();
+    const before=await canvasDigest();
+    if(systemGPU)console.log('WebGL renderer',await page.evaluate(()=>{
+      const gl=document.createElement('canvas').getContext('webgl2');
+      if(!gl)return 'unavailable';
+      const info=gl.getExtension('WEBGL_debug_renderer_info');
+      const renderer=gl.getParameter(info?.UNMASKED_RENDERER_WEBGL??gl.RENDERER);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return renderer;
+    }));
+    page.on('console',msg=>{if(msg.type()==='error'||msg.text().includes('变换预览切回'))errors.push(msg.text());});
+    const plane=stage.locator('.document-move-plane canvas[data-preview=webgl2]');
+    const samplePoint=async(u,v)=>{
+      const rect=await canvas.boundingBox();
+      return screenPixel(rect.x+rect.width*u,rect.y+rect.height*v);
+    };
+    const closePixel=(actual,expected,tolerance=2)=>assert.ok(actual.every((a,i)=>Math.abs(a-expected[i])<=tolerance),
+      JSON.stringify({actual,expected}));
+    const originalCenter=await samplePoint(.23,.30),orange=await samplePoint(.29,.30),outside=await samplePoint(.365,.30);
+    assert.notDeepEqual(orange,outside);
+    let drafts=0;
+    page.on('request',r=>{
+      if(!r.url().endsWith('/image-live'))return;
+      const edit=r.postDataJSON().operation;
+      if(edit?.action==='layoutLayers'||edit?.patch?.warp)drafts++;
+    });
+    async function measure(name,locator,dx,dy){
+      const rect=await locator.boundingBox(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.evaluate(()=>{
+        window.sample=[];window.presented=0;
+        const gl=WebGL2RenderingContext.prototype,draw=gl.drawArrays;
+        const frames=new Set();let version=0;
+        gl.drawArrays=function(){
+          if(this.canvas.dataset.preview==='webgl2')version++;
+          return draw.apply(this,arguments);
+        };
+        const sample=()=>{
+          const start=performance.now();
+          requestAnimationFrame(()=>{
+            if(version&&document.querySelector('.document-move-plane canvas[data-preview=webgl2]')){
+              frames.add(version);window.presented=frames.size;
+            }
+            window.sample.push(performance.now()-start);
+          });
+        };
+        window.stopSample=()=>{gl.drawArrays=draw;document.removeEventListener('pointermove',sample,true);};
+        document.addEventListener('pointermove',sample,true);
+      });
+      await page.mouse.move(x+dx,y+dy,{steps:12});
+      await page.mouse.up();
+      const times=await page.evaluate(async()=>{
+        window.stopSample();await new Promise(requestAnimationFrame);
+        return window.sample.sort((a,b)=>a-b);
+      });
+      const presented=await page.evaluate(()=>window.presented);
+      console.log(name,JSON.stringify({frames:times.length,presented,median:times[5],max:times.at(-1),drafts}));
+      if(!softwareTransform){
+        assert.equal(presented,12);
+        assert.equal(drafts,0);
+      }
+    }
+    await editor.getByRole('button',{name:'联合变换',exact:true}).click();
+    const controls=editor.locator('.document-layout-options');
+    await controls.waitFor();
+    await measure('SCALE',stage.locator('[data-layout-handle=se]'),40,24);
+    if(!softwareTransform){
+      closePixel(await samplePoint(.23,.30),originalCenter);
+      closePixel(await samplePoint(.35,.30),orange);
+    }
+    await measure('ROTATE',stage.locator('[data-layout-handle=rotate]'),60,20);
+    if(!softwareTransform){
+      closePixel(await samplePoint(.23,.30),originalCenter);
+      closePixel(await samplePoint(.23,.415),orange);
+    }
+    await page.keyboard.press('Escape');
+    await ready();
+    assert.deepEqual(await canvasDigest(),before,'cancel must restore the complete 4K background');
+    await editor.getByRole('button',{name:'图层变形',exact:true}).click();
+    const start=editor.getByRole('button',{name:'编辑变形',exact:true});
+    if(await start.isVisible())await start.click();
+    await measure('WARP',stage.locator('[data-warp-handle="1"]'),48,16);
+    if(!softwareTransform){
+      const area=await canvas.boundingBox();
+      const dx=48/area.width;
+      const moved=await samplePoint(.23+dx/2,.30);
+      closePixel(moved,originalCenter);
+      await editor.getByRole('button',{name:'应用变形',exact:true}).click();
+      await waitRevision('应用局部变形');await ready();
+      closePixel(await samplePoint(.23+dx/2,.30),moved);
+      assert.ok(layer('logo').warp);
+      assert.equal(await plane.count(),0);
+      await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤销局部变形');await ready();
+    }else{
+      assert.ok(drafts>0);assert.equal(await plane.count(),0);
+      await page.keyboard.press('Escape');await ready();
+    }
+    assert.deepEqual(await canvasDigest(),before);
+    if(!softwareTransform){
+      // Force context loss mid-gesture. The outstanding draft must fall back
+      // to the native compositor and Escape must still recover every byte.
+      if(await start.isVisible())await start.click();
+      const options=editor.locator('.document-warp-options');
+      await options.getByRole('button',{name:'变形方式',exact:true}).click();
+      await page.getByRole('option',{name:'平滑网格变形',exact:true}).click();
+      await measure('SMOOTH',stage.locator('[data-warp-handle="4"]'),14,10);
+      const response=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postDataJSON().operation?.patch?.warp&&r.ok());
+      await plane.evaluate(c=>c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+      await (await response).finished();
+      await plane.waitFor({state:'detached'});
+      await page.keyboard.press('Escape');await ready();
+      assert.deepEqual(await canvasDigest(),before);
+      console.log('PASS WebGL context loss, native fallback and 4K cancel');
+    }
+    assert.deepEqual(errors,[]);return;
   }
   if(pixelMove){
     const stage=editor.locator('.document-image-stage');
@@ -291,10 +513,17 @@ image.save(sys.stdout.buffer,format='PNG')
     }finally{unblockSave();}
     doc=await until(async()=>{const current=await api(route);return current.revision===revision+2&&current;},'两次拖动分别写入历史');
     await ready();assert.deepEqual(await displayed(.62,.30),ink);
+    const movedPixels=await canvasDigest();
+    await page.reload();await ready();
+    assert.deepEqual(await canvasDigest(),movedPixels,'pixel move matches every byte after reload');
     await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤销第二次移动');await ready();
     assert.deepEqual(await displayed(.45,.30),ink);
     await page.keyboard.press(modifier+'+z');await waitRevision('撤销第一次移动');await ready();
     assert.deepEqual(await displayed(.25,.30),ink);
+    // A white linked mask forces the compositor path even when the destination
+    // is clear. Hold that actual frame to exercise re-grab and deselection.
+    await commands(op('createMask',{layerId:'drawing',rect:[0,0,1,1],reveal:true}));
+    await ready();
     const nextRevision=doc.revision+1;
     let releaseFrame;
     const pendingFrame=new Promise(r=>{releaseFrame=r;});
@@ -329,6 +558,8 @@ image.save(sys.stdout.buffer,format='PNG')
     await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('取消选择后撤销移动');await ready();
     assert.deepEqual(await displayed(.25,.30),ink);
     assert.notDeepEqual(await displayed(.45,.30),ink,'撤销后不能残留拖动图案');
+    await commands(op('removeMask',{layerId:'drawing'}));
+    await ready();
     if(stackedPixels){
       await select('drawing').click();
       let releaseWrite;
@@ -430,16 +661,20 @@ image.save(sys.stdout.buffer,format='PNG')
     async function selectPairWithForeground(id,strip=false){
       await page.reload();await select('logo').click();
       await editor.getByRole('button',{name:'移动图层',exact:true}).click();await ready();
-      // Reload may briefly restore the old pair. Only accept a request made
-      // after selecting the pair that will actually be dragged.
+      // The single logo also prepares the foreground and cancels that read
+      // on Shift-click. Wait for the pair's backdrop before accepting its ink.
+      let preparingPair=false;
       const requested=page.waitForRequest(request=>{
         if(!request.url().endsWith('/image-live'))return false;
         const payload=request.postDataJSON();
-        return payload.revision===doc.revision&&payload.isolatedImageLayer===id&&payload.window&&(!strip||payload.window.length===4);
+        if(payload.revision!==doc.revision)return false;
+        if(payload.moveTiles?.parts.some(part=>part.id===text.layerId)||
+           payload.movePlane?.ids.includes(text.layerId)||payload.operation?.layerId===text.layerId)preparingPair=true;
+        return preparingPair&&payload.isolatedImageLayer===id&&payload.window&&(!strip||payload.window.length===4);
       });
       await select(text.layerId).click({modifiers:[modifier]});
       const response=await (await requested).response();
-      assert.ok(response?.ok());await response.finished();return response;
+      assert.ok(response?.ok());assert.equal(await response.finished(),null);return response;
     }
     await selectPairWithForeground('front-swatch');
     const rect=await canvas.boundingBox();
@@ -622,6 +857,15 @@ image.save(sys.stdout.buffer,format='PNG')
     await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();
     await ready();
     await select('logo').click();
+    const samples=[],settle=[];
+    let savedDigest;
+    const savedWindows=[];
+    const trackSaved=request=>{
+      if(!request.url().endsWith('/image-live'))return;
+      const body=request.postDataJSON();
+      if(body.documentId==='layout'&&body.operation===null&&(body.windowOnly||body.resolution===4096))
+        savedWindows.push(body);
+    };
     for(let n=0;n<4;n++){
       const rect=await canvas.boundingBox();
       const at=(u,v)=>[rect.x+u*rect.width,rect.y+v*rect.height];
@@ -678,10 +922,15 @@ image.save(sys.stdout.buffer,format='PNG')
           },{capture:true,once:true});
         });
       },doc.revision+1);
-      const released=performance.now();await page.mouse.up();
+      page.on('request',trackSaved);
+      await page.mouse.up();
       await waitRevision('移动标志');await ready();
+      page.off('request',trackSaved);
+      assert.equal(savedWindows.length,0,'a clear destination reuses the prepared bitmap');
+      if(n===3)savedDigest=await canvasDigest();
       assert.equal(await stage.locator('.document-move-plane').count(),0);
-      console.log('MOVE',n,JSON.stringify({motion,ready:performance.now()-released,canvasReady:await page.evaluate(()=>window.moveReady)}));
+      samples.push(...motion.map(sample=>sample.observed));
+      settle.push(await page.evaluate(()=>window.moveReady));
       assert.ok(Math.abs(layer('logo').x-.42)<.005);
       const colors=await sampleArtwork([[.42,.35],[.23,.30]]);
       assert.deepEqual(colors,[[41,93,252,255],[0,0,0,0]]);
@@ -690,8 +939,41 @@ image.save(sys.stdout.buffer,format='PNG')
     }
     await canvas.focus();await page.keyboard.press(modifier+'+Shift+z');await waitRevision('重做移动');await ready();
     await page.reload();await ready();
+    assert.deepEqual(await canvasDigest(),savedDigest,'translated bitmap matches the full 4K compositor after reload');
     const center=await canvas.evaluate(c=>[...c.getContext('2d').getImageData(Math.floor(.42*c.width),Math.floor(.35*c.height),1,1).data]);
     assert.deepEqual(center,[41,93,252,255]);
+    function summarize(values){
+      const sorted=[...values].sort((a,b)=>a-b);
+      const percentile=p=>Number(sorted[Math.ceil(p*sorted.length)-1].toFixed(2));
+      return {count:values.length,median:percentile(.5),p95:percentile(.95),max:percentile(1)};
+    }
+    console.log('MOVE_4K',JSON.stringify({browser:browser.version(),renderer:systemGPU?'System':'SwiftShader',unit:'ms',
+      pointerToPixel:summarize(samples),releaseToFullResolution:summarize(settle)}));
+    // Re-grab a placed image before the first write has even reached the server.
+    await select('logo').click();
+    const startRevision=doc.revision;
+    let resume;
+    const hold=new Promise(resolve=>{resume=resolve;});
+    await page.route('**/paint/commands',async route=>{await hold;await route.continue();},{times:1});
+    const rect=await canvas.boundingBox();
+    const at=(u,v)=>[rect.x+u*rect.width,rect.y+v*rect.height];
+    try{
+      await page.mouse.move(...at(.42,.35));await page.mouse.down();await page.mouse.move(...at(.31,.30));
+      await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.up()]);
+      await page.mouse.down();await page.mouse.move(...at(.21,.30));
+      const ink=await screenPixel(...at(.21,.30));
+      assert.ok(ink[2]>160&&ink[0]<110,'a placed image must move during the pending save: '+ink);
+      await page.mouse.up();
+    }finally{resume();}
+    doc=await until(async()=>{const current=await api(route);return current.revision===startRevision+2&&current;},'连续移动置入图片');
+    await ready();
+    assert.ok(Math.abs(layer('logo').x-.21)<.005);
+    for(const x of [.31,.42]){
+      await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('逐步撤销置入图移动');await ready();
+      assert.ok(Math.abs(layer('logo').x-x)<.005);
+    }
+    assert.deepEqual(await canvasDigest(),savedDigest);
+    console.log('PASS placed image re-grab during pending save, independent undo and 4K pixel equality');
     if(process.argv.includes('--check-move-blend')){
       await commands({...add('backdrop','有色底板','shape',{shape:{...shape,width:4096,height:4096,fill:'#487242'},x:.5,y:.5,scale:1}),index:0},
         op('updateLayer',{layerId:'logo',patch:{opacity:.5}}));
@@ -704,7 +986,7 @@ image.save(sys.stdout.buffer,format='PNG')
       const pixel=(u,v)=>canvas.evaluate((c,[u,v])=>{
         const base=c.getBoundingClientRect(),x=base.left+u*base.width,y=base.top+v*base.height;
         const tile=c.parentNode.querySelector('.document-move-plane canvas'),box=tile?.getBoundingClientRect();
-        if(box&&x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom)
+        if(box&&tile.dataset.preview!=='webgl2'&&x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom)
           return [...tile.getContext('2d').getImageData(Math.floor((x-box.left)*tile.width/box.width),Math.floor((y-box.top)*tile.height/box.height),1,1).data];
         return [...c.getContext('2d').getImageData(Math.floor(u*c.width),Math.floor(v*c.height),1,1).data];
       },[u,v]);
@@ -712,7 +994,9 @@ image.save(sys.stdout.buffer,format='PNG')
       assert.notDeepEqual(start,background);
       await page.mouse.move(...at(.42,.35));await page.mouse.down();await page.mouse.move(...at(.27,.35));
       assert.equal(await stage.locator('.document-move-plane canvas').count(),1,'opaque composite is presented in a bounded surface');
-      assert.deepEqual(await pixel(.27,.35),start);
+      const accelerated=await stage.locator('.document-move-plane canvas[data-preview=webgl2]').count();
+      assert.equal(accelerated,softwareTransform?0:1);
+      if(!accelerated)assert.deepEqual(await pixel(.27,.35),start);
       const shown=await screenPixel(...at(.27,.35));
       assert.ok(shown.every((value,i)=>Math.abs(value-start[i])<=1),'on-screen blend matches the reference pixel');
       assert.deepEqual(await pixel(.42,.35),background);

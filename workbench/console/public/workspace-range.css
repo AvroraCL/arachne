@@ -1,13 +1,13 @@
 /* Compact numeric bars shared by tools, dialogs and viewport panels. */
 span.workspace-range-field{
-  --range-fill:0%;--range-ink:#575757;--range-track:#393939;
+  --range-fill:0%;--range-ink:#575757;--range-track:var(--chrome-button,#383838);
   position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
   flex:1 1 0%;width:100%;min-width:0;height:var(--paint-control-height,26px);min-height:var(--paint-control-height,26px);overflow:hidden;
-  border:1px solid #282828;border-radius:3px;color:#dedede;
+  border:1px solid transparent;border-radius:var(--chrome-radius,4px);color:var(--chrome-text,#dedede);
   background:linear-gradient(to right,var(--range-ink) 0 var(--range-fill),var(--range-track) var(--range-fill) 100%);
   vertical-align:middle;cursor:ew-resize;
 }
-span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#656565;--range-track:#454545;border-color:#4e4e4e;color:#f2f2f2}
+span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#656565;--range-track:var(--chrome-hover,#454545);border-color:transparent;color:#f2f2f2}
 span.workspace-range-field:has(>input:active:not(:disabled)){--range-ink:#4772b3;border-color:#6b9be0;color:#fff}
 span.workspace-range-field:has(>input:focus-visible){outline:1px solid var(--paint-focus,#8a8a8a);outline-offset:-1px}
 span.workspace-range-field:has(>input:disabled){opacity:.35;cursor:default}

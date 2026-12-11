@@ -69,6 +69,14 @@ copy_files:
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  WriteRegStr HKCU "Software\Classes\Arachne.Project" "" "Arachne 工程文件"
+  WriteRegStr HKCU "Software\Classes\Arachne.Project\DefaultIcon" "" '"$INSTDIR\resources\app\arcd-document.ico",0'
+  WriteRegStr HKCU "Software\Classes\Arachne.Project\shell\open\command" "" '"$INSTDIR\Arachne.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\.arcd\OpenWithProgids" "Arachne.Project" ""
+  ReadRegStr $0 HKCU "Software\Classes\.arcd" ""
+  StrCmp $0 "" 0 +2
+  WriteRegStr HKCU "Software\Classes\.arcd" "" "Arachne.Project"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Section "Uninstall"
@@ -109,5 +117,16 @@ remove_files:
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
   RMDir "$SMPROGRAMS\${PRODUCT_NAME}"
+  ReadRegStr $0 HKCU "Software\Classes\Arachne.Project\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\Arachne.exe" "%1"'
+    DeleteRegKey HKCU "Software\Classes\Arachne.Project"
+    DeleteRegValue HKCU "Software\Classes\.arcd\OpenWithProgids" "Arachne.Project"
+    DeleteRegKey /ifempty HKCU "Software\Classes\.arcd\OpenWithProgids"
+    ReadRegStr $0 HKCU "Software\Classes\.arcd" ""
+    StrCmp $0 "Arachne.Project" 0 +2
+    DeleteRegValue HKCU "Software\Classes\.arcd" ""
+    DeleteRegKey /ifempty HKCU "Software\Classes\.arcd"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${EndIf}
   DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd

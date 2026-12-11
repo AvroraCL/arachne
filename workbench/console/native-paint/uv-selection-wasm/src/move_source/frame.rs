@@ -98,14 +98,24 @@ impl Planner {
     }
 
     pub(crate) fn frame(&self, offset: [f64; 2], [x, y, w, h]: Rect) -> Option<Vec<PartFrame<'_>>> {
-        let offset = offset.map(pixels);
+        self.plan([x, y, w, h], offset.map(pixels), None)
+    }
+
+    pub(crate) fn transformed(&self, viewport: Rect, bounds: Rect) -> Option<Vec<PartFrame<'_>>> {
+        if self.parts.len() != 1 || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+            return None;
+        }
+        self.plan(viewport, [0, 0], Some(bounds))
+    }
+
+    fn plan(&self, [x, y, w, h]: Rect, offset: [i32; 2], bounds: Option<Rect>) -> Option<Vec<PartFrame<'_>>> {
         let origin = [x, y];
         let mut frames = Vec::with_capacity(self.parts.len());
         for (index, part) in self.parts.iter().enumerate() {
             let Some(painted) = part.painted else {
                 continue;
             };
-            let destination = translate(painted, offset);
+            let destination = bounds.unwrap_or_else(|| translate(painted, offset));
             let mut front = Vec::new();
             let mut overlay = false;
             for layer in &part.front {

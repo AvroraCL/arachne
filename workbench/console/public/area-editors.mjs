@@ -1060,7 +1060,10 @@ export function registerAreaEditors(registry,bridge){
       setTool:value=>activateTool(value,false),setOperation:value=>{boxOperation=value;syncToolUI();onChange();},navigate
     });
     // Mesh transforms and scene-element controls share one N-panel and its layout.
-    let panel,meshPanel,sidebarEvents,sidebarState={...state};
+    // Only retain N-panel settings across panel swaps. Replaying the entire
+    // initial viewport state here would overwrite fresh display and tool choices.
+    const sidebarState=Object.fromEntries(Object.entries(state).filter(([key])=>key.startsWith('sidebar')||key==='rotationOrder'));
+    let panel,meshPanel,sidebarEvents;
     function syncSidebar(){
       const mesh=inModeling()&&!project.sceneElement;
       if(!panel||mesh!==meshPanel){

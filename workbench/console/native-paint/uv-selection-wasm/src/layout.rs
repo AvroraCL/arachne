@@ -313,7 +313,7 @@ pub unsafe extern "C" fn update_image_layout_gesture(
     nearby_count: usize,
 ) {
     gesture.snapped = [f64::NAN; 2];
-    if mode == 0 {
+    if mode == 0 || mode == 3 {
         let [dx, dy] = std::array::from_fn(|i| gesture.pointer[i] - gesture.start[i]);
         let axis = usize::from(dx.abs() <= dy.abs());
         for (i, delta) in [dx, dy].into_iter().enumerate() {
@@ -339,6 +339,15 @@ pub unsafe extern "C" fn update_image_layout_gesture(
                 if !guide.is_nan() {
                     gesture.snapped[i] = guide;
                     gesture.offset[i] += delta;
+                }
+            }
+        }
+        // Direct bitmap drags use the same integer displacement as the
+        // preview surface. A snapped guide keeps its exact coordinate.
+        if mode == 3 {
+            for (axis, delta) in gesture.offset.iter_mut().enumerate() {
+                if gesture.snapped[axis].is_nan() {
+                    *delta = (*delta * GRID + 0.5).floor() / GRID;
                 }
             }
         }

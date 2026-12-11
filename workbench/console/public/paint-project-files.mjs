@@ -18,9 +18,9 @@ async function checkGlb(file){
 }
 
 async function checkArchive(file){
-  if(file.size>1024*MiB)throw Error('涂装 ZIP 不能超过 1 GiB');
+  if(file.size>1024*MiB)throw Error('工程文件不能超过 1 GiB');
   if(file.size<22||new DataView(await file.slice(0,4).arrayBuffer()).getUint32(0,true)!==0x04034b50)
-    throw Error('请选择有效的涂装 ZIP');
+    throw Error('请选择有效的工程文件');
 }
 
 const modelExtension=/\.(glb|gltf|obj|svg)$/i;
@@ -310,12 +310,12 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
     label:byId('paint-import-label'),size:byId('paint-import-size'),choose:byId('choose-paint-import'),
     close:byId('paint-import-close'),submit:byId('paint-import-submit'),error:byId('paint-import-error'),
     async check(files){
-      if(files.length!==1)throw Error('一次请选择一个涂装 ZIP');
+      if(files.length!==1)throw Error('一次请选择一个工程文件');
       const [file]=files;
       await checkArchive(file);
       return {file,size:file.size};
     },
-    defaultLabel:'拖入涂装 ZIP',defaultHint:'工程副本或交付包',commit:(archive,error)=>restore(archive.file,error)
+    defaultLabel:'拖入 .arcd 或 .zip 文件',defaultHint:'工程副本或交付包',commit:(archive,error)=>restore(archive.file,error)
   });
 
   function show(which,files,format){
@@ -350,10 +350,10 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
   byId('open-paint-import').onclick=()=>show('zip');
   const welcome=byId('empty'),error=byId('welcome-error'),workspace=byId('workspace');
   const importType=files=>files.some(file=>modelExtension.test(file.name))?'model':
-    files.some(file=>/\.zip$/i.test(file.name))?'zip':'';
+    files.some(file=>/\.(arcd|zip)$/i.test(file.name))?'zip':'';
   acceptFileDrop(welcome,canOpen,files=>{
     const type=importType(files);
-    if(!type){error.textContent='请拖入 GLB、glTF、OBJ、SVG 轮廓或涂装 ZIP';return;}
+    if(!type){error.textContent='请拖入 GLB、glTF、OBJ、SVG 轮廓或工程文件（.arcd、.zip）';return;}
     error.textContent='';show(type,files);
   });
   workspace.addEventListener('dragover',event=>{

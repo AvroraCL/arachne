@@ -1,3 +1,4 @@
+import {createInlineBlendSelect,createInlineOpacityScrub,layerMixControls} from './material-layer-controls.mjs';
 import {imageColorSpaces} from './image-color-spaces.mjs';
 import {fillPngSpaceSelect} from './render-limits.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './model-compatibility.mjs';
@@ -144,7 +145,7 @@ function syncBusyControls(){
   libraryUI?.sync();shaderEditor?.sync();historyPanel?.sync();areaSystem?.busyChanged();taskMonitor?.sync();
   for(const form of document.querySelectorAll('form[data-material-properties]'))syncPropertySaving(form);
   $('open-settings').disabled=busy;
-  for(const input of $('layers').querySelectorAll('.layer-inline-opacity input[type=range]'))input.disabled=busy||input.hasAttribute('data-layer-locked');
+  for(const input of $('layers').querySelectorAll('.layer-inline-opacity input[type=range],.layer-inline-blend select'))input.disabled=busy||input.hasAttribute('data-layer-locked');
   for(const control of $('empty').querySelectorAll('button'))control.disabled=busy;
   for(const control of [...areaButtons,$('upload'),$('open-image-file')])control.disabled=busy||!doc;
   for(const control of addLayerControls)control.disabled=busy||!canAddLayer();
@@ -1876,45 +1877,6 @@ function renderLayers(){
   syncLayerSelection();
   replacementFocus?.focus({preventScroll:true});
 }
-function createInlineBlendSelect({value,choices,title,ariaLabel,disabled,onChange}){
-  const select=element('select');
-  select.className='layer-inline-blend';
-  select.setAttribute('aria-label',ariaLabel);
-  select.title=title;
-  for(const [key,label] of choices)select.append(new Option(label,key));
-  select.value=value;
-  select.disabled=disabled;
-  const stop=event=>event.stopPropagation();
-  select.addEventListener('pointerdown',stop);
-  select.addEventListener('click',stop);
-  select.addEventListener('dblclick',stop);
-  select.onchange=event=>{
-    event.stopPropagation();
-    if(!disabled&&!busy)void onChange(select.value);
-  };
-  select.addEventListener('wheel',event=>{
-    if(disabled||busy||document.activeElement!==select)return;
-    event.preventDefault();event.stopPropagation();
-    const next=Math.max(0,Math.min(select.options.length-1,select.selectedIndex+(event.deltaY>0?1:-1)));
-    if(next!==select.selectedIndex){select.selectedIndex=next;void onChange(select.value);}
-  },{passive:false});
-  return select;
-}
-function createInlineOpacityScrub({value,title,ariaLabel,disabled,onDraft,onCommit}){
-  const control=element('span'),input=element('input');
-  control.className='workspace-range-field layer-inline-opacity';
-  input.type='range';input.min='0';input.max='100';input.step='1';
-  input.value=String(Math.round((value??1)*100));input.toggleAttribute('data-layer-locked',disabled);input.disabled=disabled||busy;
-  input.title=title;input.setAttribute('aria-label',ariaLabel);
-  input.oninput=()=>{if(!busy)onDraft?.(input.valueAsNumber/100);};
-  input.onchange=()=>{
-    onDraft?.(null);
-    if(!busy)void onCommit(input.valueAsNumber/100);
-  };
-  input.addEventListener('workspace-range-cancel',()=>onDraft?.(null));
-  control.append(input);
-  return control;
-}
 function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,index){
   const effectId=effect.id||'legacy-'+index;
   const label=maskEffectLabels[effect.kind]||effect.kind;
@@ -1942,6 +1904,7 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
   select.append(icon,name);
   const replaceEffect=patch=>({maskEffects:(l.maskEffects||[]).map((item,i)=>i===index?{...item,...patch}:item)});
   const blendControl=createInlineBlendSelect({
+    isBusy:()=>busy,
     value:mode,
     choices:maskEffectBlends,
     title:label+'混合模式',
@@ -1950,6 +1913,7 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
     onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:replaceEffect({blend})}]),null,{lightweight:true})
   });
   const opacityControl=createInlineOpacityScrub({
+    isBusy:()=>busy,
     value:effect.opacity??1,
     title:label+'强度',
     ariaLabel:label+'强度',
@@ -1986,7 +1950,7 @@ function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,ind
     };
     sub.draggable=true;
     sub.ondragstart=event=>{
-      if(busy||event.target.closest('select,input,.layer-inline-opacity')||!event.dataTransfer){event.preventDefault();return;}
+      if(busy||event.target.closest('select,input,.layer-inline-opacity,.layer-inline-blend')||!event.dataTransfer){event.preventDefault();return;}
       event.stopPropagation();
       draggedStackEffect={layerId:l.id,index};
       sub.dataset.effectDragging='';
@@ -2140,35 +2104,11 @@ function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filter
       ?(l.channels?.[channel]?names[channel]+' · '+Math.round((l.channelOpacity?.[channel]??1)*100)+'%':names[channel]+' · 未启用')
       :'双击名称重命名 · 右键更多操作 · 拖动排序';
 
-    const blendChannel=channel||'color';
-    let blendControl;
-    if(folder){
-      blendControl=element('span','穿透');
-      blendControl.className='layer-inline-blend-spacer';
-      blendControl.title='文件夹穿透混合';
-    }else{
-      const modeKey=layerChannelBlend(l,blendChannel);
-      blendControl=createInlineBlendSelect({
-        value:modeKey,
-        choices:channelBlendChoices(blendChannel),
-        title:channelSpecs[blendChannel].name+'混合模式'+(channelInactive?' · 未启用':''),
-        ariaLabel:l.name+' · '+channelSpecs[blendChannel].name+'混合模式',
-        disabled:!!owner||channelInactive,
-        onChange:blend=>run(()=>command([{op:'update',id:l.id,patch:channel&&channel!=='color'?{channelBlend:{...l.channelBlend,[channel]:blend}}:{blend}}]),null,{lightweight:true})
-      });
-    }
-
-    const opacityValue=channel&&!folder?(l.channelOpacity?.[channel]??1):(l.opacity??1);
-    const opacityPatch=opacity=>channel&&!folder?{channelOpacity:{...l.channelOpacity,[channel]:opacity}}:{opacity};
-    const opacityControl=createInlineOpacityScrub({
-      value:opacityValue,
-      title:(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度')+(channelInactive?' · 未启用':''),
-      ariaLabel:l.name+' · '+(channel&&!folder?channelSpecs[channel].name+'不透明度':'不透明度'),
-      disabled:!!owner||channelInactive,
-      onDraft:opacity=>updatePaintDraft(opacity===null?null:{op:'update',id:l.id,patch:opacityPatch(opacity)}),
-      onCommit:opacity=>run(()=>command([{op:'update',id:l.id,patch:opacityPatch(opacity)}]),null,{lightweight:true})
+    const [blendControl,opacityControl]=layerMixControls(l,channel,{
+      locked:!!owner,isBusy:()=>busy,
+      preview:patch=>updatePaintDraft(patch&&{op:'update',id:l.id,patch}),
+      commit:patch=>run(()=>command([{op:'update',id:l.id,patch}]),null,{lightweight:true})
     });
-
     const visibility=localButton('',event=>{
       if(event.altKey){toggleLayerIsolation(l);return;}
       clearLayerIsolation();
@@ -2519,27 +2459,28 @@ function renderSamplingProgress(job){
 function renderPaintBackups(){
   const backups=jobs.filter(job=>job.type==='paint-backup');
   const active=backups.find(job=>['queued','running'].includes(job.status));
-  const latest=backups.find(job=>job.status==='completed'&&job.archiveUrl);
+  const pending=backups.find(job=>job.id===pendingBackupId);
+  const latest=pending?.status==='completed'&&pending.archiveUrl?pending:backups.find(job=>job.status==='completed'&&job.archiveUrl);
   const start=$('create-paint-backup'),download=$('download-paint-backup'),log=$('paint-backup-log');
   start.disabled=!!active;
-  start.querySelector('span').textContent=active?'正在生成副本…':'生成工程副本';
+  start.querySelector('span').textContent=active?'正在导出…':'导出工程文件 (.arcd)';
   download.hidden=!latest;
   if(latest){
     const safeName=doc.name.replace(/[\\/:*?"<>|]+/g,'-');
     download.href=latest.archiveUrl;
-    download.download=safeName+'-r'+latest.revision+'.zip';
-    download.querySelector('span').textContent='下载工程副本 · r'+latest.revision;
+    download.download=safeName+'-r'+latest.revision+'.arcd';
+    download.querySelector('span').textContent='下载工程文件 · r'+latest.revision;
     download.title=latest.portable?'含原模型、图层和素材，可在另一台电脑恢复':'恢复时需要本机原登记模型';
   }
   const failed=backups[0]&&['failed','cancelled','interrupted'].includes(backups[0].status)?backups[0]:null;
   log.hidden=!failed;
   if(failed)log.href='/api/projects/'+doc.id+'/jobs/'+failed.id+'/files/run.log';
-  const pending=backups.find(job=>job.id===pendingBackupId);
   if(!pending||['queued','running'].includes(pending.status))return;
   pendingBackupId=null;
-  $('status').textContent=pending.status==='completed'
-    ? (pending.portable?'可移植工程副本 r':'工程副本 r')+pending.revision+' 已生成，可在文件菜单下载'
-    : pending.error||pending.stage;
+  if(pending.status==='completed'&&pending.archiveUrl){
+    download.click();
+    $('status').textContent='工程文件已生成，可在文件菜单重新下载';
+  }else $('status').textContent=pending.error||pending.stage;
 }
 function renderDelivery(j,active,last){
   const ready=current(),revision=doc.revision;
@@ -2707,13 +2648,24 @@ if(cliUndo)cliUndo.onclick=()=>{
 };
 window.addEventListener('pagehide',()=>cliEvents?.close());
 window.addEventListener('pageshow',event=>{if(event.persisted&&doc)watchCliEdits();});
-function applyDocumentUpdate(nextDoc,{checkCheckpoint=false}={}){
+function applyDocumentUpdate(nextDoc,{checkCheckpoint=false,imageLayout=false}={}){
   if(!doc||!nextDoc||nextDoc.id!==doc.id||nextDoc.revision<doc.revision)return false;
   const changed=doc.revision!==nextDoc.revision;
   if(changed){
     approvedPreviewId=null;
     snapshotTag=null;
     if(checkCheckpoint&&!checkpointSaving)void refreshSaveCheckpoint();
+    // A single image transform changes no geometry, asset list or material
+    // stack. Publish it once to image editors and any dependent live views.
+    if(imageLayout&&nextDoc.revision===doc.revision+1){
+      doc=nextDoc;
+      if(viewportReady())viewport.syncDocument(doc);
+      $('revision').textContent='修订 '+doc.revision;
+      renderProjectState();historyPanel?.sync();renderJobs();syncCliReceipt();
+      areaSystem?.syncImageLayout(doc);
+      schedulePreview(true);
+      return true;
+    }
   }
   const previousLayers=doc.paint.layers;
   doc=nextDoc;
@@ -2775,15 +2727,15 @@ async function refreshGeometry(){
   }else showGeometryStatus(geometryStatusNodes,null);
 }
 let lightRunQueue=Promise.resolve();
-async function run(action,errorOutput=null,{backgroundStroke=false,lightweight=false}={}){
+async function run(action,errorOutput=null,{backgroundStroke=false,lightweight=false,imageLayout=false}={}){
   if(lightweight){
-    const task=lightRunQueue.then(()=>runNow(action,errorOutput,{backgroundStroke:false,lightweight:true}));
+    const task=lightRunQueue.then(()=>runNow(action,errorOutput,{backgroundStroke:false,lightweight:true,imageLayout}));
     lightRunQueue=task.catch(()=>{});
     return task;
   }
   return runNow(action,errorOutput,{backgroundStroke,lightweight:false});
 }
-async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweight=false}={}){
+async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweight=false,imageLayout=false}={}){
   if(busy)return;
   if(savingImageStroke){
     if(errorOutput!==false)(errorOutput||$('status')).textContent='正在保存笔触，请稍后再试';
@@ -2791,6 +2743,7 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
   }
   if(surfaceTools.isEditing()||modelMarquee||modeler.isDragging()||uvSelection.isDragging())return false;
   if(maskEditor.isOpen()){ $('mask-status').textContent='请先保存或取消当前蒙版';return; }
+  let publishedLayout=false;
   const focusedProperties=document.activeElement?.closest('form[data-material-properties]');
   if(backgroundStroke){
     savingImageStroke=true;
@@ -2802,8 +2755,10 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
     const result=await action();
     const returnedDoc=result&&typeof result==='object'&&result.id===doc?.id&&Number.isInteger(result.revision)&&result.paint?result:null;
     if(returnedDoc){
-      applyDocumentUpdate(returnedDoc);
-      void refreshGeometry();
+      const layoutOnly=imageLayout&&returnedDoc.revision===doc.revision+1;
+      applyDocumentUpdate(returnedDoc,{imageLayout:layoutOnly});
+      publishedLayout=layoutOnly;
+      if(!layoutOnly)void refreshGeometry();
     }else{
       await refresh();
     }
@@ -2820,7 +2775,7 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
     }else if(!lightweight){
       busy=false;syncBusyControls();
     }
-    surfaceTools.render();uvSelection.sync();areaSystem?.sync();
+    if(!publishedLayout){surfaceTools.render();uvSelection.sync();areaSystem?.sync();}
     if(!lightweight&&document.activeElement===document.body&&focusedProperties?.getClientRects().length)focusedProperties.focus({preventScroll:true});
   }
 }
@@ -3006,7 +2961,7 @@ setupProjectFiles({canOpen:canOpenProjectDialog,notice:message=>$('status').text
 $('create-paint-backup').onclick=()=>run(async()=>{
   const job=await post('backup',{requestId:crypto.randomUUID()});
   pendingBackupId=job.id;
-  $('status').textContent='正在生成工程副本…';
+  $('status').textContent='正在导出工程文件…';
 });
 stackBlank.onclick=()=>{setSelection();render();areaSystem?.materialSelectionChanged();};
 $('exit-mask-inspection').onclick=clearMaterialInspection;
@@ -4410,6 +4365,7 @@ setInterval(()=>{
 },1000);
 Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({window,document,imageCommand:(action,focused)=>areaSystem?.imageCommand(action,focused),
   editorCommand:(action,focused)=>areaSystem?.editorCommand(action,focused),
+  openImportedProject:id=>canOpenProjectDialog()&&run(()=>load(id)),
   save:()=>void saveWorkbench(),flush:async()=>{
   if(areaSystem?.areas.save()===false)return false;
   if(desktopWorkspace)return desktopWorkspace.flush();

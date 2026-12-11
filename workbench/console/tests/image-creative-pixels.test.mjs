@@ -74,8 +74,14 @@ with tempfile.TemporaryDirectory() as tmp:
                   for offset,sampling in [([.0142,-.008],'linear'),([-.006,.012],'nearest')]]
     mask=dict(uv=True,radius=.008,hardness=.35,opacity=.8,flow=.5,spacing=.2,
               stamps=[[.48,.45],[.49,.49],[.502,.515]],value=0)
-    document=dict(colorSpace='srgb',layers=[layer('ink','pixel',strokes=strokes)])
+    # Keep both authored edits in the native request. The reference samples once
+    # at their net displacement because adjacent whole-layer moves compose.
+    combined=dict(transformUV=dict(rect=[0,0,1,1],offset=[.0142-.006,-.008+.012],
+                                   scale=[1,1],angle=0,interpolation='linear'))
+    reference=strokes[:3]+[combined]+strokes[5:]
+    document=dict(colorSpace='srgb',layers=[layer('ink','pixel',strokes=reference)])
     document['layers'][0].update(maskEnabled=True,maskStrokes=[mask],maskFeather=5.5)
+    authored=dict(document,layers=[dict(document['layers'][0],strokes=strokes)])
     start=time.perf_counter()
     full=composite_document(document,assets,4096)
     full_ms=(time.perf_counter()-start)*1000
@@ -91,7 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert np.array_equal(exact_stroke_window(document,assets,box,'ink'),mask_full[y:y+size,x:x+size])
     del mask_full
     if Path(sys.argv[1]).is_file():
-        config=dict(imageDocumentId='work',paint=dict(imageDocuments={'work':document}),assets=assets,
+        config=dict(imageDocumentId='work',paint=dict(imageDocuments={'work':authored}),assets=assets,
                     liveResolution=1024,imageWindow=box)
         def render(request):
             return subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(request).encode())

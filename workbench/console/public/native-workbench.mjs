@@ -9,7 +9,7 @@ const commands={newProject:'new',openImageFile:'open-image-file',openProject:'op
 const textTarget='textarea,[contenteditable]:not([contenteditable="false"]),input:is(:not([type]),[type=text],[type=search],[type=url],[type=email],[type=tel],[type=password],[type=number])';
 const clipboardActions=new Set(['cut','copy','paste','selectAll']);
 
-export function createNativeWorkbench({window,document,status,flush,imageCommand,editorCommand,save}){
+export function createNativeWorkbench({window,document,status,flush,imageCommand,editorCommand,save,openImportedProject}){
   const composing=trackTextComposition(document);
   function command(name,{nativeEdit=false}={}){
     if(composing())return false;
@@ -66,7 +66,7 @@ export function createNativeWorkbench({window,document,status,flush,imageCommand
     if(await flush?.()===false)return {state:'unsaved'};
     return status();
   }
-  return Object.freeze({command,status,prepareToClose,prepareToCloseAsync});
+  return Object.freeze({command,status,prepareToClose,prepareToCloseAsync,openImportedProject});
 }
 
 export function notifyNativeProject(window,project){

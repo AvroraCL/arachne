@@ -1302,6 +1302,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub extern "C" fn plan_transform_frame(
+        planner: &super::move_source::frame::Planner,
+        boxes: &[[f64; 4]; 2],
+    ) -> u64 {
+        let [viewport, bounds] = boxes.map(|rect| rect.map(|v| v as i32));
+        planner.transformed(viewport, bounds).map_or(0, |frames| reply(&frames))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_preview_request(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::preview_request::process(bytes))

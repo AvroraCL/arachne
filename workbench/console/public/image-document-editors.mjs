@@ -574,7 +574,7 @@ export function createDocumentEditor(ctx,bridge){
   }
   function settleMove(run){
     if(!matchesMoveRun(run)||run!==moveRun||run.dragging||run.confirmed!==run.steps)return;
-    if(!live.finishMove(run.saved,run.revision,run.steps)){
+    if(!live.finishMove(run.saved,run.revision,run.steps,run.offset)){
       moveRun=null;live.update(null);
     }
   }
@@ -598,7 +598,7 @@ export function createDocumentEditor(ctx,bridge){
     let run=matchesMoveRun(moveRun)?moveRun:null;
     const transform=operation.transforms?.[0];
     const saved=run?.saved??live.moveSaveWindow(operation);
-    if(!saved?.local||(saved.state.moveSource.ids.size<2&&!saved.pixelBounds)||operation.transforms?.length!==1||
+    if(!saved?.local||operation.transforms?.length!==1||
        !isMoveSelection(saved.state.moveSource,transform)){
       if(!run)return submitEdit(operation,origin);
       return run.tail.then(ok=>{
@@ -643,7 +643,8 @@ export function createDocumentEditor(ctx,bridge){
       }
     })();
     pendingImageEdit=run.tail=task;
-    sync();
+    syncImageActions(currentDocument(project),project.imageContext,currentLayer(project));
+    moveTool.layout();
     return task.finally(()=>{
       if(pendingImageEdit===task)pendingImageEdit=null;
       if(!disposed)sync();
@@ -677,7 +678,7 @@ export function createDocumentEditor(ctx,bridge){
   stage.addEventListener('pointerdown',event=>{
     if(event.button===0&&event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event));
   },{capture:true,signal:life.signal});
-  let moveSelection;
+  let moveSelection,freeTransform=false;
   function selectedMoveSource(image,ids,doc){
     const key=ids.join(',');
     if(moveSelection?.image!==image||moveSelection.key!==key||moveSelection.revision!==doc.revision){
@@ -700,7 +701,8 @@ export function createDocumentEditor(ctx,bridge){
         visiblePixels=canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect());
       return {id:doc.id,revision:doc.revision,documentId:c.documentId,inspectMask:c.inspectMask?c.layerId:null,channel:'color',
         colorSpace:imageCompositionSpace(image),gamutWarning:gamutWarning&&canWarnGamut(),imageGeometry:imageViewGeometry(image),
-        moveSource:prefs.autoDetail&&mode==='move'&&c.layerId&&!c.inspectMask&&c.target!=='mask'&&selectedMoveSource(image,c.layerIds?.length?c.layerIds:[c.layerId],doc),
+        displayScale:fitScale()*zoom,warpMode:mode==='warp',
+        moveSource:prefs.autoDetail&&(mode==='move'||mode==='warp'||freeTransform)&&c.layerId&&!c.inspectMask&&c.target!=='mask'&&selectedMoveSource(image,c.layerIds?.length?c.layerIds:[c.layerId],doc),
         nativeCanvas:prefs.autoDetail,patchLayer:localEdits?selected?.id:null,maskEnabled:selected?.maskEnabled,
         imageDocument:image,opacityLayer:selected?.id,savedBounds:patchable&&!c.inspectMask?previous=>savedLayerDamage(previous,image,doc.paint.assets):undefined,
         draftBounds:patchable?op=>layoutDamage(image.layers,doc.paint.assets,op):undefined,
@@ -1071,7 +1073,15 @@ export function createDocumentEditor(ctx,bridge){
         canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable};
     },
     onSelectionDisplay:()=>{if(coverageToggle.getAttribute('aria-pressed')==='true')edgeTool?.sync();},
-    activate:()=>{setMode('select');return true;},onTransformState:syncToolName,selectionMode:state.selectionMode,selectionFeather:state.selectionFeather,onMode:ctx.onChange,onError:ctx.error,
+    activate:()=>{setMode('select');return true;},
+    onTransformState:(active,boundary)=>{
+      syncToolName(active,boundary);
+      const enabled=active&&!boundary;
+      if(enabled!==freeTransform){
+        freeTransform=enabled;
+        live.refresh();
+      }
+    },selectionMode:state.selectionMode,selectionFeather:state.selectionFeather,onMode:ctx.onChange,onError:ctx.error,
     wandOptions:{host:wandOptions,read:readWand,rangeHost:rangeOptions,readRange,refine:refineMenu},
     requestSelection:async(request,origin,signal)=>{
       const response=await fetch('/api/projects/'+origin.projectId+'/paint/image-select',{method:'POST',signal,
@@ -1224,7 +1234,7 @@ export function createDocumentEditor(ctx,bridge){
     moveButton.setAttribute('aria-pressed',String(next==='move'));
     moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · 单击画布选层 · Shift 加选';
     moveTool?.setActive(next==='move');
-    if(previous!==next&&(previous==='move'||next==='move')&&!pendingMoveWindow)live.refresh();
+    if(previous!==next&&[previous,next].some(tool=>tool==='move'||tool==='warp')&&!pendingMoveWindow)live.refresh();
     warpButton.setAttribute('aria-pressed',String(next==='warp'));
     warpTool?.setActive(next==='warp');
     textTool.setAttribute('aria-pressed',String(next==='text'));
@@ -1884,6 +1894,20 @@ export function createDocumentEditor(ctx,bridge){
   },{signal});
   let geometryKey='';
   const resize=new ResizeObserver(layout);resize.observe(stage);resize.observe(parameters);
+  function syncImageActions(image,c,layer){
+    const doc=project.document;
+    backToParent.disabled=writing();backToParent.title='返回 '+(doc.paint.imageDocuments?.[c?.sourceTrail?.at(-1)?.documentId]?.name??'原稿');
+    gamutLabel.hidden=!canWarnGamut();
+    dimensions.disabled=!image||writing();syncSelectMenu(dimensions);
+    syncBind();textTool.disabled=!image||writing()||c?.target==='mask'||(!canInsertImage(project)&&!(layer?.text&&!layerLockOwner(image.layers,layer)));
+    const locked=layer&&layerLockOwner(image.layers,layer);
+    gradientButton.disabled=!image||writing()||(c?.target==='mask'||layer?.kind==='gradient'?!!locked:!canInsertImage(project));
+    bucketButton.disabled=cloneButton.disabled=healButton.disabled=spotButton.disabled=!canPaintPixels();
+    cloneButton.title=cloneButton.disabled?'请选择可编辑的像素层，或新建像素层后仿制':'仿制图章 · S · Alt / Option 单击取样';
+    for(const control of [healButton,spotButton])if(control.disabled)control.title='请选择可编辑的像素层，或新建像素层后修补';
+    else control.title=control.getAttribute('aria-label')+(control===healButton?' · Shift + J · Alt / Option 单击取样':' · J');shapeButton.disabled=!canCreateShape();
+    penButton.disabled=!image||!!pendingImageEdit||bridge.busy();
+  }
   function sync(reselect=false){
     if(disposed||!shown||!project.document)return;const doc=project.document;
     brushBinding.sync(reselect);
@@ -1918,17 +1942,7 @@ export function createDocumentEditor(ctx,bridge){
     const next=JSON.stringify([doc.id,doc.revision]);if(sourceKey!==next){sourceKey=next;syncDestination();}else if(destinationDocument!==c?.documentId)syncDestination();
     picker.value=c?.documentId||'';syncSelectMenu(picker);
     backToParent.hidden=!c?.sourceTrail?.length;
-    backToParent.disabled=writing();backToParent.title='返回 '+(doc.paint.imageDocuments?.[c?.sourceTrail?.at(-1)?.documentId]?.name??'原稿');
-    gamutLabel.hidden=!canWarnGamut();
-    dimensions.disabled=!image||writing();syncSelectMenu(dimensions);
-    syncBind();textTool.disabled=!image||writing()||c?.target==='mask'||(!canInsertImage(project)&&!(layer?.text&&!layerLockOwner(image.layers,layer)));
-    const locked=layer&&layerLockOwner(image.layers,layer);
-    gradientButton.disabled=!image||writing()||(c?.target==='mask'||layer?.kind==='gradient'?!!locked:!canInsertImage(project));
-    bucketButton.disabled=cloneButton.disabled=healButton.disabled=spotButton.disabled=!canPaintPixels();
-    cloneButton.title=cloneButton.disabled?'请选择可编辑的像素层，或新建像素层后仿制':'仿制图章 · S · Alt / Option 单击取样';
-    for(const control of [healButton,spotButton])if(control.disabled)control.title='请选择可编辑的像素层，或新建像素层后修补';
-    else control.title=control.getAttribute('aria-label')+(control===healButton?' · Shift + J · Alt / Option 单击取样':' · J');shapeButton.disabled=!canCreateShape();
-    penButton.disabled=!image||!!pendingImageEdit||bridge.busy();
+    syncImageActions(image,c,layer);
     if(adjustmentPick&&!currentAdjustmentPick(adjustmentPick))stopAdjustmentPick();
     bucketTool.sync();cloneTool.refresh();shapeTool.sync();moveTool.layout();warpTool.layout();canvasText.layout();penTool.layout();edgeTool.sync();
     // Undoing the last open image hides its focused canvas. Keep shortcuts in
@@ -1942,7 +1956,13 @@ export function createDocumentEditor(ctx,bridge){
     if(!matchesMoveRun(moveRun)){moveRun=null;if(!pendingMoveWindow)live.refresh();}
     brushTiles.prepare();uvGuide.sync();rulers.sync();
   }
-  const unsub=project.subscribe(event=>sync(event.kind==='resource'));sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
+  const unsub=project.subscribe(event=>{
+    // The matching save finishes this editor's sync immediately after the
+    // receipt. Do not rebuild it between publishing and promoting its pixels.
+    if(event.imageLayout&&pendingImageEdit&&matchesMoveRun(moveRun))return;
+    sync(event.kind==='resource');
+  });
+  sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
   return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
@@ -3224,7 +3244,13 @@ export function createImagePanel(type,ctx){
     }
     if(ctx.busy?.())for(const control of body.querySelectorAll('input,select,button:not(.document-layer-select,.document-layer-mask)'))control.disabled=true;
   }
-  const unsub=project.subscribe(sync);
+  // Coalesce thumbnail and property rebuilds for rapid consecutive releases.
+  // Selection and other edits still synchronize immediately.
+  let layoutFrame=null;
+  const unsub=project.subscribe(event=>{
+    if(!event.imageLayout){sync(event);return;}
+    if(layoutFrame===null)layoutFrame=requestAnimationFrame(()=>{layoutFrame=null;sync();});
+  });
   sync();
   return {
     sync,kind:type==='layers'?'imageLayers':'imageProperties',domain:'image',
@@ -3234,6 +3260,7 @@ export function createImagePanel(type,ctx){
     activate(){project.setEditorDomain('image');},
     dispose(){
       disposed=true;
+      if(layoutFrame!==null)cancelAnimationFrame(layoutFrame);
       clearTimeout(feedbackTimer);cancelToneBands();
       curveEditor?.dispose();curveEditor=null;
       if(adjustmentEditing)clearAdjustment(adjustmentEditing.owner);

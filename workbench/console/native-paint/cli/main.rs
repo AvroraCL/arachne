@@ -12,6 +12,12 @@ mod scene;
 #[path = "../service_lock.rs"]
 mod service_lock;
 
+fn is_project_archive(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("arcd") || ext.eq_ignore_ascii_case("zip")
+    })
+}
+
 use arachne_paint::material_command::{self, Error, Request};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
@@ -27,7 +33,7 @@ const ROOT_HELP: &str = "\
 选择编辑对象（以面板为例）
   --file design.json    编辑建模源稿：arachne part list --file design.json
   --project ID          编辑已打开的工作副本：arachne part list --project ID
-  --archive panel.zip   读取交付包：arachne part list --archive panel.zip；返工用 --output 另存新包
+  --archive panel.arcd  读取工程文件：arachne part list --archive panel.arcd；返工用 --output 另存新包
   arachne project list 显示实际数据目录。从源码仓库根目录查询当前工作台：arachne project list --data-dir workbench/console/data
 
 已有 ZIP 的部件返工（独立副本，工作台无需启动）
@@ -43,11 +49,11 @@ const ROOT_HELP: &str = "\
   指定部件独立改材质：arachne part material --archive scene.zip --output result.zip --name FootLeft --name FootRight --make-unique --metallic 0.7 --json
      verification.bindings 列出实存部件、原槽、新槽和 PBR 值，unchangedUsersOfSourceSlots 列出仍用原槽的物体及保留的值；unchangedNodes 和 originalPaintAndMasksUnchanged 来自重开核对。
 
-连续编辑工作台副本
-  arachne project open scene.zip --json
+连续编辑工作台副本（兼容 .zip）
+  arachne project open scene.arcd --json
   arachne part list --project ID --json
   arachne part material --project ID --name FootLeft --name FootRight --make-unique --roughness 0.45
-  arachne project save --project ID --output result.zip
+  arachne project save --project ID --output result.arcd
 
 从空工程建模（Y 向上，尺寸为旋转前局部包围盒，单位米；平面使用 X、Z）
   arachne project create --file design.json --name Kite

@@ -6,6 +6,7 @@ import {desktopUserRoot} from '../workspace/workbench/console/release-paths.mjs'
 import {startNativeService} from './native-service.mjs';
 import {restoreWindowState} from './window-state.mjs';
 import {downloadTarget} from './download-target.mjs';
+import {importProjectFile,projectFileArgument} from './project-file.mjs';
 import {checkRendererClose} from './close-check.mjs';
 import {titleMenuIcons,nativeExtraIcons} from '../workspace/workbench/console/public/title-menu-icons.mjs';
 import menuGlyphs from './menu-icons.json' with {type:'json'};
@@ -66,8 +67,8 @@ function buildMenus(){
   const menu=[
     {label:'文件',submenu:[
       command('新建工程…','newProject','CmdOrCtrl+N'),command('打开工程…','openProject','CmdOrCtrl+O'),command('打开图像…','openImageFile'),
-      command('打开涂装 ZIP…','importArchive'),separator,command('保存工程','save','CmdOrCtrl+S'),
-      command('另存为工程…','saveProjectCopy','CmdOrCtrl+Shift+S'),command('生成工程副本','createBackup'),command('下载工程副本…','downloadBackup'),
+      command('打开工程文件…','importArchive'),separator,command('保存工程','save','CmdOrCtrl+S'),
+      command('另存为工程…','saveProjectCopy','CmdOrCtrl+Shift+S'),command('导出工程文件 (.arcd)','createBackup'),command('下载工程文件…','downloadBackup'),
       command('工程详情…','projectDetails'),command('导出…','export','CmdOrCtrl+Alt+E'),separator,
       {label:'显示工程目录',click:()=>void shell.openPath(service.data)},{label:'退出',role:'quit'}
     ]},
@@ -217,6 +218,18 @@ function restrictNavigation(contents){
   });
 }
 
+async function openProjectFile(filename){
+  const contents=main?.webContents;
+  if(!contents||closing||quitStarted||!sameOrigin(contents.getURL()))return;
+  const state=await checkRendererClose(()=>contents.executeJavaScript(
+    'window.arachneNativeHost?.prepareToCloseAsync().then(result=>result.state)'));
+  if(!['ready','jobs'].includes(state))throw Error('请先完成当前编辑或保存，再打开工程文件');
+  const id=await importProjectFile(filename,origin,controller.signal);
+  if(contents.isDestroyed()||!sameOrigin(contents.getURL()))return;
+  const opened=await contents.executeJavaScript('window.arachneNativeHost.openImportedProject('+JSON.stringify(id)+')');
+  if(!opened)throw Error('文件已导入，请结束当前编辑后从“打开工程”中选择');
+}
+
 async function start(){
   service=await startNativeService({signal:controller.signal});
   if(quitStarted)return;
@@ -226,7 +239,12 @@ async function start(){
     const saved=JSON.parse(fs.readFileSync(stateFile,'utf8'));
     if(saved&&typeof saved==='object'&&!Array.isArray(saved))state=saved;
   }catch{}
-  if(projectId.test(state.project||'')&&
+  const filename=projectFileArgument(process.argv);
+  if(filename){
+    try{target.searchParams.set('project',await importProjectFile(filename,origin,controller.signal));}
+    catch(error){if(!quitStarted)dialog.showErrorBox('无法打开工程文件',error.message);}
+  }
+  if(!target.searchParams.has('project')&&projectId.test(state.project||'')&&
      await fetch(origin+'/api/projects/'+state.project,{signal:AbortSignal.timeout(3000)}).then(r=>r.ok,()=>false))
     target.searchParams.set('project',state.project);
   controller.signal.throwIfAborted();
@@ -335,7 +353,15 @@ app.setPath('userData',profile);
 nativeTheme.themeSource='dark';
 if(!app.requestSingleInstanceLock())app.exit(0);
 else{
-  app.on('second-instance',focus);
+  let opening=Promise.resolve();
+  app.on('second-instance',(_event,argv)=>{
+    focus();
+    const filename=projectFileArgument(argv);
+    if(!filename)return;
+    opening=opening.then(()=>starting).then(()=>openProjectFile(filename)).catch(error=>{
+      if(!quitStarted)dialog.showErrorBox('无法打开工程文件',error.message);
+    });
+  });
   app.on('before-quit',event=>{
     if(quitReady)return;
     event.preventDefault();

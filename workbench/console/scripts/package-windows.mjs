@@ -109,7 +109,7 @@ try{
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));
   await write(path.join(app,'menu-icons.json'),await windowsMenuIcons());
-  for(const name of ['main.mjs','preload.cjs','window-state.mjs','download-target.mjs','close-check.mjs','native-service.mjs'])await copy(path.join(native,name),path.join(app,name));
+  for(const name of ['main.mjs','preload.cjs','project-file.mjs','arcd-document.ico','window-state.mjs','download-target.mjs','close-check.mjs','native-service.mjs'])await copy(path.join(native,name),path.join(app,name));
   run(hostTool,['release-ico',
     path.join(native,'arachne-desktop.png'),path.join(app,'arachne.ico'),'--desktop']);
   const runtime=path.join(bundle,'electron.exe');

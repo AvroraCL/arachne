@@ -8,6 +8,7 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {defaultLibraryMaterial} from '../public/paint-library.mjs';
 import {chromium} from 'playwright-core';
+import {importProjectFile,projectFileArgument} from '../release-support/windows/project-file.mjs';
 import {menuShortcut} from '../public/menu-shortcut.mjs';
 
 assert.equal(menuShortcut('Mod+Alt+Shift+E','MacIntel'),'⇧⌥⌘E');
@@ -35,7 +36,7 @@ async function api(route,body){
   const response=await fetch(origin+route,body===undefined?{}:{method:'POST',headers,body:JSON.stringify(body)});
   const json=await response.json();assert.ok(response.ok,JSON.stringify(json));return json;
 }
-try{
+async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
   const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'高分辨率工业外壳与防护涂层测试工程'});
   const route='/api/projects/'+project.id,paint=route+'/paint',documentId='detail-color',layerId='stripe';
@@ -68,6 +69,36 @@ try{
     }else await viewport.waitFor();
   }
   await show('modeling');
+  if(process.argv.includes('--project-file-smoke')){
+    const original=await api(route);
+    const fileMenu=page.locator('.paint-menu').filter({has:page.locator('#create-paint-backup')}).locator('summary').first();
+    await fileMenu.click();
+    const downloading=page.waitForEvent('download',{timeout:60000});
+    await page.locator('#create-paint-backup').click();
+    const download=await downloading;
+    assert.match(download.suggestedFilename(),/\.arcd$/i);
+    const archive=path.join(data,'测试 工程.arcd');
+    await download.saveAs(archive);
+    assert.equal(projectFileArgument(['Arachne.exe','--',archive]),archive);
+    const restored=await importProjectFile(archive,origin);
+    assert.deepEqual((await api('/api/projects/'+restored)).paint,original.paint);
+    assert.equal(await page.evaluate(id=>window.arachneNativeHost.openImportedProject(id),restored),true);
+    assert.equal(new URL(page.url()).searchParams.get('project'),restored);
+    for(const suffix of ['arcd','zip']){
+      const previous=page.url();
+      await fileMenu.click();
+      await page.locator('#open-paint-import').click();
+      await page.locator('#paint-import-file').setInputFiles({name:'工程.'+suffix,mimeType:'application/octet-stream',buffer:await fs.readFile(archive)});
+      await page.locator('#paint-import-submit').click();
+      await page.waitForURL(url=>url.href!==previous&&url.searchParams.has('project'));
+      await page.locator('#paint-import-dialog').waitFor({state:'hidden'});
+      const reopened=await api('/api/projects/'+new URL(page.url()).searchParams.get('project'));
+      assert.deepEqual(reopened.paint,original.paint);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS .arcd download, desktop import and browser round trips for .arcd and .zip');
+    return;
+  }
   {
     // Node zoom can round border widths to a physical pixel. Compare the shared
     // paint and text styles independently of each editor's size and zoom.
@@ -352,7 +383,7 @@ try{
     const nodeArea=page.locator('.editor-area[data-editor=shader]').first();
     const id=await nodeArea.getAttribute('data-area-id');
     const area=page.locator('[data-area-id="'+id+'"].editor-area');
-    await exerciseMenu(trigger(area,'编辑器类型'),'材质图层','纹理集',size);
+    await exerciseMenu(trigger(area,'编辑器类型'),'纹理集','材质节点编辑器',size);
     await model.locator('summary[aria-label="着色设置"]').press('ArrowDown');
     await until(()=>hasFocus(trigger(model,'视口材质通道')),'focus visible channel picker');
     await exerciseMenu(trigger(model,'视口材质通道'),'颜色','完整材质',size);
@@ -363,7 +394,12 @@ try{
     const layerSearch=page.locator('#layer-search');
     await page.locator('#toggle-layer-search').click();assert.deepEqual(await checkSearch(layerSearch),searchStyle);await page.locator('#toggle-layer-search').click();
     await exerciseMenu(filter,'颜色','全部通道',size);
-    for(const button of [filter,trigger(stack,'图层混合模式')])
+    const mix=stack.getByRole('button',{name:'深海蓝 · 抗氧化半哑光金属底漆 · 颜色混合模式',exact:true});
+    assert.equal((await surface(mix))[2],reference[2],size+' layer mix keeps its chevron');
+    await mix.click();
+    await page.getByRole('option',{name:'正片叠底',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    for(const button of [filter,mix])
       assert.ok(await button.evaluate(el=>el.scrollWidth<=el.clientWidth),
         size+' '+await button.getAttribute('aria-label')+' '+await button.evaluate(el=>[el.clientWidth,el.scrollWidth]));
     const tileA=library.locator('[data-resource-id=sample-0]'),tileB=library.locator('[data-resource-id=sample-1]');
@@ -422,9 +458,9 @@ try{
         await dialog.screenshot({path:path.join(evidence,'canvas-size-'+size+'.png')});
         await dialog.getByRole('button',{name:'取消',exact:true}).click();
       }else if(workspace==='material'){
-        const settings=page.locator('#drawing-layer-settings:visible');
+        const settings=page.locator('#layers .layer-row:visible').first();
         const mode=await settings.locator('.custom-select-button').boundingBox();
-        const opacity=await settings.locator('label').boundingBox();
+        const opacity=await settings.locator('.layer-inline-opacity').boundingBox();
         assert.ok(Math.abs((mode.y+mode.height/2)-(opacity.y+opacity.height/2))<2,'blend and opacity share one row');
         const sets=page.locator('.texture-set-editor:visible').first();
         await sets.locator('.texture-set-row[aria-pressed=true]').waitFor();
@@ -504,10 +540,18 @@ try{
     const canvas=host.querySelector('canvas');
     return {ratio:Number(host.dataset.pixelRatio),width:canvas.width,height:canvas.height,cssWidth:host.clientWidth,cssHeight:host.clientHeight};
   });
-  const first=await readBuffer();
+  const settledBuffer=()=>until(async()=>{
+    const frame=await readBuffer();
+    return frame.width===Math.floor(frame.cssWidth*frame.ratio)&&frame.height===Math.floor(frame.cssHeight*frame.ratio)&&frame;
+  },'viewport buffer matching panel dimensions');
+  const first=await settledBuffer();
   assert.deepEqual([first.ratio,first.width,first.height],[1,first.cssWidth,first.cssHeight]);
   for(const ratio of [1.25,2,1]){
     await cdp.send('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:ratio,mobile:false});
+    // CDP changes devicePixelRatio without necessarily delivering an OS resize
+    // or resolution media event. Signal the change without altering the CSS box.
+    assert.equal(await page.evaluate(()=>devicePixelRatio),ratio);
+    await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
     const next=await until(async()=>{const frame=await readBuffer();return frame.ratio===ratio&&frame;},'viewport scale '+ratio);
     assert.deepEqual([next.cssWidth,next.cssHeight],[first.cssWidth,first.cssHeight]);
     assert.deepEqual([next.width,next.height],[Math.floor(first.cssWidth*ratio),Math.floor(first.cssHeight*ratio)]);
@@ -515,7 +559,15 @@ try{
   const shadingMenu=page.locator('.editor-area[data-editor=viewport]').first().getByRole('button',{name:'着色设置',exact:true});
   const displaySpace=page.getByRole('button',{name:'视口显示空间',exact:true});
   const readDisplay=()=>viewport.evaluate(host=>[host.dataset.displayColorSpace,host.querySelector('canvas').getContext('webgl2').drawingBufferColorSpace]);
-  const expectDisplay=space=>until(async()=>(await readDisplay()).every(value=>value===space),'工作台视口 '+space);
+  async function expectDisplay(space){
+    try{
+      await until(async()=>(await readDisplay()).every(value=>value===space),'工作台视口 '+space);
+    }catch(error){
+      console.error('Viewport color state',await readDisplay(),await page.locator('select[aria-label="视口显示空间"]').evaluateAll(
+        inputs=>inputs.map(input=>[input.value,input.closest('.editor-area')?.dataset.areaId])),errors);
+      throw error;
+    }
+  }
   await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'color-gamut',value:'p3'}]});
   await expectDisplay('display-p3');
   await shadingMenu.click();assert.match(await displaySpace.innerText(),/Display P3/);
@@ -534,6 +586,9 @@ try{
   const split=page.getByRole('separator',{name:'调整区域高度',exact:true}).first();
   const ratio=()=>split.getAttribute('aria-valuenow');
   const defaultRatio=await ratio();
+  // Closing the display menu changes the panel's height before the delayed
+  // drawing-buffer resize. Start observing only after that resize has settled.
+  await settledBuffer();
   const previousHeight=await viewport.evaluate(host=>{
     const canvas=host.querySelector('canvas');
     const initialHeight=canvas.height;
@@ -614,7 +669,8 @@ try{
   console.log('PASS drawing defaults to image assets, and drawing and material remember their separate library tabs after reload');
   console.log('PASS native image clipboard commands follow the focused editor in a mixed workspace');
   console.log('PASS custom layout reload, browser quota error, quit protection and retry without losing the layout');
-}catch(error){console.error(logs);throw error;}
+}
+try{await verify();}catch(error){console.error(logs);throw error;}
 finally{
   await browser?.close();
   if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}

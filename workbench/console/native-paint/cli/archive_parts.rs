@@ -66,8 +66,8 @@ pub fn translate(
 
 pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value> {
     let names: Vec<String> = serde_json::from_value(request["names"].clone())?;
-    if output.extension().and_then(|x| x.to_str()) != Some("zip") {
-        return Err(super::Error::new("usage", "工程输出须使用 .zip").into());
+    if !super::is_project_archive(output) {
+        return Err(super::Error::new("usage", "工程输出须使用 .arcd 或 .zip").into());
     }
     if output.try_exists()? {
         return Err(super::output_exists(output).into());

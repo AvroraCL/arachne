@@ -1,10 +1,12 @@
 // Prepare the moving layer and the exposed background once per selection.
 // The saved canvas supplies the background outside the original layer bounds.
+import {createTransformGPU} from './image-transform-gpu.mjs';
+import {imagePlacement,imagePlacementDimensions} from './image-warp.mjs';
 import {placedImageBounds} from './image-layout.mjs';
 import {documentFrame,editingSide} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
-import {createMoveFramePlan,planImageMoveSource,summarizeMoveStrokes} from './uv-selection-geometry.mjs';
+import {imagePlacementGeometry,mapImageSpaceGeometry,mapLayoutPoints,warpPreviewTriangles,createMoveFramePlan,planImageMoveSource,summarizeMoveStrokes} from './uv-selection-geometry.mjs';
 import {blendMoveStack,blendOverlayBand,moveHasPaintedPixels,moveKernelReady,movePaintedBounds,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
@@ -150,6 +152,8 @@ function summarizeFootprint(strokes){
 
 export function moveSource(image,ids,assets){
   const {width,height,colorSpace}=image;
+  const selected=ids.length===1&&image.layers.find(layer=>layer.id===ids[0]);
+  const placement=selected&&['image','shape'].includes(selected.kind)&&imagePlacement(selected,assets);
   const plan=planImageMoveSource({width,height,colorSpace,frame:documentFrame(image),ids,
     layers:image.layers.map(layer=>{
       const shown=Boolean(layer.visible&&layer.opacity),strokes=layer.strokes??[];
@@ -157,27 +161,86 @@ export function moveSource(image,ids,assets){
       return {id:layer.id,kind:layer.kind,blend:layer.blend,shown,locked:Boolean(layer.locked),
         parented:Boolean(layer.parentId),clipped:Boolean(layer.clipped),adjustedBlend:Boolean(layer.blendIf||layer.edgeDecontaminate),
         detachedMask:Boolean(layer.maskEnabled&&layer.maskLinked===false),styled:hasImageStyle(layer),
-        warped:Boolean(layer.warp||(ids.includes(layer.id)&&layer.kind==='pixel'&&!strokeBounds&&
+        warped:Boolean(layer.warp&&(layer!==selected||layer.warp.mode==='smooth')||(ids.includes(layer.id)&&layer.kind==='pixel'&&!strokeBounds&&
           strokes.some(s=>s.transformUV||s.strokeBlock&&blockSpan(s)?.moved!==false))),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
         raster:Boolean(layer.raster),invert:layer.adjustment?.type==='invert',
         bounds:shown?placedImageBounds(layer,assets):null,strokeBounds};
     })});
   if(!plan)return;
   const {front,...layout}=plan;
-  return {...layout,ids:new Set(ids),front:new Map(front.map(layer=>[layer.id,layer]))};
+  const placed=placement&&!selected.maskEnabled?{
+    matrix:placement.matrix,size:imagePlacementDimensions(selected,assets),scale:selected.scale
+  }:null;
+  return {...layout,placement:placement?.parameters,placed,warp:selected?.warp,
+    pixels:selected?.kind==='pixel'&&!selected.maskEnabled,ids:new Set(ids),front:new Map(front.map(layer=>[layer.id,layer]))};
 }
 
 export function isMoveSelection(source,tr){
   return source&&tr&&tr.scale===1&&!tr.angle&&tr.layerIds.length===source.ids.size&&tr.layerIds.every(id=>source.ids.has(id));
 }
 
-export function createMovePreview(onReady){
-  let cache=null,next=null,floating=null;
+// Positions on both sides of the transform stay in document UV space.
+function quadVertices(bounds,target){
+  const [l,t,r,b]=bounds.map(n=>n/editingSide);
+  const source=[[l,t],[r,t],[r,b],[l,b]];
+  const dest=typeof target==='function'?target(source):Array.isArray(target)?
+    source.map(([x,y])=>[x+target[0],y+target[1]]):mapLayoutPoints(source,target);
+  const vertices=new Float32Array(30);
+  let i=0;
+  for(const j of [0,1,2,0,2,3]){
+    vertices.set(dest[j],i);vertices.set(source[j],i+2);vertices[i+4]=1;i+=5;
+  }
+  return vertices;
+}
+function boundsOf(vertices){
+  let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+  for(let i=0;i<vertices.length;i+=5){
+    const x=vertices[i]*editingSide,y=vertices[i+1]*editingSide;
+    l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x);b=Math.max(b,y);
+  }
+  return [Math.floor(l),Math.floor(t),Math.ceil(r),Math.ceil(b)];
+}
+function isWarpPreview(operation){
+  return operation?.action==='updateLayer'&&operation.patch&&Object.keys(operation.patch).length===1&&
+    Object.hasOwn(operation.patch,'warp');
+}
+
+export function isTransformPreview(op){
+  if(op?.action==='layoutLayers'||op?.action==='transform'||isWarpPreview(op))return true;
+  const p=op?.action==='updateLayer'&&op.patch;
+  return !!p&&Object.keys(p).length===4&&Array.isArray(p.stretch)&&
+    [p.x,p.y,p.rotation,...p.stretch].every(Number.isFinite);
+}
+
+// The free-transform tool stores independent axis scales in the layer's
+// local coordinates. A rectangular pixel selection can share this path if
+// all ink is inside it. Partial cuts and copied/feathered masks need replay.
+function freeVertices(source,bounds,op){
+  if(op.action==='updateLayer'&&source.placed){
+    const {size,scale,matrix}=source.placed;
+    const next=imagePlacementGeometry(size,{...op.patch,scale});
+    return quadVertices(bounds,points=>mapImageSpaceGeometry(points,matrix,next.matrix));
+  }
+  const tr=op.transform;
+  if(!source.pixels||!tr?.rect||!tr.offset||!tr.scale||tr.copy||tr.feather||tr.coverage||tr.polygon||tr.regions)return;
+  const [l,t,r,b]=tr.rect;
+  if(bounds[0]<l*editingSide||bounds[1]<t*editingSide||bounds[2]>r*editingSide||bounds[3]>b*editingSide)return;
+  const pivot=[(l+r)/2,(t+b)/2];
+  return quadVertices(bounds,points=>{
+    const scaled=points.map(p=>p.map((v,i)=>pivot[i]+(v-pivot[i])*tr.scale[i]));
+    return mapLayoutPoints(scaled,{pivot,scale:1,offset:tr.offset,angle:tr.angle});
+  });
+}
+
+export function createMovePreview(onReady,onLoss){
+  let cache=null,next=null,floating=null,gpu,warmup;
+  function releaseGPU(){clearTimeout(warmup);warmup=null;gpu?.clear();}
   function hideFloating(){
     floating?.remove();floating=null;
   }
   function release(entry){
     if(!entry)return;
+    if(cache===entry)releaseGPU();
     entry.controller?.abort();entry.plan.close();
   }
   function releasePreparation(){
@@ -339,7 +402,25 @@ export function createMovePreview(onReady){
           }
         }
       }
-      if(cache.source.ids.size===1&&cache.parts.length===1&&part.source.separate)displaySurface(part,ctx);
+      if(cache.source.ids.size===1&&cache.parts.length===1){
+        if(part.source.separate)displaySurface(part,ctx);
+        if(ctx.canvas?.ownerDocument&&(part.back||state.warpMode)){
+          // Compile and exercise the actual shader once while the pointer is
+          // idle. Never overwrite an active drag or build a context for an
+          // isolated bitmap translation.
+          const entry=cache;
+          warmup=setTimeout(()=>{
+            warmup=null;
+            if(cache!==entry||floating)return;
+            const view=entry.plan.frame([0,0],[ox,oy,image.width,image.height])?.[0];
+            if(!view?.visible)return;
+            const front=view.front.map(id=>entry.front.get(id));
+            gpu??=createTransformGPU(ctx.canvas.ownerDocument,onLoss);
+            gpu.render({part,view,front,vertices:quadVertices(part.painted,[0,0]),space:state.colorSpace,
+              image,ox,oy,scale:(state.displayScale??1)*(globalThis.devicePixelRatio||1),moving:false});
+          },0);
+        }
+      }
     }
     return true;
   }
@@ -355,11 +436,26 @@ export function createMovePreview(onReady){
   }
   function draw(state,op,ctx,image,base,beforeDraw){
     const tr=op?.action==='layoutLayers'&&op.transforms.length===1&&op.transforms[0];
-    if(!isMoveSelection(state.moveSource,tr)||!moveKernelReady())return;
+    const source=state.moveSource,translate=isMoveSelection(source,tr);
+    const warp=isWarpPreview(op);
+    if(!moveKernelReady()||!source||!isTransformPreview(op))return;
+    if(!translate){
+      const id=tr?tr.layerIds.length===1&&tr.layerIds[0]:op.layerId;
+      if(source.ids.size!==1||!source.ids.has(id)||(warp&&!source.placement))return;
+    }
     prepare(state);
     if(!preparePixels(state,ctx,image,base))return;
     const [ox,oy]=documentFrame(state.imageGeometry);
-    const frame=cache.plan.frame(tr.offset,[ox,oy,image.width,image.height]);
+    const viewport=[ox,oy,image.width,image.height];
+    const primary=cache.parts[0];
+    let vertices;
+    if(!translate){
+      if(!primary?.painted)return;
+      vertices=warp?warpPreviewTriangles(source.placement,source.warp,op.patch.warp):
+        tr?quadVertices(primary.painted,tr):freeVertices(source,primary.painted,op);
+      if(!vertices)return;
+    }
+    const frame=translate?cache.plan.frame(tr.offset,viewport):cache.plan.transformed(boundsOf(vertices),viewport);
     if(!frame)return;
     const moving=frame.map(view=>{
       const part=cache.parts[view.part];
@@ -388,7 +484,7 @@ export function createMovePreview(onReady){
         Object.assign(floating.style,{width:canvas.style.width,height:canvas.style.height,transform:canvas.style.transform});
         floating.append(surface);canvas.after(floating);
       }
-      positionSurface(surface,image,x-ox,y-oy);
+      if(!surface.dataset.preview)positionSurface(surface,image,x-ox,y-oy);
       floating.classList.toggle('document-move-pair',Boolean(pair));
       if(!pair){
         surface.style.clipPath='';
@@ -396,6 +492,32 @@ export function createMovePreview(onReady){
       }else if(pair.canvas.parentElement!==floating)floating.append(pair.canvas);
       return [{original:view.original,destination:view.damage,empty:view.empty,floating:true,x:x-ox,y:y-oy,pair}];
     }
+    if(single){
+      const view=moving[0],{part,front,empty,visible}=view;
+      // Keep direct transfers and the two-layer incremental shortcut. Only
+      // composite the area occupied by the current transformed image.
+      const composite=!empty&&!part.pair&&!part.sameColor&&(!part.binaryAlpha||front.length);
+      if(visible&&(!translate||composite)&&ctx.canvas?.ownerDocument){
+        gpu??=createTransformGPU(ctx.canvas.ownerDocument,onLoss);
+        const [l,t,r,b]=visible;
+        const mesh=vertices??quadVertices(part.painted,[(view.destination[0]-part.painted[0])/editingSide,
+          (view.destination[1]-part.painted[1])/editingSide]);
+        const scale=(state.displayScale??1)*(globalThis.devicePixelRatio||1);
+        const surface=gpu.render({part,view,front,vertices:mesh,image,ox,oy,space:state.colorSpace,scale,moving:!!translate});
+        if(surface){
+          const regions=present(surface,view,l,t);
+          const px=100/image.width,py=100/image.height;
+          surface.style.width=(r-l)*px+'%';surface.style.height=(b-t)*py+'%';
+          surface.style.transform='translate3d('+(l-ox)*100/(r-l)+'%,'+(t-oy)*100/(b-t)+'%,0)';
+          // Replace the backdrop instead of blending its alpha twice.
+          floating.classList.toggle('document-move-pair',!empty);
+          floating.style.clipPath=empty?'':'inset('+[(t-oy)*py,100-(r-ox)*px,100-(b-oy)*py,(l-ox)*px].join('% ')+'%)';
+          regions[0].gpu=true;
+          return regions;
+        }
+      }
+    }
+    if(!translate)return;
     if(!single){beforeDraw();uncover();}
     const planes=moving.map(({part})=>{
       const bounds=part.painted;
@@ -474,8 +596,28 @@ export function createMovePreview(onReady){
     if(!source?.moveTiles||cache?.source!==source||!cache.loading||!isMoveSelection(source,tr))return false;
     return cache.parts.some(part=>!part.source.separate&&!part.back)||cache.plan.waitingForFront(tr.offset);
   }
+  // Only a translation between two clear areas can reuse the saved RGBA
+  // verbatim. The sprite owns a separate copy, so overlapping moves are safe.
+  function commitTranslation(source,region,offset,ctx,image){
+    const part=cache?.parts[0];
+    if(cache?.source!==source||cache.parts.length!==1||!part.source.separate||
+       !region?.empty||region.pair||!region.floating||floating?.firstChild!==part.surface)return false;
+    const [left,top,width,height]=region.original,[x,y]=region.destination;
+    const {sprite}=part;
+    if(width!==sprite.width||height!==sprite.height||x<0||y<0||x+width>image.width||y+height>image.height||
+       offset[0]*editingSide!==x-left||offset[1]*editingSide!==y-top)return false;
+    const stride=image.width*4,length=width*4;
+    for(let row=0,start=top*stride+left*4;row<height;row++,start+=stride)
+      image.data.fill(0,start,start+length);
+    for(let row=0,start=y*stride+x*4;row<height;row++,start+=stride)
+      image.data.set(sprite.data.subarray(row*length,(row+1)*length),start);
+    // present() already uncovered the old area when the drag began.
+    ctx.drawImage(part.surface,x,y);
+    hideFloating();
+    return true;
+  }
   function flatten(ctx,region){
-    if(!floating||!region?.floating)return;
+    if(!floating||!region?.floating||region.gpu)return;
     if(region.pair)ctx.clearRect(...region.original);
     ctx.drawImage(floating.firstChild,region.x,region.y);
     if(region.pair){
@@ -485,5 +627,5 @@ export function createMovePreview(onReady){
     }
     region.floating=false;hideFloating();
   }
-  return {prepare,preparePixels,draw,clear,hideFloating,flatten,readyForRepeat,waitingForMovePixels,singleBounds};
+  return {prepare,preparePixels,draw,clear,dispose:()=>{clear();gpu?.dispose();},hideFloating,flatten,commitTranslation,readyForRepeat,waitingForMovePixels,singleBounds};
 }

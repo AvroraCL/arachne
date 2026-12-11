@@ -1,6 +1,6 @@
 import {createImageOpacityPreview} from './image-opacity-preview.mjs';
 import {matchesLayerPatch} from './image-layout.mjs';
-import {createMovePreview,isMoveSelection} from './image-move-preview.mjs';
+import {createMovePreview,isMoveSelection,isTransformPreview} from './image-move-preview.mjs';
 import {hasWideGamut,imageDisplaySpace,needsDisplayRGB,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride} from './paint-channels.mjs';
@@ -50,6 +50,12 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(drawMove(state,intent.operation)){intent.waitingMove=false;return;}
     if(intent.waitingMove&&!moves.waitingForMovePixels(state,intent.operation))
       requestFrame(state,intent.operation);
+  },()=>{
+    // A lost context must not leave a blank floating canvas over the document.
+    const state=context(),op=intent?.operation;
+    if(!moveDirty?.regions[0]?.gpu)return;
+    restoreMove();
+    if(state&&intent?.key===state.key&&op)requestFrame(state,op);
   });
   function warmMovePixels(state){
     if(state?.moveSource&&state.moveSource.ids.size===1&&state.moveSource.parts.length===1&&
@@ -171,7 +177,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(!state||frame?.request.key!==state.key)return;
     if(!renderCanvas){status();return;}
     if(moveDirty){
-      if(frame===baseFrame&&intent?.operation?.action==='layoutLayers')return;
+      if(frame===baseFrame&&isTransformPreview(intent?.operation))return;
       moves.hideFloating();moveDirty=null;drawn=null;
     }
     const {pixels,request}=frame,{size}=request;
@@ -349,10 +355,11 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   }
 
   function drawMove(state,operation){
-    if(operation?.action!=='layoutLayers'||!state.moveSource||!moves||localInk||
+    if(!isTransformPreview(operation)||!state.moveSource||!moves||localInk||
        baseFrame?.request.key!==state.key||baseFrame.request.size!==detailSize||!image)return false;
     const reenter=frame!==baseFrame||!!patched;
-    if(reenter&&(patched?.request??frame?.request)?.operation?.action!=='layoutLayers')return false;
+    const prior=(patched?.request??frame?.request)?.operation;
+    if(reenter&&!isTransformPreview(prior))return false;
     const pixels=baseFrame.pixels;
     if(!reenter&&drawn?.pixels!==pixels)return false;
     // A worker draft may already be visible when selection preparation finishes.
@@ -471,8 +478,58 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     scheduleDetail();
   }
 
+  function adoptTranslation(saved,state,offset,steps){
+    if(!offset||!saved.local)return false;
+    const source=saved.state.moveSource,before=saved.state.imageDocument,after=state.imageDocument;
+    if(source?.ids.size!==1||!before||!after||!imageUsesPixels||
+       image?.data.buffer!==baseFrame.pixels.buffer||moveDirty?.source!==source||
+       !offset.every(n=>Number.isInteger(n*detailSize)))return false;
+    const index=before.layers.findIndex(layer=>source.ids.has(layer.id));
+    const old=before.layers[index],next=after.layers[index];
+    if(!old||!next||old.maskEnabled||old.warp||old.embedded||old.raster)return false;
+    const region=moveDirty.regions[0];
+    if(!region?.floating||!region.empty||region.pair)return false;
+    let patch;
+    if(old.kind==='image'){
+      if(Math.abs(next.x-old.x-offset[0])>1e-12||Math.abs(next.y-old.y-offset[1])>1e-12)return false;
+      patch={x:next.x,y:next.y};
+    }else if(old.kind==='pixel'){
+      // Compaction, resampling or a partial selection must go back to the compositor.
+      const start=old.strokes?.length;
+      if(!start||next.strokes?.length!==start+steps)return false;
+      const [left,top,width,height]=region.original;
+      const appended=next.strokes.slice(start);
+      let dx=0,dy=0;
+      for(const stroke of appended){
+        const tr=stroke.transformUV;
+        if(!tr||tr.angle!==0||tr.rect.join()!=='0,0,1,1'||tr.scale.join()!=='1,1'||
+           !tr.offset.every(n=>Number.isInteger(n*detailSize)))return false;
+        dx+=tr.offset[0];dy+=tr.offset[1];
+        // An earlier release may have cropped ink even if the last one
+        // brings its bounds back inside the document.
+        const x=left+dx*detailSize,y=top+dy*detailSize;
+        if(x<0||y<0||x+width>image.width||y+height>image.height)return false;
+      }
+      if(dx!==offset[0]||dy!==offset[1])return false;
+      patch={strokes:[...old.strokes,...appended]};
+    }else return false;
+    if(!matchesLayerPatch(before,after,index,patch)||
+       !moves.commitTranslation(source,region,offset,ctx,image))return false;
+    cancelPending();
+    moveDirty=null;
+    intent={...state,operation:null,size:detailSize,group:lanes.group()};
+    frame=baseFrame={request:intent,pixels:baseFrame.pixels};
+    onFrame(frame);status();
+    return true;
+  }
+
   function requestSaved(state){
     const shown=frame?.request,edit=shown?.operation,before=baseFrame?.request;
+    // Keep the GPU result visible until the authoritative full-size image
+    // arrives. A reduced draft here would visibly blur a confirmed transform.
+    if(moveDirty?.regions[0]?.gpu&&state.nativeCanvas&&before?.id===state.id&&
+       before.documentId===state.documentId&&before.revision+1===state.revision)
+      return requestFrame(state,null,detailSize);
     const draft=state.nativeCanvas&&edit?.action==='updateLayer'&&state.imageDocument&&
       !localInk&&!patched&&!moveDirty&&drawn?.pixels===frame.pixels?frameIdentity(shown):undefined;
     const base=state.nativeCanvas&&state.savedBounds&&!localInk&&!moveDirty&&frame===baseFrame&&before?
@@ -548,6 +605,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const state=context();
       if(!state||intent?.key!==state.key)return;
       if(intent.localOpacity){opacity?.render(state,intent.operation,true);return;}
+      if(moveDirty?.regions[0]?.gpu&&intent.operation&&state.displayScale!==intent.displayScale){
+        requestFrame(state,intent.operation);return;
+      }
       opacity?.restore(state);
       const edits=Array.isArray(intent.operation)?intent.operation:[intent.operation];
       const moved=frame?.request.size===detailSize&&intent.operation&&state.visiblePixels&&intent.window?.join(',')!==draftWindow(edits,state,intent.windowKind)?.join(',');
@@ -593,11 +653,13 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const state=context(),source=state?.moveSource,tr=operation?.transforms?.[0];
       const region=moveDirty?.regions[0];
       const pixelId=region&&source?.ids.size===1&&state.imageDocument?.layers.find(layer=>source.ids.has(layer.id)&&layer.kind==='pixel')?.id;
-      if(region&&!pixelId)moves.flatten(ctx,region);
       if(!state?.nativeCanvas||!source||operation?.action!=='layoutLayers'||operation.transforms.length!==1||
          !isMoveSelection(source,tr)||
          baseFrame?.request.key!==state.key||baseFrame.request.size!==detailSize||frame!==baseFrame||
-         drawn?.pixels!==baseFrame.pixels||patched||localInk)return;
+         drawn?.pixels!==baseFrame.pixels||patched||localInk){
+        if(region)moves.flatten(ctx,region);
+        return;
+      }
       const window=liveMoveWindow(source.bounds,tr.offset);
       const local=!!moveDirty&&moves.readyForRepeat(source);
       if(local&&pixelId){
@@ -605,7 +667,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         // have ink bounds in the saved frame rather than placement coordinates.
         return {state,frame:baseFrame,local,window,pixelBounds:moves.singleBounds(state.key,pixelId)};
       }
-      if(region&&pixelId)moves.flatten(ctx,region);
+      if(region&&!local)moves.flatten(ctx,region);
       if(window)return {state,frame:baseFrame,local,window};
       if(moveDirty)return {state,frame:baseFrame,local};
     },
@@ -617,7 +679,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       intent={...saved.state,operation,target,windowKind,size:detailSize,group:lanes.group()};
       return true;
     },
-    finishMove(saved,revision,steps=1){
+    finishMove(saved,revision,steps=1,offset){
       const state=context(),before=saved?.frame.request;
       if(!before||baseFrame!==saved.frame||!state||
          frame!==baseFrame||drawn?.pixels!==baseFrame.pixels)return false;
@@ -625,6 +687,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         receiptRevision:revision,steps,pixelMove:!!saved.pixelBounds,selection:saved.local?[...saved.state.moveSource.ids]:undefined,
         nextSelection:saved.local&&state.moveSource?[...state.moveSource.ids]:undefined});
       if(!handoff)return false;
+      if(adoptTranslation(saved,state,offset,steps))return true;
       const preparation=handoff.prepare&&moves.prepare(state,true);
       requestFrame(state,null,detailSize,handoff.window?saved.window:undefined,preparation);
       return true;
@@ -687,7 +750,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(disposed)return;
       disposed=true;
       page?.removeEventListener('visibilitychange',onPageVisibility);
-      view.clear();opacity?.dispose();lanes.close();
+      view.clear();moves?.dispose?.();opacity?.dispose();lanes.close();
     }
   };
   page?.addEventListener('visibilitychange',onPageVisibility);

@@ -1,6 +1,6 @@
 # Mavic 4 Pro 外观习作源稿
 
-在 Arachne 的「文件 → 打开涂装 ZIP…」中打开[已配好材质、灯光和机位的工程 ZIP](../mavic-4-pro-studio.zip)。
+在 Arachne 的「文件 → 打开工程文件…」中打开[已配好材质、灯光和机位的工程 ZIP](../mavic-4-pro-studio.zip)。
 
 `model.mjs` 保存了原创的机身截面、机臂、镜头组和各部件材质。`lettering.json` 提供机臂和镜组字样的轮廓。按照片估形的比例适用于外观展示。
 

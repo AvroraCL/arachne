@@ -1266,6 +1266,19 @@ export function sampleWarpGeometry(warp,points,inverse,allowOutside){
   });
 }
 
+// Interleaved destination UV, saved source UV, homogeneous weight.
+export function warpPreviewTriangles(placement,before,after){
+  const a=warpDescriptor(before),b=warpDescriptor(after);
+  const start=6+a.length+b.length;
+  const cells=a.kind===2||b.kind===2?32:a.kind===1||b.kind===1?2:1;
+  const capacity=5*6*cells*cells;
+  const buffer=coordinates(start+capacity);
+  buffer.set(placement);
+  writeWarp(buffer,writeWarp(buffer,6,a),b);
+  const count=kernel.image_warp_triangles(coordinatePointer,a.kind,a.u.length,a.v.length,b.kind,b.u.length,b.v.length,capacity);
+  if(count)return new Float32Array(buffer.subarray(start,start+count*5));
+}
+
 export function projectWarpOverlay(warp,index,placement,canvas){
   const geometry=warpDescriptor(warp),{kind,u,v,points}=geometry;
   const lineCount=kernel.image_warp_overlay_lines(kind,u.length,v.length);
@@ -1387,7 +1400,7 @@ export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
   return Number.isNaN(data[0])?null:[data[0],data[1]];
 }
 
-const layoutGestureMode={move:0,scale:1,rotate:2};
+const layoutGestureMode={move:0,scale:1,rotate:2,movePixels:3};
 export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
   const x=snap?.guides?.x??[],y=snap?.guides?.y??[],nearby=snap?.nearby??[];
   // The fixed header matches LayoutGesture, followed by the two guide lists and rectangles.
@@ -1831,6 +1844,12 @@ export function createMoveFramePlan({parts,front,obstacles,stack,interleaved}){
     frame([x,y],viewport){
       coordinates(4).set(viewport);
       const result=kernel.plan_move_frame(handle,x,y,coordinatePointer);
+      return result?kernelReply(result,readProjectJSON):null;
+    },
+    transformed(bounds,viewport){
+      const data=coordinates(8);
+      data.set(viewport);data.set(bounds,4);
+      const result=kernel.plan_transform_frame(handle,coordinatePointer);
       return result?kernelReply(result,readProjectJSON):null;
     },
     close:()=>kernel.free_move_frame_plan(handle)

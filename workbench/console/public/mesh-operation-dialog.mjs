@@ -1,3 +1,4 @@
+import {enhanceSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
 export const meshLabels={addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
 
@@ -20,7 +21,8 @@ export function createMeshOperationDialog({request,preview,focus}){
   function select(name,text,options,value){
     const input=document.createElement('select');
     for(const [v,label] of options)input.add(new Option(label,String(v)));
-    if(value!=null)input.value=value;return field(name,text,input);
+    if(value!=null)input.value=value;
+    field(name,text,input);enhanceSelectMenu(input);return input;
   }
   function controls(op){
     source=op;fields={};
@@ -142,7 +144,7 @@ export function createMeshOperationDialog({request,preview,focus}){
           const steps=await request(context,{history:true});if(!dialog.open||token!==version)return;
           if(!steps.length){status.textContent='当前工程没有网格操作';return;}
           const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+' · '+meshLabels[s.type]+' · '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
-          selector.parentElement.dataset.history='';
+          selector.closest('label').dataset.history='';
           const choose=()=>{
             resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive';
             controls(added?null:step);
