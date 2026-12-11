@@ -52,6 +52,12 @@ It also serves as an experimental platform for **AI-native design execution**: c
 
 ## Projects you can take apart
 
+### M-01 Traverse · Quadruped field surveyor
+
+[Download the editable project (.arcd)](examples/m01/M-01.arcd?raw=true) · [Render and build notes](examples/m01/)
+
+Select Porcelain in the Material workspace and change the color of the base coat. The serial number, orange stripes and chipped edges each have their own switch. Switch to the second camera bookmark to inspect the armor and sensors at dusk.
+
 ### R17 enclosure · Repaint the topcoat
 
 Open the R17 sample above. In the material workspace, the layer named **01 · 深海绿粉末面漆** holds the deep green topcoat. You can change its swatch by hand—or let an agent inspect and repaint the exact layer through the native Rust CLI:

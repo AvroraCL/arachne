@@ -1,0 +1,10 @@
+[package]
+name = "m01-surveyor"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1.0"
+
+png = "0.18.1"
