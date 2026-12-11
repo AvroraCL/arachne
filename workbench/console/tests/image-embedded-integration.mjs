@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -11,7 +11,8 @@ import {pythonExecutable} from './python-runtime.mjs';
 
 const archive=process.argv[2];
 if(!archive)throw Error('请提供 verify:image-size 生成的 banner-project.zip');
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-embedded-'));
+await using runDirectory=await createTestRun('arachne-embedded-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const port=socket.address().port,base='http://127.0.0.1:'+port;
@@ -142,7 +143,7 @@ print('PASS changed pixels in two instances:',first,second)`,data],{stdio:'inher
   const bytes=Buffer.from(await response.arrayBuffer());await fs.writeFile(path.join(data,'shared-banner.zip'),bytes);
   const reopened=await restore(bytes);
   assert.deepEqual(reopened.paint.imageDocuments,doc.paint.imageDocuments);assert.deepEqual(errors,[]);
-  console.log('PASS editable embedded banner, history and archive reopen',data);
+  console.log('PASS editable embedded banner, history and archive reopen');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

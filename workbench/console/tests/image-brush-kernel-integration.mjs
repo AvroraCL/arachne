@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {fileURLToPath} from 'node:url';
 import {once} from 'node:events';
@@ -11,7 +11,8 @@ import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 
 const root=new URL('..',import.meta.url);
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-brush-kernel-'));
+await using runDirectory=await createTestRun('arachne-brush-kernel-');
+const data=runDirectory.path;
 execFileSync(pythonExecutable(),['-B','tests/bench-brush-coverage.py',data],
   {cwd:root,env:{...process.env,PYTHONPATH:fileURLToPath(root)}});
 const previous=process.env.ARACHNE_BRUSH_FIXTURE_DIR;

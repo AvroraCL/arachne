@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createHash,randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -16,7 +16,8 @@ import {findNode} from '../public/workspace-state.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-public-test-'));
+await using runDirectory=await createTestRun('arachne-public-test-');
+const data=runDirectory.path;
 const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
 const windows=process.platform==='win32';
 const python=pythonExecutable();
@@ -918,4 +919,4 @@ try{
 
   console.log('PASS native preferences, active workspace, editor layout and pivot survive a new local service port');
 }catch(error){console.error(log);throw error;}
-finally{if(browser)await browser.close();await stop();console.log('Demo verification data:',data);}
+finally{if(browser)await browser.close();await stop();}

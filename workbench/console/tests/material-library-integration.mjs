@@ -3,7 +3,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -13,7 +13,8 @@ import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
 import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-material-library-'));
+await using runDirectory=await createTestRun('arachne-material-library-');
+const data=runDirectory.path;
 const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
 if(process.platform!=='win32')await fs.writeFile(probe,'#!/bin/sh\ntouch "$(dirname "$0")/blender-invoked"\nexit 42\n',{mode:0o700});
 const services=[];
@@ -1051,5 +1052,5 @@ try{
     child.kill();
     await exited;
   }
-  console.log(logs,'Material workflow verification data:',data);
+  if(logs)console.log(logs);
 }

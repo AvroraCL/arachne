@@ -3,13 +3,14 @@ import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-layer-bake-'));
+await using runDirectory=await createTestRun('arachne-layer-bake-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const {port}=socket.address();
@@ -336,7 +337,7 @@ with Image.open(sys.argv[1]) as im:
   await editor.locator('.document-image-stage[data-preview-size="4096"]').waitFor();
   await page.screenshot({path:path.join(data,'repair-workspace.png')});
   assert.deepEqual(errors,[]);
-  console.log('PASS selection transform requires raster pixels, rasterize image/text/shape, erase, masked merge and stamp, cross-layer clone, undo/redo and reopen:',data);
+  console.log('PASS selection transform requires raster pixels, rasterize image/text/shape, erase, masked merge and stamp, cross-layer clone, undo/redo and reopen');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}

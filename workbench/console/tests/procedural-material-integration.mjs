@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -11,7 +11,8 @@ import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {materialLinkKey} from '../public/material-graph-edit.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-procedural-'));
+await using runDirectory=await createTestRun('arachne-procedural-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const port=socket.address().port,base='http://127.0.0.1:'+port;
@@ -544,5 +545,9 @@ try{
     if(!process.argv.includes('--spatial-only'))await verifyProceduralEditor();
   }
 }finally{
-  await browser?.close();server.kill('SIGTERM');
+  try{await browser?.close();}finally{
+    if(server.exitCode===null&&server.signalCode===null){
+      const stopped=once(server,'exit');server.kill('SIGTERM');await stopped;
+    }
+  }
 }

@@ -3,7 +3,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -12,7 +12,8 @@ import {pythonExecutable} from './python-runtime.mjs';
 import {paragraphOrigin} from '../public/image-text-style.mjs';
 import {imagePlacement,warpPoint} from '../public/image-warp.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-creative-'));
+await using runDirectory=await createTestRun('arachne-image-creative-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');await once(socket,'listening');
 const port=socket.address().port,base='http://127.0.0.1:'+port;
 await new Promise(resolve=>socket.close(resolve));
@@ -326,7 +327,7 @@ print(json.dumps([int(error[:,:,3].max()),int(np.max(error[a[:,:,3]>64])),int((a
   const restoredFont=await api(paint+'/fonts',{revision:doc.revision,name:path.basename(fontPath),data:fontBytes.toString('base64')},201);
   assert.equal(restoredFont.document.revision,doc.revision);assert.equal(restoredFont.id,font.id);
   assert.deepEqual(errors,[]);
-  console.log('PASS fonts, layer and group styles, masks, smooth warp, rasterization and material round trip:',data);
+  console.log('PASS fonts, layer and group styles, masks, smooth warp, rasterization and material round trip');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

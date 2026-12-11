@@ -3,13 +3,14 @@ import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-color-'));
+await using runDirectory=await createTestRun('arachne-image-color-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const origin='http://127.0.0.1:'+socket.address().port;
@@ -261,7 +262,7 @@ with Image.open(sys.argv[1]) as original, Image.open(sys.argv[2]) as exported:
   await page.reload();await canvas.waitFor();
   assert.deepEqual(await fs.readFile(await exportImage('costume-reopened')),await fs.readFile(result));
   assert.deepEqual(errors,[]);
-  console.log('PASS color banks, gradient and component blend, levels, exposure, black/white, 4K alpha, undo and reopen:',data);
+  console.log('PASS color banks, gradient and component blend, levels, exposure, black/white, 4K alpha, undo and reopen');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}

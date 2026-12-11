@@ -3,14 +3,15 @@ import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 import {imageStackBase} from '../public/image-layer-tree.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-layer-batch-'));
+await using runDirectory=await createTestRun('arachne-layer-batch-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const {port}=socket.address();
@@ -226,5 +227,4 @@ try{
 finally{
   await browser?.close();
   if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}
-  console.log('Batch verification data:',data);
 }

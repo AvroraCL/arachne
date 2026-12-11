@@ -257,6 +257,8 @@ Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿�
 
 在终端运行 `arachne project list` 可以查看工程，`arachne material inspect`、`arachne material slots` 和 `arachne material layers` 可以定位到材质槽与图层；`arachne project history / undo / redo` 管理工程历史；`arachne render start --wait --output shot.png` 可通过运行中的工作台拍出 3D 路径追踪成品图；`arachne asset import` 与 `arachne text set` 可导入贴图素材和编辑文字层。源码构建后的命令在 `workbench/console/arachne`，用 `--data-dir workbench/console/data` 选择源码控制台的数据。桌面包使用用户数据目录。安装方式、写入命令和退出码见[终端操作材质](workbench/console/release-support/使用说明.md#终端操作材质)与[CLI 建模与返工](docs/cli-modeling.md)。
 
+集成测试在 `workbench/console/test-data/runs/` 下为每次运行创建独立目录。正常结束或抛出异常时会清理本次目录。若需要保留测试工程和截图供排查，仅在该次运行设置 `ARACHNE_KEEP_TEST_DATA=1`。手动指定的桌面测试配置目录和外部截图目录会保留。强制终止进程可能留下本次目录。
+
 运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。可运行 `npm --prefix workbench/console run verify:native-render` 验收旧模型提示、内置视口、4K 烘焙和 PNG 出图。完整示例流程使用 `npm run verify:demo`。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。
 
 ## 许可

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {_electron as electron} from 'playwright-core';
@@ -10,17 +10,18 @@ import {restoreWindowState} from '../release-support/windows/window-state.mjs';
 const [executable,appFolder]=process.argv.slice(2);
 if(!executable)throw Error('Specify the packaged desktop executable');
 const suppliedProfile=process.env.ARACHNE_DESKTOP_TEST_PROFILE;
-const profile=suppliedProfile?path.resolve(suppliedProfile):await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅 桌面验收-'));
+await using runDirectory=suppliedProfile?null:await createTestRun('阿拉克涅 桌面验收-');
+const profile=suppliedProfile?path.resolve(suppliedProfile):runDirectory.path;
 await fs.mkdir(profile,{recursive:true});
 const screenshots=process.env.ARACHNE_DESKTOP_SCREENSHOTS;
 const env={...process.env,ARACHNE_USER_DATA_DIR:profile,ARACHNE_BLENDER:path.join(profile,'missing-blender'),
   ARACHNE_PYTHON:path.join(profile,'missing-python')};
 delete env.ELECTRON_RUN_AS_NODE;
 let desktop;
-const limit=setTimeout(()=>{
+const limit=setTimeout(async()=>{
   console.error('Windows desktop verification timed out. Data:',profile);
   desktop?.process().kill();
-  process.exit(1);
+  try{await runDirectory?.[Symbol.asyncDispose]();}finally{process.exit(1);}
 },9*60*1000).unref();
 async function waitFor(check,label){
   const deadline=Date.now()+120000;
@@ -482,7 +483,6 @@ try{
       key+' differs after 125% DIP rounding '+JSON.stringify({stored:stored.window,expected,...windowState}));
   }
   await verifyUnresponsiveClose(page);
-  if(!suppliedProfile)await fs.rm(profile,{recursive:true,force:true,maxRetries:4,retryDelay:250});
   console.log('PASS desktop GPU path tracing, formal PNG, project and window reopen, Chinese path, 4K bake, native ZIP save, '+
     'GLB export and service shutdown');
 }catch(error){

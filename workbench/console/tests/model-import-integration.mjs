@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -20,7 +20,8 @@ import {renderOpticsDefaults} from '../public/render-optics.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-glb-import-'));
+await using runDirectory=await createTestRun('arachne-glb-import-');
+const data=runDirectory.path;
 const fixture=path.join(data,'uncached-model.glb');
 const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -2471,5 +2472,5 @@ try{
   for(const service of services)if(service.exitCode===null&&service.signalCode===null){
     const done=once(service,'exit');service.kill();await done;
   }
-  console.log(logs,'验收文件',data);
+  if(logs)console.log(logs);
 }

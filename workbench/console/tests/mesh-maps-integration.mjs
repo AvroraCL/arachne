@@ -3,7 +3,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -12,7 +12,9 @@ import {verifyPanelProjection} from './panel-projection-workflow.mjs';
 import {verifyPanelAnchors} from './panel-anchor-workflow.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const root=path.resolve(import.meta.dirname,'..'),folder=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-mesh-panel-'));
+const root=path.resolve(import.meta.dirname,'..');
+await using runDirectory=await createTestRun('arachne-mesh-panel-');
+const folder=runDirectory.path;
 const fixture=path.join(folder,'panel.glb'),python=pythonExecutable();
 const panel=path.join(import.meta.dirname,'mesh-map-panel.py');
 execFileSync(python,[panel,'create-seam',fixture]);
@@ -166,5 +168,10 @@ try{
   await verifyPanelProjection({page,api,url:projectionUrl,paint:projectionUrl+'/paint',origin,folder,python});
   console.log('Browser bake, color pick, signed mesh masks, brush correction, exact undo/redo and reopen passed.');
 }catch(error){console.error(folder,logs.slice(-2400));throw error;}
-finally{await browser?.close();server.kill('SIGTERM');if(server.exitCode===null&&server.signalCode===null)await once(server,'exit');
-  await fs.rm(folder,{recursive:true,force:true});}
+finally{
+  try{await browser?.close();}finally{
+    if(server.exitCode===null&&server.signalCode===null){
+      const stopped=once(server,'exit');server.kill('SIGTERM');await stopped;
+    }
+  }
+}

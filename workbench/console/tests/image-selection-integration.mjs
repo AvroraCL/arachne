@@ -3,13 +3,14 @@ import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-selection-'));
+await using runDirectory=await createTestRun('arachne-image-selection-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const origin='http://127.0.0.1:'+socket.address().port;
@@ -451,7 +452,7 @@ assert at(.9,.9)==(0,0,0,0),at(.9,.9)
   assert.ok(Math.abs(draggingBox.x-releasedBox.x)<.25&&Math.abs(draggingBox.y-releasedBox.y)<.25);
   assert.equal((await api(route)).revision,doc.revision);
   assert.deepEqual(errors,[]);
-  console.log('PASS 4K wand, sampled and vector selection drag, mask transform, fuzzy color range, clipped coverage and reopen:',data);
+  console.log('PASS 4K wand, sampled and vector selection drag, mask transform, fuzzy color range, clipped coverage and reopen');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}

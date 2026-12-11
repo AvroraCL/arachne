@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -9,7 +9,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-brush-view-'));
+await using runDirectory=await createTestRun('arachne-image-brush-view-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const port=socket.address().port,origin='http://127.0.0.1:'+port;
@@ -478,7 +479,7 @@ assert 10<patch.max()<200
   await stage.focus();await page.keyboard.press(mod+'+Shift+z');await saved('重做细节仿制');
   await stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:65000});
   assert.deepEqual(errors,[]);
-  console.log('PASS oriented canvas, independent pressure, native brush/eraser/clone pixels, custom tips, presets, and reopen:',data);
+  console.log('PASS oriented canvas, independent pressure, native brush/eraser/clone pixels, custom tips, presets, and reopen');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

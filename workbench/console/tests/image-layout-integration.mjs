@@ -3,14 +3,15 @@ import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 import {imagePlacement} from '../public/image-warp.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-layout-'));
+await using runDirectory=await createTestRun('arachne-image-layout-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const {port}=socket.address();
@@ -1666,7 +1667,7 @@ with Image.open(sys.argv[1]) as before, Image.open(sys.argv[2]) as after:
   await stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
   await page.screenshot({path:path.join(data,'layout-fine-line-pick.png')});
   assert.deepEqual(errors,[]);
-  console.log('PASS joint layout, four editable warps, linked and independent masks, named selections, pixels, undo and reopen:',data);
+  console.log('PASS joint layout, four editable warps, linked and independent masks, named selections, pixels, undo and reopen');
 }
 try{await run();}finally{
   try{await browser?.close();}finally{

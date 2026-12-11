@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {defaultLibraryMaterial} from '../public/paint-library.mjs';
@@ -14,7 +14,8 @@ import {menuShortcut} from '../public/menu-shortcut.mjs';
 assert.equal(menuShortcut('Mod+Alt+Shift+E','MacIntel'),'⇧⌥⌘E');
 assert.equal(menuShortcut('Mod+Alt+Shift+E','Win32'),'Ctrl+Alt+Shift+E');
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-workspaces-'));
+await using runDirectory=await createTestRun('arachne-workspaces-');
+const data=runDirectory.path;
 const evidence=process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data;
 await fs.mkdir(evidence,{recursive:true});
 const socket=net.createServer().listen(0,'127.0.0.1');
@@ -674,5 +675,5 @@ try{await verify();}catch(error){console.error(logs);throw error;}
 finally{
   await browser?.close();
   if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}
-  console.log('Workspace verification images:',evidence);
+  if(evidence!==data)console.log('Workspace verification images:',evidence);
 }

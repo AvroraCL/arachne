@@ -4,14 +4,15 @@ import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {primitiveGlb} from '../primitive-model.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-production-'));
+await using runDirectory=await createTestRun('arachne-production-');
+const data=runDirectory.path;
 const evidence=process.env.ARACHNE_PRODUCTION_SCREENSHOTS||data;
 await fs.mkdir(evidence,{recursive:true});
 const profile=path.join(data,'工作工程'),restoredProfile=path.join(data,'恢复副本');
@@ -508,5 +509,4 @@ try{
 finally{
   await browser?.close();
   for(const service of services)await stop(service);
-  console.log('Workflow verification data:',data);
 }

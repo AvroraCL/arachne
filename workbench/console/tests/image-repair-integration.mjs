@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -10,7 +10,8 @@ import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 import {imagePlacement,warpPoint} from '../public/image-warp.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-repair-'));
+await using runDirectory=await createTestRun('arachne-image-repair-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const port=socket.address().port,base='http://127.0.0.1:'+port;
@@ -172,7 +173,7 @@ assert np.array_equal(before[:,:,3],after[:,:,3])
   await stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:65000});
   assert.deepEqual(await fs.readFile(await png('reopened')),await fs.readFile(final));
   await page.screenshot({path:path.join(data,'repair-workspace.png')});
-  console.log('PASS repair pixels, history and reopen:',data);
+  console.log('PASS repair pixels, history and reopen');
 
   const rows=page.locator('.editor-area[data-editor=imageLayers]').first();
   const row=id=>rows.locator('[data-image-layer-id="'+id+'"] .document-layer-select');
@@ -306,7 +307,7 @@ area=np.s_[80:-50,120:-120]
 assert np.count_nonzero((np.abs(a-b).max(axis=-1)>12)[area])>=10
 `,path.join(data,'livery-in-3d.png'),path.join(data,'livery-3d-revised.png')],{stdio:'inherit'});
   assert.deepEqual(errors,[]);
-  console.log('PASS livery layout, selection-based color adjustment, 4K linked material and edit after 3D review:',data);
+  console.log('PASS livery layout, selection-based color adjustment, 4K linked material and edit after 3D review');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

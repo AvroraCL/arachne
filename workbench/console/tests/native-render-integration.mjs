@@ -4,13 +4,14 @@ import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
 const root=path.resolve(import.meta.dirname,'..');
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-native-render-'));
+await using runDirectory=await createTestRun('arachne-native-render-');
+const data=runDirectory.path;
 const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 let server,browser,output='';
@@ -223,5 +224,4 @@ try{
     server.kill('SIGTERM');
     await stopped;
   }
-  await fs.rm(data,{recursive:true,force:true});
 }

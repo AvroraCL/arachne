@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -18,7 +18,8 @@ import {verifyRegisteredViewport} from '../model-binding.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
+await using runDirectory=await createTestRun('arachne-texture-sets-');
+const data=runDirectory.path;
 const hiddenRenderSmoke=process.argv.includes('--hidden-render-smoke');
 const hiddenBakeSmoke=process.argv.includes('--hidden-bake-smoke');
 const cliWorkbench=process.argv.includes('--material-cli-ui');
@@ -279,11 +280,13 @@ async function verifyTextureCommands(doc,route){
   // Exercise the shipped Rust CLI entry, discovering the target from its inventory.
   const cliBin=path.join(path.dirname(paintToolsExecutable()),process.platform==='win32'?'arachne.exe':'arachne');
   const cli=args=>JSON.parse(execFileSync(cliBin,['--data-dir',data,'--project',doc.id,'--json',...args],{encoding:'utf8'}));
+  await json(paint+'/save-checkpoint',{revision:doc.revision});
   const inventory=cli(['material','inspect']);
+  assert.equal(inventory.writeBlocker,null);
   const object=inventory.objects.find(object=>object.name==='Twin panels');
   assert.deepEqual(object.slots,['Shell','Latch']);
   const latch=inventory.slots.find(set=>set.name==='Latch'&&object.slots.includes(set.name));
-  const finish=latch.layers.find(layer=>layer.mask?.summary&&layer.values?.roughness===.81);
+  const finish=latch.layers.find(layer=>layer.mask?.enabled&&layer.mask.strokes===1&&layer.values?.roughness===.81);
   assert.ok(finish,'expected masked Latch finish layer');
   const beforeEdit=structuredClone(doc.paint);
   assert.throws(()=>cli(['material','set','--slot','Shell','--layer-id',finish.id,'--roughness','0.37','--if-revision',String(inventory.revision)]),/.+/);
@@ -1043,7 +1046,7 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
 
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS independent slots, viewport, masks, history and archive reopen',data);
+  console.log('PASS independent slots, viewport, masks, history and archive reopen');
 }
 try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
@@ -1053,5 +1056,4 @@ try{
 }finally{
   await browser?.close();
   await stopFixture(server);
-  if(commandsOnly)await fs.rm(data,{recursive:true,force:true});
 }

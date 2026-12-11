@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -9,7 +9,8 @@ import {renderPathTrace} from '../path-trace-render.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..'),python=pythonExecutable();
-const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-render-stability-'));
+await using runDirectory=await createTestRun('arachne-render-stability-');
+const dir=runDirectory.path;
 execFileSync(python,[path.join(import.meta.dirname,'render-stability-fixture.py'),dir],{stdio:'inherit'});
 const settings={width:128,height:128,samples:4,maxBounces:6,transparent:true,fileFormat:'OPEN_EXR',bitDepth:32,
  device:'auto',camera:{projection:'orthographic',eye:[0,0,4],target:[0,0,0],up:[0,1,0],orthoHeight:2.4}};
@@ -305,4 +306,4 @@ assert not np.array_equal(img('default-png.png'),img('gamma-png.png'))
 assert not np.array_equal(img('low-png.png'),img('high-png.png'))
 assert np.all(exr('default.exr')[:,0]==0)
 `,dir],{encoding:'utf8'}));
-}finally{await browser.close();await fs.rm(dir,{recursive:true,force:true});}
+}finally{await browser.close();}

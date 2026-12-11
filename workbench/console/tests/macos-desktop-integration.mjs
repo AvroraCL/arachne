@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 if(process.platform!=='darwin')throw Error('Run the native WebKit verification from a logged-in macOS desktop');
-const root=new URL('..',import.meta.url),data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-native-mac-'));
+const root=new URL('..',import.meta.url);
+await using runDirectory=await createTestRun('arachne-native-mac-');
+const data=runDirectory.path;
 const profile=path.join(data,'隔离 工程');
 const tests=['macos-window-state','macos-editor-focus','macos-workbench-recovery'];
 for(const test of tests)execFileSync('swiftc',[
@@ -51,5 +52,4 @@ try{
   await run(tests[2],url,id,String(revision),'--draft');
 }finally{
   if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}
-  console.log('Isolated macOS verification:',data);
 }

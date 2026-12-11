@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -9,7 +9,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-pen-'));
+await using runDirectory=await createTestRun('arachne-image-pen-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const port=socket.address().port,base='http://127.0.0.1:'+port;
@@ -238,7 +239,7 @@ assert np.count_nonzero(d>b)>100 and np.count_nonzero(d<b)>100
   assert.equal((await selection()).coverage,selected.coverage);
   assert.deepEqual(await png('curve-reopened'),before);
   assert.deepEqual(errors,[]);
-  console.log('PASS Bézier anchors, independent handle, project paths, antialiased 4K mask, local edge, history and reload:',data);
+  console.log('PASS Bézier anchors, independent handle, project paths, antialiased 4K mask, local edge, history and reload');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

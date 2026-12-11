@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
@@ -12,7 +12,8 @@ import {pythonExecutable} from './python-runtime.mjs';
 import {imagePlacement,warpPoint} from '../public/image-warp.mjs';
 import {paragraphOrigin} from '../public/image-text-style.mjs';
 
-const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-text-'));
+await using runDirectory=await createTestRun('arachne-image-text-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');
 await once(socket,'listening');
 const port=socket.address().port,base='http://127.0.0.1:'+port;
@@ -488,7 +489,7 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
   assert.notEqual(changed.asset.id,legacyId);
 
   assert.deepEqual(errors,[]);
-  console.log('PASS inline point/paragraph text, perspective and mesh, styled pixels, tonal blending, undo/redo, reopen, legacy PNG reuse and live material round trip:',data);
+  console.log('PASS inline point/paragraph text, perspective and mesh, styled pixels, tonal blending, undo/redo, reopen, legacy PNG reuse and live material round trip');
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

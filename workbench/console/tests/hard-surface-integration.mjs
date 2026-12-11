@@ -3,7 +3,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
+import {createTestRun} from './test-run-directory.mjs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -13,7 +13,9 @@ import {unpack,writer,loadPart,boundary} from '../mesh-glb.mjs';
 import {verifyMeshWeld} from './mesh-weld-integration.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
-const root=path.resolve(import.meta.dirname,'..'),data=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅-网格-'));
+const root=path.resolve(import.meta.dirname,'..');
+await using runDirectory=await createTestRun('阿拉克涅-网格-');
+const data=runDirectory.path;
 const socket=net.createServer().listen(0,'127.0.0.1');await once(socket,'listening');
 const {port}=socket.address();await new Promise(done=>socket.close(done));
 const origin='http://127.0.0.1:'+port,env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
@@ -217,5 +219,4 @@ try{
   console.log('PASS 已登记工程中调整隐藏切割体的阵列，预览高亮孔壁，导出封闭外壳');
 }finally{
   await browser?.close();if(child.exitCode===null){const exit=once(child,'exit');child.kill();await exit;}
-  await fs.rm(data,{recursive:true,force:true,maxRetries:6,retryDelay:250});
 }
