@@ -42,6 +42,14 @@ test('viewport fallback IDs and keyboard selection preserve the order of visible
   assert.deepEqual(outlineStep([-8,-12],null,false,[],false),{selected:[-12],active:-12});
   assert.equal(outlineStep([],null,true,[],true),null);
 });
+test('arrow navigation follows visible mesh, camera and light rows without mixing their IDs',()=>{
+  const rows=[1,2,'camera:main','camera:1','light:1','light:2'];
+  for(const [from,forward,to] of [[2,true,'camera:main'],['camera:main',false,2],['camera:1',true,'light:1'],['light:2',false,'light:1']]){
+    assert.deepEqual(outlineStep(rows,from,forward,[from],false),{active:to,selected:[to]});
+  }
+  const cameras=rows.filter(id=>String(id).startsWith('camera:'));
+  assert.deepEqual(outlineStep(cameras,'camera:1',true,[],false),{active:'camera:1',selected:['camera:1']});
+});
 test('scene collections add, nest, rename, assign objects, and safely reparent on removal',()=>{
   let state=applySceneCollectionsCommand(undefined,{action:'add',id:'c1',objects:['Housing']});
   assert.deepEqual(state,{collections:[{id:'c1',name:'集合 1',parentId:null}],members:{Housing:'c1'}});

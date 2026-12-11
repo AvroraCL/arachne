@@ -1549,7 +1549,13 @@ export function registerAreaEditors(registry,bridge){
       else if(key==='escape'){modeler.cancelTransform();painter.cancel({preserveMode:true});if(placement){placement=null;setMode('view');}}
       else if(['x','d'].includes(key)&&['paint','mask','fill'].includes(mode)){sampledBrush=null;bridge.colorKey(key,['mask','fill'].includes(mode)?'mask':'paint');maskInk.value=String(Math.round(bridge.maskInk()));syncPicker();}
       else if(!mod&&!event.altKey&&['g','r','s'].includes(key)&&['object','edit'].includes(mode)){activateTool({g:'translate',r:'rotate',s:'scale'}[key]);event.preventDefault();}
-      else if(inModeling()&&!mod&&!event.shiftKey&&event.code==='KeyA'){if(modeler.selectAll(!event.altKey))event.preventDefault();}
+      else if(inModeling()&&!mod&&!event.shiftKey&&event.code==='KeyA'){
+        if(event.altKey&&project.sceneElement&&!modeler.isDragging()){
+          project.selectSceneElement(null,'viewport');
+          event.preventDefault();
+        }
+        if(modeler.selectAll(!event.altKey))event.preventDefault();
+      }
       else if(inModeling()&&mod&&!event.altKey&&!event.shiftKey&&key==='i'){if(modeler.invertSelection())event.preventDefault();}
       else if(mode==='edit'&&!event.altKey&&key==='l'){
         if(!event.repeat&&(mod&&!event.shiftKey?modeler.selectLinked():!mod&&lastPointer&&modeler.selectLinked(lastPointer,event.shiftKey)))event.preventDefault();
@@ -2305,7 +2311,7 @@ function createSceneEditor(ctx){
   const colClosed=new Set(Array.isArray(state.collapsedCollections)?state.collapsedCollections.slice(0,500):[]);
   let rootClosed=state.rootCollapsed===true,structureKey='',treeSelection=null,treeActive=null,restoredScroll=false;
   const empty=[],rowViews=new Map();let sourceItems=null,names=null,items=empty,itemKey='',itemVersion=0,lastScene=null,lastTree=null,lastActive=null,sceneRoot=null;
-  let matches=0,totalObjects=0,collectionMatches=0,extraSelected=0;
+  let matches=0,totalObjects=0,collectionMatches=0,activeExtra=null;
   let renderFlags=null,renderSource=null,renderPending=false,renderDisposed=false,lastRenderKey='',renderRetryAt=0;
   const arrow='<svg class="chrome-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
   search.type='search';search.placeholder='搜索物体';search.setAttribute('aria-label','搜索物体');search.value=state.query||'';
@@ -2424,6 +2430,7 @@ function createSceneEditor(ctx){
     objectCheck.input.checked=opts.showObjects;
     meshCheck.input.checked=opts.showMeshes;
     lightCheck.input.checked=opts.showLights;
+    camCheck.input.checked=opts.showCameras;
     childrenCheck.input.checked=opts.showChildren;
     for(const [key,btn] of Object.entries(restrictionButtons))btn.setAttribute('aria-pressed',String(opts[key]));
     invertBtn.setAttribute('aria-pressed',String(opts.invertFilter));
@@ -2497,6 +2504,7 @@ function createSceneEditor(ctx){
   });
   const rowFor=id=>rowViews.get(id)?.row;
   const rowIds=()=>[...rowViews.keys()];
+  const extraRows=new Map();
   const activeId=()=>treeSelection?treeActive:project.scene?.activeId;
   const selectedExtra=()=>treeSelection?null:project.sceneElement;
   function textMatches(candidate,query){
@@ -2506,16 +2514,23 @@ function createSceneEditor(ctx){
     const b=opts.caseSensitive?q:q.toLocaleLowerCase();
     return opts.exactMatch?a===b:a.includes(b);
   }
+  const matchesCameraType=query=>textMatches('摄像机',query)||textMatches('camera',query);
   function matchesObjectName(item,query){
     if(opts.caseSensitive||opts.exactMatch)return textMatches(item.label,query)||textMatches(item.sourceLabel,query);
     return outlineNameMatches(item,query);
   }
-  function passesExtraFilter(selected,visible){
+  function passesExtraFilter(selected,light=null){
+    const visible=light?light.enabled:true;
     let matchesState;
     switch(opts.objectFilter){
       case 'selected':case 'active':matchesState=selected;break;
       case 'visible':matchesState=visible;break;
       case 'hidden':matchesState=!visible;break;
+      case 'rendered':case 'excluded':
+        // Cameras define views and have no render inclusion switch.
+        if(!light)return false;
+        matchesState=opts.objectFilter==='rendered'?light.enabled:!light.enabled;
+        break;
       default:return true;
     }
     return matchesState!==opts.invertFilter;
@@ -2539,10 +2554,7 @@ function createSceneEditor(ctx){
     if(opts.objectFilter!=='all'&&opts.invertFilter)ok=!ok;
     return ok;
   }
-  function selectedLight(){
-    const extra=selectedExtra(),lighting=project.document?.paint.renderLighting;
-    if(extra?.kind==='light'&&lighting?.preset==='custom')return lighting.lights.find(light=>light.id===extra.id);
-  }
+  const activeExtraRow=()=>list.querySelector('.editor-scene-extra-row[data-active-object]');
   function focusOutlineRow(row,center=false){
     if(!row){list.focus({preventScroll:true});return;}
     row.querySelector('.editor-layer-name')?.focus({preventScroll:true});
@@ -2552,18 +2564,18 @@ function createSceneEditor(ctx){
   function locateActive(){
     const scene=project.scene;
     if(!scene||scene.dragging)return;
-    const light=selectedLight();
-    if(light){
-      const selector='[data-scene-light-id="'+CSS.escape(light.id)+'"]';
-      if(!list.querySelector(selector)){
-        if(!textMatches(light.name,search.value.trim()))search.value='';
+    if(activeExtra){
+      if(!activeExtraRow()){
+        const {name,light}=activeExtra,query=search.value.trim();
+        if(!textMatches(name,query)&&(light||!matchesCameraType(query)))search.value='';
         opts.showObjects=true;
-        opts.showLights=true;
-        if(!passesExtraFilter(true,light.enabled))opts.objectFilter='all';
+        if(light)opts.showLights=true;
+        else opts.showCameras=true;
+        if(!passesExtraFilter(true,light))opts.objectFilter='all';
         rootClosed=false;
         changed();
       }
-      focusOutlineRow(list.querySelector(selector),true);
+      focusOutlineRow(activeExtraRow(),true);
       return;
     }
     const id=activeId();
@@ -2585,6 +2597,20 @@ function createSceneEditor(ctx){
     if(ids.some(item=>scene.visibility.get(item)!=='visible')){treeSelection=ids;treeActive=id;sync();}
     else{treeSelection=null;treeActive=null;scene.selectMany(ids,id);}
     focusRow(id);
+  }
+  function selectExtra(next){
+    if(project.scene?.dragging)return;
+    treeSelection=null;treeActive=null;
+    if(project.scene?.selectedIds?.length)project.scene.selectMany([],null);
+    project.selectSceneElement?.(next,'outline');
+    sync();
+    focusOutlineRow(activeExtraRow());
+  }
+  function extraNameButton(row,element,title){
+    const key=element.kind+':'+element.id;
+    row.dataset.outlineKey=key;
+    extraRows.set(key,element);
+    return button('',()=>selectExtra(element),title);
   }
   function setFold(id,collapse,recursive=false){
     if(id===null)rootClosed=collapse;
@@ -2621,13 +2647,27 @@ function createSceneEditor(ctx){
       else setFold(null,!rootClosed&&![...outlineBranches(items)].some(branch=>closed.has(branch)),true);
       return;
     }
-    if(keyName.toLowerCase()==='a'){stop();const ids=event.altKey?[]:rowIds().filter(item=>scene.visibility.get(item)==='visible');selectRows(ids,ids.includes(id)?id:ids[0]??null);return;}
+    if(event.altKey&&event.code==='KeyA'||keyName.toLowerCase()==='a'){
+      stop();
+      if(event.altKey)project.selectSceneElement?.(null,'outline');
+      const ids=event.altKey?[]:rowIds().filter(item=>scene.visibility.get(item)==='visible');
+      selectRows(ids,ids.includes(id)?id:ids[0]??null);
+      return;
+    }
     if(event.altKey)return;
     if(keyName==='.'||event.code==='NumpadDecimal'){stop();locateActive();return;}
     if(['ArrowUp','ArrowDown'].includes(keyName)){
       stop();
-      const next=outlineStep(rowIds(),id,keyName==='ArrowDown',treeSelection||scene.selectedIds,event.shiftKey);
-      if(next)selectRows(next.selected,next.active);
+      const extra=row?null:event.target.closest('[data-outline-key]')||activeExtraRow();
+      const current=extra?.dataset.outlineKey??id;
+      // Cameras and lights are single-select. Keep Shift ranges within the mesh list.
+      const extend=event.shiftKey&&!extra;
+      const rows=rowIds();
+      if(!extend)rows.push(...extraRows.keys());
+      const next=outlineStep(rows,current,keyName==='ArrowDown',treeSelection||scene.selectedIds,extend);
+      if(!next)return;
+      if(extraRows.has(next.active))selectExtra(extraRows.get(next.active));
+      else selectRows(next.selected,next.active);
       return;
     }
     if(!['ArrowLeft','ArrowRight'].includes(keyName))return;
@@ -2789,7 +2829,7 @@ function createSceneEditor(ctx){
   function rebuildRows(query,filterIds){
     const focus=document.activeElement,rootFocused=!!sceneRoot&&focus===sceneRoot,previousRow=focus?.closest('[data-scene-object-id]'),focused=previousRow?.parentElement===list?Number(previousRow.dataset.sceneObjectId):null;
     const focusSelector=focus?.matches('button.outline-disclosure')?'button.outline-disclosure':focus?.matches('.editor-render-visibility')?'.editor-render-visibility':focus?.matches('.editor-visibility')?'.editor-visibility:not(.editor-render-visibility)':'.editor-layer-name';
-    const scroll=restoredScroll?list.scrollTop:state.scroll||0;restoredScroll||=items.length>0;list.replaceChildren();rowViews.clear();sceneRoot=null;
+    const scroll=restoredScroll?list.scrollTop:state.scroll||0;restoredScroll||=items.length>0;list.replaceChildren();rowViews.clear();extraRows.clear();sceneRoot=null;
     const customSearch=!!query&&(opts.exactMatch||opts.caseSensitive);
     const filtered=filtering(),rows=outlineRows(items,{query:customSearch?'':query,collapsed:[...closed],filterIds}),expanded=!rootClosed||filtered;
     const colData=normalizeSceneCollections(project.document?.paint.sceneCollections);
@@ -2800,12 +2840,14 @@ function createSceneEditor(ctx){
     const cameraSelected=id=>activeEl?.kind==='camera'&&(activeEl.id===id||(id===activeBookmark?.id&&activeEl.id==='main'));
     const lightSelected=id=>activeEl?.kind==='light'&&activeEl.id===id;
     const showCamera=opts.showObjects&&opts.showCameras;
-    const cameraQuery=textMatches('camera',query);
-    const hasCamera=standaloneCamera&&showCamera&&passesExtraFilter(cameraSelected('main'),true)&&(cameraQuery||textMatches('摄像机',query));
-    const bookmarkCameras=showCamera?bookmarks.filter(entry=>passesExtraFilter(cameraSelected(entry.id),true)&&(cameraQuery||textMatches(entry.name,query))):[];
-    const customLights=opts.showObjects&&opts.showLights?lights.filter(light=>passesExtraFilter(lightSelected(light.id),light.enabled)&&textMatches(light.name,query)):[];
+    const cameraQuery=matchesCameraType(query);
+    const hasCamera=standaloneCamera&&showCamera&&passesExtraFilter(cameraSelected('main'))&&cameraQuery;
+    const bookmarkCameras=showCamera?bookmarks.filter(entry=>passesExtraFilter(cameraSelected(entry.id))&&(cameraQuery||textMatches(entry.name,query))):[];
+    const customLights=opts.showObjects&&opts.showLights?lights.filter(light=>passesExtraFilter(lightSelected(light.id),light)&&textMatches(light.name,query)):[];
     totalObjects=items.length+Number(standaloneCamera)+bookmarks.length+lights.length;
-    extraSelected=Number((standaloneCamera&&cameraSelected('main'))||bookmarks.some(entry=>cameraSelected(entry.id))||lights.some(light=>lightSelected(light.id)));
+    const selectedLight=lights.find(light=>lightSelected(light.id));
+    const selectedCamera=standaloneCamera&&cameraSelected('main')?{name:'摄像机'}:bookmarks.find(entry=>cameraSelected(entry.id));
+    activeExtra=selectedLight?{name:selectedLight.name,light:selectedLight}:selectedCamera;
     matches=filtered?rows.filter(row=>row.matched).length+Number(hasCamera)+bookmarkCameras.length+customLights.length:totalObjects;
     const sortByName=(a,b)=>String(a).localeCompare(String(b),'zh-CN',{numeric:true});
     const sortedCols=cols=>opts.sortAlpha?[...cols].sort((a,b)=>sortByName(a.name,b.name)):cols;
@@ -2950,12 +2992,6 @@ function createSceneEditor(ctx){
       for(const entry of sortedRootObjects){
         appendObjectRow({...entry,hasNext:++topIndex<topTotal},filtered);
       }
-      const selectExtra=next=>{
-        treeSelection=null;treeActive=null;
-        if(project.scene?.selectedIds?.length)project.scene.selectMany([],null);
-        project.selectSceneElement?.(next,'outline');
-        sync();
-      };
       if(hasCamera){
         const inCam=!!scene?.inCameraView?.();
         const isSelected=cameraSelected('main');
@@ -2965,7 +3001,7 @@ function createSceneEditor(ctx){
         row.toggleAttribute('data-active-object',isSelected);
         row.toggleAttribute('data-camera-viewing',inCam);
         row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
-        const nameBtn=button('',()=>selectExtra({kind:'camera',id:'main'}),'活动摄像机 · 单击选中调整属性，双击进入相机视图');
+        const nameBtn=extraNameButton(row,{kind:'camera',id:'main'},'活动摄像机 · 单击选中调整属性，双击进入相机视图');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label','摄像机');
         nameBtn.ondblclick=()=>void project.scene?.activateCamera?.('main',{enterView:true,toggleIfActive:false});
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
@@ -2985,7 +3021,7 @@ function createSceneEditor(ctx){
         row.toggleAttribute('data-active-object',isSelected);
         row.toggleAttribute('data-camera-viewing',inCam);
         row.append(makeGuideIndent([],++topIndex<topTotal),el('span','outline-disclosure-space'));
-        const nameBtn=button('',()=>selectExtra({kind:'camera',id:entry.id}),entry.name+(isActiveCam?' · 当前活动摄像机':'')+' · 单击选中，双击切换进入视角');
+        const nameBtn=extraNameButton(row,{kind:'camera',id:entry.id},entry.name+(isActiveCam?' · 当前活动摄像机':'')+' · 单击选中，双击切换进入视角');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',entry.name);
         nameBtn.ondblclick=()=>void project.scene?.activateCamera?.(entry.id,{enterView:true,toggleIfActive:false});
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
@@ -3008,7 +3044,7 @@ function createSceneEditor(ctx){
           const nextLights=lighting.lights.map(l=>l.id===light.id?{...l,enabled:!l.enabled}:l);
           void project.commands([{op:'renderLighting',lighting:{...lighting,lights:nextLights}}],origin).catch(ctx.error);
         };
-        const nameBtn=button('',()=>selectExtra({kind:'light',id:light.id}),light.name+' · 单击选中调整灯光属性，右键重命名或删除');
+        const nameBtn=extraNameButton(row,{kind:'light',id:light.id},light.name+' · 单击选中调整灯光属性，右键重命名或删除');
         nameBtn.classList.add('editor-layer-name');nameBtn.setAttribute('aria-label',light.name);
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons[lightIconFor(light)];
         nameBtn.append(icon,el('span','editor-object-label',light.name));
@@ -3050,7 +3086,7 @@ function createSceneEditor(ctx){
     if(!rebuilt&&lastScene===scene&&lastTree===treeSelection&&lastActive===treeActive&&lastRenderKey===renderKey)return;
     lastRenderKey=renderKey;
     lastScene=scene;lastTree=treeSelection;lastActive=treeActive;
-    show.disabled=!scene||scene.dragging||!scene.hasHidden;locate.disabled=!scene||scene.dragging||(active==null&&!selectedLight());
+    show.disabled=!scene||scene.dragging||!scene.hasHidden;locate.disabled=!scene||scene.dragging||(active==null&&!activeExtra);
     for(const [id,view] of rowViews){
       const selected=selection.has(id),current=selected&&id===active,visibility=scene.visibility.get(id),visible=visibility==='visible',dragging=!!scene.dragging;
       const rendered=renderState(view.sourceLabel),signature=String(selected)+current+visibility+dragging+rendered+renderPending;
@@ -3068,7 +3104,7 @@ function createSceneEditor(ctx){
       }
       render.disabled=dragging||renderPending||rendered===null;
     }
-    status.textContent=scene?(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?' · '+collectionMatches+' 个集合':'')+' · '+(selection.size+extraSelected)+' 已选':'等待三维视口';
+    status.textContent=scene?(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?' · '+collectionMatches+' 个集合':'')+' · '+(selection.size+Number(!!activeExtra))+' 已选':'等待三维视口';
   }
   search.oninput=changed;
   search.onkeydown=event=>{if(event.key==='Escape'&&search.value){event.preventDefault();event.stopPropagation();clearSearch();}};
