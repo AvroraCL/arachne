@@ -3,12 +3,14 @@ import {inflate} from 'node:zlib';
 import {spawn} from 'node:child_process';
 import {ROOT} from './store.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
+import {createDetailCache} from './paint-detail-cache.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from './paint-live-reply.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {livePreviewRoute} from './project-transaction.mjs';
 
 const expandWindow=promisify(inflate);
+const detailCache=createDetailCache();
 
 function startPreviewWorker(executable,args,handlers){
   const consume=readPreviewReplies((id,kind,bytes)=>{
@@ -73,7 +75,10 @@ export function livePaint(config,options={}){
     const files=config.imageDocumentId?undefined:config.source?.files,assets=config.assets;
     const hasInputs=Object.keys(files??{}).length||Object.keys(assets??{}).length;
     const verifyInputs=hasInputs?signal=>detailInputsQueue.submit({source:{files},assets},{signal}):undefined;
-    return livePaintDetail(config,{...options,verifyInputs});
+    const detailOptions={...options,verifyInputs};
+    if(options.gzip&&config.liveFormat==='pbr8'&&config.liveResolution===4096&&!config.imageDocumentId)
+      return detailCache.read(config,detailOptions,livePaintDetail);
+    return livePaintDetail(config,detailOptions);
   }
   if(route==='material')return fastQueue.submit(config,options).then(previewBytes);
   const command=route==='tiles'||route==='layout-tiles'?'image-move-tiles':'image-preview';
@@ -82,6 +87,7 @@ export function livePaint(config,options={}){
 }
 
 export function stopLivePaint(){
+  detailCache.clear();
   stopLivePaintDetails();
   fastQueue.stop();
   layoutQueue.stop();

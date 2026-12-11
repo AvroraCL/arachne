@@ -1047,6 +1047,16 @@ export async function restorePaint(archive,scratch){
     }));
   const {geometry}=manifest;
   const paint=restoreArchivedPaint(manifest.paint);
+  // Also check the Web/WASM hand-off, including archives made before inventories.
+  for(const [key,label] of [['sceneCollections','集合'],['objectNames','物体名称'],['textureSets','纹理集'],
+      ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点']]){
+    if(manifest.paint[key]!=null&&!isDeepStrictEqual(manifest.paint[key],paint[key]))
+      throw Error('工程完整性检查失败：恢复后的'+label+'与工程包不一致');
+  }
+  const cameraIds=p=>p.renderBookmarks?.map(entry=>entry.id)??[];
+  if(!isDeepStrictEqual(cameraIds(manifest.paint),cameraIds(paint))||
+      !!manifest.paint.renderCamera!==!!paint.renderCamera||!!manifest.paint.renderLighting!==!!paint.renderLighting)
+    throw Error('工程完整性检查失败：摄像机、机位或布光未完整恢复');
   unifyProjectImageColors(paint);
   const {assets,sourceMaterials,textureSets}=paint;
   validate({paint},{unpackBlocks:true,checkRender:false});

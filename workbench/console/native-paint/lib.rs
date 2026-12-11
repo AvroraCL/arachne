@@ -1,5 +1,17 @@
 //! Batched inverse mapping of the drawing workspace's bicubic grid.
 
+// Increment the contract when incompatible workbench changes share an app version.
+pub const WORKBENCH_API: u32 = 1;
+
+#[no_mangle]
+pub extern "C" fn arachne_workbench_signature_v1() -> u64 {
+    use sha2::{Digest, Sha256};
+    let version = include_str!("../public/app-version.mjs").replace("\r\n", "\n");
+    let digest = Sha256::new().chain_update(WORKBENCH_API.to_le_bytes())
+        .chain_update(version).finalize();
+    u64::from_le_bytes(digest[..8].try_into().unwrap())
+}
+
 const MAX_ITERATIONS: usize = 16;
 const RESIDUAL: f64 = 1e-8;
 type Cell = [[[f64; 2]; 4]; 4];

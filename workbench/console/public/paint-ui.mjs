@@ -49,7 +49,7 @@ import {checkRenderRegion,renderRegionPixels} from './render-region.mjs';
 import {renderFormatLabel} from './render-output-ui.mjs';
 import {createImageViewer} from './image-viewer.mjs';
 import {createPaintTextEditor} from './paint-text-editor.mjs';
-import {createLiveView} from './paint-live-view.mjs';
+import {createLiveView,detailProgressText} from './paint-live-view.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
 import {setupPaintLayout} from './paint-layout.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
@@ -620,8 +620,8 @@ const liveView=createLiveView({viewport,canvas:$('live-uv'),guide:$('uv-guide'),
     const output=$('live-resolution'),{size,revision,phase,message,failedSize}=detail;
     output.hidden=phase==='hidden';output.dataset.phase=phase;
     output.dataset.resolution=String(size);output.dataset.revision=String(revision??'');
-    output.textContent=(size?`${size} × ${size}${size===4096?' · 4K':''}`:'实时预览')+
-      (phase==='refining'?' · 正在提升到 4K…':phase==='retrying'?' · 预览暂不可用，正在重试…':phase==='error'?` · ${failedSize===4096?'4K 更新失败':'预览更新失败'}`:phase==='fast'?(preferences.autoDetail?' · 快速预览':' · 快速预览 · 自动 4K 已关闭'):'');
+    output.textContent=(size?`${size} × ${size}${size===4096?' · 4K'+(detail.cached?' 缓存':''):''}`:'实时预览')+
+      (phase==='refining'?' · '+detailProgressText(detail):phase==='retrying'?' · 预览暂不可用，正在重试…':phase==='error'?` · ${failedSize===4096?'4K 更新失败':'预览更新失败'}`:phase==='fast'?(preferences.autoDetail?' · 快速预览':' · 快速预览 · 自动 4K 已关闭'):'');
     output.title=message||`当前实际预览${size?` ${size} × ${size}`:''}${revision===undefined?'':` · r${revision}`}；${preferences.autoDetail?'停笔后自动提升到 4K':'自动 4K 提升已关闭'}，交付仍需确认同版烘焙。`;
     $('retry-live-detail').hidden=phase!=='error';$('retry-live-detail').textContent=failedSize===4096?'重试 4K':'重试预览';
   }});

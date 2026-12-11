@@ -143,7 +143,65 @@ struct Manifest<'a> {
 struct Editable<'a> {
     manifest_path: &'static str,
     asset_count: usize,
+    inventory: Value,
     geometry: Geometry<'a>,
+}
+
+// Count authored data before the archive field projection. File hashes alone
+// cannot detect fields omitted by a writer before it computes the hashes.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CollectionList {
+    collections: Vec<IgnoredAny>,
+    members: BTreeMap<String, IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Stack {
+    layers: Vec<IgnoredAny>,
+}
+
+fn inventory(paint: &Fields<'_>) -> Result<Value> {
+    fn read<T: serde::de::DeserializeOwned + Default>(paint: &Fields<'_>, key: &str) -> Result<T> {
+        match paint.get(key).filter(|raw| truthy(raw)) {
+            Some(raw) => Ok(serde_json::from_str(raw.get())?),
+            None => Ok(T::default()),
+        }
+    }
+    let groups: CollectionList = read(paint, "sceneCollections")?;
+    let slots: BTreeMap<String, Stack> = read(paint, "textureSets")?;
+    let layers: Vec<IgnoredAny> = read(paint, "layers")?;
+    let bookmarks: Vec<IgnoredAny> = read(paint, "renderBookmarks")?;
+    let materials: BTreeMap<String, IgnoredAny> = read(paint, "materials")?;
+    let source_materials: BTreeMap<String, IgnoredAny> = read(paint, "sourceMaterials")?;
+    let present = |name: &str| paint.get(name).is_some_and(|v| truthy(v));
+    Ok(serde_json::json!({
+        "collections": groups.collections.len(), "members": groups.members.len(),
+        "materials": materials.len(), "sourceMaterials": source_materials.len(),
+        "textureSets": slots.len() + usize::from(present("base")),
+        "base": present("base"), "materialGraph": present("materialGraph"),
+        "layers": layers.len() + slots.values().map(|s| s.layers.len()).sum::<usize>(),
+        "bookmarks": bookmarks.len(), "camera": present("renderCamera"),
+        "lighting": present("renderLighting")
+    }))
+}
+
+pub(crate) fn check_inventory(bytes: &[u8], expected: &Value) -> Result<()> {
+    let manifest: Fields<'_> = serde_json::from_slice(bytes)?;
+    let paint: Fields<'_> = serde_json::from_str(manifest.get("paint").ok_or(INVALID)?.get())?;
+    let actual = inventory(&paint)?;
+    for (key, label) in [
+        ("collections", "集合"), ("members", "集合成员"), ("materials", "材质"),
+        ("sourceMaterials", "源材质"), ("base", "基础材质"), ("materialGraph", "材质节点"),
+        ("textureSets", "纹理集"), ("layers", "材质图层"), ("bookmarks", "机位"),
+        ("camera", "摄像机"), ("lighting", "布光"),
+    ] {
+        if actual[key] != expected[key] {
+            return Err(format!("工程完整性检查失败：{label}与打包前不一致").into());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -369,6 +427,8 @@ pub(crate) fn prepare(config: Config) -> Result<Prepared> {
     if metadata.len() > 64 * 1024 * 1024 {
         return Err("可编辑工程清单超过 64 MiB，无法生成可恢复的 ZIP".into());
     }
+    let inventory = inventory(&paint)?;
+    check_inventory(&metadata, &inventory)?;
     let registration = register_members(&source, &mut files)?;
     let target = out.join(MANIFEST);
     let folder = target.parent().ok_or(INVALID)?.to_path_buf();
@@ -382,6 +442,7 @@ pub(crate) fn prepare(config: Config) -> Result<Prepared> {
     let editable = Editable {
         manifest_path: MANIFEST,
         asset_count: assets.len(),
+        inventory,
         geometry,
     };
     let expected = registration.as_ref().into_iter().flat_map(|entry| &entry.files)
@@ -398,6 +459,28 @@ pub(crate) fn prepare(config: Config) -> Result<Prepared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_checks_project_content_before_and_after_projection() {
+        let source = serde_json::json!({
+            "sceneCollections": {"collections": [{}], "members": {"part": "group"}},
+            "base": {}, "layers": [{}], "textureSets": {"metal": {"layers": [{}, {}]}},
+            "materials": {"m": {}}, "sourceMaterials": {"part": {}}, "materialGraph": {},
+            "renderBookmarks": [{}], "renderCamera": {}, "renderLighting": {}
+        });
+        let raw = source.to_string();
+        let fields: Fields<'_> = serde_json::from_str(&raw).unwrap();
+        let counts = inventory(&fields).unwrap();
+        assert_eq!(counts["layers"], 3);
+        assert_eq!(counts["textureSets"], 2);
+        let manifest = serde_json::json!({"paint": source});
+        check_inventory(&serde_json::to_vec(&manifest).unwrap(), &counts).unwrap();
+        for key in source.as_object().unwrap().keys() {
+            let mut broken = manifest.clone();
+            broken["paint"].as_object_mut().unwrap().remove(key);
+            assert!(check_inventory(&serde_json::to_vec(&broken).unwrap(), &counts).is_err(), "{key}");
+        }
+    }
 
     #[test]
     fn preserves_modeling_hash_input_when_compacting_snapshots() {

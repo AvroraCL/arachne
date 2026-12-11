@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {callPathKernel,dataDirectory,checkedRootAliases} from '../release-paths.mjs';
 import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
-import {paintKernelName,paintToolsPath} from '../paint-tools.mjs';
+import {checkWorkbenchRuntime,paintKernelName,paintToolsPath} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 
 test('native runtime preflight loads the drawing library and diagnoses missing or damaged components',{
@@ -18,6 +18,8 @@ test('native runtime preflight loads the drawing library and diagnoses missing o
   const check=(library,...required)=>spawnSync(tool,['check-runtime',library,...required],{encoding:'utf8',windowsHide:true});
   const valid=check(kernel);
   assert.equal(valid.status,0,valid.stderr);
+  assert.deepEqual(checkWorkbenchRuntime(),{api:1,version:APP_VERSION});
+  assert.equal(spawnSync(tool,['--version'],{encoding:'utf8'}).stdout.trim(),'arachne-paint-tools '+APP_VERSION);
   const missingRuntime=check(kernel,path.join(dir,'缺少的 组件'));
   assert.equal(missingRuntime.status,1);
   assert.match(missingRuntime.stderr,/内置运行时不完整.*缺少的 组件/);

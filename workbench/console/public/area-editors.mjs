@@ -46,7 +46,7 @@ import {createShaderTargets} from './shader-targets.mjs';
 import {compositionKey} from './text-input.mjs';
 import {canvasDragPan,canvasWheelFactor,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {createRenderSettingsEditor} from './render-settings-editor.mjs';
-import {createLiveView,sampleMaterialFrame} from './paint-live-view.mjs';
+import {createLiveView,detailProgressText,sampleMaterialFrame} from './paint-live-view.mjs';
 import {materialImageSources} from './image-documents.mjs';
 import {viewportSamplingDefaults} from './viewport-sampling.mjs';
 import {cameraFrameSize} from './render-camera-frame.mjs';
@@ -77,10 +77,10 @@ function syncInspectionControl(control,inspection,doc){
 }
 function materialPreviewText(frame,inspection,preview,revision){
   const request=frame?.request,size=request?.size;
-  const actual=size?`${size} × ${size}${size===4096?' · 4K':''}`:'等待实时预览';
+  const actual=size?`${size} × ${size}${size===4096?' · 4K'+(request.cached?' 缓存':''):''}`:'等待实时预览';
   const pending=inspection&&(inspection.kind==='mask'?request?.inspectMask:request?.isolatedLayer)!==inspection.id;
   const label=pending?'正在准备临时预览…':request?.inspectMask?'蒙版 · ':request?.isolatedLayer?'独显 · ':'';
-  const state=preview?.error||preview?.phase==='error'?' · 更新失败':preview?.phase==='retrying'?' · 正在重试…':preview?.phase==='refining'?' · 正在提升到 4K…':
+  const state=preview?.error||preview?.phase==='error'?' · 更新失败':preview?.phase==='retrying'?' · 正在重试…':preview?.phase==='refining'?' · '+detailProgressText(preview):
     request&&request.revision!==revision?' · 上一修订':'';
   return (pending?label:label+actual)+state;
 }

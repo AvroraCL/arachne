@@ -7,6 +7,36 @@ import {liveStride} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
 import {canDisplayLiveFrame,classifyLiveFrameReply,createLivePreviewTransport,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleLiveMaterialValues,validLiveFrameBytes} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
+
+// Count decoded bytes, not Content-Length (the transfer is gzip compressed).
+// Write chunks directly into the final buffer instead of retaining two frames.
+export async function readDetailPixels(stream,length,progress){
+  const reader=stream.getReader();
+  const pixels=new Uint8Array(length);
+  let offset=0,last=-1;
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)break;
+      if(value.length>length-offset)throw Error('实时贴图尺寸无效');
+      pixels.set(value,offset);
+      offset+=value.length;
+      const step=Math.floor(offset*10/length);
+      if(step!==last){last=step;progress(step*10);}
+    }
+    if(offset!==length)throw Error('实时贴图接收不完整');
+    return pixels;
+  }catch(error){
+    await reader.cancel().catch(()=>{});
+    throw error;
+  }finally{reader.releaseLock();}
+}
+
+export function detailProgressText(preview){
+  if(preview.progress===100)return '正在显示 4K…';
+  if(preview.progress!=null)return (preview.cached?'读取 4K 缓存 ':'接收 4K ')+preview.progress+'%';
+  return '正在合成 4K…';
+}
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
 const wrapRGBA=(pixels,width,height,colorSpace)=>new ImageData(
   new Uint8ClampedArray(pixels.buffer,pixels.byteOffset,pixels.byteLength),width,height,{colorSpace});
@@ -135,7 +165,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     const detail=lanes.detail;
     const refining=detail?.key===state.key&&detail.group===intent?.group&&!detail.controller.signal.aborted;
     phase??=size===detailSize&&request?.key===state.key?'ready':refining?'refining':'fast';
-    onStatus(failed?message:request?'实时材质 · r'+revision:'正在准备实时预览…',failed,{size,revision,phase,message,...(rgba&&hasWideGamut(request?.colorSpace)&&!request.inspectMask?{displaySpace:imageSpace}:{}),...(failedSize?{failedSize}:{})});
+    const transfer=phase==='refining'&&refining?detail:request;
+    const progress=transfer?.progress==null?{}:{progress:transfer.progress,cached:transfer.cached};
+    onStatus(failed?message:request?'实时材质 · r'+revision:'正在准备实时预览…',failed,{size,revision,phase,message,...progress,...(rgba&&hasWideGamut(request?.colorSpace)&&!request.inspectMask?{displaySpace:imageSpace}:{}),...(failedSize?{failedSize}:{})});
   }
 
   function retryTransient(request,error){
@@ -238,6 +270,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
 
   async function load(request,taskId){
     request.controller=new AbortController();
+    delete request.progress;
+    delete request.cached;
     if(request.size===detailSize&&!request.operation)status('refining');
     const {id,revision,inspectMask,isolatedLayer,operation,key,size,window}=request;
     const isCurrent=()=>{
@@ -280,7 +314,16 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         if(intent?.group===request.group&&intent.window?.join(',')===expectedWindow)requestFrame(context(),intent.operation,detailSize);
         return;
       }
-      const next=new Uint8Array(await transport(()=>response.arrayBuffer()));
+      const length=!rgba&&size===detailSize?Number(response.headers.get('X-Paint-Frame-Bytes')):0;
+      let next;
+      if(length&&response.body?.getReader&&validLiveFrameBytes(length,size,size,false)){
+        request.cached=response.headers.get('X-Paint-Cache')==='hit';
+        next=await transport(()=>readDetailPixels(response.body,length,percent=>{
+          if(!isCurrent())return;
+          request.progress=percent;
+          status('refining');
+        }));
+      }else next=new Uint8Array(await transport(()=>response.arrayBuffer()));
       // Keep responding from the previous selection while its saved pixels and
       // the next drag's planes load in parallel. Superseded receipts never draw.
       if(request.movePreparation){

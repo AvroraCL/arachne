@@ -28,5 +28,11 @@ pub(crate) fn check<'a>(
         unsafe { library.get::<unsafe extern "C" fn()>(symbol.as_bytes()) }
             .map_err(|error| format!("内置绘制库缺少 {symbol}：{error}"))?;
     }
+    let signature = unsafe {
+        library.get::<unsafe extern "C" fn() -> u64>(b"arachne_workbench_signature_v1")
+    }.map_err(|_| "绘制库过旧，缺少版本信息，请重新构建原生组件")?;
+    if unsafe { signature() } != arachne_paint::arachne_workbench_signature_v1() {
+        return Err("Rust 工具与绘制库版本不匹配，请重新构建原生组件".into());
+    }
     Ok(())
 }

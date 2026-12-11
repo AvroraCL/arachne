@@ -431,6 +431,10 @@ fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
     let manifest = archive_json::parse(&manifest_bytes)?;
     metadata_matches(&manifest, &report, project)?;
     check_editable_manifest(&manifest, project)?;
+    // Older projects retain their existing manifest, asset and geometry checks.
+    if let Some(expected) = report["editable"].get("inventory") {
+        crate::editable_manifest::check_inventory(&manifest_bytes, expected)?;
+    }
     let paint = field(&manifest, "paint")?;
     if project {
         if report.get("bake").is_some() {

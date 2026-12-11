@@ -129,11 +129,19 @@ fn main() -> ExitCode {
             arachne_paint::prepare_document_selection(io::stdin().lock(), Path::new(folder), io::stdout().lock()),
         [command] if command == "image-selection-preview" =>
             arachne_paint::write_selection_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command, kernel] if command == "workbench-version" => {
+            native_runtime::check(Path::new(kernel), std::iter::empty()).map(|()| {
+                println!("{}", serde_json::json!({
+                    "version": local_workbench::app_version(),
+                    "api": arachne_paint::WORKBENCH_API,
+                }));
+            })
+        }
         [command, kernel, required @ ..] if command == "check-runtime" => {
             native_runtime::check(Path::new(kernel), required.iter().map(Path::new))
         }
         [version] if version == "--version" => {
-            println!("arachne-paint-tools {}", env!("CARGO_PKG_VERSION"));
+            println!("arachne-paint-tools {}", local_workbench::app_version());
             Ok(())
         }
         [command, request] if command == "pack-path-trace-artifacts" =>

@@ -24,7 +24,7 @@ const deferredPaintReplies=new Set(['image-export','image-clipboard']);
 import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
-import {paintToolsExecutable as materialTool} from './paint-tools.mjs';
+import {paintToolsExecutable as materialTool,checkWorkbenchRuntime} from './paint-tools.mjs';
 import {workspaceRoot} from './workspace-paths.mjs';
 import {nativeDemoProjectId} from './demo-source.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
@@ -59,6 +59,7 @@ function runMaterialCommandAsync(args,input){
   return task;
 }
 
+const nativeRuntime=checkWorkbenchRuntime();
 const colorProfiles=installedProfileCatalog();
 const personalLibrary=createPersonalLibrary({root:path.join(DATA,'personal-library'),readProject:read,projectFolder:projectDir,commitProject:commit,validatePaint:validateProjectPaint});
 const portArg=process.argv.indexOf('--port');const PORT=portArg<0?8766:Number(process.argv[portArg+1]);
@@ -316,7 +317,7 @@ const server=http.createServer(async(req,res)=>{
       if(req.method==='POST'&&parts.length===3&&['save','rename','update','remove'].includes(parts[2])){send(res,200,personalLibrary[parts[2]](await body(req)));return;}
       send(res,404,{error:'个人库操作不存在'});return;
     }
-    if(parts[1]==='health'){send(res,200,{ok:true,version:APP_VERSION,packageVersion:PACKAGE_VERSION,product:'Arachne',localOnly:true,...(process.env.ARACHNE_BUILD_ID?{buildId:process.env.ARACHNE_BUILD_ID}:{})});return;}
+    if(parts[1]==='health'){send(res,200,{ok:true,version:APP_VERSION,packageVersion:PACKAGE_VERSION,nativeRuntime,product:'Arachne',localOnly:true,...(process.env.ARACHNE_BUILD_ID?{buildId:process.env.ARACHNE_BUILD_ID}:{})});return;}
     if(url.pathname==='/api/cli/material'&&req.method==='POST'){
       const input=await body(req,16384);
       if(typeof input?.data!=='string'||path.toNamespacedPath(input.data)!==path.toNamespacedPath(fs.realpathSync(DATA))||input.version!==APP_VERSION||
@@ -546,14 +547,19 @@ const server=http.createServer(async(req,res)=>{
           const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};
           const resolution=textDraft?b.resolution:input.liveResolution;
           const gzip=resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'');
+          let cache;
           const pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
             signal:controller.signal,materialInput:next=>({...livePaintInput(next,b),...geometryInput})
-          }):await livePaint({...input,...geometryInput},{signal:controller.signal,gzip});
+          }):await livePaint({...input,...geometryInput},{signal:controller.signal,gzip,onCache:value=>{cache=value;}});
           if(res.destroyed)return;
           if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           const headers={'Content-Type':'application/octet-stream','Cache-Control':'no-store',
             'X-Paint-Resolution':String(resolution),'X-Paint-Revision':String(b.revision)};
           if(resolution===4096)headers.Vary='Accept-Encoding';
+          if(cache){
+            headers['X-Paint-Cache']=cache;
+            headers['X-Paint-Frame-Bytes']=String(pixels.readUInt32LE(pixels.length-4));
+          }
           if(gzip)headers['Content-Encoding']='gzip';
           res.writeHead(200,headers);res.end(pixels);return;
         }finally{res.off('close',disconnect);}
