@@ -15,6 +15,23 @@ export function capturePropertyTarget(category,project,materialSelection){
       const info=scene.inspectObject?.(scene.activeId);
       if(info)selection={id:info.id,binding:info.binding,label:info.label};
     }
+  }else if(category==='light'){
+    const list=doc.paint.renderLighting?.preset==='custom'?(doc.paint.renderLighting.lights||[]):[];
+    const picked=project.sceneElement?.kind==='light'?list.find(l=>l.id===project.sceneElement.id):null;
+    const light=picked||list[0]||null;
+    if(light)selection={id:light.id,name:light.name};
+  }else if(category==='camera'){
+    const bookmarks=doc.paint.renderBookmarks||[];
+    const el=project.sceneElement?.kind==='camera'?project.sceneElement:null;
+    if(el?.id==='main'&&doc.paint.renderCamera)selection={id:'main',name:'摄像机'};
+    else if(el&&el.id!=='main'){
+      const entry=bookmarks.find(b=>b.id===el.id);
+      if(entry)selection={id:entry.id,name:entry.name};
+    }
+    if(!selection){
+      if(doc.paint.renderCamera)selection={id:'main',name:'摄像机'};
+      else if(bookmarks[0])selection={id:bookmarks[0].id,name:bookmarks[0].name};
+    }
   }else if(category==='material'){
     const {kind,layerId,target,binding,name,objectName,resourceId}=materialSelection?.()||{layerId:project.layerId};
     selection={kind,layerId,target,binding,name,objectName,resourceId};
@@ -37,6 +54,18 @@ export function propertyTargetStatus(category,project,target,inspectSource){
       const info=scene.inspectObject?.(target.id);
       if(info)return {available:true,type,name:info.label,info};
       if(scene.sceneItems?.some(item=>item.id===target.id))return {available:false,reason:'请切换到物体模式以查看此物体'};
+      break;
+    }
+    case 'light': {
+      const list=doc.paint.renderLighting?.preset==='custom'?(doc.paint.renderLighting.lights||[]):[];
+      const light=list.find(item=>item.id===target.id);
+      if(light)return {available:true,type,name:light.name,light};
+      break;
+    }
+    case 'camera': {
+      if(target.id==='main'&&doc.paint.renderCamera)return {available:true,type:'主摄像机',name:'摄像机',cameraId:'main',camera:doc.paint.renderCamera};
+      const entry=(doc.paint.renderBookmarks||[]).find(item=>item.id===target.id);
+      if(entry)return {available:true,type:'机位摄像机',name:entry.name,cameraId:entry.id,bookmark:entry,camera:entry.camera};
       break;
     }
     case 'source':

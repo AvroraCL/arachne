@@ -7,7 +7,8 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
   let imageContext=null,imageEditor=null,editorDomain='material';
   let textureSelection=null;
   let textureView={hidden:new Set()};
-  let doc=null,layerId=null,resource=null,frame=null,scene=null,previewStatus=null,brushDraft=null;
+  let doc=null,layerId=null,resource=null,frame=null,scene=null,sceneElement=null,previewStatus=null,brushDraft=null;
+  let cameraGuides=(()=>{try{return localStorage.getItem('arachne-camera-guides-v1')!=='0';}catch{return true;}})();
   const project=createEditorProjectKernel();
   const choose=(kind,fields)=>project.apply({action:'select',edit:{kind,...fields}});
   let pending=Promise.resolve();
@@ -19,7 +20,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     const plan=project.apply({action:'publish',next:revision(next),visit});
     if(!plan)return;
     const {switched,clearBrush,clearNode}=plan;
-    if(switched){imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;previewStatus=null;}
+    if(switched){imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;sceneElement=null;previewStatus=null;}
     if(clearBrush)brushDraft=null;
     const changed=doc!==next;doc=next;if(clearNode)draft(null);if(changed||clearBrush)emit('project');
   }
@@ -49,7 +50,20 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     selectImage(next,source,{force=false,reveal=false}={}){if(!choose('image',{next,force}))return;imageContext=next;emit('imageSelection',source,{force,reveal});},
     activateImageEditor(id,selection){if(choose('activateImage',{id})){imageEditor=id;this.selectImage(selection,id);}},
     releaseImageEditor(id){if(choose('releaseImage',{id}))imageEditor=null;},
-    get document(){return doc;},get layerId(){return layerId;},get resource(){return resource;},get frame(){return frame;},get scene(){return scene;},get previewStatus(){return previewStatus;},get brushDraft(){return brushDraft;},
+    get document(){return doc;},get layerId(){return layerId;},get resource(){return resource;},get frame(){return frame;},get scene(){return scene;},get sceneElement(){return sceneElement;},get cameraGuides(){return cameraGuides;},get previewStatus(){return previewStatus;},get brushDraft(){return brushDraft;},
+    setCameraGuides(next){
+      const value=!!next;
+      if(cameraGuides===value)return;
+      cameraGuides=value;
+      try{localStorage.setItem('arachne-camera-guides-v1',value?'1':'0');}catch{}
+      emit('view','cameraGuides');
+    },
+    selectSceneElement(next,source){
+      const normalized=next&&(next.kind==='light'||next.kind==='camera')&&typeof next.id==='string'&&next.id?{kind:next.kind,id:next.id}:null;
+      if(JSON.stringify(sceneElement)===JSON.stringify(normalized))return;
+      sceneElement=normalized;
+      emit('sceneElement',source);
+    },
     origin:()=>revision(doc),
     publish:next=>document(next),
     notifyView(source){emit('view',source);},

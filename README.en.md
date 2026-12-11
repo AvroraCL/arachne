@@ -6,7 +6,7 @@
 
 *Geometry is the warp, images are the weft. We’re teaching the machine to weave.*
 
-[![Source version 0.0.6](https://img.shields.io/badge/source-0.0.6-586575?style=flat-square&logo=github&logoColor=white)](package.json)
+[![Source version 0.0.7](https://img.shields.io/badge/source-0.0.7-586575?style=flat-square&logo=github&logoColor=white)](package.json)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#apple-silicon-macos)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#windows-x64)
 [![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#run-from-source)
@@ -87,7 +87,7 @@ The shell and arms started as original SVG profiles. Toggle the three finish lay
 
 ## Run from source
 
-The current source version is **0.0.6**, in active development. Desktop builds target Apple Silicon Macs and Windows x64, and the browser workbench connects to the local service. There are no public GitHub Releases installers yet; run from source or build a desktop package locally. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
+The current source version is **0.0.7**, in active development. Desktop builds target Apple Silicon Macs and Windows x64, and the browser workbench connects to the local service. There are no public GitHub Releases installers yet; run from source or build a desktop package locally. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
 Run these commands from the repository root:
 

@@ -52,6 +52,7 @@ export const workspaceIcons = {
   download: svg('<path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/>'),
   importImage: svg('<rect x="2.5" y="3.5" width="15" height="13" rx="1.3"/><path d="m3 14 4-4 3 3 3-2 4 4"/><circle cx="13.5" cy="7" r="1.2"/>'),
   folder: svg('<path d="M3 15V5h5l2 2h7v8Z"/>'),
+  folderThumb: '<svg class="chrome-icon folder-thumb-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><path class="folder-back" d="M2.5 5.3A1.7 1.7 0 0 1 4.2 3.6h3.55c.46 0 .9.19 1.22.52l1.06 1.13h5.77a1.7 1.7 0 0 1 1.7 1.7v1.55h-15V5.3Z" fill="#6b7a8c"/><rect class="folder-front" x="2.5" y="6.8" width="15" height="9.6" rx="1.7" fill="#9fb0c4"/><path d="M4.1 7.55h11.8" stroke="#ffffff" stroke-opacity=".35" stroke-width=".9" stroke-linecap="round"/><path d="M3.4 15.65h13.2" stroke="#000000" stroke-opacity=".22" stroke-width=".9" stroke-linecap="round"/></svg>',
   chevron: svg('<path d="m8 5 5 5-5 5"/>'),
   grip: svg('<path d="M7 5h.1M13 5h.1M7 10h.1M13 10h.1M7 15h.1M13 15h.1" stroke-width="2.3"/>'),
   moveUp: svg('<path d="M10 16V4m-5 5 5-5 5 5"/>'),

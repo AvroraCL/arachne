@@ -46,9 +46,9 @@ span.workspace-range-field[data-dragging]{--range-ink:#4772b3;border-color:#6b9b
 span.workspace-range-field[data-editing]{border-color:#6b9be0;background:#1e1e1e;outline:none}
 span.workspace-range-field[data-editing]::after{display:none}
 span.workspace-range-field>input[type=number].workspace-range-editor{
-  position:absolute;inset:0;z-index:2;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:100%;min-height:0;
-  appearance:textfield;margin:0;padding:0 7px;border:0;border-radius:inherit;background:#242424;
-  color:#fff;font:inherit;font-size:var(--paint-font-ui,12px);font-variant-numeric:tabular-nums;text-align:center;outline:none;cursor:text;
+  position:absolute;inset:0;z-index:2;box-sizing:border-box;width:100%!important;min-width:0!important;max-width:100%;height:100%!important;min-height:0!important;
+  appearance:textfield;margin:0;padding:0 7px!important;border:0!important;border-radius:inherit;background:#242424;
+  color:#fff;font:inherit;font-size:var(--paint-font-ui,12px)!important;line-height:1!important;font-variant-numeric:tabular-nums;text-align:center;outline:none;cursor:text;
 }
 .workspace-range-editor::-webkit-inner-spin-button,.workspace-range-editor::-webkit-outer-spin-button{appearance:none;margin:0}
 span.workspace-range-field>input.workspace-range-editor[aria-invalid=true]{box-shadow:inset 0 0 0 1px #bbb}

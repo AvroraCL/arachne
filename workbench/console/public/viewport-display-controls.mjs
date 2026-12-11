@@ -153,7 +153,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
   }
   function viewportKey(event){
     const key=event.key.toLowerCase();
-    if(!['n','c','m','z'].includes(key)||event.defaultPrevented||event.repeat||event.isComposing||event.keyCode===229||event.metaKey||event.ctrlKey||
+    if(!['c','m','z'].includes(key)||event.defaultPrevented||event.repeat||event.isComposing||event.keyCode===229||event.metaKey||event.ctrlKey||
        event.target.closest('input,select,textarea,[contenteditable]')||document.querySelector('dialog[open],.custom-select-menu')||isEditing())return;
     if(key==='z'){
       if(event.altKey&&!event.shiftKey&&!xrayButton.disabled){event.preventDefault();event.stopPropagation();toggleXray();}
@@ -167,10 +167,6 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
       event.preventDefault();event.stopPropagation();setChannel(channels[index]);return;
     }
     if(key==='m'&&!event.shiftKey){event.preventDefault();event.stopPropagation();setChannel('');return;}
-    if(key!=='n'||event.shiftKey||isModeling())return;
-    event.preventDefault();
-    if(shadingMenu.details.open)shadingMenu.details.open=false;
-    else openChromeMenu(shadingMenu.details);
   }
   view.addEventListener('keydown',viewportKey,{signal});
   // A committed value leaves focus on its property group or on the page.

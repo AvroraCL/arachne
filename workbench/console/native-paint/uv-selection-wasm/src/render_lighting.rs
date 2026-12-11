@@ -10,6 +10,8 @@ const LIMIT: usize = 8;
 const POSITION: [f64; 2] = [-12.0, 12.0];
 const INTENSITY: [f64; 2] = [0.0, 20.0];
 const SIZE: [f64; 2] = [0.03, 8.0];
+const SPOT_ANGLE: [f64; 2] = [1.0, 175.0];
+const SPOT_BLEND: [f64; 2] = [0.0, 1.0];
 const GAIN: [f64; 2] = [0.0, 4.0];
 const ROTATION: [f64; 2] = [0.0, 360.0];
 
@@ -18,12 +20,18 @@ const ROTATION: [f64; 2] = [0.0, 360.0];
 struct Light {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
     enabled: bool,
     position: [f64; 3],
     intensity: f64,
     width: f64,
     height: f64,
     color: String,
+    #[serde(default, rename = "spotAngle", skip_serializing_if = "Option::is_none")]
+    spot_angle: Option<f64>,
+    #[serde(default, rename = "spotBlend", skip_serializing_if = "Option::is_none")]
+    spot_blend: Option<f64>,
 }
 
 fn preset_lights(preset: &str) -> [Light; 3] {
@@ -31,12 +39,15 @@ fn preset_lights(preset: &str) -> [Light; 3] {
     std::array::from_fn(|i| Light {
         id: ["key", "fill", "rim"][i].into(),
         name: ["主光", "补光", "轮廓光"][i].into(),
+        kind: None,
         enabled: true,
         position: rig.positions[i],
         intensity: rig.intensities[i],
         width: rig.sizes[i],
         height: rig.sizes[i],
         color: "#ffffff".into(),
+        spot_angle: None,
+        spot_blend: None,
     })
 }
 
@@ -54,15 +65,18 @@ fn js_space(c: char) -> bool {
 }
 
 fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
-    const FIELDS: [&str; 8] = [
+    const FIELDS: [&str; 11] = [
         "id",
         "name",
+        "kind",
         "enabled",
         "position",
         "intensity",
         "width",
         "height",
         "color",
+        "spotAngle",
+        "spotBlend",
     ];
     let Value::Array(values) = value else {
         return Err("最多可添加 8 盏区域灯");
@@ -83,6 +97,11 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
             let error = "区域灯名称、位置或强度无效";
             let mut light: Light = serde_json::from_value(value).map_err(|_| error)?;
             let name = light.name.trim_matches(js_space);
+            let valid_kind = light.kind.as_deref().is_none_or(|k| {
+                matches!(k.to_ascii_lowercase().as_str(), "point" | "sun" | "spot" | "area")
+            });
+            let valid_spot = light.spot_angle.is_none_or(|n| range(n, SPOT_ANGLE))
+                && light.spot_blend.is_none_or(|n| range(n, SPOT_BLEND));
             if light.id.is_empty()
                 || light.id.len() > 100
                 || !light
@@ -93,6 +112,8 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
                 || name.is_empty()
                 || name.encode_utf16().count() > 60
                 || light.name.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}')
+                || !valid_kind
+                || !valid_spot
                 || !hex(&light.color)
                 || !light.position.iter().all(|&n| range(n, POSITION))
                 || light.position.iter().map(|n| n * n).sum::<f64>().sqrt() < 0.01
@@ -103,6 +124,9 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
                 return Err(error);
             }
             light.name = name.to_owned();
+            if let Some(kind) = light.kind.as_mut() {
+                kind.make_ascii_lowercase();
+            }
             light.color.make_ascii_lowercase();
             Ok(light)
         })
@@ -198,7 +222,12 @@ fn light_position(position: Point, angle: (f64, f64), center: Point, radius: f64
     std::array::from_fn(|i| center[i] + [x, z, -y][i] * radius)
 }
 
-fn plan(lighting: Lighting, center: [f64; 3], radius: f64) -> Result<Vec<Light>, &'static str> {
+fn resolve_lights(
+    lighting: Lighting,
+    center: [f64; 3],
+    radius: f64,
+    include_disabled: bool,
+) -> Result<Vec<Light>, &'static str> {
     let lights = if lighting.preset == "custom" {
         lighting.lights.ok_or("区域灯设置无效")?
     } else {
@@ -207,7 +236,10 @@ fn plan(lighting: Lighting, center: [f64; 3], radius: f64) -> Result<Vec<Light>,
     let angle = lighting.rotation.to_radians().sin_cos();
     Ok(lights
         .into_iter()
-        .filter(|light| light.enabled && light.intensity > 0.0 && lighting.light_strength > 0.0)
+        .filter(|light| {
+            include_disabled
+                || (light.enabled && light.intensity > 0.0 && lighting.light_strength > 0.0)
+        })
         .map(|mut light| {
             light.position = light_position(light.position, angle, center, radius);
             light.intensity *= lighting.light_strength;
@@ -216,6 +248,10 @@ fn plan(lighting: Lighting, center: [f64; 3], radius: f64) -> Result<Vec<Light>,
             light
         })
         .collect())
+}
+
+fn plan(lighting: Lighting, center: [f64; 3], radius: f64) -> Result<Vec<Light>, &'static str> {
+    resolve_lights(lighting, center, radius, false)
 }
 
 #[derive(Deserialize)]
@@ -291,6 +327,11 @@ enum Request {
         center: [f64; 3],
         radius: f64,
     },
+    SceneLights {
+        lighting: Lighting,
+        center: [f64; 3],
+        radius: f64,
+    },
     Viewport {
         settings: ViewportLighting,
         bounds: Option<[Point; 2]>,
@@ -307,7 +348,13 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
             Request::Limits => json!({
                 "lighting": {"lightStrength": GAIN, "environmentStrength": GAIN, "rotation": ROTATION},
                 "count": LIMIT,
-                "light": {"position": POSITION, "intensity": INTENSITY, "size": SIZE},
+                "light": {
+                    "position": POSITION,
+                    "intensity": INTENSITY,
+                    "size": SIZE,
+                    "spotAngle": SPOT_ANGLE,
+                    "spotBlend": SPOT_BLEND,
+                },
             }),
             Request::Preset { preset } => {
                 json!(preset_lights(preset.as_deref().unwrap_or("studio")))
@@ -318,6 +365,11 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
                 center,
                 radius,
             } => json!(plan(lighting, center, radius)?),
+            Request::SceneLights {
+                lighting,
+                center,
+                radius,
+            } => json!(resolve_lights(lighting, center, radius, true)?),
             Request::Viewport { settings, bounds } => viewport_plan(settings, bounds)?,
             Request::StudioGround { bounds, height } => studio_ground(bounds, height),
         },

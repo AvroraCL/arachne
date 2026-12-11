@@ -38,15 +38,18 @@
   #workspace .property-target-type{display:none}
   #workspace .property-inspector .property-section-body{padding:4px 7px 6px}
   #workspace .property-inspector .property-section-title{padding-inline:7px}
-  #workspace .property-inspector .property-channel>label.property-channel-value{
-    min-height:25px;grid-template-columns:minmax(60px,42%) minmax(0,1fr);gap:4px
+  #workspace .property-inspector .property-channel>label.property-channel-value,
+  #workspace .property-inspector .property-channel-uniform>label.property-channel-value,
+  #workspace .property-inspector .property-channel-slot-row{
+    min-height:25px;grid-template-columns:minmax(54px,38%) minmax(0,1fr);gap:4px
   }
-  #workspace .property-inspector .property-channel>label.property-color-control.property-channel-value{
-    grid-template-columns:minmax(60px,42%) 23px minmax(0,1fr)
+  #workspace .property-inspector .property-channel>label.property-color-control.property-channel-value,
+  #workspace .property-inspector .property-channel-uniform>label.property-color-control.property-channel-value{
+    grid-template-columns:minmax(54px,38%) 23px minmax(0,1fr)
   }
   #workspace .property-inspector .property-color-control input[type=color]{width:23px;height:24px;min-height:24px}
   #workspace .property-inspector .property-color-value{font-size:12px;padding-inline:3px}
-  #workspace .property-inspector .property-channel .workspace-range-field{height:25px;min-height:25px}
+  #workspace .property-inspector .property-channel .workspace-range-field{--paint-control-height:25px;height:25px;min-height:25px}
 }
 
 /* Horizontal scrolling remains available by wheel, trackpad, middle drag and Tab. */

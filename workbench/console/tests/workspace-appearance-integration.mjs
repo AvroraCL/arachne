@@ -352,7 +352,7 @@ try{
     const nodeArea=page.locator('.editor-area[data-editor=shader]').first();
     const id=await nodeArea.getAttribute('data-area-id');
     const area=page.locator('[data-area-id="'+id+'"].editor-area');
-    await exerciseMenu(trigger(area,'编辑器类型'),'材质图层','材质节点编辑器',size);
+    await exerciseMenu(trigger(area,'编辑器类型'),'材质图层','纹理集',size);
     await model.locator('summary[aria-label="着色设置"]').press('ArrowDown');
     await until(()=>hasFocus(trigger(model,'视口材质通道')),'focus visible channel picker');
     await exerciseMenu(trigger(model,'视口材质通道'),'颜色','完整材质',size);

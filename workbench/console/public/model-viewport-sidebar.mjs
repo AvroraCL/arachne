@@ -267,5 +267,5 @@ export function createModelViewportSidebar({stage,areaId,state,read,readItem,beg
     pages.get(tab).button.focus({preventScroll:true});
   });
   refresh();
-  return {refresh,toggle,refreshView(){if(open&&!compact&&tab==='view')refresh();},getState:()=>({sidebarOpen:open,sidebarCompact:compact,sidebarTab:tab,sidebarWidth:width,sidebarEulerOrder:order,sidebarTransformOpen:item.open})};
+  return {refresh,toggle,dispose(){finish(true);panel.remove();handle.remove();stage.removeAttribute('data-model-sidebar');},refreshView(){if(open&&!compact&&tab==='view')refresh();},getState:()=>({sidebarOpen:open,sidebarCompact:compact,sidebarTab:tab,sidebarWidth:width,sidebarEulerOrder:order,sidebarTransformOpen:item.open})};
 }

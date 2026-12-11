@@ -1,6 +1,7 @@
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
 export const renderLightingPresets={source:'源场景',studio:'摄影棚',soft:'柔光',daylight:'日光',custom:'自定义'};
+export const renderLightKinds={point:'点光',sun:'日光',spot:'聚光',area:'面光'};
 export const renderLightingDefaults=Object.freeze({
   preset:'source',lightStrength:1,environmentStrength:1,rotation:0,environmentColor:'#777777'
 });
@@ -12,3 +13,12 @@ export const renderLightRanges=Object.freeze(limits.light);
 export const presetRenderLights=preset=>processRenderLighting({operation:'preset',preset});
 export const checkRenderLighting=value=>processRenderLighting({operation:'check',value});
 export const renderLightPlan=(lighting,center,radius)=>processRenderLighting({operation:'plan',lighting,center,radius});
+export const renderSceneLightPlan=(lighting,center,radius)=>processRenderLighting({operation:'sceneLights',lighting,center,radius});
+export function resolvedLightKind(light){
+  if(light?.kind&&Object.hasOwn(renderLightKinds,light.kind))return light.kind;
+  const name=light?.name||'';
+  if(name.startsWith('点光'))return 'point';
+  if(name.startsWith('日光'))return 'sun';
+  if(name.startsWith('聚光'))return 'spot';
+  return 'area';
+}

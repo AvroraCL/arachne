@@ -1063,10 +1063,21 @@ export function createPaintModeling(report, project = {}) {
     };
   }
 
-  function inspectObject(id,{includeMaterials=true}={}){
+  function inspectObject(id,{includeMaterials=true,rotationOrder='XYZ'}={}){
     if(!active)return null;const node=objects.get(id);if(!node)return null;
-    node.updateWorldMatrix(true,false);
-    const position=node.getWorldPosition(new THREE.Vector3()).applyQuaternion(worldAxes.clone().invert()).toArray();
+    node.updateWorldMatrix(true,true);
+    const invAxes=worldAxes.clone().invert();
+    const pos3=new THREE.Vector3(),quat3=new THREE.Quaternion(),scale3=new THREE.Vector3();
+    node.matrixWorld.decompose(pos3,quat3,scale3);
+    const position=pos3.applyQuaternion(invAxes).toArray();
+    const blenderQuat=invAxes.clone().multiply(quat3.normalize()).multiply(worldAxes);
+    const order=['XYZ','XZY','YXZ','YZX','ZXY','ZYX'].includes(rotationOrder)?rotationOrder:'XYZ';
+    const euler=new THREE.Euler().setFromQuaternion(blenderQuat,order);
+    const rotation=[THREE.MathUtils.radToDeg(euler.x),THREE.MathUtils.radToDeg(euler.y),THREE.MathUtils.radToDeg(euler.z)];
+    const scale=[scale3.x,scale3.z,scale3.y];
+    const box=new THREE.Box3().setFromObject(node);
+    const size3=box.isEmpty()?new THREE.Vector3():box.getSize(new THREE.Vector3());
+    const dimensions=[size3.x,size3.z,size3.y];
     const materials=new Map();
     function collect(part){
       for(const material of part.userData.original?.userData.viewportOriginalMaterials||[]){
@@ -1077,7 +1088,7 @@ export function createPaintModeling(report, project = {}) {
     }
     if(includeMaterials)collect(node);
     const chosen=materialSlots.get(node);
-    return {id,materials:[...materials.values()],materialSlot:materials.has(chosen)?chosen:null,label:node.userData.original.userData.modelingLabel||node.name||'未命名物体',position,visible:isVisible(node),binding:context.binding};
+    return {id,materials:[...materials.values()],materialSlot:materials.has(chosen)?chosen:null,label:node.userData.original.userData.modelingLabel||node.name||'未命名物体',position,rotation,scale,dimensions,visible:isVisible(node),binding:context.binding};
   }
 
   async function transformObject(id,kind,values,space='global'){

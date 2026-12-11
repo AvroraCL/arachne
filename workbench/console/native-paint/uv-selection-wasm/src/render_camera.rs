@@ -113,6 +113,28 @@ fn frame(
     )
 }
 
+const DEFAULT_SENSOR_WIDTH_MM: f64 = 36.0;
+
+fn focal_from_fov(fov_deg: f64, aspect: f64, sensor_width: Option<f64>) -> Result<f64, &'static str> {
+    if !fov_deg.is_finite() || fov_deg <= 0.0 || fov_deg >= 180.0 || !aspect.is_finite() || aspect <= 0.0 {
+        return Err("相机焦距参数无效");
+    }
+    let sensor = sensor_width.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(DEFAULT_SENSOR_WIDTH_MM);
+    let sensor_h = if aspect >= 1.0 { sensor / aspect } else { sensor };
+    let half = (fov_deg * 0.5).to_radians().tan();
+    Ok((sensor_h / (2.0 * half)).clamp(1.0, 5000.0))
+}
+
+fn fov_from_focal(focal_mm: f64, aspect: f64, sensor_width: Option<f64>) -> Result<f64, &'static str> {
+    if !focal_mm.is_finite() || focal_mm <= 0.0 || !aspect.is_finite() || aspect <= 0.0 {
+        return Err("相机焦距参数无效");
+    }
+    let sensor = sensor_width.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(DEFAULT_SENSOR_WIDTH_MM);
+    let sensor_h = if aspect >= 1.0 { sensor / aspect } else { sensor };
+    let fov = (2.0 * (sensor_h / (2.0 * focal_mm)).atan()).to_degrees();
+    Ok(fov.clamp(5.0, 120.0))
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "operation",
@@ -141,6 +163,16 @@ enum Request {
         radius: f64,
         view: Option<Value>,
     },
+    FocalFromFov {
+        fov: f64,
+        aspect: f64,
+        sensor_width: Option<f64>,
+    },
+    FovFromFocal {
+        focal_length: f64,
+        aspect: f64,
+        sensor_width: Option<f64>,
+    },
 }
 
 pub(super) fn process(input: &[u8]) -> Result<Value, &'static str> {
@@ -166,5 +198,15 @@ pub(super) fn process(input: &[u8]) -> Result<Value, &'static str> {
             radius,
             view,
         } => frame(width, height, center, radius, view),
+        Request::FocalFromFov {
+            fov,
+            aspect,
+            sensor_width,
+        } => Ok(json!(focal_from_fov(fov, aspect, sensor_width)?)),
+        Request::FovFromFocal {
+            focal_length,
+            aspect,
+            sensor_width,
+        } => Ok(json!(fov_from_focal(focal_length, aspect, sensor_width)?)),
     }
 }

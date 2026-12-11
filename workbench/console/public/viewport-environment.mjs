@@ -3,9 +3,14 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {sceneOptions,SCENE_DEFAULTS} from './scene-options.mjs';
 import {createInfiniteGround, createInfiniteGrid, createWorldAxes} from './viewport-ground.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
+import {renderLightPlan,resolvedLightKind} from './render-lighting.mjs';
 
 export function createViewportEnvironment({renderer, scene, host, bounds, request, getTarget}) {
   let settings = sceneOptions();
+  let customLighting = null;
+  const customLightsGroup = new THREE.Group();
+  customLightsGroup.name = '__arachne_custom_viewport_lights__';
+  customLightsGroup.userData.isSceneHelper = true;
   const lights = scene.children.filter(object => object.isDirectionalLight);
   const ambient = scene.children.find(object => object.isHemisphereLight);
   while (lights.length < 3) {
@@ -13,6 +18,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     scene.add(light);
     lights.push(light);
   }
+  scene.add(customLightsGroup);
 
   const room = new RoomEnvironment();
   const generator = new THREE.PMREMGenerator(renderer);
@@ -49,22 +55,53 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     axes.visible = current.grid;
     if (!model) { request(); return; }
     const {center,radius,shadowExtent,shadowNear,shadowFar,shadowNormalBias} = model;
-    lights.forEach((light, index) => {
-      const {position,intensity} = model.lights[index % 3];
-      light.position.fromArray(position);
-      light.intensity = intensity;
-      light.target.position.fromArray(center);
-      if (!light.target.parent) scene.add(light.target);
-      light.castShadow = current.ground && index === 0;
-      light.shadow.mapSize.set(2048, 2048);
-      Object.assign(light.shadow.camera, {
-        left: -shadowExtent, right: shadowExtent, top: shadowExtent, bottom: -shadowExtent,
-        near: shadowNear, far: shadowFar
+    const useCustom = customLighting?.preset === 'custom' && Array.isArray(customLighting.lights);
+    while (customLightsGroup.children.length) customLightsGroup.remove(customLightsGroup.children[0]);
+    if (useCustom) {
+      lights.forEach(light => { light.visible = false; });
+      const planned = renderLightPlan(customLighting, center, radius);
+      const centerVec = new THREE.Vector3(...center);
+      for (const spec of planned) {
+        const kind = resolvedLightKind(spec);
+        let l;
+        if (kind === 'point') {
+          l = new THREE.PointLight(spec.color, spec.intensity * Math.max(1, radius * radius) * .9, 0, 2);
+          l.position.fromArray(spec.position);
+        } else if (kind === 'spot') {
+          const halfAngle = THREE.MathUtils.degToRad(Math.max(2, Math.min(175, spec.spotAngle ?? 45)) / 2);
+          l = new THREE.SpotLight(spec.color, spec.intensity * Math.max(1, radius * radius) * 1.1, 0, halfAngle, spec.spotBlend ?? .15, 2);
+          l.position.fromArray(spec.position);
+          l.target.position.copy(centerVec);
+          customLightsGroup.add(l.target);
+        } else {
+          // Sun and Area lights render crisply in real-time WebGL via directional illumination.
+          const areaGain = kind === 'area' ? Math.min(2.2, Math.max(.55, Math.sqrt((spec.width * spec.height) / Math.max(radius * radius, 1e-4)) * .9)) : 1;
+          l = new THREE.DirectionalLight(spec.color, spec.intensity * areaGain * .85);
+          l.position.fromArray(spec.position);
+          l.target.position.copy(centerVec);
+          customLightsGroup.add(l.target);
+        }
+        customLightsGroup.add(l);
+      }
+    } else {
+      lights.forEach((light, index) => {
+        light.visible = true;
+        const {position,intensity} = model.lights[index % 3];
+        light.position.fromArray(position);
+        light.intensity = intensity;
+        light.target.position.fromArray(center);
+        if (!light.target.parent) scene.add(light.target);
+        light.castShadow = current.ground && index === 0;
+        light.shadow.mapSize.set(2048, 2048);
+        Object.assign(light.shadow.camera, {
+          left: -shadowExtent, right: shadowExtent, top: shadowExtent, bottom: -shadowExtent,
+          near: shadowNear, far: shadowFar
+        });
+        light.shadow.camera.updateProjectionMatrix();
+        light.shadow.normalBias = shadowNormalBias;
+        light.shadow.bias = -.00002;
       });
-      light.shadow.camera.updateProjectionMatrix();
-      light.shadow.normalBias = shadowNormalBias;
-      light.shadow.bias = -.00002;
-    });
+    }
     floor.userData.height = model.floor;
     floor.material.color.set(current.groundColor);
     floor.material.roughness = current.groundRoughness;
@@ -77,6 +114,12 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
 
   return {
     set(raw) { settings = sceneOptions(raw); sync(); },
+    setCustomLighting(lighting) {
+      const next = lighting?.preset === 'custom' ? lighting : null;
+      if (JSON.stringify(next) === JSON.stringify(customLighting)) return;
+      customLighting = next;
+      sync();
+    },
     sync,
     get: () => settings,
     drawWireframe(through,draw){
@@ -101,10 +144,10 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       finally{floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;axes.renderOrder=axesOrder;renderer.shadowMap.enabled=shadows;}
     },
     dispose() {
-      for (const object of [floor, grid, axes]) {
+      for (const object of [floor, grid, axes, customLightsGroup]) {
         scene.remove(object);
-        object.geometry.dispose();
-        object.material.dispose();
+        object.geometry?.dispose?.();
+        object.material?.dispose?.();
       }
       if (scene.environment === reflections.texture) scene.environment = null;
       reflections.dispose();

@@ -49,9 +49,16 @@ label {font-size:var(--paint-font-ui,12px);color:#bdbdbd}
 .eyebrow {font-size:10px;font-weight:600;letter-spacing:.08em;color:#8d8d8d}
 h1,h2,h3 {font-weight:600}
 .chrome-icon {width:16px;height:16px;flex:0 0 16px;vertical-align:middle}
-* {scrollbar-width:thin;scrollbar-color:#4c4c4c transparent}
-::-webkit-scrollbar {width:6px;height:6px}
-::-webkit-scrollbar-thumb {background:#4c4c4c;border-radius:5px}
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {width:8px;height:8px}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner {background:transparent}
+  ::-webkit-scrollbar-thumb {background:#ffffff22;border:2px solid transparent;background-clip:content-box;border-radius:999px}
+  ::-webkit-scrollbar-thumb:hover {background:#ffffff4a;border:1.5px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:active {background:#6b9be0cc;border:1.5px solid transparent;background-clip:content-box}
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {scrollbar-width:thin;scrollbar-color:#ffffff33 transparent}
+}
 
 /* Header: app identity, document, utilities. */
 .menubar,.app-header {height:48px;min-height:48px;background:var(--ui-shell);border-bottom:0;padding:0 18px;gap:12px}

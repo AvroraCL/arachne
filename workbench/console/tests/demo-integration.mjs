@@ -293,7 +293,8 @@ try{
   await inspectView.locator('[data-camera-frame]').waitFor();
   const seen=inspectView.locator('.editor-viewport canvas').first();
   const firstView=await seen.screenshot();
-  await inspectView.getByRole('button',{name:'查看已存机位'}).click();
+  await inspectView.getByRole('button',{name:'视图',exact:true}).click();
+  await page.getByRole('menuitem',{name:'摄像机'}).hover();
   await page.getByRole('menuitem',{name:secondShot.name,exact:true}).click();
   await waitFor(async()=>!(await seen.screenshot()).equals(firstView),'从视口切换已存机位');
   const afterLook=await api(project(doc.id));
