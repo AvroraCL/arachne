@@ -148,6 +148,11 @@ pub(super) fn path_trace(raw: &Value, catalog: &Catalog) -> Result<Value> {
         "maxBounces": bounces, "transparent": transparent, "device": device,
         "fileFormat": format, "bitDepth": depth
     });
+    if let Some(enabled) = raw.get("oidn") {
+        if enabled.as_bool().ok_or("OIDN 降噪设置无效")? {
+            result["oidn"] = json!(true);
+        }
+    }
     for (key, kind, error) in [
         ("pngSpace", "PNG", "PNG 输出颜色空间无效"),
         ("exrSpace", "OPEN_EXR", "EXR 输出颜色空间无效"),

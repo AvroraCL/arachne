@@ -15,16 +15,18 @@ execFileSync(python,[path.join(import.meta.dirname,'render-stability-fixture.py'
 const settings={width:128,height:128,samples:4,maxBounces:6,transparent:true,fileFormat:'OPEN_EXR',bitDepth:32,
  device:'auto',camera:{projection:'orthographic',eye:[0,0,4],target:[0,0,0],up:[0,1,0],orthoHeight:2.4}};
 const files={'/input/model.glb':path.join(dir,'flat.glb')};
-const base={settings,material:'target',channels:[],visibility:{},defaultVisibility:{}};
+const base={settings,material:'target',maps:{},visibility:{},defaultVisibility:{}};
 const origin='https://arachne-color-test.invalid';
 const importMap={imports:{three:'/vendor/three/build/three.module.js','three/addons/':'/vendor/three/examples/jsm/',
  'three/examples/jsm/':'/vendor/three/examples/jsm/','three-gpu-pathtracer':'/vendor/three-gpu-pathtracer/build/index.module.js',
  'three-mesh-bvh':'/vendor/three-mesh-bvh/build/index.module.js'}};
-const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader']});
+const checkAI=process.argv.includes('--oidn');
+const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader',
+ ...(checkAI?['--enable-gpu',...process.platform==='darwin'?['--use-angle=metal']:[]]:[])]});
 try{
  const stripes=await renderPathTrace({
   ...base,settings:{...settings,width:384,height:384,samples:6,maxBounces:1,fileFormat:'PNG',bitDepth:8},
-  channels:['emission','roughness'],appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1}
+  maps:{emission:'/input/emission.png',roughness:'/input/roughness.png'},appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1}
  },{
   '/input/model.glb':path.join(dir,'model.glb'),'/input/emission.png':path.join(dir,'emission.png'),
   '/input/roughness.png':path.join(dir,'roughness.png')
@@ -35,7 +37,7 @@ try{
  if(process.argv.includes('--budget')){
   const reduced=await renderPathTrace({
    ...base,settings:{...settings,width:2304,height:1536,samples:1,maxBounces:1,device:'cpu',fileFormat:'PNG',bitDepth:8},
-   channels:['emission','roughness'],appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1}
+   maps:{emission:'/input/emission.png',roughness:'/input/roughness.png'},appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1}
   },{
    '/input/model.glb':path.join(dir,'model.glb'),'/input/emission.png':path.join(dir,'square-emission.png'),
    '/input/roughness.png':path.join(dir,'square-roughness.png')
@@ -79,7 +81,7 @@ try{
    }
    throw Error('preview timeout');
   };
-  globalThis.startRedPreview=async (project)=>{
+  globalThis.startRedPreview=async (project,checkAI)=>{
    trace.setOptions({enabled:false});
    const red=(await new GLTFLoader().loadAsync('/input/signal-red.glb')).scene;
    const {watchViewportColor}=await import('/viewport-display-color.mjs');
@@ -89,11 +91,12 @@ try{
    trace.setOptions(options);
    for(let i=0;i<1000;i++){
     trace.render(red,camera,bounds,viewport,[]);
-    if(trace.state().phase==='ready')break;
+    if(trace.state().phase==='ready'&&(!checkAI||!trace.state().text.includes('降噪中')))break;
     if(trace.state().phase==='error')throw Error(trace.state().text);
     await new Promise(r=>setTimeout(r,0));
    }
    if(trace.state().phase!=='ready'||host.dataset.renderDenoised!=='true')throw Error('denoised signal red preview did not finish: '+trace.state().text);
+   if(checkAI&&!trace.state().text.includes('WebGPU'))throw Error(trace.state().text);
    trace.setOptions({...options,paused:true});
    globalThis.previewStudioSwatch=preference=>{
     color.setPreference(preference);
@@ -121,6 +124,12 @@ try{
   };
  },settings);
  const cases=[['default',1,'None',true],['gamma',1.8,'None',true],['low',1.8,'AgX - Medium Low Contrast',true],['high',1.8,'AgX - Medium High Contrast',true],['opaque',1.8,'AgX - Medium High Contrast',false]];
+ if(checkAI){
+  const render=await renderPathTrace({...base,settings:{...settings,oidn:true}},files,{onSample(){}});
+  assert.equal(render.oidn,true);
+  await fs.writeFile(path.join(dir,'oidn.png'),render.png);
+  await fs.writeFile(path.join(dir,'oidn.exr'),render.exr);
+ }
  for(const [name,gamma,look,transparent] of cases){
   const appearance={viewTransform:'AgX',exposure:0,gamma,look};
   const render=await renderPathTrace({...base,settings:{...settings,transparent},appearance},files,{onSample(){}});
@@ -159,7 +168,8 @@ try{
    await page.waitForFunction(wide=>matchMedia('(color-gamut: p3)').matches===wide,gamut==='p3');
  };
  await setMonitor('p3');
- await page.evaluate(project=>globalThis.startRedPreview(project),{appearance:signalRed.appearance,lighting:signalRed.lighting,transparent:true});
+ await page.evaluate(([project,ai])=>globalThis.startRedPreview(project,ai),
+   [{appearance:signalRed.appearance,lighting:signalRed.lighting,transparent:true},checkAI]);
  const native=await page.evaluate(()=>globalThis.redSnapshot('auto'));
  const proof=await page.evaluate(()=>globalThis.redSnapshot('srgb'));
  await setMonitor('srgb');const ordinary=await page.evaluate(()=>globalThis.redSnapshot('auto'));
@@ -188,7 +198,7 @@ try{
  for(const [file,digest] of [[pngFile,cropped.stagedPng.sha256],[exrFile,cropped.exrSha256]])
    assert.equal(digest,createHash('sha256').update(await fs.readFile(file)).digest('hex'));
  const rampFiles={'/input/model.glb':path.join(dir,'ramp.glb'),'/input/emission.png':path.join(dir,'ramp.png')};
- const ramp={...signalRed,channels:['emission'],settings:{...settings,width:960,height:128,samples:1,maxBounces:1,
+ const ramp={...signalRed,maps:{emission:'/input/emission.png'},settings:{...settings,width:960,height:128,samples:1,maxBounces:1,
      fileFormat:'PNG',bitDepth:16,camera:{...settings.camera,orthoHeight:.3}}};
  const sixteen=await renderPathTrace(ramp,rampFiles,{onSample(){}});
  await fs.writeFile(path.join(dir,'ramp16.png'),sixteen.png);
@@ -305,5 +315,8 @@ for name,bits,matrix in [('lin_ap1_scene',16,[[.6130974,.3395232,.0473795],[.070
 assert not np.array_equal(img('default-png.png'),img('gamma-png.png'))
 assert not np.array_equal(img('low-png.png'),img('high-png.png'))
 assert np.all(exr('default.exr')[:,0]==0)
+if (root/'oidn.png').exists():
+ assert img('oidn.png')[0,0,3]==0 and img('oidn.png')[64,64,3]==255
+ assert np.all(exr('oidn.exr')[:,0]==0) and np.all(exr('oidn.exr')[0,40:88]==1)
 `,dir],{encoding:'utf8'}));
 }finally{await browser.close();}

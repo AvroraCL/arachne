@@ -20,6 +20,16 @@ const CONNECTIONS: usize = 8;
 struct Manifest {
     token: String,
     files: HashMap<String, PathBuf>,
+    oidn: Option<Denoise>,
+}
+
+#[derive(Deserialize)]
+struct Denoise {
+    width: usize,
+    height: usize,
+    cpu: bool,
+    #[serde(skip)]
+    started: std::sync::atomic::AtomicBool,
 }
 
 fn content_type(url: &str) -> Option<&'static str> {
@@ -46,17 +56,17 @@ fn serve(mut stream: TcpStream, host: &str, manifest: &Manifest) -> io::Result<(
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut message = Vec::new();
-    let mut reader = BufReader::new((&mut stream).take(HEADER_BYTES));
+    let mut reader = BufReader::new(&mut stream);
+    let mut header = (&mut reader).take(HEADER_BYTES);
     loop {
         let start = message.len();
-        if reader.read_until(b'\n', &mut message)? == 0 {
+        if header.read_until(b'\n', &mut message)? == 0 {
             return Ok(());
         }
         if &message[start..] == b"\r\n" {
             break;
         }
     }
-    drop(reader);
 
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut request = httparse::Request::new(&mut headers);
@@ -64,13 +74,41 @@ fn serve(mut stream: TcpStream, host: &str, manifest: &Manifest) -> io::Result<(
         return send_status(&mut stream, "400 Bad Request");
     }
     let has_header = |name: &str, value: &str| {
-        request
-            .headers
-            .iter()
-            .any(|header| header.name.eq_ignore_ascii_case(name) && header.value == value.as_bytes())
+        request.headers.iter().any(|header| {
+            header.name.eq_ignore_ascii_case(name) && header.value == value.as_bytes()
+        })
     };
     if !has_header("host", host) || !has_header("x-arachne-render-key", &manifest.token) {
         return send_status(&mut stream, "403 Forbidden");
+    }
+    if request.method == Some("POST") && request.path == Some("/denoise-oidn") {
+        if let Some(config) = &manifest.oidn {
+            let size = config.width * config.height * 16;
+            if !has_header("content-length", &size.to_string())
+                || config
+                    .started
+                    .swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                return send_status(&mut stream, "400 Bad Request");
+            }
+            let mut pixels = vec![0; size];
+            reader.read_exact(&mut pixels)?;
+            let run = |bytes: &mut [u8], cpu| {
+                crate::oidn::denoise(bytes, config.width, config.height, cpu)
+            };
+            if let Err(error) = run(&mut pixels, config.cpu).or_else(|error| {
+                if config.cpu {
+                    Err(error)
+                } else {
+                    run(&mut pixels, true)
+                }
+            }) {
+                let text = format!("OIDN 降噪失败：{error}");
+                return write!(stream,"HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",text.len());
+            }
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+            return stream.write_all(&pixels);
+        }
     }
     if request.method != Some("GET") {
         return send_status(&mut stream, "405 Method Not Allowed");
@@ -101,11 +139,20 @@ pub(crate) fn run() -> Result<()> {
     let mut request = String::new();
     io::stdin().lock().read_line(&mut request)?;
     let manifest: Manifest = serde_json::from_str(&request)?;
+    if let Some(config) = &manifest.oidn {
+        if !(1..=4096).contains(&config.width) || !(1..=4096).contains(&config.height) {
+            return Err("降噪尺寸无效".into());
+        }
+        if !crate::oidn::library_path()?.is_file() {
+            return Err("未安装 OIDN，请运行 npm run install:oidn 或关闭出图 AI 降噪".into());
+        }
+    }
     if manifest.token.len() != 64
         || !manifest.token.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || manifest.files.iter().any(|(url, path)| {
-            content_type(url).is_none() || !path.is_absolute()
-        })
+        || manifest
+            .files
+            .iter()
+            .any(|(url, path)| content_type(url).is_none() || !path.is_absolute())
     {
         return Err("渲染输入清单无效".into());
     }

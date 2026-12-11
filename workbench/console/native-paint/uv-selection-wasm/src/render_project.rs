@@ -25,7 +25,8 @@ pub(super) const FIELDS: [(&str, &str, &str); 9] = [
 ];
 
 pub(super) fn pending_job(jobs: &[Value], revision: &Value, settings: &Value) -> Option<usize> {
-    const OUTPUT: [&str; 10] = [
+    const OUTPUT: [&str; 11] = [
+        "oidn",
         "width",
         "height",
         "samples",

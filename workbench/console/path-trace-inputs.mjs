@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
-export async function openRenderInputs(files,{signal}={}){
+export async function openRenderInputs(files,{signal,oidn}={}){
   signal?.throwIfAborted();
   const token=randomBytes(32).toString('hex');
   const child=spawn(paintToolsExecutable(),['serve-render-inputs'],
@@ -21,7 +21,7 @@ export async function openRenderInputs(files,{signal}={}){
   }));
   const close=()=>{child.stdin.end();return exited;};
   try{
-    child.stdin.write(JSON.stringify({token,files})+'\n');
+    child.stdin.write(JSON.stringify({token,files,oidn})+'\n');
     const port=Number(await ready.promise);
     signal?.throwIfAborted();
     if(!Number.isInteger(port)||port<1||port>65535)throw Error('渲染输入端口无效');

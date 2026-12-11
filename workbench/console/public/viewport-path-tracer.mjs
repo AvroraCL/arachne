@@ -7,6 +7,7 @@ import {renderLightingDefaults} from './render-lighting.mjs';
 import {applyProjectLens} from './path-trace-camera.mjs';
 import {viewportConvergence} from './viewport-sampling.mjs';
 import {createViewportAdaptiveSampler} from './viewport-adaptive-sampler.mjs';
+import {createViewportDenoiser} from './viewport-oidn.mjs';
 import {viewportTraceFrame,viewportTraceScale,viewportTracePause} from './uv-selection-geometry.mjs';
 
 const off={phase:'off',text:'',retry:false};
@@ -16,6 +17,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
+  let ai=null;
   const cameraWorld=new THREE.Matrix4(),cameraProjection=new THREE.Matrix4(),drawingSize=new THREE.Vector2();
 
   function publish(phase,text='',samples=0){
@@ -38,6 +40,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   }
 
   function release(){
+    ai?.dispose();ai=null;
     adaptiveSampler?.dispose();
     engine?.dispose();
     denoiseMaterial?.dispose();
@@ -81,8 +84,9 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       const drawRaw=engine.renderToCanvasCallback;
       engine.renderToCanvasCallback=(target,renderer,quad)=>{
         target=adaptiveSampler?.image()||completedPathTraceTarget(engine);
-        quad.material.map=target.texture;
-        if(engine.samples<denoiseStart){drawRaw(target,renderer,quad);return;}
+        const filtered=ai?.texture(target,engine.samples);
+        quad.material.map=filtered||target.texture;
+        if(filtered||engine.samples<denoiseStart){drawRaw(target,renderer,quad);return;}
         if(!denoiseMaterial){
           denoiseMaterial=new library.DenoiseMaterial({
             sigma:1.25,kSigma:1.6,threshold:.10,
@@ -283,6 +287,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         finally{if(engine)engine.synchronizeRenderSize=true;}
       }
       if(options.suspended){
+        ai?.clear();
         delete host.dataset.renderDenoised;
         delete host.dataset.renderConverged;
         publish('waiting','路径追踪 · 编辑中');
@@ -295,6 +300,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         engine.bounces=settings.bounces;
         if(sceneChanged||sceneRoot!==root){
           if(!syncScene(root,camera,bounds,settings,sourceLights)){
+            ai?.clear();
             sceneRoot=null;
             presented=null;
             delete host.dataset.renderResolution;
@@ -313,6 +319,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         if(convergence&&!moving)adaptiveSampler??=createViewportAdaptiveSampler(engine,renderer);
         adaptiveSampler?.configure(convergence);
         engine.pausePathTracing=viewportTracePause(engine.samples,maxSamples,moving)||adaptiveSampler?.poll()===true;
+        if(!denoise&&ai){ai.dispose();ai=null;}
+        if(moving||!engine.pausePathTracing||engine.samples<denoiseStart)ai?.clear();
         present();
         const converged=!(engine.isCompiling&&engine.samples<1)&&adaptiveSampler?.poll()===true;
         const {phase,samples,resolution,draft,denoised}=viewportTraceFrame(engine.samples,engine.isCompiling,moving,converged,
@@ -332,7 +340,14 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         host.dataset.renderDenoised=String(denoised);
         if(phase==='navigating')publish(phase,`路径追踪 · ${resolution} · ${draft?'快速预览':'移动视角'}`,samples);
         else{
-          const progress=draft?'正在细化':`${samples}${maxSamples?' / '+maxSamples:''} 采样${converged?' · 已收敛':''}${denoised?' · 降噪':''}`;
+          let filter=denoised?'降噪':'';
+          if(phase==='ready'&&denoised&&!draft){
+            if(globalThis.navigator?.gpu){
+              ai??=createViewportDenoiser(renderer,accumulate);
+              filter=ai.finish(adaptiveSampler?.image()||completedPathTraceTarget(engine),engine.samples);
+            }else filter='普通降噪';
+          }
+          const progress=draft?'正在细化':`${samples}${maxSamples?' / '+maxSamples:''} 采样${converged?' · 已收敛':''}${filter?' · '+filter:''}`;
           publish(phase,`路径追踪 · ${resolution} · ${progress}`,samples);
           if(phase==='sampling')accumulate();
         }

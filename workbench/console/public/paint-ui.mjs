@@ -3496,8 +3496,8 @@ async function pickProjectFocus(){
 const paintRenderResults=createPaintRenderResults({
   read:()=>({doc,jobs,busy}),run,post,settings:()=>deliveryEditorValues(effectiveDeliveryPreferences()),
   camera:()=>{
-    const {width,height,samples,camera,maxBounces,transparent,device}=captureRenderSettings();
-    return {width,height,samples,camera,maxBounces,transparent,device};
+    const {width,height,samples,camera,maxBounces,transparent,device,oidn}=captureRenderSettings();
+    return {width,height,samples,camera,maxBounces,transparent,device,...oidn&&{oidn}};
   },
   openSettings:()=>$('open-render-settings').click(),openExport:()=>$('open-delivery').click()
 });

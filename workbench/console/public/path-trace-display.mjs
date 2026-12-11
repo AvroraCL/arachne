@@ -50,3 +50,14 @@ export function completedPathTraceTarget(engine){
   // Version 0.0.24 exposes the first alpha buffer even on even passes.
   return pair?.[1]===target&&Number.isInteger(engine.samples)&&engine.samples%2===0?pair[0]:target;
 }
+
+// Keep original coverage and partially transparent edges in both outputs.
+export function restoreTraceAlpha(pixels,source,transparent){
+  if(!(pixels instanceof Float32Array)||pixels.length!==source.length)throw Error('降噪结果格式无效');
+  for(let i=3;i<pixels.length;i+=4){
+    if(transparent&&source[i]<.99999){
+      pixels[i-3]=source[i-3];pixels[i-2]=source[i-2];pixels[i-1]=source[i-1];
+    }
+    pixels[i]=source[i];
+  }
+}

@@ -21,6 +21,8 @@ struct Settings {
     file_format: String,
     bit_depth: u8,
     transparent: bool,
+    #[serde(default)]
+    oidn: bool,
     png_space: Option<String>,
     exr_space: Option<String>,
 }
@@ -138,6 +140,8 @@ pub(crate) fn prepare_scene(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkerResult {
+    #[serde(default)]
+    oidn: bool,
     camera: Value,
     samples: u32,
     texture_sampling: Option<Value>,
@@ -190,6 +194,7 @@ fn finish(
         8
     };
     if worker.samples != settings.samples
+        || worker.oidn != settings.oidn
         || !png_size_matches(header, resolution)
         || header.get(24..26) != Some(&[depth, 6])
         || settings
@@ -211,6 +216,9 @@ fn finish(
         "modelSha256":proof.model_sha256,"uvSha256":proof.uv_sha256,"materialFingerprint":proof.material_fingerprint,
         "textures":proof.textures,"pngSha256":worker.png_sha256,"sha256":worker.png_sha256
     });
+    if worker.oidn {
+        report["oidn"] = json!(true);
+    }
     if let Some(bookmark) = bookmark {
         report["cameraBookmark"] = bookmark;
     }

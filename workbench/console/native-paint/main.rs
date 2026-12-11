@@ -19,6 +19,7 @@ mod project_fork;
 mod registration_fingerprint;
 mod release_supervisor;
 mod render_inputs;
+mod oidn;
 mod release_zip;
 mod restore_archive;
 mod service_lock;

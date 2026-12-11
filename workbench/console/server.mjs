@@ -263,6 +263,9 @@ const server=http.createServer(async(req,res)=>{
          parts.slice(1).every(p=>/^[\w.-]+$/.test(p))&&/\.(woff2?|txt|json)$/.test(parts[2])){
         file(res,path.join(ROOT,'public',...parts));return;
       }
+      if(url.pathname==='/vendor/oidn-webgpu/dist/oidn.js'){
+        file(res,path.join(ROOT,'node_modules','oidn-webgpu','dist','oidn.js'));return;
+      }
       if(parts[0]==='vendor'&&parts[1]==='three'){
         const relative=parts.slice(2).join('/');
         if(!/^(build|examples\/jsm)\/[\w./-]+\.js$/.test(relative)){send(res,404,{error:'模块不存在'});return;}

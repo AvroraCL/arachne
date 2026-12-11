@@ -85,6 +85,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
       selected.render?.pngSpace?renderPngSpaces[selected.render.pngSpace]:'',
       selected.render?.colorInteropID?exrSpaces[selected.render.colorInteropID]?.label:'',
       selected.cycles?.gpu_fallback?'已从 GPU 切换至 CPU':'',
+      selected.render?.oidn?'已使用 OIDN 降噪':'',
       selected.render?.textureSampling?.reduced
         ?'受设备或内存预算限制，实际贴图最大尺寸 '+selected.render.textureSampling.atlas.join(' × '):'',
       result&&result.id!==selected.id?`画面显示最近成功的结果 · r${result.revision}`:'',

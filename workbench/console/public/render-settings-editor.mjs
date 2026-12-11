@@ -83,6 +83,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const maxSamples=number(viewportSampling,'maxSamples','最大采样数',0,renderLimits.maxSamples,1,1,settings.setViewportSampling);
   maxSamples.title='设为 0 时不限制采样次数。启用自适应采样后，视口可以在达到上限前收敛。';
   const denoise=check(viewportSampling,'denoise','降噪',settings.setViewportSampling);
+  denoise.title='采样期间使用普通降噪，静止并完成采样后自动尝试 WebGPU AI 降噪';
   const denoiseStart=number(viewportSampling,'denoiseStart','起始采样',1,renderLimits.maxSamples,1,1,settings.setViewportSampling);
   denoiseStart.title='达到此采样数后，对静止视口进行降噪';
   const denoiseStartRow=denoiseStart.closest('.render-settings-row');
@@ -93,6 +94,8 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const sampling=section('render','sampling','渲染采样');
   const samples=number(sampling,'samples','最大采样数',1,renderLimits.maxSamples,1);
   samples.title='仅用于正式出图';
+  const oidn=check(sampling,'oidn','AI 降噪 · OIDN');
+  oidn.title='正式出图后对线性颜色降噪，保留透明度。关闭可输出原始采样结果。';
   function syncViewportSampling(){
     const value=settings.readViewportSampling();
     for(const [key,input] of Object.entries({maxSamples,noiseThreshold,minSamples,denoiseStart}))
@@ -1041,6 +1044,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
       const field=input.closest('.workspace-range-field');
       if(!field?.hasAttribute('data-dragging')&&!field?.hasAttribute('data-editing'))input.value=String(value[key]);
     }
+    oidn.checked=value.oidn===true;
     transparent.checked=value.transparent;device.value=value.device==='cpu'?'cpu':'auto';
     syncViewportSampling();syncSelectMenu(device);syncFormat(value);syncPreset();
     open.disabled=!project.document;observe(event?.kind?event:{kind:'sync'});

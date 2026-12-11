@@ -31,7 +31,7 @@ const PRESET_FIELDS: [&str; 8] = [
     "fileFormat",
     "bitDepth",
 ];
-const OPTIONAL: [&str; 2] = ["pngSpace", "exrSpace"];
+const OPTIONAL: [&str; 3] = ["pngSpace", "exrSpace", "oidn"];
 
 struct Normalized {
     fields: Object,
@@ -119,6 +119,9 @@ fn normalize(raw: &Value, catalog: &Catalog) -> Normalized {
     }
     if raw["transparent"] == true {
         result.insert("transparent".into(), json!(true));
+    }
+    if raw["oidn"] == true {
+        result.insert("oidn".into(), json!(true));
     }
     if exr {
         result.insert("fileFormat".into(), json!(format));
@@ -214,6 +217,7 @@ fn update(preferences: &Value, patch: Object, catalog: &Catalog) -> Result<Objec
     if !text_in(&value["framing"], &FRAMING)
         || !text_in(&value["device"], &DEVICES)
         || !value["transparent"].is_boolean()
+        || value.get("oidn").is_some_and(|v| !v.is_boolean())
         || integer(&value["maxBounces"], 0.0, 64.0).is_none()
         || !((!exr && value["bitDepth"].is_null()) || depth_allowed(&value["bitDepth"], depths))
     {
@@ -253,7 +257,7 @@ fn capture(preferences: &Value, camera: Value, saved: Value, catalog: &Catalog) 
         copy_fields(&mut output, &editor, &["bitDepth"]);
     }
     output_color_fields(&mut output, &editor);
-    copy_fields(&mut output, &editor, &["device", "maxBounces", "transparent"]);
+    copy_fields(&mut output, &editor, &["device", "maxBounces", "transparent", "oidn"]);
     output.insert("camera".into(), camera);
     Ok(output)
 }
@@ -274,6 +278,7 @@ fn capture_preset(preferences: &Value, catalog: &Catalog) -> Result<Object> {
     }
     let mut output = Object::from_iter([("version".into(), json!(2))]);
     copy_fields(&mut output, &editor, &PRESET_FIELDS);
+    copy_fields(&mut output, &editor, &["oidn"]);
     output_color_fields(&mut output, &editor);
     Ok(output)
 }

@@ -18,16 +18,29 @@ const importMap={imports:{
   'three-mesh-bvh':'/vendor/three-mesh-bvh/build/index.module.js'
 }};
 
-export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,pngFile,exrFile}){
+export async function renderPathTrace(input,files,options){
+  try{return await renderAttempt(input,files,options);}
+  catch(error){
+    options.signal?.throwIfAborted();
+    if(input.settings.device!=='auto'||!/图形设备连接中断|Error creating WebGL context|浮点颜色缓冲/.test(error.message))throw error;
+    options.onFallback?.();
+    return renderAttempt({...input,settings:{...input.settings,device:'cpu'}},files,options);
+  }
+}
+
+async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();
   let inputs,browser,closing,timeout,expired=false;
   const closeBrowser=()=>closing??=browser?.close().catch(()=>{});
   const onAbort=()=>void closeBrowser();
   try{
-    inputs=await openRenderInputs(files,{signal});
+    const {width,height,bitDepth,pngSpace,exrSpace,fileFormat,oidn,device}=input.settings;
+    const cpu=device==='cpu';
+    inputs=await openRenderInputs(files,{signal,oidn:oidn?{width,height,cpu}:undefined});
     browser=await chromium.launch({
       ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
-      args:['--enable-unsafe-swiftshader',...(input.settings.device==='cpu'?['--use-angle=swiftshader']:[])]
+      args:cpu?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:
+        ['--enable-gpu','--enable-unsafe-swiftshader',...(process.platform==='darwin'?['--use-angle=metal']:[])]
     });
     registerBrowser?.(browser);
     signal?.addEventListener('abort',onAbort,{once:true});
@@ -47,6 +60,10 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
       const name=url.pathname;
       if(name==='/')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><script type="importmap">'+JSON.stringify(importMap)+'</script>'});
+      if(oidn&&name==='/denoise-oidn'&&!url.search&&route.request().method()==='POST'){
+        onDenoise?.();
+        return route.continue({headers:{...route.request().headers(),...inputHeaders}});
+      }
       if(Object.hasOwn(files,name)&&!url.search)return route.continue({
         headers:{...route.request().headers(),...inputHeaders}
       });
@@ -60,7 +77,6 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
     });
     await page.exposeFunction('reportRenderSample',onSample);
     await page.goto(origin);
-    const {width,height,bitDepth,pngSpace,exrSpace,fileFormat}=input.settings;
     const exr=fileFormat==='OPEN_EXR';
     const waitForDownload=name=>page.waitForEvent('download',{
       predicate:file=>file.suggestedFilename()===name,timeout:0

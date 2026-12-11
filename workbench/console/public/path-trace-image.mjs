@@ -12,7 +12,7 @@ import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
-import {completedPathTraceTarget} from './path-trace-display.mjs';
+import {completedPathTraceTarget,restoreTraceAlpha} from './path-trace-display.mjs';
 import {processRenderOutput,shouldReportRenderSample} from './uv-selection-geometry.mjs';
 
 function renderMaterialName(material){
@@ -140,6 +140,70 @@ async function downloadLinearExr(renderer,target,settings,region){
   anchor.click();
 }
 
+// Submission is asynchronous. Keep at most two batches in flight and
+// publish completed samples, never the number of draws queued in WebGL.
+async function sampleFrame(engine,gl,settings){
+  const batch=Math.min(8,Math.max(1,Math.floor(1024*1024/(settings.width*settings.height))));
+  const queue=[];
+  let sample=0,reported=0,reportedAt=0,yieldedAt=0;
+  async function collect(){
+    const {sync,count}=queue[0];
+    while(true){
+      const state=gl.clientWaitSync(sync,0,0);
+      if(state===gl.WAIT_FAILED||gl.isContextLost())throw Error('路径追踪过程中图形设备连接中断');
+      if(state!==gl.TIMEOUT_EXPIRED)break;
+      await new Promise(resolve=>setTimeout(resolve,8));
+    }
+    gl.deleteSync(sync);
+    queue.shift();
+    const now=performance.now();
+    if(shouldReportRenderSample(reported,count,settings.samples,now-reportedAt)){
+      reported=count;
+      reportedAt=now;
+      await globalThis.reportRenderSample(count);
+    }
+  }
+  try{
+    while(sample<settings.samples){
+      const before=engine.samples;
+      engine.renderSample();
+      if(gl.isContextLost())throw Error('路径追踪过程中图形设备连接中断');
+      const next=Math.floor(engine.samples);
+      if(next>sample){
+        sample=next;
+        if(sample===1||sample%batch===0||sample===settings.samples){
+          const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+          if(!sync)throw Error('路径追踪过程中图形设备连接中断');
+          queue.push({sync,count:sample});
+          gl.flush();
+          if(queue.length===2)await collect();
+        }
+      }else if(engine.samples===before||performance.now()-yieldedAt>=32){
+        await new Promise(resolve=>setTimeout(resolve,0));
+        yieldedAt=performance.now();
+      }
+    }
+    while(queue.length)await collect();
+    return sample;
+  }finally{
+    for(const {sync} of queue)gl.deleteSync(sync);
+  }
+}
+
+async function denoiseFrame(renderer,target,transparent){
+  const {width,height}=target;
+  const source=new Float32Array(width*height*4);
+  await renderer.readRenderTargetPixelsAsync(target,0,0,width,height,source);
+  // A Blob keeps the frame out of the browser automation protocol.
+  const response=await fetch('/denoise-oidn',{method:'POST',body:new Blob([source])});
+  if(!response.ok)throw Error(await response.text()||'OIDN 降噪失败');
+  const pixels=new Float32Array(await response.arrayBuffer());
+  restoreTraceAlpha(pixels,source,transparent);
+  const texture=new THREE.DataTexture(pixels,width,height,THREE.RGBAFormat,THREE.FloatType);
+  try{renderer.copyTextureToTexture(texture,target.texture);}
+  finally{texture.dispose();}
+}
+
 export async function renderImage(input){
   const {settings,region}=input,appearance=input.appearance||renderAppearanceDefaults;
   const renderer=new THREE.WebGLRenderer({alpha:true,preserveDrawingBuffer:true,antialias:false});
@@ -153,7 +217,9 @@ export async function renderImage(input){
     engine=backend.engine;
     // This worker publishes progress and the final image. Skip presenting each tile to its canvas.
     engine.renderToCanvas=false;
-    engine.tiles.set(4,4);
+    // Keep large frames tiled without paying 16 draw calls per thumbnail.
+    const tiles=Math.min(4,Math.ceil(Math.max(settings.width,settings.height)/640));
+    engine.tiles.set(tiles,tiles);
     engine.bounces=Math.max(1,settings.maxBounces);
     engine.transmissiveBounces=settings.maxBounces;
     const scene=new THREE.Scene(),{root,bounds}=await loadModel(input);
@@ -169,24 +235,13 @@ export async function renderImage(input){
     }
     textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
     engine.setScene(scene,camera);
-    let sample=0,reported=0,reportedAt=0;
-    while(sample<settings.samples){
-      engine.renderSample();
-      const next=Math.floor(engine.samples),advanced=next>sample;
-      if(advanced)sample=next;
-      const now=performance.now();
-      if(shouldReportRenderSample(reported,sample,settings.samples,now-reportedAt)){
-        reported=sample;
-        reportedAt=now;
-        await globalThis.reportRenderSample(sample);
-      }else if(!advanced)await new Promise(resolve=>setTimeout(resolve,0));
-      if(gl.isContextLost())throw Error('路径追踪过程中图形设备连接中断');
-    }
+    const sample=await sampleFrame(engine,gl,settings);
+    if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
     if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
     else setPngOutputSpace(engine._quad.material,settings.pngSpace);
     // Linear EXR data and its display-referred PNG use the same completed sample.
     await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance);
-    return {camera:view,samples:sample,textureSampling:textureAtlas.report()};
+    return {camera:view,samples:sample,oidn:!!settings.oidn,textureSampling:textureAtlas.report()};
   }finally{
     ground?.geometry.dispose();ground?.material.dispose();
     textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();

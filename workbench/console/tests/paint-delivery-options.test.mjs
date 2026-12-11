@@ -22,6 +22,20 @@ import {planRenderTextures,processMaterialDelivery,processPathTraceDelivery} fro
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
 const advancedDefaults={device:'auto',maxBounces:12,transparent:false};
+test('OIDN stays opt-in across presets, renders and pending job matching',()=>{
+  const enabled=updateDeliveryOptions({framing:'auto'},{oidn:true});
+  const saved=checkRenderPreset(captureRenderPreset(enabled));
+  const restored=renderPresetPreferences(saved);
+  const settings=pathTraceOptions(captureDeliverySettings(restored));
+  assert.equal(settings.oidn,true);
+  const raw=pathTraceOptions(captureDeliverySettings(updateDeliveryOptions(restored,{oidn:false})));
+  assert.equal(Object.hasOwn(raw,'oidn'),false);
+  const job={type:'paint-render',status:'running',revision:3,paintSettings:settings};
+  assert.equal(pendingRenderFor([job],3,settings),job);
+  assert.equal(pendingRenderFor([job],3,raw),undefined);
+  assert.throws(()=>pathTraceOptions({oidn:1}),/OIDN/);
+  assert.throws(()=>updateDeliveryOptions(enabled,{oidn:'true'}));
+});
 test('render project edits preserve related settings across undo, redo and reopening',async t=>{
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
   const data=await mkdtemp(path.join(os.tmpdir(),'arachne-render-project-'));

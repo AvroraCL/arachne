@@ -11,6 +11,7 @@ __pycache__/
 /workbench/console/data/
 /workbench/console/release/
 /workbench/console/test-data/
+/workbench/console/oidn/
 *.log
 /workbench/console/libarachne_paint.dylib
 /workbench/console/libarachne_paint.so

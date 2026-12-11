@@ -48,3 +48,32 @@ test('render inputs stream the registered files and close with the render', {
   }
   await assert.rejects(()=>fetch(input.origin+'/input/model.glb',{headers:input.headers}));
 });
+
+test('native OIDN accepts only one authenticated frame, preserves alpha and reduces noise',async t=>{
+  const library=process.env.ARACHNE_OIDN_LIBRARY||path.join(import.meta.dirname,'../oidn',
+    process.platform==='win32'?'bin/OpenImageDenoise.dll':'lib/libOpenImageDenoise.'+(process.platform==='darwin'?'dylib':'so'));
+  if(!existsSync(library)||!existsSync(paintToolsPath()))return t.skip('requires npm run install:oidn and the native tools');
+  const width=16,height=16,frame=new Float32Array(width*height*4);
+  let seed=7;
+  for(let i=0;i<frame.length;i+=4){
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    frame.fill(.4+.2*seed/2**32,i,i+3);
+    frame[i+3]=(i%16)/16;
+  }
+  const service=await openRenderInputs({},{oidn:{width,height,cpu:true}});
+  t.after(()=>service.close());
+  const send=(body,headers=service.headers)=>fetch(service.origin+'/denoise-oidn',{method:'POST',headers,body});
+  assert.equal((await send(frame.subarray(0,4),{})).status,403);
+  assert.equal((await send(frame.subarray(0,4))).status,400);
+  const response=await send(frame);
+  assert.equal(response.status,200);
+  const filtered=new Float32Array(await response.arrayBuffer());
+  assert.equal(filtered.length,frame.length);
+  let error=0;
+  for(let i=0;i<frame.length;i+=4){
+    assert.equal(filtered[i+3],frame[i+3]);
+    error+=Math.abs(filtered[i]-.5);
+  }
+  assert.ok(error/(width*height)<.025);
+  assert.equal((await send(frame)).status,400);
+});
