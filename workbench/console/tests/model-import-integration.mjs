@@ -17,7 +17,7 @@ import {sha256File} from '../file-fingerprint.mjs';
 import {unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderOpticsDefaults} from '../public/render-optics.mjs';
-import {renderLightingDefaults} from '../public/render-lighting.mjs';
+import {renderLightingDefaults,presetRenderLights} from '../public/render-lighting.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 await using runDirectory=await createTestRun('arachne-glb-import-');
@@ -2317,14 +2317,43 @@ try{
     const search=page.getByRole('searchbox',{name:'搜索物体'});await search.click();
     await page.mouse.move(x+1,y);await search.press('Backquote');assert.equal(await pie.count(),0);
     const route='/api/projects/'+project.id;
-    await api(route+'/paint/commands',{revision:(await api(route)).revision,operations:[{op:'renderCamera',
-      camera:{projection:'perspective',eye:[3,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4}}]});
+    const camera={projection:'perspective',eye:[3,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4};
+    const lights=presetRenderLights('studio');
+    const saved=await api(route+'/paint/commands',{revision:(await api(route)).revision,operations:[
+      {op:'renderCamera',camera},{op:'renderBookmark',action:'add',id:'front',patch:{name:'正面机位',camera}},
+      {op:'renderLighting',lighting:{...renderLightingDefaults,preset:'custom',lights}}
+    ]});
     await page.reload();await view.waitFor();await page.mouse.move(x,y);await page.keyboard.press('Backquote');
     await cameraItem.click();
+    const cameraToggle=page.locator('.editor-scene-camera-row[data-active-camera] .editor-camera-view-toggle');
+    await until(async()=>await cameraToggle.getAttribute('aria-pressed')==='true');
+    assert.match(await view.locator('.studio-view-label').innerText(),/^相机视图 · 透视/);
     await page.mouse.move(x,y);await page.keyboard.press('Backquote');
     await pie.getByText('当前：相机视图',{exact:true}).waitFor();
     const leaveCamera=pie.getByRole('menuitem',{name:'退出相机视图'});
     assert.equal(await leaveCamera.getAttribute('aria-current'),'true');await leaveCamera.click();
+    await until(async()=>await cameraToggle.getAttribute('aria-pressed')==='false');
+    assert.match(await cameraToggle.getAttribute('title'),/进入视图/);
+    assert.doesNotMatch(await view.locator('.studio-view-label').innerText(),/^相机视图/);
+    const props=page.getByRole('searchbox',{name:'搜索当前属性'});
+    const checkSetting=async(query,role,name)=>{
+      await props.fill(query);
+      await page.getByRole('tabpanel').getByRole(role,{name,exact:true}).waitFor();
+    };
+    await page.getByRole('button',{name:'正面机位',exact:true}).click();
+    await checkSetting('常用焦段','button','24mm');
+    await checkSetting('50mm','button','50mm');
+    await checkSetting('类型','radio','透视');
+    await checkSetting('光圈','checkbox','启用景深');
+    await checkSetting('查看此机位','button','查看此机位');
+    await props.fill('');
+    await page.getByRole('button',{name:lights[0].name,exact:true}).click();
+    await checkSetting('面光','radio','面光');
+    await checkSetting('灯光类型','radio','点光');
+    await page.getByRole('tab',{name:'渲染属性'}).click();
+    await checkSetting('曝光','checkbox','覆盖源场景色彩');
+    await props.fill('');
+    assert.equal((await api(route)).revision,saved.revision);
     console.log('PASS 视角轮盘八方向、轻点、按住滑选、中文间隔号、取消与输入隔离');
   }else if(process.argv.includes('--file-browser-only')){
     const folder=path.join(data,'模型目录'),sub=path.join(folder,'零件');

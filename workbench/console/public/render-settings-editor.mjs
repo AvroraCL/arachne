@@ -577,7 +577,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const lightDataSection=section('light','lightData','灯光');
   const lightTypeGroup=el('div','blender-type-switch');
   lightTypeGroup.setAttribute('role','radiogroup');lightTypeGroup.setAttribute('aria-label','灯光类型');
-  lightTypeGroup.dataset.search='灯光类型 点光 日光 聚光 面光';
+  lightTypeGroup.dataset.search='灯光类型 '+Object.values(renderLightKinds).join(' ');
   const lightKindIcons={point:'lightPoint',sun:'lightSun',spot:'lightSpot',area:'lightArea'};
   const lightTypeButtons=new Map();
   let currentLightStatus=null;
@@ -733,7 +733,6 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const cdNameRow=row(camLensSection,'机位名称',cdName).closest('.render-settings-row');
   const cdProjGroup=el('div','blender-type-switch blender-type-switch--two');
   cdProjGroup.setAttribute('role','radiogroup');cdProjGroup.setAttribute('aria-label','相机投影方式');
-  cdProjGroup.dataset.search='投影 透视 正交';
   const cdProjButtons=new Map();
   for(const [proj,label] of [['perspective','透视'],['orthographic','正交']]){
     const btn=el('button','blender-type-btn',label);btn.type='button';btn.setAttribute('role','radio');
@@ -741,14 +740,15 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     btn.onclick=()=>{if(currentCameraStatus?.camera?.projection!==proj)void editSelectedCamera({projection:proj});};
     cdProjButtons.set(proj,btn);cdProjGroup.append(btn);
   }
-  const cdProjRow=el('div','render-settings-row');cdProjRow.dataset.search='投影 透视 正交';
+  const cdProjRow=el('div','render-settings-row');
   cdProjRow.append(el('span','','类型'),cdProjGroup);camLensSection.append(cdProjRow);
+  cdProjRow.dataset.search=searchText(cdProjRow);
   const cdFocal=number(camLensSection,'focal','焦距 (mm)',10,250,.5,.5,({focal})=>{
     const {width:rw=1200,height:rh=900}=settings.read();
     const fov=fovFromFocalLength(focal,rw/Math.max(rh,1));
     if(Number.isFinite(fov))return editSelectedCamera({fov:Number(fov.toFixed(3))});
   });
-  const cdFocalPresets=el('div','blender-focal-presets');cdFocalPresets.dataset.search='焦距预设 24mm 35mm 50mm 85mm';
+  const cdFocalPresets=el('div','blender-focal-presets');
   const cdFocalButtons=[24,35,50,85].map(mm=>{
     const btn=el('button','blender-focal-pill',mm+'mm');btn.type='button';btn.dataset.focal=String(mm);
     btn.onclick=()=>{
@@ -758,8 +758,9 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     };
     cdFocalPresets.append(btn);return btn;
   });
-  const cdPresetRow=el('div','render-settings-row');cdPresetRow.dataset.search='焦距预设 广角 标准 人像';
+  const cdPresetRow=el('div','render-settings-row');
   cdPresetRow.append(el('span','','常用焦段'),cdFocalPresets);camLensSection.append(cdPresetRow);
+  cdPresetRow.dataset.search=searchText(cdPresetRow)+' 焦距预设 广角 标准 人像';
   const cdFov=number(camLensSection,'fov','垂直视角 (°)',5,120,.25,.1,({fov})=>editSelectedCamera({fov}));
   const cdOrtho=number(camLensSection,'orthoHeight','正交高度',.00001,1e6,.2,.00001,({orthoHeight})=>editSelectedCamera({orthoHeight}));
 
@@ -801,7 +802,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   };
   row(cdBookmarkPins,'镜头独立景深',cdPinOptics).closest('label').classList.add('render-settings-check');
 
-  const cdActions=el('div','render-settings-camera-actions');cdActions.dataset.search='进入相机视图 退出相机视图 用当前视角更新 设为主摄像机 新建机位 批量出图 删除机位';
+  const cdActions=el('div','render-settings-camera-actions');
   const cdViewBtn=el('button','','进入相机视图');cdViewBtn.type='button';
   cdViewBtn.onclick=()=>{
     const info=currentCameraStatus;if(!info)return;
@@ -902,6 +903,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     }
     cdBatchBtn.hidden=!(project.document?.paint.renderBookmarks?.length);
     cdRemoveBtn.textContent=isMain?'移除摄像机':'删除机位';
+    cdActions.dataset.search=searchText(cdActions);
   }
   const materialHost=el('div','property-editor-material');frame.panel('material').append(materialHost);
   const materialEditor=adapters.material(materialHost,state.material||{},()=>status('material').available&&target('material')?.kind!=='resource'?target('material'):null);
@@ -939,16 +941,37 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     }
     return parts.join(' ').toLocaleLowerCase();
   }
+  // Searching a disabled section should expose its switch, never change the project.
+  const prerequisites=new Map();
+  function linkSearchSwitch(fields,control,text){
+    const row=control.closest('.render-settings-row'),hint=el('p','render-camera-state',text);
+    hint.hidden=true;row.after(hint);
+    prerequisites.set(fields,{row,hint});
+  }
+  linkSearchSwitch(appearanceFields,override,'开启“覆盖源场景色彩”后可调整这些设置。');
+  linkSearchSwitch(lightingFields,lightingOverride,'开启“调整场景布光”后可调整这些设置。');
+  linkSearchSwitch(opticsBody,opticsMode,'将景深模式设为“启用”后可调整这些设置。');
+  linkSearchSwitch(cdDofFields,cdDofEnabled,'开启景深后可调整这些设置。');
   function filter(statuses={}){
     const statusFor=category=>statuses[category]??=status(category);
     const query=frame.search.value.trim().toLocaleLowerCase(),active=frame.category,activeStatus=statusFor(active);let matched=0;
+    for(const {hint} of prerequisites.values())hint.hidden=true;
     for(const [key,group] of Object.entries(panels)){
-      const titleMatch=group.dataset.searchTitle.toLocaleLowerCase().includes(query),rows=[...group.querySelectorAll('.render-settings-row,.render-settings-hardware,.render-settings-camera-actions')];
+      const titleMatch=group.dataset.searchTitle.toLocaleLowerCase().includes(query);
       let found=titleMatch;
-      for(const item of rows){
+      for(const item of group.querySelectorAll('[data-search]')){
         const visible=!item.hasAttribute('data-viewport-option-off')&&!item.hasAttribute('data-field-hidden')&&
-          (!query||titleMatch||(item.dataset.search||'').toLocaleLowerCase().includes(query));
-        item.hidden=!visible;found||=visible;
+          (!query||titleMatch||item.dataset.search.toLocaleLowerCase().includes(query));
+        item.hidden=!visible;
+        if(!visible||titleMatch)continue;
+        // Ignore the group's own hidden state left by the previous query.
+        const parent=item.parentElement.closest('[hidden]');
+        if(parent&&parent!==group&&group.contains(parent)){
+          const prerequisite=prerequisites.get(parent);
+          if(!prerequisite)continue;
+          prerequisite.row.hidden=prerequisite.hint.hidden=false;
+        }else if(item.hasAttribute('data-optics-inactive'))continue;
+        found=true;
       }
       group.hidden=!statusFor(group.dataset.category).available||!!query&&!found;
       if(query&&found)group.open=true;else if(!query)group.open=openSections[key];

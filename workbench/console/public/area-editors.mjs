@@ -829,7 +829,10 @@ export function registerAreaEditors(registry,bridge){
       }
       if(!enabled&&returnCamera){viewport.applyCamera(returnCamera);returnCamera=null;}
       if(!enabled){projectCameraView=false;projectCameraKey='';}
-      cameraLocked=false;frameZoom=1;framePan=[0,0];cameraFrame=enabled;syncCameraFrame();onChange();return true;
+      const changed=cameraFrame!==enabled;
+      cameraLocked=false;frameZoom=1;framePan=[0,0];cameraFrame=enabled;syncCameraFrame();
+      if(changed)project.notifyView('cameraFrame');
+      onChange();return true;
     }
     let stageHovered=false;
     stage.addEventListener('pointerenter',()=>{stageHovered=true;},{signal});
@@ -1605,6 +1608,7 @@ export function registerAreaEditors(registry,bridge){
     view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();sidebar?.sync();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
     const subscription=project.subscribe(event=>{
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
+      if(event.kind==='view'&&event.source==='cameraFrame')return;
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}
       if(event.kind==='view'&&event.source==='cameraGuides'){syncCameraGuides();sidebar?.sync();return;}
       if(event.kind==='sceneElement'){syncViewportSceneHelpers();sidebar?.sync();return;}
@@ -3030,7 +3034,7 @@ function createSceneEditor(ctx){
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
         nameBtn.append(icon,el('span','editor-object-label','摄像机'));
         const camBtn=button('',()=>void project.scene?.activateCamera?.('main',{enterView:true,toggleIfActive:true}),inCam?'退出相机视图（小键盘 0）':'活动摄像机 · 单击进入相机视图');
-        camBtn.className='editor-visibility editor-camera-view-toggle';camBtn.setAttribute('aria-pressed','true');camBtn.innerHTML=workspaceIcons.renderCamera;
+        camBtn.className='editor-visibility editor-camera-view-toggle';camBtn.setAttribute('aria-pressed',String(inCam));camBtn.innerHTML=workspaceIcons.renderCamera;
         const holdoutSpacer=el('span','editor-visibility editor-holdout-visibility');holdoutSpacer.setAttribute('aria-hidden','true');
         row.append(nameBtn,camBtn,holdoutSpacer);list.append(row);
       }
@@ -3050,7 +3054,7 @@ function createSceneEditor(ctx){
         const icon=el('span','editor-object-icon');icon.innerHTML=workspaceIcons.renderCamera;
         nameBtn.append(icon,el('span','editor-object-label',entry.name));
         const camBtn=button('',()=>void project.scene?.activateCamera?.(entry.id,{enterView:true,toggleIfActive:true}),isActiveCam?(inCam?'退出相机视图（小键盘 0）':'当前活动摄像机 · 单击进入视图'):'设为活动摄像机并进入视图 · '+entry.name);
-        camBtn.className='editor-visibility editor-camera-view-toggle';camBtn.setAttribute('aria-pressed',String(isActiveCam));camBtn.innerHTML=workspaceIcons.renderCamera;
+        camBtn.className='editor-visibility editor-camera-view-toggle';camBtn.setAttribute('aria-pressed',String(inCam));camBtn.innerHTML=workspaceIcons.renderCamera;
         const holdoutSpacer=el('span','editor-visibility editor-holdout-visibility');holdoutSpacer.setAttribute('aria-hidden','true');
         row.append(nameBtn,camBtn,holdoutSpacer);list.append(row);
       }

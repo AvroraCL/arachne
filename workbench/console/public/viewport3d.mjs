@@ -144,7 +144,8 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
       label.className='studio-view-label';host.append(label);
     }
     let view='user',text='用户';
-    if(!axisMotion){
+    if(sceneHelperArgs?.inCameraView){view='camera';text='相机视图';}
+    else if(!axisMotion){
       const direction=camera.position.clone().sub(controls.target).normalize();
       if(direction.y>.9999){view='top';text='顶视';}
       else if(direction.y<-.9999){view='bottom';text='底视';}
@@ -412,7 +413,9 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     if(changed)request();
   }
   function syncSceneHelpers(args){
+    const frameChanged=!!args?.inCameraView!==!!sceneHelperArgs?.inCameraView;
     sceneHelperArgs=args||null;
+    if(frameChanged)updateViewLabel();
     if(!args)return;
     environment?.setCustomLighting(args.lighting);
     refreshSceneHelpers();
