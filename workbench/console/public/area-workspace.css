@@ -337,7 +337,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 @container (max-width:375px){.camera-frame-hud{flex-wrap:wrap;justify-content:center;border-radius:12px}}
 .camera-size-panel{
   position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(260px,100vw - 12px);max-height:calc(100vh - 12px);
-  padding:12px;border:1px solid #505050;border-radius:8px;background:#282828;color:#eee;
+  padding:12px;border:0;border-radius:8px;background:#282828;color:#eee;
   box-shadow:0 8px 28px #0009;font-size:12px;font-variant-numeric:tabular-nums;
 }
 .camera-size-panel:popover-open{display:grid;gap:10px}
@@ -345,17 +345,25 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .camera-size-panel small{color:#aaa;font-weight:400;margin-left:3px}
 .camera-size-fields{display:grid;grid-template-columns:1fr 26px 1fr;align-items:end;gap:6px}
 .camera-size-fields label{display:grid;gap:4px;min-width:0;color:#bbb}
-.camera-size-fields input{min-width:0;width:100%;height:27px;box-sizing:border-box;padding:0 6px;background:#171717;border:1px solid #505050;border-radius:4px;color:#fff;font:inherit}
+.camera-size-panel .camera-size-fields input[type=number]{
+  min-width:0;width:100%;height:27px;padding:0 8px;border:0;border-radius:6px;
+  background:#1e1e1e;color:#fff;font:inherit;font-variant-numeric:tabular-nums;
+}
+.camera-size-panel .camera-size-fields input:focus{background:#414141}
 .camera-size-panel button{min-height:27px;padding:0 6px;border:0;border-radius:4px;background:#393939;color:#eee;font:inherit;cursor:pointer}
 .camera-size-panel .size-swap{font-size:16px;background:transparent}
 .camera-size-presets{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.camera-size-panel button[aria-pressed=true]{background:#344865;box-shadow:inset 0 0 0 1px #638ac1}
 .camera-size-panel button:hover{background-color:#505050}
+.camera-size-panel button[aria-pressed=true]{background:#39547b;color:#fff}
 .camera-size-panel p{color:#ffb289;margin:0}
-.camera-size-actions{display:flex;gap:6px;justify-content:flex-end;border-top:1px solid #ffffff18;padding-top:10px}
+.camera-size-actions{display:flex;gap:6px;justify-content:flex-end;padding-top:6px}
 .camera-size-actions button{min-width:62px}
 .camera-size-panel button[type=submit]{background:var(--chrome-accent,#4772b3);color:white}
 .camera-size-panel button[type=submit]:hover{filter:brightness(1.15)}
+@media (forced-colors:none){
+  .camera-size-panel :is(input,button):focus-visible{outline:none}
+  .camera-size-panel button:focus-visible{background-color:#566883;color:#fff}
+}
 .render-region-overlay{position:absolute;inset:0;z-index:5;overflow:hidden;pointer-events:none;outline:none}
 .render-region-overlay[data-armed]{z-index:12;cursor:crosshair;pointer-events:auto;touch-action:none}
 .render-region-box{position:absolute;border:1px dashed #ecad80;box-shadow:0 0 0 200vmax #0003;pointer-events:none}
