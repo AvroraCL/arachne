@@ -303,7 +303,6 @@ button[aria-pressed=true]{background:#393939;color:#eee;box-shadow:none}
 #viewport-status,footer{margin:0;padding:5px 10px;color:var(--ui-muted);font-size:var(--paint-font-caption,12px)}
 footer:empty{display:none}
 .workbench-status{box-sizing:border-box;display:flex;align-items:center;gap:12px;height:var(--chrome-status-height,24px);min-height:0;padding-block:0}
-.workbench-status:has(#status:empty):has(#cli-material-notice[hidden]){display:none}
 .workbench-status #status,#cli-material-notice output{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .workbench-status #status:empty{display:none}
 #cli-material-notice:not([hidden]){display:flex;align-items:center;gap:8px;min-width:0;color:#e8d3b3}
