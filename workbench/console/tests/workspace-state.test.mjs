@@ -2,9 +2,28 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {area,split,leaves,validateLayout,workspacePreset,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,areaRects,migrateLayerEditors,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from '../public/workspace-state.mjs';
 import {createProjectState} from '../public/project-state.mjs';import {createEditorRegistry} from '../public/editor-registry.mjs';
 import {createViewportProjectViews} from '../public/viewport-project-views.mjs';
+import {cameraGuideMode,cameraGuideModes} from '../public/render-camera-frame.mjs';
 import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from '../public/uv-selection-geometry.mjs';
 import {chromeMenuTop,fitMenuAxis,menuColumnRow,menuFocusIndex,menuScrollOffset,selectMenuPosition,selectMenuWidth} from '../public/uv-selection-geometry.mjs';
 import {filterSearch,matchesSearch,searchTerms} from '../public/search-picker.mjs';
+test('camera guide choices retain old on/off settings and change only viewport state',()=>{
+  assert.equal(cameraGuideMode('0').id,'none');
+  assert.equal(cameraGuideMode('1').id,'thirds');
+  assert.equal(cameraGuideMode('unknown').id,'thirds');
+  assert.equal(cameraGuideMode('none').path,'');
+  assert.equal(new Set(cameraGuideModes.map(mode=>mode.path)).size,5);
+  const state=createProjectState({}),events=[];
+  state.setCameraGuides('thirds');
+  state.subscribe(({kind,source})=>events.push([kind,source]));
+  state.setCameraGuides('golden');
+  state.setCameraGuides('golden');
+  assert.equal(state.cameraGuideMode,'golden');
+  assert.equal(state.cameraGuides,true);
+  state.setCameraGuides(false);
+  assert.equal(state.cameraGuideMode,'none');
+  assert.equal(state.cameraGuides,false);
+  assert.deepEqual(events,[['view','cameraGuides'],['view','cameraGuides']]);
+});
 test('workspace presets are layouts only and every area can switch independently',()=>{
   for(const name of ['modeling','material','drawing']){const tree=workspacePreset(name);validateLayout(tree);for(const a of leaves(tree)){const changed=changeEditor(tree,a.id,'console');assert.equal(leaves(changed).find(n=>n.id===a.id).editor,'console');assert.equal(leaves(tree).find(n=>n.id===a.id).editor,a.editor);}}
 });

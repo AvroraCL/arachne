@@ -6,6 +6,7 @@ import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
 import {sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
@@ -579,11 +580,12 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   lockCamCheck.append(lockCamInput,el('span','','锁定相机到视图'));
   viewCard.body.append(lockCamCheck);
 
-  const guideCheck=el('label','vp-npanel-check');
-  const guideInput=el('input');guideInput.type='checkbox';guideInput.setAttribute('aria-label','显示三分构图线');
-  guideInput.onchange=()=>project.setCameraGuides?.(guideInput.checked);
-  guideCheck.append(guideInput,el('span','','相机三分构图线'));
-  viewCard.body.append(guideCheck);
+  const guideRow=el('div','vp-npanel-kv vp-npanel-cam-row');
+  const guideInput=cameraGuideSelect(project,'相机参考线');
+  guideInput.className='vp-npanel-select';
+  guideRow.append(el('span','vp-npanel-kv-label','参考线'),guideInput);
+  viewCard.body.append(guideRow);
+  enhanceSelectMenu(guideInput,{menuIcon:cameraGuideIcon});
 
   const cursorCard=createCard('3D 游标',true);
   viewPane.append(cursorCard.card);
@@ -701,7 +703,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     const camLockInfo=actions.readCameraLock?.()||{};
     lockCamInput.checked=!!camLockInfo.locked;
     lockCamInput.disabled=!camLockInfo.available;
-    guideInput.checked=project.cameraGuides!==false;
+    if(guideInput.value!==project.cameraGuideMode){guideInput.value=project.cameraGuideMode;syncSelectMenu(guideInput);}
 
     const mainCam=project.document?.paint?.renderCamera;
     const bms=project.document?.paint?.renderBookmarks||[];

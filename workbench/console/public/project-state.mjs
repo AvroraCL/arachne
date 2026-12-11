@@ -1,4 +1,5 @@
 import {createEditorProjectKernel} from './uv-selection-geometry.mjs';
+import {cameraGuideMode} from './render-camera-frame.mjs';
 
 const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
 
@@ -8,7 +9,9 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
   let textureSelection=null;
   let textureView={hidden:new Set()};
   let doc=null,layerId=null,resource=null,frame=null,scene=null,sceneElement=null,previewStatus=null,brushDraft=null;
-  let cameraGuides=(()=>{try{return localStorage.getItem('arachne-camera-guides-v1')!=='0';}catch{return true;}})();
+  const guideKey='arachne-camera-guides-v1';
+  let guideMode='thirds';
+  try{guideMode=cameraGuideMode(localStorage.getItem(guideKey)).id;}catch{}
   const project=createEditorProjectKernel();
   const choose=(kind,fields)=>project.apply({action:'select',edit:{kind,...fields}});
   let pending=Promise.resolve();
@@ -50,12 +53,14 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     selectImage(next,source,{force=false,reveal=false}={}){if(!choose('image',{next,force}))return;imageContext=next;emit('imageSelection',source,{force,reveal});},
     activateImageEditor(id,selection){if(choose('activateImage',{id})){imageEditor=id;this.selectImage(selection,id);}},
     releaseImageEditor(id){if(choose('releaseImage',{id}))imageEditor=null;},
-    get document(){return doc;},get layerId(){return layerId;},get resource(){return resource;},get frame(){return frame;},get scene(){return scene;},get sceneElement(){return sceneElement;},get cameraGuides(){return cameraGuides;},get previewStatus(){return previewStatus;},get brushDraft(){return brushDraft;},
+    get document(){return doc;},get layerId(){return layerId;},get resource(){return resource;},get frame(){return frame;},get scene(){return scene;},get sceneElement(){return sceneElement;},get previewStatus(){return previewStatus;},get brushDraft(){return brushDraft;},
+    get cameraGuideMode(){return guideMode;},
+    get cameraGuides(){return guideMode!=='none';},
     setCameraGuides(next){
-      const value=!!next;
-      if(cameraGuides===value)return;
-      cameraGuides=value;
-      try{localStorage.setItem('arachne-camera-guides-v1',value?'1':'0');}catch{}
+      const value=cameraGuideMode(next).id;
+      if(guideMode===value)return;
+      guideMode=value;
+      try{localStorage.setItem(guideKey,value);}catch{}
       emit('view','cameraGuides');
     },
     selectSceneElement(next,source){

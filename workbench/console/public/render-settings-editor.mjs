@@ -1,6 +1,7 @@
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
 import {sameDeliveryCamera,renderBookmarkLimit} from './paint-delivery-options.mjs';
-import {syncSelectMenu} from './paint-select.mjs';
+import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {createPropertyEditorFrame} from './property-editor.mjs';
 import {areaIcons,chromeButton} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -781,9 +782,9 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   cdPickFocusWrap.append(cdPickFocus);cdDofFields.append(cdPickFocusWrap);
 
   const camViewSection=section('camera','cameraDisplay','视口显示与机位',true);
-  const cdGuidesInput=el('input');cdGuidesInput.type='checkbox';cdGuidesInput.setAttribute('aria-label','三分构图线');
-  cdGuidesInput.onchange=()=>project.setCameraGuides?.(cdGuidesInput.checked);
-  row(camViewSection,'三分构图线',cdGuidesInput).closest('label').classList.add('render-settings-check');
+  const cdGuidesInput=cameraGuideSelect(project,'摄像机参考线');
+  row(camViewSection,'构图参考线',cdGuidesInput);
+  enhanceSelectMenu(cdGuidesInput,{menuIcon:cameraGuideIcon});
   const cdBookmarkPins=el('div','render-bookmark-details');camViewSection.append(cdBookmarkPins);
   const cdPinLighting=el('input');cdPinLighting.type='checkbox';cdPinLighting.setAttribute('aria-label','机位独立布光');
   cdPinLighting.onchange=()=>{
@@ -883,7 +884,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     cdFocusDistance.closest('.render-settings-row').toggleAttribute('data-optics-inactive',optVals.focusMode!=='distance');
     cdPickFocus.disabled=opticsPending||!settings.canUseViewport?.();
 
-    cdGuidesInput.checked=project.cameraGuides!==false;
+    if(cdGuidesInput.value!==project.cameraGuideMode){cdGuidesInput.value=project.cameraGuideMode;syncSelectMenu(cdGuidesInput);}
     cdBookmarkPins.hidden=isMain;
     if(!isMain&&currentCameraStatus.bookmark){
       cdPinLighting.checked=!!currentCameraStatus.bookmark.lighting;

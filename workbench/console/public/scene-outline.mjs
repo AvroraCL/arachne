@@ -18,6 +18,24 @@ export function outlineLabelMatches(items,query){
 export function outlineBranches(items,rootId=null){
   return new Set(planSceneOutline({action:'branches',items:treeItems(items),rootId}));
 }
+
+// Collection rows can stay mounted while members are hidden, shown or
+// excluded from a render. Unknown render flags are not selectable targets.
+export function collectionSwitches(members,visibility,renderState){
+  let visible=false,rendered=null;
+  for(const {id,sourceLabel} of members){
+    visible ||= visibility?.get(id)==='visible';
+    const flag=renderState(sourceLabel);
+    if(flag!=null)rendered=rendered||flag;
+    if(visible&&rendered)break;
+  }
+  return {visible,rendered};
+}
+
+export function outlineSelectionReady(ids,previous,current){
+  return ids?.length>0&&ids.every(id=>current.get(id)==='visible')&&
+    ids.some(id=>previous?.get(id)!=='visible');
+}
 export function outlineAncestors(items,target){
   return planSceneOutline({action:'ancestors',items:treeItems(items),target});
 }

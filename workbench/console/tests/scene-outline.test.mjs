@@ -1,7 +1,32 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
+import {collectionSwitches,outlineSelectionReady,outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
 import {applySceneCollectionsCommand,collectionObjectIds,validateSceneCollections} from '../public/scene-collections.mjs';
 const items=[{id:1,label:'机体',parentId:null},{id:2,label:'左翼',parentId:1},{id:3,label:'翼尖',parentId:2},{id:4,label:'座舱',parentId:null}];
+test('collection controls follow live visibility and render flags independently',()=>{
+  const members=[{id:1,sourceLabel:'Top'},{id:2,sourceLabel:'Cover'}];
+  const visibility=new Map([[1,'visible'],[2,'hidden']]),flags=new Map();
+  const read=()=>collectionSwitches(members,visibility,name=>flags.get(name)??null);
+  assert.deepEqual(read(),{visible:true,rendered:null});
+  flags.set('Top',false);flags.set('Cover',true);
+  visibility.set(1,'hidden');
+  assert.deepEqual(read(),{visible:false,rendered:true});
+  flags.set('Cover',false);
+  assert.deepEqual(read(),{visible:false,rendered:false});
+  visibility.set(2,'visible');
+  assert.deepEqual(read(),{visible:true,rendered:false});
+  flags.set('Top',true);
+  assert.deepEqual(read(),{visible:true,rendered:true});
+  assert.deepEqual(collectionSwitches([],visibility,()=>true),{visible:false,rendered:null});
+});
+test('an outline-only selection transfers once when all selected objects reappear',()=>{
+  const hidden=new Map([[1,'hidden'],[2,'hidden']]),partial=new Map([[1,'visible'],[2,'hidden']]);
+  const shown=new Map([[1,'visible'],[2,'visible']]);
+  assert.equal(outlineSelectionReady([1],hidden,partial),true);
+  assert.equal(outlineSelectionReady([1,2],hidden,partial),false);
+  assert.equal(outlineSelectionReady([1,2],partial,shown),true);
+  assert.equal(outlineSelectionReady([1,2],shown,shown),false);
+  assert.equal(outlineSelectionReady(null,hidden,shown),false);
+});
 test('outline uses real parents, keeps sibling order, and folding preserves the source',()=>{
   const original=JSON.stringify(items);assert.deepEqual(outlineRows(items).map(r=>[r.item.id,r.depth,r.hasChildren]),[[1,0,true],[2,1,true],[3,2,false],[4,0,false]]);
   assert.deepEqual(outlineRows(items,{collapsed:[1]}).map(r=>r.item.id),[1,4]);assert.deepEqual(outlineRows(items,{collapsed:[2]}).map(r=>r.item.id),[1,2,4]);assert.equal(JSON.stringify(items),original);
