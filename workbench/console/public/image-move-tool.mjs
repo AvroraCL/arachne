@@ -1,7 +1,8 @@
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
 import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,mapLayoutPoints} from './uv-selection-geometry.mjs';
-import {editingSide} from './image-document-size.mjs';
+import {documentFrame,editingSide} from './image-document-size.mjs';
+import {hasImageStyle} from './image-text-style.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {createContextActions} from './area-chrome.mjs';
 
@@ -119,7 +120,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const controller=new AbortController();boundsRequest=controller;
     void probe(state,{layerIds:layers.map(layer=>layer.id)},controller).then(({bounds})=>{
       if(boundsRequest!==controller||!current(state))return;
-      measurements=new Map(Object.entries(bounds));
+      measurements=new Map([...measurements,...Object.entries(bounds)]);
     }).catch(error=>{
       if(!controller.signal.aborted){measurementError=error.message;onError(error);}
     }).finally(()=>{
@@ -178,8 +179,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     guideButton.disabled=!state.image;
     positionOverlay(bounds,overlayCoordinates());
   }
-  function overlayCoordinates(){
-    return canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
+  function overlayCoordinates(view=canvasCoordinates(canvas)){
+    return view.toLocal(stage.getBoundingClientRect());
   }
   function positionOverlay(bounds,svgPoint){
     guides.replaceChildren();
@@ -257,15 +258,22 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(draft)stage.focus({preventScroll:true});
     layout();return !!draft;
   }
-  function update(transform){
+  function update(transform,view,render=true){
     if(!draft)return;
     if(transform.scale<.05||transform.scale>8||Math.abs(transform.angle)>360||transform.offset.some(value=>Math.abs(value)>8))return;
     if(draft.targets.some(layer=>layer.scale!==undefined&&(layer.scale*transform.scale<1/4096||layer.scale*transform.scale>4)))return;
+    if(!render){draft.transform=transform;return;}
     // The first update opens the transform controls. During the gesture their
     // layout is stable; read coordinates before moving the preview surface.
-    const currentDraft=draft,coordinates=transformOptions.hidden?null:overlayCoordinates();
+    const currentDraft=draft,previous=draft.transform,coordinates=transformOptions.hidden?null:overlayCoordinates(view);
     draft.transform=transform;
-    preview(isChanged(transform)?command(draft.state,[transform]):null);
+    // Pointer-up usually repeats the last move. It must commit the edit, but
+    // does not need another composite of exactly the same pixels.
+    if(!draft.presented||previous.angle!==transform.angle||previous.scale!==transform.scale||
+       previous.offset.some((v,i)=>v!==transform.offset[i])||previous.pivot.some((v,i)=>v!==transform.pivot[i])){
+      draft.presented=true;
+      preview(isChanged(transform)?command(draft.state,[transform]):null);
+    }
     if(coordinates&&draft===currentDraft)positionOverlay(draft.bounds,coordinates);
     else layout();
   }
@@ -296,15 +304,18 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     try{if(isChanged(transform))await commit(command(state,[transform]),state.origin);}
     finally{if(!isChanged(transform))preview(null);layout();}
   }
-  function translate(base,start,pointer,shift,allowSnap){
+  function translate(base,start,pointer,shift,allowSnap,view){
     const state=draft.state;
     let snapInput;
     if(!state.mask&&snap.checked&&allowSnap){
-      const rect=canvasCoordinates(canvas);
-      const ignored=new Set(draft.targets.map(layer=>layer.id));
-      const nearby=state.image.layers.filter(layer=>layoutKinds.includes(layer.kind)&&!ignored.has(layer.id)&&layerIsVisible(state.image.layers,layer))
-        .map(layer=>boundsFor(state,layer)).filter(Boolean);
-      snapInput={bounds:draft.bounds,nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
+      const rect=view??canvasCoordinates(canvas);
+      if(draft.measured!==measurements){
+        const ignored=new Set(draft.targets.map(layer=>layer.id));
+        draft.nearby=state.image.layers.filter(layer=>layoutKinds.includes(layer.kind)&&!ignored.has(layer.id)&&layerIsVisible(state.image.layers,layer))
+          .map(layer=>boundsFor(state,layer)).filter(Boolean);
+        draft.measured=measurements;
+      }
+      snapInput={bounds:draft.bounds,nearby:draft.nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
     }
     const {transform,snapped:matches}=imageLayoutGesture(base,'move',start,pointer,shift,snapInput);
     snapped=matches;
@@ -315,12 +326,53 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       operation,state:context(),moved:false,sequence:++inputSequence};
     stage.setPointerCapture(event.pointerId);
   }
+  function localPixelHit(state,[u,v]){
+    const frame=state.pickFrame,request=frame?.request;
+    if(!request||request.operation||request.inspectMask||request.size!==editingSide||
+       request.id!==state.origin.id||request.revision!==state.probeRevision||
+       request.documentId!==state.origin.documentId||idKey(state)!==measurementKey)return;
+    const [ox,oy,width,height]=documentFrame(state.image);
+    const x=Math.min(editingSide-1,Math.floor(u*editingSide))-ox,y=Math.min(editingSide-1,Math.floor(v*editingSide))-oy;
+    if(x<0||y<0||x>=width||y>=height||width!==state.image.width||height!==state.image.height)return;
+    let candidate=null;
+    for(const layer of state.image.layers){
+      if(!layer.visible||!layer.opacity)continue;
+      if(layer.kind!=='pixel'||layer.parentId||layer.clipped||layer.blend!=='normal'||layer.blendIf||
+         layer.edgeDecontaminate||hasImageStyle(layer))return;
+      if(!layer.raster&&!layer.strokes?.length)continue;
+      const bounds=boundsFor(state,layer);
+      if(!bounds)return;
+      if(u<bounds[0]||v<bounds[1]||u>=bounds[2]||v>=bounds[3])continue;
+      if(candidate)return;
+      candidate=layer.id;
+    }
+    const alpha=frame.pixels[4*(y*width+x)+3];
+    if(alpha===0)return null;
+    if(alpha>1&&candidate)return candidate;
+  }
   function probeHit(state,point,controller){
+    const hit=localPixelHit(state,point);
+    if(hit!==undefined)return Promise.resolve(hit);
     const width=canvasCoordinates(canvas).width;
     const resolution=width>=1024?1024:width>=512?512:256;
     return probe(state,{point,resolution},controller).then(({hit})=>hit).catch(error=>{
       if(!controller.signal.aborted&&current(state))onError(error);
     });
+  }
+  async function pickAfterMove(g,at,controller){
+    const before=g.state,{saved,revision}=before.pendingMove;
+    const matches=state=>!controller.signal.aborted&&active&&g.sequence===inputSequence&&
+      state.probeRevision===revision&&state.origin.id===before.origin.id&&
+      state.origin.documentId===before.origin.documentId&&state.origin.target===before.origin.target&&
+      state.origin.layerId===before.origin.layerId&&state.ids.join()===before.ids.join();
+    if(!await saved)return;
+    const savedState=context();
+    if(!matches(savedState))return;
+    const hit=await probeHit(savedState,at,controller);
+    const latest=context();
+    if(!matches(latest))return;
+    g.state=latest;
+    return hit;
   }
   const outsideImage=at=>at.some(n=>n<0||n>1);
   stage.addEventListener('pointerdown',event=>{
@@ -339,33 +391,39 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     // Outside it, resolve the hit on pointer-down so an unselected layer can be dragged.
     if(!insideSelected){
       if(outside){gesture.hit=Promise.resolve(null);return;}
-      if(state.selectedOnly){release();return;}
       const g=gesture;
       const controller=new AbortController();pick=controller;
       g.controller=controller;
-      g.hit=probeHit(g.state,at,controller).finally(()=>{if(pick===controller)pick=null;});
+      if(state.pendingMove)g.previousBounds=measurements;
+      g.hit=(state.pendingMove?pickAfterMove(g,at,controller):probeHit(g.state,at,controller))
+        .finally(()=>{if(pick===controller)pick=null;});
     }else gesture.continued=continueSelection?.();
   },{capture:true,signal});
   function planIfAvailable(state){
     try{return plan(state).roots;}catch{return [];}
   }
-  function movePointer(g,event,at){
-    update(translate(g.base,g.start,at,event.shiftKey,!event.altKey));
+  function movePointer(g,event,at,view,render=true){
+    update(translate(g.base,g.start,at,event.shiftKey,!event.altKey,view),view,render);
   }
-  function updatePointer(g,event,at){
-    if(g.kind==='move'){movePointer(g,event,at);return;}
-    update(imageLayoutGesture(g.base,g.kind,g.start,at,event.shiftKey).transform);
+  function updatePointer(g,event,at,view){
+    if(g.kind==='move'){movePointer(g,event,at,view);return;}
+    update(imageLayoutGesture(g.base,g.kind,g.start,at,event.shiftKey).transform,view);
   }
   function startDraggedLayer(g,hit){
     if(!hit||!active||g.sequence!==inputSequence||!current(g.state))return false;
+    const previous=g.previousBounds&&!g.state.ids.includes(hit)?g.previousBounds.get(hit):null;
     select(hit,false);
-    const working=makeDraft(context());
+    const state=context();
+    if(state.ids.length!==1||state.ids[0]!==hit)return false;
+    // Only the previously selected layer was written. Its siblings keep their
+    // measured bounds until the next revision's bounds request completes.
+    const working=makeDraft(previous&&!state.pixelBounds?{...state,pixelBounds:previous}:state);
     if(!working)return false;
     g.base=working.transform;draft=working;return true;
   }
   stage.addEventListener('pointermove',event=>{
     if(!active)return;
-    const at=point(event);
+    const view=canvasCoordinates(canvas),at=view.fromClient(event.clientX,event.clientY);
     if(at.every(n=>n>=0&&n<=1))lastPointer=at;
     if(gesture?.pointer!==event.pointerId)return;
     event.stopImmediatePropagation();
@@ -387,7 +445,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
         g.base=working.transform;draft=working;
       }
     }
-    if(draft)updatePointer(g,event,at);
+    if(draft)updatePointer(g,event,at,view);
   },{capture:true,signal});
   function enqueueClick(g,at){
     if(!current(g.state)){
@@ -440,14 +498,20 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       if(draft)void apply().catch(onError);
       else if(g.hit)void g.hit.then(hit=>{
         if(!gesture&&!draft&&startDraggedLayer(g,hit)){
-          movePointer(g,event,at);
+          // If the previous write held this gesture until after release, go
+          // straight to the saved frame instead of rendering an obsolete draft.
+          movePointer(g,event,at,undefined,!g.previousBounds);
           return apply();
         }
       }).catch(onError);
       return;
     }
     if(g.continued)preview(null);
-    if(!g.state.mask||outsideImage(at))enqueueClick(g,at);
+    if(g.previousBounds){
+      void g.hit.then(hit=>{
+        if(hit!==undefined&&active&&inputSequence===g.sequence)enqueueClick(g,at);
+      }).catch(onError);
+    }else if(!g.state.mask||outsideImage(at))enqueueClick(g,at);
   },{capture:true,signal});
   for(const name of ['pointercancel','lostpointercapture'])stage.addEventListener(name,event=>{
     if(gesture?.pointer===event.pointerId)cancel();

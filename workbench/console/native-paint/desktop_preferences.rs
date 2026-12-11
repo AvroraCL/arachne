@@ -12,7 +12,7 @@ const WORKSPACES: [(&str, &str); 3] = [
     ("material", "材质"),
     ("drawing", "绘制"),
 ];
-const EDITORS: [(&str, &str); 13] = [
+const EDITORS: [(&str, &str); 14] = [
     ("viewport", "三维视口"),
     ("image", "二维图像编辑器"),
     ("uv", "UV 编辑器"),
@@ -21,6 +21,7 @@ const EDITORS: [(&str, &str); 13] = [
     ("scene", "大纲视图"),
     ("properties", "材质属性"),
     ("layers", "材质图层"),
+    ("textureSets", "纹理集"),
     ("imageProperties", "图像属性"),
     ("imageLayers", "图像图层"),
     ("library", "资源库"),

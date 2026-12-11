@@ -351,6 +351,39 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
   await stack.locator('[data-image-layer-id=tones] .document-layer-select').click();
   const props=page.locator('.editor-area[data-editor=imageProperties]').first();
   await props.locator('summary',{hasText:'明暗混合'}).click();
+  const band=props.locator('.document-blend-range[data-range=backdrop]'),rail=band.locator('.document-tone-rail');
+  const black=band.getByRole('slider',{name:'下方图层 · 暗部全显手柄'});
+  assert.equal(await props.locator('.document-tone-fields input:visible').count(),0);
+  async function darkPixel(){
+    const [x,y]=await point([.2,.78]);
+    return page.screenshot({clip:{x:Math.floor(x),y:Math.floor(y),width:2,height:2}});
+  }
+  async function dragBlack(amount,{split=false,cancel=false,verifyPreview=false}={}){
+    await black.click({trial:true});
+    const handle=await black.boundingBox(),track=await rail.boundingBox();
+    const x=handle.x+handle.width/2,y=handle.y+handle.height/2;
+    const before=verifyPreview?await darkPixel():null;
+    await page.mouse.move(x,y);
+    if(split)await page.keyboard.down('Alt');
+    await page.mouse.down();await page.mouse.move(x+amount*track.width/255,y,{steps:5});
+    if(before){
+      await until(async()=>!(await darkPixel()).equals(before),'松手前在画布上显示下方暗部');
+      assert.equal((await api(route)).revision,doc.revision);
+    }
+    if(cancel)await page.keyboard.press('Escape');
+    await page.mouse.up();
+    if(split)await page.keyboard.up('Alt');
+    if(!cancel)await saved('拖动明暗混合手柄');
+  }
+  const backdrop=()=>layers().find(item=>item.id==='tones').blendIf.backdrop;
+  await dragBlack(42,{verifyPreview:true});
+  assert.deepEqual(backdrop(),[42,42,255,255]);
+  await dragBlack(24,{split:true});
+  assert.deepEqual(backdrop(),[42,66,255,255]);
+  await dragBlack(8,{cancel:true});
+  assert.equal((await api(route)).revision,doc.revision);
+  assert.equal(await black.getAttribute('aria-valuenow'),'66');
+  await props.locator('summary',{hasText:'精确数值'}).click();
   async function toneField(label,n,action='Enter'){
     const field=props.locator('input[aria-label="'+label+'"]').locator('..');
     await field.dblclick();

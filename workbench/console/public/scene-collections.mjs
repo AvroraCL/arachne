@@ -49,18 +49,25 @@ export function normalizeSceneCollections(value) {
     : {};
   const unselectable = uniqueNames(value.unselectable);
   const holdout = uniqueNames(value.holdout);
-  return { collections, members, unselectable, holdout };
+  return { collections, members, unselectable, holdout, ...(value.transformLocks && {transformLocks:{...value.transformLocks}}) };
 }
 
 export function validateSceneCollections(value) {
   if (value === undefined) return;
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('场景集合数据无效');
   for (const key of Object.keys(value)) {
-    if (!['collections', 'members', 'unselectable', 'holdout'].includes(key)) {
+    if (!['collections', 'members', 'unselectable', 'holdout','transformLocks'].includes(key)) {
       throw Error('场景集合数据无效');
     }
   }
   const { collections, members, unselectable, holdout } = value;
+  if(value.transformLocks!==undefined){
+    const locks=value.transformLocks;
+    if(!locks||typeof locks!=='object'||Array.isArray(locks)||Object.keys(locks).length>MAX_OBJECT_FLAGS)throw Error('变换锁数据无效');
+    for(const [key,mask] of Object.entries(locks)){
+      if(!/^[a-f0-9]{64}:\d+$/.test(key)||!Number.isInteger(mask)||mask<1||mask>511)throw Error('变换锁数据无效');
+    }
+  }
   if (!Array.isArray(collections) || collections.length > MAX_COLLECTIONS) {
     throw Error('场景集合数量无效');
   }
@@ -128,8 +135,9 @@ function compactState(state) {
   const holdout = uniqueNames(state.holdout);
   if (unselectable.length) out.unselectable = unselectable;
   if (holdout.length) out.holdout = holdout;
+  if(Object.keys(state.transformLocks||{}).length)out.transformLocks=state.transformLocks;
   validateSceneCollections(out);
-  if (!out.collections.length && !Object.keys(out.members).length && !unselectable.length && !holdout.length) {
+  if (!out.collections.length && !Object.keys(out.members).length && !unselectable.length && !holdout.length && !out.transformLocks) {
     return undefined;
   }
   return out;
@@ -208,6 +216,12 @@ export function applySceneCollectionsCommand(current, command) {
     } else if (command.flag === 'holdout') {
       if (command.value) target.holdout = true; else delete target.holdout;
     }
+  } else if(action==='setTransformLock'){
+    const {key,bit,value}=command;
+    if(typeof key!=='string'||!/^[a-f0-9]{64}:\d+$/.test(key)||!Number.isInteger(bit)||bit<0||bit>8||typeof value!=='boolean')throw Error('变换锁无效');
+    const locks=state.transformLocks??={}, mask=locks[key]||0;
+    locks[key]=value?mask|(1<<bit):mask&~(1<<bit);
+    if(!locks[key])delete locks[key];
   } else if (action === 'setObjectFlag') {
     if (!['selectable', 'holdout'].includes(command.flag) || typeof command.value !== 'boolean') {
       throw Error('场景物体限制开关无效');

@@ -2,6 +2,22 @@ import {setupRangeInput} from './workspace-range-input.mjs';
 import {rangePercent} from './uv-selection-geometry.mjs';
 export {rangePercent} from './uv-selection-geometry.mjs';
 
+export function axisField(axis,input){
+  const field=document.createElement('span'),tag=document.createElement('span');
+  field.className='workspace-range-field workspace-axis-field';
+  tag.className='workspace-axis-tag';tag.textContent=axis;tag.setAttribute('aria-hidden','true');
+  input.dataset.scrubNumber='';
+  field.append(tag,input);
+  return field;
+}
+
+export function formatTransformField(input,tool,unit){
+  const suffix=tool==='translate'?unit:tool==='rotate'?'°':'';
+  if(input.dataset.scrubSuffix!==suffix)input.dataset.scrubSuffix=suffix;
+  if(tool==='scale')input.dataset.scrubDecimals='3';
+  else if(input.hasAttribute('data-scrub-decimals'))delete input.dataset.scrubDecimals;
+}
+
 export function numericReadout(value){
   if(!Number.isFinite(value))return '';
   const magnitude=Math.abs(value);
@@ -13,7 +29,7 @@ export function setupRangeControls(root=document){
   const inputs=new WeakMap();
   const native=HTMLInputElement.prototype;
   const numeric=input=>input.type==='number'&&!input.classList.contains('workspace-range-editor')&&(input.hasAttribute('data-scrub-number')||input.matches('#properties input,#model-numeric input,.shader-params input,#drawing-layer-opacity'));
-  const supported=input=>input.type==='range'&&!input.hasAttribute('data-native-range')||numeric(input);
+  const supported=input=>input.type==='range'||numeric(input);
   function sync(input){
     if(!supported(input))return;
     const fill=numeric(input)&&(input.min===''||input.max==='')?0:rangePercent(input.value,input.min===''?0:input.min,input.max===''?100:input.max);
@@ -23,12 +39,12 @@ export function setupRangeControls(root=document){
     if(!presentation)return;
     presentation.field.style.setProperty('--range-fill',value);
     if(numeric(input)){
-      const number=numericReadout(input.valueAsNumber);
+      const number=input.dataset.scrubDecimals==='3'&&Number.isFinite(input.valueAsNumber)?input.valueAsNumber.toFixed(3):numericReadout(input.valueAsNumber);
       const label=number?number+(input.dataset.scrubSuffix||''):'';
       if(presentation.readout.textContent!==label)presentation.readout.textContent=label;
     }else if(presentation.owned){
       const step=input.step||'1',places=step.includes('e-')?Number(step.split('e-')[1]):(step.split('.')[1]||'').length;
-      presentation.readout.textContent=Number(input.value).toFixed(Math.min(4,places));
+      presentation.readout.textContent=Number(input.value).toFixed(Math.min(4,places))+(input.dataset.scrubSuffix||'');
     }
   }
   function enhance(input){
@@ -39,7 +55,7 @@ export function setupRangeControls(root=document){
       if(number)input.dataset.scrubNumber='';
       const field=input.parentElement?.classList.contains('workspace-range-field')?input.parentElement:document.createElement('span');
       field.classList.add('workspace-range-field');field.dataset.kind=number?'number':'range';
-      field.title='左右拖动调整 · Shift 精调 · 双击或 F2 输入 · Esc 取消';
+      field.title=(input.title?input.title+' · ':'')+'左右拖动调整 · Shift 精调 · 双击或 F2 输入 · Esc 取消';
       const sibling=input.nextElementSibling;
       let readout=number?null:sibling?.matches('output,#zoom-label,.workspace-range-value')?sibling:input.closest('.vp-setting')?.querySelector('output');
       const owned=!readout||readout.dataset.rangeOwned==='true';
@@ -79,7 +95,7 @@ export function setupRangeControls(root=document){
       if(record.type==='attributes'&&record.target instanceof HTMLInputElement)enhance(record.target);
       else for(const node of record.addedNodes)scan(node);
     }
-  }).observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['min','max','step','value','disabled','type']});
+  }).observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['min','max','step','value','disabled','type','data-scrub-suffix','data-scrub-decimals']});
 }
 
 if(typeof document!=='undefined')setupRangeControls(document);

@@ -84,7 +84,7 @@ fn edit(primary: &str, command: &Value) -> Result<Value> {
         Some("update")
             if !allowed(
                 &command["patchKeys"],
-                &["name", "channels", "values", "maskEnabled", "documentMaps"],
+                &["name", "channels", "values", "maskEnabled", "maskBase", "visible", "documentMaps"],
             ) =>
         {
             return Err(ATTRIBUTES)

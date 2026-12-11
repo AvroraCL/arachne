@@ -144,6 +144,7 @@ function syncBusyControls(){
   libraryUI?.sync();shaderEditor?.sync();historyPanel?.sync();areaSystem?.busyChanged();taskMonitor?.sync();
   for(const form of document.querySelectorAll('form[data-material-properties]'))syncPropertySaving(form);
   $('open-settings').disabled=busy;
+  for(const input of $('layers').querySelectorAll('.layer-inline-opacity input[type=range]'))input.disabled=busy||input.hasAttribute('data-layer-locked');
   for(const control of $('empty').querySelectorAll('button'))control.disabled=busy;
   for(const control of [...areaButtons,$('upload'),$('open-image-file')])control.disabled=busy||!doc;
   for(const control of addLayerControls)control.disabled=busy||!canAddLayer();
@@ -1793,109 +1794,18 @@ function createInlineBlendSelect({value,choices,title,ariaLabel,disabled,onChang
   return select;
 }
 function createInlineOpacityScrub({value,title,ariaLabel,disabled,onDraft,onCommit}){
-  const initialPct=Math.round(Math.max(0,Math.min(1,value??1))*100);
-  const control=element('div');
-  control.className='layer-inline-opacity';
-  control.tabIndex=disabled?-1:0;
-  control.setAttribute('role','slider');
-  control.setAttribute('aria-label',ariaLabel);
-  control.setAttribute('aria-valuemin','0');
-  control.setAttribute('aria-valuemax','100');
-  control.setAttribute('aria-valuenow',String(initialPct));
-  control.title=title+(disabled?'':' · 左右拖动调节 · 单击输入');
-  control.toggleAttribute('data-disabled',disabled);
-  control.style.setProperty('--opacity-pct',initialPct+'%');
-  const label=element('span',String(initialPct));
-  label.className='layer-opacity-value';
-  control.append(label);
-  let editing=false;
-  const setDisplay=pct=>{
-    control.style.setProperty('--opacity-pct',pct+'%');
-    control.setAttribute('aria-valuenow',String(pct));
-    label.textContent=String(pct);
+  const control=element('span'),input=element('input');
+  control.className='workspace-range-field layer-inline-opacity';
+  input.type='range';input.min='0';input.max='100';input.step='1';
+  input.value=String(Math.round((value??1)*100));input.toggleAttribute('data-layer-locked',disabled);input.disabled=disabled||busy;
+  input.title=title;input.setAttribute('aria-label',ariaLabel);
+  input.oninput=()=>{if(!busy)onDraft?.(input.valueAsNumber/100);};
+  input.onchange=()=>{
+    onDraft?.(null);
+    if(!busy)void onCommit(input.valueAsNumber/100);
   };
-  function openInput(){
-    if(editing||disabled||busy)return;
-    editing=true;
-    const input=element('input');
-    input.type='number';input.min='0';input.max='100';input.step='1';
-    input.value=String(initialPct);
-    input.className='layer-opacity-input';
-    input.setAttribute('aria-label',ariaLabel);
-    label.hidden=true;control.append(input);
-    const finish=save=>{
-      if(!editing)return;
-      editing=false;
-      const parsed=Math.round(Math.max(0,Math.min(100,input.valueAsNumber)));
-      input.remove();label.hidden=false;
-      if(save&&Number.isFinite(parsed)&&parsed!==initialPct){
-        setDisplay(parsed);
-        void onCommit(parsed/100);
-      }else setDisplay(initialPct);
-    };
-    input.onblur=()=>finish(true);
-    input.onkeydown=event=>{
-      event.stopPropagation();
-      if(event.key==='Enter'){event.preventDefault();finish(true);}
-      else if(event.key==='Escape'){event.preventDefault();finish(false);control.focus({preventScroll:true});}
-    };
-    input.onclick=event=>event.stopPropagation();
-    input.onpointerdown=event=>event.stopPropagation();
-    input.focus({preventScroll:true});
-    input.select();
-  }
-  control.addEventListener('pointerdown',event=>{
-    event.stopPropagation();
-    if(disabled||busy||editing||event.button!==0)return;
-    event.preventDefault();
-    const startX=event.clientX;
-    let moved=false,currentPct=initialPct;
-    control.setPointerCapture(event.pointerId);
-    const onMove=e=>{
-      const dx=e.clientX-startX;
-      if(!moved&&Math.abs(dx)<3)return;
-      moved=true;
-      control.dataset.scrubbing='';
-      const step=e.shiftKey?.25:1;
-      const next=Math.round(Math.max(0,Math.min(100,initialPct+dx*step)));
-      if(next!==currentPct){
-        currentPct=next;
-        setDisplay(currentPct);
-        onDraft?.(currentPct/100);
-      }
-    };
-    const cleanup=(commit)=>{
-      control.removeEventListener('pointermove',onMove);
-      control.removeEventListener('pointerup',onUp);
-      control.removeEventListener('pointercancel',onCancel);
-      delete control.dataset.scrubbing;
-      if(control.hasPointerCapture(event.pointerId))control.releasePointerCapture(event.pointerId);
-      if(!moved){
-        if(commit)openInput();
-        return;
-      }
-      onDraft?.(null);
-      if(commit&&currentPct!==initialPct)void onCommit(currentPct/100);
-      else setDisplay(initialPct);
-    };
-    const onUp=()=>cleanup(true);
-    const onCancel=()=>cleanup(false);
-    control.addEventListener('pointermove',onMove);
-    control.addEventListener('pointerup',onUp);
-    control.addEventListener('pointercancel',onCancel);
-  });
-  control.addEventListener('click',event=>event.stopPropagation());
-  control.addEventListener('dblclick',event=>{event.stopPropagation();openInput();});
-  control.addEventListener('keydown',event=>{
-    if(disabled||busy||editing)return;
-    if(event.key==='Enter'){event.preventDefault();openInput();return;}
-    const delta=event.key==='ArrowRight'||event.key==='ArrowUp'?(event.shiftKey?10:1):
-      event.key==='ArrowLeft'||event.key==='ArrowDown'?(event.shiftKey?-10:-1):0;
-    if(!delta)return;
-    event.preventDefault();event.stopPropagation();
-    const next=Math.max(0,Math.min(100,initialPct+delta));
-    if(next!==initialPct){setDisplay(next);void onCommit(next/100);}
-  });
+  input.addEventListener('workspace-range-cancel',()=>onDraft?.(null));
+  control.append(input);
   return control;
 }
 function renderLayerEffectRow({layer:l,depth,visible,lockOwner:owner},effect,index){

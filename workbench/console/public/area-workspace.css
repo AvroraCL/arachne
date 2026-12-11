@@ -143,24 +143,11 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .property-editor .property-editor-material form.editor-properties.property-inspector .property-target{display:none!important}
 .property-editor-drawing .document-panel{overflow:visible;padding:4px 3px}
 .property-editor-drawing-tools .editor-toolbar{margin-bottom:4px;padding:3px 4px;border:0;background:transparent}
-.object-position-row{align-items:start}
-.object-position-row>span:first-child{padding-top:4px}
-.object-axis-stack{display:flex;flex-direction:column;gap:1px;min-width:0;width:100%}
-.object-axis-field{
-  --axis-color:#666;
-  position:relative;display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;
-  min-height:24px;background:#262626;border:1px solid #171717;overflow:hidden;
-}
-.object-axis-field:first-child{border-radius:4px 4px 0 0}
-.object-axis-field:last-child{border-radius:0 0 4px 4px}
-.object-axis-field[data-axis=x],.render-settings-row[data-axis=x]{--axis-color:#d95454}
-.object-axis-field[data-axis=y],.render-settings-row[data-axis=y]{--axis-color:#73b03c}
-.object-axis-field[data-axis=z],.render-settings-row[data-axis=z]{--axis-color:#4b89d9}
-.object-axis-field::before{content:'';position:absolute;inset:0 auto 0 0;width:2px;background:var(--axis-color)}
-.object-axis-tag{display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--axis-color);padding-left:2px;user-select:none}
-.object-axis-field>.workspace-range-field{border:0;border-radius:0;height:24px;min-height:24px;--paint-control-height:24px;box-shadow:none}
-.object-axis-field>input[type=number]{border:0;border-radius:0;min-height:24px;height:24px;padding:0 6px;background:transparent}
-.render-settings-row[data-axis]>span:first-child{padding-left:6px;border-left:2px solid var(--axis-color)}
+.property-vector{min-width:0;border:0;padding:0;margin:5px 0 8px}
+.property-vector legend{padding:0;margin-bottom:3px;color:#c6c6c6;font-size:12px}
+.property-vector>.workspace-axis-field+.workspace-axis-field,
+.model-vector>.workspace-axis-field+.workspace-axis-field,
+.model-vector>.model-axis-row+.model-axis-row{margin-top:1px}
 .object-property-hint{margin:7px 0;color:#999;font-size:12px;line-height:1.45}
 .source-material-users{margin:0 0 4px;color:#aaa;font-size:12px}
 .source-material-users summary{width:fit-content;cursor:pointer}
@@ -290,9 +277,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .editor-viewport .studio-view-label{position:absolute;top:10px;left:10px;pointer-events:none;color:#ccc;font-size:12px;background:#2229;padding:3px 6px;border-radius:3px}
 /* Tool settings float over the view; only the controls intercept the pointer. */
 .model-tool-options{position:absolute;z-index:5;top:6px;left:8px;display:flex;align-items:center;gap:2px;width:max-content;max-width:calc(100% - 104px);height:26px;box-sizing:border-box;margin:0;padding:1px;overflow-x:auto;scrollbar-width:none;border:0;border-radius:4px;background:#262626ed;color:#ddd;font-size:12px}
-.model-tool-options label{display:flex;align-items:center;gap:3px;padding-left:4px;flex:none}
-.model-tool-options label>.workspace-range-field{flex:none;width:54px;--paint-control-height:22px}
-.model-tool-options input[type=number]{width:54px;min-width:32px;height:22px;padding:0 3px;border:0;border-radius:2px;font:inherit;text-align:center}
+.model-tool-options>.workspace-axis-field{width:64px}
 .model-tool-options button{min-height:0;height:24px;padding:0 7px;border-radius:3px;white-space:nowrap}
 .model-tool-options[hidden]{display:none}
 .editor-viewport-stage:has(>.model-tool-options:not([hidden])){--model-tools-top:38px}
@@ -315,6 +300,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .model-view-marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden}
 .model-view-marks path{fill:none;stroke:#e9a254;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .model-view-marks path[data-kind=measure]{stroke:#e4e4e4;stroke-width:1.5}
+.editor-viewport[data-hide-annotations] .model-view-marks path[data-kind=annotate]{display:none}
 .model-view-marks text{fill:#fff;paint-order:stroke;stroke:#262626;stroke-width:3px;text-anchor:middle;font-size:12px}
 .editor-viewport:is([data-model-tool=cursor],[data-model-tool=annotate],[data-model-tool=measure]) canvas{cursor:crosshair}
 .model-tool-actions{display:flex;align-items:center;gap:6px;white-space:nowrap}
@@ -323,7 +309,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .model-selection-options{display:flex;gap:1px}
 .model-selection-options button{width:24px;height:24px;min-height:0;border-radius:2px}
 .model-selection-options svg{width:16px;height:16px}
-.model-tool-rail[hidden],.model-selection-options[hidden],.model-tool-options[data-selection-tool]>:is(label,button){display:none}
+.model-tool-rail[hidden],.model-selection-options[hidden],.model-tool-options[data-selection-tool]>:is(.workspace-axis-field,button){display:none}
 .editor-viewport-stage:has(>.model-tool-options:not([hidden])) .studio-view-label{top:var(--model-tools-top)}
 .editor-viewport-stage[data-model-tools] .studio-view-label{left:52px;padding:1px 0;color:#eee;background:none;text-shadow:0 1px 2px #171717}
 .model-selection-readout{position:absolute;z-index:2;top:calc(var(--model-tools-top,8px) + 19px);left:16px;max-width:calc(100% - 150px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;color:#eee;font-size:12px;text-shadow:0 1px 2px #171717}
@@ -502,6 +488,56 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .viewport-display-check input{accent-color:var(--chrome-active-marker)}
 .viewport-display-fields>button,.viewport-display-render-settings:not([hidden]){display:flex;align-items:center;gap:6px;text-align:left}
 .editor-viewport-stage>.vp-axis[hidden]{display:none}
+.editor-viewport-stage{--model-sidebar-width:min(var(--model-sidebar-preferred,280px),calc(100% - 26px))}
+.editor-viewport-stage:is([data-sidebar-compact],[data-sidebar-empty]){--model-sidebar-width:26px}
+.editor-viewport-stage[data-sidebar-empty] .model-sidebar-resize{display:none}
+.editor-viewport-stage[data-model-sidebar]>.vp-axis{right:calc(var(--model-sidebar-width) + 12px)}
+.editor-viewport-stage[data-model-sidebar]>.viewport-nav{right:calc(var(--model-sidebar-width) + 9px)}
+.model-sidebar-handle,.model-sidebar{position:absolute;right:0;z-index:7}
+#workspace .model-sidebar-handle{top:6px;min-height:0;width:12px;height:22px;padding:0;border:0;background:#303030;color:#bbb;font-size:16px}
+.model-sidebar{inset-block:0;width:var(--model-sidebar-width);box-sizing:border-box;display:flex;align-items:flex-start;background:transparent;overflow:visible;color:#ddd;font-size:12px;pointer-events:none}
+.model-sidebar[aria-hidden=true]{visibility:hidden;transform:translateX(100%)}
+.model-sidebar section{flex:1;min-width:0;max-height:100%;box-sizing:border-box;overflow:auto;padding:5px 3px 5px 5px}
+.model-sidebar details{pointer-events:auto;background:#393939;border:1px solid #494949;border-radius:4px;padding:0 7px 6px}
+.model-sidebar details:not([open]){padding-bottom:0}
+.model-sidebar summary{cursor:pointer;padding:6px 0;font-weight:500}
+.model-sidebar-resize{position:absolute;left:0;top:0;bottom:0;width:5px;cursor:ew-resize;touch-action:none;pointer-events:auto}
+.model-sidebar[inert] *{pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+  .model-sidebar{transition:transform 100ms cubic-bezier(.333333,.666667,.666667,1),visibility 0s}
+  .model-sidebar[aria-hidden=true]{transition:transform 100ms cubic-bezier(.333333,0,.666667,.333333),visibility 0s 100ms}
+  .editor-viewport-stage>.vp-axis,.editor-viewport-stage>.viewport-nav{transition:right 100ms ease-out}
+  .editor-viewport-stage:has(.model-sidebar-resize:active)>:is(.vp-axis,.viewport-nav){transition:none}
+}
+.model-sidebar details p{margin:7px 4px;color:#bbb;overflow-wrap:anywhere}
+.model-sidebar label{display:flex;align-items:center;gap:5px;margin:3px 4px}
+.model-sidebar label>span:first-child{flex:0 0 48px;text-align:right}
+.model-sidebar label>:is(input,select,.custom-select,.workspace-range-field){flex:1;min-width:0;width:0}
+.model-sidebar details>button{margin:4px 0 0 4px}
+.model-sidebar-tabs{order:1;display:flex;flex-direction:column;align-items:stretch;gap:2px;width:21px;flex:none;margin:3px 3px 0 auto;pointer-events:auto}
+#workspace .model-sidebar-tabs button{margin:0;padding:4px 3px;min-height:0;border:0;border-radius:0;background:transparent;color:#aaa}
+#workspace .model-sidebar-tabs [role=tab]{writing-mode:vertical-rl;text-orientation:sideways;letter-spacing:0;padding:6px 2px;background:#282828;border:1px solid #4b4b4b;border-radius:3px}
+#workspace .model-sidebar-tabs [aria-selected=true]{color:#fff;background:#484848}
+.model-sidebar[hidden],.model-sidebar [hidden],.model-sidebar-handle[hidden]{display:none!important}
+.model-sidebar .model-vector{border:0;padding:0;margin:5px 0 8px;min-width:0}
+.model-vector legend{padding:0;margin-bottom:3px;color:#c6c6c6}
+.model-sidebar label.model-euler-order{margin:2px 0 6px}
+.model-sidebar .model-euler-order>span:first-child{display:none}
+.model-axis-row{display:grid;grid-template-columns:minmax(0,1fr);align-items:center}
+.model-axis-row:has(.model-axis-lock:not([hidden])){grid-template-columns:minmax(0,4fr) minmax(18px,1fr)}
+#workspace .model-axis-lock{display:grid;place-items:center;justify-self:center;width:22px;height:20px;min-height:0;margin:0;padding:0;border:0;background:transparent;color:#aaa}
+#workspace .model-axis-lock:hover{background:#535353;color:#eee}
+#workspace .model-axis-lock[aria-pressed=true]{color:#eee}
+.model-axis-lock svg{width:15px;height:15px}
+#workspace .model-euler-order .custom-select-button{width:100%;min-height:20px;height:20px;padding-block:0}
+.model-sidebar [role=tabpanel]>details+details{margin-top:2px}
+.model-sidebar [id$="-view"]>details>label:not(.model-view-check){margin:2px 0;gap:8px}
+.model-sidebar [id$="-view"]>details>label>span:first-child{flex-basis:40%}
+.model-sidebar .model-view-check{display:flex;align-items:center;gap:4px;margin:4px 0 4px 40%;font-size:12px}
+.model-sidebar .model-view-check input{flex:none;width:13px;min-width:13px;height:13px;margin:0}
+.model-sidebar .model-view-lock{background:transparent;border:0;border-top:1px solid #484848;border-radius:0;margin-top:7px;padding:1px 0 2px}
+.model-sidebar [id$="-view"] .workspace-range-field:not(.workspace-axis-field){--paint-control-height:20px}
+.model-sidebar .model-view-lock>summary{padding-left:10px}
 @container(max-width:410px){
   .viewport-display-controls{gap:3px}
   #workspace .area-header .viewport-display-controls .viewport-display-button,.viewport-display-arrow{width:22px}

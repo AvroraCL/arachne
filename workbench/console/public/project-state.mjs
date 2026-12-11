@@ -5,6 +5,8 @@ const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
 // Shared authoritative project and change notifications. Editor view state lives elsewhere.
 export function createProjectState({write,travel,draft,selectLayer,selectResource,beforeTravel,pendingImageStrokes}){
   let imageContext=null,imageEditor=null,editorDomain='material';
+  let textureSelection=null;
+  let textureView={hidden:new Set()};
   let doc=null,layerId=null,resource=null,frame=null,scene=null,previewStatus=null,brushDraft=null;
   const project=createEditorProjectKernel();
   const choose=(kind,fields)=>project.apply({action:'select',edit:{kind,...fields}});
@@ -17,7 +19,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     const plan=project.apply({action:'publish',next:revision(next),visit});
     if(!plan)return;
     const {switched,clearBrush,clearNode}=plan;
-    if(switched){imageContext=null;editorDomain='material';layerId=null;resource=null;frame=null;scene=null;previewStatus=null;}
+    if(switched){imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;previewStatus=null;}
     if(clearBrush)brushDraft=null;
     const changed=doc!==next;doc=next;if(clearNode)draft(null);if(changed||clearBrush)emit('project');
   }
@@ -28,6 +30,20 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
   }
   const acceptDraft=operation=>project.apply({action:'externalDraft',preview:!!operation});
   return {
+    get textureSelection(){return textureSelection;},
+    get textureView(){return textureView;},
+    toggleTextureVisibility(name){
+      if(!doc||!name)return;
+      const hidden=new Set(textureView.hidden);
+      if(hidden.has(name))hidden.delete(name);else hidden.add(name);
+      textureView={hidden};
+      emit('textureView');
+    },
+    selectTextureSet(name,layerId=null,target='content'){
+      if(!doc||!name||textureSelection?.name===name&&textureSelection.layerId===layerId&&textureSelection.target===target)return;
+      textureSelection={name,layerId,target};
+      emit('textureSelection');
+    },
     get imageContext(){return imageContext;},get imageEditor(){return imageEditor;},get editorDomain(){return editorDomain;},
     setEditorDomain(next){if(!choose('domain',{next}))return;editorDomain=next;emit('editorDomain');},
     selectImage(next,source,{force=false,reveal=false}={}){if(!choose('image',{next,force}))return;imageContext=next;emit('imageSelection',source,{force,reveal});},

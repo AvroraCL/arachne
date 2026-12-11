@@ -173,6 +173,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     root.updateWorldMatrix(true,true);
     root.traverseVisible(object=>{
       if(object.isMesh){
+        if(object.layers.mask===0)return;
         const ownerName=meshOwnerName(object,root);
         if(excludedSet.size&&excludedSet.has(ownerName))return;
         meshes.push({mesh:object,holdout:holdoutSet.has(ownerName)});

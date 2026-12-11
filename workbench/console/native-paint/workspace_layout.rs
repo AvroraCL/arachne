@@ -75,6 +75,9 @@ fn preset(value: &Value) -> Result<Value> {
         ),
     };
     let side = split(side_id, "y", 0.43, side_top, side_bottom);
+    let side = if value["name"] == "material" {
+        split(&json!("texture-set-column"), "y", 0.28, area("textureSets", "texture-sets", json!({})), side)
+    } else { side };
     let content = split(content_id, "y", ratio, main, lower);
     Ok(split(root_id, "x", 0.79, content, side))
 }

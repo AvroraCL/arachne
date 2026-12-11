@@ -84,7 +84,8 @@ export function setupRangeInput(root=document){
     state.raw=next.raw;state.lastX=event.clientX;
     const value=next.unchanged?state.original:
       numeric&&next.value!==state.min&&next.value!==state.max?Number(next.value.toPrecision(15)):next.value;
-    assign(state.input,value);
+    const snap=event.ctrlKey&&Number(state.input.dataset.scrubSnap);
+    assign(state.input,snap>0&&!next.unchanged?Number((Math.round(value/snap)*snap).toPrecision(12)):value);
     event.preventDefault();event.stopPropagation();
   },true);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])root.addEventListener(type,event=>{

@@ -1,5 +1,6 @@
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
+import {axisField,formatTransformField} from './workspace-range.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
@@ -11,7 +12,7 @@ export function createSourceMaterialFields(sourceControls,project,readTarget,err
   sourceControls.tabIndex=-1;
   sourceControls.setAttribute('role','group');
   sourceControls.setAttribute('aria-label','原模型材质参数');
-  const setHint=el('p','object-property-hint','颜色、金属度与粗糙度由「材质图层 → 纹理集」控制。');
+  const setHint=el('p','object-property-hint','颜色、金属度与粗糙度由「纹理集」控制。');
   setHint.hidden=true;sourceControls.append(setHint);
   const users=el('details','source-material-users'),count=el('summary'),names=el('ul');
   users.hidden=true;users.append(count,names);sourceControls.append(users);
@@ -135,21 +136,19 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
   info.append(el('summary','','物体'));const infoBody=el('div','render-settings-body');info.append(infoBody);
   const name=el('span','render-settings-readout');
   row(infoBody,'名称',name);
-  const positionRow=el('div','render-settings-row object-position-row');
-  positionRow.dataset.search='世界位置 位置 X Y Z';
-  const positionStack=el('div','object-axis-stack');
-  positionStack.setAttribute('role','group');positionStack.setAttribute('aria-label','世界位置');
+  function vectorGroup(parent,title){
+    const group=el('fieldset','property-vector');
+    group.dataset.search=title+' X Y Z';
+    group.append(el('legend','',title));parent.append(group);return group;
+  }
+  const positionStack=vectorGroup(infoBody,'世界位置');
   const positionFields=[];
   for(const [index,axis] of ['X','Y','Z'].entries()){
-    const cell=el('label','object-axis-field');
-    cell.dataset.axis=axis.toLowerCase();
-    const tag=el('span','object-axis-tag',axis);
     const input=el('input');
     input.type='number';input.step='any';input.value='0';
     input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';
     input.setAttribute('aria-label','世界位置 '+axis);
-    cell.append(tag,input);
-    positionStack.append(cell);
+    positionStack.append(axisField(axis,input));
     positionFields.push(input);
     input.addEventListener('change',()=>{
       if(pending)return;
@@ -165,8 +164,6 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
       }).catch(failure=>{message.textContent=failure.message;error(failure);}).finally(()=>{pending=false;refresh();});
     });
   }
-  positionRow.append(el('span','','位置'),positionStack);
-  infoBody.append(positionRow);
   const transform=el('details','render-settings-section');transform.open=state.transformOpen===true;
   transform.addEventListener('toggle',()=>onChange());transform.append(el('summary','','变换增量'));
   const body=el('form','render-settings-body');transform.append(body);
@@ -175,12 +172,13 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
   for(const [value,label] of [['global','全局'],['local','局部']])space.append(new Option(label,value));
   tool.value=['translate','rotate','scale'].includes(state.tool)?state.tool:'translate';space.value=state.space==='local'?'local':'global';
   row(body,'类型',tool);row(body,'坐标系',space);
+  const deltaStack=vectorGroup(body,'增量');
   const fields=[];for(const axis of ['X','Y','Z']){
     const input=el('input');input.type='number';input.step='any';input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';input.setAttribute('aria-label','物体变换 '+axis);fields.push(input);
-    const item=row(body,axis,input).parentElement;
-    item.dataset.axis=axis.toLowerCase();
+    deltaStack.append(axisField(axis,input));
   }
-  function reset(){for(const input of fields){input.value=tool.value==='scale'?'1':'0';input.dispatchEvent(new Event('range-ui'));}}
+  const lengthUnit=()=>['glb','gltf'].includes(project.document?.source.format)?' m':'';
+  function reset(){for(const input of fields){formatTransformField(input,tool.value,lengthUnit());input.value=tool.value==='scale'?'1':'0';}}
   tool.addEventListener('change',()=>{reset();onChange();});space.addEventListener('change',onChange);reset();
   const apply=el('button','','应用变换'),hint=el('p','object-property-hint','输入相对变换；修改会保存到工程。'),message=el('output','editor-message');
   apply.type='submit';body.append(apply,hint,message);root.append(info,transform);host.append(root);
@@ -224,6 +222,7 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
     const current=lastStatus?.info||null;name.textContent=current?.label||'—';
     const disabled=!current||pending||scene?.dragging||scene?.mode!=='object';
     for(const [index,input] of positionFields.entries()){
+      formatTransformField(input,'translate',lengthUnit());
       if(document.activeElement!==input&&!input.closest('.workspace-range-field[data-dragging]')){
         input.value=current?String(Number(current.position[index].toFixed(4))):'0';
         input.dispatchEvent(new Event('range-ui'));

@@ -7,8 +7,24 @@ import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {prepareImageSample} from '../public/image-layer-tree.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
+import {encodeStrokeBlock} from '../stroke-compaction.mjs';
 import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 import {brushTileCacheChoice,decodeBrushTileReply,processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('mixed compact and plain move histories preserve ink bounds and off-canvas safeguards',()=>{
+  const fill={rect:[.1,.2,.3,.4],uv:true,color:'#3366aa',opacity:1};
+  const shift=x=>({transformUV:{rect:[0,0,1,1],pivot:[.5,.5],offset:[x,0],scale:[1,1],angle:0}});
+  const plan=strokes=>moveSource({width:4096,height:4096,colorSpace:'srgb',layers:[
+    {id:'ink',kind:'pixel',visible:true,opacity:1,blend:'normal',strokes}]},['ink'],{});
+  const plain=plan([fill,shift(.125),shift(-.0625)]);
+  const block=encodeStrokeBlock([fill,shift(.125)]);
+  assert.deepEqual(plan([block,shift(-.0625)]).bounds,plain.bounds);
+  assert.equal(plan([block,shift(-.5)]),undefined);
+  assert.equal(plan([{...block,count:1}]),undefined);
+  const brush={uv:true,color:'#3366aa',opacity:1,stamps:[[.2,.2,1]]};
+  assert.deepEqual(plan([encodeStrokeBlock([brush])]).bounds,plan([brush]).bounds);
+  assert.equal(plan([encodeStrokeBlock([brush,shift(-.5)])]),undefined);
+});
 
 test('local brush tiles retain their float planes without copying and reject malformed receipts',()=>{
   const side=2,count=side*side,buffer=new ArrayBuffer(4+count*(4+4+1+1)*4);
@@ -483,6 +499,8 @@ test('preview receipts keep repeat preparation scoped to the same selected layer
   const current={...previous,revision:3};
   const move={action:'move',current,previous,receiptRevision:3,steps:2,selection:['logo','title']};
   assert.deepEqual(planImageFrameHandoff({...move,nextSelection:['title','logo']}),{window:false,prepare:true});
+  assert.deepEqual(planImageFrameHandoff({...move,pixelMove:true,selection:['ink'],nextSelection:['ink']}),{window:false,prepare:true});
+  assert.deepEqual(planImageFrameHandoff({...move,pixelMove:true,selection:['ink'],nextSelection:['other']}),{window:false,prepare:false});
   assert.deepEqual(planImageFrameHandoff({...move,nextSelection:['logo','other']}),{window:false,prepare:false});
   assert.equal(planImageFrameHandoff({...move,current:{...current,inspectMask:'logo'}}),null);
   const stroke={action:'stroke',current:{...current,revision:2},ink:previous,base:previous,window:{

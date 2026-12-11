@@ -399,6 +399,8 @@ enum Handoff {
         previous: FrameIdentity,
         receipt_revision: Option<u64>,
         steps: u64,
+        #[serde(default)]
+        pixel_move: bool,
         selection: Option<Vec<String>>,
         next_selection: Option<Vec<String>>,
     },
@@ -427,6 +429,7 @@ impl Handoff {
                 previous,
                 receipt_revision,
                 steps,
+                pixel_move,
                 selection,
                 next_selection,
             } => {
@@ -435,7 +438,8 @@ impl Handoff {
                     return Value::Null;
                 }
                 let prepare = selection.zip(next_selection).is_some_and(|(old, new)| {
-                    old.len() > 1 && old.len() == new.len() && old.iter().all(|id| new.contains(id))
+                    (old.len() > 1 || (pixel_move && old.len() == 1))
+                        && old.len() == new.len() && old.iter().all(|id| new.contains(id))
                 });
                 json!({"window":steps == 1, "prepare":prepare})
             }

@@ -592,7 +592,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     moveSaveWindow(operation){
       const state=context(),source=state?.moveSource,tr=operation?.transforms?.[0];
       const region=moveDirty?.regions[0];
-      const pixelId=region?.floating&&source?.ids.size===1&&state.imageDocument?.layers.find(layer=>source.ids.has(layer.id)&&layer.kind==='pixel')?.id;
+      const pixelId=region&&source?.ids.size===1&&state.imageDocument?.layers.find(layer=>source.ids.has(layer.id)&&layer.kind==='pixel')?.id;
       if(region&&!pixelId)moves.flatten(ctx,region);
       if(!state?.nativeCanvas||!source||operation?.action!=='layoutLayers'||operation.transforms.length!==1||
          !isMoveSelection(source,tr)||
@@ -622,7 +622,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(!before||baseFrame!==saved.frame||!state||
          frame!==baseFrame||drawn?.pixels!==baseFrame.pixels)return false;
       const handoff=planImageFrameHandoff({action:'move',current:frameIdentity(state),previous:frameIdentity(before),
-        receiptRevision:revision,steps,selection:saved.local?[...saved.state.moveSource.ids]:undefined,
+        receiptRevision:revision,steps,pixelMove:!!saved.pixelBounds,selection:saved.local?[...saved.state.moveSource.ids]:undefined,
         nextSelection:saved.local&&state.moveSource?[...state.moveSource.ids]:undefined});
       if(!handoff)return false;
       const preparation=handoff.prepare&&moves.prepare(state,true);

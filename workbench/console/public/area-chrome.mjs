@@ -8,6 +8,7 @@ export const areaIcons={
   uv:svg('<path d="m4.2 4.6 10.4-1 1.6 11.8-11.4 1-0.6-11.8Zm.6 11.8 9.8-12.8"/><path d="M4.2 4.6h.01m10.4-1h.01m1.6 11.8h.01m-11.4 1h.01" stroke-width="3"/>'),
   renderResult:svg('<path d="M10.7 4H4a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 4 16h12a1.5 1.5 0 0 0 1.5-1.5V9M6 12.5h8"/><path d="M14.4 2.3 15.7 5l2.7 1.3-2.7 1.3-1.3 2.7-1.3-2.7-2.7-1.3L13.1 5Z" fill="currentColor" stroke="none"/>'),
   shader:svg('<rect x="2.5" y="3.3" width="6.2" height="5.2" rx="1" fill="currentColor"/><rect x="11.3" y="11.5" width="6.2" height="5.2" rx="1"/><path d="M8.7 6h3.8a2 2 0 0 1 2 2v3.5"/>'),
+  textureSets:workspaceIcons.material,
   layers:svg('<path d="m2.8 6.6 7.2-3.4 7.2 3.4-7.2 3.6Z" fill="currentColor"/><path d="m3 10.2 7 3.6 7-3.6m-14 3.7 7 3.6 7-3.6"/>'),
   properties:svg('<circle cx="6.5" cy="10" r="4"/><path d="M6.5 6a4 4 0 0 1 0 8Z" fill="currentColor" stroke="none"/><path d="M12.8 7h4.7m-4.7 6h4.7"/>'),
   imageLayers:svg('<rect x="2.5" y="3" width="11.6" height="10.4" rx="1.4"/><path d="M6 16.8h9.9a1.6 1.6 0 0 0 1.6-1.6V6.4M3 11l3.2-3 2.2 2.1 1.4-1.2 3.8 2.1"/>'),
@@ -27,7 +28,7 @@ export const areaIcons={
   swap:svg('<path d="M3 6h14m-4-4 4 4-4 4M17 14H3m4-4-4 4 4 4"/>'),
   more:svg('<circle cx="4" cy="10" r=".8" fill="currentColor"/><circle cx="10" cy="10" r=".8" fill="currentColor"/><circle cx="16" cy="10" r=".8" fill="currentColor"/>')
 };
-export const areaCaptions={viewport:'三维视图',image:'图像',uv:'UV',renderResult:'渲染结果',shader:'节点',scene:'大纲',properties:'材质属性',layers:'材质图层',imageProperties:'图像属性',imageLayers:'图像图层',library:'资源',renderSettings:'属性',console:'控制台'};
+export const areaCaptions={viewport:'三维视图',image:'图像',uv:'UV',renderResult:'渲染结果',shader:'节点',scene:'大纲',properties:'材质属性',layers:'材质图层',textureSets:'纹理集',imageProperties:'图像属性',imageLayers:'图像图层',library:'资源',renderSettings:'属性',console:'控制台'};
 
 export function headerControls(ctx,...nodes){
   for(const node of nodes){if(!node)continue;node.classList.add('area-header-controls');ctx.tools.append(node);}

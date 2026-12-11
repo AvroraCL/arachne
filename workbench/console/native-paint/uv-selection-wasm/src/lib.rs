@@ -1256,6 +1256,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn summarize_move_strokes(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::move_source::summarize_strokes(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn new_move_frame_plan(pointer: *const u8, length: usize) -> *mut super::move_source::frame::Planner {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         super::move_source::frame::Planner::open(bytes)

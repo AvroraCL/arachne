@@ -24,7 +24,32 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
-export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false}){
+export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false,clipRange=null,orbitLocked=false}){
+  let manualClip=clipRange?.near>0&&Number.isFinite(clipRange.far)&&clipRange.far>clipRange.near?{near:clipRange.near,far:clipRange.far}:null;
+  let perspectiveFov=38;
+  function readViewSettings(){
+    const aspect=host.clientWidth/Math.max(1,host.clientHeight);
+    const fov=camera?.isPerspectiveCamera?camera.getEffectiveFOV():perspectiveFov;
+    // Blender's free perspective view uses a 36 mm sensor, auto fit, and 2x view zoom.
+    const lens=36/(Math.max(1,aspect)*Math.tan(THREE.MathUtils.degToRad(fov)/2));
+    return {lens,near:manualClip?.near??camera?.near,far:manualClip?.far??camera?.far,manualClip,orbitLocked};
+  }
+  function setViewSetting(key,value){
+    if(!camera)return;
+    if(key==='orbitLock'){orbitLocked=value===true;controls.enableRotate=!orbitLocked;return;}
+    if(key==='autoClip')manualClip=null;
+    else if(key==='lens'){
+      if(!Number.isFinite(value)||value<1||value>2500)throw Error('焦距范围为 1 至 2500 mm');
+      if(!camera.isPerspectiveCamera)return;
+      camera.zoom=1;camera.fov=perspectiveFov=THREE.MathUtils.radToDeg(2*Math.atan(36/(value*Math.max(1,camera.aspect))));
+      camera.updateProjectionMatrix();
+    }else{
+      const range={near:camera.near,far:camera.far,...manualClip,[key]:value};
+      if(!Number.isFinite(value)||range.near<=0||range.far<=range.near)throw Error('裁剪起始须大于零，并小于结束距离');
+      manualClip=range;
+    }
+    updateDepthRange();request();
+  }
   const modelKernel = prepareMoveKernel();
   let colorWatcher,displayColorPreference='auto';
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
@@ -93,12 +118,14 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     gizmoState.instance??=createAxisGizmo({
       root,getCamera:()=>camera,frameAxis,isMoving:()=>!!axisMotion,
       beginOrbit(){
+        if(orbitLocked)return;
         if(axisMotion)applyCamera(cameraState());
         useOrbitPivot(controls,selectionCenter);
         controls.update();
         controls.dispatchEvent({type:'start'});
       },
       orbit(dx,dy){
+        if(orbitLocked)return;
         const pose=movedCamera(cameraState(),'orbitDrag',[dx,dy],host.clientHeight);
         camera.position.fromArray(pose.eye);
         controls.update();
@@ -180,6 +207,27 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     }finally{for(const object of hidden)object.visible=true;}
   }
   let excludedObjects=new Set();
+  let slotView=null,slotRoot=null;
+  const slotMasks=new WeakMap();
+  function setTextureView(next){
+    const root=previewModel||model;
+    if(slotView===next&&slotRoot===root)return;
+    slotView=next;slotRoot=root;
+    root?.traverse(mesh=>{
+      if(!mesh.isMesh)return;
+      const source=mesh.userData.original??mesh;
+      const slots=source.userData.viewportOriginalMaterials??[source.material].flat();
+      // The GLB loader creates a mesh for each material primitive. Filtering
+      // its camera layers preserves differently textured descendants.
+      const hide=next&&slots.length&&slots.every(material=>{
+        const name=material.userData.sourceMaterial||material.name;
+        return next.hidden.has(name);
+      });
+      if(hide&&!slotMasks.has(mesh)){slotMasks.set(mesh,mesh.layers.mask);mesh.layers.disableAll();}
+      else if(!hide&&slotMasks.has(mesh)){mesh.layers.mask=slotMasks.get(mesh);slotMasks.delete(mesh);}
+    });
+    request();
+  }
   function applyExcludedObjects(){
     if(!model)return;
     model.traverse(node=>{
@@ -294,7 +342,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     // before the browser presents the canvas at the new CSS size.
     drawResizedFrame();
   }
-  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>scheduleFrame(false));controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
+  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>scheduleFrame(false));controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
   function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
       host.dataset.displayColorSpace=space;
       host.dispatchEvent(new Event('viewport-display-color'));
@@ -381,7 +429,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     camera.getWorldDirection(depthForward);
     const p=camera.projectionMatrix.elements;
     const cornerCosine=camera.isPerspectiveCamera?1/Math.hypot(1,1/p[0],1/p[5]):0;
-    const range=worldBounds.depth(camera.position,depthForward,camera.isOrthographicCamera,cornerCosine);
+    const range=manualClip??worldBounds.depth(camera.position,depthForward,camera.isOrthographicCamera,cornerCosine);
     if(range&&(camera.near!==range.near||camera.far!==range.far)){
       camera.near=range.near;camera.far=range.far;camera.updateProjectionMatrix();
     }
@@ -775,7 +823,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
   }
   function projection(value){if(!renderer||orthographic===value)return;applyCamera(projectionCamera(cameraState(),value));}
   function navigate(command,amount=1){
-    if(!model)return;
+    if(!model||orbitLocked&&(command.startsWith('orbit')||command==='opposite'))return;
     if(axisMotion)applyCamera(cameraState());
     const next=movedCamera(cameraState(),command,amount,host.clientHeight);
     if(command!=='pan'&&command!=='zoom'){applyCamera(next);return;}
@@ -986,7 +1034,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     request();
   }
   function cameraState() {
-    return {projection:camera.isOrthographicCamera?'orthographic':'perspective',eye:camera.position.toArray(),target:controls.target.toArray(),up:camera.up.toArray(),fov:camera.isPerspectiveCamera?camera.getEffectiveFOV():38,orthoHeight:camera.isOrthographicCamera?(camera.top-camera.bottom)/camera.zoom:camera.position.distanceTo(controls.target)*2*Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()/2))};
+    return {projection:camera.isOrthographicCamera?'orthographic':'perspective',eye:camera.position.toArray(),target:controls.target.toArray(),up:camera.up.toArray(),fov:camera.isPerspectiveCamera?camera.getEffectiveFOV():perspectiveFov,orthoHeight:camera.isOrthographicCamera?(camera.top-camera.bottom)/camera.zoom:camera.position.distanceTo(controls.target)*2*Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()/2))};
   }
   function applyCamera(data) {
     if (!renderer || !data) return;
@@ -994,6 +1042,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     if (!values.every(Number.isFinite)) throw Error('Invalid viewport camera');
     axisMotion=null;
     orthographic = data.projection === 'orthographic';
+    perspectiveFov=data.fov;
     camera = orthographic ? new THREE.OrthographicCamera(-1, 1, 1, -1, .001, radius * 200) : new THREE.PerspectiveCamera(data.fov, 1, .001, radius * 200);
     camera.position.fromArray(data.eye);
     camera.up.fromArray(data.up);
@@ -1003,7 +1052,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     syncProjection();
     scheduleFrame(false);
   }
-  return {meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,readCamera:()=>camera&&cameraState(),dispose(){if(disposed)return;reportMaterialFrame('');disposed=true;sequence++;textureSequence++;active=false;if(frame!==null)cancelAnimationFrame(frame);clearTimeout(bufferResize);resizeObserver?.disconnect();stopWatchingScale?.();colorWatcher?.dispose();controls?.dispose();pathTracer?.dispose();disposeModel();objectOutline?.dispose();environment?.dispose();solidMaterial.dispose();solidFlatMaterial.dispose();wireDisplay.dispose();renderer?.dispose();renderer?.domElement.remove();cursorMark?.remove();},modelingContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,setSceneCursor,cursorPointAt,showLivePaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();renderObserved();notifyCamera();const data=renderer.domElement.toDataURL('image/png');request();return data;},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;if(!value)reportMaterialFrame('');
+  return {readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,readCamera:()=>camera&&cameraState(),dispose(){if(disposed)return;reportMaterialFrame('');disposed=true;sequence++;textureSequence++;active=false;if(frame!==null)cancelAnimationFrame(frame);clearTimeout(bufferResize);resizeObserver?.disconnect();stopWatchingScale?.();colorWatcher?.dispose();controls?.dispose();pathTracer?.dispose();disposeModel();objectOutline?.dispose();environment?.dispose();solidMaterial.dispose();solidFlatMaterial.dispose();wireDisplay.dispose();renderer?.dispose();renderer?.domElement.remove();cursorMark?.remove();},modelingContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,setSceneCursor,cursorPointAt,showLivePaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();renderObserved();notifyCamera();const data=renderer.domElement.toDataURL('image/png');request();return data;},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;if(!value)reportMaterialFrame('');
     for(const entry of slotTextures.values()){entry.view.setVisible(value);if(value)entry.view.refresh();}
     if(!active&&axisMotion)applyCamera(axisMotion.end);else request();},fit:frameAll,direction,projection,select,setWireframe(value){wireframe=value;paintMaterials();},setUnlit:shade,setSolo(value){solo=value;paintMaterials();},syncDocument,async setTextureSource(source){textureOverride=source;await this.refreshTexture();},async reload(){if(doc)return loadProject(doc);},async refreshTexture(){if(!doc||!manifest||host.dataset.state==='error')return;const token=sequence,textureToken=++textureSequence;try{const r=await fetch(`/api/projects/${doc.id}/viewport`);if(!r.ok)throw Error('贴图来源请求失败');const next=resolvedTexture(await r.json());if(token!==sequence||textureToken!==textureSequence)return;if(next.status==='ready'&&(next.textureUrl!==manifest.textureUrl||JSON.stringify(next.materialUrls)!==JSON.stringify(manifest.materialUrls)))await applyTexture(next,token,textureToken);else{manifest=next;textureStatus();}}catch(e){state('贴图更新失败：'+e.message,'error');}},getState(){return {projectId:doc?.id,modelRadius:radius,meshCount:host.dataset.meshes,frames:frameCount,clipping:camera?{near:camera.near,far:camera.far}:null,selected,wireframe,unlit,orthographic,position:camera?.position.toArray(),materialUrls:manifest?.materialUrls,textureUrl:manifest?.textureUrl,textureRevision:manifest?.textureRevision};}};
 }

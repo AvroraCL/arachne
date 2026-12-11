@@ -5,6 +5,7 @@ export {modelOrientation,numericModelDelta} from './paint-model-transform.mjs';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
+import {itemTransform,itemTransformDelta,protectItemTransform} from './model-item-transform.mjs';
 import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
@@ -735,12 +736,16 @@ export function createPaintModeling(report, project = {}) {
     edited.dispose();
   }
 
-  function capture(targets,live=false) {
+  function itemLockKey(id){return context.modelSha256+':'+id;}
+  function itemLocks(id){return project.read?.()?.paint.sceneCollections?.transformLocks?.[itemLockKey(id)]??0;}
+  function capture(targets,live=false,protect=false) {
     root.updateMatrixWorld(true);
     const captured=captureModelFrames(targets.map(target => {
       if (target.id !== undefined) {
         const node = objects.get(target.id);
-        return {node,world:node.matrixWorld,basis:node.parent?.matrixWorld};
+        const mask=protect&&itemLocks(target.id);
+        const constraint=mask?{mask,order:project.rotationOrder?.()||'XYZ',start:node.matrix.clone(),parent:node.parent.matrixWorld.clone(),inverseWorld:node.matrixWorld.clone().invert()}:null;
+        return {node,world:node.matrixWorld,basis:node.parent?.matrixWorld,constraint};
       }
       const mesh = meshes[target.mesh], geometry = mesh.geometry, position = geometry.attributes.position;
       if (!geometry.boundingBox) rebuildModelGeometry(geometry,{sphere:false});
@@ -757,6 +762,10 @@ export function createPaintModeling(report, project = {}) {
     for (const [i,entry] of captured.entries.entries()) {
       local.fromArray(matrices,i*16);
       if (entry.node) {
+        if(entry.constraint){
+          const {start,mask,order}=entry.constraint;
+          if(delta.equals(identity))local.copy(start);else protectItemTransform(start,local,mask,order);
+        }
         entry.node.matrix.copy(local);
         entry.node.matrixWorldNeedsUpdate = true;
       } else {
@@ -915,7 +924,7 @@ export function createPaintModeling(report, project = {}) {
   function startTransform() {
     error = '';
     gesture = {targets:selectionTargets(),inverse:pivot.matrixWorld.clone().invert(),delta:identity.clone()};
-    gesture.captured = capture(gesture.targets,true);
+    gesture.captured = capture(gesture.targets,true,true);
     context.setNavigation(false);
     notify();
   }
@@ -947,7 +956,7 @@ export function createPaintModeling(report, project = {}) {
       for(const entry of captured.entries)entry.drag?.dispose();
       context.setNavigation(true);
     }
-    if (changed) recordTransform(targets,delta);
+    if (changed) recordTransform(targets,delta,captured);
     else if (readDraft()) {
       error = '已同步另一个标签页的建模草稿';
       replay();
@@ -1019,11 +1028,42 @@ export function createPaintModeling(report, project = {}) {
     updateKeyboardTransform();return true;
   }
 
-  function recordTransform(targets, delta) {
-    const task=saveDraft([...undo,{targets,matrix:delta.toArray()}],[],false);trackOperation(task);return task;
+  function recordTransform(targets, delta,captured) {
+    const shared=[],steps=[];
+    for(const [i,target] of targets.entries()){
+      const entry=captured?.entries[i];
+      if(!entry?.constraint){shared.push(target);continue;}
+      const {parent,inverseWorld,start}=entry.constraint;
+      if(entry.node.matrix.elements.every((v,j)=>Math.abs(v-start.elements[j])<1e-7))continue;
+      const actual=parent.clone().multiply(entry.node.matrix).multiply(inverseWorld);
+      steps.push({targets:[target],matrix:actual.toArray()});
+    }
+    if(shared.length)steps.push({targets:shared,matrix:delta.toArray()});
+    if(!steps.length)return Promise.resolve(true);
+    const task=saveDraft([...undo,...steps],[],false);trackOperation(task);return task;
   }
 
-  function inspectObject(id){
+  function inspectItem(id,order){
+    const node=active&&objects.get(id);
+    return node?{...itemTransform(node,order),id,lockKey:itemLockKey(id),locks:itemLocks(id),binding:context.binding,label:node.userData.original.userData.modelingLabel||node.name}:null;
+  }
+  function beginItemField(id,kind,index,order){
+    if(!active||mode!=='object'||gesture||saving||pendingOperation||objects.get(id)!==object||!object)return null;
+    const targets=[{id}],start=itemTransform(object,order),parent=object.parent.matrixWorld.clone();
+    const transaction={targets,captured:capture(targets),delta:identity.clone()};
+    gesture=transaction;
+    context.setNavigation(false);
+    return {
+      preview(value){
+        if(gesture!==transaction)return;
+        transaction.delta=itemTransformDelta(start,parent,kind,index,value);
+        apply(transaction.captured,transaction.delta);updateHelpers();context.request();
+      },
+      finish(cancel){if(gesture===transaction)finishTransform(cancel);}
+    };
+  }
+
+  function inspectObject(id,{includeMaterials=true}={}){
     if(!active)return null;const node=objects.get(id);if(!node)return null;
     node.updateWorldMatrix(true,false);
     const position=node.getWorldPosition(new THREE.Vector3()).applyQuaternion(worldAxes.clone().invert()).toArray();
@@ -1035,7 +1075,7 @@ export function createPaintModeling(report, project = {}) {
       }
       for(const child of part.children)if(child.userData.modelingId===undefined)collect(child);
     }
-    collect(node);
+    if(includeMaterials)collect(node);
     const chosen=materialSlots.get(node);
     return {id,materials:[...materials.values()],materialSlot:materials.has(chosen)?chosen:null,label:node.userData.original.userData.modelingLabel||node.name||'未命名物体',position,visible:isVisible(node),binding:context.binding};
   }
@@ -1058,8 +1098,9 @@ export function createPaintModeling(report, project = {}) {
     const delta = numericModelDelta(tool,values,selectionCenter(),modelOrientation(object,orientation));
     if (!delta.elements.some((value,i)=>Math.abs(value-identity.elements[i])>1e-7)) return false;
     const targets = selectionTargets();
-    apply(capture(targets),delta,true);
-    recordTransform(targets,delta);
+    const captured=capture(targets,false,true);
+    apply(captured,delta,true);
+    recordTransform(targets,delta,captured);
     updateSelection();
     return true;
   }
@@ -1291,7 +1332,7 @@ export function createPaintModeling(report, project = {}) {
       if(active&&node&&!gesture&&!saving&&!pendingOperation){materialSlots.set(node,name);notify();}
     },
     selectionCenter:()=>selectionBounds()?.getCenter(new THREE.Vector3()),
-    open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,setSceneRestrictions,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
+    open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,setSceneRestrictions,applyNumeric,inspectObject,inspectItem,beginItemField,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform,wire}){
       showOverlays=overlays;showGizmo=transform;showWire=wire;
       if(!active)return;

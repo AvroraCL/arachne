@@ -201,10 +201,9 @@ async function verifyTextureCommands(doc,route){
     await page.goto(origin+'/paint.html?project='+doc.id);
     await page.locator('[data-area-mode=material]').click();
     const view=page.locator('.editor-viewport[data-state=ready]').first();await view.waitFor();
-    const panel=page.locator('.texture-set-editor').first();
-    await panel.getByRole('button',{name:'纹理集',exact:true}).click();
-    const slot=panel.getByLabel('纹理集材质槽',{exact:true}).first();
-    await page.waitForFunction(()=>document.querySelector('.texture-set-editor select')?.value==='Shell');
+    const sets=page.locator('.texture-set-editor').first(),panel=page.locator('.texture-slot-properties').first();
+    const slot=sets.locator('.texture-set-row[aria-pressed=true]');
+    await sets.getByRole('button',{name:'Shell',pressed:true,exact:true}).waitFor();
     const exe=path.join(path.dirname(paintToolsExecutable()),process.platform==='win32'?'arachne.exe':'arachne');
     const set=value=>JSON.parse(execFileSync(exe,['--data-dir',data,'material','set','--project',doc.id,
       '--slot','Latch','--layer-id',ink.id,'--roughness',value,'--json'],{encoding:'utf8'}));
@@ -221,7 +220,7 @@ async function verifyTextureCommands(doc,route){
     const scenePixels=()=>view.locator('canvas').first().screenshot({style:'.editor-viewport > :not(canvas){visibility:hidden !important}'});
     const before=await scenePixels();
     const saved=set('.37');await displayed('0.37');
-    assert.equal(await slot.inputValue(),'Shell');
+    assert.equal(await slot.getAttribute('aria-label'),'Shell');
     const after=await scenePixels();
     const changed=await page.evaluate(async urls=>{
       const images=await Promise.all(urls.map(async url=>{
@@ -245,7 +244,7 @@ async function verifyTextureCommands(doc,route){
     await notice.getByText('核对结果').click();
     assert.match(await notice.locator('details span').innerText(),/其他材质槽未改动.*蒙版未改动/);
     await notice.getByRole('button',{name:'定位图层'}).click();
-    assert.equal(await slot.inputValue(),'Latch');assert.equal(await panel.locator('select[aria-label="纹理集图层"]').inputValue(),ink.id);
+    assert.equal(await slot.getAttribute('aria-label'),'Latch');assert.equal(await page.locator('.texture-layer-row.active').getAttribute('data-layer-id'),ink.id);
     assert.equal(await panel.getByLabel('粗糙度',{exact:true}).inputValue(),'0.37');
     const edited=structuredClone(doc.paint);edited.textureSets.Latch.layers.at(-1).values.roughness=.37;
     doc=await json(route);
@@ -255,7 +254,7 @@ async function verifyTextureCommands(doc,route){
     for(const [direction,value] of [['undo',.8],['redo',.37]]){
       await page.getByText('编辑',{exact:true}).filter({visible:true}).first().click();
       await page.locator('#'+direction).click();
-      await page.waitForFunction(value=>document.querySelector('.texture-set-editor [name=roughness]')?.value===String(value),value);
+      await page.waitForFunction(value=>document.querySelector('.texture-slot-properties [name=roughness]')?.value===String(value),value);
       edited.textureSets.Latch.layers.at(-1).values.roughness=value;
       assert.deepEqual((await json(route)).paint,edited);
     }
@@ -655,24 +654,37 @@ async function verifyBrowser(doc,route){
   await page.locator('[data-area-mode=material]').click();
   await page.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:90000});
   assert.deepEqual((await json(route+'/paint/render-objects')).materials,['Shell','Latch']);
-  const panel=page.locator('.texture-set-editor').first(),slot=panel.locator('select[aria-label=纹理集材质槽]');
+  const sets=page.locator('.editor-area[data-editor=textureSets] .texture-set-editor').first(),panel=page.locator('[data-editor=properties] .texture-slot-properties').first(),slot=sets.getByRole('button',{name:'Shell',exact:true});
   const viewport=page.locator('.editor-viewport[data-state=ready]').first();
-  await panel.getByRole('button',{name:'纹理集',exact:true}).click();
-  await slot.locator('option[value=Shell]').waitFor({state:'attached'});
+  await slot.waitFor();
+  assert.equal(await sets.locator('input,details,canvas,[data-solo]').count(),0);
+  assert.equal(await sets.getByText('独显',{exact:true}).count(),0);
+  await sets.getByRole('button',{name:'Latch',exact:true}).click();
+  await page.locator('[data-editor=layers][data-secondary-slot]').waitFor();
+  assert.equal((await json(route)).revision,doc.revision);
   async function written(action){
     const revision=doc.revision;await action();
     doc=await until(async()=>{const snap=await json(route);return snap.revision>revision&&snap;},'写入纹理集');
     await until(()=>slot.isEnabled(),'面板就绪');console.log('已提交',doc.revision);
   }
   async function choose(name){
-    await panel.getByRole('button',{name:'纹理集材质槽',exact:true}).click();
-    await page.getByRole('option',{name,exact:true}).click();
+    await sets.getByRole('button',{name,exact:true}).click();
   }
   async function modify(name,color,roughness,x){
     await choose(name);
-    await written(()=>panel.getByText('新建填充层',{exact:true}).click());
-    await written(()=>panel.getByLabel('颜色',{exact:true}).fill(color));
-    await written(async()=>{const input=panel.getByLabel('粗糙度',{exact:true});await input.fill(String(roughness));await input.press('Enter');await input.blur();});
+    const primary=name==='Shell';
+    const layers=page.locator('[data-editor=layers]'),props=primary?page.locator('[data-editor=properties] form.editor-properties'):panel;
+    await written(()=>layers.getByRole('button',{name:'新建填充层',exact:true}).click());
+    await written(()=>props.locator(primary?'[data-channel=color] input[type=color]':'[name=color]').fill(color));
+    if(primary&&!doc.paint.layers.at(-1).channels.roughness)await written(()=>props.getByLabel('启用粗糙度',{exact:true}).click({force:true}));
+    await written(async()=>{
+      const input=props.locator(primary?'[data-channel=roughness] input[type=number]':'[name=roughness]');
+      await input.fill(String(roughness));await input.blur();
+    });
+    await layers.getByRole('button',{name:'添加蒙版',exact:true}).click();
+    await written(()=>page.getByText('添加白色蒙版',{exact:true}).filter({visible:true}).click());
+    await panel.locator('[data-mask]').waitFor({state:'visible'});
+    assert.equal(await panel.locator('[data-content]').isVisible(),false);
     const canvas=panel.getByLabel('纹理集 UV 蒙版');await canvas.scrollIntoViewIfNeeded();
     const box=await canvas.boundingBox();
     await written(async()=>{await page.mouse.move(box.x+x*box.width,box.y+box.height*.4);
@@ -691,8 +703,10 @@ async function verifyBrowser(doc,route){
   const latch=structuredClone(doc.paint.textureSets.Latch);
   assert.equal(latch.layers[0].name,'源材质贴图');assert.ok(latch.layers[0].maps.color&&latch.layers[0].maps.roughness);
   assert.equal(latch.layers.at(-1).maskStrokes.length,1);
-  await choose('Shell');assert.equal(await panel.getByLabel('颜色',{exact:true}).inputValue(),'#d92820');
-  await choose('Latch');assert.equal(await panel.getByLabel('粗糙度',{exact:true}).inputValue(),'0.81');
+  await choose('Shell');
+  await page.locator('[data-editor=layers] .layer-row').first().locator('.layer-select').click();
+  assert.equal(await page.locator('[data-editor=properties] [data-channel=color] input[type=color]').inputValue(),'#d92820');
+  await choose('Latch');await page.getByRole('button',{name:'选择图层内容 · '+latch.layers.at(-1).name}).click();assert.equal(await panel.getByLabel('粗糙度',{exact:true}).inputValue(),'0.81');
   assert.deepEqual(await channels('Shell'),originalPixels);
   const bluePixels=await channels('Latch');
   console.log('PIXELS',sample(originalPixels,186,128),sample(originalPixels,69,128),sample(bluePixels,69,128),sample(bluePixels,186,128));
@@ -701,6 +715,41 @@ async function verifyBrowser(doc,route){
   assert.deepEqual(sample(originalPixels,69,128),[134,134,134,0,166]);
   assert.deepEqual(sample(bluePixels,186,128),[30,154,83,0,133]);
   const extended=await channels('Latch','pbr8');assert.equal(extended[(128*256+248)*15+13],128);
+  if(process.argv.includes('--editor-smoke')){
+    const baseline=await until(async()=>{const pixels=await capture();return pixels[0]>300&&pixels[1]>300&&pixels;},'两个材质均可见');
+    async function expectVisible(red,blue){
+      await until(async()=>{
+        const pixels=await capture();
+        return [red,blue].every((visible,i)=>visible?pixels[i]>baseline[i]*.8:pixels[i]<baseline[i]*.35);
+      },'材质视口可见性 '+[red,blue]);
+    }
+    await sets.getByRole('button',{name:'隐藏 Shell',exact:true}).click();await expectVisible(false,true);
+    await choose('Shell');await expectVisible(false,true);
+    await sets.getByRole('button',{name:'显示 Shell',exact:true}).click();await expectVisible(true,true);
+    assert.equal((await json(route)).revision,doc.revision);
+    await choose('Latch');
+    await page.reload();await viewport.waitFor();
+    await sets.getByRole('button',{name:'Latch',exact:true,pressed:true}).waitFor();
+    await page.locator('[data-editor=layers][data-secondary-slot]').getByRole('button',{name:latch.layers.at(-1).name,exact:true}).click();
+    assert.equal(await panel.getByLabel('粗糙度',{exact:true}).inputValue(),'0.81');
+    const stackPanel=page.locator('[data-editor=layers] .texture-slot-layers');
+    assert.equal(await panel.getByRole('button',{name:'新建填充层'}).count(),0);
+    await stackPanel.getByRole('button',{name:'绘制蒙版 · '+latch.layers.at(-1).name,exact:true}).click();
+    assert.equal(await panel.getByRole('button',{name:'视口画蒙版'}).getAttribute('aria-pressed'),'true');
+    const [,,,blueCenter]=await capture(),bounds=await viewport.boundingBox();
+    await written(()=>page.mouse.click(bounds.x+blueCenter[0],bounds.y+blueCenter[1]));
+    assert.equal(doc.paint.textureSets.Latch.layers.at(-1).maskStrokes.length,2);
+    await written(()=>stackPanel.getByRole('button',{name:'新建填充层'}).click());
+    await stackPanel.getByRole('button',{name:'添加蒙版',exact:true}).click();
+    await written(()=>page.getByText('添加黑色蒙版',{exact:true}).filter({visible:true}).click());
+    const top=doc.paint.textureSets.Latch.layers.at(-1);assert.equal(top.maskBase,0);
+    await written(()=>stackPanel.getByRole('button',{name:'隐藏 '+top.name,exact:true}).click());
+    assert.equal(doc.paint.textureSets.Latch.layers.at(-1).visible,false);
+    await written(()=>stackPanel.getByRole('button',{name:'删除图层',exact:true}).click());
+    assert.equal(doc.paint.textureSets.Latch.layers.at(-1).id,latch.layers.at(-1).id);
+    assert.deepEqual(doc.paint.layers,shell);
+    assert.deepEqual(errors,[]);console.log('PASS 纹理集纯列表、逐槽显隐、材质属性、蒙版和重开');return;
+  }
   // Let the normal viewport finish drawing both actual PBR textures. Count colored
   // pixels in its rendered image, independent of material IDs or DOM status flags.
   async function capture(){
@@ -717,7 +766,8 @@ print(json.dumps([int(red.sum()),int(blue.sum()),*points]))`,path.join(data,'bot
   console.log('VIEWPORT',await capture());
   async function travel(key){await written(async()=>{await viewport.click({position:{x:8,y:8}});await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+key);});}
   const surfaceButton=panel.getByRole('button',{name:'视口画蒙版',exact:true});
-  await surfaceButton.click();
+  await page.getByRole('button',{name:'绘制蒙版 · '+latch.layers.at(-1).name,exact:true}).click();
+  assert.equal(await surfaceButton.getAttribute('aria-pressed'),'true');
   const [,,redCenter,blueCenter]=await capture(),vbox=await viewport.boundingBox();
   await page.mouse.click(vbox.x+redCenter[0],vbox.y+redCenter[1]);
   await panel.getByRole('status').filter({hasText:'请在「Latch」的可见表面绘制'}).waitFor();
@@ -871,7 +921,6 @@ with ZipFile(sys.argv[1]) as z:
     image('create',{patch:{width:2048,height:512,name:'机身标记'}}),
     image('addLayer',{layerId:'label',kind:'pixel'}),ink('#60b050')]});
   await page.reload();await viewport.waitFor();
-  if(await slot.isHidden())await panel.getByRole('button',{name:'纹理集',exact:true}).click();
   await choose('Latch');
   for(const name of ['纹理集颜色来源','纹理集粗糙度来源']){
     await written(async()=>{
@@ -968,8 +1017,7 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
     const legacy=await oldPixels(old.revision);
     assert.deepEqual(await oldPixels(old.revision,old.source.material),legacy);
     await page.locator('[data-area-mode=material]').click();
-    await panel.getByRole('button',{name:'纹理集',exact:true}).click();
-    await panel.getByText('新建填充层',{exact:true}).click();
+    await page.locator('[data-editor=layers]').getByRole('button',{name:'新建填充层',exact:true}).click();
     await until(async()=>(await json('/api/projects/'+old.id)).revision===old.revision+1,'旧工程写入');
     const undone=await json(oldRoute+'/undo',{revision:old.revision+1});
     assert.deepEqual(undone.paint.layers,original);assert.deepEqual(await oldPixels(undone.revision),legacy);

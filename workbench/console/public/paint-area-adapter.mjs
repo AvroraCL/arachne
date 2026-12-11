@@ -305,6 +305,7 @@ export function setupPaintAreas(hooks){
   for(const b of document.querySelectorAll('[data-area-mode]'))b.onclick=()=>switchWorkspace(b.dataset.areaMode);
   $('open-render-settings').onclick=()=>areas.openEditor('renderSettings',{placement:'sidebar'});
   $('open-render-results').onclick=()=>areas.openEditor('renderResult');
+  $('open-texture-sets').onclick=()=>{areas.openEditor('textureSets',{placement:'sidebar'});$('window-menu').open=false;};
   $('reset-docks').onclick=()=>areas.reset();for(const label of $('window-menu').querySelectorAll('label'))label.hidden=true;
   const imageMenuActions=[
     [$('cut-image-selection'),'canCut','cutSelection'],
@@ -381,7 +382,7 @@ export function setupPaintAreas(hooks){
     openImage(documentId){if(documentId&&!areas.switchWorkspace('drawing'))return;areas.openEditor('image');if(documentId)project.selectImage({documentId,layerId:null,target:'pixels'});project.setEditorDomain('image');},
     revealMaterialLayer(slot,id){
       if(!areas.switchWorkspace('material'))return false;
-      areas.openEditor('layers',{placement:'sidebar'});
+      areas.openEditor('properties',{placement:'sidebar'});
       const editor=areas.active?.revealMaterialLayer?areas.active:areas.editors().find(e=>e.revealMaterialLayer);
       if(!editor?.revealMaterialLayer(slot,id))return false;
       if(slot===project.document.source.material)project.selectLayer(id);

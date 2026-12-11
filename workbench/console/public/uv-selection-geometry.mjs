@@ -1797,6 +1797,7 @@ export function imageLayoutProperties(){
   return kernelReply(kernel.image_layout_properties(),readProjectJSON);
 }
 export const planImageMoveSource=request=>projectJSON('plan_image_move_source',request);
+export const summarizeMoveStrokes=span=>projectJSON('summarize_move_strokes',span);
 export function createMoveFramePlan({parts,front,obstacles,stack,interleaved}){
   requireKernel();
   const request={parts,front:[...front.keys()],obstacles,stack:!!stack,interleaved};

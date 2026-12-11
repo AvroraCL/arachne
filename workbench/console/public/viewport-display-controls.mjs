@@ -44,7 +44,7 @@ function field(source,key){
   return label;
 }
 
-export function createViewportDisplayControls({ctx,view,viewport,change,onMode,openRenderSettings,isEditing,renderPlayback}){
+export function createViewportDisplayControls({ctx,view,viewport,change,onMode,openRenderSettings,isEditing,isModeling,renderPlayback}){
   const {state,areaId,tools}=ctx,lifecycle=new AbortController(),signal=lifecycle.signal;
   const root=el('div','viewport-display-controls');root.setAttribute('role','group');root.setAttribute('aria-label','视口显示');
   tools.after(root);
@@ -167,7 +167,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
       event.preventDefault();event.stopPropagation();setChannel(channels[index]);return;
     }
     if(key==='m'&&!event.shiftKey){event.preventDefault();event.stopPropagation();setChannel('');return;}
-    if(key!=='n'||event.shiftKey)return;
+    if(key!=='n'||event.shiftKey||isModeling())return;
     event.preventDefault();
     if(shadingMenu.details.open)shadingMenu.details.open=false;
     else openChromeMenu(shadingMenu.details);

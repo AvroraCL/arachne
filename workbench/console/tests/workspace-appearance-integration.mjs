@@ -67,6 +67,55 @@ try{
       await page.locator('.document-image-stage[data-preview-size="4096"]').first().waitFor({timeout:30000});
     }else await viewport.waitFor();
   }
+  await show('modeling');
+  {
+    // Node zoom can round border widths to a physical pixel. Compare the shared
+    // paint and text styles independently of each editor's size and zoom.
+    const sliderStyle=input=>input.evaluate(el=>{
+      const field=el.closest('.workspace-range-field'),css=getComputedStyle(field);
+      const label=getComputedStyle(field.querySelector('.workspace-range-value'));
+      return [css.getPropertyValue('--range-track'),css.getPropertyValue('--range-ink'),
+        css.borderColor,css.borderRadius,css.boxShadow,label.textAlign,label.fontSize];
+    });
+    await page.mouse.move(0,0);
+    const style=await sliderStyle(page.locator('.shader-params .workspace-number-input:visible').first());
+    await show('material');
+    const opacity=page.locator('#layers .layer-inline-opacity input[type=range]').first();
+    await opacity.waitFor();
+    assert.deepEqual(await sliderStyle(opacity),style);
+    const original=await opacity.inputValue();
+    await opacity.press('F2');
+    const editor=page.locator('.layer-inline-opacity .workspace-range-editor');
+    await editor.fill('37');await editor.press('Escape');
+    assert.equal(await opacity.inputValue(),original);
+    await show('modeling');
+  }
+  {
+    const stage=page.locator('.editor-viewport-stage:visible').first(),sidebar=stage.locator('.model-sidebar');
+    const surface=stage.locator('.editor-viewport canvas').first();
+    await surface.press('n');
+    await sidebar.waitFor();
+    assert.equal(await sidebar.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)','the overlay must leave the scene visible');
+    if(await sidebar.locator('[role=tab][aria-selected=true]').innerText()==='项目'&&!await sidebar.locator('details:visible').count()){
+      assert.ok((await sidebar.boundingBox()).width<=30,'an empty Item panel only needs room for tabs');
+    }
+    await page.locator('.editor-scene-list .editor-layer-name').first().click();
+    const delta=page.locator('.object-property-editor:visible details').filter({has:page.getByText('变换增量',{exact:true})});
+    if(!await delta.evaluate(section=>section.open))await delta.locator('summary').click();
+    const axisLayout=async name=>{
+      const rows=await Promise.all(['X','Y','Z'].map(axis=>page.getByLabel(name+' '+axis,{exact:true}).evaluate(input=>{
+        const field=input.parentElement,box=field.getBoundingClientRect(),axis=field.querySelector('.workspace-axis-tag');
+        const value=getComputedStyle(field.querySelector('.workspace-range-value'));
+        return {y:box.y,height:box.height,axisInset:axis.getBoundingClientRect().x-box.x,valueInset:value.paddingRight,alignment:value.textAlign};
+      })));
+      const top=rows[0].y;
+      return rows.map(row=>({...row,y:row.y-top}));
+    };
+    const reference=await axisLayout('侧栏位置');
+    for(const name of ['世界位置','物体变换'])assert.deepEqual(await axisLayout(name),reference,name+' uses the complete sidebar axis row');
+    await surface.press('n');
+    await sidebar.waitFor({state:'hidden'});
+  }
   const list=page.getByRole('listbox');
   const trigger=(area,name)=>area.getByRole('button',{name,exact:true});
   const hasFocus=control=>control.evaluate(element=>element===document.activeElement);
@@ -377,22 +426,11 @@ try{
         const mode=await settings.locator('.custom-select-button').boundingBox();
         const opacity=await settings.locator('label').boundingBox();
         assert.ok(Math.abs((mode.y+mode.height/2)-(opacity.y+opacity.height/2))<2,'blend and opacity share one row');
-        const sets=page.locator('.texture-set-editor:visible').first(),toggle=sets.getByRole('button',{name:'纹理集',exact:true});
-        await toggle.click();
-        await sets.getByRole('button',{name:'纹理集材质槽',exact:true}).waitFor();
-        const fields=sets.locator('fieldset');
-        await fields.waitFor();
-        const mask=fields.locator('details').filter({has:page.locator('canvas')});
-        await mask.locator('summary').click();
-        assert.equal(await mask.locator('canvas').isVisible(),false);
-        await mask.locator('summary').press('Enter');
-        await mask.locator('canvas').scrollIntoViewIfNeeded();
-        const title=await toggle.boundingBox(),body=await sets.locator('.texture-set-body').boundingBox();
-        assert.ok(title.y+title.height<=body.y+1,'active material slot stays visible while scrolling settings');
-        assert.ok((await sets.locator('[data-slot-caption]').innerText()).trim());
-        await sets.locator('.texture-set-body').evaluate(el=>{el.scrollTop=0;});
+        const sets=page.locator('.texture-set-editor:visible').first();
+        await sets.locator('.texture-set-row[aria-pressed=true]').waitFor();
+        assert.equal(await sets.locator('input,details,canvas,[data-solo]').count(),0);
         await sets.screenshot({path:path.join(evidence,'texture-sets-'+size+'.png')});
-        await toggle.click();
+        assert.equal(await sets.getByRole('button',{name:'编辑图层与蒙版'}).count(),0);
       }
       await page.screenshot({path:path.join(evidence,workspace+'-'+size+'.png')});
     }

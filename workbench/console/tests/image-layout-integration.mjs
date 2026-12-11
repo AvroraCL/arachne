@@ -90,16 +90,46 @@ image.save(sys.stdout.buffer,format='PNG')
   const text=await api(paint+'/text',{revision:doc.revision,documentId:'layout',placement:{x:.62,y:.28},
     text:{content:'A-12',fontSize:300,weight:700,align:'center',color:'#d5eaf7'}},201);
   doc=text.document;
-  const pixelMove=process.argv.includes('--pixel-move-feedback');
+  const softOverlap=process.argv.includes('--soft-pixel-overlap');
+  const stackedPixels=softOverlap||process.argv.includes('--stacked-pixel-move');
+  const pixelMove=stackedPixels||process.argv.includes('--pixel-move-feedback');
   if(pixelMove){
     await commands(...layers(doc).filter(l=>l.visible).map(l=>op('updateLayer',{layerId:l.id,patch:{visible:false}})),
       add('drawing','像素图案','pixel'),
       op('stroke',{layerId:'drawing',target:'pixels',stroke:{uv:true,rect:[.20,.25,.30,.35],opacity:1,color:'#295dfc',erase:false}}));
+    if(stackedPixels){
+      await commands(add('upper','上方像素层','pixel'),
+        op('stroke',{layerId:'upper',target:'pixels',stroke:{uv:true,rect:[.52,.25,.57,.35],opacity:1,color:'#fa8030',erase:false}}));
+      // Cross two real storage boundaries, then leave a plain translation tail.
+      if(softOverlap)await commands(op('stroke',{layerId:'drawing',target:'pixels',stroke:{
+        uv:true,rect:[.265,.26,.275,.275],color:'#000000',opacity:1,erase:true}}));
+      const shift=dx=>op('layoutLayers',{transforms:[
+        {layerIds:['drawing','upper'],pivot:[.5,.5],offset:[dx,0],scale:1,angle:0}]});
+      for(let batch=0;batch<8;batch++){
+        await commands(...Array.from({length:16},(_,i)=>shift(i%2?-.025:.025)));
+      }
+      assert.ok(layer('drawing').strokes.filter(step=>step.strokeBlock).length>=2);
+      if(softOverlap)await commands(op('updateLayer',{layerId:'drawing',patch:{opacity:.5}}),
+        op('updateLayer',{layerId:'upper',patch:{opacity:.6}}));
+    }
   }
   const original=structuredClone(layers(doc));
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
   const page=await browser.newPage({viewport:{width:1440,height:940}});
   const errors=[],probes=[];page.on('pageerror',error=>errors.push(error.message));
+  if(softOverlap)await page.addInitScript(()=>{
+    const put=CanvasRenderingContext2D.prototype.putImageData;
+    CanvasRenderingContext2D.prototype.putImageData=function(data,x,y,left,top,width,height){
+      if(window.moveSample){
+        window.moveSample.pixels+=(width??data.width)*(height??data.height);
+        if(this.canvas.width===4096)window.moveSample.fullCanvasWrites++;
+      }
+      return put.apply(this,arguments);
+    };
+    document.addEventListener('pointermove',()=>{
+      if(window.moveSample)window.moveSample.events++;
+    },true);
+  });
   page.on('response',response=>{
     if(!response.url().endsWith('/image-layout-probe'))return;
     void response.json().then(value=>probes.push([response.request().postDataJSON(),response.status(),value]),()=>{});
@@ -144,6 +174,62 @@ image.save(sys.stdout.buffer,format='PNG')
       return route.continue();
     });
     const displayed=(u,v)=>screenPixel(...point([u,v]));
+    if(softOverlap){
+      await editor.getByRole('checkbox',{name:'吸附参考线'}).uncheck();
+      for(const sameColor of [false,true]){
+        if(sameColor){
+          await commands(op('updateLayer',{layerId:'upper',patch:{visible:false}}),
+            add('upper-blue','同色前景','pixel',{opacity:.6}),
+            op('stroke',{layerId:'upper-blue',target:'pixels',stroke:{
+              uv:true,rect:[.52,.25,.57,.35],opacity:1,color:'#295dfc',erase:false}}));
+          await ready();
+        }
+        await page.mouse.move(...point([.25,.30]));await page.mouse.down();
+        await page.mouse.move(...point([.54,.30]));
+        if(!sameColor){
+          await page.evaluate(()=>{window.moveSample={pixels:0,events:0,fullCanvasWrites:0};});
+          for(let i=0;i<16;i++)await page.mouse.move(...point([.54+(i%8)*.001,.30+(i%4)*.001]));
+          await page.mouse.move(...point([.54,.30]));
+          const sample=await page.evaluate(()=>{const value=window.moveSample;window.moveSample=null;return value;});
+          assert.equal(sample.events,17);
+          assert.equal(sample.fullCanvasWrites,0,'连续交叠拖动不应改写主画布');
+          assert.ok(sample.pixels<sample.events*410*410/5,'透明孔洞边缘仍需合成，平均写入应低于图案面积的五分之一');
+        }
+        // Move well away and re-enter the overlap. Include the transparent
+        // hole, uncovered origin, bare checkerboard and both layer edges.
+        await page.mouse.move(...point([.37,.45]));
+        await page.mouse.move(...point([.54,.30]));
+        const samples=[[.535,.32],[.56,.267],[.50,.30],[.565,.30],[.25,.30],[.75,.75]];
+        const preview=await Promise.all(samples.map(([u,v])=>displayed(u,v)));
+        if(sameColor)assert.equal(await stage.locator('.document-move-plane canvas').count(),1,'同色半透明交叠应复用已经绘制的图案');
+        await page.mouse.up();await waitRevision('保存交叠移动');await ready();
+        const saved=await Promise.all(samples.map(([u,v])=>displayed(u,v)));
+        assert.ok(preview.every((pixel,n)=>pixel.every((v,i)=>Math.abs(v-saved[n][i])<=2)),JSON.stringify({sameColor,preview,saved}));
+        const [rgba]=await sampleArtwork([[.535,.32]]);
+        assert.ok(Math.abs(rgba[3]-204)<=1,'半透明交叠区应保留 80% 覆盖率');
+        if(sameColor){
+          await page.mouse.move(...point([.505,.30]));await page.mouse.down();
+          await page.mouse.move(...point([.515,.31]));
+          assert.equal(await stage.locator('.document-move-plane canvas').count(),1,'交叠位置保存后可立即再次本地拖动');
+          await page.keyboard.press('Escape');await page.mouse.up();
+          assert.deepEqual(await displayed(.535,.32),saved[0]);
+        }
+        await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤回交叠移动');await ready();
+        if(!sameColor){
+          await select('upper').click();
+          await page.mouse.move(...point([.545,.30]));await page.mouse.down();
+          await page.mouse.move(...point([.27,.30]));
+          const above=await displayed(.265,.32);
+          await page.mouse.up();await waitRevision('上层移入下层');await ready();
+          const committed=await displayed(.265,.32);
+          assert.ok(above.every((v,i)=>Math.abs(v-committed[i])<=2));
+          assert.deepEqual((await sampleArtwork([[.265,.32]]))[0],rgba,'无论拖动上层还是下层，合成顺序都应一致');
+          await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('撤回上层移动');await ready();
+          await select('drawing').click();
+        }
+      }
+      assert.equal(drafts,0);assert.deepEqual(errors,[]);console.log('PASS soft overlap matches saved RGBA with compacted history');return;
+    }
     const ink=await displayed(.25,.30),back=await displayed(.45,.30);
     assert.ok(ink[2]>200&&ink[0]<70);
     assert.notDeepEqual(back,ink);
@@ -165,6 +251,30 @@ image.save(sys.stdout.buffer,format='PNG')
     };
     await drag();await page.keyboard.press('Escape');await page.mouse.up();
     assert.deepEqual(await displayed(.25,.30),ink);
+    if(stackedPixels){
+      let hitRequests=0;
+      const blockPick=route=>{
+        if(route.request().postDataJSON().point){hitRequests++;return route.abort();}
+        return route.continue();
+      };
+      await page.route('**/image-layout-probe',blockPick);
+      try{
+        await page.mouse.click(...point([.535,.32]));
+        await row('upper').locator('xpath=self::*[@data-selected]').waitFor({timeout:3000});
+        await page.mouse.click(...point([.12,.75]));
+        await until(()=>panel.locator('[data-image-layer-id][data-selected]').count().then(n=>n===0),'本地取消选择');
+        await page.mouse.click(...point([.25,.30]));
+        await row('drawing').locator('xpath=self::*[@data-selected]').waitFor({timeout:3000});
+        assert.equal(hitRequests,0,'可确定的图案和空白无需后台命中请求');
+      }finally{await page.unroute('**/image-layout-probe',blockPick);}
+      const upperInk=await displayed(.535,.32);
+      assert.notDeepEqual(upperInk,ink);
+      await page.mouse.move(...point([.25,.30]));await page.mouse.down();
+      await page.mouse.move(...point([.545,.30]));
+      assert.deepEqual(await displayed(.505,.30),ink,'露出部分随指针移动');
+      assert.deepEqual(await displayed(.535,.32),upperInk,'交叠处保留上方像素层');
+      await page.keyboard.press('Escape');await page.mouse.up();
+    }
     let unblockSave;
     const held=new Promise(r=>{unblockSave=r;});
     await page.route('**/paint/commands',async route=>{
@@ -191,7 +301,8 @@ image.save(sys.stdout.buffer,format='PNG')
     const savedFrame=request=>{
       if(!request.url().endsWith('/image-live'))return false;
       const payload=request.postDataJSON();
-      return payload.revision===nextRevision&&!payload.operation&&payload.resolution===4096;
+      return payload.revision===nextRevision&&payload.operation===null&&
+        (payload.resolution===4096||payload.windowOnly);
     };
     await page.route('**/image-live',async route=>{
       if(savedFrame(route.request()))await pendingFrame;
@@ -202,9 +313,40 @@ image.save(sys.stdout.buffer,format='PNG')
       await waitRevision('写入完成但全尺寸图像仍在传输');
       await page.mouse.down();await page.mouse.move(...point([.62,.30]));
       assert.deepEqual(await displayed(.62,.30),ink,'等待新版本的 4K 画面时仍可继续拖动');
-      releaseFrame();await page.keyboard.press('Escape');await page.mouse.up();
+      await page.keyboard.press('Escape');await page.mouse.up();
+      assert.deepEqual(await displayed(.45,.30),ink);
+      await page.mouse.click(...point([.12,.75]));
+      await until(()=>panel.locator('[data-image-layer-id][data-selected]').count().then(count=>count===0),'点空白取消图层选择');
+      assert.deepEqual(await displayed(.45,.30),ink,'取消选择和新画面抵达之间，已移动像素仍须可见');
+      assert.notDeepEqual(await displayed(.25,.30),ink,'取消选择不能恢复旧位置');
+      if(stackedPixels){
+        await select('upper').click();
+        assert.deepEqual(await displayed(.45,.30),ink,'选择另一层不能移除正在显示的画面');
+      }
     }finally{releaseFrame();}
     await ready();assert.deepEqual(await displayed(.45,.30),ink);
+    assert.equal(await stage.locator('.document-move-plane').count(),0,'新画面到达后应移除拖动预览');
+    await canvas.focus();await page.keyboard.press(modifier+'+z');await waitRevision('取消选择后撤销移动');await ready();
+    assert.deepEqual(await displayed(.25,.30),ink);
+    assert.notDeepEqual(await displayed(.45,.30),ink,'撤销后不能残留拖动图案');
+    if(stackedPixels){
+      await select('drawing').click();
+      let releaseWrite;
+      const waitWrite=new Promise(resolve=>{releaseWrite=resolve;});
+      await page.route('**/paint/commands',async route=>{await waitWrite;await route.continue();},{times:1});
+      const startRevision=doc.revision,upper=await displayed(.54,.31);
+      try{
+        await drag();await Promise.all([page.waitForRequest('**/paint/commands'),page.mouse.up()]);
+        await page.mouse.move(...point([.54,.31]));await page.mouse.down();
+        await page.mouse.move(...point([.32,.74]));await page.keyboard.press('Escape');await page.mouse.up();
+        await page.mouse.move(...point([.54,.31]));await page.mouse.down();
+        await page.mouse.move(...point([.74,.61]));await page.mouse.up();
+      }finally{releaseWrite();}
+      doc=await until(async()=>{const value=await api(route);return value.revision===startRevision+2&&value;},'快速换层的两次移动均进入历史');
+      await ready();
+      assert.deepEqual(await displayed(.45,.30),ink);
+      assert.deepEqual(await displayed(.74,.61),upper);
+    }
     assert.equal(drafts,0);
     assert.deepEqual(errors,[]);console.log('PASS pixel layer follows its outline without worker drafts, cancel, save and undo');return;
   }

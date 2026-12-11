@@ -1,3 +1,4 @@
+import {createToneBand,toneStops} from './image-blend-range.mjs';
 import {drawingToolKey} from './paint-preferences.mjs';
 import {setShortcutHints} from './area-chrome.mjs';
 import {createBrushTiles} from './image-brush-tile.mjs';
@@ -1418,7 +1419,8 @@ export function createDocumentEditor(ctx,bridge){
       mask&&mask.maskLinked!==false?'请先解除蒙版与图层的链接':'';
     const pixelBounds=run?.pixelBounds??(ids.length===1&&image.layers.find(layer=>layer.id===ids[0])?.kind==='pixel'&&live.preparedPixelBounds(origin));
     return {image:run?.image??image,origin:run?.origin??origin,probeRevision:origin?.revision,pixelBounds,
-      selectedOnly,ids,mask,enabled:!!image&&!reason,reason,space,assets:project.document?.paint.assets??{}};
+      pendingMove:selectedOnly?{saved:run.tail,revision:run.revision}:null,
+      pickFrame:run?null:live.getFrame(),ids,mask,enabled:!!image&&!reason,reason,space,assets:project.document?.paint.assets??{}};
   },select:(id,extend)=>{
     const current=project.imageContext;
     if(id===null&&!current?.layerId&&!current?.layerIds?.length)return;
@@ -1987,7 +1989,9 @@ export function createImagePanel(type,ctx){
   const {host,project}=ctx,tools=el('div','editor-toolbar'),body=el('div','document-panel editor-scroll'),error=el('output','editor-message');host.append(body,error);headerControls(ctx,tools);
   const run=fn=>Promise.resolve().then(fn).catch(e=>{error.textContent=e.message;ctx.error(e);});
   let adjustmentEditing=null,curveEditor=null,curveChannel=ctx.state?.curveChannel,curveSelection=null;
-  const adjustmentBankTargets=new Map(),blendIfOpen=new Map();
+  const adjustmentBankTargets=new Map(),blendIfOpen=new Map(),blendNumbersOpen=new Map();
+  let toneBands=[];
+  function cancelToneBands(){const bands=toneBands;toneBands=[];for(const band of bands)band.cancel();}
   function clearAdjustment(owner){
     if(adjustmentEditing?.owner!==owner)return;
     const {origin}=adjustmentEditing;adjustmentEditing=null;
@@ -2872,32 +2876,55 @@ export function createImagePanel(type,ctx){
     section.ontoggle=()=>blendIfOpen.set(layer.id,section.open);
     section.append(summary);
     const ranges=layer.blendIf??{source:[...fullBlendRange],backdrop:[...fullBlendRange]};
-    const owner={};
-    function operation(origin,key,index,value){
-      const stops=[...ranges[key]];
-      stops[index]=value;
-      return {op:'image',action:'updateLayer',documentId:origin.documentId,layerId:layer.id,patch:{blendIf:{...ranges,[key]:stops}}};
+    const owner={},numbers=el('details','document-tone-numbers');
+    numbers.open=blendNumbersOpen.get(layer.id)===true;
+    numbers.ontoggle=()=>blendNumbersOpen.set(layer.id,numbers.open);
+    numbers.append(el('summary','','精确数值'));
+    const hint=el('p','document-muted document-tone-hint',/Mac/.test(navigator.platform)?'按住 Option 拖动手柄可拆分过渡':'按住 Alt 拖动手柄可拆分过渡');
+    function current(origin){
+      const now=imageSelectionOrigin(project);
+      return !disposed&&origin.revision===now.revision&&selectionKey(origin)===selectionKey(now)&&!ctx.busy?.();
     }
-    const headings=['暗部隐藏','暗部全显','亮部全显','亮部隐藏'];
-    for(const [key,label] of [['source','本图层'],['backdrop','下方图层']]){
-      const band=el('fieldset','document-blend-range'),caption=el('legend','',label),ramp=el('div','document-blend-ramp');
-      const fields=el('div','document-blend-stops');
-      const show=stops=>ramp.style.setProperty('--tone-window',`linear-gradient(90deg,transparent ${stops[0]/2.55}%,white ${stops[1]/2.55}%,white ${stops[2]/2.55}%,transparent ${stops[3]/2.55}%)`);
-      show(ranges[key]);band.append(caption,ramp,fields);section.append(band);
-      ranges[key].forEach((value,index)=>{
-        const input=addControl(fields,label+' · '+headings[index],'number',value,n=>{
-          const origin=imageSelectionOrigin(project);
-          return project.commands([operation(origin,key,index,n)],origin);
-        },{disabled,min:ranges[key][index-1]??0,max:ranges[key][index+1]??255,step:1},(n,origin)=>{
-          if(n===null){show(ranges[key]);clearAdjustment(owner);return;}
-          const op=operation(origin,key,index,n);
-          show(op.patch.blendIf[key]);adjustmentEditing={owner,origin};
-          ctx.imageAdjustment?.(owner,origin,op);
+    for(const [range,label] of [['source','本图层'],['backdrop','下方图层']]){
+      const initial=ranges[range],inputs=[];
+      const operation=(origin,stops)=>({op:'image',action:'updateLayer',documentId:origin.documentId,layerId:layer.id,
+        patch:{blendIf:{...ranges,[range]:stops}}});
+      const preview=(stops,origin)=>{
+        if(!current(origin))return;
+        adjustmentEditing={owner,origin};
+        ctx.imageAdjustment?.(owner,origin,operation(origin,stops));
+      };
+      const control=createToneBand({label,stops:initial,disabled,begin:()=>imageSelectionOrigin(project),
+        preview:(stops,origin)=>{inputs.forEach((input,i)=>{input.value=stops[i];});preview(stops,origin);},
+        finish:(stops,origin,index)=>{
+          if(!stops||!current(origin)){
+            inputs.forEach((input,i)=>{input.value=initial[i];});clearAdjustment(owner);return;
+          }
+          const focus=section.contains(document.activeElement);
+          section.inert=true;
+          void run(()=>project.commands([operation(origin,stops)],origin)).finally(()=>{
+            clearAdjustment(owner);if(disposed)return;
+            if(section.isConnected){key='';sync();}
+            const now=imageSelectionOrigin(project);
+            if(focus&&selectionKey(now)===selectionKey(origin)&&document.activeElement===document.body)
+              body.querySelector('.document-blend-range[data-range="'+range+'"] [data-stop="'+index+'"]')?.focus({preventScroll:true});
+          });
+        }
+      });
+      control.band.dataset.range=range;section.append(control.band);toneBands.push(control);
+      const fields=el('fieldset','document-tone-fields');fields.append(el('legend','',label));numbers.append(fields);
+      initial.forEach((value,index)=>{
+        const change=n=>initial.map((v,i)=>i===index?n:v);
+        const input=addControl(fields,toneStops[index],'number',value,n=>{
+          const origin=imageSelectionOrigin(project);return project.commands([operation(origin,change(n))],origin);
+        },{disabled,min:initial[index-1]??0,max:initial[index+1]??255,step:1},(n,origin)=>{
+          if(n===null){control.show(initial);clearAdjustment(owner);return;}
+          const stops=change(n);control.show(stops);preview(stops,origin);
         });
-        input.dataset.scrubSpeed='1';
-        input.parentElement.title=label+' · '+headings[index];
+        input.setAttribute('aria-label',label+' · '+toneStops[index]);input.dataset.scrubSpeed='1';inputs.push(input);
       });
     }
+    section.append(hint,numbers);
     const reset=button('清除明暗混合',()=>void run(()=>command(project,{action:'updateLayer',layerId:layer.id,patch:{blendIf:null}})));
     reset.disabled=disabled||!layer.blendIf;
     section.append(reset);body.append(section);
@@ -3012,6 +3039,7 @@ export function createImagePanel(type,ctx){
       return;
     }
     if(renderedTarget===targetKey&&body.contains(document.activeElement)&&document.activeElement.hasAttribute('data-document-dirty'))return;
+    cancelToneBands();
     key=next;renderedTarget=targetKey;
     const selected=project.imageContext?.documentId||'',documents=Object.entries(doc.paint.imageDocuments??{}),optionsKey=JSON.stringify([doc.id,documents.map(([id,d])=>[id,d.name])]);if(pickerOptionsKey!==optionsKey){pickerOptionsKey=optionsKey;picker.replaceChildren(new Option('选择图像文档',''),...documents.map(([id,d])=>new Option(d.name,id)));}picker.value=selected;syncSelectMenu(picker);
     const busy=!!ctx.busy?.();
@@ -3206,7 +3234,7 @@ export function createImagePanel(type,ctx){
     activate(){project.setEditorDomain('image');},
     dispose(){
       disposed=true;
-      clearTimeout(feedbackTimer);
+      clearTimeout(feedbackTimer);cancelToneBands();
       curveEditor?.dispose();curveEditor=null;
       if(adjustmentEditing)clearAdjustment(adjustmentEditing.owner);
       unsub();

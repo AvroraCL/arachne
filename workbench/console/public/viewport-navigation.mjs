@@ -35,7 +35,7 @@ export function attachOrbitInput(canvas, getControls, selectionCenter) {
     const controls = getControls();
     updateZoom();
     const orbit=(event.button===1||event.button===0&&event.altKey)&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey;
-    if(orbit&&controls.enabled)useOrbitPivot(controls,selectionCenter);
+    if(orbit&&controls.enabled&&controls.enableRotate)useOrbitPivot(controls,selectionCenter);
     controls.mouseButtons.MIDDLE = event.ctrlKey || event.metaKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
     controls.mouseButtons.LEFT = event.altKey ? (event.ctrlKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE) : null;
     canvas.focus({preventScroll: true});

@@ -60,7 +60,6 @@
 #settings-form section>label{min-height:var(--chrome-control);gap:10px;margin:0 0 8px;grid-template-columns:minmax(110px,1fr) minmax(150px,1.4fr)}
 #settings-form section>label>span{gap:6px}
 #settings-form section>label.settings-check{gap:7px;margin:0 0 8px}
-#settings-form .workspace-range-field{border-color:transparent;border-radius:var(--chrome-radius)}
 #settings-form input[type=color]{width:56px;height:26px;min-height:26px;padding:0;border-color:transparent;border-radius:var(--chrome-radius);background:transparent}
 .settings-shortcuts{grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;font-size:13px;line-height:22px}
 #settings-dialog>footer output{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -185,7 +185,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     select.setAttribute('aria-label','编辑器类型');select.dataset.searchable='false';
     for(const [label,ids] of [
       ['视图与画布',['viewport','image','uv','renderResult']],
-      ['材质与图层',['shader','layers','properties','imageLayers','imageProperties']],
+      ['材质与图层',['shader','textureSets','layers','properties','imageLayers','imageProperties']],
       ['工程工具',['scene','renderSettings','library','console']]
     ]){
       const group=el('optgroup');group.label=label;
@@ -384,7 +384,9 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       const target=leaves(layouts[name]).find(a=>['viewport','image','uv'].includes(a.editor))||leaves(layouts[name])[0],id=crypto.randomUUID();
       const changed=mutate(tree=>{
         if(placement==='sidebar'&&tree.kind==='split'&&tree.axis==='x'){
-          const side=tree.second;return validateLayout(replaceNode(tree,side.id,split('y',side,area(type,id),.62)));
+          const side=tree.second,pane=area(type,id);
+          const column=type==='textureSets'?split('y',pane,side,.28):split('y',side,pane,.62);
+          return validateLayout(replaceNode(tree,side.id,column));
         }
         return changeEditor(splitArea(tree,target.id,'y',.62,id),id,type);
       });

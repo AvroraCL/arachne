@@ -4,22 +4,161 @@ import {placedImageBounds} from './image-layout.mjs';
 import {documentFrame,editingSide} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
-import {createMoveFramePlan,planImageMoveSource} from './uv-selection-geometry.mjs';
+import {createMoveFramePlan,planImageMoveSource,summarizeMoveStrokes} from './uv-selection-geometry.mjs';
 import {blendMoveStack,blendOverlayBand,moveHasPaintedPixels,moveKernelReady,movePaintedBounds,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
+
+// Document-space integer boxes, with exclusive right and bottom edges.
+function intersection(a,b){
+  if(!a||!b||!overlaps(a,b))return null;
+  return [Math.max(a[0],b[0]),Math.max(a[1],b[1]),Math.min(a[2],b[2]),Math.min(a[3],b[3])];
+}
+function outside(box,cut){
+  const inner=intersection(box,cut);
+  if(!inner)return [box];
+  const [l,t,r,b]=box,[x,y,end,bottom]=inner;
+  const strips=[];
+  if(t<y)strips.push([l,t,r,y]);
+  if(bottom<b)strips.push([l,bottom,r,b]);
+  if(l<x)strips.push([l,y,x,bottom]);
+  if(end<r)strips.push([end,y,r,bottom]);
+  return strips;
+}
+
+// Find one solid interior from the actual RGBA samples. Feathered edges,
+// holes and multicolored artwork remain in the exact redraw.
+function solidInterior(sprite){
+  const {width,height,data}=sprite;
+  const words=new Uint32Array(data.buffer,data.byteOffset,width*height);
+  const midX=width>>>1,midY=height>>>1,row=midY*width,color=words[row+midX];
+  let left=midX,right=midX+1,top=midY,bottom=midY+1;
+  while(left>0&&words[row+left-1]===color)left--;
+  while(right<width&&words[row+right]===color)right++;
+  if(right-left<2)return null;
+  function solidRow(y){
+    for(let i=y*width+left,end=y*width+right;i<end;i++)if(words[i]!==color)return false;
+    return true;
+  }
+  while(top>0&&solidRow(top-1))top--;
+  while(bottom<height&&solidRow(bottom))bottom++;
+  return [left,top,right,bottom];
+}
+
+function positionSurface(surface,image,x,y){
+  surface.style.width=100*surface.width/image.width+'%';
+  surface.style.height=100*surface.height/image.height+'%';
+  surface.style.transform='translate3d('+100*x/surface.width+'%,'+100*y/surface.height+'%,0)';
+}
+
+// The stationary surface includes the entire peer, including transparent holes.
+function createPeerSurface(ctx,image,[l,t,r,b],ox,oy,isolated){
+  const canvas=ctx.canvas.ownerDocument.createElement('canvas');
+  const width=r-l,height=b-t;
+  canvas.width=width;canvas.height=height;
+  const target=canvas.getContext('2d',{colorSpace:ctx.getContextAttributes().colorSpace,willReadFrequently:true});
+  const saved=isolated?new ImageData(new Uint8ClampedArray(isolated.buffer,isolated.byteOffset,isolated.byteLength),
+    width,height,{colorSpace:image.colorSpace}):target.createImageData(width,height,{colorSpace:image.colorSpace});
+  if(!isolated)for(let row=0;row<height;row++){
+    const start=4*((t-oy+row)*image.width+l-ox);
+    saved.data.set(image.data.subarray(start,start+4*width),4*row*width);
+  }
+  target.putImageData(saved,0,0);
+  positionSurface(canvas,image,l-ox,t-oy);
+  return {canvas,target,saved,left:l,top:t,x:l-ox,y:t-oy};
+}
+function updatePeerSurface(pair,part,x,y,mix,front,transfer,backdrop){
+  const {saved,target,left,top}=pair;
+  if(pair.mix)for(const [l,t,r,b] of outside(pair.mix,mix))
+    target.putImageData(saved,0,0,l-left,t-top,r-l,b-t);
+  const interior=part.solidInterior;
+  const solid=interior&&intersection(mix,[x+interior[0],y+interior[1],x+interior[2],y+interior[3]]);
+  if(mix)for(const [l,t,r,b] of outside(mix,intersection(pair.solid,solid))){
+    const w=r-l,h=b-t;
+    const patch=pair.patch?.width===w&&pair.patch.height===h?pair.patch:
+      (pair.patch=target.createImageData(w,h,{colorSpace:saved.colorSpace}));
+    blendMoveStack(part.sprite,patch,x,y,l,t,front,null,transfer,{...backdrop,checkOpaque:false});
+    target.putImageData(patch,l-left,t-top);
+  }
+  pair.mix=mix;pair.solid=solid;
+}
+
+function excludeOverlap(surface,x,y,mix){
+  if(!mix)return '';
+  const l=100*(mix[0]-x)/surface.width+'%',r=100*(mix[2]-x)/surface.width+'%';
+  const t=100*(mix[1]-y)/surface.height+'%',b=100*(mix[3]-y)/surface.height+'%';
+  return `polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,${l} ${t},${l} ${b},${r} ${b},${r} ${t},${l} ${t},0 0)`;
+}
+
+// Read RGBA bytes where they already live; no canvas readback or WASM copy.
+// Transparent samples carry no color. A mixed color with soft alpha needs
+// the working-space compositor, so the scan can stop as soon as both occur.
+function inkProfile(bytes,stride,left,top,right,bottom){
+  let rgb=null,binary=true;
+  for(let y=top;y<bottom;y++){
+    const end=4*(y*stride+right);
+    for(let i=4*(y*stride+left);i<end;i+=4){
+      const alpha=bytes[i+3];
+      if(!alpha)continue;
+      if(alpha!==255)binary=false;
+      const color=bytes[i]<<16|bytes[i+1]<<8|bytes[i+2];
+      if(rgb===null)rgb=color;
+      else if(rgb!==color)rgb=-1;
+      if(rgb===-1&&!binary)return {rgb,binary};
+    }
+  }
+  return {rgb,binary};
+}
+
+const layerFootprints=new WeakMap(),blockSpans=new Map();
+function blockSpan(block){
+  if(block.bindings?.length||block.inverted)return null;
+  const key=block.strokeBlock,cached=blockSpans.get(key);
+  if(cached&&cached.count===block.count)return cached.span;
+  const span=summarizeMoveStrokes(block);
+  // Old blocks survive revision changes, even though document objects don't.
+  // Bound both the number and size of encoded strings retained across edits.
+  if(key.length<=65536){
+    if(blockSpans.size>=32)blockSpans.delete(blockSpans.keys().next().value);
+    blockSpans.set(key,{count:block.count,span});
+  }
+  return span;
+}
+
+function rectStrokeBounds(strokes){
+  if(layerFootprints.has(strokes))return layerFootprints.get(strokes);
+  const result=summarizeFootprint(strokes);
+  layerFootprints.set(strokes,result);
+  return result;
+}
+function summarizeFootprint(strokes){
+  if(strokes.some(s=>!s.rect&&!s.transformUV&&!s.strokeBlock))return null;
+  const bounds=[];
+  let dx=0,dy=0,moved=false;
+  for(let start=0;start<strokes.length;){
+    let end=start+1;
+    const block=strokes[start].strokeBlock;
+    if(!block)while(end<strokes.length&&!strokes[end].strokeBlock)end++;
+    const span=block?blockSpan(strokes[start]):summarizeMoveStrokes(strokes.slice(start,end));
+    if(!span?.rects||moved&&span.rects.length)return null;
+    for(const rect of span.rects)bounds.push(rect);
+    dx+=span.offset[0];dy+=span.offset[1];moved||=span.moved;
+    start=end;
+  }
+  return moved?bounds.map(([l,t,r,b])=>[l+dx,t+dy,r+dx,b+dy]):bounds;
+}
 
 export function moveSource(image,ids,assets){
   const {width,height,colorSpace}=image;
   const plan=planImageMoveSource({width,height,colorSpace,frame:documentFrame(image),ids,
     layers:image.layers.map(layer=>{
       const shown=Boolean(layer.visible&&layer.opacity),strokes=layer.strokes??[];
-      const strokeBounds=shown&&layer.kind==='pixel'&&!layer.raster&&
-        strokes.every(stroke=>stroke.rect&&!stroke.feather)?strokes.map(stroke=>stroke.rect):null;
+      const strokeBounds=shown&&layer.kind==='pixel'&&!layer.raster?rectStrokeBounds(strokes):null;
       return {id:layer.id,kind:layer.kind,blend:layer.blend,shown,locked:Boolean(layer.locked),
         parented:Boolean(layer.parentId),clipped:Boolean(layer.clipped),adjustedBlend:Boolean(layer.blendIf||layer.edgeDecontaminate),
         detachedMask:Boolean(layer.maskEnabled&&layer.maskLinked===false),styled:hasImageStyle(layer),
-        warped:Boolean(layer.warp||(ids.includes(layer.id)&&layer.kind==='pixel'&&strokes.some(s=>s.transformUV))),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
+        warped:Boolean(layer.warp||(ids.includes(layer.id)&&layer.kind==='pixel'&&!strokeBounds&&
+          strokes.some(s=>s.transformUV||s.strokeBlock&&blockSpan(s)?.moved!==false))),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
         raster:Boolean(layer.raster),invert:layer.adjustment?.type==='invert',
         bounds:shown?placedImageBounds(layer,assets):null,strokeBounds};
     })});
@@ -41,14 +180,18 @@ export function createMovePreview(onReady){
     if(!entry)return;
     entry.controller?.abort();entry.plan.close();
   }
-  function clear(){
-    hideFloating();
+  function releasePreparation(){
     release(cache);release(next);
     cache=next=null;
   }
+  function clear(){
+    hideFloating();releasePreparation();
+  }
   function prepare(state,upcoming=false){
     const source=state?.moveSource;
-    if(!source){if(!upcoming)clear();return;}
+    // Selection owns the prepared inputs. The live frame owns the displayed
+    // sprite until its replacement is drawn, even after the selection clears.
+    if(!source){if(!upcoming)releasePreparation();return;}
     if(cache?.key===state.key&&cache.source===source)return cache.loaded;
     if(next?.key===state.key&&next.source===source){
       if(upcoming)return next.loaded;
@@ -57,7 +200,7 @@ export function createMovePreview(onReady){
       return cache.loaded;
     }
     if(upcoming){release(next);next=null;}
-    else clear();
+    else releasePreparation();
     const entry={key:state.key,source,plan:createMoveFramePlan(source),front:new Map(),parts:source.parts.map(part=>({source:part}))};
     function setFront(id,plane){entry.front.set(id,plane);entry.plan.ready(id);}
     // Only selected layers moved. The stationary foreground for the next
@@ -69,7 +212,7 @@ export function createMovePreview(onReady){
     if(upcoming)next=entry;else cache=entry;
     if(!moveKernelReady())void prepareMoveKernel().then(()=>{if(entry===cache&&moveKernelReady())onReady();});
     const valid=()=>entry===cache||entry===next;
-    if(!source.front.size&&source.parts.every(p=>p.separate))return;
+    if([...source.front.values()].every(layer=>layer.from_saved)&&source.parts.every(p=>p.separate))return;
     const controller=entry.controller=new AbortController();
     async function read(window,fields){
       const response=await fetch('/api/projects/'+state.id+'/paint/image-live',{method:'POST',signal:controller.signal,
@@ -121,7 +264,7 @@ export function createMovePreview(onReady){
       }
       if(entry===cache&&source.parts.some(p=>!p.separate))onReady();
       for(const layer of source.front.values()){
-        if(entry.front.has(layer.id))continue;
+        if(entry.front.has(layer.id)||layer.from_saved)continue;
         const windowOnly=layer.window.length===4;
         let underlay;
         if(layer.blend==='overlay'){
@@ -145,6 +288,17 @@ export function createMovePreview(onReady){
     if(!moveKernelReady()||!cache||cache.source!==state.moveSource||cache.key!==state.key)return false;
     if(cache.parts.some(part=>!part.source.separate&&!part.back))return false;
     const [ox,oy]=documentFrame(state.imageGeometry);
+    for(const layer of cache.source.front.values()){
+      if(!layer.from_saved||cache.front.has(layer.id))continue;
+      const [x,y,width,height]=layer.window;
+      const ink=new Uint8Array(width*height*4);
+      for(let row=0;row<height;row++){
+        const start=((y-oy+row)*image.width+x-ox)*4;
+        ink.set(base.subarray(start,start+width*4),row*width*4);
+      }
+      cache.front.set(layer.id,{ink,blend:layer.blend,window:layer.window});
+      cache.plan.ready(layer.id);
+    }
     for(const [index,part] of cache.parts.entries()){
       if(part.sprite||part.painted===null)continue;
       const ink=part.ink??base,[ix,iy,stride]=part.ink?part.source.window:[ox,oy,image.width];
@@ -159,6 +313,32 @@ export function createMovePreview(onReady){
         sprite.data.set(ink.subarray(offset,offset+(r-l)*4),(y-t)*(r-l)*4);
       }
       part.sprite=sprite;
+      if(cache.source.ids.size===1&&cache.parts.length===1&&cache.source.obstacles?.length!==0){
+        const profile=inkProfile(sprite.data,sprite.width,0,0,sprite.width,sprite.height);
+        part.binaryAlpha=profile.binary;
+        const peer=cache.source.peerBounds;
+        if(peer&&profile.rgb!==null&&profile.rgb>=0){
+          const other=inkProfile(base,image.width,Math.max(0,peer[0]-ox),Math.max(0,peer[1]-oy),
+            Math.min(image.width,peer[2]-ox),Math.min(image.height,peer[3]-oy));
+          part.sameColor=other.rgb===profile.rgb;
+          if(part.sameColor&&part.back){
+            // The saved frame can hide a different color under opaque ink.
+            const side=part.source.window[2];
+            const back=inkProfile(part.back,side,0,0,side,side);
+            part.sameColor=back.rgb===null||back.rgb===profile.rgb;
+          }
+        }
+        if(peer&&part.source.separate&&!part.sameColor&&!part.binaryAlpha){
+          const bounds=intersection(peer,[ox,oy,ox+image.width,oy+image.height]);
+          // Bound the extra native surface and its saved bytes to 16 MiB each.
+          if(bounds&&!overlaps(bounds,part.painted)&&(bounds[2]-bounds[0])*(bounds[3]-bounds[1])<=2048*2048){
+            const front=part.source.front[0];
+            const isolated=front?.from_saved&&image.data.buffer===base.buffer?cache.front.get(front.id)?.ink:null;
+            part.pair=createPeerSurface(ctx,image,bounds,ox,oy,isolated);
+            part.solidInterior=solidInterior(sprite);
+          }
+        }
+      }
       if(cache.source.ids.size===1&&cache.parts.length===1&&part.source.separate)displaySurface(part,ctx);
     }
     return true;
@@ -197,20 +377,24 @@ export function createMovePreview(onReady){
         }
       }
     }
-    function present(surface,view,x,y){
+    function present(surface,view,x,y,pair){
       const canvas=ctx.canvas,continuing=floating?.firstChild===surface;
       beforeDraw(continuing);
       if(floating?.firstChild!==surface){
-        hideFloating();uncover();
+        hideFloating();
+        if(!pair)uncover();
         floating=canvas.ownerDocument.createElement('div');
         floating.className='document-move-plane';floating.setAttribute('aria-hidden','true');
         Object.assign(floating.style,{width:canvas.style.width,height:canvas.style.height,transform:canvas.style.transform});
         floating.append(surface);canvas.after(floating);
       }
-      surface.style.width=100*surface.width/image.width+'%';
-      surface.style.height=100*surface.height/image.height+'%';
-      surface.style.transform='translate3d('+100*(x-ox)/surface.width+'%,'+100*(y-oy)/surface.height+'%,0)';
-      return [{original:view.original,destination:view.damage,empty:view.empty,floating:true,x:x-ox,y:y-oy}];
+      positionSurface(surface,image,x-ox,y-oy);
+      floating.classList.toggle('document-move-pair',Boolean(pair));
+      if(!pair){
+        surface.style.clipPath='';
+        floating.children[1]?.remove();
+      }else if(pair.canvas.parentElement!==floating)floating.append(pair.canvas);
+      return [{original:view.original,destination:view.damage,empty:view.empty,floating:true,x:x-ox,y:y-oy,pair}];
     }
     if(!single){beforeDraw();uncover();}
     const planes=moving.map(({part})=>{
@@ -231,7 +415,16 @@ export function createMovePreview(onReady){
     }).filter(Boolean);
     for(const [order,{part,destination,visible,front,empty}] of moving.entries()){
       const [x,y]=destination;
-      if(empty){
+      // Binary alpha selects exactly one color. Equal RGB in two normal layers
+      // makes source-over independent of order and of the transfer curve.
+      if(single&&part.pair){
+        const mix=intersection(visible,cache.source.peerBounds);
+        updatePeerSurface(part.pair,part,x,y,mix,front,workingColorCurve(state.colorSpace),backdrop);
+        const surface=displaySurface(part,ctx);
+        surface.style.clipPath=excludeOverlap(surface,x,y,mix);
+        return present(surface,moving[order],x,y,part.pair);
+      }
+      if(empty||single&&(part.sameColor||part.binaryAlpha&&!front.length)){
         if(single)return present(displaySurface(part,ctx),moving[order],x,y);
         ctx.putImageData(part.sprite,x-ox,y-oy);continue;
       }
@@ -283,7 +476,13 @@ export function createMovePreview(onReady){
   }
   function flatten(ctx,region){
     if(!floating||!region?.floating)return;
+    if(region.pair)ctx.clearRect(...region.original);
     ctx.drawImage(floating.firstChild,region.x,region.y);
+    if(region.pair){
+      const {canvas,x,y}=region.pair;
+      ctx.clearRect(x,y,canvas.width,canvas.height);
+      ctx.drawImage(canvas,x,y);
+    }
     region.floating=false;hideFloating();
   }
   return {prepare,preparePixels,draw,clear,hideFloating,flatten,readyForRepeat,waitingForMovePixels,singleBounds};

@@ -18,10 +18,15 @@ export function setupPaintColorPicker(root=document){
   field.tabIndex=0;field.setAttribute('aria-label','饱和度和明度，方向键调节');field.setAttribute('role','group');
   marker.setAttribute('aria-hidden','true');field.append(marker);
   const hue=el('input','paint-color-hue'),brightness=el('input','paint-color-brightness');
-  for(const [slider,label,maximum] of [[hue,'色相',360],[brightness,'灰度',255]]){
+  function channelRow(slider,label,maximum){
+    const row=el('label','paint-color-channel'),caption=el('span','',label);
     slider.type='range';slider.min='0';slider.max=String(maximum);slider.step='1';
-    slider.setAttribute('data-native-range','');slider.setAttribute('aria-label',label);
+    slider.setAttribute('aria-label',label);
+    row.append(caption,slider);
+    return row;
   }
+  hue.dataset.scrubSuffix='°';
+  const hueRow=channelRow(hue,'色相',360),grayRow=channelRow(brightness,'灰度',255);
   const textRow=el('label','paint-color-text','HEX'),hex=el('input');
   hex.type='text';hex.maxLength=7;hex.autocomplete='off';hex.spellcheck=false;hex.setAttribute('aria-label','HEX 颜色');
   textRow.append(hex);
@@ -78,7 +83,7 @@ export function setupPaintColorPicker(root=document){
   const cancel=el('button','','取消'),apply=el('button','primary','确定');
   cancel.type=apply.type='button';
   footer.append(error,cancel,apply);
-  popover.append(header,spaceLabel,field,hue,brightness,numericMode,rgbRow,labRow,textRow,swatches,footer);
+  popover.append(header,spaceLabel,field,hueRow,grayRow,numericMode,rgbRow,labRow,textRow,swatches,footer);
 
   function position(){
     if(!active)return;
@@ -163,8 +168,8 @@ export function setupPaintColorPicker(root=document){
     const state={input,gray,space,lab:false,color:paintHsv(gray?grayColor(color,space==='gray-g22'):color),events,observer,pointer:null,lastColor:color};
     active=state;
     if(isGraySpace(space)){
-      brightness.style.setProperty('--color-track',pickerTrack(space,true));
-    }else brightness.style.removeProperty('--color-track');
+      grayRow.style.setProperty('--color-track',pickerTrack(space,true));
+    }else grayRow.style.removeProperty('--color-track');
     state.palette=space&&space!=='srgb'?paletteKey+'-'+space:paletteKey;
     recent=[];
     try{
@@ -180,13 +185,13 @@ export function setupPaintColorPicker(root=document){
       const display=imageDisplaySpace(state.space,preferredDisplaySpace());
       state.surface=canvas.getContext('2d',{colorSpace:display});
       state.display=state.surface.getContextAttributes?.().colorSpace??'srgb';
-      hue.style.setProperty('--color-track',pickerTrack(space,false));
-    }else hue.style.removeProperty('--color-track');
+      hueRow.style.setProperty('--color-track',pickerTrack(space,false));
+    }else hueRow.style.removeProperty('--color-track');
     state.preview=input.beginColorPreview?.(()=>{if(active===state)dismiss(false);});
     input.setAttribute('data-color-open','');
     title.textContent=input.getAttribute('aria-label')||input.title||'颜色';
     popover.setAttribute('aria-label',title.textContent+'选色');
-    field.hidden=hue.hidden=gray;brightness.hidden=!gray;syncNumericMode();
+    field.hidden=hueRow.hidden=gray;grayRow.hidden=!gray;syncNumericMode();
     (input.closest('dialog[open]')||document.body).append(popover);
     recentButtons();render();popover.showPopover();
     position();hex.focus({preventScroll:true});hex.select();

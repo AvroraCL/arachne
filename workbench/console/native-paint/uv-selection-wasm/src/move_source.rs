@@ -3,6 +3,7 @@
 use super::document_dimensions::GRID;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use serde_json::value::RawValue;
 use std::collections::HashSet;
 
 #[cfg(target_arch = "wasm32")]
@@ -12,6 +13,77 @@ type Rect = [i32; 4];
 type Tile = [i32; 3];
 const SIDE: i32 = GRID as i32;
 const PIXEL_BUDGET: i32 = SIDE * SIDE;
+
+#[derive(Deserialize)]
+struct StrokeBlock<'a> {
+    #[serde(rename = "strokeBlock")]
+    encoded: &'a str,
+    count: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Translation {
+    rect: [f64; 4],
+    offset: [f64; 2],
+    scale: [f64; 2],
+    angle: f64,
+    #[serde(rename = "pivot")]
+    _pivot: Option<[f64; 2]>,
+    #[serde(rename = "interpolation")]
+    _interpolation: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Stroke {
+    rect: Option<[f64; 4]>,
+    feather: Option<f64>,
+    clone: Option<serde::de::IgnoredAny>,
+    flood: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "transformUV")]
+    translation: Option<Translation>,
+}
+
+// Summarize the same authored operations on either side of a compaction
+// boundary. Never clip the footprint: off-canvas ink may return on a later move.
+fn stroke_span(bytes: &[u8]) -> Option<Value> {
+    let raw: &RawValue = serde_json::from_slice(bytes).ok()?;
+    let decoded;
+    let bytes = if raw.get().starts_with('{') {
+        let block: StrokeBlock = serde_json::from_str(raw.get()).ok()?;
+        decoded = super::stroke_payload::decode(block.encoded.as_bytes(), block.count, &[])?;
+        decoded.as_slice()
+    } else {
+        bytes
+    };
+    let strokes: Vec<Stroke> = serde_json::from_slice(bytes).ok()?;
+    let has_transform = strokes.iter().any(|stroke| stroke.translation.is_some());
+    let mut rects = Vec::new();
+    let mut offset = [0.0; 2];
+    let mut moved = false;
+    for stroke in strokes {
+        if let Some(tr) = stroke.translation {
+            if tr.rect != [0.0, 0.0, 1.0, 1.0] || tr.scale != [1.0; 2] || tr.angle != 0.0 {
+                return None;
+            }
+            offset[0] += tr.offset[0];
+            offset[1] += tr.offset[1];
+            moved = true;
+        } else {
+            if moved || stroke.rect.is_none() || stroke.feather.unwrap_or_default() != 0.0
+                || stroke.clone.is_some() || stroke.flood.is_some()
+            {
+                return Some(json!({"rects":null,"moved":has_transform}));
+            }
+            rects.push(stroke.rect?);
+        }
+    }
+    Some(json!({"rects":rects,"offset":offset,"moved":moved}))
+}
+
+pub(super) fn summarize_strokes(bytes: &[u8]) -> Value {
+    stroke_span(bytes).unwrap_or(Value::Null)
+}
 
 fn pixel_bounds([l, t, r, b]: [f64; 4]) -> Rect {
     [
@@ -93,6 +165,14 @@ struct Layer {
 }
 
 impl Layer {
+    fn ink_bounds(&self) -> Option<Rect> {
+        if self.kind == "pixel" {
+            self.stroke_bounds.as_ref()?.iter().copied().map(pixel_bounds).reduce(union)
+        } else {
+            self.bounds.map(pixel_bounds)
+        }
+    }
+
     fn eligible(&self) -> bool {
         self.shown
             && !self.locked
@@ -113,6 +193,7 @@ struct Front<'a> {
     blend: &'a str,
     bounds: Rect,
     window: Option<Window>,
+    from_saved: bool,
 }
 
 #[derive(Serialize)]
@@ -208,22 +289,23 @@ impl Request {
         obstacles: Option<&[Rect]>,
     ) -> Option<Part<'_>> {
         let layer = &self.layers[index];
-        if !layer.eligible() {
+        if !layer.eligible() || (layer.kind == "pixel" && ids.len() != 1) {
             return None;
         }
-        let bounds = if layer.kind == "pixel" {
+        let bounds = if let Some(bounds) = layer.ink_bounds() {
+            bounds
+        } else if layer.kind == "pixel" {
             // With only this layer visible, the saved frame already contains
             // its isolated ink. The alpha scan finds the exact sprite even
             // after raster imports, erasing or earlier transformations.
-            if ids.len() != 1
-                || self.layers.iter().any(|other| other.shown && other.id != layer.id)
+            if self.layers.iter().any(|other| other.shown && other.id != layer.id)
                 || frame != [0, 0, SIDE, SIDE]
             {
                 return None;
             }
             frame
         } else {
-            pixel_bounds(layer.bounds?)
+            return None;
         };
         if bounds[0] < frame[0]
             || bounds[1] < frame[1]
@@ -233,6 +315,9 @@ impl Request {
             return None;
         }
         let mut front = Vec::new();
+        let moving_pixel = layer.kind == "pixel";
+        let moving_bounds = bounds;
+        let pair = moving_pixel && self.layers.iter().filter(|other| other.shown).count() == 2;
         for layer in &self.layers[index + 1..] {
             if ids.contains(layer.id.as_str()) || !layer.shown || layer.parented {
                 continue;
@@ -248,8 +333,16 @@ impl Request {
             if layer.clipped || layer.styled || layer.warped || layer.soft_gradient {
                 return None;
             }
-            let bounds = pixel_bounds(layer.bounds?);
-            let window = if ids.len() > 1
+            let bounds = layer.ink_bounds()?;
+            // With two disjoint normal pixel layers, the displayed frame
+            // already contains the foreground in isolation inside its bounds.
+            let from_saved = pair && layer.kind == "pixel" && layer.blend == "normal"
+                && !layer.adjusted_blend && !overlaps(moving_bounds, bounds)
+                && bounds[0] >= frame[0] && bounds[1] >= frame[1]
+                && bounds[2] <= frame[2] && bounds[3] <= frame[3];
+            let window = if from_saved {
+                Some(Window::Strip([bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]]))
+            } else if (ids.len() > 1 || moving_pixel)
                 && !layer.adjusted_blend
                 && matches!(
                     layer.blend.as_str(),
@@ -270,6 +363,7 @@ impl Request {
                 blend: &layer.blend,
                 bounds,
                 window,
+                from_saved,
             });
         }
         let window = native_tile(bounds);
@@ -382,9 +476,17 @@ impl Request {
             }).collect::<Vec<_>>()
         });
         let bounds = parts.iter().map(|part| part.bounds).reduce(union)?;
+        // A two-layer stack can certify source-over from the displayed frame
+        // and, when the original images overlap, its isolated background tile.
+        let mut stationary = self.layers.iter().filter(|l| l.shown && !ids.contains(l.id.as_str()));
+        let peer_bounds = stationary.next().filter(|l| ids.len() == 1
+            && stationary.next().is_none() && l.kind == "pixel" && l.blend == "normal"
+            && !l.parented && !l.clipped && !l.adjusted_blend && !l.styled && !l.warped)
+            .and_then(Layer::ink_bounds);
         Some(
             json!({ "parts": parts, "front": front, "stack": stack, "interleaved": interleaved,
-            "moveTiles": move_tiles, "moveTileOffsets": move_tile_offsets, "bounds": bounds, "obstacles": obstacles }),
+            "moveTiles": move_tiles, "moveTileOffsets": move_tile_offsets, "bounds": bounds, "obstacles": obstacles,
+            "peerBounds": peer_bounds }),
         )
     }
 }
