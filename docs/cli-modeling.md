@@ -74,7 +74,7 @@ arachne project save --project ID --output revised.zip
 
 离线执行 `material fill` 时，已有 GLB 纹理集中的简单填充层可直接由 Rust 写入工作副本，支持矩形 UV 蒙版和凸边磨损。首次初始化副材质槽、图层组、投影或复杂笔触会自动调用工作台运行时。每次新建都可单独撤销。
 
-离线预览普通 GLB 材质槽时，Rust 会校验模型和贴图，首次通过同目录的 `arachne-paint-tools` 生成几何缓存，校验通过后再写入。已有缓存可直接复用，无需重新导入工程。存在建模编辑记录、历史表面或图像文档时，仍需工作台运行时。
+离线预览普通 GLB 材质槽时，Rust 会校验模型和贴图。有完整几何缓存就校验后复用。没有缓存时，普通 UV 预览直接计算 4K 图集中对应的采样点。需要三维表面、边缘磨损或采样点未覆盖到小岛时，通过同目录的 `arachne-paint-tools` 准备完整缓存。存在建模编辑记录、历史表面或图像文档时，仍需工作台运行时。
 
 ```sh
 arachne material fill --project ID --slot Shell --layer 主漆 --color '#364950' --roughness 0.78

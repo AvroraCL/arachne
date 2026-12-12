@@ -221,6 +221,25 @@ fn project_parts_round_trip_and_legacy_extents() {
     fs::write(&snapshot, &saved).unwrap();
     let maps = native_preview(&batch);
     assert_eq!(fs::read(&snapshot).unwrap(), saved);
+    // UV-only previews should not create a full-resolution surface on disk.
+    assert!(!manifest.exists());
+    // Rebuild the same model through the complete registration path and check
+    // the reference against every directly sampled PNG below.
+    let doc: Value = serde_json::from_slice(&saved).unwrap();
+    let source = &doc["source"];
+    let model = source["reviewSource"].as_str().unwrap();
+    let config = f.0.join("surface.json");
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(
+        &config,
+        serde_json::to_vec(&json!({
+            "source":source,"model":model,"modelSha256":source["files"][model],
+            "out":manifest.parent().unwrap(),
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    arachne_paint::rebuild_glb_surface(&config).unwrap();
     // A truncated manifest must never give permission to read an unchecked file.
     let original = fs::read(&manifest).unwrap();
     let mut incomplete: Value = serde_json::from_slice(&original).unwrap();

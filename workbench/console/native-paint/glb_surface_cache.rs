@@ -225,6 +225,44 @@ fn load_model_surface<'a>(
     Ok((collect_surface(&inputs, frames_only)?, labels))
 }
 
+// Retain the registered triangles across slots, not the per-material 4K maps.
+// The same hierarchy, exclusions and valid-face ordering feed full bakes.
+pub(crate) struct PreviewSurface {
+    labels: HashMap<String, i32>,
+    faces: Receivers,
+}
+
+impl PreviewSurface {
+    pub(crate) fn open(path: &Path, expected: &str, uv: &str) -> Result<Self> {
+        let registration: Registration = read_json(&path.with_file_name("registration.json"))?;
+        let settings: Settings = serde_json::from_str(registration.settings.get())?;
+        with_registered_geometry(path, Some((expected, CHANGED)), |model| {
+            if model.uv_digest()? != uv {
+                return Err("GLB UV 指纹与登记记录不一致".into());
+            }
+            let (surface, names) = load_surface(model, None, &settings.surface)?;
+            Ok(Self {
+                labels: names.into_iter().map(|(name, id)| (name.to_owned(), id)).collect(),
+                faces: Receivers::from_surface(&surface),
+            })
+        })
+    }
+
+    pub(crate) fn coverage(&self, material: &str, side: usize) -> Result<Option<registration_atlas::Atlas>> {
+        let Some(&id) = self.labels.get(material) else { return Ok(None) };
+        let f = &self.faces;
+        let selected = f.selection(id);
+        let samples = match side {
+            256 => registration_atlas::rasterize_grid::<{ ATLAS / 256 }>(
+                &f.points, &f.uv, &f.protected, &selected, side, None),
+            512 => registration_atlas::rasterize_grid::<{ ATLAS / 512 }>(
+                &f.points, &f.uv, &f.protected, &selected, side, None),
+            _ => return Ok(None),
+        };
+        Ok(samples?)
+    }
+}
+
 struct Receivers {
     points: Vec<Triangle>,
     normals: Vec<Point>,
@@ -236,6 +274,11 @@ struct Receivers {
 }
 
 impl Receivers {
+    fn selection(&self, selected: i32) -> Vec<i32> {
+        self.materials.iter().enumerate()
+            .filter_map(|(i, &material)| (material == selected).then_some(i as i32)).collect()
+    }
+
     fn from_surface(surface: &Surface) -> Self {
         fn selected<T: Copy>(values: &[T], valid: &[u8]) -> Vec<T> {
             values.iter().zip(valid).filter_map(|(&value, &flags)| (flags != 0).then_some(value)).collect()
@@ -399,8 +442,7 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
     drop(surface);
     stage("栅格化原 UV 并核对保护区")?;
     let selected = labels.get(source.material.as_str()).copied().unwrap_or(-1);
-    let selection: Vec<_> = receivers.materials.iter().enumerate()
-        .filter_map(|(i, &material)| (material == selected).then_some(i as i32)).collect();
+    let selection = receivers.selection(selected);
     let baseline = edited.then(|| baseline_flags(source)).transpose()?;
     let atlas = registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?;
     drop((receivers, selection));

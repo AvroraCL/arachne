@@ -24,18 +24,18 @@ struct Raster<'a> {
 }
 
 impl Raster<'_> {
-    fn draw(&mut self, points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32]) -> u8 {
+    fn draw<const STEP: usize>(&mut self, points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32]) -> u8 {
         let mut covered = false;
         for &id in selection {
             let face = id as usize;
             let Some(&triangle) = points.get(face) else { return 2 };
-            covered |= self.triangle(id, triangle, uv[face], flags[face] != 0);
+            covered |= self.triangle::<STEP>(id, triangle, uv[face], flags[face] != 0);
         }
         u8::from(covered)
     }
 
-    fn triangle(&mut self, id: i32, points: Triangle, uv: UvTriangle, protected: bool) -> bool {
-        triangle_samples(self.size, points, uv, |index, position| {
+    fn triangle<const STEP: usize>(&mut self, id: i32, points: Triangle, uv: UvTriangle, protected: bool) -> bool {
+        triangle_samples::<STEP>(self.size, points, uv, |index, position| {
             self.sample(index, id, position, protected);
         })
     }
@@ -60,7 +60,8 @@ fn record_sample(owner: &mut i32, xyz: &mut [f32; 3], collision: &mut u8, id: i3
     }
 }
 
-fn triangle_samples(size: usize, points: Triangle, uv: UvTriangle, mut sample: impl FnMut(usize, Point)) -> bool {
+fn triangle_samples<const STEP: usize>(side: usize, points: Triangle, uv: UvTriangle, mut sample: impl FnMut(usize, Point)) -> bool {
+    let size = side * STEP;
     let [a, b, c] = uv;
     let weight_a = [b[1] - c[1], c[0] - b[0]];
     let weight_b = [c[1] - a[1], a[0] - c[0]];
@@ -71,14 +72,22 @@ fn triangle_samples(size: usize, points: Triangle, uv: UvTriangle, mut sample: i
     let (Some(columns), Some(rows)) = (pixel_bounds(uv, 0, size), pixel_bounds(uv, 1, size)) else {
         return false;
     };
+    // Restrict iteration, not the UV transform. A fresh low-resolution
+    // raster would land half a 4K pixel off at every preview sample.
+    let coarse = |range: RangeInclusive<usize>| {
+        let first = |x: usize| x.saturating_sub(STEP / 2).div_ceil(STEP);
+        first(*range.start())..first(*range.end() + 1)
+    };
+    let center = |i: usize| ((i * STEP + STEP / 2) as f64 + 0.5) / size as f64;
+    let columns = coarse(columns);
     let mut covered = false;
-    for y in rows {
-        let dy = (y as f64 + 0.5) / size as f64 - c[1];
+    for y in coarse(rows) {
+        let dy = center(y) - c[1];
         let a_dy = weight_a[1] * dy;
         let b_dy = weight_b[1] * dy;
-        let row = y * size;
+        let row = y * side;
         for x in columns.clone() {
-            let dx = (x as f64 + 0.5) / size as f64 - c[0];
+            let dx = center(x) - c[0];
             let wa = (weight_a[0] * dx + a_dy) / denominator;
             let wb = (weight_b[0] * dx + b_dy) / denominator;
             let wc = 1.0 - wa - wb;
@@ -106,14 +115,22 @@ pub(crate) fn rasterize(
     points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32], side: usize,
     baseline: Option<[Vec<u8>; 2]>,
 ) -> Result<Atlas, &'static str> {
+    rasterize_grid::<1>(points, uv, flags, selection, side, baseline)?
+        .ok_or("目标材质没有可烘焙的 UV 像素")
+}
+
+pub(crate) fn rasterize_grid<const STEP: usize>(
+    points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32], side: usize,
+    baseline: Option<[Vec<u8>; 2]>,
+) -> Result<Option<Atlas>, &'static str> {
     let length = side * side;
     let [protected, collision] = baseline.unwrap_or_else(|| [vec![0; length], vec![0; length]]);
     let mut atlas = Atlas { owner: vec![-1; length], xyz: vec![[0.; 3]; length], protected, collision };
     let mut raster = Raster { size: side, owner: &mut atlas.owner, xyz: &mut atlas.xyz,
         protected: &mut atlas.protected, collision: &mut atlas.collision };
-    match raster.draw(points, uv, flags, selection) {
-        0 => Err("目标材质没有可烘焙的 UV 像素"),
-        1 => Ok(atlas),
+    match raster.draw::<STEP>(points, uv, flags, selection) {
+        0 => Ok(None),
+        1 => Ok(Some(atlas)),
         _ => Err("原 UV 缓存引用了无效的三角面"),
     }
 }
@@ -121,6 +138,37 @@ pub(crate) fn rasterize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_grid_matches_full_centers_with_clipping_overlaps_and_small_faces() {
+        let flat = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let points = [flat, flat.map(|[x, y, _]| [x, y, 0.02]), flat, flat];
+        let uv = [
+            [[-0.03, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            [[0.15, 0.05], [1.2, 0.25], [0.25, 0.87]],
+            [[0., 0.], [0.02, 0.], [0., 0.02]],
+            [[0.01, 0.05], [0.08, 1.0], [0.74, 0.13]],
+        ];
+        let flags = [0, 1, 1, 0];
+        let selected = [0, 1, 2, 3];
+        let full = rasterize(&points, &uv, &flags, &selected, 256, None).unwrap();
+        for (step, sample) in [
+            (8, rasterize_grid::<8>(&points, &uv, &flags, &selected, 32, None)),
+            (16, rasterize_grid::<16>(&points, &uv, &flags, &selected, 16, None)),
+        ] {
+            let sample = sample.unwrap().unwrap();
+            let side = 256 / step;
+            for i in 0..side*side {
+                let j = (i / side * step + step / 2) * 256 + i % side * step + step / 2;
+                assert_eq!(sample.owner[i], full.owner[j]);
+                assert_eq!(sample.xyz[i], full.xyz[j]);
+                assert_eq!(sample.protected[i], full.protected[j]);
+                assert_eq!(sample.collision[i], full.collision[j]);
+            }
+        }
+        assert!(rasterize_grid::<16>(&points,&uv,&flags,&[2],16,None).unwrap().is_none());
+        assert!(rasterize_grid::<8>(&points,&uv,&flags,&[10],32,None).is_err());
+    }
 
     #[test]
     fn first_face_keeps_ownership_and_every_overlap_contributes_protection() {
@@ -133,13 +181,13 @@ mod tests {
         let mut atlas = Raster { size: 4, owner: &mut owner, xyz: &mut xyz, protected: &mut protected, collision: &mut collision };
         let uv = [[0., 0.], [1., 0.], [0., 1.]];
         let points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
-        assert!(atlas.triangle(3, points, uv, false));
-        assert!(atlas.triangle(1, points, uv, true));
+        assert!(atlas.triangle::<1>(3, points, uv, false));
+        assert!(atlas.triangle::<1>(1, points, uv, true));
         assert_eq!(atlas.owner[0], 3);
         assert_eq!(atlas.xyz[0], [0.125, 0.125, 0.0]);
         assert_eq!(atlas.protected[0], 1);
         assert_eq!(atlas.collision[0], 0);
-        assert!(atlas.triangle(2, points.map(|[x, y, _]| [x, y, 0.1]), uv, false));
+        assert!(atlas.triangle::<1>(2, points.map(|[x, y, _]| [x, y, 0.1]), uv, false));
         assert_eq!(atlas.owner[0], 3);
         assert_eq!(atlas.xyz[0][2], 0.0);
         assert_eq!(atlas.collision[0], 1);

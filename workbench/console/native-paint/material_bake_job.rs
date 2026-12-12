@@ -894,26 +894,13 @@ struct GroupFrame {
 }
 
 impl Stack {
-    fn load_scene(
-        &mut self,
-        source: Source,
-        step: usize,
-        export_top_mask: bool,
-        surface_sources: &HashMap<String, SurfaceSource>,
-        current_binding: &str,
-        mut preview: Option<&mut PreviewResources>,
-    ) -> Result<ProjectionScene> {
+    fn surface_requirements(&self, current_binding: &str, export_top_mask: bool) -> (AtlasDetail, bool) {
         let triplanar_normals = self.projection_normals();
         let generated = self
             .layers
             .iter()
             .flatten()
             .any(|layer| layer.mask_plan.generated());
-        let creases = self
-            .layers
-            .iter()
-            .flatten()
-            .any(|layer| layer.mask_plan.needs_creases());
         let current_spatial = self.layers.iter().flatten().any(|layer| {
             matches!(&layer.mask_strokes, Some(MaskStrokes::Authored(strokes))
                 if strokes.iter().any(|stroke| stroke.needs_mesh(current_binding)))
@@ -924,6 +911,40 @@ impl Stack {
         });
         let spatial_data = self.graph_needs_positions()
             || self.layers.iter().flatten().any(|layer| layer.mask_plan.active());
+        let current = self.layers.iter().flatten().filter_map(|layer| layer.decal.as_ref())
+            .filter(|decal| decal.binding.is_none());
+        let needs_mesh = generated
+            || current_spatial
+            || triplanar_normals.is_some()
+            || current.clone().any(|decal| decal.requires_mesh());
+        let needs_top = export_top_mask || current.clone().any(|decal| decal.requires_top());
+        let detail = if needs_top {
+            AtlasDetail::Top
+        } else if needs_mesh || spatial_data {
+            AtlasDetail::Surface
+        } else {
+            AtlasDetail::Coverage
+        };
+        (detail, needs_mesh)
+    }
+
+    fn load_scene(
+        &mut self,
+        source: Source,
+        step: usize,
+        export_top_mask: bool,
+        surface_sources: &HashMap<String, SurfaceSource>,
+        current_binding: &str,
+        mut preview: Option<&mut PreviewResources>,
+        coverage: Option<MaterialAtlas>,
+    ) -> Result<ProjectionScene> {
+        let triplanar_normals = self.projection_normals();
+        let (detail, needs_mesh) = self.surface_requirements(current_binding, export_top_mask);
+        let creases = self
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| layer.mask_plan.needs_creases());
         let mut by_binding: HashMap<Option<String>, Vec<&mut Decal>> = HashMap::new();
         for decal in self
             .layers
@@ -937,18 +958,6 @@ impl Stack {
                 .push(decal);
         }
         let current = by_binding.remove(&None).unwrap_or_default();
-        let needs_mesh = generated
-            || current_spatial
-            || triplanar_normals.is_some()
-            || current.iter().any(|decal| decal.requires_mesh());
-        let needs_top = export_top_mask || current.iter().any(|decal| decal.requires_top());
-        let detail = if needs_top {
-            AtlasDetail::Top
-        } else if needs_mesh || spatial_data {
-            AtlasDetail::Surface
-        } else {
-            AtlasDetail::Coverage
-        };
         let primary_mesh = if needs_mesh {
             Some(if let Some(resources) = preview.as_deref_mut() {
                 resources.mesh(&source)?
@@ -963,7 +972,12 @@ impl Stack {
             surface_sources,
             step,
         );
-        let atlas = if let Some(resources) = preview {
+        let atlas = if let Some(atlas) = coverage {
+            if detail != AtlasDetail::Coverage || atlas.side * step != crate::glb_surface_cache::ATLAS {
+                return Err("预览表面与材质采样不匹配".into());
+            }
+            Arc::new(atlas)
+        } else if let Some(resources) = preview {
             resources.atlas(&source, step, detail)?
         } else {
             Arc::new(MaterialAtlas::bake_surface(
@@ -1644,6 +1658,7 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
             &surface_sources,
             current_binding,
             None,
+            None,
         )?;
         let side = scene.atlas.side;
         let mut pixels = stack.bake(side, Some(&scene), true)?;
@@ -1700,8 +1715,23 @@ struct MaterialPreview {
     live_format: String,
 }
 
+struct PreparedPreview {
+    stack: Stack,
+    source: Source,
+    surface_sources: HashMap<String, SurfaceSource>,
+    model_fingerprint: Option<String>,
+    uv_guide: bool,
+    live_format: String,
+    step: usize,
+    gutter: usize,
+}
+
 impl MaterialPreview {
     fn write(self, mut resources: Option<&mut PreviewResources>, output: impl Write) -> Result<()> {
+        self.prepare(resources.as_deref_mut())?.write(resources, None, output)
+    }
+
+    fn prepare(self, resources: Option<&mut PreviewResources>) -> Result<PreparedPreview> {
         let Self {
             source, paint, assets, material_plan, fill_material_plans, surface_sources,
             model_fingerprint, inspect_mask, isolated_layer, uv_guide, live_resolution, live_format,
@@ -1713,16 +1743,28 @@ impl MaterialPreview {
         let inspecting = inspect_mask.is_some();
         let transferred=!paint.uv_transfers.is_empty();
         let current = model_fingerprint.as_deref().unwrap_or("original");
-        let mut stack = Stack::prepare(
+        let stack = Stack::prepare(
             paint, &assets, material_plan, fill_material_plans, DocumentRasters::default(),
             StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer },
-            resources.as_deref_mut(),
+            resources,
         )?;
         let surface_texture = transferred || stack.projection_normals().is_some() || stack.graph_needs_positions();
-        // Preview consumes the paintable atlas, never the export-only top mask.
-        // Decals that actually project from above still request it in load_scene.
-        let scene = stack.load_scene(source, step, false, &surface_sources, current, resources)?;
         let gutter = if surface_texture && !inspecting { 32 / step } else { 0 };
+        Ok(PreparedPreview {
+            stack, source, surface_sources, model_fingerprint, uv_guide, live_format, step, gutter,
+        })
+    }
+}
+
+impl PreparedPreview {
+    fn write(
+        self, resources: Option<&mut PreviewResources>, coverage: Option<MaterialAtlas>, output: impl Write,
+    ) -> Result<()> {
+        let Self {
+            mut stack, source, surface_sources, model_fingerprint, uv_guide, live_format, step, gutter,
+        } = self;
+        let current = model_fingerprint.as_deref().unwrap_or("original");
+        let scene = stack.load_scene(source, step, false, &surface_sources, current, resources, coverage)?;
         match live_format.as_str() {
             "legacy" => stack.write_preview::<6>(&scene, gutter, uv_guide, output),
             "pbr8" => stack.write_preview::<15>(&scene, gutter, uv_guide, output),

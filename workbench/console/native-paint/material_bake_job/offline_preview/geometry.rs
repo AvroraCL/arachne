@@ -1,6 +1,9 @@
 //! Resolve a registered GLB atlas, building missing native caches in isolation.
 use super::{LiveFiles, Result, Source};
-use crate::{file_hash, model_cache_report, model_surface_key};
+use crate::{
+    glb_surface_cache::PreviewSurface, material_atlas::MaterialAtlas, model_cache_report,
+    model_surface_key,
+};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::json;
@@ -44,18 +47,17 @@ struct CacheBuild<'a> {
 }
 
 impl CacheBuild<'_> {
-    fn create(&self, destination: &Path, verified: &mut LiveFiles) -> Result<bool> {
+    fn registration(&self) -> Result<Option<&str>> {
         let Some(folder) = self.model.parent() else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(uv) = &self.inputs.uv_sha256 else {
-            return Ok(false);
+            return Ok(None);
         };
-        if !self.tools.is_file()
-            || self
-                .model
-                .file_name()
-                .is_none_or(|name| name != "model.glb")
+        if self
+            .model
+            .file_name()
+            .is_none_or(|name| name != "model.glb")
             || !crate::registration_files::CORE_FILES.iter().all(|name| {
                 folder
                     .join(name)
@@ -63,11 +65,18 @@ impl CacheBuild<'_> {
                     .is_some_and(|key| self.inputs.files.contains_key(key))
             })
         {
-            return Ok(false);
+            return Ok(None);
         }
         let metadata = fs::read(folder.join("metadata.json"))?;
         if crate::registered_viewport::check(&metadata, self.expected)?.uv_before != uv {
             return Err("GLB UV 指纹与登记记录不一致".into());
+        }
+        Ok(Some(uv))
+    }
+
+    fn create(&self, destination: &Path, verified: &mut LiveFiles, uv: &str) -> Result<bool> {
+        if !self.tools.is_file() {
+            return Ok(false);
         }
         let parent = destination.parent().ok_or("缓存目录无效")?;
         fs::create_dir_all(parent)?;
@@ -110,44 +119,60 @@ impl CacheBuild<'_> {
     }
 }
 
-pub(super) fn cached_source(
-    data: &Path,
-    tools: &Path,
-    source: &mut Source,
-    inputs: &Inputs,
-    secondary: bool,
-    verified: &mut LiveFiles,
-) -> Result<bool> {
-    let Some(model) = source.review_source.as_deref() else {
-        return Ok(false);
-    };
-    let files = &inputs.files;
-    let expected = model
-        .to_str()
-        .and_then(|key| files.get(key))
-        .ok_or("工程缺少模型指纹")?;
-    let Some(folder) = source.cache_run.parent() else {
-        return Ok(false);
-    };
-    let local = folder != data && folder.starts_with(data);
-    let path =
-        match model_surface_key::model_geometry_cache_kind(false, secondary, true, false, local) {
+pub(super) enum Geometry {
+    Cached,
+    Direct(MaterialAtlas),
+    Workbench,
+}
+
+#[derive(Default)]
+pub(super) struct GeometrySession {
+    surface: Option<PreviewSurface>,
+    pub(super) verified: LiveFiles,
+}
+
+impl GeometrySession {
+    pub(super) fn resolve(
+        &mut self,
+        data: &Path,
+        tools: &Path,
+        source: &mut Source,
+        inputs: &Inputs,
+        secondary: bool,
+        preview_side: Option<usize>,
+    ) -> Result<Geometry> {
+        let verified = &mut self.verified;
+        let Some(model) = source.review_source.as_deref() else {
+            return Ok(Geometry::Workbench);
+        };
+        let files = &inputs.files;
+        let expected = model
+            .to_str()
+            .and_then(|key| files.get(key))
+            .ok_or("工程缺少模型指纹")?;
+        let Some(folder) = source.cache_run.parent() else {
+            return Ok(Geometry::Workbench);
+        };
+        let local = folder != data && folder.starts_with(data);
+        let path = match model_surface_key::model_geometry_cache_kind(
+            false, secondary, true, false, local,
+        ) {
             1 => {
                 let Some(registration) = model.parent() else {
-                    return Ok(false);
+                    return Ok(Geometry::Workbench);
                 };
                 if registration.parent() != Some(data.join("model-sources").as_path())
                     || folder != registration.join("surface")
                 {
-                    return Ok(false);
+                    return Ok(Geometry::Workbench);
                 }
                 folder.to_owned()
             }
             2 => {
                 if !tools.is_file() {
-                    return Ok(false);
+                    return Ok(Geometry::Workbench);
                 }
-                let worker = file_hash::file_sha256(tools)?;
+                let worker = verified.digest(tools)?;
                 let key = model_surface_key::surface_key(
                     &source.material,
                     files.iter().collect::<Vec<_>>(),
@@ -156,26 +181,49 @@ pub(super) fn cached_source(
                 )?;
                 data.join("model-geometry").join(key)
             }
-            _ => return Ok(false),
+            _ => return Ok(Geometry::Workbench),
         };
-    for (file, sha) in files {
-        verified.check(Path::new(file), sha)?;
-    }
-    if path.join("report.json").try_exists()? {
-        verify_cache(&path, expected, verified)?;
-    } else {
-        let build = CacheBuild {
-            tools,
-            source,
-            model,
-            expected,
-            inputs,
-        };
-        if !build.create(&path, verified)? {
-            return Ok(false);
+        for (file, sha) in files {
+            verified.check(Path::new(file), sha)?;
         }
+        if path.join("report.json").try_exists()? {
+            verify_cache(&path, expected, verified)?;
+        } else {
+            let build = CacheBuild {
+                tools,
+                source,
+                model,
+                expected,
+                inputs,
+            };
+            let Some(uv) = build.registration()? else {
+                return Ok(Geometry::Workbench);
+            };
+            if path.try_exists()? {
+                return Ok(Geometry::Workbench);
+            }
+            if let Some(side) = preview_side {
+                if self.surface.is_none() {
+                    self.surface = Some(PreviewSurface::open(model, expected, uv)?);
+                }
+                let surface = self
+                    .surface
+                    .as_ref()
+                    .expect("registered surface was loaded");
+                if let Some(samples) = surface.coverage(&source.material, side)? {
+                    return Ok(Geometry::Direct(MaterialAtlas::from_coverage(
+                        side, samples,
+                    )));
+                }
+                // A small island can fit between all sample centers. Let the full
+                // builder distinguish an empty preview from an invalid UV set.
+            }
+            if !build.create(&path, verified, uv)? {
+                return Ok(Geometry::Workbench);
+            }
+        }
+        source.cache_run = path.join("cache");
+        source.bundle = path.join("guides");
+        Ok(Geometry::Cached)
     }
-    source.cache_run = path.join("cache");
-    source.bundle = path.join("guides");
-    Ok(true)
 }

@@ -36,26 +36,31 @@ fn read_failure(file: &Path, error: io::Error) -> String {
 
 impl LiveFiles {
     pub(crate) fn check(&mut self, file: &Path, expected: &str) -> Result<(), String> {
+        if self.digest(file)? != expected {
+            return Err(format!("实时制作输入指纹变化：{}", display_name(file)));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn digest(&mut self, file: &Path) -> Result<&str, String> {
         let stream = File::open(file).map_err(|error| read_failure(file, error))?;
         let stamp = file_stamp(&stream).map_err(|error| read_failure(file, error))?;
         if self
             .checked
             .get(file)
-            .is_some_and(|(version, hash)| *version == stamp && hash == expected)
+            .is_some_and(|(version, _)| *version == stamp)
         {
-            return Ok(());
+            return Ok(&self.checked[file].1);
         }
         let digest = sha256_reader(&stream).map_err(|error| read_failure(file, error))?;
-        if digest != expected
-            || file_stamp(&stream).map_err(|error| read_failure(file, error))? != stamp
-        {
+        if file_stamp(&stream).map_err(|error| read_failure(file, error))? != stamp {
             return Err(format!("实时制作输入指纹变化：{}", display_name(file)));
         }
         if self.checked.len() >= CACHE_LIMIT {
             self.checked.clear();
         }
         self.checked.insert(file.to_owned(), (stamp, digest));
-        Ok(())
+        Ok(&self.checked[file].1)
     }
 
     pub(crate) fn verify(&mut self, input: &Value) -> Result<(), String> {

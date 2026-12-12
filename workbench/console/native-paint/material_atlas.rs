@@ -132,8 +132,12 @@ fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
     let ([owner, _, collision, protected], side, step) = crate::surface_levels::select(map, step);
     let plane = [Some(side), Some(side)];
     let owner = FaceIndices::read(map, owner, &plane, step)?;
-    let mut protected: Vec<u8> = map.array(protected, &plane, step)?;
-    let mut collision: Vec<u8> = map.array(collision, &plane, step)?;
+    let protected: Vec<u8> = map.array(protected, &plane, step)?;
+    let collision: Vec<u8> = map.array(collision, &plane, step)?;
+    Ok(atlas_flags(owner, protected, collision))
+}
+
+fn atlas_flags(owner: FaceIndices, mut protected: Vec<u8>, mut collision: Vec<u8>) -> AtlasFlags {
     let allowed: Vec<u8> = owner
         .iter()
         .zip(protected.iter_mut().zip(&mut collision))
@@ -144,7 +148,7 @@ fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
             u8::from(owner >= 0 && *protected == 0 && *collision == 0)
         })
         .collect();
-    Ok(AtlasFlags { owner, protected, collision, allowed })
+    AtlasFlags { owner, protected, collision, allowed }
 }
 
 fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
@@ -158,6 +162,12 @@ fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
 }
 
 impl MaterialAtlas {
+    pub(crate) fn from_coverage(side: usize, atlas: crate::registration_atlas::Atlas) -> Self {
+        let AtlasFlags { owner, protected, collision, allowed } =
+            atlas_flags(FaceIndices::Narrow(atlas.owner), atlas.protected, atlas.collision);
+        Self { side, geometry: None, owner, protected, collision, allowed, top: None }
+    }
+
     pub(crate) fn bake_surface(
         cache: PathBuf,
         bundle: PathBuf,

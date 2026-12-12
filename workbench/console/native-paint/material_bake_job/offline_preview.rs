@@ -21,7 +21,7 @@ struct Project<'a> {
 }
 
 mod geometry;
-use geometry::{cached_source, Inputs};
+use geometry::{Geometry, GeometrySession, Inputs};
 
 fn compile(paint: &Value) -> Result<Value> {
     let layers = paint["layers"].as_array().ok_or("图层列表无效")?;
@@ -60,7 +60,7 @@ pub struct OfflinePreviews<'a> {
     base: Map<String, Value>,
     sets: Map<String, Value>,
     dir: PathBuf,
-    verified: LiveFiles,
+    geometry: GeometrySession,
     resources: PreviewResources,
 }
 
@@ -112,7 +112,7 @@ impl<'a> OfflinePreviews<'a> {
             base,
             sets,
             dir: data.join("projects").join(id).join("assets"),
-            verified: LiveFiles::default(),
+            geometry: GeometrySession::default(),
             resources: PreviewResources::new(),
         }))
     }
@@ -156,32 +156,16 @@ impl<'a> OfflinePreviews<'a> {
                 return Err("涂装素材登记无效".into());
             }
             let path = dir.join(file);
-            self.verified.check(&path, id)?;
+            self.geometry.verified.check(&path, id)?;
             assets.insert(id.clone(), path);
         }
-        if !cached_source(
-            self.data,
-            self.tools,
-            &mut source,
-            &self.inputs,
-            secondary,
-            &mut self.verified,
-        )? {
-            return Ok(None);
-        }
-        let surface_sources = HashMap::from([(
-            "original".into(),
-            SurfaceSource {
-                source: source.clone(),
-            },
-        )]);
         let preview = MaterialPreview {
             source,
             paint: serde_json::from_value(paint)?,
             assets,
             material_plan: serde_json::from_value(plan["materialPlan"].take())?,
             fill_material_plans: serde_json::from_value(plan["fillMaterialPlans"].take())?,
-            surface_sources,
+            surface_sources: HashMap::new(),
             model_fingerprint: None,
             inspect_mask: None,
             isolated_layer: None,
@@ -189,8 +173,29 @@ impl<'a> OfflinePreviews<'a> {
             live_resolution: side as usize,
             live_format: "pbr8".into(),
         };
+        let mut prepared = preview.prepare(Some(&mut self.resources))?;
+        let (detail, _) = prepared.stack.surface_requirements("original", false);
+        let preview_side = (detail == super::AtlasDetail::Coverage).then_some(side as usize);
+        let coverage = match self.geometry.resolve(
+            self.data,
+            self.tools,
+            &mut prepared.source,
+            &self.inputs,
+            secondary,
+            preview_side,
+        )? {
+            Geometry::Direct(atlas) => Some(atlas),
+            Geometry::Cached => None,
+            Geometry::Workbench => return Ok(None),
+        };
+        prepared.surface_sources.insert(
+            "original".into(),
+            SurfaceSource {
+                source: prepared.source.clone(),
+            },
+        );
         let mut bytes = Vec::new();
-        preview.write(Some(&mut self.resources), &mut bytes)?;
+        prepared.write(Some(&mut self.resources), coverage, &mut bytes)?;
         Ok(Some(bytes))
     }
 }
