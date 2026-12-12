@@ -1,3 +1,4 @@
+import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,pickUV,uvBounds,uvTransform} from './uv-topology.mjs';
 import {drawUVOverlay,exportUVLayout} from './uv-overlay.mjs';
@@ -19,11 +20,11 @@ const allIds=groups=>groups.map((_,i)=>i);
 export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,signal,material,view,setView,handHeld,layout}){
   const {project,state}=ctx;
   const options={overlay:true,grid:true,wire:true,image:true,tools:true,panel:false,snap:false,link:false,cursorPivot:false,
-    opacity:72,wireOpacity:55,...state.uvOptions};
+    tab:0,pixelUnits:false,fixedGrid:false,divisions:16,opacity:72,wireOpacity:55,...state.uvOptions};
   let mode=modes[state.uvMode]?state.uvMode:3,tool='box',mesh=null,sourceKey='',generation=0;
   let selected=new Set(),vertices=new Set(),pointer=null,drag=null,transform=null,pending=false;
   let message='',frame=0,sceneSelection='',sendingSelection=false,restore=null;
-  const cursor=[0,1],menus=[],overlay=make('canvas','uv-lines');
+  const cursor=state.uvCursor?.slice()??[0,1],menus=[],overlay=make('canvas','uv-lines');
   overlay.setAttribute('aria-hidden','true');stage.classList.add('uv-stage');
   const rail=make('div','uv-tool-rail'),tools=make('div','uv-tool-buttons');
   const navigation=make('div','uv-nav'),panel=make('aside','uv-details');
@@ -97,8 +98,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('沿 U 镜像',()=>apply([0,0],0,-1,1),'',enabled,'mirrorView'),
       command('沿 V 镜像',()=>apply([0,0],0,1,-1),'',enabled,'mirrorView'),
       null,check('使用二维游标作为变换中心','cursorPivot'),check('吸附到像素','snap'),
-      command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);schedule();},'',enabled),
-      command('游标到原点',()=>{cursor.splice(0,2,0,1);schedule();}),null,
+      command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
+      command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
       command('导出 UV 布局 PNG',()=>exportUVLayout(mesh,material()),'',!!mesh,'download')];
   }
   menu('选择',selectionItems);menu('UV',editItems);
@@ -116,34 +117,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   navigation.append(button('放大','plus',()=>zoomBy(1.25)),button('缩小','minimize',()=>zoomBy(.8)),
     button('适应全部','fit',fit,'Home'),button('聚焦所选','focus',frameSelection,'F'));
-  const title=make('div','uv-panel-title','变换');
-  title.append(button('关闭侧栏','close',()=>toggle('panel'),'N'));panel.append(title);
-  const panelText=make('div','uv-panel-text');panel.append(panelText);
-  const inputs=['U','V'].map((axis,i)=>{
-    const label=make('label','','中心 '+axis),input=make('input');
-    input.type='number';input.min='0';input.max='1';input.step='any';input.setAttribute('aria-label','中心 '+axis);
-    input.onchange=()=>{
-      if(!vertices.size||!Number.isFinite(input.valueAsNumber)){refresh();return;}
-      const [x,y]=uvBounds(mesh.points,vertices).center;
-      apply(i?[0,1-input.valueAsNumber-y]:[input.valueAsNumber-x,0]);
-    };
-    label.append(input);panel.append(label);return input;
+  const sidebar=createUVSidebar({panel,options,cursor,button,make,toggle,toggles,apply,atlas,fit,frameSelection,actual,
+    update:()=>{refresh();ctx.onChange();}
   });
-  const reflect=make('div','uv-mirror');
-  reflect.append(button('镜像 U',null,()=>apply([0,0],0,-1,1)),button('镜像 V',null,()=>apply([0,0],0,1,-1)));
-  panel.append(reflect,make('div','uv-panel-title','显示'));
-  for(const [key,name] of [['grid','网格'],['image','贴图'],['overlay','UV 叠加层'],['wire','内部边'],['snap','像素吸附']]){
-    const label=make('label','',name),input=make('input');input.type='checkbox';input.onchange=()=>toggle(key);
-    label.append(input);panel.append(label);toggles.push([input,key]);
-  }
-  for(const [key,name] of [['opacity','贴图强度'],['wireOpacity','内部线条']]){
-    const label=make('label','',name),input=make('input');
-    Object.assign(input,{type:'number',min:'0',max:'100',step:'1',value:String(options[key])});
-    input.setAttribute('aria-label',name);input.dataset.scrubSuffix='%';
-    input.oninput=()=>{if(input.value!==''){options[key]=Math.max(0,Math.min(100,input.valueAsNumber));refresh();}};
-    input.onchange=()=>{input.value=String(options[key]);ctx.onChange();};
-    label.append(input);panel.append(label);
-  }
   function schedule(){
     if(frame||signal.aborted)return;
     frame=requestAnimationFrame(()=>{
@@ -165,18 +141,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const name=project.document?.paint.objectNames?.[source]||source;
     summary.textContent=mesh?modes[mode]+' '+selected.size+' / '+mesh.groups[mode].length+(name?'  ·  '+name:''):'UV';
     summary.title=summary.textContent;
-    if(options.panel){
-      const center=vertices.size?uvBounds(mesh.points,vertices).center:null;
-      panelText.textContent=center?'已选 '+vertices.size+' 个顶点':'未选择 UV';
-      inputs.forEach((input,i)=>{
-        input.disabled=!center||pending;
-        if(document.activeElement!==input){
-          input.value=center?String(Number((i?1-center[1]:center[0]).toFixed(6))):'';
-          input.dispatchEvent(new Event('range-ui'));
-        }
-      });
-      for(const b of reflect.children)b.disabled=!center||pending;
-    }
+    if(options.panel)sidebar({mesh,vertices,pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
     schedule();
   }
   function setSelection(ids,send=true){
@@ -302,10 +267,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       if(original===mesh){edit.restore();message=error.message;}
     }finally{pending=false;restore=null;if(!signal.aborted)refresh();}
   }
-  function apply(offset,angle=0,sx=1,sy=sx){
+  function apply(offset,angle=0,sx=1,sy=sx,centered=false){
     beginTransform('move');
     if(!transform)return;
-    transform.valid=transform.edit.preview(offset,angle,sx,sy,transform.pivot);
+    transform.valid=transform.edit.preview(offset,angle,sx,sy,centered?transform.edit.center:transform.pivot);
     void commit();
   }
   const onCanvas=e=>e.target===stage||e.target===canvas;
@@ -329,7 +294,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       e.preventDefault();return;
     }
     if((e.button===2&&e.shiftKey)||(e.button===0&&tool==='cursor')){
-      cursor.splice(0,2,...pointer);schedule();return;
+      cursor.splice(0,2,...pointer);refresh();ctx.onChange();return;
     }
     if(e.button!==0||pending||!mesh||!options.overlay)return;
     e.preventDefault();
@@ -352,7 +317,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   stage.addEventListener('pointermove',e=>{
     if(!onCanvas(e))return;
     const xy=local(e);pointer=uv(xy);
-    coordinates.textContent='U '+pointer[0].toFixed(3)+'   V '+(1-pointer[1]).toFixed(3);
+    coordinates.textContent=options.pixelUnits?Math.round(pointer[0]*4096)+' × '+Math.round((1-pointer[1])*4096)+' px':'U '+pointer[0].toFixed(3)+'   V '+(1-pointer[1]).toFixed(3);
     if(transform){preview(pointer,e);return;}
     if(!drag||drag.id!==e.pointerId)return;
     const [x,y]=drag.start,dx=xy[0]-x,dy=xy[1]-y;
@@ -421,5 +386,5 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);menus.forEach(menu=>menu.dispose());});
   refresh();
   return {sync,schedule,keydown,panelWidth:()=>panel.hidden?0:panel.offsetWidth,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
-    state:()=>({uvOptions:{...options},uvMode:mode,uvAtlas:{...atlasSettings}})};
+    state:()=>({uvOptions:{...options},uvMode:mode,uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }

@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {promisify,isDeepStrictEqual} from 'node:util';
+import {strokeCount} from './public/stroke-blocks.mjs';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {freezeOriginalBinding,pinSurfaceInputs} from './paint-surface-bindings.mjs';
@@ -47,8 +48,22 @@ export async function importModelProject(input,scratch,format,{name,preserveText
 export async function updateProjectGlb(doc,revision,input,scratch,editPaint,materialForks){
   return updateRegistration(doc,revision,input,scratch,{editPaint,materialForks});
 }
-export async function registerMeshEdit(doc,revision,input,scratch,weldStart){
-  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true,weldStart});
+
+export function bindUVLayout(doc,{material,from,to}){
+  const stack=material===doc.source.material?doc.paint:doc.paint.textureSets?.[material];
+  if(!stack?.layers?.length)return;
+  const layers=stack.layers.map(l=>({id:l.id,mask:l.mask??null,paint:strokeCount(l.strokes),strokes:strokeCount(l.maskStrokes)}));
+  const records=doc.paint.uvTransfers??=[];
+  const last=records.findLast(item=>item.material===material);
+  if(last?.to===from&&isDeepStrictEqual(last.layers,layers)){
+    // Repacking the same layers should never resample the last preview.
+    last.to=to;
+  }else records.push({material,from,to,layers});
+}
+
+export async function registerMeshEdit(doc,revision,input,scratch,weldStart,transfer){
+  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true,weldStart,
+    editPaint:transfer?next=>bindUVLayout(next,transfer):undefined});
 }
 async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false,weldStart}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});

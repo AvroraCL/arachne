@@ -42,6 +42,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "brushes",
     "materialGraph",
     "surfaceBindings",
+    "uvTransfers",
 ];
 pub(crate) const REGISTRATION: [(&str, u64); 4] = [
     ("model.glb", 128),

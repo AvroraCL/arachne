@@ -186,6 +186,7 @@ pub(super) fn restore(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
         ("brushes", true),
         ("materialGraph", true),
         ("surfaceBindings", true),
+        ("uvTransfers", true),
         ("textureSets", false),
         ("sourceMaterials", false),
         ("objectNames", false),

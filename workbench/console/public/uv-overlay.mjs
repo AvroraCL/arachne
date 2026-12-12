@@ -12,12 +12,12 @@ export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,sele
   const stroke=(color,weight=1)=>{g.strokeStyle=color;g.lineWidth=weight;g.stroke();};
   const crisp=x=>Math.round(x)+.5;
   if(options.grid){
-    const step=2**Math.ceil(Math.log2(20/size));
+    const step=options.fixedGrid?1/options.divisions:2**Math.ceil(Math.log2(20/size));
     for(const major of [false,true]){
       g.beginPath();
-      for(let i=Math.ceil(-left/(step*size));i<=(width-left)/(step*size);i++)
+      for(let i=options.fixedGrid?0:Math.ceil(-left/(step*size));i<=(options.fixedGrid?options.divisions:(width-left)/(step*size));i++)
         if((i%4===0)===major)line(crisp(X(i*step)),0,crisp(X(i*step)),height);
-      for(let i=Math.ceil(-top/(step*size));i<=(height-top)/(step*size);i++)
+      for(let i=options.fixedGrid?0:Math.ceil(-top/(step*size));i<=(options.fixedGrid?options.divisions:(height-top)/(step*size));i++)
         if((i%4===0)===major)line(0,crisp(Y(i*step)),width,crisp(Y(i*step)));
       stroke(major?'#98989834':'#9898981a');
     }
@@ -25,8 +25,9 @@ export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,sele
     g.beginPath();line(crisp(left),0,crisp(left),height);stroke('#58894f');
     g.font='11px system-ui';g.fillStyle='#bbb';
     for(let i=0;i<=1;i++){
-      if(Y(1)+16<height)g.fillText(i,crisp(X(i))+4,Y(1)+14);
-      if(left>16)g.fillText(i,left-12,Y(1-i)-4);
+      const label=String(options.pixelUnits?i*4096:i);
+      if(Y(1)+16<height)g.fillText(label,crisp(X(i))+4,Y(1)+14);
+      if(left>16)g.fillText(label,left-g.measureText(label).width-6,Y(1-i)-4);
     }
   }
   g.strokeStyle='#9999';g.strokeRect(crisp(left),crisp(top),Math.round(size),Math.round(size));

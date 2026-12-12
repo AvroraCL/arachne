@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {inflateSync} from 'node:zlib';
+import {bindUVLayout} from '../model-registration.mjs';
+import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {uvMeshTopology} from '../public/uv-selection-geometry.mjs';
 import {uvTopology,pickUV,uvTransform,uvBounds} from '../public/uv-topology.mjs';
@@ -140,4 +143,31 @@ test('an automatic layout survives modifier replay and packing it again',async()
   const packed=await evaluateMesh(changed.bytes,{operation:atlas(changed.bytes,'pack')});
   const replay=await evaluateMesh(packed.bytes,{operation,index:0});
   assert.deepEqual(readUVLayout(unpack(replay.bytes),unwrap.material),readUVLayout(unpack(packed.bytes),unwrap.material));
+});
+
+test('UV transfer follows triangle corners and only combines consecutive edits without new ink',async()=>{
+  const bytes=cube(),operation=atlas(bytes),material=operation.material;
+  const unwrapped=await evaluateMesh(bytes,{operation});
+  const packed=await evaluateMesh(unwrapped.bytes,{operation:atlas(unwrapped.bytes,'pack',{margin:24})});
+  const corners=b=>readUVLayout(unpack(b),material).layout.flatMap(p=>p.corners.flatMap(i=>p.vertices[i]));
+  const decode=data=>{
+    const bytes=inflateSync(Buffer.from(data,'base64'));
+    return Array.from({length:bytes.length/4},(_,i)=>bytes.readFloatLE(i*4));
+  };
+  assert.deepEqual(decode(unwrapped.transfer.from),corners(bytes));
+  assert.deepEqual(decode(unwrapped.transfer.to),corners(unwrapped.bytes));
+  assert.equal(unwrapped.transfer.to,packed.transfer.from);
+  const layer={id:'ink',mask:'original',strokes:[{strokeBlock:'packed',count:64}],maskStrokes:[{}]};
+  const doc={source:{material:'other'},paint:{layers:[{id:'untouched'}],textureSets:{[material]:{layers:[layer]}}}};
+  const before=structuredClone(doc.paint);
+  bindUVLayout(doc,{material,...unwrapped.transfer});
+  bindUVLayout(doc,{material,...packed.transfer});
+  const {uvTransfers,...unchanged}=doc.paint;
+  assert.deepEqual(unchanged,before);
+  assert.deepEqual(uvTransfers,[{material,from:unwrapped.transfer.from,to:packed.transfer.to,
+    layers:[{id:'ink',mask:'original',paint:64,strokes:1}]}]);
+  layer.strokes.push({});
+  bindUVLayout(doc,{material,from:packed.transfer.to,to:unwrapped.transfer.to});
+  assert.deepEqual(uvTransfers.map(t=>t.layers[0].paint),[64,65]);
+  assert.deepEqual(restoreArchivedPaint({layers:[],assets:{},uvTransfers}).uvTransfers,uvTransfers);
 });

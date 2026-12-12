@@ -26,15 +26,26 @@
 .uv-stage .uv-nav button{background:#1d1d1dbf;min-height:26px;width:26px;border-radius:50%}
 .uv-stage .uv-nav .chrome-icon{width:16px;height:16px}
 .uv-stage button.area-icon-button:hover:enabled{background:#555;color:white}
-.uv-details{right:0;top:0;bottom:0;width:min(216px,65%);background:#292929f5;overflow:auto;box-shadow:-2px 0 8px #0002;
-  padding:6px 10px;color:#ddd;font-size:13px}
-.uv-panel-title{display:flex;align-items:center;justify-content:space-between;font-weight:600;height:28px}
-.uv-panel-title:not(:first-child){margin-top:10px;border-top:1px solid #171717}
-.uv-stage .uv-panel-title button{width:22px;min-height:22px;background:none}
-.uv-stage .uv-panel-title .chrome-icon{width:14px;height:14px}
+.uv-details{right:0;top:0;bottom:0;width:min(248px,65%);background:#232323f7;box-shadow:-3px 0 10px #0003;
+  color:#ddd;font-size:13px;display:flex}
+.uv-details[hidden],.uv-page[hidden]{display:none}
+.uv-pages{flex:1;min-width:0;overflow:auto;padding:5px;scrollbar-width:thin}
+.uv-tabs{background:#1b1b1b;display:flex;flex-direction:column;align-items:center;gap:3px;width:28px;overflow:auto;scrollbar-width:none;padding-top:4px}
+.uv-stage .uv-tabs .area-icon-button{background:none;min-height:23px;width:23px;padding:4px}
+.uv-stage .uv-tabs .chrome-icon{width:15px;height:15px}
+.uv-tabs [role=tab]{writing-mode:vertical-rl;letter-spacing:3px;background:transparent;width:26px;padding:10px 4px;min-height:51px;color:#aaa;
+  border:none;border-radius:0 4px 4px 0}
+.uv-tabs [role=tab][aria-selected=true]{background:#393939;color:#fff;box-shadow:inset 2px 0 #679fe0}
+.uv-tabs [role=tab]:hover{background:#333;color:#fff}
+.uv-page details{background:#303030;border-radius:5px;margin-bottom:5px;overflow:hidden}
+.uv-page summary{font-weight:600;padding:7px 9px;cursor:pointer;background:#343434}
+.uv-page summary:hover{background:#393939}
+.uv-page summary::marker{font-size:10px;color:#ccc}
+.uv-fields{padding:6px 9px 10px}
+.uv-fields strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;margin:3px 0 6px}
 .uv-panel-text{font-size:12px;color:#aaa;margin:4px 0 6px}
 .uv-details label,.uv-mirror{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:28px}
-.uv-details :is(input[type=number],.workspace-range-field){width:64%;max-width:120px;min-width:0}
+.uv-details .uv-fields label>:is(input[type=number],.workspace-range-field){width:58%;max-width:114px;min-width:0}
 .uv-details input[type=checkbox]{accent-color:#527eb8}
 .uv-mirror{margin-top:6px}
 .uv-mirror button{flex:1;min-height:24px;font-size:12px;background:#444;border:none;border-radius:4px}

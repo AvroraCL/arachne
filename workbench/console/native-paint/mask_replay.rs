@@ -243,6 +243,19 @@ impl MaskHistory {
         }
         Some(MaskPixels { ids, coverage })
     }
+
+    pub(crate) fn transfer(self, lookup: impl FnOnce(&[i32])->(Vec<i32>,Vec<usize>)) -> Option<Self> {
+        let size=self.atlas;
+        let samples=self.finish()?;
+        let (ids,rows)=lookup(&samples.ids);
+        let mut history=Self::new(size);
+        let pixels=history.dense();
+        for (id,row) in ids.into_iter().zip(rows) {
+            pixels.alpha[id as usize]=samples.coverage.alpha[row];
+            pixels.value[id as usize]=samples.coverage.value[row];
+        }
+        Some(history)
+    }
 }
 
 /// Replay ordinary strokes over a sorted union of their texels.

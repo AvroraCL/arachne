@@ -9,7 +9,7 @@ import {primitiveGlb} from './primitive-model.mjs';
 
 import {prepareScenePrimitives,appendScenePrimitive} from './mesh-primitives.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
-import {applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout} from './mesh-uv.mjs';
+import {applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout,uvCorrespondence} from './mesh-uv.mjs';
 
 const key='arachneHardSurface';
 const types=new Set(['extrude','inset','bevel','loop','mirror','array','difference','weld']);
@@ -160,7 +160,8 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
   const edits=atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
-  if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits)};
+  const transfer=atlas?uvCorrespondence(edits):undefined;
+  if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits),transfer};
   const steps=uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length);
   const file=previous?.base??current,{doc}=file,baseMetadata=Buffer.from(JSON.stringify(doc));
   const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps.filter(op=>op.editObject==null));
@@ -429,5 +430,5 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   for(const node of doc.nodes)if(node.children)node.children=node.children.filter(n=>!hidden.has(n));
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
-  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts};
+  return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer};
 }

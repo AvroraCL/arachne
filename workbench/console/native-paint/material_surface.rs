@@ -341,6 +341,13 @@ pub(crate) enum PlanarSamples {
 }
 
 impl DecalMap {
+    pub(crate) fn at(&self,[u,v]:[f64;2])->Option<[f64;2]> {
+        let LayerUv {origin:[x0,y0],scale:[sx,sy],cos,sin,..}=self.transform;
+        let [x,y]=rotated_pair!(u-x0,v-y0,cos,sin);
+        let point=[x/sx+0.5,y/sy+0.5];
+        point.iter().all(|x|(0.0..=1.0).contains(x)).then_some(point)
+    }
+
     pub(crate) fn prepare(
         origin: [f64; 2], axes: [f64; 2], scale: f64, rotation: f64, side: usize,
         [width,height]: [usize; 2], canvas: bool,

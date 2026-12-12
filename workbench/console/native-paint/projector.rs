@@ -613,6 +613,13 @@ pub struct DecalProjection {
 }
 
 impl DecalProjection {
+    pub(crate) fn transfer(&mut self, lookup:impl FnOnce(&[i32])->(Vec<i32>,Vec<usize>)) {
+        let FaceIndices::Narrow(ids)=&self.ids else {unreachable!("bake projections use i32 atlas IDs")};
+        let (dest,rows)=lookup(ids);
+        self.uv=rows.into_iter().map(|row|self.uv[row]).collect();
+        self.ids=FaceIndices::Narrow(dest);
+    }
+
     pub(crate) fn prepare(
         atlas: &crate::material_atlas::MaterialAtlas, mesh: &crate::material_mesh::MaterialMesh,
         projector: &SpatialProjector,

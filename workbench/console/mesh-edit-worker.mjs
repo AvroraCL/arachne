@@ -31,7 +31,7 @@ async function handleJob({file,request,output,baked}){
     return {parts,faceCount:result.faceCount,mergedCount:result.mergedCount};
   }
   if(result.bytes&&output)await fs.writeFile(output,result.bytes);
-  return {selection:result.selection,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
+  return {selection:result.selection,transfer:result.transfer,mergedCount:result.mergedCount,index:result.steps ? result.steps.length-1 : undefined};
 }
 
 if(process.argv[2]==='--persistent'){

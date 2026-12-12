@@ -5,6 +5,7 @@ mod mask_brush;
 mod mask_strokes;
 mod mask_surface;
 mod paint_layers;
+mod uv_transfer;
 
 use self::decal::Decal;
 use self::documents::{DocumentImage, DocumentRasters, PreviewDocument};
@@ -60,6 +61,8 @@ struct SurfaceSource {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Paint {
+    #[serde(default)]
+    uv_transfers: Vec<uv_transfer::LayoutChange>,
     base: Value,
     #[serde(default)]
     base_channels: Value,
@@ -167,6 +170,7 @@ impl Tiling {
 }
 
 struct Layer {
+    layout: uv_transfer::Binding,
     id: String,
     anchor_channels: u8,
     input_only: bool,
@@ -458,6 +462,10 @@ impl Layer {
         let base = self.mask_plan.base();
         let active = self.has_mask_operations();
         let mut coverage = if let Some(mask) = &self.mask {
+            let mapped = self.layout.mask.as_ref().map(|(_,map)| {
+                ids.iter().map(|&i|map.uv(tile.start+i as usize).unwrap_or([0.;2])).collect::<Vec<_>>()
+            });
+            let uv = mapped.as_deref().map(MaterialUv::Wide).unwrap_or(uv);
             let (bytes, size) = mask.bytes();
             MaskCoverage::Wide(
                 sample_material_decal::<1, false>(bytes, size, uv, false)
@@ -642,19 +650,25 @@ impl Layer {
                     .expect("triplanar layer has a registered surface"),
             );
         }
-        let uv = tile.uv;
+        let transferred = self.layout.image.as_ref()
+            .filter(|_| self.graph.is_some() || self.channels.iter().any(Fill::has_map))
+            .map(|map| (0..tile.uv.len()).map(|i|map.uv(tile.start+i).unwrap_or([0.;2])).collect::<Vec<_>>());
+        let uv = transferred.as_deref().unwrap_or(tile.uv);
         let ids = tile.ids;
-        let weights = self.weights(tile, ids, uv)?;
+        let weights = self.weights(tile, ids, tile.uv)?;
         if self.mask_plan.generated() {
             for (written, &weight) in written.iter_mut().zip(&weights) {
                 *written |= u8::from(weight > 0.0);
             }
         }
         if let Some(graph) = &self.graph {
-            let mapped = self
-                .tiling
-                .as_ref()
-                .map(|tiling| tile.tiled_graph_coordinates(tiling));
+            let mapped = if transferred.is_some() {
+                let rotation = self.tiling.as_ref().map(Tiling::rotation);
+                Some(uv.iter().map(|&pair|{
+                    let [u,v] = self.tiling.as_ref().zip(rotation).map_or(pair, |(t,r)| t.transform(pair,r));
+                    [u,1.-v]
+                }).collect())
+            }else{self.tiling.as_ref().map(|tiling|tile.tiled_graph_coordinates(tiling))};
             graph.evaluate(
                 result,
                 tile.texels,
@@ -954,11 +968,15 @@ impl Stack {
         }
         let catalog = material_catalog()?;
         for layer in self.layers.iter_mut().flatten() {
+            if let (Some(decal),Some(map))=(&mut layer.decal,&layer.layout.image){
+                decal.transfer(map,&atlas.allowed);
+            }
             if let Some(MaskStrokes::Authored(strokes)) = layer.mask_strokes.take() {
                 layer.mask_strokes = Some(MaskStrokes::Sampled(mask_strokes::replay(
                     strokes,
                     &atlas,
                     &mut surfaces,
+                    &layer.layout.strokes,
                 )?));
             }
             if let Some(paint) = layer.paint.take() {
@@ -967,7 +985,7 @@ impl Stack {
                     channels[fill.index] = fill.blend.opacity;
                 }
                 layer.paint =
-                    Some(paint.prepare(&atlas, &mut surfaces, &channels, &catalog["channels"])?);
+                    Some(paint.prepare(&atlas, &mut surfaces, &channels, &catalog["channels"], &layer.layout.paint)?);
             }
         }
         drop(surfaces);
@@ -1082,6 +1100,7 @@ impl Stack {
                 cache.bake_image(file.clone(), channels)?
             }))
         };
+        let mut layouts=uv_transfer::bindings(paint.uv_transfers,side)?;
         for (index, (mut entry, plan)) in paint.layers.into_iter().zip(planned).enumerate() {
             if plan.action == SKIP {
                 layers.push(None);
@@ -1234,7 +1253,14 @@ impl Stack {
                     .any(|fill| layer_graph.is_some() || fill.has_map()))
             .then(|| serde_json::from_value(entry["fillProjection"].clone()))
             .transpose()?;
+            let mut layout=layouts.remove(entry["id"].as_str().unwrap_or("")).unwrap_or_default();
+            layout.mask=layout.mask.filter(|(id,_)|entry["mask"].as_str()==Some(id.as_str()));
+            // Planar decals sample their mask in decal-local coordinates.
+            if entry["kind"] == "decal" && entry["projector"].is_null() {
+                layout.mask = None;
+            }
             layers.push(Some(Layer {
+                layout,
                 id: entry["id"].as_str().ok_or("图层编号无效")?.to_owned(),
                 anchor_channels: plan.anchors,
                 input_only,
@@ -1485,7 +1511,8 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
         mut inputs,
     } = serde_json::from_reader(input)?;
     let step = if inputs.draft { 4 } else { 1 };
-    let has_requested_surface = paint.layers.iter().any(|layer| {
+    let transferred=!paint.uv_transfers.is_empty();
+    let has_requested_surface = transferred || paint.layers.iter().any(|layer| {
         layer["fillProjection"]["mode"] == "triplanar"
             || layer["kind"] == "decal"
             || layer["kind"] == "paint"
@@ -1521,7 +1548,7 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
         None,
     )?;
     println!("material-bake");
-    let surface_texture = stack.projection_normals().is_some() || stack.graph_needs_positions();
+    let surface_texture = transferred || stack.projection_normals().is_some() || stack.graph_needs_positions();
     let ordinary_masks = (!has_requested_surface && !surface_texture).then(ordinary).transpose()?;
     let surface_scope = surface_texture
         || decal_scope
@@ -1615,13 +1642,14 @@ impl MaterialPreview {
             layer["space"] == "uv" || !layer["projector"].is_null() || layer["kind"] == "paint"
         });
         let inspecting = inspect_mask.is_some();
+        let transferred=!paint.uv_transfers.is_empty();
         let current = model_fingerprint.as_deref().unwrap_or("original");
         let mut stack = Stack::prepare(
             paint, &assets, material_plan, fill_material_plans, DocumentRasters::default(),
             StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer },
             resources.as_deref_mut(),
         )?;
-        let surface_texture = stack.projection_normals().is_some() || stack.graph_needs_positions();
+        let surface_texture = transferred || stack.projection_normals().is_some() || stack.graph_needs_positions();
         let eligible_surface = uv_guide || surface_texture || geometry_layers
             || stack.layers.iter().flatten().any(|layer| layer.mask_plan.generated());
         let scene = stack.load_scene(source, step, eligible_surface, &surface_sources, current, resources)?;

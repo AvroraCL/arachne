@@ -175,6 +175,7 @@ impl<'a> MaskSurfaces<'a> {
         ink: f32,
         atlas: &MaterialAtlas,
         history: &mut MaskHistory,
+        allowed: &[u8],
     ) -> Result<()> {
         if let Some(key) = stroke
             .surface_binding
@@ -189,7 +190,7 @@ impl<'a> MaskSurfaces<'a> {
             if let Some(region) =
                 source
                     .topology
-                    .selection(&source.mesh, stroke, ink, Some(&atlas.allowed))?
+                    .selection(&source.mesh, stroke, ink, Some(allowed))?
             {
                 history.append_region(&region, &source.ids, &source.owners);
             }
@@ -206,6 +207,7 @@ impl<'a> MaskSurfaces<'a> {
         &mut self,
         stroke: &BrushStroke,
         atlas: &MaterialAtlas,
+        allowed: &[u8],
     ) -> Result<(Vec<i32>, Vec<f32>)> {
         if let Some(key) = stroke
             .surface_binding
@@ -234,7 +236,7 @@ impl<'a> MaskSurfaces<'a> {
                     positions,
                     owners: &reference.owners,
                     mesh: &reference.mesh,
-                    allowed: &atlas.allowed,
+                    allowed,
                 },
                 &mut self.scratch,
             )

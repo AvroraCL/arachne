@@ -257,6 +257,13 @@ function applyImageOperation(doc,operation){
   for(const coverage of imageCoverageSources(operation))registerImageSnapshot(doc,coverage,'选区覆盖图',true);
   imageDocumentOperation(doc.paint,operation);
 }
+// Keep the original UV space of a copied layer or mask. A mask may be
+// moved to a layer created after the unwrap, with its own, newer artwork.
+function editLayoutBindings(doc,edit){
+  for(const change of doc.paint.uvTransfers??[]){
+    if(change.material===doc.source.material)edit(change.layers);
+  }
+}
 function applyOperations(next,operations,registered,{compact=false,textureSeeds}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
   const p=next.paint,reproject=[];
@@ -306,6 +313,10 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
     if(op==='remove'){
       const plan=planMaterialLayers('materialRemove',p.layers,{targetId:id});
       p.layers=applyMaterialLayerArrangement(p.layers,plan);
+      editLayoutBindings(next,records=>{
+        const kept=new Set(p.layers.map(layer=>layer.id));
+        for(let i=records.length-1;i>=0;i--)if(!kept.has(records[i].id))records.splice(i,1);
+      });
       continue;
     }
     if(op==='duplicate'){
@@ -313,6 +324,12 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       const layers=applyMaterialLayers({duplicate:{name,copies:copies.map(({source,parent,anchors})=>({
         layer:p.layers[source],id:crypto.randomUUID(),parent,anchors
       }))}});
+      editLayoutBindings(next,records=>{
+        for(const [i,copy] of copies.entries()){
+          const original=records.find(item=>item.id===p.layers[copy.source].id);
+          if(original)records.push({...original,id:layers[i].id});
+        }
+      });
       p.layers.splice(index,0,...layers);
       continue;
     }
@@ -337,6 +354,16 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       const sources=edits.map(([,origin])=>origin===null?null:
         Object.fromEntries(materialMaskFields.map(key=>[key,p.layers[origin][key]])));
       const changes=applyMaterialLayers({masks:{sources}});
+      editLayoutBindings(next,records=>{
+        const snapshot=new Map(records.map(({id,mask,strokes})=>[id,{mask,strokes}]));
+        for(const [target,origin] of edits){
+          const id=p.layers[target].id;
+          const source=origin===null?null:snapshot.get(p.layers[origin].id);
+          const entry=records.find(item=>item.id===id);
+          if(entry)Object.assign(entry,source??{mask:null,strokes:0});
+          else if(source)records.push({id,paint:0,mask_only:true,...source});
+        }
+      });
       for(const [index,[target]] of edits.entries()){
         const item=p.layers[target],{remove,patch}=changes[index];
         for(const key of remove)delete item[key];
@@ -415,7 +442,8 @@ function compiledMaterialFingerprint({materialPlan:output,fillMaterialPlans:fill
 }
 const materialAssetPaths=doc=>Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]));
 export function paintInput(doc,binding=paintBinding(doc)){
-  const {textureSets,imageDocuments,...paint}=doc.paint;
+  const {textureSets,imageDocuments,uvTransfers,...paint}=doc.paint;
+  if(uvTransfers)paint.uvTransfers=uvTransfers.filter(item=>item.material===doc.source.material);
   const compiled=compilePaintMaterials(paint),model=modelFingerprint(doc);
   const sources=materialImageSources(imageDocuments,compiled.bindings);
   return {activeChannels:compiled.activeChannels,fillMaterialPlans:compiled.fillMaterialPlans,materialPlan:compiled.materialPlan,
@@ -1052,7 +1080,7 @@ export async function restorePaint(archive,scratch){
   const paint=restoreArchivedPaint(manifest.paint);
   // Also check the Web/WASM hand-off, including archives made before inventories.
   for(const [key,label] of [['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
-      ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点']]){
+      ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点'],['uvTransfers','UV 对应表']]){
     if(manifest.paint[key]!=null&&!isDeepStrictEqual(manifest.paint[key],paint[key]))
       throw Error('工程完整性检查失败：恢复后的'+label+'与工程包不一致');
   }

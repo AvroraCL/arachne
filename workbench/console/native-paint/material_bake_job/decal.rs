@@ -40,6 +40,14 @@ pub(super) struct Decal {
 }
 
 impl Decal {
+    pub(super) fn transfer(&mut self, map: &super::uv_transfer::Lookup, allowed: &[u8]) {
+        if let Placement::Ready(projection) = &mut self.placement {
+            if self.binding.is_some() {
+                projection.transfer(|ids| map.sparse(ids, allowed));
+            }
+        }
+    }
+
     pub(super) fn new(
         entry: &Value,
         image: Arc<MaterialImage>,
@@ -132,6 +140,37 @@ impl Decal {
                 } else {
                     None
                 };
+                if let Some(map) = layer
+                    .layout
+                    .image
+                    .as_ref()
+                    .filter(|_| self.binding.is_some() || !self.requires_top())
+                {
+                    let (ids, uv): (Vec<_>, Vec<_>) = (tile.start..end)
+                        .filter(|&id| allowed[id] != 0)
+                        .filter_map(|id| {
+                            let coords = if let Some(top) = reference {
+                                let source = map.source(id)?;
+                                if top.eligible[source] == 0 {
+                                    return None;
+                                }
+                                top.uv[source].map(f64::from)
+                            } else {
+                                map.uv(id)?
+                            };
+                            Some(((id - tile.start) as isize, plan.at(coords)?))
+                        })
+                        .unzip();
+                    return self.blend(
+                        layer,
+                        tile,
+                        &ids,
+                        MaterialUv::Wide(&uv),
+                        MaterialUv::Wide(&uv),
+                        result,
+                        written,
+                    );
+                }
                 match plan.tile(allowed, reference, tile.start, end) {
                     PlanarSamples::Canvas(ids, uv) => self.blend(
                         layer,

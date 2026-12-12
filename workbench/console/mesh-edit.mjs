@@ -114,7 +114,8 @@ export async function editProjectMesh(doc,request){
     if(request.history)return result;
     if(weldStart!=null&&!result.selection)return {revision:doc.revision,mergedCount:0};
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
-    const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart);
+    const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart,
+      result.transfer&&{...result.transfer,material:request.operation.material});
     return {...saved,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
   }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }

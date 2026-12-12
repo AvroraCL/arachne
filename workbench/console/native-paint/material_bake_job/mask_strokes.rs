@@ -39,7 +39,11 @@ pub(super) struct Stroke {
 }
 
 impl Stroke {
-    pub(super) fn samples(&self, atlas: &MaterialAtlas) -> Result<(Vec<i32>, Vec<f32>)> {
+    pub(super) fn samples(
+        &self,
+        atlas: &MaterialAtlas,
+        allowed: &[u8],
+    ) -> Result<(Vec<i32>, Vec<f32>)> {
         if !self.uv {
             return Err("原生蒙版烘焙暂不支持三维表面笔触".into());
         }
@@ -56,7 +60,7 @@ impl Stroke {
                         side,
                         side,
                         &selection.window(),
-                        atlas.allowed.as_ptr(),
+                        allowed.as_ptr(),
                         selection.pixels(),
                         selection.weighted(),
                         self.opacity as f32,
@@ -97,7 +101,7 @@ impl Stroke {
                     arachne_emit_uv_brush_v1(
                         &frame,
                         tile.as_ptr(),
-                        atlas.allowed.as_ptr(),
+                        allowed.as_ptr(),
                         selection.pixels(),
                         &selection.window(),
                         selection.weighted(),
@@ -134,16 +138,40 @@ pub(super) fn replay(
     strokes: Vec<MaskStroke>,
     atlas: &MaterialAtlas,
     surfaces: &mut MaskSurfaces<'_>,
+    changes: &[(usize, std::sync::Arc<super::uv_transfer::Lookup>)],
 ) -> Result<MaskPixels> {
     let mut history = MaskHistory::new(atlas.allowed.len());
-    for stroke in strokes {
+    let full = if changes.is_empty() {
+        Vec::new()
+    } else {
+        vec![1; atlas.allowed.len()]
+    };
+    let count = strokes.len();
+    let mut moves = changes.iter().filter(|(n, _)| *n <= count).peekable();
+    for (index, stroke) in strokes.into_iter().map(Some).chain([None]).enumerate() {
+        while let Some((_, map)) = moves.next_if(|(n, _)| *n == index) {
+            let target = if moves.peek().is_some() {
+                &full
+            } else {
+                &atlas.allowed
+            };
+            history = history
+                .transfer(|ids| map.sparse(ids, target))
+                .ok_or("无法转移蒙版笔触")?;
+        }
+        let Some(stroke) = stroke else { break };
+        let allowed = if moves.peek().is_some() {
+            &full
+        } else {
+            &atlas.allowed
+        };
         let samples = match stroke.geometry {
             StrokeGeometry::Region(region) => {
-                surfaces.append_region(&region, stroke.value, atlas, &mut history)?;
+                surfaces.append_region(&region, stroke.value, atlas, &mut history, allowed)?;
                 continue;
             }
-            StrokeGeometry::Uv(uv) => uv.samples(atlas)?,
-            StrokeGeometry::Brush(brush) => surfaces.brush_samples(&brush, atlas)?,
+            StrokeGeometry::Uv(uv) => uv.samples(atlas, allowed)?,
+            StrokeGeometry::Brush(brush) => surfaces.brush_samples(&brush, atlas, allowed)?,
         };
         history.append(samples.0, samples.1, stroke.value);
     }

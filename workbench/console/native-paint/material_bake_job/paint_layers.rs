@@ -66,6 +66,7 @@ impl PaintLayer {
         surfaces: &mut MaskSurfaces<'_>,
         channels: &[f64; 8],
         defaults: &Value,
+        changes: &[(usize, std::sync::Arc<super::uv_transfer::Lookup>)],
     ) -> Result<Self> {
         let Self::Authored(strokes) = self else {
             unreachable!("paint is prepared once")
@@ -73,28 +74,65 @@ impl PaintLayer {
         let mut paint = SparsePaint::default();
         let mut batch = Vec::with_capacity(8);
         let mut pending_whole: Option<AffineUv> = None;
-        let flush_whole = |paint: &mut SparsePaint, pending: &mut Option<AffineUv>| -> Result<()> {
+        let full = if changes.is_empty() {
+            Vec::new()
+        } else {
+            vec![1; atlas.allowed.len()]
+        };
+        let count = strokes.len();
+        let mut moves = changes.iter().filter(|(n, _)| *n <= count).peekable();
+        let mut allowed = if moves.peek().is_some() {
+            &full
+        } else {
+            &atlas.allowed
+        };
+        let flush_whole = |paint: &mut SparsePaint,
+                           pending: &mut Option<AffineUv>,
+                           allowed: &[u8]|
+         -> Result<()> {
             if let Some(affine) = pending.take() {
                 let side = atlas.side;
                 let frame = VirtualFrame::from_grid([side, side, 0, 0]);
-                affine.apply_virtual(paint, frame, Some(frame), Some(&atlas.allowed))?;
+                affine.apply_virtual(paint, frame, Some(frame), Some(allowed))?;
             }
             Ok(())
         };
-        for edit in strokes {
+        for (index, edit) in strokes.into_iter().map(Some).chain([None]).enumerate() {
+            while let Some((_, map)) = moves.next_if(|(n, _)| *n == index) {
+                paint.replay(atlas.allowed.len(), &batch)?;
+                batch.clear();
+                flush_whole(&mut paint, &mut pending_whole, allowed)?;
+                allowed = if moves.peek().is_some() {
+                    &full
+                } else {
+                    &atlas.allowed
+                };
+                let (ids, rows) = map.sparse(&paint.ids, allowed);
+                paint.ids = ids;
+                for (i, channel) in paint.channels.iter_mut().enumerate() {
+                    let Some(channel) = channel else { continue };
+                    let n = CHANNELS[i].samples;
+                    channel.alpha = rows.iter().map(|&r| channel.alpha[r]).collect();
+                    channel.values = rows
+                        .iter()
+                        .flat_map(|&r| channel.values[r * n..r * n + n].iter().copied())
+                        .collect();
+                }
+            }
+            let Some(edit) = edit else { break };
             let stroke = match edit {
                 Edit::Stroke(stroke) => {
                     if pending_whole.is_some() {
                         paint.replay(atlas.allowed.len(), &batch)?;
                         batch.clear();
-                        flush_whole(&mut paint, &mut pending_whole)?;
+                        flush_whole(&mut paint, &mut pending_whole, allowed)?;
                     }
                     stroke
                 }
                 Edit::Clear(clear) => {
                     paint.replay(atlas.allowed.len(), &batch)?;
                     batch.clear();
-                    flush_whole(&mut paint, &mut pending_whole)?;
+                    flush_whole(&mut paint, &mut pending_whole, allowed)?;
                     let side = atlas.side;
                     let selection = clear.shape.selection(
                         [side, side, side, side, 0, 0],
@@ -119,7 +157,7 @@ impl PaintLayer {
                         };
                         continue;
                     }
-                    flush_whole(&mut paint, &mut pending_whole)?;
+                    flush_whole(&mut paint, &mut pending_whole, allowed)?;
                     let side = atlas.side;
                     let selection =
                         uv.selection
@@ -127,15 +165,15 @@ impl PaintLayer {
                     uv.apply(
                         &mut paint,
                         &PaintFrame::from_grid([side, side, 0, 0]),
-                        Some(&atlas.allowed),
+                        Some(allowed),
                         &selection,
                     )?;
                     continue;
                 }
             };
             let (ids, weights) = match stroke.geometry {
-                StrokeGeometry::Uv(uv) => uv.samples(atlas)?,
-                StrokeGeometry::Brush(brush) => surfaces.brush_samples(&brush, atlas)?,
+                StrokeGeometry::Uv(uv) => uv.samples(atlas, allowed)?,
+                StrokeGeometry::Brush(brush) => surfaces.brush_samples(&brush, atlas, allowed)?,
                 StrokeGeometry::Region(_) => return Err("材质绘制层不支持三维蒙版填充".into()),
             };
             if ids.is_empty() {
@@ -176,7 +214,7 @@ impl PaintLayer {
             }
         }
         paint.replay(atlas.allowed.len(), &batch)?;
-        flush_whole(&mut paint, &mut pending_whole)?;
+        flush_whole(&mut paint, &mut pending_whole, allowed)?;
         Ok(Self::Sampled(paint))
     }
 

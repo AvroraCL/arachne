@@ -18,7 +18,7 @@ export function showUVAtlas({method,material,request,signal,focus,settings,appli
           <label>允许旋转<input type="checkbox" name="rotate"></label>
         </fieldset>
         <output aria-live="polite"></output>
-        <p class="uv-atlas-warning">将修改当前纹理集的全部 UV。已有贴图和笔触不会跟着移动，可能错位。</p>
+        <p class="uv-atlas-warning">作用于当前纹理集的全部 UV。已有图层贴图、蒙版和笔触会随模型表面重新定位。</p>
       </section>
     </div>
     <footer class="paint-form-footer"><span role="alert"></span><button type="button">取消</button><button type="submit">应用</button></footer>

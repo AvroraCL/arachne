@@ -3,6 +3,7 @@
 import {rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
 import {uvMeshTopology,uvAtlas} from './public/uv-selection-geometry.mjs';
 import {Vector3} from 'three';
+import {deflateSync} from 'node:zlib';
 
 function parts(file,name){
   const {doc}=file,seen=new Set(),result=[];
@@ -89,6 +90,21 @@ export function planUVAtlas(file,{material,method,angle,rotate,margin},preview=f
     });
     return {node,primitive,values,offsets,indices,extra};
   });
+}
+
+// Triangle order is unchanged by projection, even across a split vertex.
+// Store the original corners, not a baked copy of the texture at each edit.
+export function uvCorrespondence(edits){
+  const count=edits.reduce((n,e)=>n+e.offsets.length,0);
+  const encode=field=>{
+    const bytes=Buffer.alloc(count*8);
+    let at=0;
+    for(const edit of edits)for(const row of edit.offsets){
+      bytes.writeFloatLE(row[field],at);bytes.writeFloatLE(row[field+1],at+4);at+=8;
+    }
+    return deflateSync(bytes).toString('base64');
+  };
+  return {from:encode(1),to:encode(3)};
 }
 
 // Append only split seam vertices. Keep original indices for the first
