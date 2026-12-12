@@ -172,7 +172,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   lightingOverride.onchange=()=>void editLighting(lightingOverride.checked?renderLightingDefaults:null);
   const currentGround=()=>settings.projectLighting?.()?.ground||studioGroundDefaults;
   const studioGround=check(lightingFields,'enabled','摄影棚地面',patch=>editLighting({ground:{...currentGround(),...patch}}));
-  studioGround.title='在模型下方放置哑光地面；透明背景出图时隐藏。';
+  studioGround.title='在模型下方铺设哑光地面，远处平滑过渡到背景。透明背景出图时隐藏。';
   const floorColor=el('input');floorColor.type='color';floorColor.setAttribute('aria-label','地面颜色');
   row(lightingFields,'地面颜色',floorColor);
   floorColor.onchange=()=>void editLighting({ground:{...currentGround(),color:floorColor.value}});

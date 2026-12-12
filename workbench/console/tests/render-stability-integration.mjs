@@ -70,11 +70,19 @@ try{
   camera.position.fromArray(settings.camera.eye);camera.lookAt(...settings.camera.target);camera.updateMatrixWorld();
   const bounds=new T.Box3().setFromObject(root),host=document.createElement('div');
   const trace=createViewportPathTracer({renderer,host,request(){},onStatus(){}});
-  globalThis.preview=async (appearance,transparent)=>{
+  globalThis.preview=async (appearance,transparent,studio)=>{
+   let view=camera;
+   if(studio){
+    // A tight automatic near plane fits the model but cuts off the foreground.
+    view=new T.PerspectiveCamera(studio.camera.fov,1,5.2,10);
+    view.position.fromArray(studio.camera.eye);
+    view.lookAt(...studio.camera.target);
+    view.updateMatrixWorld();
+   }
    trace.setOptions({enabled:false});
-   trace.setOptions({enabled:true,project:{appearance,transparent},sampling:{maxSamples:settings.samples,denoise:false}});
+   trace.setOptions({enabled:true,project:{appearance,transparent,lighting:studio?.lighting},sampling:{maxSamples:settings.samples,denoise:false}});
    for(let i=0;i<1000;i++){
-    trace.render(root,camera,bounds,{resolution:1,bounces:6,samples:settings.samples,ground:false},[]);
+    trace.render(root,view,bounds,{resolution:1,bounces:studio?1:6,samples:settings.samples,ground:false},[]);
     if(trace.state().phase==='error')throw Error(trace.state().text);
     if(trace.state().phase==='ready')return renderer.domElement.toDataURL().split(',')[1];
     await new Promise(r=>setTimeout(r,0));
@@ -128,6 +136,17 @@ try{
    };
   };
  },settings);
+ const studio={
+   camera:{...settings.camera,projection:'perspective',eye:[0,1.8,6],fov:52},
+   lighting:{preset:'custom',lights:[],lightStrength:0,environmentStrength:.02,rotation:0,
+     environmentColor:'#ffffff',ground:{enabled:true,color:'#282828'}},
+   appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1}
+ };
+ const studioPreview=await page.evaluate(s=>globalThis.preview(s.appearance,false,s),studio);
+ const studioRender=await renderPathTrace({...base,lighting:studio.lighting,appearance:studio.appearance,
+   settings:{...settings,camera:studio.camera,transparent:false,maxBounces:1,fileFormat:'PNG',bitDepth:8}},files,{onSample(){}});
+ await fs.writeFile(path.join(dir,'studio-preview.png'),Buffer.from(studioPreview,'base64'));
+ await fs.writeFile(path.join(dir,'studio-render.png'),studioRender.png);
  const cases=[['default',1,'None',true],['gamma',1.8,'None',true],['low',1.8,'AgX - Medium Low Contrast',true],['high',1.8,'AgX - Medium High Contrast',true],['opaque',1.8,'AgX - Medium High Contrast',false]];
  if(checkAI){
   const render=await renderPathTrace({...base,settings:{...settings,oidn:true}},files,{onSample(){}});
@@ -218,6 +237,10 @@ from PIL import Image
 import numpy as np
 root=Path(sys.argv[1])
 def img(file):return np.asarray(Image.open(root/file).convert('RGBA')).astype(int)
+for name in ['studio-preview.png','studio-render.png']:
+ column=img(name)[:,4:12,0].mean(axis=1)
+ assert column[:5].min()>240 and column[-20:].max()<60, (name,'floor clipped')
+ assert np.count_nonzero((column>60)&(column<240))>6, (name,'hard horizon')
 assert np.ptp(img('stripes.png')[80:300,40:344,0].mean(0)) > 60, '4K stripes lost contrast'
 if (root/'reduced.png').exists():
  reduced=img('reduced.png')[420:1100,600:1450,0]

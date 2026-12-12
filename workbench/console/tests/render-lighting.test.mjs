@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Box3,Vector3} from 'three';
+import {Box3,Vector3,PerspectiveCamera,OrthographicCamera} from 'three';
 import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderSceneLightPlan,resolvedLightKind} from '../public/render-lighting.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from '../public/render-optics.mjs';
-import {projectLightRig,studioGroundVisible,createStudioGround,placeStudioGround} from '../public/path-trace-lighting.mjs';
+import {projectLightRig,studioGroundVisible,createStudioGround,placeStudioGround,studioTraceCamera} from '../public/path-trace-lighting.mjs';
 import {processRenderLighting,viewportGridFade} from '../public/uv-selection-geometry.mjs';
 import {sceneOptions} from '../public/scene-options.mjs';
 
@@ -57,6 +57,20 @@ test('studio floor receives lighting below the model and releases transparent fi
   assert.equal(plane.position.x,5);
   assert.equal(plane.position.z,7);
   assert.ok(plane.position.y<bounds.min.y&&plane.position.y>bounds.min.y-.002);
+  const {near,sweep:[start,end]}=plane.userData.studio;
+  assert.ok(start>bounds.getSize(new Vector3()).length()/2&&end>start&&end*2<plane.scale.x/2);
+  for(const camera of [new PerspectiveCamera(45,1.5,6,12),new OrthographicCamera(-3,3,2,-2,6,12)]){
+    camera.position.set(9,4,11);
+    camera.lookAt(plane.position);
+    camera.updateMatrixWorld();
+    const traced=studioTraceCamera(camera,plane);
+    assert.equal(camera.near,6);
+    assert.equal(traced.near,near);
+    assert.equal(traced.far,camera.far);
+    assert.ok(traced.matrixWorld.equals(camera.matrixWorld));
+    for(const axis of [0,5])assert.ok(Math.abs(traced.projectionMatrix.elements[axis]-camera.projectionMatrix.elements[axis])<1e-12);
+    assert.equal(studioTraceCamera(traced,plane),traced);
+  }
   assert.throws(()=>checkRenderLighting({...source,ground:{enabled:true,color:'unknown'}}),/地面/);
   plane.geometry.dispose();plane.material.dispose();
 });

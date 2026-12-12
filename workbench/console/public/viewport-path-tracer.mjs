@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
-import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
+import {createStudioGround,placeStudioGround,studioGroundVisible,studioTraceCamera,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {completedPathTraceTarget,drawPathTrace,setPathTraceDisplay} from './path-trace-display.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
@@ -18,6 +18,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
   let ai=null;
+  let autoClip=true;
   const cameraWorld=new THREE.Matrix4(),cameraProjection=new THREE.Matrix4(),drawingSize=new THREE.Vector2();
 
   function publish(phase,text='',samples=0){
@@ -42,6 +43,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   function release(){
     ai?.dispose();ai=null;
     adaptiveSampler?.dispose();
+    engine?._colorBackground?.dispose();
     engine?.dispose();
     denoiseMaterial?.dispose();
     holdoutMaterial?.dispose();
@@ -220,6 +222,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       }
       if(showGround)scene.add(ground);
       engine.setScene(scene,tracingCamera(camera));
+      syncStudioFloor(engine,showGround?ground:null);
       meshSignature=nextMesh;
     }else{
       if(lightingChanged){
@@ -246,11 +249,13 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     const {optics,focusTarget}=options.project||{};
     const useLens=!!(optics?.enabled&&camera.isPerspectiveCamera);
     host.toggleAttribute('data-render-depth-of-field',useLens);
-    if(!useLens)return camera;
-    lensCamera??=new library.PhysicalCamera();
-    lensCamera.copy(camera,false);
-    applyProjectLens(lensCamera,optics,focusTarget);
-    return lensCamera;
+    if(useLens){
+      lensCamera??=new library.PhysicalCamera();
+      lensCamera.copy(camera,false);
+      applyProjectLens(lensCamera,optics,focusTarget);
+      camera=lensCamera;
+    }
+    return autoClip&&ground.parent===scene?studioTraceCamera(camera,ground):camera;
   }
 
   function present(){
@@ -274,7 +279,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       else if(previous.interacting!==next.interacting||
          JSON.stringify(previous.sampling)!==JSON.stringify(next.sampling))accumulate();
     },
-    render(root,camera,bounds,settings,sourceLights,sceneChanged=true,animating=false){
+    render(root,camera,bounds,settings,sourceLights,sceneChanged=true,animating=false,automaticClipping=true){
       if(!options.enabled||!root||failed)return false;
       if(options.paused&&!options.suspended){
         publish('paused','路径追踪 · 已暂停',presented?.samples||0);
@@ -296,6 +301,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       if(!engine){prepare();return false;}
       try{
         const size=renderer.getDrawingBufferSize(drawingSize);
+        if(autoClip!==automaticClipping){autoClip=automaticClipping;previousCamera=null;}
         engine.renderScale=viewportTraceScale(settings.resolution,size.x,size.y);
         engine.bounces=settings.bounces;
         if(sceneChanged||sceneRoot!==root){

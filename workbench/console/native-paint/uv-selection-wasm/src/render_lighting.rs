@@ -309,7 +309,15 @@ pub extern "C" fn viewport_grid_fade(radius: f64, eye_height: f64, plane_height:
 
 fn studio_ground(bounds: [Point; 2], height: f64) -> Value {
     let ([x, _, z], radius) = center_radius(bounds, 0.001);
-    json!({"position":[x, bounds[0][1] + radius * height, z], "scale":radius * 80.0})
+    // Leave a flat, fully lit area around the subject. The background sweep
+    // and the outer fade both finish strictly inside the receiver's edge.
+    let half_extent = radius * 40.0;
+    json!({
+        "position":[x, bounds[0][1] + radius * height, z],
+        "scale":half_extent * 2.0,
+        "sweep":[radius * 2.5, half_extent * 0.45],
+        "near":radius * 0.001
+    })
 }
 
 #[derive(Deserialize)]

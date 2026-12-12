@@ -202,7 +202,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
       if(!includedInRender(object)){object.visible=false;hidden.push(object);}
     });
     try{
-      const traced=pathTracer.render(root,camera,modelBounds,displaySettings,scene.children.filter(object=>object.isDirectionalLight),scanScene,!!axisMotion);
+      const traced=pathTracer.render(root,camera,modelBounds,displaySettings,scene.children.filter(object=>object.isDirectionalLight),scanScene,!!axisMotion,!manualClip);
       if(!traced)renderScene();
       else if(pathTracer.state().phase==='paused')return;
       else drawTracedGrid();

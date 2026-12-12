@@ -9,7 +9,7 @@ import {channelSpecs} from './paint-channels.mjs';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
-import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
+import {createStudioGround,placeStudioGround,studioGroundVisible,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {completedPathTraceTarget,restoreTraceAlpha} from './path-trace-display.mjs';
@@ -235,6 +235,7 @@ export async function renderImage(input){
     }
     textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
     engine.setScene(scene,camera);
+    syncStudioFloor(engine,ground);
     const sample=await sampleFrame(engine,gl,settings);
     if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
     if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
@@ -244,6 +245,7 @@ export async function renderImage(input){
     return {camera:view,samples:sample,oidn:!!settings.oidn,textureSampling:textureAtlas.report()};
   }finally{
     ground?.geometry.dispose();ground?.material.dispose();
+    engine?._colorBackground?.dispose();
     textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();
   }
 }
