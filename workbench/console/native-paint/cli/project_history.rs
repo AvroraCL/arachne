@@ -4,12 +4,16 @@ use arachne_project_transaction::{history_limit, storage_value};
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub(super) fn conflict(actual: u64) -> Error {
+    let mut error = Error::new("conflict", "工程已被修改，请读取最新版本再操作");
+    error.details = Some(json!({"currentRevision":actual}));
+    error
+}
+
 fn call(root: &Path, action: &str, args: Value) -> Result<Value, Error> {
     let result = storage_value(root, action, args).map_err(Error::io)?;
-    if let Some(actual) = result.get("conflict") {
-        let mut error = Error::new("conflict", "工程已被修改，请读取最新版本再操作");
-        error.details = Some(json!({"currentRevision":actual}));
-        return Err(error);
+    if let Some(actual) = result["conflict"].as_u64() {
+        return Err(conflict(actual));
     }
     if let Some(reason) = ["error", "readError", "saveError"]
         .iter()

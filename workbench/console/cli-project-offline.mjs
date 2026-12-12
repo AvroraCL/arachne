@@ -2,13 +2,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DATA,read} from './store.mjs';
-import {restorePaint,editPaint,importPaint,savePaintText,prepareTextureSetMaps,textureSetDocument,livePaintInput} from './paint.mjs';
-import {renderSceneObjects} from './render-scene-objects.mjs';
+import {restorePaint,runPaintCommands,importPaint,savePaintText,textureSetDocument,livePaintInput} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 import {livePaint,stopLivePaint} from './paint-live.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 let text='';
-for await(const chunk of process.stdin)text+=chunk;
+for await(const chunk of process.stdin.setEncoding('utf8'))text+=chunk;
 const request=JSON.parse(text);
 if(request.archive){
   const dir=await fs.mkdtemp(path.join(DATA,'.open-project-'));
@@ -18,17 +17,14 @@ if(request.archive){
   }finally{await fs.rm(dir,{recursive:true,force:true})}
 }else if(request.importAsset){
   console.log(JSON.stringify(await importPaint(read(request.id),request.importAsset)));
-}else if(request.saveText){
-  console.log(JSON.stringify(await savePaintText(read(request.id),request.saveText)));
+}else if(request.text){
+  const {document,layerId}=await savePaintText(read(request.id),request.text);
+  console.log(JSON.stringify({revision:document.revision,layerId}));
 }else if(request.meshEdit){
   const {editProjectMesh}=await import('./mesh-edit.mjs');
   console.log(JSON.stringify(await editProjectMesh(read(request.id),request.meshEdit)));
 }else if(request.commands){
-  const doc=read(request.id),body=request.commands;
-  const scene=await renderSceneObjects(doc);
-  const seeds=await prepareTextureSetMaps(doc,body,scene);
-  try{console.log(JSON.stringify(editPaint(doc,body,scene,seeds)));}
-  finally{if(seeds)await fs.rm(seeds.folder,{recursive:true,force:true});}
+  console.log(JSON.stringify(await runPaintCommands(read(request.id),request.commands,{receipt:true})));
 }else if(request.preview){
   const body=request.preview;
   const doc=textureSetDocument(read(request.id),body.textureSet);

@@ -8,7 +8,7 @@ import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
-import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
+import {runPaintCommands,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {resolvePaintRenderSettings} from './render-options.mjs';
@@ -448,15 +448,7 @@ const server=http.createServer(async(req,res)=>{
         if(!res.destroyed)send(res,200,result);return;
       }
       if(operation==='commands'){
-        const glb=doc.source.format==='glb';
-        const usesScene=b.revision===doc.revision&&Array.isArray(b.operations)&&b.operations.length<=128&&b.operations.some(command=>
-          command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
-            command?.op==='textureSet'&&command.name!==doc.source.material));
-        if(!usesScene){send(res,200,editPaint(doc,b,undefined,undefined,{deferred:true}));return;}
-        const registered=await renderSceneObjects(doc);
-        const seeds=await prepareTextureSetMaps(doc,b,registered);
-        try{send(res,200,editPaint(read(id),b,registered,seeds,{deferred:!seeds}));}
-        finally{if(seeds)await fs.promises.rm(seeds.folder,{recursive:true,force:true});}
+        send(res,200,await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1'}));
         return;
       }
       if(operation==='image-layer-bake'||operation==='image-clone-source'){
@@ -615,7 +607,11 @@ const server=http.createServer(async(req,res)=>{
       if(operation==='mesh-edit'&&parts.length===5){send(res,200,await editProjectMesh(doc,b));return;}
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):await importPaint(doc,b));
       else if(operation==='fonts'&&parts.length===5)send(res,201,await importPaintFont(doc,b));
-      else if(operation==='text')send(res,201,await savePaintText(doc,b));
+      else if(operation==='text'){
+        const result=await savePaintText(doc,b);
+        send(res,201,url.searchParams.get('receipt')==='1'
+          ?{revision:result.document.revision,layerId:result.layerId}:result);
+      }
       else if(operation==='preview'||operation==='draft')send(res,202,submit(id,operation==='draft'?'paint-draft':'paint-preview',b.revision,b.requestId));
       else if(operation==='save-copy')send(res,201,await savePaintCopy(doc,b));
       else if(operation==='backup')send(res,202,submit(id,'paint-backup',b.revision,b.requestId));

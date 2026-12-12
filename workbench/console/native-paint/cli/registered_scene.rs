@@ -98,16 +98,6 @@ fn offline(data: &Path, input: &Value) -> Result<Value> {
     piped(offline_command(data)?, input)
 }
 
-pub fn paint_command(id: &str, data: &Path, body: Value) -> Result<Value> {
-    match access(data)? {
-        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
-            &format!("/api/projects/{id}/paint/commands"),
-            body.as_object().unwrap().clone(),
-        ),
-        Access::Offline(_guard) => offline(data, &json!({"id":id,"commands":body})),
-    }
-}
-
 pub fn mesh_edit(project: Option<&str>, configured: Option<PathBuf>, input: Value) -> Result<Value> {
     let fields = input.as_object().ok_or("网格操作请求必须是 JSON 对象")?;
     let (data, id) = location(project, configured, false)?;
@@ -195,16 +185,6 @@ pub fn import_asset(id: &str, data: &Path, body: Value) -> Result<Value> {
     }
 }
 
-pub fn save_text(id: &str, data: &Path, body: Value) -> Result<Value> {
-    match access(data)? {
-        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
-            &format!("/api/projects/{id}/paint/text"),
-            body.as_object().unwrap().clone(),
-        ),
-        Access::Offline(_guard) => offline(data, &json!({"id":id,"saveText":body})),
-    }
-}
-
 pub fn desktop_workbench(
     project: Option<&str>,
     configured: Option<PathBuf>,
@@ -243,11 +223,32 @@ impl PaintSession {
             Access::Offline(_guard) => PaintService::Offline { data, _guard },
         };
         let revision = match (&service, expected) {
-            (_, Some(value)) => value,
+            (PaintService::Desktop(_), Some(value)) => value,
             (PaintService::Desktop(client), None) => desktop_revision(client, &id)?,
-            (PaintService::Offline { data, .. }, None) => project_history::revision(data, &id)?,
+            (PaintService::Offline { data, .. }, _) => {
+                let actual = project_history::revision(data, &id)?;
+                if expected.is_some_and(|value| value != actual) {
+                    return Err(project_history::conflict(actual).into());
+                }
+                actual
+            }
         };
         Ok(Self { id, service, revision })
+    }
+
+    pub fn submit(&self, operation: &str, mut body: serde_json::Map<String, Value>) -> Result<Value> {
+        body.insert("revision".into(), self.revision.into());
+        match &self.service {
+            PaintService::Desktop(client) => client.post(
+                &format!("/api/projects/{}/paint/{operation}?receipt=1", self.id),
+                body,
+            ),
+            PaintService::Offline { data, .. } => {
+                let mut request = json!({"id":self.id});
+                request[operation] = Value::Object(body);
+                offline(data, &request)
+            }
+        }
     }
 
     pub fn preview(&self, slot: &str, side: u32) -> Result<Vec<u8>> {

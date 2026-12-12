@@ -104,7 +104,16 @@ fn project_parts_round_trip_and_legacy_extents() {
     assert_eq!(maps["size"], json!([256, 256]));
     assert_eq!(maps["revision"], opened["revision"]);
     assert_eq!(maps["files"].as_object().unwrap().len(), 8);
-    for name in ["color", "roughness", "metallic", "normal", "height", "emission", "alpha", "ao"] {
+    for name in [
+        "color",
+        "roughness",
+        "metallic",
+        "normal",
+        "height",
+        "emission",
+        "alpha",
+        "ao",
+    ] {
         let file = f.0.join(maps["files"][name].as_str().unwrap());
         assert_eq!(file, f.0.join("通道").join(format!("{name}.png")));
         assert!(fs::read(file).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
@@ -259,6 +268,7 @@ fn project_parts_round_trip_and_legacy_extents() {
         list(reopened["project"].as_str().unwrap())["parts"],
         edited["parts"]
     );
+    verify_paint_commands(&f, reopened["project"].as_str().unwrap());
     let src = f.0.join("parts.json");
     let mut legacy: Value = serde_json::from_slice(&fs::read(src).unwrap()).unwrap();
     legacy["format"] = json!("arachne-part-scene-v1");
@@ -271,4 +281,88 @@ fn project_parts_round_trip_and_legacy_extents() {
     let x = old["parts"][1]["localDimensions"][0].as_f64().unwrap();
     assert!((x - 0.064).abs() < 1e-8);
     assert!(f.0.join("start.zip").is_file());
+}
+
+fn verify_paint_commands(f: &Fixture, id: &str) {
+    let draft =
+        f.0.join("data/projects")
+            .join(id)
+            .join("project-draft.json");
+    let layer = |id: &Value| -> Value {
+        let document: Value = serde_json::from_slice(&fs::read(&draft).unwrap()).unwrap();
+        document["paint"]["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| &entry["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let first = f.ok(&["text", "set", "--project", id, "--text", "标识"]);
+    let center = layer(&first["layerId"]);
+    assert_eq!(center["text"]["content"], "标识");
+    assert_eq!(center["x"], 0.5);
+    assert_eq!(center["y"], 0.5);
+    fs::write(
+        f.0.join("style.json"),
+        r##"{"text":"旧标题","size":96,"color":"#ee8833"}"##,
+    )
+    .unwrap();
+    let second = f.ok(&[
+        "text",
+        "set",
+        "--project",
+        id,
+        "--text-json",
+        "style.json",
+        "--text",
+        "新标题",
+        "--x",
+        "0.25",
+        "--y",
+        "0.75",
+    ]);
+    let update = [
+        "text",
+        "set",
+        "--project",
+        id,
+        "--layer-id",
+        second["layerId"].as_str().unwrap(),
+        "--text",
+        "新型号",
+    ];
+    let changed = f.ok(&update);
+    assert_eq!(changed["layerId"], second["layerId"]);
+    assert_eq!(f.ok(&update), changed);
+    let edited = layer(&changed["layerId"]);
+    assert_eq!(edited["text"]["content"], "新型号");
+    assert_eq!(edited["text"]["color"], "#ee8833");
+    assert_eq!(edited["text"]["fontSize"], 96);
+    assert_eq!(
+        (edited["x"].as_f64(), edited["y"].as_f64()),
+        (Some(0.25), Some(0.75))
+    );
+    let fill = [
+        "material",
+        "fill",
+        "--project",
+        id,
+        "--slot",
+        "Default",
+        "--layer",
+        "主漆",
+        "--roughness",
+        "0.7",
+    ];
+    let a = f.ok(&fill);
+    let b = f.ok(&fill);
+    assert_ne!(a["createdLayer"], b["createdLayer"]);
+    assert_eq!(layer(&b["createdLayer"])["values"], b["values"]);
+    let rejected = f.cli(&[&fill[..], &["--if-revision", "0"]].concat());
+    assert_eq!(rejected.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&rejected.stderr).unwrap()["details"]["currentRevision"],
+        b["revision"]
+    );
 }

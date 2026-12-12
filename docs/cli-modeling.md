@@ -95,6 +95,18 @@ arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 cargo build --locked --release -p arachne_paint -p arachne-cli --bin arachne-paint-tools --bin arachne
 cargo test --locked --release -p arachne-cli --test registered_parts -- --ignored
 ```
+### 添加与修改文字
+
+新文字默认居中。用 `--x` 和 `--y` 指定位置，两者都在 0 到 1 之间。要更新已有文字，把第一次返回的 `layerId` 传给 `--layer-id`。只修改文字内容会保留位置与样式。
+
+```sh
+arachne text set --project ID --text 'M-01' --json
+arachne text set --project ID --text '设备编号' --x 0.25 --y 0.75 --text-json style.json --json
+arachne text set --project ID --layer-id LAYER_ID --text 'M-02' --if-revision N
+```
+
+`style.json` 可只填写需要的字段，例如 `{"fontSize":96,"color":"#ee8833"}`。文字字段为 `content`，同时传入 `--text` 时以命令行内容为准。
+
 ## 编辑工程中的网格
 
 从工作台打开 GLB 涂装工程后，`arachne mesh` 与网页使用相同的网格操作和修订检查。离线使用时加 `--data-dir` 指向工程数据目录。下例对节点 0、第一个几何图元的第一个三角形所属的整个面挤出 10 mm。请使用当前工程的实际修订。

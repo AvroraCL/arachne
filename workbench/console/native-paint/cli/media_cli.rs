@@ -53,12 +53,18 @@ pub struct TextSet {
     /// 文字内容（与 --text-json 二选一，或与 --text-json 配合覆盖文本）
     #[arg(long)]
     text: Option<String>,
-    /// 完整文字样式 JSON 文件（包含 text、font、size、color 等）
+    /// 文字样式 JSON 文件（content、font、fontSize、color 等），更新时只改指定字段
     #[arg(long)]
     text_json: Option<PathBuf>,
-    /// 放置位置与变换 JSON 文件
-    #[arg(long)]
+    /// 新建时的放置参数 JSON 文件，默认居中
+    #[arg(long, conflicts_with = "layer_id")]
     placement_json: Option<PathBuf>,
+    /// 新建文字的横向位置（0 到 1），与 --y 一起使用
+    #[arg(long, requires = "y", conflicts_with_all = ["placement_json", "layer_id"])]
+    x: Option<f64>,
+    /// 新建文字的纵向位置（0 到 1）
+    #[arg(long, requires = "x")]
+    y: Option<f64>,
     /// 更新已有文字图层时指定图层 ID
     #[arg(long)]
     layer_id: Option<String>,
@@ -78,7 +84,11 @@ fn read_json_object(path: &Path, label: &str) -> Result<Value> {
     Ok(value)
 }
 
-pub fn run_asset(project: Option<&str>, configured: Option<PathBuf>, command: Asset) -> Result<Value> {
+pub fn run_asset(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+    command: Asset,
+) -> Result<Value> {
     let Asset::Import(args) = command;
     if args
         .file
@@ -120,7 +130,10 @@ pub fn run_asset(project: Option<&str>, configured: Option<PathBuf>, command: As
     body.insert("name".into(), json!(name));
     body.insert("data".into(), json!(STANDARD.encode(bytes)));
     if let Some(path) = &args.placement_json {
-        body.insert("placement".into(), read_json_object(path, "placement-json")?);
+        body.insert(
+            "placement".into(),
+            read_json_object(path, "placement-json")?,
+        );
     }
     if let Some(node_id) = args.node_id {
         body.insert("nodeId".into(), json!(node_id));
@@ -136,29 +149,45 @@ pub fn run_asset(project: Option<&str>, configured: Option<PathBuf>, command: As
     }))
 }
 
-pub fn run_text(project: Option<&str>, configured: Option<PathBuf>, command: Text) -> Result<Value> {
+pub fn run_text(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+    command: Text,
+) -> Result<Value> {
     let Text::Set(args) = command;
     if args.text.is_none() && args.text_json.is_none() {
         return Err(Error::new("usage", "请提供 --text 或 --text-json").into());
     }
-    let (doc, data) = registered_scene::snapshot(project, configured)?;
-    let id = doc["id"].as_str().ok_or("缺少工程 ID")?;
-    let revision = args
-        .if_revision
-        .or(doc["revision"].as_u64())
-        .ok_or("缺少工程修订")?;
     let mut text_obj = match &args.text_json {
         Some(path) => read_json_object(path, "text-json")?,
         None => json!({}),
     };
+    // The old CLI help used text/size. Keep existing style files usable.
+    let style = text_obj.as_object_mut().unwrap();
+    for (alias, field) in [("text", "content"), ("size", "fontSize")] {
+        if let Some(value) = style.remove(alias) {
+            style.entry(field).or_insert(value);
+        }
+    }
     if let Some(content) = args.text {
-        text_obj["text"] = json!(content);
+        style.insert("content".into(), Value::String(content));
+    }
+    if args.layer_id.is_none() && !style.contains_key("content") {
+        return Err(Error::new("usage", "新建文字层需要 --text 或样式中的 content").into());
     }
     let mut body = Map::new();
-    body.insert("revision".into(), json!(revision));
     body.insert("text".into(), text_obj);
     if let Some(path) = &args.placement_json {
-        body.insert("placement".into(), read_json_object(path, "placement-json")?);
+        body.insert(
+            "placement".into(),
+            read_json_object(path, "placement-json")?,
+        );
+    } else if args.layer_id.is_none() {
+        let (x, y) = (args.x.unwrap_or(0.5), args.y.unwrap_or(0.5));
+        if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            return Err(Error::new("usage", "文字位置须在 0 到 1 之间").into());
+        }
+        body.insert("placement".into(), json!({"x":x,"y":y}));
     }
     if let Some(layer_id) = args.layer_id {
         body.insert("layerId".into(), json!(layer_id));
@@ -166,11 +195,13 @@ pub fn run_text(project: Option<&str>, configured: Option<PathBuf>, command: Tex
     if let Some(document_id) = args.document_id {
         body.insert("documentId".into(), json!(document_id));
     }
-    let result = registered_scene::save_text(id, &data, Value::Object(body))?;
+    let session = registered_scene::PaintSession::open(project, configured, args.if_revision)?;
+    body.insert("patchStyle".into(), Value::Bool(true));
+    let result = session.submit("text", body)?;
     Ok(json!({
-        "project": id,
-        "revision": result["document"]["revision"].as_u64().or(result["revision"].as_u64()),
-        "layerId": result["layerId"].as_str().or(result["layer"]["id"].as_str()),
+        "project": session.id,
+        "revision": result["revision"].as_u64().or(result["document"]["revision"].as_u64()).ok_or("缺少工程修订")?,
+        "layerId": result["layerId"].as_str().ok_or("缺少文字层 ID")?,
         "textSaved": true
     }))
 }

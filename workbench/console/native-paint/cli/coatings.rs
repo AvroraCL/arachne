@@ -53,16 +53,6 @@ fn preview_channels() -> clap::builder::PossibleValuesParser {
     )
 }
 
-fn layers<'a>(doc: &'a Value, slot: &str) -> &'a [Value] {
-    let p = &doc["paint"];
-    let stack = if doc["source"]["material"] == slot {
-        p
-    } else {
-        &p["textureSets"][slot]
-    };
-    stack["layers"].as_array().map(Vec::as_slice).unwrap_or(&[])
-}
-
 pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<Value> {
     if args.layer.trim().is_empty() || args.slot.trim().is_empty() {
         return Err("请输入槽名和图层名".into());
@@ -78,12 +68,6 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
     {
         return Err("粗糙度与金属度须在 0 到 1 之间".into());
     }
-    let (before, data) = registered_scene::snapshot(project, data)?;
-    let id = before["id"].as_str().ok_or("缺少工程 ID")?;
-    let revision = args
-        .if_revision
-        .or(before["revision"].as_u64())
-        .ok_or("缺少工程修订")?;
     let mut patch = json!({"name":args.layer,
         "channels":{"color":args.color.is_some(),"metallic":args.metallic.is_some(),"roughness":args.roughness.is_some()},
         "values":{"color":args.color.as_deref().unwrap_or("#ffffff"),"metallic":args.metallic.unwrap_or(0.),"roughness":args.roughness.unwrap_or(0.5)}});
@@ -95,23 +79,19 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
         patch["maskEffects"] = json!([{"kind":"edgeWear","edge":"convex","angle":20,"width":width,"softness":0.65,"blend":"multiply","opacity":1,"enabled":true}]);
     }
     let edit = json!({"op":"add","kind":"fill","patch":patch});
-    let after = registered_scene::paint_command(
-        id,
-        &data,
-        json!({"revision":revision,"operations":[{"op":"textureSet","name":args.slot,"edit":edit}]}),
-    )?;
-    let layer = layers(&after, &args.slot)
-        .iter()
-        .rev()
-        .find(|l| {
-            l["name"] == args.layer
-                && !layers(&before, &args.slot)
-                    .iter()
-                    .any(|old| old["id"] == l["id"])
-        })
-        .ok_or("无法识别新建图层")?;
+    let session = registered_scene::PaintSession::open(project, data, args.if_revision)?;
+    let mut body = serde_json::Map::new();
+    body.insert(
+        "operations".into(),
+        json!([{"op":"textureSet","name":args.slot,"edit":edit}]),
+    );
+    let after = session.submit("commands", body)?;
+    let layer = &after["createdLayers"][0];
+    if !layer["id"].is_string() {
+        return Err("工作台未返回新建图层，请检查工程并更新工作台".into());
+    }
     Ok(
-        json!({"project":id,"revision":after["revision"],"slot":args.slot,"createdLayer":layer["id"],"name":layer["name"],"values":layer["values"],"channels":layer["channels"],"maskEffects":layer["maskEffects"]}),
+        json!({"project":session.id,"revision":after["revision"],"slot":args.slot,"createdLayer":layer["id"],"name":layer["name"],"values":layer["values"],"channels":layer["channels"],"maskEffects":layer["maskEffects"]}),
     )
 }
 

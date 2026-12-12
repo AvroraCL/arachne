@@ -156,7 +156,7 @@ export async function prepareTextureSetMaps(doc,request,registered){
     throw error;
   }
 }
-function applyTextureSet(doc,operation,compact,seeds,registered){
+function applyTextureSet(doc,operation,compact,seeds,registered,created){
   const {name,edit}=operation;
   const primary=processTextureSets({action:'edit',primary:doc.source.material,command:{keys:patchKeys(operation),name,
     editOp:edit?.op,kind:edit?.kind,patchKeys:patchKeys(edit?.patch),target:edit?.target,uv:edit?.stroke?.uv}});
@@ -166,7 +166,7 @@ function applyTextureSet(doc,operation,compact,seeds,registered){
       const layer=target.paint.layers.find(layer=>layer.id===edit.id);
       operation={...edit,patch:{...edit.patch,values:{...layer?.values,...edit.patch.values}}};
     }
-    applyOperations(target,[operation],undefined,{compact});
+    applyOperations(target,[operation],undefined,{compact,created});
   }
   if(primary){applySlotEdit(doc);return;}
   const glb=doc.source.format==='glb',slot=registered?.textureSlots[name];
@@ -264,12 +264,12 @@ function editLayoutBindings(doc,edit){
     if(change.material===doc.source.material)edit(change.layers);
   }
 }
-function applyOperations(next,operations,registered,{compact=false,textureSeeds}={}){
+function applyOperations(next,operations,registered,{compact=false,textureSeeds,created}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
   const p=next.paint,reproject=[];
   for(const o of operations){
     const {op,id,patch}=o;
-    if(op==='textureSet'){applyTextureSet(next,o,compact,textureSeeds,registered);continue;}
+    if(op==='textureSet'){applyTextureSet(next,o,compact,textureSeeds,registered,created);continue;}
     if(op==='sourceMaterial'){
       if(Object.hasOwn(p.textureSets??{},o.name)&&(!patch||['color','metallic','roughness','mark'].some(k=>Object.hasOwn(patch,k))))
         throw Error('此材质已使用纹理集，请在材质图层的纹理集中编辑');
@@ -302,6 +302,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       },patch);
       for(const index of edit.plan.selected??[])p.layers[index].parentId=newId;
       p.layers.splice(edit.plan.index,0,edit.fields);
+      created?.push(edit.fields);
       continue;
     }
     if(op==='arrange'){
@@ -397,6 +398,23 @@ export function applyPlacedMaterial(doc,materialId,placement){
   applyOperations(doc,[libraryFill(doc.paint,materialId,{placement})]);
   return doc.paint.layers.find(layer=>!existing.has(layer.id)).id;
 }
+// CLI receipts identify the actual inserted layers, including duplicate names and seeded slots.
+export async function runPaintCommands(doc,body,{receipt=false,deferred=false}={}){
+  const glb=doc.source.format==='glb';
+  const usesScene=body.revision===doc.revision&&Array.isArray(body.operations)&&body.operations.length<=128&&body.operations.some(command=>
+    command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
+      command?.op==='textureSet'&&command.name!==doc.source.material));
+  const registered=usesScene?await renderSceneObjects(doc):undefined;
+  const seeds=usesScene?await prepareTextureSetMaps(doc,body,registered):undefined;
+  const created=receipt?[]:undefined;
+  try{
+    const saved=editPaint(usesScene?read(doc.id):doc,body,registered,seeds,{deferred:deferred&&!receipt,created});
+    return receipt?{revision:saved.revision,createdLayers:created}:saved;
+  }finally{
+    if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});
+  }
+}
+
 export function editPaint(doc,{revision,operations,strokeRequestId},registered,textureSeeds,options={}){
   let receipt;
   if(strokeRequestId!==undefined){
@@ -411,7 +429,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
   }
   if(doc.revision!==revision)throw revisionError(doc);
   return commitCurrent(doc,revision,next=>{
-    const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds});
+    const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds,created:options.created});
     if(textureSeeds){
       const files=Array.from(textureSeeds.slots.values(),({directory,paint})=>
         [directory,Object.keys(paint.assets)]);
@@ -993,15 +1011,15 @@ export async function previewImageText(doc,request,{signal,materialInput}={}){
   },{signal});
 }
 
-export async function savePaintText(doc,{revision,text,placement,layerId,documentId}){
+export async function savePaintText(doc,{revision,text,placement,layerId,documentId,patchStyle}){
   if(doc.revision!==revision)throw revisionError(doc);
-  const style=checkedText(text,textFontRegistry(doc));
   const inImage=documentId!==undefined,documents=doc.paint.imageDocuments??{};
   if(inImage&&(typeof documentId!=='string'||!Object.hasOwn(documents,documentId)))throw Error('图像文档不存在');
   const layers=inImage?documents[documentId].layers:doc.paint.layers,assetField=inImage?'asset':'image';
   const target=layerId===undefined?null:layers.find(item=>item.id===layerId&&item.text);
   if(layerId!==undefined&&!target)throw Error('请选择可编辑的文字层');
   requireUnlocked(layers,target);
+  const style=checkedText(patchStyle===true?{...(target?.text??textDefaults),...text}:text,textFontRegistry(doc));
   const place=placement===undefined?null:fields(placement,inImage?['x','y','index','parentId','anchor']:['x','y','parentId']);
   if((target&&place)||(!target&&(!place||!unit(place.x)||!unit(place.y)||place.anchor!==undefined&&place.anchor!=='start')))throw Error('文字放置位置无效');
   const unchanged=target&&isDeepStrictEqual(target.text,style);
