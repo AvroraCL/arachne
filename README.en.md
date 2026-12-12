@@ -13,7 +13,7 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#run-from-source)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[简体中文](README.md) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Batch previews](#batch-material-previews) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
+[简体中文](README.md) · [Downloads](#desktop-downloads) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Batch previews](#batch-material-previews) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
 
 </div>
 
@@ -99,9 +99,13 @@ The shell and arms started as original SVG profiles. Toggle the three finish lay
 
 ---
 
-## Run from source
+## Desktop downloads
+
+**Windows x64 0.1.0** · [Installer](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-windows-x64-setup.exe) · [Portable ZIP](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-windows-x64.zip). Both builds are unsigned. For the portable version, extract the entire ZIP and open `Arachne.exe`.
 
 [Download Mac 0.1.0](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-macos-arm64.zip) (Apple Silicon, macOS 14 or later). This build is ad hoc signed and has not been notarized by Apple.
+
+## Run from source
 
 The current source version is **0.1.0**. The browser workbench connects to a local service. Desktop builds target Apple Silicon Macs and Windows x64. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 

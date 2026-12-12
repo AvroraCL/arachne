@@ -13,7 +13,7 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#从源码启动)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[English](README.en.md) · [使用手册](WORKBENCH.zh-CN.md) · [核心能力](#一件作品从造型到交付) · [可编辑作品](#打开作品看看) · [批量预览](#批量预览材质) · [从源码启动](#从源码启动) · [研究与实验](#设计执行环境)
+[English](README.en.md) · [下载](#下载桌面版) · [使用手册](WORKBENCH.zh-CN.md) · [核心能力](#一件作品从造型到交付) · [可编辑作品](#打开作品看看) · [批量预览](#批量预览材质) · [从源码启动](#从源码启动) · [研究与实验](#设计执行环境)
 
 </div>
 
@@ -99,9 +99,13 @@ arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --lay
 
 ---
 
-## 从源码启动
+## 下载桌面版
+
+**Windows x64 0.1.0** · [安装版](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-windows-x64-setup.exe) · [便携版 ZIP](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-windows-x64.zip)。两种版本均未签名。使用便携版时，请完整解压后双击 `Arachne.exe`。
 
 [下载 Mac 版 0.1.0](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-macos-arm64.zip)（Apple Silicon，macOS 14 及以上）。本版采用本地签名，未经 Apple 公证。
+
+## 从源码启动
 
 当前源码版本为 **0.1.0**。浏览器版连接本机服务，桌面版支持 Apple Silicon Mac 和 Windows x64。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
