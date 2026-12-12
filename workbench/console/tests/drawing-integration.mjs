@@ -1188,10 +1188,14 @@ print(json.dumps(samples))
 
   assert.equal(await page.evaluate(()=>window.arachneNativeHost.command('history')),true);
   const historyDialog=page.getByRole('dialog',{name:'历史记录',exact:true});
-  const historyEntry=historyDialog.getByRole('button',{name:'撤销 1 步：清除选区',exact:true});
+  const historyEntry=historyDialog.locator('button[aria-current="step"]');
   await historyEntry.waitFor();
-  assert.match(await historyEntry.textContent(),/多边形套索验收 · 多边形底稿/);
-  await historyDialog.getByRole('button',{name:'关闭历史记录',exact:true}).click();
+  assert.equal(await historyEntry.locator('span').textContent(),'清除选区');
+  assert.match(await historyEntry.locator('small').textContent(),/多边形套索验收 · 多边形底稿/);
+  assert.equal(await historyDialog.locator('button[data-direction=undo][data-steps="1"]').count(),1);
+  await page.keyboard.press('Escape');
+  await historyDialog.waitFor({state:'hidden'});
+  assert.equal((await api(projectRoute)).revision,polygonClear.revision);
   await page.setViewportSize({width:960,height:600});
   await brushTool.click();
   const railBounds=await editor.locator('.document-tools').boundingBox();

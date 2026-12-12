@@ -206,6 +206,30 @@ impl Photo {
         }
     }
 
+    fn write_in_space(
+        &self,
+        path: &Path,
+        source: &[u8],
+        working: &str,
+        alpha: bool,
+    ) -> Result<()> {
+        let target = profile_bytes(working)?;
+        let format = output_format(working);
+        let input = self.input_format();
+        let converter = if source == target && input == format {
+            None
+        } else {
+            Some(transform(&profile(source)?, input, &profile(target)?, format)?)
+        };
+        let color = match (format == PixelFormat::GRAY_8, alpha) {
+            (true, false) => ColorType::Grayscale,
+            (true, true) => ColorType::GrayscaleAlpha,
+            (false, false) => ColorType::Rgb,
+            (false, true) => ColorType::Rgba,
+        };
+        self.write(path, Some(target), color, converter.as_ref())
+    }
+
     fn write(
         &self,
         path: &Path,
@@ -371,27 +395,8 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<Document
         }
         photo.write(&entry.destination, None, ColorType::Rgba, None)?;
     } else {
-        let target = profile_bytes(color_space)?;
         let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
-        let format = output_format(color_space);
-        let input_format = photo.input_format();
-        let converter = if source == target && input_format == format {
-            None
-        } else {
-            Some(transform(
-                &profile(source)?,
-                input_format,
-                &profile(target)?,
-                format,
-            )?)
-        };
-        let color = match (format == PixelFormat::GRAY_8, device_color) {
-            (true, true) => ColorType::Grayscale,
-            (true, false) => ColorType::GrayscaleAlpha,
-            (false, true) => ColorType::Rgb,
-            (false, false) => ColorType::Rgba,
-        };
-        photo.write(&entry.destination, Some(target), color, converter.as_ref())?;
+        photo.write_in_space(&entry.destination, source, color_space, !device_color)?;
     }
     Ok(DocumentInfo {
         color_space: color_space.to_owned(),
@@ -399,7 +404,15 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<Document
     })
 }
 
-fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
+#[derive(Clone, Copy)]
+enum Placement {
+    // Standalone normalization keeps an embedded RGB/gray profile for later reuse.
+    PreserveSource,
+    // A newly placed document asset belongs to the requested composition space.
+    Project,
+}
+
+fn place_photo(mut photo: Photo, entry: &Entry, placement: Placement) -> Result<()> {
     let mut embedded = photo
         .tags
         .icc
@@ -420,20 +433,12 @@ fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
     let working = entry.working_space.as_deref().unwrap_or("srgb");
     if let Some(source) = &embedded {
         if device_color {
-            let target = profile_bytes(if working == "linear" { "srgb" } else { working })?;
-            let format = output_format(working);
-            let converter = transform(
-                &profile(source)?,
-                photo.input_format(),
-                &profile(target)?,
-                format,
-            )?;
-            let color = if format == PixelFormat::GRAY_8 {
-                ColorType::Grayscale
-            } else {
-                ColorType::Rgb
-            };
-            return photo.write(&entry.destination, Some(target), color, Some(&converter));
+            let space = if working == "linear" { "srgb" } else { working };
+            return photo.write_in_space(&entry.destination, source, space, false);
+        }
+        if matches!(placement, Placement::Project) && working != "linear" && entry.working_space.is_some() {
+            let alpha = matches!(photo.place_color, ColorType::Rgba | ColorType::GrayscaleAlpha);
+            return photo.write_in_space(&entry.destination, source, working, alpha);
         }
         if working != "linear" {
             let source = profile(source)?;
@@ -458,13 +463,13 @@ fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
     )
 }
 
-fn convert(entry: &Entry) -> Result<Option<DocumentInfo>> {
+fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> {
     let convert = || -> Result<Option<DocumentInfo>> {
         let photo = Photo::read(entry)?;
         let info = if let Some(working) = &entry.open_working_space {
             Some(open_photo(photo, entry, working)?)
         } else {
-            place_photo(photo, entry)?;
+            place_photo(photo, entry, placement)?;
             None
         };
         if fs::metadata(&entry.destination)?.len() > ASSET_LIMIT {
@@ -477,7 +482,7 @@ fn convert(entry: &Entry) -> Result<Option<DocumentInfo>> {
 
 pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
     let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
-    if let Some(info) = convert(&entry)? {
+    if let Some(info) = convert(&entry, Placement::PreserveSource)? {
         let output = entry
             .document_info
             .as_ref()
@@ -518,7 +523,7 @@ pub fn prepare_document_photo(
     if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
         return Err(UPLOAD_SIZE.into());
     }
-    let document = convert(&entry)?;
+    let document = convert(&entry, Placement::Project)?;
     let asset = stage_project_png(&entry.destination, config.parent().ok_or(UNREADABLE)?)?;
     let [left, top, width, height] = default_frame(f64::from(asset.width), f64::from(asset.height));
     let scale = width.max(height) / GRID;

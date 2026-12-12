@@ -3158,6 +3158,26 @@ with tempfile.TemporaryDirectory() as folder:
     with Image.open(dest) as placed:
         assert placed.info['icc_profile']==profile_bytes('display-p3')
         assert placed.tobytes()==cover.transpose(Image.Transpose.ROTATE_270).tobytes()
+    # Project placement bakes the composition profile. Data maps keep the authored samples.
+    import base64
+    payload=base64.b64encode(source.read_bytes())
+    oriented=cover.transpose(Image.Transpose.ROTATE_270)
+    for working in ('srgb','display-p3','gray-g22','linear'):
+        stage=root/working
+        stage.mkdir()
+        manifest=stage/'maps.json'
+        manifest.write_text(json.dumps([dict(name=source.name,source=str(stage/'raw'),
+            destination=str(stage/'photo.png'),workingSpace=working)]),encoding='utf8')
+        meta=json.loads(subprocess.check_output([sys.argv[-1],'prepare-document-photo',manifest,str(len(payload))],input=payload))[0]
+        with Image.open(stage/'prepared'/('paint-'+meta['id']+'.png')) as placed:
+            target=profile_bytes('display-p3' if working=='linear' else working)
+            assert placed.info['icc_profile']==target and placed.size==oriented.size
+            expected=oriented if working in ('display-p3','linear') else ImageCms.profileToProfile(
+                oriented.convert('RGB'),BytesIO(profile_bytes('display-p3')),BytesIO(target),
+                outputMode='L' if working=='gray-g22' else 'RGB',renderingIntent=1)
+            if expected is not oriented:
+                expected.putalpha(oriented.getchannel('A'))
+            assert placed.mode==expected.mode and placed.tobytes()==expected.tobytes(),working
     source=root/'lab.tif'
     lab=ImageCms.ImageCmsProfile(ImageCms.createProfile('LAB')).tobytes()
     Image.new('LAB',(3,2),(180,160,132)).save(source,icc_profile=lab)
