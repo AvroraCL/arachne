@@ -1,10 +1,8 @@
 //! Stable identities and report checks for current and historical model surfaces.
 
-use crate::file_hash::digest_hex;
 use crate::legacy_viewport_key;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 const INVALID: &str = "建模缓存的修订或 UV 指纹不一致";
@@ -20,30 +18,6 @@ const LEGACY_SCENE_VERSION: [&str; 7] = [
     "c718c5df706368310bc0d7695620d8401c2900a41736cccf9f034dcd42258427", // uv_raster.py
     "8f2b8f3b848138f1b014cbc451b5fab63d5534eb31f8ef6c0460ff264391c7a1", // view_select.py
 ];
-
-#[no_mangle]
-pub extern "C" fn model_geometry_cache_kind(
-    edited: bool,
-    texture_set: bool,
-    native: bool,
-    preserved: bool,
-    local_registration: bool,
-) -> u32 {
-    if edited || texture_set {
-        2
-    } else if !native || preserved {
-        0
-    } else if local_registration {
-        1
-    } else {
-        2
-    }
-}
-
-fn digest(record: impl serde::Serialize) -> Result<String, &'static str> {
-    let json = serde_json::to_vec(&record).map_err(|_| INVALID)?;
-    Ok(digest_hex(Sha256::digest(json)))
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,12 +42,12 @@ pub(super) fn model_key(bytes: &[u8]) -> Result<String, &'static str> {
     } else {
         &worker
     };
-    digest((
+    crate::model_surface_key::surface_key(
         request.material,
         request.files,
-        request.fingerprint,
+        request.fingerprint.as_deref(),
         version,
-    ))
+    ).map_err(|_| INVALID)
 }
 
 pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {

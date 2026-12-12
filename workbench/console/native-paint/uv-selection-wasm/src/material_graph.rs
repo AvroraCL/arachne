@@ -274,7 +274,7 @@ impl Request {
         let kinds = nodes
             .iter()
             .map(|node| {
-                Ok((
+                Ok::<_, &'static str>((
                     node["id"].as_str().ok_or(NODE)?,
                     node["type"].as_str().ok_or(NODE)?,
                 ))

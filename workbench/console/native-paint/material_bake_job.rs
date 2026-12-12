@@ -41,7 +41,10 @@ use std::sync::{Arc, Mutex};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Deserialize)]
+mod offline_preview;
+pub use offline_preview::preview_cached_material;
+
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Source {
     cache_run: PathBuf,

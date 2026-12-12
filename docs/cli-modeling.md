@@ -70,6 +70,8 @@ arachne project save --project ID --output revised.zip
 
 单张预览用 `--channel` 指定 `color`（默认）、`roughness`、`metallic`、`normal`、`height`、`emission`、`alpha` 或 `ao`。`--channel all` 只合成一次，将同一修订的八张 PNG 写入新目录，文件名为通道名加 `.png`。已有文件和目录不会被覆盖。`--json` 的 `files` 字段列出各通道路径。
 
+离线预览普通 GLB 材质槽时，Rust 会校验模型、缓存和贴图，直接复用已生成的几何数据。首次生成缓存、存在建模编辑记录或引用图像文档时，仍需工作台运行时。旧缓存可以继续使用，无需重新导入工程。
+
 ```sh
 arachne material fill --project ID --slot Shell --layer 主漆 --color '#364950' --roughness 0.78
 arachne material fill --project ID --slot Shell --layer 抛光棱边 --roughness 0.21 --edge-width 2

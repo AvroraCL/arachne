@@ -35,7 +35,7 @@ fn read_failure(file: &Path, error: io::Error) -> String {
 }
 
 impl LiveFiles {
-    fn check(&mut self, file: &Path, expected: &str) -> Result<(), String> {
+    pub(crate) fn check(&mut self, file: &Path, expected: &str) -> Result<(), String> {
         let stream = File::open(file).map_err(|error| read_failure(file, error))?;
         let stamp = file_stamp(&stream).map_err(|error| read_failure(file, error))?;
         if self

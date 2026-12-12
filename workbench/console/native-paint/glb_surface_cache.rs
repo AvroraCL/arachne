@@ -393,13 +393,7 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
         .filter_map(|(i, &material)| (material == selected).then_some(i as i32)).collect();
     let baseline = edited.then(|| baseline_flags(source)).transpose()?;
     let atlas = registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?;
-    let uv_shape = [ATLAS, ATLAS];
-    write_npz(&mapping.join("surface.npz"), [
-        ("owner", NumericArray::new(&atlas.owner, &uv_shape)),
-        ("xyz", NumericArray::new(atlas.xyz.as_flattened(), &[ATLAS, ATLAS, 3])),
-        ("collision", NumericArray::new(&atlas.collision, &uv_shape)),
-        ("protected", NumericArray::new(&atlas.protected, &uv_shape)),
-    ].into_iter().map(Ok))?;
+    crate::surface_levels::write(&mapping.join("surface.npz"), &atlas)?;
     write_json(&cache.join("geometry_report.json"), json!({
         "engine":"glb", "uv_unchanged":true, "uv_before_sha256":uv, "uv_after_sha256":uv,
         "materials":[{"name":source.material,"file":"surface"}], "view_names":settings.designs.keys().collect::<Vec<_>>(),

@@ -129,10 +129,11 @@ fn open_atlas(cache: &Path, material: &str, step: usize) -> Result<(MappingRepor
 }
 
 fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
-    let plane = [Some(ATLAS), Some(ATLAS)];
-    let owner = FaceIndices::read(map, "owner", &plane, step)?;
-    let mut protected: Vec<u8> = map.array("protected", &plane, step)?;
-    let mut collision: Vec<u8> = map.array("collision", &plane, step)?;
+    let ([owner, _, collision, protected], side, step) = crate::surface_levels::select(map, step);
+    let plane = [Some(side), Some(side)];
+    let owner = FaceIndices::read(map, owner, &plane, step)?;
+    let mut protected: Vec<u8> = map.array(protected, &plane, step)?;
+    let mut collision: Vec<u8> = map.array(collision, &plane, step)?;
     let allowed: Vec<u8> = owner
         .iter()
         .zip(protected.iter_mut().zip(&mut collision))
@@ -147,10 +148,11 @@ fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
 }
 
 fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
-    let xyz = [Some(ATLAS), Some(ATLAS), Some(3)];
-    match map.array_format("xyz")? {
-        (b'f', 4, _) => Ok(Positions::Narrow(map.array("xyz", &xyz, step)?)),
-        (b'f', 8, _) => Ok(Positions::Wide(map.array("xyz", &xyz, step)?)),
+    let ([_, name, _, _], side, step) = crate::surface_levels::select(map, step);
+    let xyz = [Some(side), Some(side), Some(3)];
+    match map.array_format(name)? {
+        (b'f', 4, _) => Ok(Positions::Narrow(map.array(name, &xyz, step)?)),
+        (b'f', 8, _) => Ok(Positions::Wide(map.array(name, &xyz, step)?)),
         _ => Err("原 UV 缓存的表面坐标格式无效".into()),
     }
 }

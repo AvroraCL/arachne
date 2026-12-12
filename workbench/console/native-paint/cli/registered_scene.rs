@@ -258,6 +258,14 @@ impl PaintSession {
         match &self.service {
             PaintService::Desktop(client) => client.post_preview(&self.id, &body),
             PaintService::Offline { data, .. } => {
+                let tools = tools_directory()?.join(format!(
+                    "arachne-paint-tools{}", std::env::consts::EXE_SUFFIX
+                ));
+                if let Some(bytes) = arachne_paint::preview_cached_material(
+                    &offline_snapshot(data, &self.id)?, data, &tools, slot, side, self.revision,
+                )? {
+                    return Ok(bytes);
+                }
                 pipe_bytes(offline_command(data)?, &json!({"id":self.id,"preview":body}))
             }
         }

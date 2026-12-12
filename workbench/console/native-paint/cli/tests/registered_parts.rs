@@ -214,6 +214,29 @@ fn project_parts_round_trip_and_legacy_extents() {
         fs::read(f.0.join("roughness.png")).unwrap(),
         fs::read(f.0.join("通道/roughness.png")).unwrap()
     );
+    // The first call creates the surface. Subsequent calls should use Rust
+    // without a JS worker and match every channel, including color and alpha.
+    let cached = Command::new(env!("CARGO_BIN_EXE_arachne"))
+        .args(preview("all", "缓存"))
+        .arg("--json")
+        .env("ARACHNE_NODE", f.0.join("missing-node"))
+        .env("ARACHNE_DATA_DIR", f.0.join("data"))
+        .current_dir(&f.0)
+        .output()
+        .unwrap();
+    assert!(
+        cached.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cached.stderr)
+    );
+    for (channel, _) in arachne_paint::baked_material_files() {
+        let name = format!("{channel}.png");
+        assert_eq!(
+            fs::read(f.0.join("缓存").join(&name)).unwrap(),
+            fs::read(f.0.join("通道").join(&name)).unwrap(),
+            "{channel}"
+        );
+    }
     let list = |id: &str| f.ok(&["part", "list", "--project", id]);
     let original = list(id);
     let without_worker = Command::new(env!("CARGO_BIN_EXE_arachne"))
