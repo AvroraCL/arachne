@@ -40,6 +40,21 @@ try{
   const doc=await api(paint+'/commands',{revision:project.revision,operations:[
     {op:'base',patch:{color:'#000000'}},{op:'add',kind:'fill',patch:{name:'面板漆',maskEnabled:true,maskBase:1,
       values:{color:'#ffffff',roughness:.6,metallic:0},channels:{color:true,roughness:false,metallic:false}}}]});
+  // Ordinary UV preview only needs ownership, not a persisted 4K atlas.
+  const geometryStatus=async()=>(await api(paint+'/model-state')).status;
+  assert.equal(await geometryStatus(),'idle');
+  for(const resolution of [256,512,256]){
+    const response=await fetch(origin+paint+'/live',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({revision:doc.revision,resolution,format:'pbr8',uvGuide:true})});
+    assert.equal(response.status,200);
+    const frame=Buffer.from(await response.arrayBuffer());
+    assert.equal(frame.length,resolution*resolution*15);
+    const inside=(resolution*(resolution/2)+resolution/4)*15;
+    assert.equal(frame[inside+5]&4,4);
+    assert.equal(frame[5]&4,0);
+    assert.deepEqual([...frame.subarray(inside,inside+3)],[255,255,255]);
+  }
+  assert.equal(await geometryStatus(),'idle');
   async function pick(uv){
     const response=await fetch(origin+paint+'/live',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({revision:doc.revision,pickUv:uv})});
@@ -47,6 +62,7 @@ try{
     return Array.from(new Uint8Array(await response.arrayBuffer()));
   }
   assert.deepEqual(await pick([.18,.5]),[0]);
+  assert.equal(await geometryStatus(),'ready');
   assert.deepEqual(await pick([0,0]),[3]);
   assert.deepEqual(await pick([.18,.5]),[0]);
   const layer=doc.paint.layers[0];

@@ -58,6 +58,20 @@ export function liveUvGuide({cacheRun,material,uvSha256,files},options={}){
     .then(({bytes})=>bytes);
 }
 
+// A checked GLB preview can sample the original triangles directly. The
+// compositor alone decides whether the stack needs a mesh or projection.
+export async function tryCoveragePreview(doc,input,signal){
+  if(!input||input.pickUv||![256,512].includes(input.liveResolution)||
+      doc.source.format!=='glb'||doc.source.preservedSurface||doc.modeling||
+      doc.paint.surfaceBindings||input.paint.uvTransfers?.length||input.paint.imageDocuments)return null;
+  try{
+    return await livePaint({...input,directCoverage:true},{signal});
+  }catch(error){
+    if(error.message==='ARACHNE_NEED_SURFACE')return null;
+    throw error;
+  }
+}
+
 export function livePaint(config,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
   const route=livePreviewRoute(config);

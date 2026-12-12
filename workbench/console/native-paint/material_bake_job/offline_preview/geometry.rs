@@ -1,21 +1,12 @@
 //! Resolve a registered GLB atlas, building missing native caches in isolation.
+use super::Inputs;
 use super::{LiveFiles, Result, Source};
 use crate::{
     glb_surface_cache::PreviewSurface, material_atlas::MaterialAtlas, model_cache_report,
     model_surface_key,
 };
-use indexmap::IndexMap;
-use serde::Deserialize;
 use serde_json::json;
 use std::{fs, path::Path};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Inputs {
-    // Order participates in the identity used by the browser.
-    files: IndexMap<String, String>,
-    uv_sha256: Option<String>,
-}
 
 fn verify_cache(path: &Path, expected: &str, verified: &mut LiveFiles) -> Result<()> {
     let members =
@@ -47,33 +38,6 @@ struct CacheBuild<'a> {
 }
 
 impl CacheBuild<'_> {
-    fn registration(&self) -> Result<Option<&str>> {
-        let Some(folder) = self.model.parent() else {
-            return Ok(None);
-        };
-        let Some(uv) = &self.inputs.uv_sha256 else {
-            return Ok(None);
-        };
-        if self
-            .model
-            .file_name()
-            .is_none_or(|name| name != "model.glb")
-            || !crate::registration_files::CORE_FILES.iter().all(|name| {
-                folder
-                    .join(name)
-                    .to_str()
-                    .is_some_and(|key| self.inputs.files.contains_key(key))
-            })
-        {
-            return Ok(None);
-        }
-        let metadata = fs::read(folder.join("metadata.json"))?;
-        if crate::registered_viewport::check(&metadata, self.expected)?.uv_before != uv {
-            return Err("GLB UV 指纹与登记记录不一致".into());
-        }
-        Ok(Some(uv))
-    }
-
     fn create(&self, destination: &Path, verified: &mut LiveFiles, uv: &str) -> Result<bool> {
         if !self.tools.is_file() {
             return Ok(false);
@@ -196,7 +160,7 @@ impl GeometrySession {
                 expected,
                 inputs,
             };
-            let Some(uv) = build.registration()? else {
+            let Some(uv) = inputs.checked_uv(model, expected)? else {
                 return Ok(Geometry::Workbench);
             };
             if path.try_exists()? {

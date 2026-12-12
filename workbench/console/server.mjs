@@ -9,7 +9,7 @@ import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mj
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {runPaintCommands,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
-import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
+import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {resolvePaintRenderSettings} from './render-options.mjs';
 import {renderSceneObjects,textureSetInventory} from './render-scene-objects.mjs';
@@ -561,17 +561,21 @@ const server=http.createServer(async(req,res)=>{
         res.on('close',disconnect);
         try{
           if(res.destroyed)return;
-          const prepare=input?.pickUv?prepareModelGeometry:preparePaintGeometry;
-          const geometry=await prepare(scoped,{signal:controller.signal});
-          if(res.destroyed||controller.signal.aborted)return;
-          if(!paintRevisionMatches(doc,version)){res.writeHead(204);res.end();return;}
-          const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};
           const resolution=textDraft?b.resolution:input.liveResolution;
           const gzip=resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'');
           let cache;
-          const pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
-            signal:controller.signal,materialInput:next=>({...livePaintInput(next,b),...geometryInput})
-          }):await livePaint({...input,...geometryInput},{signal:controller.signal,gzip,onCache:value=>{cache=value;}});
+          let pixels=await tryCoveragePreview(scoped,input,controller.signal);
+          if(pixels===null){
+            if(res.destroyed||controller.signal.aborted)return;
+            const prepare=input?.pickUv?prepareModelGeometry:preparePaintGeometry;
+            const geometry=await prepare(scoped,{signal:controller.signal});
+            if(res.destroyed||controller.signal.aborted)return;
+            if(!paintRevisionMatches(doc,version)){res.writeHead(204);res.end();return;}
+            const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};
+            pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
+              signal:controller.signal,materialInput:next=>({...livePaintInput(next,b),...geometryInput})
+            }):await livePaint({...input,...geometryInput},{signal:controller.signal,gzip,onCache:value=>{cache=value;}});
+          }
           if(res.destroyed)return;
           if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           const headers={'Content-Type':'application/octet-stream','Cache-Control':'no-store',

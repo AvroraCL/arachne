@@ -41,6 +41,7 @@ use std::sync::{Arc, Mutex};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+mod direct_coverage;
 mod offline_preview;
 pub use offline_preview::{preview_cached_material, OfflinePreviews};
 
@@ -936,7 +937,7 @@ impl Stack {
         surface_sources: &HashMap<String, SurfaceSource>,
         current_binding: &str,
         mut preview: Option<&mut PreviewResources>,
-        coverage: Option<MaterialAtlas>,
+        coverage: Option<Arc<MaterialAtlas>>,
     ) -> Result<ProjectionScene> {
         let triplanar_normals = self.projection_normals();
         let (detail, needs_mesh) = self.surface_requirements(current_binding, export_top_mask);
@@ -976,7 +977,7 @@ impl Stack {
             if detail != AtlasDetail::Coverage || atlas.side * step != crate::glb_surface_cache::ATLAS {
                 return Err("预览表面与材质采样不匹配".into());
             }
-            Arc::new(atlas)
+            atlas
         } else if let Some(resources) = preview {
             resources.atlas(&source, step, detail)?
         } else {
@@ -1758,7 +1759,7 @@ impl MaterialPreview {
 
 impl PreparedPreview {
     fn write(
-        self, resources: Option<&mut PreviewResources>, coverage: Option<MaterialAtlas>, output: impl Write,
+        self, resources: Option<&mut PreviewResources>, coverage: Option<Arc<MaterialAtlas>>, output: impl Write,
     ) -> Result<()> {
         let Self {
             mut stack, source, surface_sources, model_fingerprint, uv_guide, live_format, step, gutter,
@@ -1860,6 +1861,7 @@ pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()
 pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut resources = PreviewResources::new();
     let mut files = LiveFiles::default();
+    let mut direct = direct_coverage::LiveCoverage::default();
     let mut line = String::new();
     while input.read_line(&mut line)? != 0 {
         let job = PreviewJob::from_line(&line)?;
@@ -1871,10 +1873,14 @@ pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) ->
             }
         }
         let mut bytes = Vec::new();
-        let result = match serde_json::from_value::<MaterialPreview>(job.config) {
-            Ok(preview) if preview.live_resolution != 4096 => preview.write(Some(&mut resources), &mut bytes),
-            Ok(_) => Err("4K 材质预览需要独立的合成进程".into()),
-            Err(error) => Err(error.into()),
+        let result = if job.check_inputs && job.config["directCoverage"] == true {
+            direct.render(job.config, &mut resources, &mut bytes)
+        } else {
+            match serde_json::from_value::<MaterialPreview>(job.config) {
+                Ok(preview) if preview.live_resolution != 4096 => preview.write(Some(&mut resources), &mut bytes),
+                Ok(_) => Err("4K 材质预览需要独立的合成进程".into()),
+                Err(error) => Err(error.into()),
+            }
         };
         match result {
             Ok(()) => write_live_reply(&mut output, job.id, &bytes, false, false)?,

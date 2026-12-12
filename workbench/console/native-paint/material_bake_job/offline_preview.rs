@@ -21,7 +21,8 @@ struct Project<'a> {
 }
 
 mod geometry;
-use geometry::{Geometry, GeometrySession, Inputs};
+use super::direct_coverage::Registration as Inputs;
+use geometry::{Geometry, GeometrySession};
 
 fn compile(paint: &Value) -> Result<Value> {
     let layers = paint["layers"].as_array().ok_or("图层列表无效")?;
@@ -184,7 +185,7 @@ impl<'a> OfflinePreviews<'a> {
             secondary,
             preview_side,
         )? {
-            Geometry::Direct(atlas) => Some(atlas),
+            Geometry::Direct(atlas) => Some(std::sync::Arc::new(atlas)),
             Geometry::Cached => None,
             Geometry::Workbench => return Ok(None),
         };
