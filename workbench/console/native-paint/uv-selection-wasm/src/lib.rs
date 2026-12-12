@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 #[path = "../../adjustment_hue.rs"]
 mod adjustment_hue;
+mod mesh_shading;
 
 mod brush_library_preview;
 mod brush_binding;

@@ -5,6 +5,7 @@ import {createExrScanlines,prepareMoveKernel} from './image-move-kernel.mjs';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {applySurfaceMarks,applySourceFactors} from './viewport-materials.mjs';
 import {applyModelState} from './paint-model-state.mjs';
+import {createMeshShading} from './mesh-shading.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
@@ -234,7 +235,7 @@ export async function renderImage(input){
       scene.add(ground);
     }
     textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
-    engine.setScene(scene,camera);
+    createMeshShading().draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
     const sample=await sampleFrame(engine,gl,settings);
     if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);

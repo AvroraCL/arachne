@@ -1,0 +1,75 @@
+import {BufferAttribute} from 'three';
+import {shadeMeshCorners} from './uv-selection-geometry.mjs';
+
+function owner(mesh){
+  for(let node=mesh;node;node=node.parent){
+    const id=node.userData.modelingId??node.userData.modelingObject;
+    if(id!==undefined)return id;
+  }
+}
+
+// Only the render copy needs split corners. Keep indices and vertex IDs on
+// editable geometry intact for picking, UV painting and undo.
+function shadedGeometry(source,degrees){
+  const geometry=source.index?source.toNonIndexed():source.clone();
+  const normals=shadeMeshCorners(geometry.attributes.position,degrees);
+  geometry.setAttribute('normal',new BufferAttribute(normals,3));
+  geometry.deleteAttribute('tangent');
+  geometry.setDrawRange(source.drawRange.start,source.drawRange.count);
+  return geometry;
+}
+
+function dispose(entry){
+  entry.geometry.dispose();
+  for(const material of entry.copies.values())material.dispose();
+}
+
+// GLTFLoader enables derivative-based flat shading on primitives without
+// normals. Use our corner normals there too, without editing shared materials.
+function shadedMaterial(entry,material){
+  if(Array.isArray(material))return material.map(slot=>shadedMaterial(entry,slot));
+  if(!material.flatShading)return material;
+  let copy=entry.copies.get(material);
+  if(!copy){copy=material.clone();entry.copies.set(material,copy);}
+  else copy.copy(material);
+  copy.flatShading=false;
+  return copy;
+}
+
+export function createMeshShading(){
+  const cache=new Map();
+  function clear(){
+    for(const entry of cache.values())dispose(entry);
+    cache.clear();
+  }
+  function draw(root,settings,render){
+    if(!root||!settings){clear();return render();}
+    const saved=[],used=new Set();
+    try{
+      root.traverseVisible(mesh=>{
+        if(!mesh.isMesh||mesh.userData.meshPaintPreview||!mesh.geometry.attributes.position)return;
+        const id=owner(mesh);
+        if(id===undefined||!Object.hasOwn(settings,id))return;
+        const {mode,angle}=settings[id],degrees=mode==='flat'?-1:mode==='smooth'?180:angle;
+        const {geometry:source,material}=mesh,position=source.attributes.position;
+        const version=position.data?.version??position.version,indexVersion=source.index?.version;
+        let entry=cache.get(mesh);
+        if(!entry||entry.source!==source||entry.position!==position||entry.version!==version||
+          entry.indexVersion!==indexVersion||entry.degrees!==degrees){
+          if(entry)dispose(entry);
+          entry={source,position,version,indexVersion,degrees,geometry:shadedGeometry(source,degrees),copies:new Map()};
+          cache.set(mesh,entry);
+        }
+        used.add(mesh);
+        saved.push([mesh,source,material]);
+        mesh.geometry=entry.geometry;
+        mesh.material=shadedMaterial(entry,material);
+      });
+      for(const [mesh,entry] of cache)if(!used.has(mesh)){dispose(entry);cache.delete(mesh);}
+      return render();
+    }finally{
+      for(const [mesh,geometry,material] of saved){mesh.geometry=geometry;mesh.material=material;}
+    }
+  }
+  return {draw,clear};
+}

@@ -674,6 +674,17 @@ function boundedModelExtents(position,sphere,batch){
   return data.subarray(0,10);
 }
 
+export function shadeMeshCorners(position,degrees){
+  const size=position.count*3,data=coordinates(size+Math.ceil(size/2));
+  if(!position.normalized&&position.itemSize===3&&!position.isInterleavedBufferAttribute)data.set(position.array);
+  else for(let i=0;i<position.count;i++){
+    data[i*3]=position.getX(i);data[i*3+1]=position.getY(i);data[i*3+2]=position.getZ(i);
+  }
+  const output=coordinatePointer+size*8;
+  kernel.shade_mesh_corners(coordinatePointer,output,position.count,degrees);
+  return new Float32Array(kernel.memory.buffer,output,size).slice();
+}
+
 export function calculateModelGeometry(position,index,morphs,{relative,bounds,sphere,normal}){
   if(!bounds&&!normal)return {};
   // Read back large unedited meshes without growing the shared WASM arena to

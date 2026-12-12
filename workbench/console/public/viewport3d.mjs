@@ -4,6 +4,7 @@ import {createLiveView} from './paint-live-view.mjs';
 import {channelSpecs,activePaintChannels} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {applyModelState} from './paint-model-state.mjs';
+import {createMeshShading} from './mesh-shading.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
 import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
@@ -195,7 +196,12 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     }
     return true;
   }
+  const shading=createMeshShading();
   function renderObserved(scanScene=true){
+    if(!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe)))return renderShadedScene(scanScene);
+    return shading.draw(previewModel||model,doc?.paint?.objectShading,()=>renderShadedScene(scanScene));
+  }
+  function renderShadedScene(scanScene){
     if(!pathTracer?.enabled()){renderScene();drawOutline();return;}
     const root=previewModel||model,hidden=[];
     if(doc?.paint?.renderVisibility||manifest?.metadata?.render_visibility)root?.traverseVisible(object=>{
@@ -499,6 +505,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     }
   }
   function disposeModel() {
+    shading.clear();
     if (!model) return;
     wireDisplay.clear();wireDisplay.setSelection([]);wireTopology=null;
     objectOutline?.clear();outlineCount=0;setOutlineStatus();
@@ -714,14 +721,12 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
             materialUsers.get(name).push(node.name||object.name);
           }
         }
-        if (onModelingPick) {
-          if (object.isMesh && mapping?.meshes !== undefined) {
-            object.userData.modelingPrimitive = mapping.meshes+':'+(mapping.primitives??0);
-          }
-          if (mapping?.nodes !== undefined && mapping.meshes !== undefined) {
-            object.userData.modelingObject = mapping.nodes;
-            object.userData.modelingLabel = gltf.parser.json.nodes[mapping.nodes]?.name;
-          }
+        if (onModelingPick && object.isMesh && mapping?.meshes !== undefined) {
+          object.userData.modelingPrimitive = mapping.meshes+':'+(mapping.primitives??0);
+        }
+        if (mapping?.nodes !== undefined && mapping.meshes !== undefined) {
+          object.userData.modelingObject = mapping.nodes;
+          object.userData.modelingLabel = node?.name;
         }
         if (!object.isMesh) return;
         const guard=contactBounds.get(object);
@@ -795,6 +800,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
       paintMaterials();
     }else if(model&&manifest&&previewName)paintMaterials(previewName);
     if(JSON.stringify(previous.paint?.renderVisibility)!==JSON.stringify(next.paint?.renderVisibility))request();
+    if(JSON.stringify(previous.paint?.objectShading)!==JSON.stringify(next.paint?.objectShading))request();
     if(JSON.stringify(previous.paint?.renderLighting)!==JSON.stringify(next.paint?.renderLighting))environment?.setCustomLighting(next.paint?.renderLighting);
     if(model&&!previewModel&&JSON.stringify(previous.modeling)!==JSON.stringify(next.modeling)){
       applyModelState(model,doc.modeling);updateModelBounds();request();

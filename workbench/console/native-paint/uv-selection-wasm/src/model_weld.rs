@@ -32,6 +32,10 @@ pub unsafe extern "C" fn weld_model_positions(
             from_raw_parts_mut(representatives, count),
         )
     };
+    position_aliases(positions, representatives);
+}
+
+pub(crate) fn position_aliases(positions: &[Point], representatives: &mut [u32]) {
     let mut first = HashMap::new();
     for (vertex, (&point, representative)) in
         positions.iter().zip(representatives.iter_mut()).enumerate()

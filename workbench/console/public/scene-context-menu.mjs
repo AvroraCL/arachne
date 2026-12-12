@@ -1,6 +1,7 @@
 import {areaIcons,followMenuPointer} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {renamedObjects} from './scene-object-names.mjs';
+import {shadingMenu} from './object-shading.mjs';
 import {collectionObjectIds,normalizeSceneCollections} from './scene-collections.mjs';
 import {fitMenuAxis,menuFocusIndex,planSceneOutline} from './uv-selection-geometry.mjs';
 
@@ -72,12 +73,12 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     event.preventDefault();event.stopPropagation();close();const scene=project.scene;if(!scene||scene.dragging)return;
     const origin={id:project.document.id,revision:project.document.revision};
 
-    function item(label,icon,action,enabled=true,shortcut='',{keepOpen=false,requireIds=true}={}){
+    function item(label,icon,action,enabled=true,shortcut='',{keepOpen=false,requireIds=true,hint=''}={}){
       const button=el('button');button.type='button';button.setAttribute('role','menuitem');button.setAttribute('aria-label',label);
       if(shortcut)button.setAttribute('aria-keyshortcuts',shortcut);
       button.disabled=!enabled;
       const glyph=el('span','scene-menu-icon');glyph.innerHTML=workspaceIcons[icon]||areaIcons[icon]||'';
-      button.append(glyph,el('span','scene-menu-label',label),el('kbd','',shortcut));
+      button.append(glyph,el('span','scene-menu-label',label),el('kbd','',hint||shortcut));
       button.onclick=()=>{
         if(keepOpen){try{action();}catch(error){ctx.error(error);close();}}
         else run(action,requireIds);
@@ -190,6 +191,8 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     menu.append(el('div','scene-context-title',ids.length?'物体 · '+ids.length+' 已选':'场景集合'));
 
     if(ids.length){
+      for(const entry of shadingMenu(project,ids,origin))item(entry.label,entry.icon,entry.run,true,'',{hint:entry.shortcut});
+      menu.append(el('hr'));
       item(ids.length>1?'批量重命名…':'重命名…','text',rename,true,'F2',{keepOpen:true});
       item('聚焦选中物体','focus',()=>current().frameObjects(ids),true);
       menu.append(el('hr'));

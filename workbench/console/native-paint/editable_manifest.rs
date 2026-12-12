@@ -21,6 +21,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "textureSets",
     "sourceMaterials",
     "objectNames",
+    "objectShading",
     "sceneCollections",
     "sceneCursor",
     "renderCamera",

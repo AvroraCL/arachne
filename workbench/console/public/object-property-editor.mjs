@@ -1,6 +1,7 @@
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {axisField,formatTransformField} from './workspace-range.mjs';
+import {shadingModes} from './object-shading.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
@@ -136,6 +137,24 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
   info.append(el('summary','','物体'));const infoBody=el('div','render-settings-body');info.append(infoBody);
   const name=el('span','render-settings-readout');
   row(infoBody,'名称',name);
+  const shading=row(infoBody,'表面着色',el('select'));
+  shading.setAttribute('aria-label','表面着色');
+  shading.add(new Option('原始法线','original'));
+  for(const [mode,label] of shadingModes)if(mode!=='original')shading.add(new Option(label,mode));
+  const angle=row(infoBody,'平滑角度 (°)',el('input'));
+  Object.assign(angle,{type:'number',min:'0',max:'180',step:'any',value:'30'});
+  angle.setAttribute('aria-label','自动平滑角度');
+  enhanceSelectMenu(shading);
+  async function saveShading(){
+    const target=getTarget(),origin=project.origin();
+    if(!target||target.projectId!==origin?.id||target.binding!==project.scene?.binding||pending)return;
+    pending=true;
+    try{
+      await project.commands([{op:'shadeObjects',objects:[target.id],mode:shading.value,angle:angle.valueAsNumber}],origin);
+    }catch(failure){error(failure);}finally{pending=false;refresh();}
+  }
+  shading.addEventListener('change',saveShading);
+  angle.addEventListener('change',saveShading);
   function vectorGroup(parent,title){
     const group=el('fieldset','property-vector');
     group.dataset.search=title+' X Y Z';
@@ -221,6 +240,12 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
     if(targetChanged){targetKey=key;reset();message.textContent='';}
     const current=lastStatus?.info||null;name.textContent=current?.label||'—';
     const disabled=!current||pending||scene?.dragging||scene?.mode!=='object';
+    const spec=project.document?.paint.objectShading?.[target?.id];
+    shading.value=spec?.mode??'original';shading.disabled=!!disabled;syncSelectMenu(shading);
+    angle.closest('label').hidden=spec?.mode!=='auto';angle.disabled=!!disabled;
+    if(targetChanged||document.activeElement!==angle&&!angle.closest('.workspace-range-field[data-dragging]')){
+      angle.value=String(spec?.angle??30);angle.dispatchEvent(new Event('range-ui'));
+    }
     for(const [index,input] of positionFields.entries()){
       formatTransformField(input,'translate',lengthUnit());
       if(document.activeElement!==input&&!input.closest('.workspace-range-field[data-dragging]')){

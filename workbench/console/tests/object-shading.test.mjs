@@ -1,0 +1,58 @@
+import test from 'node:test';
+import {restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
+import assert from 'node:assert/strict';
+import {Mesh,MeshStandardMaterial,Group,BoxGeometry,Float32BufferAttribute} from 'three';
+import {createMeshShading} from '../public/mesh-shading.mjs';
+import {changeObjectShading,validateObjectShading,shadingMenu} from '../public/object-shading.mjs';
+import {shadeMeshCorners} from '../public/uv-selection-geometry.mjs';
+
+test('smooth joins UV seams with angle weighting, flat and auto preserve hard corners',()=>{
+  const box=new BoxGeometry().toNonIndexed(),{position,normal}=box.attributes;
+  for(const degrees of [-1,30,89])assert.deepEqual(shadeMeshCorners(position,degrees).map(x=>x||0),normal.array.map(x=>x||0));
+  for(const degrees of [90,180]){
+    const normals=shadeMeshCorners(position,degrees);
+    normals.forEach((x,i)=>assert.ok(Math.abs(x-Math.sign(position.array[i])/Math.sqrt(3))<1e-6));
+  }
+});
+
+test('auto smooth follows the edge angle but ignores point contacts and degenerate triangles',()=>{
+  const pos=new Float32BufferAttribute([0,0,0,1,0,0,0,1,0, 1,0,0,0,0,0,0,-1,1, 0,0,0,-1,0,0,0,0,1, 0,0,0,0,0,0,0,0,0],3);
+  assert.equal(shadeMeshCorners(pos,44)[1],0);
+  const n=shadeMeshCorners(pos,46);
+  assert.ok(Math.abs(n[1]-Math.sin(Math.PI/8))<1e-6);
+  assert.equal(n[19],1);
+  assert.ok(n.every(Number.isFinite));
+});
+
+test('render cache isolates instances, preserves indexed editing data and refreshes on edit',()=>{
+  const group=new Group(),source=new BoxGeometry(),mat=new MeshStandardMaterial({flatShading:true});
+  const a=new Mesh(source,mat),b=new Mesh(source,mat);
+  a.userData={modelingObject:0,modelingLabel:'A'};b.userData={modelingObject:1,modelingLabel:'A'};
+  group.add(a,b);
+  const cache=createMeshShading(),settings={0:{mode:'smooth'}};
+  const rendered=cache.draw(group,settings,()=>{
+    assert.equal(a.geometry.index,null);
+    assert.deepEqual(a.geometry.attributes.uv.array,source.toNonIndexed().attributes.uv.array);
+    assert.equal(b.geometry,source);assert.equal(b.material.flatShading,true);assert.equal(a.material.flatShading,false);
+    return a.geometry;
+  });
+  assert.equal(a.geometry,source);assert.equal(a.material,mat);
+  assert.equal(cache.draw(group,settings,()=>a.geometry),rendered);
+  source.attributes.position.needsUpdate=true;
+  assert.notEqual(cache.draw(group,settings,()=>a.geometry),rendered);
+  assert.throws(()=>cache.draw(group,settings,()=>{throw Error('fail');}));
+  assert.equal(a.geometry,source);
+  assert.equal(cache.draw(group,undefined,()=>a.geometry),source);
+});
+
+test('object commands apply to all selected sources, validate angles and support reset',()=>{
+  const paint={layers:[],assets:{}},project={document:{paint},commands:([op])=>changeObjectShading(paint,op)};
+  shadingMenu(project,[0,1],{}).find(item=>item.label==='自动平滑渲染').run();
+  assert.deepEqual(paint.objectShading,{0:{mode:'auto',angle:30},1:{mode:'auto',angle:30}});
+  validateObjectShading(paint.objectShading);
+  assert.deepEqual(restoreArchivedPaint(paint).objectShading,paint.objectShading);
+  assert.throws(()=>changeObjectShading(paint,{mode:'auto',objects:[0],angle:181}));
+  assert.throws(()=>validateObjectShading({0:{mode:'bad'}}));
+  changeObjectShading(paint,{mode:'original',objects:[0,1]});
+  assert.equal(paint.objectShading,undefined);
+});

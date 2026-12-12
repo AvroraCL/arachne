@@ -1,4 +1,5 @@
 import {createSourceMaterialFields} from './object-property-editor.mjs';
+import {shadingMenu} from './object-shading.mjs';
 import {axisField,formatTransformField} from './workspace-range.mjs';
 import {enableResourceGridKeys,enableResourceSearchKeys,revealSelectedResource,resourcePreview} from './paint-library-preview.mjs';
 import {filterSearch,searchTerms} from './search-picker.mjs';
@@ -1310,6 +1311,7 @@ export function registerAreaEditors(registry,bridge){
       if(mode==='object'){
         if(modeler.pick(event,true)){
           title=modelState.selectedIds.length>1?'已选 '+modelState.selectedIds.length+' 个物体':'物体';
+          if(modelState.selectedIds.length)items.push(...shadingMenu(project,modelState.selectedIds,project.origin()),null);
           items.push({label:'进入编辑模式',icon:'editMode',shortcut:'Tab',run:()=>setMode('edit')},
             {label:'聚焦所选物体',icon:'focus',run:()=>navigate('focus')},
             {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['mirror','array','difference']),null);

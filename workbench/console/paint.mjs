@@ -9,6 +9,7 @@ import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImag
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
+import {validateObjectShading,changeObjectShading} from './public/object-shading.mjs';
 import {validateSceneCollections,applySceneCollectionsCommand,excludedObjectNames,holdoutObjectNames} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
@@ -205,6 +206,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true}={}
     }
   }
   validateObjectNames(doc.paint.objectNames);
+  validateObjectShading(doc.paint.objectShading);
   validateSceneCollections(doc.paint.sceneCollections);
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark&&(!asset(doc,mark.image)||!asset(doc,mark.coverage)))throw Error('缺少投影标记素材');
   if(doc.paint.sourceMaterials!==undefined)checkSourceMaterials(doc.paint.sourceMaterials,doc.source?.material);
@@ -270,6 +272,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       if(Object.keys(records).length)p.sourceMaterials=records;else delete p.sourceMaterials;
       continue;
     }
+    if(op==='shadeObjects'){changeObjectShading(p,o);continue;}
     if(op==='renameObjects'){validateObjectNames(o.names);if(!o.names||!Object.keys(o.names).length)throw Error('请选择物体');p.objectNames={...p.objectNames,...o.names};continue;}
     if(op==='sceneCollections'){const updated=applySceneCollectionsCommand(p.sceneCollections,o);if(updated)p.sceneCollections=updated;else delete p.sceneCollections;continue;}
     if(isProjectRenderCommand(op)){
@@ -1048,7 +1051,7 @@ export async function restorePaint(archive,scratch){
   const {geometry}=manifest;
   const paint=restoreArchivedPaint(manifest.paint);
   // Also check the Web/WASM hand-off, including archives made before inventories.
-  for(const [key,label] of [['sceneCollections','集合'],['objectNames','物体名称'],['textureSets','纹理集'],
+  for(const [key,label] of [['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
       ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点']]){
     if(manifest.paint[key]!=null&&!isDeepStrictEqual(manifest.paint[key],paint[key]))
       throw Error('工程完整性检查失败：恢复后的'+label+'与工程包不一致');
@@ -1182,6 +1185,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
     assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;
+  if(doc.paint.objectShading)renderer.objectShading=doc.paint.objectShading;
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
   let render;
   try{
