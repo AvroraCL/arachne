@@ -74,7 +74,7 @@ fn permitted_name(name: &Value) -> Option<&str> {
         .filter(|name| !matches!(*name, "__proto__" | "constructor" | "prototype"))
 }
 
-fn edit(primary: &str, command: &Value) -> Result<Value> {
+pub(super) fn edit(primary: &str, command: &Value) -> Result<Value> {
     if !allowed(&command["keys"], &["op", "name", "edit"]) {
         return Err(ATTRIBUTES);
     }

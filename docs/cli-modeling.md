@@ -70,6 +70,8 @@ arachne project save --project ID --output revised.zip
 
 单张预览用 `--channel` 指定 `color`（默认）、`roughness`、`metallic`、`normal`、`height`、`emission`、`alpha` 或 `ao`。`--channel all` 只合成一次，将同一修订的八张 PNG 写入新目录，文件名为通道名加 `.png`。已有文件和目录不会被覆盖。`--json` 的 `files` 字段列出各通道路径。
 
+离线执行 `material fill` 时，已有 GLB 纹理集中的简单填充层可直接由 Rust 写入工作副本，支持矩形 UV 蒙版和凸边磨损。首次初始化副材质槽、图层组、投影或复杂笔触会自动调用工作台运行时。每次新建都可单独撤销。
+
 离线预览普通 GLB 材质槽时，Rust 会校验模型、缓存和贴图，直接复用已生成的几何数据。首次生成缓存、存在建模编辑记录或引用图像文档时，仍需工作台运行时。旧缓存可以继续使用，无需重新导入工程。
 
 ```sh
@@ -109,6 +111,8 @@ cargo run --locked --release -p arachne-cli --example project_bench -- \
 ```
 
 加上 `--baseline /path/to/old/arachne` 可交替测量两个版本。加上 `--slot Porcelain` 可同时测试指定材质槽的八通道预览。每项预热一次后，统计命令从启动到退出的中位耗时和第 95 百分位耗时，单位为毫秒。部件清单、历史记录、另存的工程包或预览图片不一致时会报错。比对时间不计入耗时。
+
+要测试新建填充层，可加上 `--slot Porcelain --fill`。请选择已有的纹理集，并留出一层空间。每轮都会检查图层回执、其他图层和蒙版，撤销后核对涂装数据。计时只覆盖新建命令。
 
 ### 导入 PNG 素材
 

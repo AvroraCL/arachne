@@ -14,7 +14,7 @@ mod preview;
 pub(super) use material::preset::plan as plan_smart_material;
 pub(super) use material::apply::process as apply_material_layers;
 
-pub(super) const LAYER_LIMIT: usize = 64;
+pub(super) use crate::material_stack::{identifier, LAYER_LIMIT};
 const INVALID_SELECTION: &str = "请选择有效的图像图层";
 const INVALID_TREE: &str = "图层组归属无效，最多嵌套 4 层";
 const INVALID_COPY: &str = "图层副本编号无效";
@@ -144,13 +144,6 @@ struct Request {
     tree_view: Option<presentation::Options>,
     #[serde(default)]
     selection: Value,
-}
-
-pub(super) fn identifier(id: &str) -> bool {
-    (1..=100).contains(&id.len())
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
 pub(super) fn material_topology(

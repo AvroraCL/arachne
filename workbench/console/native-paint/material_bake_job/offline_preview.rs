@@ -1,7 +1,7 @@
 //! Offline preview of a saved stack. A cache miss delegates geometry generation
 //! to the workbench. Never substitute an unverified or out-of-date atlas.
 use super::{LiveFiles, MaterialPreview, PreviewResources, Result, Source, SurfaceSource};
-use crate::{file_hash, model_cache_report, model_surface_key, preview_rules};
+use crate::{file_hash, material_rules, model_cache_report, model_surface_key};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Map, Value};
@@ -116,12 +116,9 @@ fn compile(paint: &Value) -> Result<Value> {
         }
         inputs.push(input);
     }
-    let mut assets = Map::new();
-    for (id, asset) in paint["assets"].as_object().ok_or("工程没有素材清单")? {
-        assets.insert(id.clone(),json!({"width":asset["width"],"height":asset["height"],"selection":asset["purpose"]=="selection"}));
-    }
+    let assets = material_rules::asset_metadata(paint)?;
     let input = json!({"graph":paint["materialGraph"],"base":paint["base"],"baseChannels":paint["baseChannels"],"layers":inputs,"fills":fills,"assets":assets});
-    let plan = preview_rules::compile(&serde_json::to_vec(&input)?);
+    let plan = material_rules::compile(&serde_json::to_vec(&input)?);
     if let Some(reason) = plan["error"].as_str() {
         return Err(reason.to_owned().into());
     }

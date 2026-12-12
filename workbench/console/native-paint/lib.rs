@@ -243,10 +243,14 @@ mod model_cache_report;
 mod model_surface_key;
 #[allow(dead_code)]
 #[path = "uv-selection-wasm/src"]
-mod preview_rules {
-    pub(crate) mod material_graph;
-    pub(crate) use material_graph::paint::process as compile;
+mod material_rules {
+    use crate::source_materials;
+    mod material_graph;
+    pub(crate) mod material_stack;
+    mod texture_sets;
+    pub(crate) use material_graph::paint::{asset_metadata, process as compile};
 }
+pub use material_rules::material_stack::fill::append_registered_fill;
 pub use material_bake_job::{preview_channel_png,bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview};
 mod material_eval;
 pub mod asset_png;

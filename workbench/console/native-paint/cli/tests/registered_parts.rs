@@ -422,6 +422,48 @@ fn verify_paint_commands(f: &Fixture, id: &str) {
             .unwrap()
             .clone()
     };
+    let fill = |color: &str| {
+        Command::new(env!("CARGO_BIN_EXE_arachne"))
+            .args([
+                "material",
+                "fill",
+                "--json",
+                "--project",
+                id,
+                "--slot",
+                "Default",
+                "--layer",
+                "离线主漆",
+                "--edge-width",
+                "1.2",
+                "--color",
+                color,
+            ])
+            .env("ARACHNE_NODE", f.0.join("missing-node"))
+            .env("ARACHNE_DATA_DIR", f.0.join("data"))
+            .current_dir(&f.0)
+            .output()
+            .unwrap()
+    };
+    let added = fill("#175de0");
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&added.stdout).unwrap();
+    let edited = layer(&receipt["createdLayer"]);
+    assert_eq!(edited["maskEffects"][0]["width"], 1.2);
+    assert_eq!(edited["values"]["color"], "#175de0");
+    assert_eq!(edited["channels"]["roughness"], false);
+    let before = fs::read(&draft).unwrap();
+    let invalid = fill("175de0");
+    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&invalid.stderr).unwrap()["code"],
+        "worker_failed"
+    );
+    assert_eq!(fs::read(&draft).unwrap(), before);
     let first = f.ok(&["text", "set", "--project", id, "--text", "标识"]);
     let center = layer(&first["layerId"]);
     assert_eq!(center["text"]["content"], "标识");
@@ -504,7 +546,14 @@ fn verify_paint_commands(f: &Fixture, id: &str) {
         doc.paint.layers
     };
     let before = ordered_layers();
-    let import = ["asset", "import", "--project", id, "--file", "roughness.png"];
+    let import = [
+        "asset",
+        "import",
+        "--project",
+        id,
+        "--file",
+        "roughness.png",
+    ];
     let receipt = f.ok(&import);
     assert_eq!(receipt, f.ok(&import));
     assert_eq!(before.get(), ordered_layers().get());

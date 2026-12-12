@@ -42,6 +42,24 @@ struct Binding<'a> {
     document_maps: &'a Map<String, Value>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn asset_metadata(paint: &Value) -> Result<Map<String, Value>, &'static str> {
+    let assets = paint["assets"].as_object().ok_or("素材列表无效")?;
+    assets
+        .iter()
+        .map(|(id, asset)| {
+            if !asset.is_object() {
+                return Err("涂装素材登记无效");
+            }
+            let metadata = json!({
+                "width":asset["width"], "height":asset["height"],
+                "selection":asset["purpose"]=="selection"
+            });
+            Ok((id.clone(), metadata))
+        })
+        .collect()
+}
+
 fn active_channels(input: &Input) -> Vec<&'static str> {
     let nodes = input.graph["nodes"].as_array().into_iter().flatten();
     let links = input.graph["links"].as_array().into_iter().flatten();
@@ -58,7 +76,9 @@ fn active_channels(input: &Input) -> Vec<&'static str> {
                 || nodes
                     .clone()
                     .any(|node| node["type"] == "pbr" && node["params"].get(key).is_some())
-                || links.clone().any(|link| link["muted"] != true && link["to"]["port"] == key)
+                || links
+                    .clone()
+                    .any(|link| link["muted"] != true && link["to"]["port"] == key)
         })
         .collect()
 }

@@ -78,14 +78,8 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
         patch["maskEnabled"] = json!(true);
         patch["maskEffects"] = json!([{"kind":"edgeWear","edge":"convex","angle":20,"width":width,"softness":0.65,"blend":"multiply","opacity":1,"enabled":true}]);
     }
-    let edit = json!({"op":"add","kind":"fill","patch":patch});
     let session = registered_scene::PaintSession::open(project, data, args.if_revision)?;
-    let mut body = serde_json::Map::new();
-    body.insert(
-        "operations".into(),
-        json!([{"op":"textureSet","name":args.slot,"edit":edit}]),
-    );
-    let after = session.submit("commands", body)?;
+    let after = session.fill(&args.slot, patch)?;
     let layer = &after["createdLayers"][0];
     if !layer["id"].is_string() {
         return Err("工作台未返回新建图层，请检查工程并更新工作台".into());

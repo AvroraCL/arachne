@@ -1,6 +1,5 @@
 //! Validate persistent material layer properties and provide the matching control schema.
 use super::{
-    layer_batch::{identifier, material_topology, LAYER_LIMIT},
     material_graph::{color, paint_channel_type, valid_paint_channel},
     source_materials::check_projector,
 };
@@ -59,11 +58,52 @@ pub(super) fn material_edit_field(field: &str, is_group: bool) -> bool {
     FOLDER_FIELDS.contains(&field) || !is_group && EDITABLE_LAYER_FIELDS.contains(&field)
 }
 
+pub(super) const LAYER_LIMIT: usize = 64;
+
+pub(super) fn identifier(id: &str) -> bool {
+    (1..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+pub(super) fn initial_layer(
+    new_id: &Value,
+    kind: &str,
+    parent: &Value,
+) -> Result<Value, &'static str> {
+    let id = new_id
+        .as_str()
+        .filter(|id| identifier(id))
+        .ok_or("图层编号无效")?;
+    let title = match kind {
+        "group" => "文件夹",
+        "fill" => "填充层",
+        "decal" => "贴花层",
+        "paint" => "绘制层",
+        _ => return Err(LAYER),
+    };
+    if kind == "group" {
+        return Ok(json!({"id":id,"kind":kind,"name":title,"visible":true,"parentId":parent}));
+    }
+    let paint = kind == "paint";
+    Ok(json!({
+        "name":title,"visible":true,"opacity":1,"blend":"normal",
+        "channels":{"color":true,"metallic":paint,"roughness":paint},
+        "values":default_values(),"x":0.5,"y":0.5,"scale":1,"rotation":0,"mask":null,
+        "kind":kind,"id":id
+    }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../material_fill.rs"]
+pub(crate) mod fill;
+
 pub(super) fn default_values() -> Value {
     json!({"color":"#262a30","metallic":0,"roughness":0.46})
 }
 
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn material_mask_present(
     image: bool,
     base: f64,
@@ -459,7 +499,10 @@ fn validate_layer(stack: &Stack, layer: &Value, invalid_anchor: bool) -> Result<
     Ok(())
 }
 
-fn validate(stack: Stack) -> Result<Vec<usize>, String> {
+fn validate(
+    stack: Stack,
+    topology: impl FnOnce(&[Value]) -> Result<(Vec<usize>, Vec<bool>), &'static str>,
+) -> Result<Vec<usize>, String> {
     if !stack
         .base_channels
         .keys()
@@ -477,17 +520,18 @@ fn validate(stack: Stack) -> Result<Vec<usize>, String> {
     if stack.layers.len() > LAYER_LIMIT || !layer_values(&stack.base) {
         return Err(STACK.into());
     }
-    let (order, invalid_anchors) = material_topology(&stack.layers)?;
+    let (order, invalid_anchors) = topology(&stack.layers)?;
     for (layer, invalid_anchor) in stack.layers.iter().zip(invalid_anchors) {
         validate_layer(&stack, layer, invalid_anchor)?;
     }
     Ok(order)
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice(bytes)
         .map_err(|_| ATTRIBUTES.to_owned())
-        .and_then(validate)
+        .and_then(|stack| validate(stack, crate::layer_batch::material_topology))
     {
         Ok(order) => json!(order),
         Err(error) => json!({"error":error}),

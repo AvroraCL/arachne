@@ -35,6 +35,15 @@ fn rewrite(source: &RawValue, path: &[&str], edit: impl FnOnce(&RawValue) -> Res
     }
 }
 
+pub(crate) fn append(source: &RawValue, path: &[&str], item: &Value) -> Result {
+    rewrite(source, path, |target| {
+        let mut entries: Vec<&RawValue> = serde_json::from_str(target.get())?;
+        let added = to_raw_value(item)?;
+        entries.push(&added);
+        Ok(to_raw_value(&entries)?)
+    })
+}
+
 pub fn assign<'a>(
     source: &RawValue,
     path: &[&str],

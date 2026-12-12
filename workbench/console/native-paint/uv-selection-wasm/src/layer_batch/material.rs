@@ -1,7 +1,7 @@
 //! Authoring and drag planning for the material stack.
 
 use super::{append_tree, identifier, utf16_prefix, Error, Request, Tree, LAYER_LIMIT};
-use crate::material_stack::{default_values, material_edit_field, material_mask_present};
+use crate::material_stack::{material_edit_field, material_mask_present};
 use crate::selection_command::material_selection_stroke;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -70,28 +70,7 @@ fn edit_keys(edit: Option<&EditRequest>, group: bool) -> Result<&[String], &'sta
 fn new_material_layer(request: &Request, kind: &str, parent: &Value) -> Result<Value, Error> {
     let group = kind == "group";
     edit_keys(request.material_edit.as_ref(), group)?;
-    let id = request
-        .new_id
-        .as_str()
-        .filter(|id| identifier(id))
-        .ok_or("图层编号无效")?;
-    let title = match kind {
-        "group" => "文件夹",
-        "fill" => "填充层",
-        "decal" => "贴花层",
-        "paint" => "绘制层",
-        _ => return Err("图层属性无效".into()),
-    };
-    if group {
-        return Ok(json!({"id":id,"kind":kind,"name":title,"visible":true,"parentId":parent}));
-    }
-    let paint = kind == "paint";
-    Ok(json!({
-        "name":title,"visible":true,"opacity":1,"blend":"normal",
-        "channels":{"color":true,"metallic":paint,"roughness":paint},
-        "values":default_values(),"x":0.5,"y":0.5,"scale":1,"rotation":0,"mask":null,
-        "kind":kind,"id":id
-    }))
+    Ok(crate::material_stack::initial_layer(&request.new_id, kind, parent)?)
 }
 
 struct Arrangement {

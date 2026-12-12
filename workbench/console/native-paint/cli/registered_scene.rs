@@ -253,6 +253,27 @@ impl PaintSession {
         }
     }
 
+    pub fn fill(&self, slot: &str, patch: Value) -> Result<Value> {
+        if let PaintService::Offline { data, .. } = &self.service {
+            let source = offline_snapshot(data, &self.id)?;
+            if let Some((document, layer)) = arachne_paint::append_registered_fill(
+                &source, slot, &patch, self.revision,
+            ).map_err(|error| super::Error::new("worker_failed", error.to_string()))? {
+                let revision = project_history::commit_draft(
+                    data, &self.id, self.revision, &document, json!([{"op":"textureSet"}]),
+                )?;
+                return Ok(json!({"revision":revision,"createdLayers":[layer]}));
+            }
+        }
+        let edit = json!({"op":"add","kind":"fill","patch":patch});
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "operations".into(),
+            json!([{"op":"textureSet","name":slot,"edit":edit}]),
+        );
+        self.submit("commands", body)
+    }
+
     pub fn preview(&self, slot: &str, side: u32) -> Result<Vec<u8>> {
         let body = json!({"revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side});
         match &self.service {

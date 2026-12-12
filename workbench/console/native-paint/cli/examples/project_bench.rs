@@ -25,6 +25,9 @@ struct Args {
     /// 指定已有材质槽时，同时测量八通道预览
     #[arg(long)]
     slot: Option<String>,
+    /// 在临时副本上新建填充层并撤销，核对其他图层和蒙版
+    #[arg(long, requires = "slot")]
+    fill: bool,
     #[arg(long,default_value_t=7,value_parser=clap::value_parser!(u16).range(1..=100))]
     runs: u16,
 }
@@ -94,6 +97,74 @@ fn measure(
             .map(|(k, v)| (k.to_owned(), stats(v)))
             .collect(),
     ))
+}
+
+fn measure_fill(args: &Args, root: &Path, id: &str, slot: &str) -> Result<Value> {
+    let project = root.join("projects").join(id);
+    let draft = project.join("project-draft.json");
+    let original: Value = serde_json::from_slice(&fs::read(project.join("project.json"))?)?;
+    let primary = original["source"]["material"] == slot;
+    let mut revision = original["revision"].as_u64().ok_or("缺少工程修订号")?;
+    measure(args, "material fill", |cli| {
+        let (receipt, ms) = execute(command(cli, root).args([
+            "--project",
+            id,
+            "material",
+            "fill",
+            "--slot",
+            slot,
+            "--layer",
+            "测速填充层",
+            "--color",
+            "#8247ad",
+            "--roughness",
+            "0.61",
+            "--metallic",
+            "0.27",
+            "--edge-width",
+            "1.2",
+            "--if-revision",
+            &revision.to_string(),
+        ]))?;
+        let mut doc: Value = serde_json::from_slice(&fs::read(&draft)?)?;
+        let stack = if primary {
+            &mut doc["paint"]
+        } else {
+            &mut doc["paint"]["textureSets"][slot]
+        };
+        let mut added = stack["layers"]
+            .as_array_mut()
+            .and_then(Vec::pop)
+            .ok_or("未找到填充层")?;
+        if receipt["revision"] != revision + 1
+            || doc["revision"] != revision + 1
+            || doc["paint"] != original["paint"]
+            || !added["id"].is_string()
+            || added["id"] != receipt["createdLayer"]
+            || added["kind"] != "fill"
+            || ["name", "values", "channels", "maskEffects"]
+                .iter()
+                .any(|key| added[*key] != receipt[*key])
+        {
+            return Err("新建图层与回执不一致或改动了其他材质数据".into());
+        }
+        // Undo with the same reference CLI regardless of the version being timed.
+        execute(command(&args.cli, root).args([
+            "--project",
+            id,
+            "project",
+            "undo",
+            "--if-revision",
+            &(revision + 1).to_string(),
+        ]))?;
+        let restored: Value = serde_json::from_slice(&fs::read(&draft)?)?;
+        revision += 2;
+        if restored["revision"] != revision || restored["paint"] != original["paint"] {
+            return Err("撤销后的涂装数据与原件不同".into());
+        }
+        added.as_object_mut().unwrap().remove("id");
+        Ok((added, ms))
+    })
 }
 
 fn main() -> Result<()> {
@@ -173,6 +244,9 @@ fn main() -> Result<()> {
             fs::remove_dir_all(&folder)?;
             Ok((channels, ms))
         })?;
+        if args.fill {
+            report["fill"] = measure_fill(&args, root, id, slot)?;
+        }
     }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
