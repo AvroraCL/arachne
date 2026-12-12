@@ -13,7 +13,7 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#从源码启动)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[English](README.en.md) · [使用手册](WORKBENCH.zh-CN.md) · [核心能力](#一件作品从造型到交付) · [可编辑作品](#打开作品看看) · [从源码启动](#从源码启动) · [研究与实验](#设计执行环境)
+[English](README.en.md) · [使用手册](WORKBENCH.zh-CN.md) · [核心能力](#一件作品从造型到交付) · [可编辑作品](#打开作品看看) · [批量预览](#批量预览材质) · [从源码启动](#从源码启动) · [研究与实验](#设计执行环境)
 
 </div>
 
@@ -29,13 +29,14 @@
 
 ## 一件作品，从造型到交付
 
-- **建模与场景（贴合 Blender 习惯）。** 从基础体、SVG 轮廓或导入的 GLB 起步。支持大纲集合管理、`Shift + A` 分类添加网格/灯光/摄像机、编辑模式点边面工具（挤出、内插、倒角、环切、阵列、布尔等）与可回溯的操作栈。
-- **PBR 材质与程序化蒙版（贴合 Substance 3D Painter 习惯）。** 多材质槽独立图层栈；顶部单行通道与操作工具栏，图层行左侧并排显示内容/蒙版双缩略图，右侧每层及每条效果子行均带独立混合模式、进度条不透明度滑调与显隐开关。支持边缘磨损、表面噪声、位置渐变、表面朝向、色阶、反相、涂装锚点、一键智能蒙版预设、跨层复制粘贴蒙版与三平面/UV 投影。
-- **二维绘制与无裁切纹理。** 独立的多图层图像文档支持画笔、选区、软蒙版、可重编辑文字层与画布外无裁切自由移动；直接绑定到任意 PBR 通道即可在三维模型上实时核对接缝。
-- **渲染交付与 Rust 原生 CLI。** 保存多机位、自定义布光与路径追踪设置，输出 PNG、场景线性 OpenEXR、GLB 与 4K PBR 贴图，或打包可重开改层的工程 ZIP。所有工程能力同时向 AI 智能体开放原生异步 Rust CLI（查询、材质写入、历史撤销/重做、素材文字、三维出图），自带修订号防覆盖校验。
+- **建模与场景。** 从基础体、SVG 轮廓或 GLB 起步。用挤出、倒角、环切、阵列和布尔工具修改网格，右键切换平滑、平直或自动平滑渲染。
+- **UV 编辑。** 自动展开或重新打包当前纹理集，先预览布局再应用。已有贴图、蒙版和笔触会随模型表面重新定位。右侧栏浮在画布上，开合时保持缩放和位置。
+- **材质与绘制。** 每套材质都有独立的图层和蒙版。用边缘磨损、噪声、渐变和锚点叠加细节，也可以把二维画布中的文字和笔触绑定到材质通道，直接在模型上检查接缝。
+- **相机与出图。** 在取景框下方切换机位、选择构图参考线、调整输出分辨率。开启视口降噪后，保持镜头静止。达到设定的起始采样数时，OIDN 就会开始降噪，采样继续进行。WebGPU 不可用时改用普通降噪。支持导出 PNG、线性 OpenEXR、GLB 和 4K PBR 贴图。
+- **Rust 命令行。** 查询部件、修改材质、批量预览或另存工程。工作台关闭后也能查看历史、撤销和重做。写入时可指定工程修订号，避免覆盖别人的修改。
 
 <details>
-<summary><strong>高频操作速查（视口 / 材质 / 建模）</strong></summary>
+<summary><strong>高频操作速查（视口 / 材质 / 建模 / UV）</strong></summary>
 
 | 场景 | 快捷操作 | 说明 |
 | --- | --- | --- |
@@ -44,6 +45,7 @@
 | 笔刷实时调节 | `Ctrl + 右键拖动`（或 `[` / `]`） | 左右拖动调笔刷半径、上下拖动调硬度；`X` 切换蒙版黑白 |
 | 单通道检查 | `C` / `M` | 循环查看颜色、粗糙度、金属度、法线等单通道 / 返回完整材质 |
 | 材质图层栈 | `Alt + 点击` 通道开关 / 眼睛 / 蒙版 | 独选单通道 / 独显图层 / 单独查看蒙版灰度；`Delete` 按焦点删效果、蒙版或图层 |
+| UV 编辑器 | `U` / `Ctrl + P`（Mac 用 `⌘ + P`） / `N` | 自动展开 / 自动打包 / 开合右侧栏 |
 | 建模与场景 | `Tab` / `G` `R` `S` / `Shift + A` | 切换物体与编辑模式 / 移动旋转缩放 / 添加网格、灯光与摄像机 |
 
 </details>
@@ -56,7 +58,13 @@
 
 [下载可编辑工程（.arcd）](examples/m01/M-01.arcd?raw=true) · [查看渲染图和制作说明](examples/m01/)
 
-在「材质」里选择 Porcelain，修改「暖白 · 陶瓷面漆」的颜色。盖板编号、橙色斜纹和漆边磨损都能单独开关。再切换到「黄昏 · 双目巡航」机位，观察冷暖光下的装甲和传感器。
+![M-01 逐野号，暖白机身、橙色护套和青蓝色双目传感器](examples/m01/M-01.png)
+
+选择「文件 → 打开工程文件」，载入 `M-01.arcd`。工作台会创建一份独立副本，里面有 **80 个部件、8 套纹理集和 6 个机位**。
+
+1. **改外壳颜色。** 在「材质」中选 `Porcelain`，修改「暖白 · 陶瓷面漆」。切换到 `Signal` 可单独调节橙色护套。
+2. **检查丝印。** 进入「俯视 · 检修盖丝印」机位，开关编号和斜纹图层，查看它们在盖板上的位置。
+3. **对比灯光。** 切到「黄昏 · 双目巡航」观察传感器，再选「逐野 · 三分之四正面」恢复初始布光。
 
 ### R17 接线盒 · 只换面漆颜色
 
@@ -93,7 +101,7 @@ arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --lay
 
 ## 从源码启动
 
-当前源码版本为 **0.0.7**，处于活跃开发期。桌面端面向 Apple Silicon Mac 和 Windows x64，浏览器版连接本机服务；GitHub Releases 目前暂无公开安装包，可从源码直接运行或自行打包。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](WORKBENCH.zh-CN.md#windows-x64-桌面版)
+当前源码版本为 **0.0.7**。浏览器版连接本机服务，桌面版支持 Apple Silicon Mac 和 Windows x64。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
 在仓库根目录执行以下命令：
 
@@ -116,7 +124,31 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-启动后打开[本机工作台](http://127.0.0.1:8766/)，选「文件 → 打开工程文件」即可直接载入下载好的示例包。若从源码运行上述 CLI 示例，在仓库根目录调用 `workbench/console/arachne`（Windows 为 `.\workbench\console\arachne.exe`），并在命令中加上 `--data-dir workbench/console/data`。需要正式出图时，先安装渲染内核：`npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`。
+启动后打开[本机工作台](http://127.0.0.1:8766/)，选择「文件 → 打开工程文件」，载入示例 `.arcd` 或工程 ZIP。
+
+在新终端中运行第一条命令，为正式出图安装 Chromium。要在正式出图时使用 OIDN，再运行第二条命令，并在「渲染属性 → 渲染采样」中单独开启降噪。
+
+```sh
+npm --prefix workbench/console exec -- playwright-core install --only-shell chromium
+npm --prefix workbench/console run install:oidn
+```
+
+## 批量预览材质
+
+打开 M-01 后，先查询工程列表，把第二条命令中的 `ID` 换成该副本的工程 ID。以下命令从仓库根目录运行。Windows 用户可将程序路径换为 `.\workbench\console\arachne.exe`。
+
+```sh
+./workbench/console/arachne --data-dir workbench/console/data project list --json
+./workbench/console/arachne --data-dir workbench/console/data material preview --project ID --all-slots --channel all --size 256 --output m01-preview
+```
+
+命令会新建 `m01-preview`，按材质分目录保存 **8 套 × 8 通道，共 64 张 PNG**。`previews.json` 记录修订号、材质名和图片路径。只想对比机身和护套时，把 `--all-slots` 换成 `--slot Porcelain --slot Signal`。再次运行请换一个新目录，已有文件不会被覆盖。
+
+**M-01 本机实测** · 在 Apple Silicon Mac 上用仓库中的工程包测试，每轮打开新副本，预热一次后测量 5 轮。离线导出全部 64 张 256 × 256 预览图的中位耗时为 **86 毫秒**，不含打开工程和核对图片的时间。各轮图片逐张校验一致。耗时会随硬件、模型和材质变化。
+
+按[测速说明](docs/cli-modeling.md#对比命令行耗时)运行 `project_bench`，使用参数 `--archive ../../../examples/m01/M-01.arcd --all-slots --runs 5`。
+
+[更多命令与返工示例](docs/cli-modeling.md) · [撤销、重做与保存](docs/cli-modeling.md#撤销重做与保存)
 
 ---
 
@@ -138,7 +170,7 @@ npm.cmd run start:win
 
 | 状态 | 范围 |
 | --- | --- |
-| **已实现** | Blender/SP 风格图形工作台、Rust 并行烘焙与 BVH 几何引擎、无裁切二维画布、完整原生异步 Rust CLI（查询、修订条件写入、回读、撤销/重做、素材文字与三维出图）。[写入验证](workbench/console/tests/material-cli-check.mjs) |
+| **已实现** | 建模、UV 展开与打包、分层绘制、Rust 并行烘焙与 BVH 几何引擎。Rust CLI 支持查询、修订校验、材质写入与回读、批量预览、历史操作及出图。[写入验证](workbench/console/tests/material-cli-check.mjs) |
 | **实验性实现** | 在工程 ZIP 副本上按部件局部坐标变换、派生材质并重开核对。[归档实现](workbench/console/native-paint/cli/archive_parts.rs) |
 | **正在研究** | 按目标逐步暴露可用操作与参数、材质/蒙版工具间路由，以及设计意图表示（DIR）、结构化执行轨迹（SET）与模型—环境交互实验。 |
 | **长期研究** | 跨拓扑语义合并、跨资产技能晋升，以及经设计师审核的原语扩展机制。 |

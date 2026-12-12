@@ -13,7 +13,7 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#run-from-source)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[简体中文](README.md) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
+[简体中文](README.md) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Batch previews](#batch-material-previews) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
 
 </div>
 
@@ -29,13 +29,14 @@ It also serves as an experimental platform for **AI-native design execution**: c
 
 ## What you can make
 
-- **Modeling & Scene (Blender-inspired).** Start from primitives, SVG profiles, or imported GLBs. Organize objects with Outliner collections, add meshes, lights, and cameras via `Shift + A`, and sculpt in Edit Mode (extrude, inset, bevel, loop cut, array, Boolean) on top of a revisit-able operation stack.
-- **PBR Material Stack (Substance 3D Painter-inspired).** Dedicated multi-channel stacks per material slot. A single top toolbar pairs channel switching with layer/mask/effect actions; each layer displays side-by-side content and mask thumbnails on the left and inline blend modes, scrubbable opacity bars, and visibility toggles on the right—aligned column-for-column with draggable, collapsible mask effect sub-rows. Includes edge wear, surface noise, height/facing gradients, levels, invert, paint anchor points, 1-click Smart Mask presets, copy/paste masks, and UV/triplanar projection.
-- **Non-Cropping 2D Painting & Textures.** Independent multi-layer image documents with brushes, selections, soft masks, editable text layers, and lossless off-canvas movement—bound directly to any PBR channel so seams can be checked live on the 3D mesh.
-- **Rendering & Native Rust CLI.** Bookmark cameras, author custom lighting and path-traced renders (PNG or scene-linear OpenEXR), export GLB + 4K PBR maps, or hand off an editable project ZIP. Agents share the same project semantics through a native async Rust CLI covering inspection, material writes, history/undo/redo, assets/text, and 3D rendering—guarded by revision conflict checks.
+- **Modeling and scenes.** Start with primitives, SVG profiles, or an imported GLB. Extrude, bevel, cut loops, build arrays, and apply Booleans. Right-click an object to choose smooth, flat, or automatic smoothing.
+- **UV editing.** Preview an automatic unwrap or repack before applying it to the current texture set. Arachne remaps textures, masks, and strokes to the model surface. The sidebar floats over the canvas so opening it preserves zoom and position.
+- **Materials and painting.** Each texture set has its own layers and masks. Combine edge wear, noise, gradients, and anchors, or bind a layered 2D document to a material channel to inspect text and brushwork on the model.
+- **Cameras and rendering.** Switch cameras, choose composition guides, and set output dimensions below the camera frame. With viewport denoising enabled, OIDN starts at the selected sample count while the camera is still and sampling continues. The viewport falls back to standard denoising if WebGPU is unavailable. Export PNG, scene-linear OpenEXR, GLB, and 4K PBR maps.
+- **Rust CLI.** Inspect parts, edit materials, export batch previews, and save a project copy. History, undo, and redo also work offline. Specify an expected revision to guard against overwriting someone else’s edits.
 
 <details>
-<summary><strong>Quick Shortcuts (Viewport / Material / Modeling)</strong></summary>
+<summary><strong>Quick shortcuts (viewport / materials / modeling / UV)</strong></summary>
 
 | Context | Shortcut | Action |
 | --- | --- | --- |
@@ -44,6 +45,7 @@ It also serves as an experimental platform for **AI-native design execution**: c
 | Brush Control | `Ctrl + Right-Drag` (or `[` / `]`) | Drag horizontally for radius, vertically for hardness; `X` flips mask ink |
 | Channel Inspection | `C` / `M` | Cycle Base Color, Roughness, Metallic, Normal, Height / Return to Material |
 | Layer Stack | `Alt + Click` channel / eye / mask | Solo a PBR channel / Solo a layer / Inspect mask; `Delete` removes focused effect, mask, or layer |
+| UV editor | `U` / `Ctrl + P` (`⌘ + P` on Mac) / `N` | Unwrap / Pack islands / Toggle sidebar |
 | Modeling | `Tab` / `G` `R` `S` / `Shift + A` | Toggle Object & Edit Mode / Move, Rotate, Scale / Add mesh, lights & camera |
 
 </details>
@@ -56,7 +58,13 @@ It also serves as an experimental platform for **AI-native design execution**: c
 
 [Download the editable project (.arcd)](examples/m01/M-01.arcd?raw=true) · [Render and build notes](examples/m01/)
 
-Select Porcelain in the Material workspace and change the color of the base coat. The serial number, orange stripes and chipped edges each have their own switch. Switch to the second camera bookmark to inspect the armor and sensors at dusk.
+![M-01 with white armor, orange guards, and cyan binocular sensors](examples/m01/M-01.png)
+
+Choose **文件 → 打开工程文件** (File → Open Project File) and open `M-01.arcd`. The workbench creates an independent copy with **80 parts, 8 texture sets, and 6 camera views**.
+
+1. **Repaint the shell.** In the Material workspace, choose `Porcelain` and edit the base coat (暖白 · 陶瓷面漆). Switch to `Signal` to change the orange guards independently.
+2. **Inspect the markings.** Select the overhead camera (俯视 · 检修盖丝印) and toggle the serial number and stripe layers to check their placement on the hatch.
+3. **Compare lighting.** Switch to the dusk view (黄昏 · 双目巡航) to inspect the sensors. Return to 逐野 · 三分之四正面 to restore the original lighting.
 
 ### R17 enclosure · Repaint the topcoat
 
@@ -93,7 +101,7 @@ The shell and arms started as original SVG profiles. Toggle the three finish lay
 
 ## Run from source
 
-The current source version is **0.0.7**, in active development. Desktop builds target Apple Silicon Macs and Windows x64, and the browser workbench connects to the local service. There are no public GitHub Releases installers yet; run from source or build a desktop package locally. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
+The current source version is **0.0.7**. The browser workbench connects to a local service. Desktop builds target Apple Silicon Macs and Windows x64. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
 Run these commands from the repository root:
 
@@ -116,7 +124,31 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-Open the [local workbench](http://127.0.0.1:8766/), choose **文件 → 打开工程文件** (File → Open Project File), and pick any downloaded sample ZIP directly. To run the CLI examples from source, invoke `workbench/console/arachne` (Windows: `.\workbench\console\arachne.exe`) from the repo root with `--data-dir workbench/console/data`. For final path-traced renders from source, install the render browser via `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium`.
+Open the [local workbench](http://127.0.0.1:8766/), choose **文件 → 打开工程文件** (File → Open Project File), and select a sample `.arcd` or project ZIP.
+
+Open a second terminal and install Chromium for final renders. For optional OIDN denoising in final renders, also run the second command and enable denoising under Render Properties → Render Sampling.
+
+```sh
+npm --prefix workbench/console exec -- playwright-core install --only-shell chromium
+npm --prefix workbench/console run install:oidn
+```
+
+## Batch material previews
+
+After opening M-01, list the projects and replace `ID` in the second command with the ID of your copy. Run both commands from the repository root. On Windows, use `.\workbench\console\arachne.exe` for the executable.
+
+```sh
+./workbench/console/arachne --data-dir workbench/console/data project list --json
+./workbench/console/arachne --data-dir workbench/console/data material preview --project ID --all-slots --channel all --size 256 --output m01-preview
+```
+
+The new `m01-preview` directory contains **64 PNGs across 8 texture sets and 8 channels**, grouped by material. The `previews.json` manifest lists the revision, material names, and image paths. To compare just the shell and guards, replace `--all-slots` with `--slot Porcelain --slot Signal`. Choose a new directory for each run to preserve existing files.
+
+**M-01 local benchmark** · On an Apple Silicon Mac, exporting all 64 previews at 256 × 256 offline took a median of **86 ms**. The benchmark opened a fresh copy of the bundled project for each run, discarded one warm-up, and timed five exports. Project opening and image verification were outside the timer. Every image matched across runs. Timings vary with hardware, geometry, and materials.
+
+To reproduce the measurement, follow the [benchmark instructions](docs/cli-modeling.md#对比命令行耗时) and run `project_bench` with `--archive ../../../examples/m01/M-01.arcd --all-slots --runs 5`.
+
+[CLI examples](docs/cli-modeling.md) · [Undo, redo, and save](docs/cli-modeling.md#撤销重做与保存) (Chinese)
 
 ---
 
@@ -138,7 +170,7 @@ A **design primitive** is an operation with an explicit target, parameters, and 
 
 | Status | Scope |
 | --- | --- |
-| **Implemented** | Blender/SP-style visual workspaces, parallel Rust baking & BVH geometry engine, non-cropping 2D canvas, and full native async Rust CLI (inspection, revision-conditional writes, readback, undo/redo, assets/text, and 3D rendering). [Write checks](workbench/console/tests/material-cli-check.mjs) |
+| **Implemented** | Modeling, UV unwrapping and packing, layered painting, parallel Rust baking, and BVH geometry processing. The Rust CLI supports inspection, revision checks, verified material edits, batch previews, history, and rendering. [Write checks](workbench/console/tests/material-cli-check.mjs) |
 | **Experimental** | Part-relative transforms and material derivation on an archive copy, verified after reopening. [Archive implementation](workbench/console/native-paint/cli/archive_parts.rs) |
 | **Under study** | Progressive disclosure of valid actions and parameters, routing between material and mask tools, Design Intent Representation (DIR), Structured Execution Traces (SET), and model–harness experiments. |
 | **Long-term research** | Semantic merging across topology changes, cross-asset skill promotion, and artist-reviewed primitive extensions. |
