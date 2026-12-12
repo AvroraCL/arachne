@@ -54,6 +54,9 @@ async function launch(){
     }));
     throw Error(error.message+'\n'+JSON.stringify(diagnostic));
   }
+  await page.locator('#welcome-dialog[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#welcome-dialog').waitFor({state:'hidden'});
   return page;
 }
 async function close(){

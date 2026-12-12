@@ -318,13 +318,13 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
     defaultLabel:'拖入 .arcd 或 .zip 文件',defaultHint:'工程副本或交付包',commit:(archive,error)=>restore(archive.file,error)
   });
 
-  function show(which,files,format){
+  function show(which,files,format,initialTemplate='demo'){
     if(!canOpen())return;
     const menu=document.querySelector('.paint-menu[open]');
     if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
     if(which==='model'){
-      template.value='demo';syncSelectMenu(template);
-      name.value=suggested=defaultProjectName;
+      template.value=initialTemplate;syncSelectMenu(template);
+      name.value=suggested=templateName();
       sourceTextures.checked=true;upAxis.value='y';syncSelectMenu(upAxis);
       modelFormat=format||files?.find(file=>modelExtension.test(file.name))?.name.match(modelExtension)?.[1].toLowerCase();
       const picker=modelPickers[modelFormat];
@@ -351,11 +351,15 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
   const welcome=byId('empty'),error=byId('welcome-error'),workspace=byId('workspace');
   const importType=files=>files.some(file=>modelExtension.test(file.name))?'model':
     files.some(file=>/\.(arcd|zip)$/i.test(file.name))?'zip':'';
-  acceptFileDrop(welcome,canOpen,files=>{
+  const splash=byId('welcome-dialog');
+  function welcomeDrop(files){
     const type=importType(files);
     if(!type){error.textContent='请拖入 GLB、glTF、OBJ、SVG 轮廓或工程文件（.arcd、.zip）';return;}
+    if(splash.open)splash.close();
     error.textContent='';show(type,files);
-  });
+  }
+  acceptFileDrop(welcome,canOpen,welcomeDrop);
+  acceptFileDrop(splash,()=>splash.open,welcomeDrop);
   workspace.addEventListener('dragover',event=>{
     if(!event.defaultPrevented&&event.dataTransfer?.types.includes('Files')){
       event.preventDefault();event.dataTransfer.dropEffect=canOpen()?'copy':'none';
@@ -368,4 +372,5 @@ export function setupProjectFiles({canOpen,create,restore,notice}){
     if(!canOpen()){notice?.('请结束当前操作后再导入工程或模型');return;}
     show(type,files);
   },{capture:true});
+  return initialTemplate=>show('model',undefined,undefined,initialTemplate);
 }

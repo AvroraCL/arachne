@@ -291,7 +291,7 @@ const server=http.createServer(async(req,res)=>{
         const page='/paint.html';
         if(!url.searchParams.has('project')){
           const seed=fs.existsSync(path.join(projectDir(nativeDemoProjectId),'project.json'))?nativeDemoProjectId:null;
-          if(seed)url.searchParams.set('project',seed);
+          if(seed)url.searchParams.set('starter',seed);
         }
         res.writeHead(302,{Location:page+url.search});res.end();return;
       }

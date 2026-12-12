@@ -26,13 +26,16 @@
 <link rel="stylesheet" href="/paint-responsive.css">
 <link rel="stylesheet" href="/uv-editor.css">
 <link rel="stylesheet" href="/windows-titlebar.css">
+<link rel="stylesheet" href="/paint-welcome.css">
 <script type="module" src="/windows-titlebar.mjs"></script>
 <link rel="icon" href="/arachne-icon.png" type="image/png">
 <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/","three/examples/jsm/":"/vendor/three/examples/jsm/","three-gpu-pathtracer":"/vendor/three-gpu-pathtracer/build/index.module.js","three-mesh-bvh":"/vendor/three-mesh-bvh/build/index.module.js"}}</script>
 </head>
 <body>
 <header class="paint-menubar">
-  <img class="paint-menubar-logo" src="/arachne-menubar.svg" alt="阿拉克涅" width="32" height="32" draggable="false">
+  <button id="open-welcome" type="button" aria-label="开始界面" title="阿拉克涅 · 开始界面" aria-haspopup="dialog">
+    <img class="paint-menubar-logo" src="/arachne-menubar.svg" alt="" width="22" height="22" draggable="false">
+  </button>
   <nav class="app-menus" aria-label="应用菜单">
     <details class="paint-menu" name="paint-menubar-menu"><summary>文件</summary><div class="paint-menu-content">
       <button id="new" type="button">新建工程</button>
@@ -396,23 +399,41 @@
   <div id="dock-guide" aria-hidden="true" hidden></div>
 </main>
 <main id="empty" class="project-welcome" aria-labelledby="welcome-title" hidden>
-  <section>
-    <header class="welcome-heading">
-      <h1 id="welcome-title">阿拉克涅</h1>
-      <div class="welcome-actions">
-        <button id="welcome-new" class="primary" type="button">新建工程</button>
-        <button id="welcome-open" type="button">打开工程…</button>
-        <button id="welcome-import" type="button">打开工程文件…</button>
+  <section id="welcome-card">
+    <div class="welcome-cover">
+      <h1 id="welcome-title" aria-label="阿拉克涅 · Arachne"><img src="/arachne-menubar.svg" alt="" draggable="false">Arachne</h1>
+      <span id="welcome-version"></span>
+      <span class="welcome-caption">M-01 · 逐野号</span>
+    </div>
+    <div class="welcome-body">
+      <div class="welcome-columns">
+        <div>
+          <h2>新建</h2>
+          <button id="welcome-new" type="button" data-icon="fileNew">新建工程</button>
+          <div id="welcome-templates"></div>
+        </div>
+        <div id="welcome-recent">
+          <h2>最近的工程</h2>
+          <ul id="welcome-recent-items"></ul>
+          <p id="welcome-none" hidden>还没有工程</p>
+          <button id="welcome-open" type="button" data-icon="search" aria-label="打开工程…" title="搜索全部工程">更多…</button>
+        </div>
       </div>
-      <small>可拖入 GLB、glTF、OBJ、SVG 轮廓或工程文件（.arcd、.zip）</small>
-    </header>
-    <p id="welcome-error" role="alert"></p>
-    <div id="welcome-recent" hidden>
-      <h2>最近修改</h2>
-      <ul id="welcome-recent-items"></ul>
+      <div class="welcome-columns welcome-footer">
+        <div>
+          <button id="welcome-import" type="button" data-icon="folder">打开工程文件…</button>
+          <button id="welcome-resume" type="button" data-icon="history" hidden><span>继续上次会话</span></button>
+        </div>
+        <div>
+          <button id="welcome-model" type="button" data-icon="meshObject">导入模型…</button>
+          <button id="welcome-settings" type="button" data-icon="settings">设置…</button>
+        </div>
+      </div>
+      <p id="welcome-error" role="alert"></p>
     </div>
   </section>
 </main>
+<dialog id="welcome-dialog" aria-labelledby="welcome-title"></dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <header><div><strong id="settings-title">设置</strong><small>阿拉克涅工作台 · <a href="/license" target="_blank" rel="noopener">GPL-3.0-only</a></small></div><button id="close-settings" type="button" aria-label="关闭设置">✕</button></header>
   <div class="settings-search"><input id="settings-search" type="search" role="combobox" aria-label="搜索设置或快捷键" aria-controls="settings-results" aria-autocomplete="list" aria-expanded="false" placeholder="搜索设置或快捷键"><div id="settings-results" role="listbox" hidden></div><span id="settings-search-message" role="status"></span></div>

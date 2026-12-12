@@ -115,9 +115,14 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
             guard line.hasPrefix("ARACHNE_READY "),let bytes=String(line.dropFirst(14)).data(using:.utf8),let value=try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],let address=value["url"] as? String,let parsed=URL(string:address),validLocal(parsed) else{continue}
             var target=parsed
             let folder=(value["data"] as? String).flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
-            if let folder=folder, let remembered=lastProject(in:folder),
-               var components=URLComponents(url:parsed,resolvingAgainstBaseURL:false) {
-                var items=(components.queryItems ?? []).filter{$0.name != "project"};items.append(URLQueryItem(name:"project",value:remembered));components.queryItems=items
+            if var components=URLComponents(url:parsed,resolvingAgainstBaseURL:false) {
+                var items=components.queryItems ?? []
+                if let folder=folder, let remembered=lastProject(in:folder) {
+                    items.removeAll { $0.name == "project" }
+                    items.append(URLQueryItem(name:"project",value:remembered))
+                }
+                items.append(URLQueryItem(name:"welcome",value:"1"))
+                components.queryItems=items
                 target=components.url ?? parsed
             }
             ownsService=value["owned"] as? Bool ?? false

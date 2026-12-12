@@ -243,10 +243,12 @@ async function start(){
   if(filename){
     try{target.searchParams.set('project',await importProjectFile(filename,origin,controller.signal));}
     catch(error){if(!quitStarted)dialog.showErrorBox('无法打开工程文件',error.message);}
+  }else{
+    target.searchParams.set('welcome','1');
+    if(projectId.test(state.project||'')&&
+       await fetch(origin+'/api/projects/'+state.project,{signal:AbortSignal.timeout(3000)}).then(r=>r.ok,()=>false))
+      target.searchParams.set('project',state.project);
   }
-  if(!target.searchParams.has('project')&&projectId.test(state.project||'')&&
-     await fetch(origin+'/api/projects/'+state.project,{signal:AbortSignal.timeout(3000)}).then(r=>r.ok,()=>false))
-    target.searchParams.set('project',state.project);
   controller.signal.throwIfAborted();
 
   configureSession();
@@ -270,6 +272,7 @@ async function start(){
       if(response!==0){win.close();return;}
       const current=win.webContents.getURL();
       const recovery=new URL(sameOrigin(current)?current:target.href);
+      recovery.searchParams.delete('welcome');
       if(projectId.test(state.project||''))recovery.searchParams.set('project',state.project);
       await win.loadURL(recovery.href);
     })().catch(error=>{

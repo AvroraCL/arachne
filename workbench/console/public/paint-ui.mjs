@@ -146,7 +146,8 @@ function syncBusyControls(){
   for(const form of document.querySelectorAll('form[data-material-properties]'))syncPropertySaving(form);
   $('open-settings').disabled=busy;
   for(const input of $('layers').querySelectorAll('.layer-inline-opacity input[type=range],.layer-inline-blend select'))input.disabled=busy||input.hasAttribute('data-layer-locked');
-  for(const control of $('empty').querySelectorAll('button'))control.disabled=busy;
+  $('open-welcome').disabled=busy;
+  for(const control of $('welcome-card').querySelectorAll('button'))control.disabled=busy;
   for(const control of [...areaButtons,$('upload'),$('open-image-file')])control.disabled=busy||!doc;
   for(const control of addLayerControls)control.disabled=busy||!canAddLayer();
   syncModelExportControl();
@@ -2942,7 +2943,7 @@ historyPanel=setupPaintHistory({anchor:$('project-history-button'),trigger:$('op
     return restored;
   },$('history-error')))});
 const newPaintDialog=$('new-paint-dialog'),importDialog=$('paint-import-dialog');
-setupProjectFiles({canOpen:canOpenProjectDialog,notice:message=>$('status').textContent=message,
+const newProjectFromTemplate=setupProjectFiles({canOpen:canOpenProjectDialog,notice:message=>$('status').textContent=message,
   create:(name,model,error,material,modelTemplate,preserveTextures,upAxis,workingColorSpace)=>run(async()=>{
     const options=new URLSearchParams({name,workingColorSpace,...(material==null?{}:{material}),...(!preserveTextures?{textures:'blank'}:{})});
     let project;
@@ -4366,13 +4367,13 @@ setInterval(()=>{
   if(!doc||!checkpoint||!autoSave.enabled||doc.revision===checkpoint.revision){nextAutoSave=0;return;}
   const now=Date.now();
   nextAutoSave||=now+autoSave.minutes*60000;
-  if(now>=nextAutoSave&&!checkpointSaving&&!writingProject()&&!hasActiveEdits()&&!document.querySelector('dialog[open]')&&
+  if(now>=nextAutoSave&&!checkpointSaving&&!writingProject()&&!hasActiveEdits()&&!document.querySelector('dialog[open]:not(#welcome-dialog)')&&
      !areaSystem?.strokeSaveStatus().some(item=>item.pending))
     void saveWorkbench({automatic:true});
 },1000);
 Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({window,document,imageCommand:(action,focused)=>areaSystem?.imageCommand(action,focused),
   editorCommand:(action,focused)=>areaSystem?.editorCommand(action,focused),
-  openImportedProject:id=>canOpenProjectDialog()&&run(()=>load(id)),
+  openImportedProject:id=>{welcome.dismiss();return canOpenProjectDialog()&&run(()=>load(id));},
   save:()=>void saveWorkbench(),flush:async()=>{
   if(areaSystem?.areas.save()===false)return false;
   if(desktopWorkspace)return desktopWorkspace.flush();
@@ -4382,7 +4383,7 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
   if(strokes.some(item=>item.saving))return {state:'saving'};
   if(strokes.some(item=>item.failure)||desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
   if(checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
-  if(document.querySelector('dialog[open]:not(#task-monitor)')||hasActiveEdits())return {state:'editing'};
+  if(document.querySelector('dialog[open]:not(#task-monitor,#welcome-dialog)')||hasActiveEdits())return {state:'editing'};
   if(jobs.some(job=>['queued','running'].includes(job.status)))return {state:'jobs'};
   return {state:'ready'};
 }})});
@@ -4423,7 +4424,8 @@ $('inspect-channel').onclick=()=>{
   else void renderTexture();
 };
 if(areaSystem)setupWorkspaceLayouts({areas:areaSystem.areas,canOpen:canOpenProjectDialog});
-const welcome=setupProjectWelcome({list:projects,open:(id,error)=>run(()=>load(id),error)});
+const welcome=setupProjectWelcome({list:projects,open:(id,error)=>run(()=>load(id),error),
+  current:()=>doc,canOpen:canOpenProjectDialog,newProject:newProjectFromTemplate});
 taskMonitor=setupTaskMonitor({project:()=>doc,jobs:()=>jobs,busy:()=>busy,canOpen:canOpenProjectDialog,
   loadLog:(id,job)=>api('/api/projects/'+id+'/jobs/'+job+'/log'),
   cancel:(job,error)=>run(()=>post('cancel',{jobId:job.id}),error),
@@ -4437,9 +4439,9 @@ taskMonitor=setupTaskMonitor({project:()=>doc,jobs:()=>jobs,busy:()=>busy,canOpe
   }
 });
 const rememberedWorkbench=restoreWorkbenchSession();
+const launchParams=new URLSearchParams(location.search);
 await run(async()=>{
-  const params=new URLSearchParams(location.search);
-  const id=params.has('project')?params.get('project'):rememberedWorkbench.projectId;
+  const id=launchParams.has('project')?launchParams.get('project'):rememberedWorkbench.projectId||launchParams.get('starter');
   let problem='';
   if(id){
     try{await load(id);return;}
@@ -4452,6 +4454,7 @@ await run(async()=>{
   void welcome.refresh(problem);
 });
 if(!doc)render();
+else if(!launchParams.has('project')||launchParams.get('welcome')==='1')welcome.show(true);
 const requestedArea=preferences.startupArea==='last'?rememberedWorkbench.workArea:preferences.startupArea;
 if(!areaSystem&&doc&&Object.hasOwn(areaViews,requestedArea))selectWorkArea(requestedArea);
 areaSystem?.sync();

@@ -45,9 +45,10 @@ export function createNativeWorkbench({window,document,status,flush,imageCommand
       return imageCommand?.(name,focused)===true;
     }
     const id=commands[name];
-    if(!id||document.querySelector('dialog[open]'))return false;
+    if(!id||(modal&&modal.id!=='welcome-dialog'))return false;
     const element=document.getElementById(id);
     if(!element||element.disabled||element.hidden)return false;
+    modal?.close();
     element.click();return true;
   }
   function prepareToClose(){
