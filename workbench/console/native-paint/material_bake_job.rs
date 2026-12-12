@@ -439,7 +439,7 @@ impl TileCoordinates<'_> {
 
 impl Layer {
     fn inspect(
-        &self, tile: &TileCoordinates<'_>, ids: &[isize], uv: MaterialUv<'_>,
+        &self, tile: &TileCoordinates<'_>, ids: &[isize], uv: Option<MaterialUv<'_>>,
         result: &mut [WorkingPixel],
     ) -> Result<()> {
         let coverage = self.coverage(tile, ids, uv)?;
@@ -462,7 +462,7 @@ impl Layer {
         &self,
         tile: &TileCoordinates<'_>,
         ids: &[isize],
-        uv: MaterialUv<'_>,
+        local_uv: Option<MaterialUv<'_>>,
     ) -> Result<MaskCoverage> {
         let base = self.mask_plan.base();
         if let Some(MaskStrokes::Rectangle(rect)) = &self.mask_strokes {
@@ -473,11 +473,31 @@ impl Layer {
             return Ok(MaskCoverage::Narrow(rect.coverage(xy, ids, base)));
         }
         let active = self.has_mask_operations();
-        let mut coverage = if let Some(mask) = &self.mask {
-            let mapped = self.layout.mask.as_ref().map(|map| {
-                ids.iter().map(|&i|map.uv(tile.start+i as usize).unwrap_or([0.;2])).collect::<Vec<_>>()
-            });
-            let uv = mapped.as_deref().map(MaterialUv::Wide).unwrap_or(uv);
+        let mut coverage = if let Some(bytes) = self.mask.as_ref().and_then(|mask| mask.atlas_mask()) {
+            MaskCoverage::Wide(ids.iter().map(|&id| {
+                let value = bytes[tile.start + id as usize];
+                [f64::from(crate::color_pixels::LINEAR_BYTES[value as usize])]
+            }).collect())
+        } else if let Some(mask) = &self.mask {
+            // Flat decals carry local UVs. Other masks follow the registered
+            // surface, including the exact source texel sampled by a preview.
+            let mapped: Vec<_>;
+            let uv = if let Some(map) = &self.layout.mask {
+                mapped = ids.iter().map(|&i| map.uv(tile.start + i as usize).unwrap_or([0.; 2])).collect();
+                MaterialUv::Wide(&mapped)
+            } else if let Some(uv) = local_uv {
+                uv
+            } else if matches!(tile.side, 256 | 512) {
+                mapped = ids.iter().map(|&id| crate::surface_levels::mask_uv(
+                    tile.start + id as usize, tile.side,
+                )).collect();
+                MaterialUv::Wide(&mapped)
+            } else if ids.len() == tile.ids.len() {
+                MaterialUv::Wide(tile.uv)
+            } else {
+                mapped = ids.iter().map(|&id| tile.uv[id as usize]).collect();
+                MaterialUv::Wide(&mapped)
+            };
             let (bytes, size) = mask.bytes();
             MaskCoverage::Wide(
                 sample_material_decal::<1, false>(bytes, size, uv, false)
@@ -539,9 +559,8 @@ impl Layer {
         &self,
         tile: &TileCoordinates<'_>,
         ids: &[isize],
-        uv: &[[f64; 2]],
     ) -> Result<Vec<f64>> {
-        let coverage = self.coverage(tile, ids, MaterialUv::Wide(uv))?;
+        let coverage = self.coverage(tile, ids, None)?;
         Ok((0..ids.len())
             .map(|row| self.opacity * coverage.at(row))
             .collect())
@@ -569,7 +588,7 @@ impl Layer {
         let uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
         let texels: Vec<_> = ids.iter().map(|&id| tile.start + id as usize).collect();
         let absolute_ids: Vec<_> = texels.iter().map(|&texel| texel as isize).collect();
-        let weights = self.weights(tile, &ids, &uv)?;
+        let weights = self.weights(tile, &ids)?;
         for (&id, &weight) in ids.iter().zip(&weights) {
             written[id as usize] |= u8::from(weight > 0.0);
         }
@@ -650,7 +669,7 @@ impl Layer {
             );
         }
         if self.inspection {
-            return self.inspect(tile, tile.ids, MaterialUv::Wide(tile.uv), result);
+            return self.inspect(tile, tile.ids, None, result);
         }
         if let Some(settings) = &self.projection {
             return self.apply_projected(
@@ -668,7 +687,7 @@ impl Layer {
             .map(|map| (0..tile.uv.len()).map(|i|map.uv(tile.start+i).unwrap_or([0.;2])).collect::<Vec<_>>());
         let uv = transferred.as_deref().unwrap_or(tile.uv);
         let ids = tile.ids;
-        let weights = self.weights(tile, ids, tile.uv)?;
+        let weights = self.weights(tile, ids)?;
         if self.mask_plan.generated() {
             for (written, &weight) in written.iter_mut().zip(&weights) {
                 *written |= u8::from(weight > 0.0);
@@ -768,7 +787,7 @@ impl Layer {
         child: &[u8],
         parent: &mut [u8],
     ) -> Result<()> {
-        let coverage = self.coverage(tile, tile.ids, MaterialUv::Wide(tile.uv))?;
+        let coverage = self.coverage(tile, tile.ids, None)?;
         let generated = self.mask_plan.generated();
         for (index, (pixel, back)) in result.iter_mut().zip(backdrop).enumerate() {
             let changed = generated && pixel != back;
@@ -1164,10 +1183,16 @@ impl Stack {
                 .cloned()
                 .unwrap_or_default();
             let opacity = entry["opacity"].as_f64().unwrap_or(1.0);
-            let mask = if plan.mask_enabled {
-                image(&entry["mask"], 1, &mut cache, preview.as_deref_mut(), &mut spatial)?
-            } else {
+            let planar = entry["kind"] == "decal" && entry["projector"].is_null();
+            let mask = if !plan.mask_enabled || entry["mask"].is_null() {
                 None
+            } else if let Some(preview) = preview.as_deref_mut().filter(|_| !planar && paint.uv_transfers.is_empty()) {
+                // Only untransformed atlas masks can be decoded directly into preview cells.
+                spatial = true;
+                let file = entry["mask"].as_str().and_then(|id| assets.get(id)).ok_or("材质蒙版依赖不存在")?;
+                Some(preview.preview_mask(file.clone(), side)?)
+            } else {
+                image(&entry["mask"], 1, &mut cache, preview.as_deref_mut(), &mut spatial)?
             };
             let mask_base = if plan.mask_enabled {
                 entry["maskBase"].as_f64().unwrap_or(1.0)
@@ -1289,7 +1314,6 @@ impl Stack {
             let id = entry["id"].as_str().ok_or("图层编号无效")?.to_owned();
             if !paint.uv_transfers.is_empty() {
                 // Planar decals sample their mask in decal-local coordinates.
-                let planar = entry["kind"] == "decal" && entry["projector"].is_null();
                 transfers.insert(id.clone(), uv_transfer::Usage {
                     image: decal.is_some() || layer_graph.is_some() || channels.iter().any(Fill::has_map),
                     mask: if mask.is_some() && !planar {
@@ -1393,7 +1417,7 @@ impl Stack {
         }
         if let Some(group) = self.inspect_group {
             self.layers[group].as_ref().unwrap()
-                .inspect(tile, tile.ids, MaterialUv::Wide(tile.uv), result)?;
+                .inspect(tile, tile.ids, None, result)?;
         }
         Ok(())
     }

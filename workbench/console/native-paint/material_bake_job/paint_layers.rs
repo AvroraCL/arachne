@@ -238,8 +238,7 @@ impl PaintLayer {
             .iter()
             .map(|&id| id as isize - tile.start as isize)
             .collect();
-        let uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
-        let weights = layer.weights(tile, &ids, &uv)?;
+        let weights = layer.weights(tile, &ids)?;
         let mut anchors = PaintAnchors {
             coverage: (layer.anchor_channels & 1 != 0).then(|| vec![0.0; tile.ids.len()]),
             luminance: (layer.anchor_channels & 2 != 0).then(|| vec![0.0; tile.ids.len()]),

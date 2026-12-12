@@ -20,12 +20,14 @@ struct Key {
     file: PathBuf,
     channels: u8,
     edge: usize,
+    atlas_side: Option<usize>,
     profile: String,
 }
 
 pub struct MaterialImage {
     size: [usize; 2],
     pixels: Pixels,
+    atlas_sampled: bool,
 }
 
 enum Pixels {
@@ -47,12 +49,22 @@ impl MaterialImage {
         (self.pixels.bytes(), self.size)
     }
 
+    pub(crate) fn atlas_mask(&self) -> Option<&[u8]> {
+        self.atlas_sampled.then(|| self.pixels.bytes())
+    }
+
     fn read(file: File, key: &Key) -> Result<Self> {
+        if let Some(side) = key.atlas_side {
+            let (size, pixels, atlas_sampled) =
+                crate::material_raster::read_atlas_mask(BufReader::new(file), side)?;
+            return Ok(Self { size, pixels: Pixels::Memory(pixels), atlas_sampled });
+        }
         let (size, pixels) =
             read_material(BufReader::new(file), key.channels, key.edge, &key.profile)?;
         Ok(Self {
             size,
             pixels: Pixels::Memory(pixels),
+            atlas_sampled: false,
         })
     }
 
@@ -65,6 +77,7 @@ impl MaterialImage {
         Ok(Self {
             size: self.size,
             pixels: Pixels::Mapped(pixels),
+            atlas_sampled: self.atlas_sampled,
         })
     }
 }
@@ -98,7 +111,13 @@ impl MaterialImageCache {
     }
 
     pub(crate) fn preview_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
-        self.load(Key { file, channels, edge: 2048, profile: String::new() }, None, false)
+        self.load(Key { file, channels, edge: 2048, atlas_side: None, profile: String::new() }, None, false)
+    }
+
+    pub(crate) fn preview_mask(&mut self, file: PathBuf, side: usize) -> Result<Arc<MaterialImage>> {
+        self.load(Key {
+            file, channels: 1, edge: 2048, atlas_side: Some(side), profile: String::new(),
+        }, None, false)
     }
 
     pub(crate) fn bake_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
@@ -107,7 +126,7 @@ impl MaterialImageCache {
 
     pub(crate) fn bake_profiled_image(&mut self, file: PathBuf, channels: u8, profile: &str,
         preview: Option<&mut Self>) -> Result<Arc<MaterialImage>> {
-        self.load(Key {file, channels, edge: 0, profile: profile.to_owned()}, preview, true)
+        self.load(Key {file, channels, edge: 0, atlas_side: None, profile: profile.to_owned()}, preview, true)
     }
 
     fn load(
@@ -259,6 +278,7 @@ pub unsafe extern "C" fn arachne_load_material_image_v1(
             file: Path::new(path).into(),
             channels: request.channels,
             edge: request.edge,
+            atlas_side: None,
             profile: profile.into(),
         };
         let image = if let Some(cache) = unsafe { cache.as_mut() } {

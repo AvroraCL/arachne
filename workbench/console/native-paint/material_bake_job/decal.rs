@@ -120,13 +120,12 @@ impl Decal {
         match &self.placement {
             Placement::Ready(projection) => {
                 let (ids, uv) = projection.tile(tile.start, end, allowed);
-                let mask_uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
                 self.blend(
                     layer,
                     tile,
                     &ids,
                     MaterialUv::Narrow(&uv),
-                    MaterialUv::Wide(&mask_uv),
+                    None,
                     result,
                     written,
                 )
@@ -166,7 +165,7 @@ impl Decal {
                         tile,
                         &ids,
                         MaterialUv::Wide(&uv),
-                        MaterialUv::Wide(&uv),
+                        Some(MaterialUv::Wide(&uv)),
                         result,
                         written,
                     );
@@ -177,7 +176,7 @@ impl Decal {
                         tile,
                         &ids,
                         MaterialUv::Wide(&uv),
-                        MaterialUv::Wide(&uv),
+                        Some(MaterialUv::Wide(&uv)),
                         result,
                         written,
                     ),
@@ -186,7 +185,7 @@ impl Decal {
                         tile,
                         &ids,
                         MaterialUv::Narrow(&uv),
-                        MaterialUv::Narrow(&uv),
+                        Some(MaterialUv::Narrow(&uv)),
                         result,
                         written,
                     ),
@@ -202,7 +201,7 @@ impl Decal {
         tile: &TileCoordinates<'_>,
         ids: &[isize],
         uv: MaterialUv<'_>,
-        mask_uv: MaterialUv<'_>,
+        mask_uv: Option<MaterialUv<'_>>,
         result: &mut [WorkingPixel],
         written: &mut [u8],
     ) -> Result<()> {

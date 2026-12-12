@@ -23,6 +23,14 @@ pub(crate) fn select(map: &CacheReader, step: usize) -> ([&'static str; 4], usiz
     }
 }
 
+// A preview mask and its underlying paint must refer to the same 4K texel.
+// Rows are reversed only when the packed pixels leave the compositor.
+pub(crate) fn mask_uv(id: usize, side: usize) -> [f64; 2] {
+    let step = ATLAS / side;
+    let axis = |cell| (cell * step + step / 2) as f64 / (ATLAS - 1) as f64;
+    [axis(id % side), 1. - axis(id / side)]
+}
+
 fn sample<T: Copy>(values: &[T], width: usize, step: usize) -> Vec<T> {
     let mut samples = Vec::with_capacity((width / step).pow(2));
     for row in values.chunks_exact(width).skip(step / 2).step_by(step) {

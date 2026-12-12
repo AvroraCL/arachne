@@ -41,13 +41,65 @@ fn source_profile<'a>(info: &'a png::Info<'_>, space: &str) -> Result<Option<&'a
     }
 }
 
+// Source masks are stored top to bottom. The atlas is bottom to top and samples
+// step/2 in each cell, so the first retained PNG row is step/2 - 1.
+fn atlas_samples(png: &mut png::Reader<impl BufRead + Seek>, side: usize) -> Result<Vec<u8>> {
+    use crate::glb_surface_cache::ATLAS;
+    let step = ATLAS / side;
+    let mut pixels = vec![0; side * side];
+    for y in (0..ATLAS).rev() {
+        let row = png.next_row()?.ok_or("PNG 像素行不完整")?;
+        if y % step != step / 2 {
+            continue;
+        }
+        let bytes = row.data();
+        if bytes.len() != ATLAS {
+            return Err("PNG 像素行宽度无效".into());
+        }
+        let start = y / step * side;
+        for (dst, cell) in pixels[start..start + side]
+            .iter_mut()
+            .zip(bytes.chunks_exact(step))
+        {
+            *dst = cell[step / 2];
+        }
+    }
+    png.finish()?;
+    Ok(pixels)
+}
+
+pub(crate) fn read_atlas_mask(
+    reader: impl BufRead + Seek,
+    side: usize,
+) -> Result<([usize; 2], Vec<u8>, bool)> {
+    let mut png = open_png(reader)?;
+    let info = png.info();
+    if matches!(side, 256 | 512)
+        && !info.interlaced
+        && [info.width as usize, info.height as usize] == [crate::glb_surface_cache::ATLAS; 2]
+        && png.output_color_type() == (png::ColorType::Grayscale, png::BitDepth::Eight)
+    {
+        return Ok(([side; 2], atlas_samples(&mut png, side)?, true));
+    }
+    let (size, pixels) = read_open_material(png, 1, 2048, "")?;
+    Ok((size, pixels, false))
+}
+
 pub(crate) fn read_material(
     reader: impl BufRead + Seek,
     channels: u8,
     edge: usize,
     space: &str,
 ) -> Result<([usize; 2], Vec<u8>)> {
-    let mut png = open_png(reader)?;
+    read_open_material(open_png(reader)?, channels, edge, space)
+}
+
+fn read_open_material(
+    mut png: png::Reader<impl BufRead + Seek>,
+    channels: u8,
+    edge: usize,
+    space: &str,
+) -> Result<([usize; 2], Vec<u8>)> {
     let info = png.info();
     let size = crate::glb_image::checked_size(info.width, info.height)?;
     let target = if edge == 0 {
@@ -198,7 +250,26 @@ mod tests {
             let expected = bilinear_thumbnail(pixels.iter().map(|&v| [v]).collect(), shape, target);
             assert!(actual == expected.as_flattened(), "mask {shape:?}");
             assert!(read_material(Cursor::new(&encoded), 1, 0, "").unwrap().1 == pixels);
+            for side in [256, 512] {
+                let (dims, samples, atlas) = read_atlas_mask(Cursor::new(&encoded), side).unwrap();
+                assert_eq!(atlas, shape == [crate::glb_surface_cache::ATLAS; 2]);
+                if atlas {
+                    assert_eq!(dims, [side; 2]);
+                    let step = w / side;
+                    for (id, &value) in samples.iter().enumerate() {
+                        let x = id % side * step + step / 2;
+                        let y = h - 1 - (id / side * step + step / 2);
+                        assert_eq!(value, pixels[y * w + x], "side={side}, texel={id}");
+                    }
+                } else {
+                    assert_eq!(
+                        (dims, samples),
+                        read_material(Cursor::new(&encoded), 1, 2048, "").unwrap()
+                    );
+                }
+            }
             encoded.truncate(encoded.len() - 10);
+            assert!(read_atlas_mask(Cursor::new(&encoded), 256).is_err());
             assert!(read_material(Cursor::new(&encoded), 1, edge, "").is_err());
         }
     }
