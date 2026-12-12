@@ -30,6 +30,10 @@ try{
   await fs.mkdir(consoleOut,{recursive:true});
   for(const entry of await fs.readdir(root))if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',consoleOut],{stdio:'inherit'});
+  // The linker records the local Cargo output path as the dylib ID by default.
+  const kernel=path.join(consoleOut,'libarachne_paint.dylib');
+  run('/usr/bin/install_name_tool',['-id','@rpath/libarachne_paint.dylib',kernel]);
+  run('/usr/bin/codesign',['--force','--sign','-',kernel]);
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt','Rust-CLI-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
@@ -75,7 +79,7 @@ try{
   await manifest(staging);await writeJSON(path.join(staging,'release-manifest.json'),{...info,files});
   await fs.rename(staging,versionDir);
   const zip=path.join(path.dirname(versionDir),`Arachne-${APP_VERSION}-macos-arm64.zip`);
-  console.log('Compressing verified Mac application');run('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',versionDir,zip],{timeout:600000});
+  console.log('Compressing verified Mac application');run('/usr/bin/ditto',['-c','-k','--norsrc','--noextattr','--noacl','--keepParent',versionDir,zip],{timeout:600000});
   await fs.writeFile(zip+'.sha256',await hash(zip)+'  '+path.basename(zip)+'\n');
   console.log(JSON.stringify({app:path.join(versionDir,'阿拉克涅.app'),zip,bytes:(await fs.stat(zip)).size,sourceCommit:info.sourceCommit}));
 }catch(error){console.error('Build retained for inspection: '+staging);throw error;}
