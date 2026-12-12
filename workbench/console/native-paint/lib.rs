@@ -238,7 +238,7 @@ mod material_images;
 mod material_bake_output;
 pub use material_bake_output::baked_material_files;
 mod material_bake_job;
-pub use material_bake_job::preview_cached_material;
+pub use material_bake_job::{preview_cached_material, OfflinePreviews};
 mod model_cache_report;
 mod model_surface_key;
 #[allow(dead_code)]

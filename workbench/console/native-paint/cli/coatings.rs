@@ -32,15 +32,23 @@ pub struct Fill {
 }
 #[derive(Args)]
 pub struct Preview {
+    /// 指定材质槽，可重复传入，按传入顺序导出
+    #[arg(
+        long,
+        required_unless_present = "all_slots",
+        conflicts_with = "all_slots"
+    )]
+    slot: Vec<String>,
+    /// 批量导出主材质槽和已有的所有副纹理集
     #[arg(long)]
-    slot: String,
+    all_slots: bool,
     /// all 一次合成全部八张通道图
     #[arg(long, default_value="color", value_parser=preview_channels())]
     channel: String,
     /// 正方形预览边长（像素）
     #[arg(long, default_value="512", value_parser=["256", "512"])]
     size: String,
-    /// 单通道写入新的 .png 文件，all 写入新目录
+    /// 单槽单通道写入新 .png，批量或 all 写入新目录
     #[arg(long)]
     output: PathBuf,
 }
@@ -89,59 +97,109 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
     )
 }
 
-fn write_preview(output: &Path, side: u32, frame: &[u8], channel: &str) -> Result<()> {
-    let png = arachne_paint::preview_channel_png(side, frame, channel)?;
-    let mut file = fs::File::create_new(output)?;
-    if let Err(err) = file.write_all(&png) {
-        drop(file);
-        fs::remove_file(output)?;
-        return Err(err.into());
-    }
-    Ok(())
+// Record paths only after exclusive creation. Roll back just our files, even if
+// another process adds a file to the destination while the batch is running.
+#[derive(Default)]
+struct Output {
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+    complete: bool,
 }
 
-fn write_channels(
-    output: &Path,
-    side: u32,
-    frame: &[u8],
-) -> Result<BTreeMap<&'static str, PathBuf>> {
-    fs::create_dir(output)?;
-    let mut files = BTreeMap::new();
-    for (channel, _) in arachne_paint::baked_material_files() {
-        let path = output.join(format!("{channel}.png"));
-        if let Err(err) = write_preview(&path, side, frame, channel) {
-            // A concurrent writer may have populated the folder. Only remove our own files.
-            for created in files.values() {
-                let _ = fs::remove_file(created);
-            }
-            let _ = fs::remove_dir(output);
-            return Err(err);
-        }
-        files.insert(channel, path);
+impl Output {
+    fn directory(&mut self, dir: &Path) -> Result<()> {
+        fs::create_dir(dir)?;
+        self.dirs.push(dir.to_owned());
+        Ok(())
     }
-    Ok(files)
+
+    fn write(&mut self, path: &Path, bytes: &[u8]) -> Result<()> {
+        let mut file = fs::File::create_new(path)?;
+        self.files.push(path.to_owned());
+        file.write_all(bytes)?;
+        Ok(())
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        if !self.complete {
+            for file in &self.files {
+                let _ = fs::remove_file(file);
+            }
+            for folder in self.dirs.iter().rev() {
+                let _ = fs::remove_dir(folder);
+            }
+        }
+    }
 }
 
 pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> Result<Value> {
-    let all = args.channel == "all";
-    if !all && args.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
+    let batch = args.all_slots || args.slot.len() > 1;
+    let channels: Vec<_> = arachne_paint::baked_material_files()
+        .map(|(key, _)| key)
+        .filter(|&key| args.channel == "all" || args.channel == key)
+        .collect();
+    let single_file = !batch && args.channel != "all";
+    if single_file && args.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
         return Err(super::Error::new("usage", "预览输出须使用 .png").into());
+    }
+    let mut unique = std::collections::HashSet::new();
+    if args
+        .slot
+        .iter()
+        .any(|name| name.trim().is_empty() || !unique.insert(name))
+    {
+        return Err(super::Error::new("usage", "材质槽名不能为空或重复").into());
     }
     if args.output.try_exists()? {
         return Err(super::output_exists(&args.output).into());
     }
     let side: u32 = args.size.parse()?;
-    let (id, revision, frame) = {
-        let session = registered_scene::PaintSession::open(project, data, None)?;
-        let frame = session.preview(&args.slot, side)?;
-        (session.id, session.revision, frame)
-    };
-    let mut result = json!({"project":id,"revision":revision,"slot":args.slot,
-        "channel":args.channel,"size":[side,side],"preview":args.output});
-    if all {
-        result["files"] = json!(write_channels(&args.output, side, &frame)?);
-    } else {
-        write_preview(&args.output, side, &frame, &args.channel)?;
+    let session = registered_scene::PaintSession::open(project, data, None)?;
+    let mut receipt = json!({"project":session.id,"revision":session.revision,
+        "channel":args.channel,"size":[side,side]});
+    let mut out = Output::default();
+    let mut rows = Vec::new();
+    if !single_file {
+        out.directory(&args.output)?;
     }
-    Ok(result)
+    session.previews(&args.slot, side, |slot, frame| {
+        // Slot names are arbitrary user input. Only an ordinal goes into the path.
+        let mut dir = PathBuf::new();
+        if batch {
+            dir.push(format!("{:03}", rows.len() + 1));
+            out.directory(&args.output.join(&dir))?;
+        }
+        let mut files = BTreeMap::new();
+        for &channel in &channels {
+            let relative = dir.join(format!("{channel}.png"));
+            let path = if single_file {
+                args.output.clone()
+            } else {
+                args.output.join(&relative)
+            };
+            let png = arachne_paint::preview_channel_png(side, frame, channel)?;
+            out.write(&path, &png)?;
+            files.insert(channel, if batch { relative } else { path });
+        }
+        if batch {
+            rows.push(json!({"slot":slot,"files":files}));
+        } else {
+            receipt["slot"] = json!(slot);
+            if !single_file {
+                receipt["files"] = json!(files);
+            }
+        }
+        Ok(())
+    })?;
+    if batch {
+        receipt["slots"] = Value::Array(rows);
+        let manifest = args.output.join("previews.json");
+        out.write(&manifest, &serde_json::to_vec_pretty(&receipt)?)?;
+        receipt["manifest"] = json!(manifest);
+    }
+    receipt["preview"] = json!(args.output);
+    out.complete = true;
+    Ok(receipt)
 }

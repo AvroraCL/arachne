@@ -23,27 +23,6 @@ struct Project<'a> {
 mod geometry;
 use geometry::{cached_source, Inputs};
 
-fn scope(paint: &mut Map<String, Value>, slot: &str, secondary: bool) -> Result<()> {
-    let mut sets = paint.remove("textureSets").unwrap_or_default();
-    if secondary {
-        let stack = sets
-            .as_object_mut()
-            .and_then(|sets| sets.remove(slot))
-            .ok_or("找不到指定的纹理集")?;
-        for name in ["materialGraph", "baseChannels", "sourceMaterials"] {
-            paint.remove(name);
-        }
-        let Value::Object(fields) = stack else {
-            return Err("纹理集无效".into());
-        };
-        paint.extend(fields);
-    }
-    if let Some(Value::Array(changes)) = paint.get_mut("uvTransfers") {
-        changes.retain(|entry| entry["material"] == slot);
-    }
-    Ok(())
-}
-
 fn compile(paint: &Value) -> Result<Value> {
     let layers = paint["layers"].as_array().ok_or("图层列表无效")?;
     let mut fills = Map::new();
@@ -70,6 +49,151 @@ fn compile(paint: &Value) -> Result<Value> {
     Ok(plan)
 }
 
+/// Reuse parsed material stacks, file stamps and decoded images only for
+/// the lifetime of one locked project snapshot. Consume each frame before
+/// starting the next so peak memory stays bounded as slots are added.
+pub struct OfflinePreviews<'a> {
+    data: &'a Path,
+    tools: &'a Path,
+    source: Source,
+    inputs: Inputs,
+    base: Map<String, Value>,
+    sets: Map<String, Value>,
+    dir: PathBuf,
+    verified: LiveFiles,
+    resources: PreviewResources,
+}
+
+impl<'a> OfflinePreviews<'a> {
+    pub fn open(
+        doc: &RawValue,
+        data: &'a Path,
+        tools: &'a Path,
+        revision: u64,
+    ) -> Result<Option<Self>> {
+        let Project {
+            id,
+            revision: current,
+            source: raw,
+            paint,
+            modeling,
+        } = serde_json::from_str(doc.get())?;
+        if current != revision || !arachne_project_transaction::valid_project_id(&id) {
+            return Err("工程修订已变化".into());
+        }
+        // Historical surfaces and drawing documents require the workbench's
+        // reference resolution and color-space conversion before compositing.
+        if modeling.is_some()
+            || !paint["surfaceBindings"].is_null()
+            || !paint["imageDocuments"].is_null()
+        {
+            return Ok(None);
+        }
+        let Ok(source) = serde_json::from_str::<Source>(raw.get()) else {
+            return Ok(None);
+        };
+        if source.format.as_deref() != Some("glb") || source.preserved_surface {
+            return Ok(None);
+        }
+
+        let Value::Object(mut base) = paint else {
+            return Err("涂装工程无效".into());
+        };
+        let sets = match base.remove("textureSets") {
+            Some(Value::Object(sets)) => sets,
+            None | Some(Value::Null) => Map::new(),
+            _ => return Err("纹理集无效".into()),
+        };
+        Ok(Some(Self {
+            data,
+            tools,
+            source,
+            inputs: serde_json::from_str(raw.get())?,
+            base,
+            sets,
+            dir: data.join("projects").join(id).join("assets"),
+            verified: LiveFiles::default(),
+            resources: PreviewResources::new(),
+        }))
+    }
+
+    pub fn frame(&mut self, slot: &str, side: u32) -> Result<Option<Vec<u8>>> {
+        if !matches!(side, 256 | 512) {
+            return Err("预览分辨率无效".into());
+        }
+        let mut source = self.source.clone();
+        let secondary = source.material != slot;
+        let mut fields = self.base.clone();
+        if secondary {
+            let stack = self
+                .sets
+                .get(slot)
+                .ok_or("找不到指定的纹理集")?
+                .as_object()
+                .ok_or("纹理集无效")?;
+            for name in ["materialGraph", "baseChannels", "sourceMaterials"] {
+                fields.remove(name);
+            }
+            fields.extend(stack.clone());
+        }
+        if let Some(Value::Array(changes)) = fields.get_mut("uvTransfers") {
+            changes.retain(|entry| entry["material"] == slot);
+        }
+        source.material = slot.to_owned();
+        let paint = Value::Object(fields);
+        let mut plan = compile(&paint)?;
+        if plan["bindings"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+        {
+            return Ok(None);
+        }
+        let dir = &self.dir;
+        let mut assets = IndexMap::<String, PathBuf>::new();
+        for (id, asset) in paint["assets"].as_object().ok_or("工程没有素材清单")? {
+            let file = format!("paint-{id}.png");
+            if !file_hash::valid_sha256(id) || asset["file"] != file {
+                return Err("涂装素材登记无效".into());
+            }
+            let path = dir.join(file);
+            self.verified.check(&path, id)?;
+            assets.insert(id.clone(), path);
+        }
+        if !cached_source(
+            self.data,
+            self.tools,
+            &mut source,
+            &self.inputs,
+            secondary,
+            &mut self.verified,
+        )? {
+            return Ok(None);
+        }
+        let surface_sources = HashMap::from([(
+            "original".into(),
+            SurfaceSource {
+                source: source.clone(),
+            },
+        )]);
+        let preview = MaterialPreview {
+            source,
+            paint: serde_json::from_value(paint)?,
+            assets,
+            material_plan: serde_json::from_value(plan["materialPlan"].take())?,
+            fill_material_plans: serde_json::from_value(plan["fillMaterialPlans"].take())?,
+            surface_sources,
+            model_fingerprint: None,
+            inspect_mask: None,
+            isolated_layer: None,
+            uv_guide: false,
+            live_resolution: side as usize,
+            live_format: "pbr8".into(),
+        };
+        let mut bytes = Vec::new();
+        preview.write(Some(&mut self.resources), &mut bytes)?;
+        Ok(Some(bytes))
+    }
+}
 pub fn preview_cached_material(
     doc: &RawValue,
     data: &Path,
@@ -78,81 +202,8 @@ pub fn preview_cached_material(
     side: u32,
     revision: u64,
 ) -> Result<Option<Vec<u8>>> {
-    let Project {
-        id,
-        revision: current,
-        source: raw,
-        mut paint,
-        modeling,
-    } = serde_json::from_str(doc.get())?;
-    if current != revision || !arachne_project_transaction::valid_project_id(&id) {
-        return Err("工程修订已变化".into());
+    match OfflinePreviews::open(doc, data, tools, revision)? {
+        Some(mut batch) => batch.frame(slot, side),
+        None => Ok(None),
     }
-    // Historical surfaces and drawing documents require the workbench's
-    // reference resolution and color-space conversion before compositing.
-    if modeling.is_some()
-        || !paint["surfaceBindings"].is_null()
-        || !paint["imageDocuments"].is_null()
-    {
-        return Ok(None);
-    }
-    let Ok(mut source) = serde_json::from_str::<Source>(raw.get()) else {
-        return Ok(None);
-    };
-    if source.format.as_deref() != Some("glb") || source.preserved_surface {
-        return Ok(None);
-    }
-    let secondary = source.material != slot;
-    scope(
-        paint.as_object_mut().ok_or("涂装工程无效")?,
-        slot,
-        secondary,
-    )?;
-    source.material = slot.to_owned();
-    let mut verified = LiveFiles::default();
-    let mut plan = compile(&paint)?;
-    if plan["bindings"]
-        .as_array()
-        .is_some_and(|list| !list.is_empty())
-    {
-        return Ok(None);
-    }
-    let dir = data.join("projects").join(id).join("assets");
-    let mut assets = IndexMap::<String, PathBuf>::new();
-    for (id, asset) in paint["assets"].as_object().ok_or("工程没有素材清单")? {
-        let file = format!("paint-{id}.png");
-        if !file_hash::valid_sha256(id) || asset["file"] != file {
-            return Err("涂装素材登记无效".into());
-        }
-        let path = dir.join(file);
-        verified.check(&path, id)?;
-        assets.insert(id.clone(), path);
-    }
-    let inputs: Inputs = serde_json::from_str(raw.get())?;
-    if !cached_source(data, tools, &mut source, &inputs, secondary, &mut verified)? {
-        return Ok(None);
-    }
-    let surface_sources = HashMap::from([(
-        "original".into(),
-        SurfaceSource {
-            source: source.clone(),
-        },
-    )]);
-    let preview = MaterialPreview {
-        source,
-        paint: serde_json::from_value(paint)?,
-        assets,
-        material_plan: serde_json::from_value(plan["materialPlan"].take())?,
-        fill_material_plans: serde_json::from_value(plan["fillMaterialPlans"].take())?,
-        surface_sources,
-        model_fingerprint: None,
-        inspect_mask: None,
-        isolated_layer: None,
-        uv_guide: false,
-        live_resolution: side as usize,
-        live_format: "pbr8".into(),
-    };
-    let mut bytes = Vec::new();
-    preview.write(Some(&mut PreviewResources::new()), &mut bytes)?;
-    Ok(Some(bytes))
 }

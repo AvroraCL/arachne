@@ -74,6 +74,7 @@ const ROOT_HELP: &str = "\
   arachne project checkpoint --project ID --if-revision N（显式保存当前工作副本，再用 material set 修改正式工程）
   arachne material preview --project ID --slot Shell --channel roughness --output wear.png
   arachne material preview --project ID --slot Shell --channel all --size 256 --output previews
+  arachne material preview --project ID --all-slots --channel all --output materials
   arachne text set --project ID --text 'M-01' --x 0.5 --y 0.5 --json
   arachne text set --project ID --layer-id ID --text 'M-02' --if-revision N
 
@@ -191,7 +192,7 @@ enum Material {
     Set(Set),
     /// 新建可编辑填充层，可用几何边缘蒙版限制到折角
     Fill(coatings::Fill),
-    /// 将材质槽的单个或全部八个预览通道保存为 PNG
+    /// 将一个或多个材质槽的预览通道保存为 PNG
     Preview(coatings::Preview),
 }
 #[derive(Args)]

@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 mod offline_preview;
-pub use offline_preview::preview_cached_material;
+pub use offline_preview::{preview_cached_material, OfflinePreviews};
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

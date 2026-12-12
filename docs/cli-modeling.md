@@ -70,6 +70,8 @@ arachne project save --project ID --output revised.zip
 
 单张预览用 `--channel` 指定 `color`（默认）、`roughness`、`metallic`、`normal`、`height`、`emission`、`alpha` 或 `ao`。`--channel all` 只合成一次，将同一修订的八张 PNG 写入新目录，文件名为通道名加 `.png`。已有文件和目录不会被覆盖。`--json` 的 `files` 字段列出各通道路径。
 
+批量预览可重复使用 `--slot`，导出顺序与输入相同。`--all-slots` 先导出主材质，再按名称导出已有的副纹理集。每套材质使用一个编号子目录，`previews.json` 记录槽名、通道和相对路径。所有图片来自同一次修订。若中途失败，将清理本次已创建的文件。
+
 离线执行 `material fill` 时，已有 GLB 纹理集中的简单填充层可直接由 Rust 写入工作副本，支持矩形 UV 蒙版和凸边磨损。首次初始化副材质槽、图层组、投影或复杂笔触会自动调用工作台运行时。每次新建都可单独撤销。
 
 离线预览普通 GLB 材质槽时，Rust 会校验模型和贴图，首次通过同目录的 `arachne-paint-tools` 生成几何缓存，校验通过后再写入。已有缓存可直接复用，无需重新导入工程。存在建模编辑记录、历史表面或图像文档时，仍需工作台运行时。
@@ -79,6 +81,8 @@ arachne material fill --project ID --slot Shell --layer 主漆 --color '#364950'
 arachne material fill --project ID --slot Shell --layer 抛光棱边 --roughness 0.21 --edge-width 2
 arachne material preview --project ID --slot Shell --channel roughness --output wear.png
 arachne material preview --project ID --slot Shell --channel all --size 256 --output previews
+arachne material preview --project ID --slot Shell --slot Glass --output colors
+arachne material preview --project ID --all-slots --channel all --output materials
 arachne project checkpoint --project ID --if-revision N
 arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 ```

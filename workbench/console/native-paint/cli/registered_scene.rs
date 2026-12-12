@@ -274,23 +274,67 @@ impl PaintSession {
         self.submit("commands", body)
     }
 
-    pub fn preview(&self, slot: &str, side: u32) -> Result<Vec<u8>> {
-        let body = json!({"revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side});
+    // Consume a frame before requesting the next. The desktop checks this
+    // revision on every read, and offline access holds one project lock.
+    pub fn previews(
+        &self, slots: &[String], side: u32, mut emit: impl FnMut(&str, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let body = |slot:&str| json!({
+            "revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side
+        });
         match &self.service {
-            PaintService::Desktop(client) => client.post_preview(&self.id, &body),
+            PaintService::Desktop(client) => {
+                let all;
+                let selected = if slots.is_empty() {
+                    let doc = client.request(&format!("/api/projects/{}",self.id), None)?;
+                    all = preview_slots(doc, self.revision)?;
+                    &all
+                } else { slots };
+                for slot in selected {
+                    emit(slot,&client.post_preview(&self.id, &body(slot))?)?;
+                }
+            }
             PaintService::Offline { data, .. } => {
                 let tools = tools_directory()?.join(format!(
                     "arachne-paint-tools{}", std::env::consts::EXE_SUFFIX
                 ));
-                if let Some(bytes) = arachne_paint::preview_cached_material(
-                    &offline_snapshot(data, &self.id)?, data, &tools, slot, side, self.revision,
-                )? {
-                    return Ok(bytes);
+                let raw = offline_snapshot(data, &self.id)?;
+                let all;
+                let selected = if slots.is_empty() {
+                    all = preview_slots(serde_json::from_str(raw.get())?, self.revision)?;
+                    &all
+                } else { slots };
+                let mut native = arachne_paint::OfflinePreviews::open(
+                    &raw, data, &tools, self.revision,
+                )?;
+                for slot in selected {
+                    if let Some(batch) = native.as_mut() {
+                        if let Some(frame) = batch.frame(slot, side)? {
+                            emit(slot,&frame)?;
+                            continue;
+                        }
+                    }
+                    let request = json!({"id":self.id,"preview":body(slot)});
+                    emit(slot,&pipe_bytes(offline_command(data)?, &request)?)?;
                 }
-                pipe_bytes(offline_command(data)?, &json!({"id":self.id,"preview":body}))
             }
         }
+        Ok(())
     }
+}
+
+fn preview_slots(doc: Value, revision: u64) -> Result<Vec<String>> {
+    if doc["revision"] != revision {
+        return Err("工程修订已变化".into());
+    }
+    let primary = doc["source"]["material"].as_str().ok_or("找不到主材质槽")?;
+    let mut slots = vec![primary.to_owned()];
+    if let Some(sets) = doc["paint"]["textureSets"].as_object() {
+        let mut others: Vec<_> = sets.keys().filter(|name| name.as_str() != primary).cloned().collect();
+        others.sort_unstable();
+        slots.extend(others);
+    }
+    Ok(slots)
 }
 
 pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {

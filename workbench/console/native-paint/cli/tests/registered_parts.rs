@@ -260,8 +260,49 @@ fn project_parts_round_trip_and_legacy_extents() {
         fs::read(f.0.join("通道/roughness.png")).unwrap()
     );
     native_preview(&preview("all", "缓存"));
+    let group = native_preview(&[
+        "material",
+        "preview",
+        "--project",
+        id,
+        "--all-slots",
+        "--size",
+        "256",
+        "--channel",
+        "all",
+        "--output",
+        "批量",
+    ]);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(f.0.join("批量/previews.json")).unwrap()).unwrap();
+    assert_eq!(group["slots"], manifest["slots"]);
+    assert_eq!(manifest["revision"], maps["revision"]);
+    assert_eq!(manifest["slots"][0]["slot"], "Default");
+    assert_eq!(
+        manifest["slots"][0]["files"]["color"],
+        json!(PathBuf::from("001").join("color.png"))
+    );
+    let late_error = f.cli(&[
+        "material",
+        "preview",
+        "--project",
+        id,
+        "--slot",
+        "Default",
+        "--slot",
+        "missing",
+        "--output",
+        "回滚",
+    ]);
+    assert!(!late_error.status.success());
+    assert!(!f.0.join("回滚").exists());
     for (channel, _) in arachne_paint::baked_material_files() {
         let name = format!("{channel}.png");
+        let relative = manifest["slots"][0]["files"][channel].as_str().unwrap();
+        assert_eq!(
+            fs::read(f.0.join("批量").join(relative)).unwrap(),
+            fs::read(f.0.join("通道").join(&name)).unwrap()
+        );
         assert_eq!(
             fs::read(f.0.join("缓存").join(&name)).unwrap(),
             fs::read(f.0.join("通道").join(&name)).unwrap(),
