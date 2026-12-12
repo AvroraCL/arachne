@@ -157,11 +157,11 @@ fn build(out: &Path, next: bool, en: bool) {
             );
         }
         let mut text = fs::read_to_string(format!("{lang}/{slug}.md")).unwrap();
-        if slug == "benchmark" {
-            let (paired, costs) = study::tables(en);
-            text = text
-                .replace("{{paired}}", &paired)
-                .replace("{{costs}}", &costs);
+        let figures = (slug == "benchmark").then(|| study::figures(en));
+        if let Some(items) = &figures {
+            for f in items {
+                text = text.replace(&format!("{{{{{}}}}}", f.tag), &f.table);
+            }
         }
         for op in operations["operations"].as_array().unwrap() {
             text = text.replace(
@@ -216,6 +216,18 @@ fn build(out: &Path, next: bool, en: bool) {
                 r##"<section id="s{id}"><h2><a href="#s{id}">{heading}</a></h2>{}</section>"##,
                 md(content)
             );
+        }
+        if let Some(items) = figures {
+            for f in items {
+                let table = md(&f.table);
+                assert!(body.contains(&table));
+                let label = t("查看数据表", "View data table");
+                let chart = f.chart;
+                let details = format!(
+                    r#"<details class="numbers"><summary>{label}</summary>{table}</details>"#
+                );
+                body = body.replace(&table, &format!("{chart}{details}"));
+            }
         }
         for (tag, html) in widgets(en) {
             body = body.replace(&format!("<p>{}</p>", stub(tag)), &html);

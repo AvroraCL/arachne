@@ -8,7 +8,7 @@ These results describe a pre-release build. The new study below has yet to run o
 
 ## Six tasks
 
-**A is Arachne CLI. B is Blender MCP.** Each side attempted each task four times. Pass counts show A and B separately. Positive savings favor the CLI. Negative values mean the CLI used more. A dash indicates no eligible pair.
+Four attempts per side. Relative to Blender MCP, bars to the right show CLI savings. Bars to the left show extra tokens used by the CLI.
 
 {{paired}}
 
@@ -19,7 +19,7 @@ These results describe a pre-release build. The new study below has yet to run o
 
 ## Time and failed attempts
 
-Each row includes four attempts per side, including failures and the crossover. Median seconds run from task delivery to final response, including client startup and tool discovery. Blender was ready in advance. Evaluation renders and grading ran separately. Output per pass divides all output tokens by passes on that side. Zero passes leave the ratio undefined.
+All attempts count, including failures and the crossover. Median seconds run from task delivery to final response, including client startup and tool discovery. Blender was ready in advance. Evaluation renders and grading ran separately. Output per pass divides all output tokens by passes on that side. Zero passes leave the ratio undefined.
 
 {{costs}}
 
@@ -31,7 +31,7 @@ The same Mac and model (logged as `gpt-6.2-sol`, medium) ran all trials with Ble
 
 1. Match IDs by task and repetition. For example, `Q1-1-A` pairs with `Q1-1-B`. Both runs must pass and respect the assigned interface. This leaves 19 pairs.
 2. Read each request using `request_columns`. Total tokens equal input plus output, including repeated context. Cached tokens are part of input and reasoning tokens are part of output. Count each once. Sessions may share cached prefixes. Token counts alone do not establish monetary savings.
-3. For totals and outputs separately, calculate `(1 − A ÷ B) × 100%` within each pair, then take the median per task. At most four pairs per task support descriptive results only. Comparing different hosts with one model cannot isolate protocol effects.
+3. A denotes Arachne CLI and B denotes Blender MCP. For totals and outputs separately, calculate `(1 − A ÷ B) × 100%` within each pair, then take the median per task. At most four pairs per task support descriptive results only. Comparing different hosts with one model cannot isolate protocol effects.
 
 ## Next study
 
@@ -49,12 +49,7 @@ To isolate protocol effects, run both interfaces against the same Arachne backen
 
 **The full project preserved the camera and light.** We rebuilt the CLI from [main commit 7da77ac](https://github.com/AvroraCL/arachne/commit/7da77ac32cc585e4b037f46ab12f3f71b5d27a9c) and reused the December 4 Q4 fixture, scene reader and grader. Each saved project reopened in a separate data directory. Blender 5.2.3 LTS then read the restored model.
 
-| Input and operation | Result |
-|---|---|
-| Edit a full ZIP with `--archive` | All four fresh copies passed |
-| Open the ZIP, edit with `--project` and save a copy | One pass |
-| Edit only `scene.json` and rebuild with `--file` | Camera and light missing |
-| Reopen the original Q4-1-A failure | Grader caught both missing objects again |
+{{retest}}
 
 All five full projects yielded byte-identical model files. The lens and ring each moved about 2.00004 mm inward. Lateral deviation stayed below 0.00005 mm against a tolerance of 0.05 mm. The other 51 objects stayed unchanged. Checks covered camera position, orientation, focal length and clipping planes, light position, color and intensity, the fixed mount, materials and side marker UVs.
 
