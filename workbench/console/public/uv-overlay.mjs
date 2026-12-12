@@ -1,0 +1,112 @@
+import {uvBounds} from './uv-topology.mjs';
+
+// Draw the UVs at screen resolution, independent of material preview quality.
+export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,selected,vertices,options,box,cursor,tool){
+  const ratio=Math.min(devicePixelRatio||1,2),g=canvas.getContext('2d');
+  if(canvas.width!==Math.round(width*ratio))canvas.width=Math.round(width*ratio);
+  if(canvas.height!==Math.round(height*ratio))canvas.height=Math.round(height*ratio);
+  g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,width,height);
+  if(!width||!height)return;
+  const X=u=>left+u*size,Y=v=>top+v*size;
+  const line=(x,y,x1,y1)=>{g.moveTo(x,y);g.lineTo(x1,y1);};
+  const stroke=(color,weight=1)=>{g.strokeStyle=color;g.lineWidth=weight;g.stroke();};
+  const crisp=x=>Math.round(x)+.5;
+  if(options.grid){
+    const step=2**Math.ceil(Math.log2(20/size));
+    for(const major of [false,true]){
+      g.beginPath();
+      for(let i=Math.ceil(-left/(step*size));i<=(width-left)/(step*size);i++)
+        if((i%4===0)===major)line(crisp(X(i*step)),0,crisp(X(i*step)),height);
+      for(let i=Math.ceil(-top/(step*size));i<=(height-top)/(step*size);i++)
+        if((i%4===0)===major)line(0,crisp(Y(i*step)),width,crisp(Y(i*step)));
+      stroke(major?'#98989834':'#9898981a');
+    }
+    g.beginPath();line(0,crisp(Y(1)),width,crisp(Y(1)));stroke('#ae5256');
+    g.beginPath();line(crisp(left),0,crisp(left),height);stroke('#58894f');
+    g.font='11px system-ui';g.fillStyle='#bbb';
+    for(let i=0;i<=1;i++){
+      if(Y(1)+16<height)g.fillText(i,crisp(X(i))+4,Y(1)+14);
+      if(left>16)g.fillText(i,left-12,Y(1-i)-4);
+    }
+  }
+  g.strokeStyle='#9999';g.strokeRect(crisp(left),crisp(top),Math.round(size),Math.round(size));
+  if(mesh&&options.overlay){
+    const {points,edges,triangles}=mesh;
+    g.save();g.translate(left,top);g.scale(size,size);g.lineJoin='round';
+    if(selected.size&&mode>=2){
+      g.fillStyle='#ff922d58';g.beginPath();
+      for(const {ids,face,island} of triangles)if(selected.has(mode===2?face:island)){
+        g.moveTo(...points[ids[0]]);g.lineTo(...points[ids[1]]);g.lineTo(...points[ids[2]]);g.closePath();
+      }
+      g.fill('evenodd');
+    }
+    const paths=[new Path2D(),new Path2D(),new Path2D()];
+    edges.forEach(({ids:[a,b],boundary},i)=>{
+      const active=mode===1?selected.has(i):vertices.has(a)&&vertices.has(b);
+      const path=paths[active?2:boundary?1:0];
+      path.moveTo(...points[a]);path.lineTo(...points[b]);
+    });
+    function lines(path,color,w){g.lineWidth=w/size;g.strokeStyle=color;g.stroke(path);}
+    if(options.wire){
+      g.globalAlpha=options.wireOpacity/100;
+      lines(paths[0],'#141519da',1.3);lines(paths[0],'#e0e0e0b0',.65);
+      g.globalAlpha=1;
+    }
+    lines(paths[1],'#141416c9',2);lines(paths[1],'#e4e4e4',.9);
+    lines(paths[2],'#452818c9',2.4);lines(paths[2],'#ff972f',1.6);
+    if(mode===0||mode===2){
+      const dots=[new Path2D(),new Path2D()];
+      mesh.groups[mode].forEach((ids,i)=>{
+        let x=0,y=0;
+        for(const id of ids){x+=points[id][0];y+=points[id][1];}
+        x/=ids.length;y/=ids.length;
+        const r=(selected.has(i)?2.4:mode===0?1.65:1.15)/size;
+        dots[+selected.has(i)].rect(x-r,y-r,2*r,2*r);
+      });
+      g.fillStyle='#191919';g.fill(dots[0]);g.fillStyle='#ffb24e';g.fill(dots[1]);
+    }
+    g.restore();
+    if(vertices.size&&['move','scale','rotate'].includes(tool)){
+      const [u,v]=options.cursorPivot?cursor:uvBounds(mesh.points,vertices).center;
+      g.save();g.translate(X(u),Y(v));g.lineWidth=2;
+      if(tool==='rotate'){
+        g.beginPath();g.arc(0,0,52,0,Math.PI*2);stroke('#12121299',4);stroke('#8eaefa',2);
+      }else for(const color of ['#f66377','#8bd765']){
+        g.beginPath();line(9,0,52,0);stroke('#12121280',4);stroke(color,2);
+        g.fillStyle=color;g.beginPath();
+        if(tool==='scale')g.rect(49,-5,10,10);
+        else{g.moveTo(50,-6);g.lineTo(64,0);g.lineTo(50,6);g.closePath();}
+        g.fill();g.rotate(-Math.PI/2);
+      }
+      g.beginPath();g.arc(0,0,8,0,Math.PI*2);stroke('#1119',4);stroke('#fff',1.5);g.restore();
+    }
+  }
+  if(options.overlay){
+    const [x,y]=[crisp(X(cursor[0])),crisp(Y(cursor[1]))];
+    g.beginPath();line(x-12,y,x+12,y);line(x,y-12,x,y+12);stroke('#101010');
+    g.beginPath();g.arc(x,y,7,0,2*Math.PI);stroke('#fff',1.6);
+    g.setLineDash([5.5,5.5]);stroke('#e7524c',1.6);g.setLineDash([]);
+  }
+  if(box){
+    const [x,y,w,h]=box;g.fillStyle='#70adf532';g.fillRect(x,y,w,h);
+    g.setLineDash([5,4]);g.strokeStyle='white';g.strokeRect(...box);g.setLineDash([]);
+  }
+}
+
+export function exportUVLayout(mesh,name){
+  const canvas=document.createElement('canvas'),size=4096;
+  canvas.width=canvas.height=size;
+  const g=canvas.getContext('2d');
+  g.beginPath();
+  for(const {ids:[a,b]} of mesh.edges){
+    const [x,y]=mesh.points[a],[u,v]=mesh.points[b];
+    g.moveTo(x*size,y*size);g.lineTo(u*size,v*size);
+  }
+  g.strokeStyle='#191919';g.lineWidth=1.5;g.stroke();
+  canvas.toBlob(blob=>{
+    if(!blob)return;
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=name+'-UV.png';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  });
+}

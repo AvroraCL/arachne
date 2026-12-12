@@ -97,9 +97,11 @@ export async function editProjectMesh(doc,request){
   try{
     const signal=AbortSignal.timeout(WORKER_TIMEOUT);
     const {file}=await registeredViewportModel(doc,{signal});
-    const baked=doc.modeling?.steps?.length&&!request.history?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
+    const readUV=request.preview&&typeof request.uvMaterial==='string';
+    const baked=doc.modeling?.steps?.length&&!request.history&&!readUV?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
     const result=await runMeshJob({file,request,output,baked});
+    if(readUV)return result;
     if(request.preview){
       const layers=new Set();
       for(const {materialName} of result.parts){

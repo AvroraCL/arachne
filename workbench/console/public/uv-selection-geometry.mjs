@@ -1554,6 +1554,14 @@ function projectJSON(entry,request,contents,tail){
   return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
+export const uvMeshTopology=mesh=>projectJSON('uv_mesh_topology',mesh);
+export function transformUVPairs(pairs,matrix){
+  const data=coordinates(6+pairs.length);
+  data.set(matrix);data.set(pairs,6);
+  kernel.transform_uv_pairs(coordinatePointer+48,pairs.length/2,coordinatePointer);
+  return data.slice(6);
+}
+
 export function createEditorProjectKernel(){
   requireKernel();
   const project=kernel.new_editor_project();

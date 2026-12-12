@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import readline from 'node:readline';
 import {evaluateMesh,meshHistory} from './hard-surface.mjs';
 import {previewGeometry} from './mesh-preview.mjs';
+import {readUVLayout} from './mesh-uv.mjs';
+import {unpack} from './mesh-glb.mjs';
 
 const fileCache=new Map();
 async function readCachedFile(file){
@@ -17,6 +19,7 @@ async function readCachedFile(file){
 
 async function handleJob({file,request,output,baked}){
   const bytes=await readCachedFile(file);
+  if(request.preview&&typeof request.uvMaterial==='string')return readUVLayout(unpack(bytes),request.uvMaterial);
   if(request.history)return meshHistory(bytes);
   const bakedBytes=baked?await fs.readFile(baked):null;
   const result=await evaluateMesh(bytes,request,bakedBytes);

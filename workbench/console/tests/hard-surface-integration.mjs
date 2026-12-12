@@ -43,6 +43,7 @@ async function verifyAddMesh(original){
     const area=page.locator('.editor-area[data-editor=viewport]').first(),view=area.locator('.editor-viewport[data-state=ready]');
     const canvas=view.locator('canvas').first(),add=area.getByRole('button',{name:'添加',exact:true});
     const choose=async label=>{
+      await page.getByRole('menuitem',{name:'网格',exact:true}).click();
       const result=page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit'));
       await page.getByRole('menuitem',{name:label,exact:true}).click();
       const response=await result,body=await response.json();assert.ok(response.ok(),JSON.stringify(body));return body;

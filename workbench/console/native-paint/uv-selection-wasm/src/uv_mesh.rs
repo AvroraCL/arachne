@@ -1,0 +1,91 @@
+//! Map a glTF primitive to UV vertices, edges and edge-connected islands.
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+#[derive(Deserialize)]
+struct Mesh {
+    positions: Vec<[f64; 3]>,
+    uv: Vec<[f64; 2]>,
+    indices: Vec<usize>,
+    groups: Option<Vec<usize>>,
+}
+
+fn root(parents: &mut [usize], mut i: usize) -> usize {
+    while parents[i] != i {
+        parents[i] = parents[parents[i]];
+        i = parents[i];
+    }
+    i
+}
+
+pub(super) fn process(bytes: &[u8]) -> Value {
+    let Ok(Mesh {
+        positions,
+        uv,
+        indices,
+        groups,
+    }) = serde_json::from_slice(bytes)
+    else {
+        return json!({"error":"UV 网格格式无效"});
+    };
+    if positions.len() != uv.len()
+        || indices.len() % 3 != 0
+        || indices.iter().any(|&i| i >= uv.len())
+        || groups.as_ref().is_some_and(|g| g.len() != uv.len())
+    {
+        return json!({"error":"UV 与顶点索引不匹配"});
+    }
+    let mut aliases = vec![0; positions.len()];
+    crate::model_weld::position_aliases(&positions, &mut aliases);
+    let mut unique = HashMap::new();
+    let mut vertices = Vec::new();
+    let mut rows = vec![None; uv.len()];
+    let mut corners = Vec::with_capacity(indices.len());
+    for row in indices {
+        let xy = uv[row];
+        let key = (
+            groups.as_ref().map_or(aliases[row] as usize, |g| g[row]),
+            xy.map(|x| if x == 0.0 { 0 } else { x.to_bits() }),
+        );
+        let index = *unique.entry(key).or_insert_with(|| {
+            vertices.push(xy);
+            vertices.len() - 1
+        });
+        rows[row] = Some(index);
+        corners.push(index);
+    }
+    let mut parents: Vec<_> = (0..corners.len() / 3).collect();
+    let mut edges = HashMap::new();
+    for (face, tri) in corners.chunks_exact(3).enumerate() {
+        for i in 0..3 {
+            let (a, b) = (tri[i], tri[(i + 1) % 3]);
+            if a == b {
+                continue;
+            }
+            let other = *edges.entry((a.min(b), a.max(b))).or_insert(face);
+            if other != face {
+                let x = root(&mut parents, face);
+                let y = root(&mut parents, other);
+                parents[x] = y;
+            }
+        }
+    }
+    let islands: Vec<_> = (0..parents.len()).map(|i| root(&mut parents, i)).collect();
+    json!({"vertices":vertices,"rows":rows,"corners":corners,"islands":islands})
+}
+
+/// # Safety
+/// The buffer holds count writable UV pairs and does not overlap the six coefficients.
+#[no_mangle]
+pub unsafe extern "C" fn transform_uv_pairs(
+    data: *mut [f64; 2],
+    count: usize,
+    matrix: *const [f64; 6],
+) {
+    let [a, b, c, d, x, y] = unsafe { *matrix };
+    for p in unsafe { std::slice::from_raw_parts_mut(data, count) } {
+        let [u, v] = *p;
+        *p = [a * u + c * v + x, b * u + d * v + y];
+    }
+}

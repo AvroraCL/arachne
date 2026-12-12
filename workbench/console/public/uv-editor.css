@@ -1,0 +1,65 @@
+.area-header .uv-toolbar{flex:1 0 auto;gap:6px}
+.uv-header-group,.uv-modes{display:flex;align-items:center;gap:2px}
+.uv-header-group:first-child{margin-right:auto}
+.uv-header-group:last-child{margin-left:auto}
+.uv-modes{gap:1px;background:#202020;border-radius:5px;overflow:hidden;margin:0 4px}
+.uv-toolbar .uv-modes .area-icon-button{border-radius:0;background:#383838;width:25px;min-width:25px}
+.uv-toolbar .custom-select>.custom-select-button{background:#202020}
+.uv-toolbar .area-icon-button[aria-pressed=true],.uv-toolbar .uv-modes .area-icon-button[aria-pressed=true],
+.uv-stage button.area-icon-button[aria-pressed=true]{background:#466fa8;color:white}
+.uv-toolbar .uv-modes .area-icon-button:hover{background:#515151}
+.uv-stage{isolation:isolate;user-select:none;background:#272727;container-type:size;outline:0}
+.uv-stage[data-uv-tool=pan]{cursor:grab}
+.uv-stage[data-uv-tool=cursor],.uv-stage[data-uv-tool=box]{cursor:crosshair}
+.uv-stage[data-uv-tool=move]{cursor:move}
+.uv-stage[data-uv-tool=rotate]{cursor:alias}
+.uv-stage[data-uv-tool=scale]{cursor:nwse-resize}
+.uv-stage canvas.uv-lines{top:0;left:0;width:100%;height:100%;background:none;z-index:1;pointer-events:none}
+.uv-tool-rail,.uv-nav,.uv-details,.uv-notice{position:absolute;z-index:3;cursor:default}
+.uv-tool-rail,.uv-nav{top:10px;max-height:calc(100% - 20px);overflow:auto;scrollbar-width:none}
+.uv-tool-rail{left:10px}
+.uv-tool-buttons{background:#262626eb;border-radius:6px;display:grid;gap:2px;padding:2px}
+.uv-nav{right:10px;display:grid;gap:4px}
+.uv-stage button.area-icon-button{display:grid;place-items:center;background:#363636;color:#ddd;border:none;
+  border-radius:4px;padding:4px;min-height:30px;width:30px}
+.uv-stage .area-icon-button .chrome-icon{width:20px;height:20px}
+.uv-stage .uv-nav button{background:#1d1d1dbf;min-height:26px;width:26px;border-radius:50%}
+.uv-stage .uv-nav .chrome-icon{width:16px;height:16px}
+.uv-stage button.area-icon-button:hover:enabled{background:#555;color:white}
+.uv-details{right:0;top:0;bottom:0;width:min(216px,65%);background:#292929f5;overflow:auto;box-shadow:-2px 0 8px #0002;
+  padding:6px 10px;color:#ddd;font-size:13px}
+.uv-panel-title{display:flex;align-items:center;justify-content:space-between;font-weight:600;height:28px}
+.uv-panel-title:not(:first-child){margin-top:10px;border-top:1px solid #171717}
+.uv-stage .uv-panel-title button{width:22px;min-height:22px;background:none}
+.uv-stage .uv-panel-title .chrome-icon{width:14px;height:14px}
+.uv-panel-text{font-size:12px;color:#aaa;margin:4px 0 6px}
+.uv-details label,.uv-mirror{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:28px}
+.uv-details :is(input[type=number],.workspace-range-field){width:64%;max-width:120px;min-width:0}
+.uv-details input[type=checkbox]{accent-color:#527eb8}
+.uv-mirror{margin-top:6px}
+.uv-mirror button{flex:1;min-height:24px;font-size:12px;background:#444;border:none;border-radius:4px}
+.uv-mirror button:hover:enabled{background:#535353}
+.uv-notice{bottom:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:85%;
+  padding:5px 10px;border-radius:5px;background:#1a1a1aeb;color:#eee;pointer-events:none;font-size:12px}
+.uv-coordinates{min-width:132px;text-align:right}
+.uv-count{color:#dedede}
+@container(max-width:540px){.uv-coordinates{display:none}}
+@container(max-height:230px){.uv-stage .uv-tool-buttons button{min-height:25px;width:25px}}
+.uv-count{max-width:35%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.uv-stage .uv-tool-buttons .area-icon-button:nth-child(3),.uv-stage .uv-tool-buttons .area-icon-button:nth-child(6){margin-top:4px}
+@container(max-width:820px){
+  .uv-toolbar .uv-header-group:last-child>button:nth-child(-n+3){display:none}
+  .area-header .uv-toolbar{gap:2px}
+  .uv-toolbar .custom-select{max-width:120px}
+}
+@container(max-width:655px){
+  .uv-toolbar .uv-header-group:first-child>.context-menu-trigger{padding-inline:3px}
+  .uv-toolbar .uv-header-group:first-child>.context-menu-trigger:after{display:none}
+  .uv-toolbar .uv-modes .area-icon-button{min-width:21px;width:21px;padding-inline:2px}
+  .uv-toolbar .custom-select{max-width:105px}
+  .uv-toolbar .uv-header-group:last-child>button:not(:last-child){display:none}
+}
+@container(max-width:535px){
+  .uv-toolbar .custom-select:has([aria-label="UV 纹理集"]){order:-1}
+  .uv-toolbar .uv-header-group:first-child{margin:0}
+}

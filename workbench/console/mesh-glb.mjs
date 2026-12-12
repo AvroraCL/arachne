@@ -42,7 +42,7 @@ export function writer(doc,original){
   }};
 }
 
-function rows({doc,bin},id,type){
+export function rows({doc,bin},id,type){
   const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView],dims={SCALAR:1,VEC2:2,VEC3:3}[type];
   const format={5121:[1,'readUInt8'],5123:[2,'readUInt16LE'],5125:[4,'readUInt32LE'],5126:[4,'readFloatLE']}[a?.componentType];
   if(a?.type!==type||a.sparse||!view||view.buffer!==0||!format||!Number.isSafeInteger(a.count)||a.count<1||a.count>2000000)
