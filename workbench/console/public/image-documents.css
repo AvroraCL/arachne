@@ -592,6 +592,9 @@
 .texture-set-empty{padding:4px 8px;margin:0;color:var(--ui-secondary)}
 .texture-slot-layers{overflow:auto;min-height:0}
 .texture-slot-properties{flex:0 1 auto;overflow:auto;min-height:0}
+/* The main stack shows both the layer inspector and the UV mask. Keep
+   each independently scrollable even when the preview is taller than the area. */
+.editor-area:not([data-secondary-properties]) .domain-material-pane>.texture-slot-properties{max-height:50%}
 .texture-slot-properties[hidden],.texture-slot-layers[hidden],.texture-set-parameters[hidden]{display:none}
 .texture-slot-layers .texture-set-list{grid-template-columns:minmax(0,1fr)}
 .texture-slot-layers .editor-toolbar>.custom-select{margin-inline-end:auto}

@@ -27,7 +27,7 @@ export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataF
   await page.reload();
   const view=page.locator('.editor-viewport[data-state=ready]').first();
   await view.waitFor();
-  await layer.getByRole('button',{name:source.name,exact:true}).click();
+  await layer.getByRole('button',{name:'选择图层内容 · '+source.name,exact:true}).click();
   const publish=page.getByRole('checkbox',{name:'发布涂装锚点'});
   if(!await publish.isVisible())await page.locator('summary:visible').filter({hasText:'图层设置'}).first().click();
   await saved(()=>publish.check());
@@ -36,7 +36,7 @@ export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataF
   const linked=await saved(()=>page.getByRole('option',{name:'引用锚点',exact:true}).click());
   assert.equal(linked.paint.layers.at(-1).maskEffects[0].source,source.id);
   assert.equal(coverage(await frame(linked)),0);
-  await layer.getByRole('button',{name:source.name,exact:true}).click();
+  await layer.getByRole('button',{name:'选择图层内容 · '+source.name,exact:true}).click();
   const editor=page.locator('.editor-area[data-editor=viewport]').first();
   const mode=editor.getByRole('button',{name:'交互模式',exact:true});
   await mode.click();await page.getByRole('option',{name:'材质绘制',exact:true}).click();

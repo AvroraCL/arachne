@@ -58,7 +58,14 @@ try{
   const normalTrial=await api(url);await api(paint+'/undo',{revision:normalTrial.revision});await page.reload();
   await page.locator('[data-area-mode=material]').click();
   await page.getByRole('button',{name:'绘制蒙版 · 面板漆',exact:true}).click();
-  await page.getByRole('button',{name:'网格贴图…'}).first().click();
+  const meshButton=page.getByRole('button',{name:'网格贴图…'}).first();
+  const inspector=page.locator('form.editor-properties').filter({has:meshButton}).first();
+  const maskPreview=page.locator('.texture-slot-properties:visible').first();
+  await maskPreview.waitFor();
+  const [formBox,previewBox]=await Promise.all([inspector.boundingBox(),maskPreview.boundingBox()]);
+  assert.ok(formBox.height>=50 && previewBox.height>=50 && formBox.y+formBox.height<=previewBox.y+1,
+    '蒙版属性和预览应各自留有操作空间 '+JSON.stringify({formBox,previewBox}));
+  await meshButton.click();
   const dialog=page.locator('#mesh-map-dialog');
   async function choose(label,option){
     await dialog.getByRole('button',{name:label,exact:true}).click();

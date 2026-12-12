@@ -89,7 +89,12 @@ def check(folder):
     # actually rendered tri-planar pixels, including filtered normal shading.
     uv_view=np.asarray(Image.open(folder/'uv-view.png').convert('RGB')).astype(int)
     tri_view=np.asarray(Image.open(folder/'tri-view.png').convert('RGB')).astype(int)
-    for x,y in [(619,385),(611,390),(602,395),(593,400)]:
+    assert uv_view.shape == tri_view.shape
+    h,w=uv_view.shape[:2]
+    # The editor layout changes the viewport size. Locate the predicted
+    # diagonal relative to the optical center, then check the same four rows.
+    for dx,dy in [(57,82),(49,87),(40,92),(32,97)]:
+        x,y=round(w/2+dx*h/606),round(h/2+dy*h/606)
         assert np.abs(uv_view[y,x-7]-uv_view[y,x+7]).max()>80
         assert np.abs(tri_view[y,x-3:x+4]-tri_view[y,x-7]).max()<=2
     # Read the actual 4K PNGs, including empty UV and both sides of the fold.
