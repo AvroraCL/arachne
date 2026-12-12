@@ -313,6 +313,59 @@ fn baseline_flags(source: &Source) -> Result<[Vec<u8>; 2]> {
     read_atlas_flags(&source.cache_run.join("mapping").join(format!("{}.npz", member(&material.file)?)), ATLAS)
 }
 
+// Keep guide and adjacency buffers out of the 4K atlas allocation.
+fn write_projections(
+    mapping: &Path, guide: &Path, settings: &Settings, cameras: &Cameras,
+    surface: &Surface, receivers: &Receivers,
+) -> Result<usize> {
+    let count = receivers.points.len();
+    let (edges, seams): (Vec<_>, Vec<_>) = adjacent(&receivers.points, &receivers.uv, &receivers.normals,
+        &receivers.objects, &receivers.materials).unzip();
+    write_npz(&mapping.join("edges.npz"), [
+        ("faces", NumericArray::new(edges.as_flattened(), &[edges.len(), 2])),
+        ("seam", NumericArray::new(&seams, &[edges.len()])),
+    ].into_iter().map(Ok))?;
+
+    stage("计算投影与遮挡")?;
+    let views = settings.designs.len();
+    if views == 0 || views > i16::MAX as usize + 1 { return Err("投影视图数量无效".into()); }
+    let mut scores = vec![0.; count * views];
+    let mut candidates = vec![0; count * views];
+    let mut partial = vec![0; count * views];
+    let (mut column_scores, mut column_candidates, mut column_partial) = (vec![0.; count], vec![0; count], vec![0; count]);
+    for (column, (name, options)) in settings.designs.iter().enumerate() {
+        let location = guide.join(member(name)?);
+        let view = cameras.views.get(name).ok_or("没有登记的投影相机")?;
+        let view = RegistrationView { center: cameras.center, right: view.right, up: view.up,
+            direction: view.dir, location: view.cam_loc, span: view.span, cutoff: settings.min_projection_cos };
+        column_scores.fill(0.);
+        column_candidates.fill(0);
+        column_partial.fill(0);
+        guides(&location, view, options, settings.guide.facing_power, surface, receivers,
+            &mut column_scores, &mut column_candidates, &mut column_partial)?;
+        for row in 0..count {
+            let index = row * views + column;
+            scores[index] = column_scores[row];
+            candidates[index] = column_candidates[row];
+            partial[index] = column_partial[row];
+        }
+    }
+    let mut choices = vec![0; count];
+    if !choose_views(&scores, &candidates, views, &edges, settings.mode.as_deref() == Some("adjacency"),
+        settings.angle_margin, &mut choices) {
+        return Err("无法根据相邻面选择有效的投影视图".into());
+    }
+    write_npz(&mapping.join("faces.npz"), [
+        ("centers", NumericArray::new(receivers.centers.as_flattened(), &[count, 3])),
+        ("projection_excluded", NumericArray::flags(&receivers.protected, &[count])),
+        ("candidates", NumericArray::new(&candidates, &[count, views])),
+        ("partial", NumericArray::new(&partial, &[count, views])),
+        ("scores", NumericArray::new(&scores, &[count, views])),
+        ("choice", NumericArray::new(&choices, &[count])),
+    ].into_iter().map(Ok))?;
+    Ok(choices.iter().filter(|&&choice| choice >= 0).count())
+}
+
 fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Option<Modeling>) -> Result<()> {
     let (registration, uv) = if source.format.as_deref() == Some("glb") {
         let registration: Registration = read_json(&source.review_source.with_file_name("registration.json"))?;
@@ -342,50 +395,7 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
 
     let receivers = Receivers::from_surface(&surface);
     let count = receivers.points.len();
-    let (edges, seams): (Vec<_>, Vec<_>) = adjacent(&receivers.points, &receivers.uv, &receivers.normals,
-        &receivers.objects, &receivers.materials).unzip();
-    write_npz(&mapping.join("edges.npz"), [
-        ("faces", NumericArray::new(edges.as_flattened(), &[edges.len(), 2])),
-        ("seam", NumericArray::new(&seams, &[edges.len()])),
-    ].into_iter().map(Ok))?;
-
-    stage("计算投影与遮挡")?;
-    let views = settings.designs.len();
-    if views == 0 || views > i16::MAX as usize + 1 { return Err("投影视图数量无效".into()); }
-    let mut scores = vec![0.; count * views];
-    let mut candidates = vec![0; count * views];
-    let mut partial = vec![0; count * views];
-    let (mut column_scores, mut column_candidates, mut column_partial) = (vec![0.; count], vec![0; count], vec![0; count]);
-    for (column, (name, options)) in settings.designs.iter().enumerate() {
-        let location = guide.join(member(name)?);
-        let view = cameras.views.get(name).ok_or("没有登记的投影相机")?;
-        let view = RegistrationView { center: cameras.center, right: view.right, up: view.up,
-            direction: view.dir, location: view.cam_loc, span: view.span, cutoff: settings.min_projection_cos };
-        column_scores.fill(0.);
-        column_candidates.fill(0);
-        column_partial.fill(0);
-        guides(&location, view, options, settings.guide.facing_power, &surface, &receivers,
-            &mut column_scores, &mut column_candidates, &mut column_partial)?;
-        for row in 0..count {
-            let index = row * views + column;
-            scores[index] = column_scores[row];
-            candidates[index] = column_candidates[row];
-            partial[index] = column_partial[row];
-        }
-    }
-    let mut choices = vec![0; count];
-    if !choose_views(&scores, &candidates, views, &edges, settings.mode.as_deref() == Some("adjacency"),
-        settings.angle_margin, &mut choices) {
-        return Err("无法根据相邻面选择有效的投影视图".into());
-    }
-    write_npz(&mapping.join("faces.npz"), [
-        ("centers", NumericArray::new(receivers.centers.as_flattened(), &[count, 3])),
-        ("projection_excluded", NumericArray::flags(&receivers.protected, &[count])),
-        ("candidates", NumericArray::new(&candidates, &[count, views])),
-        ("partial", NumericArray::new(&partial, &[count, views])),
-        ("scores", NumericArray::new(&scores, &[count, views])),
-        ("choice", NumericArray::new(&choices, &[count])),
-    ].into_iter().map(Ok))?;
+    let visible = write_projections(&mapping, &guide, &settings, &cameras, &surface, &receivers)?;
     drop(surface);
     stage("栅格化原 UV 并核对保护区")?;
     let selected = labels.get(source.material.as_str()).copied().unwrap_or(-1);
@@ -393,11 +403,12 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
         .filter_map(|(i, &material)| (material == selected).then_some(i as i32)).collect();
     let baseline = edited.then(|| baseline_flags(source)).transpose()?;
     let atlas = registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?;
-    crate::surface_levels::write(&mapping.join("surface.npz"), &atlas)?;
+    drop((receivers, selection));
+    crate::surface_levels::write(&mapping.join("surface.npz"), atlas)?;
     write_json(&cache.join("geometry_report.json"), json!({
         "engine":"glb", "uv_unchanged":true, "uv_before_sha256":uv, "uv_after_sha256":uv,
         "materials":[{"name":source.material,"file":"surface"}], "view_names":settings.designs.keys().collect::<Vec<_>>(),
-        "visible_faces":choices.iter().filter(|&&choice| choice >= 0).count(), "triangles":count
+        "visible_faces":visible, "triangles":count
     }))
 }
 

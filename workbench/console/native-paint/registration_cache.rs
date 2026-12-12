@@ -1,5 +1,7 @@
 //! NPZ caches for a registered model's surface, original UVs, and guides.
 
+mod parallel_deflate;
+
 use std::ffi::{c_char, CStr, CString};
 use std::fmt::Write as _;
 use std::fs::File;
@@ -50,7 +52,12 @@ pub(crate) struct NumericArray<'a> {
     dtype: &'a str,
     shape: &'a [usize],
     fortran_order: bool,
-    bytes: &'a [u8],
+    bytes: ArrayBytes<'a>,
+}
+
+enum ArrayBytes<'a> {
+    Shared(&'a [u8]),
+    Scratch(&'a mut [u8]),
 }
 
 /// Numeric primitives have no padding and all bit patterns are valid.
@@ -73,7 +80,16 @@ impl<'a> NumericArray<'a> {
         debug_assert_eq!(data.len(), shape.iter().product::<usize>());
         // Numeric is limited to initialized, padding-free primitives.
         let bytes = unsafe { from_raw_parts(data.as_ptr().cast(), size_of_val(data)) };
-        Self { dtype: T::DTYPE, shape, fortran_order: false, bytes }
+        Self { dtype: T::DTYPE, shape, fortran_order: false, bytes: ArrayBytes::Shared(bytes) }
+    }
+
+    /// Use only for disposable atlas planes. Compression overwrites the input.
+    pub(crate) fn scratch<T: Numeric>(data: &'a mut [T], shape: &'a [usize]) -> Self {
+        debug_assert_eq!(data.len(), shape.iter().product::<usize>());
+        // SAFETY: Numeric has no padding, accepts all bit patterns and the
+        // original slice remains exclusively borrowed throughout the write.
+        let bytes = unsafe { from_raw_parts_mut(data.as_mut_ptr().cast(), size_of_val(data)) };
+        Self { dtype: T::DTYPE, shape, fortran_order: false, bytes: ArrayBytes::Scratch(bytes) }
     }
 
     pub(crate) fn flags(data: &'a [u8], shape: &'a [usize]) -> Self {
@@ -101,9 +117,20 @@ pub(crate) fn write_npz_with_options<'a>(
     };
     for array in arrays {
         let (name, array) = array?;
-        zip.start_file(format!("{name}.npy"), options)?;
+        let filename = format!("{name}.npy");
+        let data = match array.bytes {
+            ArrayBytes::Scratch(bytes) if compressed && bytes.len() >= parallel_deflate::MIN_SIZE => {
+                let mut header = Vec::new();
+                write_npy_header(&mut header, array.dtype, array.shape, array.fortran_order)?;
+                parallel_deflate::write(&mut zip, &filename, &header, bytes)?;
+                continue;
+            }
+            ArrayBytes::Shared(bytes) => bytes,
+            ArrayBytes::Scratch(bytes) => &*bytes,
+        };
+        zip.start_file(filename, options)?;
         write_npy_header(&mut zip, array.dtype, array.shape, array.fortran_order)?;
-        zip.write_all(array.bytes)?;
+        zip.write_all(data)?;
     }
     zip.finish()?.flush()?;
     Ok(())
@@ -158,7 +185,7 @@ pub unsafe extern "C" fn arachne_write_registration_npz_v2(
             let dtype = unsafe { CStr::from_ptr(array.dtype) }.to_str()?;
             let shape = unsafe { from_raw_parts(array.shape, array.ndim) };
             let bytes = if array.size == 0 { &[] } else { unsafe { from_raw_parts(array.data, array.size) } };
-            Ok((name, NumericArray { dtype, shape, fortran_order: array.fortran_order, bytes }))
+            Ok((name, NumericArray { dtype, shape, fortran_order: array.fortran_order, bytes: ArrayBytes::Shared(bytes) }))
         });
         write_npz_with_options(Path::new(path), entries, compressed)
     })();

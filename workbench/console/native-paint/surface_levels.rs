@@ -41,28 +41,31 @@ fn reduced(atlas: &Atlas, width: usize, step: usize) -> Atlas {
 }
 
 fn arrays<'a>(
-    atlas: &'a Atlas,
+    atlas: &'a mut Atlas,
     shape: &'a [usize; 3],
     names: [&'static str; 4],
 ) -> [(&'static str, NumericArray<'a>); 4] {
     let plane = &shape[..2];
     [
-        (names[0], NumericArray::new(&atlas.owner, plane)),
-        (names[1], NumericArray::new(atlas.xyz.as_flattened(), shape)),
-        (names[2], NumericArray::new(&atlas.collision, plane)),
-        (names[3], NumericArray::new(&atlas.protected, plane)),
+        (names[0], NumericArray::scratch(&mut atlas.owner, plane)),
+        (
+            names[1],
+            NumericArray::scratch(atlas.xyz.as_flattened_mut(), shape),
+        ),
+        (names[2], NumericArray::scratch(&mut atlas.collision, plane)),
+        (names[3], NumericArray::scratch(&mut atlas.protected, plane)),
     ]
 }
 
-pub(crate) fn write(path: &Path, atlas: &Atlas) -> Result<(), Box<dyn std::error::Error>> {
-    let medium = reduced(atlas, ATLAS, 8);
-    let small = reduced(atlas, ATLAS, 16);
+pub(crate) fn write(path: &Path, mut atlas: Atlas) -> Result<(), Box<dyn std::error::Error>> {
+    let mut medium = reduced(&atlas, ATLAS, 8);
+    let mut small = reduced(&atlas, ATLAS, 16);
     write_npz(
         path,
-        arrays(atlas, &[ATLAS, ATLAS, 3], ORIGINAL)
+        arrays(&mut atlas, &[ATLAS, ATLAS, 3], ORIGINAL)
             .into_iter()
-            .chain(arrays(&medium, &[512, 512, 3], MEDIUM))
-            .chain(arrays(&small, &[256, 256, 3], SMALL))
+            .chain(arrays(&mut medium, &[512, 512, 3], MEDIUM))
+            .chain(arrays(&mut small, &[256, 256, 3], SMALL))
             .map(Ok),
     )
 }
@@ -77,7 +80,7 @@ mod tests {
         let path = dir.join("surface.npz");
         let side = 64;
         let pixels = side * side;
-        let atlas = Atlas {
+        let mut atlas = Atlas {
             owner: (0..pixels).map(|i| i as i32 - 10).collect(),
             xyz: (0..pixels)
                 .map(|i| [i as f32, -(i as f32), i as f32 * 0.001])
@@ -86,7 +89,11 @@ mod tests {
             collision: (0..pixels).map(|i| (i % 5 == 0) as u8).collect(),
         };
         let shape = [side, side, 3];
-        write_npz(&path, arrays(&atlas, &shape, ORIGINAL).into_iter().map(Ok)).unwrap();
+        write_npz(
+            &path,
+            arrays(&mut atlas, &shape, ORIGINAL).into_iter().map(Ok),
+        )
+        .unwrap();
         let mut reader = CacheReader::open(&path).unwrap();
         for step in [8, 16] {
             assert_eq!(select(&reader, step), (ORIGINAL, ATLAS, step));
