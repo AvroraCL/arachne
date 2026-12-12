@@ -95,6 +95,19 @@ arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 cargo build --locked --release -p arachne_paint -p arachne-cli --bin arachne-paint-tools --bin arachne
 cargo test --locked --release -p arachne-cli --test registered_parts -- --ignored
 ```
+
+### 对比命令行耗时
+
+从 `workbench/console/native-paint` 运行以下命令。把 `model.arcd` 换成包含登记模型的工程包。测速会在临时目录打开副本，结束后自动清理。
+
+```sh
+cargo build --locked --release -p arachne_paint -p arachne-cli --lib --bins
+cargo run --locked --release -p arachne-cli --example project_bench -- \
+  --cli target/release/arachne --archive model.arcd --runs 7
+```
+
+加上 `--baseline /path/to/old/arachne` 可交替测量两个版本。加上 `--slot Porcelain` 可同时测试指定材质槽的八通道预览。每项预热一次后，统计命令从启动到退出的中位耗时和第 95 百分位耗时，单位为毫秒。部件清单、历史记录、另存的工程包或预览图片不一致时会报错。比对时间不计入耗时。
+
 ### 导入 PNG 素材
 
 ```sh
