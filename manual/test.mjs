@@ -39,9 +39,14 @@ try{
  await el('.compare input').press('ArrowRight');
  assert.equal(await el('.compare').evaluate(e=>e.style.getPropertyValue('--split')),'51%');
  await snap('r17');
+ await page.goto(base+'benchmark.html');
+ const rows=el('article table').first().locator('tbody tr');
+ assert.equal(await rows.count(),6);
+ assert.deepEqual(await rows.nth(3).locator('td').allTextContents(),['Q4 镜组返工','0/4','4/4','0','—','—']);
+ await snap('benchmark');
  for(const width of [320,390,768,960,1280,1440]){
    await page.setViewportSize({width,height:850});
-   for(const p of ['','en/','next/en/','en/cli.html','next/model.html','shortcuts.html','render.html','m01.html']){
+   for(const p of ['','en/','next/en/','en/cli.html','benchmark.html','next/en/benchmark.html','next/model.html','shortcuts.html','render.html','m01.html']){
      await page.goto(base+p);
      const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);
      assert.equal(overflow,false,width+' '+p);

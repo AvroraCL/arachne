@@ -34,3 +34,5 @@ Undo and redo update the working copy. Review the result in the app before savin
 ## Agent resources
 
 The [operation reference](operations.json) lists arguments, preconditions, commands, checks and failure handling. The [plain-text index](llms.txt) links to Markdown for the selected version. See the [modeling CLI reference](https://github.com/AvroraCL/arachne/blob/main/docs/cli-modeling.md) for more examples.
+
+[Compare Arachne CLI and Blender MCP efficiency](benchmark.html)

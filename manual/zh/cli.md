@@ -34,3 +34,5 @@
 ## 给智能体的资料
 
 [结构化操作说明](operations.json) 提供参数、前置条件、命令、验证字段和失败处理。[纯文本目录](llms.txt) 指向当前版本的 Markdown 原文。更多示例见[建模 CLI 参考](https://github.com/AvroraCL/arachne/blob/main/docs/cli-modeling.md)。
+
+[查看 Arachne CLI 与 Blender MCP 的效率实验](benchmark.html)

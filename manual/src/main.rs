@@ -1,3 +1,4 @@
+mod study;
 use pulldown_cmark::{html, Event, Options, Parser};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
@@ -14,6 +15,7 @@ const CHAPTERS: &[(&str, &str, &str, &str)] = &[
     ("m01", "bot", "M-01 逐野号", "M-01 rover"),
     ("r17", "box", "R17 潮位站", "R17 tide station"),
     ("cli", "terminal", "AI 协作与 CLI", "Agents and CLI"),
+    ("benchmark", "list", "CLI 与 MCP 实验", "CLI vs MCP"),
     ("shortcuts", "keys", "快捷键速查", "Shortcuts"),
     ("help", "help", "常见问题", "Troubleshooting"),
 ];
@@ -67,6 +69,7 @@ fn main() {
             }
         }
     }
+    fs::copy("study-20261204.json", assets.join("study-20261204.json")).unwrap();
     for path in [
         "workbench/console/public/arachne-menubar.svg",
         "workbench/console/public/welcome-m01.jpg",
@@ -152,6 +155,12 @@ fn build(out: &Path, next: bool, en: bool) {
             );
         }
         let mut text = fs::read_to_string(format!("{lang}/{slug}.md")).unwrap();
+        if slug == "benchmark" {
+            let (paired, costs) = study::tables(en);
+            text = text
+                .replace("{{paired}}", &paired)
+                .replace("{{costs}}", &costs);
+        }
         for op in operations["operations"].as_array().unwrap() {
             text = text.replace(
                 &format!("{{{{{}}}}}", op["id"].as_str().unwrap()),
