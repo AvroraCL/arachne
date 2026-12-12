@@ -1,13 +1,28 @@
 import {spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {paintToolsExecutable} from './paint-tools.mjs';
+
+function renderEnvironment(executable,oidn){
+  // Developer builds may run the executable directly from Cargo's target
+  // directory while npm installs OIDN alongside the console.
+  const env=process.env;
+  if(!oidn||env.ARACHNE_OIDN_LIBRARY!==undefined||!env.ARACHNE_PAINT_KERNEL)return env;
+  const library=process.platform==='win32'?'oidn/bin/OpenImageDenoise.dll':
+    'oidn/lib/libOpenImageDenoise.'+(process.platform==='darwin'?'dylib':'so');
+  if(existsSync(path.join(path.dirname(executable),library)))return env;
+  const local=path.join(import.meta.dirname,library);
+  return existsSync(local)?{...env,ARACHNE_OIDN_LIBRARY:local}:env;
+}
 
 export async function openRenderInputs(files,{signal,oidn}={}){
   signal?.throwIfAborted();
   const token=randomBytes(32).toString('hex');
-  const child=spawn(paintToolsExecutable(),['serve-render-inputs'],
-    {signal,stdio:['pipe','pipe','pipe'],windowsHide:true});
+  const executable=paintToolsExecutable();
+  const child=spawn(executable,['serve-render-inputs'],
+    {signal,stdio:['pipe','pipe','pipe'],windowsHide:true,env:renderEnvironment(executable,oidn)});
   const ready=Promise.withResolvers();
   const lines=createInterface({input:child.stdout});
   let stderr='';
