@@ -118,6 +118,11 @@ impl<'a> OfflinePreviews<'a> {
         }))
     }
 
+    /// Reuse the parsed snapshot when the caller requests all texture sets.
+    pub fn slots(&self) -> (&str, impl Iterator<Item = &str>) {
+        (&self.source.material, self.sets.keys().map(String::as_str))
+    }
+
     pub fn frame(&mut self, slot: &str, side: u32) -> Result<Option<Vec<u8>>> {
         if !matches!(side, 256 | 512) {
             return Err("预览分辨率无效".into());

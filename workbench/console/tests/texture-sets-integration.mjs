@@ -184,6 +184,9 @@ async function verifyTextureCommands(doc,route){
   assert.equal(doc.paint.renderVisibility,undefined);
   await commands(add('Shell','#d92820',.17),add('Latch','#1876eb',.81),add('Latch','#1876eb',.81));
   const {base,layers:[original,discard,ink]}=doc.paint.textureSets.Latch;
+  assert.deepEqual(await json(route+'?fields=previewSlots'),{
+    revision:doc.revision,material:'Shell',textureSets:['Latch']
+  });
   assert.equal(base.roughness,.5);
   assert.equal(original.name,'源材质贴图');
   assert.ok(original.maps.color&&original.maps.roughness);

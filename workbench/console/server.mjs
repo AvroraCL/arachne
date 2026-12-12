@@ -368,6 +368,11 @@ const server=http.createServer(async(req,res)=>{
       if(url.searchParams.get('fields')==='revision'){
         send(res,200,{revision:currentProjectRevision(id)});return;
       }
+      if(url.searchParams.get('fields')==='previewSlots'){
+        const {document:doc}=readPreviewProject(id);
+        send(res,200,{revision:doc.revision,material:doc.source?.material,
+          textureSets:Object.keys(doc.paint?.textureSets??{})});return;
+      }
       const document=readProjectBytes(id);
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
       res.end(document);return;

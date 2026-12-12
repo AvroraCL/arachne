@@ -286,7 +286,7 @@ impl PaintSession {
             PaintService::Desktop(client) => {
                 let all;
                 let selected = if slots.is_empty() {
-                    let doc = client.request(&format!("/api/projects/{}",self.id), None)?;
+                    let doc = client.request(&format!("/api/projects/{}?fields=previewSlots",self.id), None)?;
                     all = preview_slots(doc, self.revision)?;
                     &all
                 } else { slots };
@@ -299,14 +299,20 @@ impl PaintSession {
                     "arachne-paint-tools{}", std::env::consts::EXE_SUFFIX
                 ));
                 let raw = offline_snapshot(data, &self.id)?;
-                let all;
-                let selected = if slots.is_empty() {
-                    all = preview_slots(serde_json::from_str(raw.get())?, self.revision)?;
-                    &all
-                } else { slots };
                 let mut native = arachne_paint::OfflinePreviews::open(
                     &raw, data, &tools, self.revision,
                 )?;
+                let all;
+                let selected = if slots.is_empty() {
+                    all = if let Some(batch) = &native {
+                        let (primary, names) = batch.slots();
+                        ordered_slots(primary, names)
+                    } else {
+                        preview_slots(serde_json::from_str(raw.get())?, self.revision)?
+                    };
+                    &all
+                } else { slots };
+                drop(raw);
                 for slot in selected {
                     if let Some(batch) = native.as_mut() {
                         if let Some(frame) = batch.frame(slot, side)? {
@@ -323,18 +329,38 @@ impl PaintSession {
     }
 }
 
+fn ordered_slots<'a>(primary: &str, names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut slots = vec![primary.to_owned()];
+    slots.extend(names.filter(|&name| name != primary).map(str::to_owned));
+    slots[1..].sort_unstable();
+    slots.dedup();
+    slots
+}
+
 fn preview_slots(doc: Value, revision: u64) -> Result<Vec<String>> {
     if doc["revision"] != revision {
         return Err("工程修订已变化".into());
     }
-    let primary = doc["source"]["material"].as_str().ok_or("找不到主材质槽")?;
-    let mut slots = vec![primary.to_owned()];
-    if let Some(sets) = doc["paint"]["textureSets"].as_object() {
-        let mut others: Vec<_> = sets.keys().filter(|name| name.as_str() != primary).cloned().collect();
-        others.sort_unstable();
-        slots.extend(others);
+    // Older workbenches ignore the fields query and return the entire project.
+    if let Some(primary) = doc["source"]["material"].as_str() {
+        let names = doc["paint"]["textureSets"].as_object().into_iter()
+            .flat_map(|sets| sets.keys().map(String::as_str));
+        return Ok(ordered_slots(primary, names));
     }
-    Ok(slots)
+    let primary = doc["material"].as_str().ok_or("找不到主材质槽")?;
+    let names: Vec<&str> = serde::Deserialize::deserialize(&doc["textureSets"])?;
+    Ok(ordered_slots(primary, names.into_iter()))
+}
+
+#[test]
+fn preview_index_matches_full_snapshot_and_rejects_stale_revisions() {
+    let summary = json!({"revision":7,"material":"金属","textureSets":["蓝","金属","Alloy"]});
+    let full = json!({"revision":7,"source":{"material":"金属"},
+        "paint":{"textureSets":{"金属":{},"蓝":{},"Alloy":{}}}});
+    for doc in [summary, full] {
+        assert!(preview_slots(doc.clone(), 6).is_err());
+        assert_eq!(preview_slots(doc, 7).unwrap(), ["金属", "Alloy", "蓝"]);
+    }
 }
 
 pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
