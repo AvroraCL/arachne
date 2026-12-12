@@ -1264,6 +1264,37 @@ export function createPaintModeling(report, project = {}) {
 
   return {
     reselectMesh(doc){restoreSelection={...doc.meshSelection,projectId:doc.id,revision:doc.revision};},
+    deletion(ids){
+      if(!active||gesture||saving||pendingOperation)return null;
+      if(ids||mode==='object'){
+        const nodes=ids??[...selectedObjects].map(item=>item.userData.modelingId);
+        if(!nodes.length||nodes.some(id=>id<0||!objects.has(id)||!isSelectable(objects.get(id))))return null;
+        return {type:'deleteObjects',nodes:[...nodes]};
+      }
+      if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
+      const parts=[],byMesh=new Map();
+      if(element==='vertex'){
+        // Match transform selection across split UV seams and material slots.
+        for(const target of selectionTargets())byMesh.set(meshes[target.mesh],{selected:target.vertices});
+      }else for(const entry of selected.values()){
+        if(!byMesh.has(entry.mesh))byMesh.set(entry.mesh,{selected:[],polygons:new Set()});
+        const rows=byMesh.get(entry.mesh);
+        if(element==='edge')rows.selected.push(...entry.indices);
+        else if(entry.triangle!=null)rows.selected.push(entry.triangle);
+        else rows.polygons.add(entry.polygon);
+      }
+      for(const mesh of editMeshes()){
+        const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
+        if(!Number.isInteger(primitive))return null;
+        const rows=byMesh.get(mesh);
+        if(!rows)continue;
+        if(element==='face'){
+          meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(rows.polygons.has(id))rows.selected.push(i);});
+        }
+        if(rows.selected.length)parts.push({primitive,selected:rows.selected});
+      }
+      return parts.length?{type:'deleteElements',node:object.userData.modelingId,mode:element,parts}:null;
+    },
     meshOperation(type){
       if(!active||!object||gesture||saving||pendingOperation)return null;
       const node=object.userData.modelingId;

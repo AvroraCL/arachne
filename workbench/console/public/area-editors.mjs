@@ -439,13 +439,40 @@ export function registerAreaEditors(registry,bridge){
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
       });
     }
+    function deletionAction(ids){
+      const objects=!!ids||mode==='object',count=ids?.length??(objects?modelState?.selectedIds.length:modelState?.elementCount);
+      const label=objects?'物体':elementModes.find(([key])=>key===selectedElement)[1];
+      const origin=project.origin(),binding=modelState?.binding,key=modelState?.selectionKey,initialMode=mode,element=selectedElement;
+      const enabled=!!count&&!!origin&&inModeling()&&!!modelState&&!bridge.busy()&&!modelState.dragging&&view.dataset.state==='ready'&&
+        project.document?.source.format==='glb'&&!project.document.source.preservedSurface&&(ids||!project.sceneElement);
+      return {label:'删除所选'+label,icon:'trash',shortcut:'Delete',enabled:!!enabled,count,run:async()=>{
+        await weld.finish();
+        if(!enabled||disposed||bridge.busy()||view.dataset.state!=='ready'||binding!==modelState.binding||
+           origin?.id!==project.document?.id||origin.revision!==project.document.revision||
+           (mode!==initialMode||!ids&&(key!==modelState.selectionKey||project.sceneElement||element!==selectedElement)))throw Error('删除目标已变化，请重新选择');
+        const operation=modeler.deletion(ids);
+        if(!operation)throw Error('请先选择可编辑的'+label);
+        await bridge.editMesh(origin,{operation},doc=>{
+          if(project.document?.id!==origin.id)return;
+          if(doc.meshSelection.deleted&&mode==='edit')setMode('object');
+          modeler.reselectMesh(doc);
+          view.querySelector('canvas')?.focus({preventScroll:true});
+        });
+      }};
+    }
+    function requestDeletion(ids,at){
+      const action=deletionAction(ids);
+      if(!action.enabled)return;
+      if(at)viewportMenu.open(at,'删除 · 已选 '+action.count,[action,{label:'取消',shortcut:'Esc',run:()=>view.querySelector('canvas')?.focus()}]);
+      else return action.run();
+    }
     const meshButton=commandHeading('物体',meshMenu,()=>[
       ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','loop','weld']),
         {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
         ...meshActions(['mirror','array','difference'])
-      ]),null,{label:'建模操作栈…',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
+      ]),null,deletionAction(),null,{label:'建模操作栈…',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ]);
     const selectButton=button('选择',openSelectionMenu,'建模选择');
     selectButton.setAttribute('aria-label','建模选择');
@@ -917,7 +944,7 @@ export function registerAreaEditors(registry,bridge){
       syncToolUI();if(inModeling())showModelStatus();
       sidebar?.sync();
       syncRenderPreview();
-      if(next.sceneItems.length){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
+      if(next.binding){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
     },{signal,read:()=>project.document,rotationOrder:()=>sidebar?.getState().sidebarEulerOrder,save:(modeling,rev,id)=>bridge.saveModel(modeling,{id,revision:rev}),travel:direction=>project.travel(direction)});
     function canBoxSelect(){
       return inModeling()&&view.dataset.state==='ready'&&!!modelState&&!modelState.dragging&&!viewport.isElementGizmoBusy?.()&&
@@ -945,6 +972,7 @@ export function registerAreaEditors(registry,bridge){
         toggle:id=>{setMode('object');modeler.toggleVisibility(id);},
         frame:id=>frameSceneObjects([id]),
         frameObjects:frameSceneObjects,
+        deleteObjects:inModeling()&&project.document?.source.format==='glb'&&!project.document.source.preservedSurface?requestDeletion:null,
         setMaterialSlot:modeler.setMaterialSlot,
         materialUsers:viewport.materialUsers(),
         inspectObject:id=>{const info=modeler.inspectObject(id);return info?{...info,meshName:viewport.meshName(id),label:project.document?.paint.objectNames?.[info.label]||info.label}:null;},
@@ -1315,7 +1343,7 @@ export function registerAreaEditors(registry,bridge){
           if(modelState.selectedIds.length)items.push(...shadingMenu(project,modelState.selectedIds,project.origin()),null);
           items.push({label:'进入编辑模式',icon:'editMode',shortcut:'Tab',run:()=>setMode('edit')},
             {label:'聚焦所选物体',icon:'focus',run:()=>navigate('focus')},
-            {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['mirror','array','difference']),null);
+            {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['mirror','array','difference']),null,deletionAction(),null);
         }
         items.push({label:'显示全部物体',icon:'eye',shortcut:'Alt H',run:()=>modeler.showAll()});
       }else if(mode==='edit'){
@@ -1325,7 +1353,7 @@ export function registerAreaEditors(registry,bridge){
         items.push(...meshActions({vertex:['weld'],edge:['bevel','loop'],face:['extrude','inset']}[element]),
           {label:'选择关联',icon:'shader',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:()=>modeler.selectLinked()},
           {label:'聚焦所选元素',icon:'focus',enabled:!!modelState.elementCount,run:()=>navigate('focus')},null,
-          {label:'返回物体模式',icon:'objectMode',shortcut:'Tab',run:()=>setMode('object')});
+          deletionAction(),{label:'返回物体模式',icon:'objectMode',shortcut:'Tab',run:()=>setMode('object')});
       }
       items.push({label:'适应整个模型',icon:'fit',run:()=>navigate('fit')});
       view.querySelector('canvas').focus({preventScroll:true});
@@ -1401,6 +1429,7 @@ export function registerAreaEditors(registry,bridge){
         marks.clear();modelSource=doc.source.reviewSource;
         rememberView();
         const savedView=projectViews.read(doc.id);
+        const wasEmpty=projectId===doc.id&&view.dataset.meshes==='0';
         surfaceToRestore=savedView?.surface;
         // A compatible GLB update keeps node and material-slot identities. Carry
         // the live pick through update/undo, and verify its source label on load.
@@ -1420,7 +1449,8 @@ export function registerAreaEditors(registry,bridge){
           await task;
           if(disposed||task!==loading||doc.id!==project.document?.id||view.dataset.state!=='ready')return;
           viewport.setActive(shown);
-          if(savedView?.camera)viewport.applyCamera(savedView.camera);else if(state.direction)viewport.direction(state.direction);
+          if(wasEmpty&&view.dataset.meshes!=='0'&&!cameraFrame)viewport.fit();
+          else if(savedView?.camera)viewport.applyCamera(savedView.camera);else if(state.direction)viewport.direction(state.direction);
           syncProjectCamera();
           syncCameraFrame();
           display.refresh();displayModeChanged();revision=doc.revision;
@@ -1548,6 +1578,16 @@ export function registerAreaEditors(registry,bridge){
       if(inModeling()&&!mod&&!event.altKey&&!event.shiftKey&&(key==='x'||key==='delete'||key==='backspace')&&project.sceneElement){
         event.preventDefault();event.stopPropagation();
         if(!event.repeat)void deleteSelectedSceneElement().catch(ctx.error);
+        return;
+      }
+      if(inModeling()&&!mod&&!event.altKey&&!event.shiftKey&&['x','delete','backspace'].includes(key)&&
+        !modeler.isDragging()&&event.target.matches('canvas')){
+        event.preventDefault();event.stopPropagation();
+        if(!event.repeat){
+          const rect=view.getBoundingClientRect();
+          const at=lastPointer??{clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2};
+          void requestDeletion(null,key==='x'?at:null)?.catch(ctx.error);
+        }
         return;
       }
       if(!mod&&!event.altKey&&!event.shiftKey&&(key==='['||key===']')&&sceneCameraEntries().length>1){
@@ -2681,6 +2721,17 @@ function createSceneEditor(ctx){
     const row=event.target.closest('[data-scene-object-id]'),colRow=event.target.closest('[data-scene-collection-id]'),lightRow=event.target.closest('[data-scene-light-id]'),bookmarkRow=event.target.closest('[data-scene-camera-bookmark]');
     const id=row?Number(row.dataset.sceneObjectId):activeId(),keyName=event.key;
     const stop=()=>{event.preventDefault();event.stopPropagation();};
+    if(!event.altKey&&!event.shiftKey&&['Delete','Backspace','x','X'].includes(keyName)&&
+      !event.target.closest('input,textarea,select,[contenteditable]')&&row&&!colRow&&!lightRow&&!bookmarkRow){
+      const ids=treeSelection??scene.selectedIds;
+      if(!ids.includes(id)||project.sceneElement)return;
+      stop();
+      if(!event.repeat){
+        const rect=row.getBoundingClientRect();
+        void scene.deleteObjects?.(ids,keyName.toLowerCase()==='x'?{clientX:rect.left+30,clientY:rect.bottom}:null)?.catch(ctx.error);
+      }
+      return;
+    }
     if(keyName==='F2'&&!event.altKey){
       stop();
       const anchor=colRow||lightRow||bookmarkRow||row||list,rect=anchor.getBoundingClientRect();

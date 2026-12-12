@@ -11,6 +11,7 @@ import {paintToolsExecutable} from '../paint-tools.mjs';
 import {meshHistory} from '../hard-surface.mjs';
 import {unpack,writer,loadPart,boundary} from '../mesh-glb.mjs';
 import {verifyMeshWeld} from './mesh-weld-integration.mjs';
+import {verifyMeshDeletion} from './mesh-delete-integration.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -83,6 +84,7 @@ try{
   const read=async()=>await (await fetch(origin+route)).json();
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   await verifyAddMesh(await create());
+  await verifyMeshDeletion(browser,origin,post,until,cli,data);
   const page=await browser.newPage({viewport:{width:1500,height:950}});page.setDefaultTimeout(45000);
   const seamPage=await browser.newPage({viewport:{width:1500,height:950}});
   try{await verifyMeshWeld(seamPage,origin,post,until);}
@@ -163,6 +165,15 @@ try{
   const paintedGlb=unpack(Buffer.from(await (await fetch(origin+delivered.glbUrl)).arrayBuffer()));
   assert.ok(paintedGlb.doc.images?.length);assert.equal(loadPart(paintedGlb,0).faces.size,10);
   console.log('PASS 带历史蒙版笔触的 4K PBR 烘焙与内嵌贴图 GLB 导出');
+  const deleted=await (await post(paint+'mesh-edit',{revision:redo.revision,
+    operation:{type:'deleteElements',node:0,mode:'face',parts:[{primitive:0,selected:[0]}]}})).json();
+  assert.deepEqual(deleted.paint.layers,redo.paint.layers);
+  const afterDelete=unpack(Buffer.from(await (await post(paint+'model-glb',{revision:deleted.revision})).arrayBuffer()));
+  assert.equal(loadPart(afterDelete,0).faces.size,9);
+  const restored=await (await post(paint+'undo',{revision:deleted.revision})).json();
+  assert.deepEqual(restored.paint.layers,redo.paint.layers);
+  assert.equal(restored.source.reviewSource,redo.source.reviewSource);
+  console.log('PASS 挤出后删面保留历史蒙版笔触，撤销恢复原网格');
   const fixture=unpack(cube);fixture.doc.nodes[0].scale=[1,.05,.5];
   fixture.doc.nodes.push({mesh:0,name:'切割体',scale:[.03,.15,.04],translation:[-.75,0,0]});fixture.doc.scenes[0].nodes.push(1);
   const housing=await (await post('/api/projects/model-import',writer(fixture.doc,fixture.bin).finish(),'model/gltf-binary')).json();

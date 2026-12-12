@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
+import {primitiveGlb} from '../primitive-model.mjs';
+import {unpack,loadPart,writer,worldMatrix} from '../mesh-glb.mjs';
+
+const edit=(bytes,operation)=>evaluateMesh(bytes,{operation});
+const remove=(mode,selected,primitive=0)=>({type:'deleteElements',node:0,mode,parts:[{primitive,selected}]});
+const attributes=face=>face.map(c=>[...c.p.toArray(),...c.uv.toArray(),...c.n.toArray()].join(',')).sort();
+
+test('顶点、边、面删除仅移除相邻面，保留其他面的 UV、法线和材质',async()=>{
+  const bytes=await primitiveGlb('cube'),before=loadPart(unpack(bytes),0);
+  const faces=[...before.faces.values()],edge=faces[0].slice(0,2).map(c=>before.renderIds.indexOf(c.id));
+  for(const [mode,selected,n] of [['vertex',[edge[0]],3],['edge',edge,4],['face',[0,1],5]]){
+    const result=await edit(bytes,remove(mode,selected)),after=loadPart(unpack(result.bytes),0);
+    assert.equal(after.faces.size,n);
+    assert.equal(after.material,before.material);
+    const kept=faces.filter(face=>mode==='face'?face!==faces[0]:!selected.every(i=>face.some(c=>c.id===before.renderIds[i])));
+    assert.deepEqual([...after.faces.values()].map(attributes),kept.map(attributes));
+    assert.equal(meshHistory(result.bytes).at(-1).mode,mode);
+  }
+});
+
+test('删除父物体保留子物体世界变换和共享网格，拒绝重复或过期选区',async()=>{
+  const {doc,bin}=unpack(await primitiveGlb('cube'));
+  doc.nodes[0].translation=[3,2,1];doc.nodes[0].children=[1];
+  doc.nodes.push({mesh:0,name:'共享',translation:[0,3,0]});
+  const bytes=writer(doc,bin).finish(),op={type:'deleteObjects',nodes:[0]};
+  const result=await edit(bytes,op),file=unpack(result.bytes);
+  assert.equal(file.doc.nodes[0].mesh,undefined);
+  assert.deepEqual(worldMatrix(file.doc,1),worldMatrix(doc,1));
+  assert.equal(loadPart(file,1).faces.size,6);
+  await assert.rejects(edit(result.bytes,op));
+  await assert.rejects(edit(bytes,{...op,nodes:[1,1]}));
+  await assert.rejects(edit(bytes,{...op,nodes:[1,2]}));
+  await assert.rejects(edit(bytes,remove('face',[0,99])));
+  await assert.rejects(edit(bytes,remove('edge',[0])));
+});
+
+test('删空一个材质槽后，后续删除重放仍指向正确网格',async()=>{
+  const cube=await primitiveGlb('cube'),added=await edit(cube,{type:'addPrimitive',shape:'plane',node:0});
+  const compact=await edit(added.bytes,remove('face',[0],1));
+  const doc=unpack(compact.bytes).doc;
+  assert.equal(doc.meshes[doc.nodes[0].mesh].primitives.length,1);
+  assert.equal(loadPart(unpack(compact.bytes),0).faces.size,6);
+  const last=await edit(compact.bytes,remove('face',[0,2,4,6,8,10]));
+  assert.equal(unpack(last.bytes).doc.nodes[0].mesh,undefined);
+  const next=await edit(last.bytes,{type:'addPrimitive',shape:'cube'});
+  assert.equal(loadPart(unpack(next.bytes),1).faces.size,6);
+});

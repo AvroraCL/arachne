@@ -1,6 +1,6 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
-export const meshLabels={addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
+export const meshLabels={deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -146,9 +146,10 @@ export function createMeshOperationDialog({request,preview,focus}){
           const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+' · '+meshLabels[s.type]+' · '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
           selector.closest('label').dataset.history='';
           const choose=()=>{
-            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive';
-            controls(added?null:step);
-            form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=added;
+            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=added||['deleteObjects','deleteElements'].includes(step.type);
+            controls(fixed?null:step);
+            form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=fixed;
+            if(fixed&&!added)status.textContent=meshLabels[step.type]+' · 可通过工程历史撤销';
             if(step.type==='weld')scheduleCount();
             if(added)status.textContent=modelTemplates[step.shape]+' · 游标位置 ('+step.position.join(', ')+')';
           };selector.onchange=choose;choose();

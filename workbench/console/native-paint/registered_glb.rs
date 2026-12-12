@@ -405,6 +405,12 @@ impl<'a> RegisteredGlb<'a> {
         label(self.document.materials.get(index as usize))
     }
 
+    pub(crate) fn detached_material(&self, name: &str) -> bool {
+        !self.plan.primitives.iter().any(|p| self.material_label(p.material) == name)
+            && self.document.materials.iter().any(|m| label(Some(m)) == name)
+            && crate::glb_scene::has_mesh_deletion(self.metadata)
+    }
+
     pub(crate) fn uv_digest(&self) -> Result<String, &'static str> {
         let mut digest = Sha256::new();
         for part in &self.plan.primitives {
@@ -463,7 +469,7 @@ pub fn registered_uv_matches(
 ) -> Result<bool, Box<dyn std::error::Error>> {
     with_registered_geometry(path, None, |mesh| {
         let (actual, has_material) = uv_signature(mesh, material)?;
-        Ok(has_material && actual == expected)
+        Ok(actual == expected && (has_material || material.is_some_and(|name| mesh.detached_material(name))))
     })
 }
 

@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,occupiedUv} from './mesh-glb.mjs';
+import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {editMesh} from './mesh-operators.mjs';
 import {combinePrimitives,subtractMesh} from './mesh-boolean.mjs';
 import {primitiveGlb} from './primitive-model.mjs';
@@ -40,6 +41,10 @@ export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
 function changeSteps(previous,request,nextNode){
   const steps=structuredClone(previous),{operation,index}=request;
   if(index==null&&steps.length>=100)throw Error('操作已达 100 步');
+  if(['deleteObjects','deleteElements'].includes(operation?.type)){
+    steps.push(deletionStep(request,nextNode));
+    return steps;
+  }
   if(operation?.type==='addPrimitive'){
     if(index!=null||request.preview||request.beforeModifiers)throw Error('新增物体只支持直接添加');
     const {shape,position=[0,0,0],node}=operation;
@@ -70,7 +75,7 @@ function changeSteps(previous,request,nextNode){
     const stable=type==='inset'||type==='loop'||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
     const unstable=new Set(stable?[]:[node]),changed=new Set([node]);
     for(const later of steps.slice(index+1)){
-      if(unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
+      if(unstable.has(later.node)&&(later.edge||later.triangles||later.vertices||later.parts))
         throw Error('后续步骤引用了可能改变的网格选区，请先调整该步骤');
       if(later.type==='difference'&&(changed.has(later.cutter)||changed.has(later.node))){
         changed.add(later.node);unstable.add(later.node);
@@ -212,8 +217,13 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   function part(node,i){
     const k=node+':'+i;
     if(!changed.has(k)){
-      const first=steps.find(op=>op.node===node&&(op.primitive===i||['mirror','array','difference'].includes(op.type))||op.type==='difference'&&op.cutter===node);
-      changed.set(k,{node,i,mesh:loadPart(file,node,i,first?.type==='weld')});
+      const first=steps.find(op=>{
+        if(op.type==='difference'&&op.cutter===node)return true;
+        if(op.node!==node)return false;
+        if(op.type==='deleteElements')return op.parts.some(p=>p.primitive===i);
+        return op.primitive===i||['mirror','array','difference'].includes(op.type);
+      });
+      changed.set(k,{node,i,mesh:loadPart(file,node,i,['weld','deleteElements'].includes(first?.type),first?.type==='deleteElements')});
     }
     return changed.get(k).mesh;
   }
@@ -305,6 +315,10 @@ export async function evaluateMesh(bytes,request,bakedBytes){
       indexSelection(mesh);
       changed.set(op.node+':'+op.primitive,{node:op.node,i:op.primitive,mesh});
       if(step===steps.length-1)selection={node:op.node,primitive:op.primitive,added:op.editObject?'geometry':'object',triangles:[]};
+      continue;
+    }
+    if(op.type==='deleteObjects'||op.type==='deleteElements'){
+      selection=deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,indexSelection});
       continue;
     }
     let target=part(op.node,op.primitive);
@@ -410,7 +424,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     }
   }
   applyFrames(steps.length);
-  const faceCount=[...changed.values()].filter(p=>p.node===selection.node).reduce((n,p)=>n+p.mesh.faces.size,0);
+  const faceCount=[...changed.values()].filter(p=>p.node===selection?.node).reduce((n,p)=>n+p.mesh.faces.size,0);
   const completeNodes=new Map();
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
   const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,

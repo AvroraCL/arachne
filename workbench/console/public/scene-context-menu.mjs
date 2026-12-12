@@ -210,6 +210,8 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       const change=v=>changeRendered(ids,v,origin);
       item('从渲染排除','renderCameraOff',()=>change(false),canExclude);
       item('加入渲染','renderCamera',()=>change(true),canInclude);
+      menu.append(el('hr'));
+      item('删除所选物体','trash',()=>current().deleteObjects(ids),!!scene.deleteObjects,'Delete');
     }else{
       item('新建集合','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:null}],origin),true,'',{requireIds:false});
       menu.append(el('hr'));

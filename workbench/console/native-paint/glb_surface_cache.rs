@@ -449,7 +449,11 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
     let selected = labels.get(source.material.as_str()).copied().unwrap_or(-1);
     let selection = receivers.selection(selected);
     let baseline = edited.then(|| baseline_flags(source)).transpose()?;
-    let atlas = registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?;
+    let atlas = if selected < 0 && model.detached_material(&source.material) {
+        registration_atlas::Atlas::blank(ATLAS, None)
+    } else {
+        registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?
+    };
     drop((receivers, selection));
     crate::surface_levels::write(&mapping.join("surface.npz"), atlas)?;
     write_json(&cache.join("geometry_report.json"), json!({

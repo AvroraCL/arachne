@@ -114,6 +114,14 @@ pub(crate) struct Atlas {
     pub(crate) collision: Vec<u8>,
 }
 
+impl Atlas {
+    pub(crate) fn blank(side: usize, baseline: Option<[Vec<u8>; 2]>) -> Self {
+        let length = side * side;
+        let [protected, collision] = baseline.unwrap_or_else(|| [vec![0; length], vec![0; length]]);
+        Self { owner: vec![-1; length], xyz: vec![[0.; 3]; length], protected, collision }
+    }
+}
+
 pub(crate) fn rasterize(
     points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32], side: usize,
     baseline: Option<[Vec<u8>; 2]>,
@@ -126,9 +134,7 @@ pub(crate) fn rasterize_grid<const STEP: usize>(
     points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32], side: usize,
     baseline: Option<[Vec<u8>; 2]>,
 ) -> Result<Option<Atlas>, &'static str> {
-    let length = side * side;
-    let [protected, collision] = baseline.unwrap_or_else(|| [vec![0; length], vec![0; length]]);
-    let mut atlas = Atlas { owner: vec![-1; length], xyz: vec![[0.; 3]; length], protected, collision };
+    let mut atlas = Atlas::blank(side, baseline);
     let mut raster = Raster { size: side, first_row: 0, owner: &mut atlas.owner, xyz: &mut atlas.xyz,
         protected: &mut atlas.protected, collision: &mut atlas.collision };
     match raster.draw::<STEP>(points, uv, flags, selection) {

@@ -230,6 +230,10 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
         }
         if usable && known.insert(binding.material) { eligible.push(binding.material); }
     }
+    if model.plan.primitives.is_empty() {
+        minimum = [-0.5; 3];
+        maximum = [0.5; 3];
+    }
     Ok(Summary { uv: digest_hex(digest.finalize()), eligible, vertex_count, minimum, maximum })
 }
 
@@ -345,7 +349,17 @@ fn verify_layout(
     Ok(())
 }
 
-fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary, fallback: isize) -> Result<isize> {
+fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary, model: &RegisteredGlb<'_>) -> Result<isize> {
+    let fallback = model.plan.fallback;
+    // Keep a detached paint stack on its original material. Never transfer
+    // strokes to the next object just because the last user was removed.
+    if config.authored_topology && config.previous_model.is_some() {
+        if let Some(i) = metadata.names.iter().position(|n| Some(n) == config.target_material.as_ref()) {
+            if model.detached_material(&metadata.names[i]) {
+                return Ok(i as isize);
+            }
+        }
+    }
     if summary.eligible.is_empty() {
         return Err("请选择至少有一个材质使用有效 TEXCOORD_0 且 UV 位于 0–1 内的 GLB".into());
     }
@@ -489,7 +503,7 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
     let metadata = SceneMetadata::prepare(model)?;
     let summary = summarize(model)?;
     verify_update(&config, model, &metadata, &summary.uv)?;
-    let selected = choose_material(&config, &metadata, &summary, model.plan.fallback)?;
+    let selected = choose_material(&config, &metadata, &summary, model)?;
     let (base, rgb) = base_material(&metadata, selected)?;
     let output = config.out.join("model.glb");
     let normalized = serde_json::to_vec(&metadata.document)?;
