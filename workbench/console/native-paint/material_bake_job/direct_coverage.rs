@@ -63,15 +63,17 @@ impl LiveCoverage {
     pub(super) fn render(
         &mut self,
         config: Value,
-        resources: &mut PreviewResources,
-        bytes: &mut Vec<u8>,
+        mut resources: Option<&mut PreviewResources>,
+        output: impl std::io::Write,
     ) -> Result<()> {
         let inputs: Registration =
             serde_json::from_value(config["source"].clone()).map_err(|_| NEED_SURFACE)?;
         let preview: MaterialPreview = serde_json::from_value(config)?;
         let side = preview.live_resolution;
-        if !matches!(side, 256 | 512)
-            || preview.source.preserved_surface
+        if !matches!(
+            (side, resources.is_some()),
+            (256 | 512, true) | (4096, false)
+        ) || preview.source.preserved_surface
             || preview.source.format.as_deref() != Some("glb")
             || preview.model_fingerprint.is_some()
             || !preview.paint.uv_transfers.is_empty()
@@ -79,7 +81,7 @@ impl LiveCoverage {
         {
             return Err(NEED_SURFACE.into());
         }
-        let prepared = preview.prepare(Some(resources))?;
+        let prepared = preview.prepare(resources.as_deref_mut())?;
         let (detail, _) = prepared.stack.surface_requirements("original", false);
         if detail != AtlasDetail::Coverage {
             return Err(NEED_SURFACE.into());
@@ -116,10 +118,16 @@ impl LiveCoverage {
             let samples = model.surface.coverage(&key.0, side)?.ok_or(NEED_SURFACE)?;
             Arc::new(MaterialAtlas::from_coverage(side, samples))
         };
+        if side == 4096 {
+            // Full-resolution detail is rendered by a disposable process.
+            // Release the triangles before allocating the packed PBR frame.
+            self.0 = None;
+            return prepared.write(None, Some(atlas), output);
+        }
         if model.atlases.len() == 2 {
             model.atlases.shift_remove_index(0);
         }
         model.atlases.insert(key, Arc::clone(&atlas));
-        prepared.write(Some(resources), Some(atlas), bytes)
+        prepared.write(resources, Some(atlas), output)
     }
 }

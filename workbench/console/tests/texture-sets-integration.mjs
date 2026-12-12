@@ -195,6 +195,29 @@ async function verifyTextureCommands(doc,route){
   const masked=await frame('Latch');
   assert.deepEqual(sample(masked,69),[24,118,235,0,207]);
   assert.deepEqual(sample(masked,186),[30,154,83,0,102]);
+  if(!materialCli){
+    const surfaces=async()=>fs.readdir(path.join(data,'model-geometry')).catch(error=>{
+      if(error.code==='ENOENT')return [];
+      throw error;
+    });
+    assert.deepEqual(await surfaces(),[]);
+    const detail=async cache=>{
+      const response=await fetch(origin+paint+'/live',{method:'POST',
+        headers:{Origin:origin,'Content-Type':'application/json','Accept-Encoding':'gzip'},
+        body:JSON.stringify({revision:doc.revision,textureSet:'Latch',resolution:4096,format:'pbr8',uvGuide:true})});
+      if(!response.ok)assert.fail(await response.text());
+      assert.equal(response.headers.get('content-encoding'),'gzip');
+      assert.equal(response.headers.get('x-paint-cache'),cache);
+      const hash=createHash('sha256');
+      let bytes=0;
+      for await(const chunk of response.body){bytes+=chunk.length;hash.update(chunk);}
+      assert.equal(bytes,4096*4096*15);
+      return hash.digest('hex');
+    };
+    assert.equal(await detail('miss'),await detail('hit'));
+    assert.deepEqual(await surfaces(),[]);
+    console.log('PASS secondary 4K preview with UV guide reuses compressed pixels without building geometry');
+  }
   if(cliWorkbench){
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     const page=await browser.newPage({viewport:{width:1350,height:860}});

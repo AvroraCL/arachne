@@ -564,7 +564,8 @@ const server=http.createServer(async(req,res)=>{
           const resolution=textDraft?b.resolution:input.liveResolution;
           const gzip=resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'');
           let cache;
-          let pixels=await tryCoveragePreview(scoped,input,controller.signal);
+          const options={signal:controller.signal,gzip,onCache:value=>{cache=value;}};
+          let pixels=await tryCoveragePreview(scoped,input,options);
           if(pixels===null){
             if(res.destroyed||controller.signal.aborted)return;
             const prepare=input?.pickUv?prepareModelGeometry:preparePaintGeometry;
@@ -574,7 +575,7 @@ const server=http.createServer(async(req,res)=>{
             const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};
             pixels=textDraft?await previewImageText(scoped,{revision:b.revision,documentId:b.documentId,resolution,textDraft:b.textDraft},{
               signal:controller.signal,materialInput:next=>({...livePaintInput(next,b),...geometryInput})
-            }):await livePaint({...input,...geometryInput},{signal:controller.signal,gzip,onCache:value=>{cache=value;}});
+            }):await livePaint({...input,...geometryInput},options);
           }
           if(res.destroyed)return;
           if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}

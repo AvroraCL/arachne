@@ -162,7 +162,7 @@ fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
 }
 
 impl MaterialAtlas {
-    pub(crate) fn from_coverage(side: usize, atlas: crate::registration_atlas::Atlas) -> Self {
+    pub(crate) fn from_coverage(side: usize, atlas: crate::registration_atlas::Coverage) -> Self {
         let AtlasFlags { owner, protected, collision, allowed } =
             atlas_flags(FaceIndices::Narrow(atlas.owner), atlas.protected, atlas.collision);
         Self { side, geometry: None, owner, protected, collision, allowed, top: None }

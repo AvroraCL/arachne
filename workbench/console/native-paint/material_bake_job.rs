@@ -1853,7 +1853,11 @@ fn preview_channels_skip_status_and_preserve_color_space_and_alpha() {
 }
 
 pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()> {
-    let preview: MaterialPreview = serde_json::from_reader(input)?;
+    let config: Value = serde_json::from_reader(input)?;
+    if config["directCoverage"] == true {
+        return direct_coverage::LiveCoverage::default().render(config, None, output);
+    }
+    let preview: MaterialPreview = serde_json::from_value(config)?;
     let mut resources = (preview.live_resolution < 4096).then(PreviewResources::new);
     preview.write(resources.as_mut(), output)
 }
@@ -1874,7 +1878,7 @@ pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) ->
         }
         let mut bytes = Vec::new();
         let result = if job.check_inputs && job.config["directCoverage"] == true {
-            direct.render(job.config, &mut resources, &mut bytes)
+            direct.render(job.config, Some(&mut resources), &mut bytes)
         } else {
             match serde_json::from_value::<MaterialPreview>(job.config) {
                 Ok(preview) if preview.live_resolution != 4096 => preview.write(Some(&mut resources), &mut bytes),

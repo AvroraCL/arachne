@@ -248,10 +248,15 @@ impl PreviewSurface {
         })
     }
 
-    pub(crate) fn coverage(&self, material: &str, side: usize) -> Result<Option<registration_atlas::Atlas>> {
+    pub(crate) fn coverage(&self, material: &str, side: usize) -> Result<Option<registration_atlas::Coverage>> {
         let Some(&id) = self.labels.get(material) else { return Ok(None) };
         let f = &self.faces;
         let selected = f.selection(id);
+        if side == ATLAS {
+            return Ok(registration_atlas::rasterize_coverage(
+                &f.points, &f.uv, &f.protected, &selected, side,
+            )?);
+        }
         let samples = match side {
             256 => registration_atlas::rasterize_grid::<{ ATLAS / 256 }>(
                 &f.points, &f.uv, &f.protected, &selected, side, None),
@@ -259,7 +264,7 @@ impl PreviewSurface {
                 &f.points, &f.uv, &f.protected, &selected, side, None),
             _ => return Ok(None),
         };
-        Ok(samples?)
+        Ok(samples?.map(Into::into))
     }
 }
 

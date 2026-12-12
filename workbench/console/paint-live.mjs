@@ -60,12 +60,14 @@ export function liveUvGuide({cacheRun,material,uvSha256,files},options={}){
 
 // A checked GLB preview can sample the original triangles directly. The
 // compositor alone decides whether the stack needs a mesh or projection.
-export async function tryCoveragePreview(doc,input,signal){
-  if(!input||input.pickUv||![256,512].includes(input.liveResolution)||
+export async function tryCoveragePreview(doc,input,options){
+  // The primary 4K surface also supplies guides and picking. Secondary
+  // texture sets can produce their own detail frames without that cache.
+  if(!input||input.pickUv||(input.liveResolution===4096&&!doc.textureSetName)||
       doc.source.format!=='glb'||doc.source.preservedSurface||doc.modeling||
       doc.paint.surfaceBindings||input.paint.uvTransfers?.length||input.paint.imageDocuments)return null;
   try{
-    return await livePaint({...input,directCoverage:true},{signal});
+    return await livePaint({...input,directCoverage:true},options);
   }catch(error){
     if(error.message==='ARACHNE_NEED_SURFACE')return null;
     throw error;
