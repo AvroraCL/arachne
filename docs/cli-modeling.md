@@ -118,6 +118,8 @@ cargo run --locked --release -p arachne-cli --example project_bench -- \
 
 加上 `--all-slots` 可测量全部材质的首次预览。每轮使用新的工程副本，计时只包含导出 256 × 256 八通道图片的命令。程序会核对槽位顺序、文件清单及每张图片的 SHA-256。结果见 `allSlotsCold`。对比时两个版本都需要支持批量预览。
 
+`images` 是每轮核对通过的图片数量。`maxGeometryBytes` 是各轮预览结束后留在 `model-geometry` 目录的文件总字节数最大值，包含预热轮。这个数值只统计磁盘缓存，不含导出的图片和运行内存。
+
 要测试新建填充层，可加上 `--slot Porcelain --fill`。请选择已有的纹理集，并留出一层空间。每轮都会检查图层回执、其他图层和蒙版，撤销后核对涂装数据。计时只覆盖新建命令。
 
 ### 导入 PNG 素材
