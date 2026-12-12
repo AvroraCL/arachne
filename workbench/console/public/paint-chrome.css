@@ -198,7 +198,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   :is(a[href],button,summary,input,select,textarea,.vp-npanel-field,.area-corner):focus-visible{
     outline:none;
   }
-  :is(button:not(.paint-color-swatch,.shader-port),summary,a[href],.vp-npanel-field,.area-corner):focus-visible,
+  /* Context menus move focus with the pointer and arrow keys alike. */
+  :is(button:not(.paint-color-swatch,.shader-port,:where(.scene-context-menu [role=menuitem])),summary,a[href],.vp-npanel-field,.area-corner):focus-visible,
   .property-channel-switch:has(input:focus-visible)>span,.upload:has(input:focus-visible){
     background-color:var(--chrome-keyboard)!important;color:white!important;
   }

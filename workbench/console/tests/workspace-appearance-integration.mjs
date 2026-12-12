@@ -275,11 +275,15 @@ async function verify(){
     const menu=page.getByRole('menu').filter({visible:true}),rows=menu.locator('[role=menuitem]:enabled');
     await rows.nth(1).hover();
     assert.ok(await hasFocus(rows.nth(1)),workspace+' hover moves the keyboard cursor');
-    const hoverFill=await rows.nth(1).evaluate(row=>getComputedStyle(row).backgroundColor);
+    const colors=row=>row.evaluate(item=>{
+      const css=getComputedStyle(item);
+      return [css.backgroundColor,css.color];
+    });
+    const highlight=await colors(rows.nth(1));
     await page.keyboard.press('ArrowDown');
     assert.ok(await hasFocus(rows.nth(2)),workspace+' keyboard navigation starts at the hovered command');
-    assert.equal(await rows.nth(2).evaluate(row=>getComputedStyle(row).backgroundColor),hoverFill);
-    assert.notEqual(await rows.nth(1).evaluate(row=>getComputedStyle(row).backgroundColor),hoverFill);
+    assert.deepEqual(await colors(rows.nth(2)),highlight,workspace+' uses one menu highlight for mouse and keyboard');
+    assert.notEqual((await colors(rows.nth(1)))[0],highlight[0]);
     const layout=await menu.getByRole('menuitem').evaluateAll(items=>items.map(item=>{
       const row=item.getBoundingClientRect(),label=item.querySelector('.scene-menu-label').getBoundingClientRect();
       const kbd=item.querySelector('kbd').getBoundingClientRect();
