@@ -1,0 +1,47 @@
+name: Publish Arachne manual
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Generate manual and validate local links
+        working-directory: manual
+        run: |
+          cargo run --locked
+          python3 verify.py
+          printf '%s\n' "$GITHUB_SHA" > public/revision.txt
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: manual/public
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Publish manual
+        id: publish
+        uses: actions/deploy-pages@v4
