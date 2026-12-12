@@ -146,6 +146,11 @@ pub fn history(project: Option<&str>, configured: Option<PathBuf>) -> Result<Val
     }
 }
 
+fn desktop_revision(service: &Workbench, id: &str) -> Result<u64> {
+    service.request(&format!("/api/projects/{id}?fields=revision"), None)?["revision"]
+        .as_u64().ok_or_else(|| "缺少工程修订".into())
+}
+
 pub fn travel(
     project: Option<&str>,
     configured: Option<PathBuf>,
@@ -160,8 +165,7 @@ pub fn travel(
             let service = Workbench::from_url(&lock.url)?;
             let revision = match if_revision {
                 Some(value) => value,
-                None => service.request(&format!("/api/projects/{id}?fields=revision"), None)?["revision"]
-                    .as_u64().ok_or("缺少工程修订")?,
+                None => desktop_revision(&service, &id)?,
             };
             let body = json!({"revision":revision,"steps":steps,"requestId":uuid::Uuid::new_v4().to_string()});
             let response = service.post(
@@ -217,11 +221,42 @@ pub fn desktop_workbench(
     }
 }
 
-pub fn preview_bytes(id: &str, data: &Path, body: Value) -> Result<Vec<u8>> {
-    match access(data)? {
-        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post_preview(id, &body),
-        Access::Offline(_guard) => {
-            pipe_bytes(offline_command(data)?, &json!({"id":id,"preview":body}))
+// Keep the offline lock from revision lookup through the worker's final read.
+// Online operations use the same workbench connection for both requests.
+enum PaintService {
+    Desktop(Workbench),
+    Offline { data: PathBuf, _guard: fs::File },
+}
+
+pub struct PaintSession {
+    pub id: String,
+    pub revision: u64,
+    service: PaintService,
+}
+
+impl PaintSession {
+    pub fn open(project: Option<&str>, configured: Option<PathBuf>, expected: Option<u64>) -> Result<Self> {
+        let (data, id) = location(project, configured, false)?;
+        let data = data.canonicalize()?;
+        let service = match access(&data)? {
+            Access::Desktop(lock) => PaintService::Desktop(Workbench::from_url(&lock.url)?),
+            Access::Offline(_guard) => PaintService::Offline { data, _guard },
+        };
+        let revision = match (&service, expected) {
+            (_, Some(value)) => value,
+            (PaintService::Desktop(client), None) => desktop_revision(client, &id)?,
+            (PaintService::Offline { data, .. }, None) => project_history::revision(data, &id)?,
+        };
+        Ok(Self { id, service, revision })
+    }
+
+    pub fn preview(&self, slot: &str, side: u32) -> Result<Vec<u8>> {
+        let body = json!({"revision":self.revision,"textureSet":slot,"format":"pbr8","resolution":side});
+        match &self.service {
+            PaintService::Desktop(client) => client.post_preview(&self.id, &body),
+            PaintService::Offline { data, .. } => {
+                pipe_bytes(offline_command(data)?, &json!({"id":self.id,"preview":body}))
+            }
         }
     }
 }

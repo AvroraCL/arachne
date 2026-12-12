@@ -1723,33 +1723,28 @@ impl Stack {
 
 /// Convert the existing PBR preview frame to a channel proof at the same resolution.
 pub fn preview_channel_png(side: u32, packed: &[u8], channel: &str) -> Result<Vec<u8>> {
-    if side != 512 || packed.len() != side as usize * side as usize * 15 {
+    if !matches!(side, 256 | 512) || packed.len() != side as usize * side as usize * 15 {
         return Err("预览像素不完整".into());
     }
-    let (index, color) = match channel {
-        "color" => (0, true),
-        "metallic" => (3, false),
-        "roughness" => (4, false),
-        _ => return Err("未知预览通道".into()),
+    let map = CHANNELS.iter().find(|map| map.name == channel).ok_or("未知预览通道")?;
+    // The live frame inserts an atlas status byte between roughness and normal.
+    let start = map.start + usize::from(map.start >= 5);
+    let kind = match channel {
+        "color" => png::ColorType::Rgba,
+        _ if map.samples == 3 => png::ColorType::Rgb,
+        _ => png::ColorType::Grayscale,
     };
-    let kind = if color {
-        png::ColorType::Rgba
-    } else {
-        png::ColorType::Grayscale
-    };
-    let info =
-        crate::document_png::document_png_info(side, side, kind, if color { 1 } else { 0 }, &[]);
+    let srgb = matches!(channel, "color" | "emission");
+    let info = crate::document_png::document_png_info(side, side, kind, srgb as u8, &[]);
     let mut png = Vec::new();
     crate::document_png::encode_scanlines(info, &mut png, |stream| {
         let mut row = Vec::with_capacity(side as usize * 4);
         for line in packed.chunks_exact(side as usize * 15) {
             row.clear();
             for texel in line.chunks_exact(15) {
-                if color {
-                    row.extend_from_slice(&texel[..3]);
+                row.extend_from_slice(&texel[start..start + map.samples]);
+                if kind == png::ColorType::Rgba {
                     row.push(texel[13]);
-                } else {
-                    row.push(texel[index]);
                 }
             }
             stream.write_all(&row)?;
@@ -1757,6 +1752,34 @@ pub fn preview_channel_png(side: u32, packed: &[u8], channel: &str) -> Result<Ve
         Ok(())
     })?;
     Ok(png)
+}
+
+#[test]
+fn preview_channels_skip_status_and_preserve_color_space_and_alpha() {
+    use png::ColorType::{Grayscale, Rgb, Rgba};
+    let pixel = [10, 20, 30, 40, 50, 7, 60, 70, 80, 90, 100, 110, 120, 130, 140];
+    let frame = pixel.repeat(256 * 256);
+    for (channel, kind, samples, srgb) in [
+        ("color", Rgba, &[10, 20, 30, 130][..], true),
+        ("metallic", Grayscale, &[40], false),
+        ("roughness", Grayscale, &[50], false),
+        ("normal", Rgb, &[60, 70, 80], false),
+        ("height", Grayscale, &[90], false),
+        ("emission", Rgb, &[100, 110, 120], true),
+        ("alpha", Grayscale, &[130], false),
+        ("ao", Grayscale, &[140], false),
+    ] {
+        let bytes = preview_channel_png(256, &frame, channel).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+        assert_eq!(reader.info().srgb.is_some(), srgb, "{channel}");
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(info.color_type, kind);
+        assert_eq!(decoded, samples.repeat(256 * 256), "{channel}");
+    }
+    assert!(preview_channel_png(256, &frame, "invalid").is_err());
+    assert!(preview_channel_png(512, &frame, "color").is_err());
+    assert!(preview_channel_png(256, &frame[1..], "color").is_err());
 }
 
 pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()> {

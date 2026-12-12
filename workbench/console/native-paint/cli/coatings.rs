@@ -2,7 +2,13 @@
 use super::registered_scene;
 use clap::Args;
 use serde_json::{json, Value};
-use std::{error::Error, fs, io::Write, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -28,11 +34,23 @@ pub struct Fill {
 pub struct Preview {
     #[arg(long)]
     slot: String,
-    #[arg(long,default_value="color",value_parser=["color","roughness","metallic"])]
+    /// all 一次合成全部八张通道图
+    #[arg(long, default_value="color", value_parser=preview_channels())]
     channel: String,
-    /// 写入新的 512 × 512 UV 通道图
+    /// 正方形预览边长（像素）
+    #[arg(long, default_value="512", value_parser=["256", "512"])]
+    size: String,
+    /// 单通道写入新的 .png 文件，all 写入新目录
     #[arg(long)]
     output: PathBuf,
+}
+
+fn preview_channels() -> clap::builder::PossibleValuesParser {
+    clap::builder::PossibleValuesParser::new(
+        arachne_paint::baked_material_files()
+            .map(|(name, _)| name)
+            .chain(["all"]),
+    )
 }
 
 fn layers<'a>(doc: &'a Value, slot: &str) -> &'a [Value] {
@@ -97,28 +115,59 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
     )
 }
 
+fn write_preview(output: &Path, side: u32, frame: &[u8], channel: &str) -> Result<()> {
+    let png = arachne_paint::preview_channel_png(side, frame, channel)?;
+    let mut file = fs::File::create_new(output)?;
+    if let Err(err) = file.write_all(&png) {
+        drop(file);
+        fs::remove_file(output)?;
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+fn write_channels(
+    output: &Path,
+    side: u32,
+    frame: &[u8],
+) -> Result<BTreeMap<&'static str, PathBuf>> {
+    fs::create_dir(output)?;
+    let mut files = BTreeMap::new();
+    for (channel, _) in arachne_paint::baked_material_files() {
+        let path = output.join(format!("{channel}.png"));
+        if let Err(err) = write_preview(&path, side, frame, channel) {
+            // A concurrent writer may have populated the folder. Only remove our own files.
+            for created in files.values() {
+                let _ = fs::remove_file(created);
+            }
+            let _ = fs::remove_dir(output);
+            return Err(err);
+        }
+        files.insert(channel, path);
+    }
+    Ok(files)
+}
+
 pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> Result<Value> {
-    if args.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
+    let all = args.channel == "all";
+    if !all && args.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
         return Err(super::Error::new("usage", "预览输出须使用 .png").into());
     }
     if args.output.try_exists()? {
         return Err(super::output_exists(&args.output).into());
     }
-    let (doc, data) = registered_scene::snapshot(project, data)?;
-    let id = doc["id"].as_str().ok_or("缺少工程 ID")?;
-    let frame = registered_scene::preview_bytes(
-        id,
-        &data,
-        json!({"revision":doc["revision"],"textureSet":args.slot,"format":"pbr8","resolution":512}),
-    )?;
-    let png = arachne_paint::preview_channel_png(512, &frame, &args.channel)?;
-    let mut file = fs::File::create_new(&args.output)?;
-    if let Err(err) = file.write_all(&png) {
-        drop(file);
-        fs::remove_file(&args.output)?;
-        return Err(err.into());
+    let side: u32 = args.size.parse()?;
+    let (id, revision, frame) = {
+        let session = registered_scene::PaintSession::open(project, data, None)?;
+        let frame = session.preview(&args.slot, side)?;
+        (session.id, session.revision, frame)
+    };
+    let mut result = json!({"project":id,"revision":revision,"slot":args.slot,
+        "channel":args.channel,"size":[side,side],"preview":args.output});
+    if all {
+        result["files"] = json!(write_channels(&args.output, side, &frame)?);
+    } else {
+        write_preview(&args.output, side, &frame, &args.channel)?;
     }
-    Ok(
-        json!({"project":id,"revision":doc["revision"],"slot":args.slot,"channel":args.channel,"size":[512,512],"preview":args.output}),
-    )
+    Ok(result)
 }

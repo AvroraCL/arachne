@@ -83,6 +83,39 @@ fn project_parts_round_trip_and_legacy_extents() {
     );
     let opened = f.ok(&["project", "open", "start.zip"]);
     let id = opened["project"].as_str().unwrap();
+    let preview = |channel, output| {
+        [
+            "material",
+            "preview",
+            "--project",
+            id,
+            "--slot",
+            "Default",
+            "--size",
+            "256",
+            "--channel",
+            channel,
+            "--output",
+            output,
+        ]
+    };
+    let batch = preview("all", "通道");
+    let maps = f.ok(&batch);
+    assert_eq!(maps["size"], json!([256, 256]));
+    assert_eq!(maps["revision"], opened["revision"]);
+    assert_eq!(maps["files"].as_object().unwrap().len(), 8);
+    for name in ["color", "roughness", "metallic", "normal", "height", "emission", "alpha", "ao"] {
+        let file = f.0.join(maps["files"][name].as_str().unwrap());
+        assert_eq!(file, f.0.join("通道").join(format!("{name}.png")));
+        assert!(fs::read(file).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+    assert_eq!(f.cli(&batch).status.code(), Some(4));
+    let single = f.ok(&preview("roughness", "roughness.png"));
+    assert!(single.get("files").is_none());
+    assert_eq!(
+        fs::read(f.0.join("roughness.png")).unwrap(),
+        fs::read(f.0.join("通道/roughness.png")).unwrap()
+    );
     let list = |id: &str| f.ok(&["part", "list", "--project", id]);
     let original = list(id);
     for (axis, expected) in [0.08, 0.035, 0.12].into_iter().enumerate() {

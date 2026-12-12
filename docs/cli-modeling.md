@@ -66,12 +66,15 @@ arachne project save --project ID --output revised.zip
 
 平移量沿参照物体的局部轴计量，省略参照物体时使用世界轴。父子同时选中时，子物体随父物体移动一次。派生材质时，共享同一源槽的所选物体仍共享一个新槽。上述每次编辑都在工作台历史里占一步。ZIP 是可重开的作品快照；工作副本保存撤销历史。
 
-在已登记的工程中，填充层可以只启用粗糙度通道。例如先铺主漆，再把更光滑的一层限制在凸边。预览使用工作台的实际 UV 合成，输出 512 × 512 PNG。可在材质区继续调整图层与蒙版。需要将工作副本保存为正式修订时，把上一步回执中的修订号传给 `checkpoint`。
+在已登记的工程中，填充层可以只启用粗糙度通道。例如先铺主漆，再把更光滑的一层限制在凸边。预览使用工作台的实际 UV 合成，默认输出 512 × 512 PNG，可用 `--size 256` 快速检查。可在材质区继续调整图层与蒙版。需要将工作副本保存为正式修订时，把上一步回执中的修订号传给 `checkpoint`。
+
+单张预览用 `--channel` 指定 `color`（默认）、`roughness`、`metallic`、`normal`、`height`、`emission`、`alpha` 或 `ao`。`--channel all` 只合成一次，将同一修订的八张 PNG 写入新目录，文件名为通道名加 `.png`。已有文件和目录不会被覆盖。`--json` 的 `files` 字段列出各通道路径。
 
 ```sh
 arachne material fill --project ID --slot Shell --layer 主漆 --color '#364950' --roughness 0.78
 arachne material fill --project ID --slot Shell --layer 抛光棱边 --roughness 0.21 --edge-width 2
 arachne material preview --project ID --slot Shell --channel roughness --output wear.png
+arachne material preview --project ID --slot Shell --channel all --size 256 --output previews
 arachne project checkpoint --project ID --if-revision N
 arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 ```

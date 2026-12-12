@@ -28,18 +28,22 @@ fn call(root: &Path, action: &str, args: Value) -> Result<Value, Error> {
     Ok(result)
 }
 
+pub(super) fn revision(data: &Path, id: &str) -> Result<u64, Error> {
+    let layout = offline_layout(&workspace()?)?;
+    let head = call(&data.join("projects"), "revision", json!([id, layout]))?;
+    arachne_project_transaction::parse_project_revision(&head["revision"]["value"].to_string())
+        .ok_or_else(|| Error::new("invalid_project", "工程修订无效"))
+}
+
 pub(super) fn list(data: &Path, id: &str) -> Result<Value, Error> {
     let projects = data.join("projects");
     let folder = projects.join(id);
-    let layout = offline_layout(&workspace()?)?;
-    let head = call(&projects, "revision", json!([id, layout]))?;
-    let revision =
-        arachne_project_transaction::parse_project_revision(&head["revision"]["value"].to_string())
-            .ok_or_else(|| Error::new("invalid_project", "工程修订无效"))?;
+    let revision = revision(data, id)?;
     let limit = history_limit(data).map_err(Error::io)?;
     let mut result = call(&folder, "history", json!([1, limit]))?;
     if result.is_null() {
         // Only legacy histories need the full current document to infer labels.
+        let layout = offline_layout(&workspace()?)?;
         let mut current = call(&projects, "read", json!([id, layout]))?;
         result = call(
             &folder,

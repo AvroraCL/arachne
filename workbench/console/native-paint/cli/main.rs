@@ -73,6 +73,7 @@ const ROOT_HELP: &str = "\
   arachne material fill --project ID --slot Shell --layer 边缘抛光 --roughness 0.21 --edge-width 2
   arachne project checkpoint --project ID --if-revision N（显式保存当前工作副本，再用 material set 修改正式工程）
   arachne material preview --project ID --slot Shell --channel roughness --output wear.png
+  arachne material preview --project ID --slot Shell --channel all --size 256 --output previews
 
 已知工程名和图层全名时可直接条件写入。重名时按候选指定槽或 ID。
 inspect 的物体、槽、层筛选均可省略或组合。editability 说明各属性可否直接写入及原因。
