@@ -1,3 +1,4 @@
+import {createEditorSidebar} from './editor-sidebar.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {axisField} from './workspace-range.mjs';
@@ -5,39 +6,14 @@ import {axisField} from './workspace-range.mjs';
 const element=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 
 export function createModelViewportSidebar({stage,areaId,state,read,readItem,beginField,setLock,setTool,setOperation,navigate,readView,changeView,moveCursor,readCollections,setCollectionVisible,onChange,error}){
-  let open=state.sidebarOpen===true,tab=['item','tool','view'].includes(state.sidebarTab)?state.sidebarTab:'item';
-  let compact=state.sidebarCompact===true;
+  let open=state.sidebarOpen===true;
+  const settings={tab:state.sidebarTab,compact:state.sidebarCompact,width:state.sidebarWidth};
   const orders=['XYZ','XZY','YXZ','YZX','ZXY','ZYX'];
   let order=orders.includes(state.sidebarEulerOrder)?state.sidebarEulerOrder:'XYZ',rotationChoice;
-  let editingTarget=null,draft=null,width=Number.isFinite(state.sidebarWidth)?Math.max(90,state.sidebarWidth):280;
-  stage.style.setProperty('--model-sidebar-preferred',width+'px');
-  const panel=element('aside'),handle=element('button','‹'),tabs=element('div'),pages=new Map();
-  panel.className='model-sidebar';panel.id='model-sidebar-'+areaId;panel.setAttribute('aria-label','建模侧栏');
-  handle.className='model-sidebar-handle';handle.type='button';handle.title='侧栏 · N';
-  handle.setAttribute('aria-controls',panel.id);handle.setAttribute('aria-label','展开建模侧栏');
-  handle.onclick=toggle;tabs.className='model-sidebar-tabs';tabs.setAttribute('role','tablist');
-  tabs.setAttribute('aria-label','侧栏分类');tabs.setAttribute('aria-orientation','vertical');
-  panel.append(tabs);
-  for(const [key,label] of [['item','项目'],['tool','工具'],['view','视图']]){
-    const button=element('button',label),body=element('section');
-    button.type='button';button.id=panel.id+'-tab-'+key;body.id=panel.id+'-'+key;
-    button.setAttribute('role','tab');button.setAttribute('aria-controls',body.id);
-    body.setAttribute('role','tabpanel');body.setAttribute('aria-labelledby',button.id);
-    button.onclick=()=>{
-      compact=!compact&&key===tab;
-      select(key);
-      body.scrollTop=0;
-    };
-    button.onkeydown=event=>{
-      if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
-      event.preventDefault();event.stopPropagation();
-      const keys=[...pages.keys()],index=keys.indexOf(key);
-      compact=false;
-      select(keys[event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowDown'?1:2))%3]);
-      pages.get(tab).button.focus();
-    };
-    tabs.append(button);panel.append(body);pages.set(key,{button,body});
-  }
+  let editingTarget=null,draft=null;
+  const sidebar=createEditorSidebar({stage,id:'model-sidebar-'+areaId,label:'建模侧栏',tabLabel:'侧栏分类',
+    entries:[['item','项目'],['tool','工具'],['view','视图']],settings,toggle,refresh,onChange});
+  const {pages}=sidebar;
   function group(key,title){
     const box=element('details'),heading=element('summary',title);box.open=true;box.append(heading);
     pages.get(key).body.append(box);return box;
@@ -166,47 +142,18 @@ export function createModelViewportSidebar({stage,areaId,state,read,readItem,beg
     const button=element('button',title);button.type='button';button.onclick=()=>navigate(command);
     button.dataset.command=command;navigation.append(button);
   }
-  const grip=element('div');grip.className='model-sidebar-resize';grip.title='拖动调整侧栏宽度';panel.append(grip);
-  let resize=null;
-  grip.onpointerdown=e=>{
-    if(e.button!==0)return;
-    resize={x:e.clientX,width:panel.offsetWidth,initial:width,initialCompact:compact,collapse:false};grip.setPointerCapture(e.pointerId);e.preventDefault();
-  };
-  grip.onpointermove=e=>{
-    if(!resize)return;
-    const requested=resize.width+resize.x-e.clientX;
-    resize.collapse=requested<20;
-    compact=requested<90;
-    if(!compact)width=Math.min(stage.clientWidth-26,requested);
-    stage.style.setProperty('--model-sidebar-preferred',width+'px');refresh();
-  };
-  grip.onpointercancel=()=>{if(resize){width=resize.initial;compact=resize.initialCompact;resize=null;stage.style.setProperty('--model-sidebar-preferred',width+'px');refresh();}};
-  grip.onlostpointercapture=()=>{
-    if(!resize)return;
-    const {collapse,initial}=resize;resize=null;
-    if(collapse){compact=false;width=initial;stage.style.setProperty('--model-sidebar-preferred',width+'px');toggle();}
-    else onChange();
-  };
-  stage.append(handle,panel);
-  function select(key){tab=key;refresh();onChange();}
   function toggle(){
     if(!read().modeling)return;
     open=!open;refresh();onChange();
-    if(open)pages.get(tab).button.focus({preventScroll:true});
+    if(open)sidebar.focus();
     else stage.querySelector('canvas')?.focus({preventScroll:true});
   }
   function refresh(force=false){
     const s=read(),show=s.modeling&&open;
-    panel.inert=!show;panel.setAttribute('aria-hidden',String(!show));handle.hidden=!s.modeling||open;handle.setAttribute('aria-expanded',String(show));
-    stage.toggleAttribute('data-model-sidebar',show);
-    stage.toggleAttribute('data-sidebar-compact',compact);
+    const {tab,compact}=settings;
     const target=show&&!compact&&tab==='item'?readItem(order):null;
-    stage.toggleAttribute('data-sidebar-empty',show&&!compact&&tab==='item'&&!target);
-    if(!show)return;
-    for(const [key,{button,body}] of pages){
-      body.hidden=compact||key!==tab||(key==='item'&&!target);button.setAttribute('aria-selected',String(key===tab));button.tabIndex=key===tab?0:-1;
-    }
-    if(compact)return;
+    sidebar.sync(show,s.modeling,tab==='item'&&!target);
+    if(!show||compact)return;
     if(tab==='item'){
       item.hidden=!target;
       rotationChoice.closest('label').hidden=!target?.rotation;
@@ -259,13 +206,6 @@ export function createModelViewportSidebar({stage,areaId,state,read,readItem,beg
       for(const b of navigation.querySelectorAll('button[data-command]'))b.disabled=s.locked||(b.dataset.command==='focus'&&!s.hasSelection);
     }
   }
-  panel.addEventListener('keydown',event=>{
-    if(event.key!=='Tab'||!event.ctrlKey||event.metaKey||event.altKey)return;
-    event.preventDefault();event.stopPropagation();
-    const keys=[...pages.keys()];
-    select(keys[(keys.indexOf(tab)+(event.shiftKey?keys.length-1:1))%keys.length]);
-    pages.get(tab).button.focus({preventScroll:true});
-  });
   refresh();
-  return {refresh,toggle,dispose(){finish(true);panel.remove();handle.remove();stage.removeAttribute('data-model-sidebar');},refreshView(){if(open&&!compact&&tab==='view')refresh();},getState:()=>({sidebarOpen:open,sidebarCompact:compact,sidebarTab:tab,sidebarWidth:width,sidebarEulerOrder:order,sidebarTransformOpen:item.open})};
+  return {refresh,toggle,dispose(){finish(true);sidebar.dispose();},refreshView(){if(open&&!settings.compact&&settings.tab==='view')refresh();},getState:()=>({sidebarOpen:open,sidebarCompact:settings.compact,sidebarTab:settings.tab,sidebarWidth:settings.width,sidebarEulerOrder:order,sidebarTransformOpen:item.open})};
 }

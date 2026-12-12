@@ -1,25 +1,6 @@
 import {uvBounds} from './uv-topology.mjs';
 
-export function createUVSidebar({panel,options,cursor,button,make,toggle,toggles,apply,atlas,update,fit,frameSelection,actual}){
-  const pages=make('div','uv-pages'),tabs=make('div','uv-tabs');
-  panel.setAttribute('aria-label','UV 侧栏');
-  tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','UV 面板');
-  tabs.setAttribute('aria-orientation','vertical');
-  tabs.append(button('关闭侧栏','close',()=>toggle('panel'),'N'));
-  panel.append(pages,tabs);
-  const sections=['图像','工具','视图'].map((name,i)=>{
-    const tab=button(name,null,()=>{options.tab=i;update();});
-    tab.setAttribute('role','tab');tabs.append(tab);
-    const page=make('div','uv-page');page.setAttribute('role','tabpanel');page.setAttribute('aria-label',name);
-    pages.append(page);
-    tab.onkeydown=e=>{
-      if(!['ArrowUp','ArrowDown'].includes(e.key))return;
-      e.stopPropagation();e.preventDefault();
-      const next=sections[(i+(e.key==='ArrowDown'?1:2))%3].tab;
-      next.click();next.focus();
-    };
-    return {tab,page};
-  });
+export function createUVSidebar({pages,options,cursor,button,make,toggle,toggles,apply,atlas,update,fit,frameSelection,actual}){
   const section=(i,title)=>{
     const root=make('details');
     root.open=!options.collapsed?.[title];
@@ -28,15 +9,18 @@ export function createUVSidebar({panel,options,cursor,button,make,toggle,toggles
       if(!!options.collapsed?.[title]===!root.open)return;
       options.collapsed={...options.collapsed,[title]:!root.open};update();
     };
-    const body=make('div','uv-fields');root.append(body);sections[i].page.append(root);return body;
+    pages.get(i).body.append(root);return root;
   };
   const row=(parent,...items)=>{
     const div=make('div','uv-mirror');div.append(...items);parent.append(div);return div;
   };
   const field=(parent,title,props,change)=>{
-    const label=make('label','',title),input=make('input');
+    const label=make('label'),input=make('input');
     Object.assign(input,props);input.setAttribute('aria-label',title);
-    label.append(input);parent.append(label);input.onchange=()=>change(input);return input;
+    if(props.type==='checkbox'){
+      label.className='model-view-check';label.append(input,title);
+    }else label.append(make('span','',title),input);
+    parent.append(label);input.onchange=()=>change(input);return input;
   };
   const check=(parent,key,title)=>{
     const input=field(parent,title,{type:'checkbox'},()=>toggle(key));
@@ -102,10 +86,6 @@ export function createUVSidebar({panel,options,cursor,button,make,toggle,toggles
     }
   }
   return ({mesh,vertices,pending,material,tool})=>{
-    sections.forEach(({tab,page},i)=>{
-      page.hidden=i!==options.tab;
-      tab.setAttribute('aria-selected',String(!page.hidden));tab.tabIndex=page.hidden?-1:0;
-    });
     ready=!!mesh&&!pending;
     bounds=vertices.size?uvBounds(mesh.points,vertices):null;
     summary.textContent=bounds?'已选 '+vertices.size+' 个顶点':'未选择 UV';

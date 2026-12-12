@@ -577,8 +577,8 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .viewport-display-check input{accent-color:var(--chrome-active-marker)}
 .viewport-display-fields>button,.viewport-display-render-settings:not([hidden]){display:flex;align-items:center;gap:6px;text-align:left}
 .editor-viewport-stage>.vp-axis[hidden]{display:none}
-.editor-viewport-stage{--model-sidebar-width:min(var(--model-sidebar-preferred,280px),calc(100% - 26px))}
-.editor-viewport-stage:is([data-sidebar-compact],[data-sidebar-empty]){--model-sidebar-width:26px}
+:is(.editor-viewport-stage,.uv-stage){--model-sidebar-width:min(var(--model-sidebar-preferred,280px),calc(100% - 26px))}
+:is(.editor-viewport-stage,.uv-stage):is([data-sidebar-compact],[data-sidebar-empty]){--model-sidebar-width:26px}
 .editor-viewport-stage[data-sidebar-empty] .model-sidebar-resize{display:none}
 .editor-viewport-stage[data-model-sidebar]>.vp-axis{right:calc(var(--model-sidebar-width) + 12px)}
 .editor-viewport-stage[data-model-sidebar]>.viewport-nav{right:calc(var(--model-sidebar-width) + 9px)}

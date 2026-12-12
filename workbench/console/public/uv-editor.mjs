@@ -1,3 +1,4 @@
+import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,pickUV,uvBounds,uvTransform} from './uv-topology.mjs';
@@ -27,19 +28,24 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const cursor=state.uvCursor?.slice()??[0,1],menus=[],overlay=make('canvas','uv-lines');
   overlay.setAttribute('aria-hidden','true');stage.classList.add('uv-stage');
   const rail=make('div','uv-tool-rail'),tools=make('div','uv-tool-buttons');
-  const navigation=make('div','uv-nav'),panel=make('aside','uv-details');
+  const navigation=make('div','uv-nav');
   const notice=make('div','uv-notice'),summary=make('span','uv-count');
   const coordinates=make('span','uv-coordinates');
   footer.prepend(summary);footer.append(coordinates);
   setShortcutHints(hints,[['中键','平移'],['滚轮','缩放'],['G/R/S','变换'],['N','侧栏']]);
-  rail.append(tools);stage.append(overlay,rail,navigation,panel,notice);
+  rail.append(tools);stage.append(overlay,rail,navigation,notice);
   const start=make('div','uv-header-group'),switches=make('div','uv-modes'),end=make('div','uv-header-group');
   toolbar.classList.add('uv-toolbar');toolbar.prepend(start);toolbar.append(end);
   const focus=()=>stage.focus({preventScroll:true});
   function toggle(key){
     options[key]=!options[key];
     if(key==='link'&&options.link){sceneSelection='';readScene();}
-    refresh();if(key==='panel')layout();else ctx.onChange();focus();
+    refresh();
+    if(key==='panel'){
+      layout();
+      if(options.panel){frameSidebar.focus();return;}
+    }else ctx.onChange();
+    focus();
   }
   const toggles=[];
   function toggleButton(parent,label,icon,key,hint){
@@ -117,7 +123,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   navigation.append(button('放大','plus',()=>zoomBy(1.25)),button('缩小','minimize',()=>zoomBy(.8)),
     button('适应全部','fit',fit,'Home'),button('聚焦所选','focus',frameSelection,'F'));
-  const sidebar=createUVSidebar({panel,options,cursor,button,make,toggle,toggles,apply,atlas,fit,frameSelection,actual,
+  const frameSidebar=createEditorSidebar({stage,id:'uv-sidebar-'+ctx.areaId,label:'UV 侧栏',tabLabel:'UV 面板',
+    entries:[[0,'图像'],[1,'工具'],[2,'视图']],settings:options,toggle:()=>toggle('panel'),
+    refresh:()=>{refresh();layout();},onChange:ctx.onChange});
+  frameSidebar.panel.classList.add('uv-details');
+  const sidebar=createUVSidebar({pages:frameSidebar.pages,options,cursor,button,make,toggle,toggles,apply,atlas,fit,frameSelection,actual,
     update:()=>{refresh();ctx.onChange();}
   });
   function schedule(){
@@ -133,8 +143,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     for(const [id,b] of toolButtons)pressed(b,id===tool);
     stage.dataset.uvTool=tool;
     canvas.style.opacity=options.image?options.opacity/100:0;
-    panel.hidden=!options.panel;rail.hidden=!options.tools;
-    navigation.hidden=options.panel;navigation.lastChild.disabled=!vertices.size;
+    frameSidebar.sync(options.panel);rail.hidden=!options.tools;
+    navigation.lastChild.disabled=!vertices.size;
     notice.textContent=pending?'正在更新 UV…':message;notice.hidden=!notice.textContent;
     const single=mesh&&selected.size===1?mesh.nodes[vertices.values().next().value]:null;
     const source=single==null?'':mesh.layout.find(item=>item.node===single)?.name;
@@ -383,8 +393,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     return true;
   }
   window.addEventListener('blur',()=>{if(drag||transform)cancel();},{signal});
-  signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);menus.forEach(menu=>menu.dispose());});
+  signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
-  return {sync,schedule,keydown,panelWidth:()=>panel.hidden?0:panel.offsetWidth,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
+  return {sync,schedule,keydown,panelWidth:()=>options.panel?frameSidebar.panel.offsetWidth:0,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
     state:()=>({uvOptions:{...options},uvMode:mode,uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }
