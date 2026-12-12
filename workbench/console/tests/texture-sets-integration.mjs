@@ -829,10 +829,17 @@ print(json.dumps([int(red.sum()),int(blue.sum()),*points]))`,path.join(data,'bot
   console.log('PASS 视口跨槽物体拒绝落笔，当前槽落笔及撤销');
   await travel('+z');assert.deepEqual(doc.paint.layers,shell);
   assert.equal(doc.paint.textureSets.Latch.layers.at(-1).maskStrokes?.length??0,0);
+  assert.equal(doc.paint.textureSets.Latch.layers.at(-1).maskEnabled,true);
   assert.deepEqual(sample(await channels('Latch'),186,128),[24,118,235,0,207]);
+  // Adding the white mask is its own edit, between roughness and the UV stroke.
+  await travel('+z');assert.ok(!doc.paint.textureSets.Latch.layers.at(-1).maskEnabled);
+  assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,.81);
   await travel('+z');assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,.5);
   assert.deepEqual(await channels('Shell'),originalPixels);
   await travel('+Shift+z');assert.equal(doc.paint.textureSets.Latch.layers.at(-1).values.roughness,.81);
+  assert.ok(!doc.paint.textureSets.Latch.layers.at(-1).maskEnabled);
+  await travel('+Shift+z');assert.equal(doc.paint.textureSets.Latch.layers.at(-1).maskEnabled,true);
+  assert.equal(doc.paint.textureSets.Latch.layers.at(-1).maskStrokes?.length??0,0);
   await travel('+Shift+z');assert.deepEqual(doc.paint.textureSets.Latch,latch);
   assert.deepEqual(await channels('Latch'),bluePixels);
   await page.reload();await viewport.waitFor();await until(async()=>{const [red,blue]=await capture();return red>300&&blue>300;},'重开视口');
@@ -969,6 +976,8 @@ with ZipFile(sys.argv[1]) as z:
     image('addLayer',{layerId:'label',kind:'pixel'}),ink('#60b050')]});
   await page.reload();await viewport.waitFor();
   await choose('Latch');
+  // The selected mask survives a reload. Map sources belong to the layer content.
+  await page.getByRole('button',{name:'选择图层内容 · '+latch.layers.at(-1).name,exact:true}).click();
   for(const name of ['纹理集颜色来源','纹理集粗糙度来源']){
     await written(async()=>{
       await panel.getByRole('button',{name,exact:true}).click();
@@ -987,8 +996,10 @@ print(test.sum())`,band],{input:bytes,encoding:'utf8'}));
       return count>15000;
     },'视口横幅 '+band);
   }
-  await viewportBand('green');
-  await page.waitForLoadState('networkidle');
+  // Material notifications keep an event stream open even after rendering.
+  const detailReady=()=>page.getByRole('status',{name:'实时材质 · r'+doc.revision,exact:true})
+    .filter({hasText:'4096 × 4096'}).first().waitFor({state:'visible',timeout:60000});
+  await viewportBand('green');await detailReady();
   const shelf=page.locator('.editor-area[data-editor=library]').first();
   await shelf.getByRole('button',{name:'编辑器类型',exact:true}).click();
   await page.getByRole('option',{name:'图像图层',exact:true}).click();
@@ -1007,7 +1018,7 @@ print(test.sum())`,band],{input:bytes,encoding:'utf8'}));
   const uvPixel=()=>uv.getByLabel('UV 画布').evaluate(c=>Array.from(c.getContext('2d')
     .getImageData(Math.floor(c.width*.27),Math.floor(c.height*.5),1,1).data).slice(0,3));
   await until(async()=>String(await uvPixel())==='96,176,80','UV 副槽横幅原色');
-  await viewportBand('green');await page.waitForLoadState('networkidle');
+  await viewportBand('green');await detailReady();
   const baseline=path.join(data,'banner-before.png');await viewport.screenshot({path:baseline});
   const changedPixels=async()=>Number(execFileSync(pythonExecutable(),['-c',`from PIL import Image
 import sys,io,numpy as np
@@ -1048,7 +1059,7 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
   assert.deepEqual(await channels('Latch'),green);
   doc=await json(route+'/paint/redo',{revision:doc.revision});
   await page.reload();await viewport.waitFor();await viewportBand('purple');
-  await page.waitForLoadState('networkidle');
+  await detailReady();
   assert.deepEqual(await channels('Latch'),purple);
   console.log('PASS 同一横幅驱动副槽颜色和粗糙度，草稿与提交逐字节一致，撤销、重做、重开保留主槽');
   if(process.argv[2]){
