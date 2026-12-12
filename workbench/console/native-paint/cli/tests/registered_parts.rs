@@ -489,4 +489,23 @@ fn verify_paint_commands(f: &Fixture, id: &str) {
         serde_json::from_slice::<Value>(&rejected.stderr).unwrap()["details"]["currentRevision"],
         b["revision"]
     );
+
+    // A metadata-only import must not sort fields in existing layers.
+    #[derive(serde::Deserialize)]
+    struct Stack {
+        layers: Box<serde_json::value::RawValue>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Project {
+        paint: Stack,
+    }
+    let ordered_layers = || {
+        let doc: Project = serde_json::from_slice(&fs::read(&draft).unwrap()).unwrap();
+        doc.paint.layers
+    };
+    let before = ordered_layers();
+    let import = ["asset", "import", "--project", id, "--file", "roughness.png"];
+    let receipt = f.ok(&import);
+    assert_eq!(receipt, f.ok(&import));
+    assert_eq!(before.get(), ordered_layers().get());
 }

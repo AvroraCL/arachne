@@ -404,3 +404,4 @@ mod uv_selection;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod material_command;
+pub mod project_patch;

@@ -1,5 +1,5 @@
 //! Material operations shared by the standalone CLI and the owning workbench.
-use arachne_project_transaction::storage_value;
+use arachne_project_transaction::{storage_reply, storage_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -241,10 +241,15 @@ pub fn execute(
     } else {
         id
     };
-    let read = || storage_value(&projects, "read", json!([id, layout])).map_err(Error::io);
-    let mut reply = read()?;
-    let mut doc = reply.get_mut("document").map(Value::take).ok_or_else(|| {
-        let reason = reply["error"].as_str().unwrap_or("document");
+    #[derive(Deserialize)]
+    struct Reply {
+        document: Option<Box<serde_json::value::RawValue>>,
+        error: Option<String>,
+    }
+    let read = || storage_reply::<Reply>(&projects, "read", (id, layout)).map_err(Error::io);
+    let reply = read()?;
+    let source_doc = reply.document.ok_or_else(|| {
+        let reason = reply.error.as_deref().unwrap_or("document");
         Error::new(
             if reason == "missing" {
                 "not_found"
@@ -254,6 +259,7 @@ pub fn execute(
             format!("无法打开工程 {id}（{reason}）"),
         )
     })?;
+    let mut doc: Value = serde_json::from_str(source_doc.get()).map_err(Error::io)?;
     if doc["workflowType"] != "pbr_paint" || doc["source"]["format"] != "glb" {
         return Err(Error::new("unsupported_project", "请选择原生 GLB 涂装工程"));
     }
@@ -556,9 +562,19 @@ pub fn execute(
         patch.keys().copied().collect::<Vec<_>>().join(", ")
     );
     let limit = arachne_project_transaction::history_limit(data).map_err(Error::io)?;
-    let result = storage_value(&folder, "history", json!([4, [
-        {"layout":layout,"limit":limit,"draft":false}, revision, doc, updated, {"summary":summary}
-    ]])).map_err(Error::io)?;
+    let index_key = index.to_string();
+    let mut path = vec!["paint"];
+    if !primary_slot {
+        path.extend(["textureSets", &slot]);
+    }
+    path.extend(["layers", &index_key, "values"]);
+    let edited = crate::project_patch::assign(
+        &source_doc, &path, patch.iter().map(|(&field, value)| (field, value)),
+    ).map_err(Error::io)?;
+    let options = json!({"layout":layout,"limit":limit,"draft":false});
+    let result = storage_value(&folder, "history", (
+        4, (options, revision, edited, updated, json!({"summary":summary})),
+    )).map_err(Error::io)?;
     if result.get("conflict").is_some() {
         return Err(Error::new("conflict", "工程修订已变化").with(result));
     }
@@ -568,14 +584,16 @@ pub fn execute(
     // Compare the whole persisted paint tree with the pre-edit tree after its
     // requested assignments. This covers mask strokes, source maps and every slot.
     let persisted = read().and_then(|response| {
-        let saved = &response["document"];
+        let saved: Value = serde_json::from_str(
+            response.document.ok_or_else(|| Error::new("verification_failed", "回读工程失败"))?.get(),
+        ).map_err(Error::io)?;
         if saved["revision"] != next || saved["paint"] != doc["paint"] {
             return Err(Error::new(
                 "verification_failed",
                 "回读修订或涂装数据不一致",
             ));
         }
-        verification(saved, "formalProjectReadback")
+        verification(&saved, "formalProjectReadback")
     });
     receipt["verification"] = persisted.map_err(|err| {
         Error::new(

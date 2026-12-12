@@ -74,7 +74,9 @@ export async function checkMaterialCli({data,doc,paint,json,frame,shell,masked,i
   assert.equal(noop.verification.source,'currentFormalProject');
   assert.deepEqual(noop.changes,[]);
   assert.equal(noop.revision,saved.revision);
-  assert.deepEqual((await refresh()).paint,expected);
+  const afterEdit=(await refresh()).paint;
+  assert.deepEqual(afterEdit,expected);
+  assert.equal(JSON.stringify(afterEdit),JSON.stringify(expected),'修改参数后保留材质槽、素材和节点字段顺序');
   assert.deepEqual(await frame('Shell'),shell);
   const pixels=await frame('Latch'),rough=(x,b)=>b[(128*256+x)*6+4];
   assert.deepEqual([rough(69,masked),rough(69,pixels),rough(186,masked),rough(186,pixels)],[207,94,102,102]);
@@ -108,6 +110,7 @@ export async function checkMaterialCli({data,doc,paint,json,frame,shell,masked,i
   const reopened=await refresh();
   assert.equal(reopened.revision,final.revision);
   assert.deepEqual(reopened.paint,expected);
+  assert.equal(JSON.stringify(reopened.paint),JSON.stringify(expected),'离线写入并重开后原有顺序不变');
   assert.deepEqual(await frame('Latch'),pixels);
   assert.deepEqual(await frame('Shell'),shell);
   assert.equal((await json(paint+'/save-checkpoint')).revision,final.revision);

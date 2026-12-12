@@ -10,7 +10,7 @@ pub(super) fn conflict(actual: u64) -> Error {
     error
 }
 
-pub(super) fn call(root: &Path, action: &str, args: Value) -> Result<Value, Error> {
+pub(super) fn call(root: &Path, action: &str, args: impl serde::Serialize) -> Result<Value, Error> {
     let result = storage_value(root, action, args).map_err(Error::io)?;
     if let Some(actual) = result["conflict"].as_u64() {
         return Err(conflict(actual));
@@ -43,23 +43,20 @@ pub(super) fn commit_draft(
     data: &Path,
     id: &str,
     revision: u64,
-    document: Value,
-    summary: &str,
+    document: &serde_json::value::RawValue,
+    summary: impl serde::Serialize,
 ) -> Result<u64, Error> {
     let layout = offline_layout(&workspace()?)?;
     let limit = history_limit(data).map_err(Error::io)?;
-    let commit = Value::Array(vec![
-        json!({"layout": layout, "draft": true, "limit": limit}),
-        revision.into(),
+    let options = json!({"layout": layout, "draft": true, "limit": limit});
+    let commit = (
+        options,
+        revision,
         document,
-        timestamp()?.into(),
+        timestamp()?,
         json!({"summary":summary}),
-    ]);
-    let saved = call(
-        &data.join("projects").join(id),
-        "history",
-        Value::Array(vec![4.into(), commit]),
-    )?;
+    );
+    let saved = call(&data.join("projects").join(id), "history", (4, commit))?;
     saved["revision"]
         .as_u64()
         .ok_or_else(|| Error::new("storage", "缺少保存后的修订号"))

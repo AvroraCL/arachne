@@ -63,7 +63,14 @@ fn call_in(
 }
 
 /// Native command clients use the same recovery, catalog and history dispatch as the desktop.
-pub fn storage_value(root: &Path, action: &str, args: serde_json::Value) -> io::Result<serde_json::Value> {
+pub fn storage_value(root: &Path, action: &str, args: impl serde::Serialize) -> io::Result<serde_json::Value> {
+    storage_reply(root, action, args)
+}
+
+/// A caller that edits a subtree can keep the registered document as RawValue.
+pub fn storage_reply<T: serde::de::DeserializeOwned>(
+    root: &Path, action: &str, args: impl serde::Serialize,
+) -> io::Result<T> {
     let input = serde_json::to_vec(&args)?;
     let bytes = call_in(root, action, || execute(action, &input))
         .map_err(|error| io::Error::other(error.message))?

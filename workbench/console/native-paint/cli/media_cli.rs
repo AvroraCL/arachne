@@ -1,5 +1,5 @@
 //! Import PNG image assets and author editable text layers via the CLI.
-use super::{offline_layout, project_history, registered_scene, workspace, Error};
+use super::{project_history, registered_scene, Error};
 use arachne_paint::asset_png::{prepare_binary_png, PNG_UPLOAD_LIMIT};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
@@ -176,14 +176,13 @@ pub(super) fn import_offline(
         options.insert("asset".into(), serde_json::to_value(image)?);
         return session.submit("preparedAsset", options);
     }
-    let layout = offline_layout(&workspace()?)?;
-    let mut document =
-        project_history::call(&projects, "read", json!([session.id, layout]))?["document"].take();
+    let source = registered_scene::offline_snapshot(data, &session.id)?;
+    let document: Value = serde_json::from_str(source.get())?;
     if document["workflowType"] != "pbr_paint" || document["id"] != session.id {
         return Err(Error::new("invalid_project", "请选择涂装工程").into());
     }
     let assets = document["paint"]["assets"]
-        .as_object_mut()
+        .as_object()
         .ok_or("素材列表无效")?;
     let filename = format!("paint-{}.png", image.id);
     let existing = assets.get(&image.id);
@@ -205,12 +204,16 @@ pub(super) fn import_offline(
     let revision = if existing.is_some() {
         session.revision
     } else {
-        assets.insert(image.id, entry.clone());
+        let updated = arachne_paint::project_patch::assign(
+            &source,
+            &["paint", "assets"],
+            [(image.id.as_str(), &entry)],
+        )?;
         project_history::commit_draft(
             data,
             &session.id,
             session.revision,
-            document,
+            &updated,
             "导入涂装素材",
         )?
     };

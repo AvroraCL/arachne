@@ -297,7 +297,7 @@ pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) 
     }
 }
 
-fn offline_snapshot(data: &Path, id: &str) -> Result<Box<serde_json::value::RawValue>> {
+pub(super) fn offline_snapshot(data: &Path, id: &str) -> Result<Box<serde_json::value::RawValue>> {
     let layout = super::offline_layout(&workspace()?)?;
     arachne_project_transaction::open_registered_project(
         &data.join("projects"),
