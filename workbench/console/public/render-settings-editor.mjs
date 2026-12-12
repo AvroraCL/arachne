@@ -83,9 +83,9 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const maxSamples=number(viewportSampling,'maxSamples','最大采样数',0,renderLimits.maxSamples,1,1,settings.setViewportSampling);
   maxSamples.title='设为 0 时不限制采样次数。启用自适应采样后，视口可以在达到上限前收敛。';
   const denoise=check(viewportSampling,'denoise','降噪',settings.setViewportSampling);
-  denoise.title='采样期间使用普通降噪，静止并完成采样后自动尝试 WebGPU AI 降噪';
+  denoise.title='达到起始采样后使用 OIDN 边采样边降噪。WebGPU 不可用时使用普通降噪。';
   const denoiseStart=number(viewportSampling,'denoiseStart','起始采样',1,renderLimits.maxSamples,1,1,settings.setViewportSampling);
-  denoiseStart.title='达到此采样数后，对静止视口进行降噪';
+  denoiseStart.title='视角静止时，达到此采样数就开始降噪，无需等待采样完成';
   const denoiseStartRow=denoiseStart.closest('.render-settings-row');
   const resetSampling=el('button','','恢复默认');resetSampling.type='button';resetSampling.title='恢复视口采样默认值';
   resetSampling.onclick=()=>settings.setViewportSampling(viewportSamplingDefaults);

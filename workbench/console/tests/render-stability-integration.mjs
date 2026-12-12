@@ -86,17 +86,22 @@ try{
    const red=(await new GLTFLoader().loadAsync('/input/signal-red.glb')).scene;
    const {watchViewportColor}=await import('/viewport-display-color.mjs');
    const color=watchViewportColor(renderer,'auto',space=>{host.dataset.displayColorSpace=space;});
-   const options={enabled:true,project,sampling:{maxSamples:settings.samples,denoise:true,denoiseStart:1}};
+   const options={enabled:true,project,sampling:{maxSamples:settings.samples,denoise:true,denoiseStart:2}};
    const viewport={resolution:1,bounces:6,samples:settings.samples,ground:false};
    trace.setOptions(options);
+   let started=false;
    for(let i=0;i<1000;i++){
     trace.render(red,camera,bounds,viewport,[]);
+    if(checkAI&&!started&&trace.state().text.includes('OIDN')){
+     if(trace.state().phase!=='sampling'||+host.dataset.renderSamples!==2)throw Error(trace.state().text);
+     started=true;
+    }
     if(trace.state().phase==='ready'&&(!checkAI||!trace.state().text.includes('降噪中')))break;
     if(trace.state().phase==='error')throw Error(trace.state().text);
     await new Promise(r=>setTimeout(r,0));
    }
    if(trace.state().phase!=='ready'||host.dataset.renderDenoised!=='true')throw Error('denoised signal red preview did not finish: '+trace.state().text);
-   if(checkAI&&!trace.state().text.includes('WebGPU'))throw Error(trace.state().text);
+   if(checkAI&&(!started||!trace.state().text.includes('WebGPU')))throw Error(trace.state().text);
    trace.setOptions({...options,paused:true});
    globalThis.previewStudioSwatch=preference=>{
     color.setPreference(preference);

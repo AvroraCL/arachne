@@ -320,7 +320,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         adaptiveSampler?.configure(convergence);
         engine.pausePathTracing=viewportTracePause(engine.samples,maxSamples,moving)||adaptiveSampler?.poll()===true;
         if(!denoise&&ai){ai.dispose();ai=null;}
-        if(moving||!engine.pausePathTracing||engine.samples<denoiseStart)ai?.clear();
+        if(moving||engine.samples<denoiseStart)ai?.clear();
         present();
         const converged=!(engine.isCompiling&&engine.samples<1)&&adaptiveSampler?.poll()===true;
         const {phase,samples,resolution,draft,denoised}=viewportTraceFrame(engine.samples,engine.isCompiling,moving,converged,
@@ -341,10 +341,10 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         if(phase==='navigating')publish(phase,`路径追踪 · ${resolution} · ${draft?'快速预览':'移动视角'}`,samples);
         else{
           let filter=denoised?'降噪':'';
-          if(phase==='ready'&&denoised&&!draft){
+          if(denoised&&!draft){
             if(globalThis.navigator?.gpu){
               ai??=createViewportDenoiser(renderer,accumulate);
-              filter=ai.finish(adaptiveSampler?.image()||completedPathTraceTarget(engine),engine.samples);
+              filter=ai.update(adaptiveSampler?.image()||completedPathTraceTarget(engine),engine.samples,phase==='ready');
             }else filter='普通降噪';
           }
           const progress=draft?'正在细化':`${samples}${maxSamples?' / '+maxSamples:''} 采样${converged?' · 已收敛':''}${filter?' · '+filter:''}`;

@@ -15,13 +15,13 @@ test('a late result never replaces a newer camera even at the same size and samp
     },
     dispose(){disposed++;}
   }));
-  ai.finish(target,8);
-  ai.finish(target,8);
+  ai.update(target,8,false);
+  ai.update(target,8,false);
   await tick();
   assert.equal(frames.length,1);
   ai.clear();
   assert.ok(frames[0].signal.aborted);
-  ai.finish(target,8);
+  ai.update(target,8,false);
   await tick();
   frames[1].resolve(2);
   await tick();
@@ -29,8 +29,58 @@ test('a late result never replaces a newer camera even at the same size and samp
   await tick();
   assert.equal(refresh,1);
   assert.deepEqual([...ai.texture(target,8).image.data],[2,0,0,1,0,0,1,.25]);
-  assert.equal(ai.texture(target,9),undefined);
+  assert.ok(ai.texture(target,9));
+  assert.equal(ai.texture(target,0),undefined);
   ai.dispose();
   await tick();
   assert.equal(disposed,1);
+});
+
+test('the threshold frame is captured immediately and a busy filter catches up at completion',async()=>{
+  const target={width:1,height:1},weights=Promise.withResolvers(),jobs=[];
+  let reads=0,refresh=0;
+  const renderer={readRenderTargetPixelsAsync(target,x,y,w,h,data){
+    data.set([++reads,0,0,1]);
+  }};
+  const ai=createViewportDenoiser(renderer,()=>refresh++,()=>weights.promise);
+  assert.match(ai.update(target,4,false),/OIDN 降噪中/);
+  assert.equal(reads,1);
+  ai.update(target,5,false);
+  ai.update(target,6,true);
+  assert.equal(reads,1);
+  weights.resolve({denoise({color}){
+    const job=Promise.withResolvers();
+    jobs.push(()=>job.resolve({output:color}));
+    return job.promise;
+  },dispose(){}});
+  await tick();
+  jobs[0]();
+  await tick();
+  assert.equal(refresh,1);
+  const first=ai.texture({...target},6);
+  assert.equal(first.image.data[0],1);
+  assert.match(ai.update(target,6,true),/降噪中/);
+  assert.equal(ai.texture(target,6),first);
+  await tick();
+  jobs[1]();
+  await tick();
+  assert.equal(ai.texture(target,6).image.data[0],2);
+  assert.match(ai.update(target,6,true),/WebGPU/);
+  assert.equal(reads,2);
+  assert.equal(refresh,2);
+  ai.dispose();
+});
+
+test('skip intermediate tiles but finish if the limit is lowered mid-pass',async()=>{
+  const target={width:1,height:1};
+  let reads=0;
+  const ai=createViewportDenoiser({readRenderTargetPixelsAsync(){reads++;}},()=>{},
+    async()=>({denoise:({color})=>({output:color}),dispose(){}}));
+  ai.update(target,10.25,false);
+  assert.equal(reads,0);
+  ai.update(target,10.25,true);
+  await tick();
+  assert.ok(ai.texture(target,10.25));
+  assert.equal(reads,1);
+  ai.dispose();
 });

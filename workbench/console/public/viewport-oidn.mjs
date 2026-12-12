@@ -6,50 +6,67 @@ async function loadFilter(){
   return loadDenoiser('/oidn-rt-hdr.tza',{hdr:true});
 }
 
-// Only the finished, stationary image is read back. The normal preview stays
-// on screen until the neural filter finishes, even on devices without WebGPU.
+// At most one readback/inference per viewport. Keep showing the last result
+// while the tracer accumulates, then pick up the newest complete sample.
+const interval=250;
 export function createViewportDenoiser(renderer,refresh,load=loadFilter){
-  let filter,current,unavailable=false;
+  let filter,pending,shown,unavailable=false,lastStart=-Infinity;
   function clear(){
-    current?.controller.abort();
-    current?.texture?.dispose();
-    current=null;
+    pending?.controller.abort();
+    pending=null;
+    shown?.texture.dispose();
+    shown=null;
+    lastStart=-Infinity;
   }
-  async function run(frame){
-    const {target,width,height,controller:{signal}}=frame;
+  async function run(frame,target){
+    const {width,height,controller:{signal}}=frame;
     try{
-      filter??=load();
-      const model=await filter;
-      if(signal.aborted)return;
       const data=new Float32Array(width*height*4);
-      await renderer.readRenderTargetPixelsAsync(target,0,0,width,height,data);
+      // Submit the read before yielding, or the next tile may overwrite it
+      // while the weights load. Never feed filtered pixels into accumulation.
+      const [model]=await Promise.all([
+        filter??=load(),
+        renderer.readRenderTargetPixelsAsync(target,0,0,width,height,data)
+      ]);
       if(signal.aborted)return;
       const {output}=await model.denoise({color:{data,width,height}},{signal});
       if(signal.aborted)return;
       const pixels=output.data;
       restoreTraceAlpha(pixels,data,true);
-      frame.texture=new DataTexture(pixels,width,height,RGBAFormat,FloatType);
-      frame.texture.needsUpdate=true;
+      const texture=new DataTexture(pixels,width,height,RGBAFormat,FloatType);
+      texture.needsUpdate=true;
+      shown?.texture.dispose();
+      shown={texture,width,height,samples:frame.samples};
     }catch(error){
       if(signal.aborted)return;
       unavailable=true;
+      clear();
       console.warn('WebGPU 降噪不可用，保留普通降噪',error);
     }
+    pending=null;
     refresh();
   }
   return {
     clear,
     texture(target,samples){
-      if(current&&(current.target!==target||current.samples!==samples||
-         current.width!==target.width||current.height!==target.height))clear();
-      return current?.texture;
+      // Transparent scenes alternate between two accumulation targets.
+      const frame=pending||shown;
+      if(frame&&(frame.samples>samples||frame.width!==target.width||frame.height!==target.height))clear();
+      return shown?.texture;
     },
-    finish(target,samples){
-      if(!current&&!unavailable){
-        current={target,samples,width:target.width,height:target.height,controller:new AbortController()};
-        void run(current);
+    update(target,samples,final){
+      if(unavailable)return '普通降噪';
+      // Reducing the sample limit mid-pass can freeze a tiled frame between
+      // whole samples. There will be no later tile to trigger its final pass.
+      if(!pending&&shown?.samples!==samples&&(final||Number.isInteger(samples))){
+        const now=performance.now();
+        if(final||now-lastStart>=interval){
+          lastStart=now;
+          pending={samples,width:target.width,height:target.height,controller:new AbortController()};
+          void run(pending,target);
+        }
       }
-      return unavailable?'普通降噪':current.texture?'AI 降噪 · WebGPU':'AI 降噪中';
+      return !shown||(final&&shown.samples!==samples)?'OIDN 降噪中':'OIDN · WebGPU';
     },
     dispose(){
       clear();
