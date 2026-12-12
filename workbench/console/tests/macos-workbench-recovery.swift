@@ -97,7 +97,7 @@ import WebKit
             let guarded = await withCheckedContinuation { continuation in
                 workbench.prepareToQuit { continuation.resume(returning: $0) }
             }
-            precondition(guarded == "unsaved")
+            precondition(guarded == "unsaved", "Pending material strokes should block quit as unsaved, got \(guarded)")
             _ = try await webView.callAsyncJavaScript("""
                 document.querySelector('.material-stroke-recovery button').click();
                 """, arguments: [:], in: nil, contentWorld: .page)

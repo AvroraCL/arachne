@@ -6,7 +6,7 @@
 
 *以几何为经纬，以图像为丝线，让机器学会编织。*
 
-[![Source version 0.0.7](https://img.shields.io/badge/source-0.0.7-586575?style=flat-square&logo=github&logoColor=white)](package.json)
+[![Source version 0.1.0](https://img.shields.io/badge/source-0.1.0-586575?style=flat-square&logo=github&logoColor=white)](package.json)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#apple-silicon-macos)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#windows-x64)
 [![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#从源码启动)
@@ -101,7 +101,9 @@ arachne material set --name "潮位站 R17 · 季检后的遥测接线盒" --lay
 
 ## 从源码启动
 
-当前源码版本为 **0.0.7**。浏览器版连接本机服务，桌面版支持 Apple Silicon Mac 和 Windows x64。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](WORKBENCH.zh-CN.md#windows-x64-桌面版)
+[下载 Mac 版 0.1.0](https://github.com/AvroraCL/arachne/releases/download/v0.1.0/Arachne-0.1.0-macos-arm64.zip)（Apple Silicon，macOS 14 及以上）。本版采用本地签名，未经 Apple 公证。
+
+当前源码版本为 **0.1.0**。浏览器版连接本机服务，桌面版支持 Apple Silicon Mac 和 Windows x64。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](WORKBENCH.zh-CN.md#windows-x64-桌面版)
 
 在仓库根目录执行以下命令：
 

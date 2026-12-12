@@ -4379,9 +4379,10 @@ Object.defineProperty(window,'arachneNativeHost',{value:createNativeWorkbench({w
   if(desktopWorkspace)return desktopWorkspace.flush();
 },status:()=>{
   const strokes=areaSystem?.strokeSaveStatus()||[];
-  if(checkpointSaving||busy||hasPendingProjectWrites())return {state:'saving'};
-  if(strokes.some(item=>item.saving))return {state:'saving'};
-  if(strokes.some(item=>item.failure)||desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
+  // A recovered draft can already need attention while the project is still opening.
+  if(strokes.some(item=>item.failure&&!item.saving))return {state:'unsaved'};
+  if(checkpointSaving||busy||hasPendingProjectWrites()||strokes.some(item=>item.saving))return {state:'saving'};
+  if(desktopWorkspace?.failure||areaSystem?.areas.layoutSaveError)return {state:'unsaved'};
   if(checkpointError||checkpointReadError||[...projectSaveErrors.values()].some(Boolean))return {state:'error'};
   if(document.querySelector('dialog[open]:not(#task-monitor,#welcome-dialog)')||hasActiveEdits())return {state:'editing'};
   if(jobs.some(job=>['queued','running'].includes(job.status)))return {state:'jobs'};

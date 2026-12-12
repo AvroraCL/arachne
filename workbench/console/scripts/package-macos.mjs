@@ -34,7 +34,8 @@ try{
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
   if(await fs.stat(path.join(root,'oidn/lib/libOpenImageDenoise.dylib')).catch(()=>null)){
-    await fs.cp(path.join(root,'oidn'),path.join(consoleOut,'oidn'),{recursive:true,verbatimSymlinks:true});
+    // Materialize the versioned dylib aliases so the release manifest can hash each file.
+    await tree(path.join(root,'oidn'),path.join(consoleOut,'oidn'));
   }
   for(const name of Object.keys(pkg.dependencies)){
     const folder=path.join(root,'node_modules',name),dep=await readJSON(path.join(folder,'package.json'));
@@ -61,7 +62,7 @@ try{
   run('/usr/bin/swiftc',['-swift-version','5','-O','-target','arm64-apple-macos14.0','-module-cache-path',path.join(staging,'.swift-cache'),'-framework','AppKit','-framework','WebKit',path.join(root,'release-support/Launcher.swift'),path.join(root,'release-support/NativeWorkbench.swift'),'-o',path.join(contents,'MacOS/Arachne')]);
   const appIcon=path.join(resources,'Arachne.icns');
   await copy(path.join(root,'release-support/Arachne.icns'),appIcon);
-  await fs.writeFile(path.join(contents,'Info.plist'),`<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>阿拉克涅</string><key>CFBundleDisplayName</key><string>阿拉克涅</string><key>CFBundleIdentifier</key><string>com.arachne.workbench.public</string><key>CFBundleExecutable</key><string>Arachne</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>Arachne</string><key>CFBundleShortVersionString</key><string>${PACKAGE_VERSION}</string><key>CFBundleVersion</key><string>5</string><key>ArachneReleaseVersion</key><string>${APP_VERSION}</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/><key>LSMultipleInstancesProhibited</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>\n`);
+  await fs.writeFile(path.join(contents,'Info.plist'),`<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>阿拉克涅</string><key>CFBundleDisplayName</key><string>阿拉克涅</string><key>CFBundleIdentifier</key><string>com.arachne.workbench.public</string><key>CFBundleExecutable</key><string>Arachne</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>Arachne</string><key>CFBundleShortVersionString</key><string>${PACKAGE_VERSION}</string><key>CFBundleVersion</key><string>6</string><key>ArachneReleaseVersion</key><string>${APP_VERSION}</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/><key>LSMultipleInstancesProhibited</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>\n`);
   for(const name of ['LICENSE','THIRD_PARTY.md'])await copy(path.join(workspaceRoot,name),path.join(workspace,name));
   await copy(path.join(root,'release-support/使用说明.md'),path.join(staging,'使用说明.md'));
   await copy(path.join(root,'release-support/install-cli.sh'),path.join(staging,'install-cli.sh'));
