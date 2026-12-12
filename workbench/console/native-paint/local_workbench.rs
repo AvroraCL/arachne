@@ -88,6 +88,17 @@ impl Workbench {
             .read_to_vec()?)
     }
 
+    pub(crate) fn upload_png(&self, id: &str, file: File, options: &Value) -> Result<Value> {
+        let mut res = self.client.post(format!("{}/api/projects/{id}/paint/assets", self.base))
+            .header("Content-Type", "image/png")
+            .query("options", serde_json::to_string(options)?)
+            .query("receipt", "1")
+            .send(file)?;
+        let ok = res.status().is_success();
+        let value: Value = serde_json::from_reader(BufReader::new(res.body_mut().as_reader()))?;
+        if ok { Ok(value) } else { Err(value.to_string().into()) }
+    }
+
     pub(crate) fn upload_zip(&self, input:&Path)->Result<Value>{
         let mut res=self.client.post(format!("{}/api/projects/paint-import",self.base))
             .header("Content-Type","application/zip").send(File::open(input)?)?;

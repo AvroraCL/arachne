@@ -8,7 +8,7 @@ import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
-import {runPaintCommands,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
+import {runPaintCommands,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {resolvePaintRenderSettings} from './render-options.mjs';
@@ -240,6 +240,18 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&url.pathname==='/api/projects/paint-import'){
       if(req.headers['content-type']!=='application/zip'){send(res,415,{error:'请选择涂装交付 ZIP'});return;}
       send(res,201,await receivePaintArchive(req));return;
+    }
+    const pngUpload=req.method==='POST'&&req.headers['content-type']==='image/png'&&
+      /^\/api\/projects\/([\w-]{1,100})\/paint\/assets$/.exec(url.pathname);
+    if(pngUpload){
+      const id=pngUpload[1],options=JSON.parse(url.searchParams.get('options')??'{}');
+      if(!Number.isSafeInteger(options?.revision))throw Error('请提供工程修订号');
+      if(!currentProjectHead(id).paint)throw Error('请选择涂装工程');
+      const result=await withFileImport(req,24*1024*1024,'PNG 文件不能超过 24 MiB',
+        (stage,chunks)=>importBinaryPaint(id,options,stage,chunks),projectDir(id));
+      send(res,201,url.searchParams.get('receipt')==='1'
+        ?{revision:result.document.revision,asset:result.asset}:result);
+      return;
     }
     const materialUpload=req.method==='POST'&&/^\/api\/projects\/([\w-]{1,100})\/paint\/material-maps$/.exec(url.pathname);
     if(materialUpload){

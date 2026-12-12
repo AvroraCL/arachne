@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DATA,read} from './store.mjs';
-import {restorePaint,runPaintCommands,importPaint,savePaintText,textureSetDocument,livePaintInput} from './paint.mjs';
+import {restorePaint,runPaintCommands,importPreparedPaint,savePaintText,textureSetDocument,livePaintInput} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 import {livePaint,stopLivePaint} from './paint-live.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
@@ -15,8 +15,10 @@ if(request.archive){
     const {id,name,revision}=await restorePaint(request.archive,dir);
     console.log(JSON.stringify({id,name,revision}));
   }finally{await fs.rm(dir,{recursive:true,force:true})}
-}else if(request.importAsset){
-  console.log(JSON.stringify(await importPaint(read(request.id),request.importAsset)));
+}else if(request.preparedAsset){
+  const {staging,asset,...options}=request.preparedAsset;
+  const result=importPreparedPaint(read(request.id),options,staging,asset);
+  console.log(JSON.stringify({revision:result.document.revision,asset:result.asset}));
 }else if(request.text){
   const {document,layerId}=await savePaintText(read(request.id),request.text);
   console.log(JSON.stringify({revision:document.revision,layerId}));

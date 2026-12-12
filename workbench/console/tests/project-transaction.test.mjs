@@ -253,12 +253,18 @@ test('PNG intake preserves the asset digest, validates CRC and refuses partial o
   const upload=prepareUpload(dir,'prepare-png-upload',input);
   assert.deepEqual(upload.asset,{id:sha256,width:1,height:1});
   assert.deepEqual(fs.readFileSync(path.join(upload.folder,'prepared','paint-'+sha256+'.png')),image);
+  const binary=prepareUpload(dir,'prepare-binary-png',image);
+  assert.deepEqual(binary.asset,upload.asset);
+  assert.deepEqual(fs.readFileSync(path.join(binary.folder,'prepared','paint-'+sha256+'.png')),image);
   const corrupt=Buffer.from(image);
   corrupt[41]^=1;
   for(const bytes of [corrupt,image.subarray(0,-1),Buffer.concat([image,Buffer.of(0)]),Buffer.alloc(24*1024*1024+1)]){
     const failure=prepareUpload(dir,'prepare-png-upload',bytes.toString('base64'));
     assert.equal(failure.asset,undefined);
     assert.match(failure.error,/完整的 PNG/);
+    const raw=prepareUpload(dir,'prepare-binary-png',bytes);
+    assert.equal(raw.asset,undefined);
+    assert.match(raw.error,/完整的 PNG/);
   }
 });
 

@@ -110,8 +110,10 @@ export function createMaskEditor(save){
     saving=true;$('mask-save').disabled=true;historyControls();
     $('mask-status').textContent='正在保存';
     try{
-      const data=canvas.toDataURL('image/png').split(',')[1];
-      await save({...session,data});
+      const target=session;
+      const data=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!data)throw Error('无法生成蒙版 PNG');
+      await save({...target,data});
       dialog.close();
     }catch(error){$('mask-status').textContent=error.message;}
     finally{saving=false;$('mask-save').disabled=false;historyControls();}

@@ -1,12 +1,14 @@
 //! Validate a content-addressed PNG without loading the encoded image into memory.
 
-use crate::file_hash::sha256_reader;
+use crate::file_hash::digest_hex;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 pub const ASSET_LIMIT: u64 = 64 * 1024 * 1024;
+pub const PNG_UPLOAD_LIMIT: u64 = crate::icc_upload::UPLOAD_LIMIT as u64;
 const PNG_UPLOAD_ERROR: &str = "素材须为完整的 PNG，且不超过 24 MiB 和 8192 像素宽高";
 pub const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -25,7 +27,7 @@ pub fn asset_png_dimensions(
     buffer: &mut [u8],
 ) -> Result<(u32, u32)> {
     let mut signature = [0; 8];
-    require((45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
+    require(!buffer.is_empty() && (45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
     reader
         .read_exact(&mut signature)
         .map_err(|_| INVALID_ASSET_PNG)?;
@@ -92,16 +94,29 @@ pub fn asset_png_dimensions(
 
 #[derive(Serialize)]
 pub struct Asset {
-    pub(crate) id: String,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+// Hash the bytes consumed by PNG validation instead of reopening every staged file.
+struct HashedFile(File, Sha256);
+
+impl Read for HashedFile {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.0.read(buffer)?;
+        self.1.update(&buffer[..count]);
+        Ok(count)
+    }
 }
 
 pub(crate) fn stage_asset(source: &Path, folder: &Path, buffer: &mut [u8]) -> Result<Asset> {
     let file = File::open(source)?;
     let length = file.metadata()?.len();
-    let (width, height) = asset_png_dimensions(BufReader::new(file), length, buffer)?;
-    let id = sha256_reader(File::open(source)?)?;
+    let mut input = HashedFile(file, Sha256::new());
+    let (width, height) = asset_png_dimensions(BufReader::new(&mut input), length, buffer)?;
+    let id = digest_hex(input.1.finalize());
+    drop(input.0);
     let target = folder.join(format!("paint-{id}.png"));
     if !target.try_exists()? {
         fs::rename(source, target)?;
@@ -156,7 +171,18 @@ pub(crate) fn decode_upload(
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true);
     let engine = general_purpose::GeneralPurpose::new(&alphabet::STANDARD, config);
-    let mut decoded = DecoderReader::new(UploadBase64(input), &engine).take(limit + 1);
+    let decoded = DecoderReader::new(UploadBase64(input), &engine);
+    spool_upload(decoded, path, limit, invalid, too_large)
+}
+
+fn spool_upload(
+    input: impl Read,
+    path: &Path,
+    limit: u64,
+    invalid: &'static str,
+    too_large: &'static str,
+) -> Result<()> {
+    let mut decoded = input.take(limit + 1);
     let mut output = BufWriter::new(fs::OpenOptions::new().create_new(true).write(true).open(path)?);
     let length = match io::copy(&mut decoded, &mut output) {
         Err(error) if error.kind() == io::ErrorKind::InvalidData => return Err(invalid.into()),
@@ -169,8 +195,19 @@ pub(crate) fn decode_upload(
 
 pub fn prepare_png_upload(input: impl Read, scratch: &Path) -> Result<Asset> {
     let source = scratch.join("source.png");
-    decode_upload(input, &source, crate::icc_upload::UPLOAD_LIMIT as u64, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
-    stage_project_png(&source, scratch).map_err(|error| {
+    decode_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    finish_png_upload(&source, scratch)
+}
+
+/// Accept a bounded binary PNG stream without materializing a Base64 string.
+pub fn prepare_binary_png(input: impl Read, scratch: &Path) -> Result<Asset> {
+    let source = scratch.join("source.png");
+    spool_upload(input, &source, PNG_UPLOAD_LIMIT, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    finish_png_upload(&source, scratch)
+}
+
+fn finish_png_upload(source: &Path, scratch: &Path) -> Result<Asset> {
+    stage_project_png(source, scratch).map_err(|error| {
         if error.to_string() == INVALID_ASSET_PNG { PNG_UPLOAD_ERROR.into() } else { error }
     })
 }

@@ -175,16 +175,6 @@ pub fn travel(
     }))
 }
 
-pub fn import_asset(id: &str, data: &Path, body: Value) -> Result<Value> {
-    match access(data)? {
-        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
-            &format!("/api/projects/{id}/paint/assets"),
-            body.as_object().unwrap().clone(),
-        ),
-        Access::Offline(_guard) => offline(data, &json!({"id":id,"importAsset":body})),
-    }
-}
-
 pub fn desktop_workbench(
     project: Option<&str>,
     configured: Option<PathBuf>,
@@ -247,6 +237,18 @@ impl PaintSession {
                 let mut request = json!({"id":self.id});
                 request[operation] = Value::Object(body);
                 offline(data, &request)
+            }
+        }
+    }
+
+    pub fn upload_png(&self, file: fs::File, mut options: serde_json::Map<String, Value>) -> Result<Value> {
+        match &self.service {
+            PaintService::Desktop(client) => {
+                options.insert("revision".into(), self.revision.into());
+                client.upload_png(&self.id, file, &Value::Object(options))
+            }
+            PaintService::Offline { data, .. } => {
+                super::media_cli::import_offline(self, data, file, options)
             }
         }
     }

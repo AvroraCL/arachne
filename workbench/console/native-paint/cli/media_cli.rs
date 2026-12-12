@@ -1,18 +1,15 @@
 //! Import PNG image assets and author editable text layers via the CLI.
-use super::{registered_scene, Error};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use super::{offline_layout, project_history, registered_scene, workspace, Error};
+use arachne_paint::asset_png::{prepare_binary_png, PNG_UPLOAD_LIMIT};
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
 use std::{
     error::Error as StdError,
     fs::{self, File},
-    io::Read,
     path::{Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn StdError>>;
-
-const PNG_LIMIT: u64 = 24 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum Asset {
@@ -99,22 +96,9 @@ pub fn run_asset(
         return Err(Error::new("usage", "请提供 .png 图片文件").into());
     }
     let metadata = args.file.metadata()?;
-    if !metadata.is_file() || metadata.len() > PNG_LIMIT {
+    if !metadata.is_file() || metadata.len() > PNG_UPLOAD_LIMIT {
         return Err(Error::new("usage", "PNG 文件无效或超过 24 MiB").into());
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    File::open(&args.file)?
-        .take(PNG_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > PNG_LIMIT {
-        return Err(Error::new("usage", "PNG 文件无效或超过 24 MiB").into());
-    }
-    let (doc, data) = registered_scene::snapshot(project, configured)?;
-    let id = doc["id"].as_str().ok_or("缺少工程 ID")?;
-    let revision = args
-        .if_revision
-        .or(doc["revision"].as_u64())
-        .ok_or("缺少工程修订")?;
     let name = args
         .name
         .filter(|n| !n.trim().is_empty())
@@ -126,9 +110,17 @@ pub fn run_asset(
                 .to_owned()
         });
     let mut body = Map::new();
-    body.insert("revision".into(), json!(revision));
-    body.insert("name".into(), json!(name));
-    body.insert("data".into(), json!(STANDARD.encode(bytes)));
+    // Match the workbench's 100 UTF-16 unit label limit without splitting a character.
+    let mut units = 0;
+    let label: String = name
+        .trim()
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= 100
+        })
+        .collect();
+    body.insert("name".into(), Value::String(label));
     if let Some(path) = &args.placement_json {
         body.insert(
             "placement".into(),
@@ -141,12 +133,88 @@ pub fn run_asset(
     if let Some(material_id) = args.material_id {
         body.insert("materialId".into(), json!(material_id));
     }
-    let result = registered_scene::import_asset(id, &data, Value::Object(body))?;
+    let session = registered_scene::PaintSession::open(project, configured, args.if_revision)?;
+    let result = session.upload_png(File::open(&args.file)?, body)?;
     Ok(json!({
-        "project": id,
-        "revision": result["document"]["revision"].as_u64().or(result["revision"].as_u64()),
+        "project": session.id,
+        "revision": result["revision"].as_u64().ok_or("缺少素材修订号")?,
         "asset": result["asset"]
     }))
+}
+
+// This directory belongs to the CLI until publication or worker exit. Never move the input file.
+struct ImportStage(PathBuf);
+
+impl Drop for ImportStage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) fn import_offline(
+    session: &registered_scene::PaintSession,
+    data: &Path,
+    file: File,
+    mut options: Map<String, Value>,
+) -> Result<Value> {
+    let projects = data.join("projects");
+    let folder = projects.join(&session.id);
+    let staging = format!(
+        ".file-import-{:.6}",
+        uuid::Uuid::new_v4().simple().to_string()
+    );
+    let stage = folder.join(&staging);
+    fs::create_dir(&stage)?;
+    let stage = ImportStage(stage);
+    let image = prepare_binary_png(file, &stage.0)?;
+    if ["placement", "nodeId", "materialId"]
+        .iter()
+        .any(|key| options.contains_key(*key))
+    {
+        // Decal and graph edits share the workbench's full layer and node validation.
+        options.insert("staging".into(), staging.into());
+        options.insert("asset".into(), serde_json::to_value(image)?);
+        return session.submit("preparedAsset", options);
+    }
+    let layout = offline_layout(&workspace()?)?;
+    let mut document =
+        project_history::call(&projects, "read", json!([session.id, layout]))?["document"].take();
+    if document["workflowType"] != "pbr_paint" || document["id"] != session.id {
+        return Err(Error::new("invalid_project", "请选择涂装工程").into());
+    }
+    let assets = document["paint"]["assets"]
+        .as_object_mut()
+        .ok_or("素材列表无效")?;
+    let filename = format!("paint-{}.png", image.id);
+    let existing = assets.get(&image.id);
+    let mut entry = match existing {
+        Some(asset) if asset["file"] == filename && asset["id"] == image.id => asset.clone(),
+        Some(_) => return Err("涂装素材路径无效".into()),
+        None => json!({"id":image.id,"file":filename,"sha256":image.id,"name":options["name"]}),
+    };
+    entry["width"] = image.width.into();
+    entry["height"] = image.height.into();
+    let installed = project_history::call(
+        &folder,
+        "publish-assets",
+        json!([staging, [[image.id, filename, existing.is_some()]]]),
+    )?;
+    if installed != true {
+        return Err("无法安装涂装素材".into());
+    }
+    let revision = if existing.is_some() {
+        session.revision
+    } else {
+        assets.insert(image.id, entry.clone());
+        project_history::commit_draft(
+            data,
+            &session.id,
+            session.revision,
+            document,
+            "导入涂装素材",
+        )?
+    };
+    Ok(json!({"revision":revision,"asset":entry}))
 }
 
 pub fn run_text(

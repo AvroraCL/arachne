@@ -95,6 +95,15 @@ arachne material set --project ID --slot Shell --layer 主漆 --color '#92552f'
 cargo build --locked --release -p arachne_paint -p arachne-cli --bin arachne-paint-tools --bin arachne
 cargo test --locked --release -p arachne-cli --test registered_parts -- --ignored
 ```
+### 导入 PNG 素材
+
+```sh
+arachne asset import --project ID --file label.png --name '机身标识' --json
+arachne asset import --project ID --file label.png --placement-json position.json --if-revision N
+```
+
+PNG 最大 24 MiB，宽高各不超过 8192 像素。只导入素材时，重复导入相同图片会复用现有素材。加上 `--placement-json` 会新建贴花层，位置文件的内容例如 `{"x":0.25,"y":0.5}`。离线只导入素材时，Rust 直接写入工作副本，支持撤销和重做。
+
 ### 添加与修改文字
 
 新文字默认居中。用 `--x` 和 `--y` 指定位置，两者都在 0 到 1 之间。要更新已有文字，把第一次返回的 `layerId` 传给 `--layer-id`。只修改文字内容会保留位置与样式。

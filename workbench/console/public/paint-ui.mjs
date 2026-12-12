@@ -333,8 +333,17 @@ async function api(url,data,signal){
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);syncSlowWriteIndicator();}
   try{
-    const response=await fetch(url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
-      ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
+    let response;
+    if(url.endsWith('/paint/assets')&&data?.data instanceof Blob){
+      const {data:png,...options}=data;
+      if(png.size>24*1024*1024)throw Error('PNG 不能超过 24 MiB');
+      response=await fetch(url+'?options='+encodeURIComponent(JSON.stringify(options)),{
+        method:'POST',headers:{'Content-Type':'image/png'},body:png,signal
+      });
+    }else{
+      response=await fetch(url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
+        ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
+    }
     const result=await responseJson(response);
     if(id){
       projectSaveErrors.delete(id);
@@ -638,8 +647,7 @@ shaderEditor=createShaderEditor({host:$('shader-editor'),read:()=>doc,busy:()=>b
   viewAsset:(id,from)=>showAsset(id,from),
   importImage:(file,nodeId,origin)=>run(async()=>{
     if(doc.id!==origin.id)throw Error('当前工程已切换');
-    const data=await pngData(file);
-    await api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),name:file.name,data});
+    await api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),name:file.name,data:file});
   },$('shader-error')),
   save:(graph,origin,basePatch)=>run(async()=>{
     if(doc.id!==origin.id)throw Error('当前工程已切换');
@@ -3140,9 +3148,8 @@ async function importProjectMaps(files,origin){
   return result.uploaded;
 }
 async function importAsset(blob,name,placement){
-  const target={id:doc.id,revision:doc.revision},data=await pngData(blob);
-  if(doc.id!==target.id)throw Error('当前工程已切换');
-  const {asset,document}=await api('/api/projects/'+target.id+'/paint/assets',{revision:target.revision,name,data,placement});
+  const target={id:doc.id,revision:doc.revision};
+  const {asset,document}=await api('/api/projects/'+target.id+'/paint/assets',{revision:target.revision,name,data:blob,placement});
   if(doc.id!==target.id)throw Error('素材已保存至原工程，请重新打开原工程查看');
   selectedAsset=asset.id;$('asset-search').value='';libraryUI.showImages();
   if(doc.paint.assets[asset.id]){renderAssets();renderAssetRoles();}

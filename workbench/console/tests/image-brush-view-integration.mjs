@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createTestRun} from './test-run-directory.mjs';
@@ -259,7 +260,14 @@ grain.save(sys.argv[2])
   await numeric(tips,'笔尖角度',0);await numeric(tips,'圆度',100);
   async function importBrushImage(label,file){
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),tips.getByRole('button',{name:label,exact:true}).click()]);
+    const upload=page.waitForResponse(r=>new URL(r.url()).pathname===paint+'/assets'&&r.request().method()==='POST');
     await chooser.setFiles(file);
+    const response=await upload;
+    assert.equal(response.status(),201);
+    assert.equal(response.request().headers()['content-type'],'image/png');
+    const original=await fs.readFile(file);
+    const digest=createHash('sha256').update(original).digest('hex');
+    assert.deepEqual(await fs.readFile(path.join(data,'projects',doc.id,'assets','paint-'+digest+'.png')),original);
   }
   await importBrushImage('导入图片笔尖…',tipFile);
   await saved('导入自定义笔尖');

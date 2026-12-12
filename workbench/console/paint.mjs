@@ -876,13 +876,21 @@ export async function importDocumentPhoto(doc,request){
   });
 }
 export async function importPaint(doc,request){
-  const {revision,name,data}=request;
+  const {revision,data}=request;
   if(doc.revision!==revision)throw revisionError(doc);
   return withPaintAssetStage(doc,async stage=>{
     const asset=await runAssetIntake(['prepare-png-upload',stage],[typeof data==='string'?data:'']);
-    const current=read(doc.id);
-    return applyImportedPaint(current,request,stagedPaintAsset(current,stage,asset,name));
+    return importPreparedPaint(read(doc.id),request,stage,asset);
   });
+}
+export async function importBinaryPaint(id,request,stage,chunks){
+  const asset=await runAssetIntake(['prepare-binary-png',stage],chunks);
+  // A streamed upload may overlap a paint edit. Re-read before committing.
+  return importPreparedPaint(read(id),request,stage,asset);
+}
+export function importPreparedPaint(doc,request,stage,asset){
+  if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
+  return applyImportedPaint(doc,request,stagedPaintAsset(doc,stage,asset,request.name));
 }
 function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,textureSet,imageLayer},png){
   if(doc.revision!==revision)throw revisionError(doc);

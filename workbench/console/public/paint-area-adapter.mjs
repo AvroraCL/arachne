@@ -215,12 +215,11 @@ export function setupPaintAreas(hooks){
       return body.preview||body.history?action():write(action);
     },
     importNode:async(file,nodeId,origin)=>{
-      const data=await hooks.pngData(file);await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data}));return true;
+      await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data:file}));return true;
     },
     importAsset:file=>write(()=>hooks.importAsset(file,file.name)),
     async importBrushImage(file,origin){
-      const data=await hooks.pngData(file);
-      const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,name:file.name,data}));
+      const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,name:file.name,data:file}));
       if(project.document?.id===origin.id)project.publish(result.document);
       return result.asset;
     },
@@ -233,7 +232,7 @@ export function setupPaintAreas(hooks){
       });
     },
     importDocumentAsset:async(file,origin,layerId,position,inputFormat,pixelSize)=>{
-      const data=await hooks.pngData(file);
+      const data=inputFormat?await hooks.pngData(file):file;
       const check=()=>{
         if(project.document?.id!==origin.id)throw Error('工程已切换，未导入图片');
         if(project.document.revision!==origin.revision)throw Error('工程修订已变化，请重新导入图片');

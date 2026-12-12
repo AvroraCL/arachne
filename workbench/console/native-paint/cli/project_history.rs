@@ -10,7 +10,7 @@ pub(super) fn conflict(actual: u64) -> Error {
     error
 }
 
-fn call(root: &Path, action: &str, args: Value) -> Result<Value, Error> {
+pub(super) fn call(root: &Path, action: &str, args: Value) -> Result<Value, Error> {
     let result = storage_value(root, action, args).map_err(Error::io)?;
     if let Some(actual) = result["conflict"].as_u64() {
         return Err(conflict(actual));
@@ -37,6 +37,32 @@ pub(super) fn revision(data: &Path, id: &str) -> Result<u64, Error> {
     let head = call(&data.join("projects"), "revision", json!([id, layout]))?;
     arachne_project_transaction::parse_project_revision(&head["revision"]["value"].to_string())
         .ok_or_else(|| Error::new("invalid_project", "工程修订无效"))
+}
+
+pub(super) fn commit_draft(
+    data: &Path,
+    id: &str,
+    revision: u64,
+    document: Value,
+    summary: &str,
+) -> Result<u64, Error> {
+    let layout = offline_layout(&workspace()?)?;
+    let limit = history_limit(data).map_err(Error::io)?;
+    let commit = Value::Array(vec![
+        json!({"layout": layout, "draft": true, "limit": limit}),
+        revision.into(),
+        document,
+        timestamp()?.into(),
+        json!({"summary":summary}),
+    ]);
+    let saved = call(
+        &data.join("projects").join(id),
+        "history",
+        Value::Array(vec![4.into(), commit]),
+    )?;
+    saved["revision"]
+        .as_u64()
+        .ok_or_else(|| Error::new("storage", "缺少保存后的修订号"))
 }
 
 pub(super) fn list(data: &Path, id: &str) -> Result<Value, Error> {
