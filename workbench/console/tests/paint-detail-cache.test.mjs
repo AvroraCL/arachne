@@ -39,6 +39,49 @@ test('4K cache evicts least recently used frames and bypasses oversized results'
   assert.deepEqual(events,['miss','miss','hit','miss','miss','miss','miss','miss','miss','hit','miss']);
 });
 
+test('identical 4K requests share one job, recheck inputs and cancel independently',native,async()=>{
+  const cache=createDetailCache(),start=Promise.withResolvers(),events=[];
+  let renders=0,worker,checks=0;
+  const compose=(_,options)=>{renders++;worker=options.signal;return start.promise;};
+  const read=(signal,verifyInputs)=>cache.read({slot:'Signal'},{
+    signal,verifyInputs,onCache:value=>events.push(value)
+  },compose);
+  const first=new AbortController(),other=new AbortController();
+  const a=read(first.signal),b=read(other.signal);
+  const c=read(undefined,()=>{checks++;});
+  const changed=read(undefined,()=>{throw Error('asset replaced');});
+  first.abort();other.abort();
+  start.resolve(Buffer.from([7]));
+  await Promise.all([assert.rejects(a,{name:'AbortError'}),assert.rejects(b,{name:'AbortError'}),
+    assert.rejects(changed,/asset replaced/),assert.doesNotReject(c)]);
+  assert.equal(worker.aborted,false);
+  assert.equal(renders,1);
+  assert.equal(checks,1);
+  assert.deepEqual(await read(),Buffer.from([7]));
+  assert.deepEqual(events,['hit','hit']);
+});
+
+test('cancelled or failed detail jobs cannot replace a later successful frame',native,async()=>{
+  const cache=createDetailCache(),old=Promise.withResolvers(),controller=new AbortController();
+  let signal;
+  const request=cache.read({}, {signal:controller.signal},(_,options)=>{
+    signal=options.signal;return old.promise;
+  });
+  controller.abort();
+  assert.ok(signal.aborted);
+  const failure=cache.read({}, {},async()=>{throw Error('retry');});
+  const joined=cache.read({}, {},async()=>assert.fail('duplicate job'));
+  await Promise.all([assert.rejects(failure,/retry/),assert.rejects(joined,/retry/)]);
+  const fresh=await cache.read({}, {},async()=>Buffer.from([2]));
+  old.resolve(Buffer.from([1]));
+  await assert.rejects(request,{name:'AbortError'});
+  assert.equal(await cache.read({}, {},async()=>assert.fail('lost frame')),fresh);
+  const stale=cache.read({slot:2},{},async()=>Buffer.from([3]));
+  cache.clear();
+  await stale;
+  assert.deepEqual(await cache.read({slot:2},{},async()=>Buffer.from([4])),Buffer.from([4]));
+});
+
 test('4K progress counts decoded bytes and rejects truncated or extra data',async()=>{
   const stream=()=>new ReadableStream({start(out){
     out.enqueue(Uint8Array.of(1,2));out.enqueue(Uint8Array.of(3,4));out.close();

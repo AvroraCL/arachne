@@ -2,6 +2,7 @@ import {execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {constants as buffers} from 'node:buffer';
 import {Readable} from 'node:stream';
+import {statSync} from 'node:fs';
 import {pipeline} from 'node:stream/promises';
 import path from 'node:path';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -70,6 +71,27 @@ export async function sha256File(file,{signal}={}){
     signal?.throwIfAborted();
     throw fileDigestError(file,error,error.code);
   }
+}
+
+// An upgrade can replace a worker at the same path while the server stays up.
+// Include the file identity as well as high-resolution times for in-place writes.
+export function fileVersion(file){
+  const stat=statSync(file,{bigint:true,throwIfNoEntry:false});
+  if(!stat)return null;
+  return [file,stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
+}
+
+export function createFileFingerprint(digest=sha256FileSync){
+  let cached;
+  return file=>{
+    const version=fileVersion(file);
+    if(!version){cached=null;return null;}
+    if(cached?.version===version)return cached.value;
+    const value=digest(file);
+    if(fileVersion(file)!==version)throw Error('计算指纹时文件已变化，请重试');
+    cached={version,value};
+    return value;
+  };
 }
 
 export function sha256FileSync(file){

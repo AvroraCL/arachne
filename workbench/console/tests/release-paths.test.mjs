@@ -7,6 +7,7 @@ import path from 'node:path';
 import {callPathKernel,dataDirectory,checkedRootAliases} from '../release-paths.mjs';
 import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
 import {checkWorkbenchRuntime,paintKernelName,paintToolsPath} from '../paint-tools.mjs';
+import {createFileFingerprint} from '../file-fingerprint.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 
 test('native runtime preflight loads the drawing library and diagnoses missing or damaged components',{
@@ -31,6 +32,27 @@ test('native runtime preflight loads the drawing library and diagnoses missing o
   const invalid=check(damaged);
   assert.equal(invalid.status,1);
   assert.match(invalid.stderr,/内置绘制库无法加载/);
+});
+
+test('worker fingerprints follow replacement even when size and mtime are unchanged',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-fingerprint-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'tool'),next=path.join(dir,'tool.next');
+  let reads=0;
+  const fingerprint=createFileFingerprint(path=>{reads++;return fs.readFileSync(path,'utf8');});
+  assert.equal(fingerprint(file),null);
+  fs.writeFileSync(file,'v1');fs.utimesSync(file,100,100);
+  assert.equal(fingerprint(file),'v1');
+  assert.equal(fingerprint(file),'v1');
+  assert.equal(reads,1);
+  fs.writeFileSync(next,'v2');fs.utimesSync(next,100,100);
+  fs.renameSync(next,file);
+  assert.equal(fingerprint(file),'v2');
+  assert.equal(reads,2);
+  const racing=createFileFingerprint(path=>{fs.writeFileSync(path,'updated');return 'v2';});
+  assert.throws(()=>racing(file),/文件已变化/);
+  fs.unlinkSync(file);
+  assert.equal(fingerprint(file),null);
 });
 
 test('release version agrees across display, package and lockfile',()=>{

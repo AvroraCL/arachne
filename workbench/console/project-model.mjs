@@ -12,17 +12,15 @@ import {spawn} from 'node:child_process';
 import {stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,DATA,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
-import {prepareModelBuild,sha256FileSync,verifyFileBatch} from './file-fingerprint.mjs';
+import {prepareModelBuild,createFileFingerprint,verifyFileBatch} from './file-fingerprint.mjs';
 import {createModelBuildOutput,modelCacheCommand} from './project-transaction.mjs';
 
 const builds=new Map(),verifying=new Map();
 const buildQueue=createGeometryQueue(),verificationQueue=createGeometryQueue();
 const buildState=(key,event,fields)=>modelCacheCommand(null,{action:'build',key,event,...fields});
-let surfaceWorker;
+const workerDigest=createFileFingerprint();
 export function surfaceWorkerFingerprint(){
-  const file=paintToolsPath();
-  if(!fs.existsSync(file))return 'native-surface-unavailable';
-  return surfaceWorker??=sha256FileSync(file);
+  return workerDigest(paintToolsPath())??'native-surface-unavailable';
 }
 function verifyCacheFiles(folder,{checks,signature}){
   if(!checks.length)return;
