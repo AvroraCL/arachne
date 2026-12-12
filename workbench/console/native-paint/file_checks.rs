@@ -1,7 +1,7 @@
 //! Check frozen project inputs and baked outputs without buffering whole files.
 
-use arachne_paint::file_hash::{copy_verified_file, digest_hex, update_sha256};
-use arachne_paint::{baked_material_files, equal_json_values, png_size_matches};
+use crate::file_hash::{copy_verified_file, digest_hex, update_sha256};
+use crate::{baked_material_files, equal_json_values, png_size_matches};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -78,7 +78,7 @@ fn first_failure(checks: &[Check]) -> Option<Failure> {
     })
 }
 
-pub(crate) fn verify(
+pub fn verify(
     input: impl Read,
     output: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -427,7 +427,7 @@ pub(crate) fn reusable_bake(
     None
 }
 
-pub(crate) fn paint_bake_files(
+pub fn paint_bake_files(
     input: impl Read,
     output: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {

@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
-use arachne_paint::file_hash::digest_hex;
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -71,8 +71,8 @@ type Files = BTreeMap<String, PathBuf>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Config {
-    snapshot: PathBuf,
-    asset_root: PathBuf,
+    pub(crate) snapshot: PathBuf,
+    pub(crate) asset_root: PathBuf,
     pub(crate) out: PathBuf,
 }
 
@@ -341,24 +341,23 @@ pub(crate) struct Prepared {
     pub(crate) expected: BTreeMap<String, String>,
 }
 
-pub(crate) fn prepare(config: Config) -> Result<Prepared> {
-    let Config {
-        snapshot,
-        asset_root,
-        out,
-    } = config;
+pub(crate) fn prepare_file(snapshot: &Path, asset_root: &Path, out: &Path) -> Result<Prepared> {
     let mut json = fs::read(snapshot)?;
     // Check syntax before removing whitespace so malformed numbers or literals
     // cannot become valid by being joined together.
     serde_json::from_slice::<&RawValue>(&json)?;
     compact_json(&mut json);
+    prepare(&json, asset_root, out)
+}
+
+pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prepared> {
     let Snapshot {
         name,
         revision,
         source,
         modeling,
         paint,
-    } = serde_json::from_slice(&json)?;
+    } = serde_json::from_slice(json)?;
     let version = version(&paint)?;
     let mut files = Files::new();
     let source_assets: IndexMap<String, Asset<'_>> =

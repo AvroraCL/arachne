@@ -30,6 +30,65 @@ impl Fixture {
     }
 }
 #[test]
+fn standalone_save_checks_archive_without_sibling_tools() {
+    let f = Fixture(std::env::temp_dir().join(format!("arachne 离线保存 {}", Uuid::new_v4())));
+    fs::create_dir(&f.0).unwrap();
+    f.ok(&[
+        "project",
+        "create",
+        "--file",
+        "parts.json",
+        "--name",
+        "外壳",
+    ]);
+    f.ok(&[
+        "part",
+        "add",
+        "--file",
+        "parts.json",
+        "--name",
+        "面板",
+        "--shape",
+        "cube",
+    ]);
+    let standalone = f.0.join(format!("arachne{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_arachne"), &standalone).unwrap();
+    let save = || {
+        Command::new(&standalone)
+            .args([
+                "--json",
+                "project",
+                "save",
+                "--file",
+                "parts.json",
+                "--output",
+                "外壳.arcd",
+            ])
+            .env("ARACHNE_NODE", f.0.join("missing-node"))
+            .current_dir(&f.0)
+            .output()
+            .unwrap()
+    };
+    let first = save();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let archive = f.0.join("外壳.arcd");
+    let bytes = fs::read(&archive).unwrap();
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+    assert_eq!(save().status.code(), Some(4));
+    assert_eq!(fs::read(archive).unwrap(), bytes);
+    assert!(!fs::read_dir(&f.0).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".arachne-pack-")
+    }));
+}
+
+#[test]
 #[ignore = "workbench integration: build the sibling arachne-paint-tools and install console runtime dependencies first"]
 fn project_parts_round_trip_and_legacy_extents() {
     let f = Fixture(std::env::temp_dir().join(format!("arachne 部件返工 {}", Uuid::new_v4())));

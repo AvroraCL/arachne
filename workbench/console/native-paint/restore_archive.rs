@@ -4,15 +4,15 @@ use crate::archive_json;
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
 use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry, Source};
-use arachne_paint::asset_png::{asset_png_dimensions, ASSET_LIMIT};
+use crate::asset_png::{asset_png_dimensions, ASSET_LIMIT};
 #[cfg(test)]
-use arachne_paint::asset_png::INVALID_ASSET_PNG;
-use arachne_paint::registered_uv_matches;
+use crate::asset_png::INVALID_ASSET_PNG;
+use crate::registered_uv_matches;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{Map, Value};
-use arachne_paint::file_hash::digest_hex;
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -169,6 +169,27 @@ impl Input {
     fn extract(&mut self, name: &str, limit: u64, expected: &str, target: &Path) -> Result<()> {
         let mut output = OpenOptions::new().write(true).create_new(true).open(target)?;
         self.transfer(name, limit, Some(expected), &mut output)
+    }
+
+    // Save verification has no consumer for a second on-disk copy of each PNG.
+    // Check its structure and digest in one pass, including the ZIP CRC at EOF.
+    fn verify_png(&mut self, name: &str, expected: &str) -> Result<()> {
+        struct HashReader<R>(R, Sha256);
+        impl<R: Read> Read for HashReader<R> {
+            fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+                let count = self.0.read(bytes)?;
+                self.1.update(&bytes[..count]);
+                Ok(count)
+            }
+        }
+        let index = self.index(name)?;
+        let entry = self.zip.by_index(index).map_err(|_| BAD_ZIP)?;
+        require(valid_file(&entry), "交付包包含无效的文件条目")?;
+        let size = entry.size();
+        let mut reader = HashReader(BufReader::new(entry), Sha256::new());
+        asset_png_dimensions(&mut reader, size, &mut self.buffer)?;
+        require(reader.read(&mut [0]).map_err(|_| BAD_ZIP)? == 0, BAD_ZIP)?;
+        require(digest_hex(reader.1.finalize()) == expected, FINGERPRINT)
     }
 }
 
@@ -377,7 +398,7 @@ fn asset_label(asset: &Value) -> Result<(&str, Option<&str>)> {
 }
 
 fn unpack_assets<'a>(
-    input: &mut Input, output: &Path, paint: &'a Value, editable: &Value, hashes: &Object,
+    input: &mut Input, output: Option<&Path>, paint: &'a Value, editable: &Value, hashes: &Object,
 ) -> Result<BTreeMap<&'a str, RestoredAsset<'a>>> {
     let assets = object(field(paint, "assets")?)?;
     require(number(field(editable, "assetCount")?)? == assets.len() as u64, INVALID)?;
@@ -394,15 +415,20 @@ fn unpack_assets<'a>(
         require((1..=ASSET_LIMIT).contains(&bytes), ENTRY_LIMIT)?;
         size += bytes;
         require(size <= 512 * MIB, "交付包的可编辑素材总计不能超过 512 MiB")?;
+        let Some(output) = output else {
+            input.verify_png(&member, id)?;
+            continue;
+        };
         let path = output.join(&file);
         input.extract(&member, ASSET_LIMIT, id, &path)?;
         let (width, height) = asset_png_dimensions(BufReader::new(File::open(path)?), bytes, &mut input.buffer)?;
         index.insert(id.as_str(), RestoredAsset { id, file, sha256: id, name, width, height, purpose });
     }
-    let metadata = OpenOptions::new().write(true).create_new(true).open(output.join("assets.json"))?;
-    let mut metadata = io::BufWriter::new(metadata);
-    serde_json::to_writer(&mut metadata, &index)?;
-    metadata.flush()?;
+    if let Some(output) = output {
+        let mut metadata = io::BufWriter::new(File::create_new(output.join("assets.json"))?);
+        serde_json::to_writer(&mut metadata, &index)?;
+        metadata.flush()?;
+    }
     Ok(index)
 }
 
@@ -421,6 +447,13 @@ fn restore_manifest(original: &[u8], assets: &BTreeMap<&str, RestoredAsset<'_>>)
 }
 
 fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
+    check_archive(archive, output, Some(output), |_, bytes, assets| restore_manifest(bytes, assets))
+}
+
+fn check_archive<T>(
+    archive: &Path, output: &Path, asset_dir: Option<&Path>,
+    finish: impl FnOnce(&Value, &[u8], &BTreeMap<&str, RestoredAsset<'_>>) -> Result<T>,
+) -> Result<T> {
     let mut input = Input::open(archive)?;
     require(input.entries.contains_key(MANIFEST), "此 ZIP 缺少可编辑清单，请从新版涂装工作台重新交付")?;
     let project = input.entries.contains_key(PROJECT);
@@ -456,11 +489,25 @@ fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
                 digest(field(entry, "uvSha256")?)?)?;
         }
     }
-    let assets = unpack_assets(&mut input, output, paint, field(&report, "editable")?, hashes)?;
-    restore_manifest(&manifest_bytes, &assets)
+    let assets = unpack_assets(&mut input, asset_dir, paint, field(&report, "editable")?, hashes)?;
+    finish(&manifest, &manifest_bytes, &assets)
 }
 
-pub(crate) fn prepare(
+pub(crate) fn verify_snapshot(archive: &Path, staging: &Path, doc: &Value) -> Result<()> {
+    fs::create_dir(staging)?;
+    let source = &doc["source"];
+    let sha = source["reviewSource"].as_str().and_then(|path| source["files"].get(path));
+    check_archive(archive, staging, None, |manifest, _, _| {
+        require(
+            doc["revision"] == manifest["revision"] && doc["name"] == manifest["name"]
+                && sha == Some(&manifest["geometry"]["modelSha256"])
+                && staging.join("registration").is_dir(),
+            "归档回读不匹配，已保留原输出文件",
+        )
+    })
+}
+
+pub fn prepare(
     archive: &Path, staging: &Path, projects: &Path, input: impl Read, mut output: impl Write,
 ) -> Result<()> {
     #[derive(Deserialize)]
@@ -486,11 +533,11 @@ pub(crate) fn prepare(
     Ok(())
 }
 
-pub(crate) fn install_registration(
+pub fn install_registration(
     data: &Path, staging: &Path, input: impl Read, output: impl Write,
 ) -> Result<()> {
     let geometry: ArchiveGeometry = serde_json::from_reader(input)?;
-    arachne_paint::install_checked_glb_registration(data, staging, |document| {
+    crate::install_checked_glb_registration(data, staging, |document| {
         // The description was computed from the staged files, with their final
         // paths. Match its actual digests before publishing the registration.
         let source: Source = serde_json::from_value(document["source"].clone())?;
@@ -511,7 +558,7 @@ pub(crate) struct SnapshotCheck {
 struct RegisteredScene {
     texture_slots: BTreeSet<String>,
     #[serde(flatten)]
-    source_materials: arachne_paint::RegisteredSourceMaterials,
+    source_materials: crate::RegisteredSourceMaterials,
 }
 
 impl SnapshotCheck {
@@ -541,7 +588,7 @@ impl SnapshotCheck {
         let glb = source.format.as_deref() == Some("glb");
         let native_scene = if glb && (paint.texture_sets.is_some() || paint.source_materials.is_some()) {
             let folder = self.glb_source.as_deref().and_then(Path::parent).ok_or(INVALID)?;
-            let (texture_slots, source_materials) = arachne_paint::read_registered_material_slots(
+            let (texture_slots, source_materials) = crate::read_registered_material_slots(
                 &folder.join("model.glb"), model,
             )?;
             Some(RegisteredScene { texture_slots, source_materials })
@@ -553,7 +600,7 @@ impl SnapshotCheck {
             return Err("纹理集与登记的材质槽不匹配".into());
         }
         if let Some(records) = paint.source_materials {
-            arachne_paint::check_source_materials(&records, Some(&source.material),
+            crate::check_source_materials(&records, Some(&source.material),
                 scene.map(|scene| &scene.source_materials))?;
         }
 
@@ -570,7 +617,7 @@ impl SnapshotCheck {
         if let Some(state) = snapshot.get("modeling") {
             // The snapshot wire uses the same JSON.stringify bytes as Wasm.
             // Archive formatting must not change the saved model fingerprint.
-            let fingerprint = arachne_paint::validated_model_history_fingerprint(state.get().as_bytes())?;
+            let fingerprint = crate::validated_model_history_fingerprint(state.get().as_bytes())?;
             let state: Binding = serde_json::from_str(state.get()).map_err(|_| INVALID)?;
             let expected = self.geometry.get("modelFingerprint");
             if expected != Some(&fingerprint.map_or(Value::Null, Value::String))
@@ -633,11 +680,19 @@ mod tests {
             zip.start_file(&member, SimpleFileOptions::default()).unwrap();
             zip.write_all(bytes).unwrap();
             zip.finish().unwrap();
+            let mut input = Input::open(&archive).unwrap();
+            let checked = input.verify_png(&member, &id);
             unpack_assets(
-                &mut Input::open(&archive).unwrap(), &dst,
+                &mut Input::open(&archive).unwrap(), Some(&dst),
                 &json!({"assets":{(&id):{"path":format!("assets/{file}"),"sha256":id,"name":name,"purpose":purpose}}}),
-                &json!({"assetCount":1}), json!({(member):id}).as_object().unwrap(),
-            )?;
+                &json!({"assetCount":1}), json!({(member.clone()):id}).as_object().unwrap(),
+            ).inspect_err(|error| {
+                if error.to_string() == INVALID_ASSET_PNG {
+                    assert_eq!(checked.as_ref().unwrap_err().to_string(), INVALID_ASSET_PNG);
+                }
+            })?;
+            checked?;
+            assert_eq!(input.verify_png(&member, &"0".repeat(64)).unwrap_err().to_string(), FINGERPRINT);
             Ok::<_, Box<dyn std::error::Error>>((id, file))
         };
         assert_eq!(restore(&pixels, "😀".repeat(51).as_str(), json!("selection")).unwrap_err().to_string(), "交付包素材记录无效");

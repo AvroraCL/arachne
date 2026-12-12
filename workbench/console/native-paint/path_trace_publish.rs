@@ -53,7 +53,7 @@ fn publish(request: Request) -> Result<Value> {
     let mut header = [0; 26];
     png.read_exact(&mut header)?;
     let validation =
-        arachne_paint::process_path_trace_delivery(request.render.get().as_bytes(), &header);
+        crate::process_path_trace_delivery(request.render.get().as_bytes(), &header);
     if let Some(error) = validation["error"].as_str() {
         return Err(error.to_owned().into());
     }
@@ -97,7 +97,7 @@ fn publish(request: Request) -> Result<Value> {
     Ok(validation)
 }
 
-pub(crate) fn run(input: impl Read, output: impl Write) -> Result<()> {
+pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     let request = serde_json::from_reader(input)?;
     let result = match publish(request) {
         Ok(render) => json!({"render": render}),

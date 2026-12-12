@@ -293,7 +293,7 @@ impl Capture {
     }
 }
 
-pub(crate) fn run(
+pub fn run(
     input: impl Read,
     mut output: impl Write,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {

@@ -307,26 +307,3 @@ pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(V
     };
     Ok((doc, data))
 }
-pub fn verify(tool: &Path, archive: &Path, root: &Path, doc: &Value) -> Result<()> {
-    let projects = root.join("projects");
-    fs::create_dir(&projects)?;
-    let mut cmd = Command::new(tool);
-    cmd.arg("prepare-archive-restore")
-        .arg(archive)
-        .arg(root.join("verify"))
-        .arg(projects);
-    let layout = super::offline_layout(&workspace()?)?;
-    let checked = piped(cmd, &json!({"layout":layout,"preferred":[]}))?;
-    let m = &checked["manifest"];
-    let sha = doc["source"]["reviewSource"]
-        .as_str()
-        .and_then(|s| doc["source"]["files"].get(s));
-    if m["revision"] != doc["revision"]
-        || m["name"] != doc["name"]
-        || sha != Some(&m["geometry"]["modelSha256"])
-        || checked["hasRegistration"] != true
-    {
-        return Err("归档回读不匹配，已保留原输出文件".into());
-    }
-    Ok(())
-}

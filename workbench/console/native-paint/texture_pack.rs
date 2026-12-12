@@ -1,6 +1,6 @@
 //! Stream PNG channels into the workbench's engine-specific export presets.
 
-use arachne_paint::{file_hash::HashWriter, texture_presets};
+use crate::{file_hash::HashWriter, texture_presets};
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

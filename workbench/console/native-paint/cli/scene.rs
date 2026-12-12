@@ -8,7 +8,6 @@ use std::{
     error::Error,
     fs::{self, File},
     path::{Path, PathBuf},
-    process::Command,
 };
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -453,28 +452,7 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
         let receipt = json!({"project":id,"name":doc["name"],"revision":doc["revision"]});
         (doc, assets, receipt)
     };
-    let cfg = root.join("config.json");
-    let snapshot = root.join("snapshot.json");
-    local_workbench::write_json(&snapshot, &doc)?;
-    let out = root.join("archive");
-    local_workbench::write_json(
-        &cfg,
-        &json!({"snapshot":snapshot,"out":out,"assetRoot":asset_root}),
-    )?;
-    let tool = super::registered_scene::tools_directory()?.join(format!(
-        "arachne-paint-tools{}",
-        std::env::consts::EXE_SUFFIX
-    ));
-    let status = Command::new(&tool)
-        .arg("pack-workbench-project")
-        .arg(cfg)
-        .output()
-        .map_err(|e| super::worker_start(tool.as_os_str(), e))?;
-    if !status.status.success() {
-        return Err(super::worker_failed(tool.as_os_str(), &status).into());
-    }
-    let archive = out.join("project.zip");
-    super::registered_scene::verify(&tool, &archive, &root, &doc)?;
+    let archive = arachne_paint::paint_archive::pack_checked_snapshot(&doc, &asset_root, &root)?;
     if c.replace {
         fs::rename(archive, &c.output)?
     } else {

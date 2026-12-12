@@ -6,7 +6,7 @@
 
 自动化脚本可从标准输出读取成功回执，从标准错误读取 `--json` 的失败回执。源稿部件重名返回 `duplicate_part`（退出码 2），拒绝覆盖已有输出返回 `already_exists`（4）。辅助程序无法启动时返回 `worker_start`，已启动但以失败状态退出时返回 `worker_failed`，两者的退出码均为 1。材质条件写入遇到修订冲突时返回 `conflict`（4）。
 
-在含有 `arachne` 和 `arachne-paint-tools` 的工作台工具目录运行。所有建模命令都可以加 `--json` 获取回执。建模源稿是普通文件，可在没有运行工作台时编辑。
+所有建模命令都可以加 `--json` 获取回执。创建、编辑和保存建模源稿只需要 `arachne`，无需启动工作台。打开工程包时请使用完整的工作台安装目录。
 
 ```sh
 arachne project create --name "巡检机" --file design.json
@@ -17,7 +17,7 @@ arachne part list --file design.json --json
 arachne project save --file design.json --output model.zip
 ```
 
-在工作台的工程导入入口选择生成的 ZIP。继续参数化建模时打开原 JSON 源稿，可再次保存到新包。若明确要覆盖已有输出，使用 `--replace`。导入后在工作台中添加的涂装和建模历史属于该工作台工程；另存源稿时请保留这份工程。
+在工作台的工程导入入口选择生成的 `.zip` 或 `.arcd`。继续参数化建模时打开原 JSON 源稿，可再次保存到新包。若明确要覆盖已有输出，使用 `--replace`。保存会先回读并核验模型、UV 和贴图，校验失败时保留原文件。导入后在工作台中添加的涂装和建模历史属于该工作台工程，另存源稿时请保留这份工程。
 
 `part add --file design.json --from parts.json` 一次添加一个 JSON 数组中的部件，任一部件无效会拒绝整个批次。每项需包含唯一的 `name` 和 `shape`（`cube`、`sphere`、`cylinder` 或 `plane`）。可选字段为 `position`、`rotation`、`size` 和 `material`。坐标 Y 向上，圆柱沿 Y 轴，平面位于 XZ 面。尺寸是完整长宽高，旋转是依次绕固定 X、Y、Z 轴旋转的角度。相同材质名与参数对应一个共享槽。
 

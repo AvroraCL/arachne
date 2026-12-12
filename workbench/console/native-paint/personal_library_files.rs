@@ -1,6 +1,6 @@
 //! Persist personal library entries and stream content-addressed PNGs.
 use crate::file_checks::{verify_reader, Check};
-use arachne_paint::file_hash::digest_hex;
+use crate::file_hash::digest_hex;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -315,7 +315,7 @@ pub(crate) fn prepare_import(
     })
 }
 
-pub(crate) fn run(input: impl Read, output: impl Write) -> Result<()> {
+pub fn run(input: impl Read, output: impl Write) -> Result<()> {
     let CopyRequest {
         source,
         destination,

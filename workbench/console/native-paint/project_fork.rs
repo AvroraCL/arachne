@@ -269,7 +269,7 @@ fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     })
 }
 
-pub(crate) fn run(projects: &Path, input: impl Read, output: impl Write) -> io::Result<()> {
+pub fn run(projects: &Path, input: impl Read, output: impl Write) -> io::Result<()> {
     let request = serde_json::from_reader(input).map_err(|_| CopyError::from("工程副本请求无效"));
     match request.and_then(|request| execute(projects, request)) {
         Ok(fork) => serde_json::to_writer(output, &fork)?,

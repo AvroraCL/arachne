@@ -3,7 +3,7 @@
 use crate::file_checks::{check_file, Check, Reason};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use arachne_paint::file_hash::digest_hex;
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io;

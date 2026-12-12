@@ -3,7 +3,7 @@
 use crate::{editable_manifest, texture_pack};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use arachne_paint::{file_hash::digest_hex, texture_archive_plan::{archive_plan, ArchivePlan, Bake as BakeInput, StackPlan}};
+use crate::{file_hash::digest_hex, texture_archive_plan::{archive_plan, ArchivePlan, Bake as BakeInput, StackPlan}};
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -96,7 +96,7 @@ struct SetBake {
 }
 
 #[derive(Serialize)]
-pub(crate) struct ArchiveSummary {
+pub struct ArchiveSummary {
     portable: bool,
 }
 
@@ -279,9 +279,30 @@ fn prepare_delivery(
     Ok(PreparedDelivery { files, expected, report })
 }
 
-pub(crate) fn pack_project(file: &Path) -> Result<ArchiveSummary> {
-    let ProjectArchive { mut editable, textures, delivery } =
+pub fn pack_project(file: &Path) -> Result<ArchiveSummary> {
+    let ProjectArchive { editable, textures, delivery } =
         serde_json::from_reader(BufReader::new(File::open(file)?))?;
+    pack_project_from(editable.out, textures, delivery, |scratch| {
+        editable_manifest::prepare_file(&editable.snapshot, &editable.asset_root, scratch)
+    })
+}
+
+/// Pack into a private staging folder. The caller publishes the ZIP only after
+/// the same member, registration, UV and asset checks as a regular restore.
+pub fn pack_checked_snapshot(doc: &Value, asset_root: &Path, staging: &Path) -> Result<PathBuf> {
+    let out = staging.join("archive");
+    let archive = out.join("project.zip");
+    pack_project_from(out, None, None, |scratch| {
+        editable_manifest::prepare(&serde_json::to_vec(doc)?, asset_root, scratch)
+    })?;
+    crate::restore_archive::verify_snapshot(&archive, &staging.join("verify"), doc)?;
+    Ok(archive)
+}
+
+fn pack_project_from(
+    out: PathBuf, textures: Option<TextureSource>, delivery: Option<Delivery>,
+    prepare: impl FnOnce(&Path) -> Result<editable_manifest::Prepared>,
+) -> Result<ArchiveSummary> {
     let write_report = delivery.is_some();
     if write_report && textures.is_none() {
         return Err("交付包缺少已核验的纹理集".into());
@@ -294,13 +315,11 @@ pub(crate) fn pack_project(file: &Path) -> Result<ArchiveSummary> {
         }
         Ok::<_, &'static str>((source.root, source.bake, sets, plan))
     }).transpose()?;
-    let out = editable.out;
     fs::create_dir_all(&out)?;
     let scratch = out.join(".archive-assets");
     fs::create_dir(&scratch)?;
-    editable.out = scratch.clone();
     let editable_manifest::Prepared { revision, editable, mut files, registration, mut expected } =
-        editable_manifest::prepare(editable)?;
+        prepare(&scratch)?;
     let portable = registration.is_some();
     let mut report = json!({ "format":editable_manifest::PROJECT_FORMAT, "revision":revision, "editable":editable });
     if let Some((root, bake, sets, plan)) = textures {

@@ -1,31 +1,22 @@
-mod archive_json;
-mod compact_json;
-mod editable_manifest;
-mod file_checks;
 mod icc_profiles;
-mod json_utf16;
 mod native_runtime;
 mod local_workbench;
 mod model_build_request;
 mod multipart_upload;
 mod owned_worker;
-mod path_trace_publish;
-mod paint_archive;
 mod mesh_intersect;
 mod mesh_weld;
-mod personal_library_files;
-mod personal_library_index;
-mod project_fork;
-mod registration_fingerprint;
 mod release_supervisor;
 mod render_inputs;
 mod oidn;
 mod release_zip;
-mod restore_archive;
 mod service_lock;
-mod texture_pack;
 mod upload_body;
 
+use arachne_paint::{
+    file_checks, paint_archive, path_trace_publish, personal_library_files, personal_library_index,
+    project_fork, restore_archive,
+};
 use std::env::args_os;
 use std::io::{self, Read, Write};
 use std::path::Path;
