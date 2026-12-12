@@ -31,14 +31,9 @@ fn restore(input: &Path, data: &Path) -> Result<String> {
 
 pub fn list(input: &Path) -> Result<Value> {
     let tmp = Scratch::new(&std::env::temp_dir())?;
-    let id = restore(input, &tmp.0)?;
     let mut result =
-        registered_scene::edit(Some(&id), Some(tmp.0.clone()), json!({"action":"list"}))?;
-    // This temporary working copy is released before the caller receives the list.
-    let list = result.as_object_mut().ok_or("无效的部件清单")?;
-    list.remove("project");
-    list.remove("revision");
-    list.insert("archive".into(), json!(input));
+        arachne_paint::restore_archive::list_archive_parts(input, &tmp.0.join("checked"))?;
+    result["archive"] = json!(input);
     Ok(result)
 }
 

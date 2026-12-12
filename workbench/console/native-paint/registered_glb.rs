@@ -110,15 +110,15 @@ impl RegisteredLayout {
     }
 }
 
-struct GlbFile {
+pub(crate) struct GlbFile {
     header: [u8; 20],
-    metadata: Vec<u8>,
+    pub(crate) metadata: Vec<u8>,
     bin_header: [u8; 8],
     binary: GlbBinary,
 }
 
 impl GlbFile {
-    fn open(path: &Path) -> GeometryResult<Self> {
+    pub(crate) fn open(path: &Path) -> GeometryResult<Self> {
         const INVALID: &str = "登记模型不是有效的 GLB 2.0";
         let mut file = File::open(path)?;
         let size = file.metadata()?.len();
@@ -135,6 +135,44 @@ impl GlbFile {
             return Err(INVALID.into());
         }
         Ok(Self { header, metadata, bin_header, binary: GlbBinary { file, start, size: binary_size } })
+    }
+
+    pub(crate) fn same_payload(&mut self, other: &mut Self) -> io::Result<bool> {
+        let left = &mut self.binary;
+        let right = &mut other.binary;
+        if left.size != right.size {
+            return Ok(false);
+        }
+        left.file.seek(SeekFrom::Start(left.start))?;
+        right.file.seek(SeekFrom::Start(right.start))?;
+        let mut remaining = left.size;
+        let chunk = remaining.min(256 * 1024);
+        let mut a = vec![0; chunk];
+        let mut b = vec![0; chunk];
+        while remaining > 0 {
+            let count = remaining.min(chunk);
+            left.file.read_exact(&mut a[..count])?;
+            right.file.read_exact(&mut b[..count])?;
+            if a[..count] != b[..count] {
+                return Ok(false);
+            }
+            remaining -= count;
+        }
+        Ok(left.file.read(&mut [0])? == 0 && right.file.read(&mut [0])? == 0)
+    }
+
+    /// Copy the original mesh and image payload without materializing it in RAM.
+    pub(crate) fn write_with_metadata(self, path: &Path, json: &[u8]) -> GeometryResult<()> {
+        let GlbBinary { mut file, start, size } = self.binary;
+        let lengths = glb_lengths(json, size)?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut output = BufWriter::with_capacity(256 * 1024, File::create_new(path)?);
+        write_glb_header(&mut output, json, size, lengths)?;
+        if io::copy(&mut file.take(size as u64 + 1), &mut output)? != size as u64 {
+            return Err("编辑期间模型数据长度发生变化".into());
+        }
+        output.flush()?;
+        Ok(())
     }
 }
 

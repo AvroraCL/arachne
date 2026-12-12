@@ -359,7 +359,13 @@ fn pack(mut config: PackConfig) -> Result<()> {
         if !valid_member(name) || name == REPORT {
             return Err("交付包的文件名无效".into());
         }
-        let mut file = File::open(source)?;
+        let mut file = File::open(source).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                std::io::Error::new(error.kind(), format!("工程缺少打包文件：{name}"))
+            } else {
+                error
+            }
+        })?;
         let length = file.metadata()?.len();
         if name.starts_with("registration/history/") {
             history_bytes += length;
@@ -434,6 +440,12 @@ mod tests {
         let other = folder.join("changed");
         fs::create_dir(&other).unwrap();
         assert_eq!(pack(config(other, "outdated")).unwrap_err().to_string(), "打包时交付文件指纹变化");
+        let missing = folder.join("missing");
+        fs::create_dir(&missing).unwrap();
+        fs::remove_file(&source).unwrap();
+        let error = pack(config(missing, digest)).unwrap_err();
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(error.to_string(), format!("工程缺少打包文件：{asset}"));
         fs::remove_dir_all(folder).unwrap();
     }
 }

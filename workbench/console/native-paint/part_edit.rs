@@ -1,15 +1,14 @@
 //! Edit the registered GLB in place at the JSON-chunk level. Mesh buffers,
 //! cameras, lights, animations and other unedited properties remain intact.
 use crate::{
-    glb_binary::{split_glb, write_glb_stream},
     glb_scene::ScenePlan,
     model_matrix::{multiply, solve, Matrix, IDENTITY},
+    registered_glb::GlbFile,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     io::{Read, Write},
     path::Path,
 };
@@ -217,6 +216,15 @@ fn rotate(
     Ok(json!({"selected":names,"pivot":pivot,"axis":axis,"degrees":degrees}))
 }
 
+fn matching_metadata(input: &Path, output: &Path, changed: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut before = GlbFile::open(input)?;
+    let mut after = GlbFile::open(output)?;
+    if !before.same_payload(&mut after)? {
+        return Err(changed.to_owned().into());
+    }
+    Ok((before.metadata, after.metadata))
+}
+
 pub fn verify_rotation(
     input: &Path,
     output: &Path,
@@ -225,13 +233,8 @@ pub fn verify_rotation(
     axis: &str,
     degrees: f64,
 ) -> Result<Value> {
-    let before = fs::read(input)?;
-    let after = fs::read(output)?;
-    let (a, bin) = split_glb(&before).map_err(|_| "原模型无效")?;
-    let (b, bin2) = split_glb(&after).map_err(|_| "回读模型无效")?;
-    if bin != bin2 {
-        return Err("网格缓冲区发生变化".into());
-    }
+    let (a, b) = matching_metadata(input, output, "网格缓冲区发生变化")?;
+    let (a, b) = (a.as_slice(), b.as_slice());
     let old: Value = serde_json::from_slice(a)?;
     let mut new: Value = serde_json::from_slice(b)?;
     let plan = ScenePlan::parse(a, false)?;
@@ -283,13 +286,9 @@ pub fn verify_translation(
     names: &[String],
     delta: [f64; 3],
 ) -> Result<Value> {
-    let before = fs::read(input)?;
-    let after = fs::read(output)?;
-    let (old_json, old_bin) = split_glb(&before).map_err(|_| "原模型无效")?;
-    let (new_json, new_bin) = split_glb(&after).map_err(|_| "回读模型无效")?;
-    if old_bin != new_bin {
-        return Err("回读模型的网格或贴图数据发生变化".into());
-    }
+    let (old_json, new_json) =
+        matching_metadata(input, output, "回读模型的网格或贴图数据发生变化")?;
+    let (old_json, new_json) = (old_json.as_slice(), new_json.as_slice());
     let old: Value = serde_json::from_slice(old_json)?;
     let mut restored: Value = serde_json::from_slice(new_json)?;
     let plan = ScenePlan::parse(old_json, false)?;
@@ -452,13 +451,8 @@ pub fn verify_material(
     names: &[String],
     request: &Value,
 ) -> Result<Value> {
-    let before = fs::read(input)?;
-    let after = fs::read(output)?;
-    let (a, bin) = split_glb(&before).map_err(|_| "原模型无效")?;
-    let (b, bin2) = split_glb(&after).map_err(|_| "回读模型无效")?;
-    if bin != bin2 {
-        return Err("材质编辑改变了网格或贴图数据".into());
-    }
+    let (a, b) = matching_metadata(input, output, "材质编辑改变了网格或贴图数据")?;
+    let (a, b) = (a.as_slice(), b.as_slice());
     let old: Value = serde_json::from_slice(a)?;
     let mut new: Value = serde_json::from_slice(b)?;
     let plan = ScenePlan::parse(a, false)?;
@@ -565,59 +559,85 @@ pub fn verify_material(
     )
 }
 
-pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -> Result<()> {
-    let op: Edit = serde_json::from_reader(request)?;
-    let bytes = fs::read(input)?;
-    let (meta, bin) = split_glb(&bytes).map_err(|_| "GLB 格式无效")?;
-    let plan = ScenePlan::parse(meta, false)?;
-    let mut doc: Value = serde_json::from_slice(meta)?;
-    let result = match op {
-        Edit::List => {
-            let world = worlds(&plan);
-            let mut parts = Vec::new();
-            for n in &plan.nodes {
-                let node = &doc["nodes"][n.id];
-                let mut slots = Vec::new();
-                let mut min = [f64::INFINITY; 3];
-                let mut max = [f64::NEG_INFINITY; 3];
-                let mut bounded = node["mesh"].is_number();
-                if let Some(mesh) = node["mesh"].as_u64() {
-                    for primitive in doc["meshes"][mesh as usize]["primitives"]
-                        .as_array()
-                        .ok_or("缺少图元")?
-                    {
-                        if let Some(i) = primitive["material"].as_u64() {
-                            slots.push(&doc["materials"][i as usize]["name"])
-                        }
-                        let i = primitive["attributes"]["POSITION"]
-                            .as_u64()
-                            .ok_or("缺少位置属性")?;
-                        let accessor = &doc["accessors"][i as usize];
-                        for axis in 0..3 {
-                            if let (Some(a), Some(b)) = (
-                                accessor["min"][axis].as_f64(),
-                                accessor["max"][axis].as_f64(),
-                            ) {
-                                min[axis] = min[axis].min(a);
-                                max[axis] = max[axis].max(b);
-                            } else {
-                                bounded = false
-                            }
-                        }
+fn part_list(doc: &Value, plan: &ScenePlan) -> Result<Value> {
+    // Match the desktop's JSON representation of exact integer coordinates.
+    fn coordinate(value: f64) -> Value {
+        if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
+            Value::from(value as i64)
+        } else {
+            Value::from(value)
+        }
+    }
+    let world = worlds(plan);
+    let mut parts = Vec::with_capacity(plan.nodes.len());
+    for n in &plan.nodes {
+        let node = &doc["nodes"][n.id];
+        let mut slots = Vec::new();
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        let mut bounded = node["mesh"].is_number();
+        if let Some(mesh) = node["mesh"].as_u64() {
+            for primitive in doc["meshes"][mesh as usize]["primitives"]
+                .as_array()
+                .ok_or("缺少图元")?
+            {
+                if let Some(i) = primitive["material"].as_u64() {
+                    slots.push(&doc["materials"][i as usize]["name"])
+                }
+                let i = primitive["attributes"]["POSITION"]
+                    .as_u64()
+                    .ok_or("缺少位置属性")?;
+                let accessor = &doc["accessors"][i as usize];
+                for axis in 0..3 {
+                    if let (Some(a), Some(b)) = (
+                        accessor["min"][axis].as_f64(),
+                        accessor["max"][axis].as_f64(),
+                    ) {
+                        min[axis] = min[axis].min(a);
+                        max[axis] = max[axis].max(b);
+                    } else {
+                        bounded = false
                     }
                 }
-                let dimensions: Option<[f64; 3]> = bounded.then(|| {
-                    std::array::from_fn(|i| {
-                        (max[i] - min[i]) * n.local[0][i].hypot(n.local[1][i]).hypot(n.local[2][i])
-                    })
-                });
-                let position: [f64; 3] = std::array::from_fn(|i| world[&n.id][i][3]);
-                parts.push(json!({"name":node["name"],"worldPosition":position,"worldMatrix":world[&n.id],"localDimensions":dimensions,"materials":slots,"mesh":node["mesh"],"camera":node["camera"],"light":node.pointer("/extensions/KHR_lights_punctual/light")}));
             }
-            serde_json::to_writer(
-                reply,
-                &json!({"partCount":parts.len(),"units":"m","parts":parts}),
-            )?;
+        }
+        let dimensions: Option<[f64; 3]> = bounded.then(|| {
+            std::array::from_fn(|i| {
+                (max[i] - min[i]) * n.local[0][i].hypot(n.local[1][i]).hypot(n.local[2][i])
+            })
+        });
+        let position: [f64; 3] = std::array::from_fn(|i| world[&n.id][i][3]);
+        parts.push(json!({
+            "name":node["name"],"worldPosition":position.map(coordinate),
+            "worldMatrix":world[&n.id].map(|row| row.map(coordinate)),
+            "localDimensions":dimensions.map(|size| size.map(coordinate)),
+            "materials":slots,"mesh":node["mesh"],"camera":node["camera"],
+            "light":node.pointer("/extensions/KHR_lights_punctual/light")
+        }));
+    }
+    let mut result = json!({"partCount":parts.len(),"units":"m"});
+    result["parts"] = Value::Array(parts);
+    Ok(result)
+}
+
+fn read_scene(input: &Path) -> Result<(GlbFile, ScenePlan, Value)> {
+    let source = GlbFile::open(input)?;
+    let plan = ScenePlan::parse(&source.metadata, false)?;
+    let doc = serde_json::from_slice(&source.metadata)?;
+    Ok((source, plan, doc))
+}
+
+pub fn list(input: &Path) -> Result<Value> {
+    let (_, plan, doc) = read_scene(input)?;
+    part_list(&doc, &plan)
+}
+
+pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -> Result<()> {
+    let op: Edit = serde_json::from_reader(request)?;
+    let (source, plan, mut doc) = read_scene(input)?;
+    let result = match op {
+        Edit::List => {
+            serde_json::to_writer(reply, &part_list(&doc, &plan)?)?;
             return Ok(());
         }
         Edit::Translate {
@@ -638,11 +658,7 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
             roughness,
         } => material(&mut doc, &plan, &names, color, metallic, roughness)?,
     };
-    write_glb_stream(
-        &mut fs::File::create_new(output)?,
-        &serde_json::to_vec(&doc)?,
-        bin,
-    )?;
+    source.write_with_metadata(output, &serde_json::to_vec(&doc)?)?;
     serde_json::to_writer(reply, &result)?;
     Ok(())
 }
@@ -650,6 +666,37 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glb_binary::{split_glb, write_glb_stream};
+    use std::fs;
+
+    #[test]
+    fn streamed_edit_preserves_payload_and_checks_the_last_chunk() {
+        let dir = std::env::temp_dir().join(format!("part-stream-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("original.glb");
+        let output = dir.join("copy.glb");
+        let bin = vec![97; 512 * 1024 + 12];
+        write_glb_stream(&mut fs::File::create(&source).unwrap(), b"{}", &bin).unwrap();
+        GlbFile::open(&source)
+            .unwrap()
+            .write_with_metadata(&output, br#"{"nodes":[]}"#)
+            .unwrap();
+        let (a, b) = matching_metadata(&source, &output, "changed").unwrap();
+        assert_ne!(a, b);
+        let mut bytes = fs::read(&output).unwrap();
+        assert_eq!(split_glb(&bytes).unwrap().1, bin);
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&output, &bytes).unwrap();
+        assert_eq!(
+            matching_metadata(&source, &output, "changed")
+                .unwrap_err()
+                .to_string(),
+            "changed"
+        );
+        fs::write(&output, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(GlbFile::open(&output).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn rotation_uses_pivot_origin_and_oriented_axis_once_per_subtree() {

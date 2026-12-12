@@ -34,7 +34,7 @@ fn piped(cmd: Command, input: &Value) -> Result<Value> {
     Ok(serde_json::from_slice(&pipe_bytes(cmd, input)?)?)
 }
 
-pub(super) fn tools_directory() -> Result<PathBuf> {
+fn tools_directory() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or("找不到原生工具目录")?;
     // Windows installs the public CLI under bin and the worker with the console.
@@ -284,9 +284,38 @@ pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) 
             &format!("/api/projects/{id}/part-edit"),
             request.as_object().unwrap().clone(),
         ),
+        Access::Offline(_guard) if request["action"] == "list" => list_parts(&data, &id),
         Access::Offline(_guard) => offline(&data, &json!({"id":id,"edit":request})),
     }
 }
+
+fn offline_snapshot(data: &Path, id: &str) -> Result<Box<serde_json::value::RawValue>> {
+    let layout = super::offline_layout(&workspace()?)?;
+    arachne_project_transaction::open_registered_project(
+        &data.join("projects"),
+        id,
+        &serde_json::value::to_raw_value(&layout)?,
+    )?
+    .ok_or_else(|| super::Error::new("not_found", "工程不存在").into())
+}
+
+fn list_parts(data: &Path, id: &str) -> Result<Value> {
+    #[derive(serde::Deserialize)]
+    struct Project {
+        revision: u64,
+        source: Value,
+    }
+    let project: Project = serde_json::from_str(offline_snapshot(data, id)?.get())?;
+    let path = project.source["reviewSource"]
+        .as_str()
+        .filter(|path| !path.is_empty() && project.source["format"] == "glb")
+        .ok_or("请选择已登记的 GLB 工程")?;
+    let mut result = arachne_paint::part_edit::list(Path::new(path))?;
+    result["project"] = id.into();
+    result["revision"] = project.revision.into();
+    Ok(result)
+}
+
 pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(Value, PathBuf)> {
     let (data, id) = location(project, configured, false)?;
     let data = data.canonicalize()?;
@@ -294,16 +323,7 @@ pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(V
         Access::Desktop(lock) => {
             Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}"), None)?
         }
-        Access::Offline(_guard) => {
-            let layout = super::offline_layout(&workspace()?)?;
-            let raw = arachne_project_transaction::open_registered_project(
-                &data.join("projects"),
-                &id,
-                &serde_json::value::to_raw_value(&layout)?,
-            )?
-            .ok_or("工程不存在")?;
-            serde_json::from_str(raw.get())?
-        }
+        Access::Offline(_guard) => serde_json::from_str(offline_snapshot(&data, &id)?.get())?,
     };
     Ok((doc, data))
 }

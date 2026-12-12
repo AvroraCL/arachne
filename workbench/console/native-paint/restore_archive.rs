@@ -507,6 +507,16 @@ pub(crate) fn verify_snapshot(archive: &Path, staging: &Path, doc: &Value) -> Re
     })
 }
 
+/// Inspect the registered model without installing it or forking a paint project.
+/// The staging directory must be new and is removed by the caller.
+pub fn list_archive_parts(archive: &Path, staging: &Path) -> Result<Value> {
+    fs::create_dir(staging)?;
+    check_archive(archive, staging, None, |_, _, _| Ok(()))?;
+    let model = staging.join("registration/model.glb");
+    require(model.is_file(), "工程包未包含可读取的登记模型")?;
+    crate::part_edit::list(&model)
+}
+
 pub fn prepare(
     archive: &Path, staging: &Path, projects: &Path, input: impl Read, mut output: impl Write,
 ) -> Result<()> {

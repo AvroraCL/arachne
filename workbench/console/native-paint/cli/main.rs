@@ -362,18 +362,23 @@ fn scene_error(err: Box<dyn std::error::Error>) -> Error {
         Ok(typed) => *typed,
         Err(other) => {
             let message = other.to_string();
-            if let Ok(reply) = serde_json::from_str::<Value>(&message) {
-                if let (Some(reason), Some(revision)) =
-                    (reply["error"].as_str(), reply["currentRevision"].as_u64())
-                {
-                    let mut error = Error::new("conflict", reason);
-                    error.details = Some(json!({"currentRevision":revision}));
-                    return error;
-                }
-            }
-            Error::new("scene", message)
+            operation_error("scene", &message).unwrap_or_else(|| Error::new("scene", message))
         }
     }
+}
+
+fn operation_error(code: &str, message: &str) -> Option<Error> {
+    let reply = serde_json::from_str::<Value>(message).ok()?;
+    let reason = reply["error"].as_str()?.trim();
+    if reason.is_empty() {
+        return None;
+    }
+    if let Some(revision) = reply["currentRevision"].as_u64() {
+        let mut error = Error::new("conflict", reason);
+        error.details = Some(json!({"currentRevision":revision}));
+        return Some(error);
+    }
+    Some(Error::new(code, reason))
 }
 
 fn worker_start(program: &std::ffi::OsStr, err: std::io::Error) -> Error {
@@ -389,6 +394,13 @@ fn output_exists(path: &Path) -> Error {
 
 fn worker_failed(program: &std::ffi::OsStr, output: &std::process::Output) -> Error {
     let diagnostic = String::from_utf8_lossy(&output.stderr);
+    if let Some(error) = diagnostic
+        .lines()
+        .next_back()
+        .and_then(|line| operation_error("worker_failed", line))
+    {
+        return error;
+    }
     Error::new(
         "worker_failed",
         format!("{:?} ({})：{}", program, output.status, diagnostic.trim()),

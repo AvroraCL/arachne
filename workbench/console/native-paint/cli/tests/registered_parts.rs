@@ -80,6 +80,26 @@ fn standalone_save_checks_archive_without_sibling_tools() {
     assert!(bytes.starts_with(b"PK\x03\x04"));
     assert_eq!(save().status.code(), Some(4));
     assert_eq!(fs::read(archive).unwrap(), bytes);
+    let inspect = || {
+        Command::new(&standalone)
+            .args(["--json", "part", "list", "--archive", "外壳.arcd"])
+            .env("ARACHNE_NODE", f.0.join("missing-node"))
+            .current_dir(&f.0)
+            .output()
+            .unwrap()
+    };
+    let listed = inspect();
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let list: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(list["parts"][0]["name"], "面板");
+    assert_eq!(list["archive"], "外壳.arcd");
+    assert!(list.get("project").is_none() && list.get("revision").is_none());
+    fs::write(f.0.join("外壳.arcd"), &bytes[..bytes.len() - 1]).unwrap();
+    assert!(!inspect().status.success());
     assert!(!fs::read_dir(&f.0).unwrap().flatten().any(|entry| {
         entry
             .file_name()
@@ -141,6 +161,16 @@ fn project_parts_round_trip_and_legacy_extents() {
         "worker_start"
     );
     let opened = f.ok(&["project", "open", "start.zip"]);
+    fs::write(f.0.join("damaged.zip"), b"PK").unwrap();
+    let failed = f.cli(&["project", "open", "damaged.zip"]);
+    assert_eq!(failed.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "worker_failed");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("ZIP") && !message.contains(".mjs"),
+        "{message}"
+    );
     let id = opened["project"].as_str().unwrap();
     let preview = |channel, output| {
         [
@@ -186,6 +216,18 @@ fn project_parts_round_trip_and_legacy_extents() {
     );
     let list = |id: &str| f.ok(&["part", "list", "--project", id]);
     let original = list(id);
+    let without_worker = Command::new(env!("CARGO_BIN_EXE_arachne"))
+        .args(["part", "list", "--project", id, "--json"])
+        .env("ARACHNE_NODE", f.0.join("missing-node"))
+        .env("ARACHNE_DATA_DIR", f.0.join("data"))
+        .current_dir(&f.0)
+        .output()
+        .unwrap();
+    assert!(without_worker.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&without_worker.stdout).unwrap(),
+        original
+    );
     for (axis, expected) in [0.08, 0.035, 0.12].into_iter().enumerate() {
         let actual = original["parts"][1]["localDimensions"][axis]
             .as_f64()
