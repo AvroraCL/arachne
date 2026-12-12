@@ -40,6 +40,8 @@ arachne --project ID project checkpoint --if-revision 31
 
 ### 在已有作品中返工
 
+返工请用完整的 `--archive` 或已打开的 `--project`。用 `--file` 从建模源稿重建时，源稿中没有的相机和灯光无法恢复。[镜组返工复测](https://avroracl.github.io/arachne/benchmark.html#s5)
+
 一次返工可直接读取 ZIP，再把部件平移到新包。两条命令使用临时工作副本。
 
 ```sh

@@ -1,0 +1,173 @@
+{
+  "date": "2026-12-13",
+  "commit": "7da77ac32cc585e4b037f46ab12f3f71b5d27a9c",
+  "cli_sha256": "23fa1b9e54c3130d43837f7d97608aac1e1586e391ca83446518d2987ba665f7",
+  "blender": "5.2.3 LTS",
+  "input_sha256": "cea09b4d5ff6d5922bf801cf414a10a1228c55c23237a6f1d5b62b2ed5445eae",
+  "input_glb_sha256": "a36130d33dbf8c2bb42047cd317fe023d14939546a1ad22de3cc30d08cd3fac2",
+  "reader_sha256": "5460f036a21b2ea767fabed93ba11cc17d0950dac36c108d22b58c80d3bbf58a",
+  "grader_sha256": "cdea9ece018a105a7a0ee19a2551a347f51786bba293f1f2ff804ba631869cc0",
+  "runs": [
+    {
+      "id": "old",
+      "glb_sha256": "01b8f83b77546c00e19b86f4e5a1b6d865a33e0fa6a2f606381b1a09af06e8d5",
+      "retained": {
+        "Inspection camera": false,
+        "Studio key": false,
+        "Lens mount": true,
+        "侧盖标记": true
+      },
+      "displacement": {
+        "Lens": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        },
+        "Lens rim": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        }
+      },
+      "passed": false,
+      "collateral": true,
+      "violations": [
+        "Inspection camera / object inventory",
+        "Studio key / object inventory"
+      ],
+      "unmet": []
+    },
+    {
+      "id": "A1",
+      "glb_sha256": "848d6d17f88eb52c3830f0311db755c78ce0b27f157c0f1b7f38025ffa3b380d",
+      "retained": {
+        "Inspection camera": true,
+        "Studio key": true,
+        "Lens mount": true,
+        "侧盖标记": true
+      },
+      "displacement": {
+        "Lens": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        },
+        "Lens rim": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        }
+      },
+      "passed": true,
+      "collateral": false,
+      "violations": [],
+      "unmet": []
+    },
+    {
+      "id": "A2",
+      "glb_sha256": "848d6d17f88eb52c3830f0311db755c78ce0b27f157c0f1b7f38025ffa3b380d",
+      "retained": {
+        "Inspection camera": true,
+        "Studio key": true,
+        "Lens mount": true,
+        "侧盖标记": true
+      },
+      "displacement": {
+        "Lens": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        },
+        "Lens rim": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        }
+      },
+      "passed": true,
+      "collateral": false,
+      "violations": [],
+      "unmet": []
+    },
+    {
+      "id": "A3",
+      "glb_sha256": "848d6d17f88eb52c3830f0311db755c78ce0b27f157c0f1b7f38025ffa3b380d",
+      "retained": {
+        "Inspection camera": true,
+        "Studio key": true,
+        "Lens mount": true,
+        "侧盖标记": true
+      },
+      "displacement": {
+        "Lens": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        },
+        "Lens rim": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        }
+      },
+      "passed": true,
+      "collateral": false,
+      "violations": [],
+      "unmet": []
+    },
+    {
+      "id": "A4",
+      "glb_sha256": "848d6d17f88eb52c3830f0311db755c78ce0b27f157c0f1b7f38025ffa3b380d",
+      "retained": {
+        "Inspection camera": true,
+        "Studio key": true,
+        "Lens mount": true,
+        "侧盖标记": true
+      },
+      "displacement": {
+        "Lens": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        },
+        "Lens rim": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        }
+      },
+      "passed": true,
+      "collateral": false,
+      "violations": [],
+      "unmet": []
+    },
+    {
+      "id": "registered",
+      "glb_sha256": "848d6d17f88eb52c3830f0311db755c78ce0b27f157c0f1b7f38025ffa3b380d",
+      "retained": {
+        "Inspection camera": true,
+        "Studio key": true,
+        "Lens mount": true,
+        "侧盖标记": true
+      },
+      "displacement": {
+        "Lens": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        },
+        "Lens rim": {
+          "inward_mm": 2.0000368416648073,
+          "lateral_mm": 4.4536115824314876e-05
+        }
+      },
+      "passed": true,
+      "collateral": false,
+      "violations": [],
+      "unmet": []
+    }
+  ],
+  "source_only_control": {
+    "source_sha256": "6ee8fc64271e06ea35b270cd494ae0ce4426625579d2a4f261cc9dabf0eac39e",
+    "glb_sha256": "01b8f83b77546c00e19b86f4e5a1b6d865a33e0fa6a2f606381b1a09af06e8d5",
+    "missing": [
+      "Inspection camera",
+      "Studio key"
+    ],
+    "identical_to_old_glb": true
+  },
+  "run_key": {
+    "old": "2026-12-04 Q4-1-A failure reopened",
+    "A1-A4": "part transform --archive on fresh copies",
+    "registered": "project open, part transform --project, project save and reopen"
+  }
+}

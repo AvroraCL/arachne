@@ -69,7 +69,9 @@ fn main() {
             }
         }
     }
-    fs::copy("study-20261204.json", assets.join("study-20261204.json")).unwrap();
+    for file in ["study-20261204.json", "q4-20261213.json"] {
+        fs::copy(file, assets.join(file)).unwrap();
+    }
     for path in [
         "workbench/console/public/arachne-menubar.svg",
         "workbench/console/public/welcome-m01.jpg",
