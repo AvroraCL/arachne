@@ -1,0 +1,17 @@
+# Arachne 0.1.0
+
+[CLI operations](operations.json)
+
+- [Overview](index.md)
+- [Installation](install.md)
+- [Workspaces](workspace.md)
+- [Modeling](model.md)
+- [UV editing](uv.md)
+- [Materials](materials.md)
+- [Drawing](drawing.md)
+- [Rendering](render.md)
+- [M-01 rover](m01.md)
+- [R17 tide station](r17.md)
+- [Agents and CLI](cli.md)
+- [Shortcuts](shortcuts.md)
+- [Troubleshooting](help.md)

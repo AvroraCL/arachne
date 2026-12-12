@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>材质与图层 · Arachne 0.1.0</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/arachne-menubar.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="assets/site.js"></script>
+</head>
+<body class="materials" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="导航" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="assets/arachne-menubar.svg" alt="">Arachne<span>使用手册</span></a>
+  <details><summary>0.1.0<svg class="icon"><use href="assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="materials.html">0.1.0</a><a href="next/materials.html">开发版</a></div>
+  </details>
+  <button class="search" aria-label="搜索手册"><svg class="icon"><use href="assets/icons.svg#search"/></svg><span>搜索手册</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="en/materials.html" aria-label="English"><svg class="icon"><use href="assets/icons.svg#globe"/></svg><span>English</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="导航"><h3>开始使用</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#book"/></svg>手册首页</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>安装与首次启动</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#layout"/></svg>工作区与导航</a><h3>工作流程</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cube"/></svg>建模与场景</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#uv"/></svg>UV 编辑</a><a href="materials.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#layers"/></svg>材质与图层</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#pen"/></svg>二维绘制</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#camera"/></svg>相机、渲染与导出</a><h3>实战教程</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#bot"/></svg>M-01 逐野号</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#box"/></svg>R17 潮位站</a><h3>参考资料</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>AI 协作与 CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#keys"/></svg>快捷键速查</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#help"/></svg>常见问题</a></nav>
+ <main>
+   <div class="notice"></div>
+   <div class="crumb"><a href="index.html">使用手册</a> <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#right"/></svg> 工作流程</div><h1>材质与图层</h1><p>先选纹理集，再选图层和通道。以 M-01 为例，<code>Porcelain</code> 控制陶瓷外壳，<code>Signal</code> 控制橙色护套，<code>Photon</code> 控制发光环。</p>
+
+   <input type="search" id="filter" aria-label="按操作或按键筛选" placeholder="按操作或按键筛选" hidden>
+   <article><section id="s1"><h2><a href="#s1">修改填充层</a></h2><p>进入「材质」。在右侧选择纹理集，清空图层搜索，找到目标填充层。点色块调整颜色。开关眼睛图标，对比这层覆盖了哪些表面。</p>
+<p><img src="assets/material.jpg" alt="M-01 材质工作区。右侧从上到下是纹理集、图层和当前图层属性。" /></p>
+<p>按 <code>C</code> 循环查看单通道，<code>M</code> 恢复完整材质。按住 <code>Shift</code> 拖动右键旋转环境光，观察高光宽度。若只想改颜色，检查粗糙度通道是否保持原样。</p>
+</section><section id="s2"><h2><a href="#s2">做出边缘磨损</a></h2><ol>
+<li>在一层填充材质上添加蒙版，选中蒙版缩略图。在「蒙版效果」里添加「边缘磨损」。</li>
+<li>选择凸边，调宽度和柔和度。按住 <code>Alt</code> 点击蒙版，单独检查灰度范围。</li>
+<li>再添加「表面噪声」，用「相减」打断均匀的磨损。效果从下往上合成。想最后用笔刷修边，将「手绘修正」设为「在效果后」。</li>
+</ol>
+</section><section id="s3"><h2><a href="#s3">用节点控制反光</a></h2><p>把一个区域切换为「材质节点编辑器」。从「添加」创建「噪声纹理」和「颜色渐变」。</p>
+<ul>
+<li>噪声的「数值」连到渐变的「数值」，再从同一输出连到基础 PBR 的「粗糙度」。</li>
+<li>渐变的「颜色」连到基础 PBR 的「颜色」。调噪声的「缩放」改变花纹密度，调渐变色标控制配色。</li>
+</ul>
+<p>高光和颜色现在跟随同一花纹变化。如果某个参数由贴图或节点驱动，请修改它的输入来源。</p>
+</section><section id="s4"><h2><a href="#s4">复用材质</a></h2><p>右击图层文件夹，选择「保存为智能材质」。从个人库双击应用到另一份工程。边缘磨损和表面噪声会根据目标模型重新计算，二维图案仍需核对 UV 位置。</p>
+</section></article>
+   <footer><a href="uv.html" class="left"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#left"/></svg><span><small>上一篇</small>UV 编辑</span></a><a href="drawing.html" class="right"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#right"/></svg><span><small>下一篇</small>二维绘制</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="assets/icons.svg#list"/></svg>本页目录</h3>
+   <div class="toc"><a href="#s1">修改填充层</a><a href="#s2">做出边缘磨损</a><a href="#s3">用节点控制反光</a><a href="#s4">复用材质</a></div>
+   <a href="materials.md"><svg class="icon"><use href="assets/icons.svg#file"/></svg>阅读 Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="assets/icons.svg#chat"/></svg>反馈问题</a>
+   <a href="#top"><svg class="icon"><use href="assets/icons.svg#up"/></svg>回到顶部</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="搜索手册">
+ <form method="dialog"><svg class="icon"><use href="assets/icons.svg#search"/></svg><input type="search" placeholder="搜索手册" aria-label="搜索手册" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="使用手册"><button aria-label="关闭">×</button><img alt=""></dialog>
+</body>
+</html>

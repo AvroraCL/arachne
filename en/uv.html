@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UV editing · Arachne 0.1.0</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/arachne-menubar.svg">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body class="uv" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="Navigation" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="../assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="../assets/arachne-menubar.svg" alt="">Arachne<span>Manual</span></a>
+  <details><summary>0.1.0<svg class="icon"><use href="../assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="../en/uv.html">0.1.0</a><a href="../next/en/uv.html">Development</a></div>
+  </details>
+  <button class="search" aria-label="Search manual"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><span>Search manual</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="../uv.html" aria-label="简体中文"><svg class="icon"><use href="../assets/icons.svg#globe"/></svg><span>简体中文</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="../assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="Navigation"><h3>Get started</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#book"/></svg>Overview</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>Installation</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layout"/></svg>Workspaces</a><h3>Workflow</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cube"/></svg>Modeling</a><a href="uv.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#uv"/></svg>UV editing</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layers"/></svg>Materials</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#pen"/></svg>Drawing</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#camera"/></svg>Rendering</a><h3>Tutorials</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#bot"/></svg>M-01 rover</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#box"/></svg>R17 tide station</a><h3>Reference</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>Agents and CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#keys"/></svg>Shortcuts</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#help"/></svg>Troubleshooting</a></nav>
+ <main>
+   <div class="notice"></div>
+   <div class="crumb"><a href="index.html">Manual</a> <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg> Workflow</div><h1>UV editing</h1><p>UV coordinates map an image onto the surface. A connected patch in the flattened layout is a UV island. Start with packing if you simply need a tighter layout.</p>
+
+   <input type="search" id="filter" aria-label="Filter actions or keys" placeholder="Filter actions or keys" hidden>
+   <article><section id="s1"><h2><a href="#s1">Inspect a texture set</a></h2><p>Open the editor-type menu and choose UV 编辑器. Select the set and channel at the top. On M-01, choose <code>Porcelain</code> to see the number, stripes and leg labels.</p>
+<p><img src="../assets/uv.jpg" alt="Porcelain with the UV overlay. Check orientation against the M-01 lettering." /></p>
+<p><code>Shift + Z</code> toggles the overlay. <code>N</code> shows a floating sidebar with selection data, keeping the canvas in place. Use <code>G</code>, <code>R</code> or <code>S</code> to move, rotate or scale a selection.</p>
+</section><section id="s2"><h2><a href="#s2">Pack islands</a></h2><ol>
+<li>Make a working copy with 文件 → 另存为工程. Pick a camera and a recognizable detail for comparison.</li>
+<li>Focus the UV canvas and press <code>Ctrl / ⌘ + P</code>, or choose UV → 自动打包.</li>
+<li>Set the gap and decide whether to allow rotation. Inspect the spacing and wait for the latest preview before clicking 应用.</li>
+</ol>
+<p>Packing preserves island shapes and relative sizes and scales them together to fit. Gaps range from 1 to 128 pixels on a 4096 × 4096 map.</p>
+</section><section id="s3"><h2><a href="#s3">Unwrap</a></h2><p>Press <code>U</code> to cut new islands. Set the split angle between 1° and 85°, then adjust padding and rotation. If the preview shows too many small fragments, try a larger angle. Choose 取消 to discard the preview.</p>
+<blockquote>
+<p>Both operations affect every UV in the current texture set, even when only one island is selected.</p>
+</blockquote>
+</section><section id="s4"><h2><a href="#s4">Check alignment</a></h2><p>Layer maps, masks and strokes follow the surface. Compare lettering, seams and thin lines from the same camera. Resampling can change individual edge pixels. If marks shift, undo and review the set and layout.</p>
+</section></article>
+   <footer><a href="model.html" class="left"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#left"/></svg><span><small>Previous</small>Modeling</span></a><a href="materials.html" class="right"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg><span><small>Next</small>Materials</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="../assets/icons.svg#list"/></svg>On this page</h3>
+   <div class="toc"><a href="#s1">Inspect a texture set</a><a href="#s2">Pack islands</a><a href="#s3">Unwrap</a><a href="#s4">Check alignment</a></div>
+   <a href="uv.md"><svg class="icon"><use href="../assets/icons.svg#file"/></svg>View Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="../assets/icons.svg#chat"/></svg>Report an issue</a>
+   <a href="#top"><svg class="icon"><use href="../assets/icons.svg#up"/></svg>Back to top</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="Search manual">
+ <form method="dialog"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><input type="search" placeholder="Search manual" aria-label="Search manual" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="Manual"><button aria-label="Close">×</button><img alt=""></dialog>
+</body>
+</html>

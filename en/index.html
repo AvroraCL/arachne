@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arachne Manual · Arachne 0.1.0</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/arachne-menubar.svg">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body class="index" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="Navigation" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="../assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="../assets/arachne-menubar.svg" alt="">Arachne<span>Manual</span></a>
+  <details><summary>0.1.0<svg class="icon"><use href="../assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="../en/index.html">0.1.0</a><a href="../next/en/index.html">Development</a></div>
+  </details>
+  <button class="search" aria-label="Search manual"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><span>Search manual</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="../index.html" aria-label="简体中文"><svg class="icon"><use href="../assets/icons.svg#globe"/></svg><span>简体中文</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="../assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="Navigation"><h3>Get started</h3><a href="index.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#book"/></svg>Overview</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>Installation</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layout"/></svg>Workspaces</a><h3>Workflow</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cube"/></svg>Modeling</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#uv"/></svg>UV editing</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layers"/></svg>Materials</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#pen"/></svg>Drawing</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#camera"/></svg>Rendering</a><h3>Tutorials</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#bot"/></svg>M-01 rover</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#box"/></svg>R17 tide station</a><h3>Reference</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>Agents and CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#keys"/></svg>Shortcuts</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#help"/></svg>Troubleshooting</a></nav>
+ <main>
+   <div class="notice"></div>
+   <div class="hero"><h1>Arachne Manual</h1><p>Geometry forms the loom. Images supply the thread. Teach the machine to weave.</p>
+<a href="install.html" class="primary">Get started<svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg></a></div>
+   <input type="search" id="filter" aria-label="Filter actions or keys" placeholder="Filter actions or keys" hidden>
+   <article><section id="s1"><h2><a href="#s1">Getting started</a></h2><div class=tiles><a href="install.html"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#diagonal"/></svg><b>Installation</b><small>Install and open a project</small></a><a href="workspace.html"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layout"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#diagonal"/></svg><b>Workspaces</b><small>Explore editors and navigation</small></a><a href="shortcuts.html"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#keys"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#diagonal"/></svg><b>Shortcuts</b><small>Find keys by editor</small></a></div>
+</section><section id="s2"><h2><a href="#s2">Hands-on tutorials</a></h2><div class=projects><a href="m01.html"><div><img src="../assets/M-01.png" alt=""/></div><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg><b>M-01 field rover</b><small>Recolor the shell and inspect markings</small></a><a href="r17.html"><div><img src="../assets/r17-tide-station.webp" alt=""/></div><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg><b>R17 tide station</b><small>Change paint while preserving wear</small></a></div>
+</section><section id="s3"><h2><a href="#s3">Common tasks</a></h2><ul>
+<li><a href="uv.html#s2">Repack UV islands and keep existing textures</a></li>
+<li><a href="materials.html#s3">Drive color and roughness with noise</a></li>
+<li><a href="render.html#s3">Export a render or a set of game textures</a></li>
+<li><a href="cli.html#s2">Limit an agent’s edit to one layer</a></li>
+</ul>
+</section><section id="s4"><h2><a href="#s4">Manual versions</a></h2><p>This manual covers desktop 0.1.0. Switch to the development manual for changes on main.</p>
+</section></article>
+   <footer><a href="install.html" class="right"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg><span><small>Next</small>Installation</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="../assets/icons.svg#list"/></svg>On this page</h3>
+   <div class="toc"><a href="#s1">Getting started</a><a href="#s2">Hands-on tutorials</a><a href="#s3">Common tasks</a><a href="#s4">Manual versions</a></div>
+   <a href="index.md"><svg class="icon"><use href="../assets/icons.svg#file"/></svg>View Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="../assets/icons.svg#chat"/></svg>Report an issue</a>
+   <a href="#top"><svg class="icon"><use href="../assets/icons.svg#up"/></svg>Back to top</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="Search manual">
+ <form method="dialog"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><input type="search" placeholder="Search manual" aria-label="Search manual" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="Manual"><button aria-label="Close">×</button><img alt=""></dialog>
+</body>
+</html>

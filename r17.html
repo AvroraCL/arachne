@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R17 · 潮位站 · Arachne 0.1.0</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/arachne-menubar.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="assets/site.js"></script>
+</head>
+<body class="r17" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="导航" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="assets/arachne-menubar.svg" alt="">Arachne<span>使用手册</span></a>
+  <details><summary>0.1.0<svg class="icon"><use href="assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="r17.html">0.1.0</a><a href="next/r17.html">开发版</a></div>
+  </details>
+  <button class="search" aria-label="搜索手册"><svg class="icon"><use href="assets/icons.svg#search"/></svg><span>搜索手册</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="en/r17.html" aria-label="English"><svg class="icon"><use href="assets/icons.svg#globe"/></svg><span>English</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="导航"><h3>开始使用</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#book"/></svg>手册首页</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>安装与首次启动</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#layout"/></svg>工作区与导航</a><h3>工作流程</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cube"/></svg>建模与场景</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#uv"/></svg>UV 编辑</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#layers"/></svg>材质与图层</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#pen"/></svg>二维绘制</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#camera"/></svg>相机、渲染与导出</a><h3>实战教程</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#bot"/></svg>M-01 逐野号</a><a href="r17.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#box"/></svg>R17 潮位站</a><h3>参考资料</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>AI 协作与 CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#keys"/></svg>快捷键速查</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#help"/></svg>常见问题</a></nav>
+ <main>
+   <div class="notice"></div>
+   <div class="crumb"><a href="index.html">使用手册</a> <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#right"/></svg> 实战教程</div><h1>R17 · 潮位站</h1><p>把接线盒的深海绿面漆换成铜棕色。保留原来的磨损、校准字和粗糙度。下载 <a href="assets/tide-station-r17.zip">R17 工程 ZIP</a>，用「文件 → 打开工程文件」直接打开 ZIP。</p>
+
+   <input type="search" id="filter" aria-label="按操作或按键筛选" placeholder="按操作或按键筛选" hidden>
+   <article><section id="s1"><h2><a href="#s1">对照改色效果</a></h2><p>拖动分隔线比较同一机位。留意盖板上的白字、边缘露铝和侧面划痕。</p>
+<div class=compare><img src="assets/r-after.jpg" alt="铜棕"><img src="assets/r-before.jpg" alt="深海绿"><input type="range" min="0" max="100" value="50" aria-label="拖动对比面漆"><span>↔</span></div><div class=labels><span>修改前 · #205453</span><span>修改后 · #824c32</span></div>
+</section><section id="s2"><h2><a href="#s2">定位面漆层</a></h2><p>在「材质」的纹理集列表选择 <code>Housing</code>。这个材质槽里有 49 个图层条目。搜索「粉末面漆」，选择「01 · 深海绿粉末面漆」。点击眼睛确认作用范围，再恢复可见。</p>
+</section><section id="s3"><h2><a href="#s3">换色并验证</a></h2><ol>
+<li>点击面漆色块，将 <code>#205453</code> 改为 <code>#824c32</code>。想通过命令行完成同一次修改，可从原始副本开始跟随 <a href="cli.html#s2">CLI 教程</a>。</li>
+<li>用 <code>C</code> 切换到粗糙度，检查磨亮的边缘。按 <code>M</code> 恢复完整材质，旋转环境光观察反光。</li>
+<li>选择「文件 → 导出工程文件」保存一份新工程。需要像素级核验时，以相同分辨率分别导出改色前后的颜色图和粗糙度图。</li>
+</ol>
+<p><img src="assets/r17-edit-zh-CN.webp" alt="示例的 512 × 512 UV 预览对照。颜色通道变化 258,993 个像素，粗糙度变化 0 个。" /></p>
+<p>这组统计只适用于图中的两个预览，像素数包括 UV 岛外区域。粗糙度由贴图驱动，想改变反光时应回到对应贴图或蒙版。</p>
+</section></article>
+   <footer><a href="m01.html" class="left"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#left"/></svg><span><small>上一篇</small>M-01 逐野号</span></a><a href="cli.html" class="right"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#right"/></svg><span><small>下一篇</small>AI 协作与 CLI</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="assets/icons.svg#list"/></svg>本页目录</h3>
+   <div class="toc"><a href="#s1">对照改色效果</a><a href="#s2">定位面漆层</a><a href="#s3">换色并验证</a></div>
+   <a href="r17.md"><svg class="icon"><use href="assets/icons.svg#file"/></svg>阅读 Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="assets/icons.svg#chat"/></svg>反馈问题</a>
+   <a href="#top"><svg class="icon"><use href="assets/icons.svg#up"/></svg>回到顶部</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="搜索手册">
+ <form method="dialog"><svg class="icon"><use href="assets/icons.svg#search"/></svg><input type="search" placeholder="搜索手册" aria-label="搜索手册" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="使用手册"><button aria-label="关闭">×</button><img alt=""></dialog>
+</body>
+</html>

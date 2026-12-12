@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>相机、渲染与导出 · Arachne 开发版</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/arachne-menubar.svg">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body class="render" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="导航" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="../assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="../assets/arachne-menubar.svg" alt="">Arachne<span>使用手册</span></a>
+  <details><summary>开发版<svg class="icon"><use href="../assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="../render.html">0.1.0</a><a href="../next/render.html">开发版</a></div>
+  </details>
+  <button class="search" aria-label="搜索手册"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><span>搜索手册</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="../next/en/render.html" aria-label="English"><svg class="icon"><use href="../assets/icons.svg#globe"/></svg><span>English</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="../assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="导航"><h3>开始使用</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#book"/></svg>手册首页</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>安装与首次启动</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layout"/></svg>工作区与导航</a><h3>工作流程</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cube"/></svg>建模与场景</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#uv"/></svg>UV 编辑</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layers"/></svg>材质与图层</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#pen"/></svg>二维绘制</a><a href="render.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#camera"/></svg>相机、渲染与导出</a><h3>实战教程</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#bot"/></svg>M-01 逐野号</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#box"/></svg>R17 潮位站</a><h3>参考资料</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>AI 协作与 CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#keys"/></svg>快捷键速查</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#help"/></svg>常见问题</a></nav>
+ <main>
+   <div class="notice">当前为 main 开发版，包含网格删除等尚未发布的改动。下载的安装包仍为 0.1.0。</div>
+   <div class="crumb"><a href="index.html">使用手册</a> <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg> 工作流程</div><h1>相机、渲染与导出</h1><p>机位决定取景范围，灯光决定材质怎么呈现。比较两版涂装时，保留相同的相机、灯光与输出尺寸。</p>
+
+   <input type="search" id="filter" aria-label="按操作或按键筛选" placeholder="按操作或按键筛选" hidden>
+   <article><section id="s1"><h2><a href="#s1">进入相机视图</a></h2><p>在大纲搜索「摄像机」，双击机位名。取景框下方可以按名称切换机位、选择参考线，点击分辨率设置宽度和高度。打开「锁定跟随」后，移动视图也会调整相机。只想检查细节时先关闭它。</p>
+<p><img src="../assets/top.jpg" alt="M-01 俯视机位。查看检修盖丝印时，以取景框内的画面为准。" /></p>
+</section><section id="s2"><h2><a href="#s2">采样和降噪</a></h2><p>在「渲染属性」中分别设置「视口采样」和「渲染采样」。前者用于工作时观察，后者用于正式出图。在视口采样下启用降噪并设置起始采样数，例如 64。最大采样数要高于这个值，保持视角静止，观察状态栏。</p>
+<p>支持时，OIDN 会从起始采样数开始处理预览，采样仍会继续。WebGPU 不可用时，视口降噪使用普通降噪。正式出图要单独检查「AI 降噪 · OIDN」。</p>
+</section><section id="s3"><h2><a href="#s3">选择交付格式</a></h2><div class=table><table><thead><tr><th>需要交付</th><th>入口</th><th>输出</th></tr></thead><tbody>
+<tr><td>成片与合成素材</td><td>渲染 → 路径追踪出图</td><td>PNG、线性 OpenEXR</td></tr>
+<tr><td>带贴图的三维模型</td><td>文件 → 导出</td><td>GLB</td></tr>
+<tr><td>游戏材质</td><td>文件 → 导出 → 贴图输出</td><td>4K PBR 贴图 ZIP</td></tr>
+<tr><td>可继续编辑的原稿</td><td>文件 → 导出工程文件</td><td>.arcd</td></tr>
+</tbody></table></div>
+<p>贴图输出可选独立通道、Unreal ORM 或 Unity HDRP。Unreal 使用 DirectX 法线，Unity 使用 OpenGL 法线。打包贴图在 <code>presets/</code>，原始八通道在 <code>textures/</code>。交付前用目标软件检查凹凸方向。</p>
+</section></article>
+   <footer><a href="drawing.html" class="left"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#left"/></svg><span><small>上一篇</small>二维绘制</span></a><a href="m01.html" class="right"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg><span><small>下一篇</small>M-01 逐野号</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="../assets/icons.svg#list"/></svg>本页目录</h3>
+   <div class="toc"><a href="#s1">进入相机视图</a><a href="#s2">采样和降噪</a><a href="#s3">选择交付格式</a></div>
+   <a href="render.md"><svg class="icon"><use href="../assets/icons.svg#file"/></svg>阅读 Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="../assets/icons.svg#chat"/></svg>反馈问题</a>
+   <a href="#top"><svg class="icon"><use href="../assets/icons.svg#up"/></svg>回到顶部</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="搜索手册">
+ <form method="dialog"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><input type="search" placeholder="搜索手册" aria-label="搜索手册" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="使用手册"><button aria-label="关闭">×</button><img alt=""></dialog>
+</body>
+</html>

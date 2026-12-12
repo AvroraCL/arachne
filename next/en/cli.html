@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI agents and the CLI · Arachne Development</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../../assets/arachne-menubar.svg">
+<link rel="stylesheet" href="../../assets/style.css">
+<script defer src="../../assets/site.js"></script>
+</head>
+<body class="cli" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="Navigation" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="../../assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="../../assets/arachne-menubar.svg" alt="">Arachne<span>Manual</span></a>
+  <details><summary>Development<svg class="icon"><use href="../../assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="../../en/cli.html">0.1.0</a><a href="../../next/en/cli.html">Development</a></div>
+  </details>
+  <button class="search" aria-label="Search manual"><svg class="icon"><use href="../../assets/icons.svg#search"/></svg><span>Search manual</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="../../next/cli.html" aria-label="简体中文"><svg class="icon"><use href="../../assets/icons.svg#globe"/></svg><span>简体中文</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="../../assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="Navigation"><h3>Get started</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#book"/></svg>Overview</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#download"/></svg>Installation</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#layout"/></svg>Workspaces</a><h3>Workflow</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#cube"/></svg>Modeling</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#uv"/></svg>UV editing</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#layers"/></svg>Materials</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#pen"/></svg>Drawing</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#camera"/></svg>Rendering</a><h3>Tutorials</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#bot"/></svg>M-01 rover</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#box"/></svg>R17 tide station</a><h3>Reference</h3><a href="cli.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#terminal"/></svg>Agents and CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#keys"/></svg>Shortcuts</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#help"/></svg>Troubleshooting</a></nav>
+ <main>
+   <div class="notice">This manual tracks main and includes unreleased mesh deletion. Downloads still point to 0.1.0.</div>
+   <div class="crumb"><a href="index.html">Manual</a> <svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#right"/></svg> Reference</div><h1>AI agents and the CLI</h1><p>Ask an agent to read the project and state which layer and channel it may change. This example edits the R17 paint color while preserving roughness, wear and lettering.</p>
+
+   <input type="search" id="filter" aria-label="Filter actions or keys" placeholder="Filter actions or keys" hidden>
+   <article><section id="s1"><h2><a href="#s1">Install the CLI</a></h2><ul>
+<li>On Mac, move the app to Applications and run <code>sh install-cli.sh</code> from the extracted package directory.</li>
+<li>On Windows, run <code>.\Install-CLI.ps1</code> in PowerShell from the installation folder. Reopen your terminal.</li>
+</ul>
+<p>Run <code>arachne --help</code> to check the installation. Open an <a href="r17.html">R17 copy</a>, save it and find its ID under 文件 → 工程详情. Replace <code>PROJECT_ID</code> and <code>REVISION</code> below with actual values. Keep the layer name in Chinese.</p>
+</section><section id="s2"><h2><a href="#s2">Inspect before writing</a></h2><p>Read the target layer. Match <code>project</code>, <code>revision</code> and <code>slots</code> in the response. Continue only if <code>editability.color.editable</code> is true and no write blocker is present.</p>
+<pre><code class="language-sh">arachne material inspect --project PROJECT_ID --slot Housing --layer "01 · 深海绿粉末面漆" --json
+</code></pre>
+<p>Replace <code>REVISION</code> in the next command with the revision just read. The <code>--if-revision</code> flag prevents stale writes.</p>
+<pre><code class="language-sh">arachne material set --project PROJECT_ID --slot Housing --layer "01 · 深海绿粉末面漆" --color "#824c32" --if-revision REVISION --json
+</code></pre>
+</section><section id="s3"><h2><a href="#s3">Verify and undo</a></h2><p>Inspect <code>before</code>, <code>after</code> and <code>changes</code>. Repeat the query. Only <code>values.color</code> should have changed, with <code>#824c32</code> as the new color. Skip the write if the current value already matches.</p>
+<p>On <code>conflict</code>, stop, reread and inspect intervening work. A <code>driven_channel</code> is controlled by another input. To revert, check history, confirm that the latest operation belongs to this task and use the current revision to undo it.</p>
+<pre><code class="language-sh">arachne --project PROJECT_ID project history --json
+</code></pre>
+<pre><code class="language-sh">arachne --project PROJECT_ID project undo --if-revision REVISION --json
+</code></pre>
+<p>Undo and redo update the working copy. Review the result in the app before saving with <code>Ctrl / ⌘ + S</code>.</p>
+</section><section id="s4"><h2><a href="#s4">Agent resources</a></h2><p>The <a href="operations.json">operation reference</a> lists arguments, preconditions, commands, checks and failure handling. The <a href="llms.txt">plain-text index</a> links to Markdown for the selected version. See the <a href="https://github.com/AvroraCL/arachne/blob/main/docs/cli-modeling.md">modeling CLI reference</a> for more examples.</p>
+</section></article>
+   <footer><a href="r17.html" class="left"><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#left"/></svg><span><small>Previous</small>R17 tide station</span></a><a href="shortcuts.html" class="right"><svg aria-hidden="true" class="icon"><use href="../../assets/icons.svg#right"/></svg><span><small>Next</small>Shortcuts</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="../../assets/icons.svg#list"/></svg>On this page</h3>
+   <div class="toc"><a href="#s1">Install the CLI</a><a href="#s2">Inspect before writing</a><a href="#s3">Verify and undo</a><a href="#s4">Agent resources</a></div>
+   <a href="cli.md"><svg class="icon"><use href="../../assets/icons.svg#file"/></svg>View Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="../../assets/icons.svg#chat"/></svg>Report an issue</a>
+   <a href="#top"><svg class="icon"><use href="../../assets/icons.svg#up"/></svg>Back to top</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="Search manual">
+ <form method="dialog"><svg class="icon"><use href="../../assets/icons.svg#search"/></svg><input type="search" placeholder="Search manual" aria-label="Search manual" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="Manual"><button aria-label="Close">×</button><img alt=""></dialog>
+</body>
+</html>

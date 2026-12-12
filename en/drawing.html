@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2D drawing · Arachne 0.1.0</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/arachne-menubar.svg">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body class="drawing" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="Navigation" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="../assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="../assets/arachne-menubar.svg" alt="">Arachne<span>Manual</span></a>
+  <details><summary>0.1.0<svg class="icon"><use href="../assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="../en/drawing.html">0.1.0</a><a href="../next/en/drawing.html">Development</a></div>
+  </details>
+  <button class="search" aria-label="Search manual"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><span>Search manual</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="../drawing.html" aria-label="简体中文"><svg class="icon"><use href="../assets/icons.svg#globe"/></svg><span>简体中文</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="../assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="Navigation"><h3>Get started</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#book"/></svg>Overview</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>Installation</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layout"/></svg>Workspaces</a><h3>Workflow</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cube"/></svg>Modeling</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#uv"/></svg>UV editing</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layers"/></svg>Materials</a><a href="drawing.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#pen"/></svg>Drawing</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#camera"/></svg>Rendering</a><h3>Tutorials</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#bot"/></svg>M-01 rover</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#box"/></svg>R17 tide station</a><h3>Reference</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>Agents and CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#keys"/></svg>Shortcuts</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#help"/></svg>Troubleshooting</a></nav>
+ <main>
+   <div class="notice"></div>
+   <div class="crumb"><a href="index.html">Manual</a> <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg> Workflow</div><h1>2D drawing</h1><p>Build markings, shapes and gradients on separate layers. Keep the source layers editable when assigning the image to a material.</p>
+
+   <input type="search" id="filter" aria-label="Filter actions or keys" placeholder="Filter actions or keys" hidden>
+   <article><section id="s1"><h2><a href="#s1">Canvas and color space</a></h2><p>In Drawing (绘制), choose 新建图像. Each side supports 1–4096 pixels with 8-bit drawing layers. 文件 → 打开图像 accepts PNG, JPEG, WebP and single-page TIFF.</p>
+<div class=table><table><thead><tr><th>Use</th><th>Suggested space</th></tr></thead><tbody>
+<tr><td>Standard displays</td><td>sRGB</td></tr>
+<tr><td>Wide-gamut artwork</td><td>Display P3</td></tr>
+<tr><td>Linear compositing</td><td>Linear sRGB or ACEScg</td></tr>
+<tr><td>Roughness, normals and masks</td><td>Data (linear)</td></tr>
+</tbody></table></div>
+<p>数据（线性）keeps channel values unchanged, so 128 in a roughness map stays 128. Use 转换为关联副本 to preserve appearance during conversion. Changing the assigned space directly reinterprets the existing values.</p>
+</section><section id="s2"><h2><a href="#s2">Draw an identification stripe</a></h2><ol>
+<li>Press <code>U</code> for shapes and <code>Shift + U</code> to switch between rectangles and ellipses. Drag a narrow rectangle.</li>
+<li>Change width, height, radius and fill in image properties. Select the region for the transition and press <code>G</code> to drag a gradient. Hold <code>Shift</code> for 45° increments.</li>
+<li>Hide the gradient layer to verify that the shape remains. Adjust gradient endpoints or use image properties to refine the transition.</li>
+</ol>
+</section><section id="s3"><h2><a href="#s3">Assign to a material</a></h2><p>Apply the document to the desired material channel and check seams in 3D. Try an obvious color change to check the binding. For an independent experiment use 图像属性 → 复制图像. The material still references the original.</p>
+<p>The download button saves a PNG. Before web delivery, enable 画布视图 → sRGB 色域警告. Orange marks colors at risk of clipping in sRGB.</p>
+</section></article>
+   <footer><a href="materials.html" class="left"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#left"/></svg><span><small>Previous</small>Materials</span></a><a href="render.html" class="right"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg><span><small>Next</small>Rendering</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="../assets/icons.svg#list"/></svg>On this page</h3>
+   <div class="toc"><a href="#s1">Canvas and color space</a><a href="#s2">Draw an identification stripe</a><a href="#s3">Assign to a material</a></div>
+   <a href="drawing.md"><svg class="icon"><use href="../assets/icons.svg#file"/></svg>View Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="../assets/icons.svg#chat"/></svg>Report an issue</a>
+   <a href="#top"><svg class="icon"><use href="../assets/icons.svg#up"/></svg>Back to top</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="Search manual">
+ <form method="dialog"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><input type="search" placeholder="Search manual" aria-label="Search manual" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="Manual"><button aria-label="Close">×</button><img alt=""></dialog>
+</body>
+</html>

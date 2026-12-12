@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作区与导航 · Arachne 0.1.0</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/arachne-menubar.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="assets/site.js"></script>
+</head>
+<body class="workspace" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="导航" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="assets/arachne-menubar.svg" alt="">Arachne<span>使用手册</span></a>
+  <details><summary>0.1.0<svg class="icon"><use href="assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="workspace.html">0.1.0</a><a href="next/workspace.html">开发版</a></div>
+  </details>
+  <button class="search" aria-label="搜索手册"><svg class="icon"><use href="assets/icons.svg#search"/></svg><span>搜索手册</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="en/workspace.html" aria-label="English"><svg class="icon"><use href="assets/icons.svg#globe"/></svg><span>English</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="导航"><h3>开始使用</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#book"/></svg>手册首页</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>安装与首次启动</a><a href="workspace.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#layout"/></svg>工作区与导航</a><h3>工作流程</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cube"/></svg>建模与场景</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#uv"/></svg>UV 编辑</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#layers"/></svg>材质与图层</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#pen"/></svg>二维绘制</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#camera"/></svg>相机、渲染与导出</a><h3>实战教程</h3><a href="m01.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#bot"/></svg>M-01 逐野号</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#box"/></svg>R17 潮位站</a><h3>参考资料</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>AI 协作与 CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#keys"/></svg>快捷键速查</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#help"/></svg>常见问题</a></nav>
+ <main>
+   <div class="notice"></div>
+   <div class="crumb"><a href="index.html">使用手册</a> <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#right"/></svg> 开始使用</div><h1>工作区与导航</h1><p>顶部的「建模」「材质」「绘制」会切换面板布局。三个工作区共享当前工程。先点一下要操作的区域，再用快捷键。</p>
+
+   <input type="search" id="filter" aria-label="按操作或按键筛选" placeholder="按操作或按键筛选" hidden>
+   <article><section id="s1"><h2><a href="#s1">找到物体</a></h2><p>在「建模」右侧大纲搜索部件名。以 M-01 为例，输入「右前」可以查看右前腿的零件。展开集合，点击物体名，鼠标回到三维视口后按 <code>F</code> 聚焦。</p>
+<p><img src="assets/search.jpg" alt="按名称筛选右前腿部件。清空搜索即可返回完整列表。" /></p>
+<p>如果列表里看不到活动物体，点大纲底部的「定位活动物体」。检查筛选和集合显隐，避免把列表过滤误认为模型丢失。</p>
+</section><section id="s2"><h2><a href="#s2">环绕与检查</a></h2><ul>
+<li>拖动鼠标中键旋转，<code>Shift</code> 加中键平移，滚轮缩放。</li>
+<li>点击右上角坐标球的轴端进入正交方向。再次点击同一轴端可查看反面。</li>
+<li>按 <code>N</code> 开合建模侧栏。用 <code>F3</code> 搜索命令，按方向键选择，按回车执行。</li>
+</ul>
+</section><section id="s3"><h2><a href="#s3">切换编辑器</a></h2><p>点击任一区域左上角的编辑器类型按钮，将当前区域换成「UV 编辑器」或「材质节点编辑器」。要同时对照模型和 UV，可保留三维视口，在另一个区域切换。</p>
+<p>「窗口 → 工作区布局」可以导出布局。导入时先检查预览中的区域、分割方向和比例。作品要另外<a href="install.html#s4">导出工程文件</a>。</p>
+</section></article>
+   <footer><a href="install.html" class="left"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#left"/></svg><span><small>上一篇</small>安装与首次启动</span></a><a href="model.html" class="right"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#right"/></svg><span><small>下一篇</small>建模与场景</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="assets/icons.svg#list"/></svg>本页目录</h3>
+   <div class="toc"><a href="#s1">找到物体</a><a href="#s2">环绕与检查</a><a href="#s3">切换编辑器</a></div>
+   <a href="workspace.md"><svg class="icon"><use href="assets/icons.svg#file"/></svg>阅读 Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="assets/icons.svg#chat"/></svg>反馈问题</a>
+   <a href="#top"><svg class="icon"><use href="assets/icons.svg#up"/></svg>回到顶部</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="搜索手册">
+ <form method="dialog"><svg class="icon"><use href="assets/icons.svg#search"/></svg><input type="search" placeholder="搜索手册" aria-label="搜索手册" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="使用手册"><button aria-label="关闭">×</button><img alt=""></dialog>
+</body>
+</html>

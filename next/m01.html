@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M-01 · 逐野号 · Arachne 开发版</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/arachne-menubar.svg">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/site.js"></script>
+</head>
+<body class="m01" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="导航" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="../assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="../assets/arachne-menubar.svg" alt="">Arachne<span>使用手册</span></a>
+  <details><summary>开发版<svg class="icon"><use href="../assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="../m01.html">0.1.0</a><a href="../next/m01.html">开发版</a></div>
+  </details>
+  <button class="search" aria-label="搜索手册"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><span>搜索手册</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="../next/en/m01.html" aria-label="English"><svg class="icon"><use href="../assets/icons.svg#globe"/></svg><span>English</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="../assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="导航"><h3>开始使用</h3><a href="index.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#book"/></svg>手册首页</a><a href="install.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>安装与首次启动</a><a href="workspace.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layout"/></svg>工作区与导航</a><h3>工作流程</h3><a href="model.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cube"/></svg>建模与场景</a><a href="uv.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#uv"/></svg>UV 编辑</a><a href="materials.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#layers"/></svg>材质与图层</a><a href="drawing.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#pen"/></svg>二维绘制</a><a href="render.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#camera"/></svg>相机、渲染与导出</a><h3>实战教程</h3><a href="m01.html" aria-current=page><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#bot"/></svg>M-01 逐野号</a><a href="r17.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#box"/></svg>R17 潮位站</a><h3>参考资料</h3><a href="cli.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>AI 协作与 CLI</a><a href="shortcuts.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#keys"/></svg>快捷键速查</a><a href="help.html" ><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#help"/></svg>常见问题</a></nav>
+ <main>
+   <div class="notice">当前为 main 开发版，包含网格删除等尚未发布的改动。下载的安装包仍为 0.1.0。</div>
+   <div class="crumb"><a href="index.html">使用手册</a> <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg> 实战教程</div><h1>M-01 · 逐野号</h1><p>给四足科考机器人的陶瓷外壳换色，同时保留橙色护套和检修盖上的编号。下载 <a href="../assets/M-01.arcd">M-01 工程文件</a>，用「文件 → 打开工程文件」载入。</p>
+
+   <input type="search" id="filter" aria-label="按操作或按键筛选" placeholder="按操作或按键筛选" hidden>
+   <article><section id="s1"><h2><a href="#s1">认识机身</a></h2><p>工程包含 80 个部件、8 套纹理集和 6 个机位。在右侧大纲输入「右前」，展开右前腿集合，点击腿部零件。按 <code>F</code> 聚焦后旋转观察护套和关节。</p>
+<div class=tour><button data-frame="../assets/search.jpg" aria-pressed="true">1 · 搜索右前腿</button><button data-frame="../assets/cameras.jpg" aria-pressed="false">2 · 查找机位</button><button data-frame="../assets/top.jpg" aria-pressed="false">3 · 检查丝印</button><button data-frame="../assets/material.jpg" aria-pressed="false">4 · 切换材质</button></div><img class="demo" src="../assets/search.jpg" alt="搜索右前腿">
+</section><section id="s2"><h2><a href="#s2">只改陶瓷外壳</a></h2><ol>
+<li>进入「材质」，选中 <code>Porcelain</code>。在图层搜索中输入「陶瓷面漆」。</li>
+<li>找到「暖白 · 陶瓷面漆」，用色块试一个冷灰蓝色。清空搜索，依次开关编号、橙色斜纹和划痕。</li>
+<li>检查橙色护套是否保持原色。护套属于 <code>Signal</code>，发光环属于 <code>Photon</code>。若改到了其他部件，先撤销，再核对纹理集。</li>
+</ol>
+</section><section id="s3"><h2><a href="#s3">对比三组机位</a></h2><p>返回「建模」，清空大纲搜索，再输入「摄像机」。双击「俯视 · 检修盖丝印」核对编号。切换「黄昏 · 双目巡航」观察发光，最后切回「逐野 · 三分之四正面」。</p>
+<blockquote>
+<p>这个工程保存了机位对应的灯光。换机位后看到明暗变化时，先回到原机位再判断面漆颜色。</p>
+</blockquote>
+</section><section id="s4"><h2><a href="#s4">保存结果</a></h2><p>用「渲染 → 路径追踪出图」输出 PNG。再从「文件」导出新的 .arcd，重新打开它，确认面漆仍可编辑、丝印可以单独关闭。</p>
+</section></article>
+   <footer><a href="render.html" class="left"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#left"/></svg><span><small>上一篇</small>相机、渲染与导出</span></a><a href="r17.html" class="right"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#right"/></svg><span><small>下一篇</small>R17 潮位站</span></a></footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="../assets/icons.svg#list"/></svg>本页目录</h3>
+   <div class="toc"><a href="#s1">认识机身</a><a href="#s2">只改陶瓷外壳</a><a href="#s3">对比三组机位</a><a href="#s4">保存结果</a></div>
+   <a href="m01.md"><svg class="icon"><use href="../assets/icons.svg#file"/></svg>阅读 Markdown</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="../assets/icons.svg#chat"/></svg>反馈问题</a>
+   <a href="#top"><svg class="icon"><use href="../assets/icons.svg#up"/></svg>回到顶部</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="搜索手册">
+ <form method="dialog"><svg class="icon"><use href="../assets/icons.svg#search"/></svg><input type="search" placeholder="搜索手册" aria-label="搜索手册" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="使用手册"><button aria-label="关闭">×</button><img alt=""></dialog>
+</body>
+</html>
