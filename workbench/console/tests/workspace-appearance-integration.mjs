@@ -273,6 +273,14 @@ async function verify(){
   async function contextPreview(target,size,workspace){
     await target.click({button:'right'});
     const menu=page.getByRole('menu').filter({visible:true}),rows=menu.locator('[role=menuitem]:enabled');
+    if(workspace==='modeling'){
+      // Releasing the same right click must keep the menu open. A new
+      // pointer press outside the menu should still dismiss it.
+      await menu.waitFor({state:'visible'});
+      await page.mouse.click(1,1);
+      await menu.waitFor({state:'hidden'});
+      await target.click({button:'right'});
+    }
     await rows.nth(1).hover();
     assert.ok(await hasFocus(rows.nth(1)),workspace+' hover moves the keyboard cursor');
     const colors=row=>row.evaluate(item=>{

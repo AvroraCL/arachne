@@ -114,11 +114,29 @@ export function followMenuPointer(menu){
     if(row&&row!==document.activeElement)row.focus({preventScroll:true});
   });
 }
+// Some platforms fire contextmenu before the secondary button is released.
+// Opening an auto popover during that press lets the same pointerup dismiss it.
+export function contextPopover(menu){
+  let pending;
+  function cancel(){pending?.abort();pending=null;}
+  function close(){cancel();if(menu.matches(':popover-open'))menu.hidePopover();}
+  function show(event,position){
+    cancel();
+    const open=()=>{cancel();if(menu.isConnected){menu.showPopover();position();}};
+    if(event.type!=='contextmenu'||!(event.buttons&2)){open();return;}
+    pending=new AbortController();
+    const options={capture:true,signal:pending.signal};
+    window.addEventListener('pointerup',up=>{if(up.button===2)open();},options);
+    for(const name of ['pointercancel','pointerdown','keydown'])window.addEventListener(name,cancel,options);
+    window.addEventListener('blur',cancel,{signal:pending.signal});
+  }
+  return {show,close};
+}
 export function createContextActions(label,onError,menuClass,parent){
   const menu=document.createElement('div');menu.className='scene-context-menu';if(menuClass)menu.classList.add(menuClass);menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label',label);(parent?.menu||document.body).append(menu);
   menu.tabIndex=-1;followMenuPointer(menu);
   const isOpen=()=>menu.matches(':popover-open');
-  const close=()=>{if(isOpen())menu.hidePopover();};
+  const {show,close}=contextPopover(menu);
   const closeTree=parent?.closeTree||close;
   let child=null,branch=null,filter=null;
   function closeChild(){
@@ -193,8 +211,11 @@ export function createContextActions(label,onError,menuClass,parent){
       const x=rect?(rect.right+width<=innerWidth?rect.right:rect.left-width):event.clientX;
       menu.style.left=fitMenuAxis(x,innerWidth,width)+'px';menu.style.top=fitMenuAxis(rect?rect.top-4:event.clientY,innerHeight,height)+'px';
     }
-    rows(actions);menu.showPopover();position();
-    if(!parent)(focusSearch?filter:menu.querySelector('button:enabled')||filter)?.focus();
+    rows(actions);
+    show(event,()=>{
+      position();
+      if(!parent)(focusSearch?filter:menu.querySelector('button:enabled')||filter)?.focus();
+    });
   },isOpen,focusFirst(){(menu.querySelector(':scope > button:enabled')||filter||menu).focus();},close,dispose(){closeChild();close();menu.remove();}};
 }
 export function libraryBrowseControls(ctx,...controls){

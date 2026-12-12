@@ -1,4 +1,4 @@
-import {areaIcons,followMenuPointer} from './area-chrome.mjs';
+import {areaIcons,contextPopover,followMenuPointer} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {renamedObjects} from './scene-object-names.mjs';
 import {shadingMenu} from './object-shading.mjs';
@@ -11,7 +11,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
   const menu=el('div','scene-context-menu');menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label','物体操作');host.append(menu);
   followMenuPointer(menu);
   let snapshot=null;
-  const close=()=>{if(menu.matches(':popover-open'))menu.hidePopover();};
+  const {show,close}=contextPopover(menu);
   function current(requireIds=true){
     const scene=project.scene;
     if(project.document?.id!==snapshot?.projectId||scene?.binding!==snapshot.binding||scene.dragging||(requireIds&&snapshot.ids.some(id=>!scene.sceneItems.some(item=>item.id===id))))
@@ -70,6 +70,10 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
   }
 
   function open(event,target=null,outlineIds=null){
+    const present=()=>show(event,()=>{
+      position(event.clientX,event.clientY);
+      menu.querySelector('button:enabled')?.focus();
+    });
     event.preventDefault();event.stopPropagation();close();const scene=project.scene;if(!scene||scene.dragging)return;
     const origin={id:project.document.id,revision:project.document.revision};
 
@@ -115,7 +119,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       item('加入渲染','renderCamera',()=>changeRendered(memberIds,true,origin),flags.canInclude,'',{requireIds:false});
       menu.append(el('hr'));
       item('删除集合','trash',()=>project.commands([{op:'sceneCollections',action:'remove',id:col.id}],origin),true,'',{requireIds:false});
-      menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
+      present();
       return;
     }
 
@@ -132,7 +136,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       },true,'',{requireIds:false});
       menu.append(el('hr'));
       item('移除摄像机','trash',()=>project.commands([{op:'renderCamera',camera:null}],origin),true,'',{requireIds:false});
-      menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
+      present();
       return;
     }
 
@@ -155,7 +159,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       }),true,'F2',{keepOpen:true});
       menu.append(el('hr'));
       item('删除机位','trash',()=>project.commands([{op:'renderBookmark',action:'remove',id:entry.id}],origin),true,'',{requireIds:false});
-      menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
+      present();
       return;
     }
 
@@ -175,7 +179,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       }),true,'F2',{keepOpen:true});
       menu.append(el('hr'));
       item('删除灯光','trash',()=>patchLights(lighting.lights.filter(l=>l.id!==light.id)),true,'',{requireIds:false});
-      menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
+      present();
       return;
     }
 
@@ -211,7 +215,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
       menu.append(el('hr'));
       item('显示全部物体','eye',()=>current(false).showAll(),scene.hasHidden,'',{requireIds:false});
     }
-    menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
+    present();
   }
   menu.addEventListener('keydown',event=>{
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}
