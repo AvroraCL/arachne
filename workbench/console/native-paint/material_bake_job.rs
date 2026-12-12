@@ -16,7 +16,7 @@ use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_coverage, finish_normals, Samples};
 use crate::fill_tile::{AxisSamples, ProjectedTile, ProjectionSettings};
 use crate::mask_replay::MaskPixels;
-use crate::material_atlas::{FixedTop, MaterialAtlas};
+use crate::material_atlas::{AtlasDetail, FixedTop, MaterialAtlas};
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
 use crate::material_eval::BakeGraph;
@@ -190,6 +190,7 @@ struct Layer {
 
 enum MaskStrokes {
     Authored(Vec<MaskStroke>),
+    Rectangle(mask_strokes::Rectangle),
     Sampled(MaskPixels),
 }
 
@@ -218,6 +219,7 @@ struct TileCoordinates<'a> {
     texels: &'a [i64],
     surface: Option<&'a ProjectionScene>,
     start: usize,
+    mask_coordinates: RefCell<mask_strokes::TileCoordinates>,
     anchors: RefCell<HashMap<String, PaintAnchors>>,
 }
 
@@ -236,7 +238,7 @@ struct AtlasKey {
     bundle: PathBuf,
     material: String,
     step: usize,
-    top: bool,
+    detail: AtlasDetail,
 }
 
 struct PreviewResources {
@@ -254,15 +256,15 @@ impl PreviewResources {
         }
     }
 
-    fn atlas(&mut self, source: &Source, step: usize, top: bool) -> Result<Arc<MaterialAtlas>> {
+    fn atlas(&mut self, source: &Source, step: usize, detail: AtlasDetail) -> Result<Arc<MaterialAtlas>> {
         let key = AtlasKey { cache: source.cache_run.clone(), bundle: source.bundle.clone(),
-            material: source.material.clone(), step, top };
+            material: source.material.clone(), step, detail };
         if let Some(atlas) = self.atlases.shift_remove(&key) {
             self.atlases.insert(key, Arc::clone(&atlas));
             return Ok(atlas);
         }
         let atlas = Arc::new(MaterialAtlas::bake_surface(
-            key.cache.clone(), key.bundle.clone(), key.material.clone(), step, top,
+            key.cache.clone(), key.bundle.clone(), key.material.clone(), step, detail,
         )?);
         if self.atlases.len() == 2 {
             self.atlases.shift_remove_index(0);
@@ -460,9 +462,16 @@ impl Layer {
         uv: MaterialUv<'_>,
     ) -> Result<MaskCoverage> {
         let base = self.mask_plan.base();
+        if let Some(MaskStrokes::Rectangle(rect)) = &self.mask_strokes {
+            let scene = tile.surface.expect("stroke masks have a registered atlas");
+            let allowed = &scene.atlas.allowed[tile.start..tile.start + tile.ids.len()];
+            let mut cache = tile.mask_coordinates.borrow_mut();
+            let xy = cache.coordinates(tile.side, tile.start, allowed, &self.layout.strokes);
+            return Ok(MaskCoverage::Narrow(rect.coverage(xy, ids, base)));
+        }
         let active = self.has_mask_operations();
         let mut coverage = if let Some(mask) = &self.mask {
-            let mapped = self.layout.mask.as_ref().map(|(_,map)| {
+            let mapped = self.layout.mask.as_ref().map(|map| {
                 ids.iter().map(|&i|map.uv(tile.start+i as usize).unwrap_or([0.;2])).collect::<Vec<_>>()
             });
             let uv = mapped.as_deref().map(MaterialUv::Wide).unwrap_or(uv);
@@ -482,6 +491,7 @@ impl Layer {
                 .expect("mask operations have a registered atlas");
             let strokes = self.mask_strokes.as_ref().map(|strokes| match strokes {
                 MaskStrokes::Sampled(pixels) => pixels.samples(),
+                MaskStrokes::Rectangle(_) => unreachable!("rectangle masks are evaluated above"),
                 MaskStrokes::Authored(_) => unreachable!("stroke masks are sampled before baking"),
             });
             let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
@@ -593,7 +603,7 @@ impl Layer {
                 }
                 let output = &mut graph_work[..samples.rows.len()];
                 graph.evaluate(&paint, &graph_texels, tile.side, Some(&samples.uv),
-                    Some(&scene.atlas.positions), output)?;
+                    scene.atlas.positions(), output)?;
                 (Some(&*output), Vec::new())
             } else {
                 (
@@ -674,7 +684,7 @@ impl Layer {
                 tile.texels,
                 tile.side,
                 mapped.as_deref(),
-                tile.surface.map(|scene| &scene.atlas.positions),
+                tile.surface.and_then(|scene| scene.atlas.positions()),
                 graph_work,
             )?;
             for fill in &self.channels {
@@ -866,7 +876,7 @@ impl Stack {
         &mut self,
         source: Source,
         step: usize,
-        scope: bool,
+        export_top_mask: bool,
         surface_sources: &HashMap<String, SurfaceSource>,
         current_binding: &str,
         mut preview: Option<&mut PreviewResources>,
@@ -890,6 +900,8 @@ impl Stack {
                     .as_ref()
                     .is_some_and(|paint| paint.needs_mesh(current_binding))
         });
+        let spatial_data = self.graph_needs_positions()
+            || self.layers.iter().flatten().any(|layer| layer.mask_plan.active());
         let mut by_binding: HashMap<Option<String>, Vec<&mut Decal>> = HashMap::new();
         for decal in self
             .layers
@@ -907,7 +919,14 @@ impl Stack {
             || current_spatial
             || triplanar_normals.is_some()
             || current.iter().any(|decal| decal.requires_mesh());
-        let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
+        let needs_top = export_top_mask || current.iter().any(|decal| decal.requires_top());
+        let detail = if needs_top {
+            AtlasDetail::Top
+        } else if needs_mesh || spatial_data {
+            AtlasDetail::Surface
+        } else {
+            AtlasDetail::Coverage
+        };
         let primary_mesh = if needs_mesh {
             Some(if let Some(resources) = preview.as_deref_mut() {
                 resources.mesh(&source)?
@@ -923,10 +942,10 @@ impl Stack {
             step,
         );
         let atlas = if let Some(resources) = preview {
-            resources.atlas(&source, step, needs_top)?
+            resources.atlas(&source, step, detail)?
         } else {
             Arc::new(MaterialAtlas::bake_surface(
-                source.cache_run, source.bundle, source.material, step, needs_top,
+                source.cache_run, source.bundle, source.material, step, detail,
             )?)
         };
         for decal in current {
@@ -957,7 +976,7 @@ impl Stack {
                 reference.bundle.clone(),
                 reference.material.clone(),
                 step,
-                top,
+                if top { AtlasDetail::Top } else { AtlasDetail::Surface },
             )?;
             for decal in decals {
                 decal.prepare(&bound, mesh.as_ref())?;
@@ -972,12 +991,22 @@ impl Stack {
                 decal.transfer(map,&atlas.allowed);
             }
             if let Some(MaskStrokes::Authored(strokes)) = layer.mask_strokes.take() {
-                layer.mask_strokes = Some(MaskStrokes::Sampled(mask_strokes::replay(
-                    strokes,
-                    &atlas,
-                    &mut surfaces,
-                    &layer.layout.strokes,
-                )?));
+                let rectangle = if layer.mask.is_none() && !layer.mask_plan.active() {
+                    mask_strokes::Rectangle::single(&strokes, atlas.side)?
+                } else {
+                    None
+                };
+                layer.mask_strokes = Some(if let Some(rectangle) = rectangle {
+                    layer.layout.strokes.retain(|(count, _)| *count == 1);
+                    MaskStrokes::Rectangle(rectangle)
+                } else {
+                    MaskStrokes::Sampled(mask_strokes::replay(
+                        strokes, &atlas, &mut surfaces, &layer.layout.strokes,
+                    )?)
+                });
+            }
+            if !matches!(layer.mask_strokes, Some(MaskStrokes::Rectangle(_))) {
+                layer.layout.strokes.clear();
             }
             if let Some(paint) = layer.paint.take() {
                 let mut channels = [0.0; 8];
@@ -987,6 +1016,7 @@ impl Stack {
                 layer.paint =
                     Some(paint.prepare(&atlas, &mut surfaces, &channels, &catalog["channels"], &layer.layout.paint)?);
             }
+            layer.layout.paint.clear();
         }
         drop(surfaces);
         let mask_angles = if creases {
@@ -1100,7 +1130,7 @@ impl Stack {
                 cache.bake_image(file.clone(), channels)?
             }))
         };
-        let mut layouts=uv_transfer::bindings(paint.uv_transfers,side)?;
+        let mut transfers = HashMap::new();
         for (index, (mut entry, plan)) in paint.layers.into_iter().zip(planned).enumerate() {
             if plan.action == SKIP {
                 layers.push(None);
@@ -1253,15 +1283,22 @@ impl Stack {
                     .any(|fill| layer_graph.is_some() || fill.has_map()))
             .then(|| serde_json::from_value(entry["fillProjection"].clone()))
             .transpose()?;
-            let mut layout=layouts.remove(entry["id"].as_str().unwrap_or("")).unwrap_or_default();
-            layout.mask=layout.mask.filter(|(id,_)|entry["mask"].as_str()==Some(id.as_str()));
-            // Planar decals sample their mask in decal-local coordinates.
-            if entry["kind"] == "decal" && entry["projector"].is_null() {
-                layout.mask = None;
+            let id = entry["id"].as_str().ok_or("图层编号无效")?.to_owned();
+            if !paint.uv_transfers.is_empty() {
+                // Planar decals sample their mask in decal-local coordinates.
+                let planar = entry["kind"] == "decal" && entry["projector"].is_null();
+                transfers.insert(id.clone(), uv_transfer::Usage {
+                    image: decal.is_some() || layer_graph.is_some() || channels.iter().any(Fill::has_map),
+                    mask: if mask.is_some() && !planar {
+                        entry["mask"].as_str().map(str::to_owned)
+                    } else { None },
+                    strokes: mask_strokes.is_some(),
+                    paint: paint_layer.is_some(),
+                });
             }
             layers.push(Some(Layer {
-                layout,
-                id: entry["id"].as_str().ok_or("图层编号无效")?.to_owned(),
+                layout: uv_transfer::Binding::default(),
+                id,
                 anchor_channels: plan.anchors,
                 input_only,
                 inspection,
@@ -1277,6 +1314,12 @@ impl Stack {
                 decal,
                 channels,
             }));
+        }
+        if !paint.uv_transfers.is_empty() {
+            let mut layouts = uv_transfer::bindings(paint.uv_transfers, side, transfers)?;
+            for layer in layers.iter_mut().flatten() {
+                layer.layout = layouts.remove(&layer.id).unwrap_or_default();
+            }
         }
         Ok(Self {
             layers,
@@ -1365,6 +1408,7 @@ impl Stack {
                     texels: &[],
                     surface: None,
                     start: 0,
+                    mask_coordinates: RefCell::default(),
                     anchors: RefCell::default(),
                 },
                 &mut linear,
@@ -1435,6 +1479,7 @@ impl Stack {
                         texels: &texels,
                         surface,
                         start,
+                        mask_coordinates: RefCell::default(),
                         anchors: RefCell::default(),
                     },
                     result,
@@ -1445,7 +1490,7 @@ impl Stack {
                     if let Some(source) = graph_band.as_deref_mut() {
                         pack_bake_pixels(result, &mut source[local_start..local_start + out.len()], false);
                     }
-                    graph.evaluate(result, &texels, side, None, surface.map(|scene| &scene.atlas.positions), graph_work)?;
+                    graph.evaluate(result, &texels, side, None, surface.and_then(|scene| scene.atlas.positions()), graph_work)?;
                     pack_material_pixels(graph_work, out, true);
                 } else {
                     pack_material_pixels(result, out, true);
@@ -1568,7 +1613,7 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
         let scene = stack.load_scene(
             source,
             step,
-            surface_scope,
+            !surface_scope,
             &surface_sources,
             current_binding,
             None,
@@ -1638,9 +1683,6 @@ impl MaterialPreview {
             return Err("实时贴图分辨率无效".into());
         }
         let step = crate::glb_surface_cache::ATLAS / live_resolution;
-        let geometry_layers = paint.layers.iter().any(|layer| {
-            layer["space"] == "uv" || !layer["projector"].is_null() || layer["kind"] == "paint"
-        });
         let inspecting = inspect_mask.is_some();
         let transferred=!paint.uv_transfers.is_empty();
         let current = model_fingerprint.as_deref().unwrap_or("original");
@@ -1650,9 +1692,9 @@ impl MaterialPreview {
             resources.as_deref_mut(),
         )?;
         let surface_texture = transferred || stack.projection_normals().is_some() || stack.graph_needs_positions();
-        let eligible_surface = uv_guide || surface_texture || geometry_layers
-            || stack.layers.iter().flatten().any(|layer| layer.mask_plan.generated());
-        let scene = stack.load_scene(source, step, eligible_surface, &surface_sources, current, resources)?;
+        // Preview consumes the paintable atlas, never the export-only top mask.
+        // Decals that actually project from above still request it in load_scene.
+        let scene = stack.load_scene(source, step, false, &surface_sources, current, resources)?;
         let gutter = if surface_texture && !inspecting { 32 / step } else { 0 };
         match live_format.as_str() {
             "legacy" => stack.write_preview::<6>(&scene, gutter, uv_guide, output),

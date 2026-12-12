@@ -511,6 +511,11 @@ fn write_channel<const C: usize, const WIDE: bool>(
     let has_alpha = !channel.alpha.samples.is_null();
     let anchor_color = C == 3 && channel.column == 0 && layer.strokes;
     for (i, (&id, &coverage)) in ids.iter().zip(weights).enumerate() {
+        // Empty fill texels leave the backdrop untouched. Stroke layers can
+        // still write anchor data at zero coverage, so keep their full path.
+        if !layer.strokes && coverage == 0.0 {
+            continue;
+        }
         let row = row_start + i;
         let id = id as usize;
         let alpha = if has_alpha {

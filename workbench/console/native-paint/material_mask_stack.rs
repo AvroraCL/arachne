@@ -176,7 +176,12 @@ impl MaskPlan {
         start: usize,
         output: &mut [T],
     ) -> bool {
-        let (points, wide_points) = atlas.positions.view();
+        if !self.active() {
+            if let Some(strokes) = strokes { replay(strokes, ids, output); }
+            return true;
+        }
+        let Ok(surface) = atlas.geometry() else { return false };
+        let (points, wide_points) = surface.positions.view();
         let (owners, wide_owners) = atlas.owner.view();
         let triangles = mesh.map_or(&[][..], |mesh| mesh.target.as_slice());
         let normals = mesh.map_or(&[][..], |mesh| mesh.normals.as_slice());

@@ -25,7 +25,7 @@ struct Boundary {
 #[derive(Default)]
 pub(super) struct Binding {
     pub image: Option<Arc<Lookup>>,
-    pub mask: Option<(String, Arc<Lookup>)>,
+    pub mask: Option<Arc<Lookup>>,
     pub strokes: Vec<(usize, Arc<Lookup>)>,
     pub paint: Vec<(usize, Arc<Lookup>)>,
 }
@@ -102,10 +102,14 @@ impl Lookup {
         (u != EMPTY).then(|| [u as f64 / SCALE, v as f64 / SCALE])
     }
     pub(super) fn source(&self, id: usize) -> Option<usize> {
-        self.uv(id).map(|[u, v]| {
-            let at = |v: f64| ((v * self.side as f64) as usize).min(self.side - 1);
-            at(1. - v) * self.side + at(u)
-        })
+        let [u, v] = self.cells[id];
+        if u == EMPTY {
+            return None;
+        }
+        // Maps store normalized coordinates on a 0..=65534 grid. Integer
+        // division preserves floor at texel boundaries, including flipped V.
+        let at = |q: u16| (q as usize * self.side / (EMPTY - 1) as usize).min(self.side - 1);
+        Some(at(EMPTY - 1 - v) * self.side + at(u))
     }
     // Transfer already-composited sparse ink once at its edit boundary. Later
     // strokes and erasers work normally against the new layout.
@@ -131,64 +135,130 @@ impl Lookup {
         (dest, rows)
     }
 }
+pub(super) struct Usage {
+    pub image: bool,
+    pub mask: Option<String>,
+    pub strokes: bool,
+    pub paint: bool,
+}
+
+// Keep the earliest applicable image boundary, but leave every stroke boundary
+// in order. A replacement mask must not inherit the mapping of a different asset.
+fn select(changes: &mut [LayoutChange], mut uses: HashMap<String, Usage>) {
+    let mut latest = HashMap::new();
+    for change in changes.iter() {
+        for boundary in &change.layers {
+            if let Some(mask) = &boundary.mask {
+                latest.insert(&boundary.id, mask);
+            }
+        }
+    }
+    for (id, usage) in &mut uses {
+        if latest.get(id).copied() != usage.mask.as_ref() {
+            usage.mask = None;
+        }
+    }
+    for change in changes {
+        change.layers.retain_mut(|boundary| {
+            let Some(usage) = uses.get_mut(&boundary.id) else {
+                return false;
+            };
+            if !boundary.mask_only {
+                boundary.mask_only = !std::mem::take(&mut usage.image);
+            }
+            if boundary.mask.is_some() && boundary.mask == usage.mask {
+                usage.mask = None;
+            } else {
+                boundary.mask = None;
+            }
+            if !usage.strokes {
+                boundary.strokes = 0;
+            }
+            if !usage.paint {
+                boundary.paint = 0;
+            }
+            !boundary.mask_only
+                || boundary.mask.is_some()
+                || boundary.strokes > 0
+                || boundary.paint > 0
+        });
+    }
+}
+
 pub(super) fn bindings(
-    changes: Vec<LayoutChange>,
+    mut changes: Vec<LayoutChange>,
     side: usize,
+    uses: HashMap<String, Usage>,
 ) -> Result<HashMap<String, Binding>> {
+    select(&mut changes, uses);
     let mut result = HashMap::<String, Binding>::new();
     let mut resolved: Option<Arc<Lookup>> = None;
     let mut destination: Option<Vec<Point>> = None;
     let mut previous = None;
-    // Compose backwards, retaining continuous coordinates for the original
-    // image even if a later packing operation rotates the island again.
+    // A discontinuous history needs its intermediate projections for composition.
+    let linked = changes.windows(2).all(|pair| pair[0].to == pair[1].from);
     for change in changes.into_iter().rev() {
         let old = decode(&change.from)?;
         let new = decode(&change.to)?;
-        let map = Arc::new(Lookup::new(&old, &new, side)?);
+        if old.len() != new.len() {
+            return Err("UV 对应表面数不匹配".into());
+        }
+        let need_image = !linked
+            || change
+                .layers
+                .iter()
+                .any(|b| !b.mask_only || b.mask.is_some());
+        let need_map = !linked
+            || change.layers.iter().any(|b| b.strokes > 0 || b.paint > 0)
+            || (need_image && previous.is_none());
+        let map = need_map
+            .then(|| Lookup::new(&old, &new, side).map(Arc::new))
+            .transpose()?;
         let direct = destination
             .as_deref()
             .filter(|_| previous.as_ref() == Some(&change.to));
-        let image = if let Some(corners) = direct {
-            // Consecutive layouts have the same corner order. Go directly
-            // to the final triangles without rounding intermediate texels.
-            Arc::new(Lookup::new(&old, corners, side)?)
-        } else if let Some(next) = resolved {
-            destination = None;
-            let mut combined = Vec::with_capacity(side * side);
-            for i in 0..side * side {
-                combined.push(next.source(i).map_or([EMPTY; 2], |j| map.cells[j]));
-            }
-            Arc::new(Lookup {
-                cells: combined,
-                side,
-            })
-        } else {
+        let image = if previous.is_none() {
             destination = Some(new);
-            Arc::clone(&map)
+            map.clone()
+        } else if !need_image {
+            None
+        } else if let Some(corners) = direct {
+            // Jump to the final triangles without rounding intermediate texels.
+            Some(Arc::new(Lookup::new(&old, corners, side)?))
+        } else {
+            destination = None;
+            let next = resolved
+                .as_ref()
+                .expect("disconnected layouts retain every projection");
+            let map = map
+                .as_ref()
+                .expect("disconnected layouts retain every step");
+            let cells = (0..side * side)
+                .map(|i| next.source(i).map_or([EMPTY; 2], |j| map.cells[j]))
+                .collect();
+            Some(Arc::new(Lookup { cells, side }))
         };
         previous = Some(change.from);
         for boundary in change.layers {
             let layer = result.entry(boundary.id).or_default();
             if !boundary.mask_only {
-                layer.image = Some(Arc::clone(&image));
+                layer.image = image.clone();
             }
-            if let Some(id) = boundary.mask {
-                if layer
-                    .mask
-                    .as_ref()
-                    .is_none_or(|(current, _)| *current == id)
-                {
-                    layer.mask = Some((id, Arc::clone(&image)));
-                }
+            if boundary.mask.is_some() {
+                layer.mask = image.clone();
             }
             if boundary.strokes > 0 {
-                layer.strokes.push((boundary.strokes, Arc::clone(&map)));
+                layer
+                    .strokes
+                    .push((boundary.strokes, map.clone().expect("stroke mapping")));
             }
             if boundary.paint > 0 {
-                layer.paint.push((boundary.paint, Arc::clone(&map)));
+                layer
+                    .paint
+                    .push((boundary.paint, map.clone().expect("paint mapping")));
             }
         }
-        resolved = Some(image);
+        resolved = if linked { None } else { image };
     }
     for item in result.values_mut() {
         item.strokes.reverse();
@@ -199,7 +269,100 @@ pub(super) fn bindings(
 
 #[cfg(test)]
 mod tests {
+    use super::super::mask_strokes::{MaskStroke, Rectangle, TileCoordinates};
     use super::*;
+    use crate::mask_replay::MaskHistory;
+    use serde_json::json;
+
+    #[test]
+    fn nearest_texel_matches_continuous_uv_at_all_supported_resolutions() {
+        let cells: Vec<_> = (0..EMPTY).map(|q| [q, q]).collect();
+        for side in [256, 512, 4096] {
+            let lookup = Lookup {
+                cells: cells.clone(),
+                side,
+            };
+            let at = |t: f64| ((t * side as f64) as usize).min(side - 1);
+            for id in 0..cells.len() {
+                let [u, v] = lookup.uv(id).unwrap();
+                assert_eq!(lookup.source(id), Some(at(1. - v) * side + at(u)));
+            }
+        }
+    }
+
+    #[test]
+    fn rectangle_tile_reuses_only_identical_histories_and_masks_invalid_destinations() {
+        let stroke = json!({"uv":true,"rect":[0.,0.,0.5,1.],"value":0.75,"opacity":0.5});
+        let strokes: Vec<MaskStroke> = serde_json::from_value(json!([stroke])).unwrap();
+        let rect = Rectangle::single(&strokes, 4).unwrap().unwrap();
+        let tri = [[0., 1.], [1., 1.], [0., 0.]];
+        let flip = tri.map(|[u, v]| [1. - u, v]);
+        let map = Arc::new(Lookup::new(&flip, &tri, 4).unwrap());
+        let mut cache = TileCoordinates::default();
+        let allowed = [1, 0, 1, 1];
+        let layers = [(1, map.clone())];
+        let rows = [0, 1, 2, 3];
+        for changes in [&layers[..], &layers, &[], &layers] {
+            let xy = cache.coordinates(4, 4, &allowed, changes);
+            let expected = if changes.is_empty() {
+                [0.5, 0.25, 0.25, 0.25]
+            } else {
+                [0.25, 0.25, 0.5, 0.25]
+            };
+            assert_eq!(rect.coverage(xy, &rows, 0.25), expected);
+        }
+        let mut feathered = stroke;
+        feathered["feather"] = json!(2);
+        assert!(
+            Rectangle::single(&[serde_json::from_value(feathered).unwrap()], 4)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn sparse_transfer_can_resume_paint_without_losing_opacity() {
+        let mut history = MaskHistory::new(16);
+        history.append(vec![1, 3], vec![0.0, 0.5], 0.75);
+        let moved = history
+            .finish()
+            .unwrap()
+            .transfer(|_| (vec![4, 5, 7], vec![1, 0, 1]));
+        assert_eq!(moved.samples().ids, [4, 7]);
+        let mut history = MaskHistory::resume(16, moved);
+        history.append(vec![4], vec![0.5], 0.0);
+        let pixels = history.finish().unwrap();
+        let mask = pixels.samples();
+        assert_eq!(mask.ids, [4, 7]);
+        assert_eq!(mask.alpha, [0.75, 0.5]);
+        assert_eq!(mask.value, [0.1875, 0.375]);
+    }
+
+    #[test]
+    fn layers_share_only_their_active_image_and_mask_sources() {
+        let mut changes: Vec<LayoutChange> = serde_json::from_value(json!([
+            {"from":"a","to":"b","layers":[
+                {"id":"x","mask":"old","paint":1,"strokes":1},
+                {"id":"hidden","paint":2,"strokes":3}]},
+            {"from":"b","to":"c","layers":[
+                {"id":"x","mask":"new","paint":3,"strokes":2}]}
+        ]))
+        .unwrap();
+        let usage = Usage {
+            image: true,
+            mask: Some("new".into()),
+            strokes: true,
+            paint: false,
+        };
+        select(&mut changes, HashMap::from([("x".into(), usage)]));
+        assert_eq!(changes[0].layers.len(), 1);
+        let first = &changes[0].layers[0];
+        let last = &changes[1].layers[0];
+        assert!(!first.mask_only && first.mask.is_none());
+        assert!(last.mask_only && last.mask.as_deref() == Some("new"));
+        assert_eq!([first.paint, last.paint], [0, 0]);
+        assert_eq!([first.strokes, last.strokes], [1, 2]);
+    }
 
     #[test]
     fn mirrored_island_keeps_v_orientation_and_clips_sparse_paint() {

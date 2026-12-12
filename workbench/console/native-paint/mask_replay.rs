@@ -244,17 +244,37 @@ impl MaskHistory {
         Some(MaskPixels { ids, coverage })
     }
 
-    pub(crate) fn transfer(self, lookup: impl FnOnce(&[i32])->(Vec<i32>,Vec<usize>)) -> Option<Self> {
-        let size=self.atlas;
-        let samples=self.finish()?;
-        let (ids,rows)=lookup(&samples.ids);
-        let mut history=Self::new(size);
-        let pixels=history.dense();
-        for (id,row) in ids.into_iter().zip(rows) {
-            pixels.alpha[id as usize]=samples.coverage.alpha[row];
-            pixels.value[id as usize]=samples.coverage.value[row];
+    // Expand into the writable atlas only when another stroke actually follows.
+    pub(crate) fn resume(atlas: usize, samples: MaskPixels) -> Self {
+        let mut history = Self::new(atlas);
+        let pixels = history.dense();
+        for (row, id) in samples.ids.into_iter().enumerate() {
+            pixels.alpha[id as usize] = samples.coverage.alpha[row];
+            pixels.value[id as usize] = samples.coverage.value[row];
         }
-        Some(history)
+        history
+    }
+}
+
+impl MaskPixels {
+    pub(crate) fn transfer(
+        self,
+        lookup: impl FnOnce(&[i32]) -> (Vec<i32>, Vec<usize>),
+    ) -> Self {
+        let (mut ids, rows) = lookup(&self.ids);
+        let mut alpha = Vec::with_capacity(ids.len());
+        let mut value = Vec::with_capacity(ids.len());
+        let mut source = rows.into_iter();
+        ids.retain(|_| {
+            let row = source.next().expect("one source row per destination texel");
+            if self.coverage.alpha[row] == 0.0 {
+                return false;
+            }
+            alpha.push(self.coverage.alpha[row]);
+            value.push(self.coverage.value[row]);
+            true
+        });
+        Self { ids, coverage: Coverage { alpha, value } }
     }
 }
 

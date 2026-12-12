@@ -83,14 +83,25 @@ pub(crate) struct FixedTop {
     pub(crate) uv: Vec<[f32; 2]>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum AtlasDetail {
+    Coverage,
+    Surface,
+    Top,
+}
+
+pub(crate) struct AtlasGeometry {
+    pub(crate) positions: Positions,
+    pub(crate) ids: Vec<i32>,
+}
+
 pub struct MaterialAtlas {
     pub(crate) side: usize,
     pub(crate) owner: FaceIndices,
-    pub(crate) positions: Positions,
+    geometry: Option<AtlasGeometry>,
     pub(crate) protected: Vec<u8>,
     pub(crate) collision: Vec<u8>,
     pub(crate) allowed: Vec<u8>,
-    pub(crate) ids: Vec<i32>,
     pub(crate) top: Option<FixedTop>,
 }
 
@@ -99,7 +110,10 @@ struct AtlasFlags {
     protected: Vec<u8>,
     collision: Vec<u8>,
     allowed: Vec<u8>,
-    ids: Vec<i32>,
+}
+
+fn allowed_ids(allowed: &[u8]) -> Vec<i32> {
+    allowed.iter().enumerate().filter_map(|(i, &ok)| (ok != 0).then_some(i as i32)).collect()
 }
 
 fn open_atlas(cache: &Path, material: &str, step: usize) -> Result<(MappingReport, CacheReader)> {
@@ -129,8 +143,7 @@ fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
             u8::from(owner >= 0 && *protected == 0 && *collision == 0)
         })
         .collect();
-    let ids = allowed.iter().enumerate().filter_map(|(i, &ok)| (ok != 0).then_some(i as i32)).collect();
-    Ok(AtlasFlags { owner, protected, collision, allowed, ids })
+    Ok(AtlasFlags { owner, protected, collision, allowed })
 }
 
 fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
@@ -148,9 +161,27 @@ impl MaterialAtlas {
         bundle: PathBuf,
         material: String,
         step: usize,
-        top: bool,
+        detail: AtlasDetail,
     ) -> Result<Self> {
-        Self::load(Request {cache, bundle, material, step, surface_only: !top})
+        if detail == AtlasDetail::Coverage {
+            // Keep face ownership for gutter expansion. UV-only previews can
+            // skip the 3D coordinate plane and the list of paintable IDs.
+            let (_, mut map) = open_atlas(&cache, &material, step)?;
+            let AtlasFlags { owner, protected, collision, allowed } = read_flags(&mut map, step)?;
+            return Ok(Self {
+                side: (ATLAS - step / 2).div_ceil(step),
+                geometry: None, owner, protected, collision, allowed, top: None,
+            });
+        }
+        Self::load(Request {cache, bundle, material, step, surface_only: detail != AtlasDetail::Top})
+    }
+
+    pub(crate) fn geometry(&self) -> std::result::Result<&AtlasGeometry, &'static str> {
+        self.geometry.as_ref().ok_or("当前 UV 图集缺少三维表面")
+    }
+
+    pub(crate) fn positions(&self) -> Option<&Positions> {
+        self.geometry.as_ref().map(|surface| &surface.positions)
     }
 
     pub(crate) fn into_masks(self, written: Vec<u8>, surface_scope: bool) -> [Vec<u8>; 4] {
@@ -175,8 +206,8 @@ impl MaterialAtlas {
         cache: &Path, material: &str, step: usize,
     ) -> Result<(FaceIndices, Vec<i32>)> {
         let (_, mut map) = open_atlas(cache, material, step)?;
-        let AtlasFlags { owner, ids, .. } = read_flags(&mut map, step)?;
-        Ok((owner, ids))
+        let AtlasFlags { owner, allowed, .. } = read_flags(&mut map, step)?;
+        Ok((owner, allowed_ids(&allowed)))
     }
 
     pub(crate) fn brush_positions(cache: &Path, material: &str, step: usize) -> Result<Positions> {
@@ -194,15 +225,15 @@ impl MaterialAtlas {
         } = request;
         let (report, mut map) = open_atlas(&cache, &material, step)?;
         let positions = read_positions(&mut map, step)?;
-        let AtlasFlags { owner, protected, collision, allowed, ids } = read_flags(&mut map, step)?;
+        let AtlasFlags { owner, protected, collision, allowed } = read_flags(&mut map, step)?;
+        let ids = allowed_ids(&allowed);
         let mut atlas = Self {
             side: (ATLAS - step / 2).div_ceil(step),
             owner,
-            positions,
+            geometry: Some(AtlasGeometry { positions, ids }),
             protected,
             collision,
             allowed,
-            ids,
             top: None,
         };
         if !surface_only {
@@ -271,6 +302,7 @@ impl MaterialAtlas {
             _ => return Err("旧顶视投影的三角面索引格式无效".into()),
         };
         let shape = [Some(count), Some(views)];
+        let geometry = self.geometry()?;
         let mut eligible = vec![0; self.allowed.len()];
         let mut uv = vec![[0.0; 2]; self.allowed.len()];
         macro_rules! evaluate {
@@ -282,7 +314,7 @@ impl MaterialAtlas {
                     &self.allowed,
                     &choices,
                     |i| f64::from(scores[i * views + view]),
-                    |i| self.positions.point(i),
+                    |i| geometry.positions.point(i),
                     [&receiver, &protected],
                     (&mut eligible, &mut uv),
                 )
@@ -348,18 +380,19 @@ pub unsafe extern "C" fn arachne_load_material_atlas_v2(
             return null_mut();
         }
     };
+    let Ok(geometry) = atlas.geometry() else { return null_mut() };
     let (owner, owner_wide) = atlas.owner.view();
     *view = AtlasView {
         owner,
-        positions: match &atlas.positions {
+        positions: match &geometry.positions {
             Positions::Narrow(values) => values.as_ptr().cast(),
             Positions::Wide(values) => values.as_ptr().cast(),
         },
         protected: atlas.protected.as_ptr(),
         collision: atlas.collision.as_ptr(),
         allowed: atlas.allowed.as_ptr(),
-        ids: atlas.ids.as_ptr(),
-        id_count: atlas.ids.len(),
+        ids: geometry.ids.as_ptr(),
+        id_count: geometry.ids.len(),
         eligible: atlas
             .top
             .as_ref()
@@ -370,7 +403,7 @@ pub unsafe extern "C" fn arachne_load_material_atlas_v2(
             .map_or(std::ptr::null(), |top| top.uv.as_ptr()),
         side: atlas.side,
         owner_wide,
-        positions_wide: matches!(atlas.positions, Positions::Wide(_)),
+        positions_wide: matches!(geometry.positions, Positions::Wide(_)),
     };
     Box::into_raw(atlas)
 }

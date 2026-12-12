@@ -625,12 +625,13 @@ impl DecalProjection {
         projector: &SpatialProjector,
     ) -> Result<Self, &'static str> {
         use crate::material_atlas::Positions;
-        let Positions::Narrow(points) = &atlas.positions else {
+        let geometry = atlas.geometry()?;
+        let Positions::Narrow(points) = &geometry.positions else {
             return Err("三维贴花的表面或投影图像格式无效");
         };
         let (ids, uv) = match &atlas.owner {
-            FaceIndices::Narrow(owners) => spatial_project(&atlas.ids,owners,points,&mesh.normals,&mesh.positions,projector),
-            FaceIndices::Wide(owners) => spatial_project(&atlas.ids,owners,points,&mesh.normals,&mesh.positions,projector),
+            FaceIndices::Narrow(owners) => spatial_project(&geometry.ids,owners,points,&mesh.normals,&mesh.positions,projector),
+            FaceIndices::Wide(owners) => spatial_project(&geometry.ids,owners,points,&mesh.normals,&mesh.positions,projector),
         }.ok_or("三维贴花的变换或原 UV 索引无效")?;
         Ok(Self {ids:FaceIndices::Narrow(ids),uv})
     }

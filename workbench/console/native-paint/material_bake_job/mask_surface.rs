@@ -197,7 +197,8 @@ impl<'a> MaskSurfaces<'a> {
         } else {
             let mesh = self.mesh.ok_or("三维蒙版填充缺少登记模型表面")?;
             if let Some(region) = self.topology.selection(mesh, stroke, ink, None)? {
-                history.append_region(&region, &atlas.ids, &atlas.owner);
+                let surface = atlas.geometry()?;
+                history.append_region(&region, &surface.ids, &atlas.owner);
             }
         }
         Ok(())
@@ -242,13 +243,14 @@ impl<'a> MaskSurfaces<'a> {
             )
         } else {
             let mesh = self.mesh.ok_or("三维蒙版笔触缺少登记模型表面")?;
+            let surface = atlas.geometry()?;
             let index = self
                 .brush
-                .get_or_insert_with(|| BrushIndex::new(&atlas.positions, &atlas.ids, mesh));
+                .get_or_insert_with(|| BrushIndex::new(&surface.positions, &surface.ids, mesh));
             index.samples(
                 stroke,
                 BrushSurface {
-                    positions: &atlas.positions,
+                    positions: &surface.positions,
                     owners: &atlas.owner,
                     mesh,
                     allowed: &atlas.allowed,

@@ -414,7 +414,8 @@ impl ProjectedTile {
         normals: bool,
     ) -> Result<Self, &'static str> {
         let view = frames.view();
-        let (positions, wide_positions) = atlas.positions.view();
+        let geometry = atlas.geometry()?;
+        let (positions, wide_positions) = geometry.positions.view();
         let (owners, wide_owners) = atlas.owner.view();
         if view.count != mesh.target.len() || (normals && view.tangents.is_null()) {
             return Err("三平面投影的三角面或 UV 切线数量无效");
