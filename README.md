@@ -13,7 +13,7 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#从源码启动)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[English](README.en.md) · [下载](#下载桌面版) · [使用手册](WORKBENCH.zh-CN.md) · [核心能力](#一件作品从造型到交付) · [可编辑作品](#打开作品看看) · [批量预览](#批量预览材质) · [从源码启动](#从源码启动) · [研究与实验](#设计执行环境)
+[English](README.en.md) · [下载](#下载桌面版) · [在线手册](https://avroracl.github.io/arachne/) · [详细说明](WORKBENCH.zh-CN.md) · [核心能力](#一件作品从造型到交付) · [可编辑作品](#打开作品看看) · [批量预览](#批量预览材质) · [从源码启动](#从源码启动) · [研究与实验](#设计执行环境)
 
 </div>
 

@@ -1,0 +1,65 @@
+{
+  "project": "Arachne",
+  "example": "R17",
+  "parameters": {
+    "PROJECT_ID": "Registered project ID. Match project, object and slot before editing.",
+    "REVISION": "Integer from the latest read of this exact project. Never assume zero."
+  },
+  "on_error": {
+    "conflict": "Stop. Read again and review intervening edits with the author.",
+    "driven_channel": "Edit the source map or node only with approval. Never replace the connection automatically."
+  },
+  "operations": [
+    {
+      "id": "inspect",
+      "command": "arachne material inspect --project PROJECT_ID --slot Housing --layer \"01 · 深海绿粉末面漆\" --json",
+      "requires": [
+        "R17 imported in this workbench",
+        "Save pending changes first"
+      ],
+      "verify": [
+        "project",
+        "revision",
+        "writeBlocker",
+        "slots[].layers[].editability.color.editable"
+      ]
+    },
+    {
+      "id": "set",
+      "command": "arachne material set --project PROJECT_ID --slot Housing --layer \"01 · 深海绿粉末面漆\" --color \"#824c32\" --if-revision REVISION --json",
+      "requires": [
+        "Authorization for this layer and color",
+        "No writeBlocker, one editable match",
+        "Fresh revision from inspect",
+        "Skip if already #824c32"
+      ],
+      "verify": [
+        "Only values.color changed",
+        "after equals #824c32",
+        "Repeat inspect and compare all other channels"
+      ]
+    },
+    {
+      "id": "history",
+      "command": "arachne --project PROJECT_ID project history --json",
+      "requires": [
+        "Registered project"
+      ],
+      "verify": [
+        "Current revision and latest change"
+      ]
+    },
+    {
+      "id": "undo",
+      "command": "arachne --project PROJECT_ID project undo --if-revision REVISION --json",
+      "requires": [
+        "Explicit intent to undo",
+        "Confirm latest operation in history",
+        "Use revision from history"
+      ],
+      "verify": [
+        "Check working copy and inspect history again before saving"
+      ]
+    }
+  ]
+}

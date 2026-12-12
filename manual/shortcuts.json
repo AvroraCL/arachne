@@ -1,0 +1,210 @@
+[
+  [
+    "工作台与视口",
+    "Workbench and viewport",
+    [
+      [
+        "F3 / Ctrl/⌘ + K",
+        "搜索命令",
+        "Search commands"
+      ],
+      [
+        "Ctrl/⌘ + O",
+        "打开已有工程",
+        "Open local project"
+      ],
+      [
+        "Ctrl/⌘ + S",
+        "保存工程",
+        "Save project"
+      ],
+      [
+        "Ctrl/⌘ + Z",
+        "撤销",
+        "Undo"
+      ],
+      [
+        "Ctrl/⌘ + Shift + Z",
+        "重做",
+        "Redo"
+      ],
+      [
+        "中键拖动",
+        "环绕视角",
+        "Orbit",
+        "Drag MMB"
+      ],
+      [
+        "Shift + 中键",
+        "平移视角",
+        "Pan",
+        "Shift + MMB"
+      ],
+      [
+        "滚轮",
+        "缩放视角",
+        "Zoom",
+        "Scroll"
+      ],
+      [
+        "F",
+        "聚焦选中物体",
+        "Frame selection"
+      ],
+      [
+        "[ / ]",
+        "上一个或下一个机位",
+        "Previous or next camera"
+      ]
+    ]
+  ],
+  [
+    "建模与选区",
+    "Modeling and selection",
+    [
+      [
+        "Tab",
+        "切换物体与编辑模式",
+        "Switch Object and Edit modes"
+      ],
+      [
+        "Shift + A",
+        "添加物体或几何",
+        "Add object or geometry"
+      ],
+      [
+        "1 / 2 / 3",
+        "顶点、边、面选择",
+        "Vertex, edge, face selection"
+      ],
+      [
+        "G / R / S",
+        "移动、旋转、缩放",
+        "Move, rotate, scale"
+      ],
+      [
+        "A / Alt + A",
+        "全选、取消选择",
+        "Select all, deselect"
+      ],
+      [
+        "L / Shift + L",
+        "选择相连网格、从选区移除",
+        "Select linked, remove linked"
+      ],
+      [
+        "Shift + S",
+        "三维游标菜单",
+        "3D cursor menu"
+      ],
+      [
+        "E / I",
+        "挤出、内插面",
+        "Extrude, inset"
+      ],
+      [
+        "Ctrl + B / Ctrl + R",
+        "边倒角、环切",
+        "Bevel, loop cut"
+      ],
+      [
+        "N / T",
+        "侧栏、工具栏",
+        "Sidebar, toolbar"
+      ],
+      [
+        "X",
+        "打开网格删除菜单",
+        "Open mesh deletion menu",
+        null,
+        true
+      ],
+      [
+        "Delete / Backspace",
+        "直接删除所选网格或元素",
+        "Delete selected meshes or elements",
+        null,
+        true
+      ]
+    ]
+  ],
+  [
+    "UV 编辑器",
+    "UV editor",
+    [
+      [
+        "U",
+        "自动展开",
+        "Unwrap"
+      ],
+      [
+        "Ctrl/⌘ + P",
+        "自动打包",
+        "Pack islands"
+      ],
+      [
+        "Shift + Z",
+        "切换 UV 叠加层",
+        "Toggle UV overlay"
+      ],
+      [
+        "N / T",
+        "侧栏、工具栏",
+        "Sidebar, toolbar"
+      ],
+      [
+        "G / R / S",
+        "移动、旋转、缩放选区",
+        "Move, rotate, scale selection"
+      ]
+    ]
+  ],
+  [
+    "材质与绘制",
+    "Material and drawing",
+    [
+      [
+        "C / M",
+        "材质视口循环通道、恢复完整材质",
+        "Cycle material channels, restore full material"
+      ],
+      [
+        "Shift + 右键拖动",
+        "材质视口旋转环境光",
+        "Rotate environment in Material",
+        "Shift + drag RMB"
+      ],
+      [
+        "X",
+        "蒙版笔刷切换黑白",
+        "Swap black and white on mask brush"
+      ],
+      [
+        "Alt + 单击蒙版",
+        "单独查看蒙版",
+        "Isolate mask",
+        "Alt + click mask"
+      ],
+      [
+        "G",
+        "绘制区使用渐变",
+        "Gradient in Drawing"
+      ],
+      [
+        "U / Shift + U",
+        "绘制区选择形状、切换形状",
+        "Select or switch shape in Drawing"
+      ],
+      [
+        "Ctrl/⌘ + 0",
+        "适应整张画布",
+        "Fit canvas"
+      ],
+      [
+        "Ctrl/⌘ + Shift + 0",
+        "适应画布选区",
+        "Fit canvas selection"
+      ]
+    ]
+  ]
+]

@@ -13,7 +13,7 @@
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#run-from-source)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-[简体中文](README.md) · [Downloads](#desktop-downloads) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Batch previews](#batch-material-previews) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
+[简体中文](README.md) · [Downloads](#desktop-downloads) · [User manual](https://avroracl.github.io/arachne/en/) · [What you can make](#what-you-can-make) · [Editable projects](#projects-you-can-take-apart) · [Batch previews](#batch-material-previews) · [Run from source](#run-from-source) · [Research & evaluation](#the-design-execution-environment)
 
 </div>
 

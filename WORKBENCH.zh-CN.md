@@ -1,6 +1,6 @@
 # 阿拉克涅使用手册
 
-[返回项目首页](README.md) · [English overview](README.en.md)
+[在线手册](https://avroracl.github.io/arachne/) · [返回项目首页](README.md) · [English overview](README.en.md)
 
 ## 工作台快捷入口
 

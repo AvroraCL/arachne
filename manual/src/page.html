@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Arachne {{version}}</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="assets/arachne-menubar.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script defer src="assets/site.js"></script>
+</head>
+<body class="{{slug}}" id="top">
+<header>
+ <div class="bar">
+  <button class="mobile" aria-label="{{menu}}" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="assets/icons.svg#menu"/></svg></button>
+  <a class="identity" href="index.html"><img src="assets/arachne-menubar.svg" alt="">Arachne<span>{{manual}}</span></a>
+  <details><summary>{{version}}<svg class="icon"><use href="assets/icons.svg#down"/></svg></summary>
+    <div class="versions"><a href="{{stable}}">0.1.0</a><a href="{{next}}">{{dev}}</a></div>
+  </details>
+  <button class="search" aria-label="{{search}}"><svg class="icon"><use href="assets/icons.svg#search"/></svg><span>{{search}}</span><kbd>Ctrl K</kbd></button>
+  <a class="language" href="{{switch}}" aria-label="{{other}}"><svg class="icon"><use href="assets/icons.svg#globe"/></svg><span>{{other}}</span></a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/AvroraCL/arachne"><svg class="icon"><use href="assets/icons.svg#github"/></svg></a>
+ </div>
+</header>
+<div class="layout">
+ <nav id="menu" aria-label="{{menu}}">{{nav}}</nav>
+ <main>
+   <div class="notice">{{notice}}</div>
+   {{header}}
+   <input type="search" id="filter" aria-label="{{filter}}" placeholder="{{filter}}" hidden>
+   <article>{{body}}</article>
+   <footer>{{pager}}</footer>
+ </main>
+ <aside>
+   <h3><svg class="icon"><use href="assets/icons.svg#list"/></svg>{{onpage}}</h3>
+   <div class="toc">{{toc}}</div>
+   <a href="{{slug}}.md"><svg class="icon"><use href="assets/icons.svg#file"/></svg>{{source}}</a>
+   <a href="https://github.com/AvroraCL/arachne/issues"><svg class="icon"><use href="assets/icons.svg#chat"/></svg>{{feedback}}</a>
+   <a href="#top"><svg class="icon"><use href="assets/icons.svg#up"/></svg>{{top}}</a>
+ </aside>
+</div>
+<dialog id="finder" aria-label="{{search}}">
+ <form method="dialog"><svg class="icon"><use href="assets/icons.svg#search"/></svg><input type="search" placeholder="{{search}}" aria-label="{{search}}" autofocus autocomplete="off"><button>Esc</button></form>
+ <div class="results" aria-live="polite"></div>
+</dialog>
+<dialog id="lightbox" aria-label="{{manual}}"><button aria-label="{{close}}">×</button><img alt=""></dialog>
+</body>
+</html>
