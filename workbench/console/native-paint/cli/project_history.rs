@@ -1,0 +1,109 @@
+//! Offline calls are made while the CLI owns the workbench store lock.
+use super::{offline_layout, timestamp, workspace, Error};
+use arachne_project_transaction::{history_limit, storage_value};
+use serde_json::{json, Value};
+use std::path::Path;
+
+fn call(root: &Path, action: &str, args: Value) -> Result<Value, Error> {
+    let result = storage_value(root, action, args).map_err(Error::io)?;
+    if let Some(actual) = result.get("conflict") {
+        let mut error = Error::new("conflict", "工程已被修改，请读取最新版本再操作");
+        error.details = Some(json!({"currentRevision":actual}));
+        return Err(error);
+    }
+    if let Some(reason) = ["error", "readError", "saveError"]
+        .iter()
+        .find_map(|key| result[key].as_str())
+    {
+        return Err(match reason {
+            "missing" => Error::new("not_found", "找不到该工程"),
+            "document" | "id" => Error::new("invalid_project", "工程文件损坏，无法打开"),
+            "workflow" => Error::new("invalid_project", "只能保存涂装工程的工作副本"),
+            "source" => Error::new("invalid_project", "登记路径无效或越出工作区"),
+            "pending" => Error::new("storage", "工程的待恢复保存记录损坏，原文件已保留"),
+            "write" => Error::new("storage", "无法写入或恢复工程保存记录"),
+            _ => Error::new("history", reason),
+        });
+    }
+    Ok(result)
+}
+
+pub(super) fn list(data: &Path, id: &str) -> Result<Value, Error> {
+    let projects = data.join("projects");
+    let folder = projects.join(id);
+    let layout = offline_layout(&workspace()?)?;
+    let head = call(&projects, "revision", json!([id, layout]))?;
+    let revision =
+        arachne_project_transaction::parse_project_revision(&head["revision"]["value"].to_string())
+            .ok_or_else(|| Error::new("invalid_project", "工程修订无效"))?;
+    let limit = history_limit(data).map_err(Error::io)?;
+    let mut result = call(&folder, "history", json!([1, limit]))?;
+    if result.is_null() {
+        // Only legacy histories need the full current document to infer labels.
+        let mut current = call(&projects, "read", json!([id, layout]))?;
+        result = call(
+            &folder,
+            "history",
+            json!([1, [current["document"].take(), null]]),
+        )?;
+    }
+    if !result["undo"].is_array() || !result["redo"].is_array() {
+        return Err(Error::new("history", "工程历史记录无法读取"));
+    }
+    result["revision"] = json!(revision);
+    Ok(result)
+}
+
+pub(super) fn checkpoint(data: &Path, id: &str, revision: u64) -> Result<Value, Error> {
+    let layout = offline_layout(&workspace()?)?;
+    let mut result = call(
+        &data.join("projects").join(id),
+        "publish-formal",
+        json!([id, revision, timestamp()?, layout]),
+    )?;
+    let saved = result
+        .as_object_mut()
+        .ok_or_else(|| Error::new("storage", "无效的保存结果"))?;
+    if saved.get("cleanupWarning").is_some_and(Value::is_null) {
+        saved.remove("cleanupWarning");
+    }
+    Ok(result)
+}
+
+pub(super) fn travel(
+    data: &Path,
+    id: &str,
+    expected: Option<u64>,
+    direction: &str,
+    steps: u64,
+) -> Result<Value, Error> {
+    let layout = offline_layout(&workspace()?)?;
+    let limit = history_limit(data).map_err(Error::io)?;
+    let result = call(
+        &data.join("projects").join(id),
+        "travel-receipt",
+        json!([{"layout":layout,"limit":limit},id,expected,direction,steps,timestamp()?]),
+    )?;
+    if !result["revision"].is_u64() {
+        return Err(Error::new("history", "工程历史记录无法读取"));
+    }
+    Ok(result)
+}
+
+pub(super) fn print(value: &Value) {
+    println!(
+        "工程 r{} · 可撤销 {} 步 · 可重做 {} 步",
+        value["revision"], value["undoCount"], value["redoCount"]
+    );
+    for (field, action) in [("undo", "撤销"), ("redo", "重做")] {
+        for row in value[field].as_array().into_iter().flatten() {
+            println!(
+                "  {} {} 步  {}  {}",
+                action,
+                row["steps"],
+                row["label"].as_str().unwrap_or_default(),
+                row["detail"].as_str().unwrap_or_default()
+            );
+        }
+    }
+}

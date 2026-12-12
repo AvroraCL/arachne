@@ -335,7 +335,8 @@ function readProjectValue(folder,id,layout,action,key,decode){
 export const readProjectRecord=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document');
 export const readProjectRecordBytes=(folder,id,layout)=>readProjectValue(folder,id,layout,'read','document',rawProjectDocument);
 export const readProjectSnapshotRecord=(folder,id,layout)=>readProjectValue(folder,id,layout,'read-snapshot','snapshot',rawProjectSnapshot);
-export const readProjectRevision=(folder,id,layout)=>readProjectValue(folder,id,layout,'revision','revision').value;
+export const readProjectHead=(folder,id,layout)=>readProjectValue(folder,id,layout,'revision','revision');
+export const readProjectRevision=(folder,id,layout)=>readProjectHead(folder,id,layout).value;
 
 export const recoverProjectTransaction=folder=>
   fs.existsSync(path.join(folder,'.save-pending.json'))&&callProjectStorage(folder,'recover',null);

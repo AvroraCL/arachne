@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {unifyProjectImageColors} from './public/image-color-spaces.mjs';
 import {callProjectStorage,replaceJsonFile} from './project-transaction.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
-import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectRevision,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
+import {listProjectRecords,readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {prepareProjectFork} from './file-fingerprint.mjs';
 import {commitProjectRevision,listProjectHistory,moveProjectHistory} from './project-history-store.mjs';
 
@@ -203,15 +203,13 @@ export function readProjectSnapshot(id){
   flushProject(id);
   return readProjectSnapshotRecord(projects,id,workspacePathLayout());
 }
-export function currentProjectRevision(id){
+export function currentProjectHead(id){
   const hot=hotProjects.get(id);
-  if(hot){
-    if(hot.pending.length)return hot.doc.revision;
-    const stamp=projectFileState(id)?.version??null;
-    if(stamp&&stamp===hot.diskStamp)return hot.doc.revision;
-  }
-  return readProjectRevision(projects,id,workspacePathLayout());
+  if(hot&&(hot.pending.length||hot.diskStamp&&projectFileState(id)?.version===hot.diskStamp))
+    return {value:hot.doc.revision,paint:usesRecoveryDraft(hot.doc)};
+  return readProjectHead(projects,id,workspacePathLayout());
 }
+export const currentProjectRevision=id=>currentProjectHead(id).value;
 export function list({includeSource=false}={}){
   flushAllProjects();
   return listProjectRecords(projects,includeSource);
@@ -273,9 +271,9 @@ export function upgradeProjectImageColors(id){
   hotProjects.delete(id);
   return doc;
 }
-export function projectHistory(id,current){
+export function projectHistory(id,revision=currentProjectRevision(id)){
   flushProject(id);
-  return listProjectHistory(projectDir(id),current??read(id),historyLimit());
+  return listProjectHistory(projectDir(id),{revision},historyLimit(),()=>read(id));
 }
 export async function historySnapshotUsage(id){
   flushProject(id);
@@ -291,10 +289,14 @@ export async function historySnapshotUsage(id){
   }
   return {bytes};
 }
-export function travel(id,expected,direction,steps=1){
+export function travel(id,expected,direction,steps=1,receipt=false){
   flushProject(id);
-  const result=moveProjectHistory(projectDir(id),id,expected,direction,steps,new Date().toISOString(),historyLimit());
+  const result=moveProjectHistory(projectDir(id),id,expected,direction,steps,new Date().toISOString(),historyLimit(),receipt);
   finishRevision(result);
+  if(receipt){
+    hotProjects.delete(id);
+    return {previousRevision:result.previousRevision,revision:result.revision};
+  }
   const state=projectFileState(id);
   if(result.restored?.workflowType==='pbr_paint'&&state&&state.size<=previewDocumentLimit)
     rememberHotProject(id,result.restored,state.version);

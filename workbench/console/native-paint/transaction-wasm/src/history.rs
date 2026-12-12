@@ -1,7 +1,7 @@
 use crate::compact_json::compact_json;
 use crate::validate_project;
 use crate::file_hash::digest_hex;
-use crate::history_change::{changed_glb, describe, Adjustments, Change};
+use crate::history_change::{changed_glb, describe, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
     open_working_project, parse_project_revision, recover, replace, save, sync_write, take_host_error, Failure, HostReader,
@@ -77,7 +77,6 @@ struct Options {
     #[serde(default, rename = "weldStart")]
     weld_start: Option<u64>,
     layout: Layout,
-    adjustments: Adjustments,
     #[serde(default)]
     draft: bool,
     #[serde(default = "default_limit", deserialize_with = "read_limit")]
@@ -187,7 +186,7 @@ fn entry(
     } else {
         (snapshot, neighbor)
     };
-    let Change { label, detail } = describe(before, after, &options.adjustments).ok()?;
+    let Change { label, detail } = describe(before, after).ok()?;
     Some(Entry {
         weld_start: None,
         hash: save_snapshot(snapshot, &options.layout)?,
@@ -278,7 +277,6 @@ fn legacy_changes(
     states: &[&RawValue],
     current: &RawValue,
     undo: bool,
-    adjustments: &Adjustments,
 ) -> Option<Vec<Change>> {
     states
         .iter()
@@ -291,7 +289,7 @@ fn legacy_changes(
                 (*neighbor, state)
             };
             *neighbor = state;
-            Some(describe(before, after, adjustments).ok())
+            Some(describe(before, after).ok())
         })
         .collect()
 }
@@ -321,8 +319,8 @@ fn listing(mut history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
         }
         History::Legacy(legacy) => legacy,
     };
-    let Some((current, adjustments)) =
-        serde_json::from_slice::<Option<(&RawValue, Adjustments)>>(bytes).ok()?
+    let Some((current, _)) =
+        serde_json::from_slice::<Option<(&RawValue, serde::de::IgnoredAny)>>(bytes).ok()?
     else {
         return Some(b"null".to_vec());
     };
@@ -337,8 +335,8 @@ fn listing(mut history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
             })
             .collect()
     }
-    let undo = legacy_changes(&legacy.undo, current, true, &adjustments)?;
-    let redo = legacy_changes(&legacy.redo, current, false, &adjustments)?;
+    let undo = legacy_changes(&legacy.undo, current, true)?;
+    let redo = legacy_changes(&legacy.redo, current, false)?;
     serde_json::to_vec(&Listing {
         undo_count: legacy.undo.len(),
         redo_count: legacy.redo.len(),
@@ -561,7 +559,7 @@ fn restore_working_colors(current: &Document<'_>, restored: &Document<'_>)
     serde_json::value::to_raw_value(&paint).map(Some).map_err(|_| INVALID)
 }
 
-fn travel(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn travel(bytes: &[u8], receipt: bool) -> Option<Vec<u8>> {
     let (options, id, expected, direction, steps, updated): (
         Options, String, &RawValue, &RawValue, &RawValue, &RawValue,
     ) = serde_json::from_slice(bytes).ok()?;
@@ -579,7 +577,7 @@ fn travel(bytes: &[u8]) -> Option<Vec<u8>> {
         return Some(WorkingError::Invalid.response());
     };
     let actual = revision(&current)?;
-    if serde_json::from_str::<u64>(expected.get()).ok() != Some(actual) {
+    if !(receipt && expected.get() == "null") && serde_json::from_str::<u64>(expected.get()).ok() != Some(actual) {
         return serde_json::to_vec(&json!({"conflict":actual})).ok();
     }
     let Some(source) = options.layout.map_raw_source(raw_source, false) else {
@@ -614,8 +612,19 @@ fn travel(bytes: &[u8]) -> Option<Vec<u8>> {
             if steps > 1 { operation.insert("steps", &steps_raw); }
             let draft = current.get("workflowType")
                 .and_then(|raw| serde_json::from_str::<&str>(raw.get()).ok()) == Some("pbr_paint");
-            publish_revision(&options.layout, restored, &index, operation, true, draft)
+            publish_revision(&options.layout, restored, &index, operation, !receipt, draft)
         })?;
+    // An offline CLI holds the store lock and needs only the actual revisions.
+    // Avoid encoding a potentially large restored project for a small receipt.
+    if receipt {
+        let mut reply = if result == b"null" {
+            json!({"revision": actual})
+        } else {
+            serde_json::from_slice(&result).ok()?
+        };
+        reply["previousRevision"] = json!(actual);
+        return serde_json::to_vec(&reply).ok();
+    }
     if result == b"null" {
         current.insert("source".into(), &source);
         serde_json::to_vec(&BTreeMap::from([("restored", current)])).ok()
@@ -843,7 +852,7 @@ pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
         return prune(bytes);
     }
     if operation == 5 {
-        return travel(bytes);
+        return travel(bytes, false);
     }
     if operation == 4 {
         return commit(bytes);

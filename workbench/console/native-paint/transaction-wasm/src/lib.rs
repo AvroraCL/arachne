@@ -47,6 +47,13 @@ mod font_registration;
 #[cfg(not(target_arch = "wasm32"))]
 mod history;
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+#[path = "../../adjustment_hue.rs"]
+mod adjustment_hue;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../adjustment_schema.rs"]
+mod adjustment_schema;
+#[cfg(not(target_arch = "wasm32"))]
 mod history_change;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../../json_utf16.rs"]
@@ -92,7 +99,9 @@ pub use transaction::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub use storage::{storage_value, workspace_layout, open_registered_project, publish_project, registered_project_sources, run, run_worker};
+pub use transaction::{parse_project_revision, valid_project_id};
+#[cfg(not(target_arch = "wasm32"))]
+pub use storage::{history_limit, storage_value, workspace_layout, open_registered_project, publish_project, registered_project_sources, run, run_worker};
 #[cfg(not(target_arch = "wasm32"))]
 pub use project_assets::{describe_font, PreparedFont, FONT_UPLOAD_LIMIT, INVALID_FONT_UPLOAD};
 #[cfg(not(target_arch = "wasm32"))]

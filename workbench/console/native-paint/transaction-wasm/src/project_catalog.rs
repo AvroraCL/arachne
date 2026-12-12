@@ -153,6 +153,7 @@ enum Opened<'a> {
     Revision {
         #[serde(skip_serializing_if = "Option::is_none")]
         value: Option<&'a RawValue>,
+        paint: bool,
     },
     Error(&'static str),
 }
@@ -289,6 +290,9 @@ pub(crate) fn open_project(request: &[u8], action: &str) -> Result<Vec<u8>, Fail
     if action == "revision" {
         return Opened::Revision {
             value: document.get("revision").copied(),
+            paint: document.get("workflowType")
+                .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
+                .as_deref() == Some("pbr_paint"),
         }
         .encode();
     }

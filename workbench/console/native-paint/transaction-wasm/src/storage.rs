@@ -71,6 +71,17 @@ pub fn storage_value(root: &Path, action: &str, args: serde_json::Value) -> io::
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Match the workbench retention policy. A corrupt preference must not prune snapshots.
+pub fn history_limit(data: &Path) -> io::Result<u64> {
+    let profile = storage_value(data, "load-settings", serde_json::Value::Null)?;
+    Ok(if profile.get("error").is_some() {
+        1000
+    } else {
+        // Normalized preferences also accept whole JSON numbers such as 5.0.
+        profile["settings"]["preferences"]["historyLimit"].as_f64().unwrap_or(50.) as u64
+    })
+}
+
 pub fn workspace_layout(workspace: &Path) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     Ok(serde_json::to_value(crate::workspace_paths::Layout::for_workspace(workspace)?)?)
 }
@@ -199,6 +210,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         }
         "catalog" => project_catalog::list_projects(args).map(Some),
         "read" | "read-snapshot" | "revision" => project_catalog::open_project(args, action).map(Some),
+        "travel-receipt" => Ok(history::travel(args, true)),
         "history" => {
             let (operation, request): (u32, &RawValue) =
                 serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;

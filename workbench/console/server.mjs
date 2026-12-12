@@ -21,7 +21,7 @@ import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
-import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
+import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
 import {paintToolsExecutable as materialTool,checkWorkbenchRuntime} from './paint-tools.mjs';
@@ -353,6 +353,9 @@ const server=http.createServer(async(req,res)=>{
       send(res,200,await editRegisteredParts(read(id),request));return;
     }
     if(req.method==='GET'&&parts.length===3){
+      if(url.searchParams.get('fields')==='revision'){
+        send(res,200,{revision:currentProjectRevision(id)});return;
+      }
       const document=readProjectBytes(id);
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
       res.end(document);return;
@@ -376,6 +379,18 @@ const server=http.createServer(async(req,res)=>{
       else if(paintWrite)send(res,200,saveProjectCheckpoint(id,paintInput?.revision));
       else send(res,405,{error:'方法不支持'});
       return;
+    }
+    // Indexed history and CLI receipts never need to clone the working document.
+    if(action==='paint'&&parts.length===5&&(
+        req.method==='GET'&&operation==='history'||
+        paintWrite&&(operation==='undo'||operation==='redo'))){
+      const head=currentProjectHead(id);
+      if(!head.paint){send(res,404,{error:'接口不存在'});return;}
+      if(operation==='history'){send(res,200,projectHistory(id,head.value));return;}
+      if(!Number.isSafeInteger(paintInput?.revision)||paintInput.revision!==head.value){
+        send(res,409,{error:'工程修订已变化',currentRevision:head.value});return;
+      }
+      send(res,200,travel(id,head.value,operation,paintInput.steps,url.searchParams.get('receipt')==='1'));return;
     }
     const livePreview=paintWrite&&(operation==='image-live'||operation==='live');
     const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs');
@@ -403,7 +418,6 @@ const server=http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':preview.length,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'});
         res.end(preview);return;
       }
-      if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id,doc));return;}
       if(req.method==='GET'&&operation==='history-usage'){send(res,200,await historySnapshotUsage(id));return;}
       if(req.method==='GET'&&operation==='texture-sets'&&parts.length===5){send(res,200,await textureSetInventory(doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
@@ -602,7 +616,6 @@ const server=http.createServer(async(req,res)=>{
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):await importPaint(doc,b));
       else if(operation==='fonts'&&parts.length===5)send(res,201,await importPaintFont(doc,b));
       else if(operation==='text')send(res,201,await savePaintText(doc,b));
-      else if(['undo','redo'].includes(operation))send(res,200,travel(id,b.revision,operation,b.steps));
       else if(operation==='preview'||operation==='draft')send(res,202,submit(id,operation==='draft'?'paint-draft':'paint-preview',b.revision,b.requestId));
       else if(operation==='save-copy')send(res,201,await savePaintCopy(doc,b));
       else if(operation==='backup')send(res,202,submit(id,'paint-backup',b.revision,b.requestId));

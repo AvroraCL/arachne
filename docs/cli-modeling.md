@@ -25,6 +25,19 @@ arachne project save --file design.json --output model.zip
 [{"name":"Front cap","shape":"cylinder","position":[0,0.7,1.1],"size":[0.4,0.06,0.4],"rotation":[90,0,0],"material":{"name":"Glass","color":"#27475c","metallic":0.6,"roughness":0.12}}]
 ```
 
+### 撤销、重做与保存
+
+对已登记的涂装工程，先用 `arachne --project ID project history` 查看当前修订和可撤销、重做的操作。工作台关闭时也能使用这些命令。
+
+```sh
+arachne --project ID project undo
+arachne --project ID project redo --steps 1
+arachne --project ID project history --json
+arachne --project ID project checkpoint --if-revision 31
+```
+
+撤销和重做默认一步，`--steps` 可指定 1 到 1000 之间的整数。操作会更新工作副本。用 `checkpoint` 保存到正式工程时，把示例中的 31 换成工作副本的最新修订号。撤销和重做也能加 `--if-revision`，修订不匹配时返回 `conflict`（退出码 4），`--json` 错误回执中的 `details.currentRevision` 给出当前修订号。
+
 ### 在已有作品中返工
 
 一次返工可直接读取 ZIP，再把部件平移到新包。两条命令使用临时工作副本。

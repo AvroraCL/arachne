@@ -112,6 +112,9 @@ fn independent_edits_survive_reopen_and_failed_batch_keeps_previous_revision() {
 fn empty_catalog_reports_its_directory_without_creating_it() {
     let dir = std::env::temp_dir().join(format!("arachne-list-{}", Uuid::new_v4()));
     fs::create_dir(&dir).unwrap();
+    // getcwd resolves symlinks such as macOS /var -> /private/var.
+    #[cfg(unix)]
+    let dir = dir.canonicalize().unwrap();
     let args = ["project", "list", "--data-dir", "工作台 data"];
     let result = cli(&dir, &args);
     assert!(result.status.success());

@@ -5,6 +5,7 @@ mod coatings;
 #[path = "../local_workbench.rs"]
 mod local_workbench;
 mod media_cli;
+mod project_history;
 mod registered_scene;
 mod render_cli;
 mod scene;
@@ -146,15 +147,15 @@ enum Project {
     Undo {
         #[arg(long)]
         if_revision: Option<u64>,
-        #[arg(long)]
-        steps: Option<u64>,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=1000))]
+        steps: u64,
     },
     /// 重做指定步数的工程修改
     Redo {
         #[arg(long)]
         if_revision: Option<u64>,
-        #[arg(long)]
-        steps: Option<u64>,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=1000))]
+        steps: u64,
     },
     /// 列出可打开的工程
     List,
@@ -285,22 +286,14 @@ fn location(
         if configured.is_some_and(|p| p.canonicalize().ok().as_ref() != Some(&data)) {
             return Err(Error::new("usage", "指定工程与数据目录不一致"));
         }
-        return Ok((
-            data,
-            dir.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .into(),
-        ));
+        let id = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !arachne_project_transaction::valid_project_id(id) {
+            return Err(Error::new("usage", "登记工程目录名称无效"));
+        }
+        return Ok((data, id.into()));
     }
     let id = project.unwrap_or("");
-    if !list
-        && (id.is_empty()
-            || id.len() > 100
-            || !id
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_')))
-    {
+    if !list && !arachne_project_transaction::valid_project_id(id) {
         return Err(Error::new(
             "usage",
             "请用 --project 指定已登记的工程 ID 或目录，可先运行 arachne project list",
@@ -364,7 +357,19 @@ fn scene_error(err: Box<dyn std::error::Error>) -> Error {
     }
     match err.downcast::<Error>() {
         Ok(typed) => *typed,
-        Err(other) => Error::new("scene", other.to_string()),
+        Err(other) => {
+            let message = other.to_string();
+            if let Ok(reply) = serde_json::from_str::<Value>(&message) {
+                if let (Some(reason), Some(revision)) =
+                    (reply["error"].as_str(), reply["currentRevision"].as_u64())
+                {
+                    let mut error = Error::new("conflict", reason);
+                    error.details = Some(json!({"currentRevision":revision}));
+                    return error;
+                }
+            }
+            Error::new("scene", message)
+        }
     }
 }
 
@@ -523,6 +528,10 @@ fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error>
     let Access::Offline(_ownership) = access else {
         unreachable!()
     };
+    material_command::execute(&data, id, &offline_layout(&workspace)?, request, &timestamp()?)
+}
+
+fn offline_layout(workspace: &Path) -> Result<Value, Error> {
     if env::var_os("ARACHNE_PATH_ALIASES").is_none() {
         let aliases = local_workbench::user_root()
             .map_err(Error::io)?
@@ -531,11 +540,13 @@ fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error>
             env::set_var("ARACHNE_PATH_ALIASES", aliases)
         }
     }
-    let layout = arachne_project_transaction::workspace_layout(&workspace).map_err(Error::io)?;
-    let updated = time::OffsetDateTime::now_utc()
+    arachne_project_transaction::workspace_layout(workspace).map_err(Error::io)
+}
+
+fn timestamp() -> Result<String, Error> {
+    time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
-        .map_err(Error::io)?;
-    material_command::execute(&data, id, &layout, request, &updated)
+        .map_err(Error::io)
 }
 
 fn print_layer(row: &Value) {
@@ -555,6 +566,10 @@ fn output(value: &Value, json_output: bool) {
         println!("{value}");
         return;
     }
+    if value.get("undo").is_some() && value.get("redo").is_some() {
+        project_history::print(value);
+        return;
+    }
     if value.get("partCount").is_some()
         || value.get("archive").is_some()
         || value.get("selected").is_some()
@@ -563,7 +578,6 @@ fn output(value: &Value, json_output: bool) {
         || value.get("createdLayer").is_some()
         || value.get("preview").is_some()
         || value.get("action").is_some()
-        || value.get("undo").is_some()
         || value.get("status").is_some()
         || value.get("jobs").is_some()
         || value.get("asset").is_some()

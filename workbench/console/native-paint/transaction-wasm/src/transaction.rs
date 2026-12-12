@@ -178,7 +178,7 @@ pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<bool, 
     Ok(true)
 }
 
-pub(crate) fn valid_project_id(id: &str) -> bool {
+pub fn valid_project_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 100
         && id
@@ -187,7 +187,7 @@ pub(crate) fn valid_project_id(id: &str) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_project_revision(raw: &str) -> Option<u64> {
+pub fn parse_project_revision(raw: &str) -> Option<u64> {
     // Older projects can store a whole revision as e.g. 3.0.
     serde_json::from_str(raw).ok().or_else(|| {
         let value: f64 = serde_json::from_str(raw).ok()?;

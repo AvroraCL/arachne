@@ -8,14 +8,6 @@ use serde_json::{value::RawValue, Number};
 type Object<'a> = IndexMap<String, &'a RawValue>;
 type Result<T> = std::result::Result<T, serde_json::Error>;
 
-#[derive(Deserialize)]
-pub(super) struct Adjustment {
-    label: String,
-    filter: bool,
-}
-
-pub(super) type Adjustments = IndexMap<String, Adjustment>;
-
 #[derive(Serialize)]
 pub(super) struct Change {
     pub label: String,
@@ -196,14 +188,15 @@ fn stroke_label(stroke: Option<&&RawValue>) -> Result<&'static str> {
     })
 }
 
-fn adjustment<'a>(value: &Object<'_>, catalog: &'a Adjustments) -> Option<&'a Adjustment> {
-    string(token(value, "type")).and_then(|name| catalog.get(&name))
+fn adjustment(value: &Object<'_>) -> Option<(&'static str, bool)> {
+    let kind = string(token(value, "type"))?;
+    let spec = crate::adjustment_schema::SCHEMA["adjustments"].get(kind)?;
+    Some((spec["label"].as_str()?, spec["filter"] == true))
 }
 
 fn image_layer(
     a: Option<&Object<'_>>,
     b: Option<&Object<'_>>,
-    catalog: &Adjustments,
 ) -> Result<String> {
     let (Some(a), Some(b)) = (a, b) else {
         if let Some(a) = a {
@@ -217,9 +210,9 @@ fn image_layer(
         let b = b.expect("one image layer exists");
         if truthy(token(b, "adjustment")) {
             let effect = fields(b.get("adjustment"))?;
-            return Ok(match adjustment(&effect, catalog) {
-                Some(effect) if effect.filter => format!("添加{}", effect.label),
-                Some(effect) => format!("新建{}调整", effect.label),
+            return Ok(match adjustment(&effect) {
+                Some((label, true)) => format!("添加{label}"),
+                Some((label, false)) => format!("新建{label}调整"),
                 None => "新建图层调整".into(),
             });
         }
@@ -309,7 +302,7 @@ fn image_layer(
         let effect = fields(b.get("adjustment"))?;
         return Ok(format!(
             "调整{}",
-            adjustment(&effect, catalog).map_or("图层", |effect| &effect.label)
+            adjustment(&effect).map_or("图层", |(label, _)| label)
         ));
     }
     for (key, label) in [
@@ -358,7 +351,7 @@ fn indexed_image_layers<'a>(value: Option<&&'a RawValue>) -> Result<IndexMap<Vec
         .collect())
 }
 
-fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Result<Vec<Change>> {
+fn image_documents(a: &Object<'_>, b: &Object<'_>) -> Result<Vec<Change>> {
     let mut result = Vec::new();
     for id in b.keys().chain(a.keys()).collect::<IndexSet<_>>() {
         if token(a, id) == token(b, id) {
@@ -452,7 +445,7 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>, catalog: &Adjustments) -> Res
                     continue;
                 }
                 let layer = right.or(left).expect("one image layer exists");
-                let label = image_layer(left, right, catalog)?;
+                let label = image_layer(left, right)?;
                 push(&label, detail([name, token(layer, "name")], " · "));
                 changed = true;
             }
@@ -516,7 +509,6 @@ fn graph_change(a: &Object<'_>, b: &Object<'_>) -> Result<&'static str> {
 pub(super) fn describe(
     before: &RawValue,
     after: &RawValue,
-    catalog: &Adjustments,
 ) -> Result<Change> {
     let before = object(Some(before))?;
     let after = object(Some(after))?;
@@ -570,7 +562,7 @@ pub(super) fn describe(
     }
     let images = fields(b.get("imageDocuments"))?;
     let changes = if token(&a, "imageDocuments") != token(&b, "imageDocuments") {
-        image_documents(&fields(a.get("imageDocuments"))?, &images, catalog)?
+        image_documents(&fields(a.get("imageDocuments"))?, &images)?
     } else {
         Vec::new()
     };

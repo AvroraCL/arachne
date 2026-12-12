@@ -79,7 +79,7 @@ test('a paint draft survives reopening and undo without publishing the formal pr
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {atomic,commit,projectDir,read,readProjectCheckpoint,saveProjectCheckpoint,travel} from ${JSON.stringify(entry)};
+    import {atomic,commit,projectDir,read,readProjectCheckpoint,saveProjectCheckpoint,travel,currentProjectHead,projectHistory} from ${JSON.stringify(entry)};
     const id='paint',folder=projectDir(id),file=path.join(folder,'project.json'),draft=path.join(folder,'project-draft.json');
     const reviewSource=path.join(${JSON.stringify(workspaceRoot)},'examples','原稿.glb');
     atomic(file,{id,name:'正式工程',revision:0,schemaVersion:1,workflowType:'pbr_paint',canvas:{width:256,height:256},
@@ -115,6 +115,17 @@ test('a paint draft survives reopening and undo without publishing the formal pr
       source:{format:'glb',reviewSource:'arachne-package:/examples/原稿.glb'}
     });
     assert.equal(saveProjectCheckpoint(id,3).revision,3);
+    assert.deepEqual(currentProjectHead(id),{value:3,paint:true});
+    assert.equal(projectHistory(id).undoCount,1);
+    assert.throws(()=>travel(id,null,'undo',1,true),{status:409,currentRevision:3});
+    assert.throws(()=>travel(id,2,'undo',1,true),{status:409,currentRevision:3});
+    assert.deepEqual(travel(id,3,'undo',1,true),{previousRevision:3,revision:4});
+    assert.deepEqual(currentProjectHead(id),{value:4,paint:true});
+    assert.equal(projectHistory(id).redoCount,1);
+    assert.equal(read(id).name,'正式工程');
+    assert.deepEqual(travel(id,4,'redo',1,true),{previousRevision:4,revision:5});
+    assert.equal(read(id).name,'待保存修改');
+    assert.deepEqual(travel(id,5,'redo',1,true),{previousRevision:5,revision:5});
   `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
   assert.equal(run.status,0,run.stderr);
 });
@@ -272,6 +283,7 @@ test('legacy undo/redo history migrates and multi-step travel retains labels and
   const legacy={undo:[project(0),project(1,.9),project(2,.75)],redo:[project(5,.5)]};
   fs.writeFileSync(path.join(folder,'history.json'),JSON.stringify(legacy,null,2));
   assert.deepEqual(listProjectHistory(folder,current),opacityHistory(4,3,1));
+  assert.deepEqual(listProjectHistory(folder,{revision:4},50,()=>current),opacityHistory(4,3,1));
   const expected=project(1,.9);
   delete expected.revision;
   const undo=restoreProjectHistory(folder,current,'undo',2);

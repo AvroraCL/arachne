@@ -1,6 +1,6 @@
 //! Project addressing and archive I/O. A running desktop owns its mutations;
 //! offline operations use the exact same restore and model-registration paths.
-use super::{access, local_workbench::Workbench, location, workspace, Access};
+use super::{access, local_workbench::Workbench, location, project_history, workspace, Access};
 use serde_json::{json, Value};
 use std::{
     error::Error,
@@ -131,7 +131,7 @@ pub fn checkpoint(
             &format!("/api/projects/{id}/paint/save-checkpoint"),
             json!({"revision":revision}).as_object().unwrap().clone(),
         ),
-        Access::Offline(_guard) => offline(&data, &json!({"id":id,"checkpoint":revision})),
+        Access::Offline(_guard) => Ok(project_history::checkpoint(&data, &id, revision)?),
     }
 }
 
@@ -142,7 +142,7 @@ pub fn history(project: Option<&str>, configured: Option<PathBuf>) -> Result<Val
         Access::Desktop(lock) => {
             Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}/paint/history"), None)
         }
-        Access::Offline(_guard) => offline(&data, &json!({"id":id,"history":true})),
+        Access::Offline(_guard) => Ok(project_history::list(&data, &id)?),
     }
 }
 
@@ -151,33 +151,33 @@ pub fn travel(
     configured: Option<PathBuf>,
     direction: &str,
     if_revision: Option<u64>,
-    steps: Option<u64>,
+    steps: u64,
 ) -> Result<Value> {
-    let (doc, data) = snapshot(project, configured)?;
-    let id = doc["id"].as_str().ok_or("缺少工程 ID")?;
-    let revision = if_revision
-        .or(doc["revision"].as_u64())
-        .ok_or("缺少工程修订")?;
-    let mut body = json!({"revision":revision,"requestId":uuid::Uuid::new_v4().to_string()});
-    if let Some(steps) = steps {
-        body["steps"] = json!(steps);
-    }
+    let (data, id) = location(project, configured, false)?;
+    let data = data.canonicalize()?;
     let result = match access(&data)? {
-        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
-            &format!("/api/projects/{id}/paint/{direction}"),
-            body.as_object().unwrap().clone(),
-        )?,
-        Access::Offline(_guard) => offline(
-            &data,
-            &json!({"id":id,"travel":{"direction":direction,"revision":revision,"steps":steps}}),
-        )?,
+        Access::Desktop(lock) => {
+            let service = Workbench::from_url(&lock.url)?;
+            let revision = match if_revision {
+                Some(value) => value,
+                None => service.request(&format!("/api/projects/{id}?fields=revision"), None)?["revision"]
+                    .as_u64().ok_or("缺少工程修订")?,
+            };
+            let body = json!({"revision":revision,"steps":steps,"requestId":uuid::Uuid::new_v4().to_string()});
+            let response = service.post(
+                &format!("/api/projects/{id}/paint/{direction}?receipt=1"),
+                body.as_object().unwrap().clone(),
+            )?;
+            json!({"previousRevision":revision,"revision":response["revision"]})
+        }
+        Access::Offline(_guard) => project_history::travel(&data, &id, if_revision, direction, steps)?,
     };
     Ok(json!({
         "project": id,
         "action": direction,
-        "previousRevision": revision,
+        "previousRevision": result["previousRevision"],
         "revision": result["revision"],
-        "steps": steps.unwrap_or(1)
+        "steps": steps
     }))
 }
 
@@ -257,7 +257,7 @@ pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(V
             Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}"), None)?
         }
         Access::Offline(_guard) => {
-            let layout = arachne_project_transaction::workspace_layout(&workspace()?)?;
+            let layout = super::offline_layout(&workspace()?)?;
             let raw = arachne_project_transaction::open_registered_project(
                 &data.join("projects"),
                 &id,
@@ -277,7 +277,7 @@ pub fn verify(tool: &Path, archive: &Path, root: &Path, doc: &Value) -> Result<(
         .arg(archive)
         .arg(root.join("verify"))
         .arg(projects);
-    let layout = arachne_project_transaction::workspace_layout(&workspace()?)?;
+    let layout = super::offline_layout(&workspace()?)?;
     let checked = piped(cmd, &json!({"layout":layout,"preferred":[]}))?;
     let m = &checked["manifest"];
     let sha = doc["source"]["reviewSource"]

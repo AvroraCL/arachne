@@ -9,7 +9,7 @@ import {crc32,deflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {callProjectStorage,checkProjectPngSnapshot,listProjectRecords,publishProjectPreparedAssets,
   publishProjectFont,validProjectFont,publishNewProject,recoverProjectTransaction,
-  readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+  readProjectRecord,readProjectRecordBytes,readProjectSnapshotRecord,readProjectHead,readProjectRevision,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const before={id:'p',revision:3,paint:{layers:[]}};
 const after={id:'p',revision:4,paint:{layers:[{id:'stroke'}]}};
@@ -158,6 +158,7 @@ test('opening a project recovers its revision and resolves the original asset pa
   fs.writeFileSync(path.join(project,'project.json'),JSON.stringify(bytes));
   interruptedSave(project,{...bytes,revision:4},{historyMoved:true});
   assert.equal(readProjectRevision(projects,'p',layout),4);
+  assert.deepEqual(readProjectHead(projects,'p',layout),{value:4,paint:true});
   const expected={
     ...bytes,revision:4,source:{...bytes.source,reviewSource:path.join(dir,'models','原模型.glb')},
   };

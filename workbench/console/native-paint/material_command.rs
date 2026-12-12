@@ -555,7 +555,10 @@ pub fn execute(
         receipt["layer"].as_str().unwrap_or(""),
         patch.keys().copied().collect::<Vec<_>>().join(", ")
     );
-    let result=storage_value(&folder,"history",json!([4,[{"layout":layout,"adjustments":{},"draft":false},revision,doc,updated,{"summary":summary}]] )).map_err(Error::io)?;
+    let limit = arachne_project_transaction::history_limit(data).map_err(Error::io)?;
+    let result = storage_value(&folder, "history", json!([4, [
+        {"layout":layout,"limit":limit,"draft":false}, revision, doc, updated, {"summary":summary}
+    ]])).map_err(Error::io)?;
     if result.get("conflict").is_some() {
         return Err(Error::new("conflict", "工程修订已变化").with(result));
     }
