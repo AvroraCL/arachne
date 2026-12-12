@@ -18,7 +18,7 @@ const pressed=(el,on)=>el.setAttribute('aria-pressed',String(on));
 const command=(label,run,shortcut='',enabled=true,icon)=>({label,run,shortcut,enabled,icon});
 const allIds=groups=>groups.map((_,i)=>i);
 
-export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,signal,material,view,setView,handHeld,layout}){
+export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,signal,material,view,setView,handHeld}){
   const {project,state}=ctx;
   const options={overlay:true,grid:true,wire:true,image:true,tools:true,panel:false,snap:false,link:false,cursorPivot:false,
     tab:0,pixelUnits:false,fixedGrid:false,divisions:16,opacity:72,wireOpacity:55,...state.uvOptions};
@@ -40,12 +40,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function toggle(key){
     options[key]=!options[key];
     if(key==='link'&&options.link){sceneSelection='';readScene();}
-    refresh();
-    if(key==='panel'){
-      layout();
-      if(options.panel){frameSidebar.focus();return;}
-    }else ctx.onChange();
-    focus();
+    refresh();ctx.onChange();
+    if(key==='panel'&&options.panel)frameSidebar.focus();
+    else focus();
   }
   const toggles=[];
   function toggleButton(parent,label,icon,key,hint){
@@ -125,7 +122,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     button('适应全部','fit',fit,'Home'),button('聚焦所选','focus',frameSelection,'F'));
   const frameSidebar=createEditorSidebar({stage,id:'uv-sidebar-'+ctx.areaId,label:'UV 侧栏',tabLabel:'UV 面板',
     entries:[[0,'图像'],[1,'工具'],[2,'视图']],settings:options,toggle:()=>toggle('panel'),
-    refresh:()=>{refresh();layout();},onChange:ctx.onChange});
+    refresh,onChange:ctx.onChange});
   frameSidebar.panel.classList.add('uv-details');
   const sidebar=createUVSidebar({pages:frameSidebar.pages,options,cursor,button,make,toggle,toggles,apply,atlas,fit,frameSelection,actual,
     update:()=>{refresh();ctx.onChange();}
@@ -395,6 +392,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   window.addEventListener('blur',()=>{if(drag||transform)cancel();},{signal});
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
-  return {sync,schedule,keydown,panelWidth:()=>options.panel?frameSidebar.panel.offsetWidth:0,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
+  return {sync,schedule,keydown,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
     state:()=>({uvOptions:{...options},uvMode:mode,uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }

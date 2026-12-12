@@ -8,7 +8,7 @@
 .uv-toolbar .area-icon-button[aria-pressed=true],.uv-toolbar .uv-modes .area-icon-button[aria-pressed=true],
 .uv-stage button.area-icon-button[aria-pressed=true]{background:#466fa8;color:white}
 .uv-toolbar .uv-modes .area-icon-button:hover{background:#515151}
-.uv-stage{isolation:isolate;user-select:none;background:#272727;container-type:size;outline:0}
+.editor-image-stage.uv-stage{isolation:isolate;user-select:none;background:#272727;container-type:size;outline:0;overflow:clip}
 .uv-stage[data-uv-tool=pan]{cursor:grab}
 .uv-stage[data-uv-tool=cursor],.uv-stage[data-uv-tool=box]{cursor:crosshair}
 .uv-stage[data-uv-tool=move]{cursor:move}

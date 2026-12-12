@@ -2099,11 +2099,12 @@ function createImageEditor(ctx,bridge,uv){
   let uvEditor;
   function extent(){
     if(!uv)return Math.max(1,Math.min(stage.clientWidth,stage.clientHeight)-32);
-    const free=stage.clientWidth-(uvEditor?.panelWidth()||0);
-    return Math.max(1,Math.min(Math.max(free-108,free*.68),stage.clientHeight-40));
+    // Sidebar and tool rails float above the same full-stage UV coordinates.
+    const width=stage.clientWidth;
+    return Math.max(1,Math.min(Math.max(width-108,width*.68),stage.clientHeight-40));
   }
-  const horizontalCenter=()=>stage.clientWidth/2-(uvEditor?.panelWidth()||0)/2;
-  if(uv)uvEditor=createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints:uvShortcutHints,signal,layout,
+  const horizontalCenter=()=>stage.clientWidth/2;
+  if(uv)uvEditor=createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints:uvShortcutHints,signal,
     material:()=>slot||project.document?.source.material,handHeld:()=>space||!!nav,
     view:()=>{
       const width=stage.clientWidth,height=stage.clientHeight,base=extent(),size=base*zoom;

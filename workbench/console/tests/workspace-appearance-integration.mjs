@@ -179,6 +179,20 @@ async function verify(){
     assert.deepEqual(await styles('shader'),expected);
     await changeEditor('scene','UV 编辑器');
     assert.deepEqual(await styles('uv'),expected);
+    const uv=page.locator('.editor-area[data-editor=uv]:visible').first();
+    const texture=uv.getByLabel('UV 画布',{exact:true});
+    await texture.waitFor();
+    const bounds=await texture.boundingBox();
+    const sidebar=uv.getByRole('complementary',{name:'UV 侧栏'});
+    await trigger(uv,'展开UV 侧栏').click();
+    await sidebar.waitFor();
+    assert.deepEqual(await texture.boundingBox(),bounds,'opening the UV sidebar keeps the texture in place');
+    await sidebar.getByRole('tab',{selected:true}).click();
+    assert.deepEqual(await texture.boundingBox(),bounds,'collapsing to UV tabs preserves the canvas');
+    await sidebar.getByRole('tab',{selected:true}).click();
+    await sidebar.getByRole('tab',{selected:true}).press('n');
+    await sidebar.waitFor({state:'hidden'});
+    assert.deepEqual(await texture.boundingBox(),bounds,'closing the UV sidebar preserves the canvas');
     await page.screenshot({path:path.join(evidence,'status-bars-'+size+'.png')});
     await changeEditor('uv','渲染结果');
     assert.deepEqual(await styles('renderResult'),expected);
@@ -432,9 +446,16 @@ async function verify(){
     const imageFilter=page.getByRole('button',{name:'筛选图像图层',exact:true});await imageFilter.click();
     assert.deepEqual(await checkSearch(page.getByRole('searchbox',{name:'搜索图像图层',exact:true})),searchStyle);await imageFilter.click();
   }
+  const uvOnly=process.argv.includes('--uv-sidebar-smoke');
   for(const [size,dimensions] of [['wide',{width:1440,height:940}],['narrow',{width:900,height:630}]]){
     await page.setViewportSize(dimensions);
     await checkStatusBars(size);
+    if(uvOnly){
+      assert.deepEqual(errors,[]);
+      console.log('PASS UV sidebar keeps texture bounds at '+dimensions.width+' px');
+      if(size==='narrow')return;
+      continue;
+    }
     await menuAndSelection(size);
     for(const workspace of ['modeling','material','drawing']){
       await show(workspace);
