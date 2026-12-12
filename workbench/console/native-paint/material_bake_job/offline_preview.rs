@@ -1,13 +1,11 @@
-//! Offline preview of a saved stack. A cache miss delegates geometry generation
-//! to the workbench. Never substitute an unverified or out-of-date atlas.
+//! Offline preview of a saved stack using a verified native surface cache.
 use super::{LiveFiles, MaterialPreview, PreviewResources, Result, Source, SurfaceSource};
-use crate::{file_hash, material_rules, model_cache_report, model_surface_key};
+use crate::{file_hash, material_rules};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Map, Value};
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -22,61 +20,8 @@ struct Project<'a> {
     modeling: Option<&'a RawValue>,
 }
 
-#[derive(Deserialize)]
-struct Inputs {
-    // Order participates in the identity used by the browser.
-    files: IndexMap<String, String>,
-}
-
-fn cached_source(
-    data: &Path,
-    tools: &Path,
-    source: &mut Source,
-    files: &IndexMap<String, String>,
-    secondary: bool,
-    verified: &mut LiveFiles,
-) -> Result<bool> {
-    let Some(model) = source.review_source.as_deref().and_then(Path::to_str) else {
-        return Ok(false);
-    };
-    let expected = files.get(model).ok_or("工程缺少模型指纹")?;
-    let Some(folder) = source.cache_run.parent() else {
-        return Ok(false);
-    };
-    let local = folder != data && folder.starts_with(data);
-    let path =
-        match model_surface_key::model_geometry_cache_kind(false, secondary, true, false, local) {
-            1 => folder.to_owned(),
-            2 => {
-                if !tools.is_file() {
-                    return Ok(false);
-                }
-                let worker = file_hash::file_sha256(tools)?;
-                let key = model_surface_key::surface_key(
-                    &source.material,
-                    files.iter().collect::<Vec<_>>(),
-                    None,
-                    &[&worker],
-                )?;
-                data.join("model-geometry").join(key)
-            }
-            _ => return Ok(false),
-        };
-    let report = path.join("report.json");
-    if !report.try_exists()? {
-        return Ok(false);
-    }
-    let members = model_cache_report::checked_files(&fs::read(report)?, None, expected)?;
-    for (name, sha) in members {
-        verified.check(&path.join(name), &sha)?;
-    }
-    for (file, sha) in files {
-        verified.check(Path::new(file), sha)?;
-    }
-    source.cache_run = path.join("cache");
-    source.bundle = path.join("guides");
-    Ok(true)
-}
+mod geometry;
+use geometry::{cached_source, Inputs};
 
 fn scope(paint: &mut Map<String, Value>, slot: &str, secondary: bool) -> Result<()> {
     let mut sets = paint.remove("textureSets").unwrap_or_default();
@@ -164,11 +109,7 @@ pub fn preview_cached_material(
         secondary,
     )?;
     source.material = slot.to_owned();
-    let Inputs { files } = serde_json::from_str(raw.get())?;
     let mut verified = LiveFiles::default();
-    if !cached_source(data, tools, &mut source, &files, secondary, &mut verified)? {
-        return Ok(None);
-    }
     let mut plan = compile(&paint)?;
     if plan["bindings"]
         .as_array()
@@ -186,6 +127,10 @@ pub fn preview_cached_material(
         let path = dir.join(file);
         verified.check(&path, id)?;
         assets.insert(id.clone(), path);
+    }
+    let inputs: Inputs = serde_json::from_str(raw.get())?;
+    if !cached_source(data, tools, &mut source, &inputs, secondary, &mut verified)? {
+        return Ok(None);
     }
     let surface_sources = HashMap::from([(
         "original".into(),

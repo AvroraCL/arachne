@@ -189,7 +189,52 @@ fn project_parts_round_trip_and_legacy_extents() {
         ]
     };
     let batch = preview("all", "通道");
-    let maps = f.ok(&batch);
+    // Both first use and reuse must work with the native helper alone.
+    let native_preview = |args: &[&str]| -> Value {
+        let result = Command::new(env!("CARGO_BIN_EXE_arachne"))
+            .args(args)
+            .arg("--json")
+            .env("ARACHNE_NODE", f.0.join("missing-node"))
+            .env("ARACHNE_DATA_DIR", f.0.join("data"))
+            .current_dir(&f.0)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+    let snapshot = f.0.join("data/projects").join(id).join("project.json");
+    let saved = fs::read(&snapshot).unwrap();
+    let mut project: Value = serde_json::from_slice(&saved).unwrap();
+    let cache = PathBuf::from(project["source"]["cacheRun"].as_str().unwrap());
+    let manifest = cache.parent().unwrap().join("report.json");
+    assert!(!manifest.exists());
+    project["source"]["uvSha256"] = json!("0".repeat(64));
+    fs::write(&snapshot, serde_json::to_vec(&project).unwrap()).unwrap();
+    let invalid = f.cli(&batch);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("UV"));
+    assert!(!manifest.exists() && !f.0.join("通道").exists());
+    fs::write(&snapshot, &saved).unwrap();
+    let maps = native_preview(&batch);
+    assert_eq!(fs::read(&snapshot).unwrap(), saved);
+    // A truncated manifest must never give permission to read an unchecked file.
+    let original = fs::read(&manifest).unwrap();
+    let mut incomplete: Value = serde_json::from_slice(&original).unwrap();
+    incomplete["files"]
+        .as_object_mut()
+        .unwrap()
+        .remove("cache/mapping/surface.npz")
+        .unwrap();
+    fs::write(&manifest, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+    let invalid = f.cli(&preview("all", "不完整"));
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("清单不完整"));
+    assert!(!f.0.join("不完整").exists());
+    fs::write(&manifest, original).unwrap();
     assert_eq!(maps["size"], json!([256, 256]));
     assert_eq!(maps["revision"], opened["revision"]);
     assert_eq!(maps["files"].as_object().unwrap().len(), 8);
@@ -214,21 +259,7 @@ fn project_parts_round_trip_and_legacy_extents() {
         fs::read(f.0.join("roughness.png")).unwrap(),
         fs::read(f.0.join("通道/roughness.png")).unwrap()
     );
-    // The first call creates the surface. Subsequent calls should use Rust
-    // without a JS worker and match every channel, including color and alpha.
-    let cached = Command::new(env!("CARGO_BIN_EXE_arachne"))
-        .args(preview("all", "缓存"))
-        .arg("--json")
-        .env("ARACHNE_NODE", f.0.join("missing-node"))
-        .env("ARACHNE_DATA_DIR", f.0.join("data"))
-        .current_dir(&f.0)
-        .output()
-        .unwrap();
-    assert!(
-        cached.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cached.stderr)
-    );
+    native_preview(&preview("all", "缓存"));
     for (channel, _) in arachne_paint::baked_material_files() {
         let name = format!("{channel}.png");
         assert_eq!(
