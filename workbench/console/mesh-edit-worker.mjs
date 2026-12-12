@@ -23,6 +23,7 @@ async function handleJob({file,request,output,baked}){
   if(request.history)return meshHistory(bytes);
   const bakedBytes=baked?await fs.readFile(baked):null;
   const result=await evaluateMesh(bytes,request,bakedBytes);
+  if(request.preview&&request.operation?.type==='uvAtlas')return result;
   if(request.preview){
     const parts=result.visibleParts.map(({node,primitive,mesh,materialName,replaceNode})=>({
       node,primitive,materialName,replaceNode,...previewGeometry(mesh,request.previewEncoding==='indexed32')

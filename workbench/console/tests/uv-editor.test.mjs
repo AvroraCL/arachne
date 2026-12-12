@@ -5,7 +5,7 @@ import {paintToolsExecutable} from '../paint-tools.mjs';
 import {uvMeshTopology} from '../public/uv-selection-geometry.mjs';
 import {uvTopology,pickUV,uvTransform,uvBounds} from '../public/uv-topology.mjs';
 import {readUVLayout} from '../mesh-uv.mjs';
-import {unpack,writer} from '../mesh-glb.mjs';
+import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
 
 const cube=()=>execFileSync(paintToolsExecutable(),['primitive-glb','cube','盒子']);
@@ -63,4 +63,81 @@ test('UV changes on a model with inset history survive a subsequent stack replay
   assert.deepEqual(meshHistory(changed.bytes),meshHistory(bytes));
   const again=await evaluateMesh(changed.bytes,{operation:inset,index:0});
   assert.deepEqual(readUVLayout(unpack(again.bytes),op.material).layout[0].vertices[0],[Math.fround(.315),Math.fround(.465)]);
+});
+
+const atlas=(bytes,method='unwrap',options={})=>({type:'uvAtlas',material:unpack(bytes).doc.materials[0].name,
+  angle:60,margin:8,rotate:true,method,...options});
+
+function checkPacking(mesh,gap){
+  const boxes=mesh.groups[3].map(ids=>{
+    const {center:[x,y],width:w,height:h}=uvBounds(mesh.points,ids);
+    return [x-w/2,y-h/2,x+w/2,y+h/2];
+  });
+  for(const [i,[l,t,r,b]] of boxes.entries()){
+    assert.ok(Math.min(l,t,1-r,1-b)>=gap-1e-7);
+    for(const [x,y,u,v] of boxes.slice(0,i))
+      assert.ok(Math.max(l-u,t-v,x-r,y-b)>=gap-1e-7);
+  }
+}
+
+test('auto unwrap previews match the saved cube, with padded non-overlapping islands and repeatable results',async()=>{
+  const bytes=cube(),operation=atlas(bytes);
+  const preview=await evaluateMesh(bytes,{preview:true,operation});
+  assert.equal(preview.count,6);
+  const saved=await evaluateMesh(bytes,{operation});
+  assert.deepEqual(saved.bytes,(await evaluateMesh(bytes,{operation})).bytes);
+  const {layout}=readUVLayout(unpack(saved.bytes),operation.material);
+  const mesh=uvTopology(layout);
+  assert.equal(mesh.groups[3].length,6);
+  for(const [i,p] of layout.entries())assert.deepEqual(p.corners.map(id=>p.vertices[id]),preview.coords[i].map(v=>v.map(Math.fround)));
+  checkPacking(mesh,8/4096);
+  for(const options of [{angle:0},{margin:-1},{margin:129},{method:'invalid'}])
+    await assert.rejects(evaluateMesh(bytes,{operation:{...operation,...options}}),/参数|间距/);
+});
+
+test('packing preserves all edge length ratios without changing island connectivity or mirror orientation',async()=>{
+  const bytes=cube(),operation=atlas(bytes,'pack',{margin:24,rotate:false});
+  function layout(b){return uvTopology(readUVLayout(unpack(b),operation.material).layout);}
+  const before=layout(bytes),after=layout((await evaluateMesh(bytes,{operation})).bytes);
+  assert.deepEqual(after.groups,before.groups);checkPacking(after,24/4096);
+  let scale;
+  for(const {ids:[a,b]} of before.edges){
+    const diff=(mesh,i)=>mesh.points[a][i]-mesh.points[b][i];
+    for(const i of [0,1]){
+      if(Math.abs(diff(before,i))>.001)scale??=diff(after,i)/diff(before,i);
+      if(scale)assert.ok(scale>0&&Math.abs(diff(after,i)-scale*diff(before,i))<1e-6);
+    }
+  }
+  assert.ok(scale);
+});
+
+test('an indexed hinge splits on a steep angle and retains all attributes and vertex groups at the seam',async()=>{
+  const {doc,bin}=unpack(cube()),out=writer(doc,bin);
+  const a={POSITION:out.attribute([0,0,0, 1,0,0, 0,1,0, 0,0,1],'VEC3',5126,{arachneVertexGroups:[0,1,2,3]}),
+    NORMAL:out.attribute([0,1,0, 0,1,0, 0,0,1, 0,1,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0, 1,0, 0,1, 1,1],'VEC2',5126),
+    TEXCOORD_1:out.attribute([0,0, .5,.2, 1,1, .8,.9],'VEC2',5126)};
+  const indices=[0,1,2,1,0,3];
+  doc.meshes[0].primitives=[{attributes:a,indices:out.attribute(indices,'SCALAR',5125),material:0}];
+  const bytes=out.finish(),operation=atlas(bytes);
+  const after=unpack((await evaluateMesh(bytes,{operation})).bytes),part=after.doc.meshes[0].primitives[0];
+  assert.equal(after.doc.accessors[part.attributes.POSITION].count,6);
+  const remap=rows(after,part.indices,'SCALAR').flat();
+  assert.deepEqual(remap.map(i=>after.doc.accessors[part.attributes.POSITION].extras.arachneVertexGroups[i]),indices);
+  for(const attr of ['POSITION','NORMAL','TEXCOORD_1']){
+    const kind=attr==='TEXCOORD_1'?'VEC2':'VEC3';
+    const source=rows(unpack(bytes),a[attr],kind),result=rows(after,part.attributes[attr],kind);
+    assert.deepEqual(remap.map(i=>result[i]),indices.map(i=>source[i]));
+  }
+  assert.equal(uvTopology(readUVLayout(after,operation.material).layout).groups[3].length,2);
+});
+
+test('an automatic layout survives modifier replay and packing it again',async()=>{
+  const operation={node:0,type:'inset',mm:150,triangles:[0]};
+  const {bytes}=await evaluateMesh(cube(),{operation});
+  const unwrap=atlas(bytes);
+  const changed=await evaluateMesh(bytes,{operation:unwrap});
+  const packed=await evaluateMesh(changed.bytes,{operation:atlas(changed.bytes,'pack')});
+  const replay=await evaluateMesh(packed.bytes,{operation,index:0});
+  assert.deepEqual(readUVLayout(unpack(replay.bytes),unwrap.material),readUVLayout(unpack(packed.bytes),unwrap.material));
 });

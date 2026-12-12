@@ -1555,6 +1555,7 @@ function projectJSON(entry,request,contents,tail){
 }
 
 export const uvMeshTopology=mesh=>projectJSON('uv_mesh_topology',mesh);
+export const uvAtlas=request=>projectJSON('uv_atlas',request);
 export function transformUVPairs(pairs,matrix){
   const data=coordinates(6+pairs.length);
   data.set(matrix);data.set(pairs,6);

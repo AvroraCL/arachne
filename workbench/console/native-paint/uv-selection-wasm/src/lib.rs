@@ -167,6 +167,7 @@ mod render_visibility;
 mod selection_command;
 mod scene_outline;
 mod uv_mesh;
+mod uv_atlas;
 #[cfg(target_arch = "wasm32")]
 mod search_filter;
 mod selection_draft;
@@ -548,6 +549,12 @@ mod wasm {
     pub unsafe extern "C" fn uv_mesh_topology(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::uv_mesh::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn uv_atlas(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::uv_atlas::process(bytes))
     }
 
     #[no_mangle]

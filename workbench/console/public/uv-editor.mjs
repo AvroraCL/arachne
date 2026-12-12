@@ -1,6 +1,7 @@
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,pickUV,uvBounds,uvTransform} from './uv-topology.mjs';
 import {drawUVOverlay,exportUVLayout} from './uv-overlay.mjs';
+import {showUVAtlas} from './uv-atlas-dialog.mjs';
 
 const modes=['顶点','边','面','岛'];
 const make=(tag,cls='',text='')=>{
@@ -76,9 +77,21 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('反选',invert,'Ctrl I',!!mesh),null,command('选择相连 UV',linked,'Ctrl L',!!selected.size),
       command('选择来自三维视图的物体',()=>readScene(true),'',!!project.scene?.selectedIds.length)];
   }
+  const atlasSettings={margin:8,angle:60,rotate:true,...state.uvAtlas};
+  function atlas(method){
+    if(!mesh||drag||transform||pending)return;
+    const origin=project.origin();
+    showUVAtlas({method,material:material(),settings:atlasSettings,focus,signal,
+      request:(operation,preview)=>bridge.editMesh(origin,{operation,preview}),
+      applied:()=>{options.overlay=true;fit();refresh();}
+    });
+  }
   function editItems(){
     const enabled=!!vertices.size&&!pending;
-    return [command('移动',()=>beginTransform('move'),'G',enabled,'move'),command('旋转',()=>beginTransform('rotate'),'R',enabled,'rotate'),
+    const available=!!mesh&&!pending&&!transform&&!drag;
+    return [command('自动展开…',()=>atlas('unwrap'),'U',available,'uv'),
+      command('自动打包…',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
+      command('移动',()=>beginTransform('move'),'G',enabled,'move'),command('旋转',()=>beginTransform('rotate'),'R',enabled,'rotate'),
       command('缩放',()=>beginTransform('scale'),'S',enabled,'scale'),null,
       command('顺时针旋转 90°',()=>apply([0,0],Math.PI/2),'',enabled,'rotate'),
       command('沿 U 镜像',()=>apply([0,0],0,-1,1),'',enabled,'mirrorView'),
@@ -375,6 +388,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       else if(key==='x'||key==='y')transform.axis=transform.axis===key?'':key;
       return true;
     }
+    if((mod&&key==='p')||(!mod&&key==='u')){
+      if(!event.repeat)atlas(mod?'pack':'unwrap');
+      return true;
+    }
     if(mod&&key!=='i'&&key!=='l')return false;
     if(key==='home')fit();
     else if(key==='f'||event.code==='NumpadDecimal')frameSelection();
@@ -404,5 +421,5 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);menus.forEach(menu=>menu.dispose());});
   refresh();
   return {sync,schedule,keydown,panelWidth:()=>panel.hidden?0:panel.offsetWidth,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
-    state:()=>({uvOptions:{...options},uvMode:mode})};
+    state:()=>({uvOptions:{...options},uvMode:mode,uvAtlas:{...atlasSettings}})};
 }

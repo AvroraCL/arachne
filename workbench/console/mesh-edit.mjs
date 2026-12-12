@@ -101,7 +101,7 @@ export async function editProjectMesh(doc,request){
     const baked=doc.modeling?.steps?.length&&!request.history&&!readUV?await writeModelGlb(doc,{revision:doc.revision},dir,signal):null;
     const output=dir&&!request.preview&&!request.history?path.join(dir,'edited.glb'):null;
     const result=await runMeshJob({file,request,output,baked});
-    if(readUV)return result;
+    if(readUV||request.preview&&request.operation?.type==='uvAtlas')return result;
     if(request.preview){
       const layers=new Set();
       for(const {materialName} of result.parts){

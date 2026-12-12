@@ -9,7 +9,7 @@ import {primitiveGlb} from './primitive-model.mjs';
 
 import {prepareScenePrimitives,appendScenePrimitive} from './mesh-primitives.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
-import {applyUVFrame,planUVEdit,writeUVLayout} from './mesh-uv.mjs';
+import {applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout} from './mesh-uv.mjs';
 
 const key='arachneHardSurface';
 const types=new Set(['extrude','inset','bevel','loop','mirror','array','difference','weld']);
@@ -155,10 +155,12 @@ function weldMesh(mesh,op,countOnly){
 }
 export async function evaluateMesh(bytes,request,bakedBytes){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
-  const uvEdit=request.operation?.type==='uvEdit';
+  const atlas=request.operation?.type==='uvAtlas',uvEdit=atlas||request.operation?.type==='uvEdit';
+  const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
+  if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
-  const edits=uvEdit?planUVEdit(current,request.operation):null;
-  if(uvEdit&&!previous)return {bytes:writeUVLayout(bakedBytes?unpack(bakedBytes):current,edits)};
+  const edits=atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
+  if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits)};
   const steps=uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length);
   const file=previous?.base??current,{doc}=file,baseMetadata=Buffer.from(JSON.stringify(doc));
   const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps.filter(op=>op.editObject==null));

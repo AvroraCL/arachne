@@ -46,6 +46,25 @@
 @container(max-width:540px){.uv-coordinates{display:none}}
 @container(max-height:230px){.uv-stage .uv-tool-buttons button{min-height:25px;width:25px}}
 .uv-count{max-width:35%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.paint-form-dialog.uv-atlas-dialog{width:min(600px,95vw);background:#292929;border:0;box-shadow:0 12px 40px #0006}
+.uv-atlas-dialog header{display:flex;align-items:center;padding:10px 14px;background:#212121}
+.uv-atlas-dialog header span{font-size:12px;color:#aaa}
+.uv-atlas-body{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:16px;padding:14px}
+.uv-atlas-body canvas{width:100%;height:auto;align-self:center;background:#191919;border-radius:4px}
+.uv-atlas-body section{display:flex;flex-direction:column;min-width:0;gap:10px;font-size:13px}
+.uv-atlas-body strong{overflow-wrap:anywhere;font-size:14px}
+.uv-atlas-body p{margin:0;color:#bcbcbc;line-height:1.6}
+.uv-atlas-body fieldset{display:grid;gap:6px;padding:0;margin:0;border:0;min-width:0}
+.uv-atlas-body label{display:flex;align-items:center;justify-content:space-between;min-height:27px}
+.uv-atlas-body :is(input[type=number],.workspace-range-field){width:95px;min-width:0}
+.uv-atlas-body output{color:#ffbc7d;font-variant-numeric:tabular-nums}
+.uv-atlas-body .uv-atlas-warning{margin-top:auto;font-size:12px;color:#d4c0a9}
+.uv-atlas-dialog .paint-form-footer{background:#232323;height:auto}
+.uv-atlas-dialog [role=alert]{flex:1;font-size:12px;overflow-wrap:anywhere}
+.uv-atlas-dialog footer button{flex:none;min-width:70px}
+.uv-atlas-dialog button[type=submit]{background:#466fa8;color:white}
+.uv-atlas-dialog button[type=submit]:hover:enabled{background:#5583c2}
+@media(max-width:500px){.uv-atlas-body{grid-template-columns:1fr}.uv-atlas-body canvas{width:min(100%,32vh);justify-self:center}}
 .uv-stage .uv-tool-buttons .area-icon-button:nth-child(3),.uv-stage .uv-tool-buttons .area-icon-button:nth-child(6){margin-top:4px}
 @container(max-width:820px){
   .uv-toolbar .uv-header-group:last-child>button:nth-child(-n+3){display:none}
