@@ -49,6 +49,7 @@ export async function stageProfile({bundle,resources,workspace,checkWindowsBinar
   }});
   await copy(camo,path.join(runtime,'camo/camo-translator-cli.exe'));
   await copy(requireAbsolute('ARACHNE_PACKAGE_CAMO_LICENSE'),path.join(runtime,'camo/LICENSE'));
+  await copy(path.join(source,'portable.zh-CN.md'),path.join(bundle,'插件使用说明.md'));
   await copy(path.join(source,'bootstrap.mjs'),path.join(workspace,'plugin-profile/bootstrap.mjs'));
   for(const file of ['plugin_mcp.py','compact.py','glb_metrics.py'])
     await copy(path.join(source,file),path.join(examples,'agent',file));
