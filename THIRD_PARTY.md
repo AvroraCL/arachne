@@ -119,4 +119,4 @@ Rust 终端命令使用 clap 解析参数、time 生成 UTC 保存时间。[CLI 
 ## Chromove 随形布色
 
 [HAREKAZE-467 / Chromove](https://github.com/HAREKAZE-467/Chromove/tree/38580bf4423b1808abc42fcb65b19afcfd86f2c8) (GPL-3.0-only).
-Arachne adapts the OBJ face recovery and regression tests by HAREKAZE-467, preserving Arachne's resource policy.
+Arachne adapts the OBJ face recovery and regression tests by HAREKAZE-467, preserving Arachne's resource policy. Chromove's DDS readback informed Arachne's native PNG export verification.

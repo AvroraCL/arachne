@@ -107,6 +107,27 @@ impl Source {
     }
 }
 
+// Read the encoded pixels back before publishing a texture. Never retain a
+// second atlas for non-interlaced output. Keep this separate from ZIP checks.
+pub(crate) fn pixel_digest(path: &Path, size: [u32; 2]) -> Result<(ColorType, String)> {
+    let mut source = Source::open(path, size)?;
+    let mut hash = HashWriter::new(io::sink());
+    for y in 0..size[1] as usize {
+        hash.write_all(source.row(y)?)?;
+    }
+    source.finish()?;
+    Ok((source.color, hash.finish()?))
+}
+
+pub(crate) fn verify_pixels(
+    path: &Path, size: [u32; 2], expected: (ColorType, String),
+) -> Result<()> {
+    if pixel_digest(path, size)? != expected {
+        return Err(format!("贴图回读失败，通道或像素不一致 {}", path.display()).into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +156,15 @@ mod tests {
         }).to_string()).unwrap();
         let config = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
         pack(config).unwrap();
+        let copied = output.join("Copied.png");
+        let expected = pixel_digest(&color, [2, 1]).unwrap();
+        assert!(verify_pixels(&copied, [1, 2], expected.clone()).is_err());
+        assert!(verify_pixels(&alpha, [2, 1], expected.clone()).is_err());
+        let changed = folder.join("changed.png");
+        write(&changed, ColorType::Rgb, &[0, 127, 255, 255, 31, 20]);
+        assert!(verify_pixels(&changed, [2, 1], expected.clone()).is_err());
+        fs::write(&changed, b"broken").unwrap();
+        assert!(verify_pixels(&changed, [2, 1], expected).is_err());
         let read = |name: &str| {
             let file = BufReader::new(File::open(output.join(name)).unwrap());
             let mut png = Decoder::new(file).read_info().unwrap();
@@ -204,6 +234,8 @@ fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) ->
     let row_size = (width as usize).checked_mul(plan.len()).ok_or("贴图尺寸超出像素缓冲范围")?;
     let mut row = vec![0u8; row_size];
     let mut output = HashWriter::new(BufWriter::new(File::create_new(target)?));
+    let color = info.color_type;
+    let mut raw = HashWriter::new(io::sink());
     let mut encoder = Encoder::with_info(&mut output, info)?;
     encoder.set_filter(Filter::Adaptive);
     encoder.set_deflate_compression(DeflateCompression::Level(3));
@@ -225,6 +257,7 @@ fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) ->
                 }
             }
         }
+        raw.write_all(&row)?;
         stream.write_all(&row)?;
     }
     for source in &mut sources {
@@ -232,7 +265,9 @@ fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) ->
     }
     stream.finish()?;
     png.finish()?;
-    Ok(output.finish()?)
+    let sha = output.finish()?;
+    verify_pixels(target, config.resolution, (color, raw.finish()?))?;
+    Ok(sha)
 }
 
 pub(crate) struct PackedTextures {
@@ -269,9 +304,11 @@ fn pack(config: Config) -> Result<PackedTextures> {
         let (sha256, mut report) = match &item.operation {
             Operation::Copy { copy } => {
                 let source = config.sources.get(copy).ok_or("贴图输出缺少对应的源贴图")?;
-                let mut target = HashWriter::new(BufWriter::new(File::create_new(&target)?));
-                io::copy(&mut File::open(source)?, &mut target)?;
-                (target.finish()?, json!({"source":copy}))
+                let mut writer = HashWriter::new(BufWriter::new(File::create_new(&target)?));
+                io::copy(&mut File::open(source)?, &mut writer)?;
+                let hash = writer.finish()?;
+                verify_pixels(&target, config.resolution, pixel_digest(source, config.resolution)?)?;
+                (hash, json!({"source":copy}))
             }
             Operation::Merge { bands } => {
                 let space = item.color_space.as_ref().ok_or("贴图输出色彩空间无效")?;

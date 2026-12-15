@@ -12,7 +12,7 @@ use crate::uv_gutter::extend_bake_gutter;
 use memmap2::MmapOptions;
 use serde_json::Value;
 use std::{
-    io::{Read, Write},
+    io::{BufReader, BufWriter, Read, Seek, Write},
     path::Path,
     sync::Arc,
 };
@@ -24,7 +24,7 @@ fn write_channel<const N: usize>(
     scene: &ProjectionScene,
     map: &ChannelPng,
     gutter: bool,
-    output: impl Write,
+    mut output: impl Write,
 ) -> Result<()> {
     let side = scene.atlas.side;
     let mut scratch = temporary_file(&std::env::temp_dir())?;
@@ -54,12 +54,33 @@ fn write_channel<const N: usize>(
         extend_bake_gutter(&scene.atlas, pixels, None, 64);
     }
     let info = map.info(side as u32, side as u32);
-    encode_scanlines(info, output, |stream| {
+    let color = info.color_type;
+    let mut encoded = temporary_file(&std::env::temp_dir())?;
+    let mut writer = BufWriter::new(&mut encoded);
+    encode_scanlines(info, &mut writer, |stream| {
         for row in pages.rchunks_exact(side * N) {
             stream.write_all(row)?;
         }
         Ok(())
     })?;
+    writer.flush()?;
+    drop(writer);
+    encoded.rewind()?;
+    let mut reader = png::Decoder::new(BufReader::new(&mut encoded)).read_info()?;
+    let meta = reader.info();
+    if meta.color_type != color || meta.width != side as u32 || meta.height != side as u32
+        || meta.bit_depth != png::BitDepth::Eight {
+        return Err("8K 贴图回读尺寸或通道不符".into());
+    }
+    for (y, row) in pages.rchunks_exact(side * N).enumerate() {
+        if reader.next_row()?.is_none_or(|actual| actual.data() != row) {
+            return Err(format!("8K 贴图回读失败，第 {} 行像素不符", y + 1).into());
+        }
+    }
+    reader.finish()?;
+    drop(reader);
+    encoded.rewind()?;
+    std::io::copy(&mut encoded, &mut output)?;
     Ok(())
 }
 

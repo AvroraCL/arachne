@@ -129,6 +129,7 @@ fn write_maps(
     size: [usize; 2],
     pixels: &[Pixel],
     graph: bool,
+    verify: bool,
 ) -> Result<Fingerprints> {
     let mut files = Fingerprints::new();
     let width = size[0];
@@ -139,6 +140,7 @@ fn write_maps(
             channel.file.to_owned()
         };
         let range = channel.start..channel.start + channel.samples;
+        let mut expected = crate::file_hash::HashWriter::new(io::sink());
         let hash = png_file(
             &folder.join(&file),
             size,
@@ -157,11 +159,18 @@ fn write_maps(
                             output.copy_from_slice(&texel[range.clone()]);
                         }
                     }
+                    if verify { expected.write_all(&scanline)?; }
                     png.write_all(&scanline)?;
                 }
                 Ok(())
             },
         )?;
+        if verify {
+            let color = if channel.samples == 3 { ColorType::Rgb } else { ColorType::Grayscale };
+            crate::texture_pack::verify_pixels(
+                &folder.join(&file), size.map(|v| v as u32), (color, expected.finish()?),
+            )?;
+        }
         files.insert(file, hash);
     }
     Ok(files)
@@ -230,9 +239,10 @@ pub(crate) fn write_bake(
 ) -> Result<()> {
     fs::create_dir_all(config.out.parent().ok_or("贴图输出目录无效")?)?;
     fs::create_dir(&config.out)?;
-    let files = write_maps(&config.out, size, pixels, false)?;
+    let verify = !config.render_view && !config.inputs.draft;
+    let files = write_maps(&config.out, size, pixels, false, verify)?;
     let graph_source_files = graph
-        .map(|pixels| write_maps(&config.out, size, pixels, true))
+        .map(|pixels| write_maps(&config.out, size, pixels, true, verify))
         .transpose()?;
     if !config.render_view {
         write_support_images(&config, size, masks)?;
