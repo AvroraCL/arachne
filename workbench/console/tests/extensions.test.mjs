@@ -92,9 +92,17 @@ test('AEP full and lean staging, independent signed component restore and legacy
   const bytes=await fs.readFile(path.join(root,'public/composition-studio.mjs'));
   const manager=await openExtensions(full,run.path);
   assert.ok(manager.list().setup);
+  for(const id of Object.keys(components).filter(id=>id!=='video')){
+    assert.equal(manager.enabled(id),false);
+    const file=components[id][0];
+    await assert.rejects(manager.moduleFile(file));
+    await manager.manage({action:'enable',id},true);
+    assert.deepEqual(await manager.moduleFile(file),await fs.readFile(path.join(root,'public',file)));
+    await manager.manage({action:'disable',id},true);
+  }
   assert.equal(manager.list().plugins.some(p=>p.id==='camo'),false);
   assert.equal(manager.camoAdapter,undefined);
-  assert.deepEqual((await fs.readdir(path.join(full,'extensions'))).sort(),['agent.arcplugin','catalog.json','video.arcplugin']);
+  assert.deepEqual((await fs.readdir(path.join(full,'extensions'))).sort(),['catalog.json',...Object.keys(components).map(id=>id+'.arcplugin')].sort());
   assert.deepEqual(await manager.moduleFile('composition-studio.mjs'),bytes);
   // A distributor may make all editors opt-in. Preserve explicit grants across
   // restarts and never silently turn the built-in agent on.

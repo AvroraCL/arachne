@@ -26,3 +26,19 @@
 .surface-report:empty{display:none}
 .surface-report button{display:block;width:100%;text-align:left;margin-top:3px}
 .surface-report div{padding:4px;color:#ffc078}
+.surface-addon{max-height:92vh;overflow:auto}
+.surface-addon header{font-size:15px;font-weight:600}
+.surface-addon header button{min-width:24px}
+.surface-addon fieldset{min-width:0;text-align:left}
+.surface-addon fieldset input[type=file]{max-width:100%}
+.surface-addon textarea{margin:6px 0;width:100%;min-height:56px;padding:6px;color:inherit;background:#1b1b1b;border:0;border-radius:4px}
+.surface-addon details{padding:8px 0}
+.surface-addon summary{color:inherit;font-weight:600}
+.surface-addon footer{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;padding:8px 12px}
+.surface-addon footer button{padding:5px 12px;border:0;background:#414141;color:#eee;border-radius:4px}
+.surface-addon footer .primary{background:#406dab}
+.surface-addon pre{color:#bbb;font:inherit;text-align:left}
+.surface-addon[open]{display:flex;flex-direction:column}
+.surface-addon .addon-content{min-height:0;overflow:auto}
+.surface-addon header,.surface-addon footer{flex:none}
+.surface-addon pre{max-height:min(120px,16vh);flex:none}

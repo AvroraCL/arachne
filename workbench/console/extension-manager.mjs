@@ -48,7 +48,7 @@ export async function openExtensions(root,data){
     &&!(await fs.readdir(path.join(data,'projects')).catch(missing))?.some(id=>/^[a-f0-9-]{36}$/.test(id));
   const own=(obj,id)=>Object.hasOwn(obj,id)?obj[id]:undefined;
   const get=id=>own(state.installed,id)??(defaults.get(id)?.available?
-    {active:defaults.get(id),enabled:id!=='agent'&&catalog?.[id]?.enabledByDefault!==false}:undefined);
+    {active:defaults.get(id),enabled:id==='video'&&catalog?.[id]?.enabledByDefault!==false}:undefined);
   const enabled=id=>!damaged&&!!get(id)?.enabled;
   function list(ui=true){
     const ids=new Set([...defaults.keys(),...Object.keys(state.installed),...Object.keys(state.pending)]);
@@ -119,7 +119,7 @@ export async function openExtensions(root,data){
       ensure(ui&&setup&&!state.configured&&Array.isArray(input.ids));
       for(const [id,entry] of defaults)if(entry.available){
         const enabled=input.ids.includes(id);
-        next.installed[id]=enabled||id==='agent'?{active:entry,enabled}:{enabled:false};
+        next.installed[id]=enabled||id!=='video'?{active:entry,enabled}:{enabled:false};
       }
       next.configured=true;
     }else if(action==='install'||action==='update'){

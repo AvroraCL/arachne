@@ -1,3 +1,4 @@
+import {activeExtension} from './extension-center.mjs';
 // Temporary paired view. No second renderer or independent project state.
 import {createUVLookup} from './chromove-linked-paint.mjs';
 import {decalMembers} from './chromove-decal-group.mjs';
@@ -28,11 +29,23 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
   let session=null;
   const actions=[['transform','自由变换贴花','scale','Ctrl+T'],['master','替换高清原稿','image'],
     ['pen','跨缝钢笔','penPath'],['inspect','检查贴图','search']];
+  const addons=[
+    ['wt-skin','战雷涂装导出','download',()=>import('./chromove-skin.mjs')],
+  ];
   function items(){
     const selected=bridge.layerSelection();
     return actions.map(([id,label,icon,shortcut])=>({label,icon,shortcut,
       enabled:!session&&canStart()&&(id!=='master'||selected.length===1)&&
-        (id!=='transform'||selected.length>0),run:()=>start(id)}));
+        (id!=='transform'||selected.length>0),run:()=>start(id)})).concat(
+        addons.filter(([id])=>activeExtension(id)).map(([id,label,icon,load])=>({
+          label,icon,enabled:!session&&canStart(),async run(){
+            const doc=project.document;
+            if(bridge.materialStrokes.size&&!await bridge.materialStrokes.flush())throw Error('请先保存笔触');
+            const plugin=await load();
+            if(signal.aborted||!activeExtension(id)||project.document?.id!==doc.id||!canStart())return;
+            return plugin.open({id,label,project,bridge,signal});
+          }
+        })));
   }
   function start(id){
     if(session||!canStart())throw Error('请先结束当前操作，等待模型载入');

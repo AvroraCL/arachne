@@ -3,6 +3,11 @@ import {executeExtension} from './extension-runtime.mjs';
 import {ensure} from './update-format.mjs';
 import {aepCatalog} from './plugins/agent/aep.mjs';
 
+function surfaceAssets({revision,source,paint}){
+  return {revision,materials:[source.material,...Object.keys(paint.textureSets??{})],
+    images:Object.keys(paint.assets??{}),documents:Object.keys(paint.imageDocuments??{})};
+}
+
 export async function extensionService({root,data,origin,read,body,send,notify,agent,onChange,trusted,onExecution}){
   const manager=await openExtensions(root,data);
   const busy=new Map();
@@ -10,6 +15,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
   const switches=new Set(['approve','restore','rollback','enable','disable','remove']);
   async function host(command,context){
     if(command==='agent.status')return agent.status(context.doc.id);
+    if(command==='wt-skin.inspect')return surfaceAssets(context.doc);
     if(command==='video.inspect')return context.doc.composition??null;
     throw Error('未注册的宿主命令');
   }
