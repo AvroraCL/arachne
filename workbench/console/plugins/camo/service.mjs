@@ -7,11 +7,10 @@ import {fileURLToPath} from 'node:url';
 import {isAbsolute} from 'node:path';
 
 const execute=promisify(execFile);
-const script=fileURLToPath(new URL('../../examples/camo-translator/panel.py',import.meta.url));
+const script=fileURLToPath(new URL('../../../../examples/camo-translator/panel.py',import.meta.url));
 let busy=false;
 
-export async function camoRequest(req,url,body,revision){
-  const action=url.pathname.slice('/api/plugins/camo/'.length);
+export async function handle({req,url,body,revision,action}){
   const python=process.env.ARACHNE_CAMO_PYTHON,settings=process.env.ARACHNE_CAMO_SETTINGS;
   if(!['list','report','check','export'].includes(action))throw Error('未知面板操作');
   if(!python&&action==='list')return {enabled:false};

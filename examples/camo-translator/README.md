@@ -95,26 +95,11 @@ $check
 - 只接受标准 8 位 PNG。每次最多 32 个包、合计 2 GiB 解压数据。按准备报告中的比例回写。面板不为未绑定的槽猜测游戏贴图，不自动重排 UV，也不处理 FBX 或 C4D 的导入。
 - 桥接程序只将参数列表传给本机配置的可执行文件。提取和准备模型需要自行安装游戏。不随本示例提供游戏数据或第三方二进制文件。
 
-## 增加第二个纹理插件
+## 安装其他插件
 
-在 [texture-plugins.mjs](../../workbench/console/public/texture-plugins.mjs) 的 `texturePlugins` 中增加一条可信的源码注册项，将模块放在同级 `public` 目录。下例是另一个独立的底色下载按钮。
+在「窗口 → 插件管理」中安装 ZIP，再核对来源、版本和权限，点击「启用」。第三方扩展可通过 [示例与 SDK 说明](../plugins/README.md) 调用工作台菜单或当前纹理集接口。每次运行都会创建独立 Worker。
 
-```js
-{id:'basecolor', label:'下载当前底色', api:1, load:()=>import('./basecolor.mjs')}
-```
-
-```js
-// public/basecolor.mjs
-export async function open(host) {
-  await host.run(async () => {
-    const blob = await host.png(host.slot, 1001, 'color', host.signal);
-    await host.verify(host.signal);
-    host.download(blob, 'BaseColor.1001.png');
-  });
-}
-```
-
-宿主在打开前等待笔触保存。`id`、`revision`、`slot`、`names` 给出当前工程和可用纹理集，`layout(name)` 返回尺寸及瓦片的通道名副本。`current()` 比对页面修订，`verify()` 同时查询服务端。插件应监听 `signal`，在面板释放时关闭对话框和任务。插件运行在同一网页，注册项必须随源码审查。这个接口不隔离恶意代码，也不从工程文件动态加载脚本。
+Camo 随工作台源码注册，包含 [客户端](../../workbench/console/plugins/camo/main.mjs) 和 [可选的本地服务](../../workbench/console/plugins/camo/service.mjs)。内置插件可以停用，不能通过 ZIP 覆盖。若按钮不可见，请同时检查插件状态与工作台偏好中的「启用 Camo Translator」。直接调用 Camo 需使用配置过 Python 的源码工作台，普通打包版保留手动文件交接。独立 MCP 由客户端配置管理。
 
 ## 回归测试
 

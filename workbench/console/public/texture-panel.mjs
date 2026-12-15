@@ -53,9 +53,9 @@ export function texturePanel(root,project,bridge){
   function sync(name){
     const doc=read();
     panel.hidden=!doc||!name;
-    if(panel.hidden){closePlugin();brush.disarm();return;}
+    if(panel.hidden){plugins.close();brush.disarm();return;}
     if(slot!==name||identity!==doc.id){
-      closePlugin();
+      plugins.close();
       brush.disarm();
       abort?.abort();identity=doc.id;slot=name;number.value='1001';status.textContent='';renderKey='';
     }
@@ -157,8 +157,8 @@ export function texturePanel(root,project,bridge){
       status.textContent='导出完成';window.dispatchEvent(new Event('texture-cache-change'));
     });
   };
-  const closePlugin=mountTexturePlugins(body,{read:()=>dead?null:read(),slot:()=>slot,run,
-    busy:()=>locked||bridge.busy()||dead,flush:brush.flush,error:message=>status.textContent=message});
+  const plugins=mountTexturePlugins(body,{read:()=>dead?null:read(),slot:()=>slot,run,
+    busy:()=>locked||bridge.busy()||dead,flush:brush.flush,notice:message=>status.textContent=message});
   find('[data-clear]').onclick=()=>run(async()=>{
     const r=await fetch('/api/texture-cache',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const result=await r.json();
@@ -167,5 +167,5 @@ export function texturePanel(root,project,bridge){
     status.textContent='已清理预览缓存';
   });
   return {sync,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value)brush.disarm();},
-    dispose(){dead=true;closePlugin();brush.disarm();abort?.abort();}};
+    dispose(){dead=true;plugins.dispose();brush.disarm();abort?.abort();}};
 }

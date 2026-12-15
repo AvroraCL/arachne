@@ -58,6 +58,7 @@ async function stageWorkbench(workspace,oidn){
     if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))
       await copy(path.join(root,entry),path.join(target,entry));
   await tree(path.join(root,'public'),path.join(target,'public'));
+  await tree(path.join(root,'plugins'),path.join(target,'plugins'));
   if(await fs.stat(path.join(oidn,'bin/OpenImageDenoise.dll')).catch(()=>null)){
     for(const name of ['bin','doc'])await tree(path.join(oidn,name),path.join(target,'oidn',name));
   }

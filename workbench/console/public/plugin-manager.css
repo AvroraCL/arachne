@@ -1,0 +1,22 @@
+#plugin-manager{color-scheme:dark;color:#ebeff3;background:#24262a;border:1px solid #555c65;border-radius:12px;padding:20px;width:min(620px,90vw);max-height:85vh;overflow:auto;box-shadow:0 20px 70px #0007;font:14px/1.55 system-ui}
+#plugin-manager::backdrop{background:#0008}
+#plugin-manager>:is(header,footer){position:static;height:auto;background:transparent;box-shadow:none;margin:0;padding:0;overflow:visible}
+#plugin-manager :is(header,article,footer){display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#plugin-manager h2{font-size:20px;margin:0}
+#plugin-manager small{display:block;color:#b3bac6;font-size:12px}
+#plugin-manager p{margin:10px 0;color:#cdd4de;font-size:13px}
+#plugin-manager article{border-top:1px solid #45494e;padding:14px 0;align-items:flex-start}
+#plugin-manager article>div:first-child{flex:1 1 250px;overflow-wrap:anywhere}
+#plugin-manager article p{margin:5px 0}
+#plugin-manager article span{margin-left:10px;font-size:12px}
+#plugin-manager .on{color:#8ed6bb}
+#plugin-manager .off,#plugin-manager summary{color:#b5bcca}
+#plugin-manager summary{cursor:pointer;font-size:12px}
+#plugin-manager code{font-size:11px;word-break:break-all}
+#plugin-manager button{color:inherit;background:#3a3e46;padding:6px 12px;border:1px solid #535962;border-radius:6px;cursor:pointer}
+#plugin-manager button+button{margin-left:6px}
+#plugin-manager [data-install],#plugin-manager [data-action=enable]{background:#285d91;border-color:#4385ba}
+#plugin-manager button:hover{filter:brightness(1.2)}
+#plugin-manager[aria-busy] button{opacity:.65;pointer-events:none}
+#plugin-manager>footer{border-top:1px solid #45494e;padding-top:12px}
+#plugin-manager output{flex:1;overflow-wrap:anywhere;font-size:13px;color:#e4cb95}

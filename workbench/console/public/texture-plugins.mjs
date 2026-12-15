@@ -1,12 +1,11 @@
 import {studio} from './studio-runtime.mjs';
-// Trusted, source-registered plugins. Never load a module named by an imported project.
+// The texture panel owns this adapter. Only bundled modules run in the UI realm.
 import {textureLayout,tileMap} from './texture-layout.mjs';
 import {paintChannels} from './paint-channels.mjs';
 import {tilePng,downloadTexture} from './texture-output.mjs';
 
-export const texturePlugins=[
-  {id:'camo',label:'Camo Translator',api:1,load:()=>import('./camo-bridge.mjs')}
-];
+import {observe,entryUrl} from './plugin-client.mjs';
+import {executeWorker} from './plugin-worker.mjs';
 
 // Only expose stable identifiers and channel metadata. Keep the document and its
 // writable layer stacks in the host, including the primary (unfocused) material.
@@ -46,32 +45,53 @@ export function textureContext({read,slot,run,signal}){
   return Object.freeze({api:1,id,revision,slot,names,layout,png,current,verify,run,signal,download:downloadTexture});
 }
 
-export function mountTexturePlugins(body,host,plugins=texturePlugins){
-  const ids=new Set();
+export function mountTexturePlugins(body,host){
+  const rows=new Map();
   let opening=false,active;
-  for(const plugin of plugins){
-    if(plugin.api!==1||!/^[a-z][a-z0-9-]*$/.test(plugin.id)||ids.has(plugin.id)||
-       !plugin.label||typeof plugin.load!=='function')throw Error('无效或重复的纹理插件 · '+plugin.id);
-    ids.add(plugin.id);
+  function add(plugin){
     const line=document.createElement('div'),button=document.createElement('button');
-    line.className='texture-line';button.type='button';button.textContent=plugin.label;
-    button.dataset.flow='texture.'+plugin.id;line.append(button);body.append(line);
+    line.className='texture-line';button.type='button';button.textContent=plugin.name;
+    // Bundled entries retain the workbench's existing shortcuts and visibility preferences.
+    button.dataset.flow=(plugin.builtin?'texture.':'texture.plugin.')+plugin.id;
+    line.append(button);body.append(line);
+    rows.set(plugin.id,{line,hash:plugin.hash});
     button.onclick=async()=>{
-      if(plugin.id==='camo'&&!studio.camo||opening||host.busy()||!host.read())return;
+      if((plugin.builtin&&studio[plugin.id]===false)||opening||host.busy()||!host.read())return;
       opening=true;
-      active?.abort();
-      active=new AbortController();
-      const {signal}=active;
+      active?.controller.abort();
+      active={id:plugin.id,controller:new AbortController()};
+      const {signal}=active.controller;
       try{
         await host.flush();
         if(signal.aborted||!host.read())return;
         const context=textureContext({...host,slot:host.slot(),signal});
-        const module=await plugin.load();
+        if(!plugin.builtin)return await context.run(async()=>{
+          context.current();
+          const {id,revision,slot,download}=context,layout=context.layout(slot);
+          const allowed=new Set([1001,...layout.tiles.map(t=>t.number)]);
+          await executeWorker(plugin,{context:{id,revision,slot,layout},signal,download,notice:host.notice,
+            verify:context.verify,
+            readPng(number,channel,jobSignal){
+              if(!allowed.has(number))throw Error('瓦片不属于当前纹理集');
+              return context.png(slot,number,channel,jobSignal);
+            }});
+        });
+        const module=await import(entryUrl(plugin));
         context.current();
         await module.open(context);
-      }catch(error){if(!signal.aborted)host.error(error.message);}
+      }catch(error){if(!signal.aborted)host.notice(error.message);}
       finally{opening=false;}
     };
   }
-  return ()=>active?.abort();
+  const close=()=>active?.controller.abort();
+  const unsubscribe=observe(({plugins})=>{
+    const visible=plugins.filter(p=>p.enabled&&p.api===1&&p.point==='texture.export');
+    for(const [id,row] of rows){
+      if(visible.some(p=>p.id===id&&p.hash===row.hash))continue;
+      if(active?.id===id)close();
+      row.line.remove();rows.delete(id);
+    }
+    for(const p of visible)if(!rows.has(p.id))add(p);
+  },error=>host.notice(error.message));
+  return {close,dispose(){unsubscribe();close();}};
 }

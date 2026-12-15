@@ -37,6 +37,7 @@ try{
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt','Rust-CLI-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
+  await tree(path.join(root,'plugins'),path.join(consoleOut,'plugins'));
   if(await fs.stat(path.join(root,'oidn/lib/libOpenImageDenoise.dylib')).catch(()=>null)){
     // Materialize the versioned dylib aliases so the release manifest can hash each file.
     await tree(path.join(root,'oidn'),path.join(consoleOut,'oidn'));
