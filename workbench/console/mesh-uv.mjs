@@ -28,7 +28,7 @@ function parts(file,name){
 function topology(file,part){
   const {POSITION,TEXCOORD_0}=part.attributes;
   const positions=rows(file,POSITION,'VEC3'),uv=rows(file,TEXCOORD_0,'VEC2');
-  const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+  const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
   const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
   return {...uvMeshTopology({positions,uv,indices,groups}),uv,positions,indices,groups};
 }
@@ -48,7 +48,7 @@ export function analyzeUVLayout(file,name){
   return inspectUV(parts(file,name).map(({node,part})=>{
     const positions=toScene(file,node,rows(file,part.attributes.POSITION,'VEC3'));
     const uv=rows(file,part.attributes.TEXCOORD_0,'VEC2');
-    const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+    const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
     return {positions,indices,uv};
   }));
 }
@@ -121,7 +121,7 @@ export function editCorrespondence(file,material,edits){
   return uvCorrespondence(parts(file,material).map(({node,primitive,part})=>{
     const change=changes.get(node+':'+primitive);
     const points=rows(file,part.attributes.TEXCOORD_0,'VEC2');
-    const indices=part.indices==null?points.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+    const indices=part.indices==null?points.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
     const offsets=indices.map((row,i)=>{
       const [u,v]=points[row];
       return change?[i,u,v,change.values[2*row],change.values[2*row+1]]:[i,u,v,u,v];

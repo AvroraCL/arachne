@@ -354,8 +354,8 @@ bad_matrix=deepcopy(scene)
 bad_matrix['nodes'][0]['scale']=[0,1,1]
 invalid(bad_matrix,'物体变换')
 too_many=deepcopy(scene)
-too_many['accessors'][0]['count']=3_000_000
-invalid(too_many,'100 万')
+too_many['accessors'][0]['count']=48_000_000
+invalid(too_many,'三角面超出内存预算')
 out_of_range=deepcopy(scene)
 out_of_range['nodes'][3]['mesh']=12
 invalid(out_of_range,'引用超出范围')

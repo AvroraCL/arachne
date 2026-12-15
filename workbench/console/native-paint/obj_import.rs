@@ -137,6 +137,7 @@ impl Obj {
             libraries: Vec::new(), materials: IndexMap::from([(DEFAULT_MATERIAL.into(), ())]),
         };
         let mut smoothing_names = IndexMap::<String, ()>::new();
+        let limit = crate::capacity::import_triangles();
         let (mut explicit_object, mut smoothing, mut material, mut count) = (false, None, 0, 0);
         statements(file, |kind, text| {
             match kind {
@@ -182,12 +183,12 @@ impl Obj {
                     let points: Vec<_> = corners.iter().map(|corner| model.points[corner.vertex]).collect();
                     let (triangles, normal) = triangulate(&points)?;
                     count += triangles.len();
-                    if count > 1_000_000 { return Err("最多支持 100 万个三角形".into()); }
+                    if count > limit { return Err(format!("OBJ 超出本机 {limit} 个三角面的预算").into()); }
                     model.objects.last_mut().unwrap().faces.push(Face { corners, triangles, normal, material, smoothing });
                 }
                 _ => {}
             }
-            if model.points.len().max(model.uv.len()).max(model.normals.len()) > 3_000_000 || model.objects.len() > 10_000 {
+            if model.points.len().max(model.uv.len()).max(model.normals.len()) > limit * 3 || model.objects.len() > 10_000 {
                 return Err("OBJ 的顶点、UV、法线或物体数量过多".into());
             }
             Ok(())
@@ -215,7 +216,7 @@ impl GlbBuilder {
         let mut view = json!({"buffer":0, "byteOffset":self.binary.len(), "byteLength":bytes.len()});
         if let Some(target) = target { view["target"] = json!(target); }
         let length = self.binary.len().checked_add(bytes.len().next_multiple_of(4))
-            .filter(|n| *n <= MAX_MODEL_BYTES).ok_or("转换后的模型超过 128 MiB")?;
+            .filter(|n| *n <= MAX_MODEL_BYTES).ok_or("转换后的模型超过 1 GiB")?;
         self.binary.extend_from_slice(bytes);
         self.binary.resize(length, 0);
         self.views.push(view);
@@ -274,7 +275,7 @@ impl GlbBuilder {
         }
         let metadata = serde_json::to_vec(&scene)?;
         if metadata.len().next_multiple_of(4) + self.binary.len() + 28 > MAX_MODEL_BYTES {
-            return Err("转换后的模型超过 128 MiB".into());
+            return Err("转换后的模型超过 1 GiB".into());
         }
         write_glb(path, &metadata, &self.binary)?;
         Ok(())

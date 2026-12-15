@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
@@ -68,7 +69,7 @@ function region(mesh,op,pending){
   if(op.type==='inset'&&faces.length>1){
     const first=polygonNormal(faces[0]);
     if(op.individual||faces.some(f=>polygonNormal(f).dot(first)<.99999)){
-      if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>250000)throw Error('内插结果超过 25 万个面');
+      if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('内插结果超过 本机 '+capacity.faces+' 面预算');
       const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
       for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls);
       chartFaces(mesh,walls);
@@ -163,7 +164,7 @@ function ring(mesh,op){
         return false;
       }
       seen.add(id);quadCount++;
-      if(mesh.faces.size+count>250000)throw Error('环切结果超过 25 万个面');
+      if(mesh.faces.size+count>capacity.faces)throw Error('环切结果超过 本机 '+capacity.faces+' 面预算');
       const [u,v,w,x]=f,p=[u,...split(u,v),v],q=[x,...split(x,w),w];
       mesh.faces.set(id,[u,p[1],q[1],x]);
       for(let i=1;i<=count;i++)addFace(mesh,[p[i],p[i+1],q[i+1],q[i]]);
@@ -242,7 +243,7 @@ export function editMesh(mesh,op,copyPart){
   const mirror=op.type==='mirror',copies=mirror?2:op.count;
   if(!mirror&&op.type!=='array')throw Error('未知的网格操作');
   const step=mirror?(op.mm===0?0:distance(op.mm)):distance(op.mm);
-  if(!Number.isInteger(copies)||copies<2||copies>128||mesh.faces.size*copies>250000)throw Error('阵列数量或结果规模超出限制');
+  if(!Number.isInteger(copies)||copies<2||copies>128||mesh.faces.size*copies>capacity.faces)throw Error('阵列数量或结果规模超出限制');
   const source=[...mesh.faces.values()];
   for(let i=1;i<copies;i++){
     const ids=new Map(),output=copyPart?.(i)??mesh;

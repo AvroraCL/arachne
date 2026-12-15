@@ -1,3 +1,4 @@
+use arachne_paint::capacity;
 mod aep;
 mod icc_profiles;
 mod local_workbench;

@@ -3,7 +3,7 @@ import {modelAttributeFormat} from './model-attribute.mjs';
 
 const wasmURL=new URL('./uv-selection-kernel.wasm',import.meta.url);
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-let kernel,loadError;
+let kernel,loadError,heapMiB=4096;
 let activeMaterialAssets;
 const imports={arachne_material:{asset_dimensions(pointer,length,output){
   if(!activeMaterialAssets)return 0;
@@ -16,11 +16,34 @@ const imports={arachne_material:{asset_dimensions(pointer,length,output){
   return 1;
 }}};
 try{
-  const {instance}=wasmURL.protocol==='file:'
+  const local=wasmURL.protocol==='file:';
+  const response=local?null:await fetch(wasmURL);
+  const {instance}=local
     ? await WebAssembly.instantiate(await (await import('node:fs/promises')).readFile(wasmURL),imports)
-    : await WebAssembly.instantiateStreaming(fetch(wasmURL),imports);
+    : await WebAssembly.instantiateStreaming(response,imports);
   kernel=instance.exports;
+  const mib=1024**2;
+  let memory=Number(response?.headers?.get('X-Arachne-Memory-MiB'))||globalThis.navigator?.deviceMemory*1024||4096;
+  if(local){
+    const {totalmem}=await import('node:os');
+    memory=Math.min(totalmem(),process.constrainedMemory?.()||Infinity)/mib;
+    heapMiB=Math.floor((await import('node:v8')).getHeapStatistics().heap_size_limit/mib);
+  }
+  kernel.configure_capacity(Math.floor(memory));
 }catch(error){loadError=error;}
+
+// Values come from capacity.rs. File readers retain separate portable ceilings.
+export function capacityFor(memoryMiB,heap=heapMiB){
+  requireKernel();
+  const previous=kernel.workbench_limit(0,heap);
+  kernel.configure_capacity(memoryMiB);
+  try{
+    const keys=['memoryMiB','modelBytes','faces','triangles','archiveMiB','assetMiB',
+      'materialLayers','imageLayers','lights','bones','keys','weights'];
+    return Object.freeze(Object.fromEntries(keys.map((k,i)=>[k,kernel.workbench_limit(i,heap)])));
+  }finally{kernel.configure_capacity(previous);}
+}
+export const capacity=kernel&&capacityFor(kernel.workbench_limit(0,heapMiB));
 
 function requireKernel(){
   if(!kernel)throw Error('无法加载选区运算内核',{cause:loadError});
@@ -2716,7 +2739,7 @@ export function segmentWeights(points,bones,radius){
 export function subdivideCage(data,corners,stride,levels){
   const count=corners*6*4**(levels-1);
   if(!Number.isInteger(levels)||levels<1||levels>3||stride<3||stride>32||
-    data.length!==corners*(stride+1)||count>1500000||count*stride>16000000)throw Error('细分超出预览预算，请降低级别');
+    data.length!==corners*(stride+1)||count>capacity.faces*6||count*stride>Math.min(48000000,capacity.faces*64))throw Error('细分超出预览预算，请降低级别');
   coordinates(count*stride).set(data);
   const n=kernel.subdivide_cage(coordinatePointer,corners,stride,levels);
   if(!n)throw Error('细分网格无效');

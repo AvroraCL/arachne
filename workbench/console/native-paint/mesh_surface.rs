@@ -29,12 +29,13 @@ struct Surface {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut req: Request = serde_json::from_reader(io::stdin().lock().take(96 << 20))?;
+    let faces = (arachne_paint::capacity::memory_mib() * 15_625 / 256).min(arachne_paint::capacity::FACES);
+    let mut req: Request = serde_json::from_reader(io::stdin().lock().take((faces * 400) as u64))?;
     let n = req.points.len();
     if n < 3
-        || n > 1_000_000
+        || n > faces * 4
         || req.faces.is_empty()
-        || req.faces.len() > 250_000
+        || req.faces.len() > faces
         || req
             .faces
             .iter()
@@ -56,8 +57,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Err("细分级别无效".into());
         }
         for _ in 0..req.levels {
-            if req.faces.iter().map(Vec::len).sum::<usize>() > 250000 {
-                return Err("请降低细分级别".into());
+            if req.faces.iter().map(Vec::len).sum::<usize>() > faces {
+                return Err(format!("细分结果超过本机 {faces} 面预算，请降低细分级别").into());
             }
             let mut marks = HashMap::new();
             for (a, b, flag) in req.marked.drain(..) {

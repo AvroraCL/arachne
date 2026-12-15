@@ -2,13 +2,13 @@ import {studio} from './studio-runtime.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {projectTemplates} from './project-templates.mjs';
 import {fillWorkingSpaces} from './image-color-spaces.mjs';
-import {inspectGltf,inspectObj} from './uv-selection-geometry.mjs';
+import {capacity,inspectGltf,inspectObj} from './uv-selection-geometry.mjs';
 import {createModelFileBrowser} from './model-file-browser.mjs';
 
 const MiB=1024*1024;
 
 async function checkGlb(file){
-  if(file.size>128*MiB)throw Error('GLB 不能超过 128 MiB');
+  if(file.size>capacity.modelBytes)throw Error('GLB 超出本机导入预算 '+capacity.modelBytes/MiB+' MiB');
   if(file.size<20)throw Error('请选择有效的 GLB 2.0 模型');
   const header=new DataView(await file.slice(0,20).arrayBuffer()),jsonEnd=20+header.getUint32(12,true);
   if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2||header.getUint32(8,true)!==file.size||
@@ -18,7 +18,7 @@ async function checkGlb(file){
 }
 
 async function checkArchive(file){
-  if(file.size>1024*MiB)throw Error('工程文件不能超过 1 GiB');
+  if(file.size>capacity.archiveMiB*MiB)throw Error('工程文件不能超过 '+capacity.archiveMiB+' MiB');
   if(file.size<22||new DataView(await file.slice(0,4).arrayBuffer()).getUint32(0,true)!==0x04034b50)
     throw Error('请选择有效的工程文件');
 }
@@ -57,7 +57,7 @@ async function checkModel(files,selectedFormat){
   if(new Set(attachments.map(item=>fileNameKey(item.name))).size!==attachments.length)
     throw Error('配套文件不能重名');
   const size=files.reduce((bytes,item)=>bytes+item.size,0);
-  if(size>128*MiB)throw Error(label+' 和配套文件合计不能超过 128 MiB');
+  if(size>capacity.modelBytes)throw Error(label+' 和配套文件合计不能超过 '+capacity.modelBytes/MiB+' MiB');
   if(format==='obj')return {file,format,entries:await inspectObj(file),attachments,size};
   const entries=inspectGltf(new Uint8Array(await file.arrayBuffer()),attachments.map(item=>item.name));
   return {file,format,entries,attachments,size};

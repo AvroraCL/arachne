@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
 import {loftMesh} from './mesh-loft.mjs';
 import {surfaceGeometry,editNormals,refineStroke,subdivideSlots} from './mesh-refinement.mjs';
@@ -39,7 +40,7 @@ function recipe(file,reset=false){
     throw Error('操作栈之后源模型已更新。请确认使用当前网格作为新起点，以保留外部修改');
   }
   const view=file.doc.bufferViews[recipe.base];
-  if(![1,2].includes(recipe.version)||!view||view.buffer!==0||!Array.isArray(recipe.steps)||recipe.steps.length>100)
+  if(![1,2].includes(recipe.version)||!view||view.buffer!==0||!Array.isArray(recipe.steps)||recipe.steps.length>8192)
     throw Error('工程中的建模操作记录无效');
   const data=file.bin.subarray(view.byteOffset??0,(view.byteOffset??0)+view.byteLength);
   const base=recipe.version===1?unpack(data):{doc:JSON.parse(data),bin:file.bin.subarray(0,recipe.binLength)};
@@ -48,7 +49,9 @@ function recipe(file,reset=false){
 export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
 function changeSteps(previous,request,nextNode){
   const steps=structuredClone(previous),{operation,index}=request;
-  if(index==null&&steps.length>=100)throw Error('操作已达 100 步');
+  // Keep the full editable stack. Never silently bake or drop earlier modifiers.
+  const budget=Math.min(8192,capacity.memoryMiB/8);
+  if(index==null&&steps.length>=budget)throw Error('本机建模栈已达 '+Math.ceil(budget)+' 步，请分段建模');
   if(['vertexPatch','replaceTriangles'].includes(operation?.type)){
     const {type,node,primitive,moves,positions,uv,triangles}=operation;
     if(index!=null||request.beforeModifiers||![node,primitive].every(i=>Number.isSafeInteger(i)&&i>=0)||node>=nextNode)
@@ -105,7 +108,7 @@ function changeSteps(previous,request,nextNode){
   if(!operation||!types.has(operation.type)||!Number.isSafeInteger(operation.node)||operation.node<0)throw Error('建模操作或物体无效');
   const {type,node,primitive=0,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments}=operation;
   if(!Number.isSafeInteger(primitive)||primitive<0)throw Error('网格编号无效');
-  for(const indices of [selection,edge,vertices])if(indices!==undefined&&(!Array.isArray(indices)||indices.length>250000||
+  for(const indices of [selection,edge,vertices])if(indices!==undefined&&(!Array.isArray(indices)||indices.length>capacity.faces||
     indices.some(i=>!Number.isSafeInteger(i)||i<0)))throw Error('网格选区无效');
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
@@ -129,7 +132,7 @@ function changeSteps(previous,request,nextNode){
     let total=0;
     op.targets=targets.map(({node,primitive,[field]:rows})=>{
       if(!Number.isSafeInteger(node)||node<0||node>=nextNode||!Number.isSafeInteger(primitive)||primitive<0||
-        !Array.isArray(rows)||!rows.length||(total+=rows.length)>250000||rows.some(i=>!Number.isSafeInteger(i)||i<0))
+        !Array.isArray(rows)||!rows.length||(total+=rows.length)>capacity.faces||rows.some(i=>!Number.isSafeInteger(i)||i<0))
         throw Error('多网格选区无效');
       return {node,primitive,[field]:rows};
     });
@@ -550,7 +553,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
         throw Error('阵列数量或独立材质槽数量超出限制');
       let faceBudget=0;
       for(let i=0;i<count;i++)faceBudget+=part(op.node,i).faces.size*copies;
-      if(faceBudget>250000)throw Error('阵列或镜像结果超过 25 万个面');
+      if(faceBudget>capacity.faces)throw Error('阵列或镜像结果超过 本机 '+capacity.faces+' 面预算');
       for(let i=0;i<count;i++){
         const input=part(op.node,i);
         const cloneSlot=copy=>{
@@ -569,7 +572,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
       const edit=op.type==='extrude'&&metric.determinant()<0?{...op,mm:-op.mm}:op;
       transform(target,metric);editMesh(target,edit);transform(target,metric.invert());
     }
-    if(target.faces.size>250000)throw Error('结果超过 25 万个面');
+    if(target.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');
     if(!booleans.includes(op.type))target.affected=new Set([...target.faces.values()].filter(face=>!beforeFaces.has(face)));
     indexSelection(target);
     if(step===steps.length-1){

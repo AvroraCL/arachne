@@ -233,6 +233,7 @@ impl ScenePlan {
         let accessors = &doc.accessors;
         let mut seen = vec![false; nodes.len()];
         let mut pending: Vec<_> = roots.iter().rev().map(|&key| (key, ABSENT)).collect();
+        let limit = if registration { crate::capacity::import_triangles() } else { crate::capacity::TRIANGLES };
         let mut plan = Self { roots, nodes: Vec::new(), primitives: Vec::new(), fallback, triangle_count: 0 };
 
         // Emit the original depth-first order, including each node that
@@ -257,15 +258,15 @@ impl ScenePlan {
                     let indices = optional_index(accessors, primitive.indices)?;
                     let indexed = if indices == ABSENT { positions } else { &accessors[indices as usize] };
                     let count = indexed.count;
-                    if count == 0 || count > 3_000_000 {
+                    if count == 0 || count > (crate::capacity::TRIANGLES * 3) as u64 {
                         return Err("GLB 顶点数据越界");
                     }
                     if count % 3 != 0 {
                         return Err("GLB 三角形索引无效");
                     }
                     plan.triangle_count += count as usize / 3;
-                    if plan.triangle_count > 1_000_000 {
-                        return Err("GLB 场景最多支持 100 万个三角形");
+                    if plan.triangle_count > limit {
+                        return Err("GLB 场景三角面超出内存预算，请分批导入或简化网格");
                     }
                     let material = match primitive.material {
                         Some(Some(key)) if key < material_count + usize::from(fallback != ABSENT) => key as isize,

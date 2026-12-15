@@ -19,7 +19,7 @@ export async function readPluginMesh(doc,{node,primitive},signal){
       throw Error('单个网格超过 32768 个顶点或 65536 个三角面');
     const positions=rows(glb,a.POSITION,'VEC3'),uv=rows(glb,a.TEXCOORD_0,'VEC2');
     const normals=a.NORMAL==null?null:rows(glb,a.NORMAL,'VEC3');
-    const indices=part.indices==null?positions.map((_,i)=>i):rows(glb,part.indices,'SCALAR').flat();
+    const indices=part.indices==null?positions.map((_,i)=>i):rows(glb,part.indices,'SCALAR',true);
     const triangles=[];
     for(let i=0;i<indices.length;i+=3)triangles.push(indices.slice(i,i+3));
     return {node,primitive,positions,uv,normals,triangles,world:worldMatrix(g,node).toArray(),

@@ -1,3 +1,4 @@
+import {capacity} from './uv-selection-geometry.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {axisField,formatTransformField} from './workspace-range.mjs';
@@ -256,7 +257,7 @@ export function createObjectPropertyEditor({host,project,state={},onChange,error
     // Bound the worst case (a cage consisting entirely of triangles).
     for(const option of levels.options){
       const level=Number(option.value);
-      option.disabled=level>0&&current?.triangleCount*18*4**(level-1)>1500000;
+      option.disabled=level>0&&current?.triangleCount*18*4**(level-1)>capacity.faces*6;
       option.textContent=level?level+' 级'+(option.disabled?'（超出预算）':''):'关闭';
     }
     levels.value=spec?.subdivision??0;levels.disabled=!!disabled;syncSelectMenu(levels);

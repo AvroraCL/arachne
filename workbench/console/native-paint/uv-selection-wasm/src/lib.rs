@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 mod adjustment_hue;
 #[path = "../../adjustment_schema.rs"]
 mod adjustment_schema;
+#[path = "../../capacity.rs"]
+mod capacity;
 mod mesh_shading;
 mod subdivision;
 #[path = "../../marking.rs"]
@@ -1116,7 +1118,7 @@ mod wasm {
 
     #[no_mangle]
     pub extern "C" fn model_upload_limit() -> usize {
-        crate::gltf_input::MAX_MODEL_BYTES
+        crate::capacity::workbench_limit(1, 0)
     }
 
     #[no_mangle]

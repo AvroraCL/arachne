@@ -80,7 +80,7 @@ fn plan(request: Request) -> Result<Value, &'static str> {
     };
     for part in request.parts {
         if part.count == 0
-            || part.count > 1_000_000
+            || part.count > crate::capacity::TRIANGLES
             || part
                 .material
                 .is_some_and(|id| id >= request.materials.len())
@@ -105,7 +105,7 @@ fn plan(request: Request) -> Result<Value, &'static str> {
         if let Some(selected) = part.selected {
             total += part.count;
             if selected.is_empty()
-                || total > 1_000_000
+                || total > crate::capacity::TRIANGLES
                 || selected.iter().any(|&i| i >= part.count)
                 || part.groups.as_ref().is_some_and(|g| g.len() != part.count)
             {

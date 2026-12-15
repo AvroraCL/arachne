@@ -8,7 +8,7 @@ import {cliActivity} from './cli-activity.mjs';
 import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
-import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
+import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
@@ -171,8 +171,13 @@ async function body(req,limit=50*1024*1024){
   text+=decoder.end();
   return text?JSON.parse(text):{};
 }
-const maxPaintArchive=1024*1024*1024;
-const paintArchiveSizeError='涂装交付包不能超过 1 GiB';
+// A staged archive and the extracted working copy may live on different volumes.
+function diskAllowance(dir,copies){
+  const {bavail,bsize}=fs.statfsSync(dir);
+  return Math.max(0,Math.floor((bavail*bsize-256*1024**2)/copies));
+}
+const maxPaintArchive=capacity.archiveMiB*1024**2;
+const paintArchiveSizeError='工程文件不能超过 '+capacity.archiveMiB+' MiB';
 let importingPaintArchive=false;
 async function receivePaintArchive(req,inspect=false){
   if(Number(req.headers['content-length'])>maxPaintArchive)
@@ -183,7 +188,10 @@ async function receivePaintArchive(req,inspect=false){
   try{
     scratch=await fs.promises.mkdtemp(path.join(managedDirectory(DATA,readMachinePolicy(DATA).temp,'scratch'),'.paint-import-'));
     const archive=path.join(scratch,'delivery.zip');
-    await stageRawUpload(req.iterator({destroyOnReturn:false}),archive,maxPaintArchive,paintArchiveSizeError);
+    const limit=Math.min(maxPaintArchive,diskAllowance(scratch,inspect?1:3),diskAllowance(DATA,inspect?1:3));
+    const error=limit<maxPaintArchive?'工程导入磁盘空间不足，请清理临时目录或工程磁盘':paintArchiveSizeError;
+    if(Number(req.headers['content-length'])>limit)throw Object.assign(Error(error),{status:413});
+    await stageRawUpload(req.iterator({destroyOnReturn:false}),archive,limit,error);
     return inspect?await inspectPaint(archive):await restorePaint(archive,scratch);
   }finally{
     try{if(scratch)await fs.promises.rm(scratch,{recursive:true,force:true});}
@@ -200,13 +208,15 @@ async function withFileImport(req,limit,message,receive,parent=DATA){
   let scratch;
   try{
     scratch=await fs.promises.mkdtemp(path.join(parent,'.file-import-'));
+    if(Number(req.headers['content-length'])>diskAllowance(scratch,3))
+      throw Object.assign(Error('导入磁盘空间不足'),{status:413});
     return await receive(scratch,req.iterator({destroyOnReturn:false}));
   }finally{
     try{if(scratch)await fs.promises.rm(scratch,{recursive:true,force:true});}
     finally{importingFiles=false;}
   }
 }
-function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 不能超过 128 MiB'}={}){
+function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 超出本机导入预算 '+(maxModel>>20)+' MiB'}={}){
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const input=path.join(scratch,'incoming.glb');
     await stageRawUpload(parts,input,maxBytes,sizeError);
@@ -234,7 +244,7 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     return importPaintMaps(id,revision,files,scratch,stroke);
   },projectDir(id));
 }
-function file(res,p){if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}
+function file(res,p){if(p.endsWith('uv-selection-kernel.wasm'))res.setHeader('X-Arachne-Memory-MiB',capacity.memoryMiB);if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}
 async function verifyExportPreview(res,doc,previewId){
   if(!previewId)throw Error('缺少已确认的 4K 预览');
   if(res.destroyed)return false;

@@ -121,8 +121,8 @@ fn inspect(parts: Vec<Input>) -> Result<Value, &'static str> {
         {
             return Err("UV 三角面索引无效");
         }
-        if part.indices.len() / 3 + ratio.len() > 1_000_000 {
-            return Err("一次最多检查一百万个三角面");
+        if part.indices.len() / 3 + ratio.len() > crate::capacity::TRIANGLES {
+            return Err("三角面超过 UV 检查容量");
         }
         for tri in part.indices.chunks_exact(3) {
             let index = ratio.len();

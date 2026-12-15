@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {spawnSync} from 'node:child_process';
 import {Vector2,Vector3} from 'three';
@@ -27,7 +28,7 @@ export function surfaceGeometry(mesh,op){
   }
   const result=spawnSync(paintToolsExecutable(),['model-surface'],{
     input:JSON.stringify({points,faces,crease,marked,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
-    encoding:'utf8',windowsHide:true,timeout:45000,maxBuffer:96*1024*1024
+    encoding:'utf8',windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.min(480*1024*1024,capacity.faces*400)
   });
   if(result.error||result.status!==0)throw Error(result.stderr?.trim().slice(-180)||'网格求值失败，请降低精度');
   const out=JSON.parse(result.stdout),positions=out.points.map(p=>new Vector3(...p));
@@ -107,7 +108,7 @@ export function refineStroke(mesh,op){
       }
     }
   }
-  if(untouched.length+trianglesOut.length+2*splits.size>250000)throw Error('局部细分超过面数限制，请调大笔刷');
+  if(untouched.length+trianglesOut.length+2*splits.size>capacity.faces)throw Error('局部细分超过面数限制，请调大笔刷');
   const out=new Map(),emit=(...face)=>out.set(out.size,face);
   for(const f of untouched)out.set(out.size,f);
   for(const tri of trianglesOut){

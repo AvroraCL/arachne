@@ -47,7 +47,7 @@ pub(crate) const PAINT_FIELDS: &[&str] = &[
     "uvTransfers",
 ];
 pub(crate) const REGISTRATION: [(&str, u64); 4] = [
-    ("model.glb", 128),
+    ("model.glb", crate::capacity::MODEL_MIB as u64),
     ("base.png", 72),
     ("metadata.json", 1),
     ("registration.json", 1),

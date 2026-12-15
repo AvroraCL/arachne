@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 // The native planner handles frames, selection partitions and node identity.
 // This adapter reuses the workbench's polygon writer and undoable GLB recipe.
 import {spawnSync} from 'node:child_process';
@@ -87,7 +88,7 @@ function duplicateFaces(mesh,labels,matrix,transform,indexSelection){
     const id=mesh.nextFace++;
     newFaces.set(id,cloneFace(face,vertex));appended.add(id);
   }
-  if(mesh.faces.size+newFaces.size>250000)throw Error('复制后超过 25 万个面');
+  if(mesh.faces.size+newFaces.size>capacity.faces)throw Error('复制后超过 本机 '+capacity.faces+' 面预算');
   for(const marks of [mesh.sharpEdges,mesh.seams]){
     if(!marks)continue;
     const extra=marks.filter(pair=>pair.every(id=>vertices.has(id))).map(pair=>pair.map(vertex));

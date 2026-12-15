@@ -63,8 +63,8 @@ fn normal(face: &[Corner]) -> Point {
     n
 }
 fn edges(req: &Request) -> Result<Edges> {
-    if req.faces.len() > 250_000 || req.selected.iter().any(|&i| i >= req.faces.len()) {
-        return Err("面选区无效或超过 25 万个面");
+    if req.faces.len() > crate::capacity::FACES || req.selected.iter().any(|&i| i >= req.faces.len()) {
+        return Err("面选区无效或超过 200 万个面");
     }
     let mut edges = Edges::new();
     for (row, face) in req.faces.iter().enumerate() {

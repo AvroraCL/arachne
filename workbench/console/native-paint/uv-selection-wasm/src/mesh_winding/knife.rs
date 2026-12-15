@@ -67,8 +67,8 @@ fn bisect(polygons: &mut Vec<Vec<PointRef>>, a: u32, b: u32) -> Result<()> {
 }
 
 pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
-    if !(1..=4096).contains(&req.cuts.len()) || req.faces.len() + req.cuts.len() > 250_000 {
-        return Err("请指定有效切线，切割后不能超过 25 万个面");
+    if !(1..=4096).contains(&req.cuts.len()) || req.faces.len() + req.cuts.len() > crate::capacity::FACES {
+        return Err("请指定有效切线，切割后不能超过 200 万个面");
     }
     if req.faces.iter().flatten().any(|c| c.0 >= req.next_vertex) {
         return Err(CHANGED);

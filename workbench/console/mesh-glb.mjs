@@ -1,3 +1,5 @@
+import {getHeapStatistics} from 'node:v8';
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
 
 export function unpack(bytes){
@@ -42,14 +44,21 @@ export function writer(doc,original){
   }};
 }
 
-export function rows({doc,bin},id,type){
+export function rows({doc,bin},id,type,flat=false){
   const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView],dims={SCALAR:1,VEC2:2,VEC3:3}[type];
   const format={5121:[1,'readUInt8'],5123:[2,'readUInt16LE'],5125:[4,'readUInt32LE'],5126:[4,'readFloatLE']}[a?.componentType];
-  if(a?.type!==type||a.sparse||!view||view.buffer!==0||!format||!Number.isSafeInteger(a.count)||a.count<1||a.count>2000000)
+  if(a?.type!==type||a.sparse||!view||view.buffer!==0||!format||!Number.isSafeInteger(a.count)||a.count<1)
     throw Error('此编辑工具需要普通三角网格、顶点和 UV 属性');
+  if(a.count>capacity.triangles*3)throw Error('网格属性数量超出本机内存预算，请分段编辑');
   const [size,read]=format,start=(view.byteOffset??0)+(a.byteOffset??0),stride=view.byteStride??dims*size;
   if(start<0||stride<dims*size||start+(a.count-1)*stride+dims*size>bin.length)throw Error('网格缓冲区无效');
   const divisor=a.normalized?2**(8*size)-1:1;
+  // A scalar row per index would allocate millions of tiny arrays.
+  if(flat&&dims===1){
+    const indices=new Array(a.count);
+    for(let i=0;i<a.count;i++)indices[i]=bin[read](start+i*stride)/divisor;
+    return indices;
+  }
   return Array.from({length:a.count},(_,i)=>Array.from({length:dims},(_,k)=>bin[read](start+i*stride+k*size)/divisor));
 }
 
@@ -86,7 +95,7 @@ export const edgeKey=(a,b)=>a<b?a+','+b:b+','+a;
 export function occupiedUv(file,part){
   if(part.attributes.TEXCOORD_0==null)return [];
   const uv=rows(file,part.attributes.TEXCOORD_0,'VEC2');
-  const indices=part.indices==null?uv.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+  const indices=part.indices==null?uv.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
   const footprints=[];
   for(let i=0;i<indices.length;i+=3){
     const tri=indices.slice(i,i+3).map(j=>uv[j]);
@@ -116,6 +125,16 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
   if(!part||obj.skin!=null||part.targets||part.extensions||!([undefined,4].includes(part.mode))||
     Object.keys(part.attributes).some(k=>!['POSITION','NORMAL','TEXCOORD_0'].includes(k)))
     throw Error('请选择具有单组 UV 的静态三角网格；动画蒙皮和附加顶点属性暂不支持');
+  const count=doc.accessors[part.indices??part.attributes.POSITION]?.count;
+  if(count>capacity.faces*3&&!part.extras?.arachneFaceGroups)
+    throw Error('此分段有 '+count/3+' 个三角面，超过本机编辑预算 '+capacity.faces+'，请先拆分网格');
+  // Bound temporary JS vectors/maps before expanding any accessor.
+  const estimated=count*112+doc.accessors[part.attributes.POSITION]?.count*640;
+  if(estimated>128*1024**2){
+    const {heap_size_limit,used_heap_size}=getHeapStatistics();
+    const free=Math.min(heap_size_limit-used_heap_size,process.availableMemory?.()||Infinity);
+    if(estimated>free*.7)throw Error('当前内存不足以展开网格，请关闭其他工程或拆分模型');
+  }
   const a=part.attributes,pos=rows(file,a.POSITION,'VEC3'),uv=rows(file,a.TEXCOORD_0,'VEC2'),
     normals=a.NORMAL==null?null:rows(file,a.NORMAL,'VEC3');
   const weld=doc.accessors[a.POSITION].extras?.arachneVertexGroups,ids=new Map();
@@ -124,15 +143,23 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
     if(!ids.has(key))ids.set(key,i);
     return {p:new Vector3(...p),id:ids.get(key),uv:new Vector2(...uv[i]),n:normals?new Vector3(...normals[i]):null};
   });
-  const indices=part.indices==null?corners.map((_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+  const indices=part.indices==null?corners.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
   const authored=part.extras?.arachneFaceGroups,groups=new Map(),triFaces=[];
+  // Ordinary glTF has one face per triangle. Skip the intermediate grouping map.
+  const direct=new Map();
   for(let i=0;i<indices.length;i+=3){
+    if(!authored){
+      const id=i/3;
+      direct.set(id,[corners[indices[i]],corners[indices[i+1]],corners[indices[i+2]]]);
+      triFaces.push(id);
+      continue;
+    }
     const id=authored?.[i/3]??i/3;
     if(!groups.has(id))groups.set(id,[]);
     const tri=indices.slice(i,i+3).map(j=>corners[j]);
     groups.get(id).push(tri);triFaces.push(id);
   }
-  const faces=new Map([...groups].map(([id,tris])=>{
+  const faces=!authored?direct:new Map([...groups].map(([id,tris])=>{
     const face=tris.length===1?tris[0]:ordered(boundary(tris));
     if(tris.length>1){
       const indices=new Map(face.map((c,i)=>[c.id,i]));
@@ -162,7 +189,7 @@ export function encodeMesh(mesh,out){
     const group=groups.length;
     for(const tri of triangles(face)){indices.push(...tri.map(i=>base+i));groups.push(group);}
   }
-  if(!p.length||p.length>3000000)throw Error('几何结果为空或超过一百万个渲染顶点');
+  if(!p.length||p.length>capacity.faces*12)throw Error('几何结果为空或超出本机渲染顶点预算');
   const extras={arachneFaceGroups:groups};
   for(const [name,edges] of [['arachneSharpEdges',mesh.sharpEdges],['arachneSeams',mesh.seams]]){
     if(!edges)continue;

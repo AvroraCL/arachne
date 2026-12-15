@@ -91,7 +91,7 @@ export function assignMaterial(file,op,{changed,primitiveCount}){
       continue;
     }
     out??=writer(doc,file.bin);
-    const indices=part.indices==null?Array.from({length:count*3},(_,i)=>i):rows(file,part.indices,'SCALAR').flat();
+    const indices=part.indices==null?Array.from({length:count*3},(_,i)=>i):rows(file,part.indices,'SCALAR',true);
     const mask=new Set(picked),rest=[];
     for(let i=0;i<count;i++)if(!mask.has(i))rest.push(i);
     const a=fragment(file,out,part,indices,rest),b=fragment(file,out,part,indices,picked);

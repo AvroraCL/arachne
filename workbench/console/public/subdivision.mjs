@@ -1,5 +1,5 @@
 import {BufferGeometry,InterleavedBuffer,InterleavedBufferAttribute} from 'three';
-import {subdivideCage} from './uv-selection-geometry.mjs';
+import {capacity,subdivideCage} from './uv-selection-geometry.mjs';
 
 // Drop internal diagonals only for an authored, single closed boundary.
 function boundary(tris){
@@ -21,7 +21,7 @@ export function subdividedGeometry(source,level){
   const stride=names.reduce((k,n)=>k+attributes[n].itemSize,0);
   const n=index?.count??attributes.position.count;
   // Bound peak allocation even on imported scans.
-  if(n*4**(level-1)>500000)return null;
+  if(n*4**(level-1)>capacity.faces*2)return null;
   const faces=new Map();
   for(let i=0;i<n;i+=3){
     const key=groups?.[i/3]??i/3;
@@ -38,7 +38,7 @@ export function subdividedGeometry(source,level){
     }
   }
   const corners=k/(stride+1),count=corners*6*4**(level-1);
-  if(count>1500000||count*stride>16000000)return null;
+  if(count>capacity.faces*6||count*stride>Math.min(48000000,capacity.faces*64))return null;
   const values=subdivideCage(data.subarray(0,k),corners,stride,level);
   const g=new BufferGeometry(),buf=new InterleavedBuffer(values,stride);
   let offset=0;

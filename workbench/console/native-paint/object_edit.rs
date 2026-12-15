@@ -67,12 +67,12 @@ fn partition(kind: &str, parts: Vec<Part>) -> Result<(usize, Vec<Vec<usize>>)> {
     let mut remaining = false;
     let mut total = 0;
     for part in parts {
-        if part.count == 0 || part.count > 250000 {
-            return Err("分离要求每个网格包含 1–250000 个面");
+        if part.count == 0 || part.count > crate::capacity::FACES {
+            return Err("分离要求每个网格包含 1–2000000 个面");
         }
         total += part.count;
-        if total > 1_000_000 {
-            return Err("分离结果超过一百万个面");
+        if total > crate::capacity::TRIANGLES {
+            return Err("分离结果超过场景三角面容量");
         }
         let labels = match kind {
             "duplicateFaces" | "separateFaces" => {

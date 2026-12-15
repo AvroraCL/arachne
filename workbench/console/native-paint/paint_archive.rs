@@ -15,9 +15,9 @@ use zip::{CompressionMethod, ZipWriter};
 
 const REPORT: &str = "project-report.json";
 const MIB: u64 = 1024 * 1024;
-const ARCHIVE_LIMIT: u64 = 1024 * MIB;
+const ARCHIVE_LIMIT: u64 = crate::capacity::ARCHIVE_MIB * MIB;
 const ASSET_LIMIT: u64 = 64 * MIB;
-const ALL_ASSETS_LIMIT: u64 = 512 * MIB;
+const ALL_ASSETS_LIMIT: u64 = 2048 * MIB;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Hashes = BTreeMap<String, String>;
@@ -370,7 +370,7 @@ fn pack(mut config: PackConfig) -> Result<()> {
         if name.starts_with("registration/history/") {
             history_bytes += length;
             if history_bytes > ARCHIVE_LIMIT {
-                return Err("工程副本的历史投影登记文件超过 1 GiB".into());
+                return Err("工程副本的历史投影登记文件超过 3 GiB".into());
             }
         }
         let media = name.strip_prefix("editable/composition/");
@@ -387,7 +387,7 @@ fn pack(mut config: PackConfig) -> Result<()> {
             }
             asset_bytes += length;
             if asset_bytes > ALL_ASSETS_LIMIT {
-                return Err("工程副本的可编辑素材总计不能超过 512 MiB".into());
+                return Err("工程副本的可编辑素材总计不能超过 2 GiB".into());
             }
         }
         let digest = write_member(&mut archive, name, &mut file, length, if asset || media.is_some() { stored } else { deflate }, &mut buf)?;
@@ -405,7 +405,7 @@ fn pack(mut config: PackConfig) -> Result<()> {
     archive.write_all(&report)?;
     archive.finish()?.flush()?;
     if fs::metadata(output)?.len() > ARCHIVE_LIMIT {
-        return Err("涂装 ZIP 超过 1 GiB，无法恢复".into());
+        return Err("涂装 ZIP 超过 3 GiB，无法恢复".into());
     }
     if config.write_report {
         fs::write(config.out.join(REPORT), report)?;

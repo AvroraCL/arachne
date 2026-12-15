@@ -255,7 +255,7 @@ impl<'a> Rows<'a> {
             component: entry.component_type,
             normalized: entry.normalized && component != Component::F32,
         };
-        if !(1..=3_000_000).contains(&shape.count) {
+        if !(1..=crate::capacity::TRIANGLES * 3).contains(&shape.count) {
             return Err(ACCESSOR_RANGE);
         }
         let bytes = view_bytes(binary, &shape, row_size).ok_or(ACCESSOR_RANGE)?;
@@ -305,7 +305,7 @@ pub unsafe extern "C" fn arachne_glb_accessor_v1(
     output_size: usize,
 ) -> u8 {
     let Some(component) = Component::from_gltf(spec.component) else { return 1 };
-    if !(1..=4).contains(&spec.columns) || !(1..=3_000_000).contains(&spec.count) {
+    if !(1..=4).contains(&spec.columns) || !(1..=crate::capacity::TRIANGLES * 3).contains(&spec.count) {
         return 1;
     }
     let row_size = component.size() * spec.columns;

@@ -8,7 +8,7 @@ export function projectFileArgument(argv){
 export async function importProjectFile(filename,origin,signal){
   const stat=await fs.promises.stat(filename);
   if(!stat.isFile()||stat.size<22)throw Error('请选择有效的工程文件');
-  if(stat.size>1024**3)throw Error('工程文件不能超过 1 GiB');
+  // The receiving service checks the portable archive ceiling and live disk space.
   const archive=await fs.openAsBlob(filename,{type:'application/zip'});
   const response=await fetch(origin+'/api/projects/paint-import',{
     method:'POST',headers:{Origin:origin},body:archive,signal,redirect:'error'

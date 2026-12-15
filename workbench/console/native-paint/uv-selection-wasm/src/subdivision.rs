@@ -155,7 +155,7 @@ pub unsafe extern "C" fn subdivide_cage(
     if !(1..=3).contains(&levels)
         || !(3..=32).contains(&stride)
         || corners == 0
-        || corners * 6 * 4usize.pow(levels as u32 - 1) > 1500000
+        || corners * 6 * 4usize.pow(levels as u32 - 1) > crate::capacity::FACES * 6
     {
         return 0;
     }

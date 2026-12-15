@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {worldMatrix} from './mesh-glb.mjs';
 import {editMesh} from './mesh-operators.mjs';
@@ -33,7 +34,7 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     editMesh(mesh,{...op,triangles:mesh.triFaces.map((_,i)=>i),edge:mesh.renderIds.map((_,i)=>i),
       mm:op.type==='extrude'&&metric.determinant()<0?-op.mm:op.mm});
     transform(mesh,metric.invert());
-    if(mesh.faces.size>250000)throw Error('结果超过 25 万个面');
+    if(mesh.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');
     for(const [i,input] of inputs.entries()){
       input.faces=new Map();input.affected=new Set();
       input.nextFace=mesh.nextFace;input.nextVertex=mesh.nextVertex;

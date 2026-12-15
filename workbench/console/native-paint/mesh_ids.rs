@@ -97,7 +97,7 @@ fn vertex_palette(glb: &[u8], faces: &[Face], output: &mut [Color]) -> Result<()
             let position: &Entry = entry(part.attributes.position)?;
             let indices: Option<&Entry> = part.indices.map(entry).transpose()?;
             let count = indices.unwrap_or(position).count;
-            if !(1..=3_000_000).contains(&count) || count % 3 != 0 {
+            if !(1..=crate::capacity::TRIANGLES * 3).contains(&count) || count % 3 != 0 {
                 return Err(INDEX_FORMAT);
             }
             let end = offset.checked_add(count / 3).ok_or(FACE_BINDING)?;

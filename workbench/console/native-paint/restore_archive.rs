@@ -117,6 +117,7 @@ struct Input {
 impl Input {
     fn open(path: &Path) -> Result<Self> {
         let mut file = BufReader::new(File::open(path)?);
+        require(file.get_ref().metadata()?.len() <= crate::capacity::ARCHIVE_MIB * MIB, ENTRY_LIMIT)?;
         let count = zip_count(&mut file)?;
         let zip = ZipArchive::new(file).map_err(|_| BAD_ZIP)?;
         let entries: BTreeMap<_, _> = zip.file_names().enumerate().map(|(i, name)| (name.to_owned(), i)).collect();
@@ -329,7 +330,7 @@ fn registration(
             let size = input.size(&name)?;
             require((1..=mibs * MIB).contains(&size), ENTRY_LIMIT)?;
             historical_bytes += size;
-            require(historical_bytes <= 1024 * MIB, "工程副本的历史投影登记文件超过 1 GiB")?;
+            require(historical_bytes <= crate::capacity::ARCHIVE_MIB * MIB, "工程副本的历史投影登记文件超过 3 GiB")?;
             limits.insert(name, mibs);
         }
     }
@@ -414,7 +415,7 @@ fn unpack_assets<'a>(
         let bytes = input.size(&member)?;
         require((1..=ASSET_LIMIT).contains(&bytes), ENTRY_LIMIT)?;
         size += bytes;
-        require(size <= 512 * MIB, "交付包的可编辑素材总计不能超过 512 MiB")?;
+        require(size <= 2048 * MIB, "交付包的可编辑素材总计不能超过 2 GiB")?;
         let Some(output) = output else {
             input.verify_png(&member, id)?;
             continue;
@@ -504,7 +505,7 @@ fn check_archive<T>(
             require(hash_of(hashes, &member)? == id, INVALID)?;
             let size = input.size(&member)?;
             total += size;
-            require((1..=96 * MIB).contains(&size) && total <= 512 * MIB, ENTRY_LIMIT)?;
+            require((1..=96 * MIB).contains(&size) && total <= 2048 * MIB, ENTRY_LIMIT)?;
             if let Some(dir) = asset_dir {
                 input.extract(&member, size, id, &dir.join(format!("composition-{id}")))?;
             } else {
