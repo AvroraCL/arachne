@@ -89,7 +89,11 @@ impl Manifest {
             }
         }
         if (self.texture
-            || self.toolbar && !self.permissions.iter().any(|p| actions::permission(p)))
+            || self.toolbar
+                && !self
+                    .permissions
+                    .iter()
+                    .any(|p| actions::permission(p) && p.ends_with(".read")))
             && !self.permissions.contains("material.read")
             && !self.permissions.contains("texture.read")
         {

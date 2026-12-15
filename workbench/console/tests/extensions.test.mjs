@@ -228,7 +228,7 @@ test('AEP mesh commands constrain both declarative and native proposals',async()
 test('AEP brushes validate coordinates and do not grant general material edits',async()=>{
   const args={slot:'A',layer:'paint',points:[[.1,.2,1]],radius:.02,opacity:1,color:'#000000'};
   await assert.rejects(propose(['material.write'],'paint.stroke',args));
-  for(const points of [[],[[2,0]],[[0,0,-1]],[[0]],Array(4097).fill([.3,.5])])
+  for(const points of [[],[[2,0]],[[0,0,-1]],[[0]],Array(1025).fill([.3,.5])])
     await assert.rejects(plan('stroke',{...args,points}));
   const {slot,...rest}=args;
   assert.equal((await plan('image',{...rest,document:'canvas'})).action.details.operation.target,'pixels');

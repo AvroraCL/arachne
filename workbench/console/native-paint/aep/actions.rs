@@ -159,8 +159,8 @@ fn range(v: &Value, lo: f64, hi: f64) -> Result<f64> {
 }
 fn brush(kind: &str, a: &Value) -> Result<Value> {
     let points = a["points"].as_array().ok_or("缺少笔触点")?;
-    if !(1..=4096).contains(&points.len()) {
-        return Err("每笔需要 1 至 4096 个点".into());
+    if !(1..=1024).contains(&points.len()) {
+        return Err("每笔需要 1 至 1024 个点".into());
     }
     for point in points {
         let xy = point.as_array().ok_or("笔触点格式无效")?;
@@ -171,7 +171,7 @@ fn brush(kind: &str, a: &Value) -> Result<Value> {
             range(v, 0., 1.)?;
         }
     }
-    let mut stroke = json!({"uv":true,"stamps":points,"radius":range(&a["radius"],0.0001,0.5)?,"hardness":0.8,"opacity":range(&a["opacity"],0.,1.)?});
+    let mut stroke = json!({"uv":true,"stamps":points,"radius":range(&a["radius"],1.0/4096.0,0.125)?,"hardness":0.8,"opacity":range(&a["opacity"],0.,1.)?});
     if kind == "paint.image" {
         stroke["color"] = a["color"].clone();
         stroke["erase"] = json!(false);

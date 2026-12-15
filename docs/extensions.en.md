@@ -37,6 +37,40 @@ Retry interrupted downloads. The workbench checks the range and expected length.
 
 If local extension records cannot be read, extensions pause and projects remain accessible. In Settings → Extensions, choose **Back up and reset extensions**. The previous directory remains under `.extensions.backup-<id>` in the local data folder. Reinstall and approve third-party extensions separately.
 
+## Modeling, painting, animation and rendering
+
+The [studio example](../examples/plugins/studio/manifest.json) exposes 15 commands without an executable. Build the current native tools, start the workbench and run these commands in `workbench/console`.
+
+```sh
+npm run plugin:pack -- ../../examples/plugins/studio studio.arcplugin
+arachne plugin install studio.arcplugin
+```
+
+Approve the package in Settings. Open the example under Window or try the CLI on a project copy. Put `{"node":0,"axis":"X","mm":25,"count":2}` in `args.json`, replacing 0 with a node from the first command. Replace ID with the project ID and N with the preview revision.
+
+```sh
+arachne plugin run studio.objects --project ID --json
+arachne plugin run studio.array --project ID --from args.json --preview --json
+arachne plugin run studio.array --project ID --from args.json --if-revision N --json
+```
+
+All new mutations and render submissions require the current revision. A preview returns a summary and never queues a render. Read and preview again after conflicts. Each edit is one undo step. Manage renders in the job queue. Copy only the command schemas you need. Require the first permission for queries and both for changes.
+
+| Permissions | Command kinds and scope |
+| --- | --- |
+| `model.read`, `model.write` | `model.list` returns node indices and names. Native GLB meshes support `model.array`, `model.mirror`, `model.inset` and `model.extrude`. Use local X/Y/Z and millimeters. Face tools require a primitive index and triangle indices. The query omits raw geometry. |
+| `paint.read`, `paint.write` | `paint.list` lists targets. `paint.layer` adds a paint layer to an existing slot and returns `data.created`. Use `paint.stroke` for base color, `paint.mask` for mask values and `paint.image` for existing pixel layers. Pass 1–1024 normalized `[u,v,pressure]` stamps per stroke with optional pressure. Radius ranges from 1/4096 to 1/8. |
+| `animation.read`, `animation.write` | `animation.list` reads the main timeline. `animation.insert` adds 1–128 full keys to one unlocked track. Occupied frames and out-of-range keys are rejected. Interpolation supports linear, smooth, step, in and out. |
+| `render.read`, `render.run` | `render.info` reports limits. `render.submit` accepts width, height, samples and device (auto, cpu or gpu), using the saved camera when present. Pass `data.id` as `job` to `render.status` to get the local PNG URL and SHA-256 on completion. Queueing leaves the project unchanged, so `committed` stays false. |
+
+Use `opacity` with a primary layer ID and one value, `object` with a unique name or `*` and XYZ translation, rotation in degrees and scale, or `camera` with target `view` and eye, target, up, FOV, orthographic height and a 0/1 orthographic flag.
+
+Trusted programs receive scoped summaries in `params.model`, `params.paint`, `params.animation` and `params.render` according to grants. A JSON-RPC result may propose one `aepAction` per call, mutually exclusive with `edits`. Replace the layer ID in this example result.
+
+```json
+{"aepAction":{"kind":"animation.insert","args":{"track":"opacity","target":"LAYER_ID","keys":[{"frame":1,"values":[0.5],"interpolation":"linear"}]}}}
+```
+
 ## Authoring
 
 See the [isolated tint panel](../examples/plugins/tint), [Python palette reader](../examples/plugins/swatches) and [Rust validator](../workbench/console/native-paint/aep.rs). Set `api` to 1. Use three numeric version components. IDs start with a lowercase letter and may contain lowercase letters, digits and hyphens. Commands are addressed as `plugin.command`. All declared `parameters` are required. Types are `string`, `number`, `boolean`, `array` and `color`.

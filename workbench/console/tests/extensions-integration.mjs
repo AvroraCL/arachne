@@ -195,6 +195,26 @@ try{
   await ui({...grant,trust:(await plugin('inspect','swatches')).pending.digest});
   assert.ok(Object.keys((await run('swatches.count')).data.colors).length);
   assert.ok((await run('camo.textures')).data.slots.length);
+  // A trusted program can propose the same typed operation, without direct access to the document.
+  const rpc={api:1,id:'fade',name:'Fade',version:'1.0.0',permissions:['process','animation.read','animation.write','paint.read'],
+    executable:'fade.py',commands:[{id:'apply',label:'Fade',kind:'rpc'}]};
+  await fs.writeFile(path.join(tmp.path,'fade.py'),`import json, sys
+r=json.load(sys.stdin)
+p=r["params"]
+assert "model" not in p and "render" not in p and not p["slots"]
+target=next(l["id"] for l in p["paint"]["slots"][0]["layers"] if not l["locked"])
+args={"track":"opacity","target":target,"keys":[{"frame":p["animation"]["start"],"values":[0.6],"interpolation":"linear"}]}
+print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":{"aepAction":{"kind":"animation.insert","args":args}}}))
+`);
+  await ui({action:'install',package:await makePackage(rpc,tmp.path,['fade.py'])});
+  const proposal=(await ui({action:'inspect',id:'fade'})).pending;
+  await ui({action:'approve',id:'fade',token:proposal.token,trust:proposal.digest});
+  const plan=await run('fade.apply','--preview');
+  assert.equal(plan.changes[0].kind,'animation.insert');
+  await run('fade.apply','--if-revision',String(plan.revision));
+  assert.equal((await read()).paint.animation.tracks[0].keys[0].values[0],.6);
+  await cli('project','undo','--project',project);
+  console.log('PASS M-01 Python RPC limited context, animation edit and undo');
   // Verify a third-party reader receives a rendered PNG, not a project path or raw document.
   const reader={api:1,id:'reader',name:'Read PNG',version:'1.0.0',permissions:['process','texture.read'],
     executable:'reader.py',commands:[{id:'read',label:'Dimensions',kind:'rpc',parameters:{tiles:'array'}}]};
@@ -242,6 +262,16 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await openCenter(page,project);
       await page.locator('[data-plugin="tint"]').waitFor();
       await capture('center',page.locator('#settings-dialog'));
+      await page.locator('[data-plugin="studio"]').getByRole('button',{name:'打开'}).click();
+      const form=page.locator('.extension-dialog');
+      await form.getByRole('combobox',{name:'插件命令'}).selectOption('render');
+      await form.getByRole('button',{name:'预览'}).click();
+      await form.locator('pre').filter({hasText:'1200 × 900 PNG'}).waitFor();
+      await form.locator('summary').click();
+      await form.locator('details pre').filter({hasText:'useProjectCamera'}).waitFor();
+      await form.locator('summary').click();
+      await capture('studio',form);
+      await form.locator('header button').click();
       await page.locator('[data-plugin="tint"]').getByRole('button',{name:'打开'}).click();
       const frame=page.frameLocator('iframe[title="批量调色"]');
       await frame.locator('#layers input').first().check();

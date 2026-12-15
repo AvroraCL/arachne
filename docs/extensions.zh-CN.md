@@ -23,6 +23,42 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 把 `ID` 换成工程 ID，`N` 换成预览返回的 `revision`。`args.json` 示例为 `{"slot":"Porcelain","layers":["实际图层ID"],"color":"#3274b6"}`。请用查询结果中的同一纹理集和可编辑的底色填充层。检查 `changes` 的前后值。修订冲突时重新读取和预览。`committed` 为真表示已提交到工作台，交付文件仍需保存。
 
+## 建模、绘制、动画与渲染
+
+[工作台工具示例](../examples/plugins/studio/manifest.json) 包含 15 条命令，不需要信任外部程序。用新版原生工具，在 `workbench/console` 目录运行以下命令。
+
+```sh
+npm run plugin:pack -- ../../examples/plugins/studio studio.arcplugin
+arachne plugin install studio.arcplugin
+```
+
+在插件中心确认后，打开「窗口 → 工作台工具示例」。先选「查询物体」，再选「线性阵列」。命令行也能操作。把 `{"node":0,"axis":"X","mm":25,"count":2}` 存为 `args.json`，将 0 换成查到的物体编号。请用工程副本做第一次测试。
+
+```sh
+arachne plugin run studio.objects --project ID --json
+arachne plugin run studio.array --project ID --from args.json --preview --json
+arachne plugin run studio.array --project ID --from args.json --if-revision N --json
+```
+
+将 ID 换成工程 ID，N 换成预览返回的 `revision`。新增写操作和渲染提交都要求提供当前修订号。预览只返回操作摘要，工程改变后请重新查询与预览。一次编辑可一次撤销，渲染在后台队列中单独管理。
+
+每组都需要读取权限，修改或启动渲染还需要同组的第二项权限。可按需复制示例中的单条命令及参数声明。
+
+| 权限 | 命令类型与范围 |
+| --- | --- |
+| `model.read`、`model.write` | `model.list` 查询物体编号和名称。原生 GLB 网格支持 `model.array`、`model.mirror`、`model.inset`、`model.extrude`。局部轴用 X、Y、Z，距离单位为毫米。选面需要提供网格序号和三角面编号，当前查询不返回完整网格。 |
+| `paint.read`、`paint.write` | `paint.list` 查询绘制目标。`paint.layer` 在已有纹理集新建绘制层，返回 `data.created`。`paint.stroke` 只画底色，`paint.mask` 写蒙版灰度，`paint.image` 写已有二维像素层。一笔传 1 到 1024 个 `[u,v,压力]` 印点，压力可省略，分量在 0 到 1 之间，半径为 1/4096 到 1/8。 |
+| `animation.read`、`animation.write` | `animation.list` 查主时间轴。`animation.insert` 在同一轨道插入 1 到 128 个完整关键帧。拒绝越界、重帧和锁定轨道。支持 linear、smooth、step、in、out。 |
+| `render.read`、`render.run` | `render.info` 查限制。`render.submit` 接收宽、高、采样数和 auto、cpu 或 gpu 设备，优先使用已保存相机。预览不排队。实际提交返回 `data.id`，把它作为 `job` 传给 `render.status`，完成后返回本地 PNG 相对地址和 SHA-256。排队不改工程，`committed` 为假。 |
+
+动画轨道可选 `opacity`（主纹理集图层 ID，值为单个不透明度）、`object`（唯一物体名或 `*`，依次为位移、旋转角度、缩放各三项）和 `camera`（目标 `view`，依次为位置、目标、上方向各三项，另加视场角、正交高度、正交开关 0 或 1）。
+
+受信任程序按权限获得 `params.model`、`params.paint`、`params.animation`、`params.render` 摘要。可以在 JSON-RPC 的 `result` 中返回一个 `aepAction`，不能同时提交 `edits`。以下示例需要替换图层 ID。
+
+```json
+{"aepAction":{"kind":"animation.insert","args":{"track":"opacity","target":"LAYER_ID","keys":[{"frame":1,"values":[0.5],"interpolation":"linear"}]}}}
+```
+
 ## 安装和管理
 
 - 可从本地文件、HTTPS 或 `github:作者/仓库/资源名` 安装。GitHub 简写取最新正式发布的同名文件。添加自建源后展开该源选择版本。源是 HTTPS 上的 JSON 数组，元素为 `{"id":"tint","name":"批量调色","version":"1.0.0","url":"https://example.org/tint.arcplugin","digest":"打包工具输出的64位十六进制摘要"}`。
