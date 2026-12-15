@@ -103,7 +103,7 @@ try{
     assert.equal(saved.revision,initial.revision+1);
     assert.equal(saved.committed,true);
     await assert.rejects(commit(),/修订/);
-    check(await read(),initial,preview);
+    await check(await read(),initial,preview);
     await cli('project','undo','--project',project);
     const restored=await read();
     assert.deepEqual(restored.paint,initial.paint);
@@ -115,6 +115,13 @@ try{
   await verifyEdit('array',{node:objects[0].node,axis:'X',count:2,mm:25},(doc,initial,preview)=>{
     assert.ok(preview.changes[0].affected.length);
     assert.notEqual(doc.source.reviewSource,initial.source.reviewSource);
+  });
+  const timeline=(await studio('timeline',{})).data;
+  const fade={track:'opacity',target:layers[0],keys:[{frame:timeline.start,values:[0],interpolation:'linear'},
+    {frame:timeline.end,values:[1],interpolation:'linear'}]};
+  await verifyEdit('keys',fade,async doc=>{
+    assert.deepEqual(doc.paint.animation.tracks.find(t=>t.target===fade.target).keys,fade.keys);
+    await assert.rejects(studio('keys',fade,'--preview'),/已有关键帧/);
   });
   const targets=(await studio('targets',{})).data;
   const name='插件笔触测试';

@@ -14,7 +14,12 @@ pub(super) struct Proposal {
 pub(super) fn permission(p: &str) -> bool {
     matches!(
         p,
-        "model.read" | "model.write" | "paint.read" | "paint.write"
+        "model.read"
+            | "model.write"
+            | "paint.read"
+            | "paint.write"
+            | "animation.read"
+            | "animation.write"
     )
 }
 type Params = &'static [(&'static str, &'static str)];
@@ -35,6 +40,16 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
         fields,
     };
     Some(match kind {
+        "animation.list" => Spec {
+            read: "animation.read",
+            write: None,
+            fields: &[],
+        },
+        "animation.insert" => Spec {
+            read: "animation.read",
+            write: Some("animation.write"),
+            fields: &[("track", "string"), ("target", "string"), ("keys", "array")],
+        },
         "paint.list" => Spec {
             read: "paint.read",
             write: None,
@@ -155,6 +170,39 @@ fn brush(kind: &str, a: &Value) -> Result<Value> {
         json!({"op":"textureSet","name":a["slot"],"edit":{"op":"stroke","target":target,"id":a["layer"],"stroke":stroke}}),
     )
 }
+fn keyframes(a: &Value) -> Result<Value> {
+    let width = match a["track"].as_str() {
+        Some("object") => 9,
+        Some("camera") if a["target"] == "view" => 12,
+        Some("opacity") => 1,
+        _ => return Err("请选择物体、活动摄像机或图层不透明度".into()),
+    };
+    let keys = a["keys"].as_array().ok_or("缺少关键帧")?;
+    if !(1..=128).contains(&keys.len()) {
+        return Err("一次可插入 1 至 128 个关键帧".into());
+    }
+    let mut seen = BTreeSet::new();
+    for key in keys {
+        let frame = index(&key["frame"])?;
+        if key.as_object().map(|o| o.len()) != Some(3)
+            || !seen.insert(frame)
+            || frame > 100000
+            || !matches!(
+                key["interpolation"].as_str(),
+                Some("linear" | "smooth" | "step" | "in" | "out")
+            )
+            || !key["values"]
+                .as_array()
+                .is_some_and(|v| v.len() == width && v.iter().all(Value::is_number))
+        {
+            return Err("关键帧重复、插值或参数无效".into());
+        }
+        if width == 1 {
+            range(&key["values"][0], 0., 1.)?;
+        }
+    }
+    Ok(json!({"kind":a["track"],"target":a["target"],"keys":keys}))
+}
 pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
     let s = spec(kind).ok_or("插件操作未开放")?;
     s.authorize(m)?;
@@ -173,7 +221,8 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
         return Err("操作参数不匹配".into());
     }
     let details = match kind {
-        "model.list" | "paint.list" => json!({}),
+        "model.list" | "paint.list" | "animation.list" => json!({}),
+        "animation.insert" => keyframes(a)?,
         "paint.layer" => {
             json!({"operation":{"op":"textureSet","name":a["slot"],"edit":{"op":"add","kind":"paint","patch":{"name":a["name"]}}}})
         }

@@ -2,14 +2,14 @@ import {studio} from './studio-runtime.mjs';
 import {pbrStride} from './material-frame.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose} from './animation-edit.mjs';
-import {channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
+import {blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
 
 export const labels={camera:'摄像机',object:'物体',light:'灯光',material:'材质',opacity:'图层不透明度',bone:'骨骼 · FK',ik:'末端目标 · IK',shape:'形态键'};
 export const interpolation={smooth:'缓入缓出',linear:'线性',step:'恒定',in:'缓入',out:'缓出',bezier:'贝塞尔'};
-export const blankClip=()=>({start:1,end:120,fps:24,tracks:[]});
+export {blankClip};
 const unit=[0,0,0,0,0,0,1,1,1];
 const fallback={eye:[2,1.2,2],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:2};
 export const same=(a,b)=>a.kind===b.kind&&a.target===b.target;

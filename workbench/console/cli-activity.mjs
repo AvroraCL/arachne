@@ -20,6 +20,7 @@ export function cliActivity(kind,input,result,primary){
     return {revision,area:'modeling',label,nodes:ids.slice(0,512),count:ids.length};
   }
   const image=input.operations?.at(-1);
+  if(kind==='commands'&&image?.op==='animation')return {revision,area:'animation',label:'编辑关键帧'};
   if(kind==='commands'&&image?.op==='image'&&image.action==='stroke')
     return {revision,area:'drawing',label:'绘制笔触',documentId:image.documentId,layerId:image.layerId};
   const documentId=input.documentId??input.imageLayer?.documentId;

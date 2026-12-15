@@ -1,6 +1,6 @@
 {
   "api":1,"id":"studio","version":"1.0.0","name":"工作台工具示例",
-  "permissions":["model.read","model.write","paint.read","paint.write"],
+  "permissions":["model.read","model.write","paint.read","paint.write","animation.read","animation.write"],
   "commands":[
     {"id":"objects","label":"查询物体","kind":"model.list"},
     {"id":"array","label":"线性阵列","kind":"model.array","parameters":{"node":"number","axis":"string","count":"number","mm":"number"}},
@@ -11,6 +11,8 @@
     {"id":"layer","label":"新建绘制层","kind":"paint.layer","parameters":{"slot":"string","name":"string"}},
     {"id":"stroke","label":"UV 笔触","kind":"paint.stroke","parameters":{"slot":"string","layer":"string","points":"array","radius":"number","opacity":"number","color":"color"}},
     {"id":"mask","label":"蒙版笔触","kind":"paint.mask","parameters":{"slot":"string","layer":"string","points":"array","radius":"number","opacity":"number","value":"number"}},
-    {"id":"image","label":"图像笔触","kind":"paint.image","parameters":{"document":"string","layer":"string","points":"array","radius":"number","opacity":"number","color":"color"}}
+    {"id":"image","label":"图像笔触","kind":"paint.image","parameters":{"document":"string","layer":"string","points":"array","radius":"number","opacity":"number","color":"color"}},
+    {"id":"timeline","label":"查询时间轴","kind":"animation.list"},
+    {"id":"keys","label":"插入关键帧","kind":"animation.insert","parameters":{"track":"string","target":"string","keys":"array"}}
   ]
 }

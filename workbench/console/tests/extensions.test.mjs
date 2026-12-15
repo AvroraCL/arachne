@@ -234,3 +234,13 @@ test('AEP brushes validate coordinates and do not grant general material edits',
   assert.equal((await plan('image',{...rest,document:'canvas'})).action.details.operation.target,'pixels');
   await assert.rejects(propose(['paint.read','paint.write'],'paint.stroke',{...args,color:'invalid'}));
 });
+
+test('AEP inserts only well-formed keys on authorized tracks',async()=>{
+  const first={frame:1,values:[1,0,0,0,0,0,0,1,0,40,1,0],interpolation:'smooth'};
+  const args={track:'camera',target:'view',keys:[first]};
+  await plan('keys',args);
+  await plan('keys',{track:'object',target:'*',keys:[{...first,values:[0,0,0,0,0,0,1,1,1]}]});
+  await assert.rejects(propose(['animation.read'],'animation.insert',args));
+  for(const keys of [[first,first],[{...first,values:[1]}],[{...first,curves:{}}],[{...first,frame:1.2}]])
+    await assert.rejects(plan('keys',{...args,keys}));
+});
