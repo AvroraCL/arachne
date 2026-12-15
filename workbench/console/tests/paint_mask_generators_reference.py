@@ -43,7 +43,10 @@ def crease_angles(surface):
         i, j, ai, bj = a//3, b//3, a%3, b%3
         na, nb = surface.normals[i], surface.normals[j]
         cosine = np.clip(np.einsum('ij,ij->i', na, nb), -1, 1)
-        angle = np.degrees(np.arccos(cosine))
+        # Avoid vector acosf rounding just below an integral cutoff. Round
+        # radians to the normal precision before converting to degrees.
+        radians = np.arccos(cosine, dtype=np.float64).astype(cosine.dtype)
+        angle = np.degrees(radians)
         offset_a = np.einsum('ij,ij->i', triangles[j,(bj+2)%3] - triangles[i,ai], na)
         offset_b = np.einsum('ij,ij->i', triangles[i,(ai+2)%3] - triangles[j,bj], nb)
         turn = np.where((offset_a < -tolerance) & (offset_b < -tolerance), angle,

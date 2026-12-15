@@ -218,6 +218,9 @@ if native is not None:
 levels=material_mask_levels_kernel()
 geometry=material_mask_geometry_kernel()
 if levels is not None and geometry is not None:
+    # Regression: the second sample is rounded down by vector pow on AVX-512.
+    boundary=np.array([.7749910,.7749911],np.float32)
+    np.testing.assert_array_equal(np.rint(levels(boundary,.15,.85-.15,10.)*65535),[21097,21098])
     rng=np.random.default_rng(81)
     for dtype in (np.float32,np.float64):
         cutoffs=np.array([0.,.15,.85,1.],dtype=dtype)
@@ -225,7 +228,14 @@ if levels is not None and geometry is not None:
                      rng.uniform(-.2,1.2,8193).astype(dtype)][::-1]
         for gamma in (0.1,.35,.5,.73,1.,1.35,2.,2.4,5.):
             span,power=.85-.15,1/gamma
-            reference=np.clip((values-.15)/span,0,1)**power
+            linear=np.clip((values-.15)/span,0,1)
+            # Keep the exact fast paths. For other powers use dtype-sized
+            # scalars: vector pow can move a value across a 16-bit midpoint.
+            if power in (.5,1.,2.):
+                reference=linear**power
+            else:
+                exponent=dtype(power)
+                reference=np.fromiter((v**exponent for v in linear),dtype,count=len(linear))
             actual=levels(values,.15,span,power)
             assert actual.dtype==reference.dtype
             np.testing.assert_array_equal(actual,reference,err_msg=(dtype,gamma))

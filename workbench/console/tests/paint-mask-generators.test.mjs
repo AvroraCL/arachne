@@ -84,9 +84,24 @@ if material_crease_angles_kernel() is not None:
     with patch('tests.paint_mask_generators_reference.material_crease_angles_kernel',return_value=None):
         reference=crease_angles(sample)
     np.testing.assert_array_equal(result,reference)
+    # The former vector reference missed 20 degrees, and glibc 2.39's
+    # single-precision acos returned 122.000015 degrees on the second pair.
+    for degrees in (20,122):
+        pair=2*(degrees-1)
+        np.testing.assert_array_equal(result[::-1][pair:pair+2,0],[-degrees,-degrees])
     assert np.count_nonzero(result)>300
     assert not np.any(result[::-1][needs_no_crease:])
 if material_edge_wear_kernel() is not None:
+    # A crease exactly at the authored threshold participates, even when
+    # its nearest float32 neighbour below the threshold does not.
+    cutoff=np.float32(20)
+    around=np.array([np.nextafter(cutoff,-np.inf),cutoff,np.nextafter(cutoff,np.inf)],np.float32)
+    for direction,sign in [('convex',1),('concave',-1),('both',-1)]:
+        angles=np.zeros((3,3),np.float32)
+        angles[:,0]=sign*around
+        values=material_edge_wear_kernel()(np.zeros((3,3),np.float32),np.arange(3),
+            np.repeat(tris[:1],3,axis=0),angles,np.arange(3),dict(edge=direction,angle=20,softness=1.),.1,False)
+        np.testing.assert_array_equal(values,[0,1,1])
     rng=np.random.default_rng(16)
     triangles=rng.uniform(-.7,.9,(7,3,3)).astype(np.float32)
     owners=rng.integers(0,len(triangles),9033)

@@ -420,9 +420,12 @@ fn signed_crease(a: Edge, b: Edge, triangles: &[Triangle], normals: &[[f32; 3]],
     } else {
         return 0.0;
     };
-    // Round pi in f32 before division, as np.degrees does on these normals.
+    // acosf can round the same normal pair differently across libm versions.
+    // Round once to f32 radians before the existing f32 degrees conversion.
+    let cosine = dot(na, nb).clamp(-1.0, 1.0);
+    let radians = f64::from(cosine).acos() as f32;
     const DEGREES: f32 = 180.0 / std::f32::consts::PI;
-    sign * (dot(na, nb).clamp(-1.0, 1.0).acos() * DEGREES)
+    sign * (radians * DEGREES)
 }
 
 /// Weld coincident corners within each object and record signed manifold creases.

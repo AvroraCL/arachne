@@ -2110,7 +2110,7 @@ test('native float transfer preserves authored profile toes, grayscale and exten
 import numpy as np
 import platform,sys
 from tests.python_reference.image_color_spaces import PROFILE_FILES, decode, encode
-from tests.color_transfer_reference import LINEAR_RGB, reference_decode, reference_encode
+from tests.color_transfer_reference import LINEAR_RGB, VIDEO_TRC, reference_decode, reference_encode
 from tests.python_reference.paint_kernel import transfer_rgb_kernel
 if transfer_rgb_kernel() is None:
     print('unbuilt')
@@ -2138,7 +2138,14 @@ with np.errstate(invalid='ignore'):
                     np.testing.assert_allclose(got,expected,rtol=4*np.finfo(np.float32).eps,
                                                atol=4*np.finfo(np.float32).eps,err_msg=(space,name))
     small=pixels[:11].astype(np.float64)
-    np.testing.assert_array_equal(encode(small,'rec2020'),reference_encode(small,'rec2020'))
+    # Scalar power avoids the CPU-dependent rounding of NumPy's vector pow.
+    a,b=VIDEO_TRC['rec2020']
+    expected=np.array([v*4.5 if v<.018 else (v**.45-b)/a for v in small.flat]).reshape(small.shape)
+    actual=encode(small,'rec2020')
+    np.testing.assert_array_equal(actual,expected)
+    for scale in (255,65535):
+        np.testing.assert_array_equal(np.rint(np.clip(actual,0,1)*scale),
+                                      np.rint(np.clip(reference_encode(small,'rec2020'),0,1)*scale))
     # Keep both sides of each toe at f64 precision, and test the signed
     # strides used by flipped layers and the scalar color path.
     toes=np.array([.0031308,.04045,(6/29)**3,.08,.018,.081,1/512,1/32])
