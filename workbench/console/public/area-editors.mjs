@@ -1,3 +1,4 @@
+import {mountSurfaceTools} from './surface-editor.mjs';
 import {retopoTool} from './retopology.mjs';
 import {bindGesture} from './ui-gesture.mjs';
 import {registerAnimation} from './animation-editor.mjs';
@@ -330,6 +331,8 @@ export function registerAreaEditors(registry,bridge){
       ];
     }
     const viewButton=commandHeading('视图',viewMenu,viewItems);
+    const surfaceMenu=ctx.workspaceName==='material'?createContextActions('表面工具',ctx.error):null;
+    let surfaceTools=null;
     viewButton.title='视图 · 按数字 1 左侧的键打开视角轮盘';
     function canAddPrimitive(){
       const doc=project.document;
@@ -619,6 +622,7 @@ export function registerAreaEditors(registry,bridge){
     }
     toolbar.append(modes,component,viewButton,selectButton,addButton,meshButton,tool,orientation,transformPivot,snapping.root,proportional.root,cursorButton,boxSelect,foreground,materialPicker,clearSample,maskInk,createPaintLayer,
       chromeButton(button('适应',()=>{markCameraFree();viewport.fit();}),'fit'));
+    if(surfaceMenu)toolbar.insertBefore(commandHeading('表面工具',surfaceMenu,()=>surfaceTools.items()),viewButton.nextSibling);
     let mirrorEdit=false,merge=false;
     const mirrorEditButton=button('X 对称',()=>{
       mirrorEdit=!mirrorEdit;mirrorEditButton.setAttribute('aria-pressed',mirrorEdit);
@@ -1546,6 +1550,7 @@ export function registerAreaEditors(registry,bridge){
       if(next!==mode)setMode(next);
     }
     function setMode(next){
+      if(next!==mode&&surfaceTools?.active()){modes.value=mode;syncSelectMenu(modes);return;}
       if(next!==mode&&mode==='view'&&viewport.pickedSurface()){viewport.select(null);project.notifyView('surfacePick');}
       if(modeler.isDragging()||painter.isEditing()){modes.value=mode;syncSelectMenu(modes);return;}
       marks.cancel();marquee.cancel();viewportMenu.close();snapping.close();proportional.close();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
@@ -1573,6 +1578,10 @@ export function registerAreaEditors(registry,bridge){
       createPaintLayer.hidden=inModeling()||mode==='sculpt'||mode==='retopo';
       display.refresh();syncToolUI();syncHandles();syncSceneCursor();syncRenderPreview();
     }
+    if(surfaceMenu)surfaceTools=mountSurfaceTools({
+      ctx,bridge,stage,view,viewport,frame:()=>frame,draw:drawPreviewChannel,signal,setMode,
+      canStart:()=>shown&&view.dataset.state==='ready'&&!bridge.busy()&&!painter.isEditing()&&!modeler.isDragging()
+    });
     function releaseFrame(){
       if(!frame)return;
       const wasMask=!!frame.request.inspectMask;
@@ -1591,6 +1600,7 @@ export function registerAreaEditors(registry,bridge){
       const samePixels=current.pixels===frame?.pixels;
       viewport.showLivePaint(current.pixels,current.request.size,null,{revision:current.request.revision,draft:!!current.request.operation,samePixels});
       frame=current;
+      surfaceTools?.refresh();
       if(shadeChanged||display.channel&&!samePixels)display.refresh();
       view.dataset.materialInspection=current.request.inspectMask?'mask':current.request.isolatedLayer?'layer':'';
     }
@@ -1856,6 +1866,7 @@ export function registerAreaEditors(registry,bridge){
     view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();else saveLockedCamera();syncRenderPreview();},{signal});
     view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();sidebar?.sync();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
     const subscription=project.subscribe(event=>{
+      if(event.kind==='project')surfaceTools?.sync();
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
       if(event.kind==='view'&&event.source==='cameraFrame')return;
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}
@@ -1930,14 +1941,14 @@ export function registerAreaEditors(registry,bridge){
       editCommand(name){if(name==='undo'&&painter.isEditing())return painter.cancel({preserveMode:true});},
       getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
         ...display.getState(),...sidebar.getState(),clipRange:viewport.readViewSettings().manualClip,orbitLocked:viewport.readViewSettings().orbitLocked,showMarks:!view.hasAttribute('data-hide-annotations'),projectViews:projectViews.snapshot()};},
-      isEditing:()=>meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
+      isEditing:()=>!!surfaceTools?.active()||meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       setVisible(visible){
         if(shown===visible)return;
         shown=visible;viewport.setActive(visible);
         if(visible)void sync().catch(ctx.error);
-        else{display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
+        else{surfaceTools?.close();display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;retopo?.dispose();clearTimeout(wheelTimer);viewportMenu.dispose();snapping.dispose();proportional.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();meshGesture.cancel();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();sidebar.dispose();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;surfaceMenu?.dispose();retopo?.dispose();clearTimeout(wheelTimer);viewportMenu.dispose();snapping.dispose();proportional.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();meshGesture.cancel();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();sidebar.dispose();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{

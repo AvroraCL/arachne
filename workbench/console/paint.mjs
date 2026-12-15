@@ -1,3 +1,4 @@
+import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
@@ -575,6 +576,14 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
         }
       });
       p.layers.splice(index,0,...layers);
+      if(Object.hasOwn(o,'copyProjector')){
+        const copy=layers[0];
+        if(layers.length!==1||copy.kind!=='decal'||!copy.projector||copy.instanceId||!o.copyProjector)
+          throw Error('只能拖动复制单个独立投射贴花');
+        const update=editMaterialProperties('materialUpdate',p.layers,{targetId:copy.id},{projector:o.copyProjector},copy);
+        Object.assign(copy,update.fields);
+        reproject.push(copy.id);
+      }
       continue;
     }
     if(op==='move'){
@@ -1003,7 +1012,18 @@ export function livePaintInput(doc,{revision,operation,operations,animationOpaci
   if(pickUv!==undefined){
     return {source:doc.source,bindingFingerprint:paintBinding(doc),pickUv};
   }
-  const edits=animationEdits??liveDraftOperations(doc,operation,operations);
+  // Keep the stroke queue policy intact. Each projected edit is checked
+  // against the saved stack, then applied to one transient document.
+  let placement;
+  if(!operation&&Array.isArray(operations)&&operations.length>0&&operations.length<=128&&
+      operations.every(o=>o?.op==='update'&&o.patch?.projector&&Object.keys(o.patch).length===1)){
+    if(new Set(operations.map(o=>o.id)).size!==operations.length)throw Error('贴花图层重复');
+    placement=operations.map(o=>liveDraftOperations(doc,o)[0]);
+  }else if(operation?.op==='duplicate'&&operation.copyProjector&&!operations){
+    liveDraftOperations(doc,{op:'update',id:operation.id,patch:{projector:operation.copyProjector}});
+    placement=[{op:'duplicate',id:operation.id,copyProjector:operation.copyProjector}];
+  }
+  const edits=animationEdits??placement??liveDraftOperations(doc,operation,operations);
   if(resolution===4096&&edits.length)throw Error('4K 实时预览仅接受已保存的工程修订');
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
   if(inspectMask&&!next.paint.layers.some(l=>l.id===inspectMask))throw Error('蒙版图层不存在');
@@ -1440,8 +1460,21 @@ export function importPreparedPaint(doc,request,stage,asset){
   const png=stagedPaintAsset(doc,stage,asset,request.name);
   return withSlotAssets(doc,request,(view,write)=>applyImportedPaint(doc,request,png,view,write));
 }
-function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,textureSet,imageLayer},png,view,write){
+function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,textureSet,imageLayer,decalTarget},png,view,write){
   if(doc.revision!==revision)throw revisionError(doc);
+  if(decalTarget!==undefined){
+    if([maskLayerId,placement,nodeId,materialId,imageLayer].some(v=>v!==undefined))throw Error('只能指定一个素材用途');
+    const {id,image}=fields(decalTarget,['id','image']);
+    const layer=view.paint.layers.find(item=>item.id===id);
+    if(layer?.kind!=='decal'||layer.text||!image||layer.image!==image)throw Error('请重新选择图片贴花');
+    requireUnlocked(view.paint.layers,layer);
+    checkMaster(doc.paint.assets[image],png.entry);
+    if(image===png.entry.id)return {document:doc,asset:png.entry};
+    return writePaintAsset(doc,revision,png,'替换高清原稿',next=>write(next,p=>{
+      applyOperations(p,[{op:'update',id,patch:{image:png.entry.id}}]);
+      validate(p);
+    }));
+  }
   const image=imageLayer===undefined?null:fields(imageLayer,['documentId','layerId','x','y','scale','index','parentId','writeChannel']);
   if(image&&(image.x!==undefined||image.y!==undefined)&&(!unit(image.x)||!unit(image.y)))throw Error('图像图层放置参数无效');
   if(image?.scale!==undefined&&!ranged(image.scale,1/4096,4))throw Error('图像图层缩放无效');

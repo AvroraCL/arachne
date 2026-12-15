@@ -131,3 +131,16 @@ Select a texture set in the upper right of the Material workspace. The layer lis
 3. Return to `Signal` to continue painting. Select the decal layer there to adjust its placement.
 
 ![The Signal texture set on M-01 with the reflective strip and paint layers on the right.](assets/manual-signal.jpg)
+
+{{development}}
+
+## Align decals and draw across UV seams
+
+Open 表面工具 (Surface Tools) above the 3D viewport in the Material workspace. To try this on M-01, select `Porcelain` and drop a PNG onto the body to create a projected decal.
+
+- Select the decal and choose 自由变换贴花 or press `Ctrl + T`. Drag on the model or UV map, use the corners to scale and the round handle to rotate. Hold `Ctrl` to bypass snapping. Hold `Alt` while dragging one decal to copy it. Select multiple projected decals or a group containing only projected decals to transform them together.
+- Choose 替换高清原稿 and select a higher-resolution PNG with the same aspect ratio. Position, size and rotation stay intact.
+- Choose 跨缝钢笔. Place anchors on the model or UV map and drag handles to adjust curves. Paths split at seams between neighbouring faces on separate islands. Close a path to enable fill. Press `Enter` to apply or `Esc` to cancel.
+- Choose 检查贴图 and click a result to locate a colour mismatch, edge bleed or potential back projection. The check samples visible surfaces of the current material using a 512-pixel preview. Inspect fine lines at full resolution.
+
+Use the menu if your browser reserves the shortcut for opening a tab. Zoom the UV map with the wheel and pan with the middle mouse button.

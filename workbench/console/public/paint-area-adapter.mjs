@@ -244,6 +244,12 @@ export function setupPaintAreas(hooks){
     importNode:async(file,nodeId,origin)=>{
       await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data:file}));return true;
     },
+    async replaceDecalMaster(file,origin,decalTarget){
+      const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{
+        revision:origin.revision,textureSet:origin.textureSet,decalTarget,name:file.name,data:file
+      }));
+      if(project.document?.id===origin.id)project.publish(result.document);
+    },
     importAsset:file=>write(()=>hooks.importAsset(file,file.name)),
     async importBrushImage(file,origin){
       const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,name:file.name,data:file}));

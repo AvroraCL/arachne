@@ -1,3 +1,4 @@
+import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
 import {proxySize,textureLayout} from './texture-layout.mjs';
@@ -1204,10 +1205,49 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     const normal=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,2);
     return {right:fromView(right),up:fromView(up),normal:fromView(normal),radius};
   }
-  function screenPoint([x,y,z]){
+  const toView=([x,y,z])=>new THREE.Vector3(x,z,-y);
+  function projectorUV(projector){
+    if(!model||!manifest||host.dataset.state!=='ready')return null;
+    const center=toView(projector.center),n=toView(projector.normal).normalize();
+    const ray=new THREE.Raycaster(center.clone().addScaledVector(n,projector.depth),n.clone().negate(),0,2*projector.depth);
+    const hits=ray.intersectObject(model,true).sort((a,b)=>Math.abs(a.distance-projector.depth)-Math.abs(b.distance-projector.depth));
+    for(const {object,face} of hits){
+      if(!face||!pickVisible(object,model))continue;
+      const material=Array.isArray(object.material)?object.material[face.materialIndex]:object.material;
+      if((material.userData.sourceMaterial||material.name)!==manifest.targetMaterial)continue;
+      if(face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(object.matrixWorld)).dot(n)<=.1)continue;
+      const {uv,position}=object.geometry.attributes;
+      if(!uv)continue;
+      const indices=[face.a,face.b,face.c];
+      return decalChart(indices.map(i=>fromView(new THREE.Vector3().fromBufferAttribute(position,i).applyMatrix4(object.matrixWorld))),
+        indices.map(i=>[uv.getX(i),uv.getY(i)]),projector);
+    }
+    return null;
+  }
+  function projectorPoint(clientX,clientY,projector){
     if(!camera||!model)return null;
-    const point=new THREE.Vector3(x,z,-y).project(camera);
-    if(Math.abs(point.x)>1||Math.abs(point.y)>1||Math.abs(point.z)>1)return null;
+    const rect=renderer.domElement.getBoundingClientRect();
+    if(!rect.width||!rect.height)return null;
+    uvPointer.set(2*(clientX-rect.left)/rect.width-1,1-2*(clientY-rect.top)/rect.height);
+    camera.updateMatrixWorld();
+    uvRay.setFromCamera(uvPointer,camera);
+    const normal=toView(projector.normal).normalize();
+    if(Math.abs(uvRay.ray.direction.dot(normal))<.035)return null;
+    const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,toView(projector.center));
+    const point=uvRay.ray.intersectPlane(plane,new THREE.Vector3());
+    return point?fromView(point):null;
+  }
+  function screenPoint([x,y,z],clip=true,guide=false){
+    if(!camera||!model)return null;
+    const point=new THREE.Vector3(x,z,-y);
+    // A projector guide can extend outside the model's tight near/far range.
+    // Reject corners behind the eye and leave viewport-edge clipping to SVG.
+    if(guide){
+      point.applyMatrix4(camera.matrixWorldInverse);
+      if(point.z>=-1e-6)return null;
+      point.applyMatrix4(camera.projectionMatrix);
+    }else point.project(camera);
+    if(!guide&&Math.abs(point.z)>1||clip&&(Math.abs(point.x)>1||Math.abs(point.y)>1))return null;
     return [(point.x+1)*host.clientWidth/2,(1-point.y)*host.clientHeight/2];
   }
   function setSceneCursor(position){
@@ -1397,6 +1437,12 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
       showLivePaint(pixels,size,null,{revision:doc.revision});
     },
     slotPreviewPending:()=>[...slotTextures.values()].some(entry=>entry.view.pendingFrame()),
+    projectorUV,projectorPoint,
+    paintSurface(){
+      if(!model||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');
+      model.updateMatrixWorld(true);
+      return {root:model,material:manifest.targetMaterial,visible:node=>pickVisible(node,model)};
+    },
     udimSurface(){
       if(!model||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');
       if(pathTracer?.enabled())throw Error('请先切换至实时材质预览');
