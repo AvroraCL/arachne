@@ -4,11 +4,20 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import {pluginRuntime} from '../plugins/runtime.mjs';
+import {loadDistribution} from '../plugins/bundled.mjs';
 import {managedBlender} from '../plugins/blender/dependency.mjs';
 import {blenderLink,readBlenderLink} from '../plugins/blender/link.mjs';
 import {zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
 import {registry} from '../plugins/registry.mjs';
 import {createAgent} from '../plugins/agent/index.mjs';
+
+test('only an opted-in desktop profile auto-loads offline and online, never a user project',async()=>{
+  assert.equal(loadDistribution(false,true,{}),false);
+  assert.equal(loadDistribution(true,false,{}),false);
+  assert.equal(loadDistribution(true,true,{}),true);
+  assert.equal(loadDistribution(true,true,{ARACHNE_PLUGIN_PROFILE:'0'}),false);
+  assert.equal(loadDistribution(false,true,{ARACHNE_PLUGIN_PROFILE:'1'}),false);
+});
 
 test('the ZIP button only registers a cached Blender module by hash and never imports Python',async t=>{
   const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-link-'));

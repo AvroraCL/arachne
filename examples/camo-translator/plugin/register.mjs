@@ -1,4 +1,4 @@
-// Only loaded by the Camo launcher. No registration on a normal server start.
+// Loaded by the community distribution profile or an explicit source launcher.
 import {modules} from '../../../workbench/console/plugins/bundled.mjs';
 import {direct} from './aep.mjs';
 

@@ -39,6 +39,11 @@ export async function stageMsvc({bundle,workspace,checkWindowsBinary},source=req
 
 export async function stageProfile({bundle,resources,workspace,checkWindowsBinary}){
   await stageMsvc({bundle,workspace,checkWindowsBinary});
+  // Editors remain available on request. The workbench preserves explicit user choices.
+  const catalogFile=path.join(workspace,'workbench/console/extensions/catalog.json');
+  const catalog=JSON.parse(await fs.readFile(catalogFile,'utf8'));
+  for(const item of Object.values(catalog))item.enabledByDefault=false;
+  await fs.writeFile(catalogFile,JSON.stringify(catalog));
   const runtime=path.join(resources,'runtime'),examples=path.join(workspace,'examples');
   const python=requireAbsolute('ARACHNE_PACKAGE_PYTHON'),camo=requireAbsolute('ARACHNE_PACKAGE_CAMO_CLI');
   await checkWindowsBinary(path.join(python,'python.exe'));
@@ -57,7 +62,6 @@ export async function stageProfile({bundle,resources,workspace,checkWindowsBinar
   for(const file of ['bridge.py','agent_bridge.py','panel.py','fbx_to_glb.py','camo_mcp.py',
     'plugin/agent.mjs','plugin/aep.mjs','plugin/aep.json','plugin/main.mjs','plugin/plugin.json','plugin/register.mjs','plugin/service.mjs'])
     await copy(path.join(translator,file),path.join(examples,'camo-translator',file));
-  await cmd(bundle,'Arachne-Camo.cmd',['set "ARACHNE_PLUGIN_PROFILE=1"','start "" "%~dp0Arachne.exe"']);
   await cmd(bundle,'Arachne-MCP.cmd',[
     'if not defined ARACHNE_USER_DATA_DIR set "ARACHNE_USER_DATA_DIR=%LOCALAPPDATA%\\Arachne\\Workbench"',
     'if not defined ARACHNE_DATA_DIR set "ARACHNE_DATA_DIR=%ARACHNE_USER_DATA_DIR%\\data"',

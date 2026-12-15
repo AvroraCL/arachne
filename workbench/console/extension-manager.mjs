@@ -47,7 +47,8 @@ export async function openExtensions(root,data){
   const setup=!!catalog&&!state.configured&&!hasProfile
     &&!(await fs.readdir(path.join(data,'projects')).catch(missing))?.some(id=>/^[a-f0-9-]{36}$/.test(id));
   const own=(obj,id)=>Object.hasOwn(obj,id)?obj[id]:undefined;
-  const get=id=>own(state.installed,id)??(defaults.get(id)?.available?{active:defaults.get(id),enabled:id!=='agent'}:undefined);
+  const get=id=>own(state.installed,id)??(defaults.get(id)?.available?
+    {active:defaults.get(id),enabled:id!=='agent'&&catalog?.[id]?.enabledByDefault!==false}:undefined);
   const enabled=id=>!damaged&&!!get(id)?.enabled;
   function list(ui=true){
     const ids=new Set([...defaults.keys(),...Object.keys(state.installed),...Object.keys(state.pending)]);

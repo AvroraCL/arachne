@@ -4,7 +4,7 @@
 
 ## Windows 社区便携包
 
-用 `Arachne-Camo.cmd` 启动可选配置。普通 `Arachne.exe` 不注册 Camo。使用 CLI 时，设置 `$env:ARACHNE_PLUGIN_PROFILE = '1'`，在便携包目录运行 `.\bin\arachne.exe --data-dir $data plugin serve --port 8872`。服务启动后，其他终端使用相同的 `--data-dir` 即可。`$data` 是工作台数据目录，日常桌面默认在 `%LOCALAPPDATA%\Arachne\Workbench\data`。
+社区包直接运行 `Arachne.exe`，默认只启用 Camo Translator。无界面工作可在便携包目录运行 `.\bin\arachne.exe --data-dir $data plugin serve --port 8872`。服务启动后，其他终端使用相同的 `--data-dir` 即可。`$data` 是工作台数据目录，日常桌面默认在 `%LOCALAPPDATA%\Arachne\Workbench\data`。插件管理中的停用状态会保留。源码工作台独立于发行配置，启动方法见下文。
 
 默认 Camo 工作区为 `<data>\camo-translator`。若已有正式工程，可在这个目录的 `locations.json` 中指定 `workspace` 和可选的 `game_root` 绝对路径，然后重启服务。不要手改自动生成的 `runtime-settings.json`。插件使用包内的 Python 和 Camo CLI。静态 Painter FBX 读取、色彩补偿、去除贴纸及涂装导出无需 bpy。此处的 FBX 入口面向带 UV 的二进制 7.x 静态三角面和四边面网格，不能往返骨骼、动画或任意变换栈。单独请求 Blender 场景渲染时另需渲染环境。
 

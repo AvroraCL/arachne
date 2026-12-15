@@ -1,6 +1,6 @@
 // Called by the CLI only while it holds the workbench data-directory lock.
 import {registry} from './plugins/registry.mjs';
-import {bundledPlugins} from './plugins/bundled.mjs';
+import {activatePackagedProfile,bundledPlugins} from './plugins/bundled.mjs';
 import {createAgent} from './plugins/agent/index.mjs';
 import {aepCatalog} from './plugins/agent/aep.mjs';
 import {openExtensions} from './extension-manager.mjs';
@@ -15,6 +15,7 @@ try{
     payload+=part;
     if(payload.length>3*1024**2)throw Error('请求超过 3 MiB');
   }
+  await activatePackagedProfile({data,offline:true});
   const store=registry(data,bundledPlugins());
   const extensions=aepCatalog(await openExtensions(import.meta.dirname,data));
   const agent=createAgent({data,store,online:false,extensions});

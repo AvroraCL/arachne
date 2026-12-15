@@ -1,9 +1,15 @@
-// This file is staged in workspace/plugin-profile, separate from the normal startup path.
+// Only the community build stages this entry under workspace/plugin-profile.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 
-export async function activate({data,port}){
+export async function activate({data,port,offline=false}){
+  // Catalog queries need the same identity and schema as a live service, but
+  // must not rewrite the service settings, create a workspace or start Python.
+  if(offline){
+    await import('../examples/camo-translator/plugin/register.mjs');
+    return;
+  }
   const workspace=path.resolve(import.meta.dirname,'..'),runtime=path.resolve(workspace,'../runtime');
   const python=path.join(runtime,'python/python.exe'),root=path.join(data,'camo-translator');
   const settings=path.join(root,'runtime-settings.json');

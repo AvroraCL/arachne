@@ -86,6 +86,19 @@ test('AEP full and lean staging, independent signed component restore and legacy
   assert.equal(manager.camoAdapter,undefined);
   assert.deepEqual((await fs.readdir(path.join(full,'extensions'))).sort(),['agent.arcplugin','catalog.json','video.arcplugin']);
   assert.deepEqual(await manager.moduleFile('composition-studio.mjs'),bytes);
+  // A distributor may make all editors opt-in. Preserve explicit grants across
+  // restarts and never silently turn the built-in agent on.
+  const catalogFile=path.join(full,'extensions/catalog.json');
+  const catalog=JSON.parse(await fs.readFile(catalogFile,'utf8'));
+  const editors=path.join(run.path,'community');
+  await fs.mkdir(editors);
+  await fs.writeFile(catalogFile,JSON.stringify({...catalog,
+    video:{...catalog.video,enabledByDefault:false},agent:{...catalog.agent,enabledByDefault:true}}));
+  const community=await openExtensions(full,editors);
+  assert.deepEqual(community.list().plugins.filter(p=>p.enabled),[]);
+  await community.manage({action:'enable',id:'video'},true);
+  assert.ok((await openExtensions(full,editors)).enabled('video'));
+  await fs.writeFile(catalogFile,JSON.stringify(catalog));
   const legacy=path.join(run.path,'legacy');await fs.mkdir(legacy);
   await fs.writeFile(path.join(legacy,'workbench-settings.json'),JSON.stringify({settings:{preferences:{studio:{camo:false}}}}));
   const old=await openExtensions(full,legacy);

@@ -2,12 +2,11 @@
 
 ## 打开工作台
 
-先完整解压便携包，再按需要选择入口。切换启动方式时请先退出同一工作区的旧窗口。
+先完整解压便携包，再按需要选择入口。新工作区只默认启用 Camo Translator。其他 Blender 插件均未预装，视频编辑和内置智能体可在设置中按需开启。
 
 | 入口 | 用途 |
 |---|---|
-| `Arachne.exe` | 普通工作台，提供社区 ZIP 和 AEP 扩展 |
-| `Arachne-Camo.cmd` | 同时加载可选的 Camo Translator |
+| `Arachne.exe` | 打开工作台和 Camo Translator，支持社区 ZIP 和 AEP 扩展 |
 | `bin\arachne.exe` | 命令行管理和执行任务 |
 | `Arachne-MCP.cmd` | 供支持 stdio 的 Agent 连接 |
 

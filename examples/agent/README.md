@@ -4,8 +4,8 @@
 
 ## 使用已构建的版本
 
-- `Arachne.exe` 打开工作台。`Arachne-Camo.cmd` 在启动时额外注册可信的 Camo 适配器。更换启动方式时先正常退出同一数据目录的旧工作台。
-- `bin\arachne.exe` 是命令行程序。无界面工作可用 `.\bin\arachne.exe plugin serve --port 8872`。需要 Camo 时先在该终端设置 `$env:ARACHNE_PLUGIN_PROFILE = '1'`。
+- `Arachne.exe` 直接打开社区版工作台。新工作区唯一默认启用的插件是 Camo Translator。视频编辑和内置智能体可在设置中开启。现有启停选择会保留。
+- `bin\arachne.exe` 是命令行程序。无界面工作可用 `.\bin\arachne.exe plugin serve --port 8872`。离线查询同样可以读取 Camo 命令定义，无需启动 Python 或创建 Camo 工程。临时排查发行配置时，给桌面或 CLI 进程设置 `ARACHNE_PLUGIN_PROFILE=0` 可跳过整个发行配置。
 - `Arachne-MCP.cmd` 启动 stdio 网关，通过 CLI 访问同一数据目录。默认将 `ARACHNE_DATA_DIR` 设为 `%LOCALAPPDATA%\Arachne\Workbench\data`，显式设置时以指定的目录为准。不同客户端使用独立的 `--agent-id`。启动桌面或无界面服务后才可创建执行计划。
 - 无需安装系统 Node、Python 或 Blender。Blender 的 Windows x64 运行组件须在 Agent 获准首次安装原生模块时联网获取。打包不收集用户插件、工程、账户、API 密钥或 Blender。
 
@@ -68,3 +68,10 @@ node --test examples/agent/build-profile.test.mjs
 ```
 
 集成测试在源码工作台中查找原生 CLI。如仅有发行包，需要先按工作台开发步骤构建源码目录中的可执行文件。
+
+构建后，在源码根目录运行下面的发行包验收。测试创建临时用户目录，以仅含 Windows 系统目录的 PATH 启动 CLI、无界面服务与实际的 MCP 启动脚本。它验证初始仅启用 Camo、停用状态持久化、手动安装通知，以及工程清单插件的导出和文件回读。测试不会下载 Blender。
+
+```powershell
+$bundle = (Get-ChildItem "$stage\output" -Directory -Filter 'Arachne *').FullName
+& "$bundle\resources\runtime\python\python.exe" -B -X utf8 .\examples\agent\verify_release.py
+```

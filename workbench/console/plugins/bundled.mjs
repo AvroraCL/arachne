@@ -1,15 +1,25 @@
-import {readFileSync} from 'node:fs';
+import {readFileSync,lstatSync} from 'node:fs';
+import {pluginRuntime} from './runtime.mjs';
 import {fingerprint,manifest} from './package.mjs';
 
 // Empty by default. Trusted launchers can compose modules before server startup.
 // Installed ZIPs cannot supply service loaders.
 export const modules=[];
 
-// Optional distribution profile. Never accept a user-supplied code path.
-export async function activatePackagedProfile({data,port}){
-  if(process.env.ARACHNE_PLUGIN_PROFILE!=='1')return;
-  const {activate}=await import('../../../plugin-profile/bootstrap.mjs');
-  await activate({data,port});
+// A distribution may ship one fixed profile. Source checkouts, data directories,
+// project files and installed ZIPs cannot opt into executing an arbitrary path.
+export function loadDistribution(desktop,present,env=process.env){
+  return desktop&&present&&env.ARACHNE_PLUGIN_PROFILE!=='0';
+}
+export async function activatePackagedProfile(options){
+  const desktop=pluginRuntime().desktop;
+  const dir=new URL('../../../plugin-profile/',import.meta.url);
+  const entry=new URL('bootstrap.mjs',dir);
+  const present=desktop&&lstatSync(dir,{throwIfNoEntry:false})?.isDirectory()===true&&
+    lstatSync(entry,{throwIfNoEntry:false})?.isFile()===true;
+  if(!loadDistribution(desktop,present))return;
+  const {activate}=await import(entry.href);
+  await activate(options);
 }
 
 export function bundledPlugins(sources=modules){
