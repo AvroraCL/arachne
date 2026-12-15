@@ -11,20 +11,60 @@
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#installation-and-updates)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-**Free, open-source 3D software for your desktop.** Paint directly on models, change surface finishes and turn your work into posters or turntable animations.
+**Geometry as warp, imagery as weft — teaching machines to weave.**
 
-Work by hand or connect an AI assistant and ask it to edit just one layer.
-
-**Community plugins in development**　[Overview](docs/plugins-overview.zh-CN.md)　[Author guide](docs/community-plugins.zh-CN.md)　The native CLI works independently. Blender, MCP and Camo are optional. The 0.2.5 downloads below predate the new plugin system.
+**An AI-native, open, extensible digital content creation (DCC) platform.**
+Built from the ground up around shared project data and executable semantics so artists and AI agents can co-author modeling, UVs, materials, 2D artwork, animation, and rendering inside one continuously editable workspace.
 
 **Download 0.2.5**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
-**Quick links**　[Samples](#pick-a-model-from-the-posters) · [Quick start](#try-hiding-the-print-on-the-vase) · [Installation](#installation-and-updates) · [Experiment brief](#experiment-brief-arachne-cli-vs-blender-mcp) · [Derivative](#derivative-project) · [Technical notes](#technical-notes) · [Contributors](CONTRIBUTING.md) · [简体中文](README.md)
+**Community plugins in development**　[Overview](docs/plugins-overview.zh-CN.md)　[Author guide](docs/community-plugins.zh-CN.md)　The native CLI runs standalone; Blender, MCP, and Camo connect on demand (0.2.5 downloads predate the new plugin system).
+
+**Quick links**　[Why Arachne](#why-arachne) · [Samples](#pick-a-model-from-the-posters) · [Quick start](#try-hiding-the-print-on-the-vase) · [Installation](#installation-and-updates) · [Experiment brief](#experiment-brief-arachne-cli-vs-blender-mcp) · [Derivative](#derivative-project) · [Technical notes](#technical-notes) · [Contributors](CONTRIBUTING.md) · [简体中文](README.md)
 
 </div>
 
+---
+
+<div align="center">
+
+### Together with developers worldwide, ensuring open-source DCC benefits humanity
+
+</div>
+
+---
+
 > [!TIP]
-> **New to Arachne? Start with the [online manual](https://avroracl.github.io/arachne/en/).** It walks you through installation, your first project, painting and exporting. You can skip the technical section below. [中文说明书](https://avroracl.github.io/arachne/)
+> **New to Arachne? Start with the [online manual](https://avroracl.github.io/arachne/en/).** It covers installation, your first project, painting, and exporting step by step. You can skip the technical section at the bottom if you just want to create. [中文说明书](https://avroracl.github.io/arachne/)
+
+## Why Arachne
+
+**Why ask AI to operate software designed solely for human hands?**
+
+Conventional DCC suites organize everything around human visual intuition and pointer gestures. Once meshes and textures are exported, only flattened geometry and pixels remain; layer boundaries, local coordinate frames, material bindings, and edit constraints disappear. When an AI agent drives such tools through external wrappers, it spends substantial context reconstructing state by trial and error—and frequently hands back a polished render attached to a brittle file that artists struggle to revise.
+
+Arachne rethinks digital production from the data model upward, treating the project itself as a shared execution environment for both human creators and automated agents:
+
+| Pillar | Architecture & Practical Impact |
+| :--- | :--- |
+| **Unified GUI & Native CLI** | The desktop workbench and native Rust CLI operate on the exact same project state, parallel Rust compute engine, and WASM kernels. Artists sculpt, paint, and judge lighting directly in the viewport while agents read and write the same project through deterministic commands. |
+| **Structured Design Intent** | Explicit design primitives—registered parts, local frames, material slots, named UV regions, parametric graphics, typography, and channel masks—capture intent inside the project so constraints survive revisions and remain precisely addressable. |
+| **Continuous, Verifiable Collaboration** | Every write supports revision-checked preconditions (preventing silent overwrites), structured JSON receipts, offline multi-view and per-channel verification, atomic single-step undo, and seamless human handoff inside the workbench. |
+| **One Project Across Workspaces** | Modeling, UV unwrapping and packing, multi-slot and UDIM layered PBR painting, 2D vector and raster drawing, keyframe and rigged animation, and native path-traced rendering live in one unified archive without lossy round-tripping. |
+| **Agent Efficiency & Token Economics** | Offline self-describing schemas, single-manifest multi-slot atomic commits, in-place layer `replace`, and `--brief` receipts cut exploration turns, context bloat, and redundant script generation so inference budgets focus on design quality. |
+| **Unified Plugin Protocol & Open Ecosystem** | Through API 2 community ZIPs and the AEP 1 extension protocol, a single command and parameter manifest automatically surfaces in workbench panels, CLI, the built-in agent, and external MCP clients—enabling third-party vertical tools, format bridges, and external renderers. |
+
+### Current Scope & Roadmap
+
+To keep capabilities transparent for both artists and engineers, we separate shipped functionality, active development on `main`, and longer-term research:
+
+| Stage | Scope |
+| :--- | :--- |
+| **Shipped (0.2.5 Stable)** | Local desktop workbench, mesh modeling and UV editing, multi-texture-set layered PBR and UDIM painting, 2D canvas drawing, timeline animation and video/sequence export, native path tracing with OIDN denoising, and the native Rust CLI (inspection, revision-checked edits, batch previews, history undo/redo, and rendering). |
+| **Development (`main` Branch)** | Offline studio schemas and single-revision multi-slot pipelines, parameterized UV primitives and in-place layer replacement, sculpting and skinning tools, dockable built-in agent panel, API 2 / AEP 1 unified plugin system, on-demand Blender operator bridging, and trusted native external renderers. |
+| **Long-Term Research** | General Design Intent Representation (DIR) with incremental dependency graphs, surface-aware semantic three-way merging, cross-interface Structured Execution Traces (SET), and promoting recurring production patterns into verified design primitives. [Read the research plan](docs/research.en.md) |
+
+Released under GPL-3.0 and built to run locally without subscription lock-in, Arachne aims to lower both the technical and economic barriers of professional digital production—giving solo creators, small studios, and toolmakers full ownership of an open, extensible creative stack.
 
 ## Pick a model from the posters
 

@@ -11,20 +11,60 @@
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#安装与更新)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
-**免费开源的 3D 创作软件。** 直接在模型上画图案、调材质，做成海报或转台动画。
+**以几何为经纬，以图像为丝线，让机器学会编织。**
 
-可以全程手动创作，也可以接入 AI 助手，指定它只改某一层。
+**AI原生、开放、可扩展的数字内容创作平台（DCC）。**
+从工程数据结构与操作语义重新设计人机协同创作，让设计师与AI智能体在统一的可编辑工程中共同完成建模、UV、材质、绘制、动画与渲染。
 
-**开发版社区插件**　[功能介绍](docs/plugins-overview.zh-CN.md)　[插件开发指南](docs/community-plugins.zh-CN.md)　原生 CLI 可独立使用，Blender、MCP 和 Camo 按需接入。以下 0.2.5 安装包尚未包含新版插件系统。
+**下载0.2.5**　[Windows安装版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows便携版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
-**下载 0.2.5**　[Windows 安装版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows 便携版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac 版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
+**开发版社区插件**　[功能介绍](docs/plugins-overview.zh-CN.md)　[插件开发指南](docs/community-plugins.zh-CN.md)　原生CLI可独立运行，Blender、MCP与Camo按需接入（0.2.5安装包尚未包含新版插件系统）。
 
-**快捷导航**　[练习工程](#从海报里挑一个模型) · [快速体验](#只隐藏版画保留金边) · [安装与更新](#安装与更新) · [实验简报](#实验简报arachne-cli-vs-blender-mcp) · [衍生项目](#衍生项目推荐) · [技术内容](#技术内容) · [贡献者](CONTRIBUTING.md) · [English](README.en.md)
+**快捷导航**　[为什么是阿拉克涅](#为什么是阿拉克涅) · [练习工程](#从海报里挑一个模型) · [快速体验](#只隐藏版画保留金边) · [安装与更新](#安装与更新) · [实验简报](#实验简报arachne-cli-vs-blender-mcp) · [衍生项目](#衍生项目推荐) · [技术内容](#技术内容) · [贡献者](CONTRIBUTING.md) · [English](README.en.md)
 
 </div>
 
+---
+
+<div align="center">
+
+### 与全球开发者一同，确保开源DCC惠及人类
+
+</div>
+
+---
+
 > [!TIP]
-> **第一次使用阿拉克涅？建议先看[在线说明书](https://avroracl.github.io/arachne/)。** 从安装、打开工程到绘制和导出，都有分步教程。想直接开始创作，可以跳过后半部分的技术内容。 [English manual](https://avroracl.github.io/arachne/en/)
+> **第一次使用阿拉克涅？建议先看[在线说明书](https://avroracl.github.io/arachne/)。** 从安装、打开工程到绘制与导出均有分步教程；只想直接创作的用户可跳过文末的技术内容。[English manual](https://avroracl.github.io/arachne/en/)
+
+## 为什么是阿拉克涅
+
+**为什么要让AI使用一款为人类设计的软件？**
+
+传统数字内容创作（DCC）软件围绕人类的视觉反馈与界面操作建立。网格与贴图一旦导出，仅保留像素与顶点结果，图层边界、局部坐标系、材质依赖与修改约束随之消失。当AI智能体通过外部胶水协议操作这类软件时，往往不得不耗费大量上下文去反复试错、重建场景认知，最终交付的也常是一张静态渲染图，人类设计师难以继续接手精修。
+
+阿拉克涅从底层重新思考人类与AI共同生产数字内容的方式，将工程本身构建为面向双方共享的设计执行环境：
+
+| 架构支柱 | 核心能力与工程价值 |
+| :--- | :--- |
+| **共享底座的GUI与CLI** | 图形工作台与原生Rust CLI共用同一套工程数据、Rust并行计算引擎与WASM内核。设计师在三维视口直接推敲造型、笔触与光影，智能体通过精确寻址的命令行读写同一份工程。 |
+| **结构化设计意图** | 通过明确界定的设计原语（部件、局部坐标、材质槽、命名区域、参数化图形、文字与蒙版通道）记录创作意图，使关键约束得以保留、继承与精确执行，在模型迭代后依然维持可编辑性。 |
+| **连续可验证的人机协作** | 每次写入均支持修订号条件校验（防止并发覆盖）、结构化JSON回执、离线多视角与单通道预览，以及工作台内的原子撤销与实时接手。人机之间可以反复交接同一份工程。 |
+| **跨工作区统一管线** | 在单一工程内贯通三维建模、UV展开与打包、多纹理集与UDIM分层PBR涂装、二维矢量与像素绘制、关键帧及骨骼动画、原生路径追踪出图，减少多软件往返导致的数据扁平化。 |
+| **面向智能体的Token经济性** | 通过离线自解释Schema、单清单多材质槽原子提交、局部原位图层替换（`replace`）与精简回执（`--brief`），降低智能体的探索轮次、上下文膨胀与无效返工成本。 |
+| **统一插件协议与开放生态** | 借助API 2社区ZIP与AEP 1插件协议，一份命令与参数声明即可同时接入工作台面板、CLI、内置智能体与外部MCP客户端，便于第三方开发者按需扩展垂直领域工具、格式转换器或外部渲染器。 |
+
+### 能力边界与演进阶段
+
+为了便于创作者与开发者准确评估当前可用范围，我们将已交付能力、开发版进展与长期研究方向明确区分如下：
+
+| 阶段 | 当前覆盖范围 |
+| :--- | :--- |
+| **已实现（0.2.5稳定版）** | 桌面图形工作台、网格建模与UV编辑、多纹理集分层PBR绘制与UDIM多瓦片绘制、二维绘制、时间轴与动画导出、原生路径追踪与OIDN降噪、原生Rust CLI（查询、修订校验、材质与图层读写、批量预览、历史撤销重做与出图）。 |
+| **开发版（main分支）** | 离线Schema与多槽单修订棚拍流水线、参数化UV图元与局部原位替换、角色雕刻与骨骼权重工具、可停靠内置智能体面板、API 2与AEP 1统一插件系统、按需桥接外部Blender操作符与受信任本机渲染器。 |
+| **长期研究目标** | 通用设计意图表示（DIR）与可执行依赖图、面向三维表面空间关系的语义三方合并、跨入口结构化执行轨迹（SET），以及从重复生产经验自动提炼新设计原语的闭环机制。[查看研究方案](docs/research.zh-CN.md) |
+
+阿拉克涅遵循GPL-3.0协议完全开源、本机运行，致力于降低专业数字内容生产的技术门槛与经济成本。无论你是独立创作者、小型工作室，还是正在构建三维AI工作流与行业插件的开发者，都可以自由使用、审阅并扩展这套基础设施。
 
 ## 从海报里挑一个模型
 
