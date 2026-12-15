@@ -12,7 +12,10 @@ pub(super) struct Proposal {
 }
 
 pub(super) fn permission(p: &str) -> bool {
-    matches!(p, "model.read" | "model.write")
+    matches!(
+        p,
+        "model.read" | "model.write" | "paint.read" | "paint.write"
+    )
 }
 type Params = &'static [(&'static str, &'static str)];
 pub(super) struct Spec {
@@ -26,7 +29,42 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
         write: Some("model.write"),
         fields,
     };
+    let paint = |fields: Params| Spec {
+        read: "paint.read",
+        write: Some("paint.write"),
+        fields,
+    };
     Some(match kind {
+        "paint.list" => Spec {
+            read: "paint.read",
+            write: None,
+            fields: &[],
+        },
+        "paint.layer" => paint(&[("slot", "string"), ("name", "string")]),
+        "paint.stroke" => paint(&[
+            ("slot", "string"),
+            ("layer", "string"),
+            ("points", "array"),
+            ("radius", "number"),
+            ("opacity", "number"),
+            ("color", "color"),
+        ]),
+        "paint.mask" => paint(&[
+            ("slot", "string"),
+            ("layer", "string"),
+            ("points", "array"),
+            ("radius", "number"),
+            ("opacity", "number"),
+            ("value", "number"),
+        ]),
+        "paint.image" => paint(&[
+            ("document", "string"),
+            ("layer", "string"),
+            ("points", "array"),
+            ("radius", "number"),
+            ("opacity", "number"),
+            ("color", "color"),
+        ]),
         "model.list" => Spec {
             read: "model.read",
             write: None,
@@ -82,15 +120,64 @@ fn range(v: &Value, lo: f64, hi: f64) -> Result<f64> {
         .filter(|x| (lo..=hi).contains(x))
         .ok_or_else(|| "数值超出允许范围".into())
 }
+fn brush(kind: &str, a: &Value) -> Result<Value> {
+    let points = a["points"].as_array().ok_or("缺少笔触点")?;
+    if !(1..=4096).contains(&points.len()) {
+        return Err("每笔需要 1 至 4096 个点".into());
+    }
+    for point in points {
+        let xy = point.as_array().ok_or("笔触点格式无效")?;
+        if !(2..=3).contains(&xy.len()) {
+            return Err("请用 [u,v] 或 [u,v,压力]".into());
+        }
+        for v in xy {
+            range(v, 0., 1.)?;
+        }
+    }
+    let mut stroke = json!({"uv":true,"stamps":points,"radius":range(&a["radius"],0.0001,0.5)?,"hardness":0.8,"opacity":range(&a["opacity"],0.,1.)?});
+    if kind == "paint.image" {
+        stroke["color"] = a["color"].clone();
+        stroke["erase"] = json!(false);
+        return Ok(
+            json!({"op":"image","action":"stroke","documentId":a["document"],"layerId":a["layer"],"target":"pixels","stroke":stroke}),
+        );
+    }
+    let target = if kind == "paint.mask" {
+        stroke["value"] = json!(range(&a["value"], 0., 1.)?);
+        "mask"
+    } else {
+        stroke["channels"] = json!({"color":true,"metallic":false,"roughness":false});
+        stroke["values"] = json!({"color":a["color"],"metallic":0,"roughness":0.5});
+        stroke["erase"] = json!(false);
+        "material"
+    };
+    Ok(
+        json!({"op":"textureSet","name":a["slot"],"edit":{"op":"stroke","target":target,"id":a["layer"],"stroke":stroke}}),
+    )
+}
 pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
     let s = spec(kind).ok_or("插件操作未开放")?;
     s.authorize(m)?;
     let obj = a.as_object().ok_or("需要操作参数")?;
-    if s.fields.len() != obj.len() || s.fields.iter().any(|(k, _)| !obj.contains_key(*k)) {
+    if s.fields.len() != obj.len()
+        || s.fields.iter().any(|(k, ty)| !match *ty {
+            "string" => a[k]
+                .as_str()
+                .is_some_and(|v| !v.trim().is_empty() && v.len() <= 512),
+            "color" => a[k].as_str().is_some_and(super::color),
+            "number" => a[k].is_number(),
+            "array" => a[k].is_array(),
+            _ => false,
+        })
+    {
         return Err("操作参数不匹配".into());
     }
     let details = match kind {
-        "model.list" => json!({}),
+        "model.list" | "paint.list" => json!({}),
+        "paint.layer" => {
+            json!({"operation":{"op":"textureSet","name":a["slot"],"edit":{"op":"add","kind":"paint","patch":{"name":a["name"]}}}})
+        }
+        "paint.image" | "paint.mask" | "paint.stroke" => json!({"operation":brush(kind,a)?}),
         "model.array" | "model.mirror" | "model.extrude" | "model.inset" => {
             let mm = range(&a["mm"], -100000., 100000.)?;
             let mut op = json!({"type":&kind[6..],"node":index(&a["node"])?,"mm":mm});

@@ -116,6 +116,31 @@ try{
     assert.ok(preview.changes[0].affected.length);
     assert.notEqual(doc.source.reviewSource,initial.source.reviewSource);
   });
+  const targets=(await studio('targets',{})).data;
+  const name='插件笔触测试';
+  const start=await read();
+  const added=await studio('layer',{slot:targets.slots[0].name,name},'--if-revision',String(start.revision));
+  const layer=added.data.created[0].id;
+  const mark={slot:slot.name,layer,points:[[.2,.4,.8],[.21,.4,1]],radius:.02,opacity:.9};
+  await verifyEdit('stroke',{...mark,color:'#3274b6'},doc=>{
+    assert.equal(doc.paint.layers.find(l=>l.id===layer).strokes.at(-1).values.color,'#3274b6');
+  });
+  await verifyEdit('mask',{...mark,value:0},doc=>{
+    assert.equal(doc.paint.layers.find(l=>l.id===layer).maskStrokes.at(-1).value,0);
+  });
+  await cli('project','undo','--project',project);
+  assert.deepEqual((await read()).paint,start.paint);
+  const image={document:'studio-image',layer:'ink',points:mark.points,radius:.01,opacity:.9,color:'#123456'};
+  const seeded=await fetch(base+'/api/projects/'+project+'/paint/commands',{method:'POST',
+    headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,operations:[
+      {op:'image',action:'create',documentId:image.document},
+      {op:'image',action:'addLayer',documentId:image.document,layerId:image.layer,kind:'pixel'}]})});
+  assert.ok(seeded.ok);
+  await verifyEdit('image',image,doc=>{
+    assert.equal(doc.paint.imageDocuments[image.document].layers.find(l=>l.id===image.layer).strokes.at(-1).color,image.color);
+  });
+  await cli('project','undo','--project',project);
   const before=await read();
   const tint=(...args)=>run('tint.apply','--from',file,...args);
   const installed=await plugin('inspect','tint');

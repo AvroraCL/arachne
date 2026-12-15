@@ -801,9 +801,9 @@ async function restoreSlotMaps(doc,revision,operation){
   }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
 }
 
-// The AEP policy only emits updates to existing layers, never asset imports.
+// AEP previews use the same command validators without committing changes.
 export async function previewLayerChanges(doc,operations){
-  const secondary=operations.some(o=>o.name!==doc.source.material);
+  const secondary=operations.some(o=>o.op==='textureSet'&&o.name!==doc.source.material);
   const registered=secondary&&doc.source.format==='glb'?await renderSceneObjects(doc):undefined;
   return applyOperations(structuredClone(doc),operations,registered,{compact:true});
 }

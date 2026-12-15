@@ -19,6 +19,9 @@ export function cliActivity(kind,input,result,primary){
     const ids=Array.isArray(nodes)?nodes.filter(i=>Number.isSafeInteger(i)&&i>=0):[];
     return {revision,area:'modeling',label,nodes:ids.slice(0,512),count:ids.length};
   }
+  const image=input.operations?.at(-1);
+  if(kind==='commands'&&image?.op==='image'&&image.action==='stroke')
+    return {revision,area:'drawing',label:'绘制笔触',documentId:image.documentId,layerId:image.layerId};
   const documentId=input.documentId??input.imageLayer?.documentId;
   if(documentId)return {revision,area:'drawing',label:kind==='text'?'编辑文字':'导入图像',
     documentId,layerId:result.layerId??input.layerId??input.imageLayer?.layerId};

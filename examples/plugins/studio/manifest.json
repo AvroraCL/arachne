@@ -1,11 +1,16 @@
 {
   "api":1,"id":"studio","version":"1.0.0","name":"工作台工具示例",
-  "permissions":["model.read","model.write"],
+  "permissions":["model.read","model.write","paint.read","paint.write"],
   "commands":[
     {"id":"objects","label":"查询物体","kind":"model.list"},
     {"id":"array","label":"线性阵列","kind":"model.array","parameters":{"node":"number","axis":"string","count":"number","mm":"number"}},
     {"id":"mirror","label":"镜像","kind":"model.mirror","parameters":{"node":"number","axis":"string","mm":"number"}},
     {"id":"inset","label":"内插面","kind":"model.inset","parameters":{"node":"number","primitive":"number","triangles":"array","mm":"number"}},
-    {"id":"extrude","label":"挤出面","kind":"model.extrude","parameters":{"node":"number","primitive":"number","triangles":"array","mm":"number"}}
+    {"id":"extrude","label":"挤出面","kind":"model.extrude","parameters":{"node":"number","primitive":"number","triangles":"array","mm":"number"}},
+    {"id":"targets","label":"查询绘制图层","kind":"paint.list"},
+    {"id":"layer","label":"新建绘制层","kind":"paint.layer","parameters":{"slot":"string","name":"string"}},
+    {"id":"stroke","label":"UV 笔触","kind":"paint.stroke","parameters":{"slot":"string","layer":"string","points":"array","radius":"number","opacity":"number","color":"color"}},
+    {"id":"mask","label":"蒙版笔触","kind":"paint.mask","parameters":{"slot":"string","layer":"string","points":"array","radius":"number","opacity":"number","value":"number"}},
+    {"id":"image","label":"图像笔触","kind":"paint.image","parameters":{"document":"string","layer":"string","points":"array","radius":"number","opacity":"number","color":"color"}}
   ]
 }
