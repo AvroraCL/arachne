@@ -134,10 +134,18 @@ impl Build {
                 .or_else(|| env::var_os("RUSTC"))
                 .unwrap_or_else(|| "rustc".into());
             run(Command::new(rustc)
-                .arg(self.source.join("move_preview.rs"))
+                .arg(self.source.join(if kernel.name == "chromove-dds" {
+                    "chromove_dds.rs"
+                } else {
+                    "move_preview.rs"
+                }))
                 .args([
                     "--crate-name",
-                    "arachne_move_preview",
+                    if kernel.name == "chromove-dds" {
+                        "chromove_dds"
+                    } else {
+                        "arachne_move_preview"
+                    },
                     "--target",
                     WASM,
                     "--crate-type",
@@ -209,7 +217,12 @@ struct Kernel {
     filename: &'static str,
 }
 
-const KERNELS: [Kernel; 4] = [
+const KERNELS: [Kernel; 5] = [
+    Kernel {
+        name: "chromove-dds",
+        package: None,
+        filename: "chromove-dds.wasm",
+    },
     Kernel {
         name: "image-move",
         package: None,
@@ -232,7 +245,7 @@ const KERNELS: [Kernel; 4] = [
     },
 ];
 
-const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection> [输出目录]";
+const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|chromove-dds> [输出目录]";
 
 fn execute(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     let action = args.next();

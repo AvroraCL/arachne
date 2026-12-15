@@ -1,0 +1,173 @@
+// Adapted from Chromove by HAREKAZE-467 (38580bf), GPL-3.0-only. See THIRD_PARTY.md.
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the flat user-skin dialect is accepted. No includes, directories or
+// executable directives. Template text is parsed as data and never copied raw.
+const lower=s=>s.toLowerCase();
+const invalid=msg=>{throw Error(msg);};
+const identifier=(s,what)=>{
+  if(!/^[a-z0-9_][a-z0-9_.-]{0,125}$/i.test(s)||s.includes('..')||s.endsWith('.')||
+    /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(s))
+    invalid(what+'无效，请用英文字母、数字、下划线或短横线');
+  return s;
+};
+function source(s){
+  const id=s.replace(/\*$/,'');
+  identifier(id,'游戏源名');
+  return lower(id);
+}
+function destination(s){
+  if(!/^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,125}\.(?:dds|tga)$/iu.test(s)||s.includes('..'))
+    invalid('模板目标必须是无路径的 DDS 或 TGA 文件名');
+  return s.replace(/\.(dds|tga)$/i,'.dds');
+}
+export function parseBLK(text,warnings=[]){
+  if(text.length>1048576)invalid('BLK 超过 1 MiB');
+  text=text.replace(/^([ \t]*to\s*:\s*t\s*=\s*"[\p{L}\p{N}_.-]+\.(?:dds|tga))[ \t]*\r?$/gimu,(_,line)=>{
+    warnings.push('已补齐目标文件名的引号');return line+'"';
+  });
+  const tokens=/\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[{}:;=]|"([^"\r\n]*)"|'([^'\r\n]*)'|[\p{L}\p{N}_*.-]+/uy;
+  const parts=[];
+  for(let i=0;i<text.length;){
+    tokens.lastIndex=i;
+    const m=tokens.exec(text);
+    if(!m)invalid('无法读取 BLK 第 '+text.slice(0,i).split('\n').length+' 行');
+    i=tokens.lastIndex;
+    if(!/^(?:\s|\/|;)/.test(m[0]))parts.push(m[1]??m[2]??m[0]);
+  }
+  let i=0,header=false;
+  function take(token){
+    const value=parts[i++];
+    if(!value||token&&value!==token)invalid('BLK 结构错误，请核对 '+(token||'字段值'));
+    return value;
+  }
+  const value=()=>{take(':');take('t');take('=');return take();};
+  const entries=[];
+  while(i<parts.length){
+    const type=take();
+    if(type==='name'){
+      if(header)invalid('重复的 BLK 名称');
+      if(value()!=='user')warnings.push('名称将统一为 user');
+      header=true;continue;
+    }
+    if(!['set_tex','replace_tex'].includes(type))invalid('不支持的 BLK 指令 '+type);
+    take('{');
+    const fields={};
+    while(parts[i]!=='}'){
+      const key=take();
+      if(!['param','from','to'].includes(key)||Object.hasOwn(fields,key))invalid('未知或重复的映射字段 '+key);
+      fields[key]=value();
+    }
+    take('}');
+    if(!fields.from||!fields.to)invalid('BLK 映射缺少 from 或 to');
+    source(fields.from);
+    destination(fields.to);
+    if(fields.param)identifier(fields.param,'param');
+    entries.push({type,...fields});
+  }
+  if(!entries.length)invalid('没有可导入的贴图映射');
+  return entries;
+}
+function printBLK(maps){
+  const blocks=maps.map(({type,from,to,param})=>{
+    const extra=param?'\n  param:t="'+param+'"':'';
+    return type+'{\n  from:t="'+from+'"\n  to:t="'+to+'"'+extra+'\n}';
+  });
+  return 'name:t="user"\n\n'+blocks.join('\n\n')+'\n';
+}
+
+function groupEntries(entries){
+  const result=new Map();
+  for(const e of entries){
+    const id=source(e.from);
+    if(!result.has(id))result.set(id,[]);
+    result.get(id).push(e);
+  }
+  return result;
+}
+function uniqueEntries(items){
+  return items.filter((e,i)=>items.findIndex(x=>x.type===e.type&&x.from===e.from&&x.param===e.param&&x.to===e.to)===i);
+}
+export function templateConflicts(text){
+  const conflicts=new Map();
+  for(const [id,items] of groupEntries(parseBLK(text))){
+    const options=uniqueEntries(items);
+    if(options.length>1)conflicts.set(id,options);
+  }
+  return conflicts;
+}
+
+export function buildSkinPlan(sets,{template='',bundle='',extras=[],omit=false,choices=new Map()}={}){
+  if(!sets.length)invalid('请至少选择一个贴图组');
+  const known=new Map(),occupied=new Map(),files=[],maps=[],supplements=[],groups=[];
+  const warnings=[],entries=[];
+  const parsed=template.trim()?parseBLK(template,warnings):[];
+  for(const [k,items] of groupEntries(parsed)){
+    const unique=uniqueEntries(items);
+    const selected=unique.length===1?unique[0]:unique[choices.get(k)];
+    if(!selected)invalid('同一源名有不同映射，请先选择 '+items[0].from+' 的目标');
+    if(unique.length!==items.length)warnings.push('已合并重复项 '+selected.from);
+    if(unique.length>1)warnings.push('已选择 '+selected.from+' → '+selected.to);
+    known.set(k,selected);entries.push(selected);
+  }
+  function reserve(to,owner){
+    identifier(to.replace(/\.dds$/i,''),'DDS 文件名');
+    const k=lower(to);
+    if(occupied.has(k))invalid('文件重名 '+to+'，请检查 '+occupied.get(k)+' 和 '+owner);
+    occupied.set(k,owner);files.push(to);
+  }
+  const used=new Set(),aliases=new Map();
+  for(const set of sets){
+    const raw=set.name.trim().replace(/\.dds$/i,'');
+    if(/\.(tga|png|jpg|jpeg|webp)$/i.test(raw))invalid("请输入不含扩展名的游戏贴图名称");
+    const damage=!!set.damage||/_c_dmg$/i.test(raw);
+    const stem=identifier(raw.replace(/_c(?:_dmg)?$/i,''),(set.slot||'当前贴图组')+' 的贴图名称');
+    const group={slot:set.slot,files:[],stem};
+    for(const channel of set.material?['c','n']:['c']){
+      const id=stem+'_'+channel+(damage?'_dmg':'');
+      const custom=(channel==='c'?set.colorFrom:set.normalFrom)?.trim();
+      const key=source(custom||id);
+      if(used.has(key))invalid('游戏源名重复 '+key);
+      const e=known.get(key);
+      if(parsed.length&&!e&&custom)invalid('模板中找不到源名 '+custom);
+      const useSet=channel==='c'&&set.fixed;
+      const from=e?.from||((custom||id).replace(/\*$/,'')+'*');
+      const type=e?.type||(useSet?'set_tex':'replace_tex');
+      const param=e?.param||(type==='set_tex'&&useSet?'camo_skin_tex':undefined);
+      const target=e&&destination(e.to);
+      const to=target&&/^[\x00-\x7F]+$/.test(target)?target:id+'.dds';
+      reserve(to,set.slot||id);used.add(key);
+      if(target)aliases.set(lower(target),to);
+      maps.push({from,to,type,param});group.files.push(to);
+    }
+    groups.push(group);
+  }
+  const external=new Map();
+  for(const file of extras){
+    if(!/\.dds$/i.test(file.name))invalid('补充文件只接受 DDS');
+    if(external.has(lower(file.name)))invalid('补充文件重名 '+file.name);
+    external.set(lower(file.name),file);
+  }
+  const missing=[];
+  for(const e of entries){
+    if(used.has(source(e.from)))continue;
+    const target=destination(e.to),key=lower(target);
+    let to=aliases.get(key);
+    if(!to){
+      const file=external.get(key);
+      if(!file){if(!omit)missing.push(target);else warnings.push('已排除 '+e.from);continue;}
+      if(file.size===0)invalid(file.name+' 是空文件，请换用完整 DDS');
+      to=/^[\x00-\x7f]+$/.test(target)?target:e.from.replace(/\*$/,'')+'.dds';
+      reserve(to,'模板补充文件');
+      aliases.set(key,to);supplements.push({to,file});
+    }
+    maps.push({...e,to});
+  }
+  if(missing.length)invalid('模板还缺 '+missing.length+' 项，请补充 DDS 或排除未匹配项。'+missing.slice(0,4).join('、'));
+  const name=identifier(bundle.trim().replace(/\.(?:blk|zip)$/i,'')||groups[0].stem,'包名');
+  // Keep source precedence from the template. New entries follow it in slot order.
+  const order=new Map(entries.map((e,i)=>[source(e.from),i]));
+  const rank=e=>order.get(source(e.from))??entries.length;
+  maps.sort((a,b)=>rank(a)-rank(b));
+  const blk=printBLK(maps);
+  return {name,files,groups,blk,supplements,maps,warnings};
+}
