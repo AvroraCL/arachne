@@ -115,3 +115,8 @@ Rust 终端命令使用 clap 解析参数、time 生成 UTC 保存时间。[CLI 
 ### Blender 视口导航图标
 
 缩放、平移、相机、投影和相机锁使用 Blender Authors 的 [Blender 5.2.0 导航 SVG](https://github.com/blender/blender/tree/v5.2.0/release/datafiles/icons_svg)。工作台保留路径和变换，移除了编辑器元数据并使用当前界面颜色。[上游许可声明](https://github.com/blender/blender/blob/v5.2.0/COPYING)
+
+## Chromove 随形布色
+
+[HAREKAZE-467 / Chromove](https://github.com/HAREKAZE-467/Chromove/tree/38580bf4423b1808abc42fcb65b19afcfd86f2c8) (GPL-3.0-only).
+Arachne adapts the OBJ face recovery and regression tests by HAREKAZE-467, preserving Arachne's resource policy.

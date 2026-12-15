@@ -1,3 +1,4 @@
+// Adapted from Chromove by HAREKAZE-467 (38580bf), GPL-3.0-only. See THIRD_PARTY.md.
 //! Incremental OBJ/MTL text and face references shared by native import and the browser.
 
 use encoding_rs::{Decoder, DecoderResult, GB18030, UTF_8};
@@ -161,7 +162,7 @@ fn obj_index(text: &str, count: usize) -> Result<usize> {
     Ok(index as usize)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct Corner {
     pub(crate) vertex: usize,
@@ -169,8 +170,10 @@ pub(crate) struct Corner {
     pub(crate) normal: Option<usize>,
 }
 
-pub(crate) fn corners(text: &str, counts: [usize; 3]) -> Result<Vec<Corner>> {
+pub(crate) fn corners(text: &str, counts: [usize; 3]) -> Result<Option<Vec<Corner>>> {
     let mut vertices = HashSet::new();
+    let mut repeated = false;
+    let mut raw = 0;
     let mut corners = Vec::new();
     for entry in text.split_whitespace() {
         let mut fields = entry.split('/');
@@ -185,21 +188,24 @@ pub(crate) fn corners(text: &str, counts: [usize; 3]) -> Result<Vec<Corner>> {
         if fields.next().is_some() {
             return Err("面角引用格式无效".into());
         }
-        if !vertices.insert(vertex) || corners.len() == 256 {
-            return Err("每个面须包含 3–256 个不同顶点".into());
-        }
-        corners.push(Corner { vertex, uv, normal });
+        // Validate every index even if an earlier corner repeats.
+        raw += 1;
+        if raw > 257 { return Err("每个面最多支持 256 个顶点".into()); }
+        let corner = Corner { vertex, uv, normal };
+        if corners.last() == Some(&corner) { continue; }
+        corners.push(corner);
     }
-    if corners.len() < 3 {
-        return Err("每个面须包含 3–256 个不同顶点".into());
-    }
+    if corners.len() > 1 && corners.first() == corners.last() { corners.pop(); }
+    if corners.len() > 256 { return Err("每个面最多支持 256 个顶点".into()); }
+    for corner in &corners { repeated |= !vertices.insert(corner.vertex); }
     if corners
         .iter()
         .any(|corner| corner.uv.is_some() != corners[0].uv.is_some())
     {
         return Err("同一个面的 UV 引用不完整".into());
     }
-    Ok(corners)
+    if corners.len() < 3 || repeated { return Ok(None); }
+    Ok(Some(corners))
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -234,7 +240,7 @@ impl ObjInspection {
                     material.clear();
                     material.push_str(name);
                 }
-                "f" if corners(data, *counts)?[0].uv.is_some() => {
+                "f" if corners(data, *counts)?.is_some_and(|face| face[0].uv.is_some()) => {
                     let name = if material.is_empty() {
                         DEFAULT_MATERIAL
                     } else {

@@ -1,3 +1,4 @@
+// Adapted from Chromove by HAREKAZE-467 (38580bf), GPL-3.0-only. See THIRD_PARTY.md.
 //! Convert an explicitly uploaded OBJ/MTL bundle to a registered-ready GLB.
 
 use crate::glb_binary::write_glb;
@@ -137,6 +138,7 @@ impl Obj {
             libraries: Vec::new(), materials: IndexMap::from([(DEFAULT_MATERIAL.into(), ())]),
         };
         let mut smoothing_names = IndexMap::<String, ()>::new();
+        let mut skipped = 0;
         let limit = crate::capacity::import_triangles();
         let (mut explicit_object, mut smoothing, mut material, mut count) = (false, None, 0, 0);
         statements(file, |kind, text| {
@@ -179,9 +181,16 @@ impl Obj {
                         .then(|| smoothing_names.insert_full(text.to_owned(), ()).0);
                 }
                 "f" => {
-                    let corners = corners(text, [model.points.len(), model.uv.len(), model.normals.len()])?;
+                    let Some(corners) = corners(text, [model.points.len(), model.uv.len(), model.normals.len()])? else {
+                        skipped += 1;
+                        return Ok(());
+                    };
                     let points: Vec<_> = corners.iter().map(|corner| model.points[corner.vertex]).collect();
-                    let (triangles, normal) = triangulate(&points)?;
+                    // Only face-local geometry failures are recoverable. Never fan a self-intersection.
+                    let Ok((triangles, normal)) = triangulate(&points) else {
+                        skipped += 1;
+                        return Ok(());
+                    };
                     count += triangles.len();
                     if count > limit { return Err(format!("OBJ 超出本机 {limit} 个三角面的预算，请在设置 → 系统与性能 → 工程容量上限中调整").into()); }
                     model.objects.last_mut().unwrap().faces.push(Face { corners, triangles, normal, material, smoothing });
@@ -193,6 +202,10 @@ impl Obj {
             }
             Ok(())
         })?;
+        if skipped > 0 {
+            if count == 0 { return Err(format!("OBJ 中没有有效网格面，已排除 {skipped} 个退化或自交面").into()); }
+            eprintln!("OBJ 导入：跳过 {skipped} 个无效面，保留 {count} 个三角形");
+        }
         if count == 0 { return Err("OBJ 中没有网格面".into()); }
         Ok(model)
     }
@@ -406,6 +419,23 @@ mod tests {
     use crate::document_png::glb_png_rgba;
     use crate::glb_binary::split_glb;
     use crate::registered_glb::RegisteredGlb;
+
+    #[test]
+    fn obj_recovers_bad_faces_preserving_uv_and_indices() {
+        let head = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 2 0 0\nvt 0 0\nvt 1 0\nvt 0 1\n";
+        let file = std::env::temp_dir().join(format!("obj-recover-{}.obj",std::process::id()));
+        let text = format!("{head}f 1/1 2/2 2/2\nf 1/1 2/2 4/3\nf 1/1 2/2 3/3 1/1\nf -4/1 -3/2 -3/2 -2/3\n");
+        fs::write(&file,&text).unwrap();
+        let model=Obj::read(&file).unwrap();
+        assert_eq!(model.objects[0].faces.len(),2);
+        assert_eq!(model.objects[0].faces[1].corners[2].uv,Some(2));
+        assert!(crate::obj_input::ObjInspection::default().push(text.as_bytes(),true).is_ok());
+        for bad in ["1 2 2","1 2 4","1 1 99","1/1 2/2 3"] {
+            fs::write(&file,format!("{head}f {bad}\n")).unwrap();
+            assert!(Obj::read(&file).is_err());
+        }
+        fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn legacy_obj_keeps_concave_polygon_identity_and_resolves_named_mtl_maps() {
