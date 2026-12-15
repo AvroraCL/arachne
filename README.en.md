@@ -19,7 +19,7 @@ Work by hand or connect an AI assistant and ask it to edit just one layer.
 
 **Download 0.2.5**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
-[Installation](#installation-and-updates)　[Advisors & Contributors](CONTRIBUTING.md)　[Technical notes](#technical-notes)　[简体中文](README.md)
+**Quick links**　[Samples](#pick-a-model-from-the-posters) · [Quick start](#try-hiding-the-print-on-the-vase) · [Installation](#installation-and-updates) · [Experiment brief](#experiment-brief-arachne-cli-vs-blender-mcp) · [Derivative](#derivative-project) · [Technical notes](#technical-notes) · [Contributors](CONTRIBUTING.md) · [简体中文](README.md)
 
 </div>
 

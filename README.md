@@ -19,7 +19,7 @@
 
 **下载 0.2.5**　[Windows 安装版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows 便携版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac 版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
-[安装说明](#安装与更新)　[专业顾问与贡献者](CONTRIBUTING.md)　[技术内容](#技术内容)　[English](README.en.md)
+**快捷导航**　[练习工程](#从海报里挑一个模型) · [快速体验](#只隐藏版画保留金边) · [安装与更新](#安装与更新) · [实验简报](#实验简报arachne-cli-vs-blender-mcp) · [衍生项目](#衍生项目推荐) · [技术内容](#技术内容) · [贡献者](CONTRIBUTING.md) · [English](README.en.md)
 
 </div>
 
