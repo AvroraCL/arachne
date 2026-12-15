@@ -84,15 +84,8 @@ pub(super) fn console_command(data: &Path, script: &'static str) -> Result<Comma
     } else {
         cmd.arg(ws.join("workbench/console").join(script));
     }
-    // canonicalize() adds the Windows verbatim prefix. Pass a normal drive
-    // path to Node and child runtimes that deliberately reject device names.
-    #[cfg(windows)]
-    let data = data
-        .to_str()
-        .and_then(|s| s.strip_prefix(r"\\?\"))
-        .filter(|s| s.as_bytes().get(1) == Some(&b':'))
-        .map(Path::new)
-        .unwrap_or(data);
+    // The offline registrar and native preview must use the same path spelling
+    // to locate the project's surface cache and validate its manifest.
     cmd.env("ARACHNE_DATA_DIR", data)
         .env("ARACHNE_ALLOW_EXTERNAL_DATA", "1")
         .env(

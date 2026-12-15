@@ -203,6 +203,20 @@ fn profile(project: Option<&str>, data: Option<PathBuf>) -> Result<(PathBuf, Str
     fs::create_dir_all(&dir)?;
     Ok((dir.canonicalize()?, id))
 }
+
+// Plugin runtimes reject Windows device names. Localize this conversion to
+// their child processes so project registration keeps the canonical root.
+fn plugin_process(data: &Path, script: &'static str) -> Result<std::process::Command> {
+    #[cfg(windows)]
+    let data = data
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .filter(|s| s.as_bytes().get(1) == Some(&b':'))
+        .map(Path::new)
+        .unwrap_or(data);
+    registered_scene::console_command(data, script)
+}
+
 // An offline or broken plugin catalog must never break an unrelated command.
 pub(super) fn notice_root(project: Option<&str>, configured: Option<PathBuf>) -> Option<PathBuf> {
     let data = configured.or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
@@ -238,7 +252,7 @@ fn request(dir: &Path, mut body: Value) -> Result<Value> {
             }
         }
         Access::Offline(_guard) => {
-            let cmd = registered_scene::console_command(dir, "cli-plugin-offline.mjs")?;
+            let cmd = plugin_process(dir, "cli-plugin-offline.mjs")?;
             registered_scene::piped(cmd, &body)
         }
     }
@@ -295,7 +309,7 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
     let mut wait = None;
     let payload = match op {
         Plugin::Pack { directory, output } => {
-            let cmd = registered_scene::console_command(&dir, "cli-plugin-package.mjs")?;
+            let cmd = plugin_process(&dir, "cli-plugin-package.mjs")?;
             return registered_scene::piped(
                 cmd,
                 &json!({"action":"pack","source":std::path::absolute(directory)?,
@@ -303,7 +317,7 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
             );
         }
         Plugin::Validate { zip } => {
-            let cmd = registered_scene::console_command(&dir, "cli-plugin-package.mjs")?;
+            let cmd = plugin_process(&dir, "cli-plugin-package.mjs")?;
             return registered_scene::piped(
                 cmd,
                 &json!({"action":"validate","source":std::path::absolute(zip)?}),
@@ -406,7 +420,7 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
             json!({"action":"run","plan_id":plan,"key":key})
         }
         Plugin::Serve { port } => {
-            let mut server = registered_scene::console_command(&dir, "server.mjs")?;
+            let mut server = plugin_process(&dir, "server.mjs")?;
             // Use the same installed build identity as the desktop supervisor
             // and CLI. Keep the workbench's revision and identity checks intact.
             if let Some(id) = super::workspace_build_id(&super::workspace()?)? {
