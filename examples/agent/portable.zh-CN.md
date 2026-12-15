@@ -22,7 +22,7 @@
 
 在另一个终端用 `.\bin\arachne.exe plugin list` 查看插件。默认数据目录是 `%LOCALAPPDATA%\Arachne\Workbench\data`。使用自定义目录时，请让客户端和工作台指向相同的目录。独立的 Agent 可使用 `--agent-id`。需要导出文件时，传入 `--output-dir` 和已存在的目录。
 
-默认四项工具涵盖查找、查询、执行与复验。要让 Agent 登记 Blender 模块，给 MCP 命令加 `--manage`。Agent 首次安装时应先询问用户，再从 Blender 官方站下载并校验约 261 MB 的组件。解压约 774 MB，同一工作区可复用。普通插件及 Camo 涂装导出不需要 Blender。原生插件仅支持适合后台执行的操作，不能直接显示所有 Blender 面板。
+默认四项工具涵盖查找、查询、执行与复验。要让 Agent 登记 Blender 模块，给 MCP 命令加 `--manage`。Agent 应先询问用户，获准后再从 Blender 官方站下载并校验 5.2.6 LTS 组件。下载约 406 MB，解压约 955 MB，同一数据目录可复用。独立发布的扩展按需单独下载。普通插件及 Camo 涂装导出不需要 Blender。原生插件仅支持适合后台执行的操作。
 
 ## 使用 Camo Translator
 

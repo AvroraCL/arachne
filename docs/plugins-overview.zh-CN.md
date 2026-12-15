@@ -37,23 +37,23 @@
 | 复用已有 Blender 操作 | 原生模块在真实的 Blender 后台环境注册，通过受支持的操作符运行 | LoopTools、Magic UV、Extra Objects、Rigify、Node Wrangler |
 | 需要专用格式及本机转换器 | 发行者审阅并单独注册可信适配器 | Camo Translator 的静态 Painter FBX、色彩补偿、贴纸去除及涂装导出 |
 
-Windows x64 社区包不附带 Blender。Agent 首次安装需要它的模块时，在取得用户同意后核对 [GitHub 固定清单](https://github.com/MinatoJT/arachne/blob/2ee29573df21fc2ccde63613f927c4dfcb39aadb/workbench/console/plugins/blender/runtime-win32-x64.json)，再从 [Blender 官方站](https://download.blender.org/release/Blender3.2/) 下载 3.2.1，下载约 261 MB，展开约 774 MB。此后同一数据目录中的模块复用它。常规 ZIP 和 Camo 的涂装工作流无需 bpy。
+Windows x64 社区包不附带 Blender。Agent 首次安装需要它的模块时，在取得用户同意后核对[GitHub 固定清单](https://github.com/MinatoJT/arachne/blob/69804c423d28eac9ed72b4e6052ac04177f13e7d/workbench/console/plugins/blender/runtime-win32-x64.json)，再从[Blender 官方站](https://download.blender.org/release/Blender5.2/)下载 5.2.6 LTS。下载约 406 MB，展开约 955 MB，同一数据目录中可以复用。独立发布的扩展还会单独下载和核验。普通 ZIP 和 Camo 的涂装工作流无需 bpy。
 
 ### 兼容范围
 
-在 Blender 3.2.1 的 101 个随附模块中，58 个至少真实执行了一种操作。依赖专用编辑器、鼠标模态、实时视口、外部设备或其他 Blender 版本的插件需要逐项测试。一个操作成功只代表该操作与所选参数可用，不能证明插件完整兼容。Arachne 仍使用自己的工程、材质和历史系统，不能直接加载 Blender 的整个界面。
+在 Blender 5.2.6 LTS 上，固定目录中的 57 个模块有 50 个能列出后台候选操作。依赖专用编辑器、鼠标模态、实时视口或外部设备的插件需要逐项测试。Node Pie 1.2.57 在后台不注册菜单，无法在 Arachne 中调出它的饼状菜单。详见[验证记录](./blender-native.zh-CN.md)。
 
 旧 API 1 ZIP 中只提供交互入口的插件需要升级到 API 2 才能由 CLI 执行。需要确认信任的 AEP 安装及敏感操作保留交互审批。自定义 Blender Python 和本机 RPC 能以当前系统账户执行代码，应先核对来源。
 
 ## Token 消耗对比
 
-[![任务一、任务二和任务三的完整会话 Token 消耗](./images/token-final.svg)](./plugin-benchmark.zh-CN.md)
+[![任务一、任务二和任务三的完整会话 Token 消耗](./images/token-models.png)](./plugin-benchmark.zh-CN.md)
 
-另见[许愿式指令的独立对照](./images/token-wish.svg)。两组都用相同提示词分别开启独立会话，统计全部输入、缓存读写、输出和重试。三项指定任务基于合入 `694b531e` 后的版本。许愿式测试使用带几何摘要的 `ebc4f2a6`，两边分别生成了调整轮廓的候选文件和应用倒角的场景。两种结果的几何不同，数据只反映各自完成这次会话的用量。若扣除缓存读取，许愿式测试中插件系统用量高出 6.6%。
+见[统计口径、逐字配对范围和许愿式指令对照](./plugin-benchmark.zh-CN.md)。DeepSeek 第三题有两字前缀差异，完全匹配的前两题合计减少 66.5%。
 
 ## 开始开发
 
-- 从[社区插件指南](./community-plugins.zh-CN.md)运行第一条完整命令，了解参数、权限、通知、超时恢复与结果验证。
+- 从[安装目录里的示例](../workbench/console/data/plugins-v1/examples/)复制一份模板，再按[社区插件指南](./community-plugins.zh-CN.md)运行第一条完整命令。
 - 参考 [AEP 1](./extensions.zh-CN.md)、[Blender 原生操作符](./blender-native.zh-CN.md) 或 [Camo 适配器](./camo-agent.zh-CN.md)。
 - 查阅[工作台与 Blender 源码对照](./architecture-camo.zh-CN.md)和 [Windows 社区便携包构建步骤](../examples/agent/README.md)。
 

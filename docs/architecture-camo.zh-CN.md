@@ -59,7 +59,7 @@ flowchart TD
 | 动画 | [animation_motion.rs](../workbench/console/native-paint/animation_motion.rs) 有骨骼、权重、形变、IK、动作条和驱动表达式。[animation-exchange.mjs](../workbench/console/public/animation-exchange.mjs) 有动画交换代码。 | Blender 有专门的动画和约束系统。本次只验证静态绘制模型，没有验证复杂绑定、约束或动作往返。Arachne 能处理 FBX 动画，也不能据此推断其普通模型导入器接收 FBX。 |
 | 出图和扩展 | 路径追踪基于浏览器 WebGL。插件宿主提供菜单命令和纹理导出扩展点，机器侧由 Python 调用 CLI。 | Blender 有 [EEVEE](https://github.com/blender/blender/blob/main/source/blender/draw/engines/eevee/eevee_engine.cc)、[Cycles](https://github.com/blender/blender/blob/main/intern/cycles/blender/session.cpp) 和 [bpy](https://github.com/blender/blender/blob/main/source/blender/python/intern/bpy.cc)。本分支可以经 Camo 生成可继续编辑的 Blender 场景。 |
 
-对照的 Blender 链接指向源码主线。本机做文件验证使用 Blender 3.2.1。这里只比较实现范围，没有在同一场景进行速度、显存或画质排名。
+对照链接指向 Blender 源码主线。最初的文件验证使用 Blender 3.2.1，当前 Windows x64 可选插件桥接使用 5.2.6 LTS。Arachne 使用自己的工程和编辑器实现。这里只比较实现范围，没有在同一场景进行速度、显存或画质排名。
 
 ## 为什么需要 Camo 作为独立一步
 

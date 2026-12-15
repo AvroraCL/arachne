@@ -6,7 +6,7 @@
 
 Windows x64 桌面包只带离线模块目录。启动、查询、普通工作台插件和 Camo Translator 的 FBX 导入均无需 Blender。调用 `plugin list --available` 会返回候选项和 `requires_download`。查询不到后台操作符的模块不应触发下载。
 
-首次安装需要下载的模块时，Agent 先向用户说明体积、来源和用途。获准后在安装命令中加 `--approve-download`。宿主先检查 [GitHub 固定版本清单](https://github.com/MinatoJT/arachne/blob/2ee29573df21fc2ccde63613f927c4dfcb39aadb/workbench/console/plugins/blender/runtime-win32-x64.json) 与本地锁是否一致，再从 [Blender 官方发行目录](https://download.blender.org/release/Blender3.2/) 下载 3.2.1 Windows x64 ZIP。归档为 260,871,858 字节，校验 SHA-256 后在工作台数据目录中解压一次。后续插件共用同一份运行库，无需修改系统安装。切换数据目录后会使用对应工作台自己的缓存。
+首次安装需要下载的模块时，Agent 先向用户说明体积、来源和用途。获准后在安装命令中加 `--approve-download`。宿主核对[GitHub 固定清单](https://github.com/MinatoJT/arachne/blob/69804c423d28eac9ed72b4e6052ac04177f13e7d/workbench/console/plugins/blender/runtime-win32-x64.json)与本地锁，再从[Blender 官方站](https://download.blender.org/release/Blender5.2/)下载 5.2.6 LTS Windows x64 ZIP。归档为 405,737,032 字节，校验 SHA-256 后解压到工作台数据目录，展开约 955 MB。后续插件共用这一份运行组件。独立发布的模块还会列出 extension_download，按需从 [Blender Extensions](https://extensions.blender.org/) 获取固定版本，逐个校验归档与模块摘要。升级时，已变化的模块需要重新核对、登记和启用。
 
 ```powershell
 $p = (arachne plugin list --available --query LoopTools | ConvertFrom-Json).available[0]
@@ -107,13 +107,21 @@ Magic UV 的 `blender.magic_uv.run` 可以在工程 GLB 副本上做盒式 UV �
 
 前五项处理所选网格经修改器求值后的独立副本。副本采用固定名称并移除材质链接，避免通过外部资源或对象名称生成其他文件。后三种动画数据与 BVH 均固定为第 1 至 24 帧，点缓存最多支持 20 万个顶点。CHAN、MDD、PC2 的测试使用带平移动画的三角形，检查首尾帧坐标确实变化。
 
-## Windows 本机 Blender 3.2.1 能力概览
+## Windows x64 上的 Blender 5.2.6 LTS
+
+固定目录包含 57 个模块，其中 41 个由官方扩展站单独发布。用独立运行组件复核后，50 个模块共有 331 个候选操作，4 个只能查询，1 个缺少依赖，2 个未执行注册。这个数量只表示发现和注册结果。能否执行还取决于所选操作与场景上下文。
+
+独立集成检查通过 21 项，覆盖真实操作符及十种导出目标。另用 CLI 验证了六个模块和模型写回。包括 Extra Mesh Objects 建模、LoopTools 校圆、Magic UV 处理、Node Wrangler 排布节点和 Bool Tool 布尔运算。5.x 内置的 OBJ、STL、PLY 导出沿用桥接的命令名，实际由当前版本的导出接口处理。
+
+Node Pie 1.2.57 要求 Blender 至少为 4.2。该扩展在后台模式将注册入口设为空操作，菜单还依赖节点编辑器和快捷键。工作台的安装窗口会识别这类 ZIP 并解释限制，升级后台组件无法提供 Blender 编辑器界面。
+
+## 历史记录（Windows 本机 Blender 3.2.1 能力概览）
 
 静态发现 101 个附带模块。核对名单后，93 个完成后台启用或注册流程，89 个可列出自有操作符。另有 8 个因初始化可能涉及账号、外部程序、文件或设备而跳过。共枚举 848 个操作符，其中 334 项通过后台准入筛选，分布在 58 个模块中。其余已检查模块中，24 个只开放查询，11 个只提供交互功能、没有后台操作符或在后台不稳定。
 
 **58 个不同的附带插件各实际完成了至少一项操作。** 其中 47 个产生场景变化，1 个返回体积报告，10 个按固定格式导出文件。统计来自以下两组样本和官方导出测试，重复出现的 FBX 只计一次。这个结果不能外推到 334 个候选操作符或任意第三方插件。
 
-测试覆盖 26 项自动化检查及两组样本。Windows x64 按需获取的官方版与本机初始 3.2.1 版本中，101 个模块的逐模块摘要全部一致。Cycles 只验证了材质节点操作，未验证 GPU 渲染。更换组件后，若模块摘要变化，须重新核对再启用。
+以下为旧版测试记录，覆盖 26 项自动化检查及两组样本。旧版 Windows x64 组件与本机初始 3.2.1 中的 101 个模块摘要一致。Cycles 只验证了材质节点操作，未验证 GPU 渲染。
 
 下表前四个数字列按模块计数，最后一列按操作符计数。分类取自本机插件元数据。表中前七类建模、UV、节点及骨架模块合计 38 个，其中 29 个具备后台候选操作。结果仅适用于这套安装与测试条件。
 
