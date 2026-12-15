@@ -41,7 +41,7 @@ Built from the ground up around shared project data and executable semantics so 
 
 **Why ask AI to operate software designed solely for human hands?**
 
-Conventional DCC suites organize everything around human visual intuition and pointer gestures. Once meshes and textures are exported, only flattened geometry and pixels remain; layer boundaries, local coordinate frames, material bindings, and edit constraints disappear. When an AI agent drives such tools through external wrappers, it spends substantial context reconstructing state by trial and error—and frequently hands back a polished render attached to a brittle file that artists struggle to revise.
+Conventional DCC suites organize everything around human visual intuition and pointer gestures. While interchange formats can preserve meshes, hierarchies, transforms, animations, and material parameters, key design intent and editing constraints—such as layer boundaries, local authoring relationships, and procedural dependencies—are often lost across software boundaries. When an AI agent drives such tools through external wrappers, it spends substantial context reconstructing state by trial and error—and frequently hands back a polished render attached to a brittle file that artists struggle to revise.
 
 Arachne rethinks digital production from the data model upward, treating the project itself as a shared execution environment for both human creators and automated agents:
 
