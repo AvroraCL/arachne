@@ -111,9 +111,23 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, args: Layout) -> Result
         .map(|(key, entry)| {
             let mut item = entry.clone();
             item.as_object_mut().unwrap().remove("region");
+            // Keep legacy Z-up values for pairing and existing --regions files.
+            let world = |v: &Value| json!([v[0], v[2], -v[1].as_f64().unwrap()]);
+            if entry["shape"] == "disk" {
+                item["mm"] = entry["diameterMm"].clone();
+                item["reason"] = Value::Null;
+            }
+            if entry["centerMm"].is_array() {
+                item["world"] = json!({"centerMm":world(&entry["centerMm"]),
+                    "normal":world(&entry["normal"]),
+                    "axes":[world(&entry["axes"][0]),world(&entry["axes"][1])]});
+            }
             (key, item)
         })
         .collect();
+    out["coordinates"] = json!({"world":"Y-up, front +Z","legacy":"Z-up [x,y,z] -> world [x,z,-y]",
+        "uv":"top-left, +U right, +V down","clock":"local angle = twelveDeg + clockwiseSign * degrees from 12; right=0, down=90",
+        "disk":"mm = diameters, not a printable rectangle"});
     out["panels"] = json!(measurements);
     out["regions"] = json!(panels);
     Ok(out)

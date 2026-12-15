@@ -94,6 +94,58 @@ export async function verifyStudio(cli,dir){
     const layers=cli('material','layers','--slot',slot,...target).layers;
     assert.ok(!layers.some(l=>l.name==='Coat 1'));
   }
+  // Scope changes to the two targeted layers. A partial recipe must not duplicate
+  // layers, change their IDs, or push a separate undo entry per material.
+  cli('project','redo',...target,'--if-revision',String(snapshot().revision));
+  assert.deepEqual(before.bounds.excluded,['Sweep']);
+  assert.equal(before.bounds.scene.size[0],3);
+  assert.equal(before.bounds.subject.size[0],.36);
+  assert.ok(before.bounds.lightRadius>2);
+  const dial=cli('layout','--islands','--slot','Dial','--object','Dial',...target,'--brief');
+  // Filtering names does not separate three objects sharing the same UVs.
+  assert.ok(Object.values(dial.panels).every(p=>p.reason==='overlap'&&!p.clock));
+  await write({parts:[parts2[1]],lighting:'studio'});
+  const isolated=cli('studio',...run,'--new','Dial only');
+  const charts=cli('layout','--islands','--slot','Dial','--project',isolated.project,'--brief');
+  const caps=Object.values(charts.panels).filter(p=>p.shape==='disk');
+  assert.equal(caps.length,2);
+  assert.ok(caps.every(p=>p.mm[0]>0&&Math.abs(p.clock.clockwiseSign)===1));
+  assert.deepEqual(caps.map(p=>p.world.normal[1]).sort(),[-1,1]);
+  const inventory=cli('material','slots',...target);
+  assert.equal(inventory.draft,true);
+  assert.equal(inventory.writeBlocker,null);
+  const getLayers=()=>cli('material','layers','--slot','Default',...target).layers;
+  const original=getLayers();
+  const byName={replace:{name:'Coat 0'},...reference.draw.patternExamples[0]};
+  const byId={replace:{id:result.createdLayers[129].id},name:'Title',text:'X',align:'left',
+    font:'plexMono',fit:[.2,.2,.8,.26]};
+  const changes={slots:[{slot:'Default',layers:[byName]},{slot:'Dial',layers:[byId]}]};
+  const tryRun=(...args)=>cli('studio',...run,...target,...args);
+  await write(changes);
+  const preview=tryRun('--preview','--brief');
+  assert.equal(preview.updated,2);
+  assert.equal(preview.updatedLayers,undefined);
+  assert.deepEqual(getLayers(),original);
+  assert.throws(()=>tryRun('--preview',...fix('/slots/1/layers/0/replace',{name:'missing'})),/missing/);
+  assert.throws(()=>tryRun('--preview',...fix('/slots/0/layers',[byName,byName])),/重复/);
+  assert.throws(()=>tryRun('--if-revision','0'),/conflict/);
+  const edited=tryRun('--if-revision',String(preview.revision));
+  assert.equal(edited.createdLayers.length,0);
+  assert.deepEqual(edited.updatedLayers.map(l=>l.id),[result.createdLayers[0].id,result.createdLayers[129].id]);
+  assert.ok(Math.abs(edited.updatedLayers[1].bounds[0]-.2)<1e-8);
+  assert.deepEqual(getLayers().map(l=>l.id),original.map(l=>l.id));
+  cli('project','undo',...target,'--if-revision',String(edited.revision));
+  assert.deepEqual(getLayers(),original);
+  await write({slot:'Default',layers:[...reference.draw.patternExamples,
+    {...byId,replace:undefined,align:'right'}]});
+  const patterns=tryRun('--if-revision',String(snapshot().revision));
+  assert.equal(patterns.createdLayers.length,6);
+  assert.ok(Math.abs(patterns.createdLayers.at(-1).bounds[2]-.8)<1e-8);
+  assert.throws(()=>tryRun('--preview',...fix('/layers/0/ticks/count',65)),/layers\[0\]/);
+  assert.throws(()=>tryRun('--preview',...fix('/layers/4/array/step',[.4,0])),/layers\[4\]/);
+  const focused=cli('view','--focus','Dial','--views','front','--size','128','--output',path.join(dir,'dial.png'),...target);
+  assert.equal(focused.focus,'Dial');
+  console.log('PASS bounds, dial orientation, patterns, text alignment, layer replacement and undo');
   console.log('PASS multi-slot studio, per-slot validation, preview and shared undo');
   console.log('PASS studio recipe, dry run, diagnostics, stale revision and one-step undo');
 }

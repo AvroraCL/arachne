@@ -11,7 +11,8 @@
     "slots":[{"slot":"Case","regions":{"front":[0.35,0.53,0.64,0.96]},"layers":[{"region":"front","text":"S-09","fit":[0.1,0.2,0.9,0.8]}]}],
     "limits":{"slots":128,"layersPerSlotIncludingExisting":128,"addedLayers":512,"sceneOperations":128},
     "legacy":"单材质可用顶层 slot、layers 和 --regions FILE，不能与 slots 混用。",
-    "revision":"--new 创建 parts 后提交一次。已有工程忽略 parts，layers 追加，提交后可一次撤销。预检无写入。--render-only 只用 render。--set /slots/0/layers/0/text=\"S-10\" 仅覆盖已有值，预检与提交均需传入。",
+    "patch":{"slot":"Case","layers":[{"replace":{"name":"Band"},"name":"Band","color":"#EE7733","rect":[0.1,0.1,0.9,0.2]}]},
+    "revision":"--new 创建 parts 后提交一次。已有工程忽略 parts，layers 默认追加。仅需提交改动的层，replace 原位替换指定层，提交后可一次撤销。预检无写入。--render-only 只用 render。--set /slots/0/layers/0/text=\"S-10\" 仅覆盖已有值，预检与提交均需传入。",
     "output":"工作台须运行。含 render 就排队，--output 等待并下载。--brief 返回修订号、分槽计数和任务，--json 保留图层 ID 与文字边界。"
   },
   "parts":{
@@ -24,10 +25,19 @@
     "examples":[{"name":"Sweep","shape":"cyclorama","size":[3,1.8,2.6],"position":[0,0,0.35],"radius":0.55},{"name":"Collar","shape":"ring","size":[0.06,0.01,0.06],"radius":0.024},{"name":"Dial","shape":"knob","rotation":[90,0,0],"size":[0.045,0.025,0.045]}]
   },
   "draw":{
-    "locate":"arachne layout --project ID --islands --json",
+    "locate":"arachne layout --project ID --slot SLOT --islands --brief。panels.world 与相机同为 Y 向上。用 view --project ID --focus NAME --views front --output dial.png 放大。",
+    "replace":"仅 studio run。提供完整单层定义，加 replace:{id:图层ID} 或 replace:{name:槽内唯一层名}，保留 ID、顺序与分组。适用独立填充、简单 UV 图形和 UV 文字，同类型替换。未指定的层不动。",
+    "patterns":"一项一层。width 相对区域短边。直线刻度 length 为局部有向长度。径向角从 12 点顺时针，整圈去重，count=1 画指针。可将 layout 的 panels[键].clock 传给 ticks.clock 校正端面方向。阵列按局部 step 平移已有图形。最多 64 个轮廓，2048 点。",
+    "patternExamples":[
+      {"name":"Scale","color":"#FFFFFF","width":0.01,"ticks":{"from":[0.1,0.2],"to":[0.9,0.2],"count":21,"length":0.06}},
+      {"name":"Dial","color":"#FFFFFF","width":0.01,"ticks":{"center":[0.5,0.5],"inner":0.37,"outer":0.43,"count":11,"start":-135,"end":135}},
+      {"name":"Screen","color":"#347776","width":0.005,"grid":{"rect":[0.1,0.1,0.9,0.9],"columns":8,"rows":4}},
+      {"name":"Wave","color":"#77FFDD","width":0.02,"waveform":{"rect":[0.1,0.3,0.9,0.7],"cycles":2,"phase":0}},
+      {"name":"Vents","color":"#181818","rect":[0.2,0.1,0.6,0.13],"array":{"count":6,"step":[0,0.08]}}
+    ],
     "coordinates":"左上原点，局部 0..1，框为 [左,上,右,下]。region 可填框或本槽 regions 的键，命名框向内对齐 2048 网格。图形及笔宽须在框内，最小尺寸 1/4096。文字 fit 默认整区，全图 UV 长边至少 0.01。",
     "shapes":{"oneOf":["rect","stripe","polygon","path"],"required":["name"],"channels":["color","roughness","metallic"],"rules":"名称 1..100，至少一通道。色值 #RRGGBB，其他 0..1。stripe 2 点、path 2..23 点，均须 width，取短边比例 (0,1]。polygon 3..256 点。fill 覆盖整槽，可选 edgeWidth 0.05..20。精密 mark 另用 draw。"},
-    "text":{"defaults":{"font":"sourceHan","fontSize":128,"weight":700,"align":"left","color":"#e6e3d7","tracking":0,"leading":0},"weights":{"sourceHan":[250,300,350,400,500,700,900],"plexMono":[400,700]},"align":["left","center","right"],"integer":{"fontSize":[16,512],"tracking":[-64,256],"leading":[0,1024]},"maxLines":12,"maxUTF16":480},
+    "text":{"fitAlign":"不填 align 保持原版框内居中，显式 left、center、right 同时控制框内位置和分行对齐。","defaults":{"font":"sourceHan","fontSize":128,"weight":700,"align":"left","color":"#e6e3d7","tracking":0,"leading":0},"weights":{"sourceHan":[250,300,350,400,500,700,900],"plexMono":[400,700]},"align":["left","center","right"],"integer":{"fontSize":[16,512],"tracking":[-64,256],"leading":[0,1024]},"maxLines":12,"maxUTF16":480},
     "examples":[{"fill":{"name":"Wear","metallic":0.8,"edgeWidth":0.65}},{"name":"Band","rect":[0.1,0.1,0.9,0.2],"color":"#FFFFFF"},{"name":"Line","stripe":[[0.2,0.2],[0.8,0.8]],"width":0.02,"roughness":0.6},{"name":"Readout","text":"GAIN","font":"plexMono","weight":400,"fit":[0.2,0.4,0.8,0.6]}]
   },
   "camera":{
@@ -42,7 +52,7 @@
   },
   "lighting":{
     "strings":["studio","soft","daylight","source","metal"],
-    "space":"灯组 Z 向上。rotation 绕 Z 轴旋转后，世界坐标 = 场景中心 + [x,z,-y] × 包围盒半对角线。宽高同单位。背景也会改变包围盒。metal 字符串展开为四盏可编辑面光。",
+    "bounds":"studio inspect 的 bounds.scene 为全场，subject 排除命名背景，excluded 列出排除项。lightOrigin 与 lightRadius 为布光原点和比例，单位米。","space":"灯组 Z 向上。rotation 绕 Z 轴旋转后，世界坐标 = 场景中心 + [x,z,-y] × 包围盒半对角线。宽高同单位。背景也会改变包围盒。metal 字符串展开为四盏可编辑面光。",
     "example":{"preset":"custom","lightStrength":1,"environmentStrength":0.35,"environmentColor":"#ECE8E0","rotation":0,"lights":[{"id":"key","name":"Key","kind":"area","enabled":true,"position":[1,-1,1.5],"width":1.2,"height":1,"intensity":5,"color":"#FFF4E6"}]},
     "ground":{"enabled":true,"color":"#888888"},
     "kind":["area","point","sun","spot"],

@@ -28,11 +28,12 @@ export function cliActivity(kind,input,result,primary){
     documentId,layerId:result.layerId??input.layerId??input.imageLayer?.layerId};
   const target={revision,area:'material',slot:input.textureSet??primary};
   if(kind==='commands'){
-    const last=input.operations?.at(-1),op=last?.op==='textureSet'?last.edit:last;
-    const layers=result.createdLayers??[],layer=layers.at(-1);
+    const last=result.studio?input.operations?.findLast(item=>['textureSet','fittedText'].includes(item.op))??input.operations?.at(-1):input.operations?.at(-1);
+    const op=last?.op==='textureSet'?last.edit:last;
+    const layers=(last?.replace?result.updatedLayers:result.createdLayers)??[],layer=layers.at(-1);
     if(!last)return;
     const slot=last.op==='textureSet'?last.name:last.slot??primary;
-    const label=layers.length>1?'绘制 '+layers.length+' 层':op?.op==='updateMark'?'调整标识':'绘制图层';
+    const label=last.replace?'更新图层':layers.length>1?'绘制 '+layers.length+' 层':op?.op==='updateMark'?'调整标识':'绘制图层';
     return {...target,slot,label,layerId:layer?.id??op?.id,layer:layer?.name};
   }
   if(kind==='text')return {...target,label:'编辑文字',layerId:result.layerId??input.layerId};

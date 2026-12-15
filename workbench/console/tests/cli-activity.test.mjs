@@ -19,6 +19,13 @@ test('mesh targets come from the returned selection, including node zero',()=>{
   assert.deepEqual(cliActivity('part',{revision:2,action:'rotate'},{revision:3,nodeIds:[9,1]}).nodes,[9,1]);
 });
 
+test('studio follows the updated layer even when scene edits follow it',()=>{
+  const event=cliActivity('commands',{revision:5,operations:[
+    {op:'textureSet',name:'Dial',edit:{op:'addMasked'},replace:{name:'Pointer'}},{op:'renderLighting'}
+  ]},{studio:true,revision:6,createdLayers:[],updatedLayers:[{id:'same',name:'Pointer'}]},'Shell');
+  assert.deepEqual(event,{revision:6,area:'material',slot:'Dial',label:'更新图层',layerId:'same',layer:'Pointer'});
+});
+
 test('draw batches follow their final layer without shipping strokes or text to the UI',()=>{
   const event=cliActivity('commands',{revision:5,operations:[
     {op:'fittedText',text:'contents'},{op:'textureSet',name:'Signal',edit:{op:'addMasked',stroke:[123]}}

@@ -505,7 +505,8 @@
       "verify": [
         "project",
         "revision",
-        "objects"
+        "objects",
+        "bounds"
       ],
       "onFailure": [
         "Check the revision, affected layer index and job ID before retrying."

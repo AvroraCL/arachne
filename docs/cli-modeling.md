@@ -29,6 +29,22 @@ arachne project save --file design.json --output model.zip
 
 运行 `arachne studio schema example > plan.json` 可生成双材质清单。在工作台运行时用 `arachne studio run --new Product --from plan.json --output product.png --brief` 新建并出图。每个 `slots` 项单独定义槽名、区域和图层，所有槽与场景设置共同撤销。重渲请用 `--render-only`，避免重复追加图层。
 
+### 定位与局部返工
+
+用 `bounds.subject.size` 取主体长宽高（XYZ，米），用 `bounds.scene` 取含背景的范围。主体统计按原名排除 Cyclorama、Sweep、无缝背景和弧形背景，`excluded` 列出实际排除项。自定义灯先按灯组旋转角旋转，再用 `lightOrigin + [x,z,-y] × lightRadius` 换算世界位置。完整回执还列出各物体范围。
+
+**局部返工**　只提交要改的层。下面的清单把 Shell 槽中的 Band 改为 21 条刻度，保留图层 ID、顺序和分组。先预检，再用返回的修订号提交。未指定 `replace` 的层仍会追加。
+
+```json
+{"slot":"Shell","layers":[{"replace":{"name":"Band"},"name":"Band","color":"#EAE6DC","width":0.005,"ticks":{"from":[0.1,0.3],"to":[0.9,0.3],"count":21,"length":0.08}}]}
+```
+
+同名层请改用 `"replace":{"id":"图层ID"}`。需要给出该层的完整定义。仅支持同类型的独立填充、简单 UV 图形和 UV 文字。锁定层、实例及复杂蒙版受保护。用 `studio schema draw` 查阵列、直线和环形刻度、网格及正弦波。每组图形生成一个蒙版层，保留清单便于以后调参。单行文字显式指定 `align` 时贴合适配框，省略时保持居中。
+
+**旋钮方向**　用 `layout --islands --slot Dial --project ID --brief` 找圆盘。看 `world.normal` 区分正面与背面，`world` 沿用相机的 Y 向上坐标。圆盘的 `mm` 是两轴直径，四角没有可绘制表面。把端面的 `region` 和 `clock` 分别传给图层和 `ticks.clock`，设 `count` 为 1，`start`、`end` 都为 90 即指向三点钟。用 `view --project ID --focus Dial --views front --output dial.png` 单独查看物体。
+
+草稿状态下可继续使用 `studio run`。直接写入正式工程的 `material set` 需要先保存。
+
 ### 撤销、重做与保存
 
 对已登记的涂装工程，先用 `arachne --project ID project history` 查看当前修订和可撤销、重做的操作。工作台关闭时也能使用这些命令。

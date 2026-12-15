@@ -7,7 +7,7 @@ use crate::{
     registered_glb::with_registered_geometry,
     registration_surface::{to_paint, Surface},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -86,6 +86,7 @@ impl Guide<'_> {
 
 pub struct ProofViews {
     mesh: Surface,
+    focus: Option<i32>,
     objects: Vec<String>,
     slots: HashMap<String, i32>,
     colors: HashMap<i32, Vec<[u8; 3]>>,
@@ -98,8 +99,15 @@ impl ProofViews {
         if model.uv_digest()? != uv {
             return Err("预览模型 UV 指纹不符".into());
         }
-        let (mesh, _, objects) = load_model_surface(&model, None, &SurfaceSettings::default(), false)?;
-        let view = Self { mesh, objects, slots: HashMap::new(), colors: HashMap::new() };
+        let (mesh, _, objects) =
+            load_model_surface(&model, None, &SurfaceSettings::default(), false)?;
+        let view = Self {
+            mesh,
+            focus: None,
+            objects,
+            slots: HashMap::new(),
+            colors: HashMap::new(),
+        };
         view.png(&[[1.0, 0.69, 1.2]], 256)
     }
 
@@ -122,6 +130,7 @@ impl ProofViews {
                     load_model_surface(model, modeling, &SurfaceSettings::default(), false)?;
                 Ok(Self {
                     mesh,
+                    focus: None,
                     objects,
                     slots: slots.into_iter().map(|(n, i)| (n.to_owned(), i)).collect(),
                     colors: HashMap::new(),
@@ -184,6 +193,85 @@ impl ProofViews {
         }
         Ok(())
     }
+    // Use the evaluated vertices, including edits, rather than primitive dimensions.
+    pub fn studio_bounds(&self) -> Result<Value> {
+        let mut boxes = vec![None; self.objects.len()];
+        let mut scene = None;
+        let mut subject = None;
+        let mut excluded = vec![];
+        let background: Vec<_> = self
+            .objects
+            .iter()
+            .map(|name| {
+                let backdrop = matches!(
+                    name.to_lowercase().as_str(),
+                    "cyclorama" | "sweep" | "无缝背景" | "弧形背景"
+                );
+                if backdrop {
+                    excluded.push(name);
+                }
+                backdrop
+            })
+            .collect();
+        fn extend(b: &mut Option<[Point; 2]>, p: Point) {
+            let [lo, hi] = b.get_or_insert([p, p]);
+            for i in 0..3 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+        fn describe([lo, hi]: [Point; 2]) -> Value {
+            let size: Point = std::array::from_fn(|i| hi[i] - lo[i]);
+            let center: Point = std::array::from_fn(|i| (hi[i] + lo[i]) * 0.5);
+            let rounded = |v: f64| (v * 1e9).round() / 1e9;
+            json!({"min":lo.map(rounded),"max":hi.map(rounded),"center":center.map(rounded),
+                "size":size.map(rounded),"halfDiagonal":rounded(dot(size,size).sqrt()*0.5)})
+        }
+        for (tri, &id) in self.mesh.positions.iter().zip(&self.mesh.objects) {
+            for &[x, y, z] in tri {
+                let p = [x, z, -y];
+                extend(&mut scene, p);
+                if let Some(b) = boxes.get_mut(id as usize) {
+                    extend(b, p);
+                    if !background[id as usize] {
+                        extend(&mut subject, p);
+                    }
+                }
+            }
+        }
+        let full = describe(scene.ok_or("模型无可见范围")?);
+        let objects: Vec<_> = self
+            .objects
+            .iter()
+            .zip(boxes)
+            .enumerate()
+            .filter_map(|(node, (name, b))| {
+                Some(json!({"node":node,"name":name,"bounds":describe(b?)}))
+            })
+            .collect();
+        Ok(
+            json!({"scene":full,"subject":subject.map(describe),"excluded":excluded,
+            "objects":objects,"unit":"m","up":"Y",
+            "lightOrigin":full["center"],"lightRadius":full["halfDiagonal"].as_f64().unwrap().max(0.001)}),
+        )
+    }
+
+    pub fn focus(&mut self, name: &str) -> Result<()> {
+        let mut ids = self
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.as_str() == name);
+        let (id, _) = ids
+            .next()
+            .ok_or("找不到指定物体，请用 studio inspect 查询原名")?;
+        if ids.next().is_some() {
+            return Err("存在同名物体，无法单独定位".into());
+        }
+        self.focus = Some(id as i32);
+        Ok(())
+    }
+
     pub fn missing(&self) -> Vec<&str> {
         let mut missing: Vec<_> = self
             .slots
@@ -280,7 +368,15 @@ impl ProofViews {
         let project = |p| [dot(p, right), dot(p, down), dot(p, eye)];
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
-        for &p in self.mesh.positions.iter().flatten() {
+        let visible = |i: usize| self.focus.is_none_or(|id| self.mesh.objects[i] == id);
+        for &p in self
+            .mesh
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| visible(*i))
+            .flat_map(|(_, t)| t)
+        {
             let q = project(p);
             for i in 0..2 {
                 lo[i] = lo[i].min(q[i]);
@@ -304,6 +400,9 @@ impl ProofViews {
             eye[i] - 0.55 * down[i] - 0.3 * right[i]
         }));
         for (face, triangle) in self.mesh.positions.iter().enumerate() {
+            if !visible(face) {
+                continue;
+            }
             let [a, b, c] = triangle.map(screen);
             let det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             if det.abs() < 1e-10 {

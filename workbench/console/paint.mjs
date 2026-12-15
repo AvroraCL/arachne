@@ -456,6 +456,12 @@ export function applyMaskPreset(view,id,preset){
   applyOperations(view,[{op:'update',id,patch:{maskEnabled:true,maskEffects:[...(layer.maskEffects||[]),...effects]}}]);
 }
 
+function addUvMask(fields,operation){
+  if(operation.kind!=='fill'||operation.stroke?.uv!==true||!operation.stroke.rect)throw Error('请指定填充层 UV 蒙版');
+  validatePaintStroke(operation.stroke,true);
+  fields.maskStrokes=[operation.stroke];
+}
+
 function applyOperations(next,operations,registered,{compact=false,textureSeeds,created,root=next}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
   const p=next.paint,reproject=[];
@@ -513,11 +519,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
       },patch);
       // Create the fill and its UV mask in one undoable edit. Never expose an
       // unmasked intermediate layer or require callers to predict layer IDs.
-      if(op==='addMasked'){
-        if(o.kind!=='fill'||o.stroke?.uv!==true||!o.stroke.rect)throw Error('请指定填充层 UV 蒙版');
-        validatePaintStroke(o.stroke,true);
-        edit.fields.maskStrokes=[o.stroke];
-      }
+      if(op==='addMasked')addUvMask(edit.fields,o);
       for(const index of edit.plan.selected??[])p.layers[index].parentId=newId;
       p.layers.splice(edit.plan.index,0,edit.fields);
       created?.push(edit.fields);
@@ -657,6 +659,12 @@ export async function measurePanels(doc,{revision,slot=doc.source.material,regio
   return JSON.parse(output);
 }
 
+export async function studioBounds(doc){
+  return JSON.parse(await runPaintToolJson(['studio-bounds'],'无法读取场景包围盒',{
+    input:{source:doc.source,modeling:doc.modeling},maxBuffer:4*1024**2
+  }));
+}
+
 async function textAxes(doc,places){
   if(!places.length||doc.source?.format!=='glb')return [];
   const points=places.map(place=>{
@@ -674,6 +682,34 @@ function fitTextScale(place,{width,height},[sx,sy]=[1,1]){
   const scale=Math.min(4,place.fit[0]*edge/(width*sx),place.fit[1]*edge/(height*sy));
   if(scale<.01)throw Error('文字框太小，无法保持比例，请扩大适配区域');
   return scale;
+}
+
+// Replace only the authored content. Preserve identity, order, parent, visibility
+// and blend settings. Never discard painted masks, linked assets or instances.
+function replaceStudioLayer(doc,{name,edit},id){
+  const stack=name===doc.source.material?doc.paint:doc.paint.textureSets?.[name];
+  const layer=stack?.layers.find(l=>l.id===id);
+  if(!layer)throw Error('找不到待替换图层');
+  requireUnlocked(stack.layers,layer);
+  const strokes=layer.maskStrokes??[];
+  if(layer.instanceId||layer.materialId||layer.surfaceBinding||layer.kind!==edit.kind||
+     layer.maps||layer.documentMaps||layer.mask||
+     layer.maskEffects?.length||strokes.length>1||strokes.some(s=>!s.uv||!s.rect||s.marking)||
+     (layer.kind==='decal'&&(!layer.text||layer.space!=='uv'))||
+     !['fill','decal'].includes(layer.kind))
+    throw Error('仅支持同类型的独立纯色层、单个 UV 图形或 UV 文字层');
+  const {fields:content}=editMaterialProperties('materialAdd',[],{
+    newId:id,kind:edit.kind,materialEdit:{}
+  },edit.patch);
+  if(edit.op==='addMasked')addUvMask(content,edit);
+  const keys=layer.kind==='fill'?['channels','values','maskBase','maskEnabled','maskStrokes','maskEffects']:
+    ['image','x','y','uvScale','scale'];
+  for(const key of keys){
+    if(Object.hasOwn(content,key))layer[key]=content[key];
+    else delete layer[key];
+  }
+  layer.name=content.name;
+  return layer;
 }
 
 // Stage the rendered PNGs before committing. Only the ordinary layer operations
@@ -701,11 +737,13 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview,studi
     items.forEach((item,i)=>axes.set(item,scales[i]));
   }
   const edits=[],labels=new Map(),images=new Map(),fonts=textFontRegistry(doc);
+  const replaceIds=operations.map(item=>studio?item.replace?.id:undefined);
   async function prepare(index){
     for(;index<operations.length;index++){
       const item=operations[index];
       if(item.op==='textureSet'){
-        edits.push(item);
+        const {replace,...add}=item;
+        edits.push(add);
         continue;
       }
       const {x,y,fit}=item.placement??{};
@@ -717,21 +755,33 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview,studi
         images.set(entry.id,{...png,file});
         const slot=item.slot,uvScale=axes.get(item);
         labels.set(index,{style,entry});
+        const scale=fitTextScale(item.placement,entry,uvScale);
+        // Historically an omitted alignment centered the image in its fit box.
+        const align=item.text?.align??'center';
+        const inkWidth=entry.width*scale*(uvScale?.[0]??1)/Math.max(entry.width,entry.height);
+        const offset=(fit[0]-inkWidth)*.5*(align==='left'?-1:align==='right'?1:0);
         edits.push({op:'textureSet',name:slot,edit:{op:'add',kind:'decal',patch:{
-          image:entry.id,name:item.name??textLayerName(style),space:'uv',x,y,uvScale,
-          scale:fitTextScale(item.placement,entry,uvScale)}}});
+          image:entry.id,name:item.name??textLayerName(style),space:'uv',x:x+offset,y,uvScale,scale}}});
         return prepare(index+1);
       });
     }
     const created=[];
-    // Studio only adds layers. One add per slot is enough to seed the original maps.
+    // One add per new slot is enough to seed the original maps.
     const seeds=registered?await prepareTextureSetMaps(doc,{revision,operations:studio?
       [...new Map(edits.map(edit=>[edit.name,edit])).values()]:edits},registered):null;
     function apply(next){
       for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
       // Keep the command validator's batch bound inside a single unpublished revision.
-      for(let i=0;i<edits.length;i+=128)
-        applyOperations(next,edits.slice(i,i+128),registered,{created,textureSeeds:seeds});
+      for(let i=0;i<edits.length;){
+        if(replaceIds[i]){
+          created.push(replaceStudioLayer(next,edits[i],replaceIds[i]));
+          i++;
+          continue;
+        }
+        const start=i++;
+        while(i<edits.length&&!replaceIds[i]&&i-start<128)i++;
+        applyOperations(next,edits.slice(start,i),registered,{created,textureSeeds:seeds});
+      }
       if(studio?.length)applyOperations(next,studio,registered);
       for(const [i,{style}] of labels)created[i].text=style;
       validate(next);
@@ -758,12 +808,15 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview,studi
         return next;
       },studio?'棚拍场景与图层':'批量绘制图形与文字');
     }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
-    return {revision:saved.revision,createdLayers:created.map(({id,name,x,y,scale,uvScale=[1,1]},i)=>{
+    const receipts=created.map(({id,name,x,y,scale,uvScale=[1,1]},i)=>{
       if(!labels.has(i))return {id,name};
       const {width,height}=labels.get(i).entry,unit=scale/Math.max(width,height)/2;
       const dx=width*unit*uvScale[0],dy=height*unit*uvScale[1];
       return {id,name,bounds:[x-dx,y-dy,x+dx,y+dy]};
-    })};
+    });
+    if(!replaceIds.some(Boolean))return {revision:saved.revision,createdLayers:receipts};
+    return {revision:saved.revision,createdLayers:receipts.filter((_,i)=>!replaceIds[i]),
+      updatedLayers:receipts.filter((_,i)=>replaceIds[i])};
   }
   return prepare(0);
 }

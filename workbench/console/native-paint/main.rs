@@ -263,6 +263,11 @@ fn main() -> ExitCode {
         [command, style, fallback, output, primary] if command == "text-asset" =>
             arachne_paint::write_text_asset(Path::new(style),Path::new(fallback),Path::new(primary),Path::new(output))
                 .and_then(|origin| serde_json::to_writer(io::stdout().lock(), &origin).map_err(Into::into)),
+        [command] if command == "studio-bounds" => (|| {
+            let request = serde_json::from_reader(io::stdin().lock())?;
+            let bounds = arachne_paint::ProofViews::open(&request)?.studio_bounds()?;
+            serde_json::to_writer(io::stdout().lock(), &bounds).map_err(Into::into)
+        })(),
         [command] if command == "text-uv-axes" => (|| {
             let request = serde_json::from_reader(io::stdin().lock())?;
             let axes = arachne_paint::ProofViews::text_axes(&request)?;

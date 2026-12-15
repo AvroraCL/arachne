@@ -455,6 +455,9 @@ pub struct View {
     /// 只读 UV 方向图：白点为起点，红箭头 +X、绿箭头 +Y，返回可见区域的屏幕角度
     #[arg(long)]
     regions: Option<PathBuf>,
+    /// 仅预览并放大该物体（完整原名，不改变场景）
+    #[arg(long)]
+    focus: Option<String>,
     /// 正交视角（Y 向上，front 为 +Z），逗号分隔，最多六个
     #[arg(long,value_delimiter=',',default_value="left,right,hero",value_parser=view_names())]
     views: Vec<String>,
@@ -472,6 +475,7 @@ impl View {
             views,
             size,
             regions: None,
+            focus: None,
         }
     }
 }
@@ -512,8 +516,12 @@ pub fn render_sheet(
         .as_deref()
         .map(super::regions::Regions::load)
         .transpose()?;
-    let sheet = session.proof_sheet(draft)?;
+    let mut sheet = session.proof_sheet(draft)?;
+    if let Some(name) = &args.focus {
+        sheet.focus(name)?;
+    }
     let mut result = json!({"preview":args.output,"revision":session.revision,"views":args.views,"tile":args.size,"unpaintedSlots":sheet.missing()});
+    if let Some(name) = args.focus { result["focus"] = json!(name); }
     let png = if let Some(map) = regions {
         let (png, angles) =
             sheet.guided_png(&directions, args.size as usize, &map.material, &map.regions)?;

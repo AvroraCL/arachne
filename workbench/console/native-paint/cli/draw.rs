@@ -9,6 +9,8 @@ use std::{fs, path::PathBuf};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Point = [f64; 2];
 type Bounds = [f64; 4];
+#[path = "draw_pattern.rs"]
+mod pattern;
 
 #[derive(Args)]
 #[command(
@@ -18,6 +20,7 @@ type Bounds = [f64; 4];
  {"region":"door","name":"切角框","color":"#dfeffe","mark":{"kind":"frame","unit":"mm","size":[80,40],"cut":6,"line":2}},
  {"region":"door","text":"A12","fit":[0.1,0.1,0.9,0.6],"tracking":4,"font":"plexMono","weight":700,"color":"#ffffff"}]
 局部坐标 0..1，框为左上右下。region 也可用框。命名区域默认向内对齐 2048。文字跟随 --slot，fit 默认整区，按 GLB 表面比例适配。
+刻度 ticks、网格 grid、正弦波 waveform 和阵列 array 见 studio schema draw，每组使用一个图层。
 图形也支持 polygon 多边形、path 折线，点为 [x,y]，width 相对短边。color、roughness、metallic 按需填。
 mark 类型 plate/frame/bands/ellipse/ring/arrow/chevron/ticks，size 为宽高。unit 默认 %（可印面优先），也可用 mm 或 4K px。
 可选 align、margin、offset、rotate、flipX/Y。切角 cut、线宽 line、数量 count、间隔 gap、条纹倾角 slant。
@@ -81,6 +84,10 @@ struct Shape {
     stripe: Option<[Point; 2]>,
     polygon: Option<Vec<Point>>,
     path: Option<Vec<Point>>,
+    grid: Option<pattern::Grid>,
+    ticks: Option<pattern::Ticks>,
+    waveform: Option<pattern::Wave>,
+    array: Option<pattern::Array>,
     width: Option<f64>,
 }
 
@@ -179,7 +186,13 @@ impl Shape {
         }
         let width = self.width.unwrap_or(0.) * (r - l).min(b - t);
         let mut rings = Vec::new();
-        let rect = match (self.rect, self.polygon, self.stripe, self.path, self.width) {
+        let patterned = self.ticks.is_some() || self.grid.is_some() || self.waveform.is_some();
+        let mut rect = match (self.rect, self.polygon, self.stripe, self.path, self.width) {
+            (None, None, None, None, _) if patterned => {
+                rings = pattern::pattern(self.ticks, self.grid, self.waveform, width, map)?;
+                bounds(&rings.iter().flatten().copied().collect::<Vec<_>>())
+            }
+            _ if patterned => return Err("刻度、网格、波形不能与其他图形混用".into()),
             (Some(rect), None, None, None, None) => {
                 let [x, y, u, v] = rect;
                 let [x, y] = map([x, y]);
@@ -210,6 +223,17 @@ impl Shape {
             }
             _ => return Err("rect、stripe、polygon、path 只能选一项，rect 不含 width".into()),
         };
+        if let Some(array) = self.array {
+            if rings.is_empty() {
+                let [x, y, u, v] = rect;
+                if !valid_bounds(rect) {
+                    return Err("阵列的原始矩形无效".into());
+                }
+                rings.push(vec![[x, y], [u, y], [u, v], [x, v]]);
+            }
+            rings = array.repeat(rings, [r - l, b - t])?;
+            rect = bounds(&rings.iter().flatten().copied().collect::<Vec<_>>());
+        }
         let [x, y, u, v] = rect;
         if !valid_bounds(rect) || x < l - 1e-12 || y < t - 1e-12 || u > r + 1e-12 || v > b + 1e-12 {
             return Err("图形超出 region 或宽高不足 1/4096，请检查坐标与 width".into());

@@ -204,6 +204,8 @@ impl Quad {
 struct Measure {
     quad: Quad,
     total: f64,
+    fan: usize,
+    invalid_fan: bool,
     weighted: [f64; 2],
     axes: Option<[Point; 2]>,
     center: Point,
@@ -217,6 +219,19 @@ impl Measure {
             return;
         }
         self.total += weight;
+        // Circular end caps leave the corners of their atlas rectangle empty.
+        // Require a centred fan with every rim vertex on the fitted ellipse.
+        if !self.invalid_fan {
+            let radii =
+                uv.map(|[x, y]| ((2. * x - l - r) / (r - l)).hypot((2. * y - t - b) / (b - t)));
+            if radii.iter().filter(|&&v| v < 0.0001).count() == 1
+                && radii.iter().filter(|&&v| (v - 1.).abs() < 0.0001).count() == 2
+            {
+                self.fan += 1;
+            } else {
+                self.invalid_fan = true;
+            }
+        }
         if self.reason.is_some() {
             return;
         }
@@ -255,7 +270,14 @@ impl Measure {
     }
     fn finish(self, region @ [l, t, r, b]: Rect) -> Value {
         let size = [r - l, b - t];
-        let reason = if self.total < 0.999 {
+        let disk = !self.invalid_fan
+            && self.fan >= 12
+            && self.reason.is_none()
+            && (self.total
+                - self.fan as f64 * (std::f64::consts::TAU / self.fan as f64).sin() / 8.)
+                .abs()
+                < 0.0001;
+        let reason = if self.total < 0.999 && !disk {
             Some("partial")
         } else if self.total > 1.001 {
             Some("overlap")
@@ -275,6 +297,26 @@ impl Measure {
                 .unwrap()
                 .map(|axis| axis.map(|v| rounded(v / length(axis)))));
             locate(&mut out, self.center, self.normal);
+            if disk {
+                // A diameter is not a guarantee that all four corners are printable.
+                out["diameterMm"] = out["mm"].take();
+                out["reason"] = json!("disk");
+                out["shape"] = json!("disk");
+                let [u, v] = self.axes.unwrap();
+                let normal = self.normal;
+                // Project world up onto the face. For a horizontal cap use world -Z.
+                let up = if normal[2].abs() < 0.999 {
+                    [0., 0., 1.]
+                } else {
+                    [0., 1., 0.]
+                };
+                let x = dot(up, u) / (dot(u, u) * size[0]);
+                let y = dot(up, v) / (dot(v, v) * size[1]);
+                out["clock"] = json!({
+                    "twelveDeg":rounded(y.atan2(x).to_degrees()),
+                    "clockwiseSign":if dot(cross(u,v),normal)<0. {1} else {-1}
+                });
+            }
         } else if matches!(reason, Some("shear" | "nonuniform")) {
             self.quad.apply(region, &mut out);
         }

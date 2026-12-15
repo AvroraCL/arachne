@@ -254,6 +254,20 @@ A `cyclorama` has its origin at floor center and a back wall towards negative Z.
 
 {{studioInspect}}
 
+Read `bounds.subject.size` for XYZ dimensions in meters and `bounds.scene` for the entire set. Subject bounds exclude objects named Cyclorama, Sweep, 无缝背景 or 弧形背景. Check `excluded` for matches. Rotate each custom light with the rig, then use `lightOrigin + [x,z,-y] × lightRadius` for its world position. Full JSON also includes per-object bounds.
+
+**Revise individual layers**　Submit only changed layers. This example replaces Band in Shell with 21 ticks, preserving its ID, stack position and parent. Preview first and commit against the returned revision. Layers without `replace` are appended.
+
+```json
+{"slot":"Shell","layers":[{"replace":{"name":"Band"},"name":"Band","color":"#EAE6DC","width":0.005,"ticks":{"from":[0.1,0.3],"to":[0.9,0.3],"count":21,"length":0.08}}]}
+```
+
+For duplicate names use `"replace":{"id":"LAYER_ID"}`. Supply the full new layer definition. Replacement supports standalone fills, simple UV shapes and UV text of the same kind. Locked layers, instances and complex masks are protected. Run `studio schema draw` for arrays, straight and radial ticks, grids and sine waves. Each pattern creates a single masked layer. Keep the recipe to adjust its parameters later. Explicit `align` positions text in its fit box. Omit it to keep centered placement.
+
+**Dial orientation**　Run `layout --islands --slot Dial --project ID --brief` and identify the front disk by `world.normal` in Y-up camera coordinates. Disk dimensions in `mm` are diameters. Corners are outside the surface. Pass the disk's region to the layer and its `clock` object to `ticks.clock`. Set `count` to 1 and both `start` and `end` to 90 for a three o'clock pointer. Inspect with `view --project ID --focus Dial --views front --output dial.png`.
+
+Continue editing drafts with `studio run`. Save first when writing directly to the checkpoint with `material set`.
+
 For multiple materials use `slots`, each with a unique `slot`, a `layers` array and optional local `regions`. Use `fill.edgeWidth` for edge wear. Older single-slot recipes still work. A batch can append up to 512 layers and 128 scene operations. Each slot holds at most 128 layers including existing ones. Preview validates without writing or rendering. Use `--brief` for counts by slot or `--json` for layer IDs.
 
 {{studioPreview}}

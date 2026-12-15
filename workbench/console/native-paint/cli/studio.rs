@@ -16,7 +16,7 @@ pub enum Studio {
         #[arg(default_value="plan", value_parser=["plan","parts","draw","camera","lighting","render","mesh","example","all"])]
         topic: String,
     },
-    /// 查询网格编号、材质、相机与灯光
+    /// 查询网格编号、材质、相机、灯光、主体与全场包围盒
     Inspect,
     /// 从 JSON 设置相机（eye、target 必填，Y 向上）
     Camera {
@@ -47,7 +47,7 @@ pub enum Studio {
         #[command(flatten)]
         edit: Edit,
     },
-    /// 批量应用图层和场景，按清单出图
+    /// 批量应用图层和场景。图层用 replace 指定 ID 或唯一名称可原位返工，见 studio schema draw
     Run(Recipe),
 }
 #[derive(Args, Default)]
@@ -136,6 +136,29 @@ fn defaults(value: Value, mut base: Value) -> Result<Value> {
     Ok(base)
 }
 fn layer(mut item: Value, slot: &str, regions: Option<&super::regions::Regions>) -> Result<Value> {
+    let target = item.as_object_mut().and_then(|obj| obj.remove("replace"));
+    let mut op = compile_layer(item, slot, regions)?;
+    if let Some(selector) = target {
+        let fields = selector
+            .as_object()
+            .ok_or("replace 需要 id 或唯一的 name")?;
+        if fields.len() != 1
+            || !["id", "name"]
+                .iter()
+                .any(|&k| selector[k].as_str().is_some_and(|s| !s.trim().is_empty()))
+        {
+            return Err("replace 需要 id 或唯一的 name，二选一".into());
+        }
+        op["replace"] = selector;
+    }
+    Ok(op)
+}
+
+fn compile_layer(
+    mut item: Value,
+    slot: &str,
+    regions: Option<&super::regions::Regions>,
+) -> Result<Value> {
     if let Some(fill) = item.get_mut("fill") {
         let f: Fill = serde_json::from_value(fill.take())?;
         if item.as_object().unwrap().len() != 1 {
@@ -441,6 +464,15 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
         }
     }
     let creating = new.is_some();
+    if creating
+        && body["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op.get("replace").is_some())
+    {
+        return Err("replace 只适用于已有工程，请使用 --project".into());
+    }
     let (service, id, rev) = if let Some(name) = new {
         let (path, _) = super::location(None, data, true)?;
         let super::Access::Desktop(lock) = super::access(&path.canonicalize()?)? else {

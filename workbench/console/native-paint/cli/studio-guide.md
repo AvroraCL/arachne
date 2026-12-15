@@ -10,7 +10,9 @@ Y 向上，尺寸为完整边长，单位米，可用 cyclorama 无缝背景、k
 arachne studio run --project ID --from plan.json --preview --json
 arachne studio run --project ID --from plan.json --if-revision N --output product.png --json
 N 为预览返回的 revision。一次提交可撤销。多材质时改用 slots 数组，各项含 slot、可选 regions 字典和 layers。每槽含已有层最多 128 层，一次新增最多 512 层，另有 128 项场景设置。fill 支持 edgeWidth。
-左上原点，UV 0..1，rect 和 fit 为左上右下。layout --project ID --islands --json 可查 UV。用 --regions islands.json 引用命名 region。
+返工仅传改动层的完整参数，层内加 "replace":{"name":"槽内唯一层名"} 或 "replace":{"id":"图层ID"} 保持 ID 和顺序。默认追加。studio schema draw 含阵列、刻度、网格、波形实例。
+studio inspect 的 bounds 含主体与场景尺寸、灯光基准。layout 的 panels.world 与相机同轴。旋钮正面选 world.normal 指向镜头的圆盘，传 clock 到 ticks.clock。view --focus 物体原名 可局部预览。
+左上原点，UV 0..1，rect 和 fit 为左上右下。文字显式 align 按框对齐，省略时居中。layout --project ID --islands --json 可查 UV。用 --regions islands.json 引用命名 region。
 相机 fov 为垂直视角（度）。灯光可选 studio、soft、daylight、metal（金属棚拍，四盏可编辑面光），或传自定义对象，灯组 Z 向上，旋转后的 [x,y,z] 对应世界 [x,z,-y]，位置相对场景中心，以场景半对角线为单位。
 单改一项可用 studio camera --from camera.json、studio lights --preset soft、studio shade --objects 0,1 --mode auto --angle 45，同样加 --project ID --if-revision N。
 独立出图用 render start --project ID --use-project-camera --width 1200 --height 900 --samples 64 --output product.png。

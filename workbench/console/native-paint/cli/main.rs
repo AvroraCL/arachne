@@ -696,7 +696,7 @@ fn output(value: &Value, json_output: bool) {
         return;
     }
     if let Some(reason) = value["writeBlocker"]["message"].as_str() {
-        println!("工程暂不可写：{reason}");
+        println!("材质写入提示：{reason}");
     }
     if let Some(rows) = value["projects"].as_array() {
         println!(
@@ -793,6 +793,11 @@ fn compact_check(report: &mut Value) {
 fn brief(mut value: Value, projected: bool) -> Value {
     if value["studio"] == true {
         value.as_object_mut().unwrap().remove("createdLayers");
+        value.as_object_mut().unwrap().remove("updatedLayers");
+        if let Some(bounds) = value.get_mut("bounds").filter(|b| b.is_object()) {
+            trim(bounds, &["scene","subject","excluded","lightOrigin","lightRadius","unit","up"]);
+            for name in ["scene","subject"] { trim(&mut bounds[name], &["center","size"]); }
+        }
         if let Some(objects) = value.get_mut("objects").and_then(Value::as_array_mut) {
             for row in objects {
                 *row = json!([row["node"], row["name"], row["slots"]]);
@@ -806,6 +811,14 @@ fn brief(mut value: Value, projected: bool) -> Value {
         }
         if let Some(settings) = value.get_mut("settings") {
             trim(settings, &["width", "height", "samples", "oidn", "device"]);
+        }
+        if value.get("committed").is_some() {
+            value.as_object_mut().unwrap().retain(|key,v| match key.as_str() {
+                "settings" => !v.is_null(),
+                "scene" => v.as_array().is_some_and(|ops| !ops.is_empty()),
+                "slotCounts" => v.as_object().is_some_and(|counts| !counts.is_empty()),
+                _ => true,
+            });
         }
         return value;
     }
@@ -843,6 +856,15 @@ fn brief(mut value: Value, projected: bool) -> Value {
                 }
             }
         }
+    }
+    if value.get("coordinates").is_some() && value["panels"].is_object() {
+        // --regions consumes material and regions. Retain both unchanged.
+        for panel in value["panels"].as_object_mut().unwrap().values_mut() {
+            trim(panel, &["mm","reason","world","clock","shape","surface","px"]);
+            panel.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        }
+        trim(&mut value["coordinates"], &["world","uv","clock"]);
+        return value;
     }
     if value.get("passed").is_some() {
         // Keep failures actionable. The full report remains available via --json.

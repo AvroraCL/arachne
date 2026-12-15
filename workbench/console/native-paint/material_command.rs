@@ -291,8 +291,8 @@ pub fn execute(
         .then(|| {
             Error::new(
                 "unsaved_draft",
-                "请先在工作台保存或处理恢复草稿，再修改正式工程",
-            )
+                "有未保存草稿，仅 material set 写入正式工程受限。可继续用 studio run 编辑草稿，或先在工作台保存。",
+            ).with(json!({"command":"material set"}))
         });
     let source = &doc["source"];
     let primary = source["material"]
@@ -337,6 +337,9 @@ pub fn execute(
             .unwrap_or_default()
     };
     if matches!(request, Request::Slots | Request::Inspect { .. }) {
+        // Inventory is a read of the working copy. Only material set writes the checkpoint.
+        let draft = write_blocker.is_some();
+        let blocker = if matches!(request, Request::Slots) { None } else { write_blocker };
         let (object_filter, slot_filter, layer_filter) = match &request {
             Request::Inspect {
                 object,
@@ -407,7 +410,7 @@ pub fn execute(
             })
             .collect();
         return Ok(
-            json!({"project":id,"projectName":doc["name"],"revision":revision,"objects":objects,"slots":slots,"writeBlocker":write_blocker}),
+            json!({"project":id,"projectName":doc["name"],"revision":revision,"objects":objects,"slots":slots,"draft":draft,"writeBlocker":blocker}),
         );
     }
     let requested_slot = match &request {
