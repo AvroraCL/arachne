@@ -59,7 +59,7 @@ pub enum Edit {
         src: Source,
         #[arg(long, required_unless_present = "from", conflicts_with = "from")]
         name: Option<String>,
-        #[arg(long,requires="name",required_unless_present="from",value_parser=["cube","cylinder","sphere","plane"])]
+        #[arg(long,requires="name",required_unless_present="from",value_parser=["cube","cylinder","sphere","plane","cone","torus","ring","knob","cyclorama"])]
         shape: Option<String>,
         #[arg(long)]
         from: Option<PathBuf>,
@@ -303,6 +303,7 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
                 name,
                 shape,
                 bevel: None,
+                radius: None,
                 position: [0.; 3],
                 rotation: [0.; 3],
                 size: [1.; 3],

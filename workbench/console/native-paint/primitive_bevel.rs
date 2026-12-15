@@ -54,13 +54,21 @@ pub(super) fn box_mesh(size: [f64; 3], radius: f64) -> Mesh {
     mesh
 }
 
-pub(super) fn cylinder_mesh([diameter, height, _]: [f64; 3], r: f64) -> Mesh {
+pub(super) fn cylinder_mesh(size: [f64; 3], r: f64) -> Mesh {
+    turned(size, r, SEGMENTS, 0.)
+}
+
+pub(super) fn knob(size: [f64; 3], r: f64) -> Mesh {
+    turned(size, r, SEGMENTS * 4, (size[0] * 0.005).min(r * 0.55))
+}
+
+fn turned([diameter, height, _]: [f64; 3], r: f64, segments: u16, groove: f64) -> Mesh {
     let mut mesh = Mesh::default();
     let half = height / 2.;
     let rim = diameter / 2. - r;
     let arc = r * PI / 2.;
     let run = height - 2. * r + 2. * arc;
-    let stride = SEGMENTS + 1;
+    let stride = segments + 1;
     for row in 0..10 {
         let (side, step) = if row < 5 {
             (1., 4 - row)
@@ -76,48 +84,63 @@ pub(super) fn cylinder_mesh([diameter, height, _]: [f64; 3], r: f64) -> Mesh {
         } else {
             1. - distance / run
         };
-        for i in 0..=SEGMENTS {
-            let [x, z] = around(i, SEGMENTS);
+        for i in 0..=segments {
+            let [x, z] = around(i, segments);
+            // Four samples per flute. Fade into the planar caps and use
+            // the profile derivative so reflections follow the machined grip.
+            let (slope, cut) = match i % 4 {
+                0 => (0., 0.),
+                1 => (1., 0.5),
+                2 => (0., 1.),
+                _ => (-1., 0.5),
+            };
+            let radius = rim + (r - groove * cut) * c;
+            let tangent = groove * slope * f64::from(segments) / 8. * c * c / radius;
+            let normal = [
+                x * c + z * tangent,
+                side * s * (1. - groove * cut / r),
+                z * c - x * tangent,
+            ];
             mesh.vertex(
-                [(rim + r * c) * x, y, (rim + r * c) * z],
-                [x * c, side * s, z * c],
-                [f64::from(i) / f64::from(SEGMENTS), 1. - v],
+                [radius * x, y, radius * z],
+                if groove == 0. { normal } else { unit(normal) },
+                [f64::from(i) / f64::from(segments), 1. - v],
             );
             if row > 0 && i > 0 {
                 let a = (row - 1) * stride + i - 1;
                 mesh.quad(
                     [a, a + stride, a + stride + 1, a + 1],
-                    (row - 1) * SEGMENTS + i - 1,
+                    (row - 1) * segments + i - 1,
                 );
             }
         }
     }
     mesh.map_chart(0..mesh.indices.len(), [0., 0., 1., 0.56]);
     // Reuse the stock planar cap topology, including the packed UV disks.
-    let caps = cylinder(false, SEGMENTS);
+    let caps = cylinder(false, segments);
     let start = 2 * stride;
     let offset = mesh.positions.len() as u16 - start;
     for i in usize::from(start)..caps.positions.len() {
         let y = f64::from(caps.positions[i][1]);
-        let col = (i - usize::from(start)) % usize::from(2 * SEGMENTS + 1);
-        let point = if col < usize::from(SEGMENTS) {
+        let col = (i - usize::from(start)) % usize::from(2 * segments + 1);
+        let point = if col < usize::from(segments) {
             [0., y * half, 0.]
         } else {
             let row = if y > 0. { 0 } else { 9 };
-            mesh.positions[row * usize::from(stride) + col - usize::from(SEGMENTS)].map(f64::from)
+            mesh.positions[row * usize::from(stride) + col - usize::from(segments)].map(f64::from)
         };
         mesh.vertex(point, [0., y, 0.], caps.uv[i].map(f64::from));
     }
     mesh.indices.extend(
         caps.indices
             .iter()
-            .skip(usize::from(SEGMENTS) * 6)
+            .skip(usize::from(segments) * 6)
             .map(|&id| id + offset),
     );
     mesh.face_groups.extend(
-        caps.face_groups[usize::from(SEGMENTS) * 2..]
+        caps.face_groups[usize::from(segments) * 2..]
             .iter()
-            .map(|f| f + SEGMENTS * 8),
+            .map(|f| f + segments * 8),
     );
     mesh
 }
@@ -165,5 +188,7 @@ mod tests {
         check(box_mesh(body, 0.0035), body);
         let knob = [0.044, 0.026, 0.044];
         check(cylinder_mesh(knob, 0.0012), knob);
+        check(super::knob(knob, 0.0012), knob);
+        check(super::super::shapes::ring(knob, 0.016), knob);
     }
 }

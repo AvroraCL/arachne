@@ -200,3 +200,98 @@ pub(super) fn icosphere() -> Mesh {
     }
     mesh
 }
+
+// Ground-centred sweep. Unwrap the entire profile as one strip in metres.
+pub(super) fn cyclorama([width, height, depth]: [f64; 3], r: f64) -> Mesh {
+    let mut mesh = Mesh::default();
+    let floor = depth - r;
+    let arc = r * PI / 2.;
+    let total = floor + arc + height - r;
+    let mut row = |distance: f64, y: f64, z: f64, normal| {
+        let i = mesh.positions.len() as u16;
+        for u in [0., 1.] {
+            mesh.vertex(
+                [(u - 0.5) * width, y, z],
+                normal,
+                [0.02 + 0.96 * u, 0.98 - 0.96 * distance / total],
+            );
+        }
+        if i > 0 {
+            mesh.quad([i - 2, i - 1, i + 1, i], i / 2 - 1);
+        }
+    };
+    row(0., 0., depth / 2., [0., 1., 0.]);
+    for step in 0..=40 {
+        let angle = PI * step as f64 / 80.;
+        let (s, c) = angle.sin_cos();
+        row(
+            floor + r * angle,
+            r * (1. - c),
+            -depth / 2. + r * (1. - s),
+            [0., c, s],
+        );
+    }
+    row(total, height, -depth / 2., [0., 0., 1.]);
+    mesh
+}
+
+// A bored cylinder. Each wall has its own strip, with two planar annuli below.
+pub(super) fn ring([diameter, height, _]: [f64; 3], inner: f64) -> Mesh {
+    let mut mesh = Mesh::default();
+    let outer = diameter / 2.;
+    let half = height / 2.;
+    let n = super::SEGMENTS;
+    for (face, profile) in [
+        [(outer, half), (outer, -half)],
+        [(inner, -half), (inner, half)],
+        [(inner, half), (outer, half)],
+        [(outer, -half), (inner, -half)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for i in 0..=n {
+            let [x, z] = around(i, n);
+            let k = mesh.positions.len() as u16;
+            for (j, (r, y)) in profile.into_iter().enumerate() {
+                let (normal, uv) = if face < 2 {
+                    let sign = if face == 0 { 1. } else { -1. };
+                    (
+                        [sign * x, 0., sign * z],
+                        [
+                            0.02 + 0.96 * f64::from(i) / f64::from(n),
+                            0.02 + 0.26 * face as f64 + 0.22 * j as f64,
+                        ],
+                    )
+                } else {
+                    let sign = y.signum();
+                    let u = if face == 2 { 0.25 } else { 0.75 };
+                    (
+                        [0., sign, 0.],
+                        [u + 0.22 * x * r / outer, 0.75 + sign * 0.22 * z * r / outer],
+                    )
+                };
+                mesh.vertex([x * r, y, z * r], normal, uv);
+            }
+            if i > 0 {
+                mesh.quad([k - 2, k - 1, k + 1, k], face as u16 * n + i - 1);
+            }
+        }
+    }
+    mesh
+}
+
+#[test]
+fn sweep_faces_up_then_forward_without_a_uv_seam() {
+    let mesh = cyclorama([3., 1.8, 2.6], 0.55);
+    assert_eq!(mesh.positions[0], [-1.5, 0., 1.3]);
+    assert_eq!(mesh.positions.last(), Some(&[1.5, 1.8, -1.3]));
+    for i in (2..mesh.positions.len()).step_by(2) {
+        assert!(mesh.uv[i][1] < mesh.uv[i - 2][1]);
+        let [_, y, z] = mesh.positions[i];
+        let [_, py, pz] = mesh.positions[i - 2];
+        let [_, ny, nz] = mesh.normals[i];
+        assert!((pz - z) * ny + (y - py) * nz > 0.);
+        assert!((ny * ny + nz * nz - 1.).abs() < 1e-5);
+    }
+}

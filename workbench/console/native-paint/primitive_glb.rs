@@ -301,7 +301,7 @@ fn write_template(
     write_mesh(mesh, name, scale, kind == "plane", output)
 }
 
-pub(crate) fn write_beveled(
+pub(crate) fn write_profile(
     kind: &str,
     size: [f64; 3],
     radius: f64,
@@ -310,7 +310,10 @@ pub(crate) fn write_beveled(
     let mesh = match kind {
         "cube" => bevel::box_mesh(size, radius),
         "cylinder" => bevel::cylinder_mesh(size, radius),
-        _ => return Err("只有立方体和正圆柱支持圆角".into()),
+        "cyclorama" => shapes::cyclorama(size, radius),
+        "ring" => shapes::ring(size, radius),
+        "knob" => bevel::knob(size, radius),
+        _ => return Err("不支持的参数化轮廓".into()),
     };
     write_mesh(mesh, kind, 1., false, output)
 }

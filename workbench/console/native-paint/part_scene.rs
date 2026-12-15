@@ -18,6 +18,11 @@ pub enum Shape {
     Sphere,
     Cylinder,
     Plane,
+    Cone,
+    Torus,
+    Ring,
+    Knob,
+    Cyclorama,
 }
 impl Shape {
     fn name(self) -> &'static str {
@@ -26,6 +31,11 @@ impl Shape {
             Self::Sphere => "sphere",
             Self::Cylinder => "cylinder",
             Self::Plane => "plane",
+            Self::Cone => "cone",
+            Self::Torus => "torus",
+            Self::Ring => "ring",
+            Self::Knob => "knob",
+            Self::Cyclorama => "cyclorama",
         }
     }
 }
@@ -40,6 +50,9 @@ pub struct Part {
     /// Optional physical fillet radius in the same units as the full part dimensions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bevel: Option<f64>,
+    /// Physical cove radius for a cyclorama, bore radius for a ring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
     #[serde(default)]
     pub position: [f64; 3],
     #[serde(default)]
@@ -48,6 +61,17 @@ pub struct Part {
     pub size: [f64; 3],
     #[serde(default)]
     pub material: Material,
+}
+impl Part {
+    fn profile_radius(&self) -> Option<f64> {
+        let [w, h, d] = self.size;
+        match self.shape {
+            Shape::Cyclorama => Some(self.radius.unwrap_or(h.min(d) * 0.25)),
+            Shape::Ring => Some(self.radius.unwrap_or(w * 0.35)),
+            Shape::Knob => Some(self.bevel.unwrap_or(w.min(h) * 0.04)),
+            _ => self.bevel,
+        }
+    }
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,9 +132,31 @@ pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
         {
             return Err("变换须为有限数，尺寸须大于零".into());
         }
+        let [w, h, d] = p.size;
+        if p.radius.is_some() && !matches!(p.shape, Shape::Cyclorama | Shape::Ring) {
+            return Err(format!("{} 的 radius 仅用于 cyclorama 弧面或 ring 内孔", p.name).into());
+        }
+        if matches!(p.shape, Shape::Knob | Shape::Ring) && w != d {
+            return Err(format!("{} 的 X、Z 直径必须相同", p.name).into());
+        }
+        if matches!(p.shape, Shape::Cyclorama | Shape::Ring) {
+            let limit = if p.shape == Shape::Cyclorama {
+                h.min(d)
+            } else {
+                w / 2.
+            };
+            let r = p.profile_radius().unwrap();
+            if !r.is_finite() || !(limit * 1e-5..limit * (1. - 1e-5)).contains(&r) {
+                return Err(format!(
+                    "{} 的 radius 必须为正，且小于 {limit}，请留出网格精度",
+                    p.name
+                )
+                .into());
+            }
+        }
         if let Some(r) = p.bevel {
             let smallest = p.size.into_iter().fold(f64::INFINITY, f64::min);
-            if !matches!(p.shape, Shape::Cube | Shape::Cylinder)
+            if !matches!(p.shape, Shape::Cube | Shape::Cylinder | Shape::Knob)
                 || (p.shape == Shape::Cylinder && p.size[0] != p.size[2])
                 || !r.is_finite()
                 || r < smallest * 1e-5
@@ -118,7 +164,7 @@ pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
                 || p.size.iter().any(|&s| r < s * 1e-6)
             {
                 return Err(format!(
-                    "{} 的 bevel 仅适用于立方体或正圆柱，半径需大于网格精度并小于最短边的一半",
+                    "{} 的 bevel 仅适用于立方体、正圆柱或旋钮，半径需大于网格精度并小于最短边的一半",
                     p.name
                 )
                 .into());
@@ -158,6 +204,10 @@ pub fn dimensions(parts: &[Part], measured: bool) -> Result<Vec<[f64; 3]>, Box<d
     let mut bounds = HashMap::new();
     let mut result = Vec::with_capacity(parts.len());
     for p in parts {
+        if matches!(p.shape, Shape::Cyclorama | Shape::Knob | Shape::Ring) {
+            result.push(p.size);
+            continue;
+        }
         if !bounds.contains_key(&p.shape) {
             let mut bytes = Vec::new();
             write_primitive_glb(p.shape.name(), p.shape.name(), &mut bytes)?;
@@ -202,15 +252,16 @@ pub fn write_sized(
     for p in parts {
         let key = (
             p.shape,
-            p.bevel.map(|r| (p.size.map(f64::to_bits), r.to_bits())),
+            p.profile_radius()
+                .map(|r| (p.size.map(f64::to_bits), r.to_bits())),
         );
         if !geometry.contains_key(&key) {
             let mut src = Vec::new();
-            if let Some(r) = p.bevel {
+            if let Some(r) = p.profile_radius() {
                 if !measured {
-                    return Err("旧版部件源稿不支持圆角，请使用新版源稿".into());
+                    return Err("旧版部件源稿不支持参数化轮廓，请使用新版源稿".into());
                 }
-                crate::primitive_glb::write_beveled(p.shape.name(), p.size, r, &mut src)?;
+                crate::primitive_glb::write_profile(p.shape.name(), p.size, r, &mut src)?;
             } else {
                 write_primitive_glb(p.shape.name(), p.shape.name(), &mut src)?;
             }
