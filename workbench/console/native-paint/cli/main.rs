@@ -84,7 +84,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   material layer --project ID --slot Latch --layer-id SOURCE_LAYER_ID --restore-maps  补回旧版 GLB 副槽缺失的原始贴图
   material preview --project ID --all-slots --channel all --size original --output textures
   material preview --project ID --slot Shell --crop 0.2,0.3,0.5,0.4 --size 4096 --output crop.png
-每槽最多 128 层。--brief 精简回执，--json 完整回执。view --size 128..1024。
+每槽余量见 material slots 的 remainingLayers。--brief 精简回执，--json 完整回执。view --size 128..1024。
 project 还支持 undo、redo、history。其他命令：part 建模、mesh 网格、asset 素材、render 路径追踪（须启动本机工作台）。
 运行 arachne guide 重看此流程，命令参数见 arachne <命令> -h。"##;
 
@@ -888,7 +888,7 @@ fn brief(mut value: Value, projected: bool) -> Value {
             layers(row, projected);
             if let Some(n) = row["layerCount"].as_u64() {
                 row["remainingLayers"] =
-                    json!((arachne_paint::LAYER_LIMIT as u64).saturating_sub(n));
+                    json!((arachne_paint::material_layer_budget() as u64).saturating_sub(n));
             }
         }
         if let Some(fields) = value.as_object_mut() {

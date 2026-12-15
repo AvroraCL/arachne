@@ -9,7 +9,7 @@
     "save":"arachne project save --project ID --output product.arcd --brief",
     "fields":["parts","slots","camera","lighting","shading","appearance","render"],
     "slots":[{"slot":"Case","regions":{"front":[0.35,0.53,0.64,0.96]},"layers":[{"region":"front","text":"S-09","fit":[0.1,0.2,0.9,0.8]}]}],
-    "limits":{"slots":128,"layersPerSlotIncludingExisting":128,"addedLayers":512,"sceneOperations":128},
+    "limits":{"slots":128,"layersPerSlotIncludingExisting":null,"addedLayers":512,"sceneOperations":128},
     "legacy":"单材质可用顶层 slot、layers 和 --regions FILE，不能与 slots 混用。",
     "patch":{"slot":"Case","layers":[{"replace":{"name":"Band"},"name":"Band","color":"#EE7733","rect":[0.1,0.1,0.9,0.2]}]},
     "revision":"--new 创建 parts 后提交一次。已有工程忽略 parts，layers 默认追加。仅需提交改动的层，replace 原位替换指定层，提交后可一次撤销。预检无写入。--render-only 只用 render。--set /slots/0/layers/0/text=\"S-10\" 仅覆盖已有值，预检与提交均需传入。",

@@ -1,3 +1,4 @@
+import {checkProjectGrowth} from './public/project-capacity.mjs';
 import {readMachinePolicy,retainedSteps,checkpointWithCopy} from './studio-storage.mjs';
 import {dataDirectory} from './release-paths.mjs';
 import fs from 'node:fs';
@@ -255,6 +256,7 @@ export function commit(id,expected,mutator,summary,weldStart){
 export function commitCurrent(before,expected,mutator,summary,weldStart,{deferred=false}={}){
   if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(structuredClone(before));
+  if(next.paint)checkProjectGrowth(before.paint,next.paint);
   const updated=new Date().toISOString();
   const draft=usesRecoveryDraft(before);
   if(deferred&&draft){

@@ -44,7 +44,7 @@ export function poseBasis(bone,pose){
 }
 
 function rigGuide(){
-  const positions=new T.BufferAttribute(new Float32Array(256*12*6),3);
+  const positions=new T.BufferAttribute(new Float32Array(2048*12*6),3);
   const colors=new T.BufferAttribute(new Float32Array(positions.array.length),3);
   const geo=new T.BufferGeometry().setAttribute('position',positions).setAttribute('color',colors);
   const lines=new T.LineSegments(geo,new T.LineBasicMaterial({vertexColors:true,depthTest:false,depthWrite:false,transparent:true}));

@@ -16,7 +16,7 @@ pub(super) use material::apply::process as apply_material_layers;
 
 pub(super) use crate::material_stack::identifier;
 // Drawing uses separate pixel buffers and retains its original limit.
-pub(super) const LAYER_LIMIT: usize = 64;
+pub(super) const LAYER_LIMIT: usize = crate::capacity::IMAGE_LAYERS;
 const INVALID_SELECTION: &str = "请选择有效的图像图层";
 const INVALID_TREE: &str = "图层组归属无效，最多嵌套 4 层";
 const INVALID_COPY: &str = "图层副本编号无效";
@@ -486,7 +486,7 @@ impl<'a> Tree<'a> {
     fn check_duplicate(&self, batch: &Batch) -> Result<(), Error> {
         self.require_unlocked(&batch.roots)?;
         if self.layers.len() + batch.affected.len() > LAYER_LIMIT {
-            return Err("复制后将超过 64 个图层".into());
+            return Err("复制后将超过 512 个图层".into());
         }
         Ok(())
     }

@@ -1760,7 +1760,7 @@ mod wasm {
 
     #[no_mangle]
     pub extern "C" fn drawing_layer_limit() -> usize {
-        layer_batch::LAYER_LIMIT
+        crate::capacity::workbench_limit(7, 0)
     }
 
     /// # Safety

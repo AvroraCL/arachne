@@ -58,6 +58,9 @@ fn validate_flat(
     added: Option<&Value>,
 ) -> Result<bool> {
     let layers = stack["layers"].as_array().ok_or("图层列表无效")?;
+    if added.is_some() && layers.len() >= crate::material_layer_budget() {
+        return Err(super::STACK.into());
+    }
     if !layers.iter().all(simple_layer) {
         return Ok(false);
     }

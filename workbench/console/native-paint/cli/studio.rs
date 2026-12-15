@@ -252,8 +252,8 @@ impl Plan {
             .transpose()?;
         let mut ops = vec![];
         if !render_only {
-            if self.layers.len() > 128 || self.slots.len() > 128 {
-                return Err("最多 128 个材质槽，每槽最多 128 层".into());
+            if self.layers.len() > 512 || self.slots.len() > 128 {
+                return Err("最多 128 个材质槽，每批最多 512 层".into());
             }
             let scene_count = self.shading.len()
                 + usize::from(self.camera.is_some())
@@ -273,9 +273,9 @@ impl Plan {
                 if slot.trim().is_empty() || !seen.insert(slot.clone()) {
                     return Err(format!("slots[{j}].slot 材质槽为空或重复 {slot}").into());
                 }
-                if !(1..=128).contains(&group.layers.len()) || ops.len() + group.layers.len() > 512
+                if !(1..=512).contains(&group.layers.len()) || ops.len() + group.layers.len() > 512
                 {
-                    return Err(format!("slots[{j}].layers 每槽 1–128 层，合计最多 512 层").into());
+                    return Err(format!("slots[{j}].layers 每槽 1–512 层，合计最多 512 层").into());
                 }
                 let local = group.regions.map(|regions| super::regions::Regions {
                     material: slot.clone(),
@@ -385,6 +385,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
         Studio::Guide => return Ok(json!({"guide":include_str!("studio-guide.md")})),
         Studio::Schema { topic } => {
             let mut reference: Value = serde_json::from_str(include_str!("studio-schema.json"))?;
+            reference["plan"]["limits"]["layersPerSlotIncludingExisting"] = json!(arachne_paint::material_layer_budget());
             if topic == "all" {
                 return Ok(reference);
             }

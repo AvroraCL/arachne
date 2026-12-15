@@ -268,7 +268,7 @@ For duplicate names use `"replace":{"id":"LAYER_ID"}`. Supply the full new layer
 
 Continue editing drafts with `studio run`. Save first when writing directly to the checkpoint with `material set`.
 
-For multiple materials use `slots`, each with a unique `slot`, a `layers` array and optional local `regions`. Use `fill.edgeWidth` for edge wear. Older single-slot recipes still work. A batch can append up to 512 layers and 128 scene operations. Each slot holds at most 128 layers including existing ones. Preview validates without writing or rendering. Use `--brief` for counts by slot or `--json` for layer IDs.
+For multiple materials use `slots`, each with a unique `slot`, a `layers` array and optional local `regions`. Use `fill.edgeWidth` for edge wear. Older single-slot recipes still work. A batch can append up to 512 layers and 128 scene operations. Capacity per slot depends on the host memory budget. Preview validates without writing or rendering. Use `--brief` for counts by slot or `--json` for layer IDs.
 
 {{studioPreview}}
 
@@ -301,4 +301,4 @@ The development build supports trials, decals and editable text on secondary slo
 - For older projects, make a backup and run `material layer --slot Latch --layer-id ID --restore-maps` on the secondary source layer. This undoable operation recovers missing normal, ambient occlusion and emission maps from the original GLB. It skips configured channels.
 - Export existing texture sets with `material preview --all-slots --channel all --size original --output maps`. Each slot uses its first mapped fill, preferring base color, with a 4096-pixel long edge limit. Missing dimensions fall back to 512×512 and set `sizeFallback` in the receipt. Explicit sizes include `1024`, `2048` and `2048x1024`.
 
-The development build allows 128 layers per material slot. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
+The development build allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.

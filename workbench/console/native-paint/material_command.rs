@@ -377,7 +377,7 @@ pub fn execute(
                 continue;
             }
             let layers = slot_layers(name);
-            let mut entry = json!({"name":name,"primary":name==primary,"paintable":paintable(name),"layerCount":layers.len(),"remainingLayers":crate::LAYER_LIMIT.saturating_sub(layers.len())});
+            let mut entry = json!({"name":name,"primary":name==primary,"paintable":paintable(name),"layerCount":layers.len(),"remainingLayers":crate::material_layer_budget().saturating_sub(layers.len())});
             if matches!(request, Request::Inspect { .. }) {
                 let selected: Vec<_> = layers
                     .iter()
@@ -423,7 +423,7 @@ pub fn execute(
     }
     if let Request::Layers { slot } = &request {
         return Ok(
-            json!({"project":id,"revision":revision,"slot":slot,"writeBlocker":write_blocker,"layerCount":slot_layers(slot).len(),"remainingLayers":crate::LAYER_LIMIT.saturating_sub(slot_layers(slot).len()),"layers":slot_layers(slot).iter().map(|l|describe(l,slot_layers(slot),paintable(slot),&doc["paint"]["assets"])).collect::<Vec<_>>()}),
+            json!({"project":id,"revision":revision,"slot":slot,"writeBlocker":write_blocker,"layerCount":slot_layers(slot).len(),"remainingLayers":crate::material_layer_budget().saturating_sub(slot_layers(slot).len()),"layers":slot_layers(slot).iter().map(|l|describe(l,slot_layers(slot),paintable(slot),&doc["paint"]["assets"])).collect::<Vec<_>>()}),
         );
     }
     let Request::Set {

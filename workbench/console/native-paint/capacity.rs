@@ -1,5 +1,16 @@
 //! Portable decoding ceilings stay independent of the machine opening a file.
 //! Only admission of new work is scaled. One unit represents 4 GiB of RAM.
+pub const MATERIAL_LAYERS: usize = 1024;
+pub const IMAGE_LAYERS: usize = 512;
+pub const LIGHTS: usize = 64;
+pub const BONES: usize = 2048;
+pub const KEYS: usize = 131072;
+pub const WEIGHTS: usize = 8_000_000;
+
+pub fn material_layers(mib: usize) -> usize {
+    (mib / 32).min(MATERIAL_LAYERS)
+}
+
 pub const MODEL_MIB: usize = 1024;
 pub const TRIANGLES: usize = 16_000_000;
 pub const FACES: usize = 2_000_000;
@@ -26,11 +37,11 @@ mod policy {
             2 => (mesh * 15_625 / 256).min(super::FACES),
             3 => ram / 256 * 62_500,
             4 => super::ARCHIVE_MIB as usize,
-            5 => 2048,
-            6 => (ram / 32).min(1024),
-            7 => (ram / 64).min(512),
-            8 => (ram / 512).min(64),
-            9 => (ram / 16).min(2048),
+            5 => (ram / 256 * 3).min(384),
+            6 => super::material_layers(ram),
+            7 => (ram / 64).min(super::IMAGE_LAYERS),
+            8 => (ram / 512).min(super::LIGHTS),
+            9 => (ram / 16).min(super::BONES),
             10 => ram * 2,
             11 => ram / 256 * 31_250,
             _ => 0,

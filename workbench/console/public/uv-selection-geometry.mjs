@@ -38,7 +38,7 @@ export function capacityFor(memoryMiB,heap=heapMiB){
   const previous=kernel.workbench_limit(0,heap);
   kernel.configure_capacity(memoryMiB);
   try{
-    const keys=['memoryMiB','modelBytes','faces','triangles','archiveMiB','assetMiB',
+    const keys=['memoryMiB','modelBytes','faces','triangles','archiveMiB','nodes',
       'materialLayers','imageLayers','lights','bones','keys','weights'];
     return Object.freeze(Object.fromEntries(keys.map((k,i)=>[k,kernel.workbench_limit(i,heap)])));
   }finally{kernel.configure_capacity(previous);}

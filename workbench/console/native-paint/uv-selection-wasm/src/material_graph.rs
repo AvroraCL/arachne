@@ -43,7 +43,7 @@ pub(super) fn valid_brush_image(asset: &Value) -> bool {
     .valid_brush()
 }
 
-const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
+const GRAPH: &str = "节点材质格式无效（最多 384 个节点）";
 const NODE: &str = "节点编号或参数无效";
 const LINK: &str = "节点连线无效";
 const SOCKET: &str = "节点插口类型不匹配或输入重复";
@@ -292,7 +292,7 @@ impl Request {
                 Ok(Value::Null)
             };
         }
-        if graph["links"].as_array().ok_or(GRAPH)?.len() > 128 {
+        if graph["links"].as_array().ok_or(GRAPH)?.len() > 1024 {
             return Err(GRAPH.into());
         }
         self.compile_links(&self.prepare_nodes(graph)?, &links(graph)?)
@@ -315,7 +315,7 @@ impl Request {
         let raw_nodes = graph["nodes"].as_array().ok_or(GRAPH)?;
         if graph["version"].as_f64() != Some(1.0)
             || graph["material"] != self.domain.as_str()
-            || !(2..=48).contains(&raw_nodes.len())
+            || !(2..=384).contains(&raw_nodes.len())
         {
             return Err(GRAPH.into());
         }
@@ -343,7 +343,7 @@ impl Request {
     }
 
     fn compile_links(&self, graph: &GraphNodes<'_>, links: &[Link<'_>]) -> Result<Value, String> {
-        if links.len() > 128 {
+        if links.len() > 1024 {
             return Err(GRAPH.into());
         }
         let nodes = &graph.nodes;

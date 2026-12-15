@@ -73,7 +73,7 @@ function imageInsertion(project){
 }
 function canInsertImage(project){
   const image=currentDocument(project);
-  if(!image||image.layers.length>=64)return false;
+  if(!image||image.layers.length>=imageLayerLimit)return false;
   const {parentId}=imageInsertion(project),parent=image.layers.find(item=>item.id===parentId);
   return !parent||!layerLockOwner(image.layers,parent);
 }

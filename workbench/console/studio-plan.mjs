@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 // The Rust CLI translates the recipe. The workbench validates against the actual
 // revision and scene, before opening the single undoable layer transaction.
 import {applyStudio,studioBounds} from './paint.mjs';
@@ -31,7 +32,7 @@ export async function studioPlan(doc,{revision,operations,preview,render}){
       const slot=op.op==='fittedText'?op.slot:op.name;
       const count=(counts.get(slot)??0)+1;
       counts.set(slot,count);
-      if(counts.size>128||count>128||layers.length>=512)throw Error('最多 128 个材质槽，每槽 128 层，合计 512 层');
+      if(counts.size>128||layers.length>=512)throw Error('最多 128 个材质槽，合计 512 层');
       if(Object.hasOwn(op,'replace')){
         const selector=op.replace;
         const key=Object.keys(selector??{})[0];
@@ -68,7 +69,7 @@ export async function studioPlan(doc,{revision,operations,preview,render}){
     const stack=slot===doc.source.material?doc.paint:doc.paint.textureSets?.[slot];
     const current=stack?.layers?.length??0;
     const added=count-(replaced.get(slot)??0);
-    if(current+added>128)throw Error('材质槽 '+slot+' 已有 '+current+' 层，再添加 '+added+' 层会超过 128 层上限');
+    if(added>0&&current+added>capacity.materialLayers)throw Error('材质槽 '+slot+' 已有 '+current+' 层，再添加 '+added+' 层会超过本机 '+capacity.materialLayers+' 层预算');
   }
   let settings;
   if(render!=null){

@@ -65,7 +65,7 @@ pub struct Draw {
     /// 指定交付贴图边长，将每项 region 向内对齐到完整像素，避免缩图串色（例如 2048）
     #[arg(long, value_parser=clap::value_parser!(u32).range(1..=4096))]
     region_grid: Option<u32>,
-    /// JSON 图形数组，单槽总计最多 128 层（包括已有图层）
+    /// JSON 图形数组，每批最多 128 个图形，单槽余量见 material slots
     #[arg(long)]
     from: Option<PathBuf>,
     #[arg(long)]
@@ -340,7 +340,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, args: Draw) -> Result<V
     if map.as_ref().is_some_and(|m| m.material != slot) {
         return Err(Error::new("usage", "区域文件与目标材质槽不一致").into());
     }
-    if !(1..=arachne_paint::LAYER_LIMIT).contains(&entries.len()) || slot.trim().is_empty() {
+    if !(1..=128).contains(&entries.len()) || slot.trim().is_empty() {
         return Err(Error::new("usage", "请提供材质槽和 1–128 个图形").into());
     }
     let check = match (&args.baseline, &map) {
@@ -415,7 +415,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, args: Draw) -> Result<V
             boxes.push((rect, details, false));
         }
     }
-    if operations.len() > arachne_paint::LAYER_LIMIT {
+    if operations.len() > 128 {
         return Err(Error::new("usage", "含镜像在内每批最多 128 个图形").into());
     }
     drop(ruler);

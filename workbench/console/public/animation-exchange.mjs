@@ -1,3 +1,4 @@
+import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
 import {prepareRig,addGltfMeshes} from './animation-rig-data.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
@@ -331,7 +332,7 @@ export async function readMotion(files,s){
   if(!groups.size)throw Error('没有同名且未锁定的物体或骨骼，请检查目标名称');
   const tracks=clip.tracks.filter(o=>!groups.has(o.kind+'/'+o.target));
   const frames=Math.round(anim.duration*clip.fps),end=Math.max(clip.end,frame+frames);
-  if(!Number.isFinite(frames)||frames<0||end>100000||tracks.reduce((n,t)=>n+t.keys.length,0)+(frames+1)*groups.size>8192)
+  if(!Number.isFinite(frames)||frames<0||end>100000||tracks.reduce((n,t)=>n+t.keys.length,0)+(frames+1)*groups.size>capacity.keys)
     throw Error('导入后将超出工程关键帧限制，请缩短动作或降低帧率');
   for(const {kind,target,curves:c} of groups.values()){
     const keys=[];

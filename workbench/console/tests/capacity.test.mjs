@@ -32,3 +32,36 @@ test('第 101 步仍保留可编辑操作栈',async()=>{
   assert.deepEqual(steps[0].position,[1,0,0]);
   assert.deepEqual(steps.at(-1).position,[101,0,0]);
 });
+
+import {checkProjectGrowth} from '../public/project-capacity.mjs';
+import {applyProjectRender} from '../public/paint-delivery-options.mjs';
+import {checkRenderLighting,presetRenderLights,renderLightingDefaults} from '../public/render-lighting.mjs';
+import {compileMaterialGraph,defaultMaterialGraph} from '../public/material-graph.mjs';
+
+test('容量限制只阻止继续增加，较小设备仍可读取、修改和精简原工程',()=>{
+  const low=capacityFor(4096),high=capacityFor(24576);
+  const paint={layers:Array(129),imageDocuments:{pic:{layers:Array(65)}}};
+  assert.doesNotThrow(()=>checkProjectGrowth({},paint,high));
+  assert.throws(()=>checkProjectGrowth({},paint,low),/材质图层/);
+  assert.throws(()=>checkProjectGrowth({layers:paint.layers},paint,low),/图像图层/);
+  assert.doesNotThrow(()=>checkProjectGrowth(paint,{...paint,layers:Array(128)},low));
+  assert.throws(()=>checkProjectGrowth(paint,{...paint,layers:Array(130)},low),/130/);
+});
+
+test('能读回超过旧上限的灯光、材质节点、骨骼与关键帧',()=>{
+  const graph=defaultMaterialGraph();
+  for(let i=0;i<50;i++)graph.nodes.push({...graph.nodes[0],id:'extra'+i});
+  assert.ok(compileMaterialGraph(graph));
+  const [key]=presetRenderLights('studio');
+  const lights=Array.from({length:9},(_,i)=>({...key,id:'light'+i}));
+  assert.equal(checkRenderLighting({...renderLightingDefaults,preset:'custom',lights}).lights.length,9);
+  const bones=Array.from({length:257},(_,i)=>({id:'B'+i,name:'Arm'+i,object:'obj'+i,head:[0,0,0],tail:[1,0,0],weight:1}));
+  const keys=Array.from({length:8193},(_,i)=>({frame:i+1,values:[0,0,0,0,0,0],interpolation:'linear'}));
+  const paint={};
+  applyProjectRender(paint,{op:'animation',clip:{bones,start:1,end:8200,fps:24,tracks:[{kind:'bone',target:'B0',keys}]}});
+  const saved=JSON.parse(JSON.stringify(paint));
+  assert.equal(saved.animation.bones.length,257);
+  assert.equal(saved.animation.tracks[0].keys.length,8193);
+  assert.throws(()=>checkProjectGrowth({},saved,capacityFor(4096)),/骨骼/);
+  assert.doesNotThrow(()=>checkProjectGrowth({},saved,capacityFor(16384)));
+});

@@ -160,7 +160,7 @@ fn bounded(v: &V) -> bool {
 }
 impl Clip {
     pub(super) fn validate_motion(&mut self) -> Result<(), String> {
-        if self.bones.len() > 256
+        if self.bones.len() > crate::capacity::BONES
             || self.shapes.len() > 256
             || self.strips.len() > 256
             || self.actions.len() > 256
@@ -171,7 +171,7 @@ impl Clip {
                 .map(|s| s.action.keys.len())
                 .chain(self.actions.iter().map(|a| a.track.keys.len()))
                 .sum::<usize>()
-                > 16384
+                > crate::capacity::KEYS * 2
             || self
                 .bones
                 .iter()
@@ -180,7 +180,7 @@ impl Clip {
                 })
                 .sum::<usize>()
                 + self.shapes.iter().map(|s| s.deltas.len()).sum::<usize>()
-                > 500000
+                > crate::capacity::WEIGHTS
         {
             return Err("动画扩展数据过大".into());
         }

@@ -9,7 +9,7 @@ Y 向上，尺寸为完整边长，单位米，可用 cyclorama 无缝背景、k
 {"slot":"Default","layers":[{"fill":{"name":"底漆","color":"#205453","metallic":0.1,"roughness":0.45}},{"name":"色带","rect":[0.36,0.54,0.63,0.57],"color":"#D8A848"},{"text":"S-09","fit":[0.39,0.61,0.58,0.77],"font":"plexMono","color":"#EAE6DC"}],"camera":{"eye":[0.42,0.34,0.62],"target":[0,0.08,0],"fov":30},"lighting":"studio","shading":[{"objects":[0],"mode":"auto","angle":30}],"appearance":{"viewTransform":"AgX","exposure":0},"render":{"width":1200,"height":900,"samples":64,"oidn":true}}
 arachne studio run --project ID --from plan.json --preview --json
 arachne studio run --project ID --from plan.json --if-revision N --output product.png --json
-N 为预览返回的 revision。一次提交可撤销。多材质时改用 slots 数组，各项含 slot、可选 regions 字典和 layers。每槽含已有层最多 128 层，一次新增最多 512 层，另有 128 项场景设置。fill 支持 edgeWidth。
+N 为预览返回的 revision。一次提交可撤销。多材质时改用 slots 数组，各项含 slot、可选 regions 字典和 layers。每槽余量由本机内存决定，见 material slots 的 remainingLayers，一次新增最多 512 层，另有 128 项场景设置。fill 支持 edgeWidth。
 返工仅传改动层的完整参数，层内加 "replace":{"name":"槽内唯一层名"} 或 "replace":{"id":"图层ID"} 保持 ID 和顺序。默认追加。studio schema draw 含阵列、刻度、网格、波形实例。
 studio inspect 的 bounds 含主体与场景尺寸、灯光基准。layout 的 panels.world 与相机同轴。旋钮正面选 world.normal 指向镜头的圆盘，传 clock 到 ticks.clock。view --focus 物体原名 可局部预览。
 左上原点，UV 0..1，rect 和 fit 为左上右下。文字显式 align 按框对齐，省略时居中。layout --project ID --islands --json 可查 UV。用 --regions islands.json 引用命名 region。

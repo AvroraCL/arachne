@@ -1,3 +1,4 @@
+import {capacity} from './uv-selection-geometry.mjs';
 import {Vector3} from 'three';
 import {weightNeighbors} from './uv-selection-geometry.mjs';
 
@@ -64,7 +65,7 @@ export function manageWeights(bones,object,meshes,{action,threshold=.01,limit=4,
     }
     const sum=values.reduce((s,o)=>s+o.w,0);
     for(const {r,w} of values){
-      if(++total>500000)throw Error('权重数量超出工程限制');
+      if(++total>capacity.weights)throw Error('权重数量超出工程限制');
       r.weights[i]=Math.min(1,w/sum*budget);
     }
   }

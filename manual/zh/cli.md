@@ -268,7 +268,7 @@ PNG 是合成结果。`arachne project save --project PROJECT_ID --output canvas
 
 草稿状态下可继续使用 `studio run`。直接写入正式工程的 `material set` 需要先保存。
 
-多个材质一起改时，用 `slots` 数组，每项填写唯一槽名 `slot`、图层 `layers` 和可选区域表 `regions`。区域名只在本槽有效。`fill.edgeWidth` 控制边缘磨损。单槽旧清单仍可用。每槽含原有图层最多 128 层，整批最多新增 512 层，另可提交 128 项场景设置。预检不写入也不出图。用 `--brief` 看各槽操作数量和替换总数，用 `--json` 查新增和替换图层的 ID。
+多个材质一起改时，用 `slots` 数组，每项填写唯一槽名 `slot`、图层 `layers` 和可选区域表 `regions`。区域名只在本槽有效。`fill.edgeWidth` 控制边缘磨损。单槽旧清单仍可用。每槽上限由本机内存决定，整批最多新增 512 层，另可提交 128 项场景设置。预检不写入也不出图。用 `--brief` 看各槽操作数量和替换总数，用 `--json` 查新增和替换图层的 ID。
 
 {{studioPreview}}
 
@@ -301,4 +301,4 @@ PNG 是合成结果。`arachne project save --project PROJECT_ID --output canvas
 - 旧工程若缺图，先备份，再对副槽的源材质贴图层执行 `material layer --slot Latch --layer-id ID --restore-maps`。命令从原始 GLB 补回缺失的法线、环境遮蔽和自发光贴图，跳过已配置的通道，可撤销。
 - 用 `material preview --all-slots --channel all --size original --output maps` 导出已建纹理集。每槽按首个带贴图的填充层取尺寸，优先用底色，最长边 4096。找不到尺寸时按 512×512 导出，回执标记 `sizeFallback`。也可指定 `1024`、`2048` 或 `2048x1024`。
 
-开发版每个材质槽最多 128 层。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。
+开发版每个材质槽按内存支持 128 至 1,024 层。用 `material slots` 查看剩余层数 `remainingLayers`。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。

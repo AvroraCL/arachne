@@ -200,8 +200,8 @@ impl Clip {
         if !(1..=120).contains(&clip.fps)
             || clip.start > clip.end
             || clip.end > 100000
-            || clip.tracks.len() > 256
-            || clip.tracks.iter().map(|t| t.keys.len()).sum::<usize>() > 8192
+            || clip.tracks.len() > crate::capacity::BONES
+            || clip.tracks.iter().map(|t| t.keys.len()).sum::<usize>() > crate::capacity::KEYS
         {
             return Err("动画帧范围、帧率或轨道数量超限".into());
         }

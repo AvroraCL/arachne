@@ -326,7 +326,7 @@ impl PaintSession {
             &doc["paint"]["textureSets"][slot]
         };
         let count = stack["layers"].as_array().map_or(0, Vec::len);
-        let available = arachne_paint::LAYER_LIMIT.saturating_sub(count);
+        let available = arachne_paint::material_layer_budget().saturating_sub(count);
         if needed > available {
             return Err(super::Error::new("usage", format!(
                 "槽 {slot} 已有 {count} 层，还可添加 {available} 层，本批需要 {needed} 层"

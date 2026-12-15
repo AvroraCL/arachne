@@ -84,7 +84,9 @@ export async function verifyStudio(cli,dir){
   const snapshot=()=>cli('studio','inspect',...target);
   const before=snapshot();
   assert.equal(before.objects.length,4);
-  assert.throws(()=>cli('studio',...run,...target,'--preview'),/128/);
+  const budget=cli('studio','schema','plan').limits.layersPerSlotIncludingExisting;
+  if(budget>=130)assert.equal(cli('studio',...run,...target,'--preview').revision,result.revision);
+  else assert.throws(()=>cli('studio',...run,...target,'--preview'),/预算/);
   await write({slots:multi.slots.map(g=>({...g,layers:g.layers.slice(-1)}))});
   assert.equal(cli('studio',...run,...target,'--preview').revision,result.revision);
   assert.deepEqual(snapshot(),before);

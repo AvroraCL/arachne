@@ -125,6 +125,23 @@ fn normalize(field: &str, value: Value, catalog: &Catalog) -> Result<Value> {
     }
 }
 
+// Only count deformation records when editing the clip. Opening an existing
+// clip or sampling it never depends on available memory at that moment.
+fn deformation_count(clip: &Value) -> usize {
+    let rows = |v: &Value| v.as_object().map_or(0, Map::len);
+    let mut count = 0;
+    for bone in clip["bones"].as_array().into_iter().flatten() {
+        count += rows(&bone["weights"]);
+        for skin in bone["bindings"].as_object().into_iter().flat_map(|m| m.values()) {
+            count += rows(&skin["weights"]);
+        }
+    }
+    for shape in clip["shapes"].as_array().into_iter().flatten() {
+        count += rows(&shape["deltas"]);
+    }
+    count
+}
+
 fn edit(
     state: Object,
     mut command: Object,
@@ -162,7 +179,15 @@ fn edit(
         }
         return Ok(json!({(field): null}));
     }
-    Ok(json!({(field): normalize(field, value.unwrap_or_default(), catalog)?}))
+    let value = value.unwrap_or_default();
+    if field == "animation" {
+        let n = deformation_count(&value);
+        let limit = crate::capacity::workbench_limit(11, 0);
+        if n > limit && n > deformation_count(state.get(field).unwrap_or(&Value::Null)) {
+            return Err(format!("骨骼权重和形态位移合计 {n} 条，超过本机预算 {limit}"));
+        }
+    }
+    Ok(json!({(field): normalize(field, value, catalog)?}))
 }
 
 #[derive(Deserialize)]

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-const LIMIT: usize = 8;
+const LIMIT: usize = crate::capacity::LIGHTS;
 const POSITION: [f64; 2] = [-12.0, 12.0];
 const INTENSITY: [f64; 2] = [0.0, 20.0];
 const SIZE: [f64; 2] = [0.03, 8.0];
@@ -79,10 +79,10 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
         "spotBlend",
     ];
     let Value::Array(values) = value else {
-        return Err("最多可添加 8 盏区域灯");
+        return Err("灯光列表无效或超过 64 盏");
     };
     if values.len() > LIMIT {
-        return Err("最多可添加 8 盏区域灯");
+        return Err("灯光列表无效或超过 64 盏");
     }
     let mut ids = HashSet::new();
     values
@@ -355,7 +355,7 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
         match serde_json::from_slice(bytes).map_err(|_| "渲染布光设置无效")? {
             Request::Limits => json!({
                 "lighting": {"lightStrength": GAIN, "environmentStrength": GAIN, "rotation": ROTATION},
-                "count": LIMIT,
+                "count": crate::capacity::workbench_limit(8, 0),
                 "light": {
                     "position": POSITION,
                     "intensity": INTENSITY,
