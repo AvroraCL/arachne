@@ -132,3 +132,6 @@ The War Thunder exporter adapts chromove-wt-plan, chromove-wt-archive and
 their tests. chromove_dds.rs ports the uncompressed BGRA, material channel
 packing and mip filters from chromove-dds and chromove-wt-maps. The original
 JavaScript encoder is retained as a test reference.
+
+The optional candidate review tool adapts HAREKAZE-467's five criteria,
+randomized A/B ballot and review history from chromove-art-direction.mjs.

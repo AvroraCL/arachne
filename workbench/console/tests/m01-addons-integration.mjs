@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 // Run after building the native and WASM kernels. Always edit an isolated copy.
 import assert from 'node:assert/strict';
 import {spawn,execFile} from 'node:child_process';
@@ -64,6 +65,7 @@ try{
     assert.ok(receipt.data.materials.includes('Porcelain'));
   }
   await enable('wt-skin');
+  await enable('art-ballot');
   await page.reload();
   await page.locator('[data-area-mode=material]:enabled').click();
   await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
@@ -101,6 +103,31 @@ try{
   await wt.getByLabel('关闭').click();
   assert.equal((await read()).revision,before.revision);
   console.log('PASS M-01 DDS, BLK and material channels',size);
+  await tool('AI 候选盲选');
+  const ab=addon('art-ballot');
+  for(const [suffix,background] of [['一','#c45321'],['二','#4074b0']]){
+    const buffer=await sharp({create:{width:240,height:180,channels:4,background}}).png().toBuffer();
+    await ab.getByLabel('候选图'+suffix).setInputFiles({name:'test'+suffix+'.png',mimeType:'image/png',buffer});
+  }
+  await ab.getByText('开始盲选').click();
+  await ab.getByLabel('选择 B').check();
+  assert.ok(!(await ab.textContent()).includes('test一.png'));
+  await ab.getByText('记录并揭晓').click();
+  await ab.getByText(/逐项评分/).waitFor();
+  const scores=ab.locator('select');
+  assert.equal(await scores.count(),10);
+  for(let i=0;i<10;i++)await scores.nth(i).selectOption(i<5?'3':'4');
+  await snap('blind');
+  await ab.getByText('记录并揭晓').click();
+  const result=await page.evaluate(key=>JSON.parse(localStorage.getItem(key))[0],'arachne.art-ballots.'+project);
+  assert.equal(result.selected,'B');
+  assert.equal((await read()).revision,before.revision);
+  await ab.getByText('将 B 添加为贴花').click();
+  await ab.waitFor({state:'detached'});
+  const after=await read();
+  assert.equal(after.paint.layers.length,before.paint.layers.length+1);
+  assert.equal(after.paint.assets[after.paint.layers.at(-1).image].name,result.options[1].source);
+  console.log('PASS blind comparison and selection',result.options[1].source);
   assert.deepEqual(errors,[]);
 }finally{
   await browser?.close();server.stdin.end();await stopped;

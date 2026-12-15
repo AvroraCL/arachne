@@ -30,6 +30,7 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
   const actions=[['transform','自由变换贴花','scale','Ctrl+T'],['master','替换高清原稿','image'],
     ['pen','跨缝钢笔','penPath'],['inspect','检查贴图','search']];
   const addons=[
+    ['art-ballot','AI 候选盲选','image',()=>import('./chromove-ballot.mjs')],
     ['wt-skin','战雷涂装导出','download',()=>import('./chromove-skin.mjs')],
   ];
   function items(){

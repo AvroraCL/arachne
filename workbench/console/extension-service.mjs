@@ -16,6 +16,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
   async function host(command,context){
     if(command==='agent.status')return agent.status(context.doc.id);
     if(command==='wt-skin.inspect')return surfaceAssets(context.doc);
+    if(command==='art-ballot.inspect')return surfaceAssets(context.doc);
     if(command==='video.inspect')return context.doc.composition??null;
     throw Error('未注册的宿主命令');
   }

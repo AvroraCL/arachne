@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "art-ballot",
+  "name": "AI 候选盲选",
+  "version": "1.0.0",
+  "description": "在材质的表面工具中对比两张本地或工程候选图。评分记录只存本机，确认后可新增贴花。 原作者 HAREKAZE-467 / Chromove。",
+  "permissions": [
+    "material.read",
+    "material.write"
+  ],
+  "commands": [
+    {
+      "id": "inspect",
+      "kind": "host",
+      "label": "查看可用工程素材"
+    }
+  ]
+}

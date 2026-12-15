@@ -1,0 +1,7 @@
+.surface-addon[data-addon=art-ballot] label[hidden]{display:none}
+.surface-addon.ballot{width:min(920px,94vw)}
+.surface-addon.ballot fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.surface-addon.ballot section{min-width:0}
+.surface-addon.ballot section>img{display:block;width:100%;height:min(38vh,360px);object-fit:contain;background:#181818}
+.surface-addon.ballot section>img+img{width:90px;height:56px;margin:8px auto}
+.surface-addon.ballot section:has(:checked[type=radio])>label:first-child{color:#92bfff}

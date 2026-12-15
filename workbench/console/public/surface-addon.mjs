@@ -57,6 +57,11 @@ export function panel({id,label,project,signal:parent}){
   box.oncancel=e=>{e.preventDefault();dispose();};box.onclose=dispose;
   parent.addEventListener('abort',dispose,{once:true,signal});
   window.addEventListener('arachne-extensions',()=>{if(!activeExtension(id))dispose();},{signal});
+  function style(url){
+    const link=element(document.head,'link');
+    link.rel='stylesheet';link.href=url;
+    signal.addEventListener('abort',()=>link.remove(),{once:true});
+  }
   box.showModal();
-  return {box,body,actions,content,status,signal,dispose,doc,slot,current,verify,run,action};
+  return {style,box,body,actions,content,status,signal,dispose,doc,slot,current,verify,run,action};
 }
