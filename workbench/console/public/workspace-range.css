@@ -4,7 +4,8 @@ span.workspace-range-field{
   position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
   flex:1 1 0%;width:100%;min-width:0;height:var(--paint-control-height,26px);min-height:var(--paint-control-height,26px);overflow:hidden;
   border:1px solid transparent;border-radius:var(--chrome-radius,4px);color:var(--chrome-text,#dedede);
-  background:linear-gradient(to right,var(--range-ink) 0 var(--range-fill),var(--range-track) var(--range-fill) 100%);
+  /* Cover the transparent border once so the fill cannot wrap to the opposite edge. */
+  background:linear-gradient(to right,var(--range-ink) 0 var(--range-fill),var(--range-track) var(--range-fill) 100%) border-box no-repeat;
   vertical-align:middle;cursor:ew-resize;
 }
 span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#656565;--range-track:var(--chrome-hover,#454545);border-color:transparent;color:#f2f2f2}

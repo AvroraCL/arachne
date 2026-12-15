@@ -107,10 +107,29 @@ async function verify(){
       const field=el.closest('.workspace-range-field'),css=getComputedStyle(field);
       const label=getComputedStyle(field.querySelector('.workspace-range-value'));
       return [css.getPropertyValue('--range-track'),css.getPropertyValue('--range-ink'),
-        css.borderColor,css.borderRadius,css.boxShadow,label.textAlign,label.fontSize];
+        css.borderColor,css.borderRadius,css.boxShadow,label.textAlign,label.fontSize,
+        css.backgroundOrigin,css.backgroundRepeat];
     });
     await page.mouse.move(0,0);
-    const style=await sliderStyle(page.locator('.shader-params .workspace-number-input:visible').first());
+    const shaderNumber=page.locator('.shader-params .workspace-number-input:visible').first();
+    const style=await sliderStyle(shaderNumber);
+    assert.deepEqual(style.slice(-2),['border-box','no-repeat'],'slider fill must not wrap into the opposite border');
+    if(process.argv.includes('--slider-smoke')){
+      const bar=shaderNumber.locator('..');
+      // Exercise the actual gradient at a fractional value without committing a shader edit.
+      await bar.evaluate(el=>el.style.setProperty('--range-fill','35%'));
+      const pixels=await page.evaluate(async bytes=>{
+        const bmp=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}));
+        const canvas=new OffscreenCanvas(bmp.width,bmp.height),ctx=canvas.getContext('2d');
+        ctx.drawImage(bmp,0,0);
+        const row=ctx.getImageData(0,Math.floor(bmp.height/2),bmp.width,1).data;
+        // Fractional bounding boxes can include one pixel outside the bar.
+        const red=x=>row[4*x],fill=red(6);
+        return {fill,track:red(bmp.width-5),edge:[1,2,3].map(n=>red(bmp.width-n))};
+      },Array.from(await bar.screenshot()));
+      assert.notEqual(pixels.fill,pixels.track);
+      assert.ok(!pixels.edge.includes(pixels.fill),'no repeated fill along the track edge');
+    }
     await show('material');
     const opacity=page.locator('#layers .layer-inline-opacity input[type=range]').first();
     await opacity.waitFor();
@@ -134,6 +153,11 @@ async function verify(){
     await editor.fill('x + (2*3) - 6');await editor.press('Enter');
     await editor.waitFor({state:'hidden'});
     assert.equal(await opacity.inputValue(),original);
+    if(process.argv.includes('--slider-smoke')){
+      assert.deepEqual(errors,[]);
+      console.log('PASS numeric and range slider edges, expression editing and cancellation');
+      return;
+    }
     await page.keyboard.press('F3');
     const query=page.locator('#command-search');
     for(const name of ['切换到动画','新建填充层']){
