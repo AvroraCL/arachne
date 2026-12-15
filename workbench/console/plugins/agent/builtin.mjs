@@ -11,7 +11,7 @@ const only=(value,keys)=>Object.fromEntries(keys.filter(k=>value[k]!==undefined)
 const definitions=[
   spec('plugin_find','检索已安装插件及可执行命令。操作符索引可按英文关键词检索。available 用于查询候选，不会下载。',
     {query:text,available:{type:'boolean'}}),
-  spec('plugin_info','usage 查询插件或命令，operator 限定单个操作符。context 查当前材质槽。source 读取入口片段。news 查看新安装通知，ack 确认已处理批次。',
+  spec('plugin_info','usage 查询插件或命令，operator 限定单个操作符。context 查当前模型尺寸、轮廓和材质槽。source 读取入口片段。news 查看新安装通知，ack 确认已处理批次。',
     {action:select(['usage','context','source','news','ack']),id:text,operator:text,batch_id:text},['action']),
   spec('plugin_execute','在当前工程和确认修订下预检、执行并核验一个插件任务。输入遵循 usage 中的定义。重试同一操作复用 key。AEP 修改仅作预览。',
     {command:text,input:{type:'object'},key:text,expected:{type:'object'}},['command','input','key']),

@@ -1,11 +1,42 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from compact import execute, find
-from plugin_mcp import tools_for
+from plugin_mcp import info, tools_for
 
 
 class Discovery(unittest.IsolatedAsyncioTestCase):
+    async def test_one_project_has_current_geometry_without_forcing_a_selection(self):
+        cfg = SimpleNamespace(profile="compact")
+        p = dict(id="id1", revision=3, name="Portrait", sensitive="/unneeded")
+        state = {"context": {"project": "id1", "if_revision": 3, "slots": [],
+                             "geometry": {"read_back": True, "triangles": 16}}}
+        for n in [0, 1, 2]:
+            mock = AsyncMock(side_effect=[{"projects": [p]*n, "dataDir": "/private"}, state])
+            with patch("plugin_mcp.invoke", mock):
+                result = await info(cfg, {"action": "projects"})
+            self.assertNotIn("/private", str(result))
+            self.assertNotIn("/unneeded", str(result))
+            self.assertEqual(mock.await_count, 2 if n == 1 else 1)
+            self.assertEqual(result.get("context"), state["context"] if n == 1 else None)
+        with patch("plugin_mcp.invoke", AsyncMock(side_effect=[
+                {"projects": [{**p, "revision": 7}]}, state])):
+            self.assertNotIn("context", await info(cfg, {"action": "projects"}))
+
+    async def test_compact_list_keeps_status_and_notices_without_repeating_manifests(self):
+        cfg = SimpleNamespace(profile="compact")
+        payload = {"passed": True, "hint": "first", "plugin_updates": {"batch_id": "batch"},
+                   "plugins": [{"kind": "aep", "id": "aep.sample", "enabled": True, "manifest": {"unused": True},
+                                "commands": [{"id": "aep.sample.list", "description": "long"}]}]}
+        with patch("plugin_mcp.invoke", AsyncMock(return_value=payload)):
+            result = await info(cfg, {"action": "list"})
+        self.assertEqual(result["plugin_updates"]["batch_id"], "batch")
+        self.assertEqual(result["hint"], "first")
+        self.assertEqual(result["plugins"][0]["commands"], ["aep.sample.list"])
+        self.assertNotIn("manifest", result["plugins"][0])
+        self.assertTrue(result["plugins"][0]["enabled"])
+
     async def test_fast_profile_keeps_cli_commands_and_splits_search_from_execution(self):
         config = SimpleNamespace(profile="compact", manage=False, allow_apply=False, output_dir=Path.cwd())
         tools = tools_for(config)

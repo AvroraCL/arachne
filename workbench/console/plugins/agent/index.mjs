@@ -65,7 +65,7 @@ export function createAgent(options){
       case 'schema':value={actions:fields,receipt:receiptSchema};break;
       case 'list':value={...await plugins.list(req),catalog_id:index.get().catalog_id,capabilities_path:index.file};break;
       case 'capabilities':value={...index.get(),capabilities_path:index.file};break;
-      case 'context':value={context:plugins.context(req.project)};break;
+      case 'context':value={context:await plugins.context(req.project)};break;
       case 'describe':
         check((req.operators===undefined||typeof req.operators==='boolean')&&
           (req.operator===undefined||typeof req.operator==='string'&&!req.operators),'请选择一种操作符查询方式');

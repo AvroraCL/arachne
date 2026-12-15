@@ -106,7 +106,7 @@ async function run(api) {
 |---|---|---|
 | 有哪些已安装或候选插件 | `plugin list`、`plugin list --available --query LoopTools` | `id`、`enabled`、`executable`、`ui_only`、`requires_download` |
 | 读取机器接口 | `plugin schema`、`plugin capabilities` | `protocol`、`catalog_id`、`commands`、`input_schema` |
-| 传哪些参数 | `plugin describe <ID 或命令>`、`plugin context --project <工程 ID>` | 命令定义、工程修订和材质槽 |
+| 传哪些参数 | `plugin describe <ID 或命令>`、`plugin context --project <工程 ID>` | 命令定义、工程修订、材质槽与静态网格摘要 |
 | 核对入口源码 | `plugin source <ID> --if-hash <摘要> --offset 0 --limit 4096` | `source`、`file`、`next_offset`，UTF-8 字节分页 |
 | 预检和执行 | `plugin plan <命令> --input input.json`、`plugin run --plan <计划> --key <执行键> --wait` | `plan_id`、`expires_at`、`job_id`、`terminal` |
 | 超时、断线或重复调用 | `job list`、`job status --key <执行键>`、`job cancel --key <执行键>` | `status`、`progress`、`replayed`、`error` |
@@ -116,6 +116,12 @@ async function run(api) {
 执行键应标识一次业务请求。计划有效期 15 分钟，绑定插件、输入和必要的修订。在实际执行前重新检查。相同键配同一签名返回原回执，输入不同则返回 `key_conflict`。`--wait --timeout 60` 只限制前台等待时间，超时后应先查任务。服务重启时重检发布中的结果，其他中断任务可见 `interrupted`，不会自动重放写入。
 
 `passed` 表示当前这次调用的结果。判断交付成功还要看 `terminal`、`status` 与 `verified`。没有文件的命令可返回 `verified: null`。对有既定基准的交付，向 `plugin plan` 提供 `--expected hashes.json`，内容是相对文件名到 SHA-256 的映射。`verification_failed` 需要查看差异，即使已有输出文件。默认校验只证明文件与回执一致，模型尺寸、材质效果或业务含义需要独立检查。
+
+## 模型上下文
+
+`plugin context` 通过工作台当前修订的模型快照返回 `geometry`。模型只在本机读入，不会将文件路径、顶点数组或完整 GLB 发给模型服务。`read_back: true` 时可查询世界空间包围盒、位置数量、三角面、边界与非流形边数。边统计按同一网格中的世界空间坐标合并，坐标保留六位小数。闭合且两端具有相同单一边界的轴对齐挤出体，还会提供 `profile`，包括厚度、投影平面与轮廓顶点。`corners` 按顶点到轮廓顶点均值中心的半径和内角分组，超过八组时省略。
+
+该摘要只适合可直接读取的静态三角网格。上限为 4 MiB、256 个节点、20,000 条位置记录与 60,000 个索引。多轮廓、蒙皮、动画或超限数据可能只返回部分字段或 `read_back: false`，请保留工程及材质查询结果，并明确说明未验证的内容。只有一个工程时，精简 MCP 的 `plugin_info(action=projects)` 会尝试随列表附上相同修订的摘要。多个工程时按需查询，不会自动挑选。
 
 ## 能力索引和主动通知
 

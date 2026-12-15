@@ -50,6 +50,11 @@ try{
   const project=doc.id,revision=doc.revision;
   assert.ok(project&&Number.isSafeInteger(revision));
   const read=async()=>await (await fetch(base+'/api/projects/'+project)).json();
+  const {context}=cli('plugin','context','--project',project);
+  assert.equal(context.if_revision,revision);
+  assert.equal(context.geometry.read_back,true);
+  assert.ok(context.geometry.triangles>0&&context.geometry.positions>=3);
+  assert.equal((await read()).revision,revision);
   const {available}=cli('plugin','list','--available');
   console.log('Discovered',available.length,'local modules');
   const results=[];

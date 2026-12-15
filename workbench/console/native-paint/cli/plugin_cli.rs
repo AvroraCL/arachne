@@ -64,7 +64,7 @@ pub enum Plugin {
     Schema,
     /// 持久能力列表，含启用状态、安装来源、参数定义和命令回执
     Capabilities,
-    /// 读取 --project 对应的工程修订号与材质槽
+    /// 读取 --project 对应的工程修订号、材质槽和小型静态模型的几何摘要
     Context,
     /// 查看原版 AEP 清单
     Inspect { id: String },

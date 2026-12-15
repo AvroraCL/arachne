@@ -1,6 +1,7 @@
 import {packageLimit} from '../package.mjs';
 import {nativeExtensions} from './blender.mjs';
 import {aepCommands,prepareAep} from './aep.mjs';
+import {modelContext} from './geometry.mjs';
 import {readBlenderLink} from '../blender/link.mjs';
 import {sourcePage} from './news.mjs';
 import {problem,check,keysOnly,object,validHash,hashObject,checkProject,validateProject,projectProperties,
@@ -123,12 +124,19 @@ export function catalog(options){
     checkProject(input,doc);
     return doc;
   }
-  function context(project){
+  async function context(project){
     if(!online)throw problem('service_required','请先启动本机工作台服务',409);
     validateProject({project,if_revision:0});
     const doc=read(project);
     if(!doc||doc.id!==project)throw problem('project_missing','请核对工程 ID',404);
-    return {project,if_revision:doc.revision,slots:slots(doc)};
+    const state={project,if_revision:doc.revision,slots:slots(doc)};
+    if(origin&&(doc.source?.format==='glb'||doc.modeling?.steps?.length)){
+      const signal=AbortSignal.any([options.shutdown,AbortSignal.timeout(8000)]);
+      state.geometry=await modelContext({project,revision:state.if_revision,origin,signal});
+      options.shutdown.throwIfAborted();
+      checkProject(state,read(project));
+    }
+    return state;
   }
   async function prepare(command,input,signal){
     check(object(input),'需要命令输入 JSON 对象');
