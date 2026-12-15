@@ -1,0 +1,11 @@
+{
+  "api":1,"id":"studio","version":"1.0.0","name":"工作台工具示例",
+  "permissions":["model.read","model.write"],
+  "commands":[
+    {"id":"objects","label":"查询物体","kind":"model.list"},
+    {"id":"array","label":"线性阵列","kind":"model.array","parameters":{"node":"number","axis":"string","count":"number","mm":"number"}},
+    {"id":"mirror","label":"镜像","kind":"model.mirror","parameters":{"node":"number","axis":"string","mm":"number"}},
+    {"id":"inset","label":"内插面","kind":"model.inset","parameters":{"node":"number","primitive":"number","triangles":"array","mm":"number"}},
+    {"id":"extrude","label":"挤出面","kind":"model.extrude","parameters":{"node":"number","primitive":"number","triangles":"array","mm":"number"}}
+  ]
+}

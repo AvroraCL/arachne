@@ -201,3 +201,26 @@ test('AEP never treats a truncated range as complete and rejects unsolicited par
   await assert.rejects(dl(async(url,s,h)=>response('z',h.Range?'bytes 2-2/3':'bytes 0-0/1')),/完整响应/);
   assert.equal(await dl(async()=>new Response('replacement')),'replacement');
 });
+
+const studio=JSON.parse(await fs.readFile(path.resolve(root,'../../examples/plugins/studio/manifest.json')));
+const plan=(command,args)=>nativePolicy({manifest:studio,command,args});
+const propose=(permissions,kind,args,extra={})=>nativePolicy({
+  manifest:{...manifest,permissions:['process',...permissions],executable:'plugin',commands:[{id:'demo',kind:'rpc',label:'Demo'}]},
+  command:'demo',args:{},action:{kind,args},...extra
+});
+test('AEP mesh commands constrain both declarative and native proposals',async()=>{
+  const args={node:0,axis:'X',count:3,mm:12};
+  const grants=['model.read','model.write'];
+  const expected=await plan('array',args);
+  assert.deepEqual(expected.action.details.operation,{type:'array',...args});
+  assert.deepEqual(await propose(grants,'model.array',args),expected);
+  await assert.rejects(propose(['model.read'],'model.array',args));
+  await assert.rejects(propose(grants,'model.deleteObjects',{}));
+  await assert.rejects(propose(grants,'model.array',args,{edits:[]}));
+  for(const patch of [{axis:'A'},{node:-1},{count:1.5},{count:129},{mm:0},{index:0}])
+    await assert.rejects(propose(grants,'model.array',{...args,...patch}));
+  const faces={node:0,primitive:0,triangles:[0,1],mm:1};
+  await plan('inset',faces);await plan('extrude',{...faces,mm:-1});
+  await assert.rejects(plan('inset',{...faces,triangles:[1,1]}));
+  await plan('mirror',{node:0,axis:'Y',mm:0});
+});

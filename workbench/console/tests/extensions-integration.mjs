@@ -69,7 +69,7 @@ try{
   const sample=async(id,version='1.0.0')=>{
     const folder=path.resolve('../../examples/plugins',id),file=path.join(tmp.path,id+version+'.arcplugin');
     const m=JSON.parse(await fs.readFile(path.join(folder,'manifest.json')));
-    const pkg=await makePackage({...m,version},folder,[m.panel??m.executable]);
+    const pkg=await makePackage({...m,version},folder,[m.panel??m.executable].filter(Boolean));
     await fs.writeFile(file,pkg);
     assert.equal((await plugin('install',file)).pending,true);
     assert.equal((await plugin('inspect',id)).pending.token,undefined);
@@ -80,12 +80,43 @@ try{
   await assert.rejects(plugin('enable','tint'));
   await ui(first);
   const run=(key,...args)=>plugin('run',key,'--project',project,...args);
-  const before=await read();
   const slot=(await run('tint.layers')).data.slots[0];
   const layers=slot.layers.filter(l=>l.kind==='fill'&&l.channels.color&&!l.mapped.includes('color')).slice(0,2).map(l=>l.id);
   assert.equal(layers.length,2);
   const file=path.join(tmp.path,'args.json');
   await fs.writeFile(file,JSON.stringify({slot:slot.name,layers,color:'#3274b6'}));
+  await ui(await sample('studio'));
+  async function studio(command,args,...flags){
+    const input=path.join(tmp.path,'studio.json');
+    await fs.writeFile(input,JSON.stringify(args));
+    return run('studio.'+command,'--from',input,...flags);
+  }
+  async function verifyEdit(command,args,check){
+    const initial=await read();
+    const preview=await studio(command,args,'--preview');
+    assert.equal(preview.committed,false);
+    assert.ok(preview.changes.length);
+    assert.deepEqual(await read(),initial);
+    await assert.rejects(studio(command,args),/if-revision/);
+    const commit=()=>studio(command,args,'--if-revision',String(preview.revision));
+    const saved=await commit();
+    assert.equal(saved.revision,initial.revision+1);
+    assert.equal(saved.committed,true);
+    await assert.rejects(commit(),/修订/);
+    check(await read(),initial,preview);
+    await cli('project','undo','--project',project);
+    const restored=await read();
+    assert.deepEqual(restored.paint,initial.paint);
+    assert.equal(restored.source.reviewSource,initial.source.reviewSource);
+    console.log('PASS M-01 studio.'+command+' preview, commit, conflict and undo');
+  }
+  const {objects}=(await studio('objects',{})).data;
+  assert.ok(objects.length>1);
+  await verifyEdit('array',{node:objects[0].node,axis:'X',count:2,mm:25},(doc,initial,preview)=>{
+    assert.ok(preview.changes[0].affected.length);
+    assert.notEqual(doc.source.reviewSource,initial.source.reviewSource);
+  });
+  const before=await read();
   const tint=(...args)=>run('tint.apply','--from',file,...args);
   const installed=await plugin('inspect','tint');
   const packageFile=path.join(tmp.path,'.extensions','packages',installed.digest+'.arcplugin');

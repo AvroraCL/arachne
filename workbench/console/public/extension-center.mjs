@@ -120,7 +120,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -259,11 +259,12 @@ async function openCommands(p){
   button(head,'×',()=>d.close());
   d.onclose=()=>{controller.abort();port?.close();d.remove();};
   d.showModal();
+  const writes=def=>!['inspect','model.list'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write'));
   async function run({command,args={},preview=false,revision:rev=revision}){
     if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
     const def=p.manifest.commands.find(c=>c.id===command);
     if(!def)throw Error('未知命令');
-    if(!preview&&def.kind!=='inspect'&&p.manifest.permissions.includes('material.write')&&!confirm('允许「'+p.manifest.name+'」提交图层修改？'))throw Error('已取消');
+    if(!preview&&writes(def)&&!confirm('允许「'+p.manifest.name+'」提交工程修改？'))throw Error('已取消');
     waiting=true;
     try{
       const r=await request({action:'run',command:p.id+'.'+command,project:doc.id,revision:rev,args,preview,packageDigest:p.digest},signal);
@@ -300,7 +301,7 @@ async function openCommands(p){
         output.textContent=JSON.stringify(await run({command:def.id,args,preview}),null,2);
       }catch(e){output.textContent=e.message;}
     }
-    if(p.manifest.permissions.includes('material.write'))button(box,tr('预览','Preview'),()=>submit(true));
+    if(writes(def))button(box,tr('预览','Preview'),()=>submit(true));
     button(box,tr('运行','Run'),()=>submit(false));
   }
 }

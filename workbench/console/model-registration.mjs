@@ -110,15 +110,15 @@ export function copyMaterialUsers(doc,copies=[]){
   }
 }
 
-export async function registerMeshEdit(doc,revision,input,scratch,weldStart,transfer,copies,materialCopies){
-  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true,weldStart,
+export async function registerMeshEdit(doc,revision,input,scratch,weldStart,transfer,copies,materialCopies,beforeCommit){
+  return updateRegistration(doc,revision,input,scratch,{authoredTopology:true,weldStart,beforeCommit,
     editPaint:(next,registered)=>{
       if(transfer)bindUVLayout(next,transfer);
       if(materialCopies?.length)copyMaterialUsers(next,materialCopies);
       retainObjectSettings(next.paint,doc.source.files[doc.source.reviewSource],registered.files[registered.reviewSource],copies);
     }});
 }
-async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false,weldStart}){
+async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false,weldStart,beforeCommit}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
   const snapshot=authoredTopology?structuredClone(doc):doc;
@@ -128,6 +128,7 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   atomic(config,{workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
   const {folder,value:{oldSha,source:registered,modeling:rebound}}=await runGlbRegistration('update-model-registration',config);
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{
+    beforeCommit?.();
     if(authoredTopology){pinSurfaceInputs(next);delete next.modeling;}
     freezeOriginalBinding(next.paint,oldSha);
     editPaint?.(next,registered);

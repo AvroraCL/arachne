@@ -86,7 +86,7 @@ function runMeshJob(job){
   return task;
 }
 
-export async function editProjectMesh(doc,request){
+export async function editProjectMesh(doc,request,beforeCommit){
   if(request.revision!==doc.revision)throw Object.assign(Error('工程修订已变化，请重新选择'),{status:409});
   if(doc.source?.format!=='glb'||doc.source.preservedSurface)throw Error('网格编辑需要原生 GLB 涂装工程');
   const {weldStart}=request;
@@ -115,7 +115,7 @@ export async function editProjectMesh(doc,request){
     if(weldStart!=null&&!result.selection)return {revision:doc.revision,mergedCount:0};
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
     const saved=await registerMeshEdit(doc,doc.revision,output,dir,weldStart,
-      result.transfer&&{...result.transfer,material:request.operation.material},result.copies,result.materialCopies);
+      result.transfer&&{...result.transfer,material:request.operation.material},result.copies,result.materialCopies,beforeCommit);
     return {...saved,meshSelection:result.selection,mergedCount:result.mergedCount,meshStepIndex:result.index};
   }finally{if(dir)await fs.rm(dir,{recursive:true,force:true});}
 }

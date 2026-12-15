@@ -1,3 +1,4 @@
+import {pluginContext,executeAction} from './extension-actions.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -78,7 +79,8 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
   const policy={manifest,official,command:name,args};
   // A stored grant is bound to the original package, including declarative actions.
   const pkg=official?null:await manager.bytes(entry);
-  await nativePolicy(policy,signal);
+  const validated=await nativePolicy(policy,signal);
+  let action=validated.action;
   const def=manifest.commands.find(c=>c.id===name);
   const doc=read(project);
   function current(){
@@ -103,7 +105,8 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
     });
   }else if(def.kind==='rpc'){
     current();
-    const params={args,slots,project,revision:doc.revision,preview};
+    const params={args,slots,project,revision:doc.revision,preview,...await pluginContext(doc,manifest.permissions)};
+    current();
     const result=await rpc(entry,pkg,command,params,signal,async dir=>{
       if(manifest.permissions.includes('texture.read')&&args.tiles){
         const {materializeTiles}=await import('./extension-textures.mjs');
@@ -112,11 +115,21 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
       current();
     });
     ({edits,...data}=result);
+    if(Object.hasOwn(result,'aepAction')){
+      ({action}=await nativePolicy({...policy,action:result.aepAction,edits},signal));
+      delete data.aepAction;
+    }
   }else if(def.kind==='host'&&official){
     data=await host(command,{args,doc,slots,preview,current,signal,origin});
-  }else throw Error('该命令不可用');
+  }else if(!action)throw Error('该命令不可用');
   let result,changes;
-  if(edits!==undefined){
+  if(action){
+    current();
+    if(action.write&&!preview&&!Number.isSafeInteger(revision))throw Error('提交前请指定工程修订号 --if-revision');
+    const outcome=await executeAction(action,{doc,preview,current,signal,notify});
+    ({result,changes}=outcome);
+    data=outcome.data??data;
+  }else if(edits!==undefined){
     const {operations}=await nativePolicy({...policy,edits},signal);
     const next=await previewLayerChanges(doc,operations);
     current();

@@ -244,7 +244,7 @@ async function verifyExportPreview(res,doc,previewId){
 const updates=await installedUpdates(DATA);
 const {extensionService}=await import('./extension-service.mjs');
 const extensions=await extensionService({agent,root:ROOT,data:DATA,origin:local,read,revision:currentProjectRevision,body,send,
-  notify:(req,id,input,result,primary)=>notifyCli(req,id,'commands',input,result,primary)});
+  notify:(req,id,input,result,primary,kind='commands')=>notifyCli(req,id,kind,input,result,primary)});
 const server=http.createServer(async(req,res)=>{
   try{
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){send(res,403,{error:'仅限本地访问'});return;}
