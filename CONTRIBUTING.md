@@ -10,8 +10,26 @@ Thank you to the artists and designers who put Arachne to the test on real proje
 
 ## 社区贡献者与衍生项目作者 / Contributors & Community Derivatives
 
-- **[HAREKAZE-467](https://github.com/HAREKAZE-467)** —— 3D 模型涂装与贴图工作流。基于阿拉克涅开发衍生项目 [Chromove 随形布色](https://github.com/HAREKAZE-467/Chromove)，围绕《战争雷霆》及载具/道具涂装场景探索 3D/2D 双视图联动贴花、曲面蒙版、DDS/BLK 导出核对与悬浮 AI 改稿体验。
-  - *3D livery & texture workflow. Author of the Arachne-based derivative [Chromove](https://github.com/HAREKAZE-467/Chromove), exploring 3D/2D dual-view decal editing, surface masking, DDS/BLK export verification, and floating AI-assisted revisions for vehicles and props.*
+<table>
+  <tr>
+    <td align="center" width="140">
+      <a href="https://github.com/HAREKAZE-467">
+        <img src="https://github.com/HAREKAZE-467.png?size=160" width="84" height="84" alt="HAREKAZE-467"><br>
+        <strong>HAREKAZE-467</strong>
+      </a>
+    </td>
+    <td>
+      <strong><a href="https://github.com/HAREKAZE-467/Chromove">Chromove 随形布色</a></strong> · 3D 模型涂装与贴图工作流<br><br>
+      基于阿拉克涅开发的衍生涂装工具，围绕《战争雷霆》及载具/道具探索 3D/2D 双视图联动贴花、曲面蒙版、DDS/BLK 导出核对与悬浮 AI 改稿。<br>
+      <sub><em>Arachne-based livery tool featuring 3D/2D dual-view decal editing, surface masking, DDS/BLK checks, and floating AI-assisted revisions.</em></sub>
+    </td>
+    <td align="center" width="260">
+      <a href="https://github.com/HAREKAZE-467/Chromove">
+        <img src="https://raw.githubusercontent.com/HAREKAZE-467/Chromove/main/docs/images/Chromove-J35.png" width="240" alt="Chromove 随形布色作品展示">
+      </a>
+    </td>
+  </tr>
+</table>
 
 ## 怎样参与
 
