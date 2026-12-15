@@ -27,6 +27,12 @@ export async function verifyStudio(cli,dir){
   assert.throws(()=>studio('run','--from',file,...rev),/render/);
   await write({...plan,layers:[...plan.layers,{name:'bad',rect:[0,1,0,1]}]});
   assert.throws(()=>studio('run','--from',file,'--preview'),/layers\[3\]/);
+  const repair=['--set','/layers/3/rect=[0.1,0.2,0.4,0.5]','--set','/layers/3/color="#ffffff"'];
+  await write({...plan,layers:[...plan.layers,{name:'bad',rect:[0,1,0,1],color:'bad'},plan.layers[2]]});
+  const proof=studio('run','--from',file,'--preview',...repair);
+  assert.match(proof.warnings[0],/layers\[2\].*layers\[4\]/);
+  assert.equal(JSON.parse(await fs.readFile(file)).layers[3].color,'bad');
+  assert.throws(()=>studio('run','--from',file,'--preview','--set','/camera/fvo=30'),/fvo/);
   assert.deepEqual(inspect(),initial);
   const undo=cli('project','undo',...project,...rev);
   assert.equal(undo.steps,1);

@@ -13,3 +13,4 @@ N 为预览返回的 revision。一次提交可撤销。一个材质槽，左上
 单改一项可用 studio camera --from camera.json、studio lights --preset soft、studio shade --objects 0,1 --mode auto --angle 45，同样加 --project ID --if-revision N。
 独立出图用 render start --project ID --use-project-camera --width 1200 --height 900 --samples 64 --output product.png。
 不传 --output 只排队。已有任务用 render status --project ID --job JOB --wait --output product.png 取图。已提交后只重渲用 studio run --render-only --project ID --if-revision N --from plan.json --output new.png。
+回执 warnings 会提醒可能重叠的同文图层。修正已有字段可加 --set /camera/fov=30 或 --set '/layers/1/color="#D8A848"'，下标从 0 开始。只在本次生效，确认提交时带上相同参数。--brief 精简回执。

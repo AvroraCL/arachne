@@ -236,6 +236,30 @@ The status is `waiting`, `connected`, `busy`, `cancelling` or `disconnected`.
 
 {{development}}
 
+## Product modeling and studio rendering
+
+Keep the workbench running. Start with the built-in guide and save its example as `plan.json`. The guide itself works offline.
+
+{{studioGuide}}
+
+**New scene**　Include a `parts` array. Use `--new Product` in place of `--project` and `--if-revision` in the commit command. Boxes and circular cylinders support a physical fillet, e.g. `"bevel":0.002` for 2 mm. Select `"lighting":"metal"` for four editable area lights. Import and editing are separate steps. If editing fails, continue with the returned project ID.
+
+**Existing scene**　Inspect node IDs, slots, camera and revision. Existing projects ignore `parts`.
+
+{{studioInspect}}
+
+Use one material slot for fills, graphics and editable labels. A batch supports up to 128 layer, camera, lighting, shading and appearance operations. Preview validates without committing or starting a render.
+
+{{studioPreview}}
+
+Review `warnings` for overlapping text. Layer indices start at zero. Temporarily replace an existing parameter with `--set /camera/fov=30`. Repeat the same overrides on commit. Use the preview revision. One undo reverts the batch.
+
+{{studioCommit}}
+
+**Recovery**　Reinspect after a revision conflict. If a job ID exists, check or download it with `render status`. When the scene is already committed and a fresh render is needed, skip all edits.
+
+{{studioResume}}
+
 ## Run extensions from the CLI
 
 Start the local workbench and open a project. Use `arachne plugin list --json` to discover extensions and `arachne plugin inspect tint --json` to inspect permissions and parameters.

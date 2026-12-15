@@ -236,6 +236,30 @@ PNG 是合成结果。`arachne project save --project PROJECT_ID --output canvas
 
 {{development}}
 
+## 产品建模与棚拍
+
+保持工作台运行。先让智能体读这份内置速查，它包含可以保存为 `plan.json` 的完整示例。只读速查时可以离线。
+
+{{studioGuide}}
+
+**从零建模**　把 `parts` 数组放进清单，用 `studio run` 的 `--new 产品名称` 代替 `--project` 和 `--if-revision`。立方体与正圆柱支持 `"bevel":0.002`，表示 2 毫米的实体圆角。光照选 `"lighting":"metal"` 可生成四盏可编辑面光。新建工程与应用图层是两个步骤。若第二步失败，用回执中的工程 ID 继续，避免重复新建。
+
+**已有工程**　先查物体编号、材质槽、相机与修订。此时清单里的 `parts` 会被忽略。
+
+{{studioInspect}}
+
+清单支持一个材质槽的填充、图形和文字。图层、相机、灯光、着色和色彩设置合计最多 128 项。预检不修改工程，也不启动渲染。
+
+{{studioPreview}}
+
+检查 `warnings`。若提示文字可能重影，先核对指定的两层。下标从 0 开始。可以用 `--set /camera/fov=30` 临时修正已有字段。正式提交需带上同样的参数。用上一步的修订号提交，整批修改可以一次撤销。
+
+{{studioCommit}}
+
+**中途出错**　遇到修订冲突时先重新读取工程。已有任务编号时，用 `render status` 查询进度或下载成图。确认场景已经提交且确需重新出图后，只执行渲染，避免重复插入图层。
+
+{{studioResume}}
+
 ## 从命令行调用插件
 
 启动本机工作台，打开工程。用 `arachne plugin list --json` 查看插件，`arachne plugin inspect tint --json` 查看批量调色的参数和权限。

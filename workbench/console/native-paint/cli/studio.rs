@@ -56,6 +56,9 @@ pub struct Edit {
 }
 #[derive(Args)]
 pub struct Recipe {
+    /// 临时替换一个已有参数，例 --set /camera/fov=32。可重复，不改写源文件
+    #[arg(long = "set", value_name = "JSON_POINTER=JSON")]
+    fixes: Vec<String>,
     /// 用清单里的 parts 新建工程，已有工程只应用图层、场景和出图设置
     #[arg(long,conflicts_with_all=["project","preview","if_revision","render_only"])]
     new: Option<String>,
@@ -141,6 +144,56 @@ fn metal_rig() -> Value {
         {"id":"fill","name":"正面补光","kind":"area","enabled":true,"position":[0.35,-0.25,1.65],"width":1.25,"height":0.82,"intensity":5,"color":"#FFFAF5"}
     ]})
 }
+// JSON Pointer addresses existing fields only. A repair must never silently
+// change the input recipe or add a misspelled setting.
+fn patch(input: &mut Value, fix: &str, new: bool, render_only: bool) -> Result<()> {
+    let (path, literal) = fix.split_once('=').ok_or("--set 需要 /路径=JSON值")?;
+    let root = path.split('/').nth(1).ok_or("参数路径必须以 / 开头")?;
+    if !path.starts_with('/') || (render_only && root != "render") || (!new && root == "parts") {
+        return Err(format!("本次操作无法修改 {path}").into());
+    }
+    let target = input
+        .pointer_mut(path)
+        .ok_or_else(|| format!("清单中没有参数 {path}"))?;
+    *target = serde_json::from_str(literal)
+        .map_err(|e| format!("{path} 需要 JSON 值，字符串带双引号。{e}"))?;
+    Ok(())
+}
+
+// Warn about repeated artwork, but allow deliberate offset shadows.
+fn overlapping_labels(ops: &[Value]) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (i, op) in ops
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o["op"] == "fittedText")
+    {
+        let a = &op["placement"];
+        for (j, prev) in ops[..i].iter().enumerate() {
+            if prev["op"] != "fittedText" || prev["text"]["content"] != op["text"]["content"] {
+                continue;
+            }
+            let b = &prev["placement"];
+            let overlap = ["x", "y"].iter().enumerate().all(|(k, &key)| {
+                let delta = (a[key].as_f64().unwrap() - b[key].as_f64().unwrap()).abs();
+                delta
+                    < 0.25
+                        * a["fit"][k]
+                            .as_f64()
+                            .unwrap()
+                            .min(b["fit"][k].as_f64().unwrap())
+            });
+            if overlap {
+                warnings.push(format!(
+                    "layers[{j}] 和 layers[{i}] 文字相同且位置接近，请检查重影"
+                ));
+                break;
+            }
+        }
+    }
+    warnings
+}
+
 impl Plan {
     fn compile(
         self,
@@ -283,7 +336,11 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
             edit
         }
         Studio::Run(args) => {
-            plan = serde_json::from_slice(&fs::read(args.from)?)?;
+            let mut input = read(args.from)?;
+            for fix in &args.fixes {
+                patch(&mut input, fix, args.new.is_some(), args.render_only)?;
+            }
+            plan = serde_json::from_value(input)?;
             new = args.new;
             render_only = args.render_only;
             if !render_only {
@@ -301,6 +358,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
     };
     let parts = std::mem::take(&mut plan.parts);
     let mut body = plan.compile(render_only, regions.as_ref())?;
+    let warnings = overlapping_labels(body["operations"].as_array().unwrap());
     if let Some(out) = &output {
         if body["render"].is_null() {
             return Err("--output 需要 render 设置".into());
@@ -357,6 +415,9 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
             }
             e
         })?;
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
+    }
     if !edit.preview && should_render {
         let revision = result["revision"].as_u64().ok_or("工作台未返回修订号")?;
         let mut job_id = None;
