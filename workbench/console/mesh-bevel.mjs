@@ -46,19 +46,38 @@ export function bevelEdges(mesh,edges,width,segments){
       const normal=next.clone().sub(last).cross(tangent).normalize();
       if(normal.dot(p.clone().sub(last))<0)normal.negate();
       const limit=normal.dot(p),offset=normal.dot(last);
-      for(const id of shell)for(const c of mesh.faces.get(id))
-        if(normal.dot(c.p)>limit+1e-8)throw Error('凹形结构的倒角平面会切到其他部位，请缩小选区');
-      plans.push({shell,normal,offset});last=next;
+      // A concave shell may cross the same plane far from the selected edge.
+      // Restrict clipping to the connected positive component at this edge.
+      plans.push({shell,normal,offset,limit,p,tangent});last=next;
     }
   }
-  for(const {shell,normal,offset} of plans){
+  for(const {shell,normal,offset,limit,p,tangent} of plans){
     const cutIds=new Map(),rim=new Map(),epsilon=1e-9;
+    const candidates=new Map(),touching=new Map();
+    let seed,best=Infinity;
     for(const id of shell){
       const face=mesh.faces.get(id),d=face.map(c=>normal.dot(c.p)-offset);
-      if(d.every(v=>v<=epsilon)){
-        for(const [i,c] of face.entries())if(Math.abs(d[i])<=epsilon)rim.set(c.id,c);
-        continue;
+      if(!d.some(v=>v>epsilon))continue;
+      candidates.set(id,{face,d});
+      face.forEach((c,i)=>{
+        if(d[i]<=epsilon)return;
+        if(!touching.has(c.id))touching.set(c.id,[]);
+        touching.get(c.id).push(id);
+        const dist=c.p.clone().sub(p).cross(tangent).lengthSq();
+        if(dist<best){best=dist;seed=id;}
+      });
+    }
+    if(seed==null)throw Error('倒角区域已被其他切面覆盖');
+    const local=new Set([seed]);
+    for(const id of local){
+      const {face,d}=candidates.get(id);
+      for(const [i,c] of face.entries())if(d[i]>epsilon){
+        if(normal.dot(c.p)>limit+1e-8)throw Error('倒角与相邻凹面相交，请缩小宽度或逐边倒角');
+        for(const next of touching.get(c.id))local.add(next);
       }
+    }
+    for(const id of local){
+      const {face,d}=candidates.get(id);
       const clipped=[];
       face.forEach((a,i)=>{
         const j=(i+1)%face.length,b=face[j];

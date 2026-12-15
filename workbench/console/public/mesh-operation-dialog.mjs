@@ -1,3 +1,4 @@
+import {loftControls} from './loft-controls.mjs';
 import {studio} from './studio-runtime.mjs';
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
@@ -10,7 +11,7 @@ export const objectEditLabels={
   flipNormals:'翻转法线',normalsOutside:'重新计算外侧',normalsInside:'重新计算内侧',
   triangulateFaces:'面三角化',joinTriangles:'三角面转四边面',markSeam:'标记缝合边',clearSeam:'清除缝合边'
 };
-export const meshLabels={...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',weld:'按距离合并'};
+export const meshLabels={...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -36,13 +37,42 @@ export function createMeshOperationDialog({request,preview,focus}){
   }
   function controls(op){
     source=op;fields={};
-    content.querySelectorAll('label:not([data-history])').forEach(el=>el.remove());
+    content.querySelectorAll('label:not([data-history]),[data-loft]').forEach(el=>el.remove());
     const creation=op?.type==='addPrimitive';
-    form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=creation;
-    if(!op||creation)return;
+    form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=!op;
+    if(!op)return;
+    if(creation){
+      numeric('scale','整体比例',op.scale??1,'any',.0001,10000);
+      if(['torus','circle','cone','cylinder','sphere'].includes(op.shape))
+        numeric('segments','圆周段数',op.segments??48,op.shape==='torus'?2:1,op.shape==='torus'?4:3,128);
+      return;
+    }
     const {type}=op;
     // UI axes follow Blender's Z-up frame. The project file uses glTF Y-up.
     const axis={X:'X',Y:'Z',Z:'Y'}[op.axis]??'X';
+    if(type==='loft'){
+      fields.sections=loftControls(content,op);
+      numeric('count','每段采样',op.count??8,1,1,48);
+      numeric('segments','截面段数',op.segments??16,1,3,128);
+      numeric('twist','扭转角度',op.twist??0,'any',-3600,3600);
+      const cap=document.createElement('input');cap.type='checkbox';cap.checked=op.cap!==false;
+      field('cap','封闭两端',cap);
+    }
+    if(type==='subdivide'){
+      numeric('count','细分级别',op.count??1,1,1,3);
+      if(op.edge)numeric('crease','选中边折痕',op.factor??1,'any',0,1);
+    }
+    if(type==='voxel'){
+      numeric('count','最长轴体素数',op.count??32,1,8,128);
+      status.textContent='在原件右侧生成独立网格和新 UV，保留原件及其贴图';
+      form.elements.preview.hidden=true;
+    }
+    if(type==='weightedNormals')status.textContent='按相邻面的面积计算顶点法线';
+    if(type==='setNormals'){
+      numeric('nx','局部 X',op.axis?.[0]??0,'any');
+      numeric('ny','局部 Y',-(op.axis?.[2]??0),'any');
+      numeric('nz','局部 Z',op.axis?.[1]??1,'any');
+    }
     if(type==='mirror'||type==='array')select('axis','局部轴',[['X','X'],['Y','Y'],['Z','Z']],axis);
     if(type==='array')numeric('count','数量',op.count??4,1,2,128);
     if(type==='array'||type==='mirror')select('material','副本材质',[['shared','共享材质'],['unique','独立材质槽']],op.uniqueMaterial?'unique':'shared');
@@ -50,6 +80,10 @@ export function createMeshOperationDialog({request,preview,focus}){
       const label={extrude:'法线距离',inset:'内插宽度',bevel:'倒角宽度',mirror:'镜像平面偏移',array:'间距'}[type];
       numeric('mm',label+'（mm）',op.mm==null?(type==='mirror'?0:10):op.mm*(axis==='Y'&&fields.axis?-1:1),'any',
         type==='bevel'||type==='inset'?0.000001:undefined);
+    }
+    if(type==='inset'){
+      const individual=document.createElement('input');individual.type='checkbox';individual.checked=!!op.individual;
+      field('individual','逐面内插（非共面时自动启用）',individual);
     }
     if(type==='weld'){
       numeric('mm','合并距离（局部 mm）',op.mm??studio.weld,'any',0);
@@ -65,10 +99,16 @@ export function createMeshOperationDialog({request,preview,focus}){
       field('sharpEdges','锐边',sharp);
     }
     if(type==='bevel')numeric('segments','段数',op.segments??1,1,1,32);
+    if(type==='loop')numeric('count','切割次数',op.count??1,1,1,64);
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
-    if(index==null&&['extrude','inset','loop','bevel'].includes(type))
+    if(index==null&&!op.targets&&['extrude','inset','loop','bevel'].includes(type))
       select('scope','编辑范围',[['result','当前网格'],['source','原件及其镜像、阵列副本']],'result');
-    if(type==='difference'){
+    if(index!=null&&['array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
+      const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=!op.disabled;
+      field('enabled','启用修改器',enabled);
+      select('move','顺序',[[0,'保持位置'],[-1,'上移一层'],[1,'下移一层']],0);
+    }
+    if(['difference','union','intersection'].includes(type)){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
       if(op.cutter!=null&&!choices.some(([id])=>id===op.cutter))choices.push([op.cutter,op.cutterName??'物体 '+op.cutter]);
       select('cutter','切割物体',choices,op.cutter);
@@ -79,10 +119,16 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(axis)op.axis={X:'X',Y:'Z',Z:'Y'}[axis];
     if(fields.mm)op.mm=fields.mm.valueAsNumber*(axis==='Y'?-1:1);
     if(op.type==='weld'&&!(op.mm>0))throw Error('合并距离必须大于零');
+    if(fields.individual)op.individual=fields.individual.checked;
     if(fields.centroid)op.centroid=fields.centroid.checked;
     if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;
     if(fields.useUnselected)op.useUnselected=fields.useUnselected.checked;
+    if(fields.sections)Object.assign(op,{sections:fields.sections(),twist:fields.twist.valueAsNumber,cap:fields.cap.checked});
+    if(fields.crease)op.factor=fields.crease.valueAsNumber;
+    if(fields.nx)op.axis=[fields.nx.valueAsNumber,fields.nz.valueAsNumber,-fields.ny.valueAsNumber];
     if(fields.factor)op.factor=fields.factor.valueAsNumber/100;
+    if(fields.scale)op.scale=fields.scale.valueAsNumber;
+    if(fields.enabled)op.disabled=!fields.enabled.checked;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
     if(fields.segments)op.segments=fields.segments.valueAsNumber;
@@ -90,10 +136,10 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(fields.cutter.value==='')throw Error('需要另一个物体作为切割体');
       op.cutter=Number(fields.cutter.value);
     }
-    return {operation:op,index,beforeModifiers:fields.scope?.value==='source',useCurrentMesh:fields.reset?.checked===true};
+    return {operation:op,index,move:Number(fields.move?.value??0),beforeModifiers:fields.scope?.value==='source',useCurrentMesh:fields.reset?.checked===true};
   }
   async function apply(isPreview){
-    if(!source||source.type==='addPrimitive'||pending||!form.reportValidity())return;
+    if(!source||pending||!form.reportValidity())return;
     resetPreview();const token=version;
     try{
       const body=payload();pending=isPreview?'preview':'save';
@@ -153,15 +199,15 @@ export function createMeshOperationDialog({request,preview,focus}){
         try{
           const steps=await request(context,{history:true});if(!dialog.open||token!==version)return;
           if(!steps.length){status.textContent='当前工程没有网格操作';return;}
-          const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+' · '+meshLabels[s.type]+' · '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
+          const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+'  '+(s.disabled?'[停用] ':'')+meshLabels[s.type]+'  '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
           selector.closest('label').dataset.history='';
           const choose=()=>{
-            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=added||Object.hasOwn(objectEditLabels,step.type)||['deleteObjects','deleteElements'].includes(step.type);
+            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=['dynamic','voxel','retopology'].includes(step.type)||Object.hasOwn(objectEditLabels,step.type)||['deleteObjects','deleteElements'].includes(step.type);
             controls(fixed?null:step);
             form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=fixed;
             if(fixed&&!added)status.textContent=meshLabels[step.type]+' · 可通过工程历史撤销';
             if(step.type==='weld')scheduleCount();
-            if(added)status.textContent=modelTemplates[step.shape]+' · 游标位置 ('+step.position.join(', ')+')';
+            if(added)status.textContent=modelTemplates[step.shape]+'  游标位置 ('+step.position.join(', ')+')';
           };selector.onchange=choose;choose();
         }catch(e){if(dialog.open)status.textContent=e.message;}
       }

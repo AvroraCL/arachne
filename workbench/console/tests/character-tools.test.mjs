@@ -80,3 +80,15 @@ test('X mirror transforms selected vertex, supports cancellation and clips a cro
   assert.equal(a.getX(0),0);assert.equal(a.getX(1),0);
   assert.deepEqual(seamWeld(step,[obj],0).vertices,[0,1]);
 });
+
+test('压平、绘制和扭转笔刷受遮罩约束',()=>{
+  for(const tool of [6,7,8]){
+    const r=new Float64Array([.25,0,.1,0,0,1,0,.25,0,.1,0,0,1,1]);
+    const before=r.slice();
+    sculptDab(r,[],[0,0,0,0,0,0,0,0,1,1,.5,0,0],tool);
+    assert.deepEqual(r.slice(7),before.slice(7));
+    if(tool===6)assert.ok(r[2]<before[2]);
+    if(tool===7)assert.ok(r[2]>before[2]);
+    if(tool===8)assert.ok(r[1]>0);
+  }
+});

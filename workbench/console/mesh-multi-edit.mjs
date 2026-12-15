@@ -1,0 +1,57 @@
+import {combinePrimitives} from './mesh-boolean.mjs';
+import {worldMatrix} from './mesh-glb.mjs';
+import {editMesh} from './mesh-operators.mjs';
+
+// Evaluate each owner in its own metric frame. Join coincident material borders
+// only for the operation, then put surviving polygons back into their slots.
+export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection}){
+  const output=[];
+  for(const [node,targets] of Map.groupBy(op.targets,t=>t.node)){
+    if(doc.nodes[node]?.mesh==null)throw Error('选中的物体没有网格');
+    const inputs=Array.from({length:primitiveCount(node)},(_,i)=>part(node,i));
+    const mesh=combinePrimitives(inputs),selected=new Set(),slot=targets[0].primitive;
+    if(!inputs[slot])throw Error('材质槽已变化');
+    mesh.material=inputs[slot].material;
+    mesh.triFaces=[];mesh.renderIds=[];
+    for(const t of targets){
+      const input=inputs[t.primitive],binding=mesh.bindings[t.primitive];
+      if(!input)throw Error('材质槽已变化');
+      for(const row of t.triangles??[]){
+        const id=binding.ids.get(input.triFaces[row]);
+        if(id==null)throw Error('面选区已变化');
+        mesh.triFaces.push(id);selected.add(id);
+      }
+      for(const row of t.edge??[]){
+        const id=binding.local.get(input.renderIds[row]);
+        if(id==null)throw Error('边选区已变化');
+        mesh.renderIds.push(id);
+      }
+    }
+    const before=new Set(mesh.faces.values()),metric=worldMatrix(doc,node).setPosition(0,0,0);
+    if(op.type!=='loop')reserveAtlas(node,slot,mesh);
+    transform(mesh,metric);
+    editMesh(mesh,{...op,triangles:mesh.triFaces.map((_,i)=>i),edge:mesh.renderIds.map((_,i)=>i),
+      mm:op.type==='extrude'&&metric.determinant()<0?-op.mm:op.mm});
+    transform(mesh,metric.invert());
+    if(mesh.faces.size>250000)throw Error('结果超过 25 万个面');
+    for(const [i,input] of inputs.entries()){
+      input.faces=new Map();input.affected=new Set();
+      input.nextFace=mesh.nextFace;input.nextVertex=mesh.nextVertex;
+      for(const field of ['seams','sharpEdges'])if(input[field])
+        input[field]=input[field].map(edge=>edge.map(id=>mesh.bindings[i].local.get(id)));
+    }
+    for(const [id,face] of mesh.faces){
+      const input=inputs[mesh.slots.get(id)??slot];
+      input.faces.set(id,face);
+      if(!before.has(face))input.affected.add(face);
+    }
+    for(const [primitive,input] of inputs.entries()){
+      if(!input.faces.size)throw Error('此操作将移除整个材质槽');
+      indexSelection(input);
+      const triangles=[];
+      input.triFaces.forEach((id,i)=>{if(selected.delete(id))triangles.push(i);});
+      if(triangles.length||primitive===slot)output.push({node,primitive,triangles});
+    }
+  }
+  return output;
+}

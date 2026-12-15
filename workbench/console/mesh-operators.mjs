@@ -61,10 +61,20 @@ export function chartFaces(mesh,faces,{flipV=false}={}){
   });
 }
 
-function region(mesh,op){
+function region(mesh,op,pending){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
   const faces=rows.map(i=>mesh.faces.get(i)),rim=boundary(faces),amount=distance(op.mm);
+  if(op.type==='inset'&&faces.length>1){
+    const first=polygonNormal(faces[0]);
+    if(op.individual||faces.some(f=>polygonNormal(f).dot(first)<.99999)){
+      if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>250000)throw Error('内插结果超过 25 万个面');
+      const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
+      for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls);
+      chartFaces(mesh,walls);
+      return;
+    }
+  }
   if(!rim.length)throw Error('选区需要开放的外轮廓');
   const n=faces.reduce((sum,f)=>sum.add(polygonNormal(f)),new Vector3()).normalize();
   if(n.lengthSq()<.5)throw Error('选区的平均法线不唯一');
@@ -104,6 +114,7 @@ function region(mesh,op){
   }
   const walls=rim.map(([a,b])=>[flat(a),flat(b),top(b),top(a)]);
   for(const wall of walls)mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
+  if(pending){pending.push(...walls);return;}
   chartFaces(mesh,isolated?[...walls,...rows.map(id=>mesh.faces.get(id))]:walls);
 }
 
@@ -117,7 +128,8 @@ function oriented(face,a,b){
   return i<0?null:[...face.slice(i),...face.slice(0,i)];
 }
 function ring(mesh,op){
-  const edge=selectedEdge(mesh,op),factor=op.factor;
+  const edge=selectedEdge(mesh,op),factor=op.factor,count=op.count??1;
+  if(!Number.isInteger(count)||count<1||count>64)throw Error('环切数量须为 1 到 64');
   if(!Number.isFinite(factor)||factor<=0||factor>=1)throw Error('滑移比例须在 0 和 1 之间');
   const sides=new Map();
   for(const [id,f] of mesh.faces)f.forEach((c,i)=>{
@@ -128,13 +140,17 @@ function ring(mesh,op){
   const start=edgeKey(a,b),seen=new Set(),cuts=new Map();
   function cut(u,v){
     const key=edgeKey(u.id,v.id);
-    if(!cuts.has(key))cuts.set(key,mesh.nextVertex++);
-    return lerp(u,v,factor,cuts.get(key));
+    if(!cuts.has(key)){
+      cuts.set(key,mesh.nextVertex);
+      mesh.nextVertex+=count;
+    }
+    // Keep cut IDs continuous around the ring, but interpolate UVs on each side of seams.
+    return Array.from({length:count},(_,i)=>lerp(u,v,(i+2*factor)/(count+1),cuts.get(key)+i));
   }
   let quadCount=0;
   function walk(reverse){
     [a,b]=reverse?[edge[1],edge[0]]:edge;
-    const split=(left,right)=>reverse?cut(right,left):cut(left,right);
+    const split=(left,right)=>reverse?cut(right,left).reverse():cut(left,right);
     do{
       const id=sides.get(a+','+b);
       if(id==null)return false;
@@ -143,12 +159,14 @@ function ring(mesh,op){
       const f=oriented(face,a,b);
       if(f.length!==4){
         // Terminate the strip without leaving a T-junction against the neighbouring polygon.
-        mesh.faces.set(id,[f[0],split(f[0],f[1]),...f.slice(1)]);
+        mesh.faces.set(id,[f[0],...split(f[0],f[1]),...f.slice(1)]);
         return false;
       }
       seen.add(id);quadCount++;
-      const [u,v,w,x]=f,p=split(u,v),q=split(x,w);
-      mesh.faces.set(id,[u,p,q,x]);addFace(mesh,[p,v,w,q]);
+      if(mesh.faces.size+count>250000)throw Error('环切结果超过 25 万个面');
+      const [u,v,w,x]=f,p=[u,...split(u,v),v],q=[x,...split(x,w),w];
+      mesh.faces.set(id,[u,p[1],q[1],x]);
+      for(let i=1;i<=count;i++)addFace(mesh,[p[i],p[i+1],q[i+1],q[i]]);
       a=x.id;b=w.id;
     }while(edgeKey(a,b)!==start);
     if(a!==(reverse?edge[1]:edge[0]))throw Error('面环方向不一致');

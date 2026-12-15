@@ -1,4 +1,5 @@
 // Exercise the public binary with a private store and no browser or UI ticket.
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -69,7 +70,7 @@ try{
   const sample=async(id,version='1.0.0')=>{
     const folder=path.resolve('../../examples/plugins',id),file=path.join(tmp.path,id+version+'.arcplugin');
     const m=JSON.parse(await fs.readFile(path.join(folder,'manifest.json')));
-    const pkg=await makePackage({...m,version},folder,[m.panel??m.executable]);
+    const pkg=await makePackage({...m,version},folder,[m.panel??m.executable].filter(Boolean));
     await fs.writeFile(file,pkg);
     assert.equal((await plugin('install',file)).pending,true);
     assert.equal((await plugin('inspect',id)).pending.token,undefined);
@@ -88,12 +89,168 @@ try{
   assert.ok((await plugin('source','aep.tint')).source.includes('html'));
   assert.ok((await plugin('capabilities')).plugins.some(p=>p.id==='aep.tint'&&p.commands.length===2));
   const run=(key,...args)=>plugin('run',key,'--project',project,...args);
-  const before=await read();
   const slot=(await run('tint.layers')).data.slots[0];
   const layers=slot.layers.filter(l=>l.kind==='fill'&&l.channels.color&&!l.mapped.includes('color')).slice(0,2).map(l=>l.id);
   assert.equal(layers.length,2);
   const file=path.join(tmp.path,'args.json');
   await fs.writeFile(file,JSON.stringify({slot:slot.name,layers,color:'#3274b6'}));
+  await ui(await sample('studio'));
+  async function studio(command,args,...flags){
+    const input=path.join(tmp.path,'studio.json');
+    await fs.writeFile(input,JSON.stringify(args));
+    return run('studio.'+command,'--from',input,...flags);
+  }
+  async function verifyEdit(command,args,check){
+    const initial=await read();
+    const preview=await studio(command,args,'--preview');
+    assert.equal(preview.committed,false);
+    assert.ok(preview.changes.length);
+    assert.deepEqual(await read(),initial);
+    await assert.rejects(studio(command,args),/if-revision/);
+    const commit=()=>studio(command,args,'--if-revision',String(preview.revision));
+    const saved=await commit();
+    assert.equal(saved.revision,initial.revision+1);
+    assert.equal(saved.committed,true);
+    await assert.rejects(commit(),/修订/);
+    await check(await read(),initial,preview);
+    await cli('project','undo','--project',project);
+    const restored=await read();
+    assert.deepEqual(restored.paint,initial.paint);
+    assert.equal(restored.source.reviewSource,initial.source.reviewSource);
+    console.log('PASS M-01 studio.'+command+' preview, commit, conflict and undo');
+  }
+  const {objects}=(await studio('objects',{})).data;
+  assert.ok(objects.length>1);
+  await verifyEdit('array',{node:objects[0].node,axis:'X',count:2,mm:25},(doc,initial,preview)=>{
+    assert.ok(preview.changes[0].affected.length);
+    assert.notEqual(doc.source.reviewSource,initial.source.reviewSource);
+  });
+  const address={node:objects[0].node,primitive:0};
+  const getMesh=async()=> (await studio('mesh',address)).data;
+  const original=await getMesh();
+  const row=original.triangles[0][0],xyz=original.positions[row].slice();
+  xyz[0]+=.0001;
+  const coords=mesh=>mesh.triangles.flatMap(t=>t.map(i=>mesh.uv[i]));
+  await verifyEdit('move',{...address,moves:[[row,xyz]]},async()=>{
+    const edited=await getMesh();
+    assert.deepEqual(coords(edited),coords(original));
+    assert.ok(edited.positions.some(v=>v.every((x,i)=>x===Math.fround(xyz[i]))));
+  });
+  assert.deepEqual(await getMesh(),original);
+  const quad={...address,positions:[[0,0,0],[.1,0,0],[.1,.1,0],[0,.1,0]],
+    triangles:[[0,1,2],[0,2,3]],uv:[[0,0],[1,0],[1,1],[0,1]]};
+  await verifyEdit('replace',quad,async()=>{
+    assert.deepEqual(coords(await getMesh()),coords(quad));
+  });
+  await assert.rejects(studio('move',{...address,moves:[[999999,xyz]]},'--preview'));
+  assert.deepEqual(await getMesh(),original);
+  const timeline=(await studio('timeline',{})).data;
+  const fade={track:'opacity',target:layers[0],keys:[{frame:timeline.start,values:[0],interpolation:'linear'},
+    {frame:timeline.end,values:[1],interpolation:'linear'}]};
+  await verifyEdit('keys',fade,async doc=>{
+    assert.deepEqual(doc.paint.animation.tracks.find(t=>t.target===fade.target).keys,fade.keys);
+    await assert.rejects(studio('keys',fade,'--preview'),/已有关键帧/);
+  });
+  const targets=(await studio('targets',{})).data;
+  const name='插件笔触测试';
+  const start=await read();
+  const added=await studio('layer',{slot:targets.slots[0].name,name},'--if-revision',String(start.revision));
+  const layer=added.data.created[0].id;
+  const mark={slot:slot.name,layer,points:[[.2,.4,.8],[.21,.4,1]],radius:.02,opacity:.9};
+  await verifyEdit('stroke',{...mark,color:'#3274b6'},doc=>{
+    assert.equal(doc.paint.layers.find(l=>l.id===layer).strokes.at(-1).values.color,'#3274b6');
+  });
+  await verifyEdit('mask',{...mark,value:0},doc=>{
+    assert.equal(doc.paint.layers.find(l=>l.id===layer).maskStrokes.at(-1).value,0);
+  });
+  await cli('project','undo','--project',project);
+  assert.deepEqual((await read()).paint,start.paint);
+  const image={document:'studio-image',layer:'ink',points:mark.points,radius:.01,opacity:.9,color:'#123456'};
+  const seeded=await fetch(base+'/api/projects/'+project+'/paint/commands',{method:'POST',
+    headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,operations:[
+      {op:'image',action:'create',documentId:image.document},
+      {op:'image',action:'addLayer',documentId:image.document,layerId:image.layer,kind:'pixel'}]})});
+  assert.ok(seeded.ok);
+  const preset={id:'aep-ink',name:'插件散点笔',settings:[['uvRadius',72],['roundness',35],['tipAngle',30],['scatter',20],['grain',25],['pressureSize',true]]};
+  await studio('preset',preset,'--if-revision',String((await read()).revision));
+  assert.equal((await studio('brushes',{})).data.brushes.find(b=>b.id===preset.id).settings.roundness,35);
+  const custom={document:image.document,layer:image.layer,color:image.color,points:[[.2,.2,.4],[.55,.55,1]],seed:42,brush:preset.id};
+  const pixels=async()=>{
+    const r=await fetch(base+'/api/projects/'+project+'/paint/image-live',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:(await read()).revision,documentId:image.document,resolution:256})});
+    assert.ok(r.ok);
+    return createHash('sha256').update(Buffer.from(await r.arrayBuffer())).digest('hex');
+  };
+  const blank=await pixels();
+  let drawn;
+  await verifyEdit('draw',custom,async doc=>{
+    const tip=doc.paint.imageDocuments[image.document].layers.find(l=>l.id===image.layer).strokes.at(-1).tip;
+    assert.equal(tip.seed,42);assert.equal(tip.roundness,.35);
+    drawn=await pixels();assert.notEqual(drawn,blank);
+  });
+  assert.equal(await pixels(),blank);
+  await plugin('disable','studio');
+  await cli('project','redo','--project',project);
+  assert.equal(await pixels(),drawn);
+  await plugin('enable','studio');
+  await cli('project','undo','--project',project);
+  await cli('project','undo','--project',project);
+  await verifyEdit('image',image,doc=>{
+    assert.equal(doc.paint.imageDocuments[image.document].layers.find(l=>l.id===image.layer).strokes.at(-1).color,image.color);
+  });
+  await cli('project','undo','--project',project);
+  const before=await read();
+  const settings={width:160,height:128,samples:2,device:'cpu'};
+  assert.ok((await studio('info',{})).data.limits.maxDimension>=settings.width);
+  await assert.rejects(studio('render',{...settings,width:1},'--preview'));
+  const quote=await studio('render',settings,'--preview');
+  assert.equal(quote.data,undefined);
+  assert.deepEqual(quote.changes[0].settings,settings);
+  assert.deepEqual(await read(),before);
+  const queued=await studio('render',settings,'--if-revision',String(quote.revision));
+  assert.equal(queued.committed,false);
+  const job=queued.data.id;
+  let status;
+  for(let i=0;i<360;i++){
+    status=(await studio('status',{job})).data;
+    if(!['queued','running'].includes(status.status))break;
+    await delay(500);
+  }
+  assert.equal(status.status,'completed');
+  const png=Buffer.from(await (await fetch(base+status.renderUrl)).arrayBuffer());
+  assert.equal(createHash('sha256').update(png).digest('hex'),status.sha256);
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
+  assert.equal((await read()).revision,before.revision);
+  if(process.env.AEP_SHOTS)await fs.writeFile(path.join(process.env.AEP_SHOTS,'plugin-render.png'),png);
+  console.log('PASS M-01 render job, PNG dimensions and checksum');
+  const clay=await sample('clay');
+  await assert.rejects(ui(clay),/单独授权/);
+  await ui({...clay,trust:(await plugin('inspect','clay')).pending.digest});
+  const clayArgs=path.join(tmp.path,'clay.json');
+  await fs.writeFile(clayArgs,JSON.stringify({width:480,height:360}));
+  const external=(...args)=>run('clay.render','--from',clayArgs,...args);
+  assert.equal((await external('--preview')).data,undefined);
+  await assert.rejects(external(),/if-revision/);
+  const frame=await external('--if-revision',String(before.revision));
+  assert.equal(frame.data.renderer.id,'clay');
+  for(let i=0;i<360;i++){
+    status=(await studio('status',{job:frame.data.id})).data;
+    if(!['queued','running'].includes(status.status))break;
+    await delay(500);
+  }
+  if(status.status!=='completed'){
+    const j=await (await fetch(base+'/api/projects/'+project+'/jobs/'+frame.data.id)).text();
+    console.error(j.slice(-950));
+  }
+  assert.equal(status.status,'completed');
+  assert.match(status.renderUrl,/external-render/);
+  const output=Buffer.from(await (await fetch(base+status.renderUrl)).arrayBuffer());
+  assert.deepEqual([output.readUInt32BE(16),output.readUInt32BE(20)],[480,360]);
+  assert.equal(createHash('sha256').update(output).digest('hex'),status.sha256);
+  assert.deepEqual(await read(),before);
+  if(process.env.AEP_SHOTS)await fs.writeFile(path.join(process.env.AEP_SHOTS,'external.png'),output);
+  console.log('PASS M-01 external renderer via trusted program, GLB, PNG and SHA-256');
   const tint=(...args)=>run('tint.apply','--from',file,...args);
   const installed=await plugin('inspect','tint');
   const packageFile=path.join(tmp.path,'.extensions','packages',installed.digest+'.arcplugin');
@@ -104,11 +261,11 @@ try{
   assert.equal(proof.changes.length,2);assert.deepEqual(await read(),before);
   const preview=path.join(tmp.path,'preview.json');
   await fs.writeFile(preview,JSON.stringify({project,if_revision:before.revision,params:{slot:slot.name,layers,color:'#3274b6'}}));
-  const plan=await plugin('plan','aep.tint.apply','--input',preview);
-  assert.equal(plan.summary.preview,true);
-  const job=await plugin('run','--plan',plan.plan_id,'--key','test-preview','--wait');
-  assert.equal(job.verified,true);assert.equal(job.project_changed,false);
-  const result=JSON.parse(await fs.readFile(path.join(job.output_directory,'result.json')));
+  const tintPlan=await plugin('plan','aep.tint.apply','--input',preview);
+  assert.equal(tintPlan.summary.preview,true);
+  const previewJob=await plugin('run','--plan',tintPlan.plan_id,'--key','test-preview','--wait');
+  assert.equal(previewJob.verified,true);assert.equal(previewJob.project_changed,false);
+  const result=JSON.parse(await fs.readFile(path.join(previewJob.output_directory,'result.json')));
   assert.deepEqual(result.changes,proof.changes);
   assert.equal(result.committed,false);
   assert.deepEqual(await read(),before);
@@ -127,6 +284,26 @@ try{
   assert.ok(Object.keys((await run('swatches.count')).data.colors).length);
   assert.ok((await plugin('context','--project',project)).context.slots.includes(slot.name));
   await assert.rejects(run('camo.textures'));
+  // A trusted program can propose the same typed operation, without direct access to the document.
+  const rpc={api:1,id:'fade',name:'Fade',version:'1.0.0',permissions:['process','animation.read','animation.write','paint.read'],
+    executable:'fade.py',commands:[{id:'apply',label:'Fade',kind:'rpc'}]};
+  await fs.writeFile(path.join(tmp.path,'fade.py'),`import json, sys
+r=json.load(sys.stdin)
+p=r["params"]
+assert "model" not in p and "render" not in p and not p["slots"]
+target=next(l["id"] for l in p["paint"]["slots"][0]["layers"] if not l["locked"])
+args={"track":"opacity","target":target,"keys":[{"frame":p["animation"]["start"],"values":[0.6],"interpolation":"linear"}]}
+print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":{"aepAction":{"kind":"animation.insert","args":args}}}))
+`);
+  await ui({action:'install',package:await makePackage(rpc,tmp.path,['fade.py'])});
+  const proposal=(await ui({action:'inspect',id:'fade'})).pending;
+  await ui({action:'approve',id:'fade',token:proposal.token,trust:proposal.digest});
+  const plan=await run('fade.apply','--preview');
+  assert.equal(plan.changes[0].kind,'animation.insert');
+  await run('fade.apply','--if-revision',String(plan.revision));
+  assert.equal((await read()).paint.animation.tracks[0].keys[0].values[0],.6);
+  await cli('project','undo','--project',project);
+  console.log('PASS M-01 Python RPC limited context, animation edit and undo');
   // Verify a third-party reader receives a rendered PNG, not a project path or raw document.
   const reader={api:1,id:'reader',name:'Read PNG',version:'1.0.0',permissions:['process','texture.read'],
     executable:'reader.py',commands:[{id:'read',label:'Dimensions',kind:'rpc',parameters:{tiles:'array'}}]};
@@ -176,6 +353,16 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await openCenter(page,project);
       await page.locator('[data-plugin="tint"]').waitFor();
       await capture('center',page.locator('#settings-dialog'));
+      await page.locator('[data-plugin="studio"]').getByRole('button',{name:'打开'}).click();
+      const form=page.locator('.extension-dialog');
+      await form.getByRole('combobox',{name:'插件命令'}).selectOption('render');
+      await form.getByRole('button',{name:'预览'}).click();
+      await form.locator('pre').filter({hasText:'1200 × 900 PNG'}).waitFor();
+      await form.locator('summary').click();
+      await form.locator('details pre').filter({hasText:'useProjectCamera'}).waitFor();
+      await form.locator('summary').click();
+      await capture('studio',form);
+      await form.locator('header button').click();
       await page.locator('#save-settings').click();
       const tab=page.locator('[data-plugin-tab="aep.tint"]:visible').first();
       const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();

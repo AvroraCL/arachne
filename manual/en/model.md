@@ -1,6 +1,19 @@
 # Modeling and scenes
 
-Arrange objects in Object mode and switch to Edit mode for geometry inside one mesh. These exercises use native GLB projects.
+Arrange objects in Object mode and switch to Edit mode for mesh editing. These exercises use native GLB projects.
+
+## Viewport modeling
+
+Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Noncoplanar faces inset individually. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing.
+
+Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover over a quad strip. Scroll to set the number of cuts, click to slide and click again to confirm. Scroll during `Ctrl+B` to set bevel segments. Hold Shift for fine adjustment. Use F9 to edit primitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection.
+
+## Loft, subdivision and sculpting
+
+- In Object mode, use `Shift+A` and 曲线放样. Each section has a centre relative to the cursor and two radii in millimetres. Adjust twist and caps, preview and apply. F9 reopens the sections.
+- 细分曲面 produces editable quads. Select edges first in Edit mode to specify crease weight. Use 面积加权法线 for area-weighted normals or 设置面角法线 for a custom local direction.
+- Sculpt brushes include Flatten, Draw and Twist. 动态拓扑 splits long edges around moved vertices after each stroke on an unmasked single-material mesh. 体素重构 creates a separate copy of a closed single-material mesh with new UVs. The original keeps its textures.
+- In Retopology mode, Shift-click an open edge to extend it. 贴面松弛 relaxes the interior against the visible surface. Use X 镜像 on a half mesh to complete the other side.
 
 ## Start with a cube
 
@@ -10,7 +23,7 @@ Arrange objects in Object mode and switch to Edit mode for geometry inside one m
 
 ## Extrude a face
 
-Select the cube and press `Tab` for Edit mode. `1`, `2` and `3` select vertices, edges and faces respectively. Press `3`, select the top face and press `E`. Enter a distance, click 预览 to check the sides and normals, then 应用 to apply.
+Select the cube and press `Tab` for Edit mode. `1`, `2` and `3` select vertices, edges and faces respectively. Press `3`, select the top face and press `E`. Enter the distance in millimetres, inspect the live preview and press Enter to confirm or Esc to cancel.
 
 Try `I` for inset, `Ctrl + B` for bevel and `Ctrl + R` for a loop cut. Review earlier steps in 建模操作栈. Later selections may depend on the topology and prevent an earlier parameter change.
 

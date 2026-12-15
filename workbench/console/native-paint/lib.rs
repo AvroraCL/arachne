@@ -316,7 +316,7 @@ pub use demo_glb::write_demo_glb;
 mod primitive_glb;
 pub mod part_scene;
 pub mod part_edit;
-pub use primitive_glb::{write_primitive_glb,write_editor_primitive_glb};
+pub use primitive_glb::{write_sized_primitive,write_primitive_glb,write_editor_primitive_glb};
 mod glb_image;
 mod glb_description;
 pub use glb_description::{write_glb_description, write_glb_project};

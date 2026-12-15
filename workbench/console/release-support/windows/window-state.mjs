@@ -24,3 +24,18 @@ export function restoreWindowState(saved,workAreas,primary){
   const y=largest?clamp(prior.y,target.y,target.y+target.height-height):target.y+Math.floor((target.height-height)/2);
   return {bounds:{x,y,width,height},minWidth,minHeight,maximized:prior!==null&&saved.maximized===true};
 }
+
+// The Windows frame can change size when a hidden window is first shown.
+// Reapply the saved outer size with the frame in place, then compensate
+// only for measured excess. Never enter a resize loop or move the window.
+export function fitShownWindow(win,{width,height},minWidth,minHeight){
+  if(win.isMaximized()||win.isMinimized()||win.isFullScreen())return;
+  const fits=actual=>actual.width<=width+1&&actual.height<=height+1;
+  if(fits(win.getNormalBounds()))return;
+  win.setSize(width,height);
+  const actual=win.getNormalBounds();
+  if(fits(actual))return;
+  const w=Math.max(minWidth,width-Math.max(0,actual.width-width));
+  const h=Math.max(minHeight,height-Math.max(0,actual.height-height));
+  if(w!==width||h!==height)win.setSize(w,h);
+}

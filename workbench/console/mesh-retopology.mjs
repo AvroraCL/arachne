@@ -21,11 +21,23 @@ export function appendRetopology(doc,op,changed){
       throw Error('四边面发生交叉或退化，请按轮廓顺序绘制');
     faces.set(i,face);
   }
-  const name='重拓扑 '+node;
-  const material=(doc.materials??=[]).push({name:name+' 材质',doubleSided:true,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.68}})-1;
+  return appendGenerated(doc,node,changed,'重拓扑 '+node,{faces,nextVertex:points.length,nextFace:faces.size});
+}
+
+export function appendGenerated(doc,node,changed,name,mesh){
+  if(node!==doc.nodes.length)throw Error('生成网格的编号与工程不一致');
+  const unique=(items,base)=>{
+    const names=new Set(items.map(item=>item.name));
+    let label=base;
+    for(let i=2;names.has(label);i++)label=base+' ('+i+')';
+    return label;
+  };
+  name=unique(doc.nodes,name);
+  const materials=doc.materials??=[],label=unique(materials,name+' 材质');
+  const material=materials.push({name:label,extras:{sourceMaterial:label},doubleSided:true,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.68}})-1;
   const index=doc.meshes.push({name,primitives:[{material}]})-1;
   doc.nodes.push({name,mesh:index});
   (doc.scenes[doc.scene??0].nodes??=[]).push(node);
-  changed.set(node+':0',{node,i:0,mesh:{faces,nextVertex:points.length,nextFace:faces.size,material}});
+  changed.set(node+':0',{node,i:0,mesh:{...mesh,material}});
   return name;
 }

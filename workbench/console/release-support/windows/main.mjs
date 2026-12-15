@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {desktopUserRoot} from '../workspace/workbench/console/release-paths.mjs';
 import {startNativeService} from './native-service.mjs';
-import {restoreWindowState} from './window-state.mjs';
+import {fitShownWindow,restoreWindowState} from './window-state.mjs';
 import {downloadTarget} from './download-target.mjs';
 import {importProjectFile,projectFileArgument} from './project-file.mjs';
 import {checkRendererClose} from './close-check.mjs';
@@ -369,6 +369,7 @@ async function start(){
     win.setBounds(bounds);
     if(maximized)win.maximize();
     focus();
+    if(process.platform==='win32'&&!maximized)fitShownWindow(win,bounds,minWidth,minHeight);
   });
   await win.loadURL(target.href);
   if(service.owned)void service.exit.then(()=>{

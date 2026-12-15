@@ -63,7 +63,7 @@ function capture(parts,object,edit,mask){
   return {before,rows,triangles,write,masks};
 }
 
-export function sculptTool({context,hitAt,partsFor,edit,save,busy,report}){
+export function sculptTool({context,hitAt,partsFor,edit,save,refine,busy,report}){
   const canvas=context.canvas,stage=canvas.closest('.editor-viewport-stage')||canvas.parentElement;
   const ring=brushRing(canvas),events=new AbortController(),mask=new Map();
   const mat=new T.MeshMatcapMaterial({vertexColors:true,side:T.DoubleSide});
@@ -86,7 +86,7 @@ export function sculptTool({context,hitAt,partsFor,edit,save,busy,report}){
   }
   function finish(accept){
     if(!stroke)return;
-    const {data,parts,tool,id}=stroke;stroke=null;
+    const {data,parts,tool,id,radius,dynamic}=stroke;stroke=null;
     if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
     if(tool===5){
       if(!accept){data.masks(data.before);displayMask();}
@@ -98,7 +98,8 @@ export function sculptTool({context,hitAt,partsFor,edit,save,busy,report}){
       const step={type:'vertexPositions',targets};
       if(JSON.stringify(step).length>2*1024*1024){
         data.write(data.before);report(Error('单笔顶点过多，请缩小半径'));
-      }else save(step);
+      }else if(dynamic)refine(step,radius,()=>data.write(data.before));
+      else save(step);
     }
     context.updateModelBounds(parts);
   }
@@ -133,13 +134,15 @@ export function sculptTool({context,hitAt,partsFor,edit,save,busy,report}){
         if(busy()||stroke)return;
         const {hit,camera,height}=hitAt(e);if(!hit?.face)return;
         const {parts,object}=partsFor(hit.object);if(!parts.length)return;
+        const dynamic=settings.dynamic&&settings.tool!==5;
+        if(dynamic&&(parts.length!==1||mask.size))throw Error('动态拓扑需要单材质网格，请先清除遮罩');
         const space=object.matrixWorld.clone().invert();
         const center=hit.point.clone().applyMatrix4(space);
         const edge=hit.point.clone().project(camera),depth=edge.z;
         edge.y+=settings.radius*2/height;
         const radius=edge.unproject(camera).applyMatrix4(space).distanceTo(center);
         const tool=e.shiftKey?2:settings.tool;
-        stroke={id:e.pointerId,data:capture(parts,object,edit,mask),parts,camera,center,depth,radius,space,tool,
+        stroke={id:e.pointerId,dynamic,data:capture(parts,object,edit,mask),parts,camera,center,depth,radius,space,tool,
           sign:e.ctrlKey&&tool!==0&&tool!==2?-1:1,normal:new T.Vector3()};
         canvas.setPointerCapture(e.pointerId);canvas.focus({preventScroll:true});
       }

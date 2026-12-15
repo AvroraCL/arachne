@@ -10,7 +10,7 @@ import {attachBindings,withSkin} from '../public/animation-skin.mjs';
 import {poseBasis} from '../public/animation-tools.mjs';
 import {reparent} from '../public/character-rig.mjs';
 import {manageWeights} from '../public/skin-weights.mjs';
-import {cutLoop} from '../public/retopology.mjs';
+import {cutLoop,mirrorDraft,relaxDraft} from '../public/retopology.mjs';
 import {createMeshShading} from '../public/mesh-shading.mjs';
 import {changeObjectShading} from '../public/object-shading.mjs';
 
@@ -104,4 +104,20 @@ test('local roll matches viewport, FK obeys limits, hierarchy rejects cycles and
   clip.armatures.push({id:'extra',name:'Extra',collections:[]});
   b.armature='extra';b.collection='';
   assert.throws(()=>sampleAnimation(clip,1));
+});
+
+test('重拓扑沿 X 补全并焊接中线，贴面松弛保留开放边界',async()=>{
+  const half={points:[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],quads:[[0,1,2,3]]};
+  const full=mirrorDraft(half);
+  assert.equal(full.points.length,6);
+  assert.equal(full.quads.length,2);
+  assert.throws(()=>mirrorDraft(full));
+  const file=unpack((await evaluateMesh(seamModel(),{operation:{type:'retopology',...full}})).bytes);
+  assert.equal(loadPart(file,1).faces.size,2);
+  const draft={points:Array.from({length:9},(_,i)=>[i%3+(i===4?.4:0),Math.floor(i/3),0]),
+    quads:[[0,1,4,3],[1,2,5,4],[3,4,7,6],[4,5,8,7]]};
+  const next=relaxDraft(draft,p=>p);
+  assert.equal(next.points[4][0],1.2);
+  assert.deepEqual(next.points[1],draft.points[1]);
+  assert.deepEqual(relaxDraft(draft,()=>[0,0,20]),draft);
 });

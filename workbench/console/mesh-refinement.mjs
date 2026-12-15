@@ -1,0 +1,132 @@
+import {combinePrimitives} from './mesh-boolean.mjs';
+import {spawnSync} from 'node:child_process';
+import {Vector2,Vector3} from 'three';
+import {paintToolsExecutable} from './paint-tools.mjs';
+import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
+
+export function surfaceGeometry(mesh,op){
+  const voxel=op.type==='voxel',points=[],ids=new Map(),faces=[],crease=[];
+  if(voxel&&boundary([...mesh.faces.values()]).length)throw Error('体素重构需要封闭网格');
+  for(const face of mesh.faces.values()){
+    const rows=face.map(c=>{
+      if(!ids.has(c.id))ids.set(c.id,points.push(c.p.toArray())-1);
+      return [ids.get(c.id),c.uv.toArray()];
+    });
+    if(voxel)for(const tri of triangles(face))faces.push(tri.map(i=>rows[i]));
+    else faces.push(rows);
+  }
+  if(op.edge){
+    if(!op.edge.length||op.edge.length%2||!Number.isFinite(op.factor)||op.factor<0||op.factor>1)
+      throw Error('请选中有效折痕边，权重应为 0 到 1');
+    for(let i=0;i<op.edge.length;i+=2)
+      crease.push([ids.get(mesh.renderIds[op.edge[i]]),ids.get(mesh.renderIds[op.edge[i+1]]),op.factor]);
+  }
+  const marked=[];
+  for(const [name,flag] of [['seams',1],['sharpEdges',2]])for(const [a,b] of mesh[name]??[]){
+    if(ids.has(a)&&ids.has(b))marked.push([ids.get(a),ids.get(b),flag]);
+  }
+  const result=spawnSync(paintToolsExecutable(),['model-surface'],{
+    input:JSON.stringify({points,faces,crease,marked,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
+    encoding:'utf8',windowsHide:true,timeout:45000,maxBuffer:96*1024*1024
+  });
+  if(result.error||result.status!==0)throw Error(result.stderr?.trim().slice(-180)||'网格求值失败，请降低精度');
+  const out=JSON.parse(result.stdout),positions=out.points.map(p=>new Vector3(...p));
+  mesh.faces=new Map(out.faces.map((row,i)=>[i,row.map(([id,uv])=>({id,p:positions[id],uv:new Vector2(...uv)}))]));
+  mesh.nextVertex=positions.length;mesh.nextFace=mesh.faces.size;
+  mesh.sharpEdges=[];mesh.seams=[];
+  for(const [a,b,flag] of out.marked){
+    if(flag&1)mesh.seams.push([a,b]);
+    if(flag&2)mesh.sharpEdges.push([a,b]);
+  }
+  if(!voxel)editNormals(mesh,{});
+}
+
+export function subdivideSlots(parts,op){
+  if(parts.length===1)return surfaceGeometry(parts[0],op);
+  const joined=combinePrimitives(parts),slots=[];
+  for(const [id,f] of joined.faces)slots.push([joined.slots.get(id),f.length]);
+  for(const field of ['seams','sharpEdges'])joined[field]=parts.flatMap((part,i)=>
+    (part[field]??[]).map(edge=>edge.map(id=>joined.bindings[i].local.get(id))));
+  if(op.edge)joined.renderIds=parts[op.primitive].renderIds.map(id=>joined.bindings[op.primitive].local.get(id));
+  surfaceGeometry(joined,op);
+  for(const part of parts){
+    part.faces=new Map();part.nextFace=joined.nextFace;part.nextVertex=joined.nextVertex;
+    part.sharpEdges=joined.sharpEdges;part.seams=joined.seams;
+  }
+  // Catmull-Clark emits one child per input corner, then four per quad.
+  let id=0;
+  for(const [slot,n] of slots)for(let i=0;i<n*4**(op.count-1);i++){
+    parts[slot].faces.set(id,joined.faces.get(id));id++;
+  }
+  if(id!==joined.faces.size)throw Error('细分后的材质映射无效');
+}
+
+export function editNormals(mesh,op){
+  const selection=op.triangles&&new Set(op.triangles.map(i=>mesh.triFaces[i]));
+  if(selection&&(!selection.size||selection.has(undefined)))throw Error('请选择有效面');
+  const weighted=new Map(),axis=op.axis&&new Vector3(...op.axis).normalize();
+  if(axis&&!axis.lengthSq())throw Error('法线方向不能为零');
+  if(!axis)for(const face of mesh.faces.values()){
+    const n=new Vector3(),a=face[0].p;
+    for(let i=1;i+1<face.length;i++)n.add(face[i].p.clone().sub(a).cross(face[i+1].p.clone().sub(a)));
+    for(const {id} of face){
+      if(!weighted.has(id))weighted.set(id,new Vector3());
+      weighted.get(id).add(n);
+    }
+  }
+  for(const [id,face] of mesh.faces){
+    if(selection&&!selection.has(id))continue;
+    const next=face.map(c=>{
+      const n=axis?.clone()??weighted.get(c.id).clone().normalize();
+      return {...c,n:n.lengthSq()?n:polygonNormal(face)};
+    });
+    next.sourceTriangles=face.sourceTriangles;mesh.faces.set(id,next);
+  }
+}
+
+// Only split long edges incident to moved vertices. Share midpoint IDs across
+// all adjacent triangles, interpolating UVs independently on each chart.
+export function refineStroke(mesh,op){
+  if(!Number.isFinite(op.mm)||op.mm<=0||op.positions?.length!==op.vertices?.length*3||
+    !op.positions.every(Number.isFinite))throw Error('动态拓扑笔触无效');
+  const moves=new Map(),splits=new Map(),trianglesOut=[];
+  op.vertices.forEach((row,i)=>{
+    const id=mesh.renderIds[row];if(id==null)throw Error('笔触顶点已变化');
+    moves.set(id,new Vector3().fromArray(op.positions,3*i));
+  });
+  const untouched=[];
+  for(const face of mesh.faces.values()){
+    if(!face.some(c=>moves.has(c.id))){untouched.push(face);continue;}
+    for(const tri of triangles(face)){
+      const corners=tri.map(i=>face[i]).map(c=>moves.has(c.id)?{...c,p:moves.get(c.id),n:null}:c);
+      trianglesOut.push(corners);
+      for(const [i,a] of corners.entries()){
+        const b=corners[(i+1)%3],key=edgeKey(a.id,b.id);
+        if((moves.has(a.id)||moves.has(b.id))&&!splits.has(key)&&a.p.distanceTo(b.p)>op.mm/1000)
+          splits.set(key,mesh.nextVertex++);
+      }
+    }
+  }
+  if(untouched.length+trianglesOut.length+2*splits.size>250000)throw Error('局部细分超过面数限制，请调大笔刷');
+  const out=new Map(),emit=(...face)=>out.set(out.size,face);
+  for(const f of untouched)out.set(out.size,f);
+  for(const tri of trianglesOut){
+    let pieces=[tri];
+    for(let i=0;i<3;i++){
+      const a=tri[i],b=tri[(i+1)%3],id=splits.get(edgeKey(a.id,b.id));
+      if(id==null)continue;
+      const mid={id,p:a.p.clone().lerp(b.p,.5),uv:a.uv.clone().lerp(b.uv,.5),n:null};
+      pieces=pieces.flatMap(f=>{
+        const j=f.indexOf(a);
+        if(j<0||f[(j+1)%3]!==b)return [f];
+        const c=f[(j+2)%3];return [[a,mid,c],[mid,b,c]];
+      });
+    }
+    for(const f of pieces)emit(...f);
+  }
+  for(const name of ['seams','sharpEdges'])if(mesh[name])mesh[name]=mesh[name].flatMap(([a,b])=>{
+    const mid=splits.get(edgeKey(a,b));
+    return mid==null?[[a,b]]:[[a,mid],[mid,b]];
+  });
+  mesh.faces=out;mesh.nextFace=out.size;
+}

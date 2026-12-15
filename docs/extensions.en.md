@@ -37,7 +37,71 @@ Retry interrupted downloads. The workbench checks the range and expected length.
 
 If local extension records cannot be read, extensions pause and projects remain accessible. In Settings → Extensions, choose **Back up and reset extensions**. The previous directory remains under `.extensions.backup-<id>` in the local data folder. Reinstall and approve third-party extensions separately.
 
+## Modeling, painting, animation and rendering
+
+The [studio example](../examples/plugins/studio/manifest.json) exposes 21 commands without an executable. Build the current native tools, start the workbench and run these commands in `workbench/console`.
+
+```sh
+npm run plugin:pack -- ../../examples/plugins/studio studio.arcplugin
+arachne plugin install studio.arcplugin
+```
+
+Approve the package in Settings. Open the example under Window or try the CLI on a project copy. Put `{"node":0,"axis":"X","mm":25,"count":2}` in `args.json`, replacing 0 with a node from the first command. Replace ID with the project ID and N with the preview revision.
+
+```sh
+arachne plugin run studio.objects --project ID --json
+arachne plugin run studio.array --project ID --from args.json --preview --json
+arachne plugin run studio.array --project ID --from args.json --if-revision N --json
+```
+
+All new mutations and render submissions require the current revision. A preview returns a summary and never queues a render. Read and preview again after conflicts. Each edit is one undo step. Manage renders in the job queue. Copy only the command schemas you need. Require the first permission for queries and both for changes.
+
+| Permissions | Command kinds and scope |
+| --- | --- |
+| `model.read`, `model.write` | `model.list` returns node indices and names. Native GLB meshes support `model.array`, `model.mirror`, `model.inset` and `model.extrude`. Use local X/Y/Z and millimeters. Face tools require a primitive index and triangle indices. The query omits raw geometry. |
+| `paint.read`, `paint.write` | `paint.list` lists targets. `paint.layer` adds a paint layer to an existing slot and returns `data.created`. Use `paint.stroke` for base color, `paint.mask` for mask values and `paint.image` for existing pixel layers. Pass 1–1024 normalized `[u,v,pressure]` stamps per stroke with optional pressure. Radius ranges from 1/4096 to 1/8. |
+| `animation.read`, `animation.write` | `animation.list` reads the main timeline. `animation.insert` adds 1–128 full keys to one unlocked track. Occupied frames and out-of-range keys are rejected. Interpolation supports linear, smooth, step, in and out. |
+| `render.read`, `render.run` | `render.info` reports limits. `render.submit` accepts width, height, samples and device (auto, cpu or gpu), using the saved camera when present. Pass `data.id` as `job` to `render.status` to get the local PNG URL and SHA-256 on completion. Queueing leaves the project unchanged, so `committed` stays false. |
+
+Use `opacity` with a primary layer ID and one value, `object` with a unique name or `*` and XYZ translation, rotation in degrees and scale, or `camera` with target `view` and eye, target, up, FOV, orthographic height and a 0/1 orthographic flag.
+
+Trusted programs receive scoped summaries in `params.model`, `params.paint`, `params.animation` and `params.render` according to grants. A JSON-RPC result may propose one `aepAction` per call, mutually exclusive with `edits`. Replace the layer ID in this example result.
+
+```json
+{"aepAction":{"kind":"animation.insert","args":{"track":"opacity","target":"LAYER_ID","keys":[{"frame":1,"values":[0.5],"interpolation":"linear"}]}}}
+```
+
 ## Authoring
+
+### Mesh buffers and project brushes
+
+These six commands are included in studio. Use a copy. Older builds may not replay the new geometry steps.
+
+- `mesh.read` enables `mesh.get` for one static GLB triangle primitive. Pass zero-based `node` and `primitive` to obtain local positions, UVs, normals, triangle indices, world matrix and groups. Trusted RPC calls with both arguments receive `params.mesh`. Limits are 32768 vertices and 65536 triangles.
+- Add `mesh.write` for `mesh.move`, e.g. `{"node":0,"primitive":0,"moves":[[2,[0.1,0.2,0.3]]]}`. Absolute local positions move shared seam vertices together and preserve UVs. For `mesh.replace`, pass the same address plus `positions`, per-vertex `uv` and `triangles`. Replacement rebuilds normals and clears seam and sharp flags on that primitive. Textures are not reprojected.
+- `brush.read` exposes presets and tip image IDs through `brush.list` and RPC `params.brushes`. Add `brush.write` for `brush.create`, e.g. `{"id":"chalk","name":"Chalk","settings":[["roundness",35],["grain",25],["pressureSize",true]]}`. Use existing image IDs for `tipAsset` and `textureAsset`.
+- `brush.stroke` needs `brush.read`, `paint.read` and `paint.write`. Pass `brush,document,layer,color,points,seed` for an existing 2D pixel layer. Use normalized stamps as in `paint.image`. Resolved settings and an unsigned 32-bit seed allow replay without the plugin.
+
+### Local render engines
+
+The [clay renderer](../examples/plugins/clay) projects static triangles using the supplied camera and its own lighting. It uses Python 3 with no extra packages. Set `ARACHNE_PLUGIN_PYTHON` to the interpreter's absolute path before starting the workbench on Windows. Review the executable before granting local user privileges. Declare `process`, `mesh.read`, `texture.read`, `render.read`, `render.run` and `render.external`.
+
+```sh
+npm run plugin:pack -- ../../examples/plugins/clay clay.arcplugin
+arachne plugin install clay.arcplugin
+```
+
+Approve and trust the package in the extension center. Save `{"width":480,"height":360}` as `size.json`.
+
+```sh
+arachne plugin run clay.render --project ID --from size.json --preview --json
+arachne plugin run clay.render --project ID --from size.json --if-revision N --json
+```
+
+Declare `render.external` directly. Preview never launches it. The queued job supplies a textured GLB from the frozen revision in a temporary directory. JSON-RPC parameters are `project,revision,width,height,camera,lighting,visibility,scene,output`. Camera can be null. The scene may contain hidden objects. Apply visibility in the renderer. Read `scene.glb`, write a single sRGB RGB8 or RGBA8 PNG to `frame.png` at the exact dimensions (128–4096 per axis, up to 80 MiB), and return `{"rendered":true}` as the result. Query `clay.status` with `{"job":"JOB_ID"}`. Resubmit interrupted renders from the plugin. Saved jobs cannot launch an executable.
+
+
+### Manifest and permissions
 
 See the [isolated tint panel](../examples/plugins/tint), [Python palette reader](../examples/plugins/swatches) and [Rust validator](../workbench/console/native-paint/aep.rs). Set `api` to 1. Use three numeric version components. IDs start with a lowercase letter and may contain lowercase letters, digits and hyphens. Commands are addressed as `plugin.command`. All declared `parameters` are required. Types are `string`, `number`, `boolean`, `array` and `color`.
 
@@ -47,7 +111,7 @@ See the [isolated tint panel](../examples/plugins/tint), [Python palette reader]
 | `material.write` | Propose edits to existing layers. `tint` requires read access as well |
 | `texture.read` | Receive tile metadata and request temporary PNGs for a trusted process |
 | `panel` | Provide a self-contained HTML `panel` for a sandboxed iframe |
-| `process` | Provide an `executable` for `rpc` commands |
+| `process` | Provide an `executable` for `rpc` or `render.external` commands |
 
 The host provides a Window menu entry and forms. Set `toolbar` or `texture` for extra entry points. A `shortcut` like `Mod+Alt+Shift+T` opens the panel. Custom panels receive a private `event.ports[0]` and post `{command,args,preview,revision}` using a local command ID. The `host` kind is reserved for verified first-party components.
 

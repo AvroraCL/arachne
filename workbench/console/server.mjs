@@ -250,7 +250,7 @@ const extensions=await extensionService({agent,root:ROOT,data:DATA,origin:local,
   trusted:id=>plugins.trusted(id),onChange:(action,id)=>plugins.refresh(action,id),
   onExecution:(result,plugin,name)=>publishPluginEvent('plugin',{project:result.project,revision:result.revision,
     plugin,name,job_id:result.execution,command:result.command,status:'succeeded'},result.project),
-  notify:(req,id,input,result,primary)=>notifyCli(req,id,'commands',input,result,primary)});
+  notify:(req,id,input,result,primary,kind='commands')=>notifyCli(req,id,kind,input,result,primary)});
 // A read-only export may emit several events at the same revision. Neither
 // advance the document's Last-Event-ID nor displace the last committed edit.
 function publishPluginEvent(type,payload,project){

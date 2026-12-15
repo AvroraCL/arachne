@@ -24,8 +24,18 @@ struct Fan {
     edges: usize,
     border: usize,
     bad: bool,
+    sharp: Vec<(usize, f64)>,
 }
 fn refine(p: &mut Vec<P>, faces: Vec<Vec<Corner>>, stride: usize) -> Vec<Vec<Corner>> {
+    refine_creased(p, faces, stride, &mut HashMap::new())
+}
+pub(crate) fn refine_creased(
+    p: &mut Vec<P>,
+    faces: Vec<Vec<Corner>>,
+    stride: usize,
+    creases: &mut HashMap<(usize, usize), f64>,
+) -> Vec<Vec<Corner>> {
+    let old = std::mem::take(creases);
     let base = p.len();
     let mut fans: Vec<Fan> = (0..base).map(|_| Fan::default()).collect();
     let mut edges = HashMap::new();
@@ -54,13 +64,24 @@ fn refine(p: &mut Vec<P>, faces: Vec<Vec<Corner>>, stride: usize) -> Vec<Vec<Cor
         let e = edges.get_mut(&(a, b)).unwrap();
         e.0 = p.len();
         let m = scale(add(p[a], p[b]), 0.5);
+        let w = old.get(&(a, b)).copied().unwrap_or_default();
+        if w > 0. {
+            creases.insert(pair(a, e.0), w);
+            creases.insert(pair(b, e.0), w);
+        }
         p.push(if e.1 == 2 {
-            scale(add(add(p[a], p[b]), e.2), 0.25)
+            add(
+                scale(add(add(p[a], p[b]), e.2), 0.25 * (1. - w)),
+                scale(m, w),
+            )
         } else {
             m
         });
         for (x, y) in [(a, b), (b, a)] {
             let v = &mut fans[x];
+            if !old.is_empty() && (w > 0. || e.1 == 1) {
+                v.sharp.push((y, if e.1 == 1 { 1. } else { w }));
+            }
             v.mids = add(v.mids, m);
             v.edges += 1;
             if e.1 == 1 {
@@ -72,7 +93,12 @@ fn refine(p: &mut Vec<P>, faces: Vec<Vec<Corner>>, stride: usize) -> Vec<Vec<Cor
             }
         }
     }
-    for (i, v) in fans.iter().enumerate() {
+    let original = if old.is_empty() {
+        Vec::new()
+    } else {
+        p[..base].to_vec()
+    };
+    for (i, v) in fans.iter_mut().enumerate() {
         if v.bad {
             continue;
         }
@@ -84,6 +110,20 @@ fn refine(p: &mut Vec<P>, faces: Vec<Vec<Corner>>, stride: usize) -> Vec<Vec<Cor
                 scale(p[i], (n - 3.) / n),
                 scale(add(v.faces, scale(v.mids, 2.)), 1. / (n * n)),
             );
+        }
+        if v.sharp.len() >= 2 {
+            v.sharp.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let a = v.sharp[0].0;
+            let b = v.sharp[1].0;
+            let w = v.sharp[1].1;
+            let ridge = add(
+                scale(original[i], 0.75),
+                scale(add(original[a], original[b]), 0.125),
+            );
+            p[i] = add(scale(p[i], 1. - w), scale(ridge, w));
+            if let Some(&(_, corner)) = v.sharp.get(2) {
+                p[i] = add(scale(p[i], 1. - corner), scale(original[i], corner));
+            }
         }
     }
     let mut out = Vec::new();

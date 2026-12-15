@@ -43,6 +43,14 @@ test('内插后下挤形成凹槽，倒角和环切保持封闭',async()=>{
   }
   await assert.rejects(edit(bytes,{type:'inset',mm:1200,triangles:[0]}));
 });
+test('多次环切保持封闭，滑移与数量可重算',async()=>{
+  const op={type:'loop',edge:[0,2],factor:.3,count:3};
+  const result=await edit(cube(),op),mesh=part(result.bytes);
+  assert.equal(mesh.faces.size,18);near(volume(mesh),8);
+  assert.equal(boundary([...mesh.faces.values()]).length,0);
+  assert.equal(part((await edit(result.bytes,{...op,count:2},0)).bytes).faces.size,14);
+  await assert.rejects(edit(cube(),{...op,count:65}));
+});
 test('保存后修改阵列，镜像和间距随输入重新求值',async()=>{
   const array={type:'array',axis:'X',mm:3000,count:4},bytes=cube();
   const row=await edit(bytes,array),both=await edit(row.bytes,{type:'mirror',axis:'Z',mm:2000});
@@ -215,4 +223,111 @@ test('吸附到中线以后按原顶点编号焊接，保留两侧 UV',async()=>
   assert.equal(result.mergedCount,2);
   const [a,b]=[...loadPart(unpack(result.bytes),0,0,true).faces.values()];
   assert.equal(a.filter(x=>b.some(y=>x.id===y.id&&!x.uv.equals(y.uv))).length,2);
+});
+
+test('布尔并集和交集保留封闭边界，停用恢复两件原模型',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes.push({mesh:0,name:'工具体',translation:[1,0,0]});doc.scenes[0].nodes.push(1);
+  const bytes=writer(doc,bin).finish();
+  for(const [type,expected] of [['union',12],['intersection',4]]){
+    const op={type,cutter:1},result=await edit(bytes,op),mesh=part(result.bytes);
+    near(volume(mesh),expected);assert.equal(boundary([...mesh.faces.values()]).length,0);
+    const reset=await edit(result.bytes,{...op,disabled:true},0);
+    near(volume(part(reset.bytes)),8);assert.deepEqual(unpack(reset.bytes).doc.scenes[0].nodes,[0,1]);
+  }
+});
+test('相邻阵列和镜像可重新排序，重开顺序与几何一致',async()=>{
+  const row=await edit(cube(),{type:'array',count:2,axis:'X',mm:3000});
+  const mirror={type:'mirror',axis:'X',mm:-2000,node:0};
+  const both=await edit(row.bytes,mirror);
+  const moved=await evaluateMesh(both.bytes,{operation:mirror,index:1,move:-1});
+  assert.deepEqual(meshHistory(moved.bytes).map(s=>s.type),['mirror','array']);
+  near(volume(part(moved.bytes)),32);
+  await assert.rejects(evaluateMesh(moved.bytes,{operation:mirror,index:0,move:-1}));
+});
+test('新建圆柱体可回改段数和比例，不更改其他实例',async()=>{
+  const op={type:'addPrimitive',shape:'cylinder'};
+  const first=await evaluateMesh(cube(),{operation:op});
+  const changed=await evaluateMesh(first.bytes,{index:0,operation:{...op,node:1,segments:12,scale:2}});
+  const mesh=loadPart(unpack(changed.bytes),1,0,false,true);
+  assert.equal(mesh.faces.size,14);
+  near(Math.max(...Array.from(mesh.faces.values()).flat().map(c=>c.p.y)),2);
+  near(volume(part(changed.bytes)),8);
+});
+
+test('两个物体一次挤出，各自保持封闭与选区，回改同时生效',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes.push({mesh:0,name:'第二个',translation:[4,0,0]});doc.scenes[0].nodes.push(1);
+  const op={type:'extrude',mm:100,targets:[0,1].map(node=>({node,primitive:0,triangles:[0]}))};
+  const both=await edit(writer(doc,bin).finish(),op);
+  const next=await edit(both.bytes,{...op,mm:200},0);
+  for(const node of [0,1]){
+    const m=loadPart(unpack(next.bytes),node);
+    near(volume(m),8.8);assert.equal(boundary([...m.faces.values()]).length,0);
+  }
+  assert.deepEqual(next.selection.parts.map(p=>p.node),[0,1]);
+});
+test('不同朝向的面逐面内插，跨材质保留接缝和材质',async()=>{
+  const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin),m=part(bytes),faces=[...m.faces];
+  file.doc.materials.push({...file.doc.materials[0],name:'侧壁'});
+  file.doc.meshes[0].primitives=[faces.slice(0,3),faces.slice(3)].map((rows,i)=>
+    encodeMesh({...m,faces:new Map(rows),material:i},out));
+  const op={type:'inset',mm:50,targets:[0,1].map(primitive=>({node:0,primitive,triangles:[0]}))};
+  const result=await edit(out.finish(),op);
+  const pieces=[0,1].map(i=>loadPart(unpack(result.bytes),0,i));
+  assert.deepEqual(pieces.map(p=>p.material),[0,1]);
+  const merged=combinePrimitives(pieces);
+  assert.equal(merged.faces.size,14);near(volume(merged),8);
+  assert.equal(boundary([...merged.faces.values()]).length,0);
+});
+
+test('原生细分保留 UV 和封闭性，指定折痕改变边界轮廓',async()=>{
+  const op={type:'subdivide',count:1};
+  const smooth=part((await edit(cube(),op)).bytes);
+  const sharp=part((await edit(cube(),{...op,edge:[0,2],factor:1})).bytes);
+  assert.equal(sharp.faces.size,24);assert.equal(boundary([...sharp.faces.values()]).length,0);
+  assert.ok(volume(sharp)>volume(smooth));
+  assert.ok([...sharp.faces.values()].flat().every(c=>Number.isFinite(c.uv.x+c.uv.y)));
+});
+test('体素化生成独立副本，未改动原件',async()=>{
+  const result=await edit(cube(),{type:'voxel',count:10});
+  const m=loadPart(unpack(result.bytes),1);
+  near(volume(part(result.bytes)),8);
+  assert.equal(m.faces.size,600);assert.ok(volume(m)>7);
+  assert.equal(boundary([...m.faces.values()]).length,0);
+});
+test('自定义法线、加权法线和动态拓扑长边切分可重开',async()=>{
+  const bytes=cube(),m=part(bytes);
+  const set=await edit(bytes,{type:'setNormals',axis:[0,1,0],triangles:[0]});
+  assert.deepEqual([...part(set.bytes).faces.values()][0][0].n.toArray(),[0,1,0]);
+  const weighted=await edit(bytes,{type:'weightedNormals'});
+  near(Math.abs([...part(weighted.bytes).faces.values()][0][0].n.x),Math.sqrt(1/3));
+  const p=[...m.faces.values()][0].find(c=>c.id===m.renderIds[0]).p;
+  const dynamic=await edit(bytes,{type:'dynamic',vertices:[0],positions:p.clone().multiplyScalar(1.05).toArray(),mm:500});
+  const out=part(dynamic.bytes);
+  assert.ok(out.faces.size>6);assert.equal(boundary([...out.faces.values()]).length,0);
+});
+
+test('多材质网格整壳细分并继承缝合边',async()=>{
+  const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin),m=part(bytes),faces=[...m.faces];
+  file.doc.materials.push({...file.doc.materials[0],name:'侧面'});
+  file.doc.meshes[0].primitives=[faces.slice(0,3),faces.slice(3)].map((rows,i)=>
+    encodeMesh({...m,faces:new Map(rows),material:i,seams:[rows[0][1].slice(0,2).map(c=>c.id)]},out));
+  const result=await edit(out.finish(),{type:'subdivide',count:2});
+  const pieces=[0,1].map(i=>loadPart(unpack(result.bytes),0,i));
+  assert.deepEqual(pieces.map(p=>p.faces.size),[48,48]);
+  assert.ok(pieces.every(p=>p.seams.length>=4));
+  assert.equal(boundary([...combinePrimitives(pieces).faces.values()]).length,0);
+});
+
+test('曲线放样按控制截面生成独立网格，支持扭转、开口和 F9 回改',async()=>{
+  const op={type:'loft',sections:[[0,0,0,100,80],[0,0,400,80,60],[220,0,700,50,50]],twist:30,count:8,
+    segments:16,cap:true,position:[0,0,0]};
+  const result=await evaluateMesh(cube(),{operation:op});
+  const mesh=loadPart(unpack(result.bytes),1);
+  assert.equal(mesh.faces.size,258);assert.ok(volume(mesh)>0);
+  assert.equal(boundary([...mesh.faces.values()]).length,0);
+  const next=await evaluateMesh(result.bytes,{operation:{...op,cap:false,node:1},index:0});
+  assert.equal(boundary([...loadPart(unpack(next.bytes),1).faces.values()]).length,32);
+  await assert.rejects(evaluateMesh(cube(),{operation:{...op,sections:[]}}));
 });

@@ -1,5 +1,6 @@
 // A time can hold several independent components. Full keys stay compatible
 // with the original project format. Always edit a copy before one history write.
+export const blankClip=()=>({start:1,end:120,fps:24,tracks:[]});
 export const indices=k=>k.channels??k.values.map((_,i)=>i);
 export const hasChannel=(k,i)=>i==null||!k.channels||k.channels.includes(i);
 export const keyId=(t,n,i)=>JSON.stringify([t.kind,t.target,n,i??null]);

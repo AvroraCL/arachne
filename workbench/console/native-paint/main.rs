@@ -2,6 +2,7 @@ mod aep;
 mod icc_profiles;
 mod local_workbench;
 mod mesh_delete;
+mod mesh_surface;
 mod mesh_intersect;
 mod mesh_weld;
 mod model_build_request;
@@ -59,7 +60,10 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command] if command == "model-surface" => mesh_surface::run(),
         [command] if command == "aep" => aep::run(),
+        [command, input, output, width, height] if command == "aep-frame" =>
+            aep::frame::publish(Path::new(input), Path::new(output), width, height),
         [command, input, output] if command == "edit-project-parts" =>
             arachne_paint::part_edit::run(Path::new(input), Path::new(output), io::stdin().lock(), io::stdout().lock()),
         [command] if command == "release-workbench" => release_supervisor::run(),
@@ -291,6 +295,12 @@ fn main() -> ExitCode {
             arachne_paint::stage_release_demo(Path::new(directory), Path::new(workspace), updated.to_str().unwrap_or_default(), io::stdout().lock()),
         [command, directory, data] if command == "install-release-demo" =>
             arachne_paint::install_release_demo(Path::new(directory), Path::new(data), io::stdout().lock()),
+        [command,kind,name,segments,scale] if command=="sized-primitive-glb" => {
+            let mut output=io::BufWriter::new(io::stdout().lock());
+            arachne_paint::write_sized_primitive(kind.to_str().unwrap_or_default(),name.to_str().unwrap_or_default(),
+                segments.to_string_lossy().parse().unwrap_or(0),scale.to_string_lossy().parse().unwrap_or(0.),&mut output)
+                .and_then(|()| output.flush().map_err(Into::into))
+        }
         [command, kind, name, mode] if command == "primitive-glb" && mode == "--metric-uv" => {
             let mut output = io::BufWriter::new(io::stdout().lock());
             arachne_paint::write_editor_primitive_glb(kind.to_str().unwrap_or_default(), name.to_str().unwrap_or_default(), &mut output)

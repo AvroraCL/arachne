@@ -1,11 +1,20 @@
 //! Additional edit and project templates. Vertices along UV cuts get separate
 //! accessors but are welded into logical vertices by the primitive writer.
-use super::{around, unit, Mesh, PI, SEGMENTS, TAU};
+use super::{around, unit, Mesh, PI, TAU};
 
-fn disk(mesh: &mut Mesh, r: f64, y: f64, s: f64, center: [f64; 2], scale: f64, face: u16) {
+fn disk(
+    mesh: &mut Mesh,
+    r: f64,
+    y: f64,
+    s: f64,
+    center: [f64; 2],
+    scale: f64,
+    face: u16,
+    segments: u16,
+) {
     let start = mesh.positions.len() as u16;
-    for i in 0..SEGMENTS {
-        let [x, z] = around(i);
+    for i in 0..segments {
+        let [x, z] = around(i, segments);
         mesh.vertex(
             [r * x, y, r * z],
             [0., s, 0.],
@@ -14,7 +23,7 @@ fn disk(mesh: &mut Mesh, r: f64, y: f64, s: f64, center: [f64; 2], scale: f64, f
     }
     // Use a rim fan: the face has no hidden central vertex, so inset and
     // extrude can reconstruct its exact boundary without losing diagonals.
-    for i in 1..SEGMENTS - 1 {
+    for i in 1..segments - 1 {
         let mut tri = [start, start + i, start + i + 1];
         if s < 0. {
             tri.swap(1, 2);
@@ -23,15 +32,15 @@ fn disk(mesh: &mut Mesh, r: f64, y: f64, s: f64, center: [f64; 2], scale: f64, f
     }
 }
 
-pub(super) fn circle() -> Mesh {
+pub(super) fn circle(segments: u16) -> Mesh {
     let mut mesh = Mesh::default();
-    disk(&mut mesh, 1., 0., 1., [0.5, 0.5], 0.48, 0);
+    disk(&mut mesh, 1., 0., 1., [0.5, 0.5], 0.48, 0, segments);
     mesh
 }
 
-pub(super) fn cone() -> Mesh {
+pub(super) fn cone(segments: u16) -> Mesh {
     let mut mesh = Mesh::default();
-    let count = f64::from(SEGMENTS);
+    let count = f64::from(segments);
     let (radius, height) = (0.8f64, 2.);
     let slant = radius.hypot(height);
     let step = 2. * (radius * (PI / count).sin() / slant).asin();
@@ -39,8 +48,8 @@ pub(super) fn cone() -> Mesh {
     // Lay out the exact developable sector and the base at the same scale.
     let scale = 0.94 / (2. * slant * (sector / 2.).sin()).max(slant + 2. * radius);
     let top = 0.02;
-    for i in 0..=SEGMENTS {
-        let [x, z] = around(i);
+    for i in 0..=segments {
+        let [x, z] = around(i, segments);
         let angle = step * f64::from(i) - sector / 2.;
         mesh.vertex(
             [radius * x, -1., radius * z],
@@ -51,9 +60,9 @@ pub(super) fn cone() -> Mesh {
             ],
         );
     }
-    for i in 0..SEGMENTS {
-        let [a, b] = around(i);
-        let [x, z] = around(i + 1);
+    for i in 0..segments {
+        let [a, b] = around(i, segments);
+        let [x, z] = around(i + 1, segments);
         let tip = mesh.positions.len() as u16;
         mesh.vertex(
             [0., 1., 0.],
@@ -69,19 +78,20 @@ pub(super) fn cone() -> Mesh {
         -1.,
         [0.5, 0.98 - radius * scale],
         radius * scale,
-        SEGMENTS,
+        segments,
+        segments,
     );
     mesh
 }
 
-pub(super) fn torus() -> Mesh {
+pub(super) fn torus(segments: u16) -> Mesh {
     let mut mesh = Mesh::default();
     const SIDES: u16 = 16;
-    const ARC: u16 = SEGMENTS / 2;
+    let arc: u16 = segments / 2;
     for patch in 0..2 {
         let start = mesh.positions.len() as u16;
-        for i in 0..=ARC {
-            let [x, z] = around(i + patch * ARC);
+        for i in 0..=arc {
+            let [x, z] = around(i + patch * arc, segments);
             for j in 0..=SIDES {
                 let t = f64::from(j) / f64::from(SIDES);
                 let (s, c) = (TAU * t).sin_cos();
@@ -90,17 +100,17 @@ pub(super) fn torus() -> Mesh {
                     [x * radius, 0.19 * s, z * radius],
                     [x * c, s, z * c],
                     [
-                        0.02 + 0.96 * f64::from(i) / f64::from(ARC),
+                        0.02 + 0.96 * f64::from(i) / f64::from(arc),
                         0.48 + 0.5 * f64::from(patch) - 0.46 * t,
                     ],
                 );
             }
         }
-        for i in 0..ARC {
+        for i in 0..arc {
             for j in 0..SIDES {
                 let a = start + i * (SIDES + 1) + j;
                 let b = a + SIDES + 1;
-                mesh.quad([a, b, b + 1, a + 1], (i + patch * ARC) * SIDES + j);
+                mesh.quad([a, b, b + 1, a + 1], (i + patch * arc) * SIDES + j);
             }
         }
     }

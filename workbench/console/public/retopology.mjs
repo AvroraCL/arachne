@@ -34,6 +34,41 @@ export function cutLoop({points,quads},edge,project){
   return {points:vertices,quads:quads.flatMap(q=>visited.get(q)||[q]),strip:[]};
 }
 
+// Preserve open borders during relaxation. Project each candidate onto the
+// visible source, rejecting large depth jumps across disconnected surfaces.
+export function relaxDraft(value,project){
+  const {points,quads}=value,neighbors=points.map(()=>new Set()),border=new Map();
+  for(const q of quads)for(const [a,b] of pairs(q)){
+    neighbors[a].add(b);neighbors[b].add(a);
+    const id=key(a,b);if(border.has(id))border.delete(id);else border.set(id,[a,b]);
+  }
+  const pinned=new Set([...border.values()].flat());
+  return {...value,points:points.map((p,i)=>{
+    if(pinned.has(i)||neighbors[i].size<3)return p;
+    const point=new T.Vector3(...p),average=new T.Vector3();
+    let radius=0;
+    for(const j of neighbors[i]){
+      const other=new T.Vector3(...points[j]);
+      average.add(other);radius=Math.max(radius,point.distanceTo(other));
+    }
+    const candidate=project(average.divideScalar(neighbors[i].size).lerp(point,.5).toArray());
+    return candidate&&point.distanceTo(new T.Vector3(...candidate))<=radius?candidate:p;
+  })};
+}
+
+export function mirrorDraft({points,quads}){
+  const out=[],mirrored=[];
+  const tolerance=1e-5;
+  if(points.some(p=>p[0]>tolerance)&&points.some(p=>p[0]<-tolerance))
+    throw Error('请仅绘制 X 轴一侧，再镜像补全');
+  for(const p of points)out.push(Math.abs(p[0])<=tolerance?[0,p[1],p[2]]:p);
+  for(let i=0;i<points.length;i++){
+    const [x,y,z]=out[i];mirrored.push(x===0?i:out.push([-x,y,z])-1);
+  }
+  const other=quads.filter(q=>q.some(id=>mirrored[id]!==id)).map(q=>q.map(i=>mirrored[i]).reverse());
+  return {points:out,quads:[...quads,...other],strip:[]};
+}
+
 export function retopoTool({context,hitAt},draft,report){
   const {scene,canvas,request,getCamera}=context,stage=canvas.closest('.editor-viewport-stage')||canvas;
   const group=new T.Group(),life=new AbortController(),opts={capture:true,signal:life.signal};
@@ -54,7 +89,7 @@ export function retopoTool({context,hitAt},draft,report){
       o.geometry.setAttribute('position',new T.Float32BufferAttribute(points.flat(),3));
       if(indices)o.geometry.setIndex(indices);
     }
-    report(quads.length+' 面　'+(cut?'点选一条边插入循环边':'沿轮廓点选四点，拖动贴面，Esc 结束当前条带'));
+    report(quads.length+' 面　'+(cut?'点选一条边插入循环边':'按顺序点选四点，Shift 单击开放边延伸，Esc 结束条带'));
     request();
   };
   const replace=value=>{
@@ -78,12 +113,16 @@ export function retopoTool({context,hitAt},draft,report){
     }
     replace(next);
   }
+  function project(p){
+    const {x,y}=screen(p);
+    return hitAt({clientX:x,clientY:y}).hit?.point.toArray();
+  }
   function event(e){
     if(e.type==='pointerdown'){
       if(e.target!==canvas||e.button!==0||e.altKey||drag)return;
       e.preventDefault();e.stopImmediatePropagation();canvas.focus({preventScroll:true});
       const {points,quads}=draft.value,cursor=new T.Vector2(e.clientX,e.clientY),pixels=points.map(screen);
-      if(cut){
+      if(cut||e.shiftKey){
         let best=13,edge;
         for(const q of quads)for(const [a,b] of pairs(q)){
           const u=pixels[a],d=pixels[b].clone().sub(u);
@@ -92,9 +131,19 @@ export function retopoTool({context,hitAt},draft,report){
           if(dist<best){best=dist;edge=[a,b];}
         }
         if(edge)try{
-          replace(cutLoop(draft.value,edge,p=>{
-            const {x,y}=screen(p);return hitAt({clientX:x,clientY:y}).hit?.point.toArray();
-          }));
+          if(cut)replace(cutLoop(draft.value,edge,project));
+          else{
+            const adjacent=quads.filter(q=>pairs(q).some(side=>key(...side)===key(...edge)));
+            if(adjacent.length!==1)throw Error('请指向条带的开放边');
+            const q=adjacent[0],j=q.indexOf(edge[0]),next=points.slice();
+            const ends=edge.map((id,k)=>{
+              const opposite=points[q[(j+(k?2:3))%4]];
+              const p=project(points[id].map((v,i)=>2*v-opposite[i]));
+              if(!p)throw Error('延伸位置没有可见表面');
+              return next.push(p)-1;
+            });
+            replace({points:next,quads:[...quads,[edge[1],edge[0],...ends]],strip:[]});
+          }
         }catch(err){report(err.message);}
         return;
       }
@@ -121,7 +170,10 @@ export function retopoTool({context,hitAt},draft,report){
   }
   for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,event,opts);
   redraw();
-  return {undo,toggle(){cut=!cut;redraw();return cut;},
+  return {undo,
+    relax(){if(!drag&&draft.value.quads.length)replace(relaxDraft(draft.value,project));},
+    mirror(){if(!drag&&draft.value.quads.length)try{replace(mirrorDraft(draft.value));}catch(e){report(e.message);}},
+    toggle(){cut=!cut;redraw();return cut;},
     finish(){
       const {points,quads,strip}=draft.value;
       if(!strip.length)return;

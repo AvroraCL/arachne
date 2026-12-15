@@ -1,4 +1,7 @@
 import {test} from 'node:test';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
 import path from 'node:path';
@@ -239,4 +242,104 @@ test('AEP never treats a truncated range as complete and rejects unsolicited par
   await assert.rejects(dl(async()=>new Response('abc',{headers:{etag,'content-length':'10'}})),/不完整/);
   await assert.rejects(dl(async(url,s,h)=>response('z',h.Range?'bytes 2-2/3':'bytes 0-0/1')),/完整响应/);
   assert.equal(await dl(async()=>new Response('replacement')),'replacement');
+});
+
+const studio=JSON.parse(await fs.readFile(path.resolve(root,'../../examples/plugins/studio/manifest.json')));
+const plan=(command,args)=>nativePolicy({manifest:studio,command,args});
+const propose=(permissions,kind,args,extra={})=>nativePolicy({
+  manifest:{...manifest,permissions:['process',...permissions],executable:'plugin',commands:[{id:'demo',kind:'rpc',label:'Demo'}]},
+  command:'demo',args:{},action:{kind,args},...extra
+});
+test('AEP mesh commands constrain both declarative and native proposals',async()=>{
+  const args={node:0,axis:'X',count:3,mm:12};
+  const grants=['model.read','model.write'];
+  const expected=await plan('array',args);
+  assert.deepEqual(expected.action.details.operation,{type:'array',...args});
+  assert.deepEqual(await propose(grants,'model.array',args),expected);
+  await assert.rejects(propose(['model.read'],'model.array',args));
+  await assert.rejects(propose(grants,'model.deleteObjects',{}));
+  await assert.rejects(propose(grants,'model.array',args,{edits:[]}));
+  for(const patch of [{axis:'A'},{node:-1},{count:1.5},{count:129},{mm:0},{index:0}])
+    await assert.rejects(propose(grants,'model.array',{...args,...patch}));
+  const faces={node:0,primitive:0,triangles:[0,1],mm:1};
+  await plan('inset',faces);await plan('extrude',{...faces,mm:-1});
+  await assert.rejects(plan('inset',{...faces,triangles:[1,1]}));
+  await plan('mirror',{node:0,axis:'Y',mm:0});
+});
+
+test('AEP brushes validate coordinates and do not grant general material edits',async()=>{
+  const args={slot:'A',layer:'paint',points:[[.1,.2,1]],radius:.02,opacity:1,color:'#000000'};
+  await assert.rejects(propose(['material.write'],'paint.stroke',args));
+  for(const points of [[],[[2,0]],[[0,0,-1]],[[0]],Array(1025).fill([.3,.5])])
+    await assert.rejects(plan('stroke',{...args,points}));
+  const {slot,...rest}=args;
+  assert.equal((await plan('image',{...rest,document:'canvas'})).action.details.operation.target,'pixels');
+  await assert.rejects(propose(['paint.read','paint.write'],'paint.stroke',{...args,color:'invalid'}));
+});
+
+test('AEP inserts only well-formed keys on authorized tracks',async()=>{
+  const first={frame:1,values:[1,0,0,0,0,0,0,1,0,40,1,0],interpolation:'smooth'};
+  const args={track:'camera',target:'view',keys:[first]};
+  await plan('keys',args);
+  await plan('keys',{track:'object',target:'*',keys:[{...first,values:[0,0,0,0,0,0,1,1,1]}]});
+  await assert.rejects(propose(['animation.read'],'animation.insert',args));
+  for(const keys of [[first,first],[{...first,values:[1]}],[{...first,curves:{}}],[{...first,frame:1.2}]])
+    await assert.rejects(plan('keys',{...args,keys}));
+});
+
+test('AEP render permission is separate from reading and never accepts output paths',async()=>{
+  const settings={width:320,height:240,samples:2,device:'auto'};
+  await plan('render',settings);
+  await assert.rejects(propose(['render.read'],'render.submit',settings));
+  await assert.rejects(propose(['render.read','render.run'],'render.submit',{...settings,output:'output.png'}));
+  await assert.rejects(plan('status',{job:'../job'}));
+});
+
+test('AEP raw mesh access is separate from high-level modeling grants',async()=>{
+  const target={node:0,primitive:0},moves=[[0,[.2,0,0]]];
+  await assert.rejects(propose(['model.read','model.write'],'mesh.get',target));
+  await assert.rejects(propose(['mesh.read'],'mesh.move',{...target,moves}));
+  await plan('move',{...target,moves});
+  for(const invalid of [[...moves,...moves],[[0,[1,2]]],[[1,[1e10,0,0]]]])
+    await assert.rejects(plan('move',{...target,moves:invalid}));
+  const mesh={...target,positions:[[0,0,0],[1,0,0],[0,1,0]],uv:[[0,0],[1,0],[0,1]],triangles:[[0,1,2]]};
+  await plan('replace',mesh);
+  for(const patch of [{triangles:[[0,0,0]]},{uv:[]},{triangles:[[0,1,3]]},{triangles:[[0,1,2],[2,1,0]]}])
+    await assert.rejects(plan('replace',{...mesh,...patch}));
+});
+
+test('AEP brush authors can create presets without receiving painting authority',async()=>{
+  const key={id:'dotted',name:'Dotted',settings:[['roundness',20],['pressure',true]]};
+  await propose(['brush.read','brush.write'],'brush.create',key);
+  for(const settings of [[['roundness',1]],[['grain',5],['grain',10]],[['fake',1]],[['tipAsset','file']]])
+    await assert.rejects(plan('preset',{...key,settings}));
+  const args={brush:key.id,document:'test',layer:'a',color:'#123456',seed:1,points:[[0,0]]};
+  for(const grants of [['brush.read','brush.write'],['paint.read','paint.write']])
+    await assert.rejects(propose(grants,'brush.stroke',args));
+  await assert.rejects(plan('draw',{...args,seed:-1}));
+});
+
+test('AEP external scene delivery needs explicit grants and cannot be chained from RPC',async()=>{
+  const renderer=JSON.parse(await fs.readFile(path.resolve(root,'../../examples/plugins/clay/manifest.json')));
+  const args={width:320,height:240};
+  const validate=manifest=>nativePolicy({manifest,command:'render',args});
+  assert.equal((await validate(renderer)).action.write,true);
+  for(const omit of renderer.permissions)
+    await assert.rejects(validate({...renderer,permissions:renderer.permissions.filter(p=>p!==omit)}));
+  await assert.rejects(propose(renderer.permissions.slice(1),'render.external',args));
+});
+
+test('AEP only publishes a fully decoded frame of the requested size',async()=>{
+  await using run=await createTestRun('extension-frame-');
+  const sharp=(await import('sharp')).default;
+  const src=path.join(run.path,'frame.png'),out=path.join(run.path,'render.png');
+  const png=await sharp({create:{width:160,height:128,channels:4,background:'#123456'}}).png().toBuffer();
+  const accept=width=>promisify(execFile)(paintToolsExecutable(),['aep-frame',src,out,String(width),'128']);
+  await fs.writeFile(src,png.subarray(0,-16));
+  await assert.rejects(accept(160));
+  await fs.writeFile(src,png);
+  await assert.rejects(accept(161));
+  await accept(160);
+  assert.deepEqual(await sharp(out).raw().toBuffer(),await sharp(png).raw().toBuffer());
+  await assert.rejects(accept(160));
 });

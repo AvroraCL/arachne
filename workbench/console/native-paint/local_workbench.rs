@@ -176,6 +176,12 @@ pub(crate) fn user_root() -> Result<PathBuf> {
             None => home()?.join("AppData/Local"),
         };
         Ok(local.join("Arachne/Workbench"))
+    } else if cfg!(target_os = "linux") {
+        let data = match env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+            Some(dir) if dir.is_absolute() => dir,
+            _ => home()?.join(".local/share"),
+        };
+        Ok(data.join("arachne"))
     } else {
         Ok(home()?.join("Library/Application Support/Arachne/Public Workbench"))
     }

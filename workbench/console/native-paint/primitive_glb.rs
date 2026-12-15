@@ -127,37 +127,37 @@ fn unit([x, y, z]: [f64; 3]) -> [f64; 3] {
     [x * scale, y * scale, z * scale]
 }
 
-fn around(index: u16) -> [f64; 2] {
-    let theta = f64::from(index) / f64::from(SEGMENTS) * TAU;
+fn around(index: u16, segments: u16) -> [f64; 2] {
+    let theta = f64::from(index) / f64::from(segments) * TAU;
     [theta.sin(), theta.cos()]
 }
 
-fn sphere() -> Mesh {
+fn sphere(segments: u16) -> Mesh {
     let mut mesh = Mesh::default();
     for ring in 0..=RINGS {
         let v = f64::from(ring) / f64::from(RINGS);
         let theta = v * PI;
         let offset = match ring {
-            0 => 0.5 / f64::from(SEGMENTS),
-            RINGS => -0.5 / f64::from(SEGMENTS),
+            0 => 0.5 / f64::from(segments),
+            RINGS => -0.5 / f64::from(segments),
             _ => 0.0,
         };
-        for i in 0..=SEGMENTS {
-            let [sin, cos] = around(i);
+        for i in 0..=segments {
+            let [sin, cos] = around(i, segments);
             let p = [-cos * theta.sin(), theta.cos(), sin * theta.sin()];
             mesh.vertex(
                 p,
                 unit(p),
-                [f64::from(i) / f64::from(SEGMENTS) + offset, 1.0 - v],
+                [f64::from(i) / f64::from(segments) + offset, 1.0 - v],
             );
         }
     }
-    let stride = SEGMENTS + 1;
+    let stride = segments + 1;
     for ring in 0..RINGS {
-        for i in 0..SEGMENTS {
+        for i in 0..segments {
             let b = ring * stride + i;
             let (a, c, d) = (b + 1, b + stride, b + stride + 1);
-            let face = ring * SEGMENTS + i;
+            let face = ring * segments + i;
             // The pole bands are triangles, the middle bands are quads.
             if ring == 0 {
                 mesh.triangle([b, c, d], face);
@@ -172,23 +172,23 @@ fn sphere() -> Mesh {
     mesh
 }
 
-fn cylinder(metric: bool) -> Mesh {
+fn cylinder(metric: bool, segments: u16) -> Mesh {
     let mut mesh = Mesh::default();
     for height in [1.0, -1.0] {
-        for i in 0..=SEGMENTS {
-            let [sin, cos] = around(i);
+        for i in 0..=segments {
+            let [sin, cos] = around(i, segments);
             mesh.vertex(
                 [0.8 * sin, height, 0.8 * cos],
                 unit([sin, 0.0, cos]),
-                [f64::from(i) / f64::from(SEGMENTS), (height + 1.0) / 2.0],
+                [f64::from(i) / f64::from(segments), (height + 1.0) / 2.0],
             );
         }
     }
-    for i in 0..SEGMENTS {
-        mesh.quad([i, i + SEGMENTS + 1, i + SEGMENTS + 2, i + 1], i);
+    for i in 0..segments {
+        mesh.quad([i, i + segments + 1, i + segments + 2, i + 1], i);
     }
     // Unroll the actual chords, not the circumference of an ideal circle.
-    let n = f64::from(SEGMENTS);
+    let n = f64::from(segments);
     let scale = 0.96 / (1.6 * n * (PI / n).sin());
     let strip = 2. * scale + 0.04;
     let width = 1.6 * scale + 0.04;
@@ -204,27 +204,27 @@ fn cylinder(metric: bool) -> Mesh {
     for (cap, height) in [1.0, -1.0].into_iter().enumerate() {
         let start = mesh.indices.len();
         let center = mesh.positions.len() as u16;
-        let rim = center + SEGMENTS;
+        let rim = center + segments;
         let normal = [0.0, height, 0.0];
-        for _ in 0..SEGMENTS {
+        for _ in 0..segments {
             mesh.vertex([0.0, height, 0.0], normal, [0.5, 0.5]);
         }
-        for i in 0..=SEGMENTS {
-            let [sin, cos] = around(i);
+        for i in 0..=segments {
+            let [sin, cos] = around(i, segments);
             mesh.vertex(
                 [0.8 * sin, height, 0.8 * cos],
                 normal,
                 [0.5 * cos + 0.5, 0.5 * sin * height + 0.5],
             );
         }
-        for i in 0..SEGMENTS {
+        for i in 0..segments {
             let (a, b) = (rim + i, rim + i + 1);
             let triangle = if cap == 0 {
                 [a, b, center + i]
             } else {
                 [b, a, center + i]
             };
-            mesh.triangle(triangle, SEGMENTS + cap as u16);
+            mesh.triangle(triangle, segments + cap as u16);
         }
         mesh.map_chart(
             start..mesh.indices.len(),
@@ -250,7 +250,7 @@ pub fn write_primitive_glb(
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Unversioned addPrimitive steps have to replay their original UVs.
-    write_template(kind, name, false, output)
+    write_template(kind, name, false, SEGMENTS, 1., output)
 }
 
 pub fn write_editor_primitive_glb(
@@ -258,26 +258,49 @@ pub fn write_editor_primitive_glb(
     name: &str,
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    write_template(kind, name, true, output)
+    write_template(kind, name, true, SEGMENTS, 1., output)
+}
+
+pub fn write_sized_primitive(
+    kind: &str,
+    name: &str,
+    segments: u16,
+    scale: f32,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !(3..=128).contains(&segments)
+        || (kind == "torus" && segments % 2 != 0)
+        || !(0.0001..=10000.).contains(&scale)
+    {
+        return Err("网格段数或比例无效".into());
+    }
+    write_template(kind, name, true, segments, scale, output)
 }
 
 fn write_template(
     kind: &str,
     name: &str,
     metric: bool,
+    segments: u16,
+    scale: f32,
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mesh = match kind {
+    let mut mesh = match kind {
         "plane" => plane(),
         "cube" => cube(metric),
-        "sphere" => sphere(),
-        "cylinder" => cylinder(metric),
-        "cone" => shapes::cone(),
-        "circle" => shapes::circle(),
-        "torus" => shapes::torus(),
+        "sphere" => sphere(segments),
+        "cylinder" => cylinder(metric, segments),
+        "cone" => shapes::cone(segments),
+        "circle" => shapes::circle(segments),
+        "torus" => shapes::torus(segments),
         "icosphere" => shapes::icosphere(),
         _ => return Err("不支持的模型模板".into()),
     };
+    for p in &mut mesh.positions {
+        for c in p {
+            *c *= scale;
+        }
+    }
     let mut seen = HashMap::new();
     let mut min = mesh.positions[0];
     let mut max = min;

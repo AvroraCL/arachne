@@ -31,6 +31,9 @@ test('OIDN stays opt-in across presets, renders and pending job matching',()=>{
   const raw=pathTraceOptions(captureDeliverySettings(updateDeliveryOptions(restored,{oidn:false})));
   assert.equal(Object.hasOwn(raw,'oidn'),false);
   const job={type:'paint-render',status:'running',revision:3,paintSettings:settings};
+  const external={...job,extensionRenderer:{id:'clay'}};
+  assert.equal(pendingRenderFor([external],3,settings),undefined);
+  assert.equal(pendingRenderFor([external,job],3,settings),job);
   assert.equal(pendingRenderFor([job],3,settings),job);
   assert.equal(pendingRenderFor([job],3,raw),undefined);
   assert.throws(()=>pathTraceOptions({oidn:1}),/OIDN/);

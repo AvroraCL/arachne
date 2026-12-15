@@ -1,4 +1,6 @@
 //! AEP 1 policy boundary. A program proposes changes, never raw workbench requests.
+mod actions;
+pub mod frame;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, io::Read};
@@ -87,17 +89,24 @@ impl Manifest {
                 return Err("插件快捷键使用 Mod+Alt+Shift+字母".into());
             }
         }
-        if (self.toolbar || self.texture)
+        if (self.texture
+            || self.toolbar
+                && !self
+                    .permissions
+                    .iter()
+                    .any(|p| actions::permission(p) && p.ends_with(".read")))
             && !self.permissions.contains("material.read")
             && !self.permissions.contains("texture.read")
         {
             return Err("材质工具缺少读取权限".into());
         }
         for p in &self.permissions {
-            if !matches!(
-                p.as_str(),
-                "material.read" | "material.write" | "texture.read" | "process" | "panel"
-            ) {
+            if !actions::permission(p)
+                && !matches!(
+                    p.as_str(),
+                    "material.read" | "material.write" | "texture.read" | "process" | "panel"
+                )
+            {
                 return Err("未知插件权限".into());
             }
         }
@@ -140,7 +149,7 @@ impl Manifest {
                 }
                 "rpc" => self.executable.is_some(),
                 "host" => official,
-                _ => false,
+                _ => actions::declared(self, c)?,
             };
             if !allowed {
                 return Err("命令缺少权限或要求保留的宿主接口".into());
@@ -166,6 +175,7 @@ fn color(s: &str) -> bool {
 fn check(input: Value) -> Result<Value> {
     let m: Manifest = serde_json::from_value(input["manifest"].clone())?;
     m.check(input["official"] == true)?;
+    let mut action = None;
     if let Some(name) = input["command"].as_str() {
         let c = m
             .commands
@@ -190,6 +200,18 @@ fn check(input: Value) -> Result<Value> {
         }
         if c.kind == "tint" {
             check_tint(&input["args"])?;
+        }
+        if let Some(proposal) = input.get("action") {
+            if c.kind != "rpc" || input.get("edits").is_some() {
+                return Err("每次只能提交一类插件操作".into());
+            }
+            let proposal: actions::Proposal = serde_json::from_value(proposal.clone())?;
+            if proposal.kind == "render.external" {
+                return Err("请直接声明外部渲染命令".into());
+            }
+            action = Some(actions::plan(&m, &proposal.kind, &proposal.args)?);
+        } else if actions::spec(&c.kind).is_some() {
+            action = Some(actions::plan(&m, &c.kind, &input["args"])?);
         }
     }
     let mut ops = vec![];
@@ -241,7 +263,11 @@ fn check(input: Value) -> Result<Value> {
             ops.push(json!({"op":"textureSet","name":e.slot,"edit":{"op":"update","id":e.id,"patch":patch}}))
         }
     }
-    Ok(json!({"operations":ops}))
+    let mut result = json!({"operations":ops});
+    if let Some(a) = action {
+        result["action"] = a;
+    }
+    Ok(result)
 }
 pub fn run() -> Result<()> {
     const LIMIT: u64 = 8 * 1024 * 1024;

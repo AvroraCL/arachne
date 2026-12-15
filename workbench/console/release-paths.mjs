@@ -11,11 +11,16 @@ export function callPathKernel(operation,args,message){
 }
 
 export function desktopUserRoot(env=process.env){
+  if(env.ARACHNE_USER_DATA_DIR)return path.resolve(env.ARACHNE_USER_DATA_DIR);
   const home=os.homedir();
+  if(process.platform==='linux'){
+    const data=path.isAbsolute(env.XDG_DATA_HOME||'')?env.XDG_DATA_HOME:path.join(home,'.local/share');
+    return path.join(data,'arachne');
+  }
   const defaultRoot=process.platform==='win32'
     ?path.join(env.LOCALAPPDATA||path.join(home,'AppData','Local'),'Arachne','Workbench')
     :path.join(home,'Library/Application Support/Arachne/Public Workbench');
-  return path.resolve(env.ARACHNE_USER_DATA_DIR||defaultRoot);
+  return path.resolve(defaultRoot);
 }
 
 export function dataDirectory(root,env=process.env){

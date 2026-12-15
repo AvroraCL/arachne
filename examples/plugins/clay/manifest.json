@@ -1,0 +1,9 @@
+{
+  "api":1,"id":"clay","name":"白模渲染示例","version":"1.0.0",
+  "permissions":["process","mesh.read","texture.read","render.read","render.run","render.external"],
+  "executable":"render.py",
+  "commands":[
+    {"id":"render","kind":"render.external","label":"渲染白模","parameters":{"width":"number","height":"number"}},
+    {"id":"status","kind":"render.status","label":"检查进度","parameters":{"job":"string"}}
+  ]
+}

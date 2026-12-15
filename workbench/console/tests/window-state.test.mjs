@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {restoreWindowState} from '../release-support/windows/window-state.mjs';
+import {fitShownWindow,restoreWindowState} from '../release-support/windows/window-state.mjs';
 
 const primary={x:0,y:0,width:1680,height:1010};
 const secondary={x:-1280,y:50,width:1280,height:720};
@@ -34,4 +34,26 @@ test('an oversized saved window fits the 125% work area without fixing the nativ
   assert.ok(restored.minWidth<compact.width && restored.minHeight<compact.height);
   const resized={x:12,y:12,width:796,height:552};
   assert.deepEqual(restoreWindowState({bounds:resized},[compact],compact).bounds,resized);
+});
+
+test('first show corrects excess frame width at 125% without moving the window',()=>{
+  const compact={x:0,y:0,width:820,height:576};
+  const {bounds,minWidth,minHeight}=restoreWindowState({bounds:{...compact,width:822,height:577}},[compact],compact);
+  for(const excess of [0,2,6]){
+    let actual={...compact,width:826,height:577},calls=0;
+    const win={
+      isMaximized:()=>false,isMinimized:()=>false,isFullScreen:()=>false,
+      getNormalBounds:()=>actual,
+      setSize(width,height){
+        calls++;
+        assert.ok(width>=minWidth&&height>=minHeight);
+        actual={...actual,width:width+excess,height};
+      }
+    };
+    fitShownWindow(win,bounds,minWidth,minHeight);
+    assert.deepEqual(actual,compact);
+    assert.equal(calls,excess?2:1);
+    fitShownWindow(win,bounds,minWidth,minHeight);
+    assert.equal(calls,excess?2:1);
+  }
 });

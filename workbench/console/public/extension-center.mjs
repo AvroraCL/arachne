@@ -137,7 +137,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -252,6 +252,36 @@ export async function showExtensionCenter(){
   }catch(e){status.textContent=e.message;}
 }
 
+function commandSummary(def,args,result){
+  const change=result.changes?.[0];
+  if(def.kind==='render.external')return args.width+' × '+args.height+' PNG  /  '+(result.data?.id?tr('渲染任务已提交','Render queued'):tr('外部渲染器','External renderer'));
+  if(def.kind==='render.submit'){
+    const {width,height,samples,device}=args;
+    const size=width+' × '+height+' PNG';
+    if(result.data?.id)return tr('渲染任务已提交','Render queued')+'  '+size;
+    return [size,samples+tr(' 次采样',' samples'),device,
+      change?.useProjectCamera?tr('工程相机','Saved camera'):tr('默认视角','Default view')].join('  /  ');
+  }
+  if(def.kind==='render.status')return tr('渲染状态','Render status')+'  '+result.data.status;
+  if(def.kind==='mesh.get')return result.data.positions.length+tr(' 个顶点',' vertices')+'  /  '+
+    result.data.triangles.length+tr(' 个三角面',' triangles');
+  if(def.kind==='brush.list')return [...result.data.brushes.map(b=>b.name+'  '+b.id),
+    ...result.data.images.map(i=>i.width+' × '+i.height+'  '+i.id)].join('\n')||tr('暂无笔刷或笔尖图片','No brushes or tips');
+  if(def.kind==='model.list')return result.data.objects.map(o=>o.node+'  '+(o.name||'—')).join('\n');
+  if(def.kind==='animation.list'){
+    const {start,end,fps,tracks}=result.data;
+    return [start+' – '+end+'   '+fps+' fps',...tracks.map(t=>t.kind+'  '+t.target+'  ('+t.keys.length+')')].join('\n');
+  }
+  if(result.data?.created?.length)return result.data.created.map(l=>l.name+'  '+l.id).join('\n');
+  if(result.preview||result.committed){
+    const label=result.preview?tr('待应用','Preview'):tr('已应用','Applied');
+    const target=args.node!=null?tr('物体 ','Object ')+args.node:args.layer??args.target??args.name;
+    const count=def.kind==='animation.insert'?args.keys.length+tr(' 个关键帧',' keys'):null;
+    return [label,def.label,target,count].filter(Boolean).join('  /  ');
+  }
+  return JSON.stringify(result.data??result,null,2);
+}
+
 // A panel receives only a private message port, never a project object or
 // installation API. Every dispatch is bound to this package and project.
 async function openCommands(p,parent){
@@ -261,7 +291,7 @@ async function openCommands(p,parent){
   const output=el('pre');d.append(head,body,output);document.body.append(d);
   const controller=new AbortController();
   const {signal}=controller;
-  let port,waiting=false,revision=doc.revision;
+  let port,details,raw,waiting=false,revision=doc.revision;
   button(head,'×',()=>d.close());
   d.onclose=()=>{controller.abort();port?.close();d.remove();};
   d.showModal();
@@ -270,11 +300,17 @@ async function openCommands(p,parent){
     const current=store.get(p.id);
     if(!current?.enabled||current.digest!==p.digest)d.close();
   },{signal});
+  const writes=def=>!['inspect','brush.list','mesh.get','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
   async function run({command,args={},preview=false,revision:rev=revision}){
     if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
     const def=p.manifest.commands.find(c=>c.id===command);
     if(!def)throw Error('未知命令');
-    if(!preview&&def.kind!=='inspect'&&p.manifest.permissions.includes('material.write')&&!confirm('允许「'+pluginLabel(p.manifest.name)+'」提交图层修改？'))throw Error('已取消');
+    if(!preview&&writes(def)){
+      const job=def.kind==='render.submit';
+      const message=def.kind==='render.external'?tr('将包含网格和贴图的 GLB 交给本机程序渲染','Render a textured GLB using the local program'):job?tr('提交后台渲染任务','start a render job'):
+        def.kind==='rpc'?permissions(p.manifest):tr('提交工程修改','edit the project');
+      if(!confirm(tr('允许「'+pluginLabel(p.manifest.name)+'」执行以下操作？','Allow '+pluginLabel(p.manifest.name)+' to proceed?')+'\n'+message))throw Error('已取消');
+    }
     waiting=true;
     try{
       const r=await request({action:'run',command:p.id+'.'+command,project:doc.id,revision:rev,args,preview,packageDigest:p.digest},signal);
@@ -298,22 +334,65 @@ async function openCommands(p,parent){
       frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:">'+html;
       body.append(frame);
     }catch(e){output.textContent=e.message;}
-  }else for(const def of p.manifest.commands){
-    const box=el('fieldset');box.append(el('legend',def.label));body.append(box);
+  }else{
+    details=el('details');raw=el('pre');
+    details.hidden=true;
+    details.append(el('summary',tr('完整回执','Full response')),raw);
+    d.append(details);
+    const menu=el('select');
+    menu.ariaLabel=tr('插件命令','Plugin command');
+    menu.dataset.noCustomSelect='';
+    for(const def of p.manifest.commands)menu.add(new Option(def.label,def.id));
+    if(menu.length>1)body.append(menu);
+    const boxes=p.manifest.commands.map(def=>commandForm(def));
+    menu.onchange=()=>{
+      boxes.forEach((box,i)=>box.hidden=i!==menu.selectedIndex);
+      output.textContent='';
+      details.hidden=true;details.open=false;
+    };
+    menu.onchange();
+  }
+  function commandForm(def){
+    const box=el('fieldset');
+    if(p.manifest.commands.length===1)box.append(el('legend',def.label));
+    body.append(box);
+    const labels={id:'编号',settings:'笔刷参数',brush:'笔刷编号',seed:'随机种子',moves:'顶点修改',positions:'顶点位置',uv:'UV 坐标',node:'物体编号',axis:'轴向',count:'数量',mm:'距离 (mm)',primitive:'网格编号',triangles:'三角面编号',
+      document:'图像文档 ID',layer:'图层 ID',slot:'纹理集',points:'笔触点',radius:'半径',opacity:'不透明度',name:'名称',color:'颜色',value:'蒙版值',
+      track:'轨道类型',target:'目标',keys:'关键帧',width:'宽度',height:'高度',samples:'采样数',device:'渲染设备',job:'任务编号'};
+    const standard=def.kind.includes('.');
+    const defaults=standard?{seed:1,axis:'X',count:2,mm:10,primitive:0,radius:.01,opacity:1,width:1200,height:900,samples:64,device:'auto'}:{};
     const inputs=Object.entries(def.parameters??{}).map(([key,type])=>{
-      const label=el('label',key),c=el('input');label.append(c);box.append(label);
-      c.type=({boolean:'checkbox',number:'number',color:'color'})[type]??'text';
+      const options=standard?({axis:['X','Y','Z'],device:['auto','cpu','gpu'],track:['object','camera','opacity']})[key]:null;
+      const label=el('label',def.kind==='mesh.replace'&&key==='triangles'?tr('三角面顶点','Triangle vertices'):standard&&Object.hasOwn(labels,key)?tr(labels[key],key):key),c=el(options?'select':'input');
+      c.name=key;
+      label.append(c);box.append(label);
+      if(options){
+        c.dataset.noCustomSelect='';
+        for(const value of options)c.add(new Option(value,value));
+      }else c.type=({boolean:'checkbox',number:'number',color:'color'})[type]??'text';
+      if(type==='number')c.step='any';
+      if(type==='array')c.placeholder=tr('JSON 数组','JSON array');
+      if(Object.hasOwn(defaults,key))c.value=defaults[key];
       return [key,c,type];
     });
     async function submit(preview){
       try{
         const args=Object.fromEntries(inputs.map(([k,c,t])=>[k,t==='boolean'?c.checked:t==='number'?c.valueAsNumber:t==='array'?JSON.parse(c.value):c.value]));
         const result=await run({command:def.id,args,preview});
-        const value=result.data??result.changes;
-        output.textContent=value==null?tr('已完成','Done'):pluginMessage(JSON.stringify(value,null,2));
-      }catch(e){output.textContent=e.message;}
+        if(!box.hidden){
+          output.textContent=pluginMessage(standard?commandSummary(def,args,result):JSON.stringify(result.data??result.changes??result,null,2));
+          raw.textContent=pluginMessage(JSON.stringify(result,null,2));
+          details.hidden=false;details.open=false;
+        }
+        if(['render.submit','render.external'].includes(def.kind)&&result.data?.id){
+          const job=body.querySelector('[data-kind="render.status"] input[name="job"]');
+          if(job)job.value=result.data.id;
+        }
+      }catch(e){if(!box.hidden){details.hidden=true;output.textContent=pluginMessage(e.message);}}
     }
-    if(p.manifest.permissions.includes('material.write'))button(box,tr('预览','Preview'),()=>submit(true));
-    button(box,tr('运行','Run'),()=>submit(false));
+    if(writes(def))button(box,tr('预览','Preview'),()=>submit(true));
+    box.dataset.kind=def.kind;
+    button(box,tr('运行','Run'),()=>submit(false),'extension-run');
+    return box;
   }
 }

@@ -3,14 +3,14 @@ import {primitiveGlb} from './primitive-model.mjs';
 import {unpack} from './mesh-glb.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 
-export const primitiveKey=op=>op.shape+(op.uvLayout===3?':metric':'');
+export const primitiveKey=op=>op.shape+(op.uvLayout===3?':metric':'')+':'+(op.segments??48)+':'+(op.scale??1);
 
 export async function prepareScenePrimitives(file,steps){
   const shapes=new Map(steps.filter(step=>step.type==='addPrimitive').map(step=>[primitiveKey(step),step]));
   const templates=new Map(),chunks=[file.bin];
   let length=file.bin.length;
   for(const [key,step] of shapes){
-    const template=unpack(await primitiveGlb(step.shape,step.uvLayout===3));
+    const template=unpack(await primitiveGlb(step.shape,step.uvLayout===3,step));
     const {doc,bin}=template,viewOffset=file.doc.bufferViews.length,accessorOffset=file.doc.accessors.length;
     const padding=(4-length%4)%4;
     length+=padding;

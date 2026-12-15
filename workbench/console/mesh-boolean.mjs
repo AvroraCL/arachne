@@ -8,12 +8,14 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 let kernel;
 export function combinePrimitives(parts){
-  const faces=new Map(),slots=new Map(),seams=new Map();
+  const faces=new Map(),slots=new Map(),seams=new Map(),bindings=[];
   let nextVertex=0;
   for(const [slot,part] of parts.entries()){
     const local=new Map(),added=new Map();
-    for(const face of part.faces.values()){
-      const id=faces.size;slots.set(id,slot);
+    const ids=new Map();
+    bindings.push({ids,local});
+    for(const [source,face] of part.faces){
+      const id=faces.size;slots.set(id,slot);ids.set(source,id);
       const merged=face.map(c=>{
         const key=c.p.toArray().join(',');
         if(!local.has(c.id)){
@@ -26,7 +28,7 @@ export function combinePrimitives(parts){
     }
     for(const [key,id] of added)seams.set(key,id);
   }
-  return {faces,slots};
+  return {faces,slots,bindings,nextVertex,nextFace:faces.size};
 }
 function checkIntersectionsNative(tris){
   const count=tris.length;
@@ -72,7 +74,7 @@ function checkIntersectionsFallback(raw){
 function checkIntersections(tris){
   if(!checkIntersectionsNative(tris))checkIntersectionsFallback(tris);
 }
-export async function subtractMesh(target,cutter,matrix,wallSlot=0){
+export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='difference'){
   const lib=await (kernel??=Module().then(lib=>{lib.setup();return lib;}));
   const first=lib.Manifold.reserveIDs(2),owned=[];
   const area=(a,b,c)=>b.clone().sub(a).cross(c.clone().sub(a)).length()/2;
@@ -100,13 +102,13 @@ export async function subtractMesh(target,cutter,matrix,wallSlot=0){
       mergeFromVert:Uint32Array.from(from),mergeToVert:Uint32Array.from(to),
       runIndex:Uint32Array.of(0,indices.length),runOriginalID:Uint32Array.of(id)});
     const result=new lib.Manifold(raw);owned.push(result);
-    if(result.status()!=='NoError'||!(result.volume()>0))throw Error('布尔差集需要法线朝外的封闭流形实体');
+    if(result.status()!=='NoError'||!(result.volume()>0))throw Error('布尔运算需要法线朝外的封闭流形实体');
     return result;
   }
   try{
-    const a=solid(target,first),b=solid(cutter,first+1,matrix),result=a.subtract(b);owned.push(result);
-    if(result.status()!=='NoError'||result.isEmpty())throw Error('差集为空或网格无效');
-    if(!(a.volume()-result.volume()>Math.max(1e-16,a.volume()*1e-12)))throw Error('切割体未穿入目标实体');
+    const a=solid(target,first),b=solid(cutter,first+1,matrix),result=mode==='union'?a.add(b):mode==='intersection'?a.intersect(b):a.subtract(b);owned.push(result);
+    if(result.status()!=='NoError'||result.isEmpty())throw Error('运算结果为空或网格无效');
+    if(mode==='difference'&&!(a.volume()-result.volume()>Math.max(1e-16,a.volume()*1e-12)))throw Error('切割体未穿入目标实体');
     const raw=result.getMesh(),verts=raw.vertProperties,stride=raw.numProp,canonical=new Map(),walls=[];
     raw.mergeFromVert.forEach((v,i)=>canonical.set(v,raw.mergeToVert[i]));
     const origins=new Map(),outputSlots=new Map();
@@ -132,6 +134,6 @@ export async function subtractMesh(target,cutter,matrix,wallSlot=0){
     target.affected=new Set(walls);
     for(const [face,id] of origins)if(Math.abs(originalArea.get(id)-remainingArea.get(id))>Math.max(1e-13,originalArea.get(id)*1e-5))
       target.affected.add(face);
-  }catch(error){throw Error('布尔差集失败：'+(error.message||String(error)));}
+  }catch(error){throw Error('布尔运算失败：'+(error.message||String(error)));}
   finally{for(const item of owned.reverse())item.delete();}
 }

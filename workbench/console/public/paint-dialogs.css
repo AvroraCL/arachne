@@ -282,3 +282,8 @@
 
 #delivery-dialog .delivery-preview-slot:not([hidden]){display:flex;align-items:center;gap:8px;min-width:0;margin:6px 0}
 #delivery-dialog .delivery-preview-slot>.custom-select{max-width:min(320px,75%);min-width:0}
+
+.mesh-smoothing-dialog:has(.loft-grid){width:min(480px,94vw)}
+.loft-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) 24px;gap:4px;align-items:center;max-height:32vh;overflow:auto}
+.loft-grid>span{text-align:center;color:var(--muted,#bbb)}
+.loft-grid>button{padding:0}

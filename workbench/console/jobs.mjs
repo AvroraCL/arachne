@@ -12,6 +12,7 @@ import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutp
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='';
 const active=new Map();
+const pendingRenderers=new Map();
 const empty=Buffer.alloc(0);
 const encode=value=>Buffer.from(JSON.stringify(value));
 const parse=bytes=>JSON.parse(bytes.toString('utf8'));
@@ -147,7 +148,7 @@ function submissionRecord(job){
   return {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,textureSize,paintPreviewId,paintConfirmedAt,
     legacyRender:Boolean(job.cycles||job.passesUrl)};
 }
-function enqueue(pid,items,{doc,retryOf,revision}){
+function enqueue(pid,items,{doc,retryOf,revision,renderer}){
   if(!jobKernel(7,empty))throw Object.assign(Error('工作台正在关闭'),{status:503});
   const submissions=items.map(item=>({id:crypto.randomUUID(),created:new Date().toISOString(),...item}));
   const updated=new Date().toISOString();
@@ -158,6 +159,7 @@ function enqueue(pid,items,{doc,retryOf,revision}){
   if(jobs?.snapshotError)throw snapshotError(jobs.snapshotError);
   if(!jobs)throw Error('无法保存后台任务和冻结修订');
   jobKernel(3,encode(jobs));
+  if(renderer)pendingRenderers.set(jobs[0].id,renderer.run);
   drain();
   return jobs.map(job=>active.get(job.id)?.job??job);
 }
@@ -174,10 +176,11 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
   let index=0;
   return planned.map(({reuse})=>reuse?byId.get(reuse):jobs[index++]);
 }
-export function submit(pid,type,revision,requestId,task=null,retryOf=null,renderOptions=null){
-  return submitJob(pid,type,revision,requestId,task,retryOf?getJob(pid,retryOf):null,renderOptions);
+export function submit(pid,type,revision,requestId,task=null,retryOf=null,renderOptions=null,renderer=null){
+  return submitJob(pid,type,revision,requestId,task,retryOf?getJob(pid,retryOf):null,renderOptions,renderer);
 }
-function submitJob(pid,type,revision,requestId,task,previous,renderOptions){
+function submitJob(pid,type,revision,requestId,task,previous,renderOptions,renderer){
+  if(previous?.extensionRenderer)throw Error('请从插件重新提交外部渲染任务');
   const retryOf=previous?.id??null;
   const prior=requestId?jobsForRequest(pid,requestId,'exact'):null;
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
@@ -197,7 +200,8 @@ function submitJob(pid,type,revision,requestId,task,previous,renderOptions){
     paintPreviewFolder(doc,getJob(pid,fields.paintPreviewId));
     fields.paintConfirmedAt??=new Date().toISOString();
   }
-  const [job]=enqueue(pid,[{type,requestId:requestId||null,retryOf,task:task||null,fields}],{doc,retryOf,revision});
+  if(renderer)fields.extensionRenderer={id:renderer.id,version:renderer.version};
+  const [job]=enqueue(pid,[{type,requestId:requestId||null,retryOf,task:task||null,fields}],{doc,retryOf,revision,renderer});
   return job;
 }
 export function retryJob(pid,jid,requestId,task=null,requiredType){
@@ -224,10 +228,13 @@ function drain(){
 async function executeJob(entry){
   const {job,controller}=entry,signal=controller.signal;
   try{
+    const renderExtension=pendingRenderers.get(job.id);
+    pendingRenderers.delete(job.id);
+    if(!!job.extensionRenderer!==!!renderExtension)throw Error('外部渲染任务需要重新授权');
     update(job,transition('start'));
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
     const doc=readSnapshot(job.projectId,job.id,job.revision);
-    await runPaintJob(job,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot});
+    await runPaintJob(job,doc,{renderExtension,stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot});
     cancelled(job);
     update(job,transition('complete'));
   }catch(error){
@@ -251,6 +258,7 @@ export async function cancel(pid,jid){
   a?.controller?.abort();
   if(a?.child)stopOwnedWorker(a.child);
   if(q){
+    pendingRenderers.delete(jid);
     if(failure)rememberTerminal(j,'cancelled',failure);
     drain();
     if(failure)return getJob(pid,jid);

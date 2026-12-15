@@ -5,10 +5,13 @@ import {modelTemplates} from './public/model-templates.mjs';
 
 const execute=promisify(execFile);
 
-export async function primitiveGlb(kind,metric=true){
+export async function primitiveGlb(kind,metric=true,options={}){
   if(!Object.hasOwn(modelTemplates,kind))throw Error('不支持的模型模板');
-  const {stdout}=await execute(paintToolsExecutable(),['primitive-glb',kind,modelTemplates[kind],...metric?['--metric-uv']:[]],{
-    encoding:'buffer',windowsHide:true,timeout:20000,maxBuffer:512*1024
+  const args=options.segments!=null||options.scale!=null?
+    ['sized-primitive-glb',kind,modelTemplates[kind],String(options.segments??48),String(options.scale??1)]:
+    ['primitive-glb',kind,modelTemplates[kind],...metric?['--metric-uv']:[]];
+  const {stdout}=await execute(paintToolsExecutable(),args,{
+    encoding:'buffer',windowsHide:true,timeout:20000,maxBuffer:2*1024*1024
   });
   return stdout;
 }

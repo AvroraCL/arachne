@@ -28,7 +28,7 @@ pub fn dab(rows: &mut [[f64; 7]], triangles: &[[f64; 3]], args: &[f64; 13], tool
     let mut delta = point(&args[3..]);
     let mut normal = unit(point(&args[6..]));
     let [radius, strength, symmetric, clip] = args[9..].try_into().unwrap();
-    if radius <= 0. || tool > 5 {
+    if radius <= 0. || tool > 8 {
         return;
     }
     if symmetric > 0. && center[0] < 0. {
@@ -110,6 +110,23 @@ pub fn dab(rows: &mut [[f64; 7]], triangles: &[[f64; 3]], args: &[f64; 13], tool
                 sub(mul(sum, 1. / n), p)
             }
             3 => mul(unit(surface[&key(p)].0), radius * 0.12),
+            6 => mul(axis, dot(sub(reflect(center), p), axis)),
+            7 => mul(axis, radius * 0.12),
+            8 => {
+                let d = sub(p, reflect(center));
+                mul(
+                    [
+                        axis[1] * d[2] - axis[2] * d[1],
+                        axis[2] * d[0] - axis[0] * d[2],
+                        axis[0] * d[1] - axis[1] * d[0],
+                    ],
+                    if symmetric > 0. && p[0] < 0. {
+                        -0.35
+                    } else {
+                        0.35
+                    },
+                )
+            }
             _ => {
                 let d = sub(reflect(center), p);
                 mul(sub(d, mul(axis, dot(d, axis))), 0.38)
