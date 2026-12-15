@@ -86,7 +86,9 @@ These figures reflect a single cold-start run. Read the full experimental record
 
 ## Derivative Project
 
-- **[HAREKAZE-467](https://github.com/HAREKAZE-467) / [Chromove](https://github.com/HAREKAZE-467/Chromove)** — A community derivative built on Arachne focused on livery and texture design for existing 3D models (starting from *War Thunder* skins and suited for vehicles and props). It streamlines 3D/2D dual-view decal editing, surface masking, DDS/BLK export verification, and floating AI-assisted revisions with blind A/B selection.
+[![Chromove — paint liveries directly on 3D models](https://raw.githubusercontent.com/HAREKAZE-467/Chromove/main/docs/images/Chromove-J35.png)](https://github.com/HAREKAZE-467/Chromove)
+
+**[HAREKAZE-467](https://github.com/HAREKAZE-467) / [Chromove](https://github.com/HAREKAZE-467/Chromove)** — A community derivative built on Arachne focused on livery and texture design for existing 3D models (starting from *War Thunder* skins and suited for vehicles and props). It streamlines 3D/2D dual-view decal editing, surface masking, DDS/BLK export verification, and floating AI-assisted revisions with blind A/B selection.
 
 ---
 

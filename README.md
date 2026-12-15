@@ -86,7 +86,9 @@
 
 ## 衍生项目推荐
 
-- **[HAREKAZE-467](https://github.com/HAREKAZE-467) / [Chromove 随形布色](https://github.com/HAREKAZE-467/Chromove)** —— 基于阿拉克涅继续开发的 3D 模型涂装与贴图创作工具（从《战争雷霆》涂装出发，也适用于载具与各类三维道具）。围绕已有模型的涂装工作流强化了 3D/2D 双视图联动贴花、曲面蒙版、DDS/BLK 导出核对以及悬浮 AI 改稿与盲选对比体验。
+[![Chromove 随形布色 · 直接在 3D 模型上设计涂装](https://raw.githubusercontent.com/HAREKAZE-467/Chromove/main/docs/images/Chromove-J35.png)](https://github.com/HAREKAZE-467/Chromove)
+
+**[HAREKAZE-467](https://github.com/HAREKAZE-467) / [Chromove 随形布色](https://github.com/HAREKAZE-467/Chromove)** —— 基于阿拉克涅继续开发的 3D 模型涂装与贴图创作工具（从《战争雷霆》涂装出发，也适用于载具与各类三维道具）。围绕已有模型的涂装工作流强化了 3D/2D 双视图联动贴花、曲面蒙版、DDS/BLK 导出核对以及悬浮 AI 改稿与盲选对比体验。
 
 ---
 
