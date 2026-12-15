@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createBlenderAdapter} from '../plugins/blender/index.mjs';
 import pinned from '../plugins/blender/catalog-win32-x64.json' with {type:'json'};
 
-// Exact, reviewed Blender 3.2 module names. Do not turn this into a loop that imports every discovered plugin.
+// Reviewed module names across the 3.2 and 5.2 fixtures. Never import every discovered plugin.
 // Registration runs plugin Python. Use only against a trusted, unmodified distribution.
 const approved=new Set((
   'add_camera_rigs add_curve_extra_objects add_curve_ivygen add_curve_sapling add_mesh_BoltFactory '+
@@ -23,16 +23,15 @@ const approved=new Set((
   'render_ui_animation_render rigify space_clip_editor_refine_solution space_view3d_3d_navigation '+
   'space_view3d_align_tools space_view3d_brush_menus space_view3d_copy_attributes space_view3d_math_vis '+
   'space_view3d_modifier_tools space_view3d_pie_menus space_view3d_spacebar_menu space_view3d_stored_views '+
-  'sun_position system_blend_info system_property_chart'
+  'sun_position system_blend_info system_property_chart ui_translate viewport_vr_preview'
 ).split(' '));
 const skipped=new Map([
   ['blender_id','账户认证'],['io_coat3D','外部应用联动'],['materials_library_vx','初始化可能创建材质库文件'],
   ['power_sequencer','可能探测外部 FFmpeg'],['render_povray','外部渲染器集成'],
-  ['system_demo_mode','自动切换工程'],['ui_translate','读取翻译配置或调用外部工具'],
-  ['viewport_vr_preview','外部 XR 运行时']
+  ['system_demo_mode','自动切换工程'],['bl_pkg','扩展包管理器'],['hydra_storm','外部渲染器集成']
 ]);
 const executable=process.env.ARACHNE_BLENDER_TEST_BIN;
-if(!executable)throw Error('Set ARACHNE_BLENDER_TEST_BIN to a trusted Blender 3.2 binary before running the inventory.');
+if(!executable)throw Error('Set ARACHNE_BLENDER_TEST_BIN to a trusted Blender test binary before running the inventory.');
 const root=process.env.ARACHNE_BLENDER_TEST_TMP||os.tmpdir();
 const dir=await fs.mkdtemp(path.join(root,'native-inventory-'));
 const data=path.join(dir,'data');

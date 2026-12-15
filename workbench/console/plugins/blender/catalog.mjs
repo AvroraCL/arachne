@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import exporters from './exporters.json' with {type:'json'};
 
 export function problem(message,status=400){
   return Object.assign(Error(message),{status});
@@ -52,9 +53,20 @@ async function bundledRoots(executable){
   return [];
 }
 
-async function candidates(executable,userRoots){
+async function candidates(executable,userRoots,extensions){
   const catalog=new Map(),seen=new Set();
   const roots=executable?await bundledRoots(executable):[];
+  // In Blender 5 these exporters moved from Python add-ons into the application.
+  // Keep the historic IDs, but expose only our fixed export settings.
+  const version=roots.length?path.basename(path.dirname(path.dirname(roots[0]))):'';
+  if(/^5\.[0-9]+$/.test(version)){
+    for(const [module,profile] of Object.entries(exporters)){
+      if(!profile.native)continue;
+      const id='blender.'+module;
+      catalog.set(id,{id,module,version,source:'bundled',entry:'exporters.json',native:profile.native});
+    }
+  }
+  if(executable&&extensions)roots.push(extensions.root);
   for(const dir of [...roots,...userRoots]){
     const key=process.platform==='win32'?dir.toLowerCase():dir;
     if(seen.has(key))continue;
@@ -65,6 +77,7 @@ async function candidates(executable,userRoots){
       if(!packaged&&!(file.isFile()&&file.name.endsWith('.py')))continue;
       const module=packaged?file.name:file.name.slice(0,-3);
       if(!/^[a-zA-Z][a-zA-Z0-9_]{0,49}$/.test(module))continue;
+      if(dir===extensions?.root&&(!packaged||!extensions.modules.includes(module)))continue;
       const id=(source==='bundled'?'blender.':'blender.user.')+module.toLowerCase();
       const entry=packaged?path.join(file.name,'__init__.py'):file.name;
       // Never silently resolve case collisions or competing user roots by search order.
@@ -77,6 +90,12 @@ async function candidates(executable,userRoots){
 async function snapshot(item,stage,signal,capture){
   const {dir,entry,root,module,id,source}=item;
   const digest=createHash('sha256').update(id+'\0');
+  if(item.native){
+    const bytes=Buffer.from(JSON.stringify({version:item.version,profile:exporters[module]}));
+    if(capture)capture.bytes=bytes;
+    return {id,module,source,hash:digest.update(bytes).digest('hex'),nativeExport:true,
+      name:item.native.name,category:'Import-Export',description:'Blender '+item.native.name+' export',version:item.version+'.0'};
+  }
   let total=0,count=0,main='',manifest='';
   async function visit(rel,depth){
     signal?.throwIfAborted();
@@ -107,10 +126,10 @@ async function snapshot(item,stage,signal,capture){
   if(meta)return {id,module,source,hash:digest.digest('hex'),...meta};
 }
 
-export function nativeCatalog(executable,userRoots){
+export function nativeCatalog(executable,userRoots,extensions){
   if(!absolute(executable)||!/^blender(?:\.exe)?$/i.test(path.basename(executable)))
     throw problem('请在本机配置 Blender 可执行文件的绝对路径');
-  return buildCatalog(executable,userRoots);
+  return buildCatalog(executable,userRoots,extensions);
 }
 
 // Static user module discovery must also work before installing a runtime.
@@ -119,13 +138,13 @@ export function userAddonCatalog(userRoots){
   return {discover,lookup};
 }
 
-function buildCatalog(executable,userRoots){
+function buildCatalog(executable,userRoots,extensions){
   if(!Array.isArray(userRoots)||userRoots.some(root=>!absolute(root)))
     throw problem('Blender 扩展目录必须是本机绝对路径');
   const roots=userRoots.map(root=>path.resolve(root));
   let cached,expires=0,pending;
   async function scan(){
-    const queue=await candidates(executable,roots),list=[];
+    const queue=await candidates(executable,roots,extensions),list=[];
     await Promise.all(Array.from({length:8},async()=>{
       while(queue.length){
         const item=queue.pop();
@@ -149,7 +168,7 @@ function buildCatalog(executable,userRoots){
     return structuredClone(await pending);
   }
   async function stagePlugin(id,hash,stage,signal,capture){
-    const item=(await candidates(executable,roots)).find(candidate=>candidate.id===id);
+    const item=(await candidates(executable,roots,extensions)).find(candidate=>candidate.id===id);
     if(!item)throw problem('找不到指定的本机 Blender 插件',404);
     if(item.source==='user'&&!hash)throw problem('请先确认本机用户插件的 SHA-256 摘要',403);
     // Only copy the selected add-on. The exact bytes hashed here become the Blender import tree.
@@ -177,7 +196,7 @@ function buildCatalog(executable,userRoots){
     }catch{throw problem('该插件入口不是有效的 UTF-8 文本');}
   }
   async function lookup(id,signal){
-    const selected=(await candidates(executable,roots)).find(item=>item.id===id);
+    const selected=(await candidates(executable,roots,extensions)).find(item=>item.id===id);
     return selected?await snapshot(selected,null,signal):undefined;
   }
   return {discover,stagePlugin,source,lookup};

@@ -195,10 +195,10 @@ try{
     assert.equal((await response).status(),200);
     await page.locator('#plugin-manager[aria-busy]').waitFor({state:'detached'});
   };
-  const install=async bytes=>{
+  const install=async(bytes,expected=201)=>{
     const response=page.waitForResponse(r=>r.url()===origin+'/api/plugins/install');
     await dialog.locator('input[type=file]').setInputFiles({name:'test.zip',mimeType:'application/zip',buffer:Buffer.from(bytes)});
-    assert.equal((await response).status(),201);
+    assert.equal((await response).status(),expected);
     await page.locator('#plugin-manager[aria-busy]').waitFor({state:'detached'});
   };
   const close=()=>dialog.getByRole('button',{name:'关闭',exact:true}).click();
@@ -223,6 +223,17 @@ try{
   };
   assert.deepEqual(await checkManager(),['插件管理','安装 ZIP','Camo Translator','已启用','关闭']);
   await screenshot('manager-single');
+  // Blender extensions are not community ZIPs. Show the failure in the modal,
+  // not on the inert workbench behind it. Never import the archive's Python.
+  const blenderZip=zipSync({'demo/blender_manifest.toml':strToU8('type = "add-on"'),
+    'demo/__init__.py':strToU8('raise RuntimeError("must not be loaded")')});
+  await install(blenderZip,400);
+  assert.match(await dialog.getByRole('alert').innerText(),/Blender/);
+  assert.equal(await dialog.locator('article').count(),1);
+  await checkManager();
+  await close();
+  await manage();
+  assert.equal(await dialog.getByRole('alert').count(),0);
   await close();
   assert.deepEqual(await tabs.getByRole('tab').allTextContents(),['项目','工具','视图','Camo Translator']);
   const style=el=>el.evaluate(e=>{

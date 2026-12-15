@@ -45,6 +45,17 @@ export function parsePackage(bytes){
       return true;
     }});
   }catch{
+    // Only inspect central-directory names. Never extract Python or enable a
+    // Blender extension during an ordinary community ZIP upload.
+    let native=false;
+    try{
+      unzipSync(bytes,{filter:entry=>{
+        if(/(?:^|\/)(?:blender_manifest\.toml|__init__\.py)$/i.test(entry.name))native=true;
+        return false;
+      }});
+    }catch{native=false;}
+    if(native)throw Object.assign(Error('这是 Blender 扩展包。请通过原生模块桥接使用后台操作，交互菜单不能直接加载。'),
+      {code:'blender_archive',status:400});
     throw Error('插件 ZIP 无效，根目录只能包含 plugin.json 和 main.mjs，且不能重复或超限');
   }
   if(remaining.size||!files['plugin.json']||!files['main.mjs']||files['plugin.json'].length>8192||

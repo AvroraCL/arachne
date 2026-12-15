@@ -61,7 +61,12 @@ export function createPluginHost({data,body,send,revision,origin,read,projects,n
     }
     if(tail==='/install'){
       if(req.headers['content-type']!=='application/zip')return fail(415,'需要 ZIP 插件包');
-      return send(res,201,await agent.change({action:'install',zip:(await upload(req)).toString('base64')}));
+      try{
+        return send(res,201,await agent.change({action:'install',zip:(await upload(req)).toString('base64')}));
+      }catch(e){
+        const {code,message}=errorInfo(e);
+        return send(res,e.status||400,{error:message,code});
+      }
     }
     if(['enable','disable','uninstall'].includes(action)){
       if(req.headers['content-type']!=='application/json')return fail(415,'需要 JSON');

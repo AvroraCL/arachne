@@ -6,6 +6,7 @@
   height:auto;padding:10px 14px;background:inherit;color:inherit;font:inherit;
 }
 #plugin-manager h2{margin:0;font-size:20px;font-weight:inherit}
+#plugin-manager [role=alert]{font:inherit;margin:0;padding:10px 14px;border-top:1px solid var(--chrome-line);overflow-wrap:anywhere}
 #plugin-manager section{overflow:auto;overscroll-behavior:contain}
 #plugin-manager article{
   display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;

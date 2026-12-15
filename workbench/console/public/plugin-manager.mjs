@@ -1,6 +1,6 @@
 import {manage,observe,refresh} from './plugin-client.mjs';
 import {mountCommands} from './plugin-commands.mjs';
-import {notify,pluginLabel} from './plugin-buttons.mjs';
+import {pluginLabel} from './plugin-buttons.mjs';
 
 const trigger=document.querySelector('#open-plugins');
 mountCommands(trigger);
@@ -10,25 +10,36 @@ dialog.className='workbench-picker';
 dialog.setAttribute('aria-labelledby','plugin-title');
 dialog.innerHTML='<header><h2 id="plugin-title">插件管理</h2>'+
   '<button type="button" data-install>安装 ZIP</button><input type="file" hidden accept=".zip,application/zip"></header>'+
-  '<section aria-label="已安装的插件"></section>'+
+  '<p role="alert" hidden></p><section aria-label="已安装的插件"></section>'+
   '<footer><button type="button" data-close>关闭</button></footer>';
 const find=q=>dialog.querySelector(q);
 const list=find('section'),file=find('input'),install=find('[data-install]');
 const rows=new Map();
 let stop;
+function notice(text=''){
+  const alert=find('[role=alert]');
+  alert.textContent=text;
+  alert.hidden=!text;
+}
 
 async function change(action,plugin){
   if(dialog.hasAttribute('aria-busy'))return;
   dialog.setAttribute('aria-busy','true');
+  notice();
   try{
-    if(action==='install'&&plugin.size>1024*1024)return notify('请选择不超过 1 MiB 的 ZIP');
+    if(action==='install'&&plugin.size>1024*1024)return notice('请选择不超过 1 MiB 的 ZIP');
     if(plugin.kind==='aep'){
       const {toggleAep}=await import('./extension-center.mjs');
       await toggleAep(plugin,action);
       await refresh();
     }else await manage(action,plugin);
-  }catch{
-    notify(action==='install'?'插件安装失败':'插件状态更新失败');
+  }catch(e){
+    if(action!=='install')notice('插件状态更新失败');
+    else if(e.code==='blender_archive')notice('这是 Blender 扩展包。这里不能直接安装 Blender 菜单或面板。');
+    else if(e.code==='download_approval_required')notice('请让智能体先安装所需的 Blender 组件。');
+    else if(e.status===409)notice('插件已安装或与现有插件冲突。');
+    else if(e.status===400)notice('无法安装，请选择有效的 Arachne 插件 ZIP。');
+    else notice('插件安装失败，请检查工作台连接。');
   }finally{dialog.removeAttribute('aria-busy');}
 }
 
@@ -60,7 +71,8 @@ function render({plugins}){
 trigger.onclick=()=>{
   trigger.closest('details')?.removeAttribute('open');
   if(!dialog.isConnected)document.body.append(dialog);
-  const error=()=>notify('插件列表刷新失败');
+  notice();
+  const error=()=>notice('插件列表刷新失败');
   stop=observe(render,error);
   dialog.showModal();
   refresh().catch(error);

@@ -47,6 +47,12 @@ def enable(request):
 
 
 def execute(request):
+    if request.get("nativeExport") and request["source"] == "bundled":
+        available = operators.native_export(request["module"])
+        if request["action"] == "describe":
+            return {"status": "ready", "message": "Blender 内置导出", "operators": [v[1] for v in available.values()]}
+        op, context = operators.selection(available, request)
+        return scene.run(request, op, context)
     try:
         enable(request)
     except Exception as error:

@@ -34,7 +34,8 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
     dependency.supported?'on_demand':'unsupported';
   function runtime(){
     if(!configured())throw problem('blender_unavailable','此安装缺少 Blender 插件运行组件',409);
-    return adapter??=createBlenderAdapter({executable:executable(),data,userRoots});
+    return adapter??=createBlenderAdapter({executable:executable(),data,userRoots,
+      extensions:dependency.executable()?dependency.extensions:undefined});
   }
   function add(meta,enabled){
     check(nativeId(meta.id)&&validHash(meta.hash)&&typeof meta.name==='string'&&typeof enabled==='boolean',
@@ -58,10 +59,20 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
     const installed=configured();
     const result=installed?await runtime().discover({refresh}):[...dependency.catalog,...await users().discover({refresh})];
     const known=new Map(dependency.catalog.map(item=>[item.id,item]));
-    return result.filter(p=>nativeId(p.id)).map(item=>({
-      ...(known.get(item.id)?.hash===item.hash?known.get(item.id):{}),...item,installed:active.has(item.id),
-      requires_download:!installed,
-      enabled:active.get(item.id)?.enabled===true,requires_review:active.get(item.id)?.hash!==item.hash}));
+    const managedRuntime=!installed||provider()==='managed';
+    // 4.2+ ships many former add-ons separately. They remain discoverable
+    // after the first download, even when their own archives are not cached.
+    if(installed&&managedRuntime){
+      const present=new Set(result.map(item=>item.id));
+      for(const p of known.values())if(!present.has(p.id)&&dependency.pending?.(p.id))result.push(p);
+    }
+    return result.filter(p=>nativeId(p.id)).map(item=>{
+      const extra=managedRuntime&&dependency.pending?.(item.id);
+      const approved=active.get(item.id);
+      return {...(known.get(item.id)?.hash===item.hash?known.get(item.id):{}),...item,installed:Boolean(approved),
+        requires_download:!installed||!!extra,...(extra?{extension_download:extra}:{}),
+        enabled:approved?.enabled===true,requires_review:!!approved&&(approved.requires_review||approved.hash!==item.hash)};
+    });
   }
   async function lookup(id,signal){
     const host=runtime();
@@ -80,16 +91,20 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
   }
   async function install(id,hash,channel,approved=false){
     check(nativeId(id)&&validHash(hash),'请指定本机插件 ID 和经过核对的 SHA-256');
-    if(active.has(id))throw problem('conflict','插件已安装',409);
-    if(!configured()){
+    // An upgrade never inherits approval for a changed module. Re-register
+    // only after a fresh hash check, always disabled.
+    if(active.has(id)&&!active.get(id).requires_review)throw problem('conflict','插件已安装',409);
+    const extension=(!configured()||provider()==='managed')&&dependency.pending?.(id);
+    if(!configured()||extension){
       const candidate=id.startsWith('blender.user.')?await users().lookup(id,shutdown):dependency.catalog.find(p=>p.id===id);
       if(!candidate)throw problem('not_found','托管组件中没有此插件',404);
       if(candidate.hash!==hash)throw problem('plugin_changed','请先核对插件摘要',409);
       if(candidate.source!=='user'&&candidate.status!=='ready')throw problem('unsupported_operator','该模块没有可用的后台操作',409);
       if(!approved||channel!=='agent')throw problem('download_approval_required',
-        '请先向用户询问是否允许下载 Blender 运行组件，获准后使用 --approve-download',409,
-        {dependency:dependency.info,field:'approve_download'});
-      await dependency.ensure(shutdown);
+        '请先向用户询问是否允许下载所需的 Blender 组件和扩展，获准后使用 --approve-download',409,
+        {dependency:configured()?extension:{...dependency.info,...(extension?{extension_download:extension}:{})},field:'approve_download'});
+      await dependency.ensure(shutdown,id);
+      adapter=undefined;
     }
     shutdown?.throwIfAborted();
     const item=await lookup(id,shutdown);
@@ -98,6 +113,7 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
     if(hash!==item.hash)throw problem('plugin_changed','本机插件已变化，请重新核对摘要',409);
     const record={...item,...installation(channel),enabled:false};
     writeRecord(paths.native,id,record);
+    cache.delete(id);
     return add(record,false);
   }
   async function change(id,action,hash){

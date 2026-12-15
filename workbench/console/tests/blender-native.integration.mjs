@@ -15,7 +15,7 @@ const executable=process.env.ARACHNE_BLENDER_TEST_BIN;
 const root=process.env.ARACHNE_BLENDER_TEST_TMP||os.tmpdir();
 const digest=async file=>createHash('sha256').update(await fs.readFile(file)).digest('hex');
 
-test('native add-on execution and GLB round trip on Blender 3.2', {skip:!executable}, async t=>{
+test('native add-on execution and GLB round trip on Blender', {skip:!executable}, async t=>{
   const dir=await fs.mkdtemp(path.join(root,'native-integration-'));
   t.after(async()=>{if(process.env.ARACHNE_KEEP_TEST_DATA!=='1')await fs.rm(dir,{recursive:true,force:true,maxRetries:3});});
   const data=path.join(dir,'data'),users=path.join(dir,'users');
@@ -39,6 +39,13 @@ test('native add-on execution and GLB round trip on Blender 3.2', {skip:!executa
     '        return {"FINISHED"}',
     'def register(): bpy.utils.register_class(Move)',
     'def unregister(): bpy.utils.unregister_class(Move)'
+  ].join('\n'));
+  await fs.writeFile(path.join(users,'ui_only.py'),[
+    'bl_info = {"name":"UI only", "version":(1,0,0), "blender":(3,2,0)}',
+    'import bpy',
+    'assert bpy.app.background',
+    'def register(): pass',
+    'def unregister(): pass'
   ].join('\n'));
   const adapter=createBlenderAdapter({executable,data,userRoots:[users]});
   const start=performance.now(),catalog=await adapter.discover();
@@ -77,7 +84,7 @@ test('native add-on execution and GLB round trip on Blender 3.2', {skip:!executa
   await t.test('LoopTools real circle operator modifies the original irregular ring',async()=>{
     const {id,hash}=request('mesh_looptools');
     const page=await adapter.source(id,{hash});
-    assert.equal(page.file,'mesh_looptools.py');
+    assert.ok(['mesh_looptools.py','mesh_looptools/__init__.py'].includes(page.file));
     assert.match(page.source,/bl_info/);
     const info=await describe('mesh_looptools');
     const op=info.operators.find(op=>op.id==='mesh.looptools_circle');
@@ -138,7 +145,8 @@ test('native add-on execution and GLB round trip on Blender 3.2', {skip:!executa
     await run('user.trusted_demo','object.arachne_test_move',{height:1.2});
   });
   await t.test('UI-only operator, foreign operator and invalid properties are refused',async()=>{
-    assert.equal((await describe('mesh_f2')).status,'ui-only');
+    assert.equal((await describe('user.ui_only')).status,'ui-only');
+    if(byId.has('blender.mesh_f2'))assert.equal((await describe('mesh_f2')).status,'ui-only');
     const output=await fs.mkdtemp(path.join(dir,'negative-'));
     const base={...request('mesh_looptools'),operator:'mesh.looptools_circle',output};
     for(const invalid of [{operator:'mesh.primitive_cube_add'},{params:{influence:101}},{params:{fit:'invalid'}},{params:{missing:1}}]){

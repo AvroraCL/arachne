@@ -276,6 +276,8 @@ def configure(request, op, context):
 def run(request, op, context):
     module = request["module"]
     profile = EXPORTS.get(module) if request["source"] == "bundled" else None
+    if profile and request.get("nativeExport"):
+        profile = {**profile, "options": profile["native"]["options"]}
     prepare(context, module)
     if request["source"] == "bundled":
         configure(request, op, context)

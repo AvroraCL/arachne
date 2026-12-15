@@ -182,6 +182,22 @@ def valid(value, spec):
         math.isfinite(value) and spec["minimum"] <= value <= spec["maximum"]
 
 
+def native_export(module):
+    profile = EXPORTS[module]
+    native = profile["native"]
+    if bpy.app.version[0] != 5:
+        raise InvalidRequest("需要 Blender 5 内置导出器")
+    op = getattr(bpy.ops.wm, native["op"])
+    rna = op.get_rna_type()
+    if not {"filepath", *native["options"]}.issubset(rna.properties.keys()):
+        raise InvalidRequest("当前 Blender 版本缺少此导出配置所需的选项")
+    key = profile["operator"]
+    return {key: (op, {"id": key, "name": rna.name, "description": rna.description[:320],
+                       "supported": True, "reason": "", "context": suggested(module, key),
+                       "params": {"type": "object", "properties": {}, "additionalProperties": False},
+                       "artifact": profile["file"]})}
+
+
 def operators(module, user):
     result = {}
     profile = None if user else EXPORTS.get(module)
@@ -200,6 +216,14 @@ def operators(module, user):
         rna = op.get_rna_type()
         if rna.identifier != cls.bl_rna.identifier:
             continue
+        # Keep the three approved command IDs stable across Bool Tool 0.4 and 2.x.
+        # The actual operator still comes from the checked Blender RNA class above.
+        if not user and module == "object_boolean_tools":
+            identifier = {
+                "object.boolean_auto_difference": "object.booltool_auto_difference",
+                "object.boolean_auto_intersect": "object.booltool_auto_intersect",
+                "object.boolean_auto_union": "object.booltool_auto_union",
+            }.get(identifier, identifier)
         fixed = profile and profile["operator"] == identifier
         if fixed:
             allowed = {"filepath", *profile["options"]}.issubset(rna.properties.keys())

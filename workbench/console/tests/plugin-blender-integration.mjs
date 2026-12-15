@@ -11,7 +11,7 @@ import {primitiveGlb} from '../primitive-model.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
 const blender=process.env.ARACHNE_BLENDER_TEST_BIN;
-if(!blender)throw Error('Set ARACHNE_BLENDER_TEST_BIN to a trusted Blender 3.2 binary.');
+if(!blender)throw Error('Set ARACHNE_BLENDER_TEST_BIN to a trusted Blender test installation.');
 const root=path.resolve(import.meta.dirname,'..'),exe=path.join(root,process.platform==='win32'?'arachne.exe':'arachne');
 await using tmp=await createTestRun('plugin-blender-');
 const data=tmp.path,env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',

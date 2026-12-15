@@ -156,8 +156,8 @@ function launch(executable,dir,signal,timeoutMs){
   });
 }
 
-export function createBlenderAdapter({executable,data,userRoots=[],timeoutMs=120000}){
-  const {discover,stagePlugin,source,lookup}=nativeCatalog(executable,userRoots);
+export function createBlenderAdapter({executable,data,userRoots=[],extensions,timeoutMs=120000}){
+  const {discover,stagePlugin,source,lookup}=nativeCatalog(executable,userRoots,extensions);
   if(!absolute(data)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1)throw problem('请配置有效的工作台目录和 Blender 运行时限');
   async function execute(action,{id,hash,signal,operator,params={},context={},input=null,output,onProgress}){
     signal?.throwIfAborted();
@@ -176,7 +176,8 @@ export function createBlenderAdapter({executable,data,userRoots=[],timeoutMs=120
       await fs.mkdir(modules);
       for(const folder of ['config','scripts','datafiles','extensions'])await fs.mkdir(path.join(dir,folder));
       const plugin=await stagePlugin(id,hash,modules,signal);
-      const request={action,module:plugin.module,source:plugin.source,entry:plugin.entry,operator,params,context,input:input!==null};
+      const request={action,module:plugin.module,source:plugin.source,entry:plugin.entry,operator,params,context,input:input!==null,
+        nativeExport:plugin.nativeExport===true};
       await fs.writeFile(path.join(dir,'request.json'),JSON.stringify(request),{signal,flag:'wx'});
       onProgress?.({progress:0.25,message:'正在 Blender 中注册并执行插件'});
       await launch(executable,dir,signal,timeoutMs);

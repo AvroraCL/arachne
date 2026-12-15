@@ -5,11 +5,43 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import {pluginRuntime} from '../plugins/runtime.mjs';
 import {loadDistribution} from '../plugins/bundled.mjs';
-import {managedBlender} from '../plugins/blender/dependency.mjs';
+import {managedBlender,extensionRedirect} from '../plugins/blender/dependency.mjs';
+import {createHash} from 'node:crypto';
+import {parsePackage} from '../plugins/package.mjs';
 import {blenderLink,readBlenderLink} from '../plugins/blender/link.mjs';
 import {zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
 import {registry} from '../plugins/registry.mjs';
 import {createAgent} from '../plugins/agent/index.mjs';
+
+test('raw Blender extension archives give a specific error without installing Python',()=>{
+  for(const folder of ['','versioned-package/']){
+    const zip=zipSync({[folder+'blender_manifest.toml']:strToU8('type = "add-on"'),
+      [folder+'__init__.py']:strToU8('raise Exception("not executed")')});
+    assert.throws(()=>parsePackage(zip),{code:'blender_archive',status:400});
+  }
+});
+
+test('official extension redirects are pinned to the original digest, name and host',async()=>{
+  const hash='ab'.repeat(32),name='add-on-looptools-v4.7.7.zip',origin='https://extensions.blender.org';
+  const url=origin+'/download/sha256:'+hash+'/'+name;
+  const to='/media/files/ab/'+hash+'.zip?filename='+name;
+  for(const location of [to,origin+to])assert.equal(extensionRedirect(url,location),origin+to);
+  for(const location of [undefined,to+'x','https://example.org'+to,to.replace(hash,'aa'.repeat(32))])
+    assert.equal(extensionRedirect(url,location),undefined);
+  assert.equal(extensionRedirect(origin+to,to),undefined);
+  const read=async name=>JSON.parse(await fs.readFile(new URL('../plugins/blender/'+name,import.meta.url)));
+  const index=await read('extensions-win32-x64.json'),lock=await read('runtime-win32-x64.json');
+  const catalog=await read('catalog-win32-x64.json'),operators=await read('operator-index.json');
+  assert.equal(createHash('sha256').update(JSON.stringify(index)).digest('hex'),lock.extensions_sha256);
+  for(const [id,p] of Object.entries(index)){
+    assert.equal(id,'blender.'+p.module.toLowerCase());
+    assert.match(p.file,/^[a-zA-Z0-9_.-]+\.zip$/);
+    assert.match(p.sha256,/^[a-f0-9]{64}$/);
+    const module=catalog.find(v=>v.id===id);
+    assert.equal(module.hash,operators[id].hash);
+    assert.equal(module.operators,operators[id].operators.length);
+  }
+});
 
 test('only an opted-in desktop profile auto-loads offline and online, never a user project',async()=>{
   assert.equal(loadDistribution(false,true,{}),false);
@@ -115,7 +147,10 @@ test('no Blender detection or network for the default desktop, discovery, or a m
   assert.deepEqual((await host.dispatch({action:'list'})).plugins,[]);
   const available=await host.dispatch({action:'list',available:true,query:'LoopTools'});
   assert.equal(available.blender_runtime,'on_demand');
-  assert.equal(available.dependency.bytes,260871858);
+  assert.equal(available.dependency.version,'5.2.6');
+  assert.equal(available.dependency.bytes,405737032);
+  assert.equal(available.available[0].extension_download.bytes,30534);
+  assert.match(available.available[0].extension_download.url,/^https:\/\/extensions\.blender\.org\/download\//);
   const {id,hash}=available.available[0];
   assert.equal(id,'blender.mesh_looptools');
   assert.equal(available.available[0].requires_download,true);

@@ -19,7 +19,7 @@ async function request(path,body){
     body:zip?body:JSON.stringify(body)
   })});
   const result=await response.json();
-  if(!response.ok)throw Error(result.error||'插件请求失败');
+  if(!response.ok)throw Object.assign(Error(result.error||'插件请求失败'),{code:result.code,status:response.status});
   return result;
 }
 export async function refresh(){
