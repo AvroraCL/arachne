@@ -72,6 +72,9 @@ def check(root):
     assert not any(PACKAGE.rglob("blender.exe"))
     assert not any(PACKAGE.rglob("blender_manifest.toml"))
     assert not any(PACKAGE.rglob("mesh_looptools.py"))
+    # Bytecode in an installation can outlive an update or make the version
+    # directory look modified. Stdio and Camo must not write below it.
+    bytecode = {p: p.stat().st_mtime_ns for p in PACKAGE.rglob("*.pyc")}
     data = root / "data"
     data.mkdir()
     system = os.environ["SystemRoot"]
@@ -126,6 +129,7 @@ def check(root):
             service.wait(timeout=60)
     assert not list((data / "plugin-agent-v1/native").glob("*.json"))
     assert not list((data / "plugin-agent-v1").glob("blender-*"))
+    assert bytecode == {p: p.stat().st_mtime_ns for p in PACKAGE.rglob("*.pyc")}
     print("PASS clean default, offline switch, first hint, MCP stdio, user notice, ZIP execution and verification")
 
 

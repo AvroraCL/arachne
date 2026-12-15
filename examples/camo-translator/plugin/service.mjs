@@ -34,7 +34,7 @@ export async function handle({req,url,body,revision,action}){
     }
     const header=Buffer.from(JSON.stringify({...input,action,length})+'\n');
     if(header.length>8192)throw Error('面板参数过长');
-    const args=['-X','utf8',script,...(settings?['--settings',settings]:[])];
+    const args=['-B','-X','utf8',script,...(settings?['--settings',settings]:[])];
     const task=execute(python,args,{windowsHide:true,maxBuffer:8*1024*1024,timeout:960000});
     async function* bytes(){
       yield header;

@@ -44,7 +44,7 @@ async function rpc(entry,pkg,method,params,signal,prepare){
       if(runtime.desktop&&entry.endsWith('.py'))ensure(python,'当前版本缺少插件 Python 运行组件');
       if(python)ensure(path.isAbsolute(python),'请为插件指定 Python 绝对路径');
       else if(process.platform==='win32')ensure(entry.toLowerCase().endsWith('.exe'),'请提供 Windows 可执行文件或配置 ARACHNE_PLUGIN_PYTHON');
-      const args=python?[python,input,'-I','-X','utf8',entry]:[entry,input];
+      const args=python?[python,input,'-I','-B','-X','utf8',entry]:[entry,input];
       const child=spawn(paintToolsExecutable(),['aep-run',...args],{cwd:dir,env,windowsHide:true});
       const chunks=[];let n=0;
       const cancel=()=>child.stdin.end();

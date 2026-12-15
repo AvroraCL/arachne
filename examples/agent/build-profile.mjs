@@ -65,6 +65,6 @@ export async function stageProfile({bundle,resources,workspace,checkWindowsBinar
   await cmd(bundle,'Arachne-MCP.cmd',[
     'if not defined ARACHNE_USER_DATA_DIR set "ARACHNE_USER_DATA_DIR=%LOCALAPPDATA%\\Arachne\\Workbench"',
     'if not defined ARACHNE_DATA_DIR set "ARACHNE_DATA_DIR=%ARACHNE_USER_DATA_DIR%\\data"',
-    '"%~dp0resources\\runtime\\python\\python.exe" -X utf8 -u "%~dp0resources\\workspace\\examples\\agent\\plugin_mcp.py" --cli "%~dp0bin\\arachne.exe" --data-dir "%ARACHNE_DATA_DIR%" %*',
+    '"%~dp0resources\\runtime\\python\\python.exe" -B -X utf8 -u "%~dp0resources\\workspace\\examples\\agent\\plugin_mcp.py" --cli "%~dp0bin\\arachne.exe" --data-dir "%ARACHNE_DATA_DIR%" %*',
     'exit /b %errorlevel%']);
 }
