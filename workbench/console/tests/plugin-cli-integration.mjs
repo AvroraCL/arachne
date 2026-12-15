@@ -150,6 +150,33 @@ let receipt;
   assert.equal(cli('project','list','--json').plugin_updates.batch_id,message.batch_id);
   cli('plugin','news','--ack',message.batch_id);
   assert.equal(cli('project','list','--json').plugin_updates,undefined);
+  // Ship source templates below the development installation directory. A
+  // nested manifest is never an install record, even after a registry scan.
+  const examples=path.join(root,'data','plugins-v1','examples');
+  await fs.cp(examples,path.join(data,'plugins-v1','examples'),{recursive:true});
+  for(const [dir,action,params,filename] of [
+    ['project-count','count',{params:{title:'Inventory'}},'count.json'],
+    ['tile-color','export',{project:nativeDemoProjectId,if_revision:0,slot:'Housing',params:{tile:1001}},'color.1001.png']
+  ]){
+    const archive=path.join(data,dir+'.zip');
+    const packed=cli('plugin','pack',path.join(examples,dir),'--output',archive);
+    const id='example.'+dir;
+    assert.equal(packed.plugin.id,id);
+    assert.equal(cli('plugin','validate',archive).hash,packed.hash);
+    assert.ok(!cli('plugin','list').plugins.some(p=>p.id===id));
+    const example=cli('plugin','install',archive).plugin;
+    assert.equal(example.enabled,false);
+    cli('plugin','enable',id,'--if-hash',example.hash);
+    await fs.writeFile(inputFile,JSON.stringify(params));
+    const demo=cli('plugin','plan',id+'.'+action,'--input',inputFile);
+    const run=cli('plugin','run','--plan',demo.plan_id,'--key',dir,'--wait');
+    assert.equal(run.status,'succeeded',JSON.stringify(run));
+    assert.equal(cli('job','verify',run.job_id).verified,true);
+    const bytes=await fs.readFile(path.join(run.output_directory,filename));
+    if(dir==='tile-color')assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    else assert.deepEqual(JSON.parse(bytes),{title:'Inventory',count:output.projects.length});
+    cli('plugin','uninstall',id,'--if-hash',example.hash);
+  }
 }
 // Simulate a service stopping with a persisted nonterminal record, without killing a process.
 const record=path.join(data,'plugin-agent-v1','jobs',receipt.job_id+'.json');

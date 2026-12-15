@@ -1,0 +1,20 @@
+{
+  "id": "example.project-count",
+  "name": "统计工程数量",
+  "version": "1.0.0",
+  "api": 2,
+  "point": "workspace.command",
+  "permissions": ["projects.list", "download"],
+  "commands": [{
+    "id": "count",
+    "description": "导出工程数量",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": {"type": "string", "description": "统计标题", "minLength": 1, "maxLength": 60}
+      }
+    }
+  }]
+}
