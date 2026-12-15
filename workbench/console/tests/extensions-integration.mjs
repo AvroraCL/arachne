@@ -354,8 +354,15 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       };
       await openCenter(page,project);
       await page.locator('[data-plugin="tint"]').waitFor();
+      await page.locator('[data-plugin="studio"] button[aria-pressed="true"]').waitFor();
       await capture('center',page.locator('#settings-dialog'));
-      await page.locator('[data-plugin="studio"]').getByRole('button',{name:'打开'}).click();
+      await page.locator('#save-settings').click();
+      // The center manages installation and grants. Commands live in the viewport.
+      const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();
+      const handle=viewport.locator('.model-sidebar-handle:visible,.vp-npanel-pull:visible').first();
+      const pluginTab=id=>viewport.locator('[data-plugin-tab="aep.'+id+'"]:visible').first();
+      if(!await pluginTab('studio').isVisible()&&await handle.isVisible())await handle.click();
+      await pluginTab('studio').click();
       const form=page.locator('.extension-dialog');
       await form.getByRole('combobox',{name:'插件命令'}).selectOption('render');
       await form.getByRole('button',{name:'预览'}).click();
@@ -365,11 +372,8 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await form.locator('summary').click();
       await capture('studio',form);
       await form.locator('header button').click();
-      await page.locator('#save-settings').click();
-      const tab=page.locator('[data-plugin-tab="aep.tint"]:visible').first();
-      const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();
-      const handle=viewport.locator('.model-sidebar-handle:visible,.vp-npanel-pull:visible').first();
-      if(!await tab.isVisible()&&await handle.isVisible())await handle.click();
+      await form.waitFor({state:'detached'});
+      const tab=pluginTab('tint');
       await tab.waitFor({timeout:12000});
       await page.locator('#open-plugins').evaluate(n=>n.click());
       const entry=page.locator('#plugin-manager [data-plugin-id="aep.tint"]');
