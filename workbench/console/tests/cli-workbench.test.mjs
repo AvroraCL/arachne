@@ -108,6 +108,29 @@ test('arachne-paint-tools no longer exposes the removed mcp subcommand',()=>{
   assert.notEqual(result.status,0);
 });
 
+test('offline limits persist only confirmed changes, keep sibling profiles independent and reset',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-limits-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const run=(...args)=>runCli(['--data-dir',dir,'--json',...args]);
+  const read=(...args)=>{
+    const r=run(...args);assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);
+  };
+  const initial=read('limits');
+  assert.equal(initial.modelMiB.automatic,true);
+  const set=['limits','--set','materialLayers=1800','--set','modelMiB=1500'];
+  assert.match(run(...set).stderr,/accept-risk/);
+  assert.deepEqual(read('limits'),initial);
+  assert.equal(read(...set,'--accept-risk').modelMiB.effective,1500);
+  assert.equal(read('studio','schema','plan').limits.layersPerSlotIncludingExisting,1800);
+  assert.notEqual(run('limits','--set','materialLayers=0','--set','modelMiB=2048','--accept-risk').status,0);
+  assert.equal(read('limits').materialLayers.effective,1800);
+  const sibling=path.join(dir,'other');
+  await fs.mkdir(sibling);
+  assert.deepEqual(JSON.parse(runCli(['--data-dir',sibling,'--json','limits']).stdout),initial);
+  assert.equal(read('limits','--set','modelMiB=0').materialLayers.effective,1800);
+  assert.deepEqual(read('limits','--reset'),initial);
+});
+
 test('M-01 offline UV fills, fitted text, local proofs, multi-view and grouped undo',async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-cli-draw-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));

@@ -238,7 +238,17 @@ The status is `waiting`, `connected`, `busy`, `cancelling` or `disconnected`.
 
 **Project capacity in development builds**
 
-The workbench sizes imports, layers, lighting and animation from system memory at startup. For example, a 24 GiB machine admits up to 768 MiB and six million triangles per import, with 768 layers per material slot. Editing a mesh also needs free process memory and scratch space. One level of subdivision turns each quad into four. Try it on a copy first.
+Check the 11 recommendations under Settings → System → Project limits. For example, a 24 GiB machine defaults to 768 MiB and six million triangles per import, with 768 layers per material slot. Override any field or clear it to restore automatic sizing. Saved changes apply to future operations in this local workbench. Projects and exported settings presets do not carry these overrides.
+
+Run `arachne limits` for the recommendation, effective limit and supported maximum for each field. Use `triangles` for the imported scene, `faces` for editing one mesh and `modelMiB` for import size. Exceeding recommendations may cause freezes, crashes or loss of unsaved changes. Save a copy first and use `--accept-risk` only if you accept that risk.
+
+```sh
+arachne limits --set triangles=12000000 --set faces=2000000 --accept-risk
+arachne limits --set faces=0
+arachne limits --reset
+```
+
+The commands above change two limits, restore automatic face budgeting and reset all limits, respectively. Raising a limit cannot add memory. File format, disk space and runtime allocation constraints still apply.
 
 Run `arachne studio schema plan --json` for the local layer budget and `material slots --brief` for remaining layers. Each `draw` request still accepts up to 128 shapes. On a smaller machine you can retain, edit or remove existing layers above the local budget. Project archives have a 3 GiB ceiling and opening one requires free disk space. Keep a copy before sharing with older versions.
 
