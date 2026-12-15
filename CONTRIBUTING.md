@@ -8,6 +8,11 @@ Thank you to the artists and designers who put Arachne to the test on real proje
 
 <!-- 经本人同意后在此列出昵称、专业领域、具体贡献和可选的作品集链接。 -->
 
+## 社区贡献者与衍生项目作者 / Contributors & Community Derivatives
+
+- **[HAREKAZE-467](https://github.com/HAREKAZE-467)** —— 3D 模型涂装与贴图工作流。基于阿拉克涅开发衍生项目 [Chromove 随形布色](https://github.com/HAREKAZE-467/Chromove)，围绕《战争雷霆》及载具/道具涂装场景探索 3D/2D 双视图联动贴花、曲面蒙版、DDS/BLK 导出核对与悬浮 AI 改稿体验。
+  - *3D livery & texture workflow. Author of the Arachne-based derivative [Chromove](https://github.com/HAREKAZE-467/Chromove), exploring 3D/2D dual-view decal editing, surface masking, DDS/BLK export verification, and floating AI-assisted revisions for vehicles and props.*
+
 ## 怎样参与
 
 即使没有 GitHub 账号、不会写代码，你也可以为阿拉克涅做贡献。
