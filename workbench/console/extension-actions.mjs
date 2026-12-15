@@ -1,4 +1,5 @@
 // Only consume plans normalized by the Rust AEP policy, never raw plugin payloads.
+import {readPluginMesh} from './extension-mesh.mjs';
 import {randomUUID} from 'node:crypto';
 import {getJob,submit} from './jobs.mjs';
 import {pathTraceOptions,resolvePaintRenderSettings} from './render-options.mjs';
@@ -87,8 +88,10 @@ function renderAction(kind,details,{doc,preview,current}){
   return {data:renderJob(job),changes};
 }
 
-export async function pluginContext(doc,permissions){
+export async function pluginContext(doc,permissions,args,signal){
   const context={};
+  if(permissions.includes('mesh.read')&&args.node!==undefined&&args.primitive!==undefined)
+    context.mesh=await readPluginMesh(doc,args,signal);
   if(permissions.includes('model.read'))context.model=await modelObjects(doc);
   if(permissions.includes('paint.read'))context.paint=paintTargets(doc);
   if(permissions.includes('animation.read'))context.animation=animationInfo(doc);
@@ -113,7 +116,12 @@ export async function executeAction({kind,details},ctx){
     current();
     return {data:{objects}};
   }
-  if(kind.startsWith('model.')){
+  if(kind==='mesh.get'){
+    const data=await readPluginMesh(doc,details,ctx.signal);
+    current();
+    return {data};
+  }
+  if(kind.startsWith('model.')||kind.startsWith('mesh.')){
     const {operation}=details;
     const request={revision:doc.revision,preview,operation};
     const mesh=await editProjectMesh(doc,request,current);

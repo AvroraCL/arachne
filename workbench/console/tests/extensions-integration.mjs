@@ -117,6 +117,25 @@ try{
     assert.ok(preview.changes[0].affected.length);
     assert.notEqual(doc.source.reviewSource,initial.source.reviewSource);
   });
+  const address={node:objects[0].node,primitive:0};
+  const getMesh=async()=> (await studio('mesh',address)).data;
+  const original=await getMesh();
+  const row=original.triangles[0][0],xyz=original.positions[row].slice();
+  xyz[0]+=.0001;
+  const coords=mesh=>mesh.triangles.flatMap(t=>t.map(i=>mesh.uv[i]));
+  await verifyEdit('move',{...address,moves:[[row,xyz]]},async()=>{
+    const edited=await getMesh();
+    assert.deepEqual(coords(edited),coords(original));
+    assert.ok(edited.positions.some(v=>v.every((x,i)=>x===Math.fround(xyz[i]))));
+  });
+  assert.deepEqual(await getMesh(),original);
+  const quad={...address,positions:[[0,0,0],[.1,0,0],[.1,.1,0],[0,.1,0]],
+    triangles:[[0,1,2],[0,2,3]],uv:[[0,0],[1,0],[1,1],[0,1]]};
+  await verifyEdit('replace',quad,async()=>{
+    assert.deepEqual(coords(await getMesh()),coords(quad));
+  });
+  await assert.rejects(studio('move',{...address,moves:[[999999,xyz]]},'--preview'));
+  assert.deepEqual(await getMesh(),original);
   const timeline=(await studio('timeline',{})).data;
   const fade={track:'opacity',target:layers[0],keys:[{frame:timeline.start,values:[0],interpolation:'linear'},
     {frame:timeline.end,values:[1],interpolation:'linear'}]};

@@ -1,4 +1,5 @@
 //! Typed, allow-listed commands shared by declarative panels and RPC proposals.
+mod mesh;
 use super::{Command, Manifest, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -14,7 +15,9 @@ pub(super) struct Proposal {
 pub(super) fn permission(p: &str) -> bool {
     matches!(
         p,
-        "model.read"
+        "mesh.read"
+            | "mesh.write"
+            | "model.read"
             | "model.write"
             | "paint.read"
             | "paint.write"
@@ -42,6 +45,31 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
         fields,
     };
     Some(match kind {
+        "mesh.get" => Spec {
+            read: "mesh.read",
+            write: None,
+            fields: &[("node", "number"), ("primitive", "number")],
+        },
+        "mesh.move" => Spec {
+            read: "mesh.read",
+            write: Some("mesh.write"),
+            fields: &[
+                ("node", "number"),
+                ("primitive", "number"),
+                ("moves", "array"),
+            ],
+        },
+        "mesh.replace" => Spec {
+            read: "mesh.read",
+            write: Some("mesh.write"),
+            fields: &[
+                ("node", "number"),
+                ("primitive", "number"),
+                ("positions", "array"),
+                ("uv", "array"),
+                ("triangles", "array"),
+            ],
+        },
         "render.info" => Spec {
             read: "render.read",
             write: None,
@@ -243,6 +271,7 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
         return Err("操作参数不匹配".into());
     }
     let details = match kind {
+        "mesh.get" | "mesh.move" | "mesh.replace" => mesh::plan(kind, a)?,
         "render.info" => json!({}),
         "render.status" => {
             let job = a["job"].as_str().ok_or("缺少任务编号")?;

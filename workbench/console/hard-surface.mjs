@@ -1,3 +1,4 @@
+import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
 import {loftMesh} from './mesh-loft.mjs';
 import {surfaceGeometry,editNormals,refineStroke,subdivideSlots} from './mesh-refinement.mjs';
 import {appendRetopology,appendGenerated} from './mesh-retopology.mjs';
@@ -48,6 +49,13 @@ export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
 function changeSteps(previous,request,nextNode){
   const steps=structuredClone(previous),{operation,index}=request;
   if(index==null&&steps.length>=100)throw Error('操作已达 100 步');
+  if(['vertexPatch','replaceTriangles'].includes(operation?.type)){
+    const {type,node,primitive,moves,positions,uv,triangles}=operation;
+    if(index!=null||request.beforeModifiers||![node,primitive].every(i=>Number.isSafeInteger(i)&&i>=0)||node>=nextNode)
+      throw Error('请选择当前网格');
+    steps.push(type==='vertexPatch'?{type,node,primitive,moves}:{type,node,primitive,positions,uv,triangles});
+    return steps;
+  }
   if(assemblyTypes.has(operation?.type)){
     steps.push(assemblyStep(request,nextNode));
     return steps;
@@ -144,7 +152,7 @@ function changeSteps(previous,request,nextNode){
         !['parentObjects','unparentObjects'].includes(later.type))
         throw Error('后续物体操作使用了此网格，请先撤销相关操作');
       if(later.targets?.some(t=>unstable.has(t.node)))throw Error('后续多网格编辑依赖此拓扑');
-      if(unstable.has(later.node)&&(later.edge||later.triangles||later.vertices||later.parts))
+      if(unstable.has(later.node)&&(later.edge||later.triangles||later.vertices||later.parts||later.moves))
         throw Error('后续步骤引用了可能改变的网格选区，请先调整该步骤');
       if(booleans.includes(later.type)&&(changed.has(later.cutter)||changed.has(later.node))){
         changed.add(later.node);unstable.add(later.node);
@@ -317,7 +325,7 @@ export async function evaluateMesh(bytes,request,bakedBytes){
         return op.primitive===i||modifiers.includes(op.type);
       });
       const assembly=assemblyTypes.has(first?.type);
-      changed.set(k,{node,i,mesh:loadPart(file,node,i,assembly||['weld','deleteElements'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
+      changed.set(k,{node,i,mesh:loadPart(file,node,i,assembly||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
     }
     return changed.get(k).mesh;
   }
@@ -465,8 +473,12 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     }
     target.legacyAtlas=op.uvLayout!==2;
     if(['extrude','inset','bevel',...booleans].includes(op.type))reserveAtlas(op.node,op.primitive,target);
-    if(step===steps.length-1&&op.triangles)selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
-    if(op.type==='weld'){
+    if(step===steps.length-1&&op.triangles&&op.type!=='replaceTriangles')selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
+    if(op.type==='vertexPatch'){
+      selectedVertices=patchVertices(target,op.moves);
+    }else if(op.type==='replaceTriangles'){
+      replaceTriangles(target,op);
+    }else if(op.type==='weld'){
       const counting=step===requestedStep&&request.preview&&request.countOnly;
       const {count,survivors}=weldMesh(target,op,counting);
       if(step===steps.length-1)selectedVertices=survivors;
@@ -587,6 +599,10 @@ export async function evaluateMesh(bytes,request,bakedBytes){
     }
     privateNodes.add(node);
     const source=doc.meshes[object.mesh].primitives[i]??={},result=encodeMesh(mesh,out);
+    if(steps.some(s=>s.type==='replaceTriangles'&&s.node===node&&s.primitive===i)&&source.extras){
+      delete source.extras.arachneSharpEdges;
+      delete source.extras.arachneSeams;
+    }
     Object.assign(source,result,{extras:{...source.extras,...result.extras}});
   }
   for(const scene of doc.scenes)if(scene.nodes)scene.nodes=scene.nodes.filter(n=>!hidden.has(n));

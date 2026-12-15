@@ -105,7 +105,7 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
     });
   }else if(def.kind==='rpc'){
     current();
-    const params={args,slots,project,revision:doc.revision,preview,...await pluginContext(doc,manifest.permissions)};
+    const params={args,slots,project,revision:doc.revision,preview,...await pluginContext(doc,manifest.permissions,args,signal)};
     current();
     const result=await rpc(entry,pkg,command,params,signal,async dir=>{
       if(manifest.permissions.includes('texture.read')&&args.tiles){

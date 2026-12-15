@@ -252,3 +252,16 @@ test('AEP render permission is separate from reading and never accepts output pa
   await assert.rejects(propose(['render.read','render.run'],'render.submit',{...settings,output:'output.png'}));
   await assert.rejects(plan('status',{job:'../job'}));
 });
+
+test('AEP raw mesh access is separate from high-level modeling grants',async()=>{
+  const target={node:0,primitive:0},moves=[[0,[.2,0,0]]];
+  await assert.rejects(propose(['model.read','model.write'],'mesh.get',target));
+  await assert.rejects(propose(['mesh.read'],'mesh.move',{...target,moves}));
+  await plan('move',{...target,moves});
+  for(const invalid of [[...moves,...moves],[[0,[1,2]]],[[1,[1e10,0,0]]]])
+    await assert.rejects(plan('move',{...target,moves:invalid}));
+  const mesh={...target,positions:[[0,0,0],[1,0,0],[0,1,0]],uv:[[0,0],[1,0],[0,1]],triangles:[[0,1,2]]};
+  await plan('replace',mesh);
+  for(const patch of [{triangles:[[0,0,0]]},{uv:[]},{triangles:[[0,1,3]]},{triangles:[[0,1,2],[2,1,0]]}])
+    await assert.rejects(plan('replace',{...mesh,...patch}));
+});
