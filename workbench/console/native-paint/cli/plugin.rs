@@ -1,0 +1,91 @@
+//! One protocol for interactive and unattended callers. Installation stages
+//! bytes only. The desktop confirms grants separately, never via CLI flags.
+use super::{access, local_workbench::Workbench, location, Access};
+use clap::Subcommand;
+use serde_json::{json, Value};
+use std::{fs, path::PathBuf};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Subcommand)]
+pub enum Plugin {
+    /// 查询已安装插件和可用命令
+    List,
+    /// 查看命令参数、权限和版本
+    Inspect {
+        id: String,
+    },
+    /// 暂存本地 .arcplugin、HTTPS 链接或 github:作者/仓库/资源名，在设置中确认
+    Install {
+        source: String,
+        /// 用户亲自安装时记录来源。仍须在工作台确认授权。
+        #[arg(long)]
+        manual: bool,
+    },
+    /// 启用已授权版本
+    Enable {
+        id: String,
+    },
+    Disable {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+    /// 获取更新，在设置中确认
+    Update {
+        id: String,
+    },
+    Rollback {
+        id: String,
+    },
+    /// 调用 插件ID.命令，参数为 JSON 对象
+    Run {
+        command: String,
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long)]
+        preview: bool,
+        #[arg(long)]
+        if_revision: Option<u64>,
+    },
+}
+pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -> Result<Value> {
+    let (data, id) = location(project, configured, !matches!(action, Plugin::Run { .. }))?;
+    let Access::Desktop(owner) = access(&data)? else {
+        return Err("插件操作需要启动本机工作台".into());
+    };
+    let req = match action {
+        Plugin::List => json!({"action":"list"}),
+        Plugin::Inspect { id } => json!({"action":"inspect","id":id}),
+        Plugin::Install { source, manual }
+            if source.starts_with("https://") || source.starts_with("github:") =>
+        {
+            json!({"action":"install","source":source,"manual":manual})
+        }
+        Plugin::Install { source, manual } => {
+            if fs::metadata(&source)?.len() > 32 * 1024 * 1024 {
+                return Err("插件包超过 32 MiB".into());
+            }
+            json!({"action":"install","package":fs::read_to_string(source)?,"manual":manual})
+        }
+        Plugin::Enable { id } => json!({"action":"enable","id":id}),
+        Plugin::Disable { id } => json!({"action":"disable","id":id}),
+        Plugin::Remove { id } => json!({"action":"remove","id":id}),
+        Plugin::Update { id } => json!({"action":"update","id":id}),
+        Plugin::Rollback { id } => json!({"action":"rollback","id":id}),
+        Plugin::Run {
+            command,
+            from,
+            preview,
+            if_revision,
+        } => {
+            let args: Value = match from {
+                Some(file) => serde_json::from_slice(&fs::read(file)?)?,
+                None => json!({}),
+            };
+            json!({"action":"run","command":command,"project":id,"args":args,"preview":preview,"revision":if_revision})
+        }
+    };
+    Workbench::from_url(&owner.url)?
+        .request("/api/extensions", req.as_object().unwrap().clone().into())
+}

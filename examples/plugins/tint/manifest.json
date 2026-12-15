@@ -1,0 +1,10 @@
+{
+  "api":1,"id":"tint","name":"批量调色","version":"1.0.0",
+  "description":"一次调整多个填充层的颜色，支持预览与撤销。",
+  "permissions":["material.read","material.write","panel"],
+  "panel":"panel.html","toolbar":true,"texture":true,"shortcut":"Mod+Alt+Shift+T",
+  "commands":[
+    {"id":"layers","kind":"inspect","label":"查询材质图层"},
+    {"id":"apply","kind":"tint","label":"批量调色","description":"选择同槽填充层。传入槽名、图层 ID 数组和十六进制颜色。","parameters":{"slot":"string","layers":"array","color":"color"}}
+  ]
+}

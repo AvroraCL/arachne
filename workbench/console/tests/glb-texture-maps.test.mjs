@@ -104,7 +104,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert result.returncode==0,result.stderr
     slot=json.loads(result.stdout)[name]
     layer=slot['paint']['layer']
-    assert set(layer['maps'])==set(channels[:4])
+    assert set(layer['maps'])==set(channels)
+    assert set(layer['channels'])==set(channels)
     assert layer['id']=='slot-source-maps'
     for channel,id in layer['maps'].items():
         expected=(out/(channel+'.png')).read_bytes()

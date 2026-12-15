@@ -50,3 +50,12 @@ npm --prefix workbench/console run install:oidn
 按[测速说明](cli-modeling.md#对比命令行耗时)运行 `project_bench`，使用参数 `--archive ../../../examples/m01/M-01.arcd --all-slots --runs 5`。
 
 [更多命令与返工示例](cli-modeling.md) · [撤销、重做与保存](cli-modeling.md#撤销重做与保存)
+
+## 内置智能体
+
+内置智能体不需要额外的 Python 环境，直接由 `workbench/console` 的 Node 服务提供。使用说明见[内置智能体](agent.zh-CN.md)。
+
+- 单元测试：`npm --prefix workbench/console test`（新增 `tests/agent-*.test.mjs`，使用临时数据目录和本地假 OpenAI 兼容服务，不访问外网、不需要 API key）。
+- 端到端浏览器测试：`npm --prefix workbench/console run verify:agent`（需要已构建原生 CLI 与 Playwright Chromium，启动隔离工作台并用假模型服务完成审批、时间线、设置与回滚流程）。
+- 修改 `native-paint/desktop_preferences.rs` 的编辑器目录后，需要重新生成 `public/project-transaction-kernel.wasm` 与 `public/uv-selection-kernel.wasm`（命令见 [WORKBENCH.zh-CN.md](../WORKBENCH.zh-CN.md) 的 WebAssembly 说明）。
+- 智能体配置与事件保存在工作台数据目录的 `agent-config.json` 与 `agent/projects/<id>.jsonl`；可分别用环境变量 `ARACHNE_AGENT_CONFIG` 之外的 `ARACHNE_LLM_*` / `ARACHNE_AGENT_*` 覆盖，或设置 `ARACHNE_CLI` 指向额外构建的 `arachne` 可执行文件。

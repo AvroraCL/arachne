@@ -15,6 +15,8 @@
 
 Work by hand or connect an AI assistant and ask it to edit just one layer.
 
+**Community plugins in this fork**　See the [overview](docs/plugins-overview.zh-CN.md) and [author guide](docs/community-plugins.zh-CN.md) for the sidebar, CLI, MCP and a working example. The download links below point to upstream 0.2.5. Use a build from this branch for the additional features.
+
 **Download 0.2.5**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
 [Installation](#installation-and-updates)　[Advisors & Contributors](CONTRIBUTING.md)　[Technical notes](#technical-notes)　[简体中文](README.md)
@@ -52,7 +54,7 @@ Press `Ctrl + S` (`⌘ + S` on Mac) to save your local copy. Opening a project c
 - **Model an object.** Start with a cube or import an existing GLB or OBJ file. [Modeling basics](https://avroracl.github.io/arachne/en/model.html)
 - **Paint a custom finish.** Add graphics, scratches and wear to individual parts, then export texture maps. [Material painting](https://avroracl.github.io/arachne/en/materials.html)
 - **Show every angle.** In Animation (动画), choose 创建 360° 转台, press Space to preview the turntable and export a video. [Animation and export](https://avroracl.github.io/arachne/en/workspace.html#s6)
-- **Work with AI.** Connect an assistant that can run commands. Ask it to change a specific layer, then review, refine or undo the edit in the workbench. [Set up an assistant](https://avroracl.github.io/arachne/en/cli.html)
+- **Work with AI.** Connect an assistant that can run commands. Ask it to change a specific layer, then review, refine or undo the edit in the workbench. [Set up an assistant](https://avroracl.github.io/arachne/en/cli.html)　In development builds, enable the [built-in agent](docs/agent.en.md) under Settings → Extensions, then open Window → 智能体 (bring your own OpenAI-compatible endpoint).
 
 ## Installation and updates
 
@@ -70,7 +72,7 @@ From 0.1.0, install 0.2.5 manually. From 0.2.0, use Settings → Update Center t
 > [!NOTE]
 > **The rest of this page is for developers and researchers.** If you’re here to create something, you can stop here and follow the [online manual](https://avroracl.github.io/arachne/en/).
 
-[Design environment](#the-design-execution-environment)　[CLI walkthrough](#recolor-the-vase-print-with-the-rust-cli)　[Research](#design-intent-and-collaboration)　[Run from source](#run-from-source)
+[Design environment](#the-design-execution-environment)　[CLI walkthrough](#recolor-the-vase-print-with-the-rust-cli)　[Research](#design-intent-and-collaboration)　[Run from source](#run-from-source)　[Build and install extensions (development)](docs/extensions.en.md)
 
 ### The design execution environment
 

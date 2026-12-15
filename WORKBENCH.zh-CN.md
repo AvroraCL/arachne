@@ -285,6 +285,14 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 绘制区的钢笔转选区、选区合并、扩张、收缩、平滑、反选和变换边界由 Rust 直接生成 4K 覆盖图。需要读取图层合成像素的取样和修边沿用现有绘制进程。
 
+修改编辑器类型目录（`native-paint/desktop_preferences.rs` 的 `EDITORS`）后，需要同时重建 `wasm project-transaction` 与 `wasm uv-selection` 两个模块，工作台的布局校验与编辑器选择才会识别新的编辑器类型。内置智能体使用其中的「智能体」编辑器。
+
+## 内置智能体
+
+智能体随完整版提供，默认停用。在「设置 → 插件与工具」启用后，从「窗口 → 智能体」打开面板，或在编辑器类型中选择「协作 → 智能体」。默认使用离线只读的「演示」提供者；点面板「设置」可切换为 OpenAI 兼容接口、填写 baseUrl/模型/API key 并测试连接。修改类工具默认请求审批，任务开始记录修订检查点并支持回滚；`ui_query` / `ui_run` 由已打开的智能体面板在真实界面执行 UI 脚本。完整说明与隐私边界见[内置智能体](docs/agent.zh-CN.md)。
+
+自动化验收：`npm --prefix workbench/console test` 包含智能体配置、事件、道具循环与工具单元测试；`npm --prefix workbench/console run verify:agent` 运行浏览器端到端检查（需要原生 CLI 与 Playwright Chromium）。
+
 ## 构建 Mac 应用
 
 运行 `npm --prefix workbench/console exec -- playwright-core install chromium` 安装 Chromium。将 `ARACHNE_PACKAGE_BROWSER` 设为 Playwright 安装的 `chrome-headless-shell-mac-arm64` 目录，再运行 `npm run package:mac`。应用、压缩包和校验文件生成在 `workbench/console/release`。

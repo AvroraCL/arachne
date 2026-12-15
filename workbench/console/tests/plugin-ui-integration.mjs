@@ -178,6 +178,8 @@ try{
     if(process.env.ARACHNE_KEEP_TEST_DATA!=='1')return;
     await page.mouse.move(0,0);
     await page.screenshot({path:path.join(folder.path,name+'.png'),animations:'disabled'});
+    if(['manager-activation','parameters-summary','camo-options'].includes(name))
+      await page.getByRole('dialog').last().screenshot({path:path.join(folder.path,name+'-dialog.png'),animations:'disabled'});
   };
   const manage=async()=>{
     if(!await page.locator('#open-plugins').isVisible())await windowMenu.click();

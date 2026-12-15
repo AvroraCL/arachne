@@ -50,3 +50,12 @@ The new `m01-preview` directory contains **64 PNGs across 8 texture sets and 8 c
 To reproduce the measurement, follow the [benchmark instructions](cli-modeling.md#对比命令行耗时) and run `project_bench` with `--archive ../../../examples/m01/M-01.arcd --all-slots --runs 5`.
 
 [CLI examples](cli-modeling.md) · [Undo, redo, and save](cli-modeling.md#撤销重做与保存) (Chinese)
+
+## Built-in agent
+
+The built-in agent runs inside the `workbench/console` Node service and needs no separate Python runtime. See [Built-in agent](agent.en.md) for usage.
+
+- Unit tests: `npm --prefix workbench/console test` (new `tests/agent-*.test.mjs` files use temporary data directories and a local fake OpenAI-compatible server; no network or API key is required).
+- Browser integration test: `npm --prefix workbench/console run verify:agent` (requires the built native CLI and Playwright Chromium; starts an isolated workbench and exercises approval, task timeline, settings and rollback against a fake model server).
+- After changing the editor catalogue in `native-paint/desktop_preferences.rs`, rebuild `public/project-transaction-kernel.wasm` and `public/uv-selection-kernel.wasm` (see the WebAssembly notes in [WORKBENCH.zh-CN.md](../WORKBENCH.zh-CN.md)).
+- Agent configuration and events are stored in the workbench data directory under `agent-config.json` and `agent/projects/<id>.jsonl`. Override configuration with `ARACHNE_LLM_*` / `ARACHNE_AGENT_*` environment variables, and point `ARACHNE_CLI` at an `arachne` executable when testing a tree that is not next to the native tools.

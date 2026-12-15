@@ -256,7 +256,7 @@ mod material_rules {
     pub(crate) use material_graph::paint::{asset_metadata, process as compile};
 }
 pub use material_rules::material_stack::{fill::append_registered_fill,LAYER_LIMIT};
-pub use material_bake_job::{export_texture,preview_channel_png,preview_region_png,bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview};
+pub use material_bake_job::{export_texture,preview_channel_png,preview_region_png, preview_sized_png,bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview};
 mod material_eval;
 pub mod asset_png;
 pub mod texture_archive_plan;

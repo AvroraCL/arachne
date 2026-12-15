@@ -15,6 +15,8 @@
 
 可以全程手动创作，也可以接入 AI 助手，指定它只改某一层。
 
+**本分支的社区插件**　从[功能介绍](docs/plugins-overview.zh-CN.md)了解侧栏、CLI 和 MCP，或从[示例 ZIP](docs/community-plugins.zh-CN.md)开发第一个插件。下方下载链接指向上游 0.2.5，体验本分支请使用分支构建。
+
 **下载 0.2.5**　[Windows 安装版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows 便携版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac 版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
 [安装说明](#安装与更新)　[专业顾问与贡献者](CONTRIBUTING.md)　[技术内容](#技术内容)　[English](README.en.md)
@@ -52,7 +54,7 @@
 - **做自己的模型**　从立方体开始建模，或导入已有的 GLB、OBJ 模型。[建模入门](https://avroracl.github.io/arachne/model.html)
 - **画一套涂装**　直接在模型上画，给不同部位加图案、划痕和磨损，再导出贴图。[材质绘制](https://avroracl.github.io/arachne/materials.html)
 - **让作品转起来**　在「动画」里点「创建 360° 转台」，按空格预览，再导出视频。[动画与导出](https://avroracl.github.io/arachne/workspace.html#s6)
-- **和 AI 一起改稿**　接入能运行命令的 AI 助手，让它只改指定图层。你可以在工作台里检查、接着画或撤销。[配置 AI 协作](https://avroracl.github.io/arachne/cli.html)
+- **和 AI 一起改稿**　接入能运行命令的 AI 助手，让它只改指定图层。你可以在工作台里检查、接着画或撤销。[配置 AI 协作](https://avroracl.github.io/arachne/cli.html)　开发版可在「设置 → 插件与工具」启用[内置智能体](docs/agent.zh-CN.md)，再从「窗口」打开。
 
 ## 安装与更新
 
@@ -70,7 +72,7 @@
 > [!NOTE]
 > **以下内容面向开发者和研究者。** 如果你只想使用软件，到这里就可以了。需要查操作步骤时，请看[在线说明书](https://avroracl.github.io/arachne/)。
 
-[设计执行环境](#设计执行环境)　[命令行改色](#用-rust-cli-修改瓷瓶纹样)　[研究与实验](#设计意图与协作)　[从源码启动](#从源码启动)
+[设计执行环境](#设计执行环境)　[命令行改色](#用-rust-cli-修改瓷瓶纹样)　[研究与实验](#设计意图与协作)　[从源码启动](#从源码启动)　[插件开发与安装（开发版）](docs/extensions.zh-CN.md)
 
 ### 设计执行环境
 

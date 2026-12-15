@@ -42,6 +42,12 @@ struct Attributes {
 #[derive(Deserialize)]
 struct Material {
     name: Option<String>,
+    #[serde(rename = "normalTexture")]
+    normal_texture: Option<IgnoredAny>,
+    #[serde(rename = "occlusionTexture")]
+    occlusion_texture: Option<IgnoredAny>,
+    #[serde(rename = "emissiveTexture")]
+    emissive_texture: Option<IgnoredAny>,
     #[serde(default)]
     extensions: Extensions,
     #[serde(default, rename = "pbrMetallicRoughness")]
@@ -196,7 +202,9 @@ pub(super) fn inspect<'a>(
                 "roughness": pbr.roughness_factor.unwrap_or(1.0),
                 "metallic": pbr.metallic_factor.unwrap_or(1.0),
             },
-            "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some(),
+            "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some()
+                || material.normal_texture.is_some() || material.occlusion_texture.is_some()
+                || material.emissive_texture.is_some(),
         })))
     }).collect();
     Ok(Summary {

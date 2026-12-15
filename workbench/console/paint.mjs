@@ -179,6 +179,9 @@ export async function prepareTextureSetMaps(doc,request,registered){
   const candidates=processTextureSets({action:'seedCandidates',primary:doc.source.material,
     existing:Object.keys(doc.paint.textureSets??{}),commands:request.operations.map(o=>({op:o?.op,name:o?.name,editOp:o?.edit?.op}))});
   if(!candidates.length)return null;
+  return extractSlotMaps(doc,registered,candidates);
+}
+async function extractSlotMaps(doc,registered,candidates){
   const slots=registered.textureSlots;
   const overrides=doc.paint.sourceMaterials??{};
   const textured=processTextureSets({action:'seedSlots',candidates,
@@ -675,19 +678,27 @@ function fitTextScale(place,{width,height},[sx,sy]=[1,1]){
 
 // Stage the rendered PNGs before committing. Only the ordinary layer operations
 // enter the project transaction, so all shapes and labels share one undo step.
-async function drawWithLabels(doc,{revision,operations},preview){
+async function drawWithLabels(doc,{revision,operations,textureSet},preview){
   if(doc.revision!==revision)throw revisionError(doc);
-  if(!Array.isArray(operations)||!operations.length||operations.length>64)throw Error('每批需要 1–64 层');
-  const axes=await textAxes(doc,operations.filter(o=>o?.op==='fittedText').map(o=>o.placement));
+  if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('每批需要 1–128 层');
+  const first=operations[0],slot=first?.op==='fittedText'?first.slot:first?.name;
+  if(typeof slot!=='string'||!slot.trim()||preview&&textureSet!==slot||
+     !operations.every(o=>o?.op==='fittedText'?o.slot===slot:
+       o?.op==='textureSet'&&o.name===slot&&['addMasked','updateMark'].includes(o.edit?.op)))
+    throw Error('请在同一材质槽内绘制图形与文字');
+  const secondary=slot!==doc.source.material;
+  const registered=secondary?await renderSceneObjects(doc):undefined;
+  if(secondary&&!Object.hasOwn(registered.textureSlots,slot))throw Error('请选择可绘制的纹理集');
+  const surface=secondary?{...doc,source:{...doc.source,material:slot}}:doc;
+  const axes=await textAxes(surface,operations.filter(o=>o.op==='fittedText').map(o=>o.placement));
   const edits=[],labels=new Map(),images=new Map(),fonts=textFontRegistry(doc);
   async function prepare(index){
     for(;index<operations.length;index++){
       const item=operations[index];
-      if(item.op==='textureSet'&&item.name===doc.source.material&&['addMasked','updateMark'].includes(item.edit?.op)){
+      if(item.op==='textureSet'){
         edits.push(item);
         continue;
       }
-      if(item.op!=='fittedText'||item.slot!==doc.source.material)throw Error('混合绘制只支持主材质槽上的填充和文字');
       const {x,y,fit}=item.placement??{};
       if(!unit(x)||!unit(y)||!Array.isArray(fit)||fit.length!==2||!fit.every(n=>unit(n)&&n>0))
         throw Error('文字适配区域无效');
@@ -697,27 +708,40 @@ async function drawWithLabels(doc,{revision,operations},preview){
         images.set(entry.id,{...png,file});
         const uvScale=axes[labels.size];
         labels.set(index,{style,entry});
-        edits.push({op:'add',kind:'decal',patch:{image:entry.id,name:item.name??textLayerName(style),
-          space:'uv',x,y,uvScale,scale:fitTextScale(item.placement,entry,uvScale)}});
+        edits.push({op:'textureSet',name:slot,edit:{op:'add',kind:'decal',patch:{
+          image:entry.id,name:item.name??textLayerName(style),space:'uv',x,y,uvScale,
+          scale:fitTextScale(item.placement,entry,uvScale)}}});
         return prepare(index+1);
       });
     }
     const created=[];
+    const seeds=secondary?await prepareTextureSetMaps(doc,{revision,operations:edits},registered):null;
     function apply(next){
       for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
-      applyOperations(next,edits,undefined,{created});
+      applyOperations(next,edits,registered,{created,textureSeeds:seeds});
       for(const [i,{style}] of labels)created[i].text=style;
       validate(next);
       return next;
     }
     // The staged assets live until this callback finishes. No asset is published
     // and no project transaction is opened when preparing a proof.
-    if(preview)return preview(apply(structuredClone(doc)),images);
-    const saved=commit(doc.id,revision,next=>{
-      apply(next);
-      for(const png of images.values())ensurePaintAsset(doc,png);
-      return next;
-    },'批量绘制图形与文字');
+    let saved;
+    try{
+      if(preview){
+        const view=textureSetDocument(apply(structuredClone(doc)),slot);
+        for(const {directory,paint} of seeds?.slots.values()??[]){
+          for(const entry of Object.values(paint.assets))
+            images.set(entry.id,{file:path.join(seeds.folder,String(directory),entry.file)});
+        }
+        return await preview(view,images);
+      }
+      saved=commit(doc.id,revision,next=>{
+        apply(next);
+        installSlotSeeds(next,seeds);
+        for(const png of images.values())ensurePaintAsset(doc,png);
+        return next;
+      },'批量绘制图形与文字');
+    }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
     return {revision:saved.revision,createdLayers:created.map(({id,name,x,y,scale,uvScale=[1,1]},i)=>{
       if(!labels.has(i))return {id,name};
       const {width,height}=labels.get(i).entry,unit=scale/Math.max(width,height)/2;
@@ -729,7 +753,6 @@ async function drawWithLabels(doc,{revision,operations},preview){
 }
 
 export async function previewDrawing(doc,body){
-  if(body.textureSet!==doc.source.material)throw Error('试绘需要主材质槽');
   return drawWithLabels(doc,body,async(next,images)=>{
     const input=livePaintInput(next,{revision:body.revision,resolution:512,format:'pbr8'});
     for(const [id,{file}] of images)input.assets[id]=file;
@@ -741,7 +764,52 @@ export async function previewDrawing(doc,body){
 }
 
 // CLI receipts identify the actual inserted layers, including duplicate names and seeded slots.
-export async function runPaintCommands(doc,body,{receipt=false,deferred=false}={}){
+// Older GLB imports left these channels out of secondary source layers.
+// Repair only an explicitly selected source layer, never an edited channel.
+async function restoreSlotMaps(doc,revision,operation){
+  if(doc.revision!==revision)throw revisionError(doc);
+  const {name,id}=fields(operation,['op','name','id']);
+  if(doc.source.format!=='glb'||typeof name!=='string'||name===doc.source.material||
+    !Object.hasOwn(doc.paint.textureSets??{},name))throw Error('请选择已编辑的 GLB 副材质槽');
+  const {layers}=doc.paint.textureSets[name];
+  const target=layers.find(l=>l.id===id);
+  if(target?.kind!=='fill'||!target.maps||target.instanceId)throw Error('请选择独立的源材质贴图层');
+  requireUnlocked(layers,target);
+  const seeds=await extractSlotMaps(doc,await renderSceneObjects(doc),[name]);
+  try{
+    const source=seeds?.slots.get(name)?.paint;
+    const maps=source?.layer.maps;
+    if(!maps||!['color','metallic','roughness','alpha'].some(k=>maps[k]&&maps[k]===target.maps[k]))
+      throw Error('无法确认该图层与原始 GLB 贴图匹配');
+    const restoredChannels=['normal','ao','emission'].filter(k=>maps[k]&&!target.maps[k]&&
+      !target.documentMaps?.[k]&&target.channels?.[k]===undefined);
+    if(!restoredChannels.length)return {revision,restoredChannels};
+    const saved=commit(doc.id,revision,next=>{
+      const layer=next.paint.textureSets[name].layers.find(l=>l.id===id);
+      for(const channel of restoredChannels){
+        const hash=maps[channel];
+        next.paint.assets[hash]??=source.assets[hash];
+        layer.maps[channel]=hash;
+        layer.channels[channel]=true;
+      }
+      pinSurfaceInputs(next);
+      validate(next);
+      installSlotSeeds(next,seeds);
+      return next;
+    },'补回原始材质贴图');
+    return {revision:saved.revision,restoredChannels};
+  }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
+}
+
+// The AEP policy only emits updates to existing layers, never asset imports.
+export async function previewLayerChanges(doc,operations){
+  const secondary=operations.some(o=>o.name!==doc.source.material);
+  const registered=secondary&&doc.source.format==='glb'?await renderSceneObjects(doc):undefined;
+  return applyOperations(structuredClone(doc),operations,registered,{compact:true});
+}
+export async function runPaintCommands(doc,body,{receipt=false,deferred=false,signal}={}){
+  if(receipt&&Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0]?.op==='restoreSlotMaps')
+    return restoreSlotMaps(doc,body.revision,body.operations[0]);
   if(receipt&&Array.isArray(body.operations)&&body.operations.some(o=>o?.op==='fittedText'))
     return drawWithLabels(doc,body);
   const glb=doc.source.format==='glb';
@@ -752,6 +820,7 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false}={
   const seeds=usesScene?await prepareTextureSetMaps(doc,body,registered):undefined;
   const created=receipt?[]:undefined;
   try{
+    signal?.throwIfAborted();
     const saved=editPaint(usesScene?read(doc.id):doc,body,registered,seeds,{deferred:deferred&&!receipt,created});
     return receipt?{revision:saved.revision,createdLayers:created}:saved;
   }finally{

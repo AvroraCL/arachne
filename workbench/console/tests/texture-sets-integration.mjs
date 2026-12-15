@@ -1151,9 +1151,14 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
 }
 try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
-  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke||hiddenBakeSmoke)});
-  const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
-  await (hiddenRenderSmoke?verifyHiddenRender:hiddenBakeSmoke?verifyHiddenBake:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
+  if(process.argv.includes('--slot-cli')){
+    const {verifySlotCli}=await import('./slot-cli-check.mjs');
+    await verifySlotCli({origin,data,panels:panels(),json,stop:()=>stopFixture(server)});
+  }else{
+    const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke||hiddenBakeSmoke)});
+    const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
+    await (hiddenRenderSmoke?verifyHiddenRender:hiddenBakeSmoke?verifyHiddenBake:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
+  }
 }finally{
   await browser?.close();
   await stopFixture(server);

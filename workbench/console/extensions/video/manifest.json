@@ -1,0 +1,6 @@
+{
+  "api":1,"id":"video","name":"视频剪辑","version":"1.0.0",
+  "description":"合成预览、视频序列、字幕、配乐和封面导出。停用后保留三维动画。",
+  "permissions":[],
+  "commands":[{"id":"inspect","kind":"host","label":"读取视频序列"}]
+}

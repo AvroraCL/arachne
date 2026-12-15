@@ -14,7 +14,9 @@ mod preview;
 pub(super) use material::preset::plan as plan_smart_material;
 pub(super) use material::apply::process as apply_material_layers;
 
-pub(super) use crate::material_stack::{identifier, LAYER_LIMIT};
+pub(super) use crate::material_stack::identifier;
+// Drawing uses separate pixel buffers and retains its original limit.
+pub(super) const LAYER_LIMIT: usize = 64;
 const INVALID_SELECTION: &str = "请选择有效的图像图层";
 const INVALID_TREE: &str = "图层组归属无效，最多嵌套 4 层";
 const INVALID_COPY: &str = "图层副本编号无效";

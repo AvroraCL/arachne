@@ -1,3 +1,4 @@
+mod aep;
 mod icc_profiles;
 mod local_workbench;
 mod mesh_delete;
@@ -33,6 +34,8 @@ fn watch_owner() {
 fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
     let worker = match args.as_slice() {
+        [command, program, request, arguments @ ..] if command == "aep-run" =>
+            Some(owned_worker::run_plugin(program, Path::new(request), arguments).map_err(Into::into)),
         [command, log, topology @ ..]
             if command == "run-viewport-topology" && topology.len() == 3 =>
         {
@@ -56,6 +59,7 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command] if command == "aep" => aep::run(),
         [command, input, output] if command == "edit-project-parts" =>
             arachne_paint::part_edit::run(Path::new(input), Path::new(output), io::stdin().lock(), io::stdout().lock()),
         [command] if command == "release-workbench" => release_supervisor::run(),

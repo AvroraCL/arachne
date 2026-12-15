@@ -124,7 +124,7 @@ test('M-01 offline UV fills, fitted text, local proofs, multi-view and grouped u
   const slot=['--slot','Porcelain'];
   const list=()=>call('material','slots','--brief').slots.find(s=>s.primary);
   const before=list();
-  assert.equal(before.remainingLayers,64-before.layerCount);
+  assert.equal(before.remainingLayers,128-before.layerCount);
   const region=[0.64,0.25,0.75,0.38],color='#60D9C5';
   const batch=[
     {name:'Base',rect:[0,0,1,1],color:'#19202b',roughness:0.8},

@@ -63,6 +63,10 @@ assert.equal(checked.plugin.id,'blender.mesh_looptools');
 assert.equal(checked.plugin.hash,'a'.repeat(64));
 assert.equal(checked.code_executed,false);
 const first=cli('plugin','list');
+for(const options of [['--preview'],['--from',inputFile],['--if-revision','2']]){
+  assert.equal(err('plugin','run','--plan','b'.repeat(64),'--key',key,...options,'--json').error.code,'usage');
+}
+assert.equal(err('plugin','run','tint.layers','--plan','b'.repeat(64),'--key',key,'--json').error.code,'usage');
 assert.equal(first.hint,'可以按需求通过网络搜索技能获取工作所需的插件。若需要下载插件，向用户提问获取批准');
 assert.equal(first.online,false);
 assert.equal(cli('plugin','list','--json').hint,undefined);
@@ -72,7 +76,7 @@ assert.equal(installed.enabled,false);
 assert.equal(installed.installed_by,'agent');
 const capabilities=cli('plugin','capabilities');
 assert.equal(capabilities.capabilities_path,path.join(data,'plugin-agent-v1','capabilities.json'));
-assert.equal(capabilities.plugins[0].commands[0].input_schema.properties.params.properties.label.default,'empty');
+assert.equal(capabilities.plugins.find(p=>p.id===name).commands[0].input_schema.properties.params.properties.label.default,'empty');
 assert.equal(capabilities.catalog_id,JSON.parse(await fs.readFile(capabilities.capabilities_path)).catalog_id);
 const hash=installed.hash;
 assert.equal(cli('plugin','source',name,'--if-hash',hash).source,script);
@@ -127,7 +131,7 @@ let receipt;
   assert.equal(cli('job','status',receipt.job_id).status,'succeeded');
   assert.equal(cli('plugin','news').plugin_updates,undefined);
   assert.equal(cli('plugin','uninstall',name,'--if-hash',hash).plugin.id,name);
-  assert.equal(cli('plugin','list').plugins.length,0);
+  assert.ok(!cli('plugin','list').plugins.some(p=>p.id===name));
   const addon=cli('plugin','install',build).plugin;
   cli('plugin','enable',addon.id,'--if-hash',addon.hash);
   await fs.writeFile(inputFile,JSON.stringify({params:{title:'Weekly'}}));

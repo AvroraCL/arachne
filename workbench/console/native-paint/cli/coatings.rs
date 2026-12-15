@@ -31,6 +31,115 @@ pub struct Fill {
     if_revision: Option<u64>,
 }
 #[derive(Args)]
+pub struct LayerEdit {
+    /// 目标材质槽
+    #[arg(long)]
+    slot: String,
+    /// 从 material layers 获取的图层 ID
+    #[arg(long)]
+    layer_id: String,
+    /// 隐藏图层
+    #[arg(long, conflicts_with = "show")]
+    hide: bool,
+    /// 显示图层
+    #[arg(long)]
+    show: bool,
+    /// 删除图层（删除组时包含子层）
+    #[arg(long, conflicts_with_all=["hide","show","x","y","scale","rotation"])]
+    delete: bool,
+    /// 从原始 GLB 补回旧版副槽遗漏的法线、环境遮蔽和自发光
+    #[arg(long, conflicts_with_all=["delete","hide","show","x","y","scale","rotation"])]
+    restore_maps: bool,
+    /// UV 贴花水平中心 0..1
+    #[arg(long)]
+    x: Option<f64>,
+    /// UV 贴花垂直中心 0..1
+    #[arg(long)]
+    y: Option<f64>,
+    /// 贴花缩放 0.01..4
+    #[arg(long)]
+    scale: Option<f64>,
+    /// 贴花旋转角度
+    #[arg(long, allow_hyphen_values = true)]
+    rotation: Option<f64>,
+    #[arg(long)]
+    if_revision: Option<u64>,
+}
+
+pub fn edit_layer(project: Option<&str>, data: Option<PathBuf>, args: LayerEdit) -> Result<Value> {
+    let session = registered_scene::PaintSession::open(project, data, args.if_revision)?;
+    let doc = session.document()?;
+    let paint = &doc["paint"];
+    let stack = if doc["source"]["material"] == args.slot {
+        paint
+    } else {
+        &paint["textureSets"][&args.slot]
+    };
+    let layer = stack["layers"]
+        .as_array()
+        .and_then(|ls| ls.iter().find(|l| l["id"] == args.layer_id))
+        .ok_or_else(|| super::Error::new("not_found", "指定材质槽中没有该图层"))?;
+    if args.restore_maps {
+        let op = json!({"op":"restoreSlotMaps","name":args.slot,"id":args.layer_id});
+        let result = session.submit(
+            "commands",
+            serde_json::Map::from_iter([("operations".into(), json!([op]))]),
+        )?;
+        return Ok(
+            json!({"project":session.id,"slot":args.slot,"layerId":args.layer_id,
+            "revision":result["revision"],"restoredChannels":result["restoredChannels"]}),
+        );
+    }
+    let mut patch = json!({});
+    if args.show || args.hide {
+        patch["visible"] = json!(args.show);
+    }
+    for (name, arg, min, max) in [
+        ("x", args.x, 0., 1.),
+        ("y", args.y, 0., 1.),
+        ("scale", args.scale, 0.01, 4.),
+        ("rotation", args.rotation, -360., 360.),
+    ] {
+        if let Some(value) = arg {
+            if layer["kind"] != "decal" || !layer["projector"].is_null() {
+                return Err(
+                    super::Error::new("usage", "位置、缩放和旋转仅适用于 UV 贴花或文字").into(),
+                );
+            }
+            if !(min..=max).contains(&value) {
+                return Err(super::Error::new(
+                    "usage",
+                    format!("{name} 需要在 {min} 到 {max} 之间"),
+                )
+                .into());
+            }
+            patch[name] = json!(value);
+        }
+    }
+    let edit = if args.delete {
+        json!({"op":"remove","id":args.layer_id})
+    } else {
+        if patch == json!({}) {
+            return Err(super::Error::new(
+                "usage",
+                "请指定 --hide、--show、--delete、--restore-maps 或变换参数",
+            )
+            .into());
+        }
+        json!({"op":"update","id":args.layer_id,"patch":patch})
+    };
+    let operation = json!({"op":"textureSet","name":args.slot,"edit":edit});
+    let result = session.submit(
+        "commands",
+        serde_json::Map::from_iter([("operations".into(), json!([operation]))]),
+    )?;
+    Ok(
+        json!({"project":session.id,"slot":args.slot,"layerId":args.layer_id,
+        "revision":result["revision"],"deleted":args.delete,"changes":patch}),
+    )
+}
+
+#[derive(Args)]
 pub struct Preview {
     /// 指定材质槽，可重复传入，按传入顺序导出
     #[arg(
@@ -48,12 +157,72 @@ pub struct Preview {
     /// 局部预览 UV 左,上,右,下 (0..1)，建议 --size 4096
     #[arg(long)]
     crop: Option<String>,
-    /// 裁切前的正方形预览边长（像素）
-    #[arg(long, default_value="512", value_parser=["256", "512", "4096"])]
-    size: String,
+    /// 边长 256/512/1024/2048/4096、宽x高或 original（原贴图比例，最长边 4096）
+    #[arg(long, default_value="512", value_parser=parse_size)]
+    size: PreviewSize,
     /// 单槽单通道写入新 .png，批量或 all 写入新目录
     #[arg(long)]
     output: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+enum PreviewSize {
+    Fixed([u32; 2]),
+    Original,
+}
+
+fn parse_size(raw: &str) -> std::result::Result<PreviewSize, String> {
+    if raw == "original" {
+        return Ok(PreviewSize::Original);
+    }
+    if let Some((w, h)) = raw.split_once(['x', 'X', '×']) {
+        if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {
+            if (1..=4096).contains(&w) && (1..=4096).contains(&h) {
+                return Ok(PreviewSize::Fixed([w, h]));
+            }
+        }
+    } else if let Ok(n @ (256 | 512 | 1024 | 2048 | 4096)) = raw.parse::<u32>() {
+        return Ok(PreviewSize::Fixed([n, n]));
+    }
+    Err("请使用 256、512、1024、2048、4096、宽x高（每边 1–4096）或 original".into())
+}
+
+// The first mapped source fill defines the UV aspect. A later decal must
+// never change the export dimensions. Retain the original aspect above 4K.
+fn original_size(doc: &Value, slot: &str) -> Option<[u32; 2]> {
+    let paint = &doc["paint"];
+    let stack = if doc["source"]["material"] == slot {
+        paint
+    } else {
+        &paint["textureSets"][slot]
+    };
+    let layer = stack["layers"]
+        .as_array()?
+        .iter()
+        .find(|l| l["kind"] == "fill" && l["maps"].is_object())?;
+    for channel in [
+        "color",
+        "normal",
+        "roughness",
+        "metallic",
+        "ao",
+        "emission",
+        "alpha",
+        "height",
+    ] {
+        let Some(id) = layer["maps"][channel].as_str() else {
+            continue;
+        };
+        let a = &paint["assets"][id];
+        let (Some(w), Some(h)) = (a["width"].as_u64(), a["height"].as_u64()) else {
+            continue;
+        };
+        if w > 0 && h > 0 {
+            let ratio = (4096. / w.max(h) as f64).min(1.);
+            return Some([w, h].map(|n| ((n as f64 * ratio).round() as u32).max(1)));
+        }
+    }
+    None
 }
 
 fn preview_channels() -> clap::builder::PossibleValuesParser {
@@ -158,63 +327,104 @@ pub fn preview(project: Option<&str>, data: Option<PathBuf>, args: Preview) -> R
     if args.output.try_exists()? {
         return Err(super::output_exists(&args.output).into());
     }
-    let side: u32 = args.size.parse()?;
-    let crop = args
+    let bounds = args
         .crop
         .as_deref()
         .map(super::media_cli::parse_box)
-        .transpose()?
-        .map(|bounds| {
-            let [l, t, r, b] = bounds.map(|n| n * f64::from(side));
-            [
-                l.floor() as u32,
-                t.floor() as u32,
-                r.ceil() as u32,
-                b.ceil() as u32,
-            ]
-        })
-        .unwrap_or([0, 0, side, side]);
-    let [l, t, r, b] = crop;
+        .transpose()?;
     let session = registered_scene::PaintSession::open(project, data, None)?;
-    let mut receipt = json!({"project":session.id,"revision":session.revision,
-        "channel":args.channel,"size":[r-l,b-t]});
-    if args.crop.is_some() {
-        receipt["cropPixels"] = json!(crop);
-    }
+    let mut receipt =
+        json!({"project":session.id,"revision":session.revision,"channel":args.channel});
     let mut out = Output::default();
     let mut rows = Vec::new();
     if !single_file {
         out.directory(&args.output)?;
     }
-    session.previews(&args.slot, side, |slot, frame| {
-        // Slot names are arbitrary user input. Only an ordinal goes into the path.
-        let mut dir = PathBuf::new();
-        if batch {
-            dir.push(format!("{:03}", rows.len() + 1));
-            out.directory(&args.output.join(&dir))?;
+    let mut render = |slots: &[String], size: [u32; 2], fallback: bool| -> Result<()> {
+        let [w, h] = size;
+        // Use a supported coverage atlas, then downsample to the requested dimensions.
+        let side = [256, 512, 2048, 4096]
+            .into_iter()
+            .find(|&n| n >= w.max(h))
+            .ok_or("预览尺寸无效")?;
+        let crop = bounds
+            .map(|[l, t, r, b]| {
+                [
+                    (l * w as f64).floor() as u32,
+                    (t * h as f64).floor() as u32,
+                    (r * w as f64).ceil() as u32,
+                    (b * h as f64).ceil() as u32,
+                ]
+            })
+            .unwrap_or([0, 0, w, h]);
+        let [l, t, r, b] = crop;
+        let mut dimensions = json!({"size":[r-l,b-t]});
+        if bounds.is_some() {
+            dimensions["cropPixels"] = json!(crop);
         }
-        let mut files = BTreeMap::new();
-        for &channel in &channels {
-            let relative = dir.join(format!("{channel}.png"));
-            let path = if single_file {
-                args.output.clone()
+        if fallback {
+            dimensions["sizeFallback"] = json!(true);
+        }
+        if !batch || matches!(args.size, PreviewSize::Fixed(_)) {
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .extend(dimensions.as_object().unwrap().clone());
+        }
+        session.previews(slots, side, |slot, frame| {
+            // Slot names are arbitrary user input. Only an ordinal goes into the path.
+            let mut dir = PathBuf::new();
+            if batch {
+                dir.push(format!("{:03}", rows.len() + 1));
+                out.directory(&args.output.join(&dir))?;
+            }
+            let mut files = BTreeMap::new();
+            for &channel in &channels {
+                let relative = dir.join(format!("{channel}.png"));
+                let path = if single_file {
+                    args.output.clone()
+                } else {
+                    args.output.join(&relative)
+                };
+                let png = arachne_paint::preview_sized_png(side, frame, channel, size, crop)?;
+                out.write(&path, &png)?;
+                files.insert(channel, if batch { relative } else { path });
+            }
+            if batch {
+                let mut row = dimensions.clone();
+                row["slot"] = json!(slot);
+                row["files"] = json!(files);
+                rows.push(row);
             } else {
-                args.output.join(&relative)
+                receipt["slot"] = json!(slot);
+                if !single_file {
+                    receipt["files"] = json!(files);
+                }
+            }
+            Ok(())
+        })
+    };
+    match args.size {
+        PreviewSize::Fixed(size) => render(&args.slot, size, false)?,
+        PreviewSize::Original => {
+            let doc = session.document()?;
+            let all;
+            let slots = if args.all_slots {
+                all = registered_scene::all_texture_sets(&doc)?;
+                &all
+            } else {
+                &args.slot
             };
-            let png = arachne_paint::preview_region_png(side, frame, channel, crop)?;
-            out.write(&path, &png)?;
-            files.insert(channel, if batch { relative } else { path });
-        }
-        if batch {
-            rows.push(json!({"slot":slot,"files":files}));
-        } else {
-            receipt["slot"] = json!(slot);
-            if !single_file {
-                receipt["files"] = json!(files);
+            for slot in slots {
+                let size = original_size(&doc, slot);
+                render(
+                    std::slice::from_ref(slot),
+                    size.unwrap_or([512, 512]),
+                    size.is_none(),
+                )?;
             }
         }
-        Ok(())
-    })?;
+    }
     if batch {
         receipt["slots"] = Value::Array(rows);
         let manifest = args.output.join("previews.json");

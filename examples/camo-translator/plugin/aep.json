@@ -1,0 +1,12 @@
+{
+  "api":1,"id":"camo","name":"Camo Translator","version":"1.1.0",
+  "description":"将纹理集和 UDIM 交给 Camo。直连需要单独配置并信任本机 Python 适配器。",
+  "permissions":["texture.read"],"texture":true,
+  "commands":[
+    {"id":"textures","kind":"host","label":"查看可用纹理集"},
+    {"id":"list","kind":"host","label":"列出本地项目"},
+    {"id":"report","kind":"host","label":"读取准备报告","parameters":{"project":"string"}},
+    {"id":"check","kind":"host","label":"核对并发送交接包","parameters":{"project":"string","normal":"string","selection":"array","full":"boolean","shared":"boolean"}},
+    {"id":"export","kind":"host","label":"导出已校验的交接包","parameters":{"project":"string","package":"string","check":"string","normal":"string","size":"number"}}
+  ]
+}

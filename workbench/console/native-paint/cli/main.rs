@@ -1,4 +1,5 @@
 //! Shell entry point. Ownership and project transactions are shared with the GUI.
+mod plugin;
 mod animation_cli;
 mod composition_cli;
 mod archive_parts;
@@ -47,14 +48,14 @@ const ROOT_HELP: &str = r##"Arachne 离线工作台（UV 左上原点，右、�
   view --project ID --regions regions.json --output axes.png  只读方向图，红向右、绿向下
   layout --project ID --regions regions.json --brief  量可印面毫米尺寸。无区域文件可先用 --islands --json
   draw --project ID --regions regions.json --from layers.json --preview draft.png --brief
-    试绘限主槽，不写工程。可选 --views left,right,hero --tile 512。改同一 JSON 后加 --replace-preview 重试。
+    按目标槽试绘，不写工程。可选 --views left,right,hero --tile 512。改同一 JSON 后加 --replace-preview 重试。
     满意后将所有试绘参数（含 --preview、--views、--tile、--replace-preview）
     换成 --confirm TOKEN（回执的 confirm）和 --check --size both，可加 --color "#FF9900" --count door=1 --text door=A12。
     整批提交一次并对照提交前验收。退出 6 表示已提交但检查失败，先看报告，勿重复叠层。
     数组从底到顶。region 可用区域名，局部 0..1，自动对齐 2048 像素。
     [{"region":"door","name":"漆","rect":[0,0,1,1],"color":"#263345","roughness":0.8},
      {"region":"door","text":"A12","fit":[0.1,0.2,0.8,0.6],"font":"plexMono","weight":700,"tracking":0}]
-    图形需 name。polygon 为点数组，stripe 为两点，path 为折线，后两项需 width（区域短边比例）。文字限主槽。
+    图形需 name。polygon 为点数组，stripe 为两点，path 为折线，后两项需 width（区域短边比例）。文字与图形使用同一材质槽。
     无区域文件用 --slot 槽名 和全局坐标，省略 --check 和相关验收参数。
   check --project ID --baseline BASE --regions regions.json --size both --brief
     已有独立基准时可单独验收。--count 和 --text 可重复。
@@ -67,12 +68,17 @@ const ROOT_HELP: &str = r##"Arachne 离线工作台（UV 左上原点，右、�
   image export --project ID --output canvas.png
   export glb --project ID --size 2048 --output model.glb  贴图上限 512、1024、2048、4096
   ui guide --json  读取 AI 教学模式说明和示例。ui connect --project ID --json 获取一次性协作链接
+  plugin list | inspect ID | install SOURCE | enable ID | disable ID | update ID | rollback ID | remove ID
+  plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N]
   composition --project ID [--shots shots.json --if-revision N] --json  读取视频序列或替换三维镜头
   animation --project ID [--frame 24 | --from clip.json] --json
   material layers --slot Shell --project ID --kind text --fields id,color,bounds,content,editable --brief
   text set --project ID --layer-id ID --text A12 --tracking 4
+  material layer --project ID --slot Shell --layer-id LAYER_ID --hide  也可用 --show、--delete 或 --x 0.4 --scale 0.25
+  material layer --project ID --slot Latch --layer-id SOURCE_LAYER_ID --restore-maps  补回旧版 GLB 副槽缺失的原始贴图
+  material preview --project ID --all-slots --channel all --size original --output textures
   material preview --project ID --slot Shell --crop 0.2,0.3,0.5,0.4 --size 4096 --output crop.png
-每槽最多 64 层。--brief 精简回执，--json 完整回执。view --size 128..1024。
+每槽最多 128 层。--brief 精简回执，--json 完整回执。view --size 128..1024。
 project 还支持 undo、redo、history。其他命令：part 建模、mesh 网格、asset 素材、render 路径追踪（须启动本机工作台）。
 运行 arachne guide 重看此流程，命令参数见 arachne <命令> -h。"##;
 
@@ -108,6 +114,9 @@ enum Command {
     /// 插件管理、能力描述、规划和执行。默认返回 JSON
     #[command(subcommand, visible_alias = "plugins")]
     Plugin(plugin_cli::Plugin),
+    /// 原版 AEP 插件中心命令
+    #[command(subcommand, visible_alias = "extension")]
+    Aep(plugin::Plugin),
     /// 插件任务进度、取消、验收或显式提交
     #[command(subcommand)]
     Job(plugin_cli::Job),
@@ -222,6 +231,8 @@ enum Material {
     Set(Set),
     /// 新建可编辑填充层，可用几何边缘蒙版限制到折角
     Fill(coatings::Fill),
+    /// 按图层 ID 显隐、删除或原位调整贴花，一次提交可撤销
+    Layer(coatings::LayerEdit),
     /// 将一个或多个材质槽的预览通道保存为 PNG
     Preview(coatings::Preview),
 }
@@ -446,6 +457,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
     let mut filter = None;
     let request = match cli.command {
         Command::Plugin(p) => return plugin_cli::plugin(project, configured, p).map_err(scene_error),
+        Command::Aep(p) => return plugin::run(project, configured, p).map_err(scene_error),
         Command::Job(j) => return plugin_cli::job(project, configured, j).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
@@ -492,6 +504,9 @@ fn run(cli: Cli) -> Result<Value, Error> {
             return media_cli::run_text(project, configured, c).map_err(scene_error)
         }
         Command::Part(c) => return scene::edit(c, project, configured).map_err(scene_error),
+        Command::Material(Material::Layer(edit)) => {
+            return coatings::edit_layer(project, configured, edit).map_err(scene_error)
+        }
         Command::Material(Material::Fill(fill)) => {
             return coatings::fill(project, configured, fill).map_err(scene_error)
         }
@@ -899,7 +914,7 @@ fn main() -> ExitCode {
     }
     let args: Vec<_> = env::args_os().collect();
     let json_output = args.iter().any(|arg| arg == "--json" || arg == "--brief");
-    let plugin_args = args.iter().any(|arg| arg == "plugin" || arg == "plugins" || arg == "job");
+    let plugin_args = args.iter().any(|arg| arg == "plugin" || arg == "plugins" || arg == "job" || arg == "aep" || arg == "extension");
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error) if !(json_output || plugin_args) || !error.use_stderr() => error.exit(),
@@ -913,7 +928,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_));
+    let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_) | Command::Aep(_));
     let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     let preference = output_preference(&cli);

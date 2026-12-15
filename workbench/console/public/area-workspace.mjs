@@ -267,6 +267,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     if(maximized&&!view.section.contains(document.activeElement))view.restore.focus({preventScroll:true});
     if(!maximized&&restoreFocused)view.summary.focus({preventScroll:true});
   }
+  const agentEnabled=()=>document.documentElement.dataset.aep?.split(' ').includes('agent');
   function createView(area){
     const section=el('section','editor-area');section.dataset.areaId=area.id;section.dataset.editor=area.editor;section.setAttribute('aria-label',editorNames[area.editor]);
     const header=el('header','area-header'),select=el('select'),body=el('div','area-content');
@@ -275,12 +276,14 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       ['常规',['viewport','image','uv','renderResult']],
       ['动画',['timeline','motion','composite','sequence']],
       ['材质与图层',['shader','textureSets','layers','properties','imageLayers','imageProperties']],
-      ['数据',['scene','renderSettings','library','console']]
+      ['数据',['scene','renderSettings','library','console']],
+      ['协作',['agent']]
     ]){
       const group=el('optgroup');group.label=label;
       for(const id of ids)group.append(new Option(editorNames[id],id));
       select.append(group);
     }
+    select.querySelector('option[value="agent"]').hidden=!agentEnabled();
     select.value=area.editor;
     const actions=menuFor(area.id),title=el('span','area-local-title'),caption=el('span','area-caption',areaCaptions[area.editor]),tools=el('div','area-header-tools');
     const restore=el('button','area-restore');restore.type='button';restore.title='返回布局 · Ctrl Space';restore.hidden=true;
@@ -455,6 +458,10 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     if(g.owner.hasPointerCapture(g.pointer))g.owner.releasePointerCapture(g.pointer);
   }
   const abort=new AbortController(),signal=abort.signal;
+  window.addEventListener('arachne-extensions',()=>{
+    for(const {select} of views.values())select.querySelector('option[value="agent"]').hidden=!agentEnabled();
+  },{signal:abort.signal});
+
   enablePanelSweep(host,signal);
   host.addEventListener('click',event=>{
     if(event.defaultPrevented||event.altKey||!(event.ctrlKey||event.metaKey||event.shiftKey))return;

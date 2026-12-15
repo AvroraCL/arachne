@@ -316,6 +316,17 @@ export function setupPaintAreas(hooks){
       syncWorkspaceButtons();hooks.cameraChanged?.();
     },onWorkspace:()=>{project.setEditorDomain(areas.name==='drawing'?'image':'material');syncWorkspaceButtons();hooks.workspaceChanged?.(areas.name);hooks.remember();}
   });
+  // 内置智能体的浏览器执行器在需要时取用当前页面的 UI 脚本宿主依赖。
+  bridge.agentUiContext=()=>({
+    areas,
+    read:hooks.read,
+    busy:hooks.busy,
+    previewPending:()=>activePreview().pendingFrame(),
+    queue:hooks.flowQueue??(()=>Promise.resolve()),
+    project,
+    layerSelection:hooks.layerSelection,
+    editing:()=>[...areas.editors()].some(editor=>editor.isEditing?.())||Boolean(hooks.imageEditing?.()),
+  });
   function syncWorkspaceButtons(){for(const b of document.querySelectorAll('[data-area-mode]'))b.setAttribute('aria-pressed',String(b.dataset.areaMode===areas.name));}
   function switchWorkspace(next){
     const scene=project.scene;

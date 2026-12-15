@@ -1,0 +1,314 @@
+import {chord} from './studio-keymap.mjs';
+import {studio} from './studio-runtime.mjs';
+import {pluginLabel,pluginMessage} from './plugin-buttons.mjs';
+const tr=(zh,en)=>studio.locale==='en'?en:zh;
+const el=(tag,text,cls)=>{
+  const n=document.createElement(tag);if(text)n.textContent=pluginLabel(text);if(cls)n.className=cls;return n;
+};
+const byId=id=>document.getElementById(id);
+function button(parent,text,fn,cls){
+  const b=el('button',text,cls);b.type='button';b.onclick=fn;parent.append(b);return b;
+}
+async function request(input,signal){
+  const res=await fetch('/api/extensions',{method:'POST',headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
+    body:JSON.stringify(input),signal});
+  const result=await res.json();if(!res.ok)throw Error(result.error||'插件服务不可用');
+  if(['enable','disable','setup','restore','remove','recover','approve','rollback'].includes(input.action))changes?.postMessage('changed');
+  return result;
+}
+const store=new Map();
+let host,serial=0;
+const changes=typeof window!=='undefined'&&window.BroadcastChannel?new BroadcastChannel('arachne-extension-changes'):null;
+if(changes)changes.onmessage=async()=>{
+  if(!host)return;
+  try{sync(await request({action:'list'}));}catch(error){host.report(error.message);}
+};
+export const activeExtension=id=>!!store.get(id)?.enabled;
+export async function toggleAep(plugin,action){
+  if(!['enable','disable'].includes(action))throw Error('未知插件操作');
+  await request({action,id:plugin.native_id,packageDigest:plugin.hash});
+  sync(await request({action:'list'}));
+}
+export async function openAep(plugin,signal){
+  signal.throwIfAborted();
+  const item=await request({action:'inspect',id:plugin.native_id},signal);
+  signal.throwIfAborted();
+  if(!item.enabled||item.official||item.digest!==plugin.hash)throw Error('插件状态已变化，请重新选择');
+  return openCommands(item,signal);
+}
+function sync(list){
+  store.clear();
+  for(const row of list.plugins)store.set(row.id,row);
+  byId('open-agent').hidden=!activeExtension('agent');
+  byId('new-composition').hidden=!activeExtension('video');
+  document.documentElement.dataset.aep=Array.from(store.values()).filter(p=>p.enabled).map(p=>p.id).join(' ');
+  const menu=byId('window-menu').querySelector('.paint-menu-content');
+  menu.querySelectorAll('[data-extension]').forEach(n=>n.remove());
+  for(const p of list.plugins.filter(p=>p.enabled&&!p.official)){
+    const b=button(menu,p.manifest.name,()=>openCommands(p));b.dataset.extension=p.id;
+    b.dataset.flow='plugin.'+p.id;
+  }
+  document.querySelectorAll('[data-extension-toolbar]').forEach(n=>n.remove());
+  for(const p of list.plugins.filter(p=>p.enabled&&!p.official&&p.manifest.toolbar)){
+    const t=button(byId('open-settings').parentElement,p.manifest.name,()=>openCommands(p));
+    t.dataset.extensionToolbar=p.id;t.title=pluginLabel(p.manifest.shortcut??p.manifest.name);
+  }
+  window.dispatchEvent(new Event('arachne-extensions'));
+  host?.changed();
+}
+// A saved layout may reference a disabled editor. Keep its slot, but load
+// neither the panel nor the provider until the user enables the component.
+export function mountAgentExtension(ctx,bridge){
+  let panel,enabled,generation=0,style;
+  async function update(){
+    if(enabled===activeExtension('agent'))return;
+    enabled=activeExtension('agent');
+    const ticket=++generation;
+    if(!enabled){
+      panel?.dispose();panel=null;
+      style?.remove();
+      ctx.host.classList.remove('editor-agent');
+      ctx.title.textContent='';
+      ctx.host.replaceChildren(el('p',tr('智能体已停用，可在设置的插件与工具中启用。','Agent disabled. Enable it in Settings → Extensions.')));
+      return;
+    }
+    ctx.host.replaceChildren();
+    style=el('link');style.rel='stylesheet';style.href='/agent.css';document.head.append(style);
+    try{
+      const {createAgentEditor}=await import('./agent-panel.mjs');
+      if(ticket===generation)panel=createAgentEditor(ctx,bridge);
+    }catch(error){if(ticket===generation)ctx.error(error.message);}
+  }
+  window.addEventListener('arachne-extensions',update);
+  void update();
+  return {
+    kind:'agent',sync:()=>panel?.sync(),getState:()=>panel?.getState()??ctx.state,
+    dispose(){
+      generation++;window.removeEventListener('arachne-extensions',update);
+      panel?.dispose();style?.remove();
+    }
+  };
+}
+export function textureContributions(){
+  return Array.from(store.values()).filter(p=>p.enabled&&p.manifest.texture).map(p=>({
+    id:p.id,label:pluginLabel(p.manifest.name),api:1,load:p.official?()=>import('./'+p.id+'-bridge.mjs'):async()=>({open:()=>openCommands(p)})
+  }));
+}
+export async function connectExtensions(hooks){
+  host=hooks;
+  window.addEventListener('arachne-plugin-catalog',e=>{
+    if(e.detail?.id==='aep'||e.detail?.id?.startsWith('aep.'))
+      request({action:'list'}).then(sync).catch(error=>host.report(pluginMessage(error.message)));
+  });
+  window.addEventListener('keydown',e=>{
+    if(e.defaultPrevented||e.repeat||!e.shiftKey||!e.altKey||!e.isTrusted||document.querySelector('dialog[open]')||
+       e.target.closest('input,textarea,[contenteditable]'))return;
+    const combo=chord(e);
+    const row=combo&&Array.from(store.values()).find(p=>p.enabled&&!p.official&&p.manifest.shortcut===combo);
+    if(row){e.preventDefault();void openCommands(row);}
+  });
+  try{
+    const list=await request({action:'list'});
+    if(list.damaged)host.report(tr('插件记录无法读取，可在设置中备份并重建。','Extension records are unreadable. Back up and reset them in Settings.'));
+    const options=list.plugins.filter(p=>p.bundled);
+    if(list.setup&&options.length&&!location.search.includes('project=')){
+      const dialog=el('dialog',null,'extension-dialog');
+      dialog.append(el('header',tr('选择可选组件','Choose optional features')));
+      const fields=el('fieldset');dialog.append(fields);
+      fields.append(el('p',tr('建模、材质、绘制和动画已包含。以后可在设置中更改。','Modeling, materials, painting and animation are included. Change this later in Settings.')));
+      for(const p of options){
+        const label=el('label'),box=el('input');
+        box.type='checkbox';box.value=p.id;box.checked=p.enabled;
+        label.append(box,document.createTextNode(pluginLabel(p.manifest.name)));fields.append(label);
+      }
+      button(fields,tr('进入工作台','Continue'),()=>dialog.close('apply'));
+      document.body.append(dialog);
+      await new Promise(resolve=>{dialog.onclose=resolve;dialog.showModal();});
+      const ids=Array.from(fields.querySelectorAll('input:checked'),b=>b.value);
+      dialog.remove();
+      if(dialog.returnValue==='apply')await request({action:'setup',ids});
+      sync(await request({action:'list'}));
+    }else sync(list);
+  }
+  catch(e){host.report(e.message);}
+}
+const names={'material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
+function describe(parent,row){
+  const m=row.manifest;
+  if(m.description)parent.append(el('p',m.description));
+  if(m.shortcut)parent.append(el('p',m.shortcut));
+  if(m.permissions.length)parent.append(el('p',permissions(m)));
+  const from=row.source==='bundled'?tr('内置组件','Bundled component'):row.source==='local'?tr('本地文件','Local file'):row.source;
+  parent.append(el('p',from+(row.signer?tr('  已签名','  Signed'):row.source==='bundled'?'':tr('  未签名','  Unsigned'))));
+}
+export async function showExtensionCenter(){
+  const panel=byId('settings-plugins');
+  let root=byId('extension-center');
+  if(!root){
+    root=el('div');root.id='extension-center';panel.querySelector('h2').after(root);
+    for(const type of ['input','change'])root.addEventListener(type,e=>e.stopPropagation());
+    root.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault();});
+  }
+  const n=++serial;
+  const status=el('p',tr('正在读取…','Loading…'),'extension-status');
+  status.setAttribute('role','status');root.replaceChildren(status);
+  const task=async fn=>{
+    if(root.inert)return;
+    root.inert=true;
+    try{await fn();root.inert=false;await showExtensionCenter();}
+    catch(e){status.textContent=e.message;status.classList.add('error');}
+    finally{root.inert=false;}
+  };
+  const call=input=>task(()=>request(input));
+  try{
+    const list=await request({action:'list'});
+    if(n!==serial)return;
+    sync(list);
+    if(list.damaged){
+      status.textContent=tr('插件记录无法读取。','Extension records are unreadable.');
+      status.classList.add('error');
+      button(root,tr('备份并重建插件记录','Back up and reset extensions'),e=>{
+        if(!e.isTrusted||!confirm(tr('将原记录和插件包移到备份目录，恢复内置组件。第三方插件需要重新安装并授权。','Back up existing records and packages, then restore bundled components? Third-party extensions will require reinstallation and approval.')))return;
+        task(async()=>{
+          const {backup}=await request({action:'recover'});
+          host.report(tr('原插件目录已备份至 ','Previous extensions archived in ')+backup);
+        });
+      });
+      return;
+    }
+    const bar=el('div',null,'extension-actions');root.prepend(bar);
+    const file=el('input');file.type='file';file.accept='.arcplugin';file.hidden=true;
+    file.onchange=()=>task(async()=>{
+      const f=file.files[0];if(!f)return;
+      if(f.size>32*1024**2)throw Error('插件包超过 32 MiB');
+      await request({action:'install',package:await f.text()});
+    });
+    bar.append(file);
+    button(bar,tr('安装 AEP','Install AEP'),()=>file.click(),'primary');
+    const url=el('input');url.placeholder='https://…   /   github:owner/repo/file';url.ariaLabel=tr('插件地址','Package URL');
+    bar.append(url);
+    button(bar,tr('从链接安装','Install URL'),()=>call({action:'install',source:url.value.trim()}));
+    button(bar,tr('添加源','Add source'),()=>call({action:'source',source:url.value.trim()}));
+    button(bar,tr('刷新','Refresh'),()=>showExtensionCenter());
+    status.textContent='';
+    for(const p of list.plugins.sort((a,b)=>Number(!!b.pending)-Number(!!a.pending))){
+      const {id,manifest:m,pending:q}=p;
+      const row=el('article');row.dataset.plugin=id;root.append(row);
+      const top=el('div',null,'extension-actions');row.append(top);
+      const title=el('span',m.name,'extension-name');top.append(title);
+      if(p.installed){
+        const b=button(top,p.enabled?tr('已启用','Enabled'):tr('已停用','Disabled'),()=>call({action:p.enabled?'disable':'enable',id}));
+        b.setAttribute('aria-pressed',String(p.enabled));
+      }else if(p.bundled)button(top,tr('安装','Install'),()=>call({action:'restore',id}));
+      else if(p.official&&p.download&&!q)
+        button(top,tr('下载组件','Download'),()=>call({action:'install',source:p.download,id,digest:p.digest}));
+      if(p.removeRequested){
+        button(top,tr('确认卸载','Confirm removal'),()=>call({action:'remove',id}));
+        button(top,tr('保留','Keep'),()=>call({action:'keep',id}));
+      }
+      if(q){
+        const review=el('section',null,'extension-review');row.append(review);
+        review.append(el('span',tr('待确认  ','Review  ')+q.manifest.name));
+        describe(review,q);
+        const risk=p.installed&&(p.signer!==q.signer||q.manifest.permissions.some(k=>!m.permissions.includes(k)));
+        if(risk)review.append(el('p',tr('签名身份或权限发生变化，请重新核对。','Signer or permissions changed. Check before proceeding.'),'error'));
+        const native=q.manifest.permissions.includes('process');
+        let trust;
+        if(native){
+          const label=el('label');trust=el('input');trust.type='checkbox';
+          label.append(trust,document.createTextNode(tr('信任此版本的本机程序。它能以当前系统账户访问文件和网络。','Trust this version to run with my account’s file and network access.')));
+          review.append(label);
+        }
+        const actions=el('div',null,'extension-actions');review.append(actions);
+        const approve=button(actions,tr('确认安装','Approve installation'),e=>{
+          if(!e.isTrusted)return;
+          call({action:'approve',id,token:q.token,trust:trust?.checked?q.digest:null});
+        },'primary');
+        approve.disabled=native;
+        if(trust)trust.onchange=()=>approve.disabled=!trust.checked;
+        button(actions,tr('放弃','Discard'),()=>call({action:'reject',id,token:q.token}));
+      }
+      if(p.locked)button(top,tr('解除锁定','Unlock'),()=>call({action:'lock',id}));
+    }
+    for(const source of list.sources){
+      const d=el('details');d.append(el('summary',source));root.append(d);
+      button(d,tr('移除源','Remove source'),()=>call({action:'forget',source}));
+      const results=el('div');d.append(results);
+      d.ontoggle=async()=>{
+        if(!d.open)return;
+        try{
+          results.replaceChildren();
+          for(const offer of await request({action:'catalog',source}))
+            button(results,offer.name,()=>call({action:'install',...offer}));
+        }catch(e){results.textContent=e.message;}
+      };
+    }
+  }catch(e){status.textContent=e.message;}
+}
+
+// A panel receives only a private message port, never a project object or
+// installation API. Every dispatch is bound to this package and project.
+async function openCommands(p,parent){
+  const doc=host?.read();
+  if(!doc){host?.report('请先打开工程');return;}
+  const d=el('dialog',null,'extension-dialog'),head=el('header',p.manifest.name),body=el('div');
+  const output=el('pre');d.append(head,body,output);document.body.append(d);
+  const controller=new AbortController();
+  const {signal}=controller;
+  let port,waiting=false,revision=doc.revision;
+  button(head,'×',()=>d.close());
+  d.onclose=()=>{controller.abort();port?.close();d.remove();};
+  d.showModal();
+  parent?.addEventListener('abort',()=>d.close(),{once:true,signal});
+  window.addEventListener('arachne-extensions',()=>{
+    const current=store.get(p.id);
+    if(!current?.enabled||current.digest!==p.digest)d.close();
+  },{signal});
+  async function run({command,args={},preview=false,revision:rev=revision}){
+    if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
+    const def=p.manifest.commands.find(c=>c.id===command);
+    if(!def)throw Error('未知命令');
+    if(!preview&&def.kind!=='inspect'&&p.manifest.permissions.includes('material.write')&&!confirm('允许「'+pluginLabel(p.manifest.name)+'」提交图层修改？'))throw Error('已取消');
+    waiting=true;
+    try{
+      const r=await request({action:'run',command:p.id+'.'+command,project:doc.id,revision:rev,args,preview,packageDigest:p.digest},signal);
+      revision=r.revision;
+      if(r.committed)await host.refresh();
+      return r;
+    }finally{waiting=false;}
+  }
+  if(p.manifest.panel){
+    try{
+      const {html}=await request({action:'panel',id:p.id,packageDigest:p.digest},signal);
+      const frame=el('iframe');frame.title=pluginLabel(p.manifest.name);frame.sandbox='allow-scripts';frame.referrerPolicy='no-referrer';
+      frame.onload=()=>{
+        if(port){port.close();frame.remove();return;}
+        const ch=new MessageChannel();port=ch.port1;
+        port.onmessage=async({data})=>{
+          try{port.postMessage(await run(data));}catch(e){port.postMessage({error:e.message});}
+        };
+        frame.contentWindow.postMessage({api:1},'*',[ch.port2]);
+      };
+      frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:">'+html;
+      body.append(frame);
+    }catch(e){output.textContent=e.message;}
+  }else for(const def of p.manifest.commands){
+    const box=el('fieldset');box.append(el('legend',def.label));body.append(box);
+    const inputs=Object.entries(def.parameters??{}).map(([key,type])=>{
+      const label=el('label',key),c=el('input');label.append(c);box.append(label);
+      c.type=({boolean:'checkbox',number:'number',color:'color'})[type]??'text';
+      return [key,c,type];
+    });
+    async function submit(preview){
+      try{
+        const args=Object.fromEntries(inputs.map(([k,c,t])=>[k,t==='boolean'?c.checked:t==='number'?c.valueAsNumber:t==='array'?JSON.parse(c.value):c.value]));
+        const result=await run({command:def.id,args,preview});
+        const value=result.data??result.changes;
+        output.textContent=value==null?tr('已完成','Done'):pluginMessage(JSON.stringify(value,null,2));
+      }catch(e){output.textContent=e.message;}
+    }
+    if(p.manifest.permissions.includes('material.write'))button(box,tr('预览','Preview'),()=>submit(true));
+    button(box,tr('运行','Run'),()=>submit(false));
+  }
+}

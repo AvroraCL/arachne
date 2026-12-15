@@ -89,6 +89,18 @@ try{
   await dialog.locator('[data-check]').click();
   await dialog.locator('[data-publish]').waitFor();
   assert.match(await status.textContent(),/已发送 8 张 PNG/);
+  const exe=path.join(root,process.platform==='win32'?'arachne.exe':'arachne');
+  const direct=async(cmd,args)=>{
+    const file=path.join(workspace,'cli-args.json');
+    await fs.writeFile(file,JSON.stringify(args));
+    const r=await promisify(execFile)(exe,['--data-dir',data,'--json','--project',imported.id,
+      'plugin','run','camo.'+cmd,'--from',file],{windowsHide:true,encoding:'utf8',timeout:150000});
+    return JSON.parse(r.stdout).data;
+  };
+  assert.ok((await direct('textures',{})).slots.length);
+  const checked=await direct('check',{project:'Swatches',selection:['Swatch'],full:true,normal:'flip-green',shared:false});
+  assert.ok(checked.check_id&&checked.package);
+  console.log('PASS optional Camo AEP handoff',checked.package);
   const result=page.waitForResponse(r=>r.url().endsWith('/api/plugins/camo/export'));
   await dialog.locator('[data-publish]').click();
   const receipt=await (await result).json();
@@ -112,6 +124,9 @@ try{
   assert.equal(report.color_adjustment,'full-v2');
   assert.equal(report.remove_vehicle_decals,true);
   assert.deepEqual(errors,[]);
+  const plugin=(await fetch(origin+'/api/plugins').then(r=>r.json())).plugins.find(p=>p.id==='camo');
+  assert.equal((await post('/api/plugins/camo/disable',{hash:plugin.hash})).status,200);
+  await assert.rejects(direct('textures',{}));
   console.log('PASS',receipt.files,JSON.parse(pixels));
 }catch(error){
   if(page)console.error((await page.locator('body').innerText()).slice(-900));

@@ -1,6 +1,12 @@
 # 用命令行从 Arachne 工程生成 Camo 涂装
 
-`camo.export` 读取指定修订的纹理，检查 Camo 准备报告，生成 PNG、DDS、BLK 和回执。整个流程使用本机工作台服务，无需浏览器、面板操作或手工打包。原工程、游戏目录和 Camo 项目保持只读。
+`camo.export` 读取指定修订的纹理，检查 Camo 准备报告，生成 PNG、DDS、BLK 和回执。流程使用本机工作台服务和无头浏览器，无需手工打开网页、操作面板或打包。原工程、游戏目录和 Camo 项目保持只读。
+
+## Windows 社区便携包
+
+用 `Arachne-Camo.cmd` 启动可选配置。普通 `Arachne.exe` 不注册 Camo。使用 CLI 时，设置 `$env:ARACHNE_PLUGIN_PROFILE = '1'`，在便携包目录运行 `.\bin\arachne.exe --data-dir $data plugin serve --port 8872`。服务启动后，其他终端使用相同的 `--data-dir` 即可。`$data` 是工作台数据目录，日常桌面默认在 `%LOCALAPPDATA%\Arachne\Workbench\data`。
+
+默认 Camo 工作区为 `<data>\camo-translator`。若已有正式工程，可在这个目录的 `locations.json` 中指定 `workspace` 和可选的 `game_root` 绝对路径，然后重启服务。不要手改自动生成的 `runtime-settings.json`。插件使用包内的 Python 和 Camo CLI。静态 Painter FBX 读取、色彩补偿、去除贴纸及涂装导出无需 bpy。此处的 FBX 入口面向带 UV 的二进制 7.x 静态三角面和四边面网格，不能往返骨骼、动画或任意变换栈。单独请求 Blender 场景渲染时另需渲染环境。
 
 ## 启动服务
 

@@ -19,6 +19,9 @@ pub enum Asset {
 
 #[derive(Args)]
 pub struct AssetImport {
+    /// 投放贴花或绑定图像节点的材质槽，省略使用主槽
+    #[arg(long, conflicts_with = "material_id")]
+    slot: Option<String>,
     /// 本地 PNG 图片路径（不超过 24 MiB）
     #[arg(long)]
     file: PathBuf,
@@ -49,10 +52,13 @@ pub enum Text {
 #[command(
     after_help = r##"例：arachne text set --project ID --text A12 --fit 0.2,0.3,0.5,0.4 --font plexMono --color '#ffffff'
 --text-json 支持 {"content":"A12","font":"plexMono","fontSize":128,"weight":700,"align":"center","color":"#ffffff","tracking":0,"leading":0}
---placement-json 例 {"x":0.4,"y":0.3}（中心点，左上原点）。涂装文字位于主材质槽。
+--placement-json 例 {"x":0.4,"y":0.3}（中心点，左上原点）。涂装文字默认位于主槽，用 --slot 选择其他材质槽。
 字距 tracking 为 -64..256，行距 leading 为 0..1024，box 可用 {"width":256,"height":128} 指定段落框（各 16..4096 px）。登记 GLB 的 UV 文字会按落点补偿拉伸。已有文字用 --fit 重新适配。"##
 )]
 pub struct TextSet {
+    /// 指定材质槽，默认使用区域文件中的槽或主槽
+    #[arg(long, conflicts_with = "document_id")]
+    slot: Option<String>,
     /// 按模型表面的比例居中放入 UV 框（左,上,右,下），支持新建或重排已有未旋转的 UV 文字
     #[arg(long,conflicts_with_all=["x","y","placement_json","document_id"])]
     fit: Option<String>,
@@ -210,6 +216,12 @@ pub fn run_asset(
     body.insert("name".into(), Value::String(label));
     if let Some(path) = &args.placement_json {
         body.insert("placement".into(), placement(path, false)?);
+    }
+    if let Some(slot) = args.slot {
+        if slot.trim().is_empty() || (args.placement_json.is_none() && args.node_id.is_none()) {
+            return Err(Error::new("usage", "--slot 需要指定槽名，并配合 --placement-json 或 --node-id").into());
+        }
+        body.insert("textureSet".into(), json!(slot));
     }
     if let Some(node_id) = args.node_id {
         body.insert("nodeId".into(), json!(node_id));
@@ -413,13 +425,15 @@ pub fn run_text(
         body.insert("documentId".into(), json!(document_id));
     }
     let session = registered_scene::PaintSession::open(project, configured, args.if_revision)?;
-    if let Some(slot) = fit_slot {
-        if session.document()?["source"]["material"] != slot {
-            return Err(Error::new("usage", "文字区域文件须指向主材质槽").into());
-        }
+    if matches!((&args.slot, &fit_slot), (Some(a), Some(b)) if a != b) {
+        return Err(Error::new("usage", "区域文件与目标材质槽不一致").into());
+    }
+    let slot = args.slot.or(fit_slot);
+    if let Some(name) = &slot {
+        body.insert("textureSet".into(), json!(name));
     }
     if creating {
-        session.ensure_capacity(None, 1)?;
+        session.ensure_capacity(slot.as_deref(), 1)?;
     }
     body.insert("patchStyle".into(), Value::Bool(true));
     let result = session.submit("text", body)?;

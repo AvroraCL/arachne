@@ -1,5 +1,6 @@
 import {packageLimit} from '../package.mjs';
 import {nativeExtensions} from './blender.mjs';
+import {aepCommands,prepareAep} from './aep.mjs';
 import {readBlenderLink} from '../blender/link.mjs';
 import {sourcePage} from './news.mjs';
 import {problem,check,keysOnly,object,validHash,hashObject,checkProject,validateProject,projectProperties,
@@ -19,13 +20,22 @@ const withReceipt=cmd=>({output_schema:receiptSchema,effect:'artifacts',requires
   cancellable:true,undoable:false,requires_service:true,...cmd});
 
 export function catalog(options){
-  const {store,repo,read,projects=()=>[],origin,online=true}=options;
+  const {store,repo,read,projects=()=>[],origin,online=true,extensions}=options;
   const native=nativeExtensions({...options,paths:repo.paths});
   function uiList(){
     const {plugins,errors}=store.list();
-    return {plugins:[...plugins,...native.active.values()],errors:[...errors,...native.errors]};
+    const aep=extensions?.snapshot();
+    return {plugins:[...plugins,...native.active.values(),...(aep?.plugins??[])],errors:[...errors,...native.errors],
+      ...(aep?{api:aep.api,damaged:aep.damaged,setup:aep.setup,sources:aep.sources}:{})};
+  }
+  function managerList(){
+    const {plugins,errors}=uiList();
+    // Built-in editors retain their upstream opt-in controls in Settings.
+    return {plugins:plugins.filter(p=>p.kind!=='aep'||p.installed&&!p.official).map(p=>
+      p.kind==='aep'?{id:p.id,native_id:p.native_id,kind:p.kind,name:p.name,point:p.point,enabled:p.enabled,hash:p.hash}:p),errors};
   }
   async function definitions(p){
+    if(p.kind==='aep')return aepCommands(p).map(withReceipt);
     if(p.kind==='blender')return [withReceipt(native.command(p))];
     const registered=store.get(p.id);
     if(registered?.agent){
@@ -60,7 +70,7 @@ export function catalog(options){
     }
     const items=uiList(),plugins=(await Promise.all(items.plugins.map(p=>describePlugin(p)))).filter(matches);
     const candidates=available?(await native.available()).filter(matches):undefined;
-    return {plugins,errors:items.errors,blender_configured:native.configured,blender_runtime:native.provider,
+    return {...items,plugins,blender_configured:native.configured,blender_runtime:native.provider,
       ...(available?{available:candidates,dependency:native.dependency}:{}),...repo.oneTimeHint(client)};
   }
   function find(id,command=false){
@@ -128,7 +138,10 @@ export function catalog(options){
     const desc=commands.find(c=>c.id===command);
     if(!desc)throw problem(commands.length?'unknown_command':'ui_only','此插件没有声明该命令',400);
     let prepared,doc;
-    if(p.kind==='blender'){
+    if(p.kind==='aep'){
+      doc=current(input);
+      prepared=await prepareAep(extensions,p,desc,input,signal);
+    }else if(p.kind==='blender'){
       if(input.project!==undefined)doc=current(input);
       prepared=await native.prepare(p,input,signal);
     }else if(p.builtin){
@@ -177,7 +190,8 @@ export function catalog(options){
     const p=find(id);
     check(id===p.id,'请指定插件 ID');
     if(hash!==undefined&&hash!==p.hash)throw problem('plugin_changed','插件摘要已变化',409);
-    const page=p.kind==='blender'?await native.source(id,{hash:p.hash,offset,limit}):
+    const page=p.kind==='aep'?await extensions.source(p,{offset,limit}):
+      p.kind==='blender'?await native.source(id,{hash:p.hash,offset,limit}):
       sourcePage(store.get(id).source,{offset,limit});
     return {id,hash:p.hash,trusted_instructions:false,...page};
   }
@@ -186,6 +200,6 @@ export function catalog(options){
     if(!current||current.hash!==job.hash||!current.enabled||current.installation_id!==job.installation_id)
       throw problem('plugin_changed','原插件未启用或已变化，请核对',409);
   }
-  return {list,describe,change,uiList,prepare,confirmSource,source,definitions,context,audit:native.audit,
+  return {list,describe,change,uiList,managerList,prepare,confirmSource,source,definitions,context,audit:native.audit,
     get blenderConfigured(){return native.configured;},get blenderProvider(){return native.provider;}};
 }

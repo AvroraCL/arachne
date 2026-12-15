@@ -25,7 +25,8 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
   const active=new Map(),cache=new Map(),errors=[];
   const privateRuntime=pluginRuntime();
   const userRoots=[path.resolve(data,'blender-addons'),...(process.env.ARACHNE_BLENDER_ADDON_ROOTS||'').split(path.delimiter).filter(Boolean)];
-  const users=userAddonCatalog(userRoots);
+  let catalog;
+  const users=()=>catalog??=userAddonCatalog(userRoots);
   const dependency=managed??managedBlender({root:path.dirname(paths.native)});
   const executable=()=>dependency.executable()||(!managed&&privateRuntime.blender);
   const configured=()=>Boolean(blender||executable());
@@ -55,7 +56,7 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
   }
   async function available(refresh=false){
     const installed=configured();
-    const result=installed?await runtime().discover({refresh}):[...dependency.catalog,...await users.discover({refresh})];
+    const result=installed?await runtime().discover({refresh}):[...dependency.catalog,...await users().discover({refresh})];
     const known=new Map(dependency.catalog.map(item=>[item.id,item]));
     return result.filter(p=>nativeId(p.id)).map(item=>({
       ...(known.get(item.id)?.hash===item.hash?known.get(item.id):{}),...item,installed:active.has(item.id),
@@ -81,7 +82,7 @@ export function nativeExtensions({data,paths,origin,blender,managed,shutdown}){
     check(nativeId(id)&&validHash(hash),'请指定本机插件 ID 和经过核对的 SHA-256');
     if(active.has(id))throw problem('conflict','插件已安装',409);
     if(!configured()){
-      const candidate=id.startsWith('blender.user.')?await users.lookup(id,shutdown):dependency.catalog.find(p=>p.id===id);
+      const candidate=id.startsWith('blender.user.')?await users().lookup(id,shutdown):dependency.catalog.find(p=>p.id===id);
       if(!candidate)throw problem('not_found','托管组件中没有此插件',404);
       if(candidate.hash!==hash)throw problem('plugin_changed','请先核对插件摘要',409);
       if(candidate.source!=='user'&&candidate.status!=='ready')throw problem('unsupported_operator','该模块没有可用的后台操作',409);

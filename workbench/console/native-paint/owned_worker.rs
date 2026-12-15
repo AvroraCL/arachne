@@ -155,6 +155,21 @@ fn wait_owned(
     }
 }
 
+/// Keep stdin as the owner's cancellation pipe. The RPC process reads a
+/// single request from a separate file descriptor and receives EOF.
+pub fn run_plugin(program: &OsString, request: &Path, arguments: &[OsString]) -> io::Result<ExitCode> {
+    let owner = pipe_owner();
+    let mut cmd = worker_command(program, arguments);
+    cmd.stdin(File::open(request)?);
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    match wait_owned(&owner, &mut child, Some(deadline))? {
+        WorkerExit::Status(status) if status.success() => Ok(ExitCode::SUCCESS),
+        WorkerExit::TimedOut => Ok(ExitCode::from(124)),
+        _ => Ok(ExitCode::FAILURE),
+    }
+}
+
 fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsString]) -> io::Result<ExitCode> {
     if owner_closed(owner, Duration::ZERO) {
         return Ok(ExitCode::from(OWNER_GONE));

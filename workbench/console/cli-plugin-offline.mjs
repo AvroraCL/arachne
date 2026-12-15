@@ -2,6 +2,8 @@
 import {registry} from './plugins/registry.mjs';
 import {bundledPlugins} from './plugins/bundled.mjs';
 import {createAgent} from './plugins/agent/index.mjs';
+import {aepCatalog} from './plugins/agent/aep.mjs';
+import {openExtensions} from './extension-manager.mjs';
 import {errorInfo,protocol} from './plugins/agent/protocol.mjs';
 
 const data=process.env.ARACHNE_DATA_DIR;
@@ -14,7 +16,8 @@ try{
     if(payload.length>3*1024**2)throw Error('请求超过 3 MiB');
   }
   const store=registry(data,bundledPlugins());
-  const agent=createAgent({data,store,online:false});
+  const extensions=aepCatalog(await openExtensions(import.meta.dirname,data));
+  const agent=createAgent({data,store,online:false,extensions});
   process.stdout.write(JSON.stringify(await agent.dispatch(JSON.parse(payload))));
   await agent.stop();
 }catch(e){

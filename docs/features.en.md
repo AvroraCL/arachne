@@ -14,6 +14,7 @@
 | Move a UV island up one tile | Select the island and press `N`. Turn off Pixel Coordinates (像素坐标) and Keep Paint (移动 UV 时保持涂装), then enter `x+1` in Center V (中心 V). For example, `0.853773+1` gives `1.853773`. |
 | Animate a product shot | In Animation, create a 360° turntable or [keyframe cameras, objects, lights and materials](https://avroracl.github.io/arachne/en/workspace.html#s6). |
 | Have an agent demonstrate a workflow | Run `arachne ui guide --json` for the [teaching guide](https://avroracl.github.io/arachne/en/teaching.html) and an example. Replay [strokes and drags](../examples/ui/m01-gestures.json) on a project copy. The same script can run a test or capture a video. |
+| Edit with the built-in agent | Enable the agent under Settings → Extensions, then open it from Window → 智能体 and configure a model provider. Messages stream live, mutations request approval first, and a finished task can be rolled back. See [Built-in agent](agent.en.md). |
 
 Moving between tiles changes only UV coordinates. For manual moves, Keep Paint transfers textures only within the 0–1 tile.
 
@@ -26,6 +27,7 @@ Moving between tiles changes only UV coordinates. For manual moves, Keep Paint t
 - **Animation.** Move keyframes in the Dope Sheet and tune timing in the Graph Editor. Rig a model, paint weights, blend actions, animate shape keys and mix audio tracks. Export a resumable PNG sequence or an MP4 or WebM video, depending on browser codec support.
 - **Cameras and rendering.** Switch cameras, choose composition guides and set output dimensions below the camera frame. With viewport denoising enabled, OIDN starts at the selected sample count while the camera is still and sampling continues. The viewport falls back to standard denoising if WebGPU is unavailable. Export PNG, scene-linear OpenEXR and GLB.
 - **Rust CLI.** Inspect parts, measure printable surfaces, pair markings on opposite panels, edit materials, export batch previews and save a project copy. History, undo and redo also work offline. Specify an expected revision to guard against overwriting someone else’s edits.
+- **Built-in agent.** Enable it under Settings → Extensions, open a dockable chat panel from Window → 智能体, configure an OpenAI-compatible endpoint, then inspect or edit materials, layers, text and parts, or run live UI scripts. Mutating tools require approval by default, tasks carry a checkpoint and rollback, and events stream over local SSE. See [Built-in agent](agent.en.md).
 
 <details>
 <summary><strong>Workspace and editor shortcuts</strong></summary>

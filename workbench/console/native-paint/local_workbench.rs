@@ -104,12 +104,17 @@ impl Workbench {
             )
             .into());
         }
+        let side = match body["resolution"].as_u64() {
+            Some(n @ (256 | 512 | 2048 | 4096)) => n,
+            None if route == "draw-preview" => 512,
+            _ => return Err("预览分辨率无效".into()),
+        };
         Ok(res
             .body_mut()
             .with_config()
             // The chunked response needs one extra read to observe EOF in ureq 3.3.
             // The PNG encoder checks the exact packed pixel length.
-            .limit(if body["resolution"] == 4096 { 4096 * 4096 * 15 + 1 } else { 512 * 512 * 15 + 1 })
+            .limit(side * side * 15 + 1)
             .read_to_vec()?)
     }
 

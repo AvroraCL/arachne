@@ -22,7 +22,11 @@ async function change(action,plugin){
   dialog.setAttribute('aria-busy','true');
   try{
     if(action==='install'&&plugin.size>1024*1024)return notify('请选择不超过 1 MiB 的 ZIP');
-    await manage(action,plugin);
+    if(plugin.kind==='aep'){
+      const {toggleAep}=await import('./extension-center.mjs');
+      await toggleAep(plugin,action);
+      await refresh();
+    }else await manage(action,plugin);
   }catch{
     notify(action==='install'?'插件安装失败':'插件状态更新失败');
   }finally{dialog.removeAttribute('aria-busy');}

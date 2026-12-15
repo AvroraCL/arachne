@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<style>
+body{font:13px system-ui;color:#ddd;background:#252525;margin:12px;color-scheme:dark}
+label{display:flex;gap:8px;align-items:center;margin:7px 0}
+select,button{background:#383838;color:inherit;border:0;border-radius:4px;padding:6px 12px}
+#apply{background:#416ca5}button:disabled{opacity:.45}#layers{max-height:195px;overflow:auto}
+pre{white-space:pre-wrap}footer{display:flex;align-items:center;gap:8px}
+</style>
+<label>纹理集<select id="slots"></select></label><div id="layers"></div>
+<footer><input type="color" id="color" value="#3688b4"><button id="preview">预览变化</button><button id="apply" disabled>应用</button></footer>
+<pre id="receipt"></pre>
+<script>
+const get=id=>document.getElementById(id);
+let slots=[],revision,port;
+function list(){
+  get('layers').replaceChildren();
+  for(const l of slots[get('slots').selectedIndex]?.layers??[]){
+    if(l.kind!=='fill'||!l.channels.color||l.mapped.includes('color')||l.locked)continue;
+    const row=document.createElement('label'),box=document.createElement('input');
+    box.type='checkbox';box.value=l.id;row.append(box,l.name);get('layers').append(row);
+  }
+}
+function call(command,preview){
+  const args=command==='layers'?{}:{slot:get('slots').value,color:get('color').value,
+    layers:[...document.querySelectorAll('input:checked')].map(c=>c.value)};
+  port.postMessage({command,args,preview,revision});
+}
+addEventListener('message',event=>{
+  if(port||event.source!==parent||!event.ports[0])return;
+  port=event.ports[0];port.onmessage=({data:r})=>{
+    if(r.error){get('receipt').textContent=r.error;return;}
+    revision=r.revision;
+    if(r.data?.slots){
+      slots=r.data.slots;
+      for(const s of slots)get('slots').add(new Option(s.name,s.name));
+      list();return;
+    }
+    get('receipt').textContent=(r.committed?'已应用':'待应用')+'  '+r.changes.map(c=>c.before.values.color+' → '+c.after.values.color).join('，');
+    get('apply').disabled=!r.preview;
+  };
+  call('layers',true);
+});
+get('slots').onchange=list;
+document.oninput=()=>get('apply').disabled=true;
+get('preview').onclick=()=>call('apply',true);
+get('apply').onclick=()=>call('apply',false);
+</script></html>

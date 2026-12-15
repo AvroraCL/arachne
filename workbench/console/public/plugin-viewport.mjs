@@ -20,7 +20,7 @@ export function mountViewportPlugins(tabs,{areaId,project,bridge,className=''}){
   const texture=viewportTextureRunner(project,bridge);
   tabs.addEventListener('keydown',navigate,true);
   const unmount=mountPluginButtons({
-    points:['workspace.command','texture.export','blender.operator'],
+    points:['workspace.command','texture.export','blender.operator','aep.command'],
     add(button,plugin){
       button.id='viewport-'+areaId+'-tab-plugin-'+plugin.id;
       button.className=className;
@@ -34,6 +34,7 @@ export function mountViewportPlugins(tabs,{areaId,project,bridge,className=''}){
     async run(plugin,signal){
       if(plugin.point==='workspace.command')return runCommand(plugin,signal);
       if(plugin.point==='texture.export')return texture(plugin,signal);
+      if(plugin.kind==='aep')return (await import('./extension-center.mjs')).openAep(plugin,signal);
       const {openBlenderPlugin}=await import('./plugin-blender.mjs');
       signal.throwIfAborted();
       return openBlenderPlugin(plugin,{project,bridge,signal});

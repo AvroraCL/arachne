@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createHash,randomUUID} from 'node:crypto';
 import net from 'node:net';
@@ -99,3 +99,7 @@ try{
  assert.equal(digest(original),digest(await fs.readFile(file)));
  console.log('PASS M-01 legacy > copy > restart > reopen, animation, UV, masks, CPU render',before);
 }finally{await stop();}
+
+// Exercise the same historical M-01 archive through optional components in a
+// separate store. AEP edits must remain ordinary, undoable project operations.
+execFileSync(process.execPath,['tests/extensions-integration.mjs','--browser'],{cwd,stdio:'inherit'});

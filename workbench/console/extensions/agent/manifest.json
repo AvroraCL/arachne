@@ -1,0 +1,6 @@
+{
+  "api":1,"id":"agent","name":"智能体","version":"1.0.0",
+  "description":"可停靠的 AI 对话面板。默认离线只读。配置外部模型后，会将对话与工具结果发送给指定服务，可审批工程修改和界面操作。",
+  "permissions":["material.read","material.write"],
+  "commands":[{"id":"status","kind":"host","label":"查看智能体运行状态"}]
+}

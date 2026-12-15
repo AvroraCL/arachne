@@ -192,7 +192,7 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     events.addEventListener('activity',event=>receive(event,false));
     events.addEventListener('plugin',receivePlugin);
     events.addEventListener('plugin-catalog',event=>{
-      if(event.target===stream)window.dispatchEvent(new Event('arachne-plugin-catalog'));
+      if(event.target===stream)window.dispatchEvent(new CustomEvent('arachne-plugin-catalog',{detail:JSON.parse(event.data)}));
     });
   }
   window.addEventListener('pagehide',()=>{stream?.close();generation++;});

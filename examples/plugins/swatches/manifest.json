@@ -1,0 +1,5 @@
+{
+  "api":1,"id":"swatches","name":"色板统计","version":"1.0.0",
+  "permissions":["process","material.read"],"executable":"palette.py",
+  "commands":[{"id":"count","kind":"rpc","label":"统计填充层颜色"}]
+}

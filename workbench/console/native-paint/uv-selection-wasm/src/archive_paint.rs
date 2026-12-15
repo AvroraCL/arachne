@@ -1,7 +1,7 @@
 //! Prepare archived paint and render state for project restoration.
 
 use super::{
-    layer_batch::{identifier, LAYER_LIMIT},
+    material_stack::{identifier, LAYER_LIMIT},
     material_stack::material_edit_field,
     paint_stroke,
     render_options::Catalog,

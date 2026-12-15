@@ -1,6 +1,8 @@
 # Arachne 的工程结构与 Camo Translator 接入
 
-针对 [MinatoJT/arachne 的功能分支](https://github.com/MinatoJT/arachne/tree/feat/modular-plugins)，工作台版本为 **0.2.5**，上游基线为 [8e1a0a84](https://github.com/AvroraCL/arachne/commit/8e1a0a840549fdc7505c368a39b2e7338ac8d28c)。Camo 使用 [v0.6 的源码 51f5e76](https://github.com/MinatoJT/WarThunder-Camo-Translator/tree/51f5e761fd23b7f44ea7a81d75cac533b93725ba)。
+针对 [MinatoJT/arachne 的功能分支](https://github.com/MinatoJT/arachne/tree/feat/modular-plugins)，工作台版本为 **0.2.5**，已从 8e1a0a84 迁移到 [694b531e](https://github.com/AvroraCL/arachne/commit/694b531e2771d65018fdb3b01926d64ba032a860)。Camo 使用 [v0.6 的源码 51f5e76](https://github.com/MinatoJT/WarThunder-Camo-Translator/tree/51f5e761fd23b7f44ea7a81d75cac533b93725ba)。
+
+上游这次加入了 AEP 1，提供原生扩展包、权限、材质命令、隔离面板与本机进程。分支把 AEP、社区 ZIP、可信适配器和 Blender 操作符接入共同的[发现与任务接口](community-plugins.zh-CN.md)。下图只画可选的 Camo 路径。
 
 **选型建议**　涂装可以在 Arachne 里完成，固定色、复用 UV 和游戏材质打包交给 Camo。需要复杂结构修改、程序化造型、镜头或最终场景时，保留 Blender。两边交换的是模型与贴图，节点、动画和可编辑图层不会完整互转。
 
@@ -16,7 +18,7 @@ flowchart TD
   STORE["工程、修订、历史与恢复"]
   CPU["Rust 原生工具与绘制库"]
   RENDER["Chromium · WebGL 路径追踪"]
-  PLUGIN["纹理插件 API 1 · Camo"]
+  PLUGIN["Camo 纹理面板与命令适配器"]
   CLI["Arachne CLI"]
   PY["Python 桥接 · Bridge"]
   MCP["MCP 客户端"]
@@ -70,4 +72,4 @@ flowchart TD
 
 用仓库中的合成色板验证了真实 OBJ/MTL 导入、工作台面板、双瓦片四通道、Camo CLI 0.6.0 和 Blender 后台导出。512 × 512 的 `swatch_c.dds` 在 (128, 256) 与 (384, 256) 的 RGB 分别为 (239, 68, 68) 和 (13, 148, 136)。材质 DDS 和 BLK 同时生成。重开 BLEND 后 8 个外部图像文件均存在。
 
-该样例的两个面板不共用原 UV，不触发实际游戏模型的 Reused 分流。游戏内显示、真实 UV2 冲突、复杂多槽绑定和大尺寸显存占用仍需用目标工程单独验收。详见[运行与复测步骤](../examples/camo-translator/README.md)。
+该样例的两个面板不共用原 UV，不触发实际游戏模型的 Reused 分流。另外对三份现有绘制工程做过重放，88 张 PNG 的像素与输入一致，41 个同参数输出与正式 CLI 及面板的 SHA-256 对齐。一份旧报告缺少缩放记录，按 100% 重放。此结果只覆盖选定输入与参数，游戏内显示和其他模型还需单独验收。详见[运行与复测步骤](../examples/camo-translator/README.md)。

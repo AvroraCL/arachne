@@ -17,7 +17,7 @@ type Bounds = [f64; 4];
  {"region":"door","name":"带","stripe":[[0.1,0.8],[0.9,0.8]],"width":0.05,"color":"#60d9c5"},
  {"region":"door","name":"切角框","color":"#dfeffe","mark":{"kind":"frame","unit":"mm","size":[80,40],"cut":6,"line":2}},
  {"region":"door","text":"A12","fit":[0.1,0.1,0.9,0.6],"tracking":4,"font":"plexMono","weight":700,"color":"#ffffff"}]
-局部坐标 0..1，框为左上右下。region 也可用框。命名区域默认向内对齐 2048。文字仅主槽，fit 默认整区，按 GLB 表面比例适配。
+局部坐标 0..1，框为左上右下。region 也可用框。命名区域默认向内对齐 2048。文字跟随 --slot，fit 默认整区，按 GLB 表面比例适配。
 图形也支持 polygon 多边形、path 折线，点为 [x,y]，width 相对短边。color、roughness、metallic 按需填。
 mark 类型 plate/frame/bands/ellipse/ring/arrow/chevron/ticks，size 为宽高。unit 默认 %（可印面优先），也可用 mm 或 4K px。
 可选 align、margin、offset、rotate、flipX/Y。切角 cut、线宽 line、数量 count、间隔 gap、条纹倾角 slant。
@@ -33,7 +33,7 @@ pub struct Draw {
     /// 命名区域文件
     #[arg(long)]
     regions: Option<PathBuf>,
-    /// 仅生成主材质槽的模型试绘图，不写入图层或历史。返回确认码
+    /// 生成目标材质槽的模型试绘图，不写入图层或历史。返回确认码
     #[arg(long, conflicts_with_all=["confirm","baseline","check"])]
     preview: Option<PathBuf>,
     /// 允许原子替换已有试绘 PNG
@@ -62,7 +62,7 @@ pub struct Draw {
     /// 指定交付贴图边长，将每项 region 向内对齐到完整像素，避免缩图串色（例如 2048）
     #[arg(long, value_parser=clap::value_parser!(u32).range(1..=4096))]
     region_grid: Option<u32>,
-    /// JSON 图形数组，单槽总计最多 64 层（包括已有图层）
+    /// JSON 图形数组，单槽总计最多 128 层（包括已有图层）
     #[arg(long)]
     from: Option<PathBuf>,
     #[arg(long)]
@@ -317,7 +317,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, args: Draw) -> Result<V
         return Err(Error::new("usage", "区域文件与目标材质槽不一致").into());
     }
     if !(1..=arachne_paint::LAYER_LIMIT).contains(&entries.len()) || slot.trim().is_empty() {
-        return Err(Error::new("usage", "请提供材质槽和 1–64 个图形").into());
+        return Err(Error::new("usage", "请提供材质槽和 1–128 个图形").into());
     }
     let check = match (&args.baseline, &map) {
         (_, Some(map)) if args.check => Some(check::prepare(
@@ -392,7 +392,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, args: Draw) -> Result<V
         }
     }
     if operations.len() > arachne_paint::LAYER_LIMIT {
-        return Err(Error::new("usage", "含镜像在内每批最多 64 个图形").into());
+        return Err(Error::new("usage", "含镜像在内每批最多 128 个图形").into());
     }
     drop(ruler);
     if args.preview.is_some() || args.confirm.is_some() {

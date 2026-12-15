@@ -16,7 +16,7 @@ function entry({id,version,hash,installed_by='unknown',installation_id}){
     usage:'arachne plugin describe '+id+' --json',source:'arachne plugin source '+id+' --json'};
 }
 function snapshot(plugins){
-  return Object.fromEntries(plugins.filter(p=>!p.builtin).map(p=>{
+  return Object.fromEntries(plugins.filter(p=>!p.builtin&&p.installed!==false).map(p=>{
     // An external file update has no known installer. Preserve the approved hash
     // in the registry and surface only the observed revision in the notification.
     const observed=p.kind==='blender'&&p.requires_review&&validHash(p.observed_hash);

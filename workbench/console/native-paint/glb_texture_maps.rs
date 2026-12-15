@@ -486,7 +486,7 @@ pub fn seed_glb_slot_maps(config_file: &Path) -> Result<IndexMap<String, SlotMap
             let material = find_material(&doc, &slot.name).ok_or("找不到指定的 GLB 源材质")?;
             let out = config.out.join(directory.to_string());
             let channels = convert_maps(&doc, binary, material, Options {
-                out: out.clone(), overrides: slot.overrides, all_channels: false, base_path: None,
+                out: out.clone(), overrides: slot.overrides, all_channels: true, base_path: None,
             })?;
             // The host supplies the effective base from the edited project revision.
             let paint = import_paint(&out, &slot.layer_id, &channels, (), Some(&slot.name))?;

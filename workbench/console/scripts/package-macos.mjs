@@ -1,5 +1,6 @@
 // Reproducible public alpha bundle. Only explicitly selected code, runtimes and bound inputs.
 import fs from 'node:fs/promises';
+import {stagePackages} from '../extension-package.mjs';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -38,6 +39,7 @@ try{
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
   await tree(path.join(root,'plugins'),path.join(consoleOut,'plugins'));
+  await stagePackages(root,consoleOut,{lean:process.env.ARACHNE_LEAN==='1',platform:'macos-arm64'});
   if(await fs.stat(path.join(root,'oidn/lib/libOpenImageDenoise.dylib')).catch(()=>null)){
     // Materialize the versioned dylib aliases so the release manifest can hash each file.
     await tree(path.join(root,'oidn'),path.join(consoleOut,'oidn'));

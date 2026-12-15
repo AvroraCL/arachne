@@ -1,6 +1,6 @@
 # 在工作台运行 Blender 插件
 
-工作台使用本机 Blender 的 Python API 注册所选插件，通过插件自己的操作符处理一份模型副本。可以先用内置几何体试跑，再处理指定修订的工作台模型。运行一次会生成独立作品文件，原工程需要单独应用结果才会改变。
+工作台在独立进程里调用真实的 Blender Python API，注册所选插件，通过插件的操作符处理一份模型副本。Windows x64 用户无需预装 Blender。可以先用内置几何体试跑，再处理指定修订的工作台模型。执行后生成独立作品文件，确认写回时才更新工程历史。
 
 ## 配置与授权
 
@@ -23,7 +23,9 @@ $env:ARACHNE_BLENDER = (Get-Command blender.exe -CommandType Application).Source
 npm start
 ```
 
-默认扫描安装目录下版本号最高且有 `scripts/addons` 或 `scripts/addons_core` 的资源目录。可选的 `ARACHNE_BLENDER_ADDON_ROOTS` 只在需要使用本地用户扩展时设置。它指向直接包含插件的可信绝对目录，多个目录在 Windows 下用分号分隔，在 macOS 和 Linux 下用冒号分隔。
+自带模块由工作台在组件的 `scripts/addons` 或 `scripts/addons_core` 中查找。要试第三方模块，将可信入口放在工作台数据目录的 `blender-addons` 下，例如 `blender-addons/my_tool.py` 或 `blender-addons/my_tool/__init__.py`。执行 `arachne plugin list --available --query my_tool`，核对 `blender.user.my_tool` 的摘要，再按上面的命令安装、启用。首次下载前同样支持静态发现。不要用「安装 ZIP」直接导入未经转换的 Blender ZIP。
+
+也可在启动前设置 `ARACHNE_BLENDER_ADDON_ROOTS`，指定直接包含插件的可信绝对目录，多个目录在 Windows 下用分号分隔，在 macOS 和 Linux 下用冒号分隔。操作符查询与执行会运行插件的 Python 代码，请先独立核对来源。
 
 1. 扫描本机插件。工作台只静态读取 `bl_info` 或 `blender_manifest.toml` 的部分字段和文件内容，扫描不会启动 Blender。传统入口可以是 `sample.py` 或 `sample/__init__.py`。缺少版本时显示 `0.0.0`。扩展清单可被识别不代表当前 Blender 版本能注册该扩展。单个模块最多扫描 6144 个目录及文件，内容合计不超过 256 MiB。
 2. 核对插件 ID、来源和 SHA-256，再把需要的插件加入工作台。可在启用前只读查看入口源码。用户扩展以 `blender.user.` 开头。源码接口只返回已核验摘要的入口文本，按 UTF-8 字节分页，不能指定其他文件。入口之外的依赖和资源也需要在本机审阅。

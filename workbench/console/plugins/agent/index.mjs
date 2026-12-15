@@ -39,6 +39,17 @@ export function createAgent(options){
     mutations=work.catch(()=>{});
     return work;
   }
+  function refresh(action,id){
+    const work=mutations.then(async()=>{
+      closing.signal.throwIfAborted();
+      if(id&&['disable','approve','remove','rollback','restore'].includes(action))jobs.revoke('aep.'+id);
+      await index.sync();
+      news.update(plugins.uiList().plugins);
+      options.onCatalog?.(action,{id:id?'aep.'+id:'aep'});
+    });
+    mutations=work.catch(()=>{});
+    return work;
+  }
   async function dispatch(req){
     await ready;
     closing.signal.throwIfAborted();
@@ -82,5 +93,5 @@ export function createAgent(options){
     closing.abort(problem('service_unavailable','工作台正在退出',503));
     await Promise.all([jobs.stop(),mutations]);
   }
-  return {dispatch,change,ready,list:plugins.uiList,download:jobs.download,stop};
+  return {dispatch,change,refresh,ready,list:plugins.managerList,download:jobs.download,stop};
 }

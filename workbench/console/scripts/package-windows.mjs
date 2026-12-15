@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import fs from 'node:fs/promises';
+import {stagePackages} from '../extension-package.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {oidnRelease} from './oidn-release.mjs';
@@ -61,6 +62,7 @@ async function stageWorkbench(workspace,oidn){
       await copy(path.join(root,entry),path.join(target,entry));
   await tree(path.join(root,'public'),path.join(target,'public'));
   await tree(path.join(root,'plugins'),path.join(target,'plugins'));
+  await stagePackages(root,target,{lean:process.env.ARACHNE_LEAN==='1',platform:'windows-x64'});
   if(await fs.stat(path.join(oidn,'bin/OpenImageDenoise.dll')).catch(()=>null)){
     for(const name of ['bin','doc'])await tree(path.join(oidn,name),path.join(target,'oidn',name));
   }

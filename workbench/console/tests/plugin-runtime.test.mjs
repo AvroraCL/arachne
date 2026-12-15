@@ -74,6 +74,23 @@ test('observed Blender module updates are reported without inheriting approval o
   await changed.stop();
 });
 
+test('portable desktop AEP uses its private Python and browser, including with a hostile PATH',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-private-runtime-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5}));
+  const consoleRoot=path.join(root,'resources/workspace/workbench/console');
+  const env={ARACHNE_PLUGIN_PYTHON:'C:/other/python.exe',ARACHNE_BROWSER:'C:/other/chrome.exe',PATH:'C:/other'};
+  const runtime=()=>pluginRuntime(consoleRoot,env,'win32');
+  assert.equal(runtime().python,undefined);
+  assert.equal(runtime().browser,undefined);
+  for(const [key,suffix] of [['python','python/python.exe'],['browser','browser/chrome-headless-shell.exe']]){
+    const exe=path.join(root,'resources/runtime',suffix);
+    await fs.mkdir(path.dirname(exe),{recursive:true});
+    await fs.writeFile(exe,'');
+    assert.equal(runtime()[key],exe);
+  }
+  assert.equal(pluginRuntime(root,env,'win32').python,env.ARACHNE_PLUGIN_PYTHON);
+});
+
 test('no Blender detection or network for the default desktop, discovery, or a manual install',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-clean-machine-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5}));

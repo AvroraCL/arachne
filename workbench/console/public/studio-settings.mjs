@@ -145,6 +145,7 @@ export function studioSettings(form,changed,recovery){
     profile.selectedIndex=0;changed();
   };
   return {keys,show(id){
+    if(id==='plugins')void import('./extension-center.mjs').then(m=>m.showExtensionCenter());
     if(id==='saving')void showRecovery();
     if(id==='preview')void stats();
     if(id==='automation')logs.textContent=activity.join('\n')||'暂无操作记录';

@@ -19,7 +19,7 @@ export function manifest(input){
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)&&!(input.api===2&&k==='commands')))
     throw Error('清单不是有效的插件描述，或声明了未支持的字段');
   const {id,name,version,api,point,permissions:requested}=input;
-  if(!validId(id)||id==='blender'||id.startsWith('blender.'))throw Error('插件 ID 无效或使用了保留前缀');
+  if(!validId(id)||/^(blender|aep)(\.|$)/.test(id))throw Error('插件 ID 无效或使用了保留前缀');
   if(typeof name!=='string'||name!==name.trim()||!name||name.length>64||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(name))
     throw Error('请提供有效的插件名称');
   if(typeof version!=='string'||!/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(version))throw Error('插件版本需要三个数字段');

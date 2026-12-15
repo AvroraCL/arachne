@@ -1,6 +1,7 @@
 //! Authoring and drag planning for the material stack.
 
-use super::{append_tree, identifier, utf16_prefix, Error, Request, Tree, LAYER_LIMIT};
+use super::{append_tree, identifier, utf16_prefix, Error, Request, Tree};
+use crate::material_stack::LAYER_LIMIT;
 use crate::material_stack::{material_edit_field, material_mask_present};
 use crate::selection_command::material_selection_stroke;
 use serde::Deserialize;

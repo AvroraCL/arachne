@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1312" viewBox="0 0 1360 1312"
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1490" viewBox="0 0 1360 1490"
      role="img" aria-labelledby="title desc" lang="zh-CN">
   <title id="title">Arachne 社区插件架构</title>
   <desc id="desc">工作台界面与命令行共用本机插件目录。MCP 默认开放四个工具，通过 CLI 调用插件协议。宿主按插件类型分派到隔离的 ZIP Worker、可选可信适配器或按需安装的官方 Blender 运行组件。命令任务依次生成计划、执行和核验。源工程的 Blender 模型经过确认后可写回工程历史。进度通过 SSE 返回工作台，插件记录、计划、回执和输出保存在本机数据目录。</desc>
@@ -35,7 +35,7 @@
     </g>
   </defs>
 
-  <rect width="1360" height="1312" fill="#fff"/>
+  <rect width="1360" height="1490" fill="#fff"/>
   <g aria-label="标题与图例">
     <rect x="48" y="30" width="54" height="54" rx="12" fill="#193c5e"/>
     <g transform="translate(51 33) scale(.047)">
@@ -178,7 +178,18 @@
     <text class="body" x="934" y="995">在后台对模型副本执行操作符</text>
   </g>
 
-  <g aria-label="本机持久化数据">
+  <g aria-label="AEP 扩展与编辑器智能体">
+    <rect x="48" y="1050" width="1264" height="150" rx="14" fill="#f6f3fc" stroke="#c4b4d6" stroke-width="1.6"/>
+    <path d="M680 1071v108" stroke="#c4b4d6" stroke-width="1.5"/>
+    <text class="heading purple" x="74" y="1092">上游 AEP 1 扩展包</text>
+    <text class="body" x="74" y="1133">.arcplugin 的授权、回滚与原生提交由 AEP 管理</text>
+    <text class="body" x="74" y="1171">aep.* 命令进入统一目录，任务仅生成可核验的预览</text>
+    <text class="heading purple" x="708" y="1092">编辑器智能体</text>
+    <text class="body" x="708" y="1133">用户启用后接收插件变更，通过同一套命令查询与执行</text>
+    <text class="body" x="708" y="1171">执行前核对当前工程与修订，按工作台流程请求批准</text>
+  </g>
+
+  <g aria-label="本机持久化数据" transform="translate(0 178)">
     <g class="icon" color="#264f7b" transform="translate(49 1063)">
       <ellipse cx="15" cy="6" rx="13" ry="5"/>
       <path d="M2 6v18a13 5 0 0 0 26 0V6M2 15a13 5 0 0 0 26 0"/>

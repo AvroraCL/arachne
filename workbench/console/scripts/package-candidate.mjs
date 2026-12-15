@@ -30,7 +30,7 @@ if(process.argv[2]==='build'){
   const cert=path.join(out,'review.pem');
   ensure(process.env.ARACHNE_REVIEW_CERT,'缺少内部审核证书');
   await fs.writeFile(cert,process.env.ARACHNE_REVIEW_CERT+'\n',{flag:'wx'});
-  const files=(await fs.readdir(out)).filter(name=>/\.(zip|sha256|arcupdate|json|exe)$/.test(name));
+  const files=(await fs.readdir(out)).filter(name=>/\.(zip|sha256|arcupdate|arcplugin|json|exe)$/.test(name));
   for(const suffix of ['.zip','.zip.sha256','.arcupdate','.json',...(mac?[]:['-setup.exe','-setup.exe.sha256'])])
     ensure(files.some(name=>name.endsWith(suffix)),'候选文件缺失 '+suffix);
   for(const name of files){

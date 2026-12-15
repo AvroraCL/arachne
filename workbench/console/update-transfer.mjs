@@ -15,13 +15,14 @@ export function mirror(value){
   ensure(u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash,'镜像须为 HTTPS 目录');
   return u.href.replace(/\/+$/,'');
 }
-async function request(url,signal,headers={}){
+export async function request(url,signal,headers={}){
   const timeout=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
   for(let i=0;i<6;i++){
     ensure(new URL(url).protocol==='https:','更新只接受 HTTPS');
     const res=await fetch(url,{signal:timeout,redirect:'manual',headers:{...headers,'Accept-Encoding':'identity'}});
     if(res.status===200||res.status===206)return res;
     await res.body?.cancel();
+    if(res.status===416)throw Object.assign(Error('更新源返回 416'),{status:416});
     ensure([301,302,303,307,308].includes(res.status)&&res.headers.get('location'),'更新源返回 '+res.status);
     url=new URL(res.headers.get('location'),url).href;
   }

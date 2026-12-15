@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import {gzipSync} from 'node:zlib';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {releaseExtensions} from '../extension-package.mjs';
 import {walk,readJson,ensure,asset,sha,decode} from '../update-format.mjs';
 
 export async function buildUpdate(resources,output,channel,key,notes){
@@ -13,6 +14,7 @@ export async function buildUpdate(resources,output,channel,key,notes){
   const root=path.join(resources,'workspace'),files=[];
   const name=asset(channel,info.platform);
   await fs.mkdir(output,{recursive:true});
+  await releaseExtensions(path.join(root,'workbench/console/extensions'),output,key,name);
   const temp=await fs.mkdtemp(path.join(output,'.index-'));
   try{
     const data=path.join(temp,'members');

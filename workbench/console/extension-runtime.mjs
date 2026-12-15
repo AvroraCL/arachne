@@ -1,0 +1,139 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {randomUUID} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {paintToolsExecutable} from './paint-tools.mjs';
+import {ensure} from './update-format.mjs';
+import {nativePolicy} from './extension-package.mjs';
+import {pluginRuntime} from './plugins/runtime.mjs';
+import {previewLayerChanges,runPaintCommands} from './paint.mjs';
+import {textureLayout,tileMap} from './public/texture-layout.mjs';
+import {paintChannels} from './public/paint-channels.mjs';
+
+function inventory(doc,permissions){
+  const material=permissions.includes('material.read'),texture=permissions.includes('texture.read');
+  if(!material&&!texture)return [];
+  const p=doc.paint;
+  return [...new Set([doc.source.material,...Object.keys(p.textureSets??{}),...Object.keys(p.textureLayout??{})])].map(name=>{
+    const stack=name===doc.source.material?p:p.textureSets?.[name];
+    const layout=textureLayout(doc,name);
+    const layers=material?(stack?.layers??[]).map(({id,name,kind,visible,opacity,values,locked,channels,maps})=>
+      ({id,name,kind,visible,opacity,values,locked,channels,mapped:Object.keys(maps??{})})):undefined;
+    const tiles=texture?layout.tiles.map(t=>({number:t.number,channels:paintChannels.filter(k=>tileMap(t,k))})):undefined;
+    return {name,layers,tiles,size:texture?layout.size:undefined};
+  });
+}
+
+async function rpc(entry,pkg,method,params,signal,prepare){
+  ensure(entry.trusted&&pkg.manifest.permissions.includes('process'),'请在工作台单独信任本机程序');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-extension-'));
+  try{
+    const id=randomUUID(),input=path.join(dir,id+'.json');
+    for(const [file,data] of Object.entries(pkg.files))
+      await fs.writeFile(path.join(dir,file),Buffer.from(data,'base64'),{flag:'wx',mode:file===pkg.manifest.executable?0o700:0o600});
+    await prepare(dir);
+    await fs.writeFile(input,JSON.stringify({jsonrpc:'2.0',method,id,params})+'\n',{flag:'wx',mode:0o600});
+    signal.throwIfAborted();
+    const out=await new Promise((resolve,reject)=>{
+      const env={};
+      for(const key of ['PATH','SystemRoot','WINDIR','LANG','TEMP','TMP','TMPDIR'])if(process.env[key])env[key]=process.env[key];
+      const entry=path.join(dir,pkg.manifest.executable);
+      const runtime=pluginRuntime();
+      const python=entry.endsWith('.py')&&runtime.python;
+      if(runtime.desktop&&entry.endsWith('.py'))ensure(python,'当前版本缺少插件 Python 运行组件');
+      if(python)ensure(path.isAbsolute(python),'请为插件指定 Python 绝对路径');
+      else if(process.platform==='win32')ensure(entry.toLowerCase().endsWith('.exe'),'请提供 Windows 可执行文件或配置 ARACHNE_PLUGIN_PYTHON');
+      const args=python?[python,input,'-I','-X','utf8',entry]:[entry,input];
+      const child=spawn(paintToolsExecutable(),['aep-run',...args],{cwd:dir,env,windowsHide:true});
+      const chunks=[];let n=0;
+      const cancel=()=>child.stdin.end();
+      child.stdin.on('error',()=>{});
+      signal.addEventListener('abort',cancel,{once:true});
+      child.stdout.on('data',b=>{n+=b.length;if(n<=4*1024*1024)chunks.push(b);else cancel();});
+      child.stderr.resume();
+      child.on('error',reject);
+      child.on('close',code=>{
+        signal.removeEventListener('abort',cancel);
+        if(signal.aborted)return reject(Error('插件任务已取消'));
+        if(n>4*1024*1024)return reject(Error('插件回执超过 4 MiB'));
+        if(code!==0)return reject(Error(code===124?'插件超时':'插件进程退出异常'));
+        resolve(Buffer.concat(chunks));
+      });
+    });
+    let reply;
+    try{reply=JSON.parse(out);}catch{throw Error('插件未返回有效的 JSON 回执');}
+    ensure(reply?.jsonrpc==='2.0'&&reply.id===id,'插件回执与任务不匹配');
+    if(reply.error)throw Error(String(reply.error.message).slice(0,400));
+    ensure(reply.result&&typeof reply.result==='object'&&!Array.isArray(reply.result),'插件缺少执行结果');
+    return reply.result;
+  }finally{await fs.rm(dir,{recursive:true,force:true,maxRetries:3});}
+}
+
+export async function executeExtension(manager,input,{read,notify,host,signal,origin}){
+  const {command,project,revision,preview=false,args={}}=input;
+  ensure(typeof command==='string'&&/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(command)&&
+    typeof project==='string'&&/^[\w-]{1,100}$/.test(project)&&typeof preview==='boolean','请指定工程与插件命令');
+  const [id,name]=command.split('.'),entry=manager.get(id)?.active;
+  ensure(manager.enabled(id)&&entry,'请先安装并启用插件');
+  if(input.packageDigest!==undefined)ensure(input.packageDigest===entry.digest,'插件版本已变更，请重新打开面板');
+  const t=performance.now(),manifest=entry.manifest,official=manager.isOfficial(id);
+  const policy={manifest,official,command:name,args};
+  // A stored grant is bound to the original package, including declarative actions.
+  const pkg=official?null:await manager.bytes(entry);
+  await nativePolicy(policy,signal);
+  const def=manifest.commands.find(c=>c.id===name);
+  const doc=read(project);
+  function current(){
+    signal.throwIfAborted();
+    const active=manager.get(id)?.active;
+    ensure(manager.enabled(id)&&active&&active.digest===entry.digest&&active.signer===entry.signer,'插件状态已变化');
+    const actual=read(project).revision;
+    if((revision!=null&&revision!==actual)||actual!==doc.revision)
+      throw Object.assign(Error('工程修订已变化，请刷新再试'),{status:409,currentRevision:actual});
+  }
+  current();
+  const slots=inventory(doc,manifest.permissions);
+  let data,edits;
+  if(def.kind==='inspect')data={slots};
+  else if(def.kind==='tint'){
+    const slot=slots.find(s=>s.name===args.slot);
+    ensure(slot,'纹理集不存在');
+    edits=args.layers.map(id=>{
+      const l=slot.layers.find(l=>l.id===id);
+      ensure(l?.kind==='fill'&&l.channels?.color!==false&&!l.mapped.includes('color'),'请选择可编辑的底色填充层');
+      return {slot:slot.name,id,color:args.color};
+    });
+  }else if(def.kind==='rpc'){
+    current();
+    const params={args,slots,project,revision:doc.revision,preview};
+    const result=await rpc(entry,pkg,command,params,signal,async dir=>{
+      if(manifest.permissions.includes('texture.read')&&args.tiles){
+        const {materializeTiles}=await import('./extension-textures.mjs');
+        params.tiles=await materializeTiles(origin,doc,args.tiles,dir,signal);
+      }
+      current();
+    });
+    ({edits,...data}=result);
+  }else if(def.kind==='host'&&official){
+    data=await host(command,{args,doc,slots,preview,current,signal,origin});
+  }else throw Error('该命令不可用');
+  let result,changes;
+  if(edits!==undefined){
+    const {operations}=await nativePolicy({...policy,edits},signal);
+    const next=await previewLayerChanges(doc,operations);
+    current();
+    changes=operations.map(({name,edit})=>{
+      const layer=d=>(name===d.source.material?d.paint:d.paint.textureSets[name]).layers.find(l=>l.id===edit.id);
+      const fields=d=>({values:layer(d).values,visible:layer(d).visible,opacity:layer(d).opacity});
+      return {slot:name,layerId:edit.id,before:fields(doc),after:fields(next)};
+    });
+    if(!preview){
+      const request={revision:doc.revision,operations};
+      result=await runPaintCommands(doc,request,{receipt:true,signal});
+      notify(project,request,result,doc.source.material);
+    }
+  }else current();
+  return {execution:randomUUID(),command,version:manifest.version,project,inputRevision:doc.revision,
+    revision:result?.revision??doc.revision,committed:!!result,preview,changes,data,elapsedMs:Math.round(performance.now()-t)};
+}

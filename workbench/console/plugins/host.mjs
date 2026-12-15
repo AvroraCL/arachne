@@ -3,6 +3,7 @@ import {packageLimit} from './package.mjs';
 import {bundledPlugins} from './bundled.mjs';
 import {workerSource} from './worker.mjs';
 import {createAgent} from './agent/index.mjs';
+import {builtinAgentPlugins} from './agent/builtin.mjs';
 import {errorInfo,protocol} from './agent/protocol.mjs';
 
 async function upload(req){
@@ -18,9 +19,9 @@ async function upload(req){
   return Buffer.concat(chunks,size);
 }
 
-export function createPluginHost({data,body,send,revision,origin,read,projects,notify,onCatalog,applyModel}){
+export function createPluginHost({data,body,send,revision,origin,read,projects,notify,onCatalog,applyModel,extensions}){
   const store=registry(data,bundledPlugins());
-  const agent=createAgent({data,store,origin,read,projects,notify,onCatalog,applyModel});
+  const agent=createAgent({data,store,origin,read,projects,notify,onCatalog,applyModel,extensions});
   const prefix='/api/plugins';
   const matches=url=>url.pathname===prefix||url.pathname.startsWith(prefix+'/');
   async function route(req,res,url){
@@ -72,5 +73,10 @@ export function createPluginHost({data,body,send,revision,origin,read,projects,n
     p.assertCurrent?.();
     send(res,200,await p.handle({action,req,url,body,revision}));
   }
-  return {matches,route,ready:agent.ready,stop:agent.stop};
+  function trusted(id){
+    const p=store.get(id);
+    return p?.builtin&&p.direct?p:undefined;
+  }
+  return {matches,route,ready:agent.ready,stop:agent.stop,trusted,refresh:agent.refresh,
+    editorTools:()=>builtinAgentPlugins(agent.dispatch)};
 }

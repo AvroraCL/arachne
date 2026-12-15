@@ -307,9 +307,6 @@ impl PaintSession {
         let mut sheet = arachne_paint::ProofViews::open(&doc)?;
         let mut slots = preview_slots(doc, self.revision)?;
         if let Some((slot, operations)) = draft {
-            if slot != slots[0] {
-                return Err(super::Error::new("usage", "试绘支持主材质槽，请先选择主槽").into());
-            }
             let body = json!({"revision":self.revision,"operations":operations,"textureSet":slot});
             let frame = match &self.service {
                 PaintService::Desktop(client) => client.post_preview(&self.id, &body)?,
@@ -319,7 +316,7 @@ impl PaintSession {
                 )?,
             };
             sheet.texture(slot, &frame)?;
-            slots.remove(0);
+            slots.retain(|name| name != slot);
         }
         if !slots.is_empty() {
             self.previews(&slots, 512, |slot, frame| sheet.texture(slot, frame))?;
@@ -408,15 +405,20 @@ fn ordered_slots<'a>(primary: &str, names: impl Iterator<Item = &'a str>) -> Vec
     slots
 }
 
+pub(super) fn all_texture_sets(doc: &Value) -> Result<Vec<String>> {
+    let primary = doc["source"]["material"].as_str().ok_or("找不到主材质槽")?;
+    let names = doc["paint"]["textureSets"].as_object().into_iter()
+        .flat_map(|sets| sets.keys().map(String::as_str));
+    Ok(ordered_slots(primary, names))
+}
+
 fn preview_slots(doc: Value, revision: u64) -> Result<Vec<String>> {
     if doc["revision"] != revision {
         return Err("工程修订已变化".into());
     }
     // Older workbenches ignore the fields query and return the entire project.
-    if let Some(primary) = doc["source"]["material"].as_str() {
-        let names = doc["paint"]["textureSets"].as_object().into_iter()
-            .flat_map(|sets| sets.keys().map(String::as_str));
-        return Ok(ordered_slots(primary, names));
+    if doc["source"]["material"].is_string() {
+        return all_texture_sets(&doc);
     }
     let primary = doc["material"].as_str().ok_or("找不到主材质槽")?;
     let names: Vec<&str> = serde::Deserialize::deserialize(&doc["textureSets"])?;

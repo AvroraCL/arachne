@@ -124,7 +124,7 @@ impl<'a> OfflinePreviews<'a> {
     }
 
     pub fn frame(&mut self, slot: &str, side: u32) -> Result<Option<Vec<u8>>> {
-        if !matches!(side, 256 | 512 | 4096) {
+        if !super::PREVIEW_SIDES.contains(&(side as usize)) {
             return Err("预览分辨率无效".into());
         }
         let mut source = self.source.clone();

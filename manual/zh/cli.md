@@ -54,9 +54,9 @@
 
 若交付尺寸为 2048 像素，可给每项指定 `region`，再加 `--region-grid 2048` 将区域向内对齐完整像素，减少缩图串色。
 
-每项生成一个独立填充层和 UV 蒙版。整批可一次撤销，每个材质槽最多 64 层，已有图层也计入。未指定的通道保持原样。多边形和折线示例见 `draw --help`。
+每项生成一个独立填充层和 UV 蒙版。整批可一次撤销，0.2.5 每个材质槽最多 64 层，已有图层也计入。未指定的通道保持原样。多边形和折线示例见 `draw --help`。
 
-用 `--fit` 把可编辑文字等比放入指定框。文字位于主材质槽。
+用 `--fit` 把可编辑文字等比放入指定框。默认写入主材质槽。
 
 {{fitText}}
 
@@ -74,7 +74,7 @@
 
 {{findText}}
 
-用 `text set --layer-id 图层ID --text V53` 修改编号。保持字体和字重时，未旋转的单行 UV 文字默认保持左边缘和基线，过长时自动缩小。加上 `--fit 左,上,右,下` 可重新居中适配，也可以单独调整范围。满 64 层后仍可修改已有文字。
+用 `text set --layer-id 图层ID --text V53` 修改编号。保持字体和字重时，未旋转的单行 UV 文字默认保持左边缘和基线，过长时自动缩小。加上 `--fit 左,上,右,下` 可重新居中适配，也可以单独调整范围。达到图层上限后仍可修改已有文字。
 
 再打开一份未绘制的 M-01，将其工程 ID 填入 `BASE_ID`。把下面的内容保存为 `regions.json`，按上面的单条带和 A12 示例检查。
 
@@ -110,7 +110,7 @@
 
 {{mixedDraw}}
 
-混合绘制只支持主材质槽。每项可独立编辑，整批一次撤销。参数无效时不提交。验收在提交后执行，未通过时保留草稿并返回退出码 6，请先检查再决定是否撤销。`--size both` 从同一图像检查 2K 和 4K。`--brief` 只展开失败项，带验收的绘制返回新增层数，所有图层 ID 见 `--json`。
+0.2.5 的混合绘制只支持主材质槽。每项可独立编辑，整批一次撤销。参数无效时不提交。验收在提交后执行，未通过时保留草稿并返回退出码 6，请先检查再决定是否撤销。`--size both` 从同一图像检查 2K 和 4K。`--brief` 只展开失败项，带验收的绘制返回新增层数，所有图层 ID 见 `--json`。
 
 用 `material layers --fields id,content,color,editable` 查询文字和填充颜色能否修改。用 `text set --layer-id 图层ID --regions regions.json --region panel --fit 0.1,0.1,0.9,0.6 --tracking -4` 调整局部位置和字距。字距范围为 -64 到 256。
 
@@ -120,7 +120,7 @@
 
 {{agentGuide}}
 
-先用方向图核对正反面。把整套图层按从底到顶的顺序写入同一个文件。试绘适用于已登记 GLB 工程的主材质槽。
+先用方向图核对正反面。把整套图层按从底到顶的顺序写入同一个文件。0.2.5 的试绘适用于已登记 GLB 工程的主材质槽。
 
 {{trialDraw}}
 
@@ -233,3 +233,28 @@ PNG 是合成结果。`arachne project save --project PROJECT_ID --output canvas
 {{uiStatus}}
 
 `waiting` 表示链接尚未打开，`connected` 表示已连接，`busy` 表示执行中，`cancelling` 表示等待取消，`disconnected` 表示已断开。
+
+{{development}}
+
+## 从命令行调用插件
+
+启动本机工作台，打开工程。用 `arachne plugin list --json` 查看插件，`arachne plugin inspect tint --json` 查看批量调色的参数和权限。
+
+1. 用 `arachne plugin install tint.arcplugin` 暂存本地包，在「设置 → 插件与工具」确认。需要本机程序的插件可访问当前账户下的文件和网络，只信任核实过的版本。
+2. 用 `arachne plugin run tint.layers --project ID --json` 查询图层。把实际槽名和图层 ID 写进 `args.json`，例如 `{"slot":"Porcelain","layers":["图层ID"],"color":"#3274b6"}`。
+3. 用 `arachne plugin run tint.apply --project ID --from args.json --preview --json` 核对变化。将 `--preview` 换成 `--if-revision N`，其中 N 是预览返回的修订号。整批修改可一次撤销。
+
+[下载示例源码及查看打包步骤](https://github.com/AvroraCL/arachne/blob/main/docs/extensions.zh-CN.md)
+
+## 多材质槽绘制与返工
+
+开发版支持在已登记的 GLB 副材质槽上试绘、添加贴花和修改文字。下例中的 `Latch` 换成实际槽名，每条命令前加 `arachne --project PROJECT_ID`。
+
+- 用 `draw --slot Latch --from layers.json --preview draft.png` 查看效果。满意后把 `--preview draft.png` 换成 `--confirm TOKEN`，图形和文字可一起撤销。
+- 用 `asset import --slot Latch --file logo.png --placement-json place.json` 添加贴花。位置文件可写成 `{"x":0.5,"y":0.3}`。
+- 用 `material layers --slot Latch --brief` 查图层 ID。用 `text set --slot Latch --layer-id ID --text B14` 修改文字。
+- 用 `material layer --slot Latch --layer-id ID --x 0.4 --scale 0.25 --rotation 15` 原位调整 UV 贴花。把变换参数换成 `--hide`、`--show` 或 `--delete` 可隐藏、显示或删除图层。删除组会同时删除子层。
+- 旧工程若缺图，先备份，再对副槽的源材质贴图层执行 `material layer --slot Latch --layer-id ID --restore-maps`。命令从原始 GLB 补回缺失的法线、环境遮蔽和自发光贴图，跳过已配置的通道，可撤销。
+- 用 `material preview --all-slots --channel all --size original --output maps` 导出已建纹理集。每槽按首个带贴图的填充层取尺寸，优先用底色，最长边 4096。找不到尺寸时按 512×512 导出，回执标记 `sizeFallback`。也可指定 `1024`、`2048` 或 `2048x1024`。
+
+开发版每个材质槽最多 128 层。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。

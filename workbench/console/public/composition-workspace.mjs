@@ -1,3 +1,4 @@
+import {activeExtension} from './extension-center.mjs';
 // Bridge between project revisions and disposable workspace areas.
 // Keep the renderer, audio and editing state out of the layout tree.
 export function compositionWorkspace({areas,write,report}){
@@ -39,6 +40,7 @@ export function compositionWorkspace({areas,write,report}){
     }finally{writing=false;}
   }
   async function sync(doc,preloaded){
+    if(!activeExtension('video'))doc=null;
     const changed=doc!==currentDoc;
     currentDoc=doc;
     if(!doc?.composition||doc.id!==id)editingScene=false;

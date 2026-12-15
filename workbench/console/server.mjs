@@ -71,6 +71,23 @@ const personalLibrary=createPersonalLibrary({root:path.join(DATA,'personal-libra
 const portArg=process.argv.indexOf('--port');const PORT=portArg<0?8766:Number(process.argv[portArg+1]);
 if(!Number.isInteger(PORT)||PORT<1024||PORT>65535)throw Error('端口无效');
 const local=`http://127.0.0.1:${PORT}`;setBaseUrl(local);
+let agentService;
+const agent={
+  status(id){return {running:!!agentService,task:agentService?.tasks(id).at(-1)?.status??null};},
+  stop(){agentService?.shutdown();agentService=null;},
+  async handle(req,res,url,id,sub){
+    if(extensions.enabled('agent')){
+      const {createAgentService}=await import('./agent-service.mjs');
+      if(extensions.enabled('agent')){
+        agentService??=createAgentService({dataDir:DATA,baseUrl:local,buildId:process.env.ARACHNE_BUILD_ID??null,
+          pluginTools:plugins.editorTools()});
+        if(id)return agentService.handleProject(req,res,id,sub,url,body,send);
+        return agentService.handleGlobal(req,res,url,body,send);
+      }
+    }
+    send(res,403,{error:'请在设置的插件与工具中启用智能体'});
+  }
+};
 // Optional local startup document. Hold only the explicitly selected file
 // open, and never accept a filesystem path from the web client.
 const compositionArg=process.argv.indexOf('--composition');
@@ -228,6 +245,12 @@ async function verifyExportPreview(res,doc,previewId){
   }finally{res.off('close',disconnect);}
 }
 const updates=await installedUpdates(DATA);
+const {extensionService}=await import('./extension-service.mjs');
+const extensions=await extensionService({agent,root:ROOT,data:DATA,origin:local,read,body,send,
+  trusted:id=>plugins.trusted(id),onChange:(action,id)=>plugins.refresh(action,id),
+  onExecution:(result,plugin,name)=>publishPluginEvent('plugin',{project:result.project,revision:result.revision,
+    plugin,name,job_id:result.execution,command:result.command,status:'succeeded'},result.project),
+  notify:(req,id,input,result,primary)=>notifyCli(req,id,'commands',input,result,primary)});
 // A read-only export may emit several events at the same revision. Neither
 // advance the document's Last-Event-ID nor displace the last committed edit.
 function publishPluginEvent(type,payload,project){
@@ -238,7 +261,7 @@ function publishPluginEvent(type,payload,project){
 }
 await activatePackagedProfile({data:DATA,port:PORT});
 const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevision,
-  origin:local,read,projects:list,
+  origin:local,read,projects:list,extensions,
   async applyModel({project,revision,bytes,guard}){
     const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-plugin-model-'));
     try{
@@ -264,6 +287,8 @@ const server=http.createServer(async(req,res)=>{
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){send(res,403,{error:'仅限本地访问'});return;}
     if(req.headers.origin&&![local,`http://localhost:${PORT}`].includes(req.headers.origin)){send(res,403,{error:'拒绝跨来源访问'});return;}
     const url=new URL(req.url,local);
+    if(url.pathname.startsWith('/api/agent/')){await agent.handle(req,res,url);return;}
+    if(url.pathname==='/api/extensions'){await extensions.handle(req,res);return;}
     if(plugins.matches(url))return await plugins.route(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/startup-composition'){
       if(!startupComposition||req.headers['x-arachne-composition']!=='1'){
@@ -393,6 +418,11 @@ const server=http.createServer(async(req,res)=>{
       }
       const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
       if(!/^[\w.-]+$/.test(name)){send(res,404,{error:'页面不存在'});return;}
+      const pluginAsset=await extensions.moduleFile(name);
+      if(pluginAsset){
+        res.writeHead(200,{'Content-Type':mime(name),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+        res.end(pluginAsset);return;
+      }
       file(res,path.join(ROOT,'public',name));return;
     }
     if(parts[1]==='color-profiles'&&req.method==='GET'){
@@ -463,7 +493,9 @@ const server=http.createServer(async(req,res)=>{
       else send(res,405,{error:'方法不支持'});return;
     }
     const id=parts[2],action=parts[3],operation=parts[4];
+    if(action==='agent'){await agent.handle(req,res,url,id,parts.slice(4));return;}
     if(action==='composition'){
+      if(req.method!=='GET'&&!extensions.enabled('video'))throw Error('请先启用视频剪辑插件，原有合成仍会保留');
       const {compositionFile,saveComposition}=await import('./composition-storage.mjs');
       if(req.method==='GET'&&parts.length===5){
         file(res,compositionFile(id,operation));return;
@@ -484,6 +516,10 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&action==='part-edit'&&parts.length===4){
       const request=await body(req);
       const doc=read(id);
+      if(request.ifRevision!==undefined&&request.ifRevision!==doc.revision){
+        send(res,409,{error:'工程修订已变化'});return;
+      }
+      delete request.ifRevision;
       send(res,200,await editRegisteredParts(doc,request,result=>
         notifyCli(req,id,'part',{...request,revision:doc.revision},result)));return;
     }
@@ -889,8 +925,10 @@ let stopping=false;
 async function shutdown(code=0){
   if(stopping)return;
   stopping=true;clearInterval(updateTimer);updates.stop?.();
+  extensions.stop();
   await plugins.stop().catch(error=>console.error('插件任务关闭失败',error.message));
   await startupComposition?.input.close().catch(()=>{});
+  agent.stop();
   server.close();meshMapQueue.close();meshMapShutdown.abort();
   stopLivePaint();stopViewport();stopModelGeometry();stopMeshWorker();
   try{flushAllProjects();}

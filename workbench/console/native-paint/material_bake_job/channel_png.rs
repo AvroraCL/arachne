@@ -80,6 +80,83 @@ pub fn preview_region_png(
     Ok(png)
 }
 
+/// Keep UV coverage when changing aspect. A crop is expressed in output pixels.
+pub fn preview_sized_png(
+    side: u32,
+    packed: &[u8],
+    channel: &str,
+    size: [u32; 2],
+    crop: [u32; 4],
+) -> Result<Vec<u8>> {
+    if size == [side, side] {
+        return preview_region_png(side, packed, channel, crop);
+    }
+    let [left, top, right, bottom] = crop;
+    if !size.iter().all(|&n| (1..=side).contains(&n))
+        || left >= right
+        || top >= bottom
+        || right > size[0]
+        || bottom > size[1]
+    {
+        return Err("预览尺寸或区域无效".into());
+    }
+    let n = side as usize;
+    let (pixels, tail) = packed.as_chunks::<LIVE_STRIDE>();
+    if !PREVIEW_SIDES.contains(&n) || !tail.is_empty() || pixels.len() != n * n {
+        return Err("预览像素不完整".into());
+    }
+    let map = ChannelPng::new(channel).ok_or("未知预览通道")?;
+    let offset = map.source.live_start;
+    let target = size.map(|v| v as usize);
+    // Reuse the material raster filter (premultiplied alpha for RGBA).
+    // Only one channel is unpacked at a time.
+    let data = match map.format {
+        ColorType::Rgba => {
+            let alpha = map.alpha.ok_or("预览通道无效")?;
+            let src = pixels
+                .iter()
+                .map(|p| [p[offset], p[offset + 1], p[offset + 2], p[alpha]])
+                .collect();
+            crate::bicubic_resize::bilinear_thumbnail(src, [n; 2], target).into_flattened()
+        }
+        ColorType::Rgb => {
+            let src = pixels
+                .iter()
+                .map(|p| [p[offset], p[offset + 1], p[offset + 2]])
+                .collect();
+            let mut result = crate::bicubic_resize::bilinear_thumbnail(src, [n; 2], target);
+            if channel == "normal" {
+                for p in &mut result {
+                    let [x, y, z] = p.map(|c| f32::from(c) * 2. - 255.);
+                    let len = (x * x + y * y + z * z).sqrt();
+                    *p = if len < 2. {
+                        [128, 128, 255]
+                    } else {
+                        [x, y, z].map(|v| ((v / len + 1.) * 127.5).round() as u8)
+                    };
+                }
+            }
+            result.into_flattened()
+        }
+        _ => {
+            let src = pixels.iter().map(|p| [p[offset]]).collect();
+            crate::bicubic_resize::bilinear_thumbnail(src, [n; 2], target).into_flattened()
+        }
+    };
+    let stride = map.format.samples();
+    let mut png = Vec::new();
+    encode_scanlines(map.info(right - left, bottom - top), &mut png, |stream| {
+        for y in top..bottom {
+            let start = y as usize * target[0];
+            stream.write_all(
+                &data[(start + left as usize) * stride..(start + right as usize) * stride],
+            )?;
+        }
+        Ok(())
+    })?;
+    Ok(png)
+}
+
 #[test]
 fn preview_channels_skip_status_and_preserve_color_space_and_alpha() {
     use png::ColorType::{Grayscale, Rgb, Rgba};

@@ -16,7 +16,29 @@ async function cmd(bundle,name,lines){
   await fs.writeFile(path.join(bundle,name),['@echo off','setlocal DisableDelayedExpansion',...lines,''].join('\r\n'),{flag:'wx'});
 }
 
+// The desktop CLI and paint processes live in separate directories. Ship
+// their app-local runtime from the build's x64 redistributable, never System32.
+export async function stageMsvc({bundle,workspace,checkWindowsBinary},source=requireAbsolute('ARACHNE_PACKAGE_MSVC')){
+  const consoleRoot=path.join(workspace,'workbench/console'),denoiser=path.join(consoleRoot,'oidn/bin');
+  const hasDenoiser=await fs.stat(path.join(denoiser,'OpenImageDenoise.dll')).then(s=>s.isFile(),err=>{
+    if(err.code==='ENOENT')return false;
+    throw err;
+  });
+  const crt='vcruntime140.dll';
+  for(const name of hasDenoiser?[crt,'vcruntime140_1.dll','msvcp140.dll']:[crt]){
+    const file=path.join(source,name);
+    if(!(await fs.lstat(file)).isFile())throw Error('Expected a regular redistributable file: '+name);
+    await checkWindowsBinary(file);
+    if(name===crt){
+      await copy(file,path.join(bundle,'bin',name));
+      await copy(file,path.join(consoleRoot,name));
+    }
+    if(hasDenoiser)await copy(file,path.join(denoiser,name));
+  }
+}
+
 export async function stageProfile({bundle,resources,workspace,checkWindowsBinary}){
+  await stageMsvc({bundle,workspace,checkWindowsBinary});
   const runtime=path.join(resources,'runtime'),examples=path.join(workspace,'examples');
   const python=requireAbsolute('ARACHNE_PACKAGE_PYTHON'),camo=requireAbsolute('ARACHNE_PACKAGE_CAMO_CLI');
   await checkWindowsBinary(path.join(python,'python.exe'));
@@ -32,7 +54,7 @@ export async function stageProfile({bundle,resources,workspace,checkWindowsBinar
     await copy(path.join(source,file),path.join(examples,'agent',file));
   const translator=path.resolve(source,'../camo-translator');
   for(const file of ['bridge.py','agent_bridge.py','panel.py','fbx_to_glb.py','camo_mcp.py',
-    'plugin/agent.mjs','plugin/main.mjs','plugin/plugin.json','plugin/register.mjs','plugin/service.mjs'])
+    'plugin/agent.mjs','plugin/aep.mjs','plugin/aep.json','plugin/main.mjs','plugin/plugin.json','plugin/register.mjs','plugin/service.mjs'])
     await copy(path.join(translator,file),path.join(examples,'camo-translator',file));
   await cmd(bundle,'Arachne-Camo.cmd',['set "ARACHNE_PLUGIN_PROFILE=1"','start "" "%~dp0Arachne.exe"']);
   await cmd(bundle,'Arachne-MCP.cmd',[

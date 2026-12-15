@@ -46,6 +46,9 @@ async function launch(){
     console.error('Desktop layout request failed:',response.request().method(),response.status(),message);
   });
   await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html/, {timeout:30000});
+  const setup=page.locator('dialog.extension-dialog').getByRole('button',{name:/进入工作台|Continue/});
+  await setup.or(page.locator('#welcome-dialog[open]')).first().waitFor({timeout:30000});
+  if(await setup.isVisible())await setup.click();
   try{await page.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:30000});}
   catch(error){
     const diagnostic=await page.evaluate(()=>({

@@ -25,6 +25,12 @@ export function paintToolsExecutable(){
   return file;
 }
 
+// 内置智能体的 CLI 回执工具使用与原生工具同目录的 `arachne` 可执行文件。
+export function arachneCliPath(){
+  if(process.env.ARACHNE_CLI)return path.resolve(process.env.ARACHNE_CLI);
+  return path.join(path.dirname(paintToolsPath()),process.platform==='win32'?'arachne.exe':'arachne');
+}
+
 export function checkWorkbenchRuntime(){
   const tool=paintToolsExecutable();
   const library=process.env.ARACHNE_PAINT_KERNEL

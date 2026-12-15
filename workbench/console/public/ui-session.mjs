@@ -1,7 +1,8 @@
 import {recordActivity,studio} from './studio-runtime.mjs';
 import {setGesturePlayback} from './ui-gesture.mjs';
 import {playFlow,validateFlow} from './ui-flow.mjs';
-import {controls,recordFlow} from './ui-controls.mjs';
+import {recordFlow} from './ui-controls.mjs';
+import {claimUIFlow,createUIFlowHost} from './ui-runner.mjs';
 
 // No local recorder UI. The dedicated agent tab owns a single control session.
 export function connectFlow(context,ticket){
@@ -11,7 +12,7 @@ export function connectFlow(context,ticket){
   status.className='agent-status';status.setAttribute('role','status');
   document.querySelector('.workbench-status').prepend(status);
   const driver=window.arachneTestInput;
-  const host=controls(context,driver);
+  const host=createUIFlowHost(context,driver);
   const id=host.snapshot().project,path='/api/projects/'+id+'/ui/';
   const channel=new EventSource(path+'connect?ticket='+encodeURIComponent(ticket));
   let record,controller,recovery,currentKey,token,closed=false;
@@ -65,6 +66,7 @@ export function connectFlow(context,ticket){
     if(document.hidden||document.querySelector('dialog[open]'))throw Error('请将工作台切至前台并关闭对话框');
     if(!(req.speed>=.1&&req.speed<=8))throw Error('无效的回放速度');
     const script=validateFlow(req.script);recovery=null;
+    const releaseFlow=claimUIFlow('cli-ui');
     controller=new AbortController();setGesturePlayback(true);sync();
     const {signal}=controller;
     window.addEventListener('keydown',cancel,{capture:true,signal});
@@ -81,7 +83,7 @@ export function connectFlow(context,ticket){
       if(result.canResume)recovery={req,start:result.step-1,...result.final};
       return result;
     }finally{
-      setGesturePlayback(false);show?.dispose();controller.abort();controller=null;sync();
+      setGesturePlayback(false);show?.dispose();controller.abort();controller=null;releaseFlow();sync();
     }
   }
   async function request(req){

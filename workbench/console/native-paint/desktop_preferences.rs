@@ -13,7 +13,7 @@ const WORKSPACES: [(&str, &str); 4] = [
     ("drawing", "绘制"),
     ("animation", "动画"),
 ];
-const EDITORS: [(&str, &str); 18] = [
+const EDITORS: [(&str, &str); 19] = [
     ("composite", "合成预览"),
     ("sequence", "视频序列"),
     ("timeline", "时间轴"),
@@ -32,6 +32,7 @@ const EDITORS: [(&str, &str); 18] = [
     ("library", "资源库"),
     ("renderSettings", "属性编辑器"),
     ("console", "AI 控制台"),
+    ("agent", "智能体"),
 ];
 
 type Result<T> = std::result::Result<T, String>;

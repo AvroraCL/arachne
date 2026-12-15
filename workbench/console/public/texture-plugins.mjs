@@ -59,6 +59,7 @@ function textureRunner(host){
     try{
       await host.flush();
       if(signal.aborted||project!==host.read()?.id||slot!==host.slot())return;
+      if(plugin.kind==='aep')return (await import('./extension-center.mjs')).openAep(plugin,signal);
       const context=textureContext({...host,slot,signal,api:plugin.api});
       if(plugin.builtin){
         const module=await import(entryUrl(plugin));

@@ -28,6 +28,7 @@ import {createModelProportional} from './model-proportional.mjs';
 import {createModelSnapping} from './model-snapping.mjs';
 import {createObjectActions} from './model-object-actions.mjs';
 import {createMeshSmoothingDialog} from './mesh-smoothing-dialog.mjs';
+import {mountAgentExtension} from './extension-center.mjs';
 import {modelTemplates} from './model-templates.mjs';
 import {createWeldPanel} from './mesh-weld-panel.mjs';
 import {createMeshOperationDialog,meshLabels} from './mesh-operation-dialog.mjs';
@@ -2278,6 +2279,7 @@ export function registerAreaEditors(registry,bridge){
     drawing:(host,tools,root,project)=>createImagePanel('properties',{...ctx,host,tools,root,project,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor})
   }));
   registry.register('console',ctx=>createConsoleEditor(ctx));
+  registry.register('agent',ctx=>mountAgentExtension(ctx,bridge));
 }
 
 // UV editors paint synchronously into their own canvases. Share only a small

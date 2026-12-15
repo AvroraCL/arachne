@@ -1,5 +1,6 @@
 //! JSON only. The workbench owns execution; short offline calls take the
 //! same profile lock and use the same JS catalog and persistence code.
+use super::plugin::{self as aep, Plugin as Aep};
 use super::{access, local_workbench::Workbench, location, registered_scene, Access};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use clap::{Args, Subcommand};
@@ -17,9 +18,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Args)]
 pub struct Change {
     id: String,
-    /// 来自 list 或 describe 的完整 SHA-256
+    /// ZIP 与 Blender 需要 list 或 describe 返回的完整 SHA-256
     #[arg(long)]
-    if_hash: String,
+    if_hash: Option<String>,
 }
 
 #[derive(Args)]
@@ -65,6 +66,14 @@ pub enum Plugin {
     Capabilities,
     /// 读取 --project 对应的工程修订号与材质槽
     Context,
+    /// 查看原版 AEP 清单
+    Inspect { id: String },
+    /// 暂存 AEP 更新，在工作台确认
+    Update { id: String },
+    /// 回到 AEP 的上一已批准版本
+    Rollback { id: String },
+    /// 在工作台请求卸载 AEP
+    Remove { id: String },
     /// 只读入口源码，分页单位为 UTF-8 字节
     Source {
         id: String,
@@ -85,12 +94,12 @@ pub enum Plugin {
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=86400))]
         timeout: u64,
     },
-    /// 从 ZIP 安装，或登记 Blender 插件。初始停用
+    /// 安装 ZIP、登记 Blender 模块或暂存 AEP 包和地址
     Install {
         /// 本次由用户亲自安装。默认以 Agent 渠道登记
         #[arg(long)]
         manual: bool,
-        #[arg(required_unless_present = "blender", conflicts_with_all = ["blender","if_hash"])]
+        #[arg(value_name="SOURCE",required_unless_present = "blender", conflicts_with_all = ["blender","if_hash"])]
         zip: Option<PathBuf>,
         #[arg(long, requires = "if_hash")]
         blender: Option<String>,
@@ -114,13 +123,22 @@ pub enum Plugin {
         #[arg(long)]
         expected: Option<PathBuf>,
     },
-    /// 提交计划。相同键与输入只执行一次
+    /// 提交计划，或调用原生 AEP 命令 ID.COMMAND
     Run {
-        #[arg(long)]
-        plan: String,
-        #[arg(long)]
-        key: String,
-        #[arg(long)]
+        #[arg(required_unless_present="plan", conflicts_with_all=["plan","key","wait","timeout"])]
+        command: Option<String>,
+        #[arg(long, requires = "command")]
+        from: Option<PathBuf>,
+        #[arg(long, requires = "command")]
+        preview: bool,
+        #[arg(long, requires = "command")]
+        if_revision: Option<u64>,
+        #[arg(long, required_unless_present = "command", requires = "key",
+            conflicts_with_all = ["from", "preview", "if_revision"])]
+        plan: Option<String>,
+        #[arg(long, requires = "plan")]
+        key: Option<String>,
+        #[arg(long, requires = "plan")]
         wait: bool,
         /// 秒数，超时不会取消后台任务
         #[arg(long, default_value_t = 1800, value_parser = clap::value_parser!(u64).range(1..=86400))]
@@ -226,7 +244,53 @@ fn request(dir: &Path, mut body: Value) -> Result<Value> {
     }
 }
 
+// Keep AEP approvals, revision checks and rollback in its original endpoint.
+// A structured plan cannot supply direct AEP switches or execute arbitrary code.
+fn aep_id(id: &str) -> String {
+    id.strip_prefix("aep.").unwrap_or(id).to_owned()
+}
+fn aep_action(op: &Plugin) -> Option<Aep> {
+    match op {
+        Plugin::Inspect { id } => Some(Aep::Inspect { id: aep_id(id) }),
+        Plugin::Update { id } => Some(Aep::Update { id: aep_id(id) }),
+        Plugin::Rollback { id } => Some(Aep::Rollback { id: aep_id(id) }),
+        Plugin::Remove { id } => Some(Aep::Remove { id: aep_id(id) }),
+        Plugin::Enable(c) if c.if_hash.is_none() => Some(Aep::Enable { id: aep_id(&c.id) }),
+        Plugin::Disable(c) if c.if_hash.is_none() => Some(Aep::Disable { id: aep_id(&c.id) }),
+        Plugin::Install {
+            zip: Some(path),
+            manual,
+            ..
+        } => {
+            let source = path.to_str()?;
+            (source.starts_with("https://")
+                || source.starts_with("github:")
+                || source.to_ascii_lowercase().ends_with(".arcplugin"))
+            .then(|| Aep::Install {
+                source: source.to_owned(),
+                manual: *manual,
+            })
+        }
+        Plugin::Run {
+            command: Some(command),
+            from,
+            preview,
+            if_revision,
+            ..
+        } => Some(Aep::Run {
+            command: command.clone(),
+            from: from.clone(),
+            preview: *preview,
+            if_revision: *if_revision,
+        }),
+        _ => None,
+    }
+}
+
 pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) -> Result<Value> {
+    if let Some(action) = aep_action(&op) {
+        return aep::run(project, configured, action);
+    }
     let (dir, project) = profile(project, configured)?;
     let mut wait = None;
     let payload = match op {
@@ -294,7 +358,16 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
         }
         Plugin::Enable(c) => json!({"action":"enable","id":c.id,"hash":c.if_hash}),
         Plugin::Disable(c) => json!({"action":"disable","id":c.id,"hash":c.if_hash}),
-        Plugin::Uninstall(c) => json!({"action":"uninstall","id":c.id,"hash":c.if_hash}),
+        Plugin::Uninstall(c) => {
+            let hash = c
+                .if_hash
+                .ok_or_else(|| super::Error::new("usage", "卸载需要 --if-hash"))?;
+            json!({"action":"uninstall","id":c.id,"hash":hash})
+        }
+        Plugin::Inspect { .. }
+        | Plugin::Update { .. }
+        | Plugin::Rollback { .. }
+        | Plugin::Remove { .. } => unreachable!(),
         Plugin::Plan {
             command,
             input,
@@ -325,6 +398,7 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
             key,
             wait: poll,
             timeout,
+            ..
         } => {
             if poll {
                 wait = Some(timeout);

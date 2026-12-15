@@ -14,7 +14,7 @@ export async function activatePackagedProfile({data,port}){
 
 export function bundledPlugins(sources=modules){
   const entries=[],unavailable=new Set();
-  for(const {id,base,load,files=[],agent} of sources){
+  for(const {id,base,load,files=[],agent,direct} of sources){
     try{
       function snapshot(){
         const meta=manifest(JSON.parse(readFileSync(new URL('plugin.json',base),'utf8')));
@@ -28,7 +28,8 @@ export function bundledPlugins(sources=modules){
         try{if(snapshot().hash===initial.hash)return;}catch{}
         throw Object.assign(Error('插件文件已变化，请重新启动工作台'),{code:'plugin_changed',status:409});
       }
-      entries.push({...initial,agent,assertCurrent,
+      if(direct&&direct.manifest?.id!==id)throw Error('可信命令标识与模块不符');
+      entries.push({...initial,agent,direct,assertCurrent,
         handle:load?async input=>(await load()).handle(input):undefined});
     }catch{unavailable.add(id);}
   }

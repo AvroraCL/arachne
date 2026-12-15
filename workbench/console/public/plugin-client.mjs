@@ -5,6 +5,9 @@ let catalog,bus,sequence=0;
 globalThis.addEventListener?.('arachne-plugin-catalog',()=>{
   if(subscribers.size)refresh().catch(()=>{});
 });
+globalThis.addEventListener?.('arachne-extensions',()=>{
+  if(subscribers.size)refresh().catch(()=>{});
+});
 function publish(next){
   catalog=next;
   for(const update of subscribers)update(catalog);

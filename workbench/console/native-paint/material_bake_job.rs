@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 mod channel_png;
-pub use channel_png::{preview_channel_png, preview_region_png};
+pub use channel_png::{preview_channel_png, preview_region_png, preview_sized_png};
 mod color_filters;
 mod direct_coverage;
 mod texture_export;
