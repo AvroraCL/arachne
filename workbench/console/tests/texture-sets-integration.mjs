@@ -112,6 +112,13 @@ async function verifyHiddenRender(doc){
   assert.deepEqual(result.textureSampling.sources,[[32,32]]);
   assert.deepEqual([result.png.readUInt32BE(16),result.png.readUInt32BE(20)],[128,128]);
   console.log('PASS hidden parent skips both baked maps and projected marks without changing the camera');
+  // A visible texture must identify the failing slot and channel, including
+  // the distinction between a missing file and a successful but invalid PNG.
+  const missing={...files,'/input/visible.png':path.join(data,'missing.png')};
+  await assert.rejects(renderPathTrace(config,missing,{onSample(){}}),/Shell.*底色.*文件未找到.*404/);
+  const broken={...files,'/input/visible.png':doc.source.reviewSource};
+  await assert.rejects(renderPathTrace(config,broken,{onSample(){}}),/Shell.*底色.*解码/);
+  console.log('PASS renderer distinguishes missing and corrupt textures');
 }
 async function verifyHiddenBake(doc,route){
   const paint=route+'/paint';

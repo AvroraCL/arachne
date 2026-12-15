@@ -6,6 +6,7 @@ import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {openRenderInputs} from './path-trace-inputs.mjs';
+import {textureLabel} from './public/paint-channels.mjs';
 export {pathTraceOptions} from './render-options.mjs';
 
 const run=promisify(execFile);
@@ -17,6 +18,20 @@ const importMap={imports:{
   'three-gpu-pathtracer':'/vendor/three-gpu-pathtracer/build/index.module.js',
   'three-mesh-bvh':'/vendor/three-mesh-bvh/build/index.module.js'
 }};
+
+function imageFailure(input,route,reason){
+  let label='渲染贴图';
+  for(const [name,maps] of [[input.material,input.maps],...Object.entries(input.textureSets??{})]){
+    const channel=Object.keys(maps??{}).find(key=>maps[key]===route);
+    if(channel){label='材质「'+name+'」的'+textureLabel(channel)+'贴图';break;}
+  }
+  for(const [name,source] of Object.entries(input.sourceMaterials??{})){
+    if(source.mark&&route==='/input/mark-'+source.mark.coverage+'.png'){
+      label='材质「'+name+'」的标记蒙版';break;
+    }
+  }
+  return Error(label+'加载失败：'+reason+'（'+path.posix.basename(route)+'）');
+}
 
 export async function renderPathTrace(input,files,options){
   try{return await renderAttempt(input,files,options);}
@@ -48,6 +63,21 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
     signal?.throwIfAborted();
     const {origin,headers:inputHeaders}=inputs;
     const page=await browser.newPage({serviceWorkers:'block'});
+    // Three.js rejects failed image loads with a DOM Event. Keep network
+    // details by URL so a cancelled sibling cannot mask the failing texture.
+    const failures=new Map();
+    page.on('response',response=>{
+      if(response.status()<400)return;
+      const status=response.status(),url=new URL(response.url());
+      if(url.origin!==origin||!url.pathname.startsWith('/input/'))return;
+      const detail=status===404?'文件未找到':status===500?'无法读取文件':'请求失败';
+      failures.set(url.pathname,detail+' HTTP '+status);
+    });
+    page.on('requestfailed',request=>{
+      const url=new URL(request.url());
+      if(url.origin!==origin||!url.pathname.startsWith('/input/')||failures.has(url.pathname))return;
+      failures.set(url.pathname,'传输失败 '+(request.failure()?.errorText??''));
+    });
     const fault=Promise.withResolvers();
     page.on('console',message=>{
       if(message.type()==='error'&&message.text().includes('Shader Error'))
@@ -90,8 +120,21 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
     const exrDownload=exr?waitForDownload('render.exr'):null;
     const render=page.evaluate(async config=>{
       const {renderImage}=await import('/path-trace-image.mjs');
-      return renderImage(config);
-    },input);
+      try{return await renderImage(config);}
+      catch(error){
+        if(!(error instanceof Event&&error.target instanceof HTMLImageElement))throw error;
+        const url=new URL(error.target.currentSrc||error.target.src);
+        if(url.origin!==location.origin||!url.pathname.startsWith('/input/'))throw Error('渲染图像解码失败');
+        return {failedImage:url.pathname};
+      }
+    },input).then(result=>{
+      if(result.failedImage){
+        const route=result.failedImage;
+        const reason=Object.hasOwn(files,route)?failures.get(route)??'无法解码图像，请检查贴图文件':'贴图未登记';
+        throw imageFailure(input,route,reason);
+      }
+      return result;
+    });
     const [result,png,linear]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload])]);
     signal?.throwIfAborted();
     const scratch=pngFile?null:await fs.mkdtemp(path.join(os.tmpdir(),'arachne-render-png-'));
