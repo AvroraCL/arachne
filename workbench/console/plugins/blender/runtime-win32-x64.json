@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "platform": "win32-x64",
+  "version": "3.2.1",
+  "url": "https://download.blender.org/release/Blender3.2/blender-3.2.1-windows-x64.zip",
+  "bytes": 260871858,
+  "sha256": "7ac0c02671677a1e4027ff38f99f2dbd78a9ec8b59558333f986033ff35472b8",
+  "directory": "blender-3.2.1-windows-x64",
+  "entry": "blender.exe"
+}
