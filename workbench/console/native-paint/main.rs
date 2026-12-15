@@ -62,6 +62,8 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [command] if command == "model-surface" => mesh_surface::run(),
         [command] if command == "aep" => aep::run(),
+        [command, input, output, width, height] if command == "aep-frame" =>
+            aep::frame::publish(Path::new(input), Path::new(output), width, height),
         [command, input, output] if command == "edit-project-parts" =>
             arachne_paint::part_edit::run(Path::new(input), Path::new(output), io::stdin().lock(), io::stdout().lock()),
         [command] if command == "release-workbench" => release_supervisor::run(),

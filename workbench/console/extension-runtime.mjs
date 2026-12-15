@@ -25,7 +25,7 @@ function inventory(doc,permissions){
   });
 }
 
-async function rpc(entry,pkg,method,params,signal,prepare){
+async function rpc(entry,pkg,method,params,signal,prepare,collect){
   ensure(entry.trusted&&pkg.manifest.permissions.includes('process'),'请在工作台单独信任本机程序');
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-extension-'));
   try{
@@ -64,8 +64,34 @@ async function rpc(entry,pkg,method,params,signal,prepare){
     ensure(reply?.jsonrpc==='2.0'&&reply.id===id,'插件回执与任务不匹配');
     if(reply.error)throw Error(String(reply.error.message).slice(0,400));
     ensure(reply.result&&typeof reply.result==='object'&&!Array.isArray(reply.result),'插件缺少执行结果');
-    return reply.result;
+    return collect?await collect(dir,reply.result):reply.result;
   }finally{await fs.rm(dir,{recursive:true,force:true,maxRetries:3});}
+}
+
+// Only a fresh, approved command can supply a runner. Job files carry no authority.
+function externalRenderer(manager,entry,command,policy){
+  const {id,version}=entry.manifest;
+  function check(){
+    const active=manager.get(id)?.active;
+    ensure(manager.enabled(id)&&active?.trusted&&active.digest===entry.digest&&active.signer===entry.signer,
+      '请重新启用并信任当前版本的渲染插件');
+  }
+  check();
+  return {id,version,async run({scene,params,signal,accept}){
+    check();
+    const pkg=await manager.bytes(entry);
+    await nativePolicy({...policy,manifest:pkg.manifest},signal);
+    check();
+    return rpc(entry,pkg,command,{...params,scene:'scene.glb',output:'frame.png'},signal,async dir=>{
+      await fs.copyFile(scene,path.join(dir,'scene.glb'),fs.constants.COPYFILE_EXCL);
+      check();
+    },async(dir,result)=>{
+      ensure(result.rendered===true&&Object.keys(result).length===1,'渲染器未确认成图');
+      check();
+      await accept(path.join(dir,'frame.png'));
+      check();
+    });
+  }};
 }
 
 export async function executeExtension(manager,input,{read,notify,host,signal,origin}){
@@ -126,7 +152,8 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
   if(action){
     current();
     if(action.write&&!preview&&!Number.isSafeInteger(revision))throw Error('提交前请指定工程修订号 --if-revision');
-    const outcome=await executeAction(action,{doc,preview,current,signal,notify});
+    const renderer=def.kind==='render.external'?externalRenderer(manager,entry,command,policy):null;
+    const outcome=await executeAction(action,{doc,preview,current,signal,notify,renderer});
     ({result,changes}=outcome);
     data=outcome.data??data;
   }else if(edits!==undefined){

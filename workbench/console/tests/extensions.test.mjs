@@ -1,4 +1,7 @@
 import {test} from 'node:test';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
 import path from 'node:path';
@@ -275,4 +278,29 @@ test('AEP brush authors can create presets without receiving painting authority'
   for(const grants of [['brush.read','brush.write'],['paint.read','paint.write']])
     await assert.rejects(propose(grants,'brush.stroke',args));
   await assert.rejects(plan('draw',{...args,seed:-1}));
+});
+
+test('AEP external scene delivery needs explicit grants and cannot be chained from RPC',async()=>{
+  const renderer=JSON.parse(await fs.readFile(path.resolve(root,'../../examples/plugins/clay/manifest.json')));
+  const args={width:320,height:240};
+  const validate=manifest=>nativePolicy({manifest,command:'render',args});
+  assert.equal((await validate(renderer)).action.write,true);
+  for(const omit of renderer.permissions)
+    await assert.rejects(validate({...renderer,permissions:renderer.permissions.filter(p=>p!==omit)}));
+  await assert.rejects(propose(renderer.permissions.slice(1),'render.external',args));
+});
+
+test('AEP only publishes a fully decoded frame of the requested size',async()=>{
+  await using run=await createTestRun('extension-frame-');
+  const sharp=(await import('sharp')).default;
+  const src=path.join(run.path,'frame.png'),out=path.join(run.path,'render.png');
+  const png=await sharp({create:{width:160,height:128,channels:4,background:'#123456'}}).png().toBuffer();
+  const accept=width=>promisify(execFile)(paintToolsExecutable(),['aep-frame',src,out,String(width),'128']);
+  await fs.writeFile(src,png.subarray(0,-16));
+  await assert.rejects(accept(160));
+  await fs.writeFile(src,png);
+  await assert.rejects(accept(161));
+  await accept(160);
+  assert.deepEqual(await sharp(out).raw().toBuffer(),await sharp(png).raw().toBuffer());
+  await assert.rejects(accept(160));
 });

@@ -72,19 +72,19 @@ function renderInfo(doc){
 function renderJob(job){
   if(job.type!=='paint-render')throw Error('请选择本工程中的渲染任务');
   const {id,status,revision,renderUrl}=job;
-  return {id,status,revision,...status==='completed'&&{renderUrl,sha256:job.render?.sha256}};
+  return {id,status,revision,...job.extensionRenderer&&{renderer:job.extensionRenderer},...status==='completed'&&{renderUrl,sha256:job.render?.sha256}};
 }
 
-function renderAction(kind,details,{doc,preview,current}){
+function renderAction(kind,details,{doc,preview,current,renderer}){
   if(kind==='render.info')return {data:renderInfo(doc)};
   if(kind==='render.status')return {data:renderJob(getJob(doc.id,details.job))};
-  if(kind!=='render.submit')throw Error('渲染命令无效');
+  if(kind!=='render.submit'&&!(kind==='render.external'&&renderer))throw Error('渲染命令无效');
   const useProjectCamera=!!doc.paint.renderCamera;
-  const settings=resolvePaintRenderSettings(doc.paint,{settings:pathTraceOptions(details.settings),useProjectCamera});
+  const settings=resolvePaintRenderSettings(doc.paint,{settings:pathTraceOptions(renderer?{...details.settings,samples:1,device:"auto"}:details.settings),useProjectCamera});
   const changes=[{kind,settings:details.settings,useProjectCamera}];
   if(preview)return {changes};
   current();
-  const job=submit(doc.id,'paint-render',doc.revision,randomUUID(),null,null,{settings});
+  const job=submit(doc.id,'paint-render',doc.revision,randomUUID(),null,null,{settings},renderer);
   // Queuing work never advances the project revision.
   return {data:renderJob(job),changes};
 }

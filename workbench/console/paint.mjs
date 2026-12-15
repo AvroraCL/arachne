@@ -1785,7 +1785,31 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   return render;
 }
 
-export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot}){
+async function renderExternalFrame(j,doc,{folder,stage,renderExtension,runProcess,signal,...inputs}){
+  const pending=await fsp.mkdtemp(path.join(folder,'external-'));
+  const scene=path.join(pending,'scene.glb'),png=path.join(pending,'render.png');
+  try{
+    const {width,height,camera}=j.paintSettings;
+    await writePaintGlb(doc,{...inputs,out:scene,stage,j,signal});
+    stage(j,'外部渲染  '+j.extensionRenderer.id);
+    const params={project:doc.id,revision:doc.revision,width,height,camera:camera??null,
+      lighting:doc.paint.renderLighting??null,visibility:doc.paint.renderVisibility??{}};
+    await renderExtension({scene,params,signal,accept:async input=>{
+      stage(j,'核验外部渲染图像');
+      await runProcess(j,paintToolsExecutable(),['aep-frame',input,png,String(width),String(height)]);
+    }});
+    await fsp.unlink(scene);
+    const sha256=crypto.createHash('sha256').update(await fsp.readFile(png,{signal})).digest('hex');
+    const render={extension:j.extensionRenderer.id,version:j.extensionRenderer.version,resolution:[width,height],
+      fileFormat:'PNG',bitDepth:8,pngSpace:'srgb',sha256};
+    await fsp.writeFile(path.join(pending,'validation.json'),JSON.stringify(render));
+    signal.throwIfAborted();
+    await fsp.rename(pending,path.join(folder,'external-render'));
+    return render;
+  }finally{await fsp.rm(pending,{recursive:true,force:true});}
+}
+
+export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess,getJob,reusableBakeJobIds,signal,snapshot}){
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
   const url=name=>`/api/projects/${doc.id}/jobs/${j.id}/files/${name}`;
@@ -1852,7 +1876,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
   if(j.type==='paint-preview'||j.type==='paint-draft'||j.type==='paint-render'){
     if(modelFingerprint(doc))stage(j,'准备建模后的涂装表面与遮挡');
     const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=draft?[]:reusableBakeJobIds(doc.id,doc.revision);
-    const renderVisibility=doc.source.format==='glb'?doc.paint.renderVisibility??{}:undefined;
+    const renderVisibility=!renderExtension&&doc.source.format==='glb'?doc.paint.renderVisibility??{}:undefined;
     const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal,renderVisibility}):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');
@@ -1891,6 +1915,13 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,reusable
     await verifyPaint(doc,{signal});
     const extra=Object.keys(textureSetBakes).length?{textureSetBakes}:{};
     if(reusedTextureSets.length)extra.reusedTextureSets=reusedTextureSets;
+    if(model&&renderExtension){
+      const render=await renderExternalFrame(j,doc,{folder,stage,renderExtension,runProcess,signal,
+        model,bake:report,textureSetBakes,input:out,run});
+      update(j,{paintReport:report,...extra,render,renderUrl:url('external-render/render.png'),
+        validationUrl:url('external-render/validation.json')});
+      return;
+    }
     if(model){
       const render=await renderPaintFrame(j,doc,{model,report,textureSetBakes,input:out,out:path.join(folder,'path-tracing'),binding,stage,update,signal});
       update(j,{...(report?{paintReport:report}:{}),...extra,render,renderUrl:url('path-tracing/render.png'),validationUrl:url('path-tracing/validation.json'),

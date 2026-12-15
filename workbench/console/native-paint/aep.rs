@@ -1,5 +1,6 @@
 //! AEP 1 policy boundary. A program proposes changes, never raw workbench requests.
 mod actions;
+pub mod frame;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, io::Read};
@@ -205,6 +206,9 @@ fn check(input: Value) -> Result<Value> {
                 return Err("每次只能提交一类插件操作".into());
             }
             let proposal: actions::Proposal = serde_json::from_value(proposal.clone())?;
+            if proposal.kind == "render.external" {
+                return Err("请直接声明外部渲染命令".into());
+            }
             action = Some(actions::plan(&m, &proposal.kind, &proposal.args)?);
         } else if actions::spec(&c.kind).is_some() {
             action = Some(actions::plan(&m, &c.kind, &input["args"])?);

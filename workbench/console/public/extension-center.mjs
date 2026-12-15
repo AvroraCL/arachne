@@ -120,7 +120,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -248,6 +248,7 @@ export async function showExtensionCenter(){
 
 function commandSummary(def,args,result){
   const change=result.changes?.[0];
+  if(def.kind==='render.external')return args.width+' × '+args.height+' PNG  /  '+(result.data?.id?tr('渲染任务已提交','Render queued'):tr('外部渲染器','External renderer'));
   if(def.kind==='render.submit'){
     const {width,height,samples,device}=args;
     const size=width+' × '+height+' PNG';
@@ -256,6 +257,10 @@ function commandSummary(def,args,result){
       change?.useProjectCamera?tr('工程相机','Saved camera'):tr('默认视角','Default view')].join('  /  ');
   }
   if(def.kind==='render.status')return tr('渲染状态','Render status')+'  '+result.data.status;
+  if(def.kind==='mesh.get')return result.data.positions.length+tr(' 个顶点',' vertices')+'  /  '+
+    result.data.triangles.length+tr(' 个三角面',' triangles');
+  if(def.kind==='brush.list')return [...result.data.brushes.map(b=>b.name+'  '+b.id),
+    ...result.data.images.map(i=>i.width+' × '+i.height+'  '+i.id)].join('\n')||tr('暂无笔刷或笔尖图片','No brushes or tips');
   if(def.kind==='model.list')return result.data.objects.map(o=>o.node+'  '+(o.name||'—')).join('\n');
   if(def.kind==='animation.list'){
     const {start,end,fps,tracks}=result.data;
@@ -291,7 +296,7 @@ async function openCommands(p){
     if(!def)throw Error('未知命令');
     if(!preview&&writes(def)){
       const job=def.kind==='render.submit';
-      const message=job?tr('提交后台渲染任务','start a render job'):
+      const message=def.kind==='render.external'?tr('将包含网格和贴图的 GLB 交给本机程序渲染','Render a textured GLB using the local program'):job?tr('提交后台渲染任务','start a render job'):
         def.kind==='rpc'?permissions(p.manifest):tr('提交工程修改','edit the project');
       if(!confirm(tr('允许「'+p.manifest.name+'」执行以下操作？','Allow '+p.manifest.name+' to proceed?')+'\n'+message))throw Error('已取消');
     }
@@ -368,7 +373,7 @@ async function openCommands(p){
           raw.textContent=JSON.stringify(result,null,2);
           details.hidden=false;details.open=false;
         }
-        if(def.kind==='render.submit'&&result.data?.id){
+        if(['render.submit','render.external'].includes(def.kind)&&result.data?.id){
           const job=body.querySelector('[data-kind="render.status"] input[name="job"]');
           if(job)job.value=result.data.id;
         }

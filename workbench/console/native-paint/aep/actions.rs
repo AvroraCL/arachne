@@ -27,6 +27,7 @@ pub(super) fn permission(p: &str) -> bool {
             | "animation.write"
             | "render.read"
             | "render.run"
+            | "render.external"
     )
 }
 type Params = &'static [(&'static str, &'static str)];
@@ -99,6 +100,11 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
             read: "render.read",
             write: None,
             fields: &[("job", "string")],
+        },
+        "render.external" => Spec {
+            read: "render.read",
+            write: Some("render.run"),
+            fields: &[("width", "number"), ("height", "number")],
         },
         "render.submit" => Spec {
             read: "render.read",
@@ -207,6 +213,14 @@ fn range(v: &Value, lo: f64, hi: f64) -> Result<f64> {
 }
 fn authorize_kind(m: &Manifest, kind: &str, s: &Spec) -> Result<()> {
     s.authorize(m)?;
+    if kind == "render.external"
+        && (m.executable.is_none()
+            || ["render.external", "mesh.read", "texture.read", "process"]
+                .iter()
+                .any(|p| !m.permissions.contains(*p)))
+    {
+        return Err("外部渲染需要本机程序、网格、贴图和外部渲染权限".into());
+    }
     if kind == "brush.stroke" && !m.permissions.contains("brush.read") {
         return Err("笔触需要读取笔刷权限".into());
     }
@@ -354,6 +368,12 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
                 return Err("无效的渲染任务编号".into());
             }
             json!({"job":job})
+        }
+        "render.external" => {
+            for key in ["width", "height"] {
+                index(&a[key])?;
+            }
+            json!({"settings":{"width":a["width"],"height":a["height"]}})
         }
         "render.submit" => {
             // The shared render options kernel enforces the current device and image limits.

@@ -216,6 +216,33 @@ try{
   assert.equal((await read()).revision,before.revision);
   if(process.env.AEP_SHOTS)await fs.writeFile(path.join(process.env.AEP_SHOTS,'plugin-render.png'),png);
   console.log('PASS M-01 render job, PNG dimensions and checksum');
+  const clay=await sample('clay');
+  await assert.rejects(ui(clay),/单独授权/);
+  await ui({...clay,trust:(await plugin('inspect','clay')).pending.digest});
+  const clayArgs=path.join(tmp.path,'clay.json');
+  await fs.writeFile(clayArgs,JSON.stringify({width:480,height:360}));
+  const external=(...args)=>run('clay.render','--from',clayArgs,...args);
+  assert.equal((await external('--preview')).data,undefined);
+  await assert.rejects(external(),/if-revision/);
+  const frame=await external('--if-revision',String(before.revision));
+  assert.equal(frame.data.renderer.id,'clay');
+  for(let i=0;i<360;i++){
+    status=(await studio('status',{job:frame.data.id})).data;
+    if(!['queued','running'].includes(status.status))break;
+    await delay(500);
+  }
+  if(status.status!=='completed'){
+    const j=await (await fetch(base+'/api/projects/'+project+'/jobs/'+frame.data.id)).text();
+    console.error(j.slice(-950));
+  }
+  assert.equal(status.status,'completed');
+  assert.match(status.renderUrl,/external-render/);
+  const output=Buffer.from(await (await fetch(base+status.renderUrl)).arrayBuffer());
+  assert.deepEqual([output.readUInt32BE(16),output.readUInt32BE(20)],[480,360]);
+  assert.equal(createHash('sha256').update(output).digest('hex'),status.sha256);
+  assert.deepEqual(await read(),before);
+  if(process.env.AEP_SHOTS)await fs.writeFile(path.join(process.env.AEP_SHOTS,'external.png'),output);
+  console.log('PASS M-01 external renderer via trusted program, GLB, PNG and SHA-256');
   const tint=(...args)=>run('tint.apply','--from',file,...args);
   const installed=await plugin('inspect','tint');
   const packageFile=path.join(tmp.path,'.extensions','packages',installed.digest+'.arcplugin');

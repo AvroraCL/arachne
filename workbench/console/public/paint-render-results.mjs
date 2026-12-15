@@ -11,6 +11,7 @@ const statusLabels={queued:'排队中',running:'渲染中',completed:'已完成'
 const framingLabel={auto:'完整模型',viewport:'当前视口',saved:'工程渲染相机'};
 
 export function pendingRenderFor(jobs,revision,settings){
+  jobs=jobs.filter(job=>!job.extensionRenderer);
   if(!jobs.length)return undefined;
   const target=processRenderOptions({operation:'pendingJob',revision,settings,
     jobs:jobs.map(({type,revision,status,renderBookmark,paintSettings})=>
@@ -71,14 +72,15 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     start.disabled=format.disabled=pngSpace.disabled=space.disabled=!doc||blocked;space.closest('label').hidden=format.value.startsWith('png');
     start.textContent=plan.pending?'加入渲染队列':'渲染当前修订';
     cancel.hidden=!plan.active;cancel.disabled=blocked;
-    retry.hidden=!plan.retry;retry.disabled=blocked||plan.pending;
+    retry.hidden=!plan.retry||!!selected?.extensionRenderer;retry.disabled=blocked||plan.pending;
     const progress=plan.active?selected.progress:null;
     sampling.hidden=!plan.sampling;
     if(plan.sampling){sampling.max=progress.total;sampling.value=progress.sample;}
     const detail=selected?[
       selected.renderBookmark?.name,
-      plan.retryNotice,
+      selected.extensionRenderer&&plan.retry?'请从插件重新提交渲染':plan.retryNotice,
       `r${selected.revision}　${renderProgressLabel(progress)||selected.stage||statusLabels[selected.status]}`,
+      selected.render?.extension?`${selected.render.extension}　${selected.render.resolution.join(' × ')}`:
       selected.render?`路径追踪　${selected.render.resolution.join(' × ')}　${selected.render.samples} 次采样`:selected.cycles?`${selected.cycles.device}　${selected.cycles.resolution.join(' × ')}　${selected.cycles.samples} 次采样`:selected.error,
       selected.render?`${renderFormatLabel(selected.render.fileFormat)}　${selected.render.bitDepth} 位${selected.render.fileFormat==='OPEN_EXR'?'浮点':''}`:
         selected.cycles?.render_effective?.bitDepth?`${renderFormatLabel(selected.cycles.render_effective.fileFormat)}　${selected.cycles.render_effective.bitDepth} 位`:'',
@@ -112,7 +114,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
         button.type='button';button.dataset.job=job.id;
         button.setAttribute('aria-pressed',String(job.id===selected?.id));
         const label=document.createElement('span'),when=document.createElement('small');
-        label.textContent=[job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
+        label.textContent=[job.extensionRenderer?.id,job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
         when.textContent=new Date(job.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         button.append(label,when);
         button.onclick=()=>{selectedId=job.id;error.textContent='';sync();};
