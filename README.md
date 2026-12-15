@@ -67,7 +67,14 @@
 
 ## AI 实测：Arachne CLI vs Blender MCP
 
-![S-09 端到端实测对比统计图：Arachne CLI 与 Blender MCP 在盲评得分、输出 Token、扣除缓存 Token、相对费用指数与耗时上的对比](docs/images/s09-cli-vs-blender-zh.svg)
+![S-09 Token 换分效率对比图：Arachne CLI 与 Blender MCP 在每万扣除缓存得分、每万输出得分、每分扣缓存消耗与每分费用指数 B 上的对比](docs/images/s09-efficiency-zh.svg)
+
+> **换算方式**（基于下方基础实测指标与三位独立评委盲评均分直接计算）：
+> - `每万扣除缓存得分` = 盲评均分 ÷（扣除缓存 Token ÷ 10,000），其中 `扣除缓存 Token` = 未缓存输入 + 模型输出
+> - `每万输出得分` = 盲评均分 ÷（模型输出 Token ÷ 10,000）
+> - `每分消耗费用指数 B` = 费用指数 B ÷ 盲评均分，其中 `费用指数 B` = 未缓存输入 × 1 + 缓存读取 × 0.1 + 输出 × 8（相对估算模型，非真实 API 账单）
+
+![S-09 基础实测指标对比图：Arachne CLI 与 Blender MCP 在盲评得分、输出 Token、扣除缓存 Token、相对费用指数与耗时上的对比](docs/images/s09-cli-vs-blender-zh.svg)
 
 | ![Arachne CLI 渲染的 S-09 桌面声学信号发生器成品](docs/images/s09-arachne-cli.png) | ![Blender MCP 渲染的 S-09 桌面声学信号发生器成品](docs/images/s09-blender-mcp.png) |
 | :---: | :---: |

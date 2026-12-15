@@ -81,6 +81,8 @@ fn main() {
         "docs/images/r17-tide-station.webp",
         "docs/images/r17-edit-zh-CN.webp",
         "docs/images/r17-edit-en.webp",
+        "docs/images/s09-efficiency-zh.svg",
+        "docs/images/s09-efficiency-en.svg",
         "docs/images/s09-cli-vs-blender-zh.svg",
         "docs/images/s09-cli-vs-blender-en.svg",
         "docs/images/s09-arachne-cli.png",

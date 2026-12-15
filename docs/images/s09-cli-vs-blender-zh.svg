@@ -1,106 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1326" viewBox="0 0 1440 1326" role="img" lang="zh-CN" aria-labelledby="title desc">
-<title id="title">S-09 实测对比 · Arachne CLI vs Blender MCP</title>
-<desc id="desc">最新一轮 S-09 严格黑盒实测对比：三评委盲评 Arachne CLI 93.5 分 vs Blender MCP 64.3 分；Token 换分效率（每万扣除缓存 Token 得分）4.64 vs 3.43（高 35.4%）；每万输出 Token 得分 15.06 vs 7.73（高 94.8%）；输出 Token 62,071 vs 83,216（少 25.4%）；扣除缓存 Token 201,384 vs 187,597（多 7.3%）；费用指数 B 816,202 vs 830,562（低 1.7%）；墙钟耗时 584 秒 vs 535 秒（慢 9.2%）。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1196" viewBox="0 0 1440 1196" role="img" lang="zh-CN" aria-labelledby="title desc">
+<title id="title">基础实测指标对比 · Arachne CLI vs Blender MCP</title>
+<desc id="desc">最新一轮 S-09 严格黑盒原始指标对比：三评委盲评 Arachne CLI 93.5 分 vs Blender MCP 64.3 分；输出 Token 62,071 vs 83,216（少 25.4%）；扣除缓存 Token 201,384 vs 187,597（多 7.3%）；费用指数 B 816,202 vs 830,562（低 1.7%）；墙钟耗时 584 秒 vs 535 秒（慢 9.2%）。</desc>
 <style>text{font-family:"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","SF Pro Display",-apple-system,BlinkMacSystemFont,Arial,sans-serif;font-variant-numeric:tabular-nums}</style>
-<rect x="0" y="0" width="1440" height="1326" fill="#FFFFFF"/>
-<rect x="52" y="42" width="16" height="54" fill="#FFF013"/>
-<text x="88" y="84" font-size="44" font-weight="700" fill="#000000">S-09 实测对比 · Arachne CLI vs Blender MCP</text>
-<rect x="52" y="122" width="1336" height="2" fill="#000000"/>
-<rect x="52" y="188" width="1336" height="2" fill="#000000"/>
-<rect x="52" y="122" width="2" height="68" fill="#000000"/>
-<rect x="1386" y="122" width="2" height="68" fill="#000000"/>
+<rect x="0" y="0" width="1440" height="1196" fill="#FFFFFF"/>
+<rect x="52" y="42" width="16" height="54" fill="#3B82F6"/>
+<text x="88" y="84" font-size="44" font-weight="700" fill="#000000">基础实测指标对比 · Arachne CLI vs Blender MCP</text>
+<rect x="52" y="122" width="1336" height="2" fill="#0A0E14"/>
+<rect x="52" y="188" width="1336" height="2" fill="#0A0E14"/>
+<rect x="52" y="122" width="2" height="68" fill="#0A0E14"/>
+<rect x="1386" y="122" width="2" height="68" fill="#0A0E14"/>
 <rect x="184" y="122" width="1.5" height="68" fill="#D4D4D4"/>
 <text x="118" y="164" font-size="22" font-weight="600" fill="#525252" text-anchor="middle">执行模型</text>
 <text x="340" y="164" font-size="24" font-weight="700" fill="#000000" text-anchor="middle">Gemini 4 Neon High</text>
-<rect x="497" y="122" width="2" height="68" fill="#000000"/>
+<rect x="497" y="122" width="2" height="68" fill="#0A0E14"/>
 <rect x="629" y="122" width="1.5" height="68" fill="#D4D4D4"/>
 <text x="563" y="164" font-size="22" font-weight="600" fill="#525252" text-anchor="middle">测试硬件</text>
 <text x="785" y="164" font-size="24" font-weight="700" fill="#000000" text-anchor="middle">Apple M6 · 24 GB</text>
-<rect x="942" y="122" width="2" height="68" fill="#000000"/>
+<rect x="942" y="122" width="2" height="68" fill="#0A0E14"/>
 <rect x="1074" y="122" width="1.5" height="68" fill="#D4D4D4"/>
 <text x="1008" y="164" font-size="22" font-weight="600" fill="#525252" text-anchor="middle">实验条件</text>
 <text x="1231" y="164" font-size="24" font-weight="700" fill="#000000" text-anchor="middle">严格黑盒 · 0 源码</text>
-<rect x="52" y="216" width="1336" height="162" fill="#000000"/>
-<text x="82" y="264" font-size="21" font-weight="600" fill="#D4D4D4">三评委盲评均分（满分 100）</text>
-<text x="82" y="330" font-size="48" font-weight="700" fill="#FFF013">93.5</text>
+<rect x="52" y="216" width="1336" height="162" fill="#0A0E14"/>
+<text x="82" y="264" font-size="21" font-weight="600" fill="#CBD5E1">三评委盲评均分（满分 100）</text>
+<text x="82" y="330" font-size="48" font-weight="700" fill="#5198FF">93.5</text>
 <text x="466" y="328" font-size="23" font-weight="600" fill="#FFFFFF" text-anchor="end">vs 64.3</text>
-<text x="82" y="362" font-size="19" font-weight="600" fill="#A3A3A3">高 +29.2 分</text>
-<rect x="497" y="240" width="1.5" height="114" fill="#404040"/>
-<text x="527" y="264" font-size="21" font-weight="600" fill="#D4D4D4">Token 换分效率（每万扣缓存）</text>
-<text x="527" y="330" font-size="44" font-weight="700" fill="#FFF013">4.64 分</text>
-<text x="911" y="328" font-size="23" font-weight="600" fill="#FFFFFF" text-anchor="end">vs 3.43 分</text>
-<text x="527" y="362" font-size="19" font-weight="600" fill="#A3A3A3">高 +35.4% · 输出换分 +94.8%</text>
-<rect x="942" y="240" width="1.5" height="114" fill="#404040"/>
-<text x="972" y="264" font-size="21" font-weight="600" fill="#D4D4D4">交付工程可编辑性</text>
-<text x="972" y="330" font-size="46" font-weight="700" fill="#FFF013">55 层</text>
+<text x="82" y="362" font-size="20" font-weight="600" fill="#94A3B8">高 +29.2 分</text>
+<rect x="497" y="240" width="1.5" height="114" fill="#2A3441"/>
+<text x="527" y="264" font-size="21" font-weight="600" fill="#CBD5E1">模型输出 Token（越低越省）</text>
+<text x="527" y="330" font-size="46" font-weight="700" fill="#5198FF">62,071</text>
+<text x="911" y="328" font-size="23" font-weight="600" fill="#FFFFFF" text-anchor="end">vs 83,216</text>
+<text x="527" y="362" font-size="20" font-weight="600" fill="#94A3B8">少 25.4%</text>
+<rect x="942" y="240" width="1.5" height="114" fill="#2A3441"/>
+<text x="972" y="264" font-size="21" font-weight="600" fill="#CBD5E1">交付工程可编辑性</text>
+<text x="972" y="330" font-size="46" font-weight="700" fill="#5198FF">55 层</text>
 <text x="1356" y="328" font-size="23" font-weight="600" fill="#FFFFFF" text-anchor="end">vs 静态烘焙</text>
-<text x="972" y="362" font-size="19" font-weight="600" fill="#A3A3A3">单步原位可撤销</text>
-<rect x="52" y="406" width="22" height="22" fill="#000000"/>
-<rect x="54" y="408" width="18" height="18" fill="#FFF013"/>
+<text x="972" y="362" font-size="20" font-weight="600" fill="#94A3B8">单步原位可撤销</text>
+<rect x="52" y="406" width="22" height="22" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
 <text x="86" y="425" font-size="21" font-weight="700" fill="#000000">Arachne CLI（f5274076 · 0 源码阅读 · 0 CLI 报错）</text>
-<rect x="810" y="406" width="22" height="22" fill="#000000"/>
+<rect x="810" y="406" width="22" height="22" fill="#1F2937"/>
 <text x="844" y="425" font-size="21" font-weight="600" fill="#262626">Blender MCP（历史同规格对照组）</text>
-<rect x="52" y="446" width="1336" height="2.5" fill="#000000"/>
-<text x="58" y="504" font-size="26" font-weight="700" fill="#000000">盲评成图得分</text>
-<text x="58" y="536" font-size="18" font-weight="500" fill="#666666">3 评委均值 / 100</text>
-<rect x="340" y="476" width="514.2" height="34" fill="#000000"/>
-<rect x="342" y="478" width="510.2" height="30" fill="#FFF013"/>
-<text x="870.2" y="502" font-size="21" font-weight="700" fill="#000000">93.5 分</text>
-<rect x="340" y="522" width="353.7" height="34" fill="#1F2937"/>
-<text x="709.7" y="548" font-size="21" font-weight="600" fill="#374151">64.3 分</text>
-<rect x="1220" y="492" width="166" height="44" rx="4" fill="#FFF013" stroke="#000000" stroke-width="2"/>
-<text x="1303" y="522" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">高 +29.2 分</text>
-<rect x="52" y="582" width="1336" height="1.5" fill="#E5E5E5"/>
-<text x="58" y="632" font-size="26" font-weight="700" fill="#000000">Token 换分效率</text>
-<text x="58" y="664" font-size="18" font-weight="500" fill="#666666">每万扣缓存得分 · 越高越值</text>
-<rect x="340" y="604" width="490.8" height="34" fill="#000000"/>
-<rect x="342" y="606" width="486.8" height="30" fill="#FFF013"/>
-<text x="846.8" y="630" font-size="21" font-weight="700" fill="#000000">4.64 分/万（输出 15.06）</text>
-<rect x="340" y="650" width="362.8" height="34" fill="#1F2937"/>
-<text x="718.8" y="676" font-size="21" font-weight="600" fill="#374151">3.43 分/万（输出 7.73）</text>
-<rect x="1220" y="620" width="166" height="44" rx="4" fill="#FFF013" stroke="#000000" stroke-width="2"/>
-<text x="1303" y="650" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">高 +35.4%</text>
-<rect x="52" y="710" width="1336" height="1.5" fill="#E5E5E5"/>
-<text x="58" y="760" font-size="26" font-weight="700" fill="#000000">模型输出 Token</text>
-<text x="58" y="792" font-size="18" font-weight="500" fill="#666666">越低越省</text>
-<rect x="340" y="732" width="379.3" height="34" fill="#000000"/>
-<rect x="342" y="734" width="375.3" height="30" fill="#FFF013"/>
-<text x="735.3" y="758" font-size="21" font-weight="700" fill="#000000">62,071</text>
-<rect x="340" y="778" width="508.5" height="34" fill="#1F2937"/>
-<text x="864.5" y="804" font-size="21" font-weight="600" fill="#374151">83,216</text>
-<rect x="1220" y="748" width="166" height="44" rx="4" fill="#FFF013" stroke="#000000" stroke-width="2"/>
-<text x="1303" y="778" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">少 25.4%</text>
-<rect x="52" y="838" width="1336" height="1.5" fill="#E5E5E5"/>
-<text x="58" y="888" font-size="26" font-weight="700" fill="#000000">扣除缓存 Token</text>
-<text x="58" y="920" font-size="18" font-weight="500" fill="#666666">未缓存输入 + 输出</text>
-<rect x="340" y="860" width="503.5" height="34" fill="#000000"/>
-<rect x="342" y="862" width="499.5" height="30" fill="#FFF013"/>
-<text x="859.5" y="886" font-size="21" font-weight="700" fill="#000000">201,384</text>
-<rect x="340" y="906" width="469.0" height="34" fill="#1F2937"/>
-<text x="825.0" y="932" font-size="21" font-weight="600" fill="#374151">187,597</text>
-<rect x="1220" y="876" width="166" height="44" rx="4" fill="#F3F4F6" stroke="#9CA3AF" stroke-width="2"/>
-<text x="1303" y="906" font-size="22" font-weight="700" fill="#374151" text-anchor="middle">多 7.3%</text>
-<rect x="52" y="966" width="1336" height="1.5" fill="#E5E5E5"/>
-<text x="58" y="1016" font-size="26" font-weight="700" fill="#000000">费用指数 B</text>
-<text x="58" y="1048" font-size="18" font-weight="500" fill="#666666">1 : 0.1 : 8 估算</text>
-<rect x="340" y="988" width="498.8" height="34" fill="#000000"/>
-<rect x="342" y="990" width="494.8" height="30" fill="#FFF013"/>
-<text x="854.8" y="1014" font-size="21" font-weight="700" fill="#000000">816,202</text>
-<rect x="340" y="1034" width="507.6" height="34" fill="#1F2937"/>
-<text x="863.6" y="1060" font-size="21" font-weight="600" fill="#374151">830,562</text>
-<rect x="1220" y="1004" width="166" height="44" rx="4" fill="#FFF013" stroke="#000000" stroke-width="2"/>
-<text x="1303" y="1034" font-size="22" font-weight="700" fill="#000000" text-anchor="middle">低 1.7%</text>
-<rect x="52" y="1094" width="1336" height="1.5" fill="#E5E5E5"/>
-<text x="58" y="1144" font-size="26" font-weight="700" fill="#000000">墙钟总耗时</text>
-<text x="58" y="1176" font-size="18" font-weight="500" fill="#666666">Arachne 含 3 轮试渲</text>
-<rect x="340" y="1116" width="494.2" height="34" fill="#000000"/>
-<rect x="342" y="1118" width="490.2" height="30" fill="#FFF013"/>
-<text x="850.2" y="1142" font-size="21" font-weight="700" fill="#000000">584 s（软件执行 47 s）</text>
-<rect x="340" y="1162" width="452.7" height="34" fill="#1F2937"/>
-<text x="808.7" y="1188" font-size="21" font-weight="600" fill="#374151">535 s</text>
-<rect x="1220" y="1132" width="166" height="44" rx="4" fill="#F3F4F6" stroke="#9CA3AF" stroke-width="2"/>
-<text x="1303" y="1162" font-size="22" font-weight="700" fill="#374151" text-anchor="middle">慢 9.2%</text>
-<rect x="52" y="1232" width="1336" height="3" fill="#000000"/>
-<text x="52" y="1266" font-size="16" font-weight="500" fill="#525252">注：单次冷启动实测，仅展示最新一轮（v4）与 Blender MCP 同规格对比；Token 换分效率 = 盲评均分 ÷ (扣除缓存 Token ÷ 10,000)，括号内为按输出 Token 换分。</text>
-<text x="52" y="1294" font-size="16" font-weight="500" fill="#525252">费用指数 B（未缓存输入×1 + 缓存读取×0.1 + 输出×8）仅为相对估算模型，非真实账单；含缓存总 Token（200.5 万 vs 79.2 万）及完整记录见在线说明书。</text>
+<rect x="52" y="446" width="1336" height="2.5" fill="#0A0E14"/>
+<text x="58" y="504" font-size="27" font-weight="700" fill="#000000">盲评成图得分</text>
+<text x="58" y="536" font-size="19" font-weight="500" fill="#64748B">3 评委均值 / 100</text>
+<rect x="340" y="476" width="533.0" height="34" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="889.0" y="502" font-size="22" font-weight="700" fill="#000000">93.5 分</text>
+<rect x="340" y="522" width="366.5" height="34" fill="#1F2937"/>
+<text x="722.5" y="548" font-size="22" font-weight="600" fill="#374151">64.3 分</text>
+<rect x="1220" y="492" width="166" height="44" rx="5" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="1303" y="522" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">高 +29.2 分</text>
+<rect x="52" y="582" width="1336" height="1.5" fill="#E5E7EB"/>
+<text x="58" y="632" font-size="27" font-weight="700" fill="#000000">模型输出 Token</text>
+<text x="58" y="664" font-size="19" font-weight="500" fill="#64748B">越低越省</text>
+<rect x="340" y="604" width="393.1" height="34" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="749.1" y="630" font-size="22" font-weight="700" fill="#000000">62,071</text>
+<rect x="340" y="650" width="527.0" height="34" fill="#1F2937"/>
+<text x="883.0" y="676" font-size="22" font-weight="600" fill="#374151">83,216</text>
+<rect x="1220" y="620" width="166" height="44" rx="5" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="1303" y="650" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">少 25.4%</text>
+<rect x="52" y="710" width="1336" height="1.5" fill="#E5E7EB"/>
+<text x="58" y="760" font-size="27" font-weight="700" fill="#000000">扣除缓存 Token</text>
+<text x="58" y="792" font-size="19" font-weight="500" fill="#64748B">未缓存输入 + 输出</text>
+<rect x="340" y="732" width="521.8" height="34" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="877.8" y="758" font-size="22" font-weight="700" fill="#000000">201,384</text>
+<rect x="340" y="778" width="486.0" height="34" fill="#1F2937"/>
+<text x="842.0" y="804" font-size="22" font-weight="600" fill="#374151">187,597</text>
+<rect x="1220" y="748" width="166" height="44" rx="5" fill="#F3F4F6" stroke="#9CA3AF" stroke-width="2"/>
+<text x="1303" y="778" font-size="22" font-weight="700" fill="#374151" text-anchor="middle">多 7.3%</text>
+<rect x="52" y="838" width="1336" height="1.5" fill="#E5E7EB"/>
+<text x="58" y="888" font-size="27" font-weight="700" fill="#000000">费用指数 B</text>
+<text x="58" y="920" font-size="19" font-weight="500" fill="#64748B">1 : 0.1 : 8 估算</text>
+<rect x="340" y="860" width="516.9" height="34" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="872.9" y="886" font-size="22" font-weight="700" fill="#000000">816,202</text>
+<rect x="340" y="906" width="526.0" height="34" fill="#1F2937"/>
+<text x="882.0" y="932" font-size="22" font-weight="600" fill="#374151">830,562</text>
+<rect x="1220" y="876" width="166" height="44" rx="5" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="1303" y="906" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle">低 1.7%</text>
+<rect x="52" y="966" width="1336" height="1.5" fill="#E5E7EB"/>
+<text x="58" y="1016" font-size="27" font-weight="700" fill="#000000">墙钟总耗时</text>
+<text x="58" y="1048" font-size="19" font-weight="500" fill="#64748B">Arachne 含 3 轮试渲</text>
+<rect x="340" y="988" width="512.1" height="34" fill="#3B82F6" stroke="#0A0E14" stroke-width="2"/>
+<text x="868.1" y="1014" font-size="22" font-weight="700" fill="#000000">584 s（软件执行 47 s）</text>
+<rect x="340" y="1034" width="469.2" height="34" fill="#1F2937"/>
+<text x="825.2" y="1060" font-size="22" font-weight="600" fill="#374151">535 s</text>
+<rect x="1220" y="1004" width="166" height="44" rx="5" fill="#F3F4F6" stroke="#9CA3AF" stroke-width="2"/>
+<text x="1303" y="1034" font-size="22" font-weight="700" fill="#374151" text-anchor="middle">慢 9.2%</text>
+<rect x="52" y="1102" width="1336" height="3" fill="#0A0E14"/>
+<text x="52" y="1136" font-size="16" font-weight="500" fill="#525252">注：单次冷启动实测，仅展示最新一轮（v4）与 Blender MCP 同规格对比；费用指数 B（未缓存输入×1 + 缓存读取×0.1 + 输出×8）仅为相对估算模型，非真实 API 账单。</text>
+<text x="52" y="1164" font-size="16" font-weight="500" fill="#525252">含缓存总 Token（200.5 万 vs 79.2 万）、六维度盲评分项、七阶段耗时拆解及独立局部返工实测均记录在在线说明书中。</text>
 </svg>

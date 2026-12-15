@@ -67,7 +67,14 @@ From 0.1.0, install 0.2.5 manually. From 0.2.0, use Settings → Update Center t
 
 ## AI Evaluation: Arachne CLI vs Blender MCP
 
-![S-09 end-to-end evaluation chart comparing Arachne CLI and Blender MCP across blind score, output tokens, ex-cache tokens, cost index B, and wall time](docs/images/s09-cli-vs-blender-en.svg)
+![S-09 quality-per-token efficiency chart comparing Arachne CLI and Blender MCP across score per 10K ex-cache tokens, score per 10K output tokens, ex-cache tokens per point, and cost index B per point](docs/images/s09-efficiency-en.svg)
+
+> **Conversion formulas** (computed directly from the raw metrics below and the 3-judge blind mean score):
+> - `Score / 10K Ex-Cache` = Blind mean ÷ (`Ex-cache tokens` ÷ 10,000), where `Ex-cache tokens` = Uncached input + Output
+> - `Score / 10K Output` = Blind mean ÷ (`Output tokens` ÷ 10,000)
+> - `Cost Index B / Point` = Cost Index B ÷ Blind mean, where `Cost Index B` = Uncached input × 1 + Cache read × 0.1 + Output × 8 (relative estimate, not a real API bill)
+
+![S-09 raw evaluation metrics chart comparing Arachne CLI and Blender MCP across blind score, output tokens, ex-cache tokens, cost index B, and wall time](docs/images/s09-cli-vs-blender-en.svg)
 
 | ![S-09 acoustic signal generator rendered through Arachne CLI](docs/images/s09-arachne-cli.png) | ![S-09 acoustic signal generator rendered through Blender MCP](docs/images/s09-blender-mcp.png) |
 | :---: | :---: |
