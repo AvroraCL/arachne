@@ -214,19 +214,24 @@ fn warp_sample_tile(
 pub(crate) enum WarpedLayer<'a> {
     Image(&'a [[f32; 4]], [usize; 2]),
     Shape(&'a Shape, [f64; 2]),
+    Path(&'a crate::vector_path::PathPaint, [f64; 2]),
 }
 
 impl WarpedLayer<'_> {
     fn size(&self) -> [f64; 2] {
         match *self {
             Self::Image(_, size) => size.map(|dimension| dimension as f64),
-            Self::Shape(_, size) => size,
+            Self::Shape(_, size) | Self::Path(_, size) => size,
         }
     }
 
     fn sample(&self, u: f64, v: f64) -> ([f32; 4], bool) {
         match *self {
             Self::Image(pixels, [width, height]) => bilinear_pixel(pixels, width, height, u, v),
+            Self::Path(path, [width, height]) => {
+                let pixel = path.sample((u - 0.5) * width, (v - 0.5) * height);
+                (pixel, pixel[3] > 0.0)
+            }
             Self::Shape(shape, [width, height]) => {
                 let pixel = shape.local_pixel((u - 0.5) * width, (v - 0.5) * height);
                 (pixel, pixel[3] > 0.0)

@@ -186,6 +186,7 @@ mod render_project;
 mod render_texture_atlas;
 mod texture_pages;
 mod udim_stroke;
+mod surface_quality;
 mod ui_gesture;
 mod render_visibility;
 mod selection_command;
@@ -1872,6 +1873,24 @@ mod wasm {
         match crate::udim_stroke::project(options, faces, mask) {
             Ok(bytes) => reply_bytes(bytes),
             Err(error) => reply(&serde_json::json!({"error":error})),
+        }
+    }
+
+    /// # Safety
+    /// The caller owns a contiguous header, triangle stream and live PBR atlas.
+    #[no_mangle]
+    pub unsafe extern "C" fn surface_quality(
+        pointer: *const u8, length: usize, header: usize, triangles: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        if header > length || triangles > length - header {
+            return reply(&serde_json::json!({"error":"材质检查数据不完整"}));
+        }
+        let (options, data) = bytes.split_at(header);
+        let (faces, pixels) = data.split_at(triangles);
+        match crate::surface_quality::check(options, faces, pixels) {
+            Ok(items) => reply(&items),
+            Err(message) => reply(&serde_json::json!({"error":message})),
         }
     }
 

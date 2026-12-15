@@ -423,6 +423,7 @@ pub use selection_request::{prepare_selection_asset, write_selection_preview, wr
 pub use document_export::write_document_export;
 pub use document_preview::{prepare_document_asset, prepare_document_selection, run_document_previews, write_document_preview};
 mod shapes;
+mod vector_path;
 mod source_material_mark;
 pub use source_material_mark::{prepare_source_material_mark, project_source_material_mark};
 mod transfer;

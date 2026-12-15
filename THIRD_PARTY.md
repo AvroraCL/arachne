@@ -120,3 +120,9 @@ Rust 终端命令使用 clap 解析参数、time 生成 UTC 保存时间。[CLI 
 
 [HAREKAZE-467 / Chromove](https://github.com/HAREKAZE-467/Chromove/tree/38580bf4423b1808abc42fcb65b19afcfd86f2c8) (GPL-3.0-only).
 Arachne adapts the OBJ face recovery and regression tests by HAREKAZE-467, preserving Arachne's resource policy. Chromove's DDS readback informed Arachne's native PNG export verification.
+
+The chromove-* surface editing modules and tests under workbench/console,
+projector picking in viewport3d.mjs and projected copy in paint.mjs adapt
+HAREKAZE-467's decal transforms, UV chart mapping, alignment, source replacement,
+linked surface paths, vector_path.rs, path shape validation, rasterization, warped sampling and seam routing from that revision. Local changes target
+Arachne's material commands, shared viewports and editable image layers.

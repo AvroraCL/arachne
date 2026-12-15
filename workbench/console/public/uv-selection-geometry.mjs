@@ -2730,6 +2730,10 @@ export function projectUdimStroke(size,triangles,{width,height,data}){
     return tiles;
   },faces,data);
 }
+export function surfaceQuality(options,triangles,pixels){
+  return projectJSON('surface_quality',options,new Uint8Array(triangles.buffer,triangles.byteOffset,triangles.byteLength),pixels);
+}
+
 export const planUIGesture=step=>projectJSON('plan_ui_gesture',step);
 
 // Character kernels share the reusable aligned workspace with edit-mode tools.

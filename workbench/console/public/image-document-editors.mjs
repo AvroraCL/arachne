@@ -3030,8 +3030,9 @@ export function createImagePanel(type,ctx){
     const shape=layer.shape,disabled=layer.locked||busy,section=el('section','document-shape-properties');
     const write=patch=>command(project,{action:'updateLayer',layerId:layer.id,patch});
     const style=(name,value)=>({shape:{...shape,[name]:value}});
-    const kind=choice('图层形状',imageShapeKinds,shape.kind,value=>void run(()=>write(style('kind',value))));
-    kind.disabled=disabled;section.append(kind);enhanceSelectMenu(kind);
+    const path=shape.kind==='path';
+    const kind=choice('图层形状',path?[['path','钢笔路径']]:imageShapeKinds,shape.kind,value=>void run(()=>write(style('kind',value))));
+    kind.disabled=disabled||path;section.append(kind);enhanceSelectMenu(kind);
     function control(label,type,value,patch,attrs={}){
       const preview=type==='checkbox'?undefined:previewLayerPatch(layer,patch);
       return addControl(section,label,type,value,value=>write(patch(value)),{disabled,...attrs},preview);
@@ -3043,7 +3044,7 @@ export function createImagePanel(type,ctx){
       }),{min:Math.ceil(unit*.05*10)/10,max:Math.floor(unit*8*10)/10,step:'any'});
       field.dataset.scrubSpeed=String(Math.max(1,unit/256));field.dataset.scrubSuffix=' px';
     });
-    control('填充','checkbox',shape.fill!==null,enabled=>style('fill',enabled?'#808080':null));
+    if(!path||shape.geometry.closed)control('填充','checkbox',shape.fill!==null,enabled=>style('fill',enabled?'#808080':null));
     if(shape.fill)control('填充颜色','color',shape.fill,value=>style('fill',value));
     control('描边','checkbox',shape.stroke!==null,enabled=>({shape:{...shape,stroke:enabled?'#000000':null,
       strokeWidth:enabled?shape.strokeWidth||16:shape.strokeWidth}}));

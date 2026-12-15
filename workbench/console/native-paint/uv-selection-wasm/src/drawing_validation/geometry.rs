@@ -58,7 +58,22 @@ fn gradient(value: &Value, mask: bool) -> Result<(), &'static str> {
 }
 
 fn valid_shape(value: &Value) -> bool {
-    exact(
+    let path = value["kind"] == "path";
+    let effects = ["endWidth", "strokeEnd", "fillEnd", "fillAngle", "mirror"];
+    let valid_kind = if path {
+        let valid_effects = value.get("endWidth").is_none_or(|v| integer(v, 0, 512))
+            && ["strokeEnd", "fillEnd"].iter().all(|k| value.get(*k).is_none_or(rgb))
+            && value.get("fillAngle").is_none_or(|v| v.as_f64().is_some_and(|n| n.abs() <= 180.))
+            && value.get("mirror").is_none_or(|v| matches!(v.as_str(), Some("x" | "y" | "xy")));
+        valid_effects &&
+        serde_json::from_value::<crate::pen_path::PenPath>(value["geometry"].clone())
+            .is_ok_and(|p| p.valid() && p.anchors.len() >= 2
+                && (p.closed || value["fill"].is_null()) && value["cornerRadius"] == 0)
+    } else {
+        effects.iter().all(|k| value.get(*k).is_none()) && value.get("geometry").is_none()
+            && matches!(value["kind"].as_str(), Some("rectangle" | "ellipse"))
+    };
+    valid_kind && exact(
         value,
         &[
             "kind",
@@ -68,8 +83,10 @@ fn valid_shape(value: &Value) -> bool {
             "stroke",
             "strokeWidth",
             "cornerRadius",
+            "geometry",
+            "endWidth", "strokeEnd", "fillEnd", "fillAngle", "mirror",
         ],
-    ) && matches!(value["kind"].as_str(), Some("rectangle" | "ellipse"))
+    )
         && integer(&value["width"], 1, 4096)
         && integer(&value["height"], 1, 4096)
         && ["fill", "stroke"]

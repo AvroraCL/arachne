@@ -678,6 +678,12 @@ struct ShapeInput<'a> {
     width: f64,
     height: f64,
     corner_radius: f64,
+    geometry: Option<crate::pen_path::PenPath>,
+    end_width: Option<f64>,
+    stroke_end: Option<&'a str>,
+    fill_end: Option<&'a str>,
+    fill_angle: Option<f64>,
+    mirror: Option<&'a str>,
     stroke_width: f64,
     fill: Option<&'a str>,
     stroke: Option<&'a str>,
@@ -1287,6 +1293,32 @@ impl Canvas<'_> {
                     rectangle: shape.kind == "rectangle",
                 };
                 let placement = Placement::deserialize(raw)?.values();
+                if shape.kind == "path" {
+                    let geometry = shape.geometry.filter(|p| p.valid() && p.anchors.len() >= 2)
+                        .ok_or("路径几何无效")?;
+                    let effects = crate::vector_path::PathEffects {
+                        end_width: stroke.and(shape.end_width),
+                        stroke_end: shape.stroke_end.map(|hex| self.color(hex)).transpose()?,
+                        fill_end: shape.fill_end.map(|hex| self.color(hex)).transpose()?,
+                        fill_angle: shape.fill_angle.unwrap_or(0.),
+                        mirror_x: matches!(shape.mirror, Some("x" | "xy")),
+                        mirror_y: matches!(shape.mirror, Some("y" | "xy")),
+                    };
+                    let (path, bounds) = crate::vector_path::PathPaint::prepare(
+                        self.grid, placement, &style, &geometry, effects,
+                    );
+                    if let Some(warp) = &warp {
+                        draw_warped_layer(
+                            self.grid, placement, warp, WarpedLayer::Path(&path, style.dimensions),
+                            |pixels| paint.draw(pixels.iter().copied()),
+                        )?;
+                    } else {
+                        for band in bands(paint.bounds(bounds, side)) {
+                            paint.draw(path.pixels(band));
+                        }
+                    }
+                    return Ok(());
+                }
                 let (shape, bounds) = Shape::prepare(self.grid, placement, &style);
                 if let Some(warp) = &warp {
                     draw_warped_layer(

@@ -1,0 +1,203 @@
+// Adapted from Chromove by HAREKAZE-467 (38580bf), GPL-3.0-only. See THIRD_PARTY.md.
+//! Editable cubic paths in shape-layer coordinates, shared by preview and export.
+use crate::pen_path::PenPath;
+use crate::shapes::ShapeStyle;
+use crate::uv_selection::uv_pixel_bounds;
+
+const BINS: usize = 128;
+type Point = [f64; 2];
+struct Segment {
+    start: Point,
+    delta: Point,
+    end_y: f64,
+    inv_length2: f64,
+    distance: f64,
+    length: f64,
+    left: f64,
+    right: f64,
+}
+
+pub(crate) struct PathEffects {
+    pub end_width: Option<f64>,
+    pub stroke_end: Option<[f32; 3]>,
+    pub fill_end: Option<[f32; 3]>,
+    pub fill_angle: f64,
+    pub mirror_x: bool,
+    pub mirror_y: bool,
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+pub(crate) struct PathPaint {
+    effects: PathEffects,
+    closed: bool,
+    max_radius: f64,
+    fill_axis: [f64; 3],
+    ink_bounds: [f64; 4],
+    grid: [usize; 4],
+    center: Point,
+    angle: Point,
+    scale: Point,
+    segments: Vec<Segment>,
+    rows: Vec<Vec<u32>>,
+    height: f64,
+    aa: f64,
+    radius: f64,
+    fill: Option<[f32; 3]>,
+    stroke: [f32; 3],
+}
+
+fn bin(y: f64, height: f64) -> usize {
+    (((y / height + 0.5) * BINS as f64) as usize).min(BINS - 1)
+}
+
+impl PathPaint {
+    pub(crate) fn prepare(
+        grid: [usize; 4],
+        [cx, cy, extent, angle, sx, sy]: [f64; 6],
+        style: &ShapeStyle,
+        geometry: &PenPath,
+        effects: PathEffects,
+    ) -> (Self, [usize; 4]) {
+        let [width, height] = style.dimensions;
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let unit = extent / width.max(height);
+        let (sx, sy) = (unit * sx, unit * sy);
+        let aa = 1. / (grid[1] as f64 * sx.abs().min(sy.abs()));
+        let radius = style.stroke_width * 0.5;
+        let max_radius = radius.max(effects.end_width.unwrap_or(0.) * 0.5);
+        let pad = max_radius + aa;
+        let mut distance = 0.;
+        let (fy,fx) = effects.fill_angle.to_radians().sin_cos();
+        let (mut first_ink, mut last_ink) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut rows = vec![Vec::new(); BINS];
+        let mut segments = Vec::new();
+        let mut prev: Option<Point> = None;
+        let mut lower = [f64::INFINITY; 2];
+        let mut upper = [f64::NEG_INFINITY; 2];
+        let anchors: Vec<_> = geometry.anchors.iter().map(|a| a.controls()).collect();
+        crate::pen_geometry::flatten(&anchors, geometry.closed, |[u,v]| {
+            let point = [(u - 0.5) * width, (v - 0.5) * height];
+            for i in 0..2 {
+                lower[i] = lower[i].min(point[i]);
+                upper[i] = upper[i].max(point[i]);
+            }
+            let position = fx*point[0] + fy*point[1];
+            first_ink = first_ink.min(position);
+            last_ink = last_ink.max(position);
+            if let Some(start) = prev {
+                let dx = point[0] - start[0];
+                let dy = point[1] - start[1];
+                let first = bin(start[1].min(point[1]) - pad, height);
+                let last = bin(start[1].max(point[1]) + pad, height);
+                for bucket in &mut rows[first..=last] {
+                    bucket.push(segments.len() as u32);
+                }
+                let length = dx.hypot(dy);
+                segments.push(Segment {
+                    distance, length,
+                    start, delta: [dx,dy], end_y: point[1],
+                    inv_length2: 1. / (dx*dx + dy*dy).max(1e-24),
+                    left: start[0].min(point[0]) - pad,
+                    right: start[0].max(point[0]) + pad,
+                });
+                distance += length;
+            }
+            prev = Some(point);
+        });
+        // The parameter follows the actual flattened arc, not anchor indices.
+        for segment in &mut segments {
+            segment.distance /= distance.max(1e-12);
+            segment.length /= distance.max(1e-12);
+        }
+        let range = (last_ink - first_ink).max(1e-12);
+        let a = sx.abs() * (lower[0].abs().max(upper[0].abs()) + pad);
+        let b = sy.abs() * (lower[1].abs().max(upper[1].abs()) + pad);
+        let w = cos.abs()*a + sin.abs()*b;
+        let h = sin.abs()*a + cos.abs()*b;
+        let bounds = uv_pixel_bounds(grid, [cx-w, cy-h, cx+w, cy+h]);
+        (Self {
+            grid, center:[cx,cy], angle:[cos,sin], scale:[sx,sy],
+            segments, rows, height, aa, radius,
+            effects, closed: geometry.closed, max_radius,
+            fill_axis: [fx/range, fy/range, -first_ink/range],
+            ink_bounds: [lower[0]-pad,lower[1]-pad,upper[0]+pad,upper[1]+pad],
+            fill: (style.filled && geometry.closed).then_some(style.fill),
+            stroke: style.stroke,
+        }, bounds)
+    }
+
+    // Even-odd interiors and round joins. Distance is measured before the
+    // layer transform so a nonuniform stretch acts on the entire artwork.
+    pub(crate) fn sample(&self, x: f64, y: f64) -> [f32; 4] {
+        let mut pixel = self.single(x, y);
+        // The copies form one shape. Identical pixels on the axis must not
+        // become darker or more opaque when the original crosses its reflection.
+        let mut merge = |q: [f32; 4]| {
+            if q[3] > pixel[3] { pixel = q; }
+        };
+        if self.effects.mirror_x { merge(self.single(-x, y)); }
+        if self.effects.mirror_y { merge(self.single(x, -y)); }
+        if self.effects.mirror_x && self.effects.mirror_y { merge(self.single(-x, -y)); }
+        pixel
+    }
+
+    fn single(&self, x: f64, y: f64) -> [f32; 4] {
+        let [x0, y0, x1, y1] = self.ink_bounds;
+        if x < x0 || y < y0 || x > x1 || y > y1 { return [0.; 4]; }
+        let mut inside = false;
+        let mut d2 = (self.max_radius + self.aa).powi(2);
+        let mut progress = 0.;
+        for &i in &self.rows[bin(y, self.height)] {
+            let s = &self.segments[i as usize];
+            if x > s.right { continue; }
+            let [dx,dy] = s.delta;
+            let (px,py) = (x - s.start[0], y - s.start[1]);
+            if self.fill.is_some() && (s.start[1] > y) != (s.end_y > y) && px < py*dx/dy {
+                inside = !inside;
+            }
+            if x < s.left { continue; }
+            let t = ((px*dx + py*dy)*s.inv_length2).clamp(0., 1.);
+            let sq = (px - t*dx).powi(2) + (py - t*dy).powi(2);
+            if sq < d2 {
+                d2 = sq;
+                progress = s.distance + t * s.length;
+            }
+        }
+        let distance = d2.sqrt();
+        let edge = |d:f64| (0.5 + d/self.aa).clamp(0.,1.) as f32;
+        // On a loop return to the starting style at the closing seam.
+        let t = if self.closed { 1. - (2.*progress - 1.).abs() } else { progress };
+        let radius = self.effects.end_width.map_or(self.radius, |w| self.radius + (w * 0.5 - self.radius) * t);
+        let line = edge(radius - distance) - edge(-radius - distance);
+        let fill = self.fill.map_or(0., |_| {
+            let signed = if inside { distance } else { -distance };
+            edge(signed - radius)
+        });
+        if line + fill <= 0. { return [0.; 4]; }
+        let mut ink = self.fill.unwrap_or_default();
+        if let Some(end) = self.effects.fill_end {
+            let [a,b,c] = self.fill_axis;
+            ink = mix(ink, end, (x*a + y*b + c).clamp(0., 1.) as f32);
+        }
+        let color = self.effects.stroke_end.map_or(self.stroke, |end| mix(self.stroke, end, t as f32));
+        [ink[0]*fill + color[0]*line, ink[1]*fill + color[1]*line,
+         ink[2]*fill + color[2]*line, fill+line]
+    }
+
+    pub(crate) fn pixels(&self, [first,last,left,right]: [usize;4])
+        -> impl Iterator<Item=(usize,[f32;4])> + Clone + '_ {
+        let [side,raster,x0,y0] = self.grid;
+        let [cos,sin] = self.angle;
+        (first..last).flat_map(move |row| {
+            let v = 1. - ((row+y0) as f64 + 0.5)/raster as f64 - self.center[1];
+            (left..right).filter_map(move |col| {
+                let u = ((col+x0) as f64 + 0.5)/raster as f64 - self.center[0];
+                let p = self.sample((cos*u + sin*v)/self.scale[0], (-sin*u + cos*v)/self.scale[1]);
+                (p[3] > 0.).then_some((row*side+col,p))
+            })
+        })
+    }
+}
