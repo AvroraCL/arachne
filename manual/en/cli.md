@@ -37,7 +37,7 @@ The [operation reference](operations.json) lists arguments, preconditions, comma
 
 ## Offline drawing and inspection
 
-Use the 0.2.5 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
+Use the 0.3.0 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
 
 {{summary}}
 
@@ -54,7 +54,7 @@ Save the following as `shapes.json`. Coordinates run from 0 to 1, right and down
 
 For a 2048 px delivery, specify `region` on every item and add `--region-grid 2048` to align each box inward to whole pixels before downsampling.
 
-Each shape adds a separate fill layer with a UV mask. Undo the entire batch in one step. In 0.2.5 each slot holds up to 64 layers, including existing layers. Omitted channels stay unchanged. See `draw --help` for polygon and path examples.
+Each shape adds a separate fill layer with a UV mask. Undo the entire batch in one step. Check the remaining layer count for each slot with `material slots`. Omitted channels stay unchanged. See `draw --help` for polygon and path examples.
 
 Use `--fit` to center editable text in a box while preserving its aspect ratio. The primary slot is the default.
 
@@ -110,7 +110,7 @@ Save the following as `layers.json`. Named regions use local coordinates and sna
 
 {{mixedDraw}}
 
-In 0.2.5 mixed drawing targets the primary slot. Edit layers individually or undo the batch in one step. Invalid parameters prevent submission. Checks run after submission. A failed check returns exit code 6 and keeps the draft for review or undo. Use `--size both` to check 2K and 4K from the same image. With checks enabled, `--brief` reports the number of added layers and expands failures. Use `--json` for all layer IDs.
+This example targets the primary slot. Edit layers individually or undo the batch in one step. Invalid parameters prevent submission. Checks run after submission. A failed check returns exit code 6 and keeps the draft for review or undo. Use `--size both` to check 2K and 4K from the same image. With checks enabled, `--brief` reports the number of added layers and expands failures. Use `--json` for all layer IDs.
 
 Use `material layers --fields id,content,color,editable` to check whether label text or fill color is editable. Reposition and adjust spacing with `text set --layer-id LAYER_ID --regions regions.json --region panel --fit 0.1,0.1,0.9,0.6 --tracking -4`. Tracking accepts -64 through 256.
 
@@ -120,7 +120,7 @@ Use the previous section’s `regions.json` and `layers.json` on a fresh working
 
 {{agentGuide}}
 
-Check orientation with a direction guide. List the full stack in one file from bottom to top. In 0.2.5 trial sheets support the primary material of registered GLB projects.
+Check orientation with a direction guide. List the full stack in one file from bottom to top. This example uses the primary material of a registered GLB project.
 
 {{trialDraw}}
 
@@ -234,9 +234,7 @@ Choose 512, 1024, 2048 or 4096 (default) for newly baked maps. Uniform channels 
 
 The status is `waiting`, `connected`, `busy`, `cancelling` or `disconnected`.
 
-{{development}}
-
-**Project capacity in development builds**
+**Project capacity**
 
 Check the 11 recommendations under Settings → System → Project limits. For example, a 24 GiB machine defaults to 768 MiB and six million triangles per import, with 768 layers per material slot. Override any field or clear it to restore automatic sizing. Saved changes apply to future operations in this local workbench. Projects and exported settings presets do not carry these overrides.
 
@@ -310,7 +308,7 @@ Start the local workbench and open a project. Use `arachne plugin list --json` t
 
 ## Painting and revising multiple material slots
 
-The development build supports trials, decals and editable text on secondary slots of registered GLB projects. Replace `Latch` with your slot name and prefix each command with `arachne --project PROJECT_ID`.
+Version 0.3.0 supports trials, decals and editable text on secondary slots of registered GLB projects. Replace `Latch` with your slot name and prefix each command with `arachne --project PROJECT_ID`.
 
 - Try `draw --slot Latch --from layers.json --preview draft.png`. Replace `--preview draft.png` with `--confirm TOKEN` to commit shapes and text in one undo step.
 - Add a decal with `asset import --slot Latch --file logo.png --placement-json place.json`. A minimal placement file contains `{"x":0.5,"y":0.3}`.
@@ -319,4 +317,4 @@ The development build supports trials, decals and editable text on secondary slo
 - For older projects, make a backup and run `material layer --slot Latch --layer-id ID --restore-maps` on the secondary source layer. This undoable operation recovers missing normal, ambient occlusion and emission maps from the original GLB. It skips configured channels.
 - Export existing texture sets with `material preview --all-slots --channel all --size original --output maps`. Each slot uses its first mapped fill, preferring base color, with a 4096-pixel long edge limit. Missing dimensions fall back to 512×512 and set `sizeFallback` in the receipt. Explicit sizes include `1024`, `2048` and `2048x1024`.
 
-The development build allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
+Version 0.3.0 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.

@@ -21,7 +21,15 @@ Geometry forms the loom. Images supply the thread. Teach the machine to weave.
 
 {{version}}
 
-## New in 0.2.5
+## New in 0.3.0
+
+- [Align decals and draw across UV seams](materials.html#s14)
+- [Customize the workbench and shortcuts](workspace.html#s7)
+- [Product modeling and studio rendering](cli.html#s15)
+- [Run extensions from the CLI](cli.html#s16)
+- [Paint and revise multiple material slots](cli.html#s17)
+
+## Animation and delivery
 
 - [Animate a shot, edit a sequence and choose a cover](sequence.html)
 - [Bind a part and inspect its weights](sequence.html#s4)

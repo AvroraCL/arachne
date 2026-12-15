@@ -1,6 +1,6 @@
 # Arachne Extension Protocol 1
 
-[中文](extensions.zh-CN.md) · Development builds only. The 0.2.5 installers predate AEP.
+[中文](extensions.zh-CN.md) · Available in Arachne 0.3.0 and later.
 
 ## Try the sample
 
@@ -130,7 +130,7 @@ Return up to 128 `result.edits` entries such as `{"slot":"Porcelain","id":"LAYER
 
 Optionally append the path to an Ed25519 private key to the pack command. Keep the key outside the package. The UTF-8 JSON envelope contains a `payload` string encoding `manifest` and `files` (flat filenames to Base64), and `digest`, the SHA-256 of that exact UTF-8 string. Signed packages include a PEM public `key` and a Base64 `signature` over the same bytes. Maximum package size is 32 MiB.
 
-The AEP catalog in this fork includes video editing and an opt-in agent. `ARACHNE_LEAN=1` omits the packages. Restoring an official component requires a signed payload matching the build catalog digest. The core retains 3D animation, encoding and project storage. Saving a copy preserves the composition when the editing UI and compositor are absent.
+The 0.3.0 AEP catalog includes video editing, the opt-in agent, War Thunder skin export, blind comparisons and photo studio tools. `ARACHNE_LEAN=1` omits the packages. Restoring an official component requires a signed payload matching the build catalog digest. The core retains 3D animation, encoding and project storage. Saving a copy preserves the composition when the editing UI and compositor are absent.
 
 The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands under `aep.` for preview. AEP retains grants, commits and rollback. Camo registers through a separate build profile. See the [adapter](../examples/camo-translator/README.md).
 

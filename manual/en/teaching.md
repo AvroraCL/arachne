@@ -1,6 +1,6 @@
 # AI teaching mode
 
-An agent guide for live demonstrations, video production and reproduction of UI actions. Use the matching 0.2.5 workbench and CLI. Release 0.1.0 lacks these commands. [Markdown](https://avroracl.github.io/arachne/en/teaching.md) · [Agent JSON](https://avroracl.github.io/arachne/en/teaching.json)
+An agent guide for live demonstrations, video production and reproduction of UI actions. Use the matching 0.3.0 workbench and CLI. Release 0.1.0 lacks these commands. [Markdown](https://avroracl.github.io/arachne/en/teaching.md) · [Agent JSON](https://avroracl.github.io/arachne/en/teaching.json)
 
 ## Choose an execution mode
 
@@ -81,4 +81,4 @@ Check availability with `arachne image --help`. For unattended drawing use `imag
 
 A recorded 2D stroke uses `op:stroke`, `target:image.brush` and `writes:1`. Keep the recorded value fields document, layer, plane (material or mask), duration in milliseconds and brush. Keep uv true, radius, opacity, hardness, stamps and breaks. Recorded coordinates use the internal 4096 grid. Canvas-relative points and pixel radii require conversion.
 
-Development builds support `arachne ui status --project PROJECT_ID --json`. An unacknowledged cancellation disconnects after five seconds. Disconnect also requests cancellation. Verify the current revision before reconnecting.
+Use `arachne ui status --project PROJECT_ID --json`. An unacknowledged cancellation disconnects after five seconds. Disconnect also requests cancellation. Verify the current revision before reconnecting.

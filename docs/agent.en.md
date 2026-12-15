@@ -6,7 +6,7 @@ The workbench includes an agent panel that can inspect and modify the current pr
 
 ## Opening and configuration
 
-Full development builds bundle the agent as an opt-in extension. It starts disabled on fresh installs and upgrades. The 0.2.5 installers predate this feature. Disabling it closes the panel, cancels running tasks and shuts down the agent endpoints. Local settings, task history and committed edits are preserved. The external CLI remains available independently.
+The 0.3.0 desktop packages bundle the agent as an opt-in extension. It starts disabled on fresh installs and upgrades. Disabling it closes the panel, cancels running tasks and shuts down the agent endpoints. Local settings, task history and committed edits are preserved. The external CLI remains available independently.
 
 1. Under **Settings → Extensions**, switch **智能体 (Agent)** from Disabled to Enabled and open a project.
 2. Open the Window menu and click **智能体 (Agent)**, or choose **协作 → 智能体** from an editor area's editor-type menu.

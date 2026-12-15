@@ -37,7 +37,7 @@
 
 ## 离线绘制与检查
 
-以下命令适用于 0.2.5。打开一份 M-01 副本，将下文的 `PROJECT_ID` 换成副本 ID。用 `--brief` 获取精简回执，用 `--json` 查看完整信息。
+以下命令适用于 0.3.0。打开一份 M-01 副本，将下文的 `PROJECT_ID` 换成副本 ID。用 `--brief` 获取精简回执，用 `--json` 查看完整信息。
 
 {{summary}}
 
@@ -54,7 +54,7 @@
 
 若交付尺寸为 2048 像素，可给每项指定 `region`，再加 `--region-grid 2048` 将区域向内对齐完整像素，减少缩图串色。
 
-每项生成一个独立填充层和 UV 蒙版。整批可一次撤销，0.2.5 每个材质槽最多 64 层，已有图层也计入。未指定的通道保持原样。多边形和折线示例见 `draw --help`。
+每项生成一个独立填充层和 UV 蒙版。整批可一次撤销。用 `material slots` 查看每个材质槽的剩余层数。未指定的通道保持原样。多边形和折线示例见 `draw --help`。
 
 用 `--fit` 把可编辑文字等比放入指定框。默认写入主材质槽。
 
@@ -110,7 +110,7 @@
 
 {{mixedDraw}}
 
-0.2.5 的混合绘制只支持主材质槽。每项可独立编辑，整批一次撤销。参数无效时不提交。验收在提交后执行，未通过时保留草稿并返回退出码 6，请先检查再决定是否撤销。`--size both` 从同一图像检查 2K 和 4K。`--brief` 只展开失败项，带验收的绘制返回新增层数，所有图层 ID 见 `--json`。
+下例在主材质槽绘制。每项可独立编辑，整批一次撤销。参数无效时不提交。验收在提交后执行，未通过时保留草稿并返回退出码 6，请先检查再决定是否撤销。`--size both` 从同一图像检查 2K 和 4K。`--brief` 只展开失败项，带验收的绘制返回新增层数，所有图层 ID 见 `--json`。
 
 用 `material layers --fields id,content,color,editable` 查询文字和填充颜色能否修改。用 `text set --layer-id 图层ID --regions regions.json --region panel --fit 0.1,0.1,0.9,0.6 --tracking -4` 调整局部位置和字距。字距范围为 -64 到 256。
 
@@ -120,7 +120,7 @@
 
 {{agentGuide}}
 
-先用方向图核对正反面。把整套图层按从底到顶的顺序写入同一个文件。0.2.5 的试绘适用于已登记 GLB 工程的主材质槽。
+先用方向图核对正反面。把整套图层按从底到顶的顺序写入同一个文件。下例在已登记 GLB 工程的主材质槽试绘。
 
 {{trialDraw}}
 
@@ -234,9 +234,7 @@ PNG 是合成结果。`arachne project save --project PROJECT_ID --output canvas
 
 `waiting` 表示链接尚未打开，`connected` 表示已连接，`busy` 表示执行中，`cancelling` 表示等待取消，`disconnected` 表示已断开。
 
-{{development}}
-
-**开发版的工程容量**
+**工程容量**
 
 在「设置 → 系统与性能 → 工程容量上限」查看 11 项推荐值。以 24 GiB 内存为例，默认允许导入 768 MiB、600 万个三角面的模型，每个材质槽最多 768 层。可以单独调整一项，留空恢复自动。保存后对本机这个工作台的后续操作生效，不随工程或导出的设置预设传递。
 
@@ -310,7 +308,7 @@ arachne limits --reset
 
 ## 多材质槽绘制与返工
 
-开发版支持在已登记的 GLB 副材质槽上试绘、添加贴花和修改文字。下例中的 `Latch` 换成实际槽名，每条命令前加 `arachne --project PROJECT_ID`。
+0.3.0 支持在已登记的 GLB 副材质槽上试绘、添加贴花和修改文字。下例中的 `Latch` 换成实际槽名，每条命令前加 `arachne --project PROJECT_ID`。
 
 - 用 `draw --slot Latch --from layers.json --preview draft.png` 查看效果。满意后把 `--preview draft.png` 换成 `--confirm TOKEN`，图形和文字可一起撤销。
 - 用 `asset import --slot Latch --file logo.png --placement-json place.json` 添加贴花。位置文件可写成 `{"x":0.5,"y":0.3}`。
@@ -319,4 +317,4 @@ arachne limits --reset
 - 旧工程若缺图，先备份，再对副槽的源材质贴图层执行 `material layer --slot Latch --layer-id ID --restore-maps`。命令从原始 GLB 补回缺失的法线、环境遮蔽和自发光贴图，跳过已配置的通道，可撤销。
 - 用 `material preview --all-slots --channel all --size original --output maps` 导出已建纹理集。每槽按首个带贴图的填充层取尺寸，优先用底色，最长边 4096。找不到尺寸时按 512×512 导出，回执标记 `sizeFallback`。也可指定 `1024`、`2048` 或 `2048x1024`。
 
-开发版每个材质槽按内存支持 128 至 1,024 层。用 `material slots` 查看剩余层数 `remainingLayers`。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。
+0.3.0 每个材质槽按内存支持 128 至 1,024 层。用 `material slots` 查看剩余层数 `remainingLayers`。还需用 0.2.5 打开工程时，请在超过 64 层前保留一份副本。

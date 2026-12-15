@@ -132,8 +132,6 @@ Select a texture set in the upper right of the Material workspace. The layer lis
 
 ![The Signal texture set on M-01 with the reflective strip and paint layers on the right.](assets/manual-signal.jpg)
 
-{{development}}
-
 ## Align decals and draw across UV seams
 
 Open 表面工具 (Surface Tools) above the 3D viewport in the Material workspace. To try this on M-01, select `Porcelain` and drop a PNG onto the body to create a projected decal.

@@ -82,8 +82,6 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 
 **CLI**　With the workbench running, use `arachne animation --project ID --json` to read the clip. Add `--frame 24` to sample frame 24. Use `arachne animation --project ID --from clip.json` to replace the entire clip in one undoable edit. Keep any tracks you want to retain in that file.
 
-{{development}}
-
 ## Personalize the workbench
 
 Open Preferences in the top bar and search by name or key. Modeling, illustration and texturing presets fill in several preferences. Save to apply them. English covers preferences, main menus and workspace tabs. Some tools still use Chinese.

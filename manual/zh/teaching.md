@@ -1,6 +1,6 @@
 # AI 教学模式
 
-供智能体执行工作台演示、制作视频和复现操作。请配套使用 0.2.5 工作台和 CLI。0.1.0 不支持这组命令。[Markdown](https://avroracl.github.io/arachne/teaching.md) · [给 AI 的 JSON](https://avroracl.github.io/arachne/teaching.json)
+供智能体执行工作台演示、制作视频和复现操作。请配套使用 0.3.0 工作台和 CLI。0.1.0 不支持这组命令。[Markdown](https://avroracl.github.io/arachne/teaching.md) · [给 AI 的 JSON](https://avroracl.github.io/arachne/teaching.json)
 
 ## 先选执行方式
 

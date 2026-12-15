@@ -6,7 +6,7 @@
 
 # 阿拉克涅 Arachne
 
-[![Release 0.2.5](https://img.shields.io/badge/release-0.2.5-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)
+[![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#安装与更新)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#安装与更新)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
@@ -16,9 +16,9 @@
 **AI原生、开放、可扩展的数字内容创作平台（DCC）。**
 从工程数据结构与操作语义重新设计人机协同创作，让设计师与AI智能体在统一的可编辑工程中共同完成建模、UV、材质、绘制、动画与渲染。
 
-**下载0.2.5**　[Windows安装版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows便携版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
+**下载0.3.0**　[Windows安装版](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-windows-x64-setup.exe)　[Windows便携版](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-windows-x64.zip)　[Mac版](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-macos-arm64.zip)
 
-**开发版社区插件**　[功能介绍](docs/plugins-overview.zh-CN.md)　[插件开发指南](docs/community-plugins.zh-CN.md)　原生CLI可独立运行，Blender、MCP与Camo按需接入（0.2.5安装包尚未包含新版插件系统）。
+**社区插件**　[功能介绍](docs/plugins-overview.zh-CN.md)　[插件开发指南](docs/community-plugins.zh-CN.md)　原生CLI可独立运行，Blender、MCP与Camo按需接入。
 
 **快捷导航**　[为什么是阿拉克涅](#为什么是阿拉克涅) · [练习工程](#从海报里挑一个模型) · [快速体验](#只隐藏版画保留金边) · [安装与更新](#安装与更新) · [实验简报](#实验简报arachne-cli-vs-blender-mcp) · [衍生项目](#衍生项目推荐) · [技术内容](#技术内容) · [贡献者](CONTRIBUTING.md) · [English](README.en.md)
 
@@ -56,12 +56,12 @@
 
 ### 能力边界与演进阶段
 
-为了便于创作者与开发者准确评估当前可用范围，我们将已交付能力、开发版进展与长期研究方向明确区分如下：
+下表列出稳定版已有的功能和长期研究目标。
 
 | 阶段 | 当前覆盖范围 |
 | :--- | :--- |
-| **已实现（0.2.5稳定版）** | 桌面图形工作台、网格建模与UV编辑、多纹理集分层PBR绘制与UDIM多瓦片绘制、二维绘制、时间轴与动画导出、原生路径追踪与OIDN降噪、原生Rust CLI（查询、修订校验、材质与图层读写、批量预览、历史撤销重做与出图）。 |
-| **开发版（main分支）** | 离线Schema与多槽单修订棚拍流水线、参数化UV图元与局部原位替换、角色雕刻与骨骼权重工具、可停靠内置智能体面板、API 2与AEP 1统一插件系统、按需桥接外部Blender操作符与受信任本机渲染器。 |
+| **已实现（0.3.0稳定版）** | 桌面图形工作台、网格建模与UV编辑、多纹理集分层PBR绘制与UDIM多瓦片绘制、二维绘制、时间轴与动画导出、原生路径追踪与OIDN降噪、原生Rust CLI（查询、修订校验、材质与图层读写、批量预览、历史撤销重做与出图）。 |
+| **0.3.0 新增与改进** | 离线Schema与多槽单修订棚拍流水线、参数化UV图元与局部原位替换、角色雕刻与骨骼权重工具、可停靠内置智能体面板、API 2与AEP 1统一插件系统、按需桥接外部Blender操作符与受信任本机渲染器。 |
 | **长期研究目标** | 通用设计意图表示（DIR）与可执行依赖图、面向三维表面空间关系的语义三方合并、跨入口结构化执行轨迹（SET），以及从重复生产经验自动提炼新设计原语的闭环机制。[查看研究方案](docs/research.zh-CN.md) |
 
 阿拉克涅遵循GPL-3.0协议完全开源、本机运行，致力于降低专业数字内容生产的技术门槛与经济成本。无论你是独立创作者、小型工作室，还是正在构建三维AI工作流与行业插件的开发者，都可以自由使用、审阅并扩展这套基础设施。
@@ -94,16 +94,16 @@
 - **做自己的模型**　从立方体开始建模，或导入已有的 GLB、OBJ 模型。[建模入门](https://avroracl.github.io/arachne/model.html)
 - **画一套涂装**　直接在模型上画，给不同部位加图案、划痕和磨损，再导出贴图。[材质绘制](https://avroracl.github.io/arachne/materials.html)
 - **让作品转起来**　在「动画」里点「创建 360° 转台」，按空格预览，再导出视频。[动画与导出](https://avroracl.github.io/arachne/workspace.html#s6)
-- **和 AI 一起改稿**　接入能运行命令的 AI 助手，让它只改指定图层。你可以在工作台里检查、接着画或撤销。[配置 AI 协作](https://avroracl.github.io/arachne/cli.html)　开发版可在「设置 → 插件与工具」启用[内置智能体](docs/agent.zh-CN.md)，再从「窗口」打开。
+- **和 AI 一起改稿**　接入能运行命令的 AI 助手，让它只改指定图层。你可以在工作台里检查、接着画或撤销。[配置 AI 协作](https://avroracl.github.io/arachne/cli.html)　可在「设置 → 插件与工具」启用[内置智能体](docs/agent.zh-CN.md)，再从「窗口」打开。
 
 ## 安装与更新
 
 - **Windows 64 位**　运行安装程序。用便携版时先完整解压，再打开 `Arachne.exe`。两个版本均未签名。
 - **Mac**　需要 Apple 芯片和 macOS 14 或更新版本。解压后将「阿拉克涅」拖进「应用程序」。此版本使用本地签名，未经 Apple 公证。
 
-0.1.0 用户请手动安装 0.2.5。0.2.0 用户可在「设置 → 更新中心」管理更新和回滚。回滚软件会保留工程修改，切换版本前建议[导出工程备份](https://avroracl.github.io/arachne/install.html#s4)。
+0.1.0 用户请手动安装 0.3.0。0.2.0 和 0.2.5 用户可在「设置 → 更新中心」管理更新和回滚。回滚软件会保留工程修改，切换版本前建议[导出工程备份](https://avroracl.github.io/arachne/install.html#s4)。
 
-[发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
+[发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
 
 ## 实验简报：Arachne CLI vs Blender MCP
 
@@ -137,7 +137,7 @@
 > [!NOTE]
 > **以下内容面向开发者和研究者。** 如果你只想使用软件，到这里就可以了。需要查操作步骤时，请看[在线说明书](https://avroracl.github.io/arachne/)。
 
-[贡献指南](#贡献指南)　[设计执行环境](#设计执行环境)　[命令行改色](#用-rust-cli-修改瓷瓶纹样)　[研究与实验](#设计意图与协作)　[从源码启动](#从源码启动)　[插件开发与安装（开发版）](docs/extensions.zh-CN.md)
+[贡献指南](#贡献指南)　[设计执行环境](#设计执行环境)　[命令行改色](#用-rust-cli-修改瓷瓶纹样)　[研究与实验](#设计意图与协作)　[从源码启动](#从源码启动)　[插件开发与安装](docs/extensions.zh-CN.md)
 
 ### 贡献指南
 

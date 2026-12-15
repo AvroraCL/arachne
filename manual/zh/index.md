@@ -21,7 +21,15 @@
 
 {{version}}
 
-## 0.2.5 新功能
+## 0.3.0 新功能
+
+- [用表面工具对齐贴花和跨缝绘制](materials.html#s14)
+- [设置工作台和快捷键](workspace.html#s7)
+- [产品建模与棚拍](cli.html#s15)
+- [从命令行调用插件](cli.html#s16)
+- [多材质槽绘制与返工](cli.html#s17)
+
+## 动画与交付
 
 - [动画、剪辑与封面](sequence.html)
 - [绑定零件并检查权重](sequence.html#s4)

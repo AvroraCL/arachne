@@ -6,7 +6,7 @@
 
 # Arachne
 
-[![Release 0.2.5](https://img.shields.io/badge/release-0.2.5-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)
+[![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#installation-and-updates)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#installation-and-updates)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
@@ -16,9 +16,9 @@
 **An AI-native, open, extensible digital content creation (DCC) platform.**
 Built from the ground up around shared project data and executable semantics so artists and AI agents can co-author modeling, UVs, materials, 2D artwork, animation, and rendering inside one continuously editable workspace.
 
-**Download 0.2.5**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
+**Download 0.3.0**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-macos-arm64.zip)
 
-**Community plugins in development**　[Overview](docs/plugins-overview.zh-CN.md)　[Author guide](docs/community-plugins.zh-CN.md)　The native CLI runs standalone; Blender, MCP, and Camo connect on demand (0.2.5 downloads predate the new plugin system).
+**Community plugins**　[Overview](docs/plugins-overview.zh-CN.md)　[Author guide](docs/community-plugins.zh-CN.md)　The native CLI runs independently. Connect Blender, MCP or Camo as needed.
 
 **Quick links**　[Why Arachne](#why-arachne) · [Samples](#pick-a-model-from-the-posters) · [Quick start](#try-hiding-the-print-on-the-vase) · [Installation](#installation-and-updates) · [Experiment brief](#experiment-brief-arachne-cli-vs-blender-mcp) · [Derivative](#derivative-project) · [Technical notes](#technical-notes) · [Contributors](CONTRIBUTING.md) · [简体中文](README.md)
 
@@ -56,12 +56,12 @@ Arachne rethinks digital production from the data model upward, treating the pro
 
 ### Current Scope & Roadmap
 
-To keep capabilities transparent for both artists and engineers, we separate shipped functionality, active development on `main`, and longer-term research:
+The table covers the stable release and longer-term research goals.
 
 | Stage | Scope |
 | :--- | :--- |
-| **Shipped (0.2.5 Stable)** | Local desktop workbench, mesh modeling and UV editing, multi-texture-set layered PBR and UDIM painting, 2D canvas drawing, timeline animation and video/sequence export, native path tracing with OIDN denoising, and the native Rust CLI (inspection, revision-checked edits, batch previews, history undo/redo, and rendering). |
-| **Development (`main` Branch)** | Offline studio schemas and single-revision multi-slot pipelines, parameterized UV primitives and in-place layer replacement, sculpting and skinning tools, dockable built-in agent panel, API 2 / AEP 1 unified plugin system, on-demand Blender operator bridging, and trusted native external renderers. |
+| **Shipped (0.3.0 Stable)** | Local desktop workbench, mesh modeling and UV editing, multi-texture-set layered PBR and UDIM painting, 2D canvas drawing, timeline animation and video/sequence export, native path tracing with OIDN denoising, and the native Rust CLI (inspection, revision-checked edits, batch previews, history undo/redo, and rendering). |
+| **New and improved in 0.3.0** | Offline studio schemas and single-revision multi-slot pipelines, parameterized UV primitives and in-place layer replacement, sculpting and skinning tools, dockable built-in agent panel, API 2 / AEP 1 unified plugin system, on-demand Blender operator bridging, and trusted native external renderers. |
 | **Long-Term Research** | General Design Intent Representation (DIR) with incremental dependency graphs, surface-aware semantic three-way merging, cross-interface Structured Execution Traces (SET), and promoting recurring production patterns into verified design primitives. [Read the research plan](docs/research.en.md) |
 
 Released under GPL-3.0 and built to run locally without subscription lock-in, Arachne aims to lower both the technical and economic barriers of professional digital production—giving solo creators, small studios, and toolmakers full ownership of an open, extensible creative stack.
@@ -94,16 +94,16 @@ Press `Ctrl + S` (`⌘ + S` on Mac) to save your local copy. Opening a project c
 - **Model an object.** Start with a cube or import an existing GLB or OBJ file. [Modeling basics](https://avroracl.github.io/arachne/en/model.html)
 - **Paint a custom finish.** Add graphics, scratches and wear to individual parts, then export texture maps. [Material painting](https://avroracl.github.io/arachne/en/materials.html)
 - **Show every angle.** In Animation (动画), choose 创建 360° 转台, press Space to preview the turntable and export a video. [Animation and export](https://avroracl.github.io/arachne/en/workspace.html#s6)
-- **Work with AI.** Connect an assistant that can run commands. Ask it to change a specific layer, then review, refine or undo the edit in the workbench. [Set up an assistant](https://avroracl.github.io/arachne/en/cli.html)　In development builds, enable the [built-in agent](docs/agent.en.md) under Settings → Extensions, then open Window → 智能体 (bring your own OpenAI-compatible endpoint).
+- **Work with AI.** Connect an assistant that can run commands. Ask it to change a specific layer, then review, refine or undo the edit in the workbench. [Set up an assistant](https://avroracl.github.io/arachne/en/cli.html)　Enable the [built-in agent](docs/agent.en.md) under Settings → Extensions, then open Window → 智能体 (bring your own OpenAI-compatible endpoint).
 
 ## Installation and updates
 
 - **Windows x64** — Run the installer or extract the entire portable ZIP and launch `Arachne.exe`. Both builds are unsigned.
 - **Mac** — Requires Apple Silicon and macOS 14 or later. Extract the ZIP and drag 阿拉克涅 to Applications. The app is ad hoc signed and has not been notarized by Apple.
 
-From 0.1.0, install 0.2.5 manually. From 0.2.0, use Settings → Update Center to update or roll back. App rollbacks preserve project edits. [Export a backup](https://avroracl.github.io/arachne/en/install.html#s4) before switching versions.
+From 0.1.0, install 0.3.0 manually. From 0.2.0 or 0.2.5, use Settings → Update Center to update or roll back. App rollbacks preserve project edits. [Export a backup](https://avroracl.github.io/arachne/en/install.html#s4) before switching versions.
 
-[Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
+[Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
 
 ## Experiment Brief: Arachne CLI vs Blender MCP
 
@@ -137,7 +137,7 @@ These figures reflect a single cold-start run. Read the full experimental record
 > [!NOTE]
 > **The rest of this page is for developers and researchers.** If you’re here to create something, you can stop here and follow the [online manual](https://avroracl.github.io/arachne/en/).
 
-[Contributing](#contributing)　[Design environment](#the-design-execution-environment)　[CLI walkthrough](#recolor-the-vase-print-with-the-rust-cli)　[Research](#design-intent-and-collaboration)　[Run from source](#run-from-source)　[Build and install extensions (development)](docs/extensions.en.md)
+[Contributing](#contributing)　[Design environment](#the-design-execution-environment)　[CLI walkthrough](#recolor-the-vase-print-with-the-rust-cli)　[Research](#design-intent-and-collaboration)　[Run from source](#run-from-source)　[Build and install extensions](docs/extensions.en.md)
 
 ### Contributing
 
