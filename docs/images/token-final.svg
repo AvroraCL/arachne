@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="976" viewBox="0 0 1440 976" role="img" lang="zh-CN" aria-labelledby="name desc">
-<title id="name">Token 消耗对比</title><desc id="desc">任务一，Arachne 180621，Blender MCP 254656。任务二，Arachne 145652，Blender MCP 572222。任务三，Arachne 111501，Blender MCP 312569</desc>
+<title id="name">Token 消耗对比</title><desc id="desc">任务一，arachne插件系统 180621，Blender MCP 254656。任务二，arachne插件系统 145652，Blender MCP 572222。任务三，arachne插件系统 111501，Blender MCP 312569</desc>
 <style>text{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",Arial,sans-serif;font-variant-numeric:tabular-nums}</style>
 <rect x="0" y="0" width="1440.000" height="976" fill="#FFFFFF"/>
 <rect x="52" y="44" width="16.000" height="56" fill="#FFF013"/>
@@ -17,7 +17,7 @@
 <text x="1273" y="190" font-size="30" font-weight="600" fill="#000000" text-anchor="middle">High</text>
 <rect x="52" y="256" width="1336.000" height="169" fill="#000000"/>
 <rect x="86" y="292" width="23.000" height="23" fill="#FFF013"/>
-<text x="125" y="314" font-size="29" font-weight="600" fill="#FFFFFF" text-anchor="start">Arachne</text>
+<text x="125" y="314" font-size="29" font-weight="600" fill="#FFFFFF" text-anchor="start">arachne插件系统</text>
 <text x="83" y="390" font-size="56" font-weight="700" fill="#FFF013" text-anchor="start">437,774</text>
 <rect x="527" y="292" width="23.000" height="23" fill="#FFFFFF"/>
 <rect x="530" y="295" width="17.000" height="17" fill="#000000"/>
