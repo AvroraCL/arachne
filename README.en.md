@@ -65,7 +65,7 @@ From 0.1.0, install 0.2.5 manually. From 0.2.0, use Settings → Update Center t
 
 [Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
 
-## AI Evaluation: Arachne CLI vs Blender MCP
+## Experiment Brief: Arachne CLI vs Blender MCP
 
 ![S-09 quality-per-token efficiency chart comparing Arachne CLI and Blender MCP across score per 10K ex-cache tokens, score per 10K output tokens, ex-cache tokens per point, and cost index B per point](docs/images/s09-efficiency-en.svg)
 

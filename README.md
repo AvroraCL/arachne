@@ -65,7 +65,7 @@
 
 [发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
 
-## AI 实测：Arachne CLI vs Blender MCP
+## 实验简报：Arachne CLI vs Blender MCP
 
 ![S-09 Token 换分效率对比图：Arachne CLI 与 Blender MCP 在每万扣除缓存得分、每万输出得分、每分扣缓存消耗与每分费用指数 B 上的对比](docs/images/s09-efficiency-zh.svg)
 
