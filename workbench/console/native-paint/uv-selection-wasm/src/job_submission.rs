@@ -89,8 +89,8 @@ impl Request {
                     let source = if previous.is_null() { &options } else { &previous };
                     match source.get("textureSize").map(Value::as_u64) {
                         None => Some(4096),
-                        Some(Some(n @ (512 | 1024 | 2048 | 4096))) => Some(n),
-                        _ => return Err("GLB 贴图尺寸须为 512、1024、2048 或 4096".into()),
+                        Some(Some(n @ (512 | 1024 | 2048 | 4096 | 8192))) => Some(n),
+                        _ => return Err("GLB 贴图尺寸须为 512、1024、2048、4096 或 8192".into()),
                     }
                 } else { None };
                 let export = texture.is_some() || job_type == "paint-glb-export";

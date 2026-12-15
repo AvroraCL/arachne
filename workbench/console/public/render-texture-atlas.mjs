@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
-import {planRenderTextures,renderTextureShader} from './uv-selection-geometry.mjs';
+import {capacity,planRenderTextures,renderTextureShader} from './uv-selection-geometry.mjs';
 
 function resizeTexture(source,width,height){
   if(source.isCompressedTexture||source.isDataTexture)throw Error('当前设备无法缩小此贴图格式，请降低出图尺寸或转换贴图');
@@ -42,7 +42,7 @@ export function useRenderTextureAtlas(engine,renderer,settings){
     sources=textures.map(texture=>[texture.image?.width,texture.image?.height]);
     const previous=output.getRenderTarget(),autoClear=output.autoClear;
     let maxEdge=gl.getParameter(gl.MAX_TEXTURE_SIZE);
-    const limits={maxLayers,width:settings.width,height:settings.height,
+    const limits={maxLayers,memoryMiB:capacity.memoryMiB,width:settings.width,height:settings.height,
       software:settings.device==='cpu'||/swiftshader|llvmpipe|software/i.test(device)};
     try{
       while(true){

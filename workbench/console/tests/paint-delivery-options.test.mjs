@@ -357,6 +357,9 @@ test('render texture budgets keep source extents and reduce only oversized uploa
   const large=[[4096,4096],[4096,4096]];
   const budget=planRenderTextures(large,{...limits,software:true,width:2304,height:1536});
   assert.deepEqual(budget,{atlas:[3899,3899],layers:[[3899,3899],[3899,3899]],reduced:true});
+  const small=planRenderTextures(large,{...limits,software:true,width:2304,height:1536,memoryMiB:4096});
+  const roomy=planRenderTextures(large,{...limits,software:true,width:2304,height:1536,memoryMiB:24576});
+  assert.ok(small.atlas[0]<roomy.atlas[0]);
   assert.throws(()=>planRenderTextures([[0,64]],limits),/源贴图尺寸/);
   assert.throws(()=>planRenderTextures(large,{...limits,maxLayers:1}),/纹理层数/);
   assert.throws(()=>planRenderTextures(large,{...limits,software:true,width:4096,height:4096}),/内存预算/);

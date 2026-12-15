@@ -142,6 +142,18 @@ impl Workbench {
         self.request(route, Some(data))
     }
 
+    pub(crate) fn stream_file<T>(
+        &self,
+        route: &str,
+        consume: impl FnOnce(&mut dyn std::io::Read) -> Result<T>,
+    ) -> Result<T> {
+        let mut res = self.client.get(format!("{}{route}", self.base)).call()?;
+        if !res.status().is_success() {
+            return Err(format!("下载失败（{}）", res.status()).into());
+        }
+        consume(&mut res.body_mut().as_reader())
+    }
+
     pub(crate) fn get_bytes(&self, route: &str, limit: u64) -> Result<Vec<u8>> {
         let mut res = self.client.get(format!("{}{route}", self.base)).call()?;
         if !res.status().is_success() {

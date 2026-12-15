@@ -65,3 +65,21 @@ test('能读回超过旧上限的灯光、材质节点、骨骼与关键帧',()=
   assert.throws(()=>checkProjectGrowth({},saved,capacityFor(4096)),/骨骼/);
   assert.doesNotThrow(()=>checkProjectGrowth({},saved,capacityFor(16384)));
 });
+
+import {renderWatchdog} from '../path-trace-render.mjs';
+test('渲染有进展时可持续超过 30 分钟，重复计数不续期',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const minute=60000;
+  let expired=false;
+  const guard=renderWatchdog(()=>expired=true);
+  for(let i=1;i<=5;i++){
+    t.mock.timers.tick(20*minute);
+    guard.sample(i);
+    assert.equal(expired,false);
+  }
+  t.mock.timers.tick(20*minute);
+  guard.sample(5);
+  t.mock.timers.tick(10*minute);
+  assert.equal(expired,true);
+  guard.stop();
+});

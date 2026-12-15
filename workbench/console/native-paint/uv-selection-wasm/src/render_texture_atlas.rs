@@ -14,6 +14,8 @@ struct Limits {
     width: u32,
     height: u32,
     software: bool,
+    #[serde(rename = "memoryMiB")]
+    memory_mib: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -49,7 +51,14 @@ fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
         });
     };
     // The tracer can allocate three RGBA32F buffers, depth, and the canvas.
-    let budget = if limits.software { 512 } else { 1280 } * MIB;
+    // WebGL exposes texture capabilities, not dedicated VRAM. Keep the
+    // allocation probe and retry at smaller dimensions in the client.
+    let budget = match (limits.software, limits.memory_mib) {
+        (true, Some(m)) => (m / 16).clamp(384, 1024),
+        (false, Some(m)) => (m / 12).clamp(512, 2048),
+        (true, None) => 512,
+        (false, None) => 1280,
+    } as u128 * MIB;
     let reserved = u128::from(limits.width) * u128::from(limits.height) * 64 + 64 * MIB;
     let available = budget.saturating_sub(reserved);
     if available < count as u128 * 8 {

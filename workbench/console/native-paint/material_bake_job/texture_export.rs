@@ -18,7 +18,6 @@ use std::{
 };
 
 const SIDE: usize = 8192;
-const BAND_ROWS: usize = 64;
 
 fn write_channel<const N: usize>(
     stack: &Stack,
@@ -30,13 +29,14 @@ fn write_channel<const N: usize>(
     let side = scene.atlas.side;
     let mut scratch = temporary_file(&std::env::temp_dir())?;
     // Write sequentially before mapping, so disk-full errors are recoverable.
-    let mut plane = Vec::with_capacity(side * BAND_ROWS * N);
-    for first in (0..side).step_by(BAND_ROWS) {
+    let band_rows = (crate::capacity::memory_mib() / 256).clamp(16, 64);
+    let mut plane = Vec::with_capacity(side * band_rows * N);
+    for first in (0..side).step_by(band_rows) {
         let frame = stack.bake_rows::<LIVE_STRIDE>(
             side,
             Some(scene),
             false,
-            first..side.min(first + BAND_ROWS),
+            first..side.min(first + band_rows),
         )?;
         plane.clear();
         map.append(&frame.maps, &mut plane);
@@ -64,7 +64,10 @@ fn write_channel<const N: usize>(
 }
 
 pub fn export_texture(input: impl Read, output: impl Write) -> Result<()> {
-    let mut config: Value = serde_json::from_reader(input)?;
+    export_texture_value(serde_json::from_reader(input)?, output)
+}
+
+pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Result<()> {
     let map =
         ChannelPng::new(config["channel"].as_str().unwrap_or_default()).ok_or("贴图通道无效")?;
     LiveFiles::default().verify(&config)?;

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {capacity} from './public/uv-selection-geometry.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import {execFile} from 'node:child_process';
@@ -43,6 +44,23 @@ export async function renderPathTrace(input,files,options){
   }
 }
 
+// Only completed samples and stage transitions are progress. A live but
+// stalled renderer must still release its device and temporary files.
+export function renderWatchdog(expire,delay=30*60*1000){
+  let last=0,timer,closed=false;
+  function stage(){
+    if(closed)return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>{closed=true;expire();},delay);
+  }
+  stage();
+  return {
+    sample(n){if(n>last){last=n;stage();}},
+    stage,
+    stop(){closed=true;clearTimeout(timer);}
+  };
+}
+
 async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();
   let inputs,browser,closing,timeout,expired=false;
@@ -59,7 +77,7 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
     });
     registerBrowser?.(browser);
     signal?.addEventListener('abort',onAbort,{once:true});
-    timeout=setTimeout(()=>{expired=true;void closeBrowser();},30*60*1000);
+    timeout=renderWatchdog(()=>{expired=true;void closeBrowser();});
     signal?.throwIfAborted();
     const {origin,headers:inputHeaders}=inputs;
     const page=await browser.newPage({serviceWorkers:'block'});
@@ -91,6 +109,7 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
       if(name==='/')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><script type="importmap">'+JSON.stringify(importMap)+'</script>'});
       if(oidn&&name==='/denoise-oidn'&&!url.search&&route.request().method()==='POST'){
+        timeout.stage();
         onDenoise?.();
         return route.continue({headers:{...route.request().headers(),...inputHeaders}});
       }
@@ -98,14 +117,14 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
         headers:{...route.request().headers(),...inputHeaders}
       });
       if(name==='/image-move-kernel.wasm'||name==='/uv-selection-kernel.wasm')
-        return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'application/wasm'});
+        return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'application/wasm',headers:{'X-Arachne-Memory-MiB':String(capacity.memoryMiB)}});
       if(/^\/[\w-]+\.mjs$/.test(name))return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'text/javascript'});
       if(/^\/vendor\/three\/(?:build|examples\/jsm)(?:\/[\w.-]+)+\.js$/.test(name)||
         /^\/vendor\/(?:three-gpu-pathtracer|three-mesh-bvh)\/build\/index\.module\.js$/.test(name))
         return route.fulfill({path:path.join(root,'node_modules',name.slice('/vendor/'.length)),contentType:'text/javascript'});
       return route.abort();
     });
-    await page.exposeFunction('reportRenderSample',onSample);
+    await page.exposeFunction('reportRenderSample',n=>{timeout.sample(n);return onSample?.(n);});
     // A fixed blue-noise sequence only for repeatable CPU regression images.
     if(cpu&&process.env.ARACHNE_REGRESSION_RENDER==='1')await page.addInitScript(()=>{
       let state=0x41c6ce57;
@@ -137,6 +156,7 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
     });
     const [result,png,linear]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload])]);
     signal?.throwIfAborted();
+    timeout.stop();
     const scratch=pngFile?null:await fs.mkdtemp(path.join(os.tmpdir(),'arachne-render-png-'));
     try{
       const output=pngFile??path.join(scratch,'render.png');
@@ -162,10 +182,10 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
     return result;
   }catch(error){
     signal?.throwIfAborted();
-    if(expired)throw Error('路径追踪超过 30 分钟，请降低分辨率或采样数后重试');
+    if(expired)throw Error('路径追踪连续 30 分钟没有进展，请检查图形设备或降低分辨率后重试');
     throw error;
   }finally{
-    clearTimeout(timeout);
+    timeout?.stop();
     signal?.removeEventListener('abort',onAbort);
     await Promise.all([closeBrowser(),inputs?.close()]);
     registerBrowser?.(null);

@@ -124,7 +124,9 @@ test('M-01 offline UV fills, fitted text, local proofs, multi-view and grouped u
   const slot=['--slot','Porcelain'];
   const list=()=>call('material','slots','--brief').slots.find(s=>s.primary);
   const before=list();
-  assert.equal(before.remainingLayers,128-before.layerCount);
+  const budget=ok('studio','schema','plan').limits.layersPerSlotIncludingExisting;
+  assert.ok(budget>=128&&budget<=1024);
+  assert.equal(before.remainingLayers,budget-before.layerCount);
   const region=[0.64,0.25,0.75,0.38],color='#60D9C5';
   const batch=[
     {name:'Base',rect:[0,0,1,1],color:'#19202b',roughness:0.8},
@@ -139,10 +141,8 @@ test('M-01 offline UV fills, fitted text, local proofs, multi-view and grouped u
   assert.equal(invalid.status,2);
   assert.match(JSON.parse(invalid.stderr).message,/#5.*typo/);
   assert.equal(list().layerCount,before.layerCount);
-  await fs.writeFile(file,JSON.stringify(Array(before.remainingLayers+1).fill(batch[0])));
-  const full=invoke(args);
-  assert.equal(full.status,2);
-  assert.match(JSON.parse(full.stderr).message,new RegExp('还可添加 '+before.remainingLayers));
+  await fs.writeFile(file,JSON.stringify(Array(129).fill(batch[0])));
+  assert.match(JSON.parse(invoke(args).stderr).message,/1–128/);
   await fs.writeFile(file,JSON.stringify(batch));
   const aligned=ok(...args,'--region-grid','2048');
   assert.deepEqual(aligned.drawn[0].bounds,region.map((n,i)=>(i<2?Math.ceil:Math.floor)(n*2048)/2048));
@@ -206,8 +206,26 @@ test('M-01 offline UV fills, fitted text, local proofs, multi-view and grouped u
   assert.equal(layers.length,before.layerCount+5);
   assert.ok(layers.some(x=>x.id===label.layerId));
   for(const {id} of result.drawn)assert.ok(layers.some(x=>x.id===id&&x.kind==='fill'));
-  await fs.writeFile(file,JSON.stringify(Array(list().remainingLayers).fill(batch[0])));
+  // The per-request command count is independent of total layer capacity.
+  let remaining=list().remainingLayers;
+  while(remaining>127){
+    const count=Math.min(128,remaining-1);
+    await fs.writeFile(file,JSON.stringify(Array(count).fill(batch[0])));
+    ok(...args);
+    remaining-=count;
+    assert.equal(list().remainingLayers,remaining);
+  }
+  await fs.writeFile(file,JSON.stringify(Array(remaining+1).fill(batch[0])));
+  const full=invoke(args);
+  assert.equal(full.status,2);
+  assert.match(JSON.parse(full.stderr).message,new RegExp('还可添加 '+remaining));
+  await fs.writeFile(file,JSON.stringify(Array(remaining).fill(batch[0])));
   ok(...args);
+  assert.equal(list().layerCount,budget);
+  const packed=path.join(dir,'full.arcd');
+  call('project','save','--output',packed);
+  const copy=ok('project','open',packed);
+  assert.equal(ok('--project',copy.project,'material','layers',...slot,'--brief').layers.length,budget);
   for(const action of [['text','set','--text','extra'],['material','fill',...slot,'--layer','extra','--color',color]]){
     const full=invoke(['--project',project,...action]);
     assert.equal(full.status,2);

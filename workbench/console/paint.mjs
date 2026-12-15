@@ -17,6 +17,7 @@ import {compileMaterialGraph,compilePaintMaterials} from './public/material-grap
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
+import {tmpdir} from 'node:os';
 import fsp from 'node:fs/promises';
 import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
@@ -1809,9 +1810,23 @@ export async function writeModelGlb(doc,request,folder,signal){
 async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal}){
   stage(j,`写入 GLB，贴图上限 ${j.textureSize??4096} px`);
   const prefix='ARACHNE_GLB_EXPORT ';
+  const highResolution=Object.create(null);
+  if(j.textureSize===8192){
+    if(doc.source.format!=='glb'||doc.source.preservedSurface)
+      throw Error('8K 导出需要已登记的原生 GLB 表面');
+    const disk=await fsp.statfs(tmpdir());
+    if(disk.bavail*disk.bsize<1024**3)throw Error('8K 烘焙需要至少 1 GiB 临时磁盘空间');
+    for(const name of [doc.source.material,...Object.keys(textureSetBakes??{})]){
+      signal?.throwIfAborted();
+      const scoped=textureSetDocument(doc,name);
+      const live=livePaintInput(scoped,{revision:doc.revision,format:'pbr8',resolution:4096});
+      const geometry=await preparePaintGeometry(scoped,{signal,frozen:true});
+      highResolution[name]={...live,...geometry,modeling:doc.modeling,registration:doc.source};
+    }
+  }
   let result;
   await run('glb-input',{...glbModelOptions(doc,model,out),textureSize:j.textureSize,material:doc.source.material,bake,
-    textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
+    highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
     {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
   signal?.throwIfAborted();
   if(!result)throw Error('GLB 导出未返回文件校验值');

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 // Exercise the public binary with a private store and no browser or UI ticket.
 import {verifyStudio} from './studio-scenario.mjs';
 import assert from 'node:assert/strict';
@@ -92,9 +93,21 @@ assert Image.open(sys.argv[1]).convert('RGBA').getpixel((600,752))==(227,109,54,
     const output=tmp.path+'/'+name+'.glb';
     const receipt=edit('export','glb','--size',String(size),'--output',output);
     const bytes=await fs.readFile(output),end=20+bytes.readUInt32LE(12);
+    assert.equal(receipt.bytes,bytes.length);
+    assert.equal(receipt.sha256,createHash('sha256').update(bytes).digest('hex'));
     const model=JSON.parse(bytes.toString('utf8',20,end));
     const dims=(model.images??[]).map(i=>{
       const offset=end+8+(model.bufferViews[i.bufferView].byteOffset??0);
+      if(size===8192){
+        const data=bytes.subarray(offset,offset+model.bufferViews[i.bufferView].byteLength);
+        execFileSync(pythonExecutable(),['-c',`from PIL import Image
+import io, sys
+im = Image.open(io.BytesIO(sys.stdin.buffer.read()))
+assert im.size == (8192, 8192)
+# The cube has a UV seam at y=4096. Sample inside a painted face.
+assert im.getpixel((4096,3900))[:3] == (255,255,255)
+assert im.getpixel((4096,2048))[:3] == (0,170,150)`],{input:data});
+      }
       return [bytes.readUInt32BE(offset+16),bytes.readUInt32BE(offset+20)];
     });
     const pbr=model.materials.find(m=>m.name===slot).pbrMetallicRoughness;
@@ -115,6 +128,9 @@ assert Image.open(sys.argv[1]).convert('RGBA').getpixel((600,752))==(227,109,54,
   const repeat=await deliver('repeat',512);
   assert.deepEqual(repeat.dims,[[512,512]]);
   assert.ok(repeat.receipt.reusedTextureSets.includes(slot));
+  const native8k=await deliver('stripe-8k',8192);
+  assert.deepEqual(native8k.dims,[[8192,8192]]);
+  assert.equal(native8k.pbr.baseColorTexture.index,0);
 }finally{
   server.kill();
   await done;

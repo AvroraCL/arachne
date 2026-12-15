@@ -236,6 +236,14 @@ The status is `waiting`, `connected`, `busy`, `cancelling` or `disconnected`.
 
 {{development}}
 
+**Project capacity in development builds**
+
+The workbench sizes imports, layers, lighting and animation from system memory at startup. For example, a 24 GiB machine admits up to 768 MiB and six million triangles per import, with 768 layers per material slot. Editing a mesh also needs free process memory and scratch space. One level of subdivision turns each quad into four. Try it on a copy first.
+
+Run `arachne studio schema plan --json` for the local layer budget and `material slots --brief` for remaining layers. Each `draw` request still accepts up to 128 shapes. On a smaller machine you can retain, edit or remove existing layers above the local budget. Project archives have a 3 GiB ceiling and opening one requires free disk space. Keep a copy before sharing with older versions.
+
+Use `--size 8192` for GLB export. The default is 4096. The 8K bake samples the registered GLB surface and requires at least 1 GiB of free temporary space. Rebind legacy projections first. Use `--timeout` to increase the CLI wait in seconds. The path tracer stops after 30 minutes without progress.
+
 ## Product modeling and studio rendering
 
 Keep the workbench running. Start with the built-in guide and save its example as `plan.json`. The guide itself works offline.

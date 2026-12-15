@@ -24,22 +24,26 @@ impl Output {
         Ok(())
     }
     fn write(&self, bytes: &[u8]) -> Result<()> {
+        self.publish(|file| Ok(file.write_all(bytes)?))
+    }
+    fn publish<T>(&self, write: impl FnOnce(&mut fs::File) -> Result<T>) -> Result<T> {
         let parent = self.output.parent().ok_or("输出路径无效")?;
         fs::create_dir_all(parent)?;
         let temp = parent.join(format!(".arachne-{}.tmp", Uuid::new_v4()));
         let mut file = fs::File::create_new(&temp)?;
-        let result = (|| -> std::io::Result<()> {
-            file.write_all(bytes)?;
+        let result = (|| -> Result<T> {
+            let output = write(&mut file)?;
             file.sync_all()?;
             drop(file);
             if self.replace {
                 fs::rename(&temp, &self.output)
             } else {
                 fs::hard_link(&temp, &self.output)
-            }
+            }?;
+            Ok(output)
         })();
         let _ = fs::remove_file(&temp);
-        Ok(result?)
+        result
     }
 }
 
@@ -49,7 +53,7 @@ pub enum Export {
     Glb {
         #[command(flatten)]
         file: Output,
-        /// 贴图边长上限，支持 512、1024、2048、4096
+        /// 贴图边长上限，支持 512、1024、2048、4096、8192
         #[arg(long, alias = "texture-size", default_value_t = 4096)]
         size: u32,
         #[arg(long)]
@@ -68,8 +72,8 @@ pub fn export(project: Option<&str>, configured: Option<PathBuf>, args: Export) 
         timeout,
     } = args;
     file.check()?;
-    if !matches!(size, 512 | 1024 | 2048 | 4096) {
-        return Err("贴图尺寸须为 512、1024、2048 或 4096".into());
+    if !matches!(size, 512 | 1024 | 2048 | 4096 | 8192) {
+        return Err("贴图尺寸须为 512、1024、2048、4096 或 8192".into());
     }
     let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let root = format!("/api/projects/{id}");
@@ -105,17 +109,41 @@ pub fn export(project: Option<&str>, configured: Option<PathBuf>, args: Export) 
     if job["textureSize"].as_u64().unwrap_or(4096) != u64::from(size) {
         return Err("工作台不支持指定贴图尺寸，请更新工作台".into());
     }
-    let bytes = service.get_bytes(
-        job["glbUrl"].as_str().ok_or("缺少 GLB 文件")?,
-        1024 * 1024 * 1024,
-    )?;
-    let digest = arachne_paint::file_hash::digest_hex(&Sha256::digest(&bytes));
-    if !bytes.starts_with(b"glTF") || job["glbSha256"] != digest {
-        return Err("GLB 文件校验失败".into());
-    }
-    file.write(&bytes)?;
+    let route = job["glbUrl"].as_str().ok_or("缺少 GLB 文件")?;
+    let (bytes, digest) = service.stream_file(route, |reader| {
+        let mut header = [0u8; 12];
+        reader.read_exact(&mut header)?;
+        if &header[..8] != b"glTF\x02\x00\x00\x00" {
+            return Err("无效的 GLB 文件头".into());
+        }
+        let size = u32::from_le_bytes(header[8..].try_into()?) as u64;
+        file.publish(|out| {
+            let mut hash = Sha256::new();
+            hash.update(header);
+            out.write_all(&header)?;
+            let mut count = header.len() as u64;
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let n = reader.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                count += n as u64;
+                if count > size {
+                    return Err("GLB 长度超出声明".into());
+                }
+                hash.update(&buf[..n]);
+                out.write_all(&buf[..n])?;
+            }
+            let digest = arachne_paint::file_hash::digest_hex(&hash.finalize());
+            if count != size || job["glbSha256"] != digest {
+                return Err("GLB 文件校验失败".into());
+            }
+            Ok((count, digest))
+        })
+    })?;
     Ok(
-        json!({"action":"export.glb","project":id,"revision":revision,"output":file.output,"bytes":bytes.len(),"sha256":digest,"textureSize":size,"reusedTextureSets":preview["reusedTextureSets"]}),
+        json!({"action":"export.glb","project":id,"revision":revision,"output":file.output,"bytes":bytes,"sha256":digest,"textureSize":size,"reusedTextureSets":preview["reusedTextureSets"]}),
     )
 }
 

@@ -47,6 +47,7 @@ pub use channel_png::{preview_channel_png, preview_region_png, preview_sized_png
 mod color_filters;
 mod direct_coverage;
 mod texture_export;
+pub(crate) use texture_export::export_texture_value;
 pub use texture_export::export_texture;
 mod offline_preview;
 pub use offline_preview::{preview_cached_material, OfflinePreviews};

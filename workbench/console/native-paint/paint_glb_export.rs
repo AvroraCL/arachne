@@ -24,7 +24,7 @@ use std::io::{self, BufWriter, Cursor};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const SIZE: [usize; 2] = [4096, 4096];
+const PROOF_SIDE: usize = 4096;
 const INVALID: &str = "GLB 场景结构无效";
 const REFERENCE: &str = "GLB 内嵌贴图引用无效";
 
@@ -62,6 +62,8 @@ struct BakedPaintExport {
     texture_root: PathBuf,
     bake: Report,
     texture_set_bakes: IndexMap<String, BakedSet>,
+    #[serde(default)]
+    high_resolution: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +106,8 @@ struct Modeling {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Stack {
+    #[serde(skip)]
+    high_resolution: Option<serde_json::Value>,
     maps: HashMap<String, Map>,
     active_channels: HashSet<String>,
 }
@@ -139,6 +143,7 @@ fn checked(file: &Path, digest: &str) -> Result<Vec<u8>> {
 impl Stack {
     fn from_report(report: &Report, folder: &Path, channels: &[&str]) -> Self {
         Self {
+            high_resolution: None,
             maps: present_channels(report)
                 .map(|(name, file, sha256, _)| {
                     (
@@ -158,7 +163,20 @@ impl Stack {
         self.active_channels.contains(channel)
     }
 
+    fn size(&self) -> [usize; 2] {
+        [if self.high_resolution.is_some() { 8192 } else { PROOF_SIDE }; 2]
+    }
+
     fn bytes(&self, channel: &str) -> Result<Vec<u8>> {
+        // Only active PBR channels are re-evaluated, one at a time, using the
+        // same verified inputs and paged UV path as standalone 8K texture export.
+        if let Some(config) = &self.high_resolution {
+            let mut input = config.clone();
+            input["channel"] = json!(channel);
+            let mut bytes = Vec::new();
+            crate::material_bake_job::export_texture_value(input, &mut bytes)?;
+            return Ok(bytes);
+        }
         let map = self
             .maps
             .get(channel)
@@ -167,9 +185,13 @@ impl Stack {
     }
 
     fn converted<T>(&self, channel: &str, pixel: impl Fn([u8; 4]) -> T) -> Result<Vec<T>> {
-        let mut png = open_png(Cursor::new(self.bytes(channel)?))?;
-        if [png.info().width as usize, png.info().height as usize] != SIZE {
-            return Err("GLB 导出要求当前修订的 4K PNG".into());
+        self.decode(&self.bytes(channel)?, pixel)
+    }
+
+    fn decode<T>(&self, bytes: &[u8], pixel: impl Fn([u8; 4]) -> T) -> Result<Vec<T>> {
+        let mut png = open_png(Cursor::new(bytes))?;
+        if [png.info().width as usize, png.info().height as usize] != self.size() {
+            return Err("GLB 贴图分辨率与烘焙任务不一致".into());
         }
         Ok(read_png_rgba(&mut png, true)?
             .into_iter()
@@ -266,17 +288,18 @@ impl Textures {
         pixel: impl Fn(usize) -> [u8; 4],
     ) -> Result<serde_json::Value> {
         let side = self.side;
-        let step = SIZE[0] / side;
+        let source = PROOF_SIDE.max(side);
+        let step = source / side;
         self.png(name, [side; 2], alpha, |i| {
             if step == 1 {
                 return pixel(i);
             }
-            let start = (i / side * SIZE[0] + i % side) * step;
+            let start = (i / side * source + i % side) * step;
             let mut sum = [0.0; 3];
             let mut weight = 0.0;
             for y in 0..step {
                 for x in 0..step {
-                    let p = pixel(start + y * SIZE[0] + x);
+                    let p = pixel(start + y * source + x);
                     let a = if alpha { p[3] as f32 / 255.0 } else { 1.0 };
                     weight += a;
                     for k in 0..3 {
@@ -345,9 +368,9 @@ fn object(value: serde_json::Value) -> Result<Object> {
     Ok(serde_json::from_str(to_raw_value(&value)?.get())?)
 }
 
-fn uniform_pixel(pixel: impl Fn(usize) -> [u8; 4]) -> Option<[u8; 4]> {
+fn uniform_pixel([w, h]: [usize; 2], pixel: impl Fn(usize) -> [u8; 4]) -> Option<[u8; 4]> {
     let first = pixel(0);
-    (1..SIZE[0] * SIZE[1])
+    (1..w * h)
         .all(|i| pixel(i) == first)
         .then_some(first)
 }
@@ -371,7 +394,7 @@ fn replace_color(
             .as_ref()
             .map(|info| -> Result<_> {
                 let image = textures.retained(info)?;
-                Ok(bilinear_gray(image.size, SIZE, |x, y| image.pixel(x, y)[3]))
+                Ok(bilinear_gray(image.size, stack.size(), |x, y| image.pixel(x, y)[3]))
             })
             .transpose()?
     } else {
@@ -385,7 +408,7 @@ fn replace_color(
             .as_ref()
             .map(|info| -> Result<_> {
                 let image = textures.retained(info)?;
-                Ok(bilinear_rgb_pixels(image.size, SIZE, |x, y| {
+                Ok(bilinear_rgb_pixels(image.size, stack.size(), |x, y| {
                     let [r, g, b, _] = image.pixel(x, y);
                     [r, g, b]
                 }))
@@ -411,7 +434,7 @@ fn replace_color(
         let [r, g, b] = color.as_ref().map_or([255; 3], |pixels| pixels[i]);
         [r, g, b, alpha.as_ref().map_or(255, |pixels| pixels[i])]
     };
-    if let Some([r, g, b, a]) = uniform_pixel(&pixel) {
+    if let Some([r, g, b, a]) = uniform_pixel(stack.size(), &pixel) {
         for (value, code) in factor.iter_mut().zip([r, g, b]) {
             *value *= f64::from(SRGB_BYTES[code as usize]);
         }
@@ -442,7 +465,7 @@ fn replace_metallic_roughness(
             .map(|info| -> Result<_> {
                 let image = textures.retained(info)?;
                 let missing = if metal { 1 } else { 2 };
-                Ok(bilinear_gray(image.size, SIZE, |x, y| {
+                Ok(bilinear_gray(image.size, stack.size(), |x, y| {
                     image.pixel(x, y)[missing]
                 }))
             })
@@ -469,7 +492,7 @@ fn replace_metallic_roughness(
             255,
         ]
     };
-    if let Some([_, g, b, _]) = uniform_pixel(&pixel) {
+    if let Some([_, g, b, _]) = uniform_pixel(stack.size(), &pixel) {
         for (key, painted, code) in [("metallicFactor", metal, b), ("roughnessFactor", rough, g)] {
             let multiplier = if painted {
                 1.0
@@ -507,8 +530,9 @@ fn paint_material(material: &mut Object, textures: &mut Textures, stack: &Stack)
         ("emission", "emissiveTexture"),
     ] {
         if stack.enabled(channel) {
-            let pixels = stack.converted(channel, |[r, g, b, _]| [r, g, b, 255])?;
-            if let Some([r, g, b, _]) = uniform_pixel(|i| pixels[i]) {
+            let bytes = stack.bytes(channel)?;
+            let pixels = stack.decode(&bytes, |[r, g, b, _]| [r, g, b, 255])?;
+            if let Some([r, g, b, _]) = uniform_pixel(stack.size(), |i| pixels[i]) {
                 if channel == "emission" {
                     emission = [r, g, b].map(|v| SRGB_BYTES[v as usize]);
                     material.shift_remove(key);
@@ -528,8 +552,7 @@ fn paint_material(material: &mut Object, textures: &mut Textures, stack: &Stack)
                 )?;
                 continue;
             }
-            let texture = if textures.side == SIZE[0] {
-                let bytes = stack.bytes(channel)?;
+            let texture = if textures.side == stack.size()[0] {
                 textures.append(channel, |output| {
                     output.extend(&bytes);
                     Ok(())
@@ -727,15 +750,17 @@ pub fn export_model_glb(config: &Path) -> Result<()> {
 
 /// Export already-verified bake reports without an intermediate per-channel config.
 pub fn export_baked_glb(config: &Path) -> Result<BakedGlbSummary> {
-    let config: BakedPaintExport = serde_json::from_slice(&fs::read(config)?)?;
+    let mut config: BakedPaintExport = serde_json::from_slice(&fs::read(config)?)?;
     let active = active_channels(&config.bake);
-    let primary = Stack::from_report(&config.bake, &config.texture_root, &active);
+    let mut primary = Stack::from_report(&config.bake, &config.texture_root, &active);
+    primary.high_resolution = config.high_resolution.remove(&config.material);
     let texture_sets = config
         .texture_set_bakes
         .into_iter()
         .map(|(name, bake)| {
             let folder = config.texture_root.join(directory(&name));
-            let stack = Stack::from_report(&bake.report, &folder, &active_channels(&bake.report));
+            let mut stack = Stack::from_report(&bake.report, &folder, &active_channels(&bake.report));
+            stack.high_resolution = config.high_resolution.remove(&name);
             (name, stack)
         })
         .collect();
@@ -769,7 +794,7 @@ fn export_scene<T>(
     }
     let mut scene: Object = serde_json::from_slice(model.metadata)?;
     let side = config.texture_size.unwrap_or(4096);
-    if !matches!(side, 512 | 1024 | 2048 | 4096) {
+    if !matches!(side, 512 | 1024 | 2048 | 4096 | 8192) {
         return Err("GLB 贴图尺寸无效".into());
     }
     let mut textures = Textures {
@@ -822,6 +847,11 @@ fn export_scene<T>(
     if let Some(paint) = paint {
         let mut stacks = IndexMap::from([(paint.material, paint.primary)]);
         stacks.extend(paint.texture_sets);
+        for (name, stack) in &stacks {
+            if (side == 8192) != stack.high_resolution.is_some() {
+                return Err(format!("材质 {name} 缺少匹配的原生烘焙输入").into());
+            }
+        }
         apply_paint_layers(stacks, &mut materials, &meshes, &mut textures)?;
     }
 
