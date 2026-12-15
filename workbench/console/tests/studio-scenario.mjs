@@ -9,7 +9,7 @@ export async function verifyStudio(cli,dir){
   const file=path.join(dir,'studio.json');
   const write=p=>fs.writeFile(file,JSON.stringify(p));
   const {render,...design}=plan;
-  const parts=[{name:'Case',shape:'cube',size:[.36,.14,.24],position:[0,.07,0]}];
+  const parts=[{name:'Case',shape:'cube',bevel:.002,size:[.36,.14,.24],position:[0,.07,0]}];
   await write({...design,parts});
   const saved=cli('studio','run','--new','Case','--from',file);
   assert.equal(saved.createdLayers.length,3);
@@ -20,6 +20,7 @@ export async function verifyStudio(cli,dir){
   assert.equal(initial.camera.fov,30);
   assert.equal(initial.objects[0].shading.mode,'auto');
   assert.equal(initial.lighting.preset,'studio');
+  assert.equal(studio('lights','--preset','metal','--preview').committed,false);
   assert.equal(studio('lights','--preset','soft','--preview').committed,false);
   assert.throws(()=>studio('shade','--objects','999','--mode','auto',...rev),/shading\[0\]/);
   await write({...plan,render:{...render,width:1}});

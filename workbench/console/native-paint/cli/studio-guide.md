@@ -3,13 +3,13 @@ Arachne Studio / 产品棚拍速查（命令须连接工作台，可全程加 --
 从零到成图：在清单中加入 "parts" 数组，运行 arachne studio run --new Product --from plan.json --output product.png --json。
 --new 只运行一次。后续用 --project ID，忽略 parts。也可先用 project create --file draft.json --name Product，再用 part add --file draft.json --from parts.json。
 parts.json 是数组，例如 [{"name":"Case","shape":"cube","size":[0.36,0.14,0.24],"position":[0,0.07,0]}]。
-Y 向上，尺寸为完整边长，单位米，rotation 为 XYZ 度。project save --file draft.json --output product.arcd 后用 project open product.arcd --json 取 project。
+Y 向上，尺寸为完整边长，单位米，立方体和正圆柱可加 "bevel":0.002 做 2 mm 圆角，rotation 为 XYZ 度。project save --file draft.json --output product.arcd 后用 project open product.arcd --json 取 project。
 把下面 JSON 保存为 plan.json。slot 要换成实际槽名，objects 使用 inspect 返回的 node。可省略不需要的字段。
 {"slot":"Default","layers":[{"fill":{"name":"底漆","color":"#205453","metallic":0.1,"roughness":0.45}},{"name":"色带","rect":[0.36,0.54,0.63,0.57],"color":"#D8A848"},{"text":"S-09","fit":[0.39,0.61,0.58,0.77],"font":"plexMono","color":"#EAE6DC"}],"camera":{"eye":[0.42,0.34,0.62],"target":[0,0.08,0],"fov":30},"lighting":"studio","shading":[{"objects":[0],"mode":"auto","angle":30}],"appearance":{"viewTransform":"AgX","exposure":0},"render":{"width":1200,"height":900,"samples":64,"oidn":true}}
 arachne studio run --project ID --from plan.json --preview --json
 arachne studio run --project ID --from plan.json --if-revision N --output product.png --json
 N 为预览返回的 revision。一次提交可撤销。一个材质槽，左上原点，UV 0..1，rect 和 fit 为左上右下。layout --project ID --islands --json 可查 UV。用 --regions islands.json 引用命名 region。
-相机 fov 为垂直视角（度）。灯光可选 studio、soft、daylight，或传自定义对象，位置相对场景中心，以场景半径为单位。
+相机 fov 为垂直视角（度）。灯光可选 studio、soft、daylight、metal（金属棚拍，四盏可编辑面光），或传自定义对象，位置相对场景中心，以场景半径为单位。
 单改一项可用 studio camera --from camera.json、studio lights --preset soft、studio shade --objects 0,1 --mode auto --angle 45，同样加 --project ID --if-revision N。
 独立出图用 render start --project ID --use-project-camera --width 1200 --height 900 --samples 64 --output product.png。
 不传 --output 只排队。已有任务用 render status --project ID --job JOB --wait --output product.png 取图。已提交后只重渲用 studio run --render-only --project ID --if-revision N --from plan.json --output new.png。

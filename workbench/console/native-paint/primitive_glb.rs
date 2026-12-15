@@ -15,6 +15,8 @@ const SEGMENTS: u16 = 48;
 const RINGS: u16 = 24;
 const FULL_CHART: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 const CORNERS: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
+#[path = "primitive_bevel.rs"]
+mod bevel;
 #[path = "primitive_shapes.rs"]
 mod shapes;
 
@@ -285,7 +287,7 @@ fn write_template(
     scale: f32,
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut mesh = match kind {
+    let mesh = match kind {
         "plane" => plane(),
         "cube" => cube(metric),
         "sphere" => sphere(segments),
@@ -296,6 +298,29 @@ fn write_template(
         "icosphere" => shapes::icosphere(),
         _ => return Err("不支持的模型模板".into()),
     };
+    write_mesh(mesh, name, scale, kind == "plane", output)
+}
+
+pub(crate) fn write_beveled(
+    kind: &str,
+    size: [f64; 3],
+    radius: f64,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mesh = match kind {
+        "cube" => bevel::box_mesh(size, radius),
+        "cylinder" => bevel::cylinder_mesh(size, radius),
+        _ => return Err("只有立方体和正圆柱支持圆角".into()),
+    };
+    write_mesh(mesh, kind, 1., false, output)
+}
+fn write_mesh(
+    mut mesh: Mesh,
+    name: &str,
+    scale: f32,
+    double_sided: bool,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
     for p in &mut mesh.positions {
         for c in p {
             *c *= scale;
@@ -379,7 +404,7 @@ fn write_template(
         }],
         materials: [Material {
             name: "表面材质",
-            double_sided: kind == "plane",
+            double_sided,
             pbr_metallic_roughness: json!({"baseColorFactor":[0.22,0.24,0.27,1],"metallicFactor":0,"roughnessFactor":0.48}),
         }],
         buffer_views: views,

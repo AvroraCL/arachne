@@ -302,6 +302,7 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
             s.parts.push(Part {
                 name,
                 shape,
+                bevel: None,
                 position: [0.; 3],
                 rotation: [0.; 3],
                 size: [1.; 3],

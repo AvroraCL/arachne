@@ -131,6 +131,16 @@ fn layer(mut item: Value, slot: &str, regions: Option<&super::regions::Regions>)
     }
     Ok(draw::operation(item, slot, regions, None, None)?.0)
 }
+// Long, narrow reflections define polished metal. The low ambient fill keeps
+// a dark band between highlights. These are editable workbench area lights.
+fn metal_rig() -> Value {
+    json!({"preset":"custom","environmentColor":"#BCC6D0","environmentStrength":0.44,"lights":[
+        {"id":"key","name":"左前柔光箱","kind":"area","enabled":true,"position":[-1.1,0.45,1.55],"width":1.4,"height":1.2,"intensity":15,"color":"#FFF5E9"},
+        {"id":"strip","name":"右侧条形灯","kind":"area","enabled":true,"position":[1.40,0.62,0.94],"width":0.38,"height":1.45,"intensity":9,"color":"#E1EDFF"},
+        {"id":"rim","name":"后沿轮廓灯","kind":"area","enabled":true,"position":[-0.55,1.7,-0.55],"width":1.7,"height":0.4,"intensity":11,"color":"#EFF6FF"},
+        {"id":"fill","name":"正面补光","kind":"area","enabled":true,"position":[0.35,-0.25,1.65],"width":1.25,"height":0.82,"intensity":5,"color":"#FFFAF5"}
+    ]})
+}
 impl Plan {
     fn compile(
         self,
@@ -172,7 +182,9 @@ impl Plan {
                 ops.push(json!({"op":"renderCamera","camera":camera}));
             }
             if let Some(light) = self.lighting {
-                let light = if light.is_string() {
+                let light = if light == "metal" {
+                    metal_rig()
+                } else if light.is_string() {
                     json!({"preset":light})
                 } else {
                     light

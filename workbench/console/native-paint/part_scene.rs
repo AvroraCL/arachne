@@ -37,6 +37,9 @@ fn unit_size() -> [f64; 3] {
 pub struct Part {
     pub name: String,
     pub shape: Shape,
+    /// Optional physical fillet radius in the same units as the full part dimensions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bevel: Option<f64>,
     #[serde(default)]
     pub position: [f64; 3],
     #[serde(default)]
@@ -104,6 +107,22 @@ pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
             || p.position.iter().chain(&p.rotation).any(|x| !x.is_finite())
         {
             return Err("变换须为有限数，尺寸须大于零".into());
+        }
+        if let Some(r) = p.bevel {
+            let smallest = p.size.into_iter().fold(f64::INFINITY, f64::min);
+            if !matches!(p.shape, Shape::Cube | Shape::Cylinder)
+                || (p.shape == Shape::Cylinder && p.size[0] != p.size[2])
+                || !r.is_finite()
+                || r < smallest * 1e-5
+                || r >= smallest * 0.49999
+                || p.size.iter().any(|&s| r < s * 1e-6)
+            {
+                return Err(format!(
+                    "{} 的 bevel 仅适用于立方体或正圆柱，半径需大于网格精度并小于最短边的一半",
+                    p.name
+                )
+                .into());
+            }
         }
         let m = &p.material;
         color(&m.color)?;
@@ -178,12 +197,23 @@ pub fn write_sized(
     let mut nodes = Vec::new();
     let mut meshes = Vec::new();
     let mut mats = Vec::new();
-    let mut geometry = HashMap::<Shape, Value>::new();
+    let mut geometry = HashMap::new();
     let mut slots = HashMap::new();
     for p in parts {
-        if !geometry.contains_key(&p.shape) {
+        let key = (
+            p.shape,
+            p.bevel.map(|r| (p.size.map(f64::to_bits), r.to_bits())),
+        );
+        if !geometry.contains_key(&key) {
             let mut src = Vec::new();
-            write_primitive_glb(p.shape.name(), p.shape.name(), &mut src)?;
+            if let Some(r) = p.bevel {
+                if !measured {
+                    return Err("旧版部件源稿不支持圆角，请使用新版源稿".into());
+                }
+                crate::primitive_glb::write_beveled(p.shape.name(), p.size, r, &mut src)?;
+            } else {
+                write_primitive_glb(p.shape.name(), p.shape.name(), &mut src)?;
+            }
             let (meta, buffer) = split_glb(&src).map_err(|_| "无效的内置几何")?;
             let doc: Value = serde_json::from_slice(meta)?;
             let first = acc.len();
@@ -202,7 +232,7 @@ pub fn write_sized(
                 *v = json!(first + v.as_u64().unwrap() as usize)
             }
             prim["indices"] = json!(first + prim["indices"].as_u64().unwrap() as usize);
-            geometry.insert(p.shape, prim);
+            geometry.insert(key, prim);
         }
         let m = &p.material;
         let slot = match slots.get(&m.name) {
@@ -214,7 +244,7 @@ pub fn write_sized(
                 i
             }
         };
-        let mut prim = geometry[&p.shape].clone();
+        let mut prim = geometry[&key].clone();
         prim["material"] = json!(slot);
         let pos = &acc[prim["attributes"]["POSITION"].as_u64().unwrap() as usize];
         let mut scale = p.size.map(|v| v / 2.);
