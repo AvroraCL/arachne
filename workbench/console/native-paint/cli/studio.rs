@@ -11,6 +11,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub enum Studio {
     /// 一页速查与完整 JSON 示例，无需工作台
     Guide,
+    /// 离线 JSON 参数、坐标与范围。schema example > plan.json 可直接运行
+    Schema {
+        #[arg(default_value="plan", value_parser=["plan","parts","draw","camera","lighting","render","mesh","example","all"])]
+        topic: String,
+    },
     /// 查询网格编号、材质、相机与灯光
     Inspect,
     /// 从 JSON 设置相机（eye、target 必填，Y 向上）
@@ -346,9 +351,6 @@ fn read(file: PathBuf) -> Result<Value> {
 }
 
 pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<Value> {
-    if matches!(cmd, Studio::Guide) {
-        return Ok(json!({"guide":include_str!("studio-guide.md")}));
-    }
     let mut new = None;
     let mut regions = None;
     let mut plan = Plan::default();
@@ -357,7 +359,17 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
     let mut replace = false;
     let mut timeout = 600;
     let edit = match cmd {
-        Studio::Guide => unreachable!(),
+        Studio::Guide => return Ok(json!({"guide":include_str!("studio-guide.md")})),
+        Studio::Schema { topic } => {
+            let mut reference: Value = serde_json::from_str(include_str!("studio-schema.json"))?;
+            if topic == "all" {
+                return Ok(reference);
+            }
+            return reference
+                .get_mut(&topic)
+                .map(Value::take)
+                .ok_or_else(|| "缺少参数说明".into());
+        }
         Studio::Inspect => {
             let (service, id, _) = registered_scene::desktop_workbench(project, data)?;
             return service.request(&format!("/api/projects/{id}/paint/studio"), None);

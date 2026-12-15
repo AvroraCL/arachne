@@ -8,6 +8,25 @@ export async function verifyStudio(cli,dir){
   const plan=JSON.parse(guide.split('\n').find(line=>line.startsWith('{"slot"')));
   const file=path.join(dir,'studio.json');
   const write=p=>fs.writeFile(file,JSON.stringify(p));
+  const reference=cli('studio','schema','all');
+  assert.deepEqual(cli('studio','schema'),reference.plan);
+  const {render:output,...sample}=cli('studio','schema','example');
+  assert.deepEqual(output,reference.render.defaults);
+  assert.deepEqual(cli('studio','schema','example','--brief'),reference.example);
+  await write(sample);
+  const example=cli('studio','run','--new','Offline example','--from',file,'--brief');
+  assert.equal(example.createdLayers,undefined);
+  assert.deepEqual(example.slotCounts,{Shell:1,Alloy:1});
+  const ex=['--project',example.project];
+  const info=cli('studio','inspect',...ex,'--brief');
+  assert.deepEqual(info.columns,['node','name','slots']);
+  assert.deepEqual(info.objects[0],[0,'Case',['Shell']]);
+  await write({...reference.mesh.example,revision:info.revision});
+  cli('mesh','--request',file,...ex);
+  await write({lighting:reference.lighting.example,shading:reference.camera.shading,
+    camera:reference.camera.example,appearance:reference.render.appearance,render:output,
+    slots:[{slot:'Shell',layers:reference.draw.examples}]});
+  assert.equal(cli('studio','run','--from',file,...ex,'--preview').revision,info.revision);
   const {render,...design}=plan;
   const parts=[{name:'Case',shape:'cube',bevel:.002,size:[.36,.14,.24],position:[0,.07,0]}];
   await write({...design,parts});

@@ -39,7 +39,8 @@ use std::{
 };
 
 const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 arachne studio guide 看完整清单示例。
-  studio inspect --project ID --json  查询物体编号、材质、灯光、相机和修订
+  studio schema [plan|parts|draw|camera|lighting|render|mesh|example|all]  离线 JSON 速查
+  studio inspect --project ID --brief  查询物体编号、材质、灯光、相机和修订
   studio camera | lights | shade | run    render start --project ID --use-project-camera --output result.png
 离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
   已有工作 ID 就从 view 开始。否则 project open scene.arcd --json 取 ID。
@@ -938,11 +939,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let plugin_output = matches!(&cli.command, Command::Plugin(_));
+    let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }));
+    let machine_output = schema || matches!(&cli.command, Command::Plugin(_));
     let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     let preference = output_preference(&cli);
-    let short = cli.brief || preference.as_deref() == Some("brief");
+    // Schema examples are executable recipes. Never project their parts or layers.
+    let short = !schema && (cli.brief || preference.as_deref() == Some("brief"));
     let json_output = json_output || short || preference.as_deref() == Some("json");
     match run(cli) {
         Ok(value) => {
@@ -951,7 +954,7 @@ fn main() -> ExitCode {
             } else {
                 value
             };
-            output(&value, json_output || projected || checking || plugin_output);
+            output(&value, json_output || projected || checking || machine_output);
             if checking && value["passed"] == false {
                 ExitCode::from(6)
             } else {

@@ -19,11 +19,15 @@ arachne project save --file design.json --output model.zip
 
 在工作台的工程导入入口选择生成的 `.zip` 或 `.arcd`。继续参数化建模时打开原 JSON 源稿，可再次保存到新包。若明确要覆盖已有输出，使用 `--replace`。保存会先回读并核验模型、UV 和贴图，校验失败时保留原文件。导入后在工作台中添加的涂装和建模历史属于该工作台工程，另存源稿时请保留这份工程。
 
-`part add --file design.json --from parts.json` 一次添加一个 JSON 数组中的部件，任一部件无效会拒绝整个批次。每项需包含唯一的 `name` 和 `shape`（`cube`、`sphere`、`cylinder` 或 `plane`）。可选字段为 `position`、`rotation`、`size` 和 `material`。坐标 Y 向上，圆柱沿 Y 轴，平面位于 XZ 面。尺寸是完整长宽高，旋转是依次绕固定 X、Y、Z 轴旋转的角度。相同材质名与参数对应一个共享槽。
+`part add --file design.json --from parts.json` 一次添加一个 JSON 数组中的部件，任一部件无效会拒绝整个批次。每项需包含唯一的 `name` 和 `shape`（`cube`、`sphere`、`cylinder`、`plane`、`cone`、`torus`、`ring`、`knob` 或 `cyclorama`）。可选字段为 `position`、`rotation`、`size`、`material` 和适用的 `bevel`、`radius`。坐标 Y 向上，圆柱沿 Y 轴，平面位于 XZ 面。尺寸是完整长宽高，旋转是依次绕固定 X、Y、Z 轴旋转的角度。相同材质名与参数对应一个共享槽。
 
 ```json
 [{"name":"Front cap","shape":"cylinder","position":[0,0.7,1.1],"size":[0.4,0.06,0.4],"rotation":[90,0,0],"material":{"name":"Glass","color":"#27475c","metallic":0.6,"roughness":0.12}}]
 ```
+
+用 `arachne studio schema parts` 离线查询形状和尺寸限制。新版源稿中，`knob` 为滚花旋钮，`ring` 为带内孔的圆柱，二者的 X、Z 直径须一致。`radius` 对圆环表示内孔半径，对无缝背景 `cyclorama` 表示地面与后墙的衔接半径。背景原点位于底面中心。单位为米。
+
+运行 `arachne studio schema example > plan.json` 可生成双材质清单。在工作台运行时用 `arachne studio run --new Product --from plan.json --output product.png --brief` 新建并出图。每个 `slots` 项单独定义槽名、区域和图层，所有槽与场景设置共同撤销。重渲请用 `--render-only`，避免重复追加图层。
 
 ### 撤销、重做与保存
 

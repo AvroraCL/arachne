@@ -242,13 +242,19 @@ Keep the workbench running. Start with the built-in guide and save its example a
 
 {{studioGuide}}
 
+Save the following command’s output as `plan.json` for a two-material example. Run `arachne studio schema` offline for the workflow. Append `parts`, `draw`, `camera`, `lighting`, `render` or `mesh` for field names, units and ranges.
+
+{{studioSchema}}
+
+A `cyclorama` has its origin at floor center and a back wall towards negative Z. Use `radius` for the curved transition or the bore of a `ring`. A `knob` has a fluted grip. Models and cameras use Y up. Light rigs use Z up and scale with the scene bounds, so check lighting after resizing a backdrop.
+
 **New scene**　Include a `parts` array. Use `--new Product` in place of `--project` and `--if-revision` in the commit command. Boxes and circular cylinders support a physical fillet, e.g. `"bevel":0.002` for 2 mm. Select `"lighting":"metal"` for four editable area lights. Import and editing are separate steps. If editing fails, continue with the returned project ID.
 
 **Existing scene**　Inspect node IDs, slots, camera and revision. Existing projects ignore `parts`.
 
 {{studioInspect}}
 
-Use one material slot for fills, graphics and editable labels. A batch supports up to 128 layer, camera, lighting, shading and appearance operations. Preview validates without committing or starting a render.
+For multiple materials use `slots`, each with a unique `slot`, a `layers` array and optional local `regions`. Use `fill.edgeWidth` for edge wear. Older single-slot recipes still work. A batch can append up to 512 layers and 128 scene operations. Each slot holds at most 128 layers including existing ones. Preview validates without writing or rendering. Use `--brief` for counts by slot or `--json` for layer IDs.
 
 {{studioPreview}}
 

@@ -480,9 +480,25 @@
       ]
     },
     {
+      "id": "studioSchema",
+      "development": true,
+      "command": "arachne studio schema example",
+      "requires": [
+        "Save the offline JSON output as plan.json. Run studio schema for the topic list."
+      ],
+      "verify": [
+        "parts",
+        "slots",
+        "render"
+      ],
+      "onFailure": [
+        "Check studio --help for schema support in this build."
+      ]
+    },
+    {
       "id": "studioInspect",
       "development": true,
-      "command": "arachne studio inspect --project PROJECT_ID --json",
+      "command": "arachne studio inspect --project PROJECT_ID --brief",
       "requires": [
         "Use a registered 3D project in the running workbench."
       ],

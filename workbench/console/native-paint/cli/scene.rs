@@ -396,6 +396,11 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
         }
     }
     part_scene::validate(&s.parts)?;
+    if s.format == LEGACY && s.parts.iter().any(|p| {
+        p.bevel.is_some() || !matches!(p.shape, Shape::Cube | Shape::Sphere | Shape::Cylinder | Shape::Plane)
+    }) {
+        return Err("旧版源稿不支持新轮廓，请用 project create 新建源稿".into());
+    }
     s.revision += 1;
     local_workbench::write_json(&file, &s)?;
     Ok(receipt(&s, &file))

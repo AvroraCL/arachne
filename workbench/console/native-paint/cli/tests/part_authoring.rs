@@ -134,3 +134,56 @@ fn empty_catalog_reports_its_directory_without_creating_it() {
     assert!(!expected.exists());
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn studio_profiles_reject_invalid_batches_before_writing_the_draft() {
+    let dir = std::env::temp_dir().join(format!("arachne-studio-{}", Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("scene.json");
+    let mut scene = json!({"format":"arachne-part-scene-v2","name":"Test","revision":0,"parts":[]});
+    let add = [
+        "part",
+        "add",
+        "--file",
+        "scene.json",
+        "--from",
+        "parts.json",
+    ];
+    let parts = dir.join("parts.json");
+    fs::write(&file, scene.to_string()).unwrap();
+    for invalid in [
+        json!({"shape":"cyclorama","radius":1}),
+        json!({"shape":"ring","radius":0.5}),
+        json!({"shape":"ring","radius":-1}),
+        json!({"shape":"knob","size":[1,1,2]}),
+        json!({"shape":"cube","radius":0.1}),
+    ] {
+        let mut part = invalid;
+        part["name"] = json!("Bad");
+        fs::write(
+            &parts,
+            json!([{"name":"Good","shape":"cube"},part]).to_string(),
+        )
+        .unwrap();
+        assert!(!cli(&dir, &add).status.success());
+        assert_eq!(fs::read_to_string(&file).unwrap(), scene.to_string());
+    }
+    let catalog: Value =
+        serde_json::from_slice(&cli(&dir, &["studio", "schema", "parts"]).stdout).unwrap();
+    fs::write(&parts, catalog["examples"].to_string()).unwrap();
+    assert!(cli(&dir, &add).status.success());
+    let list = cli(&dir, &["part", "list", "--file", "scene.json"]);
+    let saved: Value = serde_json::from_slice(&list.stdout).unwrap();
+    for (index, spec) in catalog["examples"].as_array().unwrap().iter().enumerate() {
+        let dimensions = |v: &Value| serde_json::from_value::<[f64; 3]>(v.clone()).unwrap();
+        assert_eq!(
+            dimensions(&saved["parts"][index]["localDimensions"]),
+            dimensions(&spec["size"])
+        );
+    }
+    scene["format"] = json!("arachne-part-scene-v1");
+    fs::write(&file, scene.to_string()).unwrap();
+    assert!(!cli(&dir, &add).status.success());
+    assert_eq!(fs::read_to_string(&file).unwrap(), scene.to_string());
+    fs::remove_dir_all(dir).unwrap();
+}

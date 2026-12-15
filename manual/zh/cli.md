@@ -242,13 +242,19 @@ PNG 是合成结果。`arachne project save --project PROJECT_ID --output canvas
 
 {{studioGuide}}
 
+用下面的命令生成双材质示例，将输出保存为 `plan.json`。离线查询 `arachne studio schema` 可看流程，末尾加 `parts`、`draw`、`camera`、`lighting`、`render` 或 `mesh` 可单独查参数、单位和范围。
+
+{{studioSchema}}
+
+用 `cyclorama` 创建无缝摄影棚。底面中心为原点，背景墙在负 Z 方向，`radius` 控制弧面半径。`ring` 用同一字段设置内孔半径，`knob` 自带滚花。模型与相机 Y 轴朝上，灯组 Z 轴朝上。背景会影响灯光位置，调整背景后请检查布光。
+
 **从零建模**　把 `parts` 数组放进清单，用 `studio run` 的 `--new 产品名称` 代替 `--project` 和 `--if-revision`。立方体与正圆柱支持 `"bevel":0.002`，表示 2 毫米的实体圆角。光照选 `"lighting":"metal"` 可生成四盏可编辑面光。新建工程与应用图层是两个步骤。若第二步失败，用回执中的工程 ID 继续，避免重复新建。
 
 **已有工程**　先查物体编号、材质槽、相机与修订。此时清单里的 `parts` 会被忽略。
 
 {{studioInspect}}
 
-清单支持一个材质槽的填充、图形和文字。图层、相机、灯光、着色和色彩设置合计最多 128 项。预检不修改工程，也不启动渲染。
+多个材质一起改时，用 `slots` 数组，每项填写唯一槽名 `slot`、图层 `layers` 和可选区域表 `regions`。区域名只在本槽有效。`fill.edgeWidth` 控制边缘磨损。单槽旧清单仍可用。每槽含原有图层最多 128 层，整批最多新增 512 层，另可提交 128 项场景设置。预检不写入也不出图。提交会追加图层。用 `--brief` 看各槽新增数量，用 `--json` 查图层 ID。
 
 {{studioPreview}}
 

@@ -1,0 +1,85 @@
+{
+  "plan": {
+    "topics":["parts","draw","camera","lighting","render","mesh","example","all"],
+    "usage":"arachne studio schema TOPIC",
+    "start":["arachne studio schema example > plan.json","arachne studio run --new Product --from plan.json --output product.png --brief"],
+    "edit":["arachne studio inspect --project ID --brief","arachne studio run --project ID --from changes.json --preview --brief","arachne studio run --project ID --from changes.json --if-revision N --brief"],
+    "rerender":"arachne studio run --project ID --from plan.json --if-revision N --render-only --output retry.png --brief",
+    "resume":"arachne render status --project ID --job JOB --wait --output product.png",
+    "save":"arachne project save --project ID --output product.arcd --brief",
+    "fields":["parts","slots","camera","lighting","shading","appearance","render"],
+    "slots":[{"slot":"Case","regions":{"front":[0.35,0.53,0.64,0.96]},"layers":[{"region":"front","text":"S-09","fit":[0.1,0.2,0.9,0.8]}]}],
+    "limits":{"slots":128,"layersPerSlotIncludingExisting":128,"addedLayers":512,"sceneOperations":128},
+    "legacy":"单材质可用顶层 slot、layers 和 --regions FILE，不能与 slots 混用。",
+    "revision":"--new 创建 parts 后提交一次。已有工程忽略 parts，layers 追加，提交后可一次撤销。预检无写入。--render-only 只用 render。--set /slots/0/layers/0/text=\"S-10\" 仅覆盖已有值，预检与提交均需传入。",
+    "output":"工作台须运行。含 render 就排队，--output 等待并下载。--brief 返回修订号、分槽计数和任务，--json 保留图层 ID 与文字边界。"
+  },
+  "parts":{
+    "shape":["cube","sphere","cylinder","plane","cone","torus","ring","knob","cyclorama"],
+    "required":["name","shape"],
+    "defaults":{"position":[0,0,0],"rotation":[0,0,0],"size":[1,1,1],"material":{"name":"Default","color":"#aaaaaa","metallic":0,"roughness":0.5}},
+    "units":"Y 向上。position 和 size 为米，size 为 XYZ 全尺寸，均须正数。rotation 为 XYZ 度。名称唯一，同名材质四个字段须全部相同。color 为 #RRGGBB，metallic、roughness 为 0..1。",
+    "bevel":"cube、正圆柱、knob 可选倒角半径，须小于最短边的一半。knob 默认最短边的 4%。旋钮、圆环及带倒角圆柱的 X 和 Z 直径须相等。",
+    "radius":"ring 内孔半径小于 X/2，默认 0.35X。cyclorama 圆弧半径小于 min(Y,Z)，默认其 1/4。底面中心为原点，背景墙位于 -Z。请留出浮点精度。",
+    "examples":[{"name":"Sweep","shape":"cyclorama","size":[3,1.8,2.6],"position":[0,0,0.35],"radius":0.55},{"name":"Collar","shape":"ring","size":[0.06,0.01,0.06],"radius":0.024},{"name":"Dial","shape":"knob","rotation":[90,0,0],"size":[0.045,0.025,0.045]}]
+  },
+  "draw":{
+    "locate":"arachne layout --project ID --islands --json",
+    "coordinates":"左上原点，局部 0..1，框为 [左,上,右,下]。region 可填框或本槽 regions 的键，命名框向内对齐 2048 网格。图形及笔宽须在框内，最小尺寸 1/4096。文字 fit 默认整区，全图 UV 长边至少 0.01。",
+    "shapes":{"oneOf":["rect","stripe","polygon","path"],"required":["name"],"channels":["color","roughness","metallic"],"rules":"名称 1..100，至少一通道。色值 #RRGGBB，其他 0..1。stripe 2 点、path 2..23 点，均须 width，取短边比例 (0,1]。polygon 3..256 点。fill 覆盖整槽，可选 edgeWidth 0.05..20。精密 mark 另用 draw。"},
+    "text":{"defaults":{"font":"sourceHan","fontSize":128,"weight":700,"align":"left","color":"#e6e3d7","tracking":0,"leading":0},"weights":{"sourceHan":[250,300,350,400,500,700,900],"plexMono":[400,700]},"align":["left","center","right"],"integer":{"fontSize":[16,512],"tracking":[-64,256],"leading":[0,1024]},"maxLines":12,"maxUTF16":480},
+    "examples":[{"fill":{"name":"Wear","metallic":0.8,"edgeWidth":0.65}},{"name":"Band","rect":[0.1,0.1,0.9,0.2],"color":"#FFFFFF"},{"name":"Line","stripe":[[0.2,0.2],[0.8,0.8]],"width":0.02,"roughness":0.6},{"name":"Readout","text":"GAIN","font":"plexMono","weight":400,"fit":[0.2,0.4,0.8,0.6]}]
+  },
+  "camera":{
+    "required":["eye","target"],
+    "projection":["perspective","orthographic"],
+    "example":{"eye":[0.42,0.34,0.62],"target":[0,0.08,0],"up":[0,1,0],"projection":"perspective","fov":30,"orthoHeight":1},
+    "units":"世界坐标，Y 向上。eye 与 target 不重合，up 不平行视线。fov 为垂直视角，默认 38 度。",
+    "range":{"fov":[5,120],"orthoHeight":[0.00001,1000000]},
+    "shading":[{"objects":[0,1],"mode":"auto","angle":35,"subdivision":0}],
+    "mode":["original","flat","smooth","auto"],
+    "objects":"使用 studio inspect 的 node。angle 仅 auto 可用，0..180 度。subdivision 为 0..3 整数。"
+  },
+  "lighting":{
+    "strings":["studio","soft","daylight","source","metal"],
+    "space":"灯组 Z 向上。rotation 绕 Z 轴旋转后，世界坐标 = 场景中心 + [x,z,-y] × 包围盒半对角线。宽高同单位。背景也会改变包围盒。metal 字符串展开为四盏可编辑面光。",
+    "example":{"preset":"custom","lightStrength":1,"environmentStrength":0.35,"environmentColor":"#ECE8E0","rotation":0,"lights":[{"id":"key","name":"Key","kind":"area","enabled":true,"position":[1,-1,1.5],"width":1.2,"height":1,"intensity":5,"color":"#FFF4E6"}]},
+    "ground":{"enabled":true,"color":"#888888"},
+    "kind":["area","point","sun","spot"],
+    "range":{"lights":[0,8],"lightStrength":[0,4],"environmentStrength":[0,4],"rotation":[0,360],"positionComponent":[-12,12],"minDistance":0.01,"intensity":[0,20],"width":[0.03,8],"height":[0.03,8],"spotAngle":[1,175],"spotBlend":[0,1]},
+    "id":"每灯唯一，匹配 ^[A-Za-z0-9_-]{1,100}$，name 非空且最多 60 个 UTF-16 单元。"
+  },
+  "render":{
+    "defaults":{"width":1200,"height":900,"samples":64,"oidn":true},
+    "integer":{"width":[128,4096],"height":[128,4096],"samples":[1,4096],"maxBounces":[0,64]},
+    "device":["auto","cpu","gpu"],
+    "transparent":false,
+    "fileFormatToBitDepth":{"PNG":[8,16],"OPEN_EXR":[16,32]},
+    "appearance":{"viewTransform":"AgX","look":"None","exposure":0,"gamma":1},
+    "viewTransform":["AgX","Standard","Khronos PBR Neutral","Filmic","Raw"],
+    "agxLook":["None","AgX - Medium Low Contrast","AgX - Medium High Contrast"],
+    "range":{"exposure":[-8,8],"gamma":[0.1,5]},
+    "note":"appearance、camera 与 render 同级。非 AgX 使用 None。渲染失败先检查回执的 job 和 committed，避免重复添加图层。"
+  },
+  "mesh":{
+    "command":"arachne mesh --project ID --request mesh.json --brief",
+    "history":{"revision":0,"history":true},
+    "example":{"revision":0,"preview":true,"operation":{"type":"replaceTriangles","node":0,"primitive":0,"positions":[[-1,0,1],[1,0,1],[1,0,-1],[-1,0,-1]],"uv":[[0,1],[1,1],[1,0],[0,0]],"triangles":[[0,1,2],[0,2,3]]}},
+    "patch":{"type":"vertexPatch","node":0,"primitive":0,"moves":[[0,[0,0.05,0]]]},
+    "limits":{"positions":32768,"triangles":65536,"moves":32768,"absoluteCoordinate":1000000,"steps":100},
+    "note":"独立命令。用当前 revision 和 node，primitive 从 0 开始。局部坐标，逐顶点 UV，三角形索引从 0 开始且不可退化。替换会重建拓扑并清除缝和锐边。确认后移除 preview 提交。弧形棚直接用 cyclorama。"
+  },
+  "example":{
+    "parts":[
+      {"name":"Case","shape":"cube","size":[0.36,0.14,0.24],"position":[0,0.07,0],"bevel":0.004,"material":{"name":"Shell","color":"#205453","metallic":0.1,"roughness":0.48}},
+      {"name":"Dial","shape":"knob","size":[0.06,0.03,0.06],"position":[0.1,0.07,0.135],"rotation":[90,0,0],"material":{"name":"Alloy","color":"#BBC1C9","metallic":0.9,"roughness":0.3}},
+      {"name":"Sweep","shape":"cyclorama","size":[3,1.8,2.6],"position":[0,0,0.35],"radius":0.55}
+    ],
+    "slots":[
+      {"slot":"Shell","regions":{"front":[0.36,0.54,0.64,0.96]},"layers":[{"region":"front","text":"S-09","font":"plexMono","fit":[0.1,0.2,0.5,0.6]}]},
+      {"slot":"Alloy","layers":[{"fill":{"name":"Polish","roughness":0.21,"edgeWidth":0.8}}]}
+    ],
+    "lighting":"metal","camera":{"eye":[0.42,0.34,0.62],"target":[0,0.08,0],"fov":30},
+    "render":{"width":1200,"height":900,"samples":64,"oidn":true}
+  }
+}
