@@ -7,12 +7,12 @@ import {fileURLToPath} from 'node:url';
 import {isAbsolute} from 'node:path';
 
 const execute=promisify(execFile);
-const script=fileURLToPath(new URL('../../../../examples/camo-translator/panel.py',import.meta.url));
+const script=fileURLToPath(new URL('../panel.py',import.meta.url));
 let busy=false;
 
 export async function handle({req,url,body,revision,action}){
   const python=process.env.ARACHNE_CAMO_PYTHON,settings=process.env.ARACHNE_CAMO_SETTINGS;
-  if(!['list','report','check','export'].includes(action))throw Error('未知面板操作');
+  if(!['list','report','import','check','export'].includes(action))throw Error('未知面板操作');
   if(!python&&action==='list')return {enabled:false};
   if(!python||!isAbsolute(python)||(settings&&!isAbsolute(settings)))throw Error('未配置本地 Camo 适配器');
   if(busy)throw Object.assign(Error('正在处理另一项 Camo 任务'),{status:429});

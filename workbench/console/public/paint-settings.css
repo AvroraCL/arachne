@@ -116,5 +116,4 @@
 .studio-log{white-space:pre-wrap;overflow-wrap:anywhere}
 #settings-shortcuts details{margin-top:14px}
 #settings-shortcuts summary{margin-bottom:10px;cursor:pointer}
-:root[data-camo=false] [data-flow="texture.camo"]{display:none}
 #settings-dialog #save-settings,.paint-menubar .area-switch button[aria-pressed=true]:hover{background:var(--studio-accent)}

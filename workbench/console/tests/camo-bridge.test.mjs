@@ -3,8 +3,16 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {paintChannels} from '../public/paint-channels.mjs';
-import {pack,plan,readReport} from '../plugins/camo/main.mjs';
+import {registerHooks} from 'node:module';
+import {pack,plan,readReport} from '../../../examples/camo-translator/plugin/main.mjs';
 import {textureContext} from '../public/texture-plugins.mjs';
+
+// The browser resolves these imports through the workbench import map.
+const codec='three/addons/libs/fflate.module.js',codecUrl=import.meta.resolve(codec);
+const hook=registerHooks({resolve(id,context,next){
+  return id===codec?{url:codecUrl,shortCircuit:true}:next(id,context);
+}});
+test.after(()=>hook.deregister());
 
 const report={vehicle:'swatch_demo',slots:[{name:'Swatch',game_texture:'swatch_c',tiles:[1001,1002]}]};
 const fixture=()=>{
@@ -111,7 +119,7 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
         {id:'camo',name:'Camo Translator',api:1,enabled:true,builtin:true,hash:'test',point:'texture.export'}
       ]}});
       if(pathname==='/api/plugins/camo/entry.mjs')return route.fulfill({
-        contentType:'text/javascript',body:await readFile(new URL('../plugins/camo/main.mjs',import.meta.url))
+        contentType:'text/javascript',body:await readFile(new URL('../../../examples/camo-translator/plugin/main.mjs',import.meta.url))
       });
       if(pathname==='/api/plugins/camo/list')return route.fulfill({json:{enabled:false}});
       if(pathname==='/api/projects/demo')return route.fulfill({json:{revision}});

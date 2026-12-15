@@ -23,7 +23,6 @@ export function applyStudio(p,root){
   activity.splice(studio.logCount);
   if(!root?.style)return;
   const s=root.style;
-  root.dataset.camo=String(studio.camo);
   s.setProperty('--studio-accent',studio.accent);
   if(studio.accent==='#4772b3'){
     s.removeProperty('--chrome-accent');s.removeProperty('--chrome-item-selected');

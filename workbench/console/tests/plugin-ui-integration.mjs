@@ -21,7 +21,8 @@ await new Promise(ok=>probe.close(ok));
 const origin='http://127.0.0.1:'+port;
 const seed=spawn(process.execPath,['scripts/seed-native-demo.mjs'],{cwd:root,env,windowsHide:true,stdio:'inherit'});
 assert.equal((await once(seed,'exit'))[0],0);
-const server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:root,env,windowsHide:true,
+const registration=new URL('../../../examples/camo-translator/plugin/register.mjs',import.meta.url);
+const server=spawn(process.execPath,['--import',registration.href,'server.mjs','--port',String(port)],{cwd:root,env,windowsHide:true,
   stdio:['pipe','inherit','inherit']});
 const stopped=once(server,'exit');
 let browser,page;
@@ -67,10 +68,7 @@ try{
   };
   const close=()=>dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await button('Camo Translator').waitFor();
-  await page.evaluate(()=>document.documentElement.dataset.camo='false');
-  assert.equal(await button('Camo Translator').isVisible(),false,'the existing workbench preference still hides the bundled action');
-  await page.evaluate(()=>document.documentElement.dataset.camo='true');
-  await button('Camo Translator').waitFor();
+  assert.equal(await button('Camo Translator').count(),1);
   await manage();
   const example=path.resolve(root,'../../examples/plugins/basecolor');
   const files=Object.fromEntries(await Promise.all(['plugin.json','main.mjs'].map(async f=>[f,await fs.readFile(path.join(example,f))])));

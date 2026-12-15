@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bridge import Bridge
 from example import example
-from panel import receive
+from panel import handle, receive
 
 
 class BridgeTests(unittest.TestCase):
@@ -64,6 +65,118 @@ class BridgeTests(unittest.TestCase):
         self.altered(remove="s0/color.1001.png")
         with self.assertRaisesRegex(ValueError, "瓦片缺失"):
             self.b.check("Swatches", ["other.zip"])
+
+    def test_publish_handles_a_transient_output_lock(self):
+        original = Path.rename
+        blocked = True
+
+        def locked_once(path, target):
+            nonlocal blocked
+            if blocked:
+                blocked = False
+                raise PermissionError("locked")
+            return original(path, target)
+
+        token = self.b.check(*self.args)["check_id"]
+        with patch.object(Path, "rename", locked_once):
+            receipt = self.b.publish(*self.args, token, png_only=True)
+        folder = Path(receipt["png"]).parent
+        self.assertEqual(list((self.root / "out").iterdir()), [folder])
+        self.assertEqual(json.loads((folder / "receipt.json").read_bytes()), receipt)
+        self.assertEqual(len(list((folder / "png").glob("*.png"))), 8)
+
+    def test_failed_publication_leaves_no_partial_result(self):
+        token = self.b.check(*self.args)["check_id"]
+        with patch.object(Path, "rename", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                self.b.publish(*self.args, token, png_only=True)
+        self.assertFalse(list((self.root / "out").iterdir()))
+
+    def test_fbx_project_does_not_need_companion_obj(self):
+        folder = self.root / "projects" / "Swatches"
+        fbx = folder / "Painter.fbx"
+        fbx.write_bytes(b"model for discovery")
+        self.assertEqual(self.b.inspect("Swatches")["model"], str(fbx))
+        for name in ("Painter.obj", "Painter.mtl"):
+            (folder / name).unlink()
+        self.assertEqual(self.b.inspect("Swatches")["model"], str(fbx))
+        info = handle(self.b, {"action": "report", "project": "Swatches"}, None)
+        self.assertEqual(info["model"], "Painter.fbx")
+
+    @unittest.skipUnless(os.getenv("ARACHNE_CAMO_BLENDER") and os.getenv("ARACHNE_CAMO_CLI"),
+                         "Requires Blender and Camo 0.6 CLI")
+    def test_real_fbx_paint_copy_and_render_source(self):
+        folder = self.root / "projects" / "Swatches"
+        fbx = folder / "Painter.fbx"
+        self.b.blender = os.environ["ARACHNE_CAMO_BLENDER"]
+        self.b.cli = os.environ["ARACHNE_CAMO_CLI"]
+        # A real FBX, including UVs, made entirely from a synthetic plane.
+        script = """
+import bpy, sys
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_plane_add()
+bpy.context.object.data.materials.append(bpy.data.materials.new("Swatch"))
+bpy.ops.export_scene.fbx(filepath=sys.argv[-1], bake_anim=False)
+"""
+        subprocess.run([self.b.blender, "--background", "--factory-startup", "--disable-autoexec",
+                        "--python-exit-code", "1", "--python-expr", script, "--", str(fbx)],
+                       check=True, timeout=120, capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for name in ("Painter.obj", "Painter.mtl"):
+            (folder / name).unlink()
+        original = fbx.read_bytes()
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            data = self.b.paint_glb(fbx, Path(tmp)).read_bytes()
+            self.assertEqual(data[:4], b"glTF")
+            gltf = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
+            self.assertIn("TEXCOORD_0", gltf["meshes"][0]["primitives"][0]["attributes"])
+            self.assertEqual(gltf["materials"][0]["name"], "Swatch")
+        result = self.b.render(*self.args, self.b.check(*self.args)["check_id"])
+        self.assertEqual(result["painter"], str(fbx))
+        self.assertTrue(Path(result["blend"]).is_file())
+        self.assertEqual(fbx.read_bytes(), original)
+        self.assertFalse((folder / "Painter.obj").exists())
+
+    def test_prepare_from_c4d_requires_local_c4dpy(self):
+        (self.root / "sources" / "test.c4d").touch()
+        self.assertIn("test.c4d", self.b.inventory()["sources"])
+        with self.assertRaisesRegex(ValueError, "c4dpy"):
+            self.b.prepare("example", "test.c4d", "NewProject")
+        self.assertFalse((self.root / "projects" / "NewProject").exists())
+
+    def test_legacy_scale_is_explicit_and_bound_to_the_check(self):
+        path = self.root / "projects" / "Swatches" / "prepare-report.json"
+        report = json.loads(path.read_bytes())
+        del report["uv2_overlaps"]
+        raw = json.dumps(report).encode()
+        path.write_bytes(raw)
+        from hashlib import sha256
+        self.altered({"reportSha256": sha256(raw).hexdigest()})
+        args = ("Swatches", ["other.zip"])
+        for value in (None, 101, 100.0, True):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "缩放"):
+                self.b.check(*args, legacy_scale=value)
+        check = self.b.check(*args, legacy_scale=100)
+        self.assertEqual(check["scale"], 100)
+        with self.assertRaisesRegex(ValueError, "重新检查"):
+            self.b.publish(*args, check["check_id"], png_only=True, legacy_scale=200)
+        result = self.b.publish(*args, check["check_id"], png_only=True, legacy_scale=100)
+        self.assertEqual(result["scale"], 100)
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_legacy_scale_cannot_override_prepared_project(self):
+        with self.assertRaisesRegex(ValueError, "缩放"):
+            self.b.check(*self.args, legacy_scale=100)
+
+    def test_panel_rejects_unknown_options_before_export(self):
+        check = self.b.check(*self.args)
+        req = dict(action="export", project="Swatches", source="mock-swatches", revision=7,
+                   package="swatches.zip", check_id=check["check_id"], normal="flip-green", size=512)
+        for key, value, error in [("color_adjustment", "invalid", "色彩补偿"),
+                                  ("remove_vehicle_decals", "false", "布尔")]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
+                handle(self.b, {**req, key: value}, None)
+        self.assertFalse(list((self.root / "out").iterdir()))
 
     def test_panel_rejects_truncated_data_and_wrong_revision_without_leaving_zip(self):
         data = self.input.read_bytes()

@@ -32,7 +32,7 @@ flowchart TD
   PLUGIN -->|纹理集与瓦片| API
   API -->|启用本地模式| PY
   MCP -->|stdio| PY
-  PY -->|导入 OBJ 与 MTL| API
+  PY -->|FBX 临时 GLB 或 OBJ 与 MTL| API
   PY --> CT
   CT --> DDS["DDS / BLK"]
   CT -->|可选 Blender 后台进程| MODEL["BLEND / FBX"]
@@ -61,9 +61,9 @@ flowchart TD
 
 [prepare.rs](https://github.com/MinatoJT/WarThunder-Camo-Translator/blob/51f5e761fd23b7f44ea7a81d75cac533b93725ba/src/prepare.rs) 会在准备阶段保存逐面的原 UV、绘制 UV、瓦片编号和可用的第二套 UV。假设原来两块面共用一片纹理，画成红、绿两色以后，简单地把两张 PNG 改名成 DDS 无法决定每个游戏像素该取哪个颜色。[bake.rs](https://github.com/MinatoJT/WarThunder-Camo-Translator/blob/51f5e761fd23b7f44ea7a81d75cac533b93725ba/src/bake.rs) 按三角面重投影，结合 Reused 标记、UV2 和材质绑定生成固定色、材质图或 Camo 图，并记录冲突。
 
-- **进入工作台。** `camo_import` 走本机 OBJ 接口，创建独立工程。准备阶段需要的 Reused 分组仍由作者确认。默认不会改动源文件。
-- **离开工作台。** [Camo 插件](../workbench/console/plugins/camo/main.mjs) 以清单记录来源工程、修订、目标报告的 SHA-256、槽与通道。直连模式通过 [本机入口](../workbench/console/plugins/camo/service.mjs) 传给 [panel.py](../examples/camo-translator/panel.py)。也可以下载同样的 ZIP。
-- **校验并发布。** 网页面板、命令行和 MCP 复用 [Bridge](../examples/camo-translator/bridge.py) 的检查与发布逻辑。`check_id` 绑定工程文件、报告、有序输入包和法线选项。它不能证明模型从未重排 UV，也不会验证作者选对了哪份外部模型。
+- **进入工作台。** `camo_import` 接受现有 Painter.fbx 或 OBJ 和 MTL。插件仅为绘制工作台临时转换 FBX 为 GLB，模型导出直接使用原 FBX。准备阶段需要的 Reused 分组仍由作者确认。默认不会改动源文件。
+- **离开工作台。** [Camo 插件](../examples/camo-translator/plugin/main.mjs) 以清单记录来源工程、修订、目标报告的 SHA-256、槽与通道。直连模式通过 [本机入口](../examples/camo-translator/plugin/service.mjs) 传给 [panel.py](../examples/camo-translator/panel.py)。也可以下载同样的 ZIP。
+- **校验并发布。** 网页面板、命令行和 MCP 复用 [Bridge](../examples/camo-translator/bridge.py) 的检查与发布逻辑。`check_id` 绑定工程文件、报告、有序输入包、法线选项及旧工程补充的缩放档位。它不能证明模型从未重排 UV，也不会验证作者选对了哪份外部模型。
 - **进入 Blender。** Camo 的 [render.rs](https://github.com/MinatoJT/WarThunder-Camo-Translator/blob/51f5e761fd23b7f44ea7a81d75cac533b93725ba/src/render.rs) 调用 Blender 后台模式。[适配脚本](https://github.com/MinatoJT/WarThunder-Camo-Translator/blob/51f5e761fd23b7f44ea7a81d75cac533b93725ba/adapters/render_blender.py) 按槽和 UDIM 拆分材质、连接贴图，保存 FBX 和 BLEND。桥接层单独为这条路径准备 OpenGL 法线，兼容缺少 `ShaderNodeSeparateColor` 的旧版 Blender。
 
 ## 实测范围

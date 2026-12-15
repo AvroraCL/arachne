@@ -95,12 +95,19 @@ export async function open(host){
   dialog.setAttribute('aria-label','Camo Translator');
   dialog.style.cssText='font:14px/1.55 system-ui;color:#edf0f4;background:#22252b;border:1px solid #555e69;border-radius:12px;padding:22px;width:min(560px,85vw);max-height:80vh;overflow:auto;color-scheme:dark';
   dialog.innerHTML='<strong style="font-size:18px">Camo Translator</strong>'+
-    '<p data-local hidden><label>本地项目　<select data-project><option value="">从文件读取</option></select></label></p>'+
+    '<p data-local hidden><label>本地项目　<select data-project style="max-width:55%"><option value="">从文件读取</option></select></label> '+
+    '<button type="button" data-import hidden>新建绘制工程</button></p>'+
     '<p data-manual>选择与当前模型配套的 prepare-report.json。请保留原 UV 和材质槽。<br><input type="file" accept=".json"></p>'+
     '<p data-meta></p><div data-rows></div>'+
     '<p><label><input type="checkbox" data-full> 同时导出金属度、粗糙度和法线</label></p>'+
-    '<p data-settings hidden><label>DDS 尺寸　<select data-size></select></label>　'+
-    '<label data-convention hidden>输入法线　<select data-normal><option value="flip-green">OpenGL</option><option value="keep">DirectX</option></select></label></p>'+
+    '<div data-settings hidden><div style="border-top:1px solid #4d515c;padding-top:12px;display:flex;gap:12px 22px;align-items:center;flex-wrap:wrap">'+
+    '<label>DDS 尺寸　<select data-size></select></label>'+
+    '<label>Camo 尺寸　<select data-camo-size><option value="">自动</option></select></label>'+
+    '<label data-convention hidden>输入法线　<select data-normal><option value="flip-green">OpenGL</option><option value="keep">DirectX</option></select></label>'+
+    '<label>色彩补偿　<select data-adjustment><option value="">关闭</option><option value="full-v2">完整补偿 · v2</option>'+
+    '<option value="a3-shadows">A3 + 暗部补偿</option></select></label>'+
+    '<label><input type="checkbox" data-decals> 去除载具贴纸</label></div>'+
+    '<p data-legacy hidden style="color:#f7c587"><label>旧报告缺少缩放，请确认原工程档位　<select data-legacy-scale></select></label></p></div>'+
     '<p data-warning style="color:#f7c587;overflow-wrap:anywhere"></p>'+
     '<label data-accept hidden><input type="checkbox"> 确认这些底色瓦片使用共享图层</label>'+
     '<p role="status" style="overflow-wrap:anywhere;white-space:pre-line"></p>'+
@@ -111,8 +118,13 @@ export async function open(host){
     warning=get('[data-warning]'),accept=get('[data-accept]'),agree=accept.querySelector('input'),
     status=get('[role=status]'),rows=get('[data-rows]'),pick=get('[type=file]'),full=get('[data-full]'),
     project=get('[data-project]'),size=get('[data-size]'),normal=get('[data-normal]'),
+    camoSize=get('[data-camo-size]'),adjustment=get('[data-adjustment]'),decals=get('[data-decals]'),
+    legacy=get('[data-legacy]'),scalePick=get('[data-legacy-scale]'),loadModel=get('[data-import]'),
     check=get('[data-check]'),publish=get('[data-publish]');
-  for(const n of [512,1024,2048,4096,8192])size.add(new Option(n+' px',n,false,n===4096));
+  for(const n of [512,1024,2048,4096,8192]){
+    size.add(new Option(n+' px',n,false,n===4096));
+    camoSize.add(new Option(n+' px',n));
+  }
   const lifetime=new AbortController(),life=AbortSignal.any([host.signal,lifetime.signal]);
   let source,job,controls=[],controller,receipt,loading=false;
   const update=()=>{
@@ -125,13 +137,16 @@ export async function open(host){
       job=plan(host,source,controls.map(c=>c.value),full.checked);
       accept.hidden=!job.shared.length;
       if(job.shared.length)warning.textContent='未独立设置底色，将沿用共享图层。'+job.shared.join(' / ');
-      build.disabled=check.disabled=!accept.hidden&&!agree.checked;
+      build.disabled=!accept.hidden&&!agree.checked;
+      check.disabled=build.disabled||(!legacy.hidden&&!scalePick.value);
     }catch(e){status.textContent=e.message;}
   };
   async function select(){
     if(loading||controller)return;
     const local=project.value;
     get('[data-manual]').hidden=!!local;
+    legacy.hidden=loadModel.hidden=true;
+    scalePick.replaceChildren(new Option('请选择',''));
     source=null;controls=[];rows.replaceChildren();get('[data-meta]').textContent='';agree.checked=false;update();
     if(!local&&!pick.files.length)return;
     loading=project.disabled=pick.disabled=true;
@@ -140,6 +155,15 @@ export async function open(host){
       life.throwIfAborted();
       validate(input.report);source=input;
       const scale=input.report.scale??input.report.uv2_overlaps?.scale_percent;
+      if(local&&input.model){
+        loadModel.hidden=false;
+        loadModel.textContent='导入 '+input.model;
+        loadModel.title='新建独立绘制工程，保留当前工程';
+      }
+      if(local&&scale==null){
+        legacy.hidden=false;
+        for(const value of input.scales)scalePick.add(new Option(value+'%',value));
+      }
       get('[data-meta]').textContent=input.report.vehicle+' · r'+host.revision+(scale?' · '+scale+'%':'')+'　对应的 Arachne 纹理集';
       for(const s of source.report.slots){
         const line=document.createElement('label'),list=document.createElement('select');
@@ -158,29 +182,46 @@ export async function open(host){
     finally{loading=project.disabled=pick.disabled=false;}
   }
   pick.onchange=project.onchange=select;
-  full.onchange=agree.onchange=normal.onchange=size.onchange=update;
+  for(const field of [full,agree,normal,size,camoSize,adjustment,decals,scalePick])field.onchange=update;
   dialog.onclose=()=>{lifetime.abort();dialog.remove();};
   host.signal.addEventListener('abort',()=>dialog.close(),{once:true,signal:lifetime.signal});
   cancel.onclick=()=>controller?controller.abort():dialog.close();
   async function perform(action){
-    if(controller||!job||build.disabled||loading)return;
+    const importing=action==='import';
+    if(controller||loading||!source)return;
+    if(!importing&&(!job||build.disabled||(action==='check'&&check.disabled)))return;
     const snapshot=job,params={project:project.value,source:host.id,revision:host.revision,
       normal:full.checked?normal.value:'flip-green'};
+    if(!legacy.hidden&&scalePick.value)params.legacy_scale=Number(scalePick.value);
     controller=new AbortController();
     const signal=AbortSignal.any([life,controller.signal]);
-    const buttons=[pick,project,size,normal,full,agree,build,check,publish,...controls].filter(x=>!x.disabled);
+    const buttons=[...dialog.querySelectorAll('input,select,button')].filter(x=>x!==cancel&&!x.disabled);
     buttons.forEach(x=>x.disabled=true);
-    const writing=action==='export';
+    const writing=action==='export'||importing;
     cancel.disabled=writing;cancel.textContent=writing?'生成中…':'取消';
     dialog.oncancel=e=>{if(writing)e.preventDefault();};
     try{
       const ok=await host.run(async()=>{
         try{
+          if(importing){
+            status.textContent='正在为 '+source.model+' 创建独立绘制工程…';
+            const result=await request('import',{project:project.value},signal);
+            const link=document.createElement('a');
+            link.href='/paint.html?project='+encodeURIComponent(result.id);
+            link.target='_blank';link.rel='noopener';link.style.color='#99d9ff';
+            link.textContent='打开新工程 · '+project.value;
+            status.replaceChildren('已导入 '+result.model+'　',link);
+            return;
+          }
           if(writing){
             await host.verify(signal);
             status.textContent='Camo Translator 正在重投影贴图…';
-            const r=await request('export',{...params,package:receipt.package,check_id:receipt.check_id,size:+size.value},signal);
-            status.textContent='已生成 '+r.files.join('、')+'\n'+r.skin+'\n冲突 '+r.conflict_pixels+
+            const r=await request('export',{...params,package:receipt.package,check_id:receipt.check_id,
+              size:+size.value,camo_size:camoSize.value?Number(camoSize.value):null,
+              color_adjustment:adjustment.value||null,remove_vehicle_decals:decals.checked},signal);
+            status.textContent='已生成 '+r.files.join('、')+'\n'+r.skin+
+              '\n色彩补偿 '+(r.color_adjustment||'关闭')+' · 去除贴纸 '+(r.remove_vehicle_decals?'开启':'关闭')+
+              '\n冲突 '+r.conflict_pixels+
               ' 像素，缺失 UV2 '+r.missing_uv2_pixels+' 像素，共享原 UV '+r.shared_uv_pixels+' 像素。';
             publish.hidden=true;receipt=null;
             return;
@@ -208,6 +249,7 @@ export async function open(host){
       cancel.disabled=false;cancel.textContent='关闭';dialog.oncancel=null;
     }
   }
+  loadModel.onclick=()=>perform('import');
   build.onclick=()=>perform('download');
   check.onclick=()=>perform('check');
   publish.onclick=()=>perform('export');

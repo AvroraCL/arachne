@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="946" viewBox="0 0 1100 946" role="img" aria-labelledby="title desc">
   <title id="title">Arachne 插件系统的模块与执行边界</title>
-  <desc id="desc">本机服务将插件请求交给统一宿主处理。用户 ZIP 和内置插件共用注册表。浏览器从目录中筛选已启用的工作台命令和纹理导出插件。两类用户插件均在独立 Worker 运行，受信任的内置 Camo 可经本地适配器调用 CLI。</desc>
+  <desc id="desc">本机服务将插件请求交给统一宿主处理。用户 ZIP 和内置插件共用注册表。浏览器从目录中筛选已启用的工作台命令和纹理导出插件。两类用户插件均在独立 Worker 运行，受信任的可选 Camo 可经本地适配器调用 CLI。</desc>
   <defs>
     <style>
       text{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#172f41}
@@ -109,7 +109,7 @@
   <text x="32" y="692" class="label blue">03　执行边界</text>
   <text x="244" y="691" class="label teal">用户插件</text>
   <text x="654" y="691" class="label teal">用户插件</text>
-  <text x="898" y="691" class="label amber">内置 Camo</text>
+  <text x="898" y="691" class="label amber">可选 Camo</text>
 
   <rect x="32" y="719" width="573" height="161" rx="12" fill="#e8f6f2" stroke="#9bcec1"/>
   <text x="53" y="752" class="h teal">独立 Web Worker</text>
@@ -120,9 +120,9 @@
   <text x="53" y="861" class="b">不传入可写工程对象，也不允许注册本机服务。</text>
 
   <rect x="629" y="719" width="439" height="161" rx="12" fill="#fff3e7" stroke="#e4be97"/>
-  <text x="650" y="752" class="h amber">受信任的内置模块</text>
+  <text x="650" y="752" class="h amber">启动时加载的可信模块</text>
   <text x="1046" y="752" class="code amber" text-anchor="end">open(context)</text>
-  <text x="650" y="780" class="code amber">plugins/camo/main.mjs</text>
+  <text x="650" y="780" class="code amber">camo-translator/plugin/main.mjs</text>
   <text x="650" y="809" class="b">界面可直接下载 ZIP，或启用本机直连。</text>
   <text x="650" y="836" class="b">直连经统一宿主转交 Camo 服务</text>
   <text x="650" y="861" class="code amber">service.mjs → panel.py → Camo CLI</text>

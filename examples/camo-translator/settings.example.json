@@ -5,5 +5,6 @@
   "arachne_cli": "D:/arachne/workbench/console/arachne.exe",
   "arachne_data": "D:/arachne/workbench/console/data",
   "arachne_port": 8766,
-  "blender": "D:/Tools/Blender/blender.exe"
+  "blender": "D:/Tools/Blender/blender.exe",
+  "c4dpy": "D:/Tools/Cinema 4D/c4dpy.exe"
 }

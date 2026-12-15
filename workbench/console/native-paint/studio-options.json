@@ -66,7 +66,6 @@
     {"id":"historyMiB","zh":"历史容量(MiB，0不限)","en":"History MiB (0 unlimited)","value":0,"range":[0,65536]}
   ]},
   {"id":"plugins","zh":"插件与工具","en":"Extensions","fields":[
-    {"id":"camo","zh":"启用Camo Translator","en":"Enable Camo Translator","value":true},
     {"id":"blender","zh":"Blender路径","en":"Blender path","value":"","kind":"path"},
     {"id":"imageEditor","zh":"图像编辑器路径","en":"Image editor","value":"","kind":"path"},
     {"id":"translator","zh":"贴图转换器路径","en":"Translator path","value":"","kind":"path"}

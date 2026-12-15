@@ -1,6 +1,6 @@
 # Arachne × Camo Translator
 
-在「窗口 → 纹理集 → UDIM → Camo Translator」导出多瓦片贴图。用同一目录的 Python 程序，或在支持 stdio 的 AI 助手里，检查贴图并调用 [Camo Translator 0.6 CLI](https://github.com/MinatoJT/WarThunder-Camo-Translator/releases/tag/v0.6) 生成自定义涂装。
+使用本目录的启动器加载可选插件，在「窗口 → 纹理集 → UDIM → Camo Translator」导出多瓦片贴图。用同一目录的 Python 程序，或在支持 stdio 的 AI 助手里，检查贴图并调用 [Camo Translator 0.6 CLI](https://github.com/MinatoJT/WarThunder-Camo-Translator/releases/tag/v0.6) 生成自定义涂装。
 
 适配 Arachne 0.2.5 和 Camo Translator CLI 0.6.x。工作台负责绘制，Camo 负责原 UV 重投影及材质打包。[架构图、源码索引及 Blender 对照](../../docs/architecture-camo.zh-CN.md) 说明了两者的分工。
 
@@ -25,16 +25,16 @@ $check = & $py bridge.py --settings demo/demo.json check Swatches swatches.zip |
 
 ## 启动直连模式
 
-使用本分支的源码工作台。新机器需准备 Node.js 24 或更高版本、Rust 及原生构建工具。在仓库根目录执行 `npm run setup:win` 安装工作台依赖并构建组件，确认工作台能启动。以下命令在 `examples/camo-translator` 内运行，`$py` 沿用上节的虚拟环境。
+普通启动 Arachne 不加载 Camo，没有额外的偏好开关或本地服务。需要 Camo 时使用以下启动器。它只在本次进程启动时通过 Node 的预加载入口注册受信任模块。停用插件会同时关闭面板入口和本机路由。新机器需准备 Node.js 24 或更高版本、Rust 及原生构建工具。在仓库根目录执行 `npm run setup:win` 安装工作台依赖并构建组件，确认工作台能启动。以下命令在 `examples/camo-translator` 内运行，`$py` 沿用上节的虚拟环境。
 
-1. 从 `settings.example.json` 创建本机专用的 `settings.json`。`workspace` 指向 Camo 工作区，`cli` 指向 v0.6 的 `camo-translator-cli.exe`。若首次试用，可将 `workspace` 指向上节 `demo` 的绝对路径。`arachne_data` 与 `arachne_cli` 用于查询相同的工程列表，`arachne_port` 默认 8766。`game_root` 和 `blender` 分别供读取游戏资源和生成渲染模型使用。未使用的可选字段可删去。
+1. 从 `settings.example.json` 创建本机专用的 `settings.json`。`workspace` 指向 Camo 工作区，`cli` 指向 v0.6 的 `camo-translator-cli.exe`。若首次试用，可将 `workspace` 指向上节 `demo` 的绝对路径。`arachne_data` 与 `arachne_cli` 用于查询相同的工程列表，`arachne_port` 默认 8766。`game_root` 和 `blender` 分别供读取游戏资源和生成渲染模型使用。导入 Painter.fbx 也需要本机 Blender。仅当从原生 Cinema 4D 场景准备项目时才需配置 c4dpy 的绝对路径。未使用的可选字段可删去。
 2. 第一扇 PowerShell 窗口运行以下命令。服务只监听本机。`--open` 用默认浏览器打开工作台。按 Ctrl+C 关闭服务。
 
 ```powershell
 & $py start_workbench.py --open
 ```
 
-3. 在同一目录另开 PowerShell。使用 `camo_import` 或以下命令导入 `Painter.obj` 和 `Painter.mtl`，按返回的链接打开。每次导入会创建独立工程。已有同一工程时直接在「文件 → 打开工程」里打开。
+3. 在同一目录另开 PowerShell。使用 camo_import 或以下命令导入 Painter.fbx 或配套的 OBJ 和 MTL，按返回的链接打开。在已打开的绘制工程中，也可在 Camo 面板选择本地项目，点击导入模型的按钮。每次导入会创建独立工程。已有同一工程时直接在「文件 → 打开工程」里打开。
 
 ```powershell
 & .\.venv\Scripts\python.exe bridge.py import Swatches
@@ -43,13 +43,20 @@ $check = & $py bridge.py --settings demo/demo.json check Swatches swatches.zip |
 4. 保留导入的 UV，先在纹理集内给 1001 与 1002 设置不同底色。打开「窗口 → 纹理集 → UDIM → Camo Translator」，本地项目选 `Swatches`。首次试验建议选 512 px。勾选四通道时，按绘制来源指定 OpenGL 或 DirectX。
 5. 先点「校验并发送」。这里只将包送到本机 `inbox`。确认提示的共享图层和跳过的槽，再点「生成 DDS 和 BLK」。输出在 `out` 的新子目录。面板一次处理一个包，分批发布用下面的文件流程。需要更改选项时重新校验。
 
-启动脚本为该进程设置 `ARACHNE_CAMO_PYTHON` 和 `ARACHNE_CAMO_SETTINGS`。本地路由只接受同源 POST，支持列出项目、读取必要的报告字段、接收 ZIP 校验及发布。没有新监听端口。普通启动默认只提供文件交接。
+启动脚本为该进程设置 `ARACHNE_CAMO_PYTHON` 和 `ARACHNE_CAMO_SETTINGS`。本地路由只接受同源 POST，支持列出项目、读取必要的报告字段、导入本地模型、接收 ZIP 校验及发布。没有新监听端口。只需文件交接时，在 workbench/console 下使用 node --import ../../examples/camo-translator/plugin/register.mjs server.mjs 启动，不配置 Python 环境变量。
+
+## 已有 FBX 和旧工程
+
+- 将整个工程放到工作区 projects 下，保留 project.json、prepare-report.json 和 Painter.fbx。两种模型并存时优先使用 FBX。导入时，插件在临时目录调用本机 Blender 生成保留材质名和 UV 的 GLB，交给工作台后清理临时目录。旧 JPG 引用不参与绘制。OBJ 沿用原 MTL 导入路径，up 只对 OBJ 生效。
+- 生成渲染模型时直接把源 Painter.fbx 传给正式 Camo CLI，不使用临时 GLB。导入模型和导出贴图是两个独立步骤，导入不会自动绑定 Painter PNG 文件夹。
+- 旧报告没有缩放时，在面板明确选择原档位。命令行在 check 和 export、png 或 render 两次都加 --legacy-scale 100，MCP 对应 legacy_scale=100。100 仅为示例。该值参与校验，不会改写原报告，已记载缩放的报告不接受覆盖。
+- 直连面板可选独立 Camo 尺寸、关闭色彩补偿、完整补偿 v2 或 A3 + 暗部补偿，也可勾选去除载具贴纸。色彩补偿与去贴纸默认关闭。去贴纸需要所选材质支持对应遮罩。修改选项后重新校验，导出结果以 receipt.json 为准。DirectX 原图请选 DirectX，避免额外翻转法线。
 
 ## 用文件交接已有项目
 
 1. 将 `settings.example.json` 复制为 `settings.json`。修改工作区和可执行文件的绝对路径。请指定 `camo-translator-cli.exe`。仅模型提取、查询载具和准备模型需要 `game_root`，这些命令读取本地游戏资源。可选的 `arachne_cli` 仅用于查询工程。
 2. 运行 `& $py bridge.py list` 初始化工作区。将**完整的** Camo 项目复制到 `projects/项目名` 下，保留 project.json、prepare-report.json 及绘制模型。也可以先整理 OBJ 的 Reused 对象，把 OBJ 放进 `sources`，通过 MCP 创建新项目。
-3. 把该工程的 Painter.obj 和 Painter.mtl 导入 Arachne，保留 UV 和材质槽。不要重新展开。绘制后展开 UDIM，点击 Camo Translator，选择同一份 prepare-report.json。确认对应的纹理集。未初始化的副槽可先切换至对应纹理集进行编辑。未绑定游戏贴图的槽需先在 Camo 侧处理。
+3. 调用 camo_import 导入该工程，保留 UV 和材质槽。不要重新展开。绘制后展开 UDIM，点击 Camo Translator，选择同一份 prepare-report.json。确认对应的纹理集。未初始化的副槽可先切换至对应纹理集进行编辑。未绑定游戏贴图的槽需先在 Camo 侧处理。
 4. 默认只导出底色。可勾选四通道。没有独立覆盖的瓦片沿用 Arachne 的共享图层，面板对多瓦片的共享底色另行提示。单包上限 512 MiB，可分槽导出。多包必须来自同一工程、修订和通道组合，且不能重复选槽。保存或移动 ZIP 到工作区的 `inbox`。
 5. 通过下列命令检查并导出。将 MyDesign 和 ZIP 名换成实际值。检查输出中的 skipped、shared_color 和 scale。需要合并多个包时，两条命令中按相同顺序列出包名。
 
@@ -79,8 +86,8 @@ $check
 | camo_status | 核对 CLI 版本、可选组件路径和本机工作台端口 |
 | camo_list、arachne_projects | 列出工作区文件或查询已登记的 Arachne 工程 |
 | camo_vehicles、camo_extract | 按关键词查找载具或将原 UV1 美术模型提取到新 ZIP |
-| camo_prepare、camo_inspect | 从已整理的 OBJ 新建项目或查看槽位、复用及 UV2 检查摘要 |
-| camo_import | 将 Painter.obj 和 Painter.mtl 上传至已启动的本地工作台，返回工程链接 |
+| camo_prepare、camo_inspect | 从已整理的 OBJ 或 C4D 场景新建项目或查看槽位、复用及 UV2 检查摘要 |
+| camo_import | 从 Painter.fbx 或配套 OBJ 和 MTL 新建绘制工程，返回工程链接 |
 | camo_check、camo_export | 先校验，再传入同一组参数和 check_id 导出。png_only=true 可跳过 Camo CLI |
 | camo_render | 复用校验结果，调用本机 Blender 后台模式生成两种渲染模型 |
 
@@ -92,14 +99,14 @@ $check
 
 - ZIP 包含 manifest.json 和 s{槽索引}/{通道}.{UDIM}.png。清单记录 Arachne 工程 ID、修订、报告 SHA-256、源纹理集和目标材质槽。校验和可以发现输入变化，无法证明用户选对了模型或 UV 从未调整。
 - `color` 转为 `Painter_槽名_BaseColor.1001.png` 等。金属度和粗糙度原样传递，最终打包由 Camo CLI 完成。默认假定输入为 OpenGL 法线，转 DirectX 时反转 G。已按 DirectX 绘制的瓦片，检查和导出都应指定 `--normal keep`。请在实际项目中核对凹凸方向和透明边缘。
-- 只接受标准 8 位 PNG。每次最多 32 个包、合计 2 GiB 解压数据。按准备报告中的比例回写。面板不为未绑定的槽猜测游戏贴图，不自动重排 UV，也不处理 FBX 或 C4D 的导入。
+- 只接受标准 8 位 PNG。每次最多 32 个包、合计 2 GiB 解压数据。按准备报告中的比例回写。面板不为未绑定的槽猜测游戏贴图，不自动重排 UV。源场景支持 OBJ 和 C4D，已有工程的绘制模型支持 FBX 和 OBJ。
 - 桥接程序只将参数列表传给本机配置的可执行文件。提取和准备模型需要自行安装游戏。不随本示例提供游戏数据或第三方二进制文件。
 
 ## 安装其他插件
 
 在「窗口 → 插件管理」中安装 ZIP，再核对来源、版本和权限，点击「启用」。第三方扩展可通过 [示例与 SDK 说明](../plugins/README.md) 调用工作台菜单或当前纹理集接口。每次运行都会创建独立 Worker。
 
-Camo 随工作台源码注册，包含 [客户端](../../workbench/console/plugins/camo/main.mjs) 和 [可选的本地服务](../../workbench/console/plugins/camo/service.mjs)。内置插件可以停用，不能通过 ZIP 覆盖。若按钮不可见，请同时检查插件状态与工作台偏好中的「启用 Camo Translator」。直接调用 Camo 需使用配置过 Python 的源码工作台，普通打包版保留手动文件交接。独立 MCP 由客户端配置管理。
+启动器通过 [register.mjs](plugin/register.mjs) 将 [前端](plugin/main.mjs) 和 [本地服务](plugin/service.mjs) 注册到本次工作台进程。插件管理器按原有的受信任模块规则显示它，可停用。普通 ZIP 在 Worker 沙箱中运行，不能安装 Python 服务。独立 MCP 的启停由客户端管理。
 
 ## 回归测试
 

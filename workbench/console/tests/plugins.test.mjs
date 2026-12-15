@@ -18,23 +18,35 @@ function archive(fields={},extra={},code='async function run(api){return {messag
   return zipSync({'plugin.json':strToU8(JSON.stringify({...spec,...fields})),'main.mjs':strToU8(code),...extra});
 }
 const native=existsSync(paintToolsPath());
+test('a plain workbench starts without Camo or a dedicated preference',async()=>{
+  assert.equal(bundledPlugins().entries.some(p=>p.meta.id==='camo'),false);
+  const {categories}=await import('../public/studio-runtime.mjs');
+  assert.equal(categories.flatMap(c=>c.fields).some(f=>f.id==='camo'),false);
+});
+test('a plain workbench exposes no Camo service',{skip:!native},async()=>{
+  await using data=await createTestRun('plain-host-');
+  await using api=await serve(data.path);
+  assert.equal((await api.list()).some(p=>p.id==='camo'),false);
+  assert.equal((await api.request('/camo/list',{})).status,404);
+});
 test('a missing bundled plugin does not stop the host or free its trusted ID for a ZIP',async()=>{
   await using run=await createTestRun('missing-extension-');
   const broken={id:'demo.ink',base:new URL('./missing-package/',import.meta.url)};
-  const ok={id:'camo',base:new URL('../plugins/camo/',import.meta.url)};
+  const ok={id:'camo',base:new URL('../../../examples/camo-translator/plugin/',import.meta.url)};
   const catalog=registry(run.path,bundledPlugins([broken,ok]));
   assert.equal(catalog.list().errors.length,1);
   assert.ok(catalog.get('camo')?.enabled);
   assert.equal(catalog.get('demo.ink'),undefined);
   assert.throws(()=>catalog.install(archive()),{status:409});
 });
-async function serve(data){
+async function serve(data,withCamo=false){
   const probe=net.createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
   const {port}=probe.address();
   await new Promise(resolve=>probe.close(resolve));
   const origin='http://127.0.0.1:'+port;
-  const child=spawn(process.execPath,['server.mjs','--port',String(port)],{
+  const preload=withCamo?['--import',new URL('../../../examples/camo-translator/plugin/register.mjs',import.meta.url).href]:[];
+  const child=spawn(process.execPath,[...preload,'server.mjs','--port',String(port)],{
     cwd:new URL('..',import.meta.url),stdio:['pipe','ignore','inherit'],windowsHide:true,
     env:{...process.env,ARACHNE_SERVICE_STDIN:'1',ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}
   });
@@ -63,8 +75,7 @@ test('an imported ZIP stays inactive until enabled and can be disabled and remov
   let entry;
   {
     await using api=await serve(data.path);
-    const initial=await api.list();
-    assert.ok(initial.some(p=>p.id==='camo'&&p.builtin&&p.enabled));
+    assert.deepEqual(await api.list(),[]);
     assert.equal((await api.request('/install',archive())).status,201);
     const plugin=(await api.list()).find(p=>p.id==='demo.ink');
     assert.equal(plugin.enabled,false);
@@ -91,7 +102,7 @@ test('an imported ZIP stays inactive until enabled and can be disabled and remov
 });
 test('invalid packages, invalid origins and user replacements of bundled services are refused',{skip:!native},async()=>{
   await using data=await createTestRun('plugin-policy-');
-  await using api=await serve(data.path);
+  await using api=await serve(data.path,true);
   const before=await api.list();
   assert.equal((await api.request('/install',archive(),{Origin:'https://example.org'})).status,403);
   for(const zip of [
@@ -107,7 +118,7 @@ test('invalid packages, invalid origins and user replacements of bundled service
 });
 test('disabling Camo withdraws its client and local service together',{skip:!native},async()=>{
   await using data=await createTestRun('plugin-camo-');
-  await using api=await serve(data.path);
+  await using api=await serve(data.path,true);
   const {hash}= (await api.list()).find(p=>p.id==='camo');
   const entry='/camo/entry.mjs?v='+hash;
   assert.equal((await api.request(entry)).status,200);
@@ -141,7 +152,7 @@ test('corrupt records fail closed and do not prevent other plugins from loading'
   const record=path.join(data.path,'plugins-v1','demo.ink.json');
   const original=JSON.parse(await fs.readFile(record,'utf8'));
   await fs.writeFile(record,JSON.stringify({...original,hash:'0'.repeat(64)}));
-  await using api=await serve(data.path);
+  await using api=await serve(data.path,true);
   const {plugins,errors}=await (await api.request()).json();
   assert.equal(plugins.some(p=>p.id==='demo.ink'),false);
   assert.ok(plugins.some(p=>p.id==='camo'&&p.enabled));

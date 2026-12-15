@@ -11,7 +11,7 @@
 | 哪些代码可以执行本机操作 | 随源码审查的内置模块可以注册本机服务。用户 ZIP 只在浏览器 Worker 中运行。 | 原生能力需要独立的授权、安装与审计方案。不要给用户包传入 Node 句柄或命令字符串。 |
 | 插件能看见哪些数据 | 工作台命令按权限获取工程清单。纹理扩展只看到当前槽的布局和可选的 PNG。 | 新需求逐项新增版本化能力。保持数据副本与可写文档隔离。 |
 | 工作台如何接入 | 服务端只有统一路由。菜单、纹理面板通过各自适配器监听插件目录。 | 增加扩展点时，给出输入、返回值、操作时机与失效条件，不把业务插件 ID 加进核心判断。 |
-| Camo 如何兼容旧项目 | 继续使用原来的交接包、报告校验及 stdio MCP。内置服务保留之前的 URL，遵守原有偏好开关。 | 将来允许用户包使用转换器时，宜单独设计受限的任务服务，保留本机程序的配置权。 |
+| Camo 如何兼容旧项目 | 继续使用原来的交接包、报告校验及 stdio MCP。普通启动不加载 Camo。可选启动器显式注册本机服务并保留原 URL。 | 将来允许用户包使用转换器时，宜单独设计受限的任务服务，保留本机程序的配置权。 |
 | 什么时候开放写操作 | v1 没有第三方写接口。 | 先明确修订前提、去重、提交状态、撤销边界。参见 [CLI 规则审查](./cli-plugin-review.zh-CN.md)。 |
 
 ## 模块边界
@@ -24,16 +24,16 @@
 | [plugins/package.mjs](../workbench/console/plugins/package.mjs) | 在内存中检查包结构、清单版本、扩展点和权限 | 执行安装脚本 |
 | [plugins/registry.mjs](../workbench/console/plugins/registry.mjs) | 记录启停、哈希、恢复和卸载，持久化成功后更新内存 | 修改工程、持有 UI |
 | [plugins/host.mjs](../workbench/console/plugins/host.mjs) | 处理安装和生命周期请求，检查来源、状态和入口哈希 | 解释 Camo 业务 |
-| [plugins/bundled.mjs](../workbench/console/plugins/bundled.mjs) | 声明可信内置模块及可选服务、保留 ID | 从用户路径导入后端代码 |
+| [plugins/bundled.mjs](../workbench/console/plugins/bundled.mjs) | 接收启动时显式注册的可信模块及可选服务，默认列表为空 | 从用户路径导入后端代码 |
 | [public/plugin-client.mjs](../workbench/console/public/plugin-client.mjs) | 共享目录、写入回执与跨标签页刷新 | 绘制按钮或运行插件 |
 | [插件管理](../workbench/console/public/plugin-manager.mjs) · [菜单适配器](../workbench/console/public/plugin-commands.mjs) · [纹理适配器](../workbench/console/public/texture-plugins.mjs) | 展示权限与状态，按扩展点提供受限数据 | 将原始工程对象传入用户插件 |
 | [公共 Worker 宿主](../workbench/console/public/plugin-worker.mjs) · [Worker 入口](../workbench/console/plugins/worker.mjs) | 创建独立执行实例，验证消息、PNG 读取与下载结果，结束时回收资源 | 注册 Node 后端或解释本地文件路径 |
-| [Camo](../workbench/console/plugins/camo/) | 按报告打包，选择本地交接方式，调用 Python 适配器 | 修改 Arachne 的工程存储和撤销协议 |
+| [Camo](../examples/camo-translator/plugin/) | 按报告打包，选择本地交接方式，调用 Python 适配器 | 修改 Arachne 的工程存储和撤销协议 |
 
 ## 生命周期与 HTTP 契约
 
 1. 管理器以同源 POST 提交 ZIP，宿主在内存校验。通过后以插件 ID 各保存一条记录，初始状态为停用。没有安装脚本。
-2. 用户检查名称、版本、权限和 SHA-256，主动启用后扩展点才出现按钮。内置 Camo 还受工作台偏好设置约束。
+2. 用户检查名称、版本、权限和 SHA-256，主动启用后扩展点才出现按钮。Camo 由可选启动器加载，启停由插件管理器统一控制。
 3. 每次点击用户插件都新建模块 Worker。宿主发送元数据副本并按请求提供已授权的瓦片。返回下载前检查本地和服务器修订。切换纹理集或停用插件时终止对应任务。
 4. 停用撤下入口并拒绝后续服务调用。卸载移除用户插件记录，保留工程与导出文件。内置项只可停用。持久化记录通过临时文件和同目录重命名写入。单写入实例沿用工作台的数据目录锁。
 
@@ -56,7 +56,7 @@
 
 ## 跨版本验证
 
-在 Windows 上以旧分支 8bb7676c 的工作台为第一轮集成环境，再从上游 8e1a0a84 独立克隆并重新构建原生组件。两边都显示 0.2.5。迁移过程保留原版工作台的通道枚举、内置按钮标识和 Camo 偏好设置。
+在 Windows 上以旧分支 8bb7676c 的工作台为第一轮集成环境，再从上游 8e1a0a84 独立克隆并重新构建原生组件。两边都显示 0.2.5。首次迁移时保留原版的通道枚举、内置按钮标识和 Camo 偏好。随后的独立插件版本移除了 Camo 专用偏好及默认注册项。
 
 - 加载上一轮留下的三条状态记录，确认两条用户记录哈希与旧值一致，运行已安装的权限与隔离检查。再次读取三条记录，内容没有变化。
 - 在新工作台安装两个 ZIP，分别从窗口菜单与纹理集运行。检查用户包初始停用、启用后显示、下载结果、停用、卸载和重启恢复。

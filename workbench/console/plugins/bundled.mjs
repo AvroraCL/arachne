@@ -1,10 +1,9 @@
 import {readFileSync} from 'node:fs';
 import {fingerprint,manifest} from './package.mjs';
 
-// The sole trusted composition root. User ZIPs cannot supply service loaders.
-const modules=[
-  {id:'camo',base:new URL('./camo/',import.meta.url),load:()=>import('./camo/service.mjs')}
-];
+// Empty by default. Trusted launchers can compose modules before server startup.
+// Installed ZIPs cannot supply service loaders.
+export const modules=[];
 
 export function bundledPlugins(sources=modules){
   const entries=[],unavailable=new Set();
