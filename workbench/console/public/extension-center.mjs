@@ -120,7 +120,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -259,12 +259,17 @@ async function openCommands(p){
   button(head,'×',()=>d.close());
   d.onclose=()=>{controller.abort();port?.close();d.remove();};
   d.showModal();
-  const writes=def=>!['inspect','model.list','paint.list','animation.list'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write'));
+  const writes=def=>!['inspect','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
   async function run({command,args={},preview=false,revision:rev=revision}){
     if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
     const def=p.manifest.commands.find(c=>c.id===command);
     if(!def)throw Error('未知命令');
-    if(!preview&&writes(def)&&!confirm('允许「'+p.manifest.name+'」提交工程修改？'))throw Error('已取消');
+    if(!preview&&writes(def)){
+      const job=def.kind==='render.submit';
+      const message=job?tr('提交后台渲染任务','start a render job'):
+        def.kind==='rpc'?permissions(p.manifest):tr('提交工程修改','edit the project');
+      if(!confirm(tr('允许「'+p.manifest.name+'」执行以下操作？','Allow '+p.manifest.name+' to proceed?')+'\n'+message))throw Error('已取消');
+    }
     waiting=true;
     try{
       const r=await request({action:'run',command:p.id+'.'+command,project:doc.id,revision:rev,args,preview,packageDigest:p.digest},signal);

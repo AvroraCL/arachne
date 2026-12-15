@@ -1,4 +1,8 @@
 // Only consume plans normalized by the Rust AEP policy, never raw plugin payloads.
+import {randomUUID} from 'node:crypto';
+import {getJob,submit} from './jobs.mjs';
+import {pathTraceOptions,resolvePaintRenderSettings} from './render-options.mjs';
+import {renderLimits} from './public/render-limits.mjs';
 import {previewLayerChanges,runPaintCommands} from './paint.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
 import {blankClip,putKey} from './public/animation-keys.mjs';
@@ -59,16 +63,42 @@ async function insertKeys(ctx,{kind,target,keys}){
   return edit(ctx,{op:'animation',clip},()=>({kind:'animation.insert',track:kind,target,keys}));
 }
 
+function renderInfo(doc){
+  return {limits:renderLimits,savedCamera:!!doc.paint.renderCamera,format:'PNG'};
+}
+
+function renderJob(job){
+  if(job.type!=='paint-render')throw Error('请选择本工程中的渲染任务');
+  const {id,status,revision,renderUrl}=job;
+  return {id,status,revision,...status==='completed'&&{renderUrl,sha256:job.render?.sha256}};
+}
+
+function renderAction(kind,details,{doc,preview,current}){
+  if(kind==='render.info')return {data:renderInfo(doc)};
+  if(kind==='render.status')return {data:renderJob(getJob(doc.id,details.job))};
+  if(kind!=='render.submit')throw Error('渲染命令无效');
+  const useProjectCamera=!!doc.paint.renderCamera;
+  const settings=resolvePaintRenderSettings(doc.paint,{settings:pathTraceOptions(details.settings),useProjectCamera});
+  const changes=[{kind,settings:details.settings,useProjectCamera}];
+  if(preview)return {changes};
+  current();
+  const job=submit(doc.id,'paint-render',doc.revision,randomUUID(),null,null,{settings});
+  // Queuing work never advances the project revision.
+  return {data:renderJob(job),changes};
+}
+
 export async function pluginContext(doc,permissions){
   const context={};
   if(permissions.includes('model.read'))context.model=await modelObjects(doc);
   if(permissions.includes('paint.read'))context.paint=paintTargets(doc);
   if(permissions.includes('animation.read'))context.animation=animationInfo(doc);
+  if(permissions.includes('render.read'))context.render=renderInfo(doc);
   return context;
 }
 
 export async function executeAction({kind,details},ctx){
   const {doc,preview,current,notify}=ctx;
+  if(kind.startsWith('render.'))return renderAction(kind,details,ctx);
   if(kind==='animation.list')return {data:animationInfo(doc)};
   if(kind==='animation.insert')return insertKeys(ctx,details);
   if(kind==='paint.list')return {data:paintTargets(doc)};

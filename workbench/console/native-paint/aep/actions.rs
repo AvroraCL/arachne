@@ -20,6 +20,8 @@ pub(super) fn permission(p: &str) -> bool {
             | "paint.write"
             | "animation.read"
             | "animation.write"
+            | "render.read"
+            | "render.run"
     )
 }
 type Params = &'static [(&'static str, &'static str)];
@@ -40,6 +42,26 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
         fields,
     };
     Some(match kind {
+        "render.info" => Spec {
+            read: "render.read",
+            write: None,
+            fields: &[],
+        },
+        "render.status" => Spec {
+            read: "render.read",
+            write: None,
+            fields: &[("job", "string")],
+        },
+        "render.submit" => Spec {
+            read: "render.read",
+            write: Some("render.run"),
+            fields: &[
+                ("width", "number"),
+                ("height", "number"),
+                ("samples", "number"),
+                ("device", "string"),
+            ],
+        },
         "animation.list" => Spec {
             read: "animation.read",
             write: None,
@@ -221,6 +243,24 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
         return Err("操作参数不匹配".into());
     }
     let details = match kind {
+        "render.info" => json!({}),
+        "render.status" => {
+            let job = a["job"].as_str().ok_or("缺少任务编号")?;
+            if job.len() != 36 || uuid::Uuid::parse_str(job).is_err() {
+                return Err("无效的渲染任务编号".into());
+            }
+            json!({"job":job})
+        }
+        "render.submit" => {
+            // The shared render options kernel enforces the current device and image limits.
+            for k in ["width", "height", "samples"] {
+                index(&a[k])?;
+            }
+            if !matches!(a["device"].as_str(), Some("auto" | "cpu" | "gpu")) {
+                return Err("无效的渲染设备".into());
+            }
+            json!({"settings":{"width":a["width"],"height":a["height"],"samples":a["samples"],"device":a["device"]}})
+        }
         "model.list" | "paint.list" | "animation.list" => json!({}),
         "animation.insert" => keyframes(a)?,
         "paint.layer" => {

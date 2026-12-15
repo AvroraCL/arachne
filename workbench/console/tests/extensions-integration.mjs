@@ -1,4 +1,5 @@
 // Exercise the public binary with a private store and no browser or UI ticket.
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -149,6 +150,29 @@ try{
   });
   await cli('project','undo','--project',project);
   const before=await read();
+  const settings={width:160,height:128,samples:2,device:'cpu'};
+  assert.ok((await studio('info',{})).data.limits.maxDimension>=settings.width);
+  await assert.rejects(studio('render',{...settings,width:1},'--preview'));
+  const quote=await studio('render',settings,'--preview');
+  assert.equal(quote.data,undefined);
+  assert.deepEqual(quote.changes[0].settings,settings);
+  assert.deepEqual(await read(),before);
+  const queued=await studio('render',settings,'--if-revision',String(quote.revision));
+  assert.equal(queued.committed,false);
+  const job=queued.data.id;
+  let status;
+  for(let i=0;i<360;i++){
+    status=(await studio('status',{job})).data;
+    if(!['queued','running'].includes(status.status))break;
+    await delay(500);
+  }
+  assert.equal(status.status,'completed');
+  const png=Buffer.from(await (await fetch(base+status.renderUrl)).arrayBuffer());
+  assert.equal(createHash('sha256').update(png).digest('hex'),status.sha256);
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
+  assert.equal((await read()).revision,before.revision);
+  if(process.env.AEP_SHOTS)await fs.writeFile(path.join(process.env.AEP_SHOTS,'plugin-render.png'),png);
+  console.log('PASS M-01 render job, PNG dimensions and checksum');
   const tint=(...args)=>run('tint.apply','--from',file,...args);
   const installed=await plugin('inspect','tint');
   const packageFile=path.join(tmp.path,'.extensions','packages',installed.digest+'.arcplugin');

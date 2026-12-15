@@ -244,3 +244,11 @@ test('AEP inserts only well-formed keys on authorized tracks',async()=>{
   for(const keys of [[first,first],[{...first,values:[1]}],[{...first,curves:{}}],[{...first,frame:1.2}]])
     await assert.rejects(plan('keys',{...args,keys}));
 });
+
+test('AEP render permission is separate from reading and never accepts output paths',async()=>{
+  const settings={width:320,height:240,samples:2,device:'auto'};
+  await plan('render',settings);
+  await assert.rejects(propose(['render.read'],'render.submit',settings));
+  await assert.rejects(propose(['render.read','render.run'],'render.submit',{...settings,output:'output.png'}));
+  await assert.rejects(plan('status',{job:'../job'}));
+});
