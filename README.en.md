@@ -65,6 +65,18 @@ From 0.1.0, install 0.2.5 manually. From 0.2.0, use Settings → Update Center t
 
 [Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
 
+## AI Evaluation: Arachne CLI vs Blender MCP
+
+![S-09 end-to-end evaluation chart comparing Arachne CLI and Blender MCP across blind score, output tokens, ex-cache tokens, cost index B, and wall time](docs/images/s09-cli-vs-blender-en.svg)
+
+| ![S-09 acoustic signal generator rendered through Arachne CLI](docs/images/s09-arachne-cli.png) | ![S-09 acoustic signal generator rendered through Blender MCP](docs/images/s09-blender-mcp.png) |
+| :---: | :---: |
+| **Arachne CLI** (3-judge blind mean **93.5 / 100** · 55 editable layers) | **Blender MCP** (3-judge blind mean **64.3 / 100** · static baked maps) |
+
+Using the same model (`gemini-4-neon-high`), same machine (Apple M6), and an identical product brief, a fresh blank-context agent built the **S-09** desktop acoustic signal generator from scratch—modeling, UV lettering, seamless cyclorama backdrop, three-point studio lighting, and a `1200 × 900` 64-sample denoised path-traced render. Under strict black-box rules (`0` source reads, `0` CLI errors), Arachne CLI scored **93.5 / 100** across three independent blind judges (**+29.2 pts** over Blender MCP), used **25.4% fewer output tokens** (`62,071` vs `83,216`), and posted a slightly lower cost index B (`1 : 0.1 : 8`, `-1.7%`). Actual CLI execution took **47 s** (`7 s` for the final render and archive save); total wall time (**584 s**) and ex-cache tokens (**201,384**) were slightly higher than Blender MCP (`535 s` / `187,597`) because the agent chose three self-directed preview-and-polish passes. The delivered `.arcd` preserves 55 editable layers and passed an independent black-box in-place revision and single-step undo check.
+
+These figures reflect a single cold-start run. Read the full experimental record, 6-axis blind scores, phase breakdown, and revision test in the manual: [Online Manual · S-09 Evaluation](https://avroracl.github.io/arachne/en/s09.html)　[Repository Doc](manual/en/s09.md)
+
 ---
 
 ## Technical notes

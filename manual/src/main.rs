@@ -18,6 +18,7 @@ const CHAPTERS: &[(&str, &str, &str, &str)] = &[
     ("r17", "box", "R17 潮位站", "R17 tide station"),
     ("cli", "terminal", "AI 协作与 CLI", "Agents and CLI"),
     ("teaching", "terminal", "AI 教学模式", "AI teaching mode"),
+    ("s09", "list", "S-09 实测对比", "S-09 evaluation"),
     ("shortcuts", "keys", "快捷键速查", "Shortcuts"),
     ("help", "help", "常见问题", "Troubleshooting"),
 ];
@@ -80,6 +81,11 @@ fn main() {
         "docs/images/r17-tide-station.webp",
         "docs/images/r17-edit-zh-CN.webp",
         "docs/images/r17-edit-en.webp",
+        "docs/images/s09-cli-vs-blender-zh.svg",
+        "docs/images/s09-cli-vs-blender-en.svg",
+        "docs/images/s09-arachne-cli.png",
+        "docs/images/s09-blender-mcp.png",
+        "docs/images/s09-arachne-revised.png",
     ] {
         let src = Path::new("..").join(path);
         fs::copy(&src, assets.join(src.file_name().unwrap())).unwrap();

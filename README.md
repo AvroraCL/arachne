@@ -65,6 +65,18 @@
 
 [发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.2.5)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
 
+## AI 实测：Arachne CLI vs Blender MCP
+
+![S-09 端到端实测对比统计图：Arachne CLI 与 Blender MCP 在盲评得分、输出 Token、扣除缓存 Token、相对费用指数与耗时上的对比](docs/images/s09-cli-vs-blender-zh.svg)
+
+| ![Arachne CLI 渲染的 S-09 桌面声学信号发生器成品](docs/images/s09-arachne-cli.png) | ![Blender MCP 渲染的 S-09 桌面声学信号发生器成品](docs/images/s09-blender-mcp.png) |
+| :---: | :---: |
+| **Arachne CLI**（三评委盲评 **93.5 / 100** · 55 个可编辑图层） | **Blender MCP**（三评委盲评 **64.3 / 100** · 静态烘焙贴图） |
+
+在相同模型（`gemini-4-neon-high`）、相同硬件（Apple M6）与统一规格下，由全新空白上下文的 AI 从零完成桌面声学信号发生器 **S-09** 的建模、UV 涂装、无缝弧形摄影棚搭建、三点布光与 `1200 × 900` 64 采样路径追踪渲染。Arachne CLI 组在严格黑盒（`0` 次源码阅读、`0` 次 CLI 报错）条件下自主完成全部流程：三位独立盲评评委均分 **93.5 分**（领先 Blender MCP **+29.2 分**），模型输出 Token 减少 **25.4%**（`62,071` vs `83,216`），相对费用指数 B（`1 : 0.1 : 8`）略低于 Blender MCP（`-1.7%`）；软件实际执行共 **47 秒**（终版渲染加保存仅 **7 秒**），总耗时 **584 秒**、扣除缓存 Token **201,384** 略高于 Blender MCP（`535 秒` / `187,597`，含 3 轮自主试渲精修）。交付的 `.arcd` 工程保留 55 个可编辑图层，独立返工测试验证可在不重建工程的前提下跨槽原位修改并单步撤销还原。
+
+以上为单次冷启动实测结果。完整指标、六维盲评明细、七阶段拆解与独立局部返工记录请在说明书中查看：[在线说明书 · S-09 实测对比](https://avroracl.github.io/arachne/s09.html)　[仓库文档](manual/zh/s09.md)
+
 ---
 
 ## 技术内容
