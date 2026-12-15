@@ -580,26 +580,26 @@ fn run(cli: Cli) -> Result<Value, Error> {
     Ok(result)
 }
 
+fn workspace_build_id(workspace: &Path) -> Result<Option<String>, Error> {
+    let build = workspace.parent().unwrap_or(workspace).join("build-info.json");
+    if !build.try_exists().map_err(Error::io)? {
+        return Ok(None);
+    }
+    let info = local_workbench::read_json(&build).map_err(Error::io)?;
+    let id = info["buildId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::new("configuration", "发布包缺少构建标识"))?;
+    Ok(Some(id.to_owned()))
+}
+
 fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error> {
     let data = data.canonicalize().map_err(Error::io)?;
     let workspace = workspace()?;
     let access = access(&data)?;
     if let Access::Desktop(owner) = &access {
         let service = local_workbench::Workbench::from_url(&owner.url).map_err(Error::io)?;
-        let build = workspace
-            .parent()
-            .unwrap_or(&workspace)
-            .join("build-info.json");
-        let build_id = if build.try_exists().map_err(Error::io)? {
-            Some(
-                local_workbench::read_json(&build).map_err(Error::io)?["buildId"]
-                    .as_str()
-                    .ok_or_else(|| Error::new("configuration", "发布包缺少构建标识"))?
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
+        let build_id = workspace_build_id(&workspace)?;
         let payload = json!({"data":data,"version":local_workbench::app_version(),"buildId":build_id,"project":id,"request":request});
         return service
             .post("/api/cli/material", payload.as_object().unwrap().clone())

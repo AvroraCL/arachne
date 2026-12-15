@@ -406,10 +406,15 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
             json!({"action":"run","plan_id":plan,"key":key})
         }
         Plugin::Serve { port } => {
-            let status = registered_scene::console_command(&dir, "server.mjs")?
-                .arg("--port")
-                .arg(port.to_string())
-                .status()?;
+            let mut server = registered_scene::console_command(&dir, "server.mjs")?;
+            // Use the same installed build identity as the desktop supervisor
+            // and CLI. Keep the workbench's revision and identity checks intact.
+            if let Some(id) = super::workspace_build_id(&super::workspace()?)? {
+                server.env("ARACHNE_BUILD_ID", id);
+            } else {
+                server.env_remove("ARACHNE_BUILD_ID");
+            }
+            let status = server.arg("--port").arg(port.to_string()).status()?;
             return Ok(json!({"passed":status.success(),"exit":status.code()}));
         }
     };

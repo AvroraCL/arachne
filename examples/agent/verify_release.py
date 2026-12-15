@@ -47,6 +47,10 @@ async def check_stdio(data, env, cli):
             assert initial["online"] and initial["hint"] == HINT
             assert [p["id"] for p in initial["plugins"] if p["enabled"]] == ["camo"]
             assert "hint" not in await call("plugin_info", action="list")
+            # This query uses the original material route, which also checks
+            # that the headless service and the CLI have the same build ID.
+            projects = await call("plugin_info", action="projects")
+            assert projects.get("passed", True), projects
             assert (await call("plugin_find", query="camo"))["matches"][0]["command"] == "camo.export"
             archive = data.parent / "summary.zip"
             packed = cli("plugin", "pack", EXAMPLE, "--output", archive)
@@ -113,7 +117,10 @@ def check(root):
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
                 try:
                     conn.request("GET", "/api/health")
-                    if conn.getresponse().status == 200:
+                    response = conn.getresponse()
+                    if response.status == 200:
+                        build = json.loads((PACKAGE / "resources/build-info.json").read_bytes())
+                        assert json.loads(response.read())["buildId"] == build["buildId"]
                         break
                 except OSError:
                     pass
