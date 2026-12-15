@@ -24,7 +24,10 @@ export async function candidateMirror(folder,app,bundle,target){
   const stats={bytes:0,ranges:0};
   const server=https.createServer({cert:await fs.readFile(cert),
     key:await fs.readFile(path.join(folder,'mirror.key'))},(req,res)=>{
-    if(req.url===route+'.json')return res.end(manifest.bytes);
+    if(req.url===route+'.json'){
+      console.log('Serving signed candidate manifest',manifest.version);
+      return res.end(manifest.bytes);
+    }
     const range=/^bytes=(\d+)-(\d+)$/.exec(req.headers.range||'');
     if(req.url!==route+'.arcupdate'||!range)return res.writeHead(404).end();
     const start=Number(range[1]),end=Number(range[2]);
@@ -34,6 +37,7 @@ export async function candidateMirror(folder,app,bundle,target){
     res.writeHead(206,{'Content-Range':'bytes '+start+'-'+end+'/'+data.length,'Content-Length':end-start+1});
     res.end(data.subarray(start,end+1));
   });
+  server.on('tlsClientError',error=>console.log('Mirror TLS error',error.message));
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   server.unref();

@@ -20,7 +20,7 @@ const env={...process.env,ARACHNE_USER_DATA_DIR:profile};
 delete env.ELECTRON_RUN_AS_NODE;
 const base=process.env.BASE_VERSION||'0.2.0';
 const mirror=process.env.CANDIDATE_TRANSFER
-  ?await candidateMirror(profile,app,path.join(RUNNER_TEMP,'candidate.arcupdate'),target):null;
+  ?await candidateMirror(await fs.mkdtemp(path.join(RUNNER_TEMP,'atlas-https-')),app,path.join(RUNNER_TEMP,'candidate.arcupdate'),target):null;
 if(mirror)env.NODE_EXTRA_CA_CERTS=mirror.cert;
 let project;
 async function checkProject(page,label){
@@ -78,6 +78,7 @@ async function launch(label,version,verify){
     args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let page;
   try{
+    if(mirror)console.log('Desktop received CA path',await desktop.evaluate(()=>!!process.env.NODE_EXTRA_CA_CERTS));
     page=await desktop.firstWindow({timeout:60000});
     page.setDefaultTimeout(45000);
     await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html/);
@@ -108,7 +109,8 @@ async function launch(label,version,verify){
     report.push(label+' — '+version+' (desktop, viewport, service, CLI, Update Center)');
   }catch(error){
     await page?.screenshot({path:path.join(evidence,label+'-error.png'),timeout:5000}).catch(()=>{});
-    console.error(await page?.locator('body').innerText({timeout:3000}).catch(()=>null));
+    console.error('Desktop acceptance failed:',error.message);
+    await page?.locator('#close-settings').click({timeout:2000}).catch(()=>{});
     throw error;
   }finally{
     if(desktop.process().exitCode===null){
@@ -125,7 +127,9 @@ await launch('01-installed',base,async(page,s)=>{
     await page.locator('#settings-updates details:has(#update-mirror) summary').click();
     await page.locator('#update-mirror').fill(mirror.url);
     const configured=await action(page,'configure');
+    console.log('Mirror configured',configured.settings.mirror);
     assert.equal(configured.settings.mirror,mirror.url);
+    console.log('Candidate CA',mirror.cert);
   }
   const {offer}=await action(page,'check');
   assert.equal(offer?.version,target);
