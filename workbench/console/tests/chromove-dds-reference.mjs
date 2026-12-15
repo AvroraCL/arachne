@@ -33,39 +33,6 @@ function layout(bytes){
 
 // DXT5 reference import decodes just the largest level, never reuses compressed
 // colour blocks as normal-map bytes.
-function expand565(v){
-  const r=v>>11,g=(v>>5)&63,b=v&31;
-  return [(r<<3)|(r>>2),(g<<2)|(g>>4),(b<<3)|(b>>2)];
-}
-function decodeBlocks(bytes,w,h,out){
-  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-  let k=128;
-  for(let y=0;y<h;y+=4)for(let x=0;x<w;x+=4,k+=16){
-    const a=bytes[k],b=bytes[k+1],alpha=[a,b],steps=a>b?7:5;
-    for(let j=1;j<steps;j++)alpha.push(Math.floor(((steps-j)*a+j*b)/steps));
-    if(steps===5)alpha.push(0,255);
-    const lo=expand565(v.getUint16(k+8,true)),hi=expand565(v.getUint16(k+10,true));
-    const palette=[lo,hi,lo.map((c,i)=>Math.floor((2*c+hi[i])/3)),hi.map((c,i)=>Math.floor((2*c+lo[i])/3))];
-    const idx=v.getUint32(k+12,true);
-    for(let j=0;j<16;j++){
-      const px=x+(j%4),py=y+(j>>2);
-      if(px>=w||py>=h)continue;
-      const p=(py*w+px)*4,bit=3*j;
-      const c=palette[(idx>>>(j*2))&3];
-      out[p]=c[0];out[p+1]=c[1];out[p+2]=c[2];
-      out[p+3]=alpha[(v.getUint16(k+2+(bit>>3),true)>>(bit&7))&7];
-    }
-  }
-}
-export function referenceDDS(bytes,w,h){
-  const info=layout(bytes);
-  if(info.w!==w||info.h!==h)throw Error('原 _n 必须与所选贴图组尺寸一致');
-  const out=new Uint8Array(w*h*4);
-  if(info.bc3)decodeBlocks(bytes,w,h,out);
-  else if(info.bgra)swap(bytes.subarray(128,128+out.length),out);
-  else out.set(bytes.subarray(128,128+out.length));
-  return out;
-}
 function swap(input,out){
   for(let i=0;i<input.length;i+=4){
     out[i]=input[i+2];out[i+1]=input[i+1];out[i+2]=input[i];out[i+3]=input[i+3];
@@ -151,4 +118,3 @@ export function checkSupplement(bytes,fileSize=bytes.length){
   }
   if(fileSize<size)bad();
 }
-

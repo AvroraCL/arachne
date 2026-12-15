@@ -22,6 +22,12 @@ test('native PBR to DDS agrees with Chromove for every mip, including flipped no
       const bytes=new Uint8Array(e.memory.buffer,e.finish(material),e.byte_len());
       assert.deepEqual(bytes,encodeDDS(rgba,64,64));
       assert.equal(checkDDS(bytes,rgba,64,64),7);
+      bytes[28]--;
+      assert.throws(()=>checkDDS(bytes,rgba,64,64),/Mip/);
+      bytes[28]++;
+      bytes[128+3]^=1;
+      assert.throws(()=>checkDDS(bytes,rgba,64,64,material?'_n':'_c'),material?/法线 Y/:/Alpha/);
+      bytes[128+3]^=1;
       bytes[bytes.length-1]^=1;
       assert.throws(()=>checkDDS(bytes,rgba,64,64),/Mip/);
     }
