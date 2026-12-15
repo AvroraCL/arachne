@@ -97,7 +97,17 @@ These figures reflect a single cold-start run. Read the full experimental record
 > [!NOTE]
 > **The rest of this page is for developers and researchers.** If you’re here to create something, you can stop here and follow the [online manual](https://avroracl.github.io/arachne/en/).
 
-[Design environment](#the-design-execution-environment)　[CLI walkthrough](#recolor-the-vase-print-with-the-rust-cli)　[Research](#design-intent-and-collaboration)　[Run from source](#run-from-source)　[Contributing](#contributing)　[Build and install extensions (development)](docs/extensions.en.md)
+[Contributing](#contributing)　[Design environment](#the-design-execution-environment)　[CLI walkthrough](#recolor-the-vase-print-with-the-rust-cli)　[Research](#design-intent-and-collaboration)　[Run from source](#run-from-source)　[Build and install extensions (development)](docs/extensions.en.md)
+
+### Contributing
+
+Contributions from developers, 3D artists, and community derivatives are welcome:
+
+- **Code & documentation PRs.** Fork the repository, build and run the relevant tests locally following [Run from source](#run-from-source), and open a pull request describing the motivation and verification steps (prefer Rust for core native paths). Merged PRs automatically credit your GitHub account in repository Contributors.
+- **Plugins & community derivatives.** Build extensions ([author guide](docs/community-plugins.zh-CN.md)) or vertical derivatives under GPL-3.0 and share improvements back upstream.
+- **Non-code feedback.** Share workflow bottlenecks, repro projects, or UI/UX feedback via [GitHub Issues](https://github.com/AvroraCL/arachne/issues).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for participation guidelines and community contributor acknowledgments.
 
 ### The design execution environment
 
@@ -182,15 +192,5 @@ npm.cmd run start:win
 ```
 
 Open the [local workbench](http://127.0.0.1:8766/). For Linux x64 source builds, run `npm --prefix workbench/console run install:chromium:linux` to install the render browser. Desktop packages include it. [Rendering dependencies and batch previews](docs/development.en.md)　[Workbench and packaging guide (Chinese)](WORKBENCH.zh-CN.md)
-
-### Contributing
-
-Contributions from developers, 3D artists, and community derivatives are welcome:
-
-- **Code & documentation PRs.** Fork the repository, build and run the relevant tests locally following [Run from source](#run-from-source), and open a pull request describing the motivation and verification steps (prefer Rust for core native paths). Merged PRs automatically credit your GitHub account in repository Contributors.
-- **Plugins & community derivatives.** Build extensions ([author guide](docs/community-plugins.zh-CN.md)) or vertical derivatives under GPL-3.0 and share improvements back upstream.
-- **Non-code feedback.** Share workflow bottlenecks, repro projects, or UI/UX feedback via [GitHub Issues](https://github.com/AvroraCL/arachne/issues).
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for participation guidelines and community contributor acknowledgments.
 
 [Back to top](#arachne)　[Contributing](CONTRIBUTING.md)　[CLI reference (Chinese)](docs/cli-modeling.md)　[GPL-3.0-only](LICENSE)　[Third-party notices](THIRD_PARTY.md)
