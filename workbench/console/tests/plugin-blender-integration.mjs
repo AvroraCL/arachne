@@ -37,11 +37,11 @@ const closed=once(worker,'exit');
 let browser;
 try{
   for(let i=0;i<200;i++){
-    if(await fetch(base+'/api/health').then(r=>r.ok,()=>false))break;
+    if(await fetch(base+'/api/health',{headers:{Connection:'close'}}).then(r=>r.ok,()=>false))break;
     assert.ok(i<199&&worker.exitCode===null);await wait(100);
   }
   const post=async(url,body,mime='application/json')=>{
-    const response=await fetch(base+url,{method:'POST',headers:{Origin:base,'Content-Type':mime},
+    const response=await fetch(base+url,{method:'POST',headers:{Origin:base,'Content-Type':mime,Connection:'close'},
       body:Buffer.isBuffer(body)?body:JSON.stringify(body)});
     const value=await response.json();
     assert.ok(response.ok,JSON.stringify(value));return value;
@@ -49,7 +49,9 @@ try{
   const doc=await post('/api/projects/model-import?name=Sample.glb&projectTemplate=texture',await primitiveGlb('plane'),'model/gltf-binary');
   const project=doc.id,revision=doc.revision;
   assert.ok(project&&Number.isSafeInteger(revision));
-  const read=async()=>await (await fetch(base+'/api/projects/'+project)).json();
+  // Synchronous CLI calls can block the event loop past the server's keepalive
+  // deadline. Do not reuse a connection across a background Blender invocation.
+  const read=async()=>await (await fetch(base+'/api/projects/'+project,{headers:{Connection:'close'}})).json();
   const {context}=cli('plugin','context','--project',project);
   assert.equal(context.if_revision,revision);
   assert.equal(context.geometry.read_back,true);
@@ -96,7 +98,7 @@ try{
     if(results.length===1){
       const glb=artifacts.find(a=>a.path==='result.glb'),confirm=glb.sha256;
       assert.equal((await read()).revision,revision);
-      const download=await fetch(base+'/api/plugins/jobs/'+job_id+'/result.glb');
+      const download=await fetch(base+'/api/plugins/jobs/'+job_id+'/result.glb',{headers:{Connection:'close'}});
       assert.equal(download.status,200);
       assert.deepEqual(Buffer.from(await download.arrayBuffer()),await fs.readFile(path.join(receipt.output_directory,'result.glb')));
       const apply=(key,rev=revision,digest=confirm)=>['job','apply',job_id,'--project',project,
