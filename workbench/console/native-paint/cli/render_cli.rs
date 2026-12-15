@@ -190,7 +190,7 @@ fn find_render_artifact(job: &Value, files_prefix: &str) -> Option<String> {
     None
 }
 
-fn download_job_output(
+pub(super) fn download_job_output(
     workbench: &Workbench,
     project_id: &str,
     job: &Value,

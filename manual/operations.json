@@ -464,6 +464,84 @@
       "onFailure": [
         "Inspect the current revision and error. Do not blindly repeat edits."
       ]
+    },
+    {
+      "id": "studioGuide",
+      "development": true,
+      "command": "arachne studio guide --json",
+      "requires": [
+        "Read the built-in recipe before inspecting source files."
+      ],
+      "verify": [
+        "guide"
+      ],
+      "onFailure": [
+        "Check the revision, affected layer index and job ID before retrying."
+      ]
+    },
+    {
+      "id": "studioInspect",
+      "development": true,
+      "command": "arachne studio inspect --project PROJECT_ID --json",
+      "requires": [
+        "Use a registered 3D project in the running workbench."
+      ],
+      "verify": [
+        "project",
+        "revision",
+        "objects"
+      ],
+      "onFailure": [
+        "Check the revision, affected layer index and job ID before retrying."
+      ]
+    },
+    {
+      "id": "studioPreview",
+      "development": true,
+      "command": "arachne studio run --project PROJECT_ID --from plan.json --preview --json",
+      "requires": [
+        "Use the intended slot and object numbers."
+      ],
+      "verify": [
+        "revision",
+        "preview",
+        "committed"
+      ],
+      "onFailure": [
+        "Check the revision, affected layer index and job ID before retrying."
+      ]
+    },
+    {
+      "id": "studioCommit",
+      "development": true,
+      "command": "arachne studio run --project PROJECT_ID --from plan.json --if-revision REVISION --output product.png --json",
+      "requires": [
+        "Check the preview. Include render settings in plan.json."
+      ],
+      "verify": [
+        "project",
+        "revision",
+        "job"
+      ],
+      "onFailure": [
+        "Check the revision, affected layer index and job ID before retrying."
+      ]
+    },
+    {
+      "id": "studioResume",
+      "development": true,
+      "command": "arachne studio run --project PROJECT_ID --from plan.json --render-only --if-revision REVISION --output retry.png --json",
+      "requires": [
+        "Only re-render an already committed scene. Check the previous job first."
+      ],
+      "verify": [
+        "revision",
+        "committed",
+        "job"
+      ],
+      "onFailure": [
+        "Check the revision, affected layer index and job ID before retrying."
+      ]
     }
   ]
 }

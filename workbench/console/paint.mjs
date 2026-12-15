@@ -678,13 +678,13 @@ function fitTextScale(place,{width,height},[sx,sy]=[1,1]){
 
 // Stage the rendered PNGs before committing. Only the ordinary layer operations
 // enter the project transaction, so all shapes and labels share one undo step.
-async function drawWithLabels(doc,{revision,operations,textureSet},preview){
+async function drawWithLabels(doc,{revision,operations,textureSet},preview,studio){
   if(doc.revision!==revision)throw revisionError(doc);
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('每批需要 1–128 层');
   const first=operations[0],slot=first?.op==='fittedText'?first.slot:first?.name;
   if(typeof slot!=='string'||!slot.trim()||preview&&textureSet!==slot||
      !operations.every(o=>o?.op==='fittedText'?o.slot===slot:
-       o?.op==='textureSet'&&o.name===slot&&['addMasked','updateMark'].includes(o.edit?.op)))
+       o?.op==='textureSet'&&o.name===slot&&(studio?['addMasked','add']:['addMasked','updateMark']).includes(o.edit?.op)))
     throw Error('请在同一材质槽内绘制图形与文字');
   const secondary=slot!==doc.source.material;
   const registered=secondary?await renderSceneObjects(doc):undefined;
@@ -718,7 +718,7 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview){
     const seeds=secondary?await prepareTextureSetMaps(doc,{revision,operations:edits},registered):null;
     function apply(next){
       for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
-      applyOperations(next,edits,registered,{created,textureSeeds:seeds});
+      applyOperations(next,studio?[...edits,...studio]:edits,registered,{created,textureSeeds:seeds});
       for(const [i,{style}] of labels)created[i].text=style;
       validate(next);
       return next;
@@ -740,7 +740,7 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview){
         installSlotSeeds(next,seeds);
         for(const png of images.values())ensurePaintAsset(doc,png);
         return next;
-      },'批量绘制图形与文字');
+      },studio?'棚拍场景与图层':'批量绘制图形与文字');
     }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
     return {revision:saved.revision,createdLayers:created.map(({id,name,x,y,scale,uvScale=[1,1]},i)=>{
       if(!labels.has(i))return {id,name};
@@ -799,6 +799,16 @@ async function restoreSlotMaps(doc,revision,operation){
     },'补回原始材质贴图');
     return {revision:saved.revision,restoredChannels};
   }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
+}
+
+// Use the same asset staging and transaction as draw, including fitted labels.
+export async function applyStudio(doc,{revision,layers,scene,preview}){
+  if(layers.length){
+    const textureSet=layers[0].slot??layers[0].name;
+    return drawWithLabels(doc,{revision,operations:layers,textureSet},preview?()=>({revision}):null,scene);
+  }
+  if(preview||!scene.length)return {revision};
+  return runPaintCommands(doc,{revision,operations:scene},{receipt:true});
 }
 
 // AEP previews use the same command validators without committing changes.

@@ -17,6 +17,7 @@ mod query;
 mod regions;
 mod registered_scene;
 mod render_cli;
+mod studio;
 mod delivery_cli;
 mod scene;
 mod ui_cli;
@@ -38,12 +39,16 @@ use std::{
     process::ExitCode,
 };
 
-const ROOT_HELP: &str = r##"Arachne 离线工作台（UV 左上原点，右、下为正，范围 0..1）
+const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染。先运行 arachne studio guide 看完整清单示例。
+  studio inspect --project ID --json  查询物体编号、材质、灯光、相机和修订
+  studio camera | lights | shade | run    render start --project ID --use-project-camera --output result.png
+插件和任务
   plugin list --json  查看本机插件、版本和权限。plugin describe ID --json 查看命令参数
   plugin list --available --query 关键词  按名称或用途查找可安装的扩展。需要下载时请先向用户提问
   plugin pack 目录 --output 扩展.zip  打包社区插件。plugin validate 扩展.zip  检查包结构
   plugin plan 命令ID --input input.json  预检后用 plugin run --plan 计划ID --key 操作ID --wait
   job status --key 操作ID  查询或恢复结果。job verify 任务ID  重新核对文件
+离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
   已有工作 ID 就从 view 开始。否则 project open scene.arcd --json 取 ID。
   view --project ID --regions regions.json --output axes.png  只读方向图，红向右、绿向下
   layout --project ID --regions regions.json --brief  量可印面毫米尺寸。无区域文件可先用 --islands --json
@@ -122,6 +127,9 @@ enum Command {
     Job(plugin_cli::Job),
     /// 从试绘到验收的离线操作指南
     Guide,
+    /// 产品棚拍、批量图层、相机、灯光与平滑着色
+    #[command(subcommand)]
+    Studio(studio::Studio),
     /// 读取、采样或替换工程动画（需启动工作台）
     Animation(animation_cli::Animation),
     /// 读取合成或编排当前工程的三维镜头（需启动工作台）
@@ -459,6 +467,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Plugin(p) => return plugin_cli::plugin(project, configured, p).map_err(scene_error),
         Command::Aep(p) => return plugin::run(project, configured, p).map_err(scene_error),
         Command::Job(j) => return plugin_cli::job(project, configured, j).map_err(scene_error),
+        Command::Studio(cmd) => return studio::run(project, configured, cmd).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
         Command::View(c) => return coatings::view(project, configured, c).map_err(scene_error),
@@ -655,6 +664,10 @@ fn output(value: &Value, json_output: bool) {
         println!("{value}");
         return;
     }
+    if value.get("studio").is_some() {
+        println!("{value}");
+        return;
+    }
     if let Some(guide) = value["guide"].as_str() {
         println!("{guide}");
         return;
@@ -777,6 +790,10 @@ fn compact_check(report: &mut Value) {
 }
 
 fn brief(mut value: Value, projected: bool) -> Value {
+    if value["studio"] == true {
+        value.as_object_mut().unwrap().remove("createdLayers");
+        return value;
+    }
     fn trim(row: &mut Value, keys: &[&str]) {
         if let Some(fields) = row.as_object_mut() {
             fields.retain(|k, _| keys.contains(&k.as_str()));
