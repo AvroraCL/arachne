@@ -97,7 +97,7 @@
 > [!NOTE]
 > **以下内容面向开发者和研究者。** 如果你只想使用软件，到这里就可以了。需要查操作步骤时，请看[在线说明书](https://avroracl.github.io/arachne/)。
 
-[设计执行环境](#设计执行环境)　[命令行改色](#用-rust-cli-修改瓷瓶纹样)　[研究与实验](#设计意图与协作)　[从源码启动](#从源码启动)　[插件开发与安装（开发版）](docs/extensions.zh-CN.md)
+[设计执行环境](#设计执行环境)　[命令行改色](#用-rust-cli-修改瓷瓶纹样)　[研究与实验](#设计意图与协作)　[从源码启动](#从源码启动)　[贡献指南](#贡献指南)　[插件开发与安装（开发版）](docs/extensions.zh-CN.md)
 
 ### 设计执行环境
 
@@ -183,4 +183,14 @@ npm.cmd run start:win
 
 启动后打开[本机工作台](http://127.0.0.1:8766/)。从源码运行时，Linux x64 可用 `npm --prefix workbench/console run install:chromium:linux` 安装出图浏览器。桌面包已内置浏览器。[渲染依赖与批量预览](docs/development.zh-CN.md)　[工作台与打包说明](WORKBENCH.zh-CN.md)
 
-[返回顶部](#阿拉克涅-arachne)　[命令行参考](docs/cli-modeling.md)　[GPL-3.0-only](LICENSE)　[第三方声明](THIRD_PARTY.md)
+### 贡献指南
+
+欢迎开发者、3D 创作者与社区衍生项目共同完善阿拉克涅：
+
+- **提交代码与文档（Pull Request）**：Fork 仓库并在本地按上方「从源码启动」跑通对应测试后提交 PR，说明改动动机、影响范围与验证结果；核心逻辑优先使用 Rust 实现。正常合并 PR 后，GitHub 会自动将作者计入仓库 Contributors 名单。
+- **社区插件与衍生项目**：欢迎开发独立扩展（见[插件开发指南](docs/community-plugins.zh-CN.md)）或基于 GPL-3.0 协议构建垂直场景衍生项目并向社区分享。
+- **非代码参与**：不会写代码同样欢迎通过 [GitHub Issues](https://github.com/AvroraCL/arachne/issues) 提交真实工作流痛点、复现工程或审美交互建议。
+
+完整参与方式、专业顾问与社区贡献者致谢请见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+[返回顶部](#阿拉克涅-arachne)　[贡献指南](CONTRIBUTING.md)　[命令行参考](docs/cli-modeling.md)　[GPL-3.0-only](LICENSE)　[第三方声明](THIRD_PARTY.md)
