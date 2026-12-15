@@ -1,10 +1,22 @@
-name: Windows live stable update
-run-name: Windows 0.2.0 to ${{ inputs.target }} via Update Center
+name: Windows Update Center
+run-name: Windows ${{ inputs.base }} to ${{ inputs.target }} via Update Center ${{ inputs.transfer }}
 on:
   workflow_dispatch:
     inputs:
+      base:
+        description: Published installer
+        type: choice
+        options: ['0.2.0', '0.2.5']
+        default: '0.2.0'
+        required: true
+      transfer:
+        description: Encrypted candidate ID (empty for the live channel)
+        type: string
+      archive_sha256:
+        description: SHA-256 of the signed candidate archive
+        type: string
       target:
-        description: Expected version served by the public stable channel
+        description: Expected version after update
         required: true
         type: string
         default: '0.2.5'
@@ -25,22 +37,39 @@ jobs:
       - name: Install Playwright driver
         working-directory: workbench/console
         run: npm ci --ignore-scripts --omit=dev
-      - name: Install the original 0.2.0 release
+      - name: Receive encrypted candidate
+        if: inputs.transfer != ''
+        env:
+          TRANSFER_ID: ${{ inputs.transfer }}
+          TRANSFER_DATA: ${{ secrets[format('ARACHNE_WIN_QA_{0}', inputs.transfer)] }}
+          ARCHIVE_HASH: ${{ inputs.archive_sha256 }}
+        run: node workbench/console/scripts/receive-windows-installer.mjs
+      - name: Install the original release
+        env:
+          BASE_VERSION: ${{ inputs.base }}
         shell: pwsh
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'setup.exe'
           $app = Join-Path $env:RUNNER_TEMP '阿拉克涅 稳定版'
-          $url = 'https://github.com/AvroraCL/arachne/releases/download/v0.2.0/Arachne-0.2.0-windows-x64-setup.exe'
+          $version = $env:BASE_VERSION
+          $expected = switch ($version) {
+            '0.2.0' { 'dc2c797d0ecd90e23c9b87eb354c10e2fd8d9c596bf6caaed4a18c60218dc1b0' }
+            '0.2.5' { '2a1087d4229a5bca23716bf8c36e704b35382a653ce8e1fc4374acbe18c8635a' }
+            default { throw 'Unrecognized baseline' }
+          }
+          $url = "https://github.com/AvroraCL/arachne/releases/download/v$version/Arachne-$version-windows-x64-setup.exe"
           curl.exe --fail --location --retry 3 --silent --show-error --output $setup $url
           if ($LASTEXITCODE) { throw 'Failed to download the published installer' }
           $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
-          if ($hash -ne 'dc2c797d0ecd90e23c9b87eb354c10e2fd8d9c596bf6caaed4a18c60218dc1b0') { throw 'Installer hash mismatch' }
-          Write-Host "Verified 0.2.0 installer SHA256 $hash"
+          if ($hash -ne $expected) { throw 'Installer hash mismatch' }
+          Write-Host "Verified $version installer SHA256 $hash"
           $install = Start-Process -FilePath $setup -ArgumentList "/S /D=$app" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
           "ARACHNE_INSTALL=$app" >> $env:GITHUB_ENV
       - name: Update over HTTPS and reopen the installed application twice
         env:
+          BASE_VERSION: ${{ inputs.base }}
+          CANDIDATE_TRANSFER: ${{ inputs.transfer }}
           EXPECTED_VERSION: ${{ inputs.target }}
         run: node .github/scripts/windows-live-update.mjs
       - name: Keep desktop screenshots and diagnostics

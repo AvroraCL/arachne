@@ -1,4 +1,5 @@
-// Release acceptance only. Do not start a source server or supply a local update.
+// Drive the installed application, either against GitHub or an isolated candidate mirror.
+import {candidateMirror} from './candidate-mirror.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -17,7 +18,36 @@ const profile=await fs.mkdtemp(path.join(RUNNER_TEMP,'更新验收-'));
 await fs.mkdir(evidence);
 const env={...process.env,ARACHNE_USER_DATA_DIR:profile};
 delete env.ELECTRON_RUN_AS_NODE;
-const base='0.2.0';
+const base=process.env.BASE_VERSION||'0.2.0';
+const mirror=process.env.CANDIDATE_TRANSFER
+  ?await candidateMirror(profile,app,path.join(RUNNER_TEMP,'candidate.arcupdate'),target):null;
+if(mirror)env.NODE_EXTRA_CA_CERTS=mirror.cert;
+let project;
+async function checkProject(page,label){
+  const origin=new URL(page.url()).origin;
+  if(!project){
+    const source=new URL('../../examples/m01/M-01.arcd',import.meta.url);
+    const response=await page.request.post(origin+'/api/projects/paint-import',{
+      headers:{Origin:origin,'Content-Type':'application/zip'},data:await fs.readFile(source),timeout:120000});
+    assert.equal(response.status(),201);
+    project=await response.json();
+    assert.equal(project.paint.layers.length,22);
+    assert.equal(project.paint.renderBookmarks.length,6);
+    assert.ok(project.source.uvSha256);
+    return;
+  }
+  const response=await page.request.get(origin+'/api/projects/'+project.id);
+  assert.equal(response.status(),200);
+  const opened=await response.json();
+  assert.equal(opened.source.uvSha256,project.source.uvSha256);
+  for(const key of ['layers','textureSets','materials','renderBookmarks'])
+    assert.deepEqual(opened.paint[key],project.paint[key],key);
+  await page.goto(origin+'/paint.html?project='+project.id);
+  await page.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:120000});
+  await page.locator('#welcome-dialog[open]').waitFor({state:'hidden'});
+  await page.screenshot({path:path.join(evidence,label+'-M01.png')});
+  console.log('PASS M-01 viewport, UV, layers, materials and cameras');
+}
 const report=[];
 async function status(page){
   return page.evaluate(async()=>{
@@ -56,6 +86,7 @@ async function launch(label,version,verify){
     assert.equal((await page.locator('#welcome-version').innerText()).trim(),version);
     const health=await page.evaluate(async()=> (await fetch('/api/health')).json());
     assert.equal(health.version,version);
+    assert.equal(health.nativeRuntime.version,version);
     const output=execFileSync(cli,['--version'],{env,encoding:'utf8',timeout:30000}).trim();
     assert.ok(output.split(/\s+/).includes(version),output);
     console.log(label,'PID',desktop.process().pid,'viewport ready, health',health.version,'CLI',output);
@@ -68,10 +99,12 @@ async function launch(label,version,verify){
     assert.equal(s.version,version);
     assert.ok(s.enabled && !s.busy && !s.pending && !s.problem,JSON.stringify(s));
     assert.equal(s.settings.channel,'stable');
-    assert.ok(!s.settings.mirror && !s.settings.backup && !s.settings.locked);
+    assert.ok(!s.settings.backup && !s.settings.locked);
+    assert.equal(s.settings.mirror,mirror && version!==base?mirror.url:'');
     await verify(page,s);
     await page.screenshot({path:path.join(evidence,label+'-updates.png')});
     await page.locator('#close-settings').click();
+    if(mirror)await checkProject(page,label);
     report.push(label+' — '+version+' (desktop, viewport, service, CLI, Update Center)');
   }catch(error){
     await page?.screenshot({path:path.join(evidence,label+'-error.png'),timeout:5000}).catch(()=>{});
@@ -88,6 +121,12 @@ async function launch(label,version,verify){
 let build,bytes,total;
 await launch('01-installed',base,async(page,s)=>{
   assert.ok(!s.current);
+  if(mirror){
+    await page.locator('#settings-updates details:has(#update-mirror) summary').click();
+    await page.locator('#update-mirror').fill(mirror.url);
+    const configured=await action(page,'configure');
+    assert.equal(configured.settings.mirror,mirror.url);
+  }
   const {offer}=await action(page,'check');
   assert.equal(offer?.version,target);
   assert.ok(offer.newer && offer.bytes>0 && offer.bytes<offer.total);
@@ -98,6 +137,13 @@ await launch('01-installed',base,async(page,s)=>{
   build=pending.id;
   assert.ok(build && build!=='base');
   await page.locator('[data-update="cancel"]').waitFor();
+  if(mirror){
+    assert.equal(build,mirror.build);
+    assert.equal(mirror.stats.bytes,bytes);
+    assert.ok(mirror.stats.ranges>0);
+    console.log('Verified HTTPS ranges',mirror.stats);
+    mirror.close();
+  }
   console.log('Staged',build,bytes,'of',total,'bytes');
 });
 for(const label of ['02-restarted','03-reopened']){
@@ -110,6 +156,7 @@ for(const label of ['02-restarted','03-reopened']){
     console.log('Confirmed active build',build,'previous',s.previous.version);
   });
 }
+if(mirror)report.push('Isolated HTTPS mirror, '+mirror.stats.ranges+' range requests. M-01 reopened on both starts.');
 report.push('Stable channel: '+bytes+' of '+total+' bytes. Active build: '+build);
 await fs.appendFile(GITHUB_STEP_SUMMARY,'## Windows online upgrade passed\n\n- '+report.join('\n- ')+'\n');
-console.log('PASS Windows stable update and two desktop launches');
+console.log('PASS Windows Update Center and two desktop launches');
