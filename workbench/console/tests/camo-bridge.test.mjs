@@ -106,6 +106,9 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
       <script type="importmap">{"imports":{"three":"/three.module.js","three/addons/":"/addons/"}}</script>
       <div id="panel"></div><script type="module">
       import {texturePanel} from './texture-panel.mjs';
+      import {connectExtensions} from './extension-center.mjs';
+      // Standalone texture panels must work without any workbench menu controls.
+      await connectExtensions({changed(){},report:e=>{throw Error(e);}});
       const tiles=[1001,1002].map((number,i)=>({number,color:i?'#0d9488':'#ef4444',
         maps:{metallic:{color:'#141414'},roughness:{color:'#727272'},normal:{color:'#8040ed'}}}));
       const doc={id:'demo',revision:7,source:{material:'Swatch',format:'glb'},
@@ -115,6 +118,9 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
     await page.route('**/*',async route=>{
       const {pathname}=new URL(route.request().url());
       if(pathname==='/')return route.fulfill({contentType:'text/html',body:html});
+      if(pathname==='/api/extensions')return route.fulfill({json:{plugins:[
+        {id:'sample',enabled:true,official:false,manifest:{name:'Example',toolbar:true}}
+      ]}});
       if(pathname==='/api/plugins')return route.fulfill({json:{plugins:[
         {id:'camo',name:'Camo Translator',api:1,enabled:true,builtin:true,hash:'test',point:'texture.export'}
       ]}});
@@ -132,6 +138,7 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
         contentType:file.endsWith('.wasm')?'application/wasm':'text/javascript'});
     });
     await page.goto('https://camo.test/');
+    await page.waitForFunction(()=>document.documentElement.dataset.aep==='sample');
     await page.locator('[data-flow="texture.expand"]').click();
     await page.getByRole('button',{name:'Camo Translator',exact:true}).click();
     await page.locator('dialog input[type=file]').setInputFiles(join(tmp,'projects','Swatches','prepare-report.json'));

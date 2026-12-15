@@ -39,19 +39,24 @@ export async function openAep(plugin,signal){
 function sync(list){
   store.clear();
   for(const row of list.plugins)store.set(row.id,row);
-  byId('open-agent').hidden=!activeExtension('agent');
-  byId('new-composition').hidden=!activeExtension('video');
+  // Standalone panels can load extensions without the workbench menu bar.
+  const agent=byId('open-agent'),video=byId('new-composition');
+  if(agent)agent.hidden=!activeExtension('agent');
+  if(video)video.hidden=!activeExtension('video');
   document.documentElement.dataset.aep=Array.from(store.values()).filter(p=>p.enabled).map(p=>p.id).join(' ');
-  const menu=byId('window-menu').querySelector('.paint-menu-content');
-  menu.querySelectorAll('[data-extension]').forEach(n=>n.remove());
-  for(const p of list.plugins.filter(p=>p.enabled&&!p.official)){
-    const b=button(menu,p.manifest.name,()=>openCommands(p));b.dataset.extension=p.id;
-    b.dataset.flow='plugin.'+p.id;
-  }
+  const menu=byId('window-menu')?.querySelector('.paint-menu-content');
+  const toolbar=byId('open-settings')?.parentElement;
+  menu?.querySelectorAll('[data-extension]').forEach(n=>n.remove());
   document.querySelectorAll('[data-extension-toolbar]').forEach(n=>n.remove());
-  for(const p of list.plugins.filter(p=>p.enabled&&!p.official&&p.manifest.toolbar)){
-    const t=button(byId('open-settings').parentElement,p.manifest.name,()=>openCommands(p));
-    t.dataset.extensionToolbar=p.id;t.title=pluginLabel(p.manifest.shortcut??p.manifest.name);
+  for(const p of list.plugins.filter(p=>p.enabled&&!p.official)){
+    if(menu){
+      const b=button(menu,p.manifest.name,()=>openCommands(p));b.dataset.extension=p.id;
+      b.dataset.flow='plugin.'+p.id;
+    }
+    if(toolbar&&p.manifest.toolbar){
+      const t=button(toolbar,p.manifest.name,()=>openCommands(p));
+      t.dataset.extensionToolbar=p.id;t.title=pluginLabel(p.manifest.shortcut??p.manifest.name);
+    }
   }
   window.dispatchEvent(new Event('arachne-extensions'));
   host?.changed();

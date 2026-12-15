@@ -4,6 +4,8 @@
 
 上游这次加入了 AEP 1，提供原生扩展包、权限、材质命令、隔离面板与本机进程。分支把 AEP、社区 ZIP、可信适配器和 Blender 操作符接入共同的[发现与任务接口](community-plugins.zh-CN.md)。下图只画可选的 Camo 路径。
 
+随后合入 [98016253](https://github.com/AvroraCL/arachne/commit/98016253b03aeb900d45793de525da9801ab5cec)，独立纹理面板缺少工作台主菜单时也能同步已启用的插件。测试同时覆盖没有工具栏的 AEP 扩展和通过可选插件入口提供的 Camo 面板。
+
 **选型建议**　涂装可以在 Arachne 里完成，固定色、复用 UV 和游戏材质打包交给 Camo。需要复杂结构修改、程序化造型、镜头或最终场景时，保留 Blender。两边交换的是模型与贴图，节点、动画和可编辑图层不会完整互转。
 
 [插件系统架构审核](./plugin-architecture.zh-CN.md) · [命令行规则审查](./cli-plugin-review.zh-CN.md) · [可安装 ZIP 示例](../examples/plugins/README.md)
