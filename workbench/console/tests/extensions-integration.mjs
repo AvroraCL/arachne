@@ -164,6 +164,30 @@ try{
       {op:'image',action:'create',documentId:image.document},
       {op:'image',action:'addLayer',documentId:image.document,layerId:image.layer,kind:'pixel'}]})});
   assert.ok(seeded.ok);
+  const preset={id:'aep-ink',name:'插件散点笔',settings:[['uvRadius',72],['roundness',35],['tipAngle',30],['scatter',20],['grain',25],['pressureSize',true]]};
+  await studio('preset',preset,'--if-revision',String((await read()).revision));
+  assert.equal((await studio('brushes',{})).data.brushes.find(b=>b.id===preset.id).settings.roundness,35);
+  const custom={document:image.document,layer:image.layer,color:image.color,points:[[.2,.2,.4],[.55,.55,1]],seed:42,brush:preset.id};
+  const pixels=async()=>{
+    const r=await fetch(base+'/api/projects/'+project+'/paint/image-live',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:(await read()).revision,documentId:image.document,resolution:256})});
+    assert.ok(r.ok);
+    return createHash('sha256').update(Buffer.from(await r.arrayBuffer())).digest('hex');
+  };
+  const blank=await pixels();
+  let drawn;
+  await verifyEdit('draw',custom,async doc=>{
+    const tip=doc.paint.imageDocuments[image.document].layers.find(l=>l.id===image.layer).strokes.at(-1).tip;
+    assert.equal(tip.seed,42);assert.equal(tip.roundness,.35);
+    drawn=await pixels();assert.notEqual(drawn,blank);
+  });
+  assert.equal(await pixels(),blank);
+  await plugin('disable','studio');
+  await cli('project','redo','--project',project);
+  assert.equal(await pixels(),drawn);
+  await plugin('enable','studio');
+  await cli('project','undo','--project',project);
+  await cli('project','undo','--project',project);
   await verifyEdit('image',image,doc=>{
     assert.equal(doc.paint.imageDocuments[image.document].layers.find(l=>l.id===image.layer).strokes.at(-1).color,image.color);
   });

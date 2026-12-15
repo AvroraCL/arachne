@@ -120,7 +120,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -284,7 +284,7 @@ async function openCommands(p){
   button(head,'×',()=>d.close());
   d.onclose=()=>{controller.abort();port?.close();d.remove();};
   d.showModal();
-  const writes=def=>!['inspect','mesh.get','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
+  const writes=def=>!['inspect','brush.list','mesh.get','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
   async function run({command,args={},preview=false,revision:rev=revision}){
     if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
     const def=p.manifest.commands.find(c=>c.id===command);
@@ -340,11 +340,11 @@ async function openCommands(p){
     const box=el('fieldset');
     if(p.manifest.commands.length===1)box.append(el('legend',def.label));
     body.append(box);
-    const labels={moves:'顶点修改',positions:'顶点位置',uv:'UV 坐标',node:'物体编号',axis:'轴向',count:'数量',mm:'距离 (mm)',primitive:'网格编号',triangles:'三角面编号',
+    const labels={id:'编号',settings:'笔刷参数',brush:'笔刷编号',seed:'随机种子',moves:'顶点修改',positions:'顶点位置',uv:'UV 坐标',node:'物体编号',axis:'轴向',count:'数量',mm:'距离 (mm)',primitive:'网格编号',triangles:'三角面编号',
       document:'图像文档 ID',layer:'图层 ID',slot:'纹理集',points:'笔触点',radius:'半径',opacity:'不透明度',name:'名称',color:'颜色',value:'蒙版值',
       track:'轨道类型',target:'目标',keys:'关键帧',width:'宽度',height:'高度',samples:'采样数',device:'渲染设备',job:'任务编号'};
     const standard=def.kind.includes('.');
-    const defaults=standard?{axis:'X',count:2,mm:10,primitive:0,radius:.01,opacity:1,width:1200,height:900,samples:64,device:'auto'}:{};
+    const defaults=standard?{seed:1,axis:'X',count:2,mm:10,primitive:0,radius:.01,opacity:1,width:1200,height:900,samples:64,device:'auto'}:{};
     const inputs=Object.entries(def.parameters??{}).map(([key,type])=>{
       const options=standard?({axis:['X','Y','Z'],device:['auto','cpu','gpu'],track:['object','camera','opacity']})[key]:null;
       const label=el('label',def.kind==='mesh.replace'&&key==='triangles'?tr('三角面顶点','Triangle vertices'):standard&&Object.hasOwn(labels,key)?tr(labels[key],key):key),c=el(options?'select':'input');

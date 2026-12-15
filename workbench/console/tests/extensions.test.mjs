@@ -265,3 +265,14 @@ test('AEP raw mesh access is separate from high-level modeling grants',async()=>
   for(const patch of [{triangles:[[0,0,0]]},{uv:[]},{triangles:[[0,1,3]]},{triangles:[[0,1,2],[2,1,0]]}])
     await assert.rejects(plan('replace',{...mesh,...patch}));
 });
+
+test('AEP brush authors can create presets without receiving painting authority',async()=>{
+  const key={id:'dotted',name:'Dotted',settings:[['roundness',20],['pressure',true]]};
+  await propose(['brush.read','brush.write'],'brush.create',key);
+  for(const settings of [[['roundness',1]],[['grain',5],['grain',10]],[['fake',1]],[['tipAsset','file']]])
+    await assert.rejects(plan('preset',{...key,settings}));
+  const args={brush:key.id,document:'test',layer:'a',color:'#123456',seed:1,points:[[0,0]]};
+  for(const grants of [['brush.read','brush.write'],['paint.read','paint.write']])
+    await assert.rejects(propose(grants,'brush.stroke',args));
+  await assert.rejects(plan('draw',{...args,seed:-1}));
+});

@@ -15,7 +15,9 @@ pub(super) struct Proposal {
 pub(super) fn permission(p: &str) -> bool {
     matches!(
         p,
-        "mesh.read"
+        "brush.read"
+            | "brush.write"
+            | "mesh.read"
             | "mesh.write"
             | "model.read"
             | "model.write"
@@ -45,6 +47,24 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
         fields,
     };
     Some(match kind {
+        "brush.list" => Spec {
+            read: "brush.read",
+            write: None,
+            fields: &[],
+        },
+        "brush.create" => Spec {
+            read: "brush.read",
+            write: Some("brush.write"),
+            fields: &[("id", "string"), ("name", "string"), ("settings", "array")],
+        },
+        "brush.stroke" => paint(&[
+            ("brush", "string"),
+            ("document", "string"),
+            ("layer", "string"),
+            ("points", "array"),
+            ("color", "color"),
+            ("seed", "number"),
+        ]),
         "mesh.get" => Spec {
             read: "mesh.read",
             write: None,
@@ -165,7 +185,7 @@ pub(super) fn declared(m: &Manifest, c: &Command) -> Result<bool> {
     let Some(s) = spec(&c.kind) else {
         return Ok(false);
     };
-    s.authorize(m)?;
+    authorize_kind(m, &c.kind, &s)?;
     if s.fields.len() != c.parameters.len()
         || s.fields
             .iter()
@@ -185,6 +205,54 @@ fn range(v: &Value, lo: f64, hi: f64) -> Result<f64> {
         .filter(|x| (lo..=hi).contains(x))
         .ok_or_else(|| "数值超出允许范围".into())
 }
+fn authorize_kind(m: &Manifest, kind: &str, s: &Spec) -> Result<()> {
+    s.authorize(m)?;
+    if kind == "brush.stroke" && !m.permissions.contains("brush.read") {
+        return Err("笔触需要读取笔刷权限".into());
+    }
+    Ok(())
+}
+fn preset(a: &Value) -> Result<Value> {
+    // Keep numeric ranges in sync with the Rust graph evaluator and its WASM build.
+    let catalog: Value = serde_json::from_str(include_str!(
+        "../uv-selection-wasm/src/material_graph/catalog.json"
+    ))?;
+    let fields = a["settings"]
+        .as_array()
+        .filter(|s| !s.is_empty() && s.len() <= 20)
+        .ok_or("请输入笔刷参数")?;
+    let mut settings = json!({});
+    for item in fields {
+        let pair = item
+            .as_array()
+            .filter(|p| p.len() == 2)
+            .ok_or("笔刷参数应为名称和值")?;
+        let key = pair[0].as_str().ok_or("笔刷参数名无效")?;
+        let value = &pair[1];
+        if settings.get(key).is_some() {
+            return Err("请勿重复设置笔刷参数".into());
+        }
+        if let Some(bounds) = catalog["brushParamRanges"][key].as_array() {
+            range(
+                value,
+                bounds[0].as_f64().ok_or("笔刷范围错误")?,
+                bounds[1].as_f64().ok_or("笔刷范围错误")?,
+            )?;
+        } else if !match key {
+            "pressure" | "pressureSize" | "mirror" => value.is_boolean(),
+            "tipAsset" | "textureAsset" => value.as_str().is_some_and(|s| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            }),
+            _ => false,
+        } {
+            return Err("未知笔刷参数或类型错误".into());
+        }
+        settings[key] = value.clone();
+    }
+    Ok(json!({"id":a["id"],"name":a["name"],"settings":settings}))
+}
 fn brush(kind: &str, a: &Value) -> Result<Value> {
     let points = a["points"].as_array().ok_or("缺少笔触点")?;
     if !(1..=1024).contains(&points.len()) {
@@ -198,6 +266,10 @@ fn brush(kind: &str, a: &Value) -> Result<Value> {
         for v in xy {
             range(v, 0., 1.)?;
         }
+    }
+    if kind == "brush.stroke" {
+        index(&a["seed"])?;
+        return Ok(a.clone());
     }
     let mut stroke = json!({"uv":true,"stamps":points,"radius":range(&a["radius"],1.0/4096.0,0.125)?,"hardness":0.8,"opacity":range(&a["opacity"],0.,1.)?});
     if kind == "paint.image" {
@@ -255,7 +327,7 @@ fn keyframes(a: &Value) -> Result<Value> {
 }
 pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
     let s = spec(kind).ok_or("插件操作未开放")?;
-    s.authorize(m)?;
+    authorize_kind(m, kind, &s)?;
     let obj = a.as_object().ok_or("需要操作参数")?;
     if s.fields.len() != obj.len()
         || s.fields.iter().any(|(k, ty)| !match *ty {
@@ -271,6 +343,9 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
         return Err("操作参数不匹配".into());
     }
     let details = match kind {
+        "brush.list" => json!({}),
+        "brush.create" => preset(a)?,
+        "brush.stroke" => brush(kind, a)?,
         "mesh.get" | "mesh.move" | "mesh.replace" => mesh::plan(kind, a)?,
         "render.info" => json!({}),
         "render.status" => {

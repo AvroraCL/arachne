@@ -1,6 +1,6 @@
 {
   "api":1,"id":"studio","version":"1.0.0","name":"工作台工具示例",
-  "permissions":["model.read","model.write","paint.read","paint.write","animation.read","animation.write","render.read","render.run","mesh.read","mesh.write"],
+  "permissions":["model.read","model.write","paint.read","paint.write","animation.read","animation.write","render.read","render.run","mesh.read","mesh.write","brush.read","brush.write"],
   "commands":[
     {"id":"objects","label":"查询物体","kind":"model.list"},
     {"id":"array","label":"线性阵列","kind":"model.array","parameters":{"node":"number","axis":"string","count":"number","mm":"number"}},
@@ -19,6 +19,9 @@
     {"id":"status","label":"查询渲染结果","kind":"render.status","parameters":{"job":"string"}},
     {"id":"mesh","label":"读取网格","kind":"mesh.get","parameters":{"node":"number","primitive":"number"}},
     {"id":"move","label":"修改顶点位置","kind":"mesh.move","parameters":{"node":"number","primitive":"number","moves":"array"}},
-    {"id":"replace","label":"替换三角网格与 UV","kind":"mesh.replace","parameters":{"node":"number","primitive":"number","positions":"array","uv":"array","triangles":"array"}}
+    {"id":"replace","label":"替换三角网格与 UV","kind":"mesh.replace","parameters":{"node":"number","primitive":"number","positions":"array","uv":"array","triangles":"array"}},
+    {"id":"brushes","label":"查询笔刷和笔尖","kind":"brush.list"},
+    {"id":"preset","label":"创建工程笔刷","kind":"brush.create","parameters":{"id":"string","name":"string","settings":"array"}},
+    {"id":"draw","label":"自定义笔刷绘制","kind":"brush.stroke","parameters":{"brush":"string","document":"string","layer":"string","points":"array","color":"color","seed":"number"}}
   ]
 }
