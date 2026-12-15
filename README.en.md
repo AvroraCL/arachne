@@ -84,6 +84,10 @@ Using the same model (`gemini-4-neon-high`), same machine (Apple M6), and an ide
 
 These figures reflect a single cold-start run. Read the full experimental record, 6-axis blind scores, phase breakdown, and revision test in the manual: [Online Manual · S-09 Evaluation](https://avroracl.github.io/arachne/en/s09.html)　[Repository Doc](manual/en/s09.md)
 
+## Derivative Project
+
+- **[HAREKAZE-467](https://github.com/HAREKAZE-467) / [Chromove](https://github.com/HAREKAZE-467/Chromove)** — A community derivative built on Arachne focused on livery and texture design for existing 3D models (starting from *War Thunder* skins and suited for vehicles and props). It streamlines 3D/2D dual-view decal editing, surface masking, DDS/BLK export verification, and floating AI-assisted revisions with blind A/B selection.
+
 ---
 
 ## Technical notes

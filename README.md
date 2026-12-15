@@ -84,6 +84,10 @@
 
 以上为单次冷启动实测结果。完整指标、六维盲评明细、七阶段拆解与独立局部返工记录请在说明书中查看：[在线说明书 · S-09 实测对比](https://avroracl.github.io/arachne/s09.html)　[仓库文档](manual/zh/s09.md)
 
+## 衍生项目推荐
+
+- **[HAREKAZE-467](https://github.com/HAREKAZE-467) / [Chromove 随形布色](https://github.com/HAREKAZE-467/Chromove)** —— 基于阿拉克涅继续开发的 3D 模型涂装与贴图创作工具（从《战争雷霆》涂装出发，也适用于载具与各类三维道具）。围绕已有模型的涂装工作流强化了 3D/2D 双视图联动贴花、曲面蒙版、DDS/BLK 导出核对以及悬浮 AI 改稿与盲选对比体验。
+
 ---
 
 ## 技术内容
