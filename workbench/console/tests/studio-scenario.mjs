@@ -41,5 +41,40 @@ export async function verifyStudio(cli,dir){
   assert.equal(clean.lighting,null);
   assert.equal(clean.objects[0].shading,undefined);
   assert.throws(()=>studio('lights','--preset','studio',...rev),/conflict/);
+  const material={name:'Dial',color:'#BCBCBC',roughness:.3,metallic:.7};
+  const parts2=[...parts,{name:'Dial',shape:'knob',size:[.08,.05,.08],material},
+    {name:'Collar',shape:'ring',size:[.12,.01,.12],radius:.04,material},
+    {name:'Sweep',shape:'cyclorama',size:[3,1.8,2.6],radius:.55,material}];
+  const group=slot=>({slot,regions:{face:[.1,.1,.9,.9]},
+    layers:[...Array.from({length:64},(_,i)=>({fill:{name:'Coat '+i,color:'#285853'}})),
+      {...plan.layers[2],region:'face'}]});
+  const multi={parts:parts2,slots:[group('Default'),group('Dial')],camera:plan.camera};
+  await write(multi);
+  const run=['run','--from',file];
+  const fix=(key,value)=>['--set',key+'='+JSON.stringify(value)];
+  assert.throws(()=>studio(...run,'--preview',...fix('/slots/1/slot','Default')),/slots\[1\]/);
+  assert.throws(()=>studio(...run,'--preview',...fix('/slots/1/regions/face',[1,1,0,0])),/face/);
+  assert.throws(()=>studio(...run,'--if-revision',String(clean.revision)),/Dial/);
+  assert.deepEqual(inspect(),clean);
+  const result=cli('studio',...run,'--new','Multi');
+  assert.equal(result.createdLayers.length,130);
+  assert.deepEqual(result.slotCounts,{Default:65,Dial:65});
+  assert.equal(result.warnings,undefined);
+  assert.ok(result.createdLayers[64].bounds&&result.createdLayers[129].bounds);
+  const target=['--project',result.project];
+  const snapshot=()=>cli('studio','inspect',...target);
+  const before=snapshot();
+  assert.equal(before.objects.length,4);
+  assert.throws(()=>cli('studio',...run,...target,'--preview'),/128/);
+  await write({slots:multi.slots.map(g=>({...g,layers:g.layers.slice(-1)}))});
+  assert.equal(cli('studio',...run,...target,'--preview').revision,result.revision);
+  assert.deepEqual(snapshot(),before);
+  cli('project','undo',...target,'--if-revision',String(result.revision));
+  assert.equal(snapshot().camera,null);
+  for(const slot of ['Default','Dial']){
+    const layers=cli('material','layers','--slot',slot,...target).layers;
+    assert.ok(!layers.some(l=>l.name==='Coat 1'));
+  }
+  console.log('PASS multi-slot studio, per-slot validation, preview and shared undo');
   console.log('PASS studio recipe, dry run, diagnostics, stale revision and one-step undo');
 }

@@ -233,6 +233,17 @@ fn preview_channels() -> clap::builder::PossibleValuesParser {
     )
 }
 
+pub(super) fn edge_wear(patch: &mut Value, width: Option<f64>) -> Result<()> {
+    if let Some(width) = width {
+        if !(0.05..=20.).contains(&width) {
+            return Err("磨损宽度须在 0.05 到 20 之间".into());
+        }
+        patch["maskEnabled"] = json!(true);
+        patch["maskEffects"] = json!([{"kind":"edgeWear","edge":"convex","angle":20,"width":width,"softness":0.65,"blend":"multiply","opacity":1,"enabled":true}]);
+    }
+    Ok(())
+}
+
 pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<Value> {
     if args.layer.trim().is_empty() || args.slot.trim().is_empty() {
         return Err("请输入槽名和图层名".into());
@@ -251,13 +262,7 @@ pub fn fill(project: Option<&str>, data: Option<PathBuf>, args: Fill) -> Result<
     let mut patch = json!({"name":args.layer,
         "channels":{"color":args.color.is_some(),"metallic":args.metallic.is_some(),"roughness":args.roughness.is_some()},
         "values":{"color":args.color.as_deref().unwrap_or("#ffffff"),"metallic":args.metallic.unwrap_or(0.),"roughness":args.roughness.unwrap_or(0.5)}});
-    if let Some(width) = args.edge_width {
-        if !(0.05..=20.).contains(&width) {
-            return Err("磨损宽度须在 0.05 到 20 之间".into());
-        }
-        patch["maskEnabled"] = json!(true);
-        patch["maskEffects"] = json!([{"kind":"edgeWear","edge":"convex","angle":20,"width":width,"softness":0.65,"blend":"multiply","opacity":1,"enabled":true}]);
-    }
+    edge_wear(&mut patch, args.edge_width)?;
     let session = registered_scene::PaintSession::open(project, data, args.if_revision)?;
     let after = session.fill(&args.slot, patch)?;
     let layer = &after["createdLayers"][0];

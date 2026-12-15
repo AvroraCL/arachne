@@ -777,6 +777,20 @@ fn compact_check(report: &mut Value) {
 fn brief(mut value: Value, projected: bool) -> Value {
     if value["studio"] == true {
         value.as_object_mut().unwrap().remove("createdLayers");
+        if let Some(objects) = value.get_mut("objects").and_then(Value::as_array_mut) {
+            for row in objects {
+                *row = json!([row["node"], row["name"], row["slots"]]);
+            }
+            value["columns"] = json!(["node", "name", "slots"]);
+            trim(&mut value["lighting"], &["preset"]);
+            trim(
+                &mut value["camera"],
+                &["projection", "eye", "target", "fov", "orthoHeight"],
+            );
+        }
+        if let Some(settings) = value.get_mut("settings") {
+            trim(settings, &["width", "height", "samples", "oidn", "device"]);
+        }
         return value;
     }
     fn trim(row: &mut Value, keys: &[&str]) {

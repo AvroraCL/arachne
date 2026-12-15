@@ -680,17 +680,26 @@ function fitTextScale(place,{width,height},[sx,sy]=[1,1]){
 // enter the project transaction, so all shapes and labels share one undo step.
 async function drawWithLabels(doc,{revision,operations,textureSet},preview,studio){
   if(doc.revision!==revision)throw revisionError(doc);
-  if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('每批需要 1–128 层');
-  const first=operations[0],slot=first?.op==='fittedText'?first.slot:first?.name;
-  if(typeof slot!=='string'||!slot.trim()||preview&&textureSet!==slot||
-     !operations.every(o=>o?.op==='fittedText'?o.slot===slot:
-       o?.op==='textureSet'&&o.name===slot&&(studio?['addMasked','add']:['addMasked','updateMark']).includes(o.edit?.op)))
-    throw Error('请在同一材质槽内绘制图形与文字');
-  const secondary=slot!==doc.source.material;
-  const registered=secondary?await renderSceneObjects(doc):undefined;
-  if(secondary&&!Object.hasOwn(registered.textureSlots,slot))throw Error('请选择可绘制的纹理集');
-  const surface=secondary?{...doc,source:{...doc.source,material:slot}}:doc;
-  const axes=await textAxes(surface,operations.filter(o=>o.op==='fittedText').map(o=>o.placement));
+  if(!Array.isArray(operations)||!operations.length||operations.length>(studio?512:128))throw Error('绘制操作数量无效');
+  const slotOf=o=>o?.op==='fittedText'?o.slot:o?.name;
+  const first=slotOf(operations[0]),bySlot=new Map(),axes=new Map();
+  const allowed=studio?['addMasked','add']:['addMasked','updateMark'];
+  for(const item of operations){
+    const slot=slotOf(item);
+    if(typeof slot!=='string'||!slot.trim()||(!studio&&(slot!==first||preview&&textureSet!==slot))||
+      !(item.op==='fittedText'||item.op==='textureSet'&&allowed.includes(item.edit?.op)))
+      throw Error(studio?'棚拍图层操作或材质槽无效':'请在同一材质槽内绘制图形与文字');
+    if(!bySlot.has(slot))bySlot.set(slot,[]);
+    if(item.op==='fittedText')bySlot.get(slot).push(item);
+  }
+  const primary=doc.source.material;
+  const registered=bySlot.size>1||first!==primary?await renderSceneObjects(doc):undefined;
+  for(const [slot,items] of bySlot){
+    if(slot!==primary&&!Object.hasOwn(registered.textureSlots,slot))throw Error('请选择可绘制的纹理集 '+slot);
+    const surface=slot===primary?doc:{...doc,source:{...doc.source,material:slot}};
+    const scales=await textAxes(surface,items.map(o=>o.placement));
+    items.forEach((item,i)=>axes.set(item,scales[i]));
+  }
   const edits=[],labels=new Map(),images=new Map(),fonts=textFontRegistry(doc);
   async function prepare(index){
     for(;index<operations.length;index++){
@@ -706,7 +715,7 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview,studi
       return withRenderedText(doc,style,(png,file)=>{
         const {entry}=png;
         images.set(entry.id,{...png,file});
-        const uvScale=axes[labels.size];
+        const slot=item.slot,uvScale=axes.get(item);
         labels.set(index,{style,entry});
         edits.push({op:'textureSet',name:slot,edit:{op:'add',kind:'decal',patch:{
           image:entry.id,name:item.name??textLayerName(style),space:'uv',x,y,uvScale,
@@ -715,10 +724,15 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview,studi
       });
     }
     const created=[];
-    const seeds=secondary?await prepareTextureSetMaps(doc,{revision,operations:edits},registered):null;
+    // Studio only adds layers. One add per slot is enough to seed the original maps.
+    const seeds=registered?await prepareTextureSetMaps(doc,{revision,operations:studio?
+      [...new Map(edits.map(edit=>[edit.name,edit])).values()]:edits},registered):null;
     function apply(next){
       for(const {entry} of images.values())next.paint.assets[entry.id]=entry;
-      applyOperations(next,studio?[...edits,...studio]:edits,registered,{created,textureSeeds:seeds});
+      // Keep the command validator's batch bound inside a single unpublished revision.
+      for(let i=0;i<edits.length;i+=128)
+        applyOperations(next,edits.slice(i,i+128),registered,{created,textureSeeds:seeds});
+      if(studio?.length)applyOperations(next,studio,registered);
       for(const [i,{style}] of labels)created[i].text=style;
       validate(next);
       return next;
@@ -728,7 +742,9 @@ async function drawWithLabels(doc,{revision,operations,textureSet},preview,studi
     let saved;
     try{
       if(preview){
-        const view=textureSetDocument(apply(structuredClone(doc)),slot);
+        const next=apply(structuredClone(doc));
+        if(studio)return {revision};
+        const view=textureSetDocument(next,first);
         for(const {directory,paint} of seeds?.slots.values()??[]){
           for(const entry of Object.values(paint.assets))
             images.set(entry.id,{file:path.join(seeds.folder,String(directory),entry.file)});
@@ -804,8 +820,7 @@ async function restoreSlotMaps(doc,revision,operation){
 // Use the same asset staging and transaction as draw, including fitted labels.
 export async function applyStudio(doc,{revision,layers,scene,preview}){
   if(layers.length){
-    const textureSet=layers[0].slot??layers[0].name;
-    return drawWithLabels(doc,{revision,operations:layers,textureSet},preview?()=>({revision}):null,scene);
+    return drawWithLabels(doc,{revision,operations:layers},preview,scene);
   }
   if(preview||!scene.length)return {revision};
   return runPaintCommands(doc,{revision,operations:scene},{receipt:true});

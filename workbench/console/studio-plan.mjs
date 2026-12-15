@@ -15,15 +15,19 @@ export async function studioInfo(doc){
 
 export async function studioPlan(doc,{revision,operations,preview,render}){
   if(revision!==doc.revision)throw Object.assign(Error('修订已变化，请重新运行 studio inspect'),{status:409,currentRevision:doc.revision});
-  if(typeof preview!=='boolean'||!Array.isArray(operations)||operations.length>128||(!operations.length&&!render))
-    throw Error('请输入有效的棚拍清单，每批最多 128 条操作');
-  const layers=[],scene=[],paint={...doc.paint};
+  if(typeof preview!=='boolean'||!Array.isArray(operations)||operations.length>640||(!operations.length&&!render))
+    throw Error('请输入有效的棚拍清单，每批最多 512 层和 128 条场景设置');
+  const layers=[],scene=[],counts=new Map(),paint={...doc.paint};
   let shadingIndex=0;
   const nodes=operations.some(o=>o?.op==='shadeObjects')?
     new Set((await renderSceneObjects(doc)).objectSlots.map(o=>o.nodeIndex)):null;
   for(const op of operations){
     if(['textureSet','fittedText'].includes(op?.op)){
       if(scene.length)throw Error('请将图层放在场景设置之前');
+      const slot=op.op==='fittedText'?op.slot:op.name;
+      const count=(counts.get(slot)??0)+1;
+      counts.set(slot,count);
+      if(counts.size>128||count>128||layers.length>=512)throw Error('最多 128 个材质槽，每槽 128 层，合计 512 层');
       layers.push(op);
       continue;
     }
@@ -40,7 +44,13 @@ export async function studioPlan(doc,{revision,operations,preview,render}){
         shadeObjects:'shading['+shadingIndex+']'})[op?.op]??'scene';
       throw Error(key+' '+e.message);
     }
+    if(scene.length>=128)throw Error('每批最多 128 条场景设置');
     scene.push(op);
+  }
+  for(const [slot,count] of counts){
+    const stack=slot===doc.source.material?doc.paint:doc.paint.textureSets?.[slot];
+    const current=stack?.layers?.length??0;
+    if(current+count>128)throw Error('材质槽 '+slot+' 已有 '+current+' 层，再添加 '+count+' 层会超过 128 层上限');
   }
   let settings;
   if(render!=null){
@@ -51,5 +61,5 @@ export async function studioPlan(doc,{revision,operations,preview,render}){
   }
   const saved=await applyStudio(doc,{revision,layers,scene,preview});
   return {studio:true,project:doc.id,revision:saved.revision,preview,committed:!preview&&operations.length>0,
-    layers:layers.length,scene:scene.map(o=>o.op),createdLayers:saved.createdLayers,settings};
+    layers:layers.length,slotCounts:Object.fromEntries(counts),scene:scene.map(o=>o.op),createdLayers:saved.createdLayers,settings};
 }

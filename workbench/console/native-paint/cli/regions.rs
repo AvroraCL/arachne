@@ -14,15 +14,19 @@ impl Regions {
     pub fn load(path: &Path) -> Result<Self> {
         let data: Self = serde_json::from_slice(&fs::read(path)?)
             .map_err(|e| Error::new("usage", format!("区域文件需要 material 和 regions：{e}")))?;
-        if data.material.trim().is_empty() || data.regions.is_empty() {
+        data.validate()?;
+        Ok(data)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.material.trim().is_empty() || self.regions.is_empty() {
             return Err(Error::new("usage", "缺少材质或区域").into());
         }
-        for (name, b) in &data.regions {
+        for (name, b) in &self.regions {
             if name.trim().is_empty() || !super::draw::valid_bounds(*b) {
                 return Err(Error::new("usage", format!("无效区域 {name}")).into());
             }
         }
-        Ok(data)
+        Ok(())
     }
     pub fn get(&self, name: &str) -> Result<Bounds> {
         self.regions

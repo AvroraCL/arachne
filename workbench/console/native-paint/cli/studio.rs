@@ -93,7 +93,16 @@ struct Plan {
     slot: Option<String>,
     #[serde(default)]
     layers: Vec<Value>,
+    #[serde(default)]
+    slots: Vec<SlotPlan>,
     render: Option<Value>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlotPlan {
+    slot: String,
+    regions: Option<std::collections::BTreeMap<String, super::regions::Bounds>>,
+    layers: Vec<Value>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +119,8 @@ struct Fill {
     color: Option<String>,
     roughness: Option<f64>,
     metallic: Option<f64>,
+    #[serde(rename = "edgeWidth")]
+    edge_width: Option<f64>,
 }
 
 fn defaults(value: Value, mut base: Value) -> Result<Value> {
@@ -128,6 +139,7 @@ fn layer(mut item: Value, slot: &str, regions: Option<&super::regions::Regions>)
         let mut patch = draw::fill_patch(&f.name, f.color.as_deref(), f.roughness, f.metallic)?;
         patch.as_object_mut().unwrap().remove("maskBase");
         patch.as_object_mut().unwrap().remove("maskEnabled");
+        super::coatings::edge_wear(&mut patch, f.edge_width)?;
         return Ok(
             json!({"op":"textureSet","name":slot,"edit":{"op":"add","kind":"fill","patch":patch}}),
         );
@@ -199,7 +211,8 @@ impl Plan {
         self,
         render_only: bool,
         regions: Option<&super::regions::Regions>,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Vec<String>)> {
+        let mut warnings = vec![];
         let render = self
             .render
             .map(|v| {
@@ -211,8 +224,51 @@ impl Plan {
             .transpose()?;
         let mut ops = vec![];
         if !render_only {
-            if self.layers.len() > 128 || self.shading.len() > 128 {
-                return Err("每批最多 128 条操作".into());
+            if self.layers.len() > 128 || self.slots.len() > 128 {
+                return Err("最多 128 个材质槽，每槽最多 128 层".into());
+            }
+            let scene_count = self.shading.len()
+                + usize::from(self.camera.is_some())
+                + usize::from(self.lighting.is_some())
+                + usize::from(self.appearance.is_some());
+            if scene_count > 128 {
+                return Err("每批最多 128 条场景设置".into());
+            }
+            if !self.slots.is_empty()
+                && (self.slot.is_some() || !self.layers.is_empty() || regions.is_some())
+            {
+                return Err("slots 请单独使用，不要混用 slot、layers 或 --regions".into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for (j, group) in self.slots.into_iter().enumerate() {
+                let slot = group.slot;
+                if slot.trim().is_empty() || !seen.insert(slot.clone()) {
+                    return Err(format!("slots[{j}].slot 材质槽为空或重复 {slot}").into());
+                }
+                if !(1..=128).contains(&group.layers.len()) || ops.len() + group.layers.len() > 512
+                {
+                    return Err(format!("slots[{j}].layers 每槽 1–128 层，合计最多 512 层").into());
+                }
+                let local = group.regions.map(|regions| super::regions::Regions {
+                    material: slot.clone(),
+                    regions,
+                });
+                if let Some(r) = &local {
+                    r.validate()
+                        .map_err(|e| format!("slots[{j}].regions {e}"))?;
+                }
+                let start = ops.len();
+                for (i, item) in group.layers.into_iter().enumerate() {
+                    ops.push(
+                        layer(item, &slot, local.as_ref())
+                            .map_err(|e| format!("slots[{j}].layers[{i}] {e}"))?,
+                    );
+                }
+                warnings.extend(
+                    overlapping_labels(&ops[start..])
+                        .into_iter()
+                        .map(|w| format!("slots[{j}] {w}")),
+                );
             }
             if !self.layers.is_empty() {
                 let slot = self
@@ -226,6 +282,7 @@ impl Plan {
                 for (i, item) in self.layers.into_iter().enumerate() {
                     ops.push(layer(item, slot, regions).map_err(|e| format!("layers[{i}] {e}"))?);
                 }
+                warnings = overlapping_labels(&ops);
             }
             if let Some(cam) = self.camera {
                 let camera = defaults(
@@ -277,13 +334,10 @@ impl Plan {
                 ops.push(op);
             }
         }
-        if ops.len() > 128 {
-            return Err("图层和场景设置合计不能超过 128 条".into());
-        }
         if ops.is_empty() && render.is_none() {
             return Err("清单没有操作，请检查 render 或去掉 --render-only".into());
         }
-        Ok(json!({"operations":ops,"render":render}))
+        Ok((json!({"operations":ops,"render":render}), warnings))
     }
 }
 
@@ -357,8 +411,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
         }
     };
     let parts = std::mem::take(&mut plan.parts);
-    let mut body = plan.compile(render_only, regions.as_ref())?;
-    let warnings = overlapping_labels(body["operations"].as_array().unwrap());
+    let (mut body, warnings) = plan.compile(render_only, regions.as_ref())?;
     if let Some(out) = &output {
         if body["render"].is_null() {
             return Err("--output 需要 render 设置".into());
