@@ -135,3 +135,7 @@ JavaScript encoder is retained as a test reference.
 
 The optional candidate review tool adapts HAREKAZE-467's five criteria,
 randomized A/B ballot and review history from chromove-art-direction.mjs.
+
+The photo studio adapts Chromove's chromove-studio-renderer, model layer
+defaults, lighting presets, and poster and comparison layouts by HAREKAZE-467.
+The workbench uses its own native asset and text pipeline for editable layers.

@@ -1565,6 +1565,73 @@ function withRenderedText(doc,style,consume,{signal,previous,anchor}={}){
     return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin,prepared.anchors);
   });
 }
+// Stage every raster and native text asset first. A poster is one undo step,
+// including when a camera view has a separate shadow pass.
+export async function savePosterDocument(doc,request,check){
+  const {revision,name,width,height,layers}=fields(request,['revision','name','width','height','layers']);
+  if(doc.revision!==revision)throw revisionError(doc);
+  if(![width,height].every(n=>Number.isInteger(n)&&n>=64&&n<=4096)||
+    !Array.isArray(layers)||!layers.length||layers.length>16)throw Error('海报尺寸或图层数无效');
+  const documentId=crypto.randomUUID(),assets=new Map(),parts=[];
+  let layerId;
+  async function stage(index){
+    check();
+    if(index===layers.length){
+      const document=commit(doc.id,revision,next=>{
+        const paint=next.paint;
+        for(const {entry} of assets.values())paint.assets[entry.id]=entry;
+        imageDocumentOperation(paint,{op:'image',action:'create',documentId,
+          patch:{name,width,height,colorSpace:'srgb'}});
+        for(const {op,style} of parts){
+          imageDocumentOperation(paint,op);
+          if(style)paint.imageDocuments[documentId].layers.find(l=>l.id===op.layerId).text=style;
+        }
+        validate(next);
+        for(const png of assets.values())ensurePaintAsset(doc,png);
+        return next;
+      },'创建分层海报');
+      return {document,documentId,layerId};
+    }
+    const item=fields(layers[index],['name','x','y','w','h','text','start','color','png','weight']);
+    const {x,y,w,h}=item;
+    if(![w,h].every(n=>Number.isInteger(n)&&n>=1&&n<=4096)||!unit(x)||!unit(y))throw Error('海报图层位置或尺寸无效');
+    const id=crypto.randomUUID();
+    const patch={name:item.name,x:.5+(x-.5)*width/4096,y:.5+(y-.5)*height/4096};
+    const op={op:'image',action:'addLayer',documentId,layerId:id,kind:'image',patch};
+    function place(png,style){
+      const {entry}=png;
+      assets.set(entry.id,png);
+      // Browser layout uses em units. Native text assets also include line
+      // spacing and transparent margins, so their bitmap height is not one em.
+      const ratio=Math.min(w/entry.width,h/(style?.fontSize??entry.height));
+      if(style&&item.start)patch.x+=entry.width*ratio/8192;
+      patch.asset=entry.id;
+      patch.scale=Math.max(entry.width,entry.height)*ratio/4096;
+      if(!style)layerId=id;
+      parts.push({op,style});
+      return stage(index+1);
+    }
+    if(item.png!==undefined){
+      if(typeof item.png!=='string')throw Error('海报图片无效');
+      return withPaintAssetStage(doc,async dir=>{
+        const meta=await runAssetIntake(['prepare-png-upload',dir],[item.png]);
+        return place(stagedPaintAsset(doc,dir,meta,item.name+'.png'));
+      });
+    }
+    if(item.text!==undefined){
+      if(typeof item.text!=='string'||item.text.length>96)throw Error('标题或说明过长');
+      const style=checkedText({...textDefaults,content:item.text,weight:item.weight,
+        fontSize:Math.min(256,h*2),color:item.color,align:item.start?'left':'center'},textFontRegistry(doc));
+      return withRenderedText(doc,style,png=>place(png,style));
+    }
+    op.kind='shape';
+    patch.shape={kind:'rectangle',width:w,height:h,fill:item.color,stroke:null,strokeWidth:0,cornerRadius:0};
+    patch.scale=Math.max(w,h)/4096;
+    parts.push({op});
+    return stage(index+1);
+  }
+  return stage(0);
+}
 function replaceTextLayer(doc,layer,style,entry,assetField,origin){
   const old=asset(doc,layer[assetField]);
   const prior=Math.max(old.width,old.height),edge=Math.max(entry.width,entry.height);

@@ -1,0 +1,19 @@
+{
+  "api": 1,
+  "id": "photo-studio",
+  "name": "摄影棚与海报",
+  "version": "1.0.0",
+  "description": "从材质的表面工具调整机位、灯光和版式，导出 PNG 或保存为分层图像。 原作者 HAREKAZE-467 / Chromove。",
+  "permissions": [
+    "material.read",
+    "material.write",
+    "texture.read"
+  ],
+  "commands": [
+    {
+      "id": "inspect",
+      "kind": "host",
+      "label": "查看可用工程素材"
+    }
+  ]
+}

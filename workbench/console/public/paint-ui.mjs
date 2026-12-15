@@ -349,7 +349,7 @@ function focusMaterial(name,layerId,target,slot){
 }
 async function api(url,data,signal){
   data=targetMaterialEdit(url,data,doc);
-  const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|text|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
+  const write=data!==undefined&&!data?.preview&&!data?.history&&url.match(/^\/api\/projects\/([^/]+)\/paint\/(?:commands|model|mesh-edit|undo|redo|assets|text|photo-poster|library-import|image-layer-bake|mesh-bake|mesh-mask)$/);
   const id=write?.[1];
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);syncSlowWriteIndicator();}

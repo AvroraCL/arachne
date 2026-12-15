@@ -144,3 +144,11 @@ Open 表面工具 (Surface Tools) above the 3D viewport in the Material workspac
 - Choose 检查贴图 and click a result to locate a colour mismatch, edge bleed or potential back projection. The check samples visible surfaces of the current material using a 512-pixel preview. Inspect fine lines at full resolution.
 
 Use the menu if your browser reserves the shortcut for opening a tab. Zoom the UV map with the wheel and pan with the middle mouse button.
+
+### Optional surface tools
+
+Enable each tool in Settings under Extensions. Open 表面工具 above the 3D viewport in the Material workspace. These three tools start disabled and are adapted from [Chromove by HAREKAZE-467](https://github.com/HAREKAZE-467/Chromove).
+
+- **战雷涂装导出 (War Thunder export)**. Select texture sets, enter the game texture names and optionally paste a BLK template. The default outputs are colour (`_c`) and material (`_n`). Material RGBA stores smoothness, normal X, metallic and normal Y. Review the mappings. Unmatched entries block export unless explicitly excluded. The ZIP contains a BLK and uncompressed DDS files with complete mip chains. Use a single tile per texture set, up to 4096 pixels. File and reference checks do not verify in-game appearance.
+- **AI 候选盲选 (Blind review)**. Select two project images or local PNGs. Score each of the five criteria for both randomly ordered options and choose A or B to reveal their sources. Reviews are stored locally and can be exported as JSON. Confirm to add the winning image as a UV decal on the current material. This tool does not call a generation service.
+- **摄影棚与海报 (Photo studio and posters)**. On M-01, drag the preview to orbit and scroll to change distance. Choose a studio shot, poster or two-view layout. Adjust lighting, background and captions. Export PNG or choose 保存到绘制 to create an editable layered document. The subject and shadow are snapshots. Shoot again after editing the model.

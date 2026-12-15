@@ -164,7 +164,13 @@ export function setupPaintAreas(hooks){
     setForeground:value=>changeImageColors(()=>imagePalette.set('paint','foreground',value)),setColor:(target,slot,value)=>changeImageColors(()=>imagePalette.set(target,slot,value)),
     colorKey:(key,target)=>changeImageColors(()=>key==='x'?imagePalette.swap(target):imagePalette.reset(target))};
   const registry=createEditorRegistry({decorate:ctx=>{ctx.root.querySelectorAll('select').forEach(select=>{enhanceSelectMenu(select);if(select.hidden)select.closest('.custom-select').hidden=true;});for(const input of ctx.root.querySelectorAll('input[type=number]')){input.dataset.scrubNumber='';input.dataset.scrubSpeed??=input.max==='1'?'.01':'1';}}});
-  const bridge={film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
+  function openImage(documentId,layerId=null){
+    if(documentId&&!areas.switchWorkspace('drawing'))return;
+    areas.openEditor('image');
+    if(documentId)project.selectImage({documentId,layerId,target:'pixels'});
+    project.setEditorDomain('image');
+  }
+  const bridge={openImage,film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
     pickedSurface:()=>preferredViewport?.pickedSurface()||null,
     beginSourcePreview:name=>{
       const previews=visibleEditors.filter(editor=>editor.kind==='viewport'&&editor.isReady())
@@ -243,6 +249,13 @@ export function setupPaintAreas(hooks){
     },
     importNode:async(file,nodeId,origin)=>{
       await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{revision:origin.revision,nodeId,...(origin.target?{materialId:origin.target.id}:{}),textureSet:origin.textureSet,name:file.name,data:file}));return true;
+    },
+    async savePoster(origin,poster){
+      const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/photo-poster',{
+        revision:origin.revision,...poster
+      }));
+      if(project.document?.id===origin.id)project.publish(result.document);
+      return result;
     },
     async placeCandidate(file,origin){
       const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{
@@ -442,7 +455,7 @@ export function setupPaintAreas(hooks){
     },
     maskTarget({openViewport=true,mode='mask'}={}){if(openViewport&&!materialViewport())areas.openEditor('viewport');materialViewport()?.setPaintMode(mode);project.setEditorDomain('material');},
     reproject(layerId){const target=targetViewport();if(!target)throw Error('请先打开三维视口');target.reproject(layerId);},
-    openImage(documentId,layerId=null){if(documentId&&!areas.switchWorkspace('drawing'))return;areas.openEditor('image');if(documentId)project.selectImage({documentId,layerId,target:'pixels'});project.setEditorDomain('image');},
+    openImage,
     async followCli(target,current,automatic){
       if(!current()||!areas.switchWorkspace(target.area))return false;
       if(target.area==='animation'){

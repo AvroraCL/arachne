@@ -14,7 +14,7 @@ import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-ge
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
-import {inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
+import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {studioInfo,studioPlan} from './studio-plan.mjs';
@@ -567,7 +567,7 @@ const server=http.createServer(async(req,res)=>{
     // A POST may wait for its body while another request edits this project.
     // Read the revision once the body is available.
     const paintWrite=action==='paint'&&req.method==='POST';
-    const paintInput=paintWrite?await body(req,operation==='assets'?64*1024*1024+65536:undefined):undefined;
+    const paintInput=paintWrite?await body(req,operation==='assets'||operation==='photo-poster'?64*1024*1024+65536:undefined):undefined;
     if(action==='paint'&&operation==='recovery'&&parts.length===5){
       const dir=projectDir(id);
       if(req.method==='GET'){
@@ -652,6 +652,13 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method!=='POST'){send(res,405,{error:'方法不支持'});return;}
       const b=paintInput;
+      if(operation==='photo-poster'&&parts.length===5){
+        const check=()=>{
+          if(res.destroyed||!extensions.enabled('photo-studio'))throw Error('摄影棚已关闭');
+        };
+        check();
+        send(res,201,await savePosterDocument(doc,b,check));return;
+      }
       if(operation==='texture-export'&&parts.length===5){
         await exportChannel(doc,b,res,()=>paintRevisionMatches(doc,version));return;
       }

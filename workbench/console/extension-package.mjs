@@ -14,6 +14,7 @@ export const components={
     'composition-studio.css','interlace-renderer.mjs','interlace-shaders.mjs'],
   'wt-skin':['chromove-skin.mjs','chromove-wt-plan.mjs','chromove-wt-archive.mjs','chromove-skin-worker.mjs','chromove-dds.wasm'],
   'art-ballot':['chromove-ballot.mjs','chromove-ballot.css'],
+  'photo-studio':['chromove-studio.mjs','chromove-studio.css','chromove-studio-renderer.mjs','chromove-board-layout.mjs'],
   agent:['agent-panel.mjs','agent.css']
 };
 export function portable(name){

@@ -1,0 +1,13 @@
+.surface-addon[data-addon=photo-studio]{width:min(1100px,95vw)}
+.surface-addon[data-addon=photo-studio] .addon-content{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:center;background:#171717}
+.surface-addon[data-addon=photo-studio] canvas{display:block;margin:auto;max-width:100%;max-height:65vh;cursor:grab;touch-action:none}
+.surface-addon[data-addon=photo-studio] canvas:active{cursor:grabbing}
+.surface-addon[data-addon=photo-studio] fieldset{background:var(--outline-background);max-height:68vh;overflow:auto}
+.surface-addon[data-addon=photo-studio] label[hidden]{display:none}
+.surface-addon[data-addon=photo-studio] .workspace-range-field{width:65%;flex:none;min-width:0}
+.surface-addon[data-addon=photo-studio] fieldset input[type=range]{width:100%;padding:0;min-height:20px}
+@media(max-width:700px){
+  .surface-addon[data-addon=photo-studio] .addon-content{display:flex;flex-direction:column}
+  .surface-addon[data-addon=photo-studio] canvas{max-height:40vh}
+  .surface-addon[data-addon=photo-studio] fieldset{width:100%;overflow:visible}
+}

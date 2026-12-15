@@ -66,6 +66,7 @@ try{
   }
   await enable('wt-skin');
   await enable('art-ballot');
+  await enable('photo-studio');
   await page.reload();
   await page.locator('[data-area-mode=material]:enabled').click();
   await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
@@ -82,6 +83,8 @@ try{
   const pending=page.waitForEvent('download',{timeout:150000});
   await wt.getByText('导出并校验').click();
   const download=await pending;
+  const proof=process.env.ARACHNE_ADDON_SHOTS;
+  if(proof)await fs.copyFile(await download.path(),path.join(proof,'m01.zip'));
   const files=unzipSync(await fs.readFile(await download.path()));
   assert.deepEqual(Object.keys(files),['m01_c.dds','m01_n.dds','m01.blk']);
   const blk=new TextDecoder().decode(files['m01.blk']);
@@ -128,6 +131,69 @@ try{
   assert.equal(after.paint.layers.length,before.paint.layers.length+1);
   assert.equal(after.paint.assets[after.paint.layers.at(-1).image].name,result.options[1].source);
   console.log('PASS blind comparison and selection',result.options[1].source);
+  await tool('摄影棚与海报');
+  const studio=addon('photo-studio');
+  const ready=async()=>{
+    await studio.locator('fieldset:not([disabled])').waitFor({timeout:120000});
+    console.log('studio',await studio.locator('pre').textContent());
+    await snap('studio');
+    assert.match(await studio.locator('pre').textContent(),/拖动预览/);
+  };
+  await ready();
+  await studio.getByLabel('版式',{exact:true}).selectOption('compare');
+  await studio.getByLabel('画幅',{exact:true}).selectOption('tall');
+  await page.waitForFunction(()=>{const c=document.querySelector('[data-addon=photo-studio] canvas');return c.height>c.width;});
+  await snap('tall');
+  await studio.getByLabel('版式',{exact:true}).selectOption('poster');
+  await studio.getByLabel('画幅',{exact:true}).selectOption('wide');
+  await studio.getByLabel('标题').fill('M-01');
+  await studio.getByLabel('说明').fill('逐野号四足科考机器人');
+  await studio.getByLabel('水平角').press('ArrowRight');
+  const png=page.waitForEvent('download',{timeout:30000});
+  await studio.getByText('导出 PNG').click();
+  const output=await png;
+  const pngFile=await output.path();
+  const picture=sharp(pngFile);
+  assert.equal((await picture.metadata()).width,1920);
+  const crop=await picture.extract({left:920,top:100,width:760,height:740}).png().toBuffer();
+  assert.ok((await sharp(crop).stats()).entropy>0.5);
+  if(process.env.ARACHNE_ADDON_SHOTS)await fs.copyFile(pngFile,path.join(process.env.ARACHNE_ADDON_SHOTS,'poster.png'));
+  await snap('studio');
+  await studio.getByText('保存到绘制').click();
+  await page.locator('dialog[data-addon=photo-studio] fieldset[disabled]').waitFor({state:'detached',timeout:90000});
+  if(await studio.count())throw Error(await studio.locator('pre').textContent());
+  const saved=await read();
+  const added=Object.keys(saved.paint.imageDocuments).filter(k=>!after.paint.imageDocuments?.[k]);
+  assert.equal(added.length,1);
+  const document=saved.paint.imageDocuments[added[0]];
+  assert.equal(saved.revision,after.revision+1);
+  assert.ok(document.layers.some(l=>l.text?.content==='M-01'));
+  assert.ok(document.layers.some(l=>l.name.endsWith('阴影')));
+  assert.ok(document.layers.some(l=>l.name==='作品主图'));
+  const file=path.join(store.path,'studio.arcd');
+  await cli('save','--project',project,'--output',file);
+  const reopened=await read((await cli('open',file)).project);
+  assert.deepEqual(reopened.paint.imageDocuments[added[0]],document);
+  await page.locator('[data-area-mode=drawing][aria-pressed=true]').waitFor();
+  await page.getByText('作品主图阴影',{exact:true}).first().waitFor();
+  await snap('editable');
+  console.log('PASS studio, PNG and editable poster reopened',document.layers.length);
+  if(proof)await fs.copyFile(file,path.join(proof,'M-01-poster.arcd'));
+  const undo=await fetch(url+'/paint/undo',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:saved.revision})});
+  if(!undo.ok)throw Error(await undo.text());
+  const undone=await read();
+  assert.deepEqual(undone.paint.imageDocuments,after.paint.imageDocuments);
+  assert.deepEqual(undone.paint.layers,after.paint.layers);
+  const stale=await fetch(url+'/paint/photo-poster',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:saved.revision,name:'stale',width:100,height:100,layers:[]})});
+  assert.ok(!stale.ok);
+  for(const id of ['wt-skin','art-ballot','photo-studio']){
+    await extension({action:'disable',id});
+    assert.equal((await extension({action:'inspect',id})).enabled,false);
+  }
+  assert.equal((await read()).revision,undone.revision);
+  console.log('PASS poster undo, stale revision rejection and deactivation');
   assert.deepEqual(errors,[]);
 }finally{
   await browser?.close();server.stdin.end();await stopped;
