@@ -15,7 +15,7 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(crate) const TOO_LARGE: &str = "自包含 GLB 超过 1 GiB";
+pub(crate) const TOO_LARGE: &str = "自包含 GLB 超过 2047 MiB";
 const SIZE_CHANGED: &str = "glTF 缓冲区大小与描述不一致";
 const INVALID_VIEW: &str = "glTF 缓冲区引用超出范围";
 const BASE64: GeneralPurpose = GeneralPurpose::new(

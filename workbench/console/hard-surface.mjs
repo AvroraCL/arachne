@@ -40,7 +40,7 @@ function recipe(file,reset=false){
     throw Error('操作栈之后源模型已更新。请确认使用当前网格作为新起点，以保留外部修改');
   }
   const view=file.doc.bufferViews[recipe.base];
-  if(![1,2].includes(recipe.version)||!view||view.buffer!==0||!Array.isArray(recipe.steps)||recipe.steps.length>8192)
+  if(![1,2].includes(recipe.version)||!view||view.buffer!==0||!Array.isArray(recipe.steps)||recipe.steps.length>32768)
     throw Error('工程中的建模操作记录无效');
   const data=file.bin.subarray(view.byteOffset??0,(view.byteOffset??0)+view.byteLength);
   const base=recipe.version===1?unpack(data):{doc:JSON.parse(data),bin:file.bin.subarray(0,recipe.binLength)};
@@ -50,7 +50,7 @@ export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
 function changeSteps(previous,request,nextNode){
   const steps=structuredClone(previous),{operation,index}=request;
   // Keep the full editable stack. Never silently bake or drop earlier modifiers.
-  const budget=Math.min(8192,capacity.memoryMiB/8);
+  const budget=capacity.steps;
   if(index==null&&steps.length>=budget)throw Error('本机建模栈已达 '+Math.ceil(budget)+' 步，请分段建模');
   if(['vertexPatch','replaceTriangles'].includes(operation?.type)){
     const {type,node,primitive,moves,positions,uv,triangles}=operation;

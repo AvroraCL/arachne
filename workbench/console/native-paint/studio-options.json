@@ -52,7 +52,18 @@
     {"id":"ramMiB","zh":"预览内存缓存(MiB)","en":"Preview memory (MiB)","value":48,"range":[0,4096]},
     {"id":"diskMiB","zh":"贴图磁盘缓存(MiB)","en":"Disk cache (MiB)","value":1024,"range":[0,65536]},
     {"id":"device","zh":"默认出图设备","en":"Render device","value":"auto","choices":[["auto","自动","Automatic"],["cpu","软件渲染","CPU"]]},
-    {"id":"threads","zh":"烘焙线程上限（0 自动）","en":"Bake threads (0 auto)","value":0,"range":[0,8]}
+    {"id":"threads","zh":"烘焙线程上限（0 自动）","en":"Bake threads (0 auto)","value":0,"range":[0,8]},
+    {"id":"limitModelMiB","zh":"模型大小 (MiB)","en":"Model size (MiB)","value":0,"range":[0,2047],"capacity":"modelMiB","index":1},
+    {"id":"limitTriangles","zh":"导入三角面","en":"Imported triangles","value":0,"range":[0,64000000],"capacity":"triangles","index":3},
+    {"id":"limitFaces","zh":"单网格编辑面数","en":"Faces per mesh","value":0,"range":[0,8000000],"capacity":"faces","index":2},
+    {"id":"limitSteps","zh":"建模操作步数","en":"Modeling steps","value":0,"range":[0,32768],"capacity":"steps","index":12},
+    {"id":"limitMaterialLayers","zh":"每槽材质图层","en":"Material layers per slot","value":0,"range":[0,4096],"capacity":"materialLayers","index":6},
+    {"id":"limitImageLayers","zh":"图像图层","en":"Image layers","value":0,"range":[0,2048],"capacity":"imageLayers","index":7},
+    {"id":"limitNodes","zh":"材质节点","en":"Material nodes","value":0,"range":[0,768],"capacity":"nodes","index":5},
+    {"id":"limitLights","zh":"场景灯光","en":"Lights","value":0,"range":[0,256],"capacity":"lights","index":8},
+    {"id":"limitBones","zh":"骨骼及轨道","en":"Bones and tracks","value":0,"range":[0,8192],"capacity":"bones","index":9},
+    {"id":"limitKeys","zh":"关键帧总数","en":"Keyframes","value":0,"range":[0,1048576],"capacity":"keys","index":10},
+    {"id":"limitWeights","zh":"权重及形态位移","en":"Weights and shape deltas","value":0,"range":[0,32000000],"capacity":"weights","index":11}
   ]},
   {"id":"paths","zh":"文件路径","en":"File Paths","fields":[
     {"id":"projects","zh":"工程文件夹","en":"Project files","value":"","kind":"path"},

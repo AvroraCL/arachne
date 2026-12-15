@@ -156,3 +156,18 @@
 .extension-dialog details{padding:0 12px 12px;color:#aaa}
 .extension-dialog summary{cursor:pointer}
 .extension-dialog pre{overflow-wrap:anywhere}
+
+#settings-form .capacity-panel{margin:12px 0}
+#settings-form .capacity-panel summary{cursor:pointer;padding:7px 0;font-weight:600}
+#settings-form .capacity-panel .settings-field>label,#settings-form .capacity-head{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(82px,24%) minmax(96px,30%);gap:10px;align-items:center
+}
+#settings-form .capacity-head{margin:4px 30px 8px 0;color:#bfbfbf;text-align:right}
+#settings-form .capacity-head button{justify-self:start;padding:4px 8px}
+#settings-form .capacity-recommended{justify-content:flex-end;text-align:right;color:#bcbcbc;font-variant-numeric:tabular-nums}
+#settings-form .capacity-panel input[type=number]{border:none;box-shadow:none;background:#383838;appearance:textfield;-moz-appearance:textfield}
+#settings-form .capacity-panel input[type=number]:focus{background:#465970}
+#settings-form .capacity-panel input::-webkit-inner-spin-button{appearance:none}
+#settings-form .capacity-panel input.above-recommended{color:#ffc887}
+#settings-form .capacity-warning:not([hidden]){display:flex;align-items:center;gap:10px;color:#ffcf97;line-height:1.5;background:#503b26;padding:9px 11px;border-radius:4px;margin:8px 0}
+#settings-form .capacity-warning[hidden]{display:none}

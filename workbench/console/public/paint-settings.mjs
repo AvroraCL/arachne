@@ -59,6 +59,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     };
   }
   function updateReadouts(){
+    custom.limits.update(baseline?.preferences?.studio);
     for(const control of controls){
       const output=control.parentElement.querySelector('output');
       if(output)output.textContent=control.dataset.setting==='detailDelay'?(Number(control.value)/1000).toFixed(1)+' 秒':
@@ -70,9 +71,10 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   function writeControl(control,value){
     if(control.type==='checkbox')control.checked=value;
     else if(control.tagName==='SELECT')setSelectValue(control,String(value));
-    else control.value=value;
+    else control.value=control.dataset.capacity&& !value?'':value;
   }
   function populate(bundle){
+    custom.limits.clear();
     draft=structuredClone({version:2,preferences:bundle.preferences});
     custom.keys.write(draft.preferences);
     draft.preferences.autoSave??={...defaults.autoSave};
@@ -101,6 +103,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   form.addEventListener('invalid',event=>{
     const section=event.target.closest('[data-settings-section]');
     if(section)showTab(section.dataset.settingsSection);
+    if(event.target.closest('details'))event.target.closest('details').open=true;
   },true);
   async function open(){
     if(opening||!canOpen()||document.querySelector('dialog[open]'))return;
@@ -132,6 +135,11 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   form.onsubmit=async event=>{
     event.preventDefault();
     if(saving)return;
+    if(!custom.limits.confirmed(baseline.preferences.studio)){
+      showTab('preview');custom.limits.focus();
+      showStatus('请先确认超出推荐值的风险','Review the risk before saving');
+      return;
+    }
     const commit=$('save-settings'),cancel=$('cancel-settings'),closeButton=$('close-settings'),reset=$('reset-settings');
     const draftControls=dialog.querySelector('.settings-body');
     saving=commit.disabled=cancel.disabled=closeButton.disabled=reset.disabled=draftControls.inert=true;
@@ -175,6 +183,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   entries.push({el:$('settings-updates').querySelector('h2'),title:'软件更新',aliases:'版本 锁定 回滚 渠道 升级 update'});
   for(const entry of entries){
     const f=fields.find(x=>x.id===entry.el.dataset.setting);
+    if(f?.capacity)entry.aliases+=' 工程容量 上限 限制 预算 面数 capacity limit '+f.capacity;
     if(f)entry.aliases+=' '+f.en+' '+(f.choices?.flat().join(' ')||'');
   }
   for(const el of $('settings-updates').querySelectorAll('input:not([type=file]),select,[data-update],#update-open')){

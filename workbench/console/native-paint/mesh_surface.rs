@@ -29,8 +29,8 @@ struct Surface {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let faces = (arachne_paint::capacity::memory_mib() * 15_625 / 256).min(arachne_paint::capacity::FACES);
-    let mut req: Request = serde_json::from_reader(io::stdin().lock().take((faces * 400) as u64))?;
+    let faces = arachne_paint::capacity::current(2);
+    let mut req: Request = serde_json::from_reader(io::stdin().lock().take((faces as u64 * 400).max(1024 * 1024)))?;
     let n = req.points.len();
     if n < 3
         || n > faces * 4

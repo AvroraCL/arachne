@@ -456,7 +456,7 @@ fn clipboard(text: &str) -> Result<Value, String> {
     let links = data["links"].as_array().ok_or(CLIPBOARD)?;
     let mut seen = HashSet::new();
     if data["version"].as_f64() != Some(1.0)
-        || !(1..=383).contains(&nodes.len())
+        || !(1..crate::capacity::NODES).contains(&nodes.len())
         || links.len() > 1024
         || nodes.iter().any(|node| {
             let id_value = node_id(node);

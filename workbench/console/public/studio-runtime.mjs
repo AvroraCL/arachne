@@ -4,6 +4,7 @@ import {normalizeDesktopPreferences as schema} from './uv-selection-geometry.mjs
 export const categories=schema('studio-options',{});
 export const keyCommands=schema('studio-keys',{});
 export const fields=categories.flatMap(c=>c.fields);
+export const capacityFields=fields.filter(f=>f.capacity);
 export const localFields=fields.filter(f=>['path','folder'].includes(f.kind)).map(f=>f.id);
 export const studio=Object.fromEntries(fields.map(f=>[f.id,f.value]));
 export const activity=[];
@@ -48,6 +49,7 @@ export function applyStudio(p,root){
 export function portableSettings(bundle,local={}){
   const copy=structuredClone(bundle);
   for(const id of localFields)copy.preferences.studio[id]=local[id]??'';
+  for(const {id} of capacityFields)copy.preferences.studio[id]=local[id]??0;
   // An imported preset must not grant access or start following another session.
   copy.preferences.studio.agentAccess=local.agentAccess??'ticket';
   copy.preferences.studio.follow=local.follow??false;

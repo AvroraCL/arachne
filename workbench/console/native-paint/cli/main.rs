@@ -7,6 +7,7 @@ mod check;
 mod coatings;
 mod draw;
 mod layout;
+mod limits;
 #[allow(dead_code)]
 #[path = "../local_workbench.rs"]
 mod local_workbench;
@@ -84,6 +85,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   material layer --project ID --slot Latch --layer-id SOURCE_LAYER_ID --restore-maps  补回旧版 GLB 副槽缺失的原始贴图
   material preview --project ID --all-slots --channel all --size original --output textures
   material preview --project ID --slot Shell --crop 0.2,0.3,0.5,0.4 --size 4096 --output crop.png
+limits 查看本机容量，limits --set triangles=12000000 --accept-risk 自定上限，limits --reset 恢复自动。
 每槽余量见 material slots 的 remainingLayers。--brief 精简回执，--json 完整回执。view --size 128..1024。
 project 还支持 undo、redo、history。其他命令：part 建模、mesh 网格、asset 素材、render 路径追踪（须启动本机工作台）。
 运行 arachne guide 重看此流程，命令参数见 arachne <命令> -h。"##;
@@ -128,6 +130,8 @@ enum Command {
     Job(plugin_cli::Job),
     /// 从试绘到验收的离线操作指南
     Guide,
+    /// 查看和设置本机工程容量，0 表示自动
+    Limits(limits::Options),
     /// 产品棚拍、批量图层、相机、灯光与平滑着色
     #[command(subcommand)]
     Studio(studio::Studio),
@@ -469,6 +473,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Aep(p) => return plugin::run(project, configured, p).map_err(scene_error),
         Command::Job(j) => return plugin_cli::job(project, configured, j).map_err(scene_error),
         Command::Studio(cmd) => return studio::run(project, configured, cmd).map_err(scene_error),
+        Command::Limits(opts) => return limits::run(project, configured, opts).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
         Command::View(c) => return coatings::view(project, configured, c).map_err(scene_error),
@@ -997,7 +1002,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }));
+    let root = cli.data_dir.clone().or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
+    if let Ok((data, _)) = location(cli.project.as_deref(), root, true) {
+        limits::configure(&data);
+    }
+    let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }) | Command::Limits(_));
     let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_) | Command::Aep(_));
     let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());

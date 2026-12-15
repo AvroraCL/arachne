@@ -1,3 +1,4 @@
+import {capacityPanel} from './capacity-panel.mjs';
 import {categories,studio,penPressure,activity} from './studio-runtime.mjs';
 import {keymapEditor} from './studio-keymap.mjs';
 
@@ -54,6 +55,7 @@ function addField(panel,f){
     label.append(name,row);
   }else if(c.type==='checkbox')label.append(c,name);else label.append(name,c);
   panel.append(label);
+  return c;
 }
 export function studioSettings(form,changed,recovery){
   const nav=get('settings-dialog').querySelector('nav'),footer=nav.querySelector('.settings-transfer');
@@ -71,8 +73,9 @@ export function studioSettings(form,changed,recovery){
     }
     const title=section.querySelector('h2');title.textContent=zh;title.dataset.en=en;
     if(hints[id])note(section,hints[id]);
-    for(const field of fields)addField(section,field);
+    for(const field of fields)if(!field.capacity)addField(section,field);
   }
+  const limits=capacityPanel(get('settings-preview'),addField,changed);
   const hint=get('settings-shortcuts').querySelector('p');
   hint.textContent='点击按键后输入组合键，Esc 取消。预设替换当前自定义键位，保存后生效。';
   const keys=keymapEditor(get('settings-shortcuts'),changed);
@@ -144,7 +147,7 @@ export function studioSettings(form,changed,recovery){
     }
     profile.selectedIndex=0;changed();
   };
-  return {keys,show(id){
+  return {keys,limits,show(id){
     if(id==='plugins')void import('./extension-center.mjs').then(m=>m.showExtensionCenter());
     if(id==='saving')void showRecovery();
     if(id==='preview')void stats();

@@ -43,7 +43,7 @@ pub(super) fn valid_brush_image(asset: &Value) -> bool {
     .valid_brush()
 }
 
-const GRAPH: &str = "节点材质格式无效（最多 384 个节点）";
+const GRAPH: &str = "节点材质格式无效（最多 768 个节点）";
 const NODE: &str = "节点编号或参数无效";
 const LINK: &str = "节点连线无效";
 const SOCKET: &str = "节点插口类型不匹配或输入重复";
@@ -315,7 +315,7 @@ impl Request {
         let raw_nodes = graph["nodes"].as_array().ok_or(GRAPH)?;
         if graph["version"].as_f64() != Some(1.0)
             || graph["material"] != self.domain.as_str()
-            || !(2..=384).contains(&raw_nodes.len())
+            || !(2..=crate::capacity::NODES).contains(&raw_nodes.len())
         {
             return Err(GRAPH.into());
         }

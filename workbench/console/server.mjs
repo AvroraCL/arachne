@@ -1,3 +1,5 @@
+import {syncCapacity} from './store.mjs';
+import {heapMiB} from './public/uv-selection-geometry.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 import {createPluginHost} from './plugins/host.mjs';
 import {activatePackagedProfile} from './plugins/bundled.mjs';
@@ -118,6 +120,8 @@ function paintRevisionMatches({id,revision},version){
 }
 function sendDesktopProfile(res,action,input){
   const {status=200,...profile}=callProjectStorage(DATA,action,input);
+  if(action==='save-settings'&&!profile.error)syncCapacity();
+  if(action.endsWith('-settings'))profile.heapMiB=heapMiB;
   send(res,profile.error&&status===200?400:status,profile);
 }
 // Share the material event stream. Reconnects only need the newest target.
@@ -199,7 +203,6 @@ async function receivePaintArchive(req,inspect=false){
   }
 }
 let importingFiles=false;
-const maxModel=modelUploadLimit();
 const modelImportRoutes={'/api/projects/model-import':'glb','/api/projects/gltf-import':'gltf','/api/projects/obj-import':'obj'};
 async function withFileImport(req,limit,message,receive,parent=DATA){
   if(Number(req.headers['content-length'])>limit)throw Object.assign(Error(message),{status:413});
@@ -216,7 +219,7 @@ async function withFileImport(req,limit,message,receive,parent=DATA){
     finally{importingFiles=false;}
   }
 }
-function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 超出本机导入预算 '+(maxModel>>20)+' MiB'}={}){
+function receiveGlb(req,register,{maxBytes=modelUploadLimit(),sizeError='GLB 超出本机导入预算 '+(maxBytes>>20)+' MiB'}={}){
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const input=path.join(scratch,'incoming.glb');
     await stageRawUpload(parts,input,maxBytes,sizeError);
@@ -244,7 +247,11 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     return importPaintMaps(id,revision,files,scratch,stroke);
   },projectDir(id));
 }
-function file(res,p){if(p.endsWith('uv-selection-kernel.wasm'))res.setHeader('X-Arachne-Memory-MiB',capacity.memoryMiB);if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}
+function file(res,p){if(p.endsWith('uv-selection-kernel.wasm')){
+  res.setHeader('X-Arachne-Memory-MiB',capacity.memoryMiB);
+  res.setHeader('X-Arachne-Heap-MiB',heapMiB);
+  res.setHeader('X-Arachne-Capacity',process.env.ARACHNE_CAPACITY);
+}if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}
 async function verifyExportPreview(res,doc,previewId){
   if(!previewId)throw Error('缺少已确认的 4K 预览');
   if(res.destroyed)return false;

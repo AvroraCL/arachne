@@ -4,7 +4,8 @@ import {modelAttributeFormat} from './model-attribute.mjs';
 const wasmURL=new URL('./uv-selection-kernel.wasm',import.meta.url);
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 let kernel,loadError,heapMiB=4096;
-let activeMaterialAssets;
+let activeMaterialAssets,initialLimits;
+export {heapMiB};
 const imports={arachne_material:{asset_dimensions(pointer,length,output){
   if(!activeMaterialAssets)return 0;
   const buffer=kernel.memory.buffer;
@@ -29,21 +30,36 @@ try{
     memory=Math.min(totalmem(),process.constrainedMemory?.()||Infinity)/mib;
     heapMiB=Math.floor((await import('node:v8')).getHeapStatistics().heap_size_limit/mib);
   }
+  if(!local)heapMiB=Number(response.headers.get('X-Arachne-Heap-MiB'))||heapMiB;
   kernel.configure_capacity(Math.floor(memory));
+  const values=local?process.env.ARACHNE_CAPACITY:response.headers.get('X-Arachne-Capacity');
+  if(values)try{initialLimits=JSON.parse(values);}catch{}
 }catch(error){loadError=error;}
 
-// Values come from capacity.rs. File readers retain separate portable ceilings.
+// A query never reconfigures the kernel. Applying a saved profile replaces the
+// snapshot for future work. Keep automatic values separate from explicit limits.
+const capacityKeys=['memoryMiB','modelBytes','faces','triangles','archiveMiB','nodes',
+  'materialLayers','imageLayers','lights','bones','keys','weights','steps'];
+const snapshot=read=>Object.freeze(Object.fromEntries(capacityKeys.map((name,i)=>[name,read(i)])));
 export function capacityFor(memoryMiB,heap=heapMiB){
   requireKernel();
-  const previous=kernel.workbench_limit(0,heap);
-  kernel.configure_capacity(memoryMiB);
-  try{
-    const keys=['memoryMiB','modelBytes','faces','triangles','archiveMiB','nodes',
-      'materialLayers','imageLayers','lights','bones','keys','weights'];
-    return Object.freeze(Object.fromEntries(keys.map((k,i)=>[k,kernel.workbench_limit(i,heap)])));
-  }finally{kernel.configure_capacity(previous);}
+  return snapshot(i=>kernel.recommended_limit(i,memoryMiB,heap));
 }
-export const capacity=kernel&&capacityFor(kernel.workbench_limit(0,heapMiB));
+export const recommendedCapacity=kernel&&capacityFor(kernel.workbench_limit(0,heapMiB));
+export let capacity=recommendedCapacity;
+export function applyCapacity(studio={}){
+  requireKernel();
+  const selected={};
+  for(const [i,key] of capacityKeys.entries()){
+    const name=key==='modelBytes'?'limitModelMiB':'limit'+key[0].toUpperCase()+key.slice(1);
+    const n=studio?.[name];
+    kernel.set_capacity_limit(i,Number.isSafeInteger(n)&&n>0&&n<=0xffffffff?n:0);
+    if(Number.isSafeInteger(n)&&n>0&&n<=0xffffffff)selected[name]=n;
+  }
+  capacity=snapshot(i=>kernel.workbench_limit(i,heapMiB));
+  return JSON.stringify(selected);
+}
+if(kernel&&initialLimits)applyCapacity(initialLimits);
 
 function requireKernel(){
   if(!kernel)throw Error('无法加载选区运算内核',{cause:loadError});

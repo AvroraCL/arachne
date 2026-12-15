@@ -28,7 +28,7 @@ export function surfaceGeometry(mesh,op){
   }
   const result=spawnSync(paintToolsExecutable(),['model-surface'],{
     input:JSON.stringify({points,faces,crease,marked,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
-    encoding:'utf8',windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.min(480*1024*1024,capacity.faces*400)
+    encoding:'utf8',windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.max(1024**2,Math.min(480*1024*1024,capacity.faces*400))
   });
   if(result.error||result.status!==0)throw Error(result.stderr?.trim().slice(-180)||'网格求值失败，请降低精度');
   const out=JSON.parse(result.stdout),positions=out.points.map(p=>new Vector3(...p));

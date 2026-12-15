@@ -1,6 +1,7 @@
 // Run with node tests/studio-preferences-integration.mjs. Work exclusively on a fresh store.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
+import {primitiveGlb} from '../primitive-model.mjs';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -50,6 +51,43 @@ try{
   };
   await open();await dialog.waitFor();
   assert.equal(await dialog.getByRole('tab').count(),14);
+  const limits=(...args)=>JSON.parse(execFileSync(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
+    ['limits','--json','--data-dir',data,...args],{encoding:'utf8',stdio:'pipe'}));
+  await tab('preview');
+  await dialog.locator('.capacity-panel summary').click();
+  await field('limitTriangles').fill('19000000');
+  await field('limitMaterialLayers').fill('1800');
+  await page.locator('#save-settings').click();
+  await page.locator('#capacity-accept').waitFor();
+  assert.equal(limits().triangles.automatic,true);
+  await page.locator('#capacity-accept').check();
+  await field('limitModelMiB').fill('1536');
+  assert.equal(await page.locator('#capacity-accept').isChecked(),false);
+  await dialog.locator('.capacity-panel summary').evaluate(el=>el.scrollIntoView());
+  await snap('capacity');
+  await page.locator('#capacity-accept').check();
+  await save();
+  assert.equal(limits().triangles.effective,19000000);
+  assert.equal(limits().materialLayers.effective,1800);
+  assert.equal(await page.evaluate(async()=>(await import('/uv-selection-geometry.mjs')).modelUploadLimit()),1536*1024**2);
+  assert.throws(()=>limits('--set','triangles=20000000'),/accept-risk/);
+  assert.equal(limits('--set','triangles=10').triangles.effective,10);
+  const cube=await primitiveGlb('cube');
+  const load=()=>fetch(base+'/api/projects/model-import',{method:'POST',headers:{Origin:base,'Content-Type':'model/gltf-binary'},body:cube});
+  const rejected=await load();
+  assert.equal(rejected.ok,false);
+  assert.match(await rejected.text(),/三角面/);
+  assert.equal(limits('--set','triangles=20000000','--accept-risk').triangles.effective,20000000);
+  const allowed=await load();
+  assert.ok(allowed.ok,await allowed.text());
+  await page.reload();await open();await tab('preview');
+  assert.equal(await field('limitTriangles').inputValue(),'20000000');
+  await dialog.locator('.capacity-panel summary').click();
+  await dialog.locator('.capacity-head button').click();
+  await save();
+  assert.equal(limits().triangles.automatic,true);
+  console.log('PASS shared capacity, risk confirmation, CLI overrides, native import and reset');
+  await open();
   for(const t of await dialog.getByRole('tab').all())await t.click();
   const q=page.locator('#settings-search');
   for(const term of ['压感','镜像','缓存','更新方式','渲染设备','改名']){

@@ -7,8 +7,14 @@ import {createModelFileBrowser} from './model-file-browser.mjs';
 
 const MiB=1024*1024;
 
+function modelSizeError(label,bytes){
+  const size=Math.ceil(bytes/MiB);
+  return Error(label+' 需要 '+size+' MiB，当前上限 '+capacity.modelBytes/MiB+' MiB。'+
+    (size>2047?'请拆分模型':'可在设置 → 系统与性能 → 工程容量上限中调整'));
+}
+
 async function checkGlb(file){
-  if(file.size>capacity.modelBytes)throw Error('GLB 超出本机导入预算 '+capacity.modelBytes/MiB+' MiB');
+  if(file.size>capacity.modelBytes)throw modelSizeError('GLB',file.size);
   if(file.size<20)throw Error('请选择有效的 GLB 2.0 模型');
   const header=new DataView(await file.slice(0,20).arrayBuffer()),jsonEnd=20+header.getUint32(12,true);
   if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2||header.getUint32(8,true)!==file.size||
@@ -57,7 +63,7 @@ async function checkModel(files,selectedFormat){
   if(new Set(attachments.map(item=>fileNameKey(item.name))).size!==attachments.length)
     throw Error('配套文件不能重名');
   const size=files.reduce((bytes,item)=>bytes+item.size,0);
-  if(size>capacity.modelBytes)throw Error(label+' 和配套文件合计不能超过 '+capacity.modelBytes/MiB+' MiB');
+  if(size>capacity.modelBytes)throw modelSizeError(label+' 和配套文件',size);
   if(format==='obj')return {file,format,entries:await inspectObj(file),attachments,size};
   const entries=inspectGltf(new Uint8Array(await file.arrayBuffer()),attachments.map(item=>item.name));
   return {file,format,entries,attachments,size};

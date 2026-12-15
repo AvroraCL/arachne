@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {capacity,capacityFor,modelUploadLimit} from '../public/uv-selection-geometry.mjs';
+import {capacity,capacityFor,modelUploadLimit,applyCapacity,recommendedCapacity} from '../public/uv-selection-geometry.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
 import {primitiveGlb} from '../primitive-model.mjs';
 import {rows} from '../mesh-glb.mjs';
@@ -82,4 +82,19 @@ test('渲染有进展时可持续超过 30 分钟，重复计数不续期',t=>{
   t.mock.timers.tick(10*minute);
   assert.equal(expired,true);
   guard.stop();
+});
+
+test('逐项覆盖与自动推荐独立，超出解析范围不能绕过检查',()=>{
+  try {
+    applyCapacity({limitTriangles:32000000,limitModelMiB:1600,limitFaces:3100000,limitSteps:9999,limitKeys:250000});
+    assert.equal(capacity.steps,9999);
+    assert.equal(capacity.keys,250000);
+    assert.equal(capacity.faces,3100000);
+    assert.equal(capacity.triangles,32000000);
+    assert.equal(capacity.lights,recommendedCapacity.lights);
+    assert.equal(capacityFor(4096).triangles,1000000);
+    assert.equal(modelUploadLimit(),1600*1024**2);
+    applyCapacity({limitModelMiB:2147483647,limitTriangles:-1,limitSteps:2.5});
+    assert.deepEqual(capacity,recommendedCapacity);
+  } finally { applyCapacity(); }
 });

@@ -1,3 +1,4 @@
+import {capacity,recommendedCapacity} from './public/uv-selection-geometry.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -12,9 +13,16 @@ const WORKER_TIMEOUT=120000;
 let worker=null,nextId=1,queue=Promise.resolve();
 
 function startMeshWorker(){
+  // Jobs are serial. Recycle only between jobs so a settings change never kills a running edit.
+  const policy=process.env.ARACHNE_CAPACITY;
+  if(worker?.policy!==policy)worker?.stop();
   if(worker)return worker;
-  const child=spawn(process.execPath,[WORKER_SCRIPT,'--persistent'],{
-    env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
+  // Match the Rust budget (250k faces per GiB of heap). This sets a ceiling,
+  // it does not reserve that memory. The workbench itself retains its normal heap.
+  const raised=capacity.faces>recommendedCapacity.faces;
+  const args=raised?['--max-old-space-size='+Math.ceil(capacity.faces*1024/250000)]:[];
+  const child=spawn(process.execPath,[...args,WORKER_SCRIPT,'--persistent'],{
+    env:{...process.env,ELECTRON_RUN_AS_NODE:'1',ARACHNE_RAISED_MESH:raised?'1':'0'},
     stdio:['pipe','pipe','pipe'],
     windowsHide:true
   });
@@ -50,7 +58,7 @@ function startMeshWorker(){
   child.on('error',error=>failAll(error.message));
   child.on('exit',()=>failAll());
   worker={
-    child,
+    child,policy,
     run(job){
       return new Promise((resolve,reject)=>{
         const id=nextId++;
@@ -58,7 +66,7 @@ function startMeshWorker(){
           if(current?.id!==id)return;
           child.kill();
           failAll('网格求值失败或超时');
-        },WORKER_TIMEOUT);
+        },Math.max(WORKER_TIMEOUT,Math.ceil(capacity.faces/4)));
         current={id,resolve,reject,timer};
         setActiveRef(true);
         try{child.stdin.write(JSON.stringify({id,...job})+'\n');}

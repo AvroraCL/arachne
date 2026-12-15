@@ -44,10 +44,7 @@ export function poseBasis(bone,pose){
 }
 
 function rigGuide(){
-  const positions=new T.BufferAttribute(new Float32Array(2048*12*6),3);
-  const colors=new T.BufferAttribute(new Float32Array(positions.array.length),3);
-  const geo=new T.BufferGeometry().setAttribute('position',positions).setAttribute('color',colors);
-  const lines=new T.LineSegments(geo,new T.LineBasicMaterial({vertexColors:true,depthTest:false,depthWrite:false,transparent:true}));
+  const lines=new T.LineSegments(new T.BufferGeometry(),new T.LineBasicMaterial({vertexColors:true,depthTest:false,depthWrite:false,transparent:true}));
   lines.frustumCulled=false;lines.renderOrder=998;
   const segments=[];
   const dots=new T.Points(new T.BufferGeometry(),new T.PointsMaterial({color:0xffbd62,size:10,sizeAttenuation:false,depthTest:false,depthWrite:false}));
@@ -56,9 +53,20 @@ function rigGuide(){
   function draw({clip,current,pose,joints,editRest}){
     dots.visible=false;
     segments.length=0;
+    // Grow the guide on demand. A higher project limit should not make a small rig heavier.
+    const bones=clip.bones??[];
+    const required=Math.max(1,bones.length)*24;
+    if((lines.geometry.attributes.position?.count??0)<required){
+      lines.geometry.dispose();
+      lines.geometry=new T.BufferGeometry();
+      const count=T.MathUtils.ceilPowerOfTwo(required);
+      for(const name of ['position','color'])
+        lines.geometry.setAttribute(name,new T.BufferAttribute(new Float32Array(count*3),3));
+    }
+    const geo=lines.geometry,{position:positions,color:colors}=geo.attributes;
     const matrices=new Map(pose.filter(p=>p.matrix).map(p=>[p.target,new T.Matrix4().set(...p.matrix.flat(),0,0,0,1)]));
     let index=0;
-    for(const b of clip.bones||[]){
+    for(const b of bones){
       if(hiddenBone(clip,b))continue;
       const matrix=editRest?new T.Matrix4():matrices.get(b.id);
       if(!matrix)continue;

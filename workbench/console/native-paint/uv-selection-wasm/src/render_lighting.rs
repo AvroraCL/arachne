@@ -79,10 +79,10 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
         "spotBlend",
     ];
     let Value::Array(values) = value else {
-        return Err("灯光列表无效或超过 64 盏");
+        return Err("灯光列表无效或超过 256 盏");
     };
     if values.len() > LIMIT {
-        return Err("灯光列表无效或超过 64 盏");
+        return Err("灯光列表无效或超过 256 盏");
     }
     let mut ids = HashSet::new();
     values

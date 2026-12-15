@@ -1,3 +1,4 @@
+import {applyCapacity} from './public/uv-selection-geometry.mjs';
 import {checkProjectGrowth} from './public/project-capacity.mjs';
 import {readMachinePolicy,retainedSteps,checkpointWithCopy} from './studio-storage.mjs';
 import {dataDirectory} from './release-paths.mjs';
@@ -15,6 +16,10 @@ export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
 const projects=path.join(DATA,'projects');
 fs.mkdirSync(projects,{recursive:true});
+export function syncCapacity(){
+  process.env.ARACHNE_CAPACITY=applyCapacity(readMachinePolicy(DATA));
+}
+syncCapacity();
 export {replaceJsonFile as atomic} from './project-transaction.mjs';
 const projectIdPattern=/^[\w-]{1,100}$/;
 export function projectDir(id){

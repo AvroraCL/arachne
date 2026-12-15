@@ -183,7 +183,7 @@ impl Obj {
                     let points: Vec<_> = corners.iter().map(|corner| model.points[corner.vertex]).collect();
                     let (triangles, normal) = triangulate(&points)?;
                     count += triangles.len();
-                    if count > limit { return Err(format!("OBJ 超出本机 {limit} 个三角面的预算").into()); }
+                    if count > limit { return Err(format!("OBJ 超出本机 {limit} 个三角面的预算，请在设置 → 系统与性能 → 工程容量上限中调整").into()); }
                     model.objects.last_mut().unwrap().faces.push(Face { corners, triangles, normal, material, smoothing });
                 }
                 _ => {}
@@ -216,7 +216,7 @@ impl GlbBuilder {
         let mut view = json!({"buffer":0, "byteOffset":self.binary.len(), "byteLength":bytes.len()});
         if let Some(target) = target { view["target"] = json!(target); }
         let length = self.binary.len().checked_add(bytes.len().next_multiple_of(4))
-            .filter(|n| *n <= MAX_MODEL_BYTES).ok_or("转换后的模型超过 1 GiB")?;
+            .filter(|n| *n <= MAX_MODEL_BYTES).ok_or("转换后的模型超过 2047 MiB")?;
         self.binary.extend_from_slice(bytes);
         self.binary.resize(length, 0);
         self.views.push(view);
@@ -275,7 +275,7 @@ impl GlbBuilder {
         }
         let metadata = serde_json::to_vec(&scene)?;
         if metadata.len().next_multiple_of(4) + self.binary.len() + 28 > MAX_MODEL_BYTES {
-            return Err("转换后的模型超过 1 GiB".into());
+            return Err("转换后的模型超过 2047 MiB".into());
         }
         write_glb(path, &metadata, &self.binary)?;
         Ok(())

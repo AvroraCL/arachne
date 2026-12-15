@@ -19,10 +19,12 @@ test('Rust preference catalog accepts legacy overrides and rejects malformed set
   assert.equal(normalizePreferences({studio}).studio.agentAccess,'read');
 });
 test('portable preferences preserve local paths and authorizations',()=>{
-  const studio={projects:'/Users/me',imageEditor:'/Applications/Editor.app',follow:true,agentAccess:'off',locale:'en'};
+  const studio={limitModelMiB:1800,projects:'/Users/me',imageEditor:'/Applications/Editor.app',follow:true,agentAccess:'off',locale:'en'};
   const settings=normalizeSettingsBundle({version:2,preferences:{studio}});
   const portable=portableSettings(settings);
   assert.equal(portable.preferences.studio.projects,'');
+  assert.equal(portable.preferences.studio.limitModelMiB,0);
+  assert.equal(portableSettings(settings,{limitModelMiB:300}).preferences.studio.limitModelMiB,300);
   assert.equal(portable.preferences.studio.imageEditor,'');
   assert.equal(portable.preferences.studio.follow,false);
   assert.equal(settings.preferences.studio.projects,studio.projects);

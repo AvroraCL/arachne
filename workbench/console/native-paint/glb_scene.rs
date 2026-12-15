@@ -266,7 +266,7 @@ impl ScenePlan {
                     }
                     plan.triangle_count += count as usize / 3;
                     if plan.triangle_count > limit {
-                        return Err("GLB 场景三角面超出内存预算，请分批导入或简化网格");
+                        return Err("GLB 场景三角面超过当前上限。可在设置 → 系统与性能 → 工程容量上限中调整，或分批导入");
                     }
                     let material = match primitive.material {
                         Some(Some(key)) if key < material_count + usize::from(fallback != ABSENT) => key as isize,

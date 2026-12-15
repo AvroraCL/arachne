@@ -1,5 +1,5 @@
 import {getHeapStatistics} from 'node:v8';
-import {capacity} from './public/uv-selection-geometry.mjs';
+import {capacity,recommendedCapacity} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
 
 export function unpack(bytes){
@@ -127,13 +127,15 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
     throw Error('请选择具有单组 UV 的静态三角网格；动画蒙皮和附加顶点属性暂不支持');
   const count=doc.accessors[part.indices??part.attributes.POSITION]?.count;
   if(count>capacity.faces*3&&!part.extras?.arachneFaceGroups)
-    throw Error('此分段有 '+count/3+' 个三角面，超过本机编辑预算 '+capacity.faces+'，请先拆分网格');
+    throw Error('此分段有 '+count/3+' 个三角面，超过本机编辑预算 '+capacity.faces+'。请在设置 → 系统与性能中调整，或拆分网格');
   // Bound temporary JS vectors/maps before expanding any accessor.
   const estimated=count*112+doc.accessors[part.attributes.POSITION]?.count*640;
   if(estimated>128*1024**2){
     const {heap_size_limit,used_heap_size}=getHeapStatistics();
-    const free=Math.min(heap_size_limit-used_heap_size,process.availableMemory?.()||Infinity);
-    if(estimated>free*.7)throw Error('当前内存不足以展开网格，请关闭其他工程或拆分模型');
+    const free=heap_size_limit-used_heap_size;
+    if(estimated>=free)throw Error('网格展开所需内存超过当前编辑进程的可用堆空间，请拆分模型');
+    if(process.env.ARACHNE_RAISED_MESH!=='1'&&capacity.faces<=recommendedCapacity.faces&&estimated>Math.min(free,process.availableMemory?.()||Infinity)*.7)
+      throw Error('网格展开预计超过可用内存的 70%，可在设置中提高单网格编辑面数或拆分模型');
   }
   const a=part.attributes,pos=rows(file,a.POSITION,'VEC3'),uv=rows(file,a.TEXCOORD_0,'VEC2'),
     normals=a.NORMAL==null?null:rows(file,a.NORMAL,'VEC3');

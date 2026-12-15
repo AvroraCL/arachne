@@ -486,7 +486,7 @@ impl<'a> Tree<'a> {
     fn check_duplicate(&self, batch: &Batch) -> Result<(), Error> {
         self.require_unlocked(&batch.roots)?;
         if self.layers.len() + batch.affected.len() > LAYER_LIMIT {
-            return Err("复制后将超过 512 个图层".into());
+            return Err("复制后将超过 2048 个图层".into());
         }
         Ok(())
     }

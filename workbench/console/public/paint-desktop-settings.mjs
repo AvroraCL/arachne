@@ -1,6 +1,8 @@
+import {applyCapacity} from './uv-selection-geometry.mjs';
+import {capacityFields} from './studio-runtime.mjs';
 import {loadPreferences,normalizeSettingsBundle,preferenceDefaults,preferenceKey,saveSettingsBundle} from './paint-preferences.mjs';
 
-const machineKeys=['diskMiB','ramMiB','cache','temp','copies','historyMiB','threads','cliOutput'];
+const machineKeys=['diskMiB','ramMiB','cache','temp','copies','historyMiB','threads','cliOutput',...capacityFields.map(f=>f.id)];
 function mergePolicy(local,shared){
   const studio={...preferenceDefaults.studio,...local.studio};
   for(const key of machineKeys)studio[key]=shared.studio?.[key]??preferenceDefaults.studio[key];
@@ -28,7 +30,12 @@ export async function connectPaintSettings(window,storage){
     const fetched=await request();
     if(!profile||fetched.revision>=profile.revision)profile=fetched;
     const saved=profile.settings?.preferences;
-    if(!saved)return bundle(local);
+    applyCapacity(saved?.studio);
+    if(!saved){
+      const clean=structuredClone(local);
+      for(const {id} of capacityFields)clean.studio[id]=0;
+      return bundle(clean);
+    }
     const prefs=desktop?{...saved}:mergePolicy(local,saved);
     prefs.autoSave=saved.autoSave??local.autoSave;
     return bundle(prefs);
@@ -52,10 +59,13 @@ export async function connectPaintSettings(window,storage){
       }
       throw error;
     }
+    applyCapacity(profile.settings?.preferences?.studio);
     if(desktop)try{saveSettingsBundle(storage,next);}catch{}
     return next;
   }
-  const local=loadPreferences(storage);
+  const local=structuredClone(loadPreferences(storage));
+  // Browser-local leftovers must never authorize a higher limit on another machine.
+  for(const {id} of capacityFields)local.studio[id]=0;
   let initial=bundle(local),legacyTools=null;
   try{
     initial=await refresh(local);
