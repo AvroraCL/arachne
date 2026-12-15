@@ -1,10 +1,11 @@
 {
-  "schema": 1,
+  "schema": 2,
   "platform": "win32-x64",
-  "version": "3.2.1",
-  "url": "https://download.blender.org/release/Blender3.2/blender-3.2.1-windows-x64.zip",
-  "bytes": 260871858,
-  "sha256": "7ac0c02671677a1e4027ff38f99f2dbd78a9ec8b59558333f986033ff35472b8",
-  "directory": "blender-3.2.1-windows-x64",
-  "entry": "blender.exe"
+  "version": "5.2.6",
+  "url": "https://download.blender.org/release/Blender5.2/blender-5.2.6-windows-x64.zip",
+  "bytes": 405737032,
+  "sha256": "005457c5228eb777adadc3587a8d8eef864cac730b92001f6cffd1918c1f033e",
+  "directory": "blender-5.2.6-windows-x64",
+  "entry": "blender.exe",
+  "extensions_sha256": "052a1f7d31a185854283cc1c55673644d983119311d40a4d47f18ce85d855ca7"
 }
