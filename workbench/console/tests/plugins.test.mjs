@@ -39,6 +39,25 @@ test('a missing bundled plugin does not stop the host or free its trusted ID for
   assert.equal(catalog.get('demo.ink'),undefined);
   assert.throws(()=>catalog.install(archive()),{status:409});
 });
+test('switching distribution profiles cannot discard an existing ZIP or shadow a trusted command',async()=>{
+  await using run=await createTestRun('optional-names-');
+  const ordinary=()=>registry(run.path,bundledPlugins([]));
+  const trusted=()=>registry(run.path,{entries:[{meta:spec,hash:'a'.repeat(64)}],unavailable:new Set()});
+  const a=ordinary();
+  const before=a.install(Buffer.from(archive()));
+  const other=a.install(Buffer.from(archive({id:'demo.ink.export'})));
+  const b=trusted();
+  assert.equal(b.get('demo.ink.export'),undefined);
+  assert.equal(b.get('demo.ink').builtin,true);
+  b.change('demo.ink','enable','a'.repeat(64));
+  b.change('demo.ink','disable','a'.repeat(64));
+  assert.equal(trusted().get('demo.ink').enabled,false);
+  const c=ordinary();
+  assert.equal(c.get('demo.ink').hash,before.hash);
+  assert.equal(c.get('demo.ink.export').hash,other.hash);
+  assert.throws(()=>c.install(archive({id:'demo.ink.another'})),{status:409});
+});
+
 async function serve(data,withCamo=false){
   const probe=net.createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');

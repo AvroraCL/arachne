@@ -77,7 +77,7 @@ def camo_check(project: str, packages: list[str], normal: Normal = "flip-green",
 
 @server.tool(annotations=create)
 def camo_import(project: str, up: Literal["y", "z"] = "y") -> dict[str, Any]:
-    """导入 Painter.fbx（本机 Blender 临时转换）或 OBJ 和 MTL，创建独立纹理工程。up 仅用于 OBJ。"""
+    """直接导入二进制 Painter.fbx 或 OBJ 和 MTL，创建独立纹理工程。up 仅用于 OBJ。"""
     return b.import_model(project, up)
 
 
@@ -102,7 +102,6 @@ def camo_export(
                      legacy_scale=legacy_scale)
 
 
-@server.tool(annotations=create)
 def camo_render(
     project: str, packages: list[str], check_id: str, normal: Normal = "flip-green",
     legacy_scale: int | None = None,
@@ -115,5 +114,14 @@ def camo_render(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--settings", type=Path, default=SETTINGS)
-    b = Bridge(parser.parse_args().settings)
+    parser.add_argument("--enable-render", action="store_true",
+                        help="Expose the optional external Blender renderer.")
+    args = parser.parse_args()
+    b = Bridge(args.settings)
+    if args.enable_render:
+        try:
+            b.tool(b.blender, "blender")
+        except ValueError as error:
+            parser.error(str(error))
+        server.tool(annotations=create)(camo_render)
     server.run(transport="stdio")

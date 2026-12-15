@@ -30,7 +30,7 @@ fn pipe_bytes(mut cmd: Command, input: &Value) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn piped(cmd: Command, input: &Value) -> Result<Value> {
+pub(super) fn piped(cmd: Command, input: &Value) -> Result<Value> {
     Ok(serde_json::from_slice(&pipe_bytes(cmd, input)?)?)
 }
 
@@ -49,6 +49,10 @@ fn tools_directory() -> Result<PathBuf> {
 }
 
 fn offline_command(data: &Path) -> Result<Command> {
+    console_command(data, "cli-project-offline.mjs")
+}
+
+pub(super) fn console_command(data: &Path, script: &'static str) -> Result<Command> {
     let ws = workspace()?;
     let resources = ws.parent().ok_or("找不到工作台目录")?;
     let bundled = if cfg!(windows) {
@@ -76,10 +80,19 @@ fn offline_command(data: &Path) -> Result<Command> {
         // Node's entry-point resolver can reject Windows verbatim paths.
         cmd.env("ELECTRON_RUN_AS_NODE", "1")
             .current_dir(ws.join("workbench/console"))
-            .arg("cli-project-offline.mjs");
+            .arg(script);
     } else {
-        cmd.arg(ws.join("workbench/console/cli-project-offline.mjs"));
+        cmd.arg(ws.join("workbench/console").join(script));
     }
+    // canonicalize() adds the Windows verbatim prefix. Pass a normal drive
+    // path to Node and child runtimes that deliberately reject device names.
+    #[cfg(windows)]
+    let data = data
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .filter(|s| s.as_bytes().get(1) == Some(&b':'))
+        .map(Path::new)
+        .unwrap_or(data);
     cmd.env("ARACHNE_DATA_DIR", data)
         .env("ARACHNE_ALLOW_EXTERNAL_DATA", "1")
         .env(

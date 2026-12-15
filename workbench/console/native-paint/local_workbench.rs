@@ -40,7 +40,8 @@ impl Workbench {
         let url = format!("{}{route}", self.base);
         let mut response = if let Some(data) = data {
             let request = self.client.post(&url);
-            let request = if route.ends_with("/paint/export-glb") && data.get("confirmed") == Some(&Value::Bool(true)) {
+            let request = if route == "/api/plugins/agent" ||
+                (route.ends_with("/paint/export-glb") && data.get("confirmed") == Some(&Value::Bool(true))) {
                 request.header("Origin", self.base.as_str())
             } else { request };
             request

@@ -8,6 +8,12 @@ function resultFile(file){
 
 // No document, project paths or server handles cross into the Worker.
 export async function executeWorker(plugin,{context,signal:parent,readPng,verify,download,notice}){
+  if(plugin.api===2&&!context.command){
+    const {chooseParameters}=await import('./plugin-parameters.mjs');
+    const selection=await chooseParameters(plugin,parent);
+    if(!selection)return;
+    context={...context,...selection};
+  }
   const lifetime=new AbortController();
   const signal=AbortSignal.any([parent,lifetime.signal]);
   signal.throwIfAborted();
@@ -18,7 +24,7 @@ export async function executeWorker(plugin,{context,signal:parent,readPng,verify
   const timeout=setTimeout(()=>lifetime.abort(Error('插件运行超过 60 秒')),60000);
   signal.addEventListener('abort',stop,{once:true});
   try{
-    worker.onerror=e=>{e.preventDefault();task.reject(Error('无法运行插件 · '+plugin.name));};
+    worker.onerror=e=>{e.preventDefault();task.reject(Error('无法运行插件 '+plugin.name));};
     worker.onmessageerror=()=>task.reject(Error('插件消息无效'));
     worker.onmessage=async({data})=>{
       try{

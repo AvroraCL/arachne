@@ -88,7 +88,7 @@ try{
   await dialog.locator('[data-size]').selectOption('512');
   await dialog.locator('[data-check]').click();
   await dialog.locator('[data-publish]').waitFor();
-  assert.match(await status.textContent(),/8 张 PNG 已校验/);
+  assert.match(await status.textContent(),/已发送 8 张 PNG/);
   const result=page.waitForResponse(r=>r.url().endsWith('/api/plugins/camo/export'));
   await dialog.locator('[data-publish]').click();
   const receipt=await (await result).json();

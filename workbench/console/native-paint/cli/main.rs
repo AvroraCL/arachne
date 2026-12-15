@@ -11,6 +11,7 @@ mod layout;
 mod local_workbench;
 mod media_cli;
 mod project_history;
+mod plugin_cli;
 mod query;
 mod regions;
 mod registered_scene;
@@ -36,7 +37,12 @@ use std::{
     process::ExitCode,
 };
 
-const ROOT_HELP: &str = r##"Arachne · 离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
+const ROOT_HELP: &str = r##"Arachne 离线工作台（UV 左上原点，右、下为正，范围 0..1）
+  plugin list --json  查看本机插件、版本和权限。plugin describe ID --json 查看命令参数
+  plugin list --available --query 关键词  按名称或用途查找可安装的扩展。需要下载时请先向用户提问
+  plugin pack 目录 --output 扩展.zip  打包社区插件。plugin validate 扩展.zip  检查包结构
+  plugin plan 命令ID --input input.json  预检后用 plugin run --plan 计划ID --key 操作ID --wait
+  job status --key 操作ID  查询或恢复结果。job verify 任务ID  重新核对文件
   已有工作 ID 就从 view 开始。否则 project open scene.arcd --json 取 ID。
   view --project ID --regions regions.json --output axes.png  只读方向图，红向右、绿向下
   layout --project ID --regions regions.json --brief  量可印面毫米尺寸。无区域文件可先用 --islands --json
@@ -99,6 +105,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 插件管理、能力描述、规划和执行。默认返回 JSON
+    #[command(subcommand, visible_alias = "plugins")]
+    Plugin(plugin_cli::Plugin),
+    /// 插件任务进度、取消、验收或显式提交
+    #[command(subcommand)]
+    Job(plugin_cli::Job),
     /// 从试绘到验收的离线操作指南
     Guide,
     /// 读取、采样或替换工程动画（需启动工作台）
@@ -433,6 +445,8 @@ fn run(cli: Cli) -> Result<Value, Error> {
     let project = cli.project.as_deref();
     let mut filter = None;
     let request = match cli.command {
+        Command::Plugin(p) => return plugin_cli::plugin(project, configured, p).map_err(scene_error),
+        Command::Job(j) => return plugin_cli::job(project, configured, j).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
         Command::View(c) => return coatings::view(project, configured, c).map_err(scene_error),
@@ -885,35 +899,52 @@ fn main() -> ExitCode {
     }
     let args: Vec<_> = env::args_os().collect();
     let json_output = args.iter().any(|arg| arg == "--json" || arg == "--brief");
+    let plugin_args = args.iter().any(|arg| arg == "plugin" || arg == "plugins" || arg == "job");
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
-        Err(error) if !json_output || !error.use_stderr() => error.exit(),
+        Err(error) if !(json_output || plugin_args) || !error.use_stderr() => error.exit(),
         Err(error) => {
-            eprintln!("{}", json!({"code":"usage","message":error.to_string()}));
+            let issue = json!({"code":"usage","message":error.to_string()});
+            if plugin_args {
+                eprintln!("{}", json!({"protocol":"arachne.plugins/2","passed":false,"error":issue}));
+            } else {
+                eprintln!("{}", issue);
+            }
             return ExitCode::from(2);
         }
     };
+    let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_));
     let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     let preference = output_preference(&cli);
-    let short = cli.brief || preference.as_deref() == Some("brief");
-    let json_output = json_output || short || preference.as_deref() == Some("json");
+    let short = !plugin_command && (cli.brief || preference.as_deref() == Some("brief"));
+    let json_output = json_output || plugin_command || short || preference.as_deref() == Some("json");
+    let news_root = if json_output && !plugin_command {
+        plugin_cli::notice_root(cli.project.as_deref(),cli.data_dir.clone())
+    } else { None };
     match run(cli) {
         Ok(value) => {
-            let value = if short {
+            let mut value = if short {
                 brief(value, projected)
             } else {
                 value
             };
+            if let Some(dir)=news_root {
+                plugin_cli::attach_notice(&dir,&mut value);
+            }
             output(&value, json_output || projected || checking);
-            if checking && value["passed"] == false {
+            if plugin_command && value["passed"] == false {
+                plugin_cli::exit_status(&value)
+            } else if checking && value["passed"] == false {
                 ExitCode::from(6)
             } else {
                 ExitCode::SUCCESS
             }
         }
         Err(err) => {
-            if json_output {
+            if plugin_command {
+                eprintln!("{}", json!({"protocol":"arachne.plugins/2","passed":false,"error":err}));
+            } else if json_output {
                 eprintln!("{}", json!(err))
             } else {
                 eprintln!("{}", err.message);

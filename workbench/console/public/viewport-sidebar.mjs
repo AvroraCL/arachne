@@ -7,6 +7,7 @@ import {sameDeliveryCamera} from './paint-delivery-options.mjs';
 import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
+import {mountViewportPlugins} from './plugin-viewport.mjs';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
@@ -196,7 +197,7 @@ function createCard(title,open=true){
   return {card,body};
 }
 
-export function createViewportSidebar({stage,project,viewport,state={},onChange,signal,actions}){
+export function createViewportSidebar({stage,areaId,project,bridge,viewport,state={},onChange,signal,actions}){
   let open=state.sidebarOpen===true;
   let width=Number.isFinite(state.sidebarWidth)?Math.max(190,Math.min(420,Math.round(state.sidebarWidth))):254;
   let activeTab=['item','tool','view'].includes(state.sidebarTab)?state.sidebarTab:'item';
@@ -214,13 +215,15 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   let busy=false;
 
   const root=el('div','vp-npanel');
+  root.id='viewport-sidebar-'+areaId;
   root.setAttribute('role','complementary');
   root.setAttribute('aria-label','3D 视口侧边栏');
 
   const pullBtn=el('button','vp-npanel-pull');
   pullBtn.type='button';
   pullBtn.innerHTML=PULL_CHEVRON_SVG;
-  pullBtn.title='拖出或点击展开侧边栏 · N';
+  pullBtn.title='拖出或点击展开侧边栏  N';
+  pullBtn.setAttribute('aria-controls',root.id);
   pullBtn.setAttribute('aria-label','展开侧边栏');
   pullBtn.setAttribute('aria-keyshortcuts','N');
 
@@ -228,12 +231,13 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   resizeHandle.setAttribute('role','separator');
   resizeHandle.setAttribute('aria-orientation','vertical');
   resizeHandle.setAttribute('aria-label','拖动调整侧边栏宽度，向右拖到底可收起');
-  resizeHandle.title='左右拖动调整宽度 · 向右拖到底收起侧边栏';
+  resizeHandle.title='左右拖动调整宽度，向右拖到底收起侧边栏';
 
   const panel=el('div','vp-npanel-surface');
   const tabsBar=el('div','vp-npanel-tabs');
   tabsBar.setAttribute('role','tablist');
   tabsBar.setAttribute('aria-label','侧边栏分类');
+  tabsBar.setAttribute('aria-orientation','vertical');
 
   const tabSpecs=[
     ['item','条目'],
@@ -260,6 +264,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     panel.append(pane);
   }
 
+  const unmountPlugins=mountViewportPlugins(tabsBar,{areaId,project,bridge,className:'vp-npanel-tab'});
   root.append(resizeHandle,panel,tabsBar);
   stage.append(pullBtn,root);
 
@@ -300,6 +305,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
   };
   pullBtn.addEventListener('pointerup',endPull,{signal});
   pullBtn.addEventListener('pointercancel',endPull,{signal});
+  pullBtn.addEventListener('click',()=>{if(!open)setOpen(true);},{signal});
   pullBtn.addEventListener('keydown',event=>{
     if(event.key==='Enter'||event.key===' '){event.preventDefault();setOpen(true,{focusCanvas:true});}
   },{signal});
@@ -613,6 +619,7 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     root.toggleAttribute('data-open',open);
     stage.toggleAttribute('data-sidebar-open',open);
     pullBtn.hidden=open;
+    pullBtn.setAttribute('aria-expanded',String(open));
     syncTabs();
     if(open)sync();
     if(focusCanvas)actions.focusCanvas?.();
@@ -737,6 +744,6 @@ export function createViewportSidebar({stage,project,viewport,state={},onChange,
     isOpen:()=>open,
     sync,
     getState:()=>({sidebarOpen:open,sidebarWidth:width,sidebarTab:activeTab,rotationOrder}),
-    dispose(){pullBtn.remove();root.remove();stage.removeAttribute('data-sidebar-open');}
+    dispose(){unmountPlugins();pullBtn.remove();root.remove();stage.removeAttribute('data-sidebar-open');}
   };
 }

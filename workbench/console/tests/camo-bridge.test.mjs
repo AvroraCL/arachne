@@ -50,7 +50,7 @@ test('Camo checks the input report and names shared tiles',async()=>{
   const doc=fixture();
   assert.deepEqual(plan(context(doc),input,['Swatch'],false).channels,['color']);
   delete doc.paint.textureLayout.Swatch.tiles[1].asset;
-  assert.deepEqual(plan(context(doc),input,['Swatch'],false).shared,['Swatch · 1002']);
+  assert.deepEqual(plan(context(doc),input,['Swatch'],false).shared,['Swatch 1002']);
   doc.paint.textureLayout.Swatch.tiles.push({number:1003});
   assert.throws(()=>plan(context(doc),input,['Swatch'],false),/报告之外/);
   await assert.rejects(readReport(new Blob(['{}'])),/准备报告/);

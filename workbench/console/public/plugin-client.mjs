@@ -1,6 +1,10 @@
 // One catalog for the whole page, shared by the manager and extension points.
 const subscribers=new Set();
 let catalog,bus,sequence=0;
+// CLI lifecycle changes originate outside BroadcastChannel.
+globalThis.addEventListener?.('arachne-plugin-catalog',()=>{
+  if(subscribers.size)refresh().catch(()=>{});
+});
 function publish(next){
   catalog=next;
   for(const update of subscribers)update(catalog);

@@ -1,11 +1,12 @@
 import {createEditorSidebar} from './editor-sidebar.mjs';
+import {mountViewportPlugins} from './plugin-viewport.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {axisField} from './workspace-range.mjs';
 
 const element=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 
-export function createModelViewportSidebar({stage,areaId,state,read,readItem,beginField,setLock,setTool,setOperation,navigate,readView,changeView,moveCursor,readCollections,setCollectionVisible,onChange,error}){
+export function createModelViewportSidebar({stage,areaId,project,bridge,state,read,readItem,beginField,setLock,setTool,setOperation,navigate,readView,changeView,moveCursor,readCollections,setCollectionVisible,onChange,error}){
   let open=state.sidebarOpen===true;
   const settings={tab:state.sidebarTab,compact:state.sidebarCompact,width:state.sidebarWidth};
   const orders=['XYZ','XZY','YXZ','YZX','ZXY','ZYX'];
@@ -14,6 +15,7 @@ export function createModelViewportSidebar({stage,areaId,state,read,readItem,beg
   const sidebar=createEditorSidebar({stage,id:'model-sidebar-'+areaId,label:'建模侧栏',tabLabel:'侧栏分类',
     entries:[['item','项目'],['tool','工具'],['view','视图']],settings,toggle,refresh,onChange});
   const {pages}=sidebar;
+  const unmountPlugins=mountViewportPlugins(sidebar.tabs,{areaId,project,bridge});
   function group(key,title){
     const box=element('details'),heading=element('summary',title);box.open=true;box.append(heading);
     pages.get(key).body.append(box);return box;
@@ -208,5 +210,5 @@ export function createModelViewportSidebar({stage,areaId,state,read,readItem,beg
     }
   }
   refresh();
-  return {refresh,toggle,dispose(){finish(true);sidebar.dispose();},refreshView(){if(open&&!settings.compact&&settings.tab==='view')refresh();},getState:()=>({sidebarOpen:open,sidebarCompact:settings.compact,sidebarTab:settings.tab,sidebarWidth:settings.width,sidebarEulerOrder:order,sidebarTransformOpen:item.open})};
+  return {refresh,toggle,dispose(){unmountPlugins();finish(true);sidebar.dispose();},refreshView(){if(open&&!settings.compact&&settings.tab==='view')refresh();},getState:()=>({sidebarOpen:open,sidebarCompact:settings.compact,sidebarTab:settings.tab,sidebarWidth:settings.width,sidebarEulerOrder:order,sidebarTransformOpen:item.open})};
 }

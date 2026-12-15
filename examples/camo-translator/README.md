@@ -6,7 +6,7 @@
 
 - **本地直连** 可在面板选项目，校验贴图，再生成 DDS 和 BLK。Python 与 Camo 可执行文件都由本机配置指定。
 - **文件交接** 可在普通工作台手选准备报告，下载 ZIP。下载本身无需 Python。也可将多个槽分批打包，在命令行或 MCP 一起发布。
-- **MCP** 通过 stdio 提供 11 个工具，可从准备报告到模型导入，再到涂装或 Blender 模型导出。
+- **MCP** 默认通过 stdio 提供 10 个工具，可读取准备报告、导入模型、校验和导出涂装。外部渲染工具需另行启用。
 
 ## 先看示例
 
@@ -27,7 +27,7 @@ $check = & $py bridge.py --settings demo/demo.json check Swatches swatches.zip |
 
 普通启动 Arachne 不加载 Camo，没有额外的偏好开关或本地服务。需要 Camo 时使用以下启动器。它只在本次进程启动时通过 Node 的预加载入口注册受信任模块。停用插件会同时关闭面板入口和本机路由。新机器需准备 Node.js 24 或更高版本、Rust 及原生构建工具。在仓库根目录执行 `npm run setup:win` 安装工作台依赖并构建组件，确认工作台能启动。以下命令在 `examples/camo-translator` 内运行，`$py` 沿用上节的虚拟环境。
 
-1. 从 `settings.example.json` 创建本机专用的 `settings.json`。`workspace` 指向 Camo 工作区，`cli` 指向 v0.6 的 `camo-translator-cli.exe`。若首次试用，可将 `workspace` 指向上节 `demo` 的绝对路径。`arachne_data` 与 `arachne_cli` 用于查询相同的工程列表，`arachne_port` 默认 8766。`game_root` 和 `blender` 分别供读取游戏资源和生成渲染模型使用。导入 Painter.fbx 也需要本机 Blender。仅当从原生 Cinema 4D 场景准备项目时才需配置 c4dpy 的绝对路径。未使用的可选字段可删去。
+1. 从 `settings.example.json` 创建本机专用的 `settings.json`。`workspace` 指向 Camo 工作区，`cli` 指向 v0.6 的 `camo-translator-cli.exe`。若首次试用，可将 `workspace` 指向上节 `demo` 的绝对路径。`arachne_data` 与 `arachne_cli` 用于查询相同的工程列表，`arachne_port` 默认 8766。导入 Painter.fbx 和生成涂装无需 Blender。只有读取游戏资源、从 Cinema 4D 原生场景准备项目、创建外部渲染模型时，才分别需要 `game_root`、`c4dpy`、`blender`。未使用的可选字段可删去。
 2. 第一扇 PowerShell 窗口运行以下命令。服务只监听本机。`--open` 用默认浏览器打开工作台。按 Ctrl+C 关闭服务。
 
 ```powershell
@@ -47,7 +47,8 @@ $check = & $py bridge.py --settings demo/demo.json check Swatches swatches.zip |
 
 ## 已有 FBX 和旧工程
 
-- 将整个工程放到工作区 projects 下，保留 project.json、prepare-report.json 和 Painter.fbx。两种模型并存时优先使用 FBX。导入时，插件在临时目录调用本机 Blender 生成保留材质名和 UV 的 GLB，交给工作台后清理临时目录。旧 JPG 引用不参与绘制。OBJ 沿用原 MTL 导入路径，up 只对 OBJ 生效。
+- 将整个工程放到工作区 projects 下，保留 project.json、prepare-report.json 和 Painter.fbx。两种模型并存时优先使用 FBX。[内置读取器](fbx_to_glb.py) 用 Python 标准库将静态网格、材质名、法线和 UDIM 转成 GLB。它不读取外部图像、不启动转换程序，导入后清理临时目录。OBJ 沿用原 MTL 导入路径，up 只对 OBJ 生效。
+- 读取器适用于 Camo 的二进制 FBX 7.4 至 7.x，支持三角形和四边形。输入 FBX 与生成的 GLB 均不得超过 128 MiB。缺少 UV、包含蒙皮变形、非标准旋转或缩放枢轴等情况会报错。导入前请先将变换烘焙到静态模型。
 - 生成渲染模型时直接把源 Painter.fbx 传给正式 Camo CLI，不使用临时 GLB。导入模型和导出贴图是两个独立步骤，导入不会自动绑定 Painter PNG 文件夹。
 - 旧报告没有缩放时，在面板明确选择原档位。命令行在 check 和 export、png 或 render 两次都加 --legacy-scale 100，MCP 对应 legacy_scale=100。100 仅为示例。该值参与校验，不会改写原报告，已记载缩放的报告不接受覆盖。
 - 直连面板可选独立 Camo 尺寸、关闭色彩补偿、完整补偿 v2 或 A3 + 暗部补偿，也可勾选去除载具贴纸。色彩补偿与去贴纸默认关闭。去贴纸需要所选材质支持对应遮罩。修改选项后重新校验，导出结果以 receipt.json 为准。DirectX 原图请选 DirectX，避免额外翻转法线。
@@ -89,7 +90,7 @@ $check
 | camo_prepare、camo_inspect | 从已整理的 OBJ 或 C4D 场景新建项目或查看槽位、复用及 UV2 检查摘要 |
 | camo_import | 从 Painter.fbx 或配套 OBJ 和 MTL 新建绘制工程，返回工程链接 |
 | camo_check、camo_export | 先校验，再传入同一组参数和 check_id 导出。png_only=true 可跳过 Camo CLI |
-| camo_render | 复用校验结果，调用本机 Blender 后台模式生成两种渲染模型 |
+| camo_render（可选） | 仅在 MCP 启动参数增加 --enable-render 并配置有效的本机 Blender 路径后注册。复用校验结果生成两种渲染模型。 |
 
 可以向助手发出这样的请求。
 
@@ -120,7 +121,6 @@ Windows desktop 工作流在 Chromium 中用模拟工程验证修订冲突、ZIP
 $cfg = Get-Content -Raw settings.json | ConvertFrom-Json
 $env:ARACHNE_CAMO_PYTHON = $py
 $env:ARACHNE_CAMO_CLI = $cfg.cli
-$env:ARACHNE_CAMO_BLENDER = $cfg.blender
 & $py -m unittest discover -s tests -v
 node ../../workbench/console/tests/camo-live-integration.mjs
 ```

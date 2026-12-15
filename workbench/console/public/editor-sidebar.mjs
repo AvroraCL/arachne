@@ -10,7 +10,8 @@ export function createEditorSidebar({stage,id,label,tabLabel,entries,settings,to
   stage.style.setProperty('--model-sidebar-preferred',settings.width+'px');
   const panel=element('aside'),handle=element('button','‹'),tabs=element('div'),pages=new Map();
   panel.className='model-sidebar';panel.id=id;panel.setAttribute('aria-label',label);
-  handle.className='model-sidebar-handle';handle.type='button';handle.title='侧栏 · N';
+  handle.className='model-sidebar-handle';handle.type='button';handle.title='侧栏  N';
+  handle.setAttribute('aria-keyshortcuts','N');
   handle.setAttribute('aria-controls',panel.id);handle.setAttribute('aria-label','展开'+label);
   handle.onclick=toggle;tabs.className='model-sidebar-tabs';tabs.setAttribute('role','tablist');
   tabs.setAttribute('aria-label',tabLabel);tabs.setAttribute('aria-orientation','vertical');
@@ -84,5 +85,5 @@ export function createEditorSidebar({stage,id,label,tabLabel,entries,settings,to
     for(const key of ['data-model-sidebar','data-sidebar-compact','data-sidebar-empty'])stage.removeAttribute(key);
     stage.style.removeProperty('--model-sidebar-preferred');
   }
-  return {panel,pages,sync,focus,dispose};
+  return {panel,tabs,pages,sync,focus,dispose};
 }

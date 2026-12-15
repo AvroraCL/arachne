@@ -16,8 +16,8 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     button.setAttribute('aria-pressed',String(value));
     button.dataset.follow=enabled?'active':manual?'paused':'off';
     caption.textContent=enabled?'跟随中':manual?'继续跟随':'跟随智能体';
-    button.title=enabled?'正在跟随本工程的 CLI 修改 · 点击关闭，手动操作自动暂停':
-      (manual?'已暂停 · 点击继续跟随':'跟随智能体 · 自动切换工作区并定位 CLI 的修改');
+    button.title=enabled?'正在跟随本工程的 CLI 修改  点击关闭，手动操作自动暂停':
+      (manual?'已暂停  点击继续跟随':'跟随智能体  自动切换工作区并定位 CLI 的修改');
     if(!enabled){generation++;pending=false;}
     else if(receipt&&navigable(receipt)){
       pending=true;sync();
@@ -53,7 +53,7 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
   }
   function show(target,phase=''){
     if(receipt!==target)return;
-    text.title=text.textContent=[target.summary,phase].filter(Boolean).join(' · ');
+    text.title=text.textContent=[target.summary,phase].filter(Boolean).join('  ');
   }
   function clear(){
     generation++;pending=false;
@@ -80,6 +80,13 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     if(!target)return;
     const doc=read();
     if(doc?.id!==target.project||doc.revision>target.revision){clear();return;}
+    if(target.plugin){
+      if(pending&&enabled&&latest(target)&&!blocked()&&!document.hidden){
+        pending=false;
+        highlightPlugin(target);
+      }
+      return;
+    }
     const ready=latest(target);
     locate.disabled=!ready;
     if(undoButton)undoButton.disabled=!ready||blocked();
@@ -105,7 +112,7 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
   function receive(event,material){
     const data=JSON.parse(event.data),doc=read();
     if(!doc||event.target!==stream||data.project!==doc.id||data.revision<doc.revision||
-       receipt&&receipt.revision>=data.revision)return;
+       receipt&&!receipt.plugin&&receipt.revision>=data.revision)return;
     if(!enabled&&!material&&button.dataset.follow!=='paused'){
       if(doc.revision<data.revision)void refresh();
       return;
@@ -116,10 +123,9 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     if(material){
       const values=data.changes.map(({field,before,after})=>
         (channelNames[field.split('.')[1]]??field)+' '+before+' → '+after);
-      target.summary=['CLI 已修改 '+data.slot+' / '+data.layer,values.join('，')].filter(Boolean).join(' · ');
-      const checks=[data.otherSlotsUnchanged&&'其他材质槽未改动',data.maskUnchanged&&'目标图层蒙版未改动'].filter(Boolean);
-      details.querySelector('span').textContent='已回读正式工程 r'+data.revision+' · '+checks.join(' · ');
-    }else target.summary='CLI · '+data.label+' · r'+data.revision;
+      target.summary=['CLI 已修改 '+data.slot+' / '+data.layer,values.join('，')].filter(Boolean).join('  ');
+      details.querySelector('span').textContent=[data.slot,data.layer,...values].join('　');
+    }else target.summary='CLI  '+data.label+'  r'+data.revision;
     details.hidden=!material;details.open=false;
     locate.hidden=!navigable(target);
     locate.textContent=target.area==='animation'?'定位镜头':target.area==='modeling'?'定位物体':'定位图层';
@@ -128,6 +134,51 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     pending=enabled&&navigable(target);
     show(target,'正在更新工作台');sync();
     if(doc.revision<data.revision)void refresh();
+  }
+  // A plugin can produce new files many times without a document revision.
+  // Highlight an existing entry only. Activating it would run the plugin twice.
+  function highlightPlugin(data){
+    const key=CSS.escape(data.plugin);
+    const entries=[...document.querySelectorAll('[data-plugin-tab="'+key+'"],[data-plugin-command="'+key+'"],'+
+      '[data-flow="texture.'+key+'"],[data-flow="texture.plugin.'+key+'"]')];
+    const visible=b=>b.getClientRects().length&&!b.closest('[inert],[aria-hidden="true"]')&&getComputedStyle(b).visibility==='visible';
+    if(!entries.some(b=>b.dataset.pluginTab&&visible(b))){
+      for(const entry of entries){
+        const panel=entry.closest('.model-sidebar,.vp-npanel');
+        if(!panel?.id)continue;
+        const handle=document.querySelector('[aria-controls="'+CSS.escape(panel.id)+'"]:is(.model-sidebar-handle,.vp-npanel-pull)');
+        if(handle&&visible(handle)){handle.click();break;}
+      }
+    }
+    const buttons=entries.filter(visible);
+    for(const b of buttons){
+      b.removeAttribute('data-cli-flash');void b.offsetWidth;
+      b.setAttribute('data-cli-flash','');
+      b.dataset.followJob=data.job_id;
+      setTimeout(()=>{
+        if(b.dataset.followJob===data.job_id){b.removeAttribute('data-cli-flash');delete b.dataset.followJob;}
+      },2500);
+    }
+  }
+  const phases={queued:'已排队',running:'正在运行',publishing:'正在保存',succeeded:'已完成',
+    verification_failed:'校验未通过',failed:'运行失败',cancelling:'正在取消',cancelled:'已取消',
+    interrupted:'运行中断',committing:'正在写回'};
+  function receivePlugin(event){
+    if(event.target!==stream||!enabled)return;
+    const data=JSON.parse(event.data),doc=read();
+    if(!doc||data.project!==doc.id||data.revision!==doc.revision||!data.plugin)return;
+    const {completed,total,progress}=data.progress??{};
+    const step=data.status==='running'?(total>0?' '+completed+'/'+total:
+      Number.isFinite(progress)?' '+Math.round(progress*100)+'%':''):'';
+    const summary=[data.name.replace(/\s*[\u00b7\u2022]\s*/gu,' '),phases[data.status]??'正在处理'].join('  ')+step;
+    const first=receipt?.job_id!==data.job_id;
+    if(first||receipt?.status!==data.status)recordActivity(summary);
+    generation++;
+    receipt={...data,summary};
+    notice.hidden=false;details.hidden=true;details.open=false;locate.hidden=true;
+    if(undoButton)undoButton.hidden=true;
+    show(receipt);
+    pending=pending||first||data.status==='succeeded';sync();
   }
   let channelNames={};
   function connect(){
@@ -139,6 +190,10 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     const events=stream=new EventSource('/api/projects/'+doc.id+'/paint/material-events?since='+doc.revision);
     events.onmessage=event=>receive(event,true);
     events.addEventListener('activity',event=>receive(event,false));
+    events.addEventListener('plugin',receivePlugin);
+    events.addEventListener('plugin-catalog',event=>{
+      if(event.target===stream)window.dispatchEvent(new Event('arachne-plugin-catalog'));
+    });
   }
   window.addEventListener('pagehide',()=>{stream?.close();generation++;});
   window.addEventListener('pageshow',event=>{if(event.persisted)connect();});

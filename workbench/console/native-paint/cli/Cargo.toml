@@ -10,6 +10,7 @@ name = "arachne"
 path = "main.rs"
 
 [dependencies]
+base64.workspace = true
 arachne_paint = { path = ".." }
 arachne_project_transaction = { path = "../transaction-wasm" }
 clap = { version = "=4.6.10", features = ["derive"] }

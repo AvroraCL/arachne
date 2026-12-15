@@ -1,19 +1,22 @@
 # 可安装的工作台插件
 
-从「窗口 → 插件管理 → 安装 ZIP」选择一个包。核对插件来源和权限后点击「启用」。按钮在当前页面生效。停用和卸载也在此完成。停用保留记录，卸载移除用户包。可选 Camo 启动器加载的本机模块允许停用。
+从「窗口 → 插件管理 → 安装 ZIP」选择一个包，点击「启用」。插件出现在视口侧栏的「视图」下方。管理器仅显示名称和启停操作。卸载、查看权限与校验值通过 CLI 进行。更多接口及适配器边界见[社区开发指南](../../docs/community-plugins.zh-CN.md)。
 
-## 两个最小示例
+## 可直接打包的示例
 
 | 目录 | 入口 | 输入 | 输出 |
 |---|---|---|---|
 | [basecolor](./basecolor/) | 纹理集 → UDIM → 导出首瓦片底色 | 当前纹理集元数据和获准读取的首瓦片底色 | PNG |
 | [project-list](./project-list/) | 窗口 → 导出工作台工程清单 | 工程 ID、名称和修订号 | JSON |
+| [project-summary](./project-summary/) | 工程交付清单 | API 2 多命令表单、筛选、排序、类型约束 | JSON 或 TXT |
 
 在仓库根目录运行以下 PowerShell 命令。每个 ZIP 根目录直接放置两个文件，不能多包一层文件夹。
 
 ```powershell
-Compress-Archive -LiteralPath examples/plugins/basecolor/plugin.json,examples/plugins/basecolor/main.mjs -DestinationPath basecolor.zip
-Compress-Archive -LiteralPath examples/plugins/project-list/plugin.json,examples/plugins/project-list/main.mjs -DestinationPath project-list.zip
+arachne plugin pack examples/plugins/basecolor --output basecolor.zip
+arachne plugin pack examples/plugins/project-list --output project-list.zip
+arachne plugin pack examples/plugins/project-summary --output project-summary.zip
+arachne plugin validate project-summary.zip
 ```
 
 ## API 1
@@ -37,4 +40,4 @@ node --test tests/plugins.test.mjs tests/camo-bridge.test.mjs
 node tests/plugin-ui-integration.mjs
 ```
 
-[架构审核与服务契约](../../docs/plugin-architecture.zh-CN.md) · [命令行规则](../../docs/cli-plugin-review.zh-CN.md)
+[社区开发指南](../../docs/community-plugins.zh-CN.md)　[架构审核与服务契约](../../docs/plugin-architecture.zh-CN.md)　[命令行规则](../../docs/cli-plugin-review.zh-CN.md)

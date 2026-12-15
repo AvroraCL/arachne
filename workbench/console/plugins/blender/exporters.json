@@ -1,0 +1,43 @@
+{
+  "io_mesh_stl": {
+    "operator":"export_mesh.stl","file":"result.stl","kind":"geometry",
+    "options":{"use_selection":true,"ascii":false,"batch_mode":"OFF"}
+  },
+  "io_mesh_ply": {
+    "operator":"export_mesh.ply","file":"result.ply","kind":"geometry",
+    "options":{"use_selection":true,"use_ascii":false}
+  },
+  "io_scene_obj": {
+    "operator":"export_scene.obj","file":"result.obj","kind":"geometry",
+    "options":{"use_selection":true,"use_materials":false,"use_animation":false,"path_mode":"STRIP"}
+  },
+  "io_scene_fbx": {
+    "operator":"export_scene.fbx","file":"result.fbx","kind":"geometry",
+    "options":{"use_selection":true,"object_types":["MESH"],"batch_mode":"OFF","use_batch_own_dir":false,
+      "path_mode":"STRIP","embed_textures":false,"bake_anim":false,"use_custom_props":false}
+  },
+  "io_export_dxf": {
+    "operator":"export.dxf","file":"result.dxf","kind":"geometry",
+    "options":{"onlySelected":true,"mesh_as":"3DFACEs","entitylayer_from":"default_LAYER"}
+  },
+  "io_scene_gltf2": {
+    "operator":"export_scene.gltf","file":"result.glb","kind":"scene",
+    "options":{"export_format":"GLB","export_apply":true,"export_extras":false,"use_selection":true}
+  },
+  "io_anim_bvh": {
+    "operator":"export_anim.bvh","file":"result.bvh","kind":"skeleton",
+    "options":{"frame_start":1,"frame_end":24,"rotate_mode":"XYZ"}
+  },
+  "io_anim_nuke_chan": {
+    "operator":"export.export_chan","file":"result.chan","kind":"transform",
+    "options":{"rotation_order":"XYZ","y_up":true}
+  },
+  "io_shape_mdd": {
+    "operator":"export_shape.mdd","file":"result.mdd","kind":"points",
+    "options":{"frame_start":1,"frame_end":24,"fps":24.0,"use_rest_frame":false}
+  },
+  "io_export_pc2": {
+    "operator":"export_shape.pc2","file":"result.pc2","kind":"points",
+    "options":{"range_start":1,"range_end":24,"sampling":"1","apply_modifiers":true,"world_space":true}
+  }
+}

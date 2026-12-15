@@ -114,16 +114,18 @@ def convert_png(raw, size, flip, dest=None, *, normal_map=False):
 
 
 class Bridge:
-    def __init__(self, settings=SETTINGS):
+    def __init__(self, settings=SETTINGS, *, create_dirs=True):
         cfg = read_json(Path(settings), MIB)
         self.root = Path(cfg["workspace"]).expanduser()
         require(self.root.is_absolute(), "workspace 必须是绝对路径")
         self.root = self.root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create_dirs:
+            self.root.mkdir(parents=True, exist_ok=True)
         self.dirs = {}
         for name in ["projects", "sources", "inbox", "out"]:
             folder = inside(self.root, name)
-            folder.mkdir(exist_ok=True)
+            if create_dirs:
+                folder.mkdir(exist_ok=True)
             self.dirs[name] = folder
         self.cli = cfg.get("cli")
         self.game = cfg.get("game_root")
@@ -138,6 +140,9 @@ class Bridge:
         require(re.fullmatch(r"camo-translator 0\.6\.\d+", version),
                 f"需要 Camo Translator CLI 0.6.x，当前为 {version[:80]}")
         return version
+
+    def _invoke(self, command, **options):
+        return subprocess.run(command, timeout=900, **options)
 
     def run(self, *args, ara=False):
         if not ara and args != ("--version",):
@@ -157,16 +162,15 @@ class Bridge:
             require(Path(self.data).is_absolute() and Path(self.data).is_dir(),
                     "arachne_data 必须是工作台数据目录的绝对路径")
             args = ("--data-dir", self.data, *args)
-        result = subprocess.run(
+        result = self._invoke(
             [executable, *map(str, args)],
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
             shell=False,
-            timeout=900,
             cwd=Path(executable).parent,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -193,21 +197,11 @@ class Bridge:
         return value
 
     def paint_glb(self, fbx, scratch):
-        """Create an isolated geometry-only GLB for the existing workbench importer."""
-        blender = self.tool(self.blender, "blender")
+        """Convert the saved Painter mesh in process without loading external media."""
+        from fbx_to_glb import convert
+
         target = scratch / "Painter.glb"
-        # Keep Blender's temporary files and any embedded media away from the source.
-        isolated = scratch / fbx.name
-        shutil.copyfile(fbx, isolated)
-        script = Path(__file__).resolve().with_name("fbx_to_glb.py")
-        result = subprocess.run(
-            [blender, "--background", "--factory-startup", "--disable-autoexec",
-             "--python-exit-code", "1", "--python", str(script), "--", str(isolated), str(target)],
-            cwd=scratch, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=420, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if result.returncode or not target.is_file():
-            raise RuntimeError("FBX 导入失败 · " + result.stdout.decode("utf-8", "replace")[-1200:])
+        convert(fbx, target)
         require(0 < target.stat().st_size <= 128 * MIB, "绘制模型为空或超过工作台 128 MiB 限制")
         return target
 

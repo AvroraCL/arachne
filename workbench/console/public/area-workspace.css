@@ -755,6 +755,15 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 }
 .vp-npanel-tab[hidden]{display:none}
 
+/* Keep the native viewport tabs reachable when many plugins are enabled. */
+.editor-viewport-stage :is(.model-sidebar-tabs,.vp-npanel-tabs):has([data-plugin-tab]){
+  overflow-y:auto;overflow-x:hidden;scrollbar-width:none;overscroll-behavior:contain;
+}
+.editor-viewport-stage .model-sidebar-tabs:has([data-plugin-tab]){max-height:calc(100% - 3px)}
+.vp-npanel-tabs:has([data-plugin-tab]){align-self:stretch}
+.editor-viewport-stage :is(.model-sidebar-tabs,.vp-npanel-tabs):has([data-plugin-tab]) [role=tab]{flex:none;white-space:nowrap}
+.editor-viewport-stage [data-plugin-tab]{max-height:200px;overflow:hidden;text-overflow:ellipsis}
+
 .vp-npanel-card{
   border-radius:6px;overflow:hidden;
   background:rgba(50,50,50,.80);border:1px solid transparent;

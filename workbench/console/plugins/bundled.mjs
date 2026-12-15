@@ -5,14 +5,30 @@ import {fingerprint,manifest} from './package.mjs';
 // Installed ZIPs cannot supply service loaders.
 export const modules=[];
 
+// Optional distribution profile. Never accept a user-supplied code path.
+export async function activatePackagedProfile({data,port}){
+  if(process.env.ARACHNE_PLUGIN_PROFILE!=='1')return;
+  const {activate}=await import('../../../plugin-profile/bootstrap.mjs');
+  await activate({data,port});
+}
+
 export function bundledPlugins(sources=modules){
   const entries=[],unavailable=new Set();
-  for(const {id,base,load} of sources){
+  for(const {id,base,load,files=[],agent} of sources){
     try{
-      const meta=manifest(JSON.parse(readFileSync(new URL('plugin.json',base),'utf8')));
-      const source=readFileSync(new URL('main.mjs',base),'utf8');
-      if(meta.id!==id||!source.trim())throw Error('内置插件声明无效');
-      entries.push({meta,source,hash:fingerprint(JSON.stringify(meta)+source),
+      function snapshot(){
+        const meta=manifest(JSON.parse(readFileSync(new URL('plugin.json',base),'utf8')));
+        const source=readFileSync(new URL('main.mjs',base),'utf8');
+        if(meta.id!==id||!source.trim())throw Error('内置插件声明无效');
+        const resources=files.map(name=>[name,fingerprint(readFileSync(new URL(name,base)))]);
+        return {meta,source,hash:fingerprint(JSON.stringify([meta,source,resources]))};
+      }
+      const initial=snapshot();
+      function assertCurrent(){
+        try{if(snapshot().hash===initial.hash)return;}catch{}
+        throw Object.assign(Error('插件文件已变化，请重新启动工作台'),{code:'plugin_changed',status:409});
+      }
+      entries.push({...initial,agent,assertCurrent,
         handle:load?async input=>(await load()).handle(input):undefined});
     }catch{unavailable.add(id);}
   }

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {validateCommands} from './agent/protocol.mjs';
 
 export const packageLimit=1024*1024;
 export const fingerprint=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -15,18 +16,19 @@ export function validId(id){
 }
 
 export function manifest(input){
-  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)))
+  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)&&!(input.api===2&&k==='commands')))
     throw Error('清单不是有效的插件描述，或声明了未支持的字段');
   const {id,name,version,api,point,permissions:requested}=input;
-  if(!validId(id))throw Error('插件 ID 必须使用小写字母、数字、连字符和分段点');
+  if(!validId(id)||id==='blender'||id.startsWith('blender.'))throw Error('插件 ID 无效或使用了保留前缀');
   if(typeof name!=='string'||name!==name.trim()||!name||name.length>64||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(name))
     throw Error('请提供有效的插件名称');
   if(typeof version!=='string'||!/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(version))throw Error('插件版本需要三个数字段');
   const permissions=points.get(point);
-  if(api!==1||!permissions)throw Error('插件版本或扩展点不受支持');
+  if(![1,2].includes(api)||!permissions)throw Error('插件版本或扩展点不受支持');
   if(!Array.isArray(requested)||requested.some(p=>!permissions.has(p))||new Set(requested).size!==requested.length)
     throw Error('插件申请了未知或重复的权限');
-  return {id,name,version,api,point,permissions:requested};
+  return {id,name,version,api,point,permissions:requested,
+    ...(api===2?{commands:validateCommands(input.commands)}:{})};
 }
 
 // Only two named in-memory entries. No extraction to the working directory, no install hooks.

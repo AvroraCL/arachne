@@ -4,7 +4,6 @@ import asyncio
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,39 +102,13 @@ class BridgeTests(unittest.TestCase):
         info = handle(self.b, {"action": "report", "project": "Swatches"}, None)
         self.assertEqual(info["model"], "Painter.fbx")
 
-    @unittest.skipUnless(os.getenv("ARACHNE_CAMO_BLENDER") and os.getenv("ARACHNE_CAMO_CLI"),
-                         "Requires Blender and Camo 0.6 CLI")
-    def test_real_fbx_paint_copy_and_render_source(self):
+    def test_optional_render_requires_explicit_configuration(self):
         folder = self.root / "projects" / "Swatches"
         fbx = folder / "Painter.fbx"
-        self.b.blender = os.environ["ARACHNE_CAMO_BLENDER"]
-        self.b.cli = os.environ["ARACHNE_CAMO_CLI"]
-        # A real FBX, including UVs, made entirely from a synthetic plane.
-        script = """
-import bpy, sys
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.mesh.primitive_plane_add()
-bpy.context.object.data.materials.append(bpy.data.materials.new("Swatch"))
-bpy.ops.export_scene.fbx(filepath=sys.argv[-1], bake_anim=False)
-"""
-        subprocess.run([self.b.blender, "--background", "--factory-startup", "--disable-autoexec",
-                        "--python-exit-code", "1", "--python-expr", script, "--", str(fbx)],
-                       check=True, timeout=120, capture_output=True,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for name in ("Painter.obj", "Painter.mtl"):
-            (folder / name).unlink()
-        original = fbx.read_bytes()
-        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
-            data = self.b.paint_glb(fbx, Path(tmp)).read_bytes()
-            self.assertEqual(data[:4], b"glTF")
-            gltf = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
-            self.assertIn("TEXCOORD_0", gltf["meshes"][0]["primitives"][0]["attributes"])
-            self.assertEqual(gltf["materials"][0]["name"], "Swatch")
-        result = self.b.render(*self.args, self.b.check(*self.args)["check_id"])
-        self.assertEqual(result["painter"], str(fbx))
-        self.assertTrue(Path(result["blend"]).is_file())
-        self.assertEqual(fbx.read_bytes(), original)
-        self.assertFalse((folder / "Painter.obj").exists())
+        fbx.write_bytes(b"source")
+        with self.assertRaisesRegex(ValueError, "blender"):
+            self.b.render(*self.args, self.b.check(*self.args)["check_id"])
+        self.assertEqual(fbx.read_bytes(), b"source")
 
     def test_prepare_from_c4d_requires_local_c4dpy(self):
         (self.root / "sources" / "test.c4d").touch()
@@ -293,7 +266,7 @@ bpy.ops.export_scene.fbx(filepath=sys.argv[-1], bake_anim=False)
                 await client.initialize()
                 self.assertEqual({t.name for t in (await client.list_tools()).tools}, {
                     "camo_status", "camo_list", "camo_vehicles", "camo_extract", "camo_prepare",
-                    "camo_inspect", "camo_check", "camo_export", "camo_render", "camo_import",
+                    "camo_inspect", "camo_check", "camo_export", "camo_import",
                     "arachne_projects",
                 })
                 payload = {"project": "Swatches", "packages": ["swatches.zip"]}
@@ -317,13 +290,15 @@ bpy.ops.export_scene.fbx(filepath=sys.argv[-1], bake_anim=False)
         async def real():
             params = StdioServerParameters(
                 command=sys.executable,
-                args=[str(ROOT / "camo_mcp.py"), "--settings", str(self.cfg)],
+                args=[str(ROOT / "camo_mcp.py"), "--settings", str(self.cfg),
+                      *(["--enable-render"] if blender else [])],
             )
             async with (
                 stdio_client(params) as (reader, writer),
                 ClientSession(reader, writer) as client,
             ):
                 await client.initialize()
+                self.assertEqual("camo_render" in {t.name for t in (await client.list_tools()).tools}, bool(blender))
 
                 async def call(name, args):
                     result = await client.call_tool(name, args)

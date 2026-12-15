@@ -2,5 +2,5 @@
 export async function run(api){
   const tile=api.layout.tiles[0]?.number??1001;
   const blob=await api.png(tile,'color');
-  return {message:api.slot+' · '+tile+' 底色已导出',file:{name:'BaseColor.'+tile+'.png',blob}};
+  return {message:api.slot+' '+tile+' 底色已导出',file:{name:'BaseColor.'+tile+'.png',blob}};
 }

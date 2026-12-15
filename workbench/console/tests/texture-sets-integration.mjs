@@ -231,6 +231,10 @@ async function verifyTextureCommands(doc,route){
     const sets=page.locator('.texture-set-editor').first(),panel=page.locator('.texture-slot-properties').first();
     const slot=sets.locator('.texture-set-row[aria-pressed=true]');
     await sets.getByRole('button',{name:'Shell',pressed:true,exact:true}).waitFor();
+    // The red X axis crosses a blue antialiased edge. Hide overlays before
+    // classifying pixels by material color, keeping the zero-change assertion.
+    const overlays=page.getByRole('button',{name:'显示叠加层',exact:true}).first();
+    if(await overlays.getAttribute('aria-pressed')==='true')await overlays.click();
     const exe=path.join(path.dirname(paintToolsExecutable()),process.platform==='win32'?'arachne.exe':'arachne');
     const set=value=>JSON.parse(execFileSync(exe,['--data-dir',data,'material','set','--project',doc.id,
       '--slot','Latch','--layer-id',ink.id,'--roughness',value,'--json'],{encoding:'utf8'}));
@@ -269,7 +273,8 @@ async function verifyTextureCommands(doc,route){
     assert.ok(changed.shell>100&&changed.latch>100&&changed.changedLatch>100);
     assert.equal(changed.changedShell,0);
     await notice.getByText('核对结果').click();
-    assert.match(await notice.locator('details span').innerText(),/其他材质槽未改动.*蒙版未改动/);
+    assert.match(await notice.locator('details span').innerText(),/Latch.*0\.37/);
+    assert.doesNotMatch(await notice.locator('details span').innerText(),/未改动|未修改/);
     await notice.getByRole('button',{name:'定位图层'}).click();
     assert.equal(await slot.getAttribute('aria-label'),'Latch');assert.equal(await page.locator('.layer-row[data-active-layer]').getAttribute('data-layer-id'),ink.id);
     assert.equal(await page.locator('[data-editor=properties] form.editor-properties [data-channel=roughness] input[type=number]').inputValue(),'0.37');

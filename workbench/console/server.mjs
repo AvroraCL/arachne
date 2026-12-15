@@ -1,8 +1,9 @@
 import {editRegisteredParts} from './cli-part-edit.mjs';
 import {createPluginHost} from './plugins/host.mjs';
+import {activatePackagedProfile} from './plugins/bundled.mjs';
 import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
-import {importModelProject,updateProjectGlb} from './model-registration.mjs';
+import {importModelProject,registerMeshEdit,updateProjectGlb} from './model-registration.mjs';
 import {cliActivity} from './cli-activity.mjs';
 import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
@@ -227,7 +228,37 @@ async function verifyExportPreview(res,doc,previewId){
   }finally{res.off('close',disconnect);}
 }
 const updates=await installedUpdates(DATA);
-const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevision});
+// A read-only export may emit several events at the same revision. Neither
+// advance the document's Last-Event-ID nor displace the last committed edit.
+function publishPluginEvent(type,payload,project){
+  const event='event: '+type+'\ndata: '+JSON.stringify(payload)+'\n\n';
+  for(const listener of cliListeners){
+    if((!project||listener.project===project)&&!listener.res.destroyed)listener.res.write(event);
+  }
+}
+await activatePackagedProfile({data:DATA,port:PORT});
+const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevision,
+  origin:local,read,projects:list,
+  async applyModel({project,revision,bytes,guard}){
+    const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-plugin-model-'));
+    try{
+      const input=path.join(scratch,'result.glb');
+      await fs.promises.writeFile(input,bytes,{flag:'wx'});
+      flushProject(project);
+      guard();
+      // The exported snapshot already includes the authored modeling steps.
+      // Record one mesh edit, so steps are pinned once instead of replayed.
+      const result=await registerMeshEdit(read(project),revision,input,scratch,undefined,undefined,[],[],guard);
+      publishCli({project,revision:result.revision,area:'modeling',nodes:[],label:'应用插件模型'},'activity');
+      return {revision:result.revision};
+    }finally{
+      await fs.promises.rm(scratch,{recursive:true,force:true,maxRetries:5}).catch(e=>console.error(e.message));
+    }
+  },
+  notify:event=>{if(event.project)publishPluginEvent('plugin',event,event.project);},
+  onCatalog:(action,p)=>publishPluginEvent('plugin-catalog',{action,id:p.id})
+});
+await plugins.ready;
 const server=http.createServer(async(req,res)=>{
   try{
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){send(res,403,{error:'仅限本地访问'});return;}
@@ -858,6 +889,7 @@ let stopping=false;
 async function shutdown(code=0){
   if(stopping)return;
   stopping=true;clearInterval(updateTimer);updates.stop?.();
+  await plugins.stop().catch(error=>console.error('插件任务关闭失败',error.message));
   await startupComposition?.input.close().catch(()=>{});
   server.close();meshMapQueue.close();meshMapShutdown.abort();
   stopLivePaint();stopViewport();stopModelGeometry();stopMeshWorker();
