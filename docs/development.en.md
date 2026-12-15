@@ -27,12 +27,16 @@ npm.cmd run start:win
 
 Open the [local workbench](http://127.0.0.1:8766/), choose **文件 → 打开工程文件** (File → Open Project File), and select a sample `.arcd` or project ZIP.
 
-Open a second terminal and install Chromium for final renders. For optional OIDN denoising in final renders, also run the second command and enable denoising under Render Properties → Render Sampling.
+For source builds, install the render browser from the repository root. Desktop packages already include it.
 
-```sh
-npm --prefix workbench/console exec -- playwright-core install --only-shell chromium
-npm --prefix workbench/console run install:oidn
-```
+| Platform | Command |
+| --- | --- |
+| macOS, Windows | `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium` |
+| Linux x64 | `npm --prefix workbench/console run install:chromium:linux` |
+
+The Linux installer uses `curl` and `unzip` to download and verify the Chromium Headless Shell version pinned by Playwright. This also works on Ubuntu 26.04. If you set `PLAYWRIGHT_BROWSERS_PATH`, use the same directory when installing and running the workbench.
+
+For optional OIDN denoising, run `npm --prefix workbench/console run install:oidn` and enable denoising under Render Properties → Render Sampling.
 
 ## Batch material previews
 

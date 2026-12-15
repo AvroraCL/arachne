@@ -154,6 +154,6 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-启动后打开[本机工作台](http://127.0.0.1:8766/)。正式出图需要额外安装 Chromium，OIDN 降噪可选。[渲染依赖与批量预览](docs/development.zh-CN.md)　[工作台与打包说明](WORKBENCH.zh-CN.md)
+启动后打开[本机工作台](http://127.0.0.1:8766/)。从源码运行时，Linux x64 可用 `npm --prefix workbench/console run install:chromium:linux` 安装出图浏览器。桌面包已内置浏览器。[渲染依赖与批量预览](docs/development.zh-CN.md)　[工作台与打包说明](WORKBENCH.zh-CN.md)
 
 [返回顶部](#阿拉克涅-arachne)　[命令行参考](docs/cli-modeling.md)　[GPL-3.0-only](LICENSE)　[第三方声明](THIRD_PARTY.md)

@@ -27,12 +27,16 @@ npm.cmd run start:win
 
 启动后打开[本机工作台](http://127.0.0.1:8766/)，选择「文件 → 打开工程文件」，载入示例 `.arcd` 或工程 ZIP。
 
-在新终端中运行第一条命令，为正式出图安装 Chromium。要在正式出图时使用 OIDN，再运行第二条命令，并在「渲染属性 → 渲染采样」中单独开启降噪。
+从源码运行时，在仓库根目录安装出图浏览器。桌面包已包含浏览器。
 
-```sh
-npm --prefix workbench/console exec -- playwright-core install --only-shell chromium
-npm --prefix workbench/console run install:oidn
-```
+| 平台 | 命令 |
+| --- | --- |
+| macOS、Windows | `npm --prefix workbench/console exec -- playwright-core install --only-shell chromium` |
+| Linux x64 | `npm --prefix workbench/console run install:chromium:linux` |
+
+Linux 安装器使用 `curl` 和 `unzip`，按 Playwright 锁定的版本下载并校验 Chromium Headless Shell。Ubuntu 26.04 也可使用此命令。若设置了 `PLAYWRIGHT_BROWSERS_PATH`，请在安装和运行时使用同一个目录。
+
+如需 OIDN 降噪，运行 `npm --prefix workbench/console run install:oidn`，再在「渲染属性 → 渲染采样」中开启降噪。
 
 ## 批量预览材质
 

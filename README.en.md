@@ -154,6 +154,6 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-Open the [local workbench](http://127.0.0.1:8766/). Final renders require a separate Chromium installation. OIDN denoising is optional. [Rendering dependencies and batch previews](docs/development.en.md)　[Workbench and packaging guide (Chinese)](WORKBENCH.zh-CN.md)
+Open the [local workbench](http://127.0.0.1:8766/). For Linux x64 source builds, run `npm --prefix workbench/console run install:chromium:linux` to install the render browser. Desktop packages include it. [Rendering dependencies and batch previews](docs/development.en.md)　[Workbench and packaging guide (Chinese)](WORKBENCH.zh-CN.md)
 
 [Back to top](#arachne)　[CLI reference (Chinese)](docs/cli-modeling.md)　[GPL-3.0-only](LICENSE)　[Third-party notices](THIRD_PARTY.md)

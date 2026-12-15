@@ -71,6 +71,7 @@ query 只列当前可见的已登记控件。常用前缀有 workspace.、textur
 
 ```sh
 node scripts/build-paint-kernel.mjs
+# Linux x64 使用 npm run install:chromium:linux 替换下一行
 npx --no-install playwright-core install --only-shell chromium
 npm run verify:ui
 npm run verify:gestures
