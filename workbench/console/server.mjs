@@ -13,6 +13,7 @@ import {installedUpdates} from './update-center.mjs';
 import {inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
+import {studioInfo,studioPlan} from './studio-plan.mjs';
 import {resolvePaintRenderSettings} from './render-options.mjs';
 import {renderSceneObjects,textureSetInventory} from './render-scene-objects.mjs';
 import http from 'node:http';
@@ -585,6 +586,7 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method==='GET'&&operation==='history-usage'){send(res,200,await historySnapshotUsage(id));return;}
       if(req.method==='GET'&&operation==='texture-sets'&&parts.length===5){send(res,200,await textureSetInventory(doc));return;}
+      if(req.method==='GET'&&operation==='studio'){send(res,200,await studioInfo(doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
       if(req.method==='GET'&&operation==='model-log'){file(res,modelGeometryLog(doc,url.searchParams.get('binding')));return;}
@@ -627,6 +629,11 @@ const server=http.createServer(async(req,res)=>{
         if(!paintRevisionMatches(doc,version)){send(res,409,{error:'试绘期间工程修订已变化'});return;}
         res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store'});
         res.end(pixels);return;
+      }
+      if(operation==='studio'){
+        const result=await studioPlan(doc,b);
+        if(result.committed)notifyCli(req,id,'commands',b,result,doc.source.material);
+        send(res,200,result);return;
       }
       if(operation==='commands'){
         const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1'});

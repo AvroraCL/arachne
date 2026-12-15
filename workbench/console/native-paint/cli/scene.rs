@@ -404,6 +404,27 @@ impl Drop for Scratch {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+/// Import the same checked archive as project save/open, without retaining scratch files.
+pub(super) fn create_studio(
+    service: &local_workbench::Workbench,
+    name: String,
+    parts: Vec<Part>,
+) -> Result<Value> {
+    if name.trim().is_empty() || parts.is_empty() {
+        return Err("--new 需要工程名和非空 parts".into());
+    }
+    part_scene::validate(&parts)?;
+    let root = std::env::temp_dir().join(format!("arachne-studio-{}", Uuid::new_v4()));
+    fs::create_dir(&root)?;
+    let _cleanup = Scratch(root.clone());
+    let file = root.join("draft.json");
+    let output = root.join("scene.arcd");
+    let draft = Scene { format: FORMAT.into(), name, revision: 0, parts };
+    local_workbench::write_json(&file, &draft)?;
+    save(Save { src: Input { file: Some(file) }, output: output.clone(), replace: false }, None, None)?;
+    service.upload_zip(&output)
+}
+
 pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Value> {
     let file = c.src.file.as_deref();
     let _src = file.map(lock).transpose()?;

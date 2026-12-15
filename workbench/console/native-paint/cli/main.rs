@@ -16,6 +16,7 @@ mod query;
 mod regions;
 mod registered_scene;
 mod render_cli;
+mod studio;
 mod delivery_cli;
 mod scene;
 mod ui_cli;
@@ -37,7 +38,10 @@ use std::{
     process::ExitCode,
 };
 
-const ROOT_HELP: &str = r##"Arachne · 离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
+const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 arachne studio guide 看完整清单示例。
+  studio inspect --project ID --json  查询物体编号、材质、灯光、相机和修订
+  studio camera | lights | shade | run    render start --project ID --use-project-camera --output result.png
+离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
   已有工作 ID 就从 view 开始。否则 project open scene.arcd --json 取 ID。
   view --project ID --regions regions.json --output axes.png  只读方向图，红向右、绿向下
   layout --project ID --regions regions.json --brief  量可印面毫米尺寸。无区域文件可先用 --islands --json
@@ -110,6 +114,9 @@ enum Command {
     Plugin(plugin::Plugin),
     /// 从试绘到验收的离线操作指南
     Guide,
+    /// 产品棚拍、批量图层、相机、灯光与平滑着色
+    #[command(subcommand)]
+    Studio(studio::Studio),
     /// 读取、采样或替换工程动画（需启动工作台）
     Animation(animation_cli::Animation),
     /// 读取合成或编排当前工程的三维镜头（需启动工作台）
@@ -445,6 +452,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
     let mut filter = None;
     let request = match cli.command {
         Command::Plugin(p) => return plugin::run(project, configured, p).map_err(scene_error),
+        Command::Studio(cmd) => return studio::run(project, configured, cmd).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
         Command::View(c) => return coatings::view(project, configured, c).map_err(scene_error),
@@ -641,6 +649,10 @@ fn output(value: &Value, json_output: bool) {
         println!("{value}");
         return;
     }
+    if value.get("studio").is_some() {
+        println!("{value}");
+        return;
+    }
     if let Some(guide) = value["guide"].as_str() {
         println!("{guide}");
         return;
@@ -763,6 +775,10 @@ fn compact_check(report: &mut Value) {
 }
 
 fn brief(mut value: Value, projected: bool) -> Value {
+    if value["studio"] == true {
+        value.as_object_mut().unwrap().remove("createdLayers");
+        return value;
+    }
     fn trim(row: &mut Value, keys: &[&str]) {
         if let Some(fields) = row.as_object_mut() {
             fields.retain(|k, _| keys.contains(&k.as_str()));

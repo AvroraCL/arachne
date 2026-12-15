@@ -229,7 +229,7 @@ impl Shape {
     }
 }
 
-fn operation(
+pub(super) fn operation(
     mut item: Value,
     slot: &str,
     map: Option<&regions::Regions>,
