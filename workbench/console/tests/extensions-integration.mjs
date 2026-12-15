@@ -321,7 +321,9 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
   const {pending}=await ui({action:'inspect',id:'reader'});
   await ui({action:'approve',id:'reader',token:pending.token,trust:pending.digest});
   const manualNotice=(await plugin('news')).plugin_updates;
-  assert.deepEqual(manualNotice.user_briefing.plugin_ids,['aep.reader']);
+  // Both RPC packages above were staged from the panel. CLI-staged packages
+  // (including those subsequently approved in the panel) must stay out.
+  assert.deepEqual([...manualNotice.user_briefing.plugin_ids].sort(),['aep.fade','aep.reader']);
   await fs.writeFile(file,JSON.stringify({tiles:[{slot:slot.name,tile:1001,channel:'color'}]}));
   const dimensions=(await run('reader.read','--from',file)).data.size;
   assert.ok(dimensions[0]>0&&dimensions[0]===dimensions[1]);
