@@ -409,7 +409,7 @@ export function registerAreaEditors(registry,bridge){
           enabled:canAddPrimitive()&&!bridge.busy(),
           run:()=>addPrimitive(shape)
         }))},
-        {label:'曲线放样…',icon:'object',enabled:canAddPrimitive()&&!bridge.busy()&&mode==='object',
+        {label:'曲线放样…',icon:'loft',enabled:canAddPrimitive()&&!bridge.busy()&&mode==='object',
           run:()=>openMesh({type:'loft',position:project.document.paint.sceneCursor??[0,0,0]})},
         {label:'灯光',icon:'lightSun',children:[
           ...blenderLightTemplates.map(spec=>({

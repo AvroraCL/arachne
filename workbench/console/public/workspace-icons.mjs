@@ -12,6 +12,9 @@ const boxSelection = (result, guide = '') => `<svg class="chrome-icon" viewBox="
 const twoBoxes = 'M1 1h9v9H1z M6 6h9v9H6z';
 
 export const workspaceIcons = {
+  composite:svg('<rect x="2" y="3.5" width="16" height="13" rx="2"/><path d="m8 7 5 3-5 3z" fill="currentColor"/>'),
+  agent:svg('<rect x="2.5" y="3.6" width="15" height="11.2" rx="2.2"/><path d="M6 7.2h8M6 10.4h5.2"/><circle cx="14.2" cy="12.7" r="1.5" fill="currentColor" stroke="none"/><path d="M10 14.8v2.4m-2.2.3h4.4"/>'),
+  plugins:svg('<path d="M3 5h4a2.2 2.2 0 1 1 4 0h4v4a2.2 2.2 0 1 1 0 4v4h-4a2.2 2.2 0 1 0-4 0H3v-4a2.2 2.2 0 1 0 0-4Z"/>'),
   proportional:svg('<circle cx="10" cy="10" r="7.3"/><circle cx="10" cy="10" r="3.3" fill="currentColor" stroke="none"/>'),
   marking:svg('<path d="M2 4h12l4 4v8H6l-4-4Z"/><path d="m6 12 2-4m1 4 2-4m1 4 2-4" stroke-width="1.8"/>'),
   objectMode: svg('<path d="M2.5 7V2.5H7m6 0h4.5V7m0 6v4.5H13m-6 0H2.5V13" stroke-width="1.8"/><rect x="5" y="5" width="10" height="10" rx=".6" fill="currentColor" stroke="none"/>'),
@@ -22,6 +25,7 @@ export const workspaceIcons = {
   ...Object.fromEntries(Object.entries(alignPaths).flatMap(([key,d])=>[
     [key+'X',svg(`<path d="${d}"/>`)],[key+'Y',svg(`<path transform="rotate(90 10 10)" d="${d}"/>`)]
   ])),
+  loft: svg('<ellipse cx="10" cy="4.5" rx="4" ry="2"/><path d="M6 4.5Q7 11 2.5 15M14 4.5Q13 11 17.5 15"/><ellipse cx="10" cy="15" rx="7.5" ry="2.5"/>'),
   plane: svg('<path d="m2 13 5-7h11l-5 7Z" fill="currentColor" fill-opacity=".12"/>'),
   sphere: svg('<circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3.4" ry="7.5"/><path d="M3 7q7 4 14 0M3 13q7 3 14 0"/>'),
   cylinder: svg('<ellipse cx="10" cy="5" rx="6.2" ry="2.6"/><path d="M3.8 5v10a6.2 2.6 0 0 0 12.4 0V5"/>'),

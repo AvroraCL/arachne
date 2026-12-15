@@ -2,7 +2,7 @@ import {workspaceIcons} from './workspace-icons.mjs';
 import {projectTemplates} from './project-templates.mjs';
 
 export const titleMenuIcons={
-  'file-new-trigger':'fileNew',new:'settings',
+  'file-new-trigger':'fileNew',new:'settings','new-composition':'composite',
   ...Object.fromEntries(Object.entries(projectTemplates).map(([key,{icon}])=>['file-new-'+key,icon])),
   'open-projects':'folder','file-recent-trigger':'history','clear-recent-projects':'eraser','save-workbench':'save','open-paint-import':'folder',
   'update-project-model':'refresh','open-project-copy':'save','open-project-details':'info',
@@ -11,7 +11,8 @@ export const titleMenuIcons={
   'download-paint-backup':'download','paint-backup-log':'info',
   undo:'undo',redo:'redo','open-history':'history','cut-image-selection':'cut','copy-merged-image':'copy','paste-image-in-place':'paste','open-command-favorites':'star','open-command-picker':'search',
   'open-texture-sets':'material','open-paint-render':'renderCamera','open-render-batch':'array','open-render-results':'image','open-task-monitor':'history',
-  preview:'eye','open-normal-bake':'meshObject','open-render-settings':'settings','open-workspace-layouts':'layout','reset-docks':'refresh'
+  preview:'eye','open-normal-bake':'meshObject','open-render-settings':'settings',
+  'open-plugins':'plugins','open-agent':'agent','open-workspace-layouts':'layout','reset-docks':'refresh'
 };
 
 export const nativeExtraIcons={'显示工程目录':'folder','退出':'close','剪切':'cut','复制':'copy','粘贴':'paste',

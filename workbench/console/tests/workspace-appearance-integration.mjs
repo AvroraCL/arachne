@@ -396,7 +396,7 @@ async function verify(){
         return icon?.getBoundingClientRect().width===16&&icon.getAttribute('aria-hidden')==='true'?icon.innerHTML:null;
       }));
       assert.ok(icons.length>0&&icons.every(Boolean),name+' has a visible icon on every item, including disabled commands');
-      if(name==='添加')assert.equal(new Set(icons.slice(0,4)).size,4,'the four primitives have distinct silhouettes');
+      if(name==='添加')assert.equal(new Set(icons.slice(0,4)).size,4,'mesh, loft, light and camera have distinct icons');
       await trigger(header,name).click();
       assert.equal(await rows.count(),0,name+' collapses on the second click');
       await trigger(header,name).click();
