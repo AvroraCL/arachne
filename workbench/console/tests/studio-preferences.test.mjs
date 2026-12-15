@@ -89,3 +89,16 @@ test('failed checkpoints preserve earlier backups and recovery cannot traverse p
   assert.equal(next.length,1);
   assert.equal(recoverySnapshot(run.path,'one',next[0]).revision,2);
 });
+
+test('旧版 Camo 开关不阻止加载本机设置，保留其他字段并继续拒绝未知键',async()=>{
+  const {normalizeDesktopPreferences:parse}=await import('../public/uv-selection-geometry.mjs');
+  const prefs={historyLimit:3,studio:{camo:true,limitTriangles:19000000,threads:3}};
+  const plain=parse('stored-preferences',prefs);
+  assert.equal(plain.historyLimit,5);
+  assert.equal(plain.studio.threads,3);
+  assert.equal(plain.studio.limitTriangles,19000000);
+  assert.ok(!('camo' in plain.studio));
+  assert.deepEqual(parse('stored-settings',{version:2,preferences:prefs}).preferences,plain);
+  assert.throws(()=>parse('preferences',{studio:{camo:true}}));
+  assert.throws(()=>parse('stored-preferences',{studio:{camo:false,extraFlag:1}}));
+});

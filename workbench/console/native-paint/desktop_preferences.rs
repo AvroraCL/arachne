@@ -317,17 +317,24 @@ pub(crate) fn normalize(operation: &str, value: &Value) -> Result<Value> {
         "studio-keys" => Ok(studio_preferences::commands().clone()),
         "shortcut-groups" => serde_json::from_str(SHORTCUTS).map_err(|e| e.to_string()),
         "stored-preferences" | "stored-settings" => {
-            let (path, kind) = if operation == "stored-preferences" {
-                ("/historyLimit", "preferences")
-            } else {
-                ("/preferences/historyLimit", "settings")
-            };
-            if value.pointer(path).is_some_and(|limit| in_range(limit, 1., 4., true)) {
-                let mut migrated = value.clone();
-                *migrated.pointer_mut(path).unwrap() = json!(5);
-                return normalize(kind, &migrated);
+            let bare = operation == "stored-preferences";
+            let (kind, prefs) = if bare { ("preferences", value) } else { ("settings", &value["preferences"]) };
+            let short_history = in_range(&prefs["historyLimit"], 1., 4., true);
+            // Camo used to be a bundled toggle. Never enable a plugin on the
+            // strength of an old preference, or discard the rest of the profile.
+            let old_camo = prefs["studio"]["camo"].is_boolean();
+            if !short_history && !old_camo {
+                return normalize(kind, value);
             }
-            normalize(kind, value)
+            let mut migrated = value.clone();
+            let prefs = if bare { &mut migrated } else { &mut migrated["preferences"] };
+            if short_history {
+                prefs["historyLimit"] = json!(5);
+            }
+            if old_camo {
+                prefs["studio"].as_object_mut().unwrap().remove("camo");
+            }
+            normalize(kind, &migrated)
         }
         "preferences" => preferences(value),
         "brush" => brush(value),
