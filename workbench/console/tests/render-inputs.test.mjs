@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
+import net from 'node:net';
+import {once} from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -47,6 +49,28 @@ test('render inputs stream the registered files and close with the render', {
     await input.close();
   }
   await assert.rejects(()=>fetch(input.origin+'/input/model.glb',{headers:input.headers}));
+});
+
+test('a texture request waits for a free render connection instead of being dropped',{
+  skip:!existsSync(paintToolsPath())
+},async t=>{
+  const route='/input/burst.png',file=path.resolve(import.meta.dirname,'../public/arachne-icon.png');
+  const service=await openRenderInputs({[route]:file});
+  t.after(()=>service.close());
+  const {hostname,port}=new URL(service.origin);
+  // Keep the eight workers reading unfinished requests until the burst arrives.
+  const pending=Array.from({length:8},()=>net.connect(Number(port),hostname));
+  const release=()=>pending.forEach(socket=>socket.destroy());
+  try{
+    await Promise.all(pending.map(socket=>once(socket,'connect')));
+    const transfer=fetch(service.origin+route,{headers:service.headers,signal:AbortSignal.timeout(10000)});
+    const timer=setTimeout(release,250);
+    try{
+      const response=await transfer;
+      assert.equal(response.status,200);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()),await fs.readFile(file));
+    }finally{clearTimeout(timer);}
+  }finally{release();}
 });
 
 test('native OIDN accepts only one authenticated frame, preserves alpha and reduces noise',async t=>{

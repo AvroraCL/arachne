@@ -7,7 +7,6 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::PathBuf,
-    sync::Arc,
     thread,
     time::Duration,
 };
@@ -117,10 +116,16 @@ fn serve(mut stream: TcpStream, host: &str, manifest: &Manifest) -> io::Result<(
     let Some(path) = manifest.files.get(route) else {
         return send_status(&mut stream, "404 Not Found");
     };
-    let Ok(file) = File::open(path) else {
-        return send_status(&mut stream, "404 Not Found");
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return send_status(&mut stream, "404 Not Found");
+        }
+        Err(_) => return send_status(&mut stream, "500 Internal Server Error"),
     };
-    let metadata = file.metadata()?;
+    let Ok(metadata) = file.metadata() else {
+        return send_status(&mut stream, "500 Internal Server Error");
+    };
     if !metadata.is_file() {
         return send_status(&mut stream, "404 Not Found");
     }
@@ -166,20 +171,24 @@ pub(crate) fn run() -> Result<()> {
         writeln!(ready, "{}", address.port())?;
         ready.flush()?;
     }
-    let host: Arc<str> = Arc::from(address.to_string());
-    let manifest = Arc::new(manifest);
-    let mut connections: Vec<thread::JoinHandle<()>> = Vec::new();
-    for stream in listener.incoming() {
-        let stream = stream?;
-        connections.retain(|connection| !connection.is_finished());
-        if connections.len() == CONNECTIONS {
-            continue;
+    let host = address.to_string();
+    // Accept only when a worker is free. Bursts wait in the TCP backlog
+    // instead of losing an already accepted texture request at the limit.
+    thread::scope(|scope| {
+        for _ in 0..CONNECTIONS {
+            scope.spawn(|| {
+                for stream in listener.incoming() {
+                    match stream {
+                        Ok(stream) => {
+                            // The browser may cancel an individual transfer.
+                            let _ = serve(stream, &host, &manifest);
+                        }
+                        // A disconnected client must not terminate the entire job.
+                        Err(_) => thread::sleep(Duration::from_millis(50)),
+                    }
+                }
+            });
         }
-        let (host, manifest) = (Arc::clone(&host), Arc::clone(&manifest));
-        connections.push(thread::spawn(move || {
-            // The browser can cancel an individual transfer while closing.
-            let _ = serve(stream, &host, &manifest);
-        }));
-    }
+    });
     Ok(())
 }
