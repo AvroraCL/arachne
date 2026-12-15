@@ -8,10 +8,22 @@ __pycache__/
 /workbench/console/.demo/
 /workbench/console/.demo-native/
 /workbench/console/.demo-staging-*/
-/workbench/console/data/
+# Only the source templates are versioned. Never publish a local plugin registry.
+/workbench/console/data/*
+!/workbench/console/data/plugins-v1/
+/workbench/console/data/plugins-v1/*
+!/workbench/console/data/plugins-v1/examples/
+/workbench/console/data/plugins-v1/examples/*
+!/workbench/console/data/plugins-v1/examples/README.md
+!/workbench/console/data/plugins-v1/examples/project-count/
+!/workbench/console/data/plugins-v1/examples/tile-color/
+/workbench/console/data/plugins-v1/examples/*/*
+!/workbench/console/data/plugins-v1/examples/*/plugin.json
+!/workbench/console/data/plugins-v1/examples/*/main.mjs
 /workbench/console/release/
 /workbench/console/test-data/
 /workbench/console/oidn/
+/workbench/console/runtime/
 *.log
 /workbench/console/libarachne_paint.dylib
 /workbench/console/libarachne_paint.so

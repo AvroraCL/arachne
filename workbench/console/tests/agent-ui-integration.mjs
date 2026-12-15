@@ -43,7 +43,19 @@ function createFakeOpenAI() {
     const toolMessages = (body.messages || []).filter(message => message.role === 'tool');
     let message;
     let finishReason = 'tool_calls';
-    if (!toolMessages.length) {
+    if (body.messages.some(m => m.role === 'user' && JSON.stringify(m.content).includes('生成本月交付清单'))) {
+      const calls = [
+        ['plugin_find', {query:'交付清单'}],
+        ['plugin_execute', {command:'example.project-summary.summary',input:{params:{title:'交付测试'}},key:'monthly'}]
+      ];
+      if (toolMessages.length < calls.length) {
+        const [name, args] = calls[toolMessages.length];
+        message = {role:'assistant',content:'',tool_calls:[{id:'call_'+name,type:'function',function:{name,arguments:JSON.stringify(args)}}]};
+      } else {
+        message = {role:'assistant',content:'交付清单已核验。'};
+        finishReason = 'stop';
+      }
+    } else if (!toolMessages.length) {
       message = {
         role: 'assistant',
         content: '',
@@ -92,7 +104,7 @@ try {
   const {project} = await cli('project', 'open', path.resolve('../../examples/m01/M-01.arcd'));
 
   const {chromium} = await import('playwright-core');
-  browser = await chromium.launch({args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  browser = await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   const errors = [];
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
@@ -182,6 +194,33 @@ try {
   const restored = await readDoc();
   assert.equal(coat(restored), coat(original));
   assert.equal(restored.revision, projectState.revision + 1);
+  const pkg=path.join(tmp.path,'summary.zip');
+  await cli('plugin','pack',path.resolve('../../examples/plugins/project-summary'),'--output',pkg);
+  const example=(await cli('plugin','install',pkg,'--manual')).plugin;
+  await cli('plugin','enable',example.id,'--if-hash',example.hash);
+  const current=page.locator('.editor-area[data-editor="agent"] .agent-panel');
+  await current.locator('textarea.agent-input').fill('生成本月交付清单');
+  await current.getByRole('button',{name:'发送',exact:true}).click();
+  await current.locator('.agent-approval:not([hidden])').waitFor({timeout:15000});
+  assert.match(await current.locator('.agent-approval-title').textContent(),/plugin_execute|运行插件/);
+  const call=openai.requests.at(-1);
+  assert.ok(call.tools.some(t=>t.function.name==='plugin_find'));
+  assert.match(call.messages[0].content,/每个插件最多 3 句话/);
+  assert.match(call.messages[0].content,/example\.project-summary/);
+  assert.equal((await cli('job','list')).jobs.length,0);
+  await current.getByRole('button',{name:'批准',exact:true}).click();
+  await current.getByText('交付清单已核验。',{exact:true}).waitFor({timeout:45000});
+  const reply=JSON.parse(openai.requests.at(-1).messages.filter(m=>m.role==='tool').at(-1).content);
+  assert.equal(reply.terminal,true);
+  assert.equal(reply.verified,true);
+  assert.equal(reply.project_changed,false);
+  const verified=await cli('job','verify',reply.job_id);
+  assert.equal(verified.project,project);
+  assert.equal(verified.revision,restored.revision);
+  assert.equal(verified.artifacts[0].sha256,reply.artifacts[0].sha256);
+  assert.equal((await readDoc()).revision,restored.revision);
+  assert.doesNotMatch(await current.locator('.agent-transcript').innerText(),/project_changed|plugin_updates|原工程未修改/);
+  console.log('PASS built-in agent discovery, manual plugin notice, approval, Worker result and verification');
   assert.equal(errors.length, 0, 'page errors: ' + errors.join(' | '));
   console.log('agent-ui integration ok');
 } finally {

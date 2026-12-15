@@ -5,6 +5,7 @@ import {atomic,readJson,ensure} from './update-format.mjs';
 import {idOK,loadRegistry,saveRegistry,archiveRegistry,collectPackages} from './extension-registry.mjs';
 import {download,sourceUrl} from './extension-download.mjs';
 import {bundled,components,nativePolicy,unpack} from './extension-package.mjs';
+import {installation,provenance} from './plugins/registry.mjs';
 
 const missing=e=>{if(e.code!=='ENOENT')throw e;};
 const summary=entry=>entry&&({manifest:entry.manifest,digest:entry.digest,signer:entry.signer,source:entry.source});
@@ -43,15 +44,11 @@ export async function openExtensions(root,data){
   }
   const profile=path.join(data,'workbench-settings.json');
   const hasProfile=await fs.access(profile).then(()=>true,missing);
-  if(hasProfile&&!Object.hasOwn(state.installed,'camo')&&defaults.get('camo')?.available){
-    const saved=await readJson(profile).catch(()=>null);
-    if(saved?.settings?.preferences?.studio?.camo===false)
-      state.installed.camo={active:defaults.get('camo'),enabled:false};
-  }
   const setup=!!catalog&&!state.configured&&!hasProfile
     &&!(await fs.readdir(path.join(data,'projects')).catch(missing))?.some(id=>/^[a-f0-9-]{36}$/.test(id));
   const own=(obj,id)=>Object.hasOwn(obj,id)?obj[id]:undefined;
-  const get=id=>own(state.installed,id)??(defaults.get(id)?.available?{active:defaults.get(id),enabled:id!=='agent'}:undefined);
+  const get=id=>own(state.installed,id)??(defaults.get(id)?.available?
+    {active:defaults.get(id),enabled:id!=='agent'&&catalog?.[id]?.enabledByDefault!==false}:undefined);
   const enabled=id=>!damaged&&!!get(id)?.enabled;
   function list(ui=true){
     const ids=new Set([...defaults.keys(),...Object.keys(state.installed),...Object.keys(state.pending)]);
@@ -59,6 +56,7 @@ export async function openExtensions(root,data){
       const item=get(id),entry=item?.active,offer=defaults.get(id),pending=own(state.pending,id);
       if(!entry&&!offer&&!pending)return null;
       return {id,installed:!!entry,removeRequested:!!item?.removeRequested,enabled:enabled(id),bundled:!!offer?.available,official:!!offer,download:catalog?.[id]?.url,
+        ...(offer?{installed_by:'system'}:provenance(entry??pending)),
         ...portableSummary(entry??offer??pending),locked:!!item?.locked,previous:item?.previous?.manifest.version,
         pending:pending&&{...summary(pending),token:ui?pending.token:undefined}};
     }).filter(Boolean)};
@@ -82,7 +80,7 @@ export async function openExtensions(root,data){
       return Buffer.from((await bytes(entry)).files[name],'base64');
     }
   }
-  async function install(next,input,signal){
+  async function install(next,input,signal,channel){
     const source=input.source?sourceUrl(input.source):'local';
     const raw=source==='local'?input.package:await download(source,cache,signal);
     const pkg=unpack(raw),{manifest,digest,signer}=pkg,id=manifest.id;
@@ -109,7 +107,7 @@ export async function openExtensions(root,data){
       if(saved?.digest===digest)ensure(saved.signer===signer,'历史版本签名身份不匹配');
     }
     await atomic(packagePath(digest),JSON.parse(raw));
-    const pending={manifest,digest,signer,source,token:token()};
+    const pending={manifest,digest,signer,source,token:token(),...installation(channel)};
     next.pending[id]=pending;
     return {id,version:manifest.version,digest,pending:true,message:'请在设置的插件与工具中核对来源及权限'};
   }
@@ -129,7 +127,7 @@ export async function openExtensions(root,data){
         ensure(idOK(id)&&get(id)?.active?.source?.startsWith('https://'),'本地包请重新选择文件，内置组件随宿主更新');
         input={id,source:get(id).active.source};
       }
-      receipt=await install(next,input,signal);
+      receipt=await install(next,input,signal,ui?'manager':input.manual===true?'manual-cli':'agent');
     }else if(action==='source'||action==='forget'){
       ensure(ui,'请在工作台管理来源');
       const source=sourceUrl(input.source);
@@ -139,6 +137,7 @@ export async function openExtensions(root,data){
     }else{
       ensure(idOK(id),'无效的插件标识');
       const row=structuredClone(get(id)??{enabled:false});
+      if(input.packageDigest!==undefined)ensure(row.active?.digest===input.packageDigest,'插件已更新，请刷新列表');
       const pending=own(next.pending,id);
       switch(action){
         case 'approve':{
@@ -215,11 +214,5 @@ export async function openExtensions(root,data){
       return await change(input,ui,signal);
     }finally{writing=false;}
   }
-  async function camoAdapter(){
-    ensure(enabled('camo'),'请先启用 Camo Translator');
-    if(!catalog)return null;
-    const {files}=await bytes(get('camo').active);
-    return files;
-  }
-  return {enabled,get,list,manage,bytes,moduleFile,camoAdapter,base,isOfficial:id=>defaults.has(id)};
+  return {enabled,get,list,manage,bytes,moduleFile,base,isOfficial:id=>defaults.has(id)};
 }

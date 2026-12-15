@@ -39,9 +39,28 @@ function validate(state){
   }
 }
 
+// Removed official host components must not invalidate unrelated grants.
+// Retired entries are inert. Keep their bytes for migration or recovery.
+function retireComponents(state){
+  if(!record(state?.installed)||!record(state.pending))return;
+  if(state.retired!==undefined)ensure(record(state.retired));
+  const retired=entry=>entry&&entry.manifest?.api===1&&
+    (entry.source==='bundled'||digest(entry.signer))&&Array.isArray(entry.manifest.commands)&&
+    entry.manifest.commands.length>0&&entry.manifest.commands.every(c=>c?.kind==='host');
+  for(const id of new Set([...Object.keys(state.installed),...Object.keys(state.pending)])){
+    if(!idOK(id)||Object.hasOwn(components,id))continue;
+    const row=state.installed[id],pending=state.pending[id];
+    if(!retired(row?.active)&&!retired(row?.previous)&&!retired(pending))continue;
+    state.retired??={};
+    state.retired[id]={installed:row,pending};
+    delete state.installed[id];delete state.pending[id];
+  }
+}
+
 export async function loadRegistry(base){
   try{
     const state=await readJson(filename(base));
+    retireComponents(state);
     validate(state);
     return {state,damaged:false};
   }catch(error){
@@ -64,7 +83,8 @@ export async function saveRegistry(base,state){
 export async function collectPackages(base,state){
   // Reclaim only after committing the records that reference the new files.
   const live=new Set([...Object.values(state.pending),...Object.values(state.installed)
-    .flatMap(i=>[i.active,i.previous])].map(e=>e?.digest));
+    .flatMap(i=>[i.active,i.previous]),...Object.values(state.retired??{})
+    .flatMap(i=>[i?.installed?.active,i?.installed?.previous,i?.pending])].map(e=>e?.digest));
   const dir=path.join(base,'packages');
   for(const name of await fs.readdir(dir).catch(()=>[])){
     if(/^[a-f0-9]{64}\.arcplugin$/.test(name)&&!live.has(name.slice(0,64)))

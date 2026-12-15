@@ -15,6 +15,8 @@
 
 可以全程手动创作，也可以接入 AI 助手，指定它只改某一层。
 
+**开发版社区插件**　[功能介绍](docs/plugins-overview.zh-CN.md)　[插件开发指南](docs/community-plugins.zh-CN.md)　原生 CLI 可独立使用，Blender、MCP 和 Camo 按需接入。以下 0.2.5 安装包尚未包含新版插件系统。
+
 **下载 0.2.5**　[Windows 安装版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows 便携版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac 版](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
 [安装说明](#安装与更新)　[专业顾问与贡献者](CONTRIBUTING.md)　[技术内容](#技术内容)　[English](README.en.md)

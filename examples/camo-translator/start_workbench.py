@@ -26,7 +26,8 @@ def main():
         require(Path(bridge.data).is_absolute(), "arachne_data 必须为绝对路径")
         env["ARACHNE_DATA_DIR"] = bridge.data
         env["ARACHNE_ALLOW_EXTERNAL_DATA"] = "1"
-    cmd = [args.node, "server.mjs", "--port", str(bridge.port)]
+    entry = Path(__file__).resolve().with_name("plugin") / "register.mjs"
+    cmd = [args.node, "--import", entry.as_uri(), "server.mjs", "--port", str(bridge.port)]
     if not args.open:
         return subprocess.call(cmd, cwd=console, env=env)
     url = f"http://127.0.0.1:{bridge.port}"

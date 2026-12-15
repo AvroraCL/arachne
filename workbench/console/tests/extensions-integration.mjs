@@ -55,7 +55,7 @@ try{
     assert.equal((await plugin('list')).damaged,true);
     const before=await read();
     const {chromium}=await import('playwright-core');
-    const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     try{
       const page=await browser.newPage();
       page.on('dialog',d=>d.accept());
@@ -79,7 +79,15 @@ try{
   };
   const first=await sample('tint');
   await assert.rejects(plugin('enable','tint'));
+  assert.equal((await plugin('list')).plugins.some(p=>p.id==='aep.tint'&&p.enabled),false);
   await ui(first);
+  const installedAep=(await plugin('list')).plugins.find(p=>p.id==='aep.tint');
+  assert.equal(installedAep.kind,'aep');
+  assert.equal(installedAep.installed_by,'agent');
+  assert.equal(installedAep.enabled,true);
+  assert.ok(!(await plugin('news')).plugin_updates.user_briefing.required);
+  assert.ok((await plugin('source','aep.tint')).source.includes('html'));
+  assert.ok((await plugin('capabilities')).plugins.some(p=>p.id==='aep.tint'&&p.commands.length===2));
   const run=(key,...args)=>plugin('run',key,'--project',project,...args);
   const slot=(await run('tint.layers')).data.slots[0];
   const layers=slot.layers.filter(l=>l.kind==='fill'&&l.channels.color&&!l.mapped.includes('color')).slice(0,2).map(l=>l.id);
@@ -251,6 +259,16 @@ try{
   assert.equal((await plugin('install',path.join(tmp.path,'tint1.0.0.arcplugin'))).repaired,true);
   const proof=await tint('--preview');
   assert.equal(proof.changes.length,2);assert.deepEqual(await read(),before);
+  const preview=path.join(tmp.path,'preview.json');
+  await fs.writeFile(preview,JSON.stringify({project,if_revision:before.revision,params:{slot:slot.name,layers,color:'#3274b6'}}));
+  const tintPlan=await plugin('plan','aep.tint.apply','--input',preview);
+  assert.equal(tintPlan.summary.preview,true);
+  const previewJob=await plugin('run','--plan',tintPlan.plan_id,'--key','test-preview','--wait');
+  assert.equal(previewJob.verified,true);assert.equal(previewJob.project_changed,false);
+  const result=JSON.parse(await fs.readFile(path.join(previewJob.output_directory,'result.json')));
+  assert.deepEqual(result.changes,proof.changes);
+  assert.equal(result.committed,false);
+  assert.deepEqual(await read(),before);
   const applied=await tint('--if-revision',String(before.revision));
   assert.equal(applied.revision,before.revision+1);
   const edited=await read();
@@ -264,7 +282,8 @@ try{
   await assert.rejects(ui(grant),/单独授权/);
   await ui({...grant,trust:(await plugin('inspect','swatches')).pending.digest});
   assert.ok(Object.keys((await run('swatches.count')).data.colors).length);
-  assert.ok((await run('camo.textures')).data.slots.length);
+  assert.ok((await plugin('context','--project',project)).context.slots.includes(slot.name));
+  await assert.rejects(run('camo.textures'));
   // A trusted program can propose the same typed operation, without direct access to the document.
   const rpc={api:1,id:'fade',name:'Fade',version:'1.0.0',permissions:['process','animation.read','animation.write','paint.read'],
     executable:'fade.py',commands:[{id:'apply',label:'Fade',kind:'rpc'}]};
@@ -301,6 +320,10 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
   await ui({action:'install',package:pack});
   const {pending}=await ui({action:'inspect',id:'reader'});
   await ui({action:'approve',id:'reader',token:pending.token,trust:pending.digest});
+  const manualNotice=(await plugin('news')).plugin_updates;
+  // Both RPC packages above were staged from the panel. CLI-staged packages
+  // (including those subsequently approved in the panel) must stay out.
+  assert.deepEqual([...manualNotice.user_briefing.plugin_ids].sort(),['aep.fade','aep.reader']);
   await fs.writeFile(file,JSON.stringify({tiles:[{slot:slot.name,tile:1001,channel:'color'}]}));
   const dimensions=(await run('reader.read','--from',file)).data.size;
   assert.ok(dimensions[0]>0&&dimensions[0]===dimensions[1]);
@@ -315,7 +338,7 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
   assert.equal((await plugin('inspect','video')).enabled,true);
   if(browserTest){
     const {chromium}=await import('playwright-core');
-    const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     try{
       const page=await browser.newPage({viewport:{width:1440,height:900}});
       page.setDefaultTimeout(16000);
@@ -331,8 +354,15 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       };
       await openCenter(page,project);
       await page.locator('[data-plugin="tint"]').waitFor();
+      await page.locator('[data-plugin="studio"] button[aria-pressed="true"]').waitFor();
       await capture('center',page.locator('#settings-dialog'));
-      await page.locator('[data-plugin="studio"]').getByRole('button',{name:'打开'}).click();
+      await page.locator('#save-settings').click();
+      // The center manages installation and grants. Commands live in the viewport.
+      const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();
+      const handle=viewport.locator('.model-sidebar-handle:visible,.vp-npanel-pull:visible').first();
+      const pluginTab=id=>viewport.locator('[data-plugin-tab="aep.'+id+'"]:visible').first();
+      if(!await pluginTab('studio').isVisible()&&await handle.isVisible())await handle.click();
+      await pluginTab('studio').click();
       const form=page.locator('.extension-dialog');
       await form.getByRole('combobox',{name:'插件命令'}).selectOption('render');
       await form.getByRole('button',{name:'预览'}).click();
@@ -342,7 +372,20 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await form.locator('summary').click();
       await capture('studio',form);
       await form.locator('header button').click();
-      await page.locator('[data-plugin="tint"]').getByRole('button',{name:'打开'}).click();
+      await form.waitFor({state:'detached'});
+      const tab=pluginTab('tint');
+      await tab.waitFor({timeout:12000});
+      await page.locator('#open-plugins').evaluate(n=>n.click());
+      const entry=page.locator('#plugin-manager [data-plugin-id="aep.tint"]');
+      await entry.waitFor();
+      assert.deepEqual((await entry.innerText()).trim().split(/\s+/),['批量调色','已启用']);
+      await entry.getByRole('button').click();
+      await entry.locator('button[aria-pressed="false"]').waitFor();
+      await tab.waitFor({state:'hidden'});
+      await entry.getByRole('button').click();
+      await tab.waitFor();
+      await page.locator('#plugin-manager [data-close]').click();
+      await tab.click();
       const frame=page.frameLocator('iframe[title="批量调色"]');
       await frame.locator('#layers input').first().check();
       await frame.locator('#preview').click();

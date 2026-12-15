@@ -52,6 +52,27 @@ fn archive_relative(path: &str) -> Option<&str> {
     )
 }
 
+#[cfg(test)]
+mod path_tests {
+    use super::Layout;
+
+    #[test]
+    fn portable_files_resolve_below_canonical_windows_root() {
+        let layout = Layout {
+            windows: true,
+            workspace: r"\\?\E:\工作台".into(),
+            cwd: r"E:\工作台".into(),
+            roots: vec![],
+            files: Default::default(),
+        };
+        let registered = "arachne-package:/workbench/console/model-sources/sample/base.png";
+        let file = r"\\?\E:\工作台\workbench\console\model-sources\sample\base.png";
+        assert_eq!(layout.resolve(registered).as_deref(), Some(file));
+        assert_eq!(layout.portable(file).as_deref(), Some(registered));
+        assert!(layout.resolve("arachne-package:/../other.png").is_none());
+    }
+}
+
 impl Layout {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn for_workspace(
@@ -96,6 +117,15 @@ impl Layout {
             return Some(self.workspace.clone());
         }
         let workspace = typed(self.windows, &self.workspace);
+        // Package paths use '/', which Win32 treats as a literal character
+        // under a canonical verbatim root. Normalize before checked joining.
+        let native;
+        let relative = if self.windows && self.workspace.starts_with(r"\\?\") {
+            native = relative.replace('/', "\\");
+            native.as_str()
+        } else {
+            relative
+        };
         let path = workspace.join_checked(relative).ok()?.normalize();
         (path.to_path() != workspace).then(|| path.into_string())
     }

@@ -5,6 +5,7 @@
   --chrome-button:#383838;--chrome-field:#1e1e1e;--chrome-hover:#454545;
   --chrome-accent:#4772b3;--chrome-accent-hover:#5480c4;
   --chrome-selected:#4772b3;--chrome-text:#e0e0e0;--chrome-radius:4px;
+  --outline-background:#282828;--outline-active:#355078;
   --chrome-item-hover:#31353b;--chrome-item-selected:#2f4464;
   --chrome-active-marker:#6b9be0;--chrome-focus:#6b9be0;
   --chrome-edit:#414141;--chrome-keyboard:#566883;--chrome-invalid:#673c39;
@@ -466,7 +467,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   overflow:hidden;overflow-wrap:anywhere;line-height:14px;text-align:start;white-space:normal
 }
 #workspace :is(.editor-material-tree .editor-layer-row[data-active-layer],#layers .layer-row[data-active-layer]){
-  background:#355078
+  background:var(--outline-active)
 }
 #workspace .editor-material-tree .editor-layer-row[data-folded-selection] .material-tree-icon{color:#eee}
 #workspace .editor-material-tree .editor-layer-row[data-inherited-hidden] .material-tree-name{color:#999}
@@ -522,13 +523,13 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 .custom-select-menu.outline-filter-menu{--select-menu-width:132px;--select-menu-align:right}
 #workspace .editor-scene-list{
   --outline-row:25px;--outline-eye:26px;--outline-step:16px;--outline-start:6px;--outline-line:#4b4b4b;
-  padding:0;gap:0;background:#282828;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;
+  padding:0;gap:0;background:var(--outline-background);overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;
 }
 #workspace .editor-scene-list:focus-visible{outline:none;background:var(--chrome-item-hover)}
 #workspace .editor-scene-list:focus-visible .editor-outline-root{background:var(--chrome-keyboard)}
 #workspace .editor-scene-list .editor-outline-root{
   top:0;width:100%;height:var(--outline-row);min-height:var(--outline-row);justify-content:flex-start;
-  padding:0 var(--outline-start);gap:0;border:0;background:#282828;color:#ddd;font-size:13px;font-weight:500;
+  padding:0 var(--outline-start);gap:0;border:0;background:var(--outline-background);color:#ddd;font-size:13px;font-weight:500;
 }
 #workspace .editor-scene-list button.editor-outline-root:hover{background:#353535}
 #workspace .editor-scene-list .outline-fold-count{margin-inline-start:8px;color:#aaa;font-size:12px;font-weight:400}
@@ -559,7 +560,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   inset-inline-end:calc(4px - var(--outline-step));
 }
 #workspace .editor-list.editor-scene-list .editor-layer-row[data-selected-object]{background:#2c3a4f;--outline-line:#55729a}
-#workspace .editor-list.editor-scene-list .editor-layer-row[data-active-object]{background:#355078;--outline-line:#6e94c9}
+#workspace .editor-list.editor-scene-list .editor-layer-row[data-active-object]{background:var(--outline-active);--outline-line:#6e94c9}
 #workspace .editor-scene-list [data-selected-object] .editor-object-icon{color:#f29b48}
 #workspace .editor-scene-list [data-active-object] .editor-object-icon{color:#ffb43d}
 #workspace .editor-scene-list [data-selected-object] .editor-object-label{color:#e7e7e7}

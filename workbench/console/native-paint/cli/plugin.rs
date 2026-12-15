@@ -17,6 +17,9 @@ pub enum Plugin {
     /// 暂存本地 .arcplugin、HTTPS 链接或 github:作者/仓库/资源名，在设置中确认
     Install {
         source: String,
+        /// 用户亲自安装时记录来源。仍须在工作台确认授权。
+        #[arg(long)]
+        manual: bool,
     },
     /// 启用已授权版本
     Enable {
@@ -54,16 +57,16 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -
     let req = match action {
         Plugin::List => json!({"action":"list"}),
         Plugin::Inspect { id } => json!({"action":"inspect","id":id}),
-        Plugin::Install { source }
+        Plugin::Install { source, manual }
             if source.starts_with("https://") || source.starts_with("github:") =>
         {
-            json!({"action":"install","source":source})
+            json!({"action":"install","source":source,"manual":manual})
         }
-        Plugin::Install { source } => {
+        Plugin::Install { source, manual } => {
             if fs::metadata(&source)?.len() > 32 * 1024 * 1024 {
                 return Err("插件包超过 32 MiB".into());
             }
-            json!({"action":"install","package":fs::read_to_string(source)?})
+            json!({"action":"install","package":fs::read_to_string(source)?,"manual":manual})
         }
         Plugin::Enable { id } => json!({"action":"enable","id":id}),
         Plugin::Disable { id } => json!({"action":"disable","id":id}),

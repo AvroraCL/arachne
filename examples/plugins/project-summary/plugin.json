@@ -1,0 +1,38 @@
+{
+  "id": "example.project-summary",
+  "name": "工程交付清单",
+  "version": "2.0.0",
+  "api": 2,
+  "point": "workspace.command",
+  "permissions": ["projects.list", "download"],
+  "commands": [
+    {
+      "id": "summary",
+      "description": "导出工程清单",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "title": {"type": "string", "description": "清单标题", "minLength": 1, "maxLength": 60},
+          "format": {"type": "string", "description": "文件格式", "enum": ["JSON", "TXT"], "default": "JSON"},
+          "include_revision": {"type": "boolean", "description": "包含修订号", "default": true},
+          "limit": {"type": "integer", "description": "最多列出", "minimum": 1, "maximum": 500, "default": 100}
+        }
+      }
+    },
+    {
+      "id": "search",
+      "description": "按名称筛选工程",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["query"],
+        "properties": {
+          "query": {"type": "string", "description": "工程名称包含", "minLength": 1, "maxLength": 60},
+          "format": {"type": "string", "description": "文件格式", "enum": ["JSON", "TXT"], "default": "TXT"}
+        }
+      }
+    }
+  ]
+}

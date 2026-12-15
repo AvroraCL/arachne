@@ -1,7 +1,9 @@
 import {editRegisteredParts} from './cli-part-edit.mjs';
+import {createPluginHost} from './plugins/host.mjs';
+import {activatePackagedProfile} from './plugins/bundled.mjs';
 import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
-import {importModelProject,updateProjectGlb} from './model-registration.mjs';
+import {importModelProject,registerMeshEdit,updateProjectGlb} from './model-registration.mjs';
 import {cliActivity} from './cli-activity.mjs';
 import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
@@ -78,7 +80,8 @@ const agent={
     if(extensions.enabled('agent')){
       const {createAgentService}=await import('./agent-service.mjs');
       if(extensions.enabled('agent')){
-        agentService??=createAgentService({dataDir:DATA,baseUrl:local,buildId:process.env.ARACHNE_BUILD_ID??null});
+        agentService??=createAgentService({dataDir:DATA,baseUrl:local,buildId:process.env.ARACHNE_BUILD_ID??null,
+          pluginTools:plugins.editorTools()});
         if(id)return agentService.handleProject(req,res,id,sub,url,body,send);
         return agentService.handleGlobal(req,res,url,body,send);
       }
@@ -244,8 +247,42 @@ async function verifyExportPreview(res,doc,previewId){
 }
 const updates=await installedUpdates(DATA);
 const {extensionService}=await import('./extension-service.mjs');
-const extensions=await extensionService({agent,root:ROOT,data:DATA,origin:local,read,revision:currentProjectRevision,body,send,
+const extensions=await extensionService({agent,root:ROOT,data:DATA,origin:local,read,body,send,
+  trusted:id=>plugins.trusted(id),onChange:(action,id)=>plugins.refresh(action,id),
+  onExecution:(result,plugin,name)=>publishPluginEvent('plugin',{project:result.project,revision:result.revision,
+    plugin,name,job_id:result.execution,command:result.command,status:'succeeded'},result.project),
   notify:(req,id,input,result,primary,kind='commands')=>notifyCli(req,id,kind,input,result,primary)});
+// A read-only export may emit several events at the same revision. Neither
+// advance the document's Last-Event-ID nor displace the last committed edit.
+function publishPluginEvent(type,payload,project){
+  const event='event: '+type+'\ndata: '+JSON.stringify(payload)+'\n\n';
+  for(const listener of cliListeners){
+    if((!project||listener.project===project)&&!listener.res.destroyed)listener.res.write(event);
+  }
+}
+await activatePackagedProfile({data:DATA,port:PORT});
+const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevision,
+  origin:local,read,projects:list,extensions,
+  async applyModel({project,revision,bytes,guard}){
+    const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-plugin-model-'));
+    try{
+      const input=path.join(scratch,'result.glb');
+      await fs.promises.writeFile(input,bytes,{flag:'wx'});
+      flushProject(project);
+      guard();
+      // The exported snapshot already includes the authored modeling steps.
+      // Record one mesh edit, so steps are pinned once instead of replayed.
+      const result=await registerMeshEdit(read(project),revision,input,scratch,undefined,undefined,[],[],guard);
+      publishCli({project,revision:result.revision,area:'modeling',nodes:[],label:'应用插件模型'},'activity');
+      return {revision:result.revision};
+    }finally{
+      await fs.promises.rm(scratch,{recursive:true,force:true,maxRetries:5}).catch(e=>console.error(e.message));
+    }
+  },
+  notify:event=>{if(event.project)publishPluginEvent('plugin',event,event.project);},
+  onCatalog:(action,p)=>publishPluginEvent('plugin-catalog',{action,id:p.id})
+});
+await plugins.ready;
 const server=http.createServer(async(req,res)=>{
   try{
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)){send(res,403,{error:'仅限本地访问'});return;}
@@ -253,14 +290,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,local);
     if(url.pathname.startsWith('/api/agent/')){await agent.handle(req,res,url);return;}
     if(url.pathname==='/api/extensions'){await extensions.handle(req,res);return;}
-    if(url.pathname.startsWith('/api/plugins/camo/')){
-      if(!extensions.enabled('camo'))throw Error('请先启用 Camo Translator');
-      if(req.method!=='POST'||req.headers.origin!=='http://'+req.headers.host){
-        send(res,403,{error:'请从当前工作台打开 Camo Translator'});return;
-      }
-      const {camoRequest}=await import('./camo-service.mjs');
-      send(res,200,await camoRequest(req,url,body,currentProjectRevision,extensions.camoAdapter));return;
-    }
+    if(plugins.matches(url))return await plugins.route(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/startup-composition'){
       if(!startupComposition||req.headers['x-arachne-composition']!=='1'){
         send(res,404,{error:'本次启动未指定动画合成'});return;
@@ -902,6 +932,8 @@ let stopping=false;
 async function shutdown(code=0){
   if(stopping)return;
   stopping=true;clearInterval(updateTimer);updates.stop?.();
+  extensions.stop();
+  await plugins.stop().catch(error=>console.error('插件任务关闭失败',error.message));
   await startupComposition?.input.close().catch(()=>{});
   agent.stop();
   server.close();meshMapQueue.close();meshMapShutdown.abort();

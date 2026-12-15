@@ -103,7 +103,7 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
     label.title=file?.name||'';
     if(optional)choose.textContent=file&&!/\.(glb|svg)$/i.test(file.name)?'添加文件…':chooseLabel;
     size.textContent=validating?'正在检查文件…':selected?
-      [fileSize(selected.size),selected.attachments?.length?selected.attachments.length+' 个配套文件':''].filter(Boolean).join(' · '):
+      [fileSize(selected.size),selected.attachments?.length?selected.attachments.length+' 个配套文件':''].filter(Boolean).join('　'):
       optional&&requiresFile()?'可将文件拖入窗口':defaultHint;
     size.title=selected?.attachments?.map(file=>file.name).join('\n')||'';
     drop.setAttribute('aria-busy',String(pending));
@@ -344,16 +344,16 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
       area.hidden=!p;img.removeAttribute('src');
       if(!p)return;
       img.hidden=!p.thumbnail;if(p.thumbnail)img.src='data:image/png;base64,'+p.thumbnail;
-      area.querySelector('strong').textContent='只读预览 · '+p.name;
+      area.querySelector('strong').textContent=p.name;
       if(archive.composition){
         const {width,height,fps,shots,layers}=archive.composition.project;
         area.querySelector('p').textContent=width+' × '+height+'　'+fps+' fps　'+shots.length+' 个镜头　'+layers.length+' 个叠加层';
-        area.querySelector('small').textContent='将在动画工作区打开，原文件保持不变。';
+        area.querySelector('small').textContent='在动画工作区打开';
         return;
       }
-      area.querySelector('p').textContent='格式 v'+p.version+' · '+(p.environment?.application?'Arachne '+p.environment.application:'未记录环境')+
-        ' · '+p.layers+' 个主材质图层 · '+p.cameras+' 个机位';
-      area.querySelector('small').textContent=p.supported?'打开时创建独立副本，原文件保持不变。':'仅可查看摘要，请使用匹配的版本打开。';
+      area.querySelector('p').textContent='格式 v'+p.version+'　'+(p.environment?.application?'Arachne '+p.environment.application:'')+
+        '　'+p.layers+' 个主材质图层　'+p.cameras+' 个机位';
+      area.querySelector('small').textContent=p.supported?'打开副本':'请使用匹配的版本打开';
     },
     defaultLabel:'拖入 .arcd 或 .zip 文件',defaultHint:'工程副本或交付包',async commit(archive,error){
       if(!archive.composition)return restore(archive.file,error);
@@ -377,7 +377,7 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
       modelInput.multiple=picker?.multiple??true;
       dialog.classList.toggle('model-import',!!picker);
       dialog.querySelector('.model-options-title').hidden=!picker;
-      byId('new-paint-title').textContent=picker?'导入模型 · '+picker.label:'新建工程';
+      byId('new-paint-title').textContent=picker?'导入模型　'+picker.label:'新建工程';
       byId('new-paint-submit').textContent=picker?'导入 '+picker.label:'创建';
       close.textContent=picker?'取消':'关闭';
       if(picker){footer.prepend(drop);footer.append(close);browser.open(modelFormat,picker.accept);}

@@ -12,6 +12,7 @@ mod layout;
 mod local_workbench;
 mod media_cli;
 mod project_history;
+mod plugin_cli;
 mod query;
 mod regions;
 mod registered_scene;
@@ -42,6 +43,12 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   studio schema [plan|parts|draw|camera|lighting|render|mesh|example|all]  离线 JSON 速查
   studio inspect --project ID --brief  查询物体编号、材质、灯光、相机和修订
   studio camera | lights | shade | run    render start --project ID --use-project-camera --output result.png
+插件和任务
+  plugin list --json  查看本机插件、版本和权限。plugin describe ID --json 查看命令参数
+  plugin list --available --query 关键词  按名称或用途查找可安装的扩展。需要下载时请先向用户提问
+  plugin pack 目录 --output 扩展.zip  打包社区插件。plugin validate 扩展.zip  检查包结构
+  plugin plan 命令ID --input input.json  预检后用 plugin run --plan 计划ID --key 操作ID --wait
+  job status --key 操作ID  查询或恢复结果。job verify 任务ID  重新核对文件
 离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
   已有工作 ID 就从 view 开始。否则 project open scene.arcd --json 取 ID。
   view --project ID --regions regions.json --output axes.png  只读方向图，红向右、绿向下
@@ -110,9 +117,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// AEP 插件管理与命令调用
+    /// 插件管理、能力描述、规划和执行。默认返回 JSON
+    #[command(subcommand, visible_alias = "plugins")]
+    Plugin(plugin_cli::Plugin),
+    /// 原版 AEP 插件中心命令
+    #[command(subcommand, visible_alias = "extension")]
+    Aep(plugin::Plugin),
+    /// 插件任务进度、取消、验收或显式提交
     #[command(subcommand)]
-    Plugin(plugin::Plugin),
+    Job(plugin_cli::Job),
     /// 从试绘到验收的离线操作指南
     Guide,
     /// 产品棚拍、批量图层、相机、灯光与平滑着色
@@ -452,7 +465,9 @@ fn run(cli: Cli) -> Result<Value, Error> {
     let project = cli.project.as_deref();
     let mut filter = None;
     let request = match cli.command {
-        Command::Plugin(p) => return plugin::run(project, configured, p).map_err(scene_error),
+        Command::Plugin(p) => return plugin_cli::plugin(project, configured, p).map_err(scene_error),
+        Command::Aep(p) => return plugin::run(project, configured, p).map_err(scene_error),
+        Command::Job(j) => return plugin_cli::job(project, configured, j).map_err(scene_error),
         Command::Studio(cmd) => return studio::run(project, configured, cmd).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
@@ -575,26 +590,26 @@ fn run(cli: Cli) -> Result<Value, Error> {
     Ok(result)
 }
 
+fn workspace_build_id(workspace: &Path) -> Result<Option<String>, Error> {
+    let build = workspace.parent().unwrap_or(workspace).join("build-info.json");
+    if !build.try_exists().map_err(Error::io)? {
+        return Ok(None);
+    }
+    let info = local_workbench::read_json(&build).map_err(Error::io)?;
+    let id = info["buildId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::new("configuration", "发布包缺少构建标识"))?;
+    Ok(Some(id.to_owned()))
+}
+
 fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error> {
     let data = data.canonicalize().map_err(Error::io)?;
     let workspace = workspace()?;
     let access = access(&data)?;
     if let Access::Desktop(owner) = &access {
         let service = local_workbench::Workbench::from_url(&owner.url).map_err(Error::io)?;
-        let build = workspace
-            .parent()
-            .unwrap_or(&workspace)
-            .join("build-info.json");
-        let build_id = if build.try_exists().map_err(Error::io)? {
-            Some(
-                local_workbench::read_json(&build).map_err(Error::io)?["buildId"]
-                    .as_str()
-                    .ok_or_else(|| Error::new("configuration", "发布包缺少构建标识"))?
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
+        let build_id = workspace_build_id(&workspace)?;
         let payload = json!({"data":data,"version":local_workbench::app_version(),"buildId":build_id,"project":id,"request":request});
         return service
             .post("/api/cli/material", payload.as_object().unwrap().clone())
@@ -923,6 +938,21 @@ fn output_preference(cli: &Cli) -> Option<String> {
     profile.pointer("/settings/preferences/studio/cliOutput")?.as_str().map(str::to_owned)
 }
 
+// Clap has no parsed command on syntax errors. Only classify the first
+// subcommand, never a native command's file name, project ID or option value.
+fn plugin_invocation(args: &[std::ffi::OsString]) -> bool {
+    let mut args = args.iter().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--project" | "--data-dir") => { args.next(); }
+            Some(s) if s.starts_with('-') => continue,
+            Some("plugin" | "plugins" | "job" | "aep" | "extension") => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn main() -> ExitCode {
     match delegate_update() {
         Ok(Some(code)) => return code,
@@ -931,22 +961,30 @@ fn main() -> ExitCode {
     }
     let args: Vec<_> = env::args_os().collect();
     let json_output = args.iter().any(|arg| arg == "--json" || arg == "--brief");
+    let plugin_args = plugin_invocation(&args);
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
-        Err(error) if !json_output || !error.use_stderr() => error.exit(),
+        Err(error) if !(json_output || plugin_args) || !error.use_stderr() => error.exit(),
         Err(error) => {
-            eprintln!("{}", json!({"code":"usage","message":error.to_string()}));
+            let issue = json!({"code":"usage","message":error.to_string()});
+            if plugin_args {
+                eprintln!("{}", json!({"protocol":"arachne.plugins/2","passed":false,"error":issue}));
+            } else {
+                eprintln!("{}", issue);
+            }
             return ExitCode::from(2);
         }
     };
     let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }));
-    let machine_output = schema || matches!(&cli.command, Command::Plugin(_));
+    let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_) | Command::Aep(_));
     let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
-    let preference = output_preference(&cli);
-    // Schema examples are executable recipes. Never project their parts or layers.
-    let short = !schema && (cli.brief || preference.as_deref() == Some("brief"));
-    let json_output = json_output || short || preference.as_deref() == Some("json");
+    // Executable recipes and plugin protocol replies have fixed JSON shapes.
+    // Ordinary commands never open the plugin catalog or start its runtime.
+    let fixed_json = schema || plugin_command;
+    let preference = if fixed_json { None } else { output_preference(&cli) };
+    let short = !fixed_json && (cli.brief || preference.as_deref() == Some("brief"));
+    let json_output = fixed_json || json_output || short || preference.as_deref() == Some("json");
     match run(cli) {
         Ok(value) => {
             let value = if short {
@@ -954,15 +992,19 @@ fn main() -> ExitCode {
             } else {
                 value
             };
-            output(&value, json_output || projected || checking || machine_output);
-            if checking && value["passed"] == false {
+            output(&value, json_output || projected || checking);
+            if plugin_command && value["passed"] == false {
+                plugin_cli::exit_status(&value)
+            } else if checking && value["passed"] == false {
                 ExitCode::from(6)
             } else {
                 ExitCode::SUCCESS
             }
         }
         Err(err) => {
-            if json_output {
+            if plugin_command {
+                eprintln!("{}", json!({"protocol":"arachne.plugins/2","passed":false,"error":err}));
+            } else if json_output {
                 eprintln!("{}", json!(err))
             } else {
                 eprintln!("{}", err.message);

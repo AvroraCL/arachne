@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="976" viewBox="0 0 1440 976" role="img" lang="zh-CN" aria-labelledby="name desc">
+<title id="name">Token 消耗对比</title><desc id="desc">任务一，arachne插件系统 196825，Blender MCP 386349。任务二，arachne插件系统 169831，Blender MCP 707259。任务三，arachne插件系统 55609，Blender MCP 269412</desc>
+<style>text{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",Arial,sans-serif;font-variant-numeric:tabular-nums}</style>
+<rect x="0" y="0" width="1440.000" height="976" fill="#FFFFFF"/>
+<rect x="52" y="44" width="16.000" height="56" fill="#FFF013"/>
+<text x="91" y="89" font-size="50" font-weight="700" fill="#000000" text-anchor="start">Token 消耗对比</text>
+<rect x="52" y="139" width="1336.000" height="2" fill="#000000"/>
+<rect x="52" y="219" width="1336.000" height="2" fill="#000000"/>
+<rect x="52" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="1386" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="262" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="950" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="1160" y="139" width="2.000" height="82" fill="#000000"/>
+<text x="157" y="190" font-size="27" font-weight="600" fill="#000000" text-anchor="middle">模型版本</text>
+<text x="606" y="190" font-size="30" font-weight="600" fill="#000000" text-anchor="middle">DeepSeek V4.1 Flash 1214</text>
+<text x="1055" y="190" font-size="27" font-weight="600" fill="#000000" text-anchor="middle">推理等级</text>
+<text x="1273" y="190" font-size="30" font-weight="600" fill="#000000" text-anchor="middle">High</text>
+<rect x="52" y="256" width="1336.000" height="169" fill="#000000"/>
+<rect x="86" y="292" width="23.000" height="23" fill="#FFF013"/>
+<text x="125" y="314" font-size="29" font-weight="600" fill="#FFFFFF" text-anchor="start">arachne插件系统</text>
+<text x="83" y="390" font-size="56" font-weight="700" fill="#FFF013" text-anchor="start">422,265</text>
+<rect x="527" y="292" width="23.000" height="23" fill="#FFFFFF"/>
+<rect x="530" y="295" width="17.000" height="17" fill="#000000"/>
+<text x="567" y="314" font-size="29" font-weight="600" fill="#FFFFFF" text-anchor="start">Blender MCP</text>
+<text x="524" y="390" font-size="56" font-weight="700" fill="#FFFFFF" text-anchor="start">1,363,020</text>
+<rect x="975" y="282" width="1.800" height="117" fill="#FFFFFF"/>
+<text x="1020" y="314" font-size="28" font-weight="600" fill="#FFFFFF" text-anchor="start">相对 Blender MCP</text>
+<text x="1018" y="390" font-size="55" font-weight="700" fill="#FFF013" text-anchor="start">少 69.0%</text>
+<text x="65" y="537" font-size="33" font-weight="700" fill="#000000" text-anchor="start">任务一</text>
+<text x="1379" y="537" font-size="32" font-weight="700" fill="#000000" text-anchor="end">少 49.1%</text>
+<rect x="252" y="477" width="224.547" height="35" fill="#000000"/>
+<rect x="254" y="479" width="220.547" height="31" fill="#FFF013"/>
+<text x="494.547" y="505" font-size="29" font-weight="600" fill="#000000" text-anchor="start">196,825</text>
+<rect x="252" y="534" width="440.764" height="35" fill="#000000"/>
+<text x="710.764" y="562" font-size="29" font-weight="600" fill="#000000" text-anchor="start">386,349</text>
+<rect x="52" y="604" width="1336.000" height="2" fill="#000000"/>
+<text x="65" y="699" font-size="33" font-weight="700" fill="#000000" text-anchor="start">任务二</text>
+<text x="1379" y="699" font-size="32" font-weight="700" fill="#000000" text-anchor="end">少 76.0%</text>
+<rect x="252" y="639" width="193.751" height="35" fill="#000000"/>
+<rect x="254" y="641" width="189.751" height="31" fill="#FFF013"/>
+<text x="463.751" y="667" font-size="29" font-weight="600" fill="#000000" text-anchor="start">169,831</text>
+<rect x="252" y="696" width="806.873" height="35" fill="#000000"/>
+<text x="1076.873" y="724" font-size="29" font-weight="600" fill="#000000" text-anchor="start">707,259</text>
+<rect x="52" y="766" width="1336.000" height="2" fill="#000000"/>
+<text x="65" y="861" font-size="33" font-weight="700" fill="#000000" text-anchor="start">任务三</text>
+<text x="1379" y="861" font-size="32" font-weight="700" fill="#000000" text-anchor="end">少 79.4%</text>
+<rect x="252" y="801" width="63.441" height="35" fill="#000000"/>
+<rect x="254" y="803" width="59.441" height="31" fill="#FFF013"/>
+<text x="333.441" y="829" font-size="29" font-weight="600" fill="#000000" text-anchor="start">55,609</text>
+<rect x="252" y="858" width="307.357" height="35" fill="#000000"/>
+<text x="577.357" y="886" font-size="29" font-weight="600" fill="#000000" text-anchor="start">269,412</text>
+<rect x="52" y="928" width="1336.000" height="3" fill="#000000"/>
+</svg>

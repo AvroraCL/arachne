@@ -1,5 +1,5 @@
 {
-  "api":1,"id":"camo","name":"Camo Translator","version":"1.0.0",
+  "api":1,"id":"camo","name":"Camo Translator","version":"1.1.0",
   "description":"将纹理集和 UDIM 交给 Camo。直连需要单独配置并信任本机 Python 适配器。",
   "permissions":["texture.read"],"texture":true,
   "commands":[

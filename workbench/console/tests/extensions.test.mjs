@@ -81,21 +81,41 @@ test('AEP full and lean staging, independent signed component restore and legacy
     for(const asset of Object.values(components).flat())await fs.copyFile(path.join(root,'public',asset),path.join(dir,'public',asset));
     await stagePackages(root,dir,{lean:dir===lean,platform:'windows-x64'});
     assert.deepEqual(await fs.readdir(path.join(dir,'public')),[]);
+    await fs.access(path.join(dir,'plugins/host.mjs'));
   }
+  // Linux staging calls the shared function without platform options.
+  const portable=path.join(run.path,'portable');
+  await stagePackages(root,portable);
+  for(const file of ['host.mjs','bundled.mjs','agent/jobs.mjs','blender/index.mjs'])
+    await fs.access(path.join(portable,'plugins',file));
+  await assert.rejects(fs.access(path.join(portable,'runtime/blender')),{code:'ENOENT'});
   const bytes=await fs.readFile(path.join(root,'public/composition-studio.mjs'));
   const manager=await openExtensions(full,run.path);
   assert.ok(manager.list().setup);
-  const adapter=await manager.camoAdapter();
-  for(const name of ['bridge.py','panel.py'])
-    assert.deepEqual(Buffer.from(adapter[name],'base64'),await fs.readFile(path.resolve(root,'../../examples/camo-translator',name)));
+  assert.equal(manager.list().plugins.some(p=>p.id==='camo'),false);
+  assert.equal(manager.camoAdapter,undefined);
+  assert.deepEqual((await fs.readdir(path.join(full,'extensions'))).sort(),['agent.arcplugin','catalog.json','video.arcplugin']);
   assert.deepEqual(await manager.moduleFile('composition-studio.mjs'),bytes);
+  // A distributor may make all editors opt-in. Preserve explicit grants across
+  // restarts and never silently turn the built-in agent on.
+  const catalogFile=path.join(full,'extensions/catalog.json');
+  const catalog=JSON.parse(await fs.readFile(catalogFile,'utf8'));
+  const editors=path.join(run.path,'community');
+  await fs.mkdir(editors);
+  await fs.writeFile(catalogFile,JSON.stringify({...catalog,
+    video:{...catalog.video,enabledByDefault:false},agent:{...catalog.agent,enabledByDefault:true}}));
+  const community=await openExtensions(full,editors);
+  assert.deepEqual(community.list().plugins.filter(p=>p.enabled),[]);
+  await community.manage({action:'enable',id:'video'},true);
+  assert.ok((await openExtensions(full,editors)).enabled('video'));
+  await fs.writeFile(catalogFile,JSON.stringify(catalog));
   const legacy=path.join(run.path,'legacy');await fs.mkdir(legacy);
   await fs.writeFile(path.join(legacy,'workbench-settings.json'),JSON.stringify({settings:{preferences:{studio:{camo:false}}}}));
   const old=await openExtensions(full,legacy);
   assert.equal(old.list().setup,false);assert.ok(old.enabled('video'));
   assert.equal(old.enabled('camo'),false);
-  await manager.manage({action:'setup',ids:['camo']},true);
-  assert.ok(!manager.enabled('video')&&manager.enabled('camo'));
+  await manager.manage({action:'setup',ids:[]},true);
+  assert.ok(!manager.enabled('video')&&!manager.enabled('camo'));
   assert.equal(old.enabled('agent'),false);
   assert.equal(manager.enabled('agent'),false);
   assert.ok(manager.get('agent').active);
@@ -110,7 +130,7 @@ test('AEP full and lean staging, independent signed component restore and legacy
   assert.ok(!minimal.enabled('video'));
   assert.match(minimal.list().plugins.find(p=>p.id==='video').download,/arachne-stable-windows-x64-video\.arcplugin$/);
   const switched=await openExtensions(lean,run.path);
-  assert.equal(switched.list().plugins.find(p=>p.id==='camo').installed,false);
+  assert.equal(switched.list().plugins.find(p=>p.id==='video').installed,false);
   assert.deepEqual(await fs.readdir(path.join(lean,'extensions')),['catalog.json']);
   await releaseExtensions(path.join(full,'extensions'),run.path,privateKey,'test');
   const signed=await fs.readFile(path.join(run.path,'test-video.arcplugin'),'utf8');
@@ -121,6 +141,32 @@ test('AEP full and lean staging, independent signed component restore and legacy
   await minimal.manage({action:'remove',id:'video'},true);
   await assert.rejects(minimal.moduleFile('composition-studio.mjs'));
 });
+test('retiring a bundled AEP host preserves the remaining registry, approval state and old records',async()=>{
+  await using run=await createTestRun('aep-retired-');
+  const base=path.join(run.path,'.extensions');
+  await fs.mkdir(base);
+  const legacy=JSON.parse(await fs.readFile(new URL('../../../examples/camo-translator/plugin/aep.json',import.meta.url)));
+  legacy.version='1.0.0';
+  const current=await openExtensions(root,run.path);
+  const video=current.get('video').active,agent=current.get('agent').active;
+  const state={configured:true,sources:[],installed:{
+    video:{active:video,enabled:false},agent:{active:agent,enabled:true},
+    camo:{active:{manifest:legacy,source:'bundled'},enabled:true}
+  },pending:{}};
+  const filename=path.join(base,'registry.json');
+  await fs.writeFile(filename,JSON.stringify(state));
+  const upgraded=await openExtensions(root,run.path);
+  assert.equal(upgraded.list().damaged,false);
+  assert.equal(upgraded.enabled('agent'),true);
+  assert.equal(upgraded.enabled('video'),false);
+  assert.equal(upgraded.get('camo'),undefined);
+  assert.equal(await fs.readFile(filename,'utf8'),JSON.stringify(state));
+  await upgraded.manage({action:'disable',id:'agent'},true);
+  const saved=JSON.parse(await fs.readFile(filename));
+  assert.deepEqual(saved.retired.camo.installed,state.installed.camo);
+  assert.equal((await openExtensions(root,run.path)).list().damaged,false);
+});
+
 test('AEP validates built-in arguments and rejects ambiguous batches before preview',async()=>{
   const tint=JSON.parse(await fs.readFile(path.resolve(root,'../../examples/plugins/tint/manifest.json')));
   const args={slot:'Base',layers:['one'],color:'#2277ee'};

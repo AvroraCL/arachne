@@ -1,8 +1,9 @@
 import {openExtensions} from './extension-manager.mjs';
 import {executeExtension} from './extension-runtime.mjs';
 import {ensure} from './update-format.mjs';
+import {aepCatalog} from './plugins/agent/aep.mjs';
 
-export async function extensionService({root,data,origin,read,revision,body,send,notify,agent}){
+export async function extensionService({root,data,origin,read,body,send,notify,agent,onChange,trusted,onExecution}){
   const manager=await openExtensions(root,data);
   const busy=new Map();
   const switching=new Set();
@@ -10,11 +11,28 @@ export async function extensionService({root,data,origin,read,revision,body,send
   async function host(command,context){
     if(command==='agent.status')return agent.status(context.doc.id);
     if(command==='video.inspect')return context.doc.composition??null;
-    if(command.startsWith('camo.')){
-      const {camoCommand}=await import('./camo-service.mjs');
-      return camoCommand(command,context,revision,manager.camoAdapter);
-    }
     throw Error('未注册的宿主命令');
+  }
+  async function run(input,abort,req,parent){
+    const id=String(input.command).split('.')[0];
+    ensure(!switching.has(id)&&!switching.has('*'),'正在切换插件，请稍后再试');
+    ensure(!busy.has(id),'插件任务正在运行');
+    busy.set(id,abort);
+    const signal=parent?AbortSignal.any([parent,abort.signal]):abort.signal;
+    try{
+      signal.throwIfAborted();
+      const module=req&&!manager.get(id)?.active?trusted?.(id):undefined;
+      const target=module?{enabled:key=>key===id&&module.enabled,isOfficial:key=>key===id,
+        get:key=>key===id?{active:{manifest:module.direct.manifest,digest:module.hash}}:undefined}:manager;
+      const route=module?(command,ctx)=>{
+        module.assertCurrent();
+        return module.direct.execute(command,{...ctx,hash:module.hash});
+      }:host;
+      const result=await executeExtension(target,input,{read,host:route,signal,origin,
+        notify:(...args)=>notify(req,...args)});
+      if(req&&!req.headers.origin)onExecution?.(result,module?id:'aep.'+id,target.get(id)?.active?.manifest.name);
+      return result;
+    }finally{busy.delete(id);}
   }
   async function handle(req,res){
     ensure(req.method==='POST'&&req.headers['content-type']?.split(';')[0]==='application/json','请用本机工作台或 CLI 操作');
@@ -31,15 +49,8 @@ export async function extensionService({root,data,origin,read,revision,body,send
       return send(res,200,{html:Buffer.from(pkg.files[entry.manifest.panel],'base64').toString('utf8')});
     }
     if(input.action==='run'){
-      const id=String(input.command).split('.')[0];
-      ensure(!switching.has(id)&&!switching.has('*'),'正在切换插件，请稍后再试');
-      ensure(!busy.has(id),'插件任务正在运行');
-      busy.set(id,abort);
-      try{
-        const result=await executeExtension(manager,input,{read,host,signal,origin,
-          notify:(...args)=>notify(req,...args)});
-        if(!res.destroyed)send(res,200,result);
-      }finally{busy.delete(id);}
+      const result=await run(input,abort,req);
+      if(!res.destroyed)send(res,200,result);
       return;
     }
     if(input.action==='cancel'){
@@ -56,8 +67,12 @@ export async function extensionService({root,data,origin,read,revision,body,send
     try{
       const result=await manager.manage(input,ui,signal);
       if(key&&!manager.enabled('agent'))agent?.stop();
+      if(!['catalog','list','inspect'].includes(input.action))
+        await onChange?.(input.action,input.id??result.id);
       if(!res.destroyed)send(res,200,result);
     }finally{if(key)switching.delete(key);}
   }
-  return {handle,enabled:manager.enabled,moduleFile:manager.moduleFile,camoAdapter:manager.camoAdapter};
+  return {handle,enabled:manager.enabled,moduleFile:manager.moduleFile,...aepCatalog(manager),
+    preview:(input,signal)=>run({...input,preview:true},new AbortController(),null,signal),
+    stop(){for(const abort of busy.values())abort.abort();}};
 }

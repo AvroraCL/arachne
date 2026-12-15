@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="946" viewBox="0 0 1100 946" role="img" aria-labelledby="title desc">
+  <title id="title">Arachne 插件系统的模块与执行边界</title>
+  <desc id="desc">本机服务将插件请求交给统一宿主处理。用户 ZIP 和内置插件共用注册表。浏览器从目录中筛选已启用的工作台命令和纹理导出插件。两类用户插件均在独立 Worker 运行，受信任的可选 Camo 可经本地适配器调用 CLI。</desc>
+  <defs>
+    <style>
+      text{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#172f41}
+      .title{font-weight:700;font-size:29px}
+      .subtitle{font-size:16px;fill:#455e70}
+      .h{font-size:19px;font-weight:700}
+      .b{font-size:16px;fill:#314d5f}
+      .label{font-size:15px;font-weight:600}
+      .code{font:15.5px Consolas,"Liberation Mono",monospace;fill:#455e70}
+      .small{font-size:14px;fill:#4c6577}
+      .blue{fill:#28578f}
+      .teal{fill:#08685f}
+      .amber{fill:#94501a}
+      .path{stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
+      .shared{stroke:#688496;marker-end:url(#tip)}
+      .user{stroke:#168576;marker-end:url(#tipUser)}
+      .system{stroke:#ae6325;marker-end:url(#tipBuilt)}
+      .border{fill:#fff;stroke:#c9d7de;stroke-width:1.3}
+      .icon{stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}
+    </style>
+    <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#688496"/></marker>
+    <marker id="tipUser" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#168576"/></marker>
+    <marker id="tipBuilt" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#ae6325"/></marker>
+  </defs>
+  <rect width="1100" height="946" rx="18" fill="#f5f8fa"/>
+  <text x="32" y="47" class="title">Arachne 插件系统</text>
+  <text x="34" y="77" class="subtitle">两种来源共用一个注册表。用户插件与内置插件按信任级别分开执行。</text>
+  <rect x="962" y="23" width="106" height="34" rx="17" fill="#deebf8"/>
+  <text x="1015" y="46" text-anchor="middle" class="code blue" style="font-weight:bold">API 1</text>
+  <path d="M32 100H1068" stroke="#cddae2"/>
+  <text x="32" y="130" class="label blue">01　安装与登记</text>
+  <text x="1068" y="130" text-anchor="end" class="small">本机 Node.js 服务　·　server.mjs 转交 /api/plugins 路由</text>
+
+  <rect x="32" y="148" width="261" height="109" rx="12" fill="#e8f6f2" stroke="#9bcec1"/>
+  <g transform="translate(50 165)" class="icon" color="#08685f">
+    <path d="M1 3H19V7H1ZM3 7V19H17V7M8 11H12"/>
+  </g>
+  <text x="80" y="183" class="h teal">用户 ZIP</text>
+  <text x="50" y="214" class="code teal">plugin.json + main.mjs</text>
+  <text x="50" y="239" class="b">安装后默认停用</text>
+
+  <rect x="337" y="148" width="426" height="109" rx="12" fill="#e7f0fa" stroke="#aac4e2"/>
+  <text x="360" y="183" class="h blue">统一宿主</text>
+  <text x="740" y="182" text-anchor="end" class="code blue">plugins/host.mjs</text>
+  <text x="360" y="214" class="b">同源写入检查 · 安装、启停、卸载</text>
+  <text x="360" y="239" class="b">加载入口前核对启用状态与版本哈希</text>
+
+  <rect x="807" y="148" width="261" height="109" rx="12" fill="#fff3e7" stroke="#e4be97"/>
+  <g transform="translate(826 165)" class="icon" color="#94501a">
+    <path d="M10 1L18 4V10Q18 16 10 20Q2 16 2 10V4Z M6 10L9 13L14 7"/>
+  </g>
+  <text x="855" y="183" class="h amber">内置插件</text>
+  <text x="826" y="214" class="code amber">plugins/bundled.mjs</text>
+  <text x="826" y="239" class="b">仅随源码登记本机服务</text>
+
+  <path class="path user" d="M294 202H334"/>
+  <path class="path system" d="M806 202H766"/>
+  <path class="path shared" d="M550 258V285"/>
+
+  <rect x="32" y="288" width="261" height="103" rx="12" class="border"/>
+  <text x="50" y="320" class="h">本地存储</text>
+  <text x="50" y="348" class="code">DATA/plugins-v1/</text>
+  <text x="50" y="374" class="b">每个 ID 一份记录，原子替换</text>
+
+  <rect x="337" y="288" width="426" height="103" rx="12" class="border"/>
+  <text x="360" y="320" class="h">插件注册表</text>
+  <text x="740" y="319" text-anchor="end" class="code">plugins/registry.mjs</text>
+  <text x="360" y="348" class="b">保留内置 ID，拒绝同名覆盖</text>
+  <text x="360" y="374" class="b">重启时恢复状态，跳过损坏记录</text>
+
+  <rect x="807" y="288" width="261" height="103" rx="12" class="border"/>
+  <text x="826" y="320" class="h">清单校验</text>
+  <text x="826" y="348" class="code">plugins/package.mjs</text>
+  <text x="826" y="374" class="b">格式、API、扩展点、权限</text>
+  <path class="path shared" marker-start="url(#tip)" d="M334 340H296"/>
+  <path class="path shared" d="M764 340H804"/>
+
+  <text x="32" y="436" class="label blue">02　目录与挂载</text>
+  <text x="1068" y="436" text-anchor="end" class="small">工作台界面　·　public/</text>
+  <path class="path shared" d="M550 392V453"/>
+  <text x="566" y="428" class="code">GET /api/plugins</text>
+
+  <rect x="32" y="456" width="1036" height="65" rx="11" fill="#e7f0fa" stroke="#aac4e2"/>
+  <text x="54" y="496" class="h blue">共享插件目录</text>
+  <text x="195" y="495" class="code blue">plugin-client.mjs</text>
+  <path d="M382 474V503" stroke="#aec9e5"/>
+  <text x="405" y="495" class="b">管理界面刷新目录，扩展点按启用状态更新按钮，其他标签页收到刷新通知。</text>
+  <path class="path shared" d="M281 522V550"/>
+  <path class="path shared" d="M819 522V550"/>
+
+  <rect x="32" y="553" width="499" height="101" rx="12" class="border"/>
+  <text x="53" y="584" class="h">窗口菜单</text>
+  <text x="509" y="583" class="code blue" text-anchor="end">workspace.command</text>
+  <text x="53" y="612" class="code">plugin-commands.mjs</text>
+  <text x="53" y="637" class="b">按授权提供工程清单，仅含 ID、名称和修订号</text>
+
+  <rect x="569" y="553" width="499" height="101" rx="12" class="border"/>
+  <text x="590" y="584" class="h">纹理集 → UDIM</text>
+  <text x="1046" y="583" class="code blue" text-anchor="end">texture.export</text>
+  <text x="590" y="612" class="code">texture-plugins.mjs</text>
+  <text x="590" y="637" class="b">读取当前纹理集布局，按权限取图并核对修订</text>
+
+  <path class="path user" d="M226 655V716"/>
+  <path class="path user" d="M636 655V685H500V716"/>
+  <path class="path system" d="M880 655V716"/>
+  <text x="32" y="692" class="label blue">03　执行边界</text>
+  <text x="244" y="691" class="label teal">用户插件</text>
+  <text x="654" y="691" class="label teal">用户插件</text>
+  <text x="898" y="691" class="label amber">可选 Camo</text>
+
+  <rect x="32" y="719" width="573" height="161" rx="12" fill="#e8f6f2" stroke="#9bcec1"/>
+  <text x="53" y="752" class="h teal">独立 Web Worker</text>
+  <text x="582" y="752" class="code teal" text-anchor="end">run(api)</text>
+  <text x="53" y="780" class="code teal">public/plugin-worker.mjs ↔ plugins/worker.mjs</text>
+  <text x="53" y="809" class="b">宿主校验消息与下载权限，任务限时 60 秒。</text>
+  <text x="53" y="836" class="b">可返回提示或单个 PNG、JSON、TXT 文件。</text>
+  <text x="53" y="861" class="b">不传入可写工程对象，也不允许注册本机服务。</text>
+
+  <rect x="629" y="719" width="439" height="161" rx="12" fill="#fff3e7" stroke="#e4be97"/>
+  <text x="650" y="752" class="h amber">启动时加载的可信模块</text>
+  <text x="1046" y="752" class="code amber" text-anchor="end">open(context)</text>
+  <text x="650" y="780" class="code amber">camo-translator/plugin/main.mjs</text>
+  <text x="650" y="809" class="b">界面可直接下载 ZIP，或启用本机直连。</text>
+  <text x="650" y="836" class="b">直连经统一宿主转交 Camo 服务</text>
+  <text x="650" y="861" class="code amber">service.mjs → panel.py → Camo CLI</text>
+
+  <text x="32" y="919" class="small">宿主边界　工程读写与修订仍由工作台负责。独立 Worker 限制插件的接入方式，仍应核对来源后再启用。</text>
+</svg>

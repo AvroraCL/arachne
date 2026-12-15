@@ -12,7 +12,6 @@ export const limit=32*1024**2;
 export const components={
   video:['composition-studio.mjs','composition-engine.mjs','composition-scene.mjs','composition-viewport.mjs',
     'composition-studio.css','interlace-renderer.mjs','interlace-shaders.mjs'],
-  camo:['camo-bridge.mjs'],
   agent:['agent-panel.mjs','agent.css']
 };
 export function portable(name){
@@ -73,11 +72,14 @@ export function nativePolicy(input,signal){
 }
 export async function bundled(root,id,key){
   const manifest=await readJson(path.join(root,'extensions',id,'manifest.json'));
-  const files=id==='camo'?[...components[id],'panel.py','bridge.py']:components[id];
-  return makePackage(manifest,name=>path.resolve(root,name.endsWith('.py')?'../../examples/camo-translator':'public'),files,key);
+  return makePackage(manifest,path.join(root,'public'),components[id],key);
 }
 export async function stagePackages(root,target,{lean=false,key,platform}={}){
   ensure(path.resolve(root)!==path.resolve(target),'需要独立的打包目录');
+  // The server imports this host even in lean builds. All desktop platforms
+  // use this staging step. Installed plugins and vendor runtimes live elsewhere.
+  await fs.cp(path.join(root,'plugins'),path.join(target,'plugins'),{recursive:true,
+    filter:file=>!['.DS_Store','__pycache__'].includes(path.basename(file))&&!file.endsWith('.pyc')});
   const out=path.join(target,'extensions');
   await fs.mkdir(out,{recursive:true});
   const index={};

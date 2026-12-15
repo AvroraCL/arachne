@@ -4,11 +4,14 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 import {ensure} from './update-format.mjs';
+import {pluginRuntime} from './plugins/runtime.mjs';
 
 export async function withTextureContext(origin,doc,signal,action){
   const timeout=AbortSignal.any([signal,AbortSignal.timeout(180000)]);
   timeout.throwIfAborted();
-  const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER||undefined});
+  const runtime=pluginRuntime();
+  ensure(!runtime.desktop||runtime.browser,'当前版本缺少纹理运行组件');
+  const browser=await chromium.launch({executablePath:runtime.browser||undefined});
   const close=()=>void browser.close().catch(()=>{});
   timeout.addEventListener('abort',close,{once:true});
   try{

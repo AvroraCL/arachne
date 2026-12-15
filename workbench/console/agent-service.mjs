@@ -92,6 +92,7 @@ export function createAgentService({
   baseUrl = '',
   workbench = null,
   tools = null,
+  pluginTools = null,
   bridge = null,
   providerFactory = null,
   cliPath = null,
@@ -112,6 +113,7 @@ export function createAgentService({
   const registry = tools || (client ? createAgentTools({
     workbench: client,
     bridge: executor,
+    pluginTools,
     cliPath: cliPath ?? arachneCliPath(),
     dataDir,
     env,
@@ -396,7 +398,8 @@ export function createAgentService({
         throw projectError(`无法读取工程修订号：${error.message}`, error.status || 400);
       }
       const messages = task.messages;
-      messages.push({role: 'system', content: SYSTEM_PROMPT});
+      const pluginHint = await pluginTools?.instructions().catch(() => '');
+      messages.push({role: 'system', content: SYSTEM_PROMPT + (pluginHint ? '\n' + pluginHint : '')});
       messages.push({role: 'user', content: buildUserContent(task.goal, task.refs)});
 
       let provider;

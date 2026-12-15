@@ -26,13 +26,14 @@ def camo_status() -> dict[str, Any]:
         "workbench_port": b.port,
         "arachne_cli_configured": bool(b.arachne and Path(b.arachne).is_file()),
         "blender_configured": bool(b.blender and Path(b.blender).is_file()),
+        "c4dpy_configured": bool(b.c4dpy and Path(b.c4dpy).is_file()),
         "game_directory_configured": bool(b.game and Path(b.game).is_dir()),
     }
 
 
 @server.tool(annotations=read)
 def camo_list() -> dict[str, Any]:
-    """列出可用 Camo 项目、sources 的 OBJ、inbox 中的面板 ZIP。只传文件名，不要路径。"""
+    """列出可用 Camo 项目、sources 的 OBJ 和 C4D、inbox 中的面板 ZIP。只传文件名，不要路径。"""
     return b.inventory()
 
 
@@ -57,7 +58,7 @@ def camo_extract(vehicle: str) -> dict[str, Any]:
 
 @server.tool(annotations=create)
 def camo_prepare(vehicle: str, source: str, project: str, scale: int = 200) -> dict[str, Any]:
-    """以 sources 中已整理 Reused 的 OBJ 创建新项目。保留默认隐藏面，返回 Painter.obj 和报告路径。"""
+    """以 sources 中的 OBJ 或 C4D 场景创建新项目。C4D 需要本地配置 c4dpy，生成 Painter.fbx。"""
     return b.prepare(vehicle, source, project, scale)
 
 
@@ -68,14 +69,15 @@ def camo_inspect(project: str) -> dict[str, Any]:
 
 
 @server.tool(annotations=read)
-def camo_check(project: str, packages: list[str], normal: Normal = "flip-green") -> dict[str, Any]:
-    """验证同修订交接包。默认把 OpenGL 法线转成 DirectX。已是 DirectX 时选 keep。返回 check_id 和跳过的槽。"""
-    return b.check(project, packages, normal)
+def camo_check(project: str, packages: list[str], normal: Normal = "flip-green",
+               legacy_scale: int | None = None) -> dict[str, Any]:
+    """验证同修订交接包。DirectX 法线选 keep。只在报告缺少缩放时显式指定原始 legacy_scale 百分比。"""
+    return b.check(project, packages, normal, legacy_scale=legacy_scale)
 
 
 @server.tool(annotations=create)
 def camo_import(project: str, up: Literal["y", "z"] = "y") -> dict[str, Any]:
-    """把项目的 Painter.obj 和 Painter.mtl 导入运行中的本机 Arachne。每次新建独立纹理工程，返回打开链接。"""
+    """直接导入二进制 Painter.fbx 或 OBJ 和 MTL，创建独立纹理工程。up 仅用于 OBJ。"""
     return b.import_model(project, up)
 
 
@@ -90,25 +92,36 @@ def camo_export(
     camo_size: int | None = None,
     color_adjustment: Literal["full-v2", "a3-shadows"] | None = None,
     remove_vehicle_decals: bool = False,
+    legacy_scale: int | None = None,
 ) -> dict[str, Any]:
     """使用 camo_check 返回的 check_id 和完全相同的输入及顺序。在 out 新目录生成 PNG 和游戏涂装。
     png_only=true 时只生成对接的 PNG。size 和可选的 camo_size 可为 512、1024、2048、4096 或 8192。
-    色彩补偿、去贴纸默认关闭，仅适用于 DDS。不会安装到游戏。"""
+    色彩补偿、去贴纸默认关闭，仅适用于 DDS。旧工程沿用校验时的 legacy_scale。不会安装到游戏。"""
     return b.publish(project, packages, check_id, normal, size, png_only, camo_size=camo_size,
-                     color_adjustment=color_adjustment, remove_vehicle_decals=remove_vehicle_decals)
+                     color_adjustment=color_adjustment, remove_vehicle_decals=remove_vehicle_decals,
+                     legacy_scale=legacy_scale)
 
 
-@server.tool(annotations=create)
 def camo_render(
-    project: str, packages: list[str], check_id: str, normal: Normal = "flip-green"
+    project: str, packages: list[str], check_id: str, normal: Normal = "flip-green",
+    legacy_scale: int | None = None,
 ) -> dict[str, Any]:
     """使用与 camo_check 相同的输入和 check_id，调用本机 Blender 创建按 UDIM 分材质的 .blend 和 FBX。
-    只生成模型与关联的 OpenGL PNG，不渲染成片。请查看 missing 和 unused。"""
-    return b.render(project, packages, check_id, normal)
+    优先直接读取 Painter.fbx。旧工程沿用校验时的 legacy_scale。请查看 missing 和 unused。"""
+    return b.render(project, packages, check_id, normal, legacy_scale=legacy_scale)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--settings", type=Path, default=SETTINGS)
-    b = Bridge(parser.parse_args().settings)
+    parser.add_argument("--enable-render", action="store_true",
+                        help="Expose the optional external Blender renderer.")
+    args = parser.parse_args()
+    b = Bridge(args.settings)
+    if args.enable_render:
+        try:
+            b.tool(b.blender, "blender")
+        except ValueError as error:
+            parser.error(str(error))
+        server.tool(annotations=create)(camo_render)
     server.run(transport="stdio")

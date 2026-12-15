@@ -356,7 +356,7 @@ export function createAgentEditor(ctx, bridge) {
         break;
       case 'task.checkpoint':
         model.checkpoint = payload;
-        if (payload.revision !== undefined) model.items.push({kind: 'system', text: `任务检查点 · r${payload.revision}`});
+        if (payload.revision !== undefined) model.items.push({kind: 'system', text: `任务检查点  r${payload.revision}`});
         break;
       case 'task.rolled_back':
         if (payload.ok) model.rolledBack = true;
@@ -407,7 +407,7 @@ export function createAgentEditor(ctx, bridge) {
     taskSelect.disabled = false;
     for (const taskId of [...taskOrder].reverse()) {
       const meta = tasksMeta.get(taskId);
-      const label = `${taskStatusText(taskId)} · ${truncate(meta?.goal || taskId, 26)}`;
+      const label = `${taskStatusText(taskId)}  ${truncate(meta?.goal || taskId, 26)}`;
       taskSelect.append(new Option(label, taskId));
     }
     if (current && taskOrder.includes(current)) taskSelect.value = current;
@@ -431,11 +431,19 @@ export function createAgentEditor(ctx, bridge) {
       if (item.kind === 'tool') {
         const call = model.tools.get(item.callId);
         if (!call) continue;
+        if (call.tool?.startsWith('plugin_')) {
+          const labels = {plugin_find: '查找插件', plugin_info: '查看插件', plugin_execute: '运行插件', plugin_job: '核验任务'};
+          const state = call.status === 'running' ? '处理中' : call.ok ? '完成' : '失败';
+          const card = el('div', 'agent-tool-card', (labels[call.tool] ?? '插件') + '  ' + state);
+          card.dataset.status = call.status === 'running' ? 'running' : call.ok ? 'ok' : 'error';
+          transcript.append(card);
+          continue;
+        }
         const card = el('details', 'agent-tool-card');
         card.dataset.status = call.status === 'running' ? 'running' : call.ok ? 'ok' : 'error';
         card.open = call.status === 'running' || call.ok === false;
         const summary = el('summary');
-        const title = call.status === 'running' ? `工具 · ${call.tool} · 运行中…` : `${call.ok ? '✓' : '✗'} 工具 · ${call.tool}${call.durationMs ? ' · ' + call.durationMs + ' ms' : ''}`;
+        const title = call.status === 'running' ? `工具  ${call.tool}  运行中…` : `${call.ok ? '✓' : '✗'} 工具  ${call.tool}${call.durationMs ? '  ' + call.durationMs + ' ms' : ''}`;
         summary.textContent = title;
         card.append(summary);
         const argsPre = el('pre', 'agent-tool-args');
@@ -497,7 +505,7 @@ export function createAgentEditor(ctx, bridge) {
     const doc = project.document;
     const meta = taskId ? tasksMeta.get(taskId) : null;
     const step = model?.step || meta?.step || 0;
-    revisionLabel.textContent = doc ? `工程 r${doc.revision} · 步骤 ${step}` : `步骤 ${step}`;
+    revisionLabel.textContent = doc ? `工程 r${doc.revision}  步骤 ${step}` : `步骤 ${step}`;
     if (ctx.title) ctx.title.textContent = doc ? `r${doc.revision}　智能体` : '智能体';
   }
 
@@ -704,7 +712,7 @@ export function createAgentEditor(ctx, bridge) {
         controller.abort(Error('用户已中止回放'));
       };
       window.addEventListener('keydown', onKey, true);
-      setExecutorBanner('智能体正在操作界面 · Esc 中止');
+      setExecutorBanner('智能体正在操作界面  Esc 中止');
       try {
         const result = await executeUIFlowRequest({
           host,
@@ -712,8 +720,8 @@ export function createAgentEditor(ctx, bridge) {
           req: {action: 'run', script: args.script, teach: Boolean(args.teach), speed: args.speed ?? 1, revision: args.revision},
           signal: controller.signal,
           onProgress: (step, total, stepInfo) => {
-            if (!step) setExecutorBanner('智能体正在操作界面 · Esc 中止');
-            else setExecutorBanner(`智能体正在操作界面 · Esc 中止 · 第 ${step}/${total} 步${stepInfo?.caption ? '：' + stepInfo.caption : ''}`);
+            if (!step) setExecutorBanner('智能体正在操作界面  Esc 中止');
+            else setExecutorBanner(`智能体正在操作界面  Esc 中止  第 ${step}/${total} 步${stepInfo?.caption ? '：' + stepInfo.caption : ''}`);
           },
         });
         await reply(result);
@@ -837,7 +845,7 @@ export function createAgentEditor(ctx, bridge) {
     try {
       const result = await api('/api/agent/config/test', {method: 'POST', body: JSON.stringify(collectSettings())});
       settingsStatus.textContent = result.ok
-        ? `✓ 连接成功（${result.latencyMs} ms）${result.model ? ' · ' + result.model : ''}${result.reply ? '：' + result.reply : ''}`
+        ? `✓ 连接成功（${result.latencyMs} ms）${result.model ? '  ' + result.model : ''}${result.reply ? '：' + result.reply : ''}`
         : '✗ ' + (result.error || '连接失败');
     } catch (error) {
       settingsStatus.textContent = '✗ ' + error.message;

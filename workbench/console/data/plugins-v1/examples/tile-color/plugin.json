@@ -1,0 +1,19 @@
+{
+  "id": "example.tile-color",
+  "name": "导出瓦片底色",
+  "version": "1.0.0",
+  "api": 2,
+  "point": "texture.export",
+  "permissions": ["texture.read", "download"],
+  "commands": [{
+    "id": "export",
+    "description": "按 UDIM 编号导出底色 PNG",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tile": {"type": "integer", "description": "瓦片编号", "minimum": 1001, "default": 1001}
+      }
+    }
+  }]
+}

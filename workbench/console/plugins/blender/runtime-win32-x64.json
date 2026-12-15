@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "platform": "win32-x64",
+  "version": "5.2.6",
+  "url": "https://download.blender.org/release/Blender5.2/blender-5.2.6-windows-x64.zip",
+  "bytes": 405737032,
+  "sha256": "005457c5228eb777adadc3587a8d8eef864cac730b92001f6cffd1918c1f033e",
+  "directory": "blender-5.2.6-windows-x64",
+  "entry": "blender.exe",
+  "extensions_sha256": "052a1f7d31a185854283cc1c55673644d983119311d40a4d47f18ce85d855ca7"
+}

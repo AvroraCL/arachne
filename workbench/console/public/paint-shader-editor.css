@@ -60,8 +60,9 @@
 }
 .shader-node.selected{border-color:#f0f0f0;box-shadow:0 0 0 1px #ffffff77,0 6px 18px #000a}
 /* Title colors identify node families; sockets and wires use their own data types. */
+:root{--shader-pbr-title:#357a43}
 .shader-node:is([data-type=image],[data-type=noise],[data-type=noise3d],[data-type=wave]){--node-title:#a45825}
-.shader-node:is([data-type=pbr],[data-type=environment]){--node-title:#357a43}
+.shader-node:is([data-type=pbr],[data-type=environment]){--node-title:var(--shader-pbr-title)}
 .shader-node:is([data-type=output],[data-type=worldOutput]){--node-title:#9b4058}
 .shader-node:is([data-type=paint],[data-type=brush]){--node-title:#287878}
 .shader-node:is([data-type=uv],[data-type=mapping]){--node-title:#7555a1}

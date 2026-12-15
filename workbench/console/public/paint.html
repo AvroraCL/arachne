@@ -111,13 +111,14 @@
       <label><input type="checkbox" data-show-panel="properties">属性</label>
       <label><input type="checkbox" data-show-panel="assets">素材库</label>
       <button id="open-texture-sets" type="button">纹理集</button>
+      <button id="open-plugins" type="button" aria-haspopup="dialog">插件管理</button>
       <button id="open-workspace-layouts" type="button" aria-haspopup="dialog" hidden>工作区布局</button>
       <button id="open-agent" hidden type="button" title="打开内置智能体面板">智能体</button>
       <button id="reset-docks" type="button" title="恢复当前区域的默认停靠位置与大小">重置布局</button>
     </div></details>
     <button id="open-settings" type="button" aria-haspopup="dialog" title="设置 · ⌘ / Ctrl + ,">设置</button>
   </nav>
-  <button type="button" id="extension-notice" hidden>视频剪辑未启用，合成已保留</button>
+  <button type="button" id="extension-notice" hidden>启用视频剪辑</button>
   <nav class="area-switch" aria-label="制作区域">
     <button type="button" data-area-mode="modeling" aria-pressed="false" disabled>建模</button>
     <button type="button" data-area-mode="material" aria-pressed="false" disabled>材质</button>
@@ -883,6 +884,8 @@
     <span data-stat="project"></span><span data-stat="selection"></span><span data-stat="triangles"></span><span data-stat="resources"></span><span data-stat="version"></span>
   </div>
 </footer>
+<link rel="stylesheet" href="/plugin-manager.css">
+<script type="module" src="/plugin-manager.mjs"></script>
 <script type="module" src="/paint-ui.mjs"></script>
 </body>
 </html>

@@ -1176,7 +1176,7 @@ const film=compositionWorkspace({areas:()=>areaSystem.areas,report:message=>$('s
   }
 });
 async function importFilm(data){
-  if(!activeExtension('video'))throw Error('请在设置中启用视频剪辑插件，原文件保持不变');
+  if(!activeExtension('video'))throw Error('请在设置中启用视频剪辑插件');
   const {project,assets}=data;
   let target;
   if(project.profile==='interlace'){

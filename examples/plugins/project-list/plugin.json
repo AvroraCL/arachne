@@ -1,0 +1,8 @@
+{
+  "id": "example.project-list",
+  "name": "导出工作台工程清单",
+  "version": "1.0.0",
+  "api": 1,
+  "point": "workspace.command",
+  "permissions": ["projects.list", "download"]
+}

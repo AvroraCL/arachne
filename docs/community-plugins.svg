@@ -1,0 +1,221 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1490" viewBox="0 0 1360 1490"
+     role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">Arachne 社区插件架构</title>
+  <desc id="desc">工作台界面与命令行共用本机插件目录。MCP 默认开放四个工具，通过 CLI 调用插件协议。宿主按插件类型分派到隔离的 ZIP Worker、可选可信适配器或按需安装的官方 Blender 运行组件。命令任务依次生成计划、执行和核验。源工程的 Blender 模型经过确认后可写回工程历史。进度通过 SSE 返回工作台，插件记录、计划、回执和输出保存在本机数据目录。</desc>
+  <defs>
+    <style>
+      text{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#183249}
+      .title{font-size:37px;font-weight:700;letter-spacing:.2px}
+      .heading{font-size:25px;font-weight:700}
+      .label{font-size:23px;font-weight:700}
+      .body{font-size:20px;fill:#324e62}
+      .code{font-family:Consolas,"Liberation Mono",monospace;font-size:20px;fill:#253f57}
+      .folder{font-weight:700;font-size:22px}
+      .step{font-size:18px;font-weight:700;text-anchor:middle;fill:white}
+      .white{fill:white}
+      .navy{fill:#264f7b}
+      .teal{fill:#08715c}
+      .purple{fill:#704391}
+      .icon{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+      .entry{fill:white;stroke:#b5c8d7;stroke-width:1.6}
+      .plugin{fill:#f0f9f5;stroke:#95cbb9;stroke-width:1.6}
+      .line{fill:none;stroke:#446886;stroke-width:2.6;stroke-linecap:round;marker-end:url(#arrow)}
+      .event{fill:none;stroke:#8051a2;stroke-width:2.6;stroke-dasharray:6 7;stroke-linecap:round;marker-end:url(#event-arrow)}
+      .divider{fill:none;stroke:#c3d4e2;stroke-width:1.5}
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="14" viewBox="0 0 13 14" refX="12" refY="7" orient="auto">
+      <path fill="#446886" d="M0 0 13 7 0 14 3 7Z"/>
+    </marker>
+    <marker id="event-arrow" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="14" viewBox="0 0 13 14" refX="12" refY="7" orient="auto">
+      <path fill="#8051a2" d="M0 0 13 7 0 14 3 7Z"/>
+    </marker>
+    <g id="folder" class="icon">
+      <path d="M2 6a2 2 0 0 1 2-2h8l4 4h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/>
+      <path d="M2 12h26"/>
+    </g>
+  </defs>
+
+  <rect width="1360" height="1490" fill="#fff"/>
+  <g aria-label="标题与图例">
+    <rect x="48" y="30" width="54" height="54" rx="12" fill="#193c5e"/>
+    <g transform="translate(51 33) scale(.047)">
+      <path fill="white" d="M245.5 348.5 491.8 491 532.5 654.5 245.5 939.5 408.4 614Z M776.4 84.4 614.2 410.3 777.5 676.5 530.5 533 490 370Z"/>
+      <circle cx="716.5" cy="876.5" r="62.5" fill="#75baff"/>
+    </g>
+    <text x="121" y="71" class="title">Arachne 社区插件架构</text>
+    <path class="line" d="M928 57h54"/>
+    <text x="996" y="64" class="body">调用</text>
+    <path class="event" d="M1095 57h54"/>
+    <text x="1163" y="64" class="body purple">工作台事件</text>
+  </g>
+
+  <g aria-label="调用入口">
+    <rect class="entry" x="48" y="116" width="390" height="164" rx="14"/>
+    <g class="icon" color="#264f7b" transform="translate(74 137)">
+      <rect x="1" y="2" width="29" height="22" rx="3"/>
+      <path d="M2 9h27M21 9v15M16 24v5M10 29h12"/>
+    </g>
+    <text x="118" y="162" class="heading">工作台界面</text>
+    <text x="74" y="209" class="body">安装与启停、视口侧栏、参数面板</text>
+    <text x="74" y="246" class="body">跟随智能体时高亮插件并显示进度</text>
+
+    <rect class="entry" x="484" y="116" width="380" height="164" rx="14"/>
+    <g class="icon" color="#264f7b" transform="translate(510 137)">
+      <rect x="1" y="3" width="30" height="25" rx="4"/>
+      <path d="m8 10 6 5-6 5M18 21h6"/>
+    </g>
+    <text x="557" y="162" class="heading">CLI 完整命令集</text>
+    <text x="510" y="209" class="code">arachne plugin</text>
+    <text x="838" y="209" class="body" text-anchor="end">管理与执行</text>
+    <text x="510" y="246" class="code">arachne job</text>
+    <text x="838" y="246" class="body" text-anchor="end">任务与回执</text>
+
+    <rect class="entry" x="936" y="116" width="376" height="164" rx="14"/>
+    <g class="icon" color="#264f7b" transform="translate(960 137)">
+      <circle cx="7" cy="16" r="5"/><circle cx="25" cy="6" r="5"/><circle cx="25" cy="26" r="5"/>
+      <path d="m11.5 13.5 9-5m-9 10 9 5"/>
+    </g>
+    <text x="1006" y="162" class="heading">MCP 的四个默认工具</text>
+    <text x="960" y="209" class="code">plugin_find</text>
+    <text x="1125" y="209" class="code">plugin_execute</text>
+    <text x="960" y="246" class="code">plugin_info</text>
+    <text x="1125" y="246" class="code">plugin_job</text>
+    <path class="line" d="M934 198H867"/>
+    <path class="event" d="M99 350V283"/>
+    <text class="body purple" x="118" y="323">SSE 推送</text>
+    <path class="line" d="M314 282v67"/>
+    <text class="body" x="335" y="323">目录与操作</text>
+    <path class="line" d="M674 282v67"/>
+    <text class="code" x="696" y="323">POST /api/plugins/agent</text>
+  </g>
+
+  <g aria-label="本机核心与任务流程">
+    <rect x="48" y="352" width="1264" height="428" rx="16" fill="#f1f6fc" stroke="#adc5dc" stroke-width="1.6"/>
+    <path d="M48 368a16 16 0 0 1 16-16h1232a16 16 0 0 1 16 16v54H48Z" fill="#254d76"/>
+    <g class="icon" color="#ffffff" transform="translate(74 371)">
+      <path d="m1 9 15-7 15 7-15 7ZM1 16l15 7 15-7M1 23l15 7 15-7"/>
+    </g>
+    <text class="heading white" x="120" y="397">Arachne 本机核心</text>
+    <text class="body white" x="995" y="396">命令协议</text>
+    <text class="code white" x="1284" y="396" text-anchor="end">arachne.plugins/2</text>
+
+    <text class="label navy" x="76" y="469">共享插件目录</text>
+    <text class="body" x="76" y="506">登记来源、权限与启用状态</text>
+    <path class="line" d="M416 477h54"/>
+    <text class="label navy" x="499" y="469">命令解析</text>
+    <text class="body" x="499" y="506">按命令 ID 匹配参数规则与执行方式</text>
+    <path class="line" d="M866 477h47"/>
+    <text class="label navy" x="942" y="469">任务调度</text>
+    <text class="body" x="942" y="506">按执行键去重，支持状态查询与取消</text>
+    <path class="divider" d="M76 540H1284"/>
+
+    <text class="label navy" x="76" y="583">命令任务流程</text>
+    <text class="body" x="251" y="582">由 CLI、MCP 或 Blender 面板发起</text>
+    <g aria-label="从计划到确认写回">
+      <circle cx="92" cy="631" r="16" fill="#355c85"/>
+      <text class="step" x="92" y="638">1</text>
+      <text class="label" x="120" y="639">生成计划</text>
+      <path class="line" d="M235 631H347"/>
+      <text class="code navy" x="76" y="678">plugin plan</text>
+      <text class="body" x="76" y="716">绑定输入和插件摘要</text>
+      <text class="body" x="76" y="749">涉及工程时记录修订</text>
+
+      <circle cx="390" cy="631" r="16" fill="#355c85"/>
+      <text class="step" x="390" y="638">2</text>
+      <text class="label" x="418" y="639">执行任务</text>
+      <path class="line" d="M534 631H646"/>
+      <text class="code navy" x="374" y="678">plugin run</text>
+      <text class="body" x="374" y="716">执行前复核计划</text>
+      <text class="body" x="374" y="749">在独立目录生成文件</text>
+
+      <circle cx="690" cy="631" r="16" fill="#355c85"/>
+      <text class="step" x="690" y="638">3</text>
+      <text class="label" x="718" y="639">回读核验</text>
+      <path class="line" d="M835 631H946"/>
+      <text class="code navy" x="674" y="678">job verify</text>
+      <text class="body" x="674" y="716">核对文件清单与 SHA-256</text>
+      <text class="body" x="674" y="749">可比对预期摘要</text>
+
+      <circle cx="990" cy="631" r="16" fill="#355c85"/>
+      <text class="step" x="990" y="638">4</text>
+      <text class="label" x="1018" y="639">确认写回（可选）</text>
+      <text class="code navy" x="974" y="678">job apply</text>
+      <text class="body" x="974" y="716">预览 Blender 生成的 GLB</text>
+      <text class="body" x="974" y="749">确认摘要与源工程修订后写入历史</text>
+    </g>
+  </g>
+
+  <g aria-label="三种插件执行方式">
+    <path class="line" d="M250 782v49"/>
+    <path class="line" d="M680 782v49"/>
+    <path class="line" d="M1110 782v49"/>
+
+    <rect class="plugin" x="48" y="834" width="404" height="190" rx="14"/>
+    <g class="icon" color="#08715c" transform="translate(74 856)">
+      <path d="M2 8 16 1l14 7v16l-14 7-14-7ZM2 8l14 7 14-7M16 15v16M9 4.5l14 7V17"/>
+    </g>
+    <text class="heading teal" x="120" y="881">社区 ZIP 插件</text>
+    <text class="code teal" x="74" y="923">plugin.json + main.mjs</text>
+    <text class="body" x="74" y="960">界面点击后在隔离 Worker 中运行</text>
+    <text class="body" x="74" y="995">CLI 在无头浏览器运行 API 2 命令</text>
+
+    <rect class="plugin" x="478" y="834" width="404" height="190" rx="14"/>
+    <g class="icon" color="#08715c" transform="translate(504 856)">
+      <path d="M9 3v9m14-9v9M5 12h22v4a11 11 0 0 1-22 0ZM16 27v5"/>
+    </g>
+    <text class="heading teal" x="550" y="881">可选可信适配器</text>
+    <text class="body" x="504" y="923">由宿主显式注册本机服务</text>
+    <text class="body" x="504" y="960">以 Camo Translator 为例</text>
+    <text class="body" x="504" y="995">通过 Python 调用本机纹理转换工具</text>
+
+    <rect class="plugin" x="908" y="834" width="404" height="190" rx="14"/>
+    <g class="icon" color="#08715c" transform="translate(934 856)">
+      <path d="M15 2v17m-6-6 6 6 6-6M3 19v8a3 3 0 0 0 3 3h18a3 3 0 0 0 3-3v-8"/>
+    </g>
+    <text class="heading teal" x="980" y="881">Blender 原生插件</text>
+    <text class="body" x="934" y="923">从离线目录查找候选插件</text>
+    <text class="body" x="934" y="960">经用户批准按需下载官方运行组件</text>
+    <text class="body" x="934" y="995">在后台对模型副本执行操作符</text>
+  </g>
+
+  <g aria-label="AEP 扩展与编辑器智能体">
+    <rect x="48" y="1050" width="1264" height="150" rx="14" fill="#f6f3fc" stroke="#c4b4d6" stroke-width="1.6"/>
+    <path d="M680 1071v108" stroke="#c4b4d6" stroke-width="1.5"/>
+    <text class="heading purple" x="74" y="1092">上游 AEP 1 扩展包</text>
+    <text class="body" x="74" y="1133">.arcplugin 的授权、回滚与原生提交由 AEP 管理</text>
+    <text class="body" x="74" y="1171">aep.* 命令进入统一目录，任务仅生成可核验的预览</text>
+    <text class="heading purple" x="708" y="1092">编辑器智能体</text>
+    <text class="body" x="708" y="1133">用户启用后接收插件变更，通过同一套命令查询与执行</text>
+    <text class="body" x="708" y="1171">执行前核对当前工程与修订，按工作台流程请求批准</text>
+  </g>
+
+  <g aria-label="本机持久化数据" transform="translate(0 178)">
+    <g class="icon" color="#264f7b" transform="translate(49 1063)">
+      <ellipse cx="15" cy="6" rx="13" ry="5"/>
+      <path d="M2 6v18a13 5 0 0 0 26 0V6M2 15a13 5 0 0 0 26 0"/>
+    </g>
+    <text class="heading" x="94" y="1088">本机数据目录</text>
+    <path class="divider" d="M283 1078H1312"/>
+    <rect x="48" y="1110" width="1264" height="174" rx="14" fill="#f3f6f9"/>
+    <path class="divider" d="M386 1132v130"/>
+    <use href="#folder" x="73" y="1125" color="#264f7b"/>
+    <text class="code folder navy" x="118" y="1148">plugins-v1/</text>
+    <text class="code" x="76" y="1189">*.json</text>
+    <text class="body" x="76" y="1225">ZIP 内容、来源与摘要</text>
+    <text class="body" x="76" y="1260">保存插件启停状态</text>
+    <use href="#folder" x="414" y="1125" color="#264f7b"/>
+    <text class="code folder navy" x="459" y="1148">plugin-agent-v1/</text>
+    <text class="code" x="417" y="1189">capabilities.json</text>
+    <text class="code" x="417" y="1225">plugin-news.json</text>
+    <text class="code" x="417" y="1260">native/*.json</text>
+    <text class="body" x="644" y="1189">能力索引</text>
+    <text class="body" x="644" y="1225">插件变更通知</text>
+    <text class="body" x="644" y="1260">原生插件登记</text>
+    <text class="code" x="851" y="1189">plans/*.json</text>
+    <text class="code" x="851" y="1225">jobs/*.json</text>
+    <text class="code" x="851" y="1260">artifacts/</text>
+    <text class="body" x="1042" y="1189">只读计划</text>
+    <text class="body" x="1042" y="1225">任务状态与回执</text>
+    <text class="body" x="1042" y="1260">按任务保存输出文件</text>
+  </g>
+</svg>

@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from contextlib import ExitStack
 from pathlib import Path, PureWindowsPath
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
@@ -113,16 +114,18 @@ def convert_png(raw, size, flip, dest=None, *, normal_map=False):
 
 
 class Bridge:
-    def __init__(self, settings=SETTINGS):
+    def __init__(self, settings=SETTINGS, *, create_dirs=True):
         cfg = read_json(Path(settings), MIB)
         self.root = Path(cfg["workspace"]).expanduser()
         require(self.root.is_absolute(), "workspace 必须是绝对路径")
         self.root = self.root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create_dirs:
+            self.root.mkdir(parents=True, exist_ok=True)
         self.dirs = {}
         for name in ["projects", "sources", "inbox", "out"]:
             folder = inside(self.root, name)
-            folder.mkdir(exist_ok=True)
+            if create_dirs:
+                folder.mkdir(exist_ok=True)
             self.dirs[name] = folder
         self.cli = cfg.get("cli")
         self.game = cfg.get("game_root")
@@ -130,12 +133,16 @@ class Bridge:
         self.data = cfg.get("arachne_data")
         self.port = cfg.get("arachne_port", 8766)
         self.blender = cfg.get("blender")
+        self.c4dpy = cfg.get("c4dpy")
 
     def cli_version(self):
         version = self.run("--version")
         require(re.fullmatch(r"camo-translator 0\.6\.\d+", version),
                 f"需要 Camo Translator CLI 0.6.x，当前为 {version[:80]}")
         return version
+
+    def _invoke(self, command, **options):
+        return subprocess.run(command, timeout=900, **options)
 
     def run(self, *args, ara=False):
         if not ara and args != ("--version",):
@@ -155,16 +162,15 @@ class Bridge:
             require(Path(self.data).is_absolute() and Path(self.data).is_dir(),
                     "arachne_data 必须是工作台数据目录的绝对路径")
             args = ("--data-dir", self.data, *args)
-        result = subprocess.run(
+        result = self._invoke(
             [executable, *map(str, args)],
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
             shell=False,
-            timeout=900,
             cwd=Path(executable).parent,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -174,11 +180,38 @@ class Bridge:
             )
         return result.stdout.strip()
 
+    @staticmethod
+    def painter_model(folder):
+        for name in ("Painter.fbx", "Painter.obj"):
+            path = inside(folder, name)
+            if path.is_file():
+                return path
+        return None
+
+    @staticmethod
+    def tool(value, key):
+        require(value and Path(value).is_absolute() and Path(value).is_file()
+                and Path(value).suffix.lower() not in {".cmd", ".bat"}
+                and (os.name != "nt" or Path(value).suffix.lower() == ".exe"),
+                f"请在 settings.json 配置 {key} 可执行文件的绝对路径")
+        return value
+
+    def paint_glb(self, fbx, scratch):
+        """Convert the saved Painter mesh in process without loading external media."""
+        from fbx_to_glb import convert
+
+        target = scratch / "Painter.glb"
+        convert(fbx, target)
+        require(0 < target.stat().st_size <= 128 * MIB, "绘制模型为空或超过工作台 128 MiB 限制")
+        return target
+
     def import_model(self, project, up="y"):
-        """Use the same OBJ/MTL import route as the local workbench. Never follow redirects."""
+        """Use the local GLB or OBJ/MTL import route. Never follow redirects."""
         import httpx
 
         folder, _, _ = self.report(project)
+        model = self.painter_model(folder)
+        require(model, "请提供 Painter.fbx 或 Painter.obj 和 Painter.mtl")
         require(up in ("y", "z"), "模型向上轴应为 y 或 z")
         require(type(self.port) is int and 1024 <= self.port <= 65535, "arachne_port 无效")
         origin = f"http://127.0.0.1:{self.port}"
@@ -190,21 +223,35 @@ class Bridge:
             raise RuntimeError(f"请先启动本地 Arachne 工作台 · {origin}") from exc
         require(isinstance(status, dict) and status.get("product") == "Arachne"
                 and status.get("ok") and status.get("localOnly"), "端口未提供本机 Arachne 服务")
-        with (inside(folder, "Painter.obj").open("rb") as obj,
-              inside(folder, "Painter.mtl").open("rb") as mtl):
+        with ExitStack() as stack:
+            params = {"name": project, "projectTemplate": "texture"}
+            headers = {"Origin": origin}
+            if model.suffix == ".fbx":
+                scratch = stack.enter_context(tempfile.TemporaryDirectory(dir=self.dirs["out"]))
+                glb = self.paint_glb(model, Path(scratch))
+                route = "/api/projects/model-import"
+                headers["Content-Type"] = "model/gltf-binary"
+                payload = {"content": stack.enter_context(glb.open("rb"))}
+            else:
+                route = "/api/projects/obj-import"
+                params["up"] = up
+                mtl = inside(folder, "Painter.mtl")
+                require(mtl.is_file(), "Painter.obj 需要配套的 Painter.mtl")
+                payload = {"files": {
+                    "model": (model.name, stack.enter_context(model.open("rb"))),
+                    "attachment": (mtl.name, stack.enter_context(mtl.open("rb"))),
+                }}
             try:
                 response = httpx.post(
-                    origin + "/api/projects/obj-import",
-                    params={"name": project, "projectTemplate": "texture", "up": up},
-                    files={"model": ("Painter.obj", obj), "attachment": ("Painter.mtl", mtl)},
-                    headers={"Origin": origin}, trust_env=False, follow_redirects=False,
+                    origin + route, params=params, headers=headers, **payload,
+                    trust_env=False, follow_redirects=False,
                     timeout=httpx.Timeout(420, connect=5),
                 )
             except httpx.HTTPError as exc:
                 raise RuntimeError(f"请核对本地工作台 {origin} 及其项目列表，避免重复导入 · {exc}") from exc
         require(response.status_code == 201, "工作台导入失败 · " + response.text[:400])
         doc = response.json()
-        return {"project": project, "id": doc["id"], "revision": doc["revision"],
+        return {"project": project, "model": model.name, "id": doc["id"], "revision": doc["revision"],
                 "material": doc["source"]["material"], "url": f"{origin}/paint.html?project={doc['id']}"}
 
     def inventory(self):
@@ -216,7 +263,7 @@ class Bridge:
                 and (
                     (k == "projects" and p.is_dir() and (p / "prepare-report.json").is_file())
                     or (k == "inbox" and p.is_file() and p.suffix.lower() == ".zip")
-                    or (k == "sources" and p.is_file() and p.suffix.lower() == ".obj")
+                    or (k == "sources" and p.is_file() and p.suffix.lower() in (".obj", ".c4d"))
                 )
             )[:200]
             for k, path in self.dirs.items()
@@ -249,7 +296,9 @@ class Bridge:
     def prepare(self, vehicle, source, project, scale=200):
         leaf(vehicle)
         path = inside(self.dirs["sources"], source)
-        require(path.is_file() and path.suffix.lower() == ".obj", "仅接受 sources 下的 OBJ")
+        suffix = path.suffix.lower()
+        require(path.is_file() and suffix in (".obj", ".c4d"), "仅接受 sources 下的 OBJ 或 C4D 场景")
+        extra = ["--c4dpy", self.tool(self.c4dpy, "c4dpy")] if suffix == ".c4d" else []
         folder = inside(self.dirs["projects"], project)
         require(not folder.exists(), "项目已经存在，请指定新名称")
         require(scale in SCALES, "无效 Camo 比例")
@@ -269,8 +318,10 @@ class Bridge:
             "keep",
             "--camo-scale",
             scale,
+            *extra,
         )
-        require((folder / "Painter.obj").is_file(), "CLI 未生成 Painter.obj")
+        expected = "Painter.fbx" if suffix == ".c4d" else "Painter.obj"
+        require(inside(folder, expected).is_file(), "CLI 未生成 " + expected)
         return self.inspect(project)
 
     def report(self, project):
@@ -286,10 +337,11 @@ class Bridge:
     def inspect(self, project):
         folder, path, r = self.report(project)
         uv = r.get("uv2_overlaps") or {}
+        model = self.painter_model(folder)
         return {
             "vehicle": r["vehicle"],
             "report": str(path),
-            "model": str(folder / "Painter.obj") if inside(folder, "Painter.obj").is_file() else None,
+            "model": str(model) if model else None,
             "scale": uv.get("scale_percent"),
             "overlap_pairs": len(uv.get("overlaps", [])),
             "reused_without_uv2": uv.get("reused_without_uv2"),
@@ -297,14 +349,25 @@ class Bridge:
             "slot_count": len(r["slots"]),
         }
 
-    def check(self, project, packages, normal="flip-green", stage=None, *, for_blender=False):
+    def check(self, project, packages, normal="flip-green", stage=None, *, for_blender=False,
+              legacy_scale=None):
         require(normal in ["flip-green", "keep"], "normal 只支持 flip-green 或 keep")
         folder, report_path, report = self.report(project)
+        scale = (report.get("uv2_overlaps") or {}).get("scale_percent")
+        if scale is None:
+            require(type(legacy_scale) is int and legacy_scale in SCALES,
+                    "旧报告缺少缩放，请显式选择原工程档位（legacy_scale）")
+            scale = legacy_scale
+        else:
+            require(type(scale) is int and scale in SCALES, "报告中的缩放档位无效")
+            require(legacy_scale is None, "报告已有缩放档位，无需指定 legacy_scale")
         report_hash = digest(report_path)
         require(isinstance(packages, list) and 1 <= len(packages) <= 32, "需要 1 到 32 个交接包")
         token = hashlib.sha256()
         token.update(json.dumps([project, packages]).encode())
         token.update((digest(folder / "project.json") + report_hash + normal).encode())
+        if legacy_scale is not None:
+            token.update(f"legacy_scale={scale};".encode())
         selected, source_names, seen_names, shared, images = [], set(), set(), [], []
         ref = None
         total = 0
@@ -415,8 +478,6 @@ class Bridge:
                     archive.read(key), side, flip, None if stage is None else stage / filename,
                     normal_map=is_normal,
                 )
-        scale = (report.get("uv2_overlaps") or {}).get("scale_percent")
-        require(scale in SCALES, "报告没有可用的 Camo 缩放档位，请用 0.6 重新准备")
         missing = [s["name"] for s in report["slots"] if s["name"] not in selected]
         destinations = {s["game_texture"].casefold() for s in report["slots"] if s["name"] in selected}
         linked = [
@@ -440,7 +501,8 @@ class Bridge:
         }
 
     def publish(self, project, packages, check_id, normal="flip-green", size=4096, png_only=False,
-                *, camo_size=None, color_adjustment=None, remove_vehicle_decals=False, source=None):
+                *, camo_size=None, color_adjustment=None, remove_vehicle_decals=False, source=None,
+                legacy_scale=None):
         require(type(size) is int and size in SIZES, "输出尺寸不受支持")
         require(camo_size is None or type(camo_size) is int and camo_size in SIZES, "Camo 尺寸不受支持")
         require(color_adjustment is None or color_adjustment in ADJUSTMENTS, "未知色彩补偿")
@@ -455,7 +517,7 @@ class Bridge:
             work = Path(tmp)
             png = work / "png"
             png.mkdir()
-            info = self.check(project, packages, normal, png)
+            info = self.check(project, packages, normal, png, legacy_scale=legacy_scale)
             require(info["check_id"] == check_id, "输入或法线选项有变化，请重新检查")
             if source is not None:
                 require(source == (info["arachne_project"], info["revision"]), "不是当前工程或修订")
@@ -504,29 +566,37 @@ class Bridge:
                 info["shared_uv_pixels"] = sum(
                     s["reused_pixels_sharing_unmarked_uv"] for s in receipt["slots"]
                 )
-            dest = Path(tempfile.mkdtemp(prefix=f"r{info['revision']}-", dir=self.dirs["out"]))
-            png.rename(dest / "png")
+            dest = work.with_name(f"r{info['revision']}-" + work.name.removeprefix("camo-"))
+            require(not dest.exists(), "输出目录冲突，请重试")
             info["png"] = str(dest / "png")
             if not png_only:
-                out.rename(dest / "skin")
                 info["skin"] = str(dest / "skin")
-            (dest / "receipt.json").write_text(
+            (work / "receipt.json").write_text(
                 json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            # Publish the entire result atomically. Windows may briefly lock a new file.
+            for delay in (0.05, 0.15, 0.35, None):
+                try:
+                    work.rename(dest)
+                    break
+                except PermissionError:
+                    if delay is None:
+                        raise
+                    time.sleep(delay)
             return info
 
-    def render(self, project, packages, check_id, normal="flip-green"):
+    def render(self, project, packages, check_id, normal="flip-green", *, legacy_scale=None):
         """Keep the linked PNGs in their final location for both Blender and FBX."""
-        require(self.blender and Path(self.blender).is_absolute() and Path(self.blender).is_file(),
-                "请在 settings.json 配置 blender 可执行文件的绝对路径")
+        self.tool(self.blender, "blender")
         folder, _, _ = self.report(project)
-        model = inside(folder, "Painter.obj")
-        require(model.is_file() and inside(folder, "Painter.mtl").is_file(), "需要 Painter.obj 和 Painter.mtl")
+        model = self.painter_model(folder)
+        require(model and (model.suffix == ".fbx" or inside(folder, "Painter.mtl").is_file()),
+                "需要 Painter.fbx 或配套的 Painter.obj 和 Painter.mtl")
         dest = Path(tempfile.mkdtemp(prefix="render-", dir=self.dirs["out"]))
         try:
             png, out = dest / "png", dest / "model"
             png.mkdir()
-            info = self.check(project, packages, normal, png, for_blender=True)
+            info = self.check(project, packages, normal, png, for_blender=True, legacy_scale=legacy_scale)
             require(info["check_id"] == check_id, "输入或法线选项有变化，请重新检查")
             self.run("render", "--painter", model, "--textures", png, "--blender", self.blender,
                      "--normal-format", "opengl", "--out", out)
@@ -534,7 +604,7 @@ class Bridge:
             require(all((out / name).is_file() for name in ("Render.blend", "Render.fbx")),
                     "未生成完整的 Blender 和 FBX 文件")
             require(report["linked_pngs"], "渲染模型未关联贴图，请检查槽名")
-            return {"blend": str(out / "Render.blend"), "fbx": str(out / "Render.fbx"),
+            return {"painter": str(model), "blend": str(out / "Render.blend"), "fbx": str(out / "Render.fbx"),
                     "report": str(out / "render-report.json"), "normal_format": "opengl",
                     "links": len(report["linked_pngs"]), "slots": report["material_slots"],
                     "missing": report["missing_pngs"][:100], "unused": report.get("unused_pngs", [])[:100]}
@@ -554,6 +624,8 @@ def main():
     parser.add_argument("--check-id")
     parser.add_argument("--up", choices=["y", "z"], default="y")
     parser.add_argument("--camo-size", type=int, choices=SIZES)
+    parser.add_argument("--legacy-scale", type=int, choices=SCALES,
+                        help="仅用于未记录缩放的旧工程，校验与导出须指定相同档位")
     parser.add_argument("--color-adjustment", choices=ADJUSTMENTS)
     parser.add_argument("--remove-vehicle-decals", action="store_true")
     args = parser.parse_args()
@@ -566,9 +638,10 @@ def main():
         elif args.action == "import":
             result = b.import_model(args.project, args.up)
         elif args.action == "check":
-            result = b.check(args.project, args.packages, args.normal)
+            result = b.check(args.project, args.packages, args.normal, legacy_scale=args.legacy_scale)
         elif args.action == "render":
-            result = b.render(args.project, args.packages, args.check_id, args.normal)
+            result = b.render(args.project, args.packages, args.check_id, args.normal,
+                              legacy_scale=args.legacy_scale)
         else:
             result = b.publish(
                 args.project,
@@ -579,6 +652,7 @@ def main():
                 args.action == "png",
                 camo_size=args.camo_size, color_adjustment=args.color_adjustment,
                 remove_vehicle_decals=args.remove_vehicle_decals,
+                legacy_scale=args.legacy_scale,
             )
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (

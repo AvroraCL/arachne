@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {oidnRelease} from './oidn-release.mjs';
 import {windowsBrowser,checkWindowsBinary} from './windows-runtime.mjs';
+import {publishDirectory} from './plugin-runtime.mjs';
+import {pathToFileURL} from 'node:url';
 import {registry} from 'playwright-core/lib/server/registry/index';
 import {stageReleaseDemo} from './release-demo.mjs';
 import {paintKernelName,paintToolsName} from '../paint-tools.mjs';
@@ -112,6 +114,13 @@ try{
   const workspace=path.join(resources,'workspace');
   await stageWorkbench(workspace,oidn);
   const consoleOut=path.join(workspace,'workbench/console');
+  // Optional, build-time composition only. This entry cannot come from an installed plugin.
+  const profile=process.env.ARACHNE_PACKAGE_PROFILE;
+  if(profile){
+    if(!path.isAbsolute(profile))throw Error('打包配置需要绝对路径');
+    const {stageProfile}=await import(pathToFileURL(profile));
+    await stageProfile({bundle,resources,workspace,checkWindowsBinary});
+  }
   let kernel=hostKernel;
   if(!nativeWindows){
     kernel=process.env.ARACHNE_WINDOWS_PAINT_KERNEL;
@@ -170,11 +179,12 @@ try{
   if(signer)for(const file of ['Arachne.exe','bin/arachne.exe','resources/workspace/workbench/console/arachne-paint-tools.exe',
     'resources/workspace/workbench/console/arachne_paint.dll'])signer.sign(path.join(bundle,file));
   await copy(path.join(bundle,'bin','arachne.exe'),path.join(consoleOut,'arachne.exe'));
+  if(await exists(path.join(resources,'runtime/blender')))throw Error('Blender 仅在安装原生插件时按需获取');
   console.log('Compressing Windows desktop package');
   const packed=path.join(staging,baseName+'.zip');
   run(hostTool,['pack-release',bundle,packed]);
   const digest=await hash(packed);
-  await fs.rename(bundle,destination);
+  await publishDirectory(bundle,destination);
   await fs.rename(packed,zip);
   await fs.writeFile(zip+'.sha256',digest+'  '+path.basename(zip)+'\n');
   console.log(zip);

@@ -2,9 +2,17 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
-import {pack,plan,readReport} from '../public/camo-bridge.mjs';
-import {textureContext} from '../public/texture-plugins.mjs';
 import {paintChannels} from '../public/paint-channels.mjs';
+import {registerHooks} from 'node:module';
+import {pack,plan,readReport} from '../../../examples/camo-translator/plugin/main.mjs';
+import {textureContext} from '../public/texture-plugins.mjs';
+
+// The browser resolves these imports through the workbench import map.
+const codec='three/addons/libs/fflate.module.js',codecUrl=import.meta.resolve(codec);
+const hook=registerHooks({resolve(id,context,next){
+  return id===codec?{url:codecUrl,shortCircuit:true}:next(id,context);
+}});
+test.after(()=>hook.deregister());
 
 const report={vehicle:'swatch_demo',slots:[{name:'Swatch',game_texture:'swatch_c',tiles:[1001,1002]}]};
 const fixture=()=>{
@@ -19,8 +27,6 @@ const inputs={report,hash:'test'};
 const context=(doc,read=()=>doc)=>textureContext({read,slot:'Swatch',signal:new AbortController().signal});
 test('texture plugins see only copied metadata and declared export operations',async()=>{
   const doc=fixture(),host=context(doc);
-  const manifest=JSON.parse((await import('node:fs')).readFileSync(new URL('../extensions/camo/manifest.json',import.meta.url)));
-  assert.equal(manifest.api,host.api);assert.equal(manifest.texture,true);
   assert.equal(host.paint,undefined);
   assert.equal(host.read,undefined);
   host.layout('Swatch').tiles[0].channels.pop();
@@ -44,7 +50,7 @@ test('Camo checks the input report and names shared tiles',async()=>{
   const doc=fixture();
   assert.deepEqual(plan(context(doc),input,['Swatch'],false).channels,['color']);
   delete doc.paint.textureLayout.Swatch.tiles[1].asset;
-  assert.deepEqual(plan(context(doc),input,['Swatch'],false).shared,['Swatch · 1002']);
+  assert.deepEqual(plan(context(doc),input,['Swatch'],false).shared,['Swatch 1002']);
   doc.paint.textureLayout.Swatch.tiles.push({number:1003});
   assert.throws(()=>plan(context(doc),input,['Swatch'],false),/报告之外/);
   await assert.rejects(readReport(new Blob(['{}'])),/准备报告/);
@@ -112,8 +118,15 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
     await page.route('**/*',async route=>{
       const {pathname}=new URL(route.request().url());
       if(pathname==='/')return route.fulfill({contentType:'text/html',body:html});
-      if(pathname==='/api/extensions')return route.fulfill({json:{plugins:[{id:'camo',enabled:true,official:true,
-        manifest:JSON.parse(await readFile(new URL('../extensions/camo/manifest.json',import.meta.url)))}]}});
+      if(pathname==='/api/extensions')return route.fulfill({json:{plugins:[
+        {id:'sample',enabled:true,official:false,manifest:{name:'Example',toolbar:true}}
+      ]}});
+      if(pathname==='/api/plugins')return route.fulfill({json:{plugins:[
+        {id:'camo',name:'Camo Translator',api:1,enabled:true,builtin:true,hash:'test',point:'texture.export'}
+      ]}});
+      if(pathname==='/api/plugins/camo/entry.mjs')return route.fulfill({
+        contentType:'text/javascript',body:await readFile(new URL('../../../examples/camo-translator/plugin/main.mjs',import.meta.url))
+      });
       if(pathname==='/api/plugins/camo/list')return route.fulfill({json:{enabled:false}});
       if(pathname==='/api/projects/demo')return route.fulfill({json:{revision}});
       let file;
@@ -125,6 +138,7 @@ if(process.env.ARACHNE_CAMO_SMOKE==='1'||
         contentType:file.endsWith('.wasm')?'application/wasm':'text/javascript'});
     });
     await page.goto('https://camo.test/');
+    await page.waitForFunction(()=>document.documentElement.dataset.aep==='sample');
     await page.locator('[data-flow="texture.expand"]').click();
     await page.getByRole('button',{name:'Camo Translator',exact:true}).click();
     await page.locator('dialog input[type=file]').setInputFiles(join(tmp,'projects','Swatches','prepare-report.json'));

@@ -187,11 +187,12 @@ function runCliProcess(spawnImpl, executable, args, {cwd, env, timeoutMs = 90_00
   });
 }
 
-export function createAgentTools({workbench, bridge, cliPath = '', dataDir = '', env = process.env, spawnImpl = spawn} = {}) {
+export function createAgentTools({workbench, bridge, cliPath = '', dataDir = '', env = process.env, spawnImpl = spawn, pluginTools = null} = {}) {
   if (!workbench) throw Error('缺少工作台客户端');
   if (!bridge) throw Error('缺少浏览器执行器桥');
 
   const definitions = [
+    ...(pluginTools?.definitions ?? []),
     {
       name: 'project_status',
       description: '读取当前工程摘要：名称、修订号、workflowType、主材质槽与各纹理集层数、图像文档列表。只读。',
@@ -357,6 +358,7 @@ export function createAgentTools({workbench, bridge, cliPath = '', dataDir = '',
   ];
 
   function risk(name, args = {}) {
+    if (pluginTools && Object.hasOwn(pluginTools.handlers, name)) return pluginTools.risk(name, args);
     if (['project_status', 'material_inspect', 'project_history', 'jobs_status', 'render_preview', 'ui_query'].includes(name)) return 'read';
     if (name === 'cli_run') return classifyCli(args.argv).risk;
     return 'mutate';
@@ -376,6 +378,7 @@ export function createAgentTools({workbench, bridge, cliPath = '', dataDir = '',
       requireNumber(args.revision, 'revision', 0, Number.MAX_SAFE_INTEGER));
 
   const handlers = {
+    ...pluginTools?.handlers,
     async project_status(_args, context) {
       const doc = await workbench.getProject(context.projectId);
       return {data: summarizeProject(doc)};

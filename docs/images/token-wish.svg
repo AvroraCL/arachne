@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="652" viewBox="0 0 1440 652" role="img" lang="zh-CN" aria-labelledby="name desc">
+<title id="name">许愿式指令的 Token 消耗</title><desc id="desc">任务一，arachne插件系统 196544，Blender MCP 231517</desc>
+<style>text{font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",Arial,sans-serif;font-variant-numeric:tabular-nums}</style>
+<rect x="0" y="0" width="1440.000" height="652" fill="#FFFFFF"/>
+<rect x="52" y="44" width="16.000" height="56" fill="#FFF013"/>
+<text x="91" y="89" font-size="50" font-weight="700" fill="#000000" text-anchor="start">许愿式指令的 Token 消耗</text>
+<rect x="52" y="139" width="1336.000" height="2" fill="#000000"/>
+<rect x="52" y="219" width="1336.000" height="2" fill="#000000"/>
+<rect x="52" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="1386" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="262" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="950" y="139" width="2.000" height="82" fill="#000000"/>
+<rect x="1160" y="139" width="2.000" height="82" fill="#000000"/>
+<text x="157" y="190" font-size="27" font-weight="600" fill="#000000" text-anchor="middle">模型版本</text>
+<text x="606" y="190" font-size="30" font-weight="600" fill="#000000" text-anchor="middle">DeepSeek V4.1 Flash 1214</text>
+<text x="1055" y="190" font-size="27" font-weight="600" fill="#000000" text-anchor="middle">推理等级</text>
+<text x="1273" y="190" font-size="30" font-weight="600" fill="#000000" text-anchor="middle">High</text>
+<rect x="52" y="256" width="1336.000" height="169" fill="#000000"/>
+<rect x="86" y="292" width="23.000" height="23" fill="#FFF013"/>
+<text x="125" y="314" font-size="29" font-weight="600" fill="#FFFFFF" text-anchor="start">arachne插件系统</text>
+<text x="83" y="390" font-size="56" font-weight="700" fill="#FFF013" text-anchor="start">196,544</text>
+<rect x="527" y="292" width="23.000" height="23" fill="#FFFFFF"/>
+<rect x="530" y="295" width="17.000" height="17" fill="#000000"/>
+<text x="567" y="314" font-size="29" font-weight="600" fill="#FFFFFF" text-anchor="start">Blender MCP</text>
+<text x="524" y="390" font-size="56" font-weight="700" fill="#FFFFFF" text-anchor="start">231,517</text>
+<rect x="975" y="282" width="1.800" height="117" fill="#FFFFFF"/>
+<text x="1020" y="314" font-size="28" font-weight="600" fill="#FFFFFF" text-anchor="start">相对 Blender MCP</text>
+<text x="1018" y="390" font-size="55" font-weight="700" fill="#FFF013" text-anchor="start">少 15.1%</text>
+<text x="65" y="537" font-size="33" font-weight="700" fill="#000000" text-anchor="start">任务一</text>
+<text x="1379" y="537" font-size="32" font-weight="700" fill="#000000" text-anchor="end">少 15.1%</text>
+<rect x="252" y="477" width="663.336" height="35" fill="#000000"/>
+<rect x="254" y="479" width="659.336" height="31" fill="#FFF013"/>
+<text x="933.336" y="505" font-size="29" font-weight="600" fill="#000000" text-anchor="start">196,544</text>
+<rect x="252" y="534" width="781.370" height="35" fill="#000000"/>
+<text x="1051.37" y="562" font-size="29" font-weight="600" fill="#000000" text-anchor="start">231,517</text>
+<rect x="52" y="604" width="1336.000" height="3" fill="#000000"/>
+</svg>

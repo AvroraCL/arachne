@@ -42,7 +42,7 @@ const dictionary=new Map(Object.entries({
   '缓存上限只影响材质预览，不限制最终成品。内存、磁盘和线程设置在重启服务后生效。':'Cache limits affect previews only. Restart for memory, disk and thread changes.',
   '桌面版在文件对话框中优先使用指定文件夹。网页版的文件位置由浏览器管理。缓存和临时子目录位于工作台数据目录下，重启生效，留空使用默认位置。':'Desktop file dialogs use preferred folders where supported. Browser paths are managed by your browser. Cache and temporary subfolders are relative to local data. Restart to apply.',
   '仅控制通过工作台连接的 UI 操作。独立运行的本机命令行由操作系统管理。操作记录仅保留在本次会话中。':'Controls UI connections. Local CLI processes remain under system control. Activity is session-only.',
-  'Camo Translator 支持在纹理集的 UDIM 面板导出。工具路径仅用于生成本机配置，不自动启动程序。':'Camo Translator exports from the UDIM panel. Tool paths are copied as configuration only.',
+  '请在「窗口 → 插件管理」中管理扩展。工具路径仅用于生成本机配置，不自动启动程序。':'Manage extensions in Window → Plugin Manager. Tool paths are copied as configuration only.',
   '备份保留正式保存前的工程描述，引用本工程素材，不替代独立工程包。历史容量为软上限，至少保留最近 5 步。':'Backups reference existing project assets. Keep a portable archive too. The history budget keeps at least five steps.',
   '在这里试笔':'Test pressure here','关闭设置':'Close Preferences','退出':'Exit','视图':'View','物体模式':'Object Mode',
   '添加':'Add','选择':'Select','移动':'Move','旋转':'Rotate','缩放':'Scale','画笔':'Brush','橡皮擦':'Eraser',

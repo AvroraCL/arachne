@@ -15,6 +15,8 @@
 
 Work by hand or connect an AI assistant and ask it to edit just one layer.
 
+**Community plugins in development**　[Overview](docs/plugins-overview.zh-CN.md)　[Author guide](docs/community-plugins.zh-CN.md)　The native CLI works independently. Blender, MCP and Camo are optional. The 0.2.5 downloads below predate the new plugin system.
+
 **Download 0.2.5**　[Windows installer](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64-setup.exe)　[Windows portable](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-windows-x64.zip)　[Mac](https://github.com/AvroraCL/arachne/releases/download/v0.2.5/Arachne-0.2.5-macos-arm64.zip)
 
 [Installation](#installation-and-updates)　[Advisors & Contributors](CONTRIBUTING.md)　[Technical notes](#technical-notes)　[简体中文](README.md)

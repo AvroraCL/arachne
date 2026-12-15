@@ -1,0 +1,8 @@
+{
+  "id": "example.basecolor",
+  "name": "导出首瓦片底色",
+  "version": "1.0.0",
+  "api": 1,
+  "point": "texture.export",
+  "permissions": ["texture.read", "download"]
+}

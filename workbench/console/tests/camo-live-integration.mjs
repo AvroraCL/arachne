@@ -11,8 +11,7 @@ import {chromium} from 'playwright-core';
 import {createTestRun} from './test-run-directory.mjs';
 
 const {ARACHNE_CAMO_PYTHON:python,ARACHNE_CAMO_CLI:cli,ARACHNE_BROWSER:executablePath}=process.env;
-const checkOnly=process.argv.includes('--check-only');
-assert.ok(python&&(cli||checkOnly),'Set ARACHNE_CAMO_PYTHON and ARACHNE_CAMO_CLI to absolute paths');
+assert.ok(python&&cli,'Set ARACHNE_CAMO_PYTHON and ARACHNE_CAMO_CLI to absolute paths');
 const root=path.resolve(import.meta.dirname,'..'),example=path.resolve(root,'../../examples/camo-translator');
 await using run=await createTestRun('camo-live-');
 const workspace=path.join(run.path,'swatches'),data=path.join(run.path,'workbench');
@@ -24,8 +23,14 @@ await new Promise(resolve=>probe.close(resolve));
 const py=async(...args)=>(await promisify(execFile)(python,['-X','utf8',...args],
   {cwd:example,windowsHide:true,timeout:90000})).stdout;
 await py('example.py',workspace);
+// Make the synthetic swatch eligible for the CLI's optional decal mask.
+const projectPath=path.join(workspace,'projects/Swatches/project.json');
+const project=JSON.parse(await fs.readFile(projectPath,'utf8'));
+project.skin.slots.Swatch.overlay=project.skin.candidates[0].overlay=true;
+await fs.writeFile(projectPath,JSON.stringify(project));
 await fs.writeFile(settings,JSON.stringify({workspace,cli,arachne_port:port}));
-const server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:root,windowsHide:true,
+const registration=new URL('../../../examples/camo-translator/plugin/register.mjs',import.meta.url);
+const server=spawn(process.execPath,['--import',registration.href,'server.mjs','--port',String(port)],{cwd:root,windowsHide:true,
   stdio:['pipe','inherit','inherit'],env:{...process.env,ARACHNE_CAMO_SETTINGS:settings,
     ARACHNE_SERVICE_STDIN:'1',ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
 const stopped=once(server,'exit');
@@ -66,21 +71,36 @@ try{
   await page.getByRole('button',{name:'Camo Translator',exact:true}).first().click();
   const dialog=page.getByRole('dialog',{name:'Camo Translator'}),status=dialog.getByRole('status');
   await dialog.locator('[data-project]').selectOption('Swatches');
+  await dialog.locator('[data-rows] select').first().waitFor();
+  const adjustment=dialog.locator('[data-adjustment]'),decals=dialog.locator('[data-decals]');
+  assert.ok(await adjustment.isVisible()&&await decals.isVisible(),'缺少色彩补偿或去除贴纸');
+  assert.equal(await adjustment.inputValue(),'');
+  assert.equal(await decals.isChecked(),false);
+  assert.equal(await dialog.locator('[data-legacy-scale]').isVisible(),false);
+  const importedAgain=page.waitForResponse(r=>r.url().endsWith('/api/plugins/camo/import'));
+  await dialog.locator('[data-import]').click();
+  const fresh=await (await importedAgain).json();
+  assert.equal(fresh.model,'Painter.obj');
+  assert.notEqual(fresh.id,imported.id);
+  await status.locator('a').waitFor();
+  assert.equal(await status.locator('a').getAttribute('href'),'/paint.html?project='+fresh.id);
   await dialog.locator('[data-full]').check();
   await dialog.locator('[data-size]').selectOption('512');
   await dialog.locator('[data-check]').click();
   await dialog.locator('[data-publish]').waitFor();
-  assert.match(await status.textContent(),/8 张 PNG 已校验/);
+  assert.match(await status.textContent(),/已发送 8 张 PNG/);
   const exe=path.join(root,process.platform==='win32'?'arachne.exe':'arachne');
-  const run=async(cmd,args)=>{
+  const direct=async(cmd,args)=>{
     const file=path.join(workspace,'cli-args.json');
     await fs.writeFile(file,JSON.stringify(args));
-    return JSON.parse((await promisify(execFile)(exe,['--data-dir',data,'--json','--project',imported.id,'plugin','run','camo.'+cmd,'--from',file])).stdout).data;
+    const r=await promisify(execFile)(exe,['--data-dir',data,'--json','--project',imported.id,
+      'plugin','run','camo.'+cmd,'--from',file],{windowsHide:true,encoding:'utf8',timeout:150000});
+    return JSON.parse(r.stdout).data;
   };
-  const checked=await run('check',{project:'Swatches',selection:['Swatch'],full:true,normal:'flip-green',shared:false});
+  assert.ok((await direct('textures',{})).slots.length);
+  const checked=await direct('check',{project:'Swatches',selection:['Swatch'],full:true,normal:'flip-green',shared:false});
   assert.ok(checked.check_id&&checked.package);
-  console.log('PASS Camo CLI handoff checked',checked.package);
-  if(!checkOnly){
+  console.log('PASS optional Camo AEP handoff',checked.package);
   const result=page.waitForResponse(r=>r.url().endsWith('/api/plugins/camo/export'));
   await dialog.locator('[data-publish]').click();
   const receipt=await (await result).json();
@@ -90,9 +110,24 @@ try{
   const pixels=await py('-c','from PIL import Image; import sys,json; im=Image.open(sys.argv[1]); print(json.dumps([im.getpixel((x,256))[:3] for x in (128,384)]))',
     path.join(receipt.skin,'swatch_c.dds'));
   assert.deepEqual(JSON.parse(pixels),[[239,68,68],[13,148,136]]);
-  console.log('PASS',receipt.files,JSON.parse(pixels));
-  }
+  assert.equal(receipt.color_adjustment,null);
+  assert.equal(receipt.remove_vehicle_decals,false);
+  await adjustment.selectOption('full-v2');
+  await decals.check();
+  await dialog.locator('[data-check]').click();
+  await dialog.locator('[data-publish]').waitFor();
+  const changed=page.waitForResponse(r=>r.url().endsWith('/api/plugins/camo/export'));
+  await dialog.locator('[data-publish]').click();
+  const custom=await (await changed).json();
+  assert.ok(custom.skin,JSON.stringify(custom));
+  const report=JSON.parse(await fs.readFile(path.join(custom.skin,'export-report.json'),'utf8'));
+  assert.equal(report.color_adjustment,'full-v2');
+  assert.equal(report.remove_vehicle_decals,true);
   assert.deepEqual(errors,[]);
+  const plugin=(await fetch(origin+'/api/plugins').then(r=>r.json())).plugins.find(p=>p.id==='camo');
+  assert.equal((await post('/api/plugins/camo/disable',{hash:plugin.hash})).status,200);
+  await assert.rejects(direct('textures',{}));
+  console.log('PASS',receipt.files,JSON.parse(pixels));
 }catch(error){
   if(page)console.error((await page.locator('body').innerText()).slice(-900));
   throw error;
