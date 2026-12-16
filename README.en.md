@@ -1,8 +1,10 @@
 <div align="center">
 
-<a href="docs/images/arachne-banner-marble.jpg?raw=true"><img src="docs/images/arachne-banner-marble.jpg" alt="Marble bust with blue wireframe strips" width="32%"></a>
-<a href="docs/images/arachne-banner-vase.jpg?raw=true"><img src="docs/images/arachne-banner-vase.jpg" alt="Gilt ceramic vase surrounded by golden threads" width="32%"></a>
-<a href="docs/images/arachne-banner-horse.jpg?raw=true"><img src="docs/images/arachne-banner-horse.jpg" alt="Golden horse against a vermilion disc" width="32%"></a>
+<a href="docs/images/arachne-banner-marble.jpg?raw=true"><img src="docs/images/arachne-banner-marble.jpg" alt="Marble bust with blue wireframe strips" width="100%"></a>
+
+<a href="docs/images/arachne-banner-vase.jpg?raw=true"><img src="docs/images/arachne-banner-vase.jpg" alt="Gilt ceramic vase surrounded by golden threads" width="100%"></a>
+
+<a href="docs/images/arachne-banner-horse.jpg?raw=true"><img src="docs/images/arachne-banner-horse.jpg" alt="Golden horse against a vermilion disc" width="100%"></a>
 
 # Arachne
 

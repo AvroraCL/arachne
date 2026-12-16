@@ -1,8 +1,10 @@
 <div align="center">
 
-<a href="docs/images/arachne-banner-marble.jpg?raw=true"><img src="docs/images/arachne-banner-marble.jpg" alt="《经纬》大理石胸像与蓝色网格" width="32%"></a>
-<a href="docs/images/arachne-banner-vase.jpg?raw=true"><img src="docs/images/arachne-banner-vase.jpg" alt="《釉彩》金色丝线环绕的描金瓷瓶" width="32%"></a>
-<a href="docs/images/arachne-banner-horse.jpg?raw=true"><img src="docs/images/arachne-banner-horse.jpg" alt="《驰骋》朱红圆盘前的金马" width="32%"></a>
+<a href="docs/images/arachne-banner-marble.jpg?raw=true"><img src="docs/images/arachne-banner-marble.jpg" alt="《经纬》大理石胸像与蓝色网格" width="100%"></a>
+
+<a href="docs/images/arachne-banner-vase.jpg?raw=true"><img src="docs/images/arachne-banner-vase.jpg" alt="《釉彩》金色丝线环绕的描金瓷瓶" width="100%"></a>
+
+<a href="docs/images/arachne-banner-horse.jpg?raw=true"><img src="docs/images/arachne-banner-horse.jpg" alt="《驰骋》朱红圆盘前的金马" width="100%"></a>
 
 # 阿拉克涅 Arachne
 
