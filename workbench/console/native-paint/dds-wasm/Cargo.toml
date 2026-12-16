@@ -1,0 +1,13 @@
+[package]
+name = "chromove_dds"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[lib]
+path = "../chromove_dds.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+texpresso = "=2.0.2"

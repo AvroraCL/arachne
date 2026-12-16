@@ -103,6 +103,19 @@ try{
     assert.deepEqual([...files['m01_c.dds'].subarray(b,b+4)],[p[a+2],p[a+1],p[a],p[a+13]]);
     assert.deepEqual([...files['m01_n.dds'].subarray(b,b+4)],[p[a+3],p[a+6],255-p[a+4],p[a+7]]);
   }
+  await wt.getByLabel('DDS 格式').selectOption('DXT5');
+  await wt.getByLabel('法线约定').selectOption('战雷原图');
+  await wt.getByLabel('颜色 Alpha').selectOption('纯黑');
+  await wt.getByText('一图多映射').first().click();
+  await wt.getByLabel('额外颜色源名').first().fill('m01_alias');
+  const packedDownload=page.waitForEvent('download',{timeout:150000});
+  await wt.getByText('导出并校验').click();
+  const packed=unzipSync(await fs.readFile(await (await packedDownload).path()));
+  assert.match(new TextDecoder().decode(packed['m01.blk']),/m01_alias\*/);
+  for(const key of ['m01_c.dds','m01_n.dds']){
+    assert.equal(new TextDecoder().decode(packed[key].subarray(84,88)),'DXT5');
+    assert.equal(new DataView(packed[key].buffer,packed[key].byteOffset).getUint32(28,true),Math.log2(size)+1);
+  }
   await wt.getByLabel('关闭').click();
   assert.equal((await read()).revision,before.revision);
   console.log('PASS M-01 DDS, BLK and material channels',size);

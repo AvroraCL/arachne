@@ -1,9 +1,13 @@
 // War Thunder material packing adapted from HAREKAZE-467/Chromove, GPL-3.0-only.
 import {gameArchive} from './chromove-wt-archive.mjs';
+import {checkSupplement} from './chromove-wt-plan.mjs';
 import {readMaterialBands,pbrStride} from './material-frame.mjs';
 
-async function exportPlan({id,revision,plan,size,flip}){
+async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha}){
   const zip=gameArchive(plan);
+  for(const {file} of plan.supplements){
+    checkSupplement(new Uint8Array(await file.slice(0,148).arrayBuffer()),file.size);
+  }
   const binary=await fetch('/chromove-dds.wasm');
   if(!binary.ok)throw Error('无法载入 DDS 编码器');
   const {instance:{exports:encoder}}=await WebAssembly.instantiate(await binary.arrayBuffer());
@@ -14,7 +18,7 @@ async function exportPlan({id,revision,plan,size,flip}){
       body:JSON.stringify({revision,textureSet:slot,tileBase:true,resolution:size,format:'pbr8'})});
     if(res.status===204)throw Error('工程已变化，请重新打开');
     if(!res.ok)throw Error((await res.json()).error||'读取贴图失败');
-    const input=encoder.begin(size,files.length===2,flip);
+    const input=encoder.begin_skin(size,files.length===2,flip,wtSource,bc3,alpha);
     if(!input)throw Error('不支持此尺寸');
     await readMaterialBands(res.body,size,pbrStride,(bytes,top)=>{
       new Uint8Array(encoder.memory.buffer,input,bytes.length).set(bytes);
@@ -24,8 +28,13 @@ async function exportPlan({id,revision,plan,size,flip}){
       postMessage({status:'校验并压缩 '+file});
       const ptr=encoder.finish(i);
       if(!ptr)throw Error('DDS 回读失败 '+file);
-      await zip.add(file,new Uint8Array(encoder.memory.buffer,ptr,encoder.byte_len()));
+      const bytes=new Uint8Array(encoder.memory.buffer,ptr,encoder.byte_len());
+      checkSupplement(bytes);
+      await zip.add(file,bytes);
     }
+  }
+  for(const {file,to} of plan.supplements){
+    await zip.add(to,new Uint8Array(await file.arrayBuffer()));
   }
   postMessage({status:'核对 BLK 引用和压缩包'});
   return zip.finish();

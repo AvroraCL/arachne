@@ -1,15 +1,22 @@
 // wt-assets emits one mesh per source object. Fork only materials used by
 // different objects; keep the original geometry, UVs and embedded images.
-export async function independentMaterials(blob){
+import {vehicleTextureSources} from './vehicle-texture-source.mjs';
+
+export async function independentMaterials(blob,split=true){
   const header=new DataView(await blob.slice(0,20).arrayBuffer());
   const end=20+header.getUint32(12,true);
   if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2||
       header.getUint32(8,true)!==blob.size||header.getUint32(16,true)!==0x4e4f534a||end+8>blob.size)
     throw Error('Invalid preview GLB');
   const doc=JSON.parse(await blob.slice(20,end).text());
+  const sources=vehicleTextureSources(doc);
+  for(const mat of doc.materials){
+    const source=sources.get(mat.name);
+    if(source?.normalLoaded)mat.extras.arachneTexture.normalKey=source.normalFrom;
+  }
   const owned=new Set(),names=new Set(doc.materials.map(m=>m.name));
   const count=doc.materials.length;
-  for(const node of doc.nodes){
+  if(split)for(const node of doc.nodes){
     const local=new Map();
     for(const primitive of doc.meshes[node.mesh].primitives){
       const id=primitive.material;
@@ -28,7 +35,7 @@ export async function independentMaterials(blob){
       primitive.material=local.get(id);
     }
   }
-  if(doc.materials.length===count)return blob;
+  if(doc.materials.length===count&&!sources.size)return blob;
   const json=new TextEncoder().encode(JSON.stringify(doc));
   const padding=new Uint8Array((4-json.length%4)%4).fill(32);
   const length=json.length+padding.length;

@@ -12,7 +12,7 @@ export const limit=32*1024**2;
 export const components={
   video:['composition-studio.mjs','composition-engine.mjs','composition-scene.mjs','composition-viewport.mjs',
     'composition-studio.css','interlace-renderer.mjs','interlace-shaders.mjs'],
-  'wt-skin':['chromove-skin.mjs','chromove-wt-plan.mjs','chromove-wt-archive.mjs','chromove-skin-worker.mjs','chromove-dds.wasm'],
+  'wt-skin':['chromove-skin.mjs','chromove-skin.css','chromove-wt-plan.mjs','chromove-wt-archive.mjs','chromove-skin-worker.mjs','chromove-dds.wasm'],
   'art-ballot':['chromove-ballot.mjs','chromove-ballot.css'],
   'photo-studio':['chromove-studio.mjs','chromove-studio.css','chromove-studio-renderer.mjs','chromove-board-layout.mjs'],
   agent:['agent-panel.mjs','agent.css']

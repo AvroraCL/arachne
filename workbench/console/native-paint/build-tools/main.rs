@@ -134,18 +134,10 @@ impl Build {
                 .or_else(|| env::var_os("RUSTC"))
                 .unwrap_or_else(|| "rustc".into());
             run(Command::new(rustc)
-                .arg(self.source.join(if kernel.name == "chromove-dds" {
-                    "chromove_dds.rs"
-                } else {
-                    "move_preview.rs"
-                }))
+                .arg(self.source.join("move_preview.rs"))
                 .args([
                     "--crate-name",
-                    if kernel.name == "chromove-dds" {
-                        "chromove_dds"
-                    } else {
-                        "arachne_move_preview"
-                    },
+                    "arachne_move_preview",
                     "--target",
                     WASM,
                     "--crate-type",
@@ -220,7 +212,7 @@ struct Kernel {
 const KERNELS: [Kernel; 5] = [
     Kernel {
         name: "chromove-dds",
-        package: None,
+        package: Some("chromove_dds"),
         filename: "chromove-dds.wasm",
     },
     Kernel {

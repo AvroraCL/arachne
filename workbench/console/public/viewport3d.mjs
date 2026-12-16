@@ -36,6 +36,7 @@ import {watchViewportScale} from './viewport-display-scale.mjs';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
+import {vehicleTextureSources} from './vehicle-texture-source.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
 export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false,previewOnly=false,onPreviewPick,clipRange=null,orbitLocked=false}){
@@ -68,6 +69,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
   let colorWatcher,displayColorPreference='auto';
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
   let renderer,scene,camera,controls,model,previewModel,manifest,doc,sequence=0,active=false,frame=null,sceneChanged=true;
+  let textureSources=new Map();
   let meshNamesByNode=[];
   const meshName=id=>meshNamesByNode[id];
   const viewportSize=new THREE.Vector2();
@@ -711,6 +713,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
       if(previewOnly)image.image?.close?.();
     }
     model = null;
+    textureSources.clear();
     worldBounds?.dispose();
     worldBounds=boundsRoot=null;
     modelBounds.makeEmpty();
@@ -983,6 +986,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
       if(token!==sequence)return;if(next.status!=='ready')throw Error(next.error||'模型尚未准备好');
       state('正在载入模型与原 UV 贴图…');const gltf=await loader.loadAsync(next.modelUrl);if(token!==sequence){gltf.scene.traverse(o=>o.geometry?.dispose());return;}manifest=next;model=gltf.scene;scene.add(model);
       const {nodes=[],meshes=[]}=gltf.parser.json;
+      textureSources=vehicleTextureSources(gltf.parser.json);
       meshNamesByNode=nodes.map(node=>node.mesh==null?undefined:meshes[node.mesh].name||('网格 '+(node.mesh+1)));
       const contactBounds=touchingPaintBounds(model,next.targetMaterial);
       const transmissionMaterials=new Set((gltf.parser.json.materials||[]).filter(m=>m.extensions?.KHR_materials_transmission).map(m=>m.name));
@@ -1517,6 +1521,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     },
     slotPreviewPending:()=>[...slotTextures.values()].some(entry=>entry.view.pendingFrame()),
     projectorUV,projectorPoint,
+    textureSources:()=>new Map(textureSources),
     paintSurface(){
       if(!model||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');
       model.updateMatrixWorld(true);

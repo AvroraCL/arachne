@@ -45,7 +45,8 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
             if(bridge.materialStrokes.size&&!await bridge.materialStrokes.flush())throw Error('请先保存笔触');
             const plugin=await load();
             if(signal.aborted||!activeExtension(id)||project.document?.id!==doc.id||!canStart())return;
-            return plugin.open({id,label,project,bridge,signal});
+            return plugin.open({id,label,project,bridge,signal,
+              sources:id==='wt-skin'?viewport.textureSources():undefined});
           }
         })));
   }

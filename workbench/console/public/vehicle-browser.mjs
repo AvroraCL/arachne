@@ -272,7 +272,7 @@ export function openVehicles(digest,create,activate){
       const r=await request(digest,selection?'selection':'model',{...args(selected,Number(size.value)),...selection},signal);
       const blob=await r.blob();
       signal.throwIfAborted();
-      const data=parts.objects.split()?await independentMaterials(blob):blob;
+      const data=await independentMaterials(blob,parts.objects.split());
       const file=new File([data],selected.name.replace(/[^\p{L}\d_-]/gu,'_').slice(0,96)+'.glb',{type:'model/gltf-binary'});
       signal.throwIfAborted();
       const missing=Number(r.headers.get('X-Arachne-Missing'));

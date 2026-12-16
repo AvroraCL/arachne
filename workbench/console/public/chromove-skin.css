@@ -1,0 +1,31 @@
+.surface-addon[data-addon="wt-skin"]{width:min(660px,94vw);max-height:90vh}
+.surface-addon[data-addon="wt-skin"] fieldset{padding:10px 14px}
+.surface-addon[data-addon="wt-skin"] label{margin:0;min-width:0;white-space:nowrap}
+.surface-addon[data-addon="wt-skin"] :is(input:not([type=checkbox]),select){width:0;flex:1;min-width:0;margin:0}
+.surface-addon[data-addon="wt-skin"] :disabled{opacity:.5}
+.wt-settings,.wt-fields{display:grid;gap:6px 16px;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+.wt-settings{padding-bottom:12px}
+.wt-settings label:not(:has(input[type=checkbox])),.wt-fields label:not(:has(input[type=checkbox])){
+  display:grid;grid-template-columns:6em minmax(0,1fr);text-align:right}
+.surface-addon[data-addon="wt-skin"] :is(.wt-settings,.wt-fields) :is(input:not([type=checkbox]),select){width:100%;box-sizing:border-box}
+.wt-toolbar,.wt-head{display:flex;align-items:center;gap:6px;min-height:32px}
+.wt-toolbar{border-top:1px solid #202020;padding:6px 0}
+.wt-toolbar strong{margin-right:auto}
+.wt-slot{border-radius:4px;background:#262626;margin-bottom:3px}
+.wt-head{padding:0 9px;border-radius:4px}
+.wt-slot.included .wt-head{background:#334966}
+.wt-head button{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.surface-addon[data-addon="wt-skin"] .wt-head button{background:transparent;padding:0 4px;justify-content:flex-start}
+.wt-head button::before{content:"▸";display:inline-block;width:16px}
+.wt-head button[aria-expanded=true]::before{content:"▾"}
+.wt-head small{color:#b7c2d1}
+.wt-fields{grid-template-columns:minmax(0,1fr) minmax(130px,30%);padding:10px}
+.surface-addon[data-addon="wt-skin"] .wt-fields label:not(:has(input[type=checkbox])){grid-template-columns:7em minmax(0,1fr)}
+.wt-fields[hidden]{display:none}
+.wt-alias{grid-column:1/-1}
+.surface-addon .wt-alias{padding:0}
+.wt-alias summary,.wt-template summary{cursor:pointer}
+.surface-addon[data-addon="wt-skin"] details label{margin-top:6px}
+.surface-addon[data-addon="wt-skin"] pre{background:#222;padding:9px 12px;overflow-wrap:anywhere;margin:0;font-variant-numeric:tabular-nums}
+.surface-addon[data-addon="wt-skin"] pre.wt-error{color:#ffbd86}
+@media(max-width:560px){.wt-settings,.wt-fields{grid-template-columns:minmax(0,1fr)}.wt-toolbar{flex-wrap:wrap}}

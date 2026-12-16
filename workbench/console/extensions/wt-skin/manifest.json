@@ -2,7 +2,7 @@
   "api": 1,
   "id": "wt-skin",
   "name": "战雷涂装导出",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "从材质的表面工具导出 DDS 和 BLK，逐级核对 Mipmap 与文件引用。 原作者 HAREKAZE-467 / Chromove。",
   "permissions": [
     "texture.read"

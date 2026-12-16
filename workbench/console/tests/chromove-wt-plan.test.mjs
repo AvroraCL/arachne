@@ -80,3 +80,22 @@ test('archive supports shared targets, validates both directories and compressed
     await assert.rejects(verifyArchive(new Blob([changed]),[...p.files,p.name+'.blk']));
   }
 });
+
+test('multiple original names share one output without silently replacing another binding',()=>{
+  const set={...main,colorAliases:['trim','trim_alt*'],normalAliases:['extra_n']};
+  const plan=buildSkinPlan([set]);
+  assert.deepEqual(plan.files,['front_c.dds','front_n.dds']);
+  assert.deepEqual(parseBLK(plan.blk).map(m=>m.to),['front_c.dds','front_c.dds','front_c.dds','front_n.dds','front_n.dds']);
+  assert.throws(()=>buildSkinPlan([set],{template:entry('trim','other.dds')}),/重复/);
+  assert.throws(()=>buildSkinPlan([{...set,normalAliases:['../bad']}]),/无效/);
+});
+
+test('partial BLK can override one channel while retaining the automatic binding of the other',()=>{
+  const autoSources={colorFrom:'base_c',normalFrom:'surface_n'};
+  const set={...main,autoSources,...autoSources,colorFrom:'new_c'};
+  const template=entry('new_c','paint.dds');
+  const plan=buildSkinPlan([set],{template});
+  assert.deepEqual(plan.files,['paint.dds','front_n.dds']);
+  assert.equal(plan.maps[1].from,'surface_n*');
+  assert.throws(()=>buildSkinPlan([{...set,normalFrom:'other_n'}],{template}),/找不到源名/);
+});

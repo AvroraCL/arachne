@@ -128,7 +128,8 @@ export function buildSkinPlan(sets,{template='',bundle='',extras=[],omit=false,c
       const key=source(custom||id);
       if(used.has(key))invalid('游戏源名重复 '+key);
       const e=known.get(key);
-      if(parsed.length&&!e&&custom)invalid('模板中找不到源名 '+custom);
+      const original=channel==='c'?set.autoSources?.colorFrom:set.autoSources?.normalFrom;
+      if(parsed.length&&!e&&custom&&custom!==original)invalid('模板中找不到源名 '+custom);
       const useSet=channel==='c'&&set.fixed;
       const from=e?.from||((custom||id).replace(/\*$/,'')+'*');
       const type=e?.type||(useSet?'set_tex':'replace_tex');
@@ -138,6 +139,12 @@ export function buildSkinPlan(sets,{template='',bundle='',extras=[],omit=false,c
       reserve(to,set.slot||id);used.add(key);
       if(target)aliases.set(lower(target),to);
       maps.push({from,to,type,param});group.files.push(to);
+      for(const alias of (channel==='c'?set.colorAliases:set.normalAliases)??[]){
+        const k=source(alias);
+        if(used.has(k)||known.has(k))invalid('额外源名重复或已在模板中映射 '+alias);
+        used.add(k);
+        maps.push({from:alias.replace(/\*$/,'')+'*',to,type,param});
+      }
     }
     groups.push(group);
   }
@@ -170,4 +177,36 @@ export function buildSkinPlan(sets,{template='',bundle='',extras=[],omit=false,c
   maps.sort((a,b)=>rank(a)-rank(b));
   const blk=printBLK(maps);
   return {name,files,groups,blk,supplements,maps,warnings};
+}
+
+// Existing assets are carried through without re-encoding. Reject truncated
+// mip chains, arrays and volume textures before including the original bytes.
+export function checkSupplement(bytes,fileSize=bytes.length){
+  const bad=()=>{throw Error('需要有效的二维 DDS 或完整的 Mip 数据');};
+  if(bytes.length<128)bad();
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const get=i=>view.getUint32(i,true);
+  let w=get(16),h=get(12),size=128,stride=0,block=0;
+  const mips=get(28)||1;
+  if(get(0)!==0x20534444||get(4)!==124||get(76)!==32||get(112)||get(24)>1||
+    !w||!h||Math.max(w,h)>16384||mips>Math.floor(Math.log2(Math.max(w,h)))+1)bad();
+  if(get(80)&4){
+    const kind=String.fromCharCode(...bytes.subarray(84,88));
+    if(['DXT1','ATI1','BC4U','BC4S'].includes(kind))block=8;
+    else if(['DXT2','DXT3','DXT4','DXT5','ATI2','BC5U','BC5S'].includes(kind))block=16;
+    else if(kind==='DX10'){
+      if(bytes.length<148||get(132)!==3||get(136)&4||get(140)!==1)bad();
+      size=148;
+      const f=get(128);
+      if(f>=70&&f<=72||f>=79&&f<=81)block=8;
+      else if(f>=73&&f<=78||f>=82&&f<=84||f>=94&&f<=99)block=16;
+      else if([28,29,87,88,91,93].includes(f))stride=4;
+    }
+  }else if((get(80)&0x40)&&[16,24,32].includes(get(88)))stride=get(88)/8;
+  if(!stride&&!block)throw Error('暂不支持此 DDS 像素格式');
+  for(let i=0;i<mips;i++){
+    size+=block?Math.ceil(w/4)*Math.ceil(h/4)*block:w*h*stride;
+    w=Math.max(1,w>>1);h=Math.max(1,h>>1);
+  }
+  if(fileSize<size)bad();
 }
