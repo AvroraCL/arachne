@@ -226,6 +226,37 @@ fn texture_groups(name: &str, keys: &[[Option<&str>; 2]]) -> (String, Vec<usize>
     (format!("tex1-{:016x}", hash.finish()), ids)
 }
 
+// Check the node mask against the complete LOD before applying the texture
+// selection. A hidden object can span several independently selected images.
+fn apply_preset(vehicle: &mut Vehicle, selection: &Value, layout: &str) -> Result<Value> {
+    let mut texture = selection.clone();
+    let groups = texture["groups"].as_array_mut().context("缺少贴图组")?;
+    let available: HashSet<_> = vehicle.meshes.iter().map(|m| m.node).collect();
+    let mask = groups
+        .first()
+        .and_then(|v| v["hiddenNodes"].as_array())
+        .context("缺少外观预设")?;
+    ensure!(
+        !mask.is_empty() && mask.len() < available.len(),
+        "外观预设无效"
+    );
+    let mut hidden = HashSet::new();
+    for node in mask {
+        let id = node
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .context("外观编号无效")?;
+        ensure!(
+            available.contains(&id) && hidden.insert(id),
+            "外观预设已变更，请重新预览"
+        );
+    }
+    vehicle.meshes.retain(|m| !hidden.contains(&m.node));
+    groups.remove(0);
+    texture["layout"] = json!(layout);
+    Ok(texture)
+}
+
 fn select_groups(
     vehicle: &mut Vehicle,
     layout: &str,
@@ -349,9 +380,17 @@ pub fn convert(
     let keys = slots(&desc);
     ensure!(keys.len() == vehicle.materials.len(), "材质槽无法匹配");
     let (texture_layout, texture_ids) = texture_groups(name, &keys);
+    let preset_layout = format!("view1-{layout}-{texture_layout}");
     let mut aliases = HashMap::new();
     let mut texture_aliases = HashMap::new();
     if let Some(s) = selection {
+        let filtered;
+        let s = if s["layout"] == preset_layout {
+            filtered = apply_preset(&mut vehicle, s, &texture_layout)?;
+            &filtered
+        } else {
+            s
+        };
         if s["layout"] == texture_layout {
             texture_aliases = select_groups(
                 &mut vehicle,
@@ -470,6 +509,7 @@ pub fn convert(
     let stats = json!({"name":name,"parts":parts.len(),"materials":order.len(),"colors":colors,"normals":normals,"missing":missing});
     let mut scene = grouped_scene(&vehicle, parts, &layout, &labels);
     scene["scenes"][0]["extras"]["arachneTextureLayout"] = json!(texture_layout);
+    scene["scenes"][0]["extras"]["arachnePresetLayout"] = json!(preset_layout);
     scene["materials"] = Value::Array(materials);
     glb.finish(scene, path)?;
     Ok(stats)
@@ -523,6 +563,31 @@ mod tests {
         let mut changed = keys;
         changed[2][0] = Some("new");
         assert_ne!(layout, texture_groups("demo", &changed).0);
+        for hidden in [
+            json!([]),
+            json!([3, 7]),
+            json!([8]),
+            json!([3, 3]),
+            json!(["3"]),
+        ] {
+            assert!(apply_preset(
+                &mut v,
+                &json!({"groups":[{"hiddenNodes":hidden},0]}),
+                &layout
+            )
+            .is_err());
+        }
+        let filtered = apply_preset(
+            &mut v,
+            &json!({"groups":[{"hiddenNodes":[3]},{"id":0,"alias":"花纹"}]}),
+            &layout,
+        )
+        .unwrap();
+        let aliases =
+            select_groups(&mut v, &layout, &filtered, &Default::default(), Some(&ids)).unwrap();
+        assert_eq!(aliases[&0], "花纹");
+        assert_eq!(v.meshes.len(), 1);
+        assert_eq!(v.meshes[0].node, 7);
     }
     #[test]
     fn shared_materials_and_mixed_slots_keep_independent_groups() {

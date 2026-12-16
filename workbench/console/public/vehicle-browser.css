@@ -34,7 +34,20 @@
 .vehicle-parts.expanded:not([hidden]){
   display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;min-height:0;gap:5px;
 }
-.vehicle-parts[hidden],.vehicle-parts:not(.expanded)>:not(.vehicle-part-toggle){display:none}
+.vehicle-parts[hidden],.vehicle-parts:not(.expanded)>:not(.vehicle-part-toggle,.vehicle-presets){display:none}
+.vehicle-parts.expanded:has(.vehicle-presets:not([hidden])){grid-template-rows:auto auto auto minmax(0,1fr) auto}
+.vehicle-library:has(.vehicle-parts.expanded:not([hidden]) .vehicle-presets:not([hidden])){
+  grid-template-rows:auto auto minmax(48px,1fr) minmax(250px,1.15fr);
+  overflow-y:auto;scrollbar-width:thin;
+}
+.vehicle-presets:not([hidden]){display:grid;gap:4px;min-width:0}
+.vehicle-parts:not(.expanded) .vehicle-presets:not([hidden]){margin-bottom:6px}
+.vehicle-presets>div:not([hidden]){display:flex;align-items:center;gap:5px;min-width:0}
+.vehicle-presets :is(.custom-select,small,input){flex:1;min-width:0}
+.vehicle-presets :is(small,span){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vehicle-presets button{padding-inline:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vehicle-presets button[hidden]{display:none}
+.vehicle-presets button[aria-pressed=true]{background:var(--chrome-selected);color:white}
 .vehicle-browser .vehicle-part-toggle{
   width:100%;justify-content:flex-start;border-radius:var(--chrome-radius);
   background:var(--chrome-header);color:var(--chrome-text);padding:0 9px;

@@ -19,6 +19,7 @@ export async function checkVehiclePreview(page){
   // Two material slots use one image; one node spans multiple images.
   doc.scenes[0].nodes=[0,1];
   doc.scenes[0].extras.arachneTextureLayout='tex1-fixture';
+  doc.scenes[0].extras.arachnePresetLayout='view1-fixture';
   const primitive=doc.meshes[0].primitives[0];
   doc.materials=['petals','paper','petals',null].map((key,i)=>({
     ...doc.materials[0],name:'mat'+i,extras:{arachneTexture:{key,id:i===2?0:i,slot:i+1}}
@@ -26,6 +27,8 @@ export async function checkVehiclePreview(page){
   doc.meshes=[[0,1],[2,3]].map(ids=>({primitives:ids.map(material=>({...primitive,material}))}));
   doc.nodes[1].mesh=1;
   const grouped=writer(doc,bin).finish();
+  doc.scenes[0].nodes=[0];
+  const sparse=writer(doc,bin).finish();
   let textureRequest;
   const artwork={'skin/blue':['Blue motif','蓝色花纹'],'decals/rose':['Rose','玫瑰'],
     'second/snow':['Snow','雪景'],'first/other':['Cloud','云朵']};
@@ -42,7 +45,7 @@ export async function checkVehiclePreview(page){
       else selection.resolve(input.args);
       return route.fulfill({status:400,json:{error:'selection received'}});
     }
-    if(name==='grouped')return route.fulfill({contentType:'model/gltf-binary',body:grouped});
+    if(name==='grouped')return route.fulfill({contentType:'model/gltf-binary',body:lod?sparse:grouped});
     if(lod)return route.fulfill({contentType:'model/gltf-binary',body:reduced});
     if(size&&name==='first')await pending.promise;
     if(size&&name==='second')await ready.promise;
@@ -162,9 +165,10 @@ export async function checkVehiclePreview(page){
     await editor.fill('花纹 02');
     await editor.press('Enter');
     await parts.getByRole('button',{name:'仅选花纹 02 #005'}).click();
-    await dialog.locator('select').nth(3).selectOption('0',{force:true});
+    const size=settings.locator('select[aria-label="导入贴图上限"]');
+    await size.selectOption('0',{force:true});
     await status.filter({hasNotText:/预览上限/}).waitFor();
-    const lod=dialog.locator('select').nth(2);
+    const lod=settings.locator('select[aria-label="模型精度"]');
     await lod.selectOption('1',{force:true});
     await parts.getByText('当前精度缺少 1 个部件').waitFor();
     assert.equal(await outlined(),'0');
@@ -177,12 +181,12 @@ export async function checkVehiclePreview(page){
     await status.filter({hasText:'selection received'}).waitFor();
     assert.deepEqual((await selection.promise).groups,[{id:4,alias:'花纹 02'}]);
     assert.equal((await selection.promise).layout,'preview-fixture');
-    await dialog.locator('select').nth(3).selectOption('2048',{force:true});
+    await size.selectOption('2048',{force:true});
     await dialog.locator('.vehicle-list [role=option]').nth(2).click();
     await panel.filter({hasText:'贴图加载失败'}).waitFor();
     assert.equal(await outlined(),'0');
     assert.equal(await bar.isVisible(),false);
-    await dialog.locator('select').nth(3).selectOption('0',{force:true});
+    await size.selectOption('0',{force:true});
     await panel.waitFor({state:'hidden'});
     await dialog.locator('.editor-viewport[data-state=ready]').waitFor();
     await dialog.locator('.vehicle-list [role=option]').nth(3).click();
@@ -203,9 +207,50 @@ export async function checkVehiclePreview(page){
     await status.filter({hasText:'selection received'}).waitFor();
     assert.equal(textureRequest.layout,'tex1-fixture');
     assert.deepEqual(textureRequest.groups,[0]);
+    const presets=parts.locator('.vehicle-presets');
+    const choose=async label=>{
+      await presets.getByRole('button',{name:'外观预设'}).click();
+      await dialog.locator('.custom-select-option').getByText(label,{exact:true}).click();
+    };
+    await presets.getByText('编辑').click();
+    await canvas.click();
+    await presets.getByText('已隐藏 1 个').waitFor();
+    assert.match(await current.innerText(),/4 面/);
+    await presets.getByText('撤销').click();
+    assert.match(await current.innerText(),/8 面/);
+    await canvas.click();
+    await presets.getByText('另存为').click();
+    await presets.getByPlaceholder('预设名称').fill('花瓣');
+    await presets.getByPlaceholder('预设名称').press('Enter');
+    await choose('原始外观');
+    assert.match(await current.innerText(),/8 面/);
+    assert.equal(await checkedCount(),1);
+    await choose('花瓣');
+    assert.match(await current.innerText(),/4 面/);
+    await lod.selectOption('1',{force:true});
+    await parts.getByText('当前精度缺少 1 个贴图组').waitFor();
+    assert.match(await current.innerText(),/4 面/);
+    await lod.selectOption('0',{force:true});
+    await presets.getByText('花瓣',{exact:true}).filter({visible:true}).waitFor();
+    assert.match(await current.innerText(),/4 面/);
+    textureRequest=null;
+    await dialog.locator('footer .primary').click();
+    await status.filter({hasText:'selection received'}).waitFor();
+    assert.equal(textureRequest.layout,'view1-fixture');
+    assert.deepEqual(textureRequest.groups,[{hiddenNodes:[4]},0]);
+    await dialog.locator('.vehicle-list [role=option]').nth(2).click();
+    await parts.getByText('外观部件').waitFor();
+    assert.equal(await presets.isVisible(),false);
+    await dialog.locator('.vehicle-list [role=option]').nth(3).click();
+    await presets.waitFor();
+    await choose('花瓣');
+    assert.equal(await boxes.count(),2);
+    await presets.getByText('编辑').click();
+    await presets.getByText('删除').click();
+    assert.equal(await boxes.count(),3);
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'detached'});
-    console.log('PASS texture progress, cancellation, shading, independent focus and import checkboxes, LOD, failure, geometry only and shared texture groups');
+    console.log('PASS texture progress, cancellation, shading, independent focus and import checkboxes, LOD, failure, geometry only, shared textures and appearance presets');
   }finally{
     pending.resolve();ready.resolve();
     await page.unroute(routeName,respond);
