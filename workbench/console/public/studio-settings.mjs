@@ -7,7 +7,7 @@ const hints={
   animation:'用于新开动画编辑器。已有关键帧保持原来的插值。',
   editing:'作为新视口的初始选项。已有布局中单独设置的吸附优先。',
   paths:'桌面版在文件对话框中优先使用指定文件夹。网页版的文件位置由浏览器管理。缓存和临时子目录位于工作台数据目录下，重启生效，留空使用默认位置。',
-  preview:'缓存上限只影响材质预览，不限制最终成品。内存、磁盘和线程设置在重启服务后生效。',
+  preview:'贴图磁盘缓存上限保存后生效，设为 0 可关闭磁盘缓存。内存和线程设置在重启服务后生效。',
   plugins:'请在「窗口 → 插件管理」中管理扩展。工具路径仅用于生成本机配置，不自动启动程序。',
   automation:'仅控制通过工作台连接的 UI 操作。独立运行的本机命令行由操作系统管理。操作记录仅保留在本次会话中。',
   language:'英文覆盖设置、主菜单和工作区入口，未翻译的工具保留中文。',
@@ -88,17 +88,7 @@ export function studioSettings(form,changed,recovery){
     pad.firstChild.style.width=p*100+'%';pad.lastChild.textContent=Math.round(p*100)+'%';
   }
   pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);test(e);};pad.onpointermove=test;
-  const cache=note(get('settings-preview'),'');
-  async function stats(clear=false){
-    try{
-      const res=await fetch('/api/texture-cache',clear?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}:{});
-      if(!res.ok)throw Error();
-      const {ram,disk}=await res.json(),mb=x=>Math.ceil(x/1048576);
-      cache.textContent='预览缓存　内存 '+mb(ram)+' MiB　磁盘 '+mb(disk)+' MiB';
-      if(clear)window.dispatchEvent(new Event('texture-cache-change'));
-    }catch{cache.textContent='缓存暂不可用';}
-  }
-  button(get('settings-preview'),'清理贴图缓存',()=>stats(true));
+  const storage=storagePanel(field('diskMiB').closest('label'));
   const logs=note(get('settings-automation'),'');logs.classList.add('studio-log');
   button(get('settings-automation'),'清空操作记录',()=>{activity.length=0;logs.textContent='';});
   const savePanel=get('settings-saving'),recoveryNote=note(savePanel,'');
@@ -150,7 +140,74 @@ export function studioSettings(form,changed,recovery){
   return {keys,limits,show(id){
     if(id==='plugins')void import('./extension-center.mjs').then(m=>m.showExtensionCenter());
     if(id==='saving')void showRecovery();
-    if(id==='preview')void stats();
+    if(id==='preview')void storage.refresh();
     if(id==='automation')logs.textContent=activity.join('\n')||'暂无操作记录';
   }};
+}
+
+function storagePanel(anchor){
+  const tr=(zh,en)=>studio.locale==='en'?en:zh;
+  const panel=document.createElement('details');
+  panel.className='storage-panel';
+  const title=document.createElement('summary'),rows=document.createElement('dl');
+  const name=document.createElement('span'),total=document.createElement('span');
+  name.textContent=tr('存储管理','Storage');title.append(name,total);
+  panel.append(title,rows);anchor.after(panel);
+  const hint=note(panel,tr('发现闲置资源 24 小时后，启动时复核。保留工程、草稿、备份和历史引用。','Rechecked at startup after 24 hours. Projects, drafts, backups and history are protected.'));
+  const bar=document.createElement('div');bar.className='studio-row';panel.append(bar);
+  const status=note(panel,'');status.setAttribute('role','status');
+  const format=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':
+    n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
+  const refreshButton=button(bar,tr('重新统计','Refresh'),()=>refresh());
+  const clear=button(bar,tr('清理贴图缓存','Clear preview cache'),()=>refresh('clear'));
+  const schedule=button(bar,tr('下次启动回收','Reclaim on startup'),async()=>{
+    if(window.confirm(tr('下次启动时提前复核并永久回收仍无引用的模型和贴图？','Permanently remove the unreferenced models and textures after rechecking on next startup?')))await refresh('schedule');
+  });
+  let busy=false;
+  async function refresh(action){
+    if(busy)return;
+    busy=true;
+    refreshButton.disabled=clear.disabled=schedule.disabled=true;
+    status.textContent=tr('正在统计…','Scanning…');
+    try{
+      const request=async(url,body)=>{
+        const res=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json','X-Arachne-Panel':'storage'},body:JSON.stringify(body)}:{cache:'no-store'});
+        const result=await res.json();
+        if(!res.ok)throw Error(result.error);
+        return result;
+      };
+      const {ram,disk}=await request('/api/texture-cache',action==='clear'?{}:null);
+      clear.disabled=!(ram+disk);
+      if(action==='clear')window.dispatchEvent(new Event('texture-cache-change'));
+      total.textContent=tr('磁盘缓存 ','Disk cache ')+format(disk);
+      if(!panel.open&&!action){status.textContent='';return;}
+      const data=await request('/api/storage',action==='schedule'?{action}:null);
+      rows.replaceChildren();
+      function row(zh,en,value){
+        const term=document.createElement('dt'),amount=document.createElement('dd');
+        term.textContent=tr(zh,en);amount.textContent=format(value);rows.append(term,amount);
+      }
+      row('预览内存','Preview RAM',ram);row('磁盘缓存','Disk cache',disk);
+      if(!data.blocked){
+        row('工程与任务','Projects and jobs',data.projects);
+        row('历史与备份','History and backups',data.history);
+        row('工程素材','Project assets',data.assets);row('模型文件','Models',data.models);
+        row('会话临时文件','Session files',data.temporary);
+        row('其中待回收资源','Unreferenced',data.reclaimable);
+        schedule.disabled=!data.count||data.scheduled===data.reclaimable;
+      }
+      hint.hidden=data.blocked;
+      status.textContent=data.blocked?tr('工程记录不完整或正在写入，已暂停资源回收。','Files busy or incomplete. Reclamation paused.'):
+        action==='clear'?(disk?tr('部分缓存正被占用。','Some files are busy.'):tr('贴图缓存已清理。','Preview cache cleared.')):
+        data.scheduled?tr('下次启动将复核 ','Scheduled for next startup: ')+format(data.scheduled):'';
+    }catch(e){status.textContent=e.message||tr('暂时无法读取存储','Storage unavailable');}
+    finally{busy=false;refreshButton.disabled=false;}
+  }
+  panel.ontoggle=()=>{
+    if(panel.open){
+      panel.scrollIntoView({block:'nearest'});
+      void refresh();
+    }
+  };
+  return {refresh};
 }

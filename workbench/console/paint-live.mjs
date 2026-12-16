@@ -14,7 +14,10 @@ import {livePreviewRoute} from './project-transaction.mjs';
 const expandWindow=promisify(inflate);
 const policy=readMachinePolicy(DATA);
 if(policy.threads)process.env.ARACHNE_BAKE_THREADS=String(policy.threads);
-const disk=textureDisk(managedDirectory(DATA,policy.cache,'preview'),(policy.diskMiB??1024)*1024**2);
+const disk=textureDisk(managedDirectory(DATA,policy.cache,'preview'),(policy.diskMiB??1024)*1024**2,DATA);
+export function applyDiskBudget(){
+  return disk.setLimit((readMachinePolicy(DATA).diskMiB??1024)*1024**2);
+}
 const detailCache=createDetailCache({disk,maxBytes:(policy.ramMiB??48)*1024**2});
 export async function textureCacheStats(clear=false){
   if(clear){detailCache.clear();await disk.clear();}

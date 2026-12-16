@@ -15,7 +15,8 @@ import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
 import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
-import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats} from './paint-live.mjs';
+import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats,applyDiskBudget} from './paint-live.mjs';
+import {startMaintenance} from './storage-maintenance.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {studioInfo,studioPlan} from './studio-plan.mjs';
 import {resolvePaintRenderSettings} from './render-options.mjs';
@@ -23,7 +24,7 @@ import {renderSceneObjects,textureSetInventory} from './render-scene-objects.mjs
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import {openScratch,scratchRoot} from './workbench-scratch.mjs';
 import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
@@ -113,6 +114,8 @@ const releaseProfile=await acquireServiceProfile(DATA,local,()=>{
   void shutdown(1);
 });
 process.once('exit',releaseProfile);
+const closeScratch=await openScratch(DATA,managedDirectory(DATA,readMachinePolicy(DATA).temp,'scratch'));
+const maintenance=await startMaintenance(DATA);
 const send=(res,status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(data));};
 function paintRevisionMatches({id,revision},version){
   // A file replacement can preserve the authored revision (for example a save).
@@ -120,7 +123,7 @@ function paintRevisionMatches({id,revision},version){
 }
 function sendDesktopProfile(res,action,input){
   const {status=200,...profile}=callProjectStorage(DATA,action,input);
-  if(action==='save-settings'&&!profile.error)syncCapacity();
+  if(action==='save-settings'&&!profile.error){syncCapacity();void applyDiskBudget();}
   if(action.endsWith('-settings'))profile.heapMiB=heapMiB;
   send(res,profile.error&&status===200?400:status,profile);
 }
@@ -190,7 +193,7 @@ async function receivePaintArchive(req,inspect=false){
   importingPaintArchive=true;
   let scratch;
   try{
-    scratch=await fs.promises.mkdtemp(path.join(managedDirectory(DATA,readMachinePolicy(DATA).temp,'scratch'),'.paint-import-'));
+    scratch=await fs.promises.mkdtemp(path.join(scratchRoot(),'.paint-import-'));
     const archive=path.join(scratch,'delivery.zip');
     const limit=Math.min(maxPaintArchive,diskAllowance(scratch,inspect?1:3),diskAllowance(DATA,inspect?1:3));
     const error=limit<maxPaintArchive?'工程导入磁盘空间不足，请清理临时目录或工程磁盘':paintArchiveSizeError;
@@ -204,7 +207,7 @@ async function receivePaintArchive(req,inspect=false){
 }
 let importingFiles=false;
 const modelImportRoutes={'/api/projects/model-import':'glb','/api/projects/gltf-import':'gltf','/api/projects/obj-import':'obj'};
-async function withFileImport(req,limit,message,receive,parent=DATA){
+async function withFileImport(req,limit,message,receive,parent=scratchRoot()){
   if(Number(req.headers['content-length'])>limit)throw Object.assign(Error(message),{status:413});
   if(importingFiles)throw Object.assign(Error('已有模型或贴图正在导入'),{status:429});
   importingFiles=true;
@@ -281,7 +284,7 @@ await activatePackagedProfile({data:DATA,port:PORT});
 const plugins=createPluginHost({data:DATA,body,send,revision:currentProjectRevision,
   origin:local,read,projects:list,extensions,
   async applyModel({project,revision,bytes,guard}){
-    const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-plugin-model-'));
+    const scratch=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-plugin-model-'));
     try{
       const input=path.join(scratch,'result.glb');
       await fs.promises.writeFile(input,bytes,{flag:'wx'});
@@ -450,6 +453,17 @@ const server=http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'application/vnd.iccprofile','Cache-Control':'no-store'});
         res.end(bytes);return;
       }
+    }
+    if(parts[1]==='storage'&&parts.length===2&&['GET','POST'].includes(req.method)){
+      if(req.method==='POST'){
+        if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||
+           req.headers['x-arachne-panel']!=='storage'){
+          send(res,403,{error:'请从工作台的存储管理安排清理'});return;
+        }
+        if((await body(req,128))?.action!=='schedule'){send(res,400,{error:'无效的清理请求'});return;}
+        send(res,200,await maintenance.schedule());return;
+      }
+      send(res,200,await maintenance.report());return;
     }
     if(parts[1]==='texture-cache'&&parts.length===2&&['GET','POST'].includes(req.method)){
       if(req.method==='POST'&&![local,`http://localhost:${PORT}`].includes(req.headers.origin)){
@@ -752,7 +766,7 @@ const server=http.createServer(async(req,res)=>{
         const controller=new AbortController(),signal=controller.signal;
         const disconnect=()=>{if(!res.writableEnded)controller.abort();};
         res.on('close',disconnect);
-        const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-image-output-'));
+        const scratch=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-image-output-'));
         try{
           const input=operation==='image-export'?await imageExportInput(doc,b,{scratch,signal}):imageClipboardInput(doc,b);
           const target=path.join(scratch,'output');
@@ -872,7 +886,7 @@ const server=http.createServer(async(req,res)=>{
         const client=new AbortController(),disconnect=()=>{if(!res.writableEnded)client.abort();};
         res.once('close',disconnect);
         const signal=AbortSignal.any([client.signal,meshMapShutdown.signal]);
-        const folder=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-model-glb-'));
+        const folder=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-model-glb-'));
         try{
           const target=await meshMapQueue.submit(()=>writeModelGlb(doc,b,folder,signal),signal);
           if(res.destroyed)return;
@@ -987,7 +1001,11 @@ async function shutdown(code=0){
   catch(error){console.error('退出前写入工程恢复草稿失败',error);code=1;}
   try{await stop();}
   catch(error){console.error('无法清理工作台后台任务',error);code=1;}
-  finally{stopProjectStorage();await releaseProfile();process.exit(code);}
+  finally{
+    await maintenance.stop();
+    await closeScratch().catch(e=>console.warn('临时文件将在下次启动时重试清理',e.code));
+    stopProjectStorage();await releaseProfile();process.exit(code);
+  }
 }
 for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>void shutdown());
 if(process.send){

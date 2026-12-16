@@ -54,6 +54,14 @@ try{
   const limits=(...args)=>JSON.parse(execFileSync(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
     ['limits','--json','--data-dir',data,...args],{encoding:'utf8',stdio:'pipe'}));
   await tab('preview');
+  const storage=dialog.locator('.storage-panel');
+  await storage.locator('summary').click();
+  await storage.getByText('工程素材',{exact:true}).waitFor();
+  assert.equal(await storage.locator('dd').count(),8);
+  assert.equal((await request('/api/storage')).blocked,false);
+  assert.equal((await fetch(base+'/api/storage',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:'{"action":"schedule"}'})).status,403);
+  await snap('storage');
+  await storage.locator('summary').click();
   await dialog.locator('.capacity-panel summary').click();
   await field('limitTriangles').fill('19000000');
   await field('limitMaterialLayers').fill('1800');

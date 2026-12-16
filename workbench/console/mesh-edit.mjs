@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import {spawn} from 'node:child_process';
-import {DATA} from './store.mjs';
+import {scratchRoot} from './workbench-scratch.mjs';
 import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
 import {registerMeshEdit} from './model-registration.mjs';
@@ -101,7 +101,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
   if(weldStart!=null&&(request.operation?.type!=='weld'||!Number.isSafeInteger(weldStart)||weldStart<0||
     (request.index==null?weldStart!==doc.revision:weldStart>=doc.revision)))throw Error('焊接会话与当前操作不一致');
   const needsDir=!request.history&&(!request.preview||!!doc.modeling?.steps?.length);
-  const dir=needsDir?await fs.mkdtemp(path.join(DATA,'.mesh-edit-')):null;
+  const dir=needsDir?await fs.mkdtemp(path.join(scratchRoot(),'.mesh-edit-')):null;
   try{
     const signal=AbortSignal.timeout(WORKER_TIMEOUT);
     const {file}=await registeredViewportModel(doc,{signal});

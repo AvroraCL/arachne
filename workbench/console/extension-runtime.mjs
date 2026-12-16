@@ -1,7 +1,7 @@
 import {pluginContext,executeAction} from './extension-actions.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {scratchRoot} from './workbench-scratch.mjs';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
@@ -30,7 +30,7 @@ function inventory(doc,permissions){
 
 async function rpc(entry,pkg,method,params,signal,prepare,collect){
   ensure(entry.trusted&&pkg.manifest.permissions.includes('process'),'请在工作台单独信任本机程序');
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-extension-'));
+  const dir=await fs.mkdtemp(path.join(scratchRoot(),'arachne-extension-'));
   try{
     const id=randomUUID(),input=path.join(dir,id+'.json');
     for(const [file,data] of Object.entries(pkg.files))

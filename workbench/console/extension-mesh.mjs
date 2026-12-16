@@ -1,13 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {scratchRoot} from './workbench-scratch.mjs';
 import {writeModelGlb} from './paint.mjs';
 import {unpack,rows,worldMatrix} from './mesh-glb.mjs';
 
 export async function readPluginMesh(doc,{node,primitive},signal){
   if(![node,primitive].every(n=>Number.isSafeInteger(n)&&n>=0)||doc.source.format!=='glb'||doc.source.preservedSurface)
     throw Error('请选择原生 GLB 物体和网格编号');
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-mesh-'));
+  const dir=await fs.mkdtemp(path.join(scratchRoot(),'arachne-mesh-'));
   try{
     const file=await writeModelGlb(doc,{revision:doc.revision},dir,signal);
     const glb=unpack(await fs.readFile(file,{signal})),g=glb.doc;

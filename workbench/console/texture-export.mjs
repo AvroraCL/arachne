@@ -2,7 +2,7 @@ import {paintChannels} from './public/paint-channels.mjs';
 import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import fs from 'node:fs';
-import os from 'node:os';
+import {scratchRoot} from './workbench-scratch.mjs';
 import path from 'node:path';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {livePaintInput,textureSetDocument,tileBasePreview} from './paint.mjs';
@@ -32,7 +32,7 @@ export async function exportChannel(doc,body,res,current){
     signal.throwIfAborted();
     const json=JSON.stringify({...input,source,surfaceSources,modeling:doc.modeling,
       registration:doc.source,channel:body.channel});
-    dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-tex-'));
+    dir=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-tex-'));
     const file=path.join(dir,'channel.png');
     child=spawn(paintToolsExecutable(),['texture-export'],{stdio:['pipe','pipe','pipe'],windowsHide:true,signal});
     let error='';

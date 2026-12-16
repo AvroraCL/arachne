@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import fs from 'node:fs/promises';
-import os from 'node:os';
+import {scratchRoot} from './workbench-scratch.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
@@ -157,7 +157,7 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
     const [result,png,linear]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload])]);
     signal?.throwIfAborted();
     timeout.stop();
-    const scratch=pngFile?null:await fs.mkdtemp(path.join(os.tmpdir(),'arachne-render-png-'));
+    const scratch=pngFile?null:await fs.mkdtemp(path.join(scratchRoot(),'arachne-render-png-'));
     try{
       const output=pngFile??path.join(scratch,'render.png');
       const source=await linear?.path();

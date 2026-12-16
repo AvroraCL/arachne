@@ -176,3 +176,18 @@
 #settings-form .capacity-panel input.above-recommended{color:#ffc887}
 #settings-form .capacity-warning:not([hidden]){display:flex;align-items:center;gap:10px;color:#ffcf97;line-height:1.5;background:#503b26;padding:9px 11px;border-radius:4px;margin:8px 0}
 #settings-form .capacity-warning[hidden]{display:none}
+
+#settings-form .storage-panel{background:#0002;border-radius:5px;margin:6px 0 12px;padding:6px 10px}
+#settings-form .storage-panel summary{cursor:pointer;line-height:22px}
+#settings-form .storage-panel summary span:last-child{float:right;color:var(--ui-secondary,#aaa)}
+#settings-form .storage-panel dl{display:grid;grid-template-columns:1fr auto 1fr auto;gap:4px 10px;margin:8px 0;font-size:var(--paint-font-caption,12px)}
+#settings-form .storage-panel dt:nth-of-type(even){margin-left:15px}
+#settings-form .storage-panel dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#settings-form .storage-panel :is(dt,dd):last-of-type{color:var(--ui-accent,#88baff)}
+@media(max-width:680px){
+  #settings-form .storage-panel dl{grid-template-columns:1fr auto}
+  #settings-form .storage-panel dt:nth-of-type(even){margin-left:0}
+}
+#settings-form .storage-panel .studio-row{flex-wrap:wrap;gap:6px}
+#settings-form .storage-panel button{min-height:26px;padding:3px 9px}
+#settings-form .storage-panel [role=status]:empty{display:none}
