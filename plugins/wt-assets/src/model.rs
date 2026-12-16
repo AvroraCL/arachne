@@ -12,6 +12,7 @@ use wt_unpack::{
     texlib::{Rgba, TextureLibrary},
     vehicle::{Alpha, Library, Vehicle},
 };
+mod appearance;
 
 // load_geometry keeps the upstream positions, primary UVs and material indices.
 // Read t0 directly: the standard upstream colour export bakes camouflage and AO.
@@ -207,7 +208,11 @@ fn layout_id(vehicle: &Vehicle) -> String {
     format!("{:016x}", hash.finish())
 }
 
-fn select_groups(vehicle: &mut Vehicle, layout: &str, selection: &Value) -> Result<()> {
+fn select_groups(
+    vehicle: &mut Vehicle,
+    layout: &str,
+    selection: &Value,
+) -> Result<HashMap<usize, String>> {
     ensure!(selection["layout"] == layout, "部件索引已变更，请重新预览");
     let groups = selection["groups"].as_array().context("请选择外观部件")?;
     ensure!(
@@ -216,8 +221,11 @@ fn select_groups(vehicle: &mut Vehicle, layout: &str, selection: &Value) -> Resu
     );
     let available: HashSet<_> = vehicle.meshes.iter().map(|m| m.node).collect();
     let mut keep = HashSet::new();
+    let mut aliases = HashMap::new();
     for value in groups {
         let id = value
+            .get("id")
+            .unwrap_or(value)
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
             .context("部件编号无效")?;
@@ -225,12 +233,22 @@ fn select_groups(vehicle: &mut Vehicle, layout: &str, selection: &Value) -> Resu
             available.contains(&id) && keep.insert(id),
             "部件重复或在该精度下不可用，请重新预览"
         );
+        if value.is_object() {
+            let alias = value["alias"].as_str().context("缺少自定义名称")?.trim();
+            ensure!(appearance::valid_alias(alias), "无效的外观名称");
+            aliases.insert(id, alias.to_owned());
+        }
     }
     vehicle.meshes.retain(|m| keep.contains(&m.node));
-    Ok(())
+    Ok(aliases)
 }
 
-fn grouped_scene(vehicle: &Vehicle, parts: Vec<Value>, layout: &str) -> Value {
+fn grouped_scene(
+    vehicle: &Vehicle,
+    parts: Vec<Value>,
+    layout: &str,
+    labels: &HashMap<usize, appearance::Label>,
+) -> Value {
     let mut indices = HashMap::new();
     let mut meshes = Vec::<Value>::new();
     let mut nodes = Vec::new();
@@ -240,8 +258,10 @@ fn grouped_scene(vehicle: &Vehicle, parts: Vec<Value>, layout: &str) -> Value {
         let id = mesh.node;
         let index = *indices.entry(id).or_insert_with(|| {
             let index = nodes.len();
-            let name = format!("Part_{:03}", id + 1);
-            nodes.push(json!({"name":name,"mesh":index,"extras":{"arachnePart":id}}));
+            let label = labels.get(&id);
+            let title = label.map_or("Part", |label| &label.title);
+            let name = format!("{}_{:03}", title, id + 1);
+            nodes.push(json!({"name":name,"mesh":index,"extras":{"arachnePart":id,"arachneAppearance":label}}));
             meshes.push(json!({"name":name,"primitives":[]}));
             index
         });
@@ -277,9 +297,10 @@ pub fn convert(
                 .any(|s| shader.ends_with(s))
     });
     let layout = layout_id(&vehicle);
-    if let Some(selection) = selection {
-        select_groups(&mut vehicle, &layout, selection)?;
-    }
+    let aliases = selection
+        .map(|s| select_groups(&mut vehicle, &layout, s))
+        .transpose()?
+        .unwrap_or_default();
     let mut glb = Glb::default();
     let mut materials = Vec::new();
     let mut textures = HashMap::new();
@@ -289,6 +310,7 @@ pub fn convert(
     let desc = description(root, name)?;
     let keys = slots(&desc);
     ensure!(keys.len() == vehicle.materials.len(), "材质槽无法匹配");
+    let mut labels = appearance::labels(&vehicle, &keys, &aliases);
     let mut counts = vec![0usize; keys.len()];
     for m in &vehicle.meshes {
         counts[m.material] += m.indices.len();
@@ -346,6 +368,7 @@ pub fn convert(
                         continue;
                     };
                     let ids = if channel == 0 {
+                        appearance::sample(&mut labels, &vehicle, &keys, &order, key, &img);
                         (glb.image(key, &img)?, 0)
                     } else {
                         let mut mr = Vec::with_capacity(img.rgba.len());
@@ -383,7 +406,7 @@ pub fn convert(
         "本地没有可读的底色贴图，请检查资源完整性，或选择仅模型"
     );
     let stats = json!({"name":name,"parts":parts.len(),"materials":order.len(),"colors":colors,"normals":normals,"missing":missing});
-    let mut scene = grouped_scene(&vehicle, parts, &layout);
+    let mut scene = grouped_scene(&vehicle, parts, &layout, &labels);
     scene["materials"] = Value::Array(materials);
     glb.finish(scene, path)?;
     Ok(stats)
@@ -407,7 +430,12 @@ mod tests {
                 .collect(),
         };
         let layout = layout_id(&v);
-        let scene = grouped_scene(&v, vec![json!(1), json!(2), json!(3)], &layout);
+        let scene = grouped_scene(
+            &v,
+            vec![json!(1), json!(2), json!(3)],
+            &layout,
+            &HashMap::new(),
+        );
         assert_eq!(scene["scenes"][0]["nodes"], json!([0, 1]));
         assert_eq!(scene["meshes"][0]["primitives"], json!([1, 3]));
         assert_eq!(scene["nodes"][1]["extras"]["arachnePart"], 9);
@@ -424,7 +452,13 @@ mod tests {
         }
         assert!(select_groups(&mut v, &layout, &json!({"layout":"old","groups":[3]})).is_err());
         assert_eq!(v.meshes.len(), 3);
-        select_groups(&mut v, &layout, &json!({"layout":layout,"groups":[3]})).unwrap();
+        let aliases = select_groups(
+            &mut v,
+            &layout,
+            &json!({"layout":layout,"groups":[{"id":3,"alias":"花瓣"}]}),
+        )
+        .unwrap();
+        assert_eq!(aliases[&3], "花瓣");
         assert_eq!(v.meshes.len(), 2);
         assert!(v.meshes.iter().all(|m| m.node == 3));
         assert_eq!(layout_id(&v), layout);

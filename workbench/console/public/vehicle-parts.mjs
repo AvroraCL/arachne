@@ -1,3 +1,33 @@
+const finishes={Decal:'贴花',Glass:'玻璃',Chrome:'镀铬',Rubber:'橡胶',Metal:'金属',Fabric:'织物',
+  Wood:'木纹',Emblem:'徽标',Lettering:'文字',Paint:'涂装',Camo:'迷彩',Stripe:'条纹',Marking:'标记',
+  Plastic:'塑料',Leather:'皮革',Texture:'贴图',Material:'材质'};
+const validAlias=s=>typeof s==='string'&&/^[\p{L}\p{N} _()（）·-]{1,40}$/u.test(s);
+const aliasKey=layout=>'arachne.wt-assets.labels.'+layout;
+function readAliases(layout){
+  try{
+    const stored=JSON.parse(localStorage.getItem(aliasKey(layout))||'[]');
+    return new Map(stored.filter(([id,name])=>Number.isSafeInteger(id)&&validAlias(name)));
+  }catch{return new Map();}
+}
+const normalize=s=>s.toLowerCase().replace(/[\s_.#-]+/g,'');
+// Name the sample, never infer the object's purpose from a color.
+function tint(hex,tr){
+  const [r,g,b]=hex.slice(1).match(/../g).map(v=>parseInt(v,16));
+  const hi=Math.max(r,g,b),lo=Math.min(r,g,b),range=hi-lo,light=(hi+lo)/2;
+  if(range<12){
+    const index=[25,60,100,155,195,232,256].findIndex(edge=>light<edge);
+    return tr(['黑色','炭灰','深灰','中灰','浅灰','银灰','白色'][index],
+      ['Black','Charcoal','Dark gray','Gray','Light gray','Silver','White'][index]);
+  }
+  const hue=(360+60*(hi===r?(g-b)/range:hi===g?2+(b-r)/range:4+(r-g)/range))%360;
+  const i=[15,45,75,150,195,255,290,345,360].findIndex(edge=>hue<edge);
+  const color=tr(['红','橙','黄','绿','青','蓝','紫','粉','红'][i],
+    ['Red','Orange','Yellow','Green','Cyan','Blue','Purple','Pink','Red'][i]);
+  if(range<48)return tr(color+'灰',color+' gray');
+  if(i===1&&light<115)return tr('棕色','Brown');
+  return tr(color+'色',color);
+}
+
 // Only the current model's drawable groups are indexed. No geometry or
 // texture references survive replacement of the preview scene.
 export function appearanceGroups(scene){
@@ -13,7 +43,7 @@ export function appearanceGroups(scene){
       o.userData.modelingLabel=node.name;
       faces+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;
     });
-    if(faces)groups.set(id,{name:node.name,faces});
+    if(faces)groups.set(id,{name:node.name,faces,art:node.userData.arachneAppearance});
   }
   return groups.size?{layout,groups}:null;
 }
@@ -28,7 +58,7 @@ export function vehicleParts(library,tr,onChange){
   const [toggle,tools,list,note]=root.children,[search,all,none]=tools.children;
   const count=toggle.lastElementChild;
   toggle.firstElementChild.textContent=tr('外观部件','Appearance parts');
-  search.placeholder=tr('搜索部件编号','Find part number');
+  search.placeholder=tr('搜索名称、编号或 UV','Name, number or UV');
   search.setAttribute('aria-label',search.placeholder);
   all.textContent=tr('全选','All');none.textContent=tr('全不选','None');
   const expand=open=>{
@@ -38,7 +68,7 @@ export function vehicleParts(library,tr,onChange){
   toggle.onclick=()=>expand(!root.classList.contains('expanded'));
   // null follows all groups at any LOD. An explicit set remembers unavailable
   // IDs, so returning to a more detailed mesh restores the user's selection.
-  let item,layout,groups,chosen=null,previous,focus;
+  let item,layout,groups,chosen=null,previous,focus,aliases;
   const rows=new Map();
   function begin(next){
     if(item!==next){
@@ -47,15 +77,74 @@ export function vehicleParts(library,tr,onChange){
     groups=null;rows.clear();list.replaceChildren();root.hidden=true;
   }
   function filter(){
-    const query=search.value.trim().toLowerCase();
+    const query=normalize(search.value);
     let matches=0;
     for(const row of rows.values()){
-      row.hidden=!row.querySelector('span').textContent.toLowerCase().includes(query);
+      row.hidden=!row.dataset.search.includes(query);
       if(!row.hidden)matches++;
     }
     list.dataset.empty=matches?'':tr('没有匹配的部件','No matching parts');
   }
   search.oninput=filter;
+  function describe(id,row){
+    const {art,faces}=groups.get(id),num=String(id+1).padStart(3,'0');
+    const legacy=tr('部件 ','Part ')+num;
+    const meta=art&&Object.hasOwn(finishes,art.surface)?art:null;
+    const surface=meta?tr(finishes[meta.surface],meta.surface):'';
+    const slot=meta?'M'+String(meta.slot).padStart(2,'0'):'';
+    const cell=meta?.cell?'UV '+meta.cell:'';
+    const color=/^#[a-f0-9]{6}$/i.test(meta?.swatch)?meta.swatch:'';
+    const sample=color?tint(color,tr):'';
+    const kind=sample&&meta.surface==='Texture'?sample:surface;
+    const fallback=[kind,cell||slot].filter(Boolean).join(' · ');
+    const name=meta?(aliases.get(id)||meta.original||fallback):legacy;
+    const label=meta?name+' #'+num:name;
+    row.querySelector('span').textContent=name;
+    row.querySelector('b').textContent=meta?'#'+num:'';
+    const swatch=row.querySelector('i');
+    swatch.hidden=!color;swatch.style.backgroundColor=color;
+    row.title=[label,meta?.original&&name!==meta.original?meta.original:'',
+      [surface,slot,cell].filter(Boolean).join(' · '),color&&tr('贴图采样 ','Sample ')+sample+' '+color,
+      faces.toLocaleString()+tr(' 面',' tris')].filter(Boolean).join('\n');
+    row.dataset.search=[label,legacy,meta?.original,meta?.surface,meta?.title,surface,slot,cell,color,sample].filter(Boolean).map(normalize).join('|');
+    row.querySelector('label input').setAttribute('aria-label',label);
+    row.querySelector('.vehicle-only').setAttribute('aria-label',tr('仅选','Select only ')+label);
+    const edit=row.querySelector('.vehicle-rename');
+    edit.hidden=!meta;edit.title=tr('重命名','Rename')+' · F2';
+    edit.setAttribute('aria-label',tr('重命名 ','Rename ')+label);
+  }
+  function rename(id,row){
+    if(!groups.get(id)?.art||row.querySelector('.vehicle-alias'))return;
+    const input=document.createElement('input'),label=row.querySelector('label');
+    input.className='vehicle-alias';input.type='text';input.maxLength=40;
+    input.setAttribute('aria-label',tr('外观名称','Appearance name'));
+    input.placeholder=tr('留空恢复默认名称','Clear to reset');
+    input.value=aliases.get(id)||'';
+    label.hidden=true;row.prepend(input);input.focus();input.select();
+    let cancelled=false;
+    const validate=()=>{
+      const s=input.value.trim();
+      input.setCustomValidity(!s||validAlias(s)?'':tr('请使用文字、数字、空格、括号、短横线或下划线','Use letters, numbers, spaces, parentheses, hyphens or underscores'));
+    };
+    input.oninput=validate;
+    input.onkeydown=e=>{
+      e.stopPropagation();
+      if(e.isComposing)return;
+      if(e.key==='Escape'){e.preventDefault();cancelled=true;input.blur();}
+      if(e.key==='Enter'){e.preventDefault();if(input.reportValidity())input.blur();}
+    };
+    input.onblur=()=>{
+      const name=input.value.trim();
+      input.remove();label.hidden=false;
+      if(cancelled||rows.get(id)!==row||name&&!validAlias(name))return;
+      if(name)aliases.set(id,name);else aliases.delete(id);
+      try{
+        if(aliases.size)localStorage.setItem(aliasKey(layout),JSON.stringify([...aliases]));
+        else localStorage.removeItem(aliasKey(layout));
+      }catch{note.textContent=tr('名称仅本次有效','Names saved for this session only');}
+      describe(id,row);filter();
+    };
+  }
   function selected(){
     return groups?[...groups.keys()].filter(id=>!chosen||chosen.has(id)):[];
   }
@@ -63,14 +152,14 @@ export function vehicleParts(library,tr,onChange){
     const hidden=[],ids=selected();
     for(const [id,row] of rows){
       const checked=!chosen||chosen.has(id);
-      row.querySelector('input').checked=checked;
+      row.querySelector('label input').checked=checked;
       row.classList.toggle('current',focus===id);
       if(!checked)hidden.push(groups.get(id).name);
     }
     count.textContent=ids.length+' / '+groups.size;
     const absent=previous?[...previous].filter(id=>!groups.has(id)).length:0;
     note.textContent=absent?tr('当前精度缺少 '+absent+' 个部件',absent+' parts unavailable at this LOD'):
-      tr('点击模型定位部件 · 只导入勾选项','Click model to locate · Import checked only');
+      tr('点击模型定位 · F2 重命名 · 只导入勾选项','Click to locate · F2 rename · Import checked only');
     toggle.title=note.textContent;
     onChange(hidden);
   }
@@ -81,11 +170,15 @@ export function vehicleParts(library,tr,onChange){
     if(layout===index.layout&&groups&&groups.size===index.groups.size&&
         [...groups.keys()].every(id=>index.groups.has(id))){
       // The textured replacement must not steal focus or scroll the list.
+      groups=index.groups;
+      for(const [id,row] of rows)describe(id,row);
+      filter();
       sync();return;
     }
     if(layout!==index.layout){
       if(chosen)chosen=new Set();
       previous=focus=undefined;
+      aliases=readAliases(index.layout);
     }
     layout=index.layout;groups=index.groups;
     previous??=new Set();
@@ -94,13 +187,15 @@ export function vehicleParts(library,tr,onChange){
     for(const [id,group] of [...groups].sort(([a],[b])=>a-b)){
       previous.add(id);
       const row=document.createElement('div');
-      row.innerHTML='<label><input type="checkbox"><span></span></label><small></small><button type="button"></button>';
+      row.innerHTML='<label><input type="checkbox"><i></i><span></span><b></b></label>'+
+        '<button class="vehicle-rename" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14l1-4 8-8 3 3-8 8-4 1zM9 4l3 3"/></svg></button>'+
+        '<small></small><button class="vehicle-only" type="button"></button>';
       const box=row.querySelector('input'),only=row.lastElementChild;
-      const label=tr('部件 ','Part ')+String(id+1).padStart(3,'0');
-      row.querySelector('span').textContent=label;
+      describe(id,row);
+      row.querySelector('.vehicle-rename').onclick=()=>rename(id,row);
+      row.onkeydown=e=>{if(e.key==='F2'){e.preventDefault();rename(id,row);}};
       row.querySelector('small').textContent=group.faces.toLocaleString()+tr(' 面',' tris');
       only.textContent=tr('仅选','Only');
-      only.setAttribute('aria-label',tr('仅选','Select only ')+label);
       only.onclick=()=>{focus=id;chosen=new Set([id]);sync();};
       box.onchange=()=>{
         focus=id;chosen??=new Set(previous);
@@ -118,8 +213,14 @@ export function vehicleParts(library,tr,onChange){
     if(!row)return;
     focus=id;search.value='';expand(true);filter();sync();
     row.scrollIntoView({block:'nearest'});
+    row.querySelector('label input').focus({preventScroll:true});
   }
   return {root,begin,attach,locate,
     canImport:()=>chosen===null||selected().length>0,
-    selection:()=>chosen===null?null:{layout,groups:selected()}};
+    selection(){
+      if(!groups)return null;
+      const ids=selected(),named=id=>groups.get(id).art&&aliases.has(id);
+      if(chosen===null&&!ids.some(named))return null;
+      return {layout,groups:ids.map(id=>named(id)?{id,alias:aliases.get(id)}:id)};
+    }};
 }
