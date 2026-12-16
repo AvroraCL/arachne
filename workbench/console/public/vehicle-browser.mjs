@@ -123,10 +123,10 @@ export function openVehicles(digest,create,activate){
   const summary=find('header span');
   let indexState='';
   const feedback=textureFeedback(find('.vehicle-stage'));
-  const parts=vehicleParts(find('.vehicle-library'),tr,(hidden,focused)=>{
-    preview.updateParts(hidden,focused);
+  const parts=vehicleParts(find('.vehicle-library'),tr,hidden=>{
+    preview.exclude(hidden);
     submit.disabled=loading||!parts.canImport();
-  });
+  },object=>preview.highlight(object));
   let shown=null;
   const controls=[root,scan,search,kind,country,lod,size];
   function lock(busy){

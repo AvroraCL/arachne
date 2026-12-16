@@ -51,7 +51,7 @@ export function appearanceGroups(scene){
   return groups.size?{layout,groups}:null;
 }
 
-export function vehicleParts(library,tr,onChange){
+export function vehicleParts(library,tr,onChange,onFocus){
   const root=document.createElement('section');
   root.className='vehicle-parts';root.hidden=true;
   root.innerHTML='<button type="button" aria-expanded="false" class="vehicle-part-toggle"><span></span><small></small></button>'+
@@ -118,7 +118,8 @@ export function vehicleParts(library,tr,onChange){
       [surface,slot,cell].filter(Boolean).join(' · '),color&&tr('贴图采样 ','Sample ')+sample+' '+color,
       faces.toLocaleString()+tr(' 面',' tris')].filter(Boolean).join('\n');
     row.dataset.search=[label,legacy,entry?.zh,entry?.en,meta?.original,meta?.surface,meta?.title,surface,slot,cell,color,sample].filter(Boolean).map(normalize).join('|');
-    row.querySelector('label input').setAttribute('aria-label',label);
+    row.querySelector('input[type=checkbox]').setAttribute('aria-label',tr('导入 ','Include ')+label);
+    row.querySelector('.vehicle-part-select').setAttribute('aria-label',label);
     row.querySelector('.vehicle-only').setAttribute('aria-label',tr('仅选','Select only ')+label);
     const edit=row.querySelector('.vehicle-rename');
     edit.hidden=!meta;edit.title=tr('重命名','Rename')+' · F2';
@@ -126,14 +127,14 @@ export function vehicleParts(library,tr,onChange){
   }
   function rename(id,row){
     if(!groups.get(id)?.art||row.querySelector('.vehicle-alias'))return;
-    const input=document.createElement('input'),label=row.querySelector('label');
+    const input=document.createElement('input');
     input.className='vehicle-alias';input.type='text';input.maxLength=40;
     input.setAttribute('aria-label',tr('外观名称','Appearance name'));
     input.placeholder=tr('留空恢复默认名称','Clear to reset');
     const saved=aliases.get(id);
     input.value=typeof saved==='string'?saved:artwork.get(saved?.artwork)?.title??'';
     const initial=input.value;
-    label.hidden=true;row.prepend(input);input.focus();input.select();
+    row.prepend(input);input.focus();input.select();
     let cancelled=false,confirmed=false,chosenKey;
     suggestArtwork(input,artwork,tr,key=>{chosenKey=key;input.blur();});
     const validate=()=>{
@@ -149,7 +150,7 @@ export function vehicleParts(library,tr,onChange){
     };
     input.onblur=()=>{
       const name=input.value.trim();
-      input.remove();label.hidden=false;
+      input.remove();
       if(cancelled||rows.get(id)!==row)return;
       // A search fragment is not a rename when the user clicks away.
       if(artwork.size&&!chosenKey&&!confirmed)return;
@@ -167,13 +168,24 @@ export function vehicleParts(library,tr,onChange){
   function selected(){
     return groups?[...groups.keys()].filter(id=>!chosen||chosen.has(id)):[];
   }
-  function sync(){
-    if(chosen&&!chosen.has(focus))focus=undefined;
+  // Focus is independent of the import set. Only visible groups get an outline.
+  function mark(id,current){
+    const row=rows.get(id);
+    if(!row)return;
+    row.classList.toggle('current',current);
+    row.querySelector('.vehicle-part-select').setAttribute('aria-pressed',String(current));
+  }
+  function focusPart(id){
+    if(focus!==id)mark(focus,false);
+    focus=id;
+    mark(id,true);
+    onFocus(!chosen||chosen.has(id)?groups.get(id)?.object:undefined);
+  }
+  function sync(nextFocus=focus){
     const hidden=[],ids=selected();
     for(const [id,row] of rows){
       const checked=!chosen||chosen.has(id);
-      row.querySelector('label input').checked=checked;
-      row.classList.toggle('current',focus===id);
+      row.querySelector('input[type=checkbox]').checked=checked;
       if(!checked)hidden.push(groups.get(id).name);
     }
     count.textContent=ids.length+' / '+groups.size;
@@ -182,7 +194,8 @@ export function vehicleParts(library,tr,onChange){
       artwork.size?tr('点击模型定位 · F2 搜索游戏名称或重命名','Click to locate · F2 search artwork or rename'):
       tr('点击模型定位 · F2 重命名 · 只导入勾选项','Click to locate · F2 rename · Import checked only');
     toggle.title=note.textContent;
-    onChange(hidden,groups.get(focus)?.object);
+    onChange(hidden);
+    focusPart(nextFocus);
   }
   all.onclick=()=>{chosen=null;sync();};
   none.onclick=()=>{chosen=new Set();sync();};
@@ -209,19 +222,25 @@ export function vehicleParts(library,tr,onChange){
     for(const [id,group] of [...groups].sort(([a],[b])=>a-b)){
       previous.add(id);
       const row=document.createElement('div');
-      row.innerHTML='<label><input type="checkbox"><i></i><span></span><b></b></label>'+
+      row.innerHTML='<input type="checkbox"><button type="button" class="vehicle-part-select" aria-pressed="false"><i></i><span></span><b></b></button>'+
         '<button class="vehicle-rename" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14l1-4 8-8 3 3-8 8-4 1zM9 4l3 3"/></svg></button>'+
         '<small></small><button class="vehicle-only" type="button"></button>';
       const box=row.querySelector('input'),only=row.lastElementChild;
       describe(id,row);
+      const select=row.querySelector('.vehicle-part-select');
+      row.onclick=event=>{
+        if(event.target.closest('input,.vehicle-rename,.vehicle-only'))return;
+        select.focus({preventScroll:true});
+        focusPart(id);
+      };
       row.querySelector('.vehicle-rename').onclick=()=>rename(id,row);
       row.onkeydown=e=>{if(e.key==='F2'){e.preventDefault();rename(id,row);}};
       row.querySelector('small').textContent=group.faces.toLocaleString()+tr(' 面',' tris');
       only.textContent=tr('仅选','Only');
-      only.onclick=()=>{focus=id;chosen=new Set([id]);sync();};
+      only.onclick=()=>{chosen=new Set([id]);sync(id);};
       box.onchange=()=>{
         chosen??=new Set(previous);
-        if(box.checked){focus=id;chosen.add(id);}else chosen.delete(id);
+        if(box.checked)chosen.add(id);else chosen.delete(id);
         sync();
       };
       rows.set(id,row);fragment.append(row);
@@ -233,12 +252,13 @@ export function vehicleParts(library,tr,onChange){
     while(object&&object.userData.arachnePart===undefined)object=object.parent;
     const id=object?.userData.arachnePart,row=rows.get(id);
     if(!row){
-      if(focus!==undefined){focus=undefined;sync();}
+      if(focus!==undefined)focusPart(undefined);
       return;
     }
-    focus=id;search.value='';expand(true);filter();sync();
+    if(search.value){search.value='';filter();}
+    expand(true);focusPart(id);
     row.scrollIntoView({block:'nearest'});
-    row.querySelector('label input').focus({preventScroll:true});
+    row.querySelector('.vehicle-part-select').focus({preventScroll:true});
   }
   return {root,begin,attach,locate,
     setArtwork:entries=>{catalog=artworkCatalog(entries,tr);},

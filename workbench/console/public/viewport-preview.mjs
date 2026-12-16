@@ -39,10 +39,8 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh,onPick){
       display.setTextured(textured);
       viewport.setActive(true);syncProjection();display.bar.inert=false;
     },
-    updateParts(hidden,selected){
-      viewport.setExcludedObjects(hidden);
-      viewport.selectPreviewObject(selected);
-    },
+    exclude(hidden){viewport.setExcludedObjects(hidden);},
+    highlight(object){viewport.selectPreviewObject(object);},
     clear(){
       display.bar.inert=true;viewport.setActive(false);viewport.showPreviewModel(null);
     },
