@@ -22,25 +22,30 @@ function toggle(label,graphic,click){
   return button;
 }
 function pressed(button,value){button.setAttribute('aria-pressed',String(value));}
-// Geometry-only previews have no document lighting, paint or render jobs.
+// Keep the user's shading choice while a geometry preview gains its textures.
 export function previewDisplayControls(viewport,tr){
   const bar=el('div','viewport-display-controls');
   bar.setAttribute('role','group');bar.setAttribute('aria-label',tr('视口显示','Viewport display'));
-  let mode='solid',overlays=true;
+  let preferred='material',mode='solid',overlays=true,textured=false;
   const xray={solid:false,wire:true};
   const grid=toggle(tr('显示叠加层','Show overlays'),icons.overlays,()=>{
     overlays=!overlays;viewport.setOverlays(overlays);pressed(grid,overlays);
   });
   const through=toggle(tr('透视显示','X-Ray'),icons.xray,()=>{xray[mode]=!xray[mode];sync();});
-  const wire=toggle(tr(modes.wire,'Wireframe'),icons.wire,()=>{mode='wire';sync();});
-  const solid=toggle(tr(modes.solid,'Solid'),icons.solid,()=>{mode='solid';sync();});
+  const wire=toggle(tr(modes.wire,'Wireframe'),icons.wire,()=>{preferred='wire';sync();});
+  const solid=toggle(tr(modes.solid,'Solid'),icons.solid,()=>{preferred='solid';sync();});
+  const material=toggle(tr(modes.material,'Material preview'),icons.material,()=>{preferred='material';sync();});
   function sync(){
-    viewport.setDisplay(mode,xray[mode],false);
-    pressed(through,xray[mode]);pressed(wire,mode==='wire');pressed(solid,mode==='solid');
+    mode=preferred==='material'&&!textured?'solid':preferred;
+    material.disabled=!textured;
+    through.disabled=mode==='material';
+    viewport.setDisplay(mode,!!xray[mode],false);
+    pressed(through,!!xray[mode]);pressed(wire,mode==='wire');pressed(solid,mode==='solid');
+    pressed(material,mode==='material');
   }
   pressed(grid,overlays);sync();
-  bar.append(toggle(tr('适应视图','Frame all'),workspaceIcons.fit,()=>viewport.fit()),grid,through,wire,solid);
-  return bar;
+  bar.append(toggle(tr('适应视图','Frame all'),workspaceIcons.fit,()=>viewport.fit()),grid,through,wire,solid,material);
+  return {bar,setTextured(value){textured=value;sync();}};
 }
 function menu(group,label){
   const details=el('details','viewport-display-menu'),summary=el('summary','viewport-display-arrow');

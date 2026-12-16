@@ -688,7 +688,10 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     for (const mark of markedMaps.values()) textures.add(mark.map);
     clearSourcePreview();
     markedMaps.clear();
-    for (const image of textures) image.dispose();
+    for (const image of textures){
+      image.dispose();
+      if(previewOnly)image.image?.close?.();
+    }
     model = null;
     worldBounds?.dispose();
     worldBounds=boundsRoot=null;
@@ -929,9 +932,10 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
   }
   // Takes ownership of a decoded scene in a standalone, document-free viewport.
-  function showPreviewModel(root){
+  function showPreviewModel(root,{preserveView=false}={}){
     if(!previewOnly||disposed||doc||manifest)throw Error('Preview requires an independent viewport');
-    axisMotion=null;
+    const keepCamera=preserveView&&model&&root;
+    if(!keepCamera)axisMotion=null;
     disposeModel();
     host.dataset.state='empty';
     delete host.dataset.meshes;
@@ -945,7 +949,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     });
     scene.add(model);
     prepareModelScene();
-    frameAll();
+    if(!keepCamera)frameAll();
     host.dataset.meshes=String(meshes);
     host.dataset.state='ready';
     request();

@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures} from '../public/viewport-materials.mjs';
 import {createHash} from 'node:crypto';
+import {createViewportModelLoader} from '../public/viewport-model-loader.mjs';
+
+test('model previews accept embedded image views but never resolve URI resources from the model',async()=>{
+  const loader=createViewportModelLoader({embeddedOnly:true});
+  const parse=data=>loader.parseAsync(JSON.stringify({asset:{version:'2.0'},scenes:[{}],...data}),'');
+  const embedded={bufferView:0,mimeType:'image/png'};
+  await parse({images:[embedded]});
+  for(const uri of ['https://example.invalid/a.png','local.png','blob:untrusted','data:,invalid']){
+    await assert.rejects(parse({images:[{...embedded,uri}]}),/External preview data blocked/);
+    await assert.rejects(parse({buffers:[{uri,byteLength:1}]}),/External preview data blocked/);
+  }
+  assert.equal(loader.manager.resolveURL('blob:temporary'),'blob:temporary');
+  assert.throws(()=>loader.manager.resolveURL('local.png'),/External preview data blocked/);
+});
 
 test('a projected mark only needs a new map when its pigment or underlying color changes', () => {
   const cap = {mark:{coverage:'mask-a'},color:'#202020'};

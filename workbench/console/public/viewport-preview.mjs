@@ -11,7 +11,7 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh){
   stage.append(host,axisRoot);
   const viewport=createViewport({host,axisRoot,localUI:true,animateAxes:true,previewOnly:true});
   const display=previewDisplayControls(viewport,tr);
-  settings.prepend(display);
+  settings.prepend(display.bar);
   const ready=()=>host.dataset.state==='ready';
   const projection=()=>navigateView(viewport,'projection');
   let initial;
@@ -33,15 +33,16 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh){
     event.preventDefault();event.stopPropagation();
   });
   return {
-    show(scene){
-      viewport.showPreviewModel(scene);
-      viewport.setActive(true);syncProjection();display.inert=false;
+    show(scene,{textured=false,preserveView=false}={}){
+      viewport.showPreviewModel(scene,{preserveView});
+      display.setTextured(textured);
+      viewport.setActive(true);syncProjection();display.bar.inert=false;
     },
     clear(){
-      display.inert=true;viewport.setActive(false);viewport.showPreviewModel(null);
+      display.bar.inert=true;viewport.setActive(false);viewport.showPreviewModel(null);
     },
     dispose(){
-      viewport.dispose();display.remove();nav.remove();axisRoot.remove();host.remove();
+      viewport.dispose();display.bar.remove();nav.remove();axisRoot.remove();host.remove();
     }
   };
 }

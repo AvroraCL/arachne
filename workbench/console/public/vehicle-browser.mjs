@@ -1,5 +1,4 @@
-import {LoadingManager} from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {createPreviewViewport} from './viewport-preview.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {studio} from './studio-runtime.mjs';
@@ -10,6 +9,19 @@ const regions={usa:'美国',us:'美国',uk:'英国',germ:'德国',ussr:'苏联',
 const region=code=>code?tr(regions[code]??code.toUpperCase(),code.toUpperCase()):tr('未标注','Unmarked');
 const types={aircrafts:tr('航空','Aircraft'),tanks:tr('地面','Ground'),ships:tr('海上','Naval')};
 const key='arachne.wt-assets.root';
+// Bound GPU memory while browsing. The import request uses the full selected limit.
+const previewSize=1024;
+function releaseUnusedScene(scene){
+  scene.traverse(object=>{
+    object.geometry?.dispose();
+    for(const material of [object.material??[]].flat()){
+      for(const map of Object.values(material))if(map?.isTexture){
+        map.dispose();map.image?.close?.();
+      }
+      material.dispose();
+    }
+  });
+}
 async function request(packageDigest,command,args,signal,rebuild=false){
   const response=await fetch('/api/extensions',{method:'POST',signal,
     headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
@@ -54,14 +66,15 @@ export function openVehicles(digest,create,activate){
   choices(kind,tr('类型','Type'),[['',tr('所有类型','All types')],...Object.entries(types)]);
   choices(country,tr('资源包地区','Pack region'),[['',tr('所有地区','All regions')]]);
   choices(lod,tr('模型精度','Detail'),[0,1,2].map(i=>[i,'LOD '+i]));
-  choices(size,tr('贴图上限','Textures'),[[2048,'2K'],[4096,'4K'],[1024,'1K'],[0,tr('仅模型','Geometry only')]]);
+  choices(size,tr('导入贴图上限','Import textures'),[[2048,'2K'],[4096,'4K'],[1024,'1K'],[0,tr('仅模型','Geometry only')]]);
   document.body.append(dialog);
   for(const select of [kind,country,lod,size])enhanceSelectMenu(select);
   dialog.showModal();
   let all=[],rows=[],selected,loadedRoot='',preview,timer,task,loading=false,committing=false,scanning=false;
   const summary=find('header span');
   let indexState='';
-  const loader=new GLTFLoader(new LoadingManager().setURLModifier(()=>{throw Error(tr('预览不允许外部资源','External preview data blocked'));}));
+  const loader=createViewportModelLoader({embeddedOnly:true});
+  let shown=null;
   const controls=[root,scan,search,kind,country,lod,size];
   function lock(busy){
     loading=busy;
@@ -73,20 +86,46 @@ export function openVehicles(digest,create,activate){
   }
   function fail(e,signal){if(!signal.aborted)text(status,e.message);}
   function args(item,resolution){return {root:loadedRoot,pack:item.pack,name:item.name,lod:Number(lod.value),size:resolution};}
+  async function showModel(item,resolution,signal){
+    const r=await request(digest,'model',args(item,resolution),signal);
+    const bytes=await r.arrayBuffer();signal.throwIfAborted();
+    const {scene}=await loader.parseAsync(bytes,'');
+    let mapped=false;
+    if(resolution)scene.traverse(o=>{
+      if(o.isMesh&&[o.material].flat().some(m=>m?.map))mapped=true;
+    });
+    if(signal.aborted||resolution&&!mapped){
+      releaseUnusedScene(scene);
+      signal.throwIfAborted();
+      throw Error(tr('未能解码底色贴图','Could not decode color textures'));
+    }
+    preview??=createPreviewViewport(find('.vehicle-stage'),find('.vehicle-settings'),tr);
+    preview.show(scene,{textured:mapped,preserveView:shown===item});
+    shown=item;
+    text(stage,'');
+    return Number(r.headers.get('X-Arachne-Missing'));
+  }
+  const hint=tr('中键旋转 · Shift + 中键平移 · 滚轮缩放','MMB orbit · Shift + MMB pan · Scroll to zoom');
   async function previewItem(item,signal){
+    const label=item.name+'  ·  ';
     try{
-      const r=await request(digest,'model',args(item,0),signal);
-      const bytes=await r.arrayBuffer();signal.throwIfAborted();
-      const {scene}=await loader.parseAsync(bytes,'');
-      if(signal.aborted){scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});return;}
-      preview??=createPreviewViewport(find('.vehicle-stage'),find('.vehicle-settings'),tr);
-      preview.show(scene);text(stage,'');
-      text(status,item.name+'  ·  '+tr('中键旋转 · Shift + 中键平移 · 滚轮缩放','MMB orbit · Shift + MMB pan · Scroll to zoom'));
-    }catch(e){if(!signal.aborted)text(stage,tr('无法预览','Preview unavailable'));fail(e,signal);}
+      if(shown!==item||!Number(size.value))await showModel(item,0,signal);
+      signal.throwIfAborted();
+      if(!Number(size.value)){text(status,label+hint);return;}
+      text(status,label+tr('正在加载贴图…','Loading textures…')+'  ·  '+hint);
+      const missing=await showModel(item,previewSize,signal);
+      signal.throwIfAborted();
+      const info=missing?tr('缺少 '+missing+' 张贴图',missing+' textures missing'):tr('预览上限 1K','1K preview limit');
+      text(status,label+info+'  ·  '+hint);
+    }catch(e){
+      if(signal.aborted)return;
+      if(shown===item)text(status,label+tr('保留模型预览 · ','Keeping model preview · ')+e.message);
+      else{text(stage,tr('无法预览','Preview unavailable'));fail(e,signal);}
+    }
   }
   function pick(index){
     const signal=start();selected=rows[index];submit.disabled=!selected;
-    preview?.clear();
+    preview?.clear();shown=null;
     list.querySelector('[aria-selected=true]')?.setAttribute('aria-selected','false');
     const row=list.children[index];
     if(row){
@@ -120,7 +159,7 @@ export function openVehicles(digest,create,activate){
   async function refresh(rebuild=false){
     const previous=selected,previousCountry=country.value;
     const signal=start();
-    scanning=true;scan.disabled=submit.disabled=true;selected=null;all=[];rows=[];list.replaceChildren();preview?.clear();
+    scanning=true;scan.disabled=submit.disabled=true;selected=shown=null;all=[];rows=[];list.replaceChildren();preview?.clear();
     text(summary,'');summary.title='';indexState='';
     text(status,'');text(stage,rebuild?tr('正在重建索引…','Rebuilding index…'):tr('正在检查本地资源…','Checking local assets…'));
     try{
@@ -175,6 +214,12 @@ export function openVehicles(digest,create,activate){
   };
   kind.onchange=country.onchange=search.oninput=()=>filter();
   lod.onchange=()=>{if(selected)pick(rows.indexOf(selected));};
+  let geometryOnly=false;
+  size.onchange=()=>{
+    if(geometryOnly===(size.value==='0'))return;
+    geometryOnly=size.value==='0';
+    if(selected)void previewItem(selected,start());
+  };
   root.oninput=()=>{start();scanning=false;scan.disabled=false;indexState='';summary.title='';all=[];filter();text(stage,tr('按回车挂载目录','Press Enter to mount'));};
   root.onkeydown=e=>{if(e.key==='Enter')void refresh();};
   scan.onclick=event=>refresh(event.shiftKey);submit.onclick=proceed;

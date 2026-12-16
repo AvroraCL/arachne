@@ -35,7 +35,8 @@
 .vehicle-settings .viewport-display-controls{margin-right:auto;gap:3px}
 .vehicle-settings .viewport-display-button{display:grid;place-items:center;width:26px;height:26px;min-height:0;padding:0;border:0;border-radius:4px;background:transparent}
 .vehicle-settings .viewport-display-button[aria-pressed=true]{background:#545454;color:#fff}
-.vehicle-settings .viewport-display-button:hover{background:#ffffff22}
+.vehicle-settings .viewport-display-button:hover:enabled{background:#ffffff22}
+.vehicle-settings .viewport-display-button:disabled{opacity:.36;cursor:default}
 .vehicle-settings{justify-content:flex-end;flex-wrap:wrap}
 .vehicle-settings label>span:first-child{color:var(--ui-secondary);white-space:nowrap}
 .vehicle-filter>*{flex:1;min-width:0}
