@@ -1,10 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {alignedCamera,projectionCamera,movedCamera,navigationCommand,configureNavigation,attachOrbitInput,setNavigationPreferences} from '../public/viewport-navigation.mjs';
+import {alignedCamera,projectionCamera,movedCamera,navigateView,navigationCommand,configureNavigation,attachOrbitInput,setNavigationPreferences} from '../public/viewport-navigation.mjs';
 import {normalizePreferences,preferenceDefaults} from '../public/paint-preferences.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {parseSidebarValue} from '../public/uv-selection-geometry.mjs';
+
+test('preview navigation frames geometry without any project or selection operations',()=>{
+  const calls=[];
+  const preview={
+    fit:()=>calls.push('fit'),direction:view=>calls.push(view),
+    getState:()=>({orthographic:false}),projection:value=>calls.push(value),
+    navigate:(...args)=>calls.push(args)
+  };
+  for(const key of ['focus','top','projection','zoomIn','opposite'])assert.equal(navigateView(preview,key),true);
+  for(const key of ['hide','local','maximize',null])assert.equal(navigateView(preview,key),false);
+  assert.deepEqual(calls,['fit','top',true,['zoom',.82],['opposite']]);
+});
+
+test('workspace navigation retains camera framing, locked camera and selection hooks',()=>{
+  const calls=[],record=name=>(...args)=>calls.push([name,...args]);
+  const hooks={move:record('frame'),commit:record('commit'),free:record('free'),
+    leaveFrame:record('leave'),focus:record('selection'),local:()=>true};
+  const view={navigate:record('camera')};
+  for(const key of ['zoomIn','orbitLeft','focus','local'])assert.equal(navigateView(view,key,hooks),true);
+  assert.deepEqual(calls,[['frame','zoom',.82],['commit'],['free'],['camera','orbitLeft'],['commit'],['leave'],['selection']]);
+});
 
 test('sidebar entries convert lengths into the displayed unit and reject unrelated units',()=>{
   assert.equal(parseSidebarValue('10mm','m'),.01);

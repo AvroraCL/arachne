@@ -11,6 +11,25 @@ export function laptopViewCommand(event){
   return null;
 }
 export function navigationCommand(event){return laptopViewCommand(event)??viewportNavigationCommand(event);}
+// Project views can override framing and selection. A preview only moves its own camera.
+export function navigateView(viewport,command,hooks={}){
+  if(command==='zoomIn'||command==='zoomOut'){
+    const factor=command==='zoomIn'?.82:1/.82;
+    if(hooks.move)hooks.move('zoom',factor);else viewport.navigate('zoom',factor);
+    hooks.commit?.();
+  }else if(['orbitLeft','orbitRight','orbitUp','orbitDown','opposite'].includes(command)){
+    hooks.free?.();viewport.navigate(command);hooks.commit?.();
+  }else if(command==='local')return hooks.local?.()??false;
+  else{
+    if(!['front','back','left','right','top','bottom','projection','fit','focus'].includes(command))return false;
+    hooks.leaveFrame?.();
+    if(command==='projection')viewport.projection(!viewport.getState().orthographic);
+    else if(command==='focus'&&hooks.focus)hooks.focus();
+    else if(command==='fit'||command==='focus')viewport.fit();
+    else viewport.direction(command);
+  }
+  return true;
+}
 export {viewportCameraProjection as projectionCamera,
   viewportCameraAlignment as alignedCamera,viewportCameraMove as movedCamera} from './uv-selection-geometry.mjs';
 

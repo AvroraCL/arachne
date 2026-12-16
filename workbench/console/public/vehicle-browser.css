@@ -28,9 +28,14 @@
 .vehicle-list [role=option][aria-selected=true]{background:var(--chrome-item-selected);color:white}
 .vehicle-list small{color:var(--ui-muted)}
 .vehicle-list [aria-selected=true] small{color:#ceddf1}
-.vehicle-stage{position:relative;overflow:hidden;background:radial-gradient(ellipse at center,#3a3b3e,#242527);display:grid;place-items:center}
-.vehicle-stage canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
-.vehicle-stage canvas:active{cursor:grabbing}
+.vehicle-stage{position:relative;overflow:hidden}
+.vehicle-message{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.vehicle-message:empty{display:none}
+.vehicle-stage:has(.vehicle-message:not(:empty))>:not(.vehicle-message){visibility:hidden}
+.vehicle-settings .viewport-display-controls{margin-right:auto;gap:3px}
+.vehicle-settings .viewport-display-button{display:grid;place-items:center;width:26px;height:26px;min-height:0;padding:0;border:0;border-radius:4px;background:transparent}
+.vehicle-settings .viewport-display-button[aria-pressed=true]{background:#545454;color:#fff}
+.vehicle-settings .viewport-display-button:hover{background:#ffffff22}
 .vehicle-settings{justify-content:flex-end;flex-wrap:wrap}
 .vehicle-settings label>span:first-child{color:var(--ui-secondary);white-space:nowrap}
 .vehicle-filter>*{flex:1;min-width:0}

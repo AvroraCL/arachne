@@ -1,6 +1,6 @@
 import {LoadingManager} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {modelPreview} from './profile-preview.mjs';
+import {createPreviewViewport} from './viewport-preview.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {studio} from './studio-runtime.mjs';
 
@@ -30,7 +30,7 @@ export function openVehicles(digest,create,activate){
     '<div class="vehicle-content"><div class="vehicle-library"><input type="search" autofocus>'+
     '<div class="vehicle-filter"><select></select><select></select></div>'+
     '<div class="vehicle-list" role="listbox" tabindex="0"></div></div>'+
-    '<div class="vehicle-detail"><div class="vehicle-stage"><canvas></canvas><span></span></div>'+
+    '<div class="vehicle-detail"><div class="vehicle-stage editor-viewport-stage"><span class="vehicle-message"></span></div>'+
     '<div class="vehicle-settings"><label><span></span><select></select></label><label><span></span><select></select></label></div></div></div>'+
     '<footer><span role="status"></span><button></button><button class="primary"></button></footer>';
   const find=selector=>dialog.querySelector(selector);
@@ -79,10 +79,9 @@ export function openVehicles(digest,create,activate){
       const bytes=await r.arrayBuffer();signal.throwIfAborted();
       const {scene}=await loader.parseAsync(bytes,'');
       if(signal.aborted){scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});return;}
-      scene.traverse(o=>{if(o.material&&!o.material.transparent)o.material.color.setHex(0x969ca5);});
-      preview??=modelPreview(find('canvas'));
+      preview??=createPreviewViewport(find('.vehicle-stage'),find('.vehicle-settings'),tr);
       preview.show(scene);text(stage,'');
-      text(status,item.name+'  ·  '+tr('拖动旋转，滚轮缩放','Drag to orbit, scroll to zoom'));
+      text(status,item.name+'  ·  '+tr('中键旋转 · Shift + 中键平移 · 滚轮缩放','MMB orbit · Shift + MMB pan · Scroll to zoom'));
     }catch(e){if(!signal.aborted)text(stage,tr('无法预览','Preview unavailable'));fail(e,signal);}
   }
   function pick(index){

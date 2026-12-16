@@ -1,7 +1,7 @@
 import {areaIcons,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {setupPaintDisplay} from './paint-display.mjs';
 import {channelSpecs} from './paint-channels.mjs';
-import {channelMenuIcon} from './workspace-icons.mjs';
+import {channelMenuIcon,workspaceIcons} from './workspace-icons.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
 const icon=content=>`<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${content}</svg>`;
@@ -22,6 +22,26 @@ function toggle(label,graphic,click){
   return button;
 }
 function pressed(button,value){button.setAttribute('aria-pressed',String(value));}
+// Geometry-only previews have no document lighting, paint or render jobs.
+export function previewDisplayControls(viewport,tr){
+  const bar=el('div','viewport-display-controls');
+  bar.setAttribute('role','group');bar.setAttribute('aria-label',tr('视口显示','Viewport display'));
+  let mode='solid',overlays=true;
+  const xray={solid:false,wire:true};
+  const grid=toggle(tr('显示叠加层','Show overlays'),icons.overlays,()=>{
+    overlays=!overlays;viewport.setOverlays(overlays);pressed(grid,overlays);
+  });
+  const through=toggle(tr('透视显示','X-Ray'),icons.xray,()=>{xray[mode]=!xray[mode];sync();});
+  const wire=toggle(tr(modes.wire,'Wireframe'),icons.wire,()=>{mode='wire';sync();});
+  const solid=toggle(tr(modes.solid,'Solid'),icons.solid,()=>{mode='solid';sync();});
+  function sync(){
+    viewport.setDisplay(mode,xray[mode],false);
+    pressed(through,xray[mode]);pressed(wire,mode==='wire');pressed(solid,mode==='solid');
+  }
+  pressed(grid,overlays);sync();
+  bar.append(toggle(tr('适应视图','Frame all'),workspaceIcons.fit,()=>viewport.fit()),grid,through,wire,solid);
+  return bar;
+}
 function menu(group,label){
   const details=el('details','viewport-display-menu'),summary=el('summary','viewport-display-arrow');
   summary.title=label;summary.setAttribute('aria-label',label);summary.setAttribute('role','button');
