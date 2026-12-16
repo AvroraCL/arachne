@@ -2,6 +2,7 @@ import {workspaceIcons} from './workspace-icons.mjs';
 import {projectTemplates} from './project-templates.mjs';
 
 export const titleMenuIcons={
+  'import-model-wt':'meshObject',
   'file-new-trigger':'fileNew',new:'settings','new-composition':'composite',
   ...Object.fromEntries(Object.entries(projectTemplates).map(([key,{icon}])=>['file-new-'+key,icon])),
   'open-projects':'folder','file-recent-trigger':'history','clear-recent-projects':'eraser','save-workbench':'save','open-paint-import':'folder',

@@ -4,6 +4,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {pipeline} from 'node:stream/promises';
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {ensure} from './update-format.mjs';
 import {nativePolicy} from './extension-package.mjs';
@@ -69,6 +71,42 @@ async function rpc(entry,pkg,method,params,signal,prepare,collect){
     ensure(reply.result&&typeof reply.result==='object'&&!Array.isArray(reply.result),'插件缺少执行结果');
     return collect?await collect(dir,reply.result):reply.result;
   }finally{await fs.rm(dir,{recursive:true,force:true,maxRetries:3});}
+}
+
+// A model source works before a project exists. Never send project data or
+// accept a file path from the reply. Stream while the RPC directory is owned.
+export async function modelSource(manager,{command,packageDigest,args},res,signal){
+  ensure(command==='wt-assets.catalog'||command==='wt-assets.model','未知模型来源');
+  const [id,name]=command.split('.'),entry=manager.get(id)?.active;
+  function current(){
+    signal.throwIfAborted();
+    const active=manager.get(id)?.active;
+    ensure(manager.enabled(id)&&active?.trusted&&active.digest===packageDigest&&active.digest===entry?.digest,
+      '请先启用并信任此版本的模型插件');
+  }
+  current();
+  const pkg=await manager.bytes(entry);
+  ensure(pkg.manifest.commands.some(c=>c.id===name&&c.kind==='rpc'),'模型来源未声明此命令');
+  await nativePolicy({manifest:pkg.manifest,official:false,command:name,args},signal);
+  current();
+  const params=name==='catalog'?{args}:{args,output:'model.glb'};
+  return rpc(entry,pkg,command,params,signal,current,async(dir,result)=>{
+    current();
+    if(name==='catalog')return result;
+    const file=path.join(dir,'model.glb'),stat=await fs.lstat(file);
+    ensure(stat.isFile()&&stat.nlink===1&&stat.size>=28&&stat.size<=capacity.modelBytes,'模型无效或超过工程容量上限');
+    const handle=await fs.open(file,'r');
+    try{
+      const header=Buffer.alloc(20);
+      await handle.read(header,0,20,0);
+      ensure(header.readUInt32LE(0)===0x46546c67&&header.readUInt32LE(4)===2&&header.readUInt32LE(8)===stat.size&&
+        header.readUInt32LE(16)===0x4e4f534a&&header.readUInt32LE(12)<=stat.size-28,'模型插件返回了无效 GLB');
+      current();
+      res.writeHead(200,{'Content-Type':'model/gltf-binary','Content-Length':stat.size,'Cache-Control':'no-store',
+        'X-Arachne-Missing':Array.isArray(result.missing)?result.missing.length:0});
+      await pipeline(handle.createReadStream({start:0}),res,{signal});
+    }finally{await handle.close();}
+  });
 }
 
 // Only a fresh, approved command can supply a runner. Job files carry no authority.

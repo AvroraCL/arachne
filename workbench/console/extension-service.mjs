@@ -1,5 +1,5 @@
 import {openExtensions} from './extension-manager.mjs';
-import {executeExtension} from './extension-runtime.mjs';
+import {executeExtension,modelSource} from './extension-runtime.mjs';
 import {ensure} from './update-format.mjs';
 import {aepCatalog} from './plugins/agent/aep.mjs';
 
@@ -21,7 +21,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     if(command==='video.inspect')return context.doc.composition??null;
     throw Error('未注册的宿主命令');
   }
-  async function run(input,abort,req,parent){
+  async function run(input,abort,req,parent,modelResponse){
     const id=String(input.command).split('.')[0];
     ensure(!switching.has(id)&&!switching.has('*'),'正在切换插件，请稍后再试');
     ensure(!busy.has(id),'插件任务正在运行');
@@ -29,6 +29,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     const signal=parent?AbortSignal.any([parent,abort.signal]):abort.signal;
     try{
       signal.throwIfAborted();
+      if(modelResponse)return await modelSource(manager,input,modelResponse,signal);
       const module=req&&!manager.get(id)?.active?trusted?.(id):undefined;
       const target=module?{enabled:key=>key===id&&module.enabled,isOfficial:key=>key===id,
         get:key=>key===id?{active:{manifest:module.direct.manifest,digest:module.hash}}:undefined}:manager;
@@ -56,9 +57,9 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
       const pkg=await manager.bytes(entry);
       return send(res,200,{html:Buffer.from(pkg.files[entry.manifest.panel],'base64').toString('utf8')});
     }
-    if(input.action==='run'){
-      const result=await run(input,abort,req);
-      if(!res.destroyed)send(res,200,result);
+    if(input.action==='run'||input.action==='model-source'){
+      const result=await run(input,abort,req,undefined,input.action==='model-source'?res:null);
+      if(!res.destroyed&&!res.writableEnded)send(res,200,result);
       return;
     }
     if(input.action==='cancel'){

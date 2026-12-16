@@ -11,6 +11,26 @@ import {openExtensions} from '../extension-manager.mjs';
 import {download,sourceUrl} from '../extension-download.mjs';
 import {components,makePackage,nativePolicy,releaseExtensions,stagePackages,unpack} from '../extension-package.mjs';
 const root=path.resolve(import.meta.dirname,'..');
+test('AEP model sources require the active approved digest, declared RPC and exact input schema',async()=>{
+  const {modelSource}=await import('../extension-runtime.mjs');
+  const manifest=JSON.parse(await fs.readFile(path.resolve(root,'../../plugins/wt-assets/manifest.json')));
+  const signal=new AbortController().signal;
+  const active={manifest,trusted:false,digest:'current'};
+  let enabled=true,reads=0;
+  const manager={get:()=>({active}),enabled:()=>enabled,bytes:async()=>{reads++;return {manifest};}};
+  const run=patch=>modelSource(manager,{command:'wt-assets.catalog',packageDigest:'current',args:{root:''},...patch},null,signal);
+  await assert.rejects(run({}),/信任/);
+  active.trusted=true;
+  await assert.rejects(run({packageDigest:'stale'}),/信任/);
+  await assert.rejects(run({command:'other.model'}),/来源/);
+  enabled=false;
+  await assert.rejects(run({}),/信任/);
+  assert.equal(reads,0);
+  enabled=true;
+  await assert.rejects(run({args:{root:'',output:'ignored.glb'}}),/参数/);
+  await assert.rejects(run({command:'wt-assets.model'}),/参数/);
+  assert.equal(reads,2);
+});
 const manifest={api:1,id:'demo',version:'1.0.0',permissions:['material.read'],name:'Demo',commands:[{id:'inspect',kind:'inspect',label:'Inspect'}]};
 
 test('AEP rejects bad identities, reserved host methods, undeclared permissions and forged edits',async()=>{

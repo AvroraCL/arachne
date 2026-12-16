@@ -12,7 +12,7 @@ const dictionary=new Map(Object.entries({
   '自定义':'Custom','新建动画合成':'New Composition','打开工程':'Open Project','打开最近的工程':'Open Recent',
   '清空最近记录':'Clear Recent','保存工程':'Save Project','打开工程文件':'Open Project File','更新工程模型':'Update Model',
   '另存为工程':'Save As','工程详情':'Project Details','导入模型':'Import Model','导入图像':'Import Image',
-  'SVG 轮廓':'SVG Outline','导出':'Export','导出源材质 GLB':'Export Source GLB','导出工程文件 (.arcd)':'Export Project (.arcd)',
+  '战争雷霆':'War Thunder','SVG 轮廓':'SVG Outline','导出':'Export','导出源材质 GLB':'Export Source GLB','导出工程文件 (.arcd)':'Export Project (.arcd)',
   '下载工程文件':'Download Project','查看副本日志':'Copy Log','撤销':'Undo','重做':'Redo','历史记录':'History',
   '剪切选区':'Cut','合并复制':'Copy Merged','原位粘贴':'Paste in Place','快速收藏':'Quick Favorites','搜索命令':'Search Commands',
   '路径追踪出图':'Render Image','相机批量出图':'Render Cameras','渲染结果':'Render Result','后台任务':'Background Jobs',

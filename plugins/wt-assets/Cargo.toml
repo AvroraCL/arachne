@@ -1,0 +1,17 @@
+[package]
+name = "arachne-wt-assets"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+png = "0.18"
+serde_json = "1"
+wt-unpack = "=0.5.1"
+wt-formats = "0.1.0"
+
+[profile.release]
+strip = true
+
+[workspace]

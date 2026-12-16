@@ -1,0 +1,169 @@
+import {LoadingManager} from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {modelPreview} from './profile-preview.mjs';
+import {enhanceSelectMenu} from './paint-select.mjs';
+import {studio} from './studio-runtime.mjs';
+
+const tr=(zh,en)=>studio.locale==='en'?en:zh;
+const normalize=s=>s.toLowerCase().replace(/[\s_.\-​]/g,'');
+const regions={usa:'美国',us:'美国',uk:'英国',germ:'德国',ussr:'苏联',cn:'中国',jp:'日本',fr:'法国',it:'意大利',sw:'瑞典',il:'以色列',isr:'以色列'};
+const region=code=>code?tr(regions[code]??code.toUpperCase(),code.toUpperCase()):tr('未标注','Unmarked');
+const types={aircrafts:tr('航空','Aircraft'),tanks:tr('地面','Ground'),ships:tr('海上','Naval')};
+const key='arachne.wt-assets.root';
+async function request(packageDigest,command,args,signal){
+  const response=await fetch('/api/extensions',{method:'POST',signal,
+    headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
+    body:JSON.stringify({action:'model-source',packageDigest,command:'wt-assets.'+command,args})});
+  if(!response.ok)throw Error((await response.json()).error);
+  return response;
+}
+export function openVehicles(digest,create,activate){
+  if(document.querySelector('.vehicle-browser'))return;
+  if(!document.getElementById('vehicle-styles')){
+    const link=document.createElement('link');
+    link.id='vehicle-styles';link.rel='stylesheet';link.href='/vehicle-browser.css';document.head.append(link);
+  }
+  const dialog=document.createElement('dialog');
+  dialog.className='vehicle-browser';dialog.setAttribute('aria-labelledby','vehicle-title');
+  dialog.innerHTML='<header><strong id="vehicle-title"></strong><span></span></header>'+
+    '<div class="vehicle-path"><input type="text"><button></button></div>'+
+    '<div class="vehicle-content"><div class="vehicle-library"><input type="search" autofocus>'+
+    '<div class="vehicle-filter"><select></select><select></select></div>'+
+    '<div class="vehicle-list" role="listbox" tabindex="0"></div></div>'+
+    '<div class="vehicle-detail"><div class="vehicle-stage"><canvas></canvas><span></span></div>'+
+    '<div class="vehicle-settings"><label><span></span><select></select></label><label><span></span><select></select></label></div></div></div>'+
+    '<footer><span role="status"></span><button></button><button class="primary"></button></footer>';
+  const find=selector=>dialog.querySelector(selector);
+  const root=find('input[type=text]'),search=find('input[type=search]'),scan=find('.vehicle-path button');
+  const [kind,country,lod,size]=dialog.querySelectorAll('select');
+  const list=find('.vehicle-list'),status=find('[role=status]'),stage=find('.vehicle-stage span');
+  const cancel=find('footer button'),submit=find('.primary');
+  const text=(node,value)=>node.textContent=value;
+  text(find('strong'),tr('导入模型　战争雷霆','Import Model　War Thunder'));
+  text(scan,tr('重新扫描','Rescan'));text(cancel,tr('取消','Cancel'));text(submit,tr('导入为新工程','Import as New Project'));
+  root.value=localStorage.getItem(key)??'';
+  root.placeholder=tr('自动检测，或输入 War Thunder 安装目录','Auto-detect or enter the War Thunder directory');
+  search.placeholder=tr('搜索中文名、英文名或模型 ID','Search name or model ID');
+  root.setAttribute('aria-label',root.placeholder);search.setAttribute('aria-label',search.placeholder);
+  list.setAttribute('aria-label',tr('载具','Vehicles'));
+  function choices(select,label,rows){
+    select.setAttribute('aria-label',label);select.replaceChildren(...rows.map(([value,title])=>new Option(title,value)));
+    if(select.closest('label'))text(select.closest('label').querySelector('span'),label);
+  }
+  choices(kind,tr('类型','Type'),[['',tr('所有类型','All types')],...Object.entries(types)]);
+  choices(country,tr('资源包地区','Pack region'),[['',tr('所有地区','All regions')]]);
+  choices(lod,tr('模型精度','Detail'),[0,1,2].map(i=>[i,'LOD '+i]));
+  choices(size,tr('贴图上限','Textures'),[[2048,'2K'],[4096,'4K'],[1024,'1K'],[0,tr('仅模型','Geometry only')]]);
+  document.body.append(dialog);
+  for(const select of [kind,country,lod,size])enhanceSelectMenu(select);
+  dialog.showModal();
+  let all=[],rows=[],selected,loadedRoot='',preview,timer,task,loading=false,committing=false,scanning=false;
+  const loader=new GLTFLoader(new LoadingManager().setURLModifier(()=>{throw Error(tr('预览不允许外部资源','External preview data blocked'));}));
+  const controls=[root,scan,search,kind,country,lod,size];
+  function lock(busy){
+    loading=busy;
+    for(const control of controls)control.disabled=busy;
+    list.inert=busy;submit.disabled=busy||!selected;
+  }
+  function start(){
+    clearTimeout(timer);task?.abort();task=new AbortController();return task.signal;
+  }
+  function fail(e,signal){if(!signal.aborted)text(status,e.message);}
+  function args(item,resolution){return {root:loadedRoot,pack:item.pack,name:item.name,lod:Number(lod.value),size:resolution};}
+  async function previewItem(item,signal){
+    try{
+      const r=await request(digest,'model',args(item,0),signal);
+      const bytes=await r.arrayBuffer();signal.throwIfAborted();
+      const {scene}=await loader.parseAsync(bytes,'');
+      if(signal.aborted){scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});return;}
+      scene.traverse(o=>{if(o.material&&!o.material.transparent)o.material.color.setHex(0x969ca5);});
+      preview??=modelPreview(find('canvas'));
+      preview.show(scene);text(stage,'');
+      text(status,item.name+'  ·  '+tr('拖动旋转，滚轮缩放','Drag to orbit, scroll to zoom'));
+    }catch(e){if(!signal.aborted)text(stage,tr('无法预览','Preview unavailable'));fail(e,signal);}
+  }
+  function pick(index){
+    const signal=start();selected=rows[index];submit.disabled=!selected;
+    preview?.clear();
+    list.querySelector('[aria-selected=true]')?.setAttribute('aria-selected','false');
+    const row=list.children[index];
+    if(row){
+      row.setAttribute('aria-selected','true');list.setAttribute('aria-activedescendant',row.id);
+      row.scrollIntoView({block:'nearest'});
+    }else list.removeAttribute('aria-activedescendant');
+    text(status,selected?.name??'');
+    text(stage,selected?tr('读取模型…','Loading…'):tr('没有匹配的载具','No matching vehicles'));
+    if(selected)timer=setTimeout(()=>previewItem(selected,signal),180);
+  }
+  function append(){
+    const start=list.children.length,fragment=document.createDocumentFragment();
+    for(const [i,item] of rows.slice(start,start+100).entries()){
+      const row=document.createElement('div'),label=document.createElement('span'),meta=document.createElement('small');
+      row.setAttribute('role','option');row.id='vehicle-'+(i+start);row.title=item.name+'\n'+item.pack;
+      text(label,item.title);text(meta,types[item.kind]+' · '+region(item.country));
+      row.append(label,meta);fragment.append(row);
+    }
+    list.append(fragment);
+  }
+  function filter(){
+    if(loading||scanning)return;
+    const q=normalize(search.value);
+    rows=all.filter(x=>(!kind.value||kind.value===x.kind)&&(!country.value||country.value===region(x.country))&&x.search.includes(q));
+    text(find('header span'),rows.length+' / '+all.length);
+    list.replaceChildren();list.scrollTop=0;append();pick(0);
+  }
+  async function refresh(){
+    const signal=start();
+    scanning=true;scan.disabled=submit.disabled=true;selected=null;all=[];rows=[];list.replaceChildren();preview?.clear();
+    text(status,'');text(stage,tr('正在索引本地资源…','Indexing local assets…'));
+    try{
+      const path=root.value.trim();
+      const catalog=await (await request(digest,'catalog',{root:path},signal)).json();
+      signal.throwIfAborted();
+      loadedRoot=catalog.root;root.value=loadedRoot;
+      if(path)localStorage.setItem(key,loadedRoot);else localStorage.removeItem(key);
+      all=catalog.items.map(x=>({...x,kind:x.pack.split('/')[0],title:tr(x.label?.[1],x.label?.[0])||x.label?.[0]||x.name,
+        search:normalize([x.name,...(x.label??[])].join(' '))}));
+      const countries=[...new Set(all.map(x=>region(x.country)))].sort();
+      choices(country,tr('资源包地区','Pack region'),[['',tr('所有地区','All regions')],...countries.map(c=>[c,c])]);
+      scanning=false;scan.disabled=false;filter();
+      if(catalog.skipped||!catalog.translated)text(find('header span'),rows.length+tr(' 项 · 部分资源不可读',' items · partial catalogue'));
+    }catch(e){if(!signal.aborted)text(stage,tr('请检查游戏目录','Check game directory'));fail(e,signal);}
+    finally{if(!signal.aborted){scanning=false;scan.disabled=false;}}
+  }
+  async function proceed(){
+    if(!selected||loading||scanning)return;
+    const signal=start();lock(true);
+    text(status,tr('正在转换模型与贴图…','Converting model and textures…'));
+    try{
+      const r=await request(digest,'model',args(selected,Number(size.value)),signal);
+      const file=new File([await r.blob()],selected.name.replace(/[^\p{L}\d_-]/gu,'_').slice(0,96)+'.glb',{type:'model/gltf-binary'});
+      signal.throwIfAborted();
+      const missing=Number(r.headers.get('X-Arachne-Missing'));
+      if(missing&&!window.confirm(tr('缺少 '+missing+' 张贴图，仍要导入吗？',missing+' textures missing. Continue?'))){
+        text(status,tr('已取消导入','Import cancelled'));return;
+      }
+      committing=true;cancel.disabled=true;text(status,tr('正在创建涂装工程…','Creating paint project…'));
+      if(await create(file,status)){dialog.close();activate();}
+    }catch(e){fail(e,signal);}
+    finally{committing=false;cancel.disabled=false;lock(false);}
+  }
+  list.onscroll=()=>{if(list.scrollTop+list.clientHeight>=list.scrollHeight-100)append();};
+  list.onclick=e=>{const row=e.target.closest('[role=option]');if(row)pick(Number(row.id.slice(8)));};
+  list.ondblclick=e=>{if(e.target.closest('[role=option]'))void proceed();};
+  list.onkeydown=search.onkeydown=e=>{
+    if(e.key==='Enter'){e.preventDefault();void proceed();return;}
+    if(!['ArrowUp','ArrowDown'].includes(e.key)||!rows.length)return;
+    e.preventDefault();const i=Math.max(0,Math.min(rows.length-1,rows.indexOf(selected)+(e.key==='ArrowDown'?1:-1)));
+    if(i>=list.children.length)append();pick(i);
+  };
+  kind.onchange=country.onchange=search.oninput=filter;
+  lod.onchange=()=>{if(selected)pick(rows.indexOf(selected));};
+  root.oninput=()=>{start();scanning=false;scan.disabled=false;all=[];filter();text(stage,tr('按回车扫描目录','Press Enter to scan'));};
+  root.onkeydown=e=>{if(e.key==='Enter')void refresh();};
+  scan.onclick=refresh;submit.onclick=proceed;
+  cancel.onclick=()=>dialog.close();
+  dialog.oncancel=e=>{if(committing)e.preventDefault();};
+  dialog.onclose=()=>{clearTimeout(timer);task?.abort();preview?.dispose();dialog.remove();};
+  void refresh();
+}

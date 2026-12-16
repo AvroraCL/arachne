@@ -43,13 +43,18 @@ function sync(list){
   const agent=byId('open-agent'),video=byId('new-composition');
   if(agent)agent.hidden=!activeExtension('agent');
   if(video)video.hidden=!activeExtension('video');
+  const wt=byId('import-model-wt'),source=store.get('wt-assets');
+  if(wt){
+    wt.hidden=!(source?.enabled&&source.trusted&&source.manifest?.commands?.some(c=>c.id==='model'&&c.kind==='rpc'));
+    wt.dataset.digest=wt.hidden?'':source.digest;
+  }
   document.documentElement.dataset.aep=Array.from(store.values()).filter(p=>p.enabled).map(p=>p.id).join(' ');
   const menu=byId('window-menu')?.querySelector('.paint-menu-content');
   const toolbar=byId('open-settings')?.parentElement;
   menu?.querySelectorAll('[data-extension]').forEach(n=>n.remove());
   document.querySelectorAll('[data-extension-toolbar]').forEach(n=>n.remove());
   for(const p of list.plugins.filter(p=>p.enabled&&!p.official)){
-    if(menu){
+    if(menu&&!(p.id==='wt-assets'&&wt&&!wt.hidden)){
       const b=button(menu,p.manifest.name,()=>openCommands(p));b.dataset.extension=p.id;
       b.dataset.flow='plugin.'+p.id;
     }

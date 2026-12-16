@@ -406,6 +406,18 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
     options.insertBefore(button,options.querySelector('hr'));
   }
   byId('new').onclick=()=>show('model');
+  byId('import-model-wt').onclick=async event=>{
+    if(!canOpen())return;
+    const digest=event.currentTarget.dataset.digest;
+    document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
+    try{
+      const {openVehicles}=await import('./vehicle-browser.mjs');
+      openVehicles(digest,async(file,error)=>{
+        const model=await checkModel([file],'glb');
+        return create(file.name.slice(0,-4),model,error,model.entries[0]?.[0],'texture',true,'y','srgb');
+      },()=>activateTemplate('texture'));
+    }catch(e){notice?.(e.message);}
+  };
   for(const button of byId('file-import-options').querySelectorAll('[data-model-format]'))
     button.onclick=()=>show('model',undefined,button.dataset.modelFormat);
   byId('new-composition').onclick=async()=>{

@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "wt-assets",
+  "version": "0.1.0",
+  "name": "战雷载具资源库",
+  "description": "从本机 War Thunder 资源读取可涂装的外观模型。启用后在文件 → 导入模型 → 战争雷霆中使用。",
+  "permissions": ["process"],
+  "executable": "arachne-wt-assets.exe",
+  "commands": [
+    {"id":"catalog","label":"浏览本地载具","kind":"rpc","parameters":{"root":"string"}},
+    {"id":"model","label":"转换外观模型","kind":"rpc","parameters":{"root":"string","pack":"string","name":"string","lod":"number","size":"number"}}
+  ]
+}
