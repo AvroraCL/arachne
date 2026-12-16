@@ -12,6 +12,17 @@
 [![Linux x64 experimental DEB](https://img.shields.io/badge/Linux%20x64-Experimental-586575?style=flat-square&logo=linux&logoColor=white)](#installation-and-updates)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
+<p align="center">
+  <a href="https://upstar.dev/r/AvroraCL/arachne"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools-dark.svg">
+    <img alt="Upstar: #1 Riser Of The Day in Design tools, December 15, 2026" src="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools.svg" height="54">
+  </picture></a>
+  <a href="https://trendoday.com/github/rising/2026/12/15?entry=%2Favroracl%2Farachne#entry-%2Favroracl%2Farachne" title="Trendoday Rising · Daily #14, December 15, 2026"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15&amp;theme=dark">
+    <img src="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15" alt="Trendoday Rising · Daily #14, December 15, 2026" height="54">
+  </picture></a>
+</p>
+
 **Geometry as warp, imagery as weft — teaching machines to weave.**
 
 **An AI-native, open, extensible digital content creation (DCC) platform.**
