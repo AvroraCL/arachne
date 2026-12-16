@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="docs/images/arachne-banner.jpg" alt="Made in Arachne. Threads and fragments of code connect a marble bust, a ceramic vase and a golden horse." width="100%">
+<a href="docs/images/arachne-banner.jpg?raw=true"><img src="docs/images/arachne-banner.jpg" alt="Made in Arachne. Threads and fragments of code connect a marble bust, a ceramic vase and a golden horse." width="32%"></a>
+<a href="docs/images/arachne-banner-marble.jpg?raw=true"><img src="docs/images/arachne-banner-marble.jpg" alt="Marble bust with blue wireframe strips" width="32%"></a>
+<a href="docs/images/arachne-banner-horse.jpg?raw=true"><img src="docs/images/arachne-banner-horse.jpg" alt="Golden horse against a vermilion disc" width="32%"></a>
 
 # Arachne
 
@@ -79,7 +81,7 @@ These details come from three finished posters. Use the links below each image t
 | [**Marble bust**](examples/poster/bust.arcd?raw=true) | [**Ceramic vase**](examples/poster/vase.arcd?raw=true) | [**Golden horse**](examples/poster/horse.arcd?raw=true) |
 | Shift + right-drag to move the light | Toggle the print, bands and trim | Hide 鎏金 to reveal white porcelain |
 
-To edit the banner at the top, open a **layered poster project** in Drawing (绘制). You can change the layout, threads and glitch effects. The models appear as rendered images in these files.
+To edit the first banner at the top, open a **layered poster project** in Drawing (绘制). You can change the layout, threads and glitch effects. The models appear as rendered images in these files.
 
 [Wide banner (3:1, 35 MB)](examples/poster/Arachne-README.arcd?raw=true)　[Social preview (2:1, 38 MB)](examples/poster/Arachne-Social.arcd?raw=true)　[Layers and credits](examples/poster/)
 

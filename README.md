@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="docs/images/arachne-banner.jpg" alt="用阿拉克涅绘制的《织造》，丝线与代码碎片串起大理石胸像、瓷瓶和金马" width="100%">
+<a href="docs/images/arachne-banner.jpg?raw=true"><img src="docs/images/arachne-banner.jpg" alt="用阿拉克涅绘制的《织造》，丝线与代码碎片串起大理石胸像、瓷瓶和金马" width="32%"></a>
+<a href="docs/images/arachne-banner-marble.jpg?raw=true"><img src="docs/images/arachne-banner-marble.jpg" alt="《经纬》大理石胸像与蓝色网格" width="32%"></a>
+<a href="docs/images/arachne-banner-horse.jpg?raw=true"><img src="docs/images/arachne-banner-horse.jpg" alt="《驰骋》朱红圆盘前的金马" width="32%"></a>
 
 # 阿拉克涅 Arachne
 
@@ -79,7 +81,7 @@
 | [**经纬**　大理石胸像](examples/poster/bust.arcd?raw=true) | [**釉彩**　青花瓷瓶](examples/poster/vase.arcd?raw=true) | [**驰骋**　金马](examples/poster/horse.arcd?raw=true) |
 | 按住 Shift 拖动右键，观察光影 | 分别开关版画、蓝线和金边 | 隐藏「鎏金」，露出白瓷 |
 
-想改最上方的头图？下载 **分层海报工程**，在「绘制」里调整排版、丝线和故障效果。里面的模型已渲染成图片。
+想改顶部第一张海报《织造》？下载 **分层海报工程**，在「绘制」里调整排版、丝线和故障效果。里面的模型已渲染成图片。
 
 [宽幅头图（3∶1，35 MB）](examples/poster/Arachne-README.arcd?raw=true)　[社交分享图（2∶1，38 MB）](examples/poster/Arachne-Social.arcd?raw=true)　[图层说明与素材来源](examples/poster/)
 
