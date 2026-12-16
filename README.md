@@ -9,6 +9,7 @@
 [![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#安装与更新)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#安装与更新)
+[![Linux x64 实验版 DEB](https://img.shields.io/badge/Linux%20x64-Experimental-586575?style=flat-square&logo=linux&logoColor=white)](#安装与更新)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
 **以几何为经纬，以图像为丝线，让机器学会编织。**
@@ -100,8 +101,9 @@
 
 - **Windows 64 位**　运行安装程序。用便携版时先完整解压，再打开 `Arachne.exe`。两个版本均未签名。
 - **Mac**　需要 Apple 芯片和 macOS 14 或更新版本。解压后将「阿拉克涅」拖进「应用程序」。此版本使用本地签名，未经 Apple 公证。
+- **Linux x64（实验性支持）**　在 Ubuntu 24.04 或 26.04 上[从源码构建 DEB](docs/development.zh-CN.md#桌面打包)。更新时手动安装新版 DEB，暂不接入正式发布渠道。
 
-0.1.0 用户请手动安装 0.3.0。0.2.0 和 0.2.5 用户可在「设置 → 更新中心」管理更新和回滚。回滚软件会保留工程修改，切换版本前建议[导出工程备份](https://avroracl.github.io/arachne/install.html#s4)。
+Windows 和 Mac 用户从 0.1.0 升级时请手动安装 0.3.0。0.2.0 和 0.2.5 用户可在「设置 → 更新中心」管理更新和回滚。回滚软件会保留工程修改，切换版本前建议[导出工程备份](https://avroracl.github.io/arachne/install.html#s4)。
 
 [发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
 

@@ -1,0 +1,108 @@
+name: Linux workbench
+
+on:
+  push:
+    paths: &inputs
+      - '.github/workflows/linux.yml'
+      - 'workbench/**'
+      - 'examples/**'
+      - 'manual/**'
+      - 'package.json'
+      - 'workspace-paths.json'
+  pull_request:
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-workbench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workbench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: workbench/console
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential dpkg-dev curl unzip xz-utils \
+            desktop-file-utils shared-mime-info xdg-utils libglib2.0-bin xvfb xauth fonts-liberation \
+            libgbm1 libgtk-3-0t64 libasound2t64 libnss3 libcups2t64 libvulkan1
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          npm ci
+          python -m pip install -r requirements.txt
+          npm run install:chromium:linux
+      - name: Build and test native components
+        working-directory: workbench/console/native-paint
+        run: |
+          cargo build --locked -p arachne_paint -p arachne-cli --lib --bins
+          cargo test --locked -p arachne-cli -- --include-ignored
+          cargo test --locked -p arachne_paint --lib material_mask
+          node ../scripts/build-paint-kernel.mjs
+      - name: Run workbench tests with native CPU dispatch
+        run: node --test --test-concurrency=3 "tests/*.test.mjs"
+      - name: Cross-check numerical fixtures without AVX-512
+        env:
+          NPY_DISABLE_CPU_FEATURES: AVX512F
+        run: |
+          node --test --test-name-pattern='native float transfer preserves|mask blending interpolates|mesh generators find convex' \
+            tests/image-creative-pixels.test.mjs tests/mask-composition.test.mjs tests/paint-mask-generators.test.mjs
+      - name: Verify CLI and headless rendering
+        run: |
+          npm run verify:cli-delivery
+          npm run verify:native-render
+      - name: Build and install the DEB
+        run: |
+          npm run package:linux
+          cd release
+          sha256sum -c ./*.deb.sha256
+          sudo apt-get install -y ./*.deb
+          desktop-file-validate /usr/share/applications/com.arachne.Workbench.desktop
+          gio mime application/x-arachne-project | grep -F com.arachne.Workbench.desktop
+          arachne --version
+      - name: Verify the installed desktop, PNG, GLB and offline CLI
+        run: |
+          export ARACHNE_DESKTOP_SCREENSHOTS="$RUNNER_TEMP/screenshots"
+          mkdir -p "$ARACHNE_DESKTOP_SCREENSHOTS"
+          xvfb-run -a -s '-screen 0 1640x1040x24' npm run verify:linux-desktop
+      - name: Upload verified package and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: arachne-${{ matrix.os }}-amd64
+          path: |
+            workbench/console/release/*.deb
+            workbench/console/release/*.deb.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Upload desktop screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-desktop-${{ matrix.os }}
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7

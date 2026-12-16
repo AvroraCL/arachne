@@ -1,0 +1,63 @@
+// Run the installed desktop and CLI as an ordinary user with an isolated XDG profile.
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import {_electron as electron} from 'playwright-core';
+import {APP_VERSION} from '../public/app-version.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+
+const executablePath=path.resolve(process.argv[2]||'/usr/bin/arachne-desktop');
+const cli=path.join(path.dirname(executablePath),'arachne');
+const sample=path.resolve(import.meta.dirname,'../../../examples/poster/vase.arcd');
+await using run=await createTestRun('Linux 桌面-');
+const profile=path.join(run.path,'arachne');
+const env={...process.env,XDG_DATA_HOME:run.path,XDG_CONFIG_HOME:path.join(run.path,'config'),
+  XDG_CACHE_HOME:path.join(run.path,'cache'),PATH:'/usr/bin:/bin'};
+for(const key of ['ARACHNE_USER_DATA_DIR','ARACHNE_DATA_DIR','ARACHNE_BROWSER','ARACHNE_PAINT_KERNEL',
+  'ARACHNE_NODE','ELECTRON_RUN_AS_NODE'])delete env[key];
+const invoke=async(...args)=>JSON.parse((await promisify(execFile)(cli,[...args,'--json'],{env,timeout:180000})).stdout);
+const hash=data=>createHash('sha256').update(data).digest('hex');
+const desktop=await electron.launch({executablePath,env,timeout:45000,
+  args:['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample]});
+try{
+  const page=await desktop.firstWindow();
+  await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html\?project=/);
+  const id=new URL(page.url()).searchParams.get('project');
+  assert.equal(await desktop.evaluate(({app})=>app.getPath('userData')),path.join(profile,'desktop'));
+  const health=await page.evaluate(async()=> (await fetch('/api/health')).json());
+  assert.equal(health.version,APP_VERSION);
+  assert.equal(health.nativeRuntime.version,APP_VERSION);
+  const {stdout}=await promisify(execFile)(cli,['--version'],{env,timeout:30000});
+  assert.equal(stdout.trim(),'arachne '+APP_VERSION);
+  console.log('PASS installed desktop service, Rust and CLI version',APP_VERSION);
+  const catalog=await invoke('project','list');
+  assert.equal(catalog.dataDir,path.join(profile,'data'));
+  assert.equal(catalog.projects.find(p=>p.id===id)?.name,'釉彩 青花瓷瓶');
+  const setup=page.locator('dialog.extension-dialog').getByRole('button',{name:/进入工作台|Continue/});
+  const viewport=page.locator('.editor-viewport[data-state=ready]').first();
+  await setup.or(viewport).first().waitFor();
+  if(await setup.isVisible())await setup.click();
+  await viewport.waitFor();
+  assert.equal(await page.evaluate(()=>typeof window.arachneDesktop?.choosePath),'function');
+  console.log('PASS .arcd, viewport and CLI use the same XDG profile');
+  if(process.env.ARACHNE_DESKTOP_SCREENSHOTS)
+    await page.screenshot({path:path.join(process.env.ARACHNE_DESKTOP_SCREENSHOTS,'linux-desktop.png')});
+  const png=path.join(run.path,'瓷瓶.png'),glb=path.join(run.path,'瓷瓶.glb');
+  const rendered=await invoke('render','start','--project',id,'--width','256','--height','320','--samples','4','--output',png);
+  const pixels=await fs.readFile(png);
+  assert.equal(hash(pixels),rendered.render.pngSha256);
+  assert.deepEqual([pixels.readUInt32BE(16),pixels.readUInt32BE(20)],[256,320]);
+  const model=await invoke('export','glb','--project',id,'--size','1024','--output',glb);
+  const bytes=await fs.readFile(glb);
+  assert.equal(bytes.toString('ascii',0,4),'glTF');
+  assert.equal(hash(bytes),model.sha256);
+  console.log('PASS packaged renderer, PNG and GLB checksums');
+}finally{
+  await desktop.close();
+}
+const offline=await invoke('project','open',sample);
+assert.equal(offline.name,'釉彩 青花瓷瓶');
+console.log('PASS offline project import with bundled Node');

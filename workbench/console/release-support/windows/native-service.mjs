@@ -4,7 +4,8 @@ import {createInterface} from 'node:readline';
 
 export async function startNativeService({signal}={}){
   signal?.throwIfAborted();
-  const executable=path.resolve(import.meta.dirname,'../workspace/workbench/console/arachne-paint-tools.exe');
+  const name=process.platform==='win32'?'arachne-paint-tools.exe':'arachne-paint-tools';
+  const executable=path.resolve(import.meta.dirname,'../workspace/workbench/console',name);
   const child=spawn(executable,['release-workbench'],{windowsHide:true,stdio:['pipe','pipe','pipe']});
   const exit=new Promise(resolve=>child.once('close',resolve));
   const stop=()=>{

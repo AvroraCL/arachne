@@ -10,6 +10,7 @@
     "test": "npm --prefix workbench/console test",
     "seed:demo": "npm --prefix workbench/console run seed:demo",
     "package:mac": "npm --prefix workbench/console run package:mac",
+    "package:linux": "npm --prefix workbench/console run package:linux",
     "package:win": "npm --prefix workbench/console run package:win",
     "package:win:installer": "npm --prefix workbench/console run package:win:installer",
     "verify:demo": "npm --prefix workbench/console run verify:demo"

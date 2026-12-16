@@ -243,11 +243,11 @@ fn launch(
         } else {
             "chrome-headless-shell"
         });
-    let kernel = release.console.join(if cfg!(windows) {
-        "arachne_paint.dll"
-    } else {
-        "libarachne_paint.dylib"
-    });
+    let kernel = release.console.join(format!(
+        "{}arachne_paint{}",
+        env::consts::DLL_PREFIX,
+        env::consts::DLL_SUFFIX
+    ));
     if release.console == release.resources.join("workspace/workbench/console") {
         native_runtime::check(&kernel, [browser.as_path()])?;
     } else {

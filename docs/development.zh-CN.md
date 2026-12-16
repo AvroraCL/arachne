@@ -2,7 +2,7 @@
 
 [返回首页](../README.md)　[English](development.en.md)
 
-当前源码版本为 **0.2.0**。浏览器版连接本机服务，桌面版支持 Apple Silicon Mac 和 Windows x64。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac 打包说明](../WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows 打包说明](../WORKBENCH.zh-CN.md#windows-x64-桌面版)
+浏览器版连接本机服务。[源码 ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [桌面打包](#桌面打包)
 
 在仓库根目录执行以下命令：
 
@@ -54,6 +54,20 @@ Linux 安装器使用 `curl` 和 `unzip`，按 Playwright 锁定的版本下载�
 按[测速说明](cli-modeling.md#对比命令行耗时)运行 `project_bench`，使用参数 `--archive ../../../examples/m01/M-01.arcd --all-slots --runs 5`。
 
 [更多命令与返工示例](cli-modeling.md) · [撤销、重做与保存](cli-modeling.md#撤销重做与保存)
+
+## 桌面打包
+
+| 平台 | 仓库根目录的构建命令 | 产物 |
+| --- | --- | --- |
+| Apple Silicon Mac | `npm run package:mac` | [应用与 ZIP](../WORKBENCH.zh-CN.md#构建-mac-应用) |
+| Windows x64 | `npm run package:win` | [便携 ZIP](../WORKBENCH.zh-CN.md#windows-x64-桌面版) |
+| Linux x64 | `npm run package:linux` | `workbench/console/release/arachne_0.3.0_amd64.deb` 和 SHA-256 校验文件 |
+
+Linux x64 目前为实验性支持。在 Ubuntu 24.04 或 26.04 上打包时，使用 Node.js 24 官方二进制版、稳定版 Rust 和 Cargo。安装 `build-essential xz-utils curl unzip dpkg-dev desktop-file-utils`，在仓库根目录运行 `npm --prefix workbench/console ci`，再执行表中的打包命令。首次打包会下载并校验 Electron 和渲染浏览器。构建器根据本机库生成 DEB 依赖，请在目标发行版上构建。
+
+在安装包所在目录运行 `sudo apt install ./arachne_0.3.0_amd64.deb`，更新时换成新版文件名。安装后从应用菜单或用 `arachne-desktop` 启动，也可直接打开 `.arcd` 文件。包内自带 Node、绘制引擎、CLI 和渲染浏览器。桌面程序与 `arachne project list` 共用 `$XDG_DATA_HOME/arachne/data`，默认目录为 `~/.local/share/arachne/data`。已有的源码工程保留在原位置，可通过导出、打开 `.arcd` 转入桌面版。
+
+开发者安装 DEB 后可在图形会话中运行 `npm --prefix workbench/console run verify:linux-desktop`。测试用独立的 XDG 目录打开瓷瓶示例，校验 PNG 和 GLB，并在退出桌面程序后离线导入工程。
 
 ## 内置智能体
 

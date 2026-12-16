@@ -9,6 +9,7 @@
 [![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#installation-and-updates)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#installation-and-updates)
+[![Linux x64 experimental DEB](https://img.shields.io/badge/Linux%20x64-Experimental-586575?style=flat-square&logo=linux&logoColor=white)](#installation-and-updates)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
 **Geometry as warp, imagery as weft — teaching machines to weave.**
@@ -100,8 +101,9 @@ Press `Ctrl + S` (`⌘ + S` on Mac) to save your local copy. Opening a project c
 
 - **Windows x64** — Run the installer or extract the entire portable ZIP and launch `Arachne.exe`. Both builds are unsigned.
 - **Mac** — Requires Apple Silicon and macOS 14 or later. Extract the ZIP and drag 阿拉克涅 to Applications. The app is ad hoc signed and has not been notarized by Apple.
+- **Linux x64 (experimental)** — [Build a DEB from source](docs/development.en.md#desktop-packages) on Ubuntu 24.04 or 26.04. Install a newer DEB to update. Linux builds are outside the stable release channel.
 
-From 0.1.0, install 0.3.0 manually. From 0.2.0 or 0.2.5, use Settings → Update Center to update or roll back. App rollbacks preserve project edits. [Export a backup](https://avroracl.github.io/arachne/en/install.html#s4) before switching versions.
+On Windows and Mac, install 0.3.0 manually if upgrading from 0.1.0. From 0.2.0 or 0.2.5, use Settings → Update Center to update or roll back. App rollbacks preserve project edits. [Export a backup](https://avroracl.github.io/arachne/en/install.html#s4) before switching versions.
 
 [Release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)　[Features and shortcuts](docs/features.en.md)　[Report an issue](https://github.com/AvroraCL/arachne/issues)
 

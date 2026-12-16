@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-arachne-project">
+    <comment>Arachne project</comment>
+    <comment xml:lang="zh_CN">阿拉克涅工程</comment>
+    <glob pattern="*.arcd"/>
+    <icon name="com.arachne.Workbench"/>
+  </mime-type>
+</mime-info>

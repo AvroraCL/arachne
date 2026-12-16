@@ -15,6 +15,9 @@ await using runDirectory=await createTestRun('arachne-native-render-');
 const data=runDirectory.path;
 const marker=path.join(data,'blender-invoked'),probe=path.join(data,'blender-probe');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+// The Linux hosted runners compile path-tracing shaders in software.
+// Keep startup, preview baking and cancellation on their usual deadlines.
+const renderTimeout=process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'?240_000:90_000;
 let server,browser,output='';
 try{
   if(process.platform!=='win32')
@@ -159,7 +162,7 @@ try{
   const viewport=page.locator('.editor-viewport').first();
   await viewport.locator('xpath=self::*[@data-state="ready"][@data-shading="path-traced"]').waitFor();
   await page.getByRole('button',{name:'继续路径追踪',exact:true}).click();
-  await viewport.locator('xpath=self::*[@data-render-backend="path-tracer"][@data-render-phase="ready"]').waitFor({timeout:90_000});
+  await viewport.locator('xpath=self::*[@data-render-backend="path-tracer"][@data-render-phase="ready"]').waitFor({timeout:renderTimeout});
   assert.match(await page.locator('.editor-area[data-editor="viewport"]').first().innerText(),/4 \/ 4 采样/);
   async function job(action,input={}){
     const queued=await api(route+'/paint/'+action,{revision:model.revision,requestId:randomUUID(),...input},202);
@@ -167,7 +170,7 @@ try{
       const current=await api(route+'/jobs/'+queued.id);
       assert.ok(!['failed','cancelled','interrupted'].includes(current.status),current.error);
       return current.status==='completed'&&current;
-    });
+    },action==='render'?renderTimeout:undefined);
   }
   const baked=await job('preview');
   assert.equal(Object.keys(baked.paintReport.files).length,8);
@@ -209,7 +212,7 @@ try{
     settings:{width:160,height:128,samples:4096,device:'cpu'}},202);
   const badge=page.locator('#render-background-status');
   const sampleInTitle=title=>Number(title?.match(/采样 (\d+) \/ 4096/)?.[1]??0);
-  const firstSample=await until(async()=>sampleInTitle(await badge.getAttribute('title')));
+  const firstSample=await until(async()=>sampleInTitle(await badge.getAttribute('title')),renderTimeout);
   await until(async()=>sampleInTitle(await badge.getAttribute('title'))>firstSample);
   await badge.click();
   await renderDialog.locator('#paint-render-samples:visible').waitFor();

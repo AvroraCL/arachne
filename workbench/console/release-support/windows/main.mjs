@@ -18,7 +18,7 @@ const appName=app.getName(),projectId=/^[\w-]{1,100}$/;
 app.userAgentFallback=app.userAgentFallback.replace(/[^\x20-\x7e]/g,'');
 const {ClipboardItem}=createRequire(import.meta.url)('electron');
 const stateFile=path.join(userRoot,'desktop.json');
-const icon=path.join(import.meta.dirname,'arachne.ico');
+const icon=path.join(import.meta.dirname,process.platform==='linux'?'arachne.png':'arachne.ico');
 const controller=new AbortController();
 const downloads=new Set();
 const clipboardImageLimit=24*1024*1024;
@@ -90,20 +90,7 @@ function buildMenus(){
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 }
 
-function bindTitleMenus(win){
-  win.setAutoHideMenuBar(false);
-  win.setMenuBarVisibility(false);
-  const icons=new Map();
-  function glyph(name){
-    if(!Object.hasOwn(menuGlyphs,name))return {};
-    const theme=nativeTheme.shouldUseDarkColors?'dark':'light',key=theme+name;
-    if(!icons.has(key)){
-      const image=nativeImage.createEmpty();
-      menuGlyphs[name][theme].forEach((png,index)=>image.addRepresentation({scaleFactor:index+1,dataURL:'data:image/png;base64,'+png}));
-      icons.set(key,image);
-    }
-    return {icon:icons.get(key)};
-  }
+function bindFolders(win){
   ipcMain.handle('arachne:choose-path',async(event,key)=>{
     if(win.isDestroyed()||!win.isFocused()||event.sender!==win.webContents||
       event.senderFrame!==win.webContents.mainFrame||!sameOrigin(event.senderFrame?.url))return null;
@@ -118,9 +105,26 @@ function bindTitleMenus(win){
     folders={};
     for(const key of ['projects','exports','assets']){
       const value=input?.[key];
-      if(typeof value==='string'&&/^[a-z]:[\\/]/i.test(value)&&value.length<=1024)folders[key]=value;
+      if(typeof value==='string'&&value.length<=1024&&
+        (process.platform==='win32'?/^[a-z]:[\\/]/i.test(value):path.isAbsolute(value)))folders[key]=value;
     }
   });
+}
+
+function bindTitleMenus(win){
+  win.setAutoHideMenuBar(false);
+  win.setMenuBarVisibility(false);
+  const icons=new Map();
+  function glyph(name){
+    if(!Object.hasOwn(menuGlyphs,name))return {};
+    const theme=nativeTheme.shouldUseDarkColors?'dark':'light',key=theme+name;
+    if(!icons.has(key)){
+      const image=nativeImage.createEmpty();
+      menuGlyphs[name][theme].forEach((png,index)=>image.addRepresentation({scaleFactor:index+1,dataURL:'data:image/png;base64,'+png}));
+      icons.set(key,image);
+    }
+    return {icon:icons.get(key)};
+  }
   ipcMain.on('arachne:file-command',(event,label)=>{
     if(win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||
        !sameOrigin(event.senderFrame?.url))return;
@@ -362,6 +366,7 @@ async function start(){
     return !win.isDestroyed()&&trustedClipboard(event)&&win.isFocused()?png:null;
   });
   buildMenus();
+  bindFolders(win);
   if(process.platform==='win32')bindTitleMenus(win);
   win.once('ready-to-show',()=>{
     // Install outer-window constraints after the title bar and menus are configured.
@@ -380,7 +385,8 @@ async function start(){
   });
 }
 
-app.setAppUserModelId('com.arachne.workbench.windows');
+if(process.platform==='win32')app.setAppUserModelId('com.arachne.workbench.windows');
+if(process.platform==='linux')app.setDesktopName('com.arachne.Workbench.desktop');
 const profile=path.join(userRoot,'desktop');
 fs.mkdirSync(profile,{recursive:true});
 app.setPath('userData',profile);

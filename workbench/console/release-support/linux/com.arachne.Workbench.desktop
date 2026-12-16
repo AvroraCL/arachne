@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Arachne
+Name[zh_CN]=阿拉克涅
+Comment=Paint and render 3D models
+Comment[zh_CN]=绘制与渲染三维模型
+Exec=arachne-desktop %f
+Icon=com.arachne.Workbench
+Terminal=false
+Categories=Graphics;3DGraphics;
+MimeType=application/x-arachne-project;

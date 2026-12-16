@@ -2,7 +2,7 @@
 
 [Home](../README.en.md)　[中文](development.zh-CN.md)
 
-The current source version is **0.2.0**. The browser workbench connects to a local service. Desktop builds target Apple Silicon Macs and Windows x64. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Mac packaging guide (Chinese)](../WORKBENCH.zh-CN.md#构建-mac-应用) · [Windows packaging guide (Chinese)](../WORKBENCH.zh-CN.md#windows-x64-桌面版)
+The browser workbench connects to a local service. [Source ZIP](https://github.com/AvroraCL/arachne/archive/refs/heads/main.zip) · [Desktop packages](#desktop-packages)
 
 Run these commands from the repository root:
 
@@ -54,6 +54,20 @@ The new `m01-preview` directory contains **64 PNGs across 8 texture sets and 8 c
 To reproduce the measurement, follow the [benchmark instructions](cli-modeling.md#对比命令行耗时) and run `project_bench` with `--archive ../../../examples/m01/M-01.arcd --all-slots --runs 5`.
 
 [CLI examples](cli-modeling.md) · [Undo, redo, and save](cli-modeling.md#撤销重做与保存) (Chinese)
+
+## Desktop packages
+
+| Platform | Command from the repository root | Output |
+| --- | --- | --- |
+| Apple Silicon Mac | `npm run package:mac` | [App and ZIP](../WORKBENCH.zh-CN.md#构建-mac-应用) |
+| Windows x64 | `npm run package:win` | [Portable ZIP](../WORKBENCH.zh-CN.md#windows-x64-桌面版) |
+| Linux x64 | `npm run package:linux` | `workbench/console/release/arachne_0.3.0_amd64.deb` and SHA-256 checksum |
+
+Linux x64 is experimental. To build on Ubuntu 24.04 or 26.04, use the official Node.js 24 binary, stable Rust and Cargo. Install `build-essential xz-utils curl unzip dpkg-dev desktop-file-utils`, run `npm --prefix workbench/console ci` at the repository root, then run the packaging command above. The first build downloads and verifies Electron and the render browser. Build on your target distribution because DEB dependencies reflect local library versions.
+
+From the package directory, run `sudo apt install ./arachne_0.3.0_amd64.deb`. Install updates the same way using the new filename. Open Arachne from the applications menu, run `arachne-desktop` or open an `.arcd` file. The package includes Node, the paint engine, the CLI and the render browser. The desktop and `arachne project list` share `$XDG_DATA_HOME/arachne/data`, which defaults to `~/.local/share/arachne/data`. To copy an existing project from the source workbench, export it as an `.arcd` file and open it in the desktop app.
+
+Developers can test the installed DEB in a graphical session with `npm --prefix workbench/console run verify:linux-desktop`. The test uses an isolated XDG directory to open the vase sample, verify PNG and GLB exports, and import a project offline after closing the desktop app.
 
 ## Built-in agent
 

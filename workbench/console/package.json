@@ -11,6 +11,8 @@
     "seed:demo": "node scripts/seed-native-demo.mjs",
     "package:desktop": "node scripts/package-desktop.mjs",
     "package:mac": "node scripts/package-macos.mjs",
+    "package:linux": "node scripts/package-linux.mjs",
+    "verify:linux-desktop": "node tests/linux-desktop-integration.mjs",
     "package:win": "node scripts/package-windows.mjs",
     "package:win:installer": "node scripts/package-windows-installer.mjs",
     "ui:run": "node scripts/ui-run.mjs",
