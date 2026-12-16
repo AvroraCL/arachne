@@ -1,6 +1,7 @@
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {createPreviewViewport} from './viewport-preview.mjs';
 import {appearanceGroups,vehicleParts} from './vehicle-parts.mjs';
+import {independentMaterials} from './vehicle-object-import.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {studio} from './studio-runtime.mjs';
 
@@ -123,14 +124,20 @@ export function openVehicles(digest,create,activate){
   const summary=find('header span');
   let indexState='';
   const feedback=textureFeedback(find('.vehicle-stage'));
-  const parts=vehicleParts(find('.vehicle-library'),tr,hidden=>{
+  function importLabel(count){
+    text(submit,count===undefined?tr('导入为新工程','Import as New Project'):
+      tr('导入所选物体','Import Selected')+' ('+count+')');
+  }
+  const parts=vehicleParts(find('.vehicle-library'),tr,(hidden,count)=>{
     preview.exclude(hidden);
+    importLabel(count);
     submit.disabled=loading||!parts.canImport();
-  },object=>preview.highlight(object));
+  },object=>preview.highlight(object),find('.vehicle-stage'),find('.vehicle-settings'));
   let shown=null;
   const controls=[root,scan,search,kind,country,lod,size];
   function lock(busy){
     loading=busy;
+    parts.objects.lock(busy);
     for(const control of controls)control.disabled=busy;
     list.inert=parts.root.inert=busy;submit.disabled=busy||!selected||!parts.canImport();
   }
@@ -191,6 +198,7 @@ export function openVehicles(digest,create,activate){
   }
   function pick(index){
     const signal=start();selected=rows[index];parts.begin(selected);
+    importLabel(parts.objects.active()?0:undefined);
     submit.disabled=!selected||!parts.canImport();
     preview?.clear();shown=null;
     list.querySelector('[aria-selected=true]')?.setAttribute('aria-selected','false');
@@ -262,7 +270,10 @@ export function openVehicles(digest,create,activate){
     try{
       const selection=parts.selection();
       const r=await request(digest,selection?'selection':'model',{...args(selected,Number(size.value)),...selection},signal);
-      const file=new File([await r.blob()],selected.name.replace(/[^\p{L}\d_-]/gu,'_').slice(0,96)+'.glb',{type:'model/gltf-binary'});
+      const blob=await r.blob();
+      signal.throwIfAborted();
+      const data=parts.objects.split()?await independentMaterials(blob):blob;
+      const file=new File([data],selected.name.replace(/[^\p{L}\d_-]/gu,'_').slice(0,96)+'.glb',{type:'model/gltf-binary'});
       signal.throwIfAborted();
       const missing=Number(r.headers.get('X-Arachne-Missing'));
       if(missing&&!window.confirm(tr('缺少 '+missing+' 张贴图，仍要导入吗？',missing+' textures missing. Continue?'))){

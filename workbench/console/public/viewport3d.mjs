@@ -1498,8 +1498,9 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     showPreviewModel,
     selectPreviewObject(object){
       if(!previewOnly||!model)return;
-      const selected=object?.parent===model?object:null;
-      setObjectOutline(selected?[selected]:[],null,selected);
+      const selected=Array.isArray(object)?object.filter(mesh=>mesh.isMesh&&mesh.parent?.parent===model):
+        object?.parent===model?[object]:[];
+      setObjectOutline(selected,null,selected.at(-1));
     },
     viewMoving:()=>!!axisMotion,
     // Offscreen captures cannot wait for a visible editor's progressive previews.

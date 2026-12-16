@@ -1,6 +1,7 @@
 import {Group} from 'three';
 import {artworkCatalog,suggestArtwork} from './vehicle-artwork.mjs';
 import {vehiclePresets} from './vehicle-presets.mjs';
+import {objectImport} from './vehicle-object-import.mjs';
 const sourceLabel=id=>'source-node-'+id;
 const finishes={Decal:'贴花',Glass:'玻璃',Chrome:'镀铬',Rubber:'橡胶',Metal:'金属',Fabric:'织物',
   Wood:'木纹',Emblem:'徽标',Lettering:'文字',Paint:'涂装',Camo:'迷彩',Stripe:'条纹',Marking:'标记',
@@ -100,7 +101,7 @@ export function appearanceGroups(scene){
   return groups.size?{layout,groups,textures:!!textureLayout,preset,nodes}:null;
 }
 
-export function vehicleParts(library,tr,onChange,onFocus){
+export function vehicleParts(library,tr,onChange,onFocus,stage,settings){
   const root=document.createElement('section');
   root.className='vehicle-parts';root.hidden=true;
   root.innerHTML='<button type="button" aria-expanded="false" class="vehicle-part-toggle"><span></span><small></small></button>'+
@@ -119,7 +120,8 @@ export function vehicleParts(library,tr,onChange,onFocus){
   // IDs, so returning to a more detailed mesh restores the user's selection.
   let item,layout,groups,chosen=null,previous,focus,aliases;
   const rows=new Map();
-  let presets;
+  let presets,selection;
+  const objects=objectImport(stage,settings,tr,()=>sync());
   function applyPreset(rebuild=false){
     const mask=presets?.mask()??[];
     for(const [id,group] of groups){
@@ -139,7 +141,9 @@ export function vehicleParts(library,tr,onChange,onFocus){
     return typeof alias==='string'?null:artwork.get(alias?.artwork??groups.get(id).art?.artwork);
   }
   function begin(next){
+    selection=null;objects.suspend();
     if(item!==next){
+      objects.reset();
       presets?.reset();
       artwork=next?catalog(next.unit):new Map();
       item=next;layout=previous=focus=undefined;chosen=null;search.value='';
@@ -257,10 +261,19 @@ export function vehicleParts(library,tr,onChange,onFocus){
     if(focus!==id)mark(focus,false);
     focus=id;
     mark(id,true);
-    onFocus(groups.get(id)?.faces&&(!chosen||chosen.has(id))?groups.get(id).object:undefined);
+    onFocus(selection?.meshes??(groups.get(id)?.faces&&(!chosen||chosen.has(id))?groups.get(id).object:undefined));
   }
   function sync(nextFocus=focus){
-    const hidden=presets?.mask().map(sourceLabel)??[],ids=selected();
+    const masked=new Set(presets?.mask()),hidden=[...masked].map(sourceLabel),ids=selected();
+    selection=objects.update(groups,ids,masked,presets?.editing()??false);
+    presets?.lockEditing(objects.active());
+    if(selection?.isolated){
+      const excluded=new Set();
+      for(const id of ids)for(const node of groups.get(id).byNode.keys()){
+        if(!selection.visible.has(node))excluded.add(sourceLabel(node));
+      }
+      hidden.push(...excluded);
+    }
     for(const [id,row] of rows){
       const checked=!chosen||chosen.has(id);
       row.querySelector('input[type=checkbox]').checked=checked;
@@ -268,12 +281,13 @@ export function vehicleParts(library,tr,onChange,onFocus){
     }
     count.textContent=ids.length+' / '+[...groups.values()].filter(g=>g.faces).length;
     const absent=previous?[...previous].filter(id=>!groups.has(id)).length:0;
-    note.textContent=presets?.editing()?tr('点击模型隐藏物体 · 撤销逐个恢复','Click to hide an object · Undo to restore'):
+    note.textContent=selection?tr('只导入已选物体中勾选的贴图表面','Checked surfaces of selected objects only'):
+      presets?.editing()?tr('点击模型隐藏物体 · 撤销逐个恢复','Click to hide an object · Undo to restore'):
       absent?tr('当前精度缺少 '+absent+' 个'+(list.classList.contains('by-texture')?'贴图组':'部件'),absent+' groups unavailable at this LOD'):
       artwork.size?tr('点击模型定位 · F2 搜索游戏名称或重命名','Click to locate · F2 search artwork or rename'):
       tr('点击模型定位 · F2 重命名 · 只导入勾选项','Click to locate · F2 rename · Import checked only');
     toggle.title=note.textContent;
-    onChange(hidden);
+    onChange(hidden,selection?.visible.size);
     focusPart(nextFocus);
   }
   all.onclick=()=>{chosen=null;sync();};
@@ -282,6 +296,7 @@ export function vehicleParts(library,tr,onChange,onFocus){
     if(!index)return;
     if(index.preset)presets??=vehiclePresets(root,tr,applyPreset);
     presets?.attach(index);
+    objects.attach(index);
     list.classList.toggle('by-texture',index.textures);
     toggle.firstElementChild.textContent=index.textures?tr('按贴图分组','Texture groups'):tr('外观部件','Appearance parts');
     search.placeholder=index.textures?tr('搜索贴图或材质槽','Search textures or slots'):tr('搜索名称、编号或 UV','Name, number or UV');
@@ -336,6 +351,7 @@ export function vehicleParts(library,tr,onChange,onFocus){
   }
   function locate(object){
     if(root.inert||root.hidden)return;
+    if(objects.pick(object?.userData.sourceNode))return;
     if(presets?.pick(object?.userData.sourceNode))return;
     while(object&&object.userData.arachnePart===undefined)object=object.parent;
     const id=object?.userData.arachnePart,row=rows.get(id);
@@ -348,18 +364,18 @@ export function vehicleParts(library,tr,onChange,onFocus){
     row.scrollIntoView({block:'nearest'});
     row.querySelector('.vehicle-part-select').focus({preventScroll:true});
   }
-  return {root,begin,attach,locate,
+  return {root,begin,attach,locate,objects,
     setArtwork:entries=>{catalog=artworkCatalog(entries,tr);},
-    canImport:()=>groups?selected().length>0:chosen===null&&!presets?.mask().length,
+    canImport:()=>objects.active()?!!selection?.visible.size:groups?selected().length>0:chosen===null&&!presets?.mask().length,
     selection(){
       if(!groups)return null;
-      const ids=selected().map(id=>{
+      const ids=(selection?.textures??selected()).map(id=>{
         if(!groups.get(id).art)return id;
         const alias=aliases.get(id),entry=official(id);
         if(entry)return {id,artwork:entry.key,language:tr('zh','en')};
         return typeof alias==='string'?{id,alias}:id;
       });
-      const preset=presets?.selection(ids);
+      const preset=presets?.selection(ids,selection?.visible);
       if(preset)return preset;
       if(chosen===null&&ids.every(Number.isInteger))return null;
       return {layout,groups:ids};

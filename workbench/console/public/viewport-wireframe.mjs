@@ -77,7 +77,7 @@ export function createViewportWireframe(){
           }
           const {front,back}=lines(mesh,indices,creases);
           let owner=mesh;
-          while(owner&&owner.userData.modelingId===undefined)owner=owner.parent;
+          while(owner&&owner.userData.modelingId===undefined&&!selection.has(owner))owner=owner.parent;
           const pair=materials[overlays&&selection.has(owner)?owner===active?2:1:0];
           front.material=pair.front;back.material=pair.back;
           front.layers.mask=back.layers.mask=mesh.layers.mask;

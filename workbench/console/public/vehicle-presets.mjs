@@ -94,6 +94,7 @@ export function vehiclePresets(root,tr,changed){
   }
   return {
     reset,
+    lockEditing(value){edit.disabled=value;},
     editing:()=>!tools.hidden,
     attach(index){
       if(!index.preset){reset();return;}
@@ -111,8 +112,8 @@ export function vehiclePresets(root,tr,changed){
       }
       hidden.add(id);apply('custom');return true;
     },
-    selection(groups){
-      const hiddenNodes=visibleMask();
+    selection(groups,only){
+      const hiddenNodes=only?[...available].filter(id=>!only.has(id)):visibleMask();
       if(hiddenNodes.length)return {layout,groups:[{hiddenNodes},...groups]};
     }
   };
