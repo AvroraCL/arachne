@@ -104,6 +104,7 @@ export function uvTransform(mesh,selection,udim=false){
       if(!validUVVertex(u,v,udim,1e-8))valid=false;
       mesh.points[id]=[u,v];
     });
+    mesh.positionVersion=(mesh.positionVersion??0)+1;
     return valid;
   }
   // Remove transform roundoff at tile edges without folding a whole UDIM
@@ -124,5 +125,9 @@ export function uvTransform(mesh,selection,udim=false){
     }
     return updates;
   }
-  return {preview,changes,center,restore:()=>ids.forEach((id,i)=>{mesh.points[id]=[pairs[2*i],pairs[2*i+1]];})};
+  function restore(){
+    ids.forEach((id,i)=>{mesh.points[id]=[pairs[2*i],pairs[2*i+1]];});
+    mesh.positionVersion=(mesh.positionVersion??0)+1;
+  }
+  return {preview,changes,center,restore};
 }

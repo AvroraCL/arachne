@@ -37,6 +37,54 @@ async function api(route,body){
   const response=await fetch(origin+route,body===undefined?{}:{method:'POST',headers,body:JSON.stringify(body)});
   const json=await response.json();assert.ok(response.ok,JSON.stringify(json));return json;
 }
+async function checkDenseUV(page){
+  const result=await page.evaluate(async()=>{
+    const {drawUVOverlay,disposeUVOverlay}=await import('/uv-overlay.mjs');
+    const {uvTransform}=await import('/uv-topology.mjs');
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+    const options={overlay:true,wire:true,wireOpacity:55};
+    const view={width:128,height:128,size:100,left:0,top:0};
+    let reads=0;
+    const points=new Proxy([[.1,.205],[.9,.205],[.1,.605],[.9,.605],[2,2],[3,3]],{
+      get(array,key){reads++;return array[key];}
+    });
+    const edges=[{ids:[0,1],boundary:true},{ids:[2,3]},...Array(24000).fill({ids:[4,5]})];
+    const mesh={points,edges,groups:[[[0],[1],[2],[3]]]},vertices=new Set();
+    let selected=new Set();
+    const draw=(mode=1)=>drawUVOverlay(canvas,view,mesh,mode,selected,vertices,options,null,[0,0]);
+    const pixel=(x,y)=>[...ctx.getImageData(x,y,1,1).data];
+    draw();
+    const wire=pixel(50,60);
+    reads=0;view.top=10;view.size=110;options.wire=false;draw();
+    const panReads=reads,hidden=pixel(50,76),before=pixel(50,32);
+    selected=new Set([0]);draw();
+    const active=pixel(50,32);
+    const edit=uvTransform(mesh,[0,1]);
+    edit.preview([0,.1]);draw();
+    const moved=pixel(50,43),old=pixel(50,32);
+    edit.restore();draw();
+    const restored=pixel(50,32);
+    draw(0);
+    const dot=pixel(11,32);
+    mesh.triangles=[{ids:[0,1,2],island:0},{ids:[0,1,2],island:1}];
+    draw(3);
+    const filled=pixel(35,48);
+    selected=new Set([0,1]);draw(3);
+    const overlap=pixel(35,48);
+    disposeUVOverlay(canvas);
+    return {panReads,wire,hidden,before,active,moved,old,restored,dot,filled,overlap};
+  });
+  assert.equal(result.panReads,0,'panning and zooming a dense UV overlay must reuse geometry');
+  assert.ok(result.wire[3]>0&&result.hidden[3]===0);
+  assert.ok(result.before[2]>150&&result.active[0]>result.active[2]+100);
+  assert.equal(result.old[3],0);
+  assert.deepEqual(result.moved,result.active);
+  assert.deepEqual(result.restored,result.active);
+  assert.ok(result.dot[0]>220&&result.dot[1]>160);
+  assert.equal(result.filled[3],88);
+  assert.equal(result.overlap[3],0,'overlapping selected triangles keep even-odd fill');
+}
+
 async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
   const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'高分辨率工业外壳与防护涂层测试工程'});
@@ -220,6 +268,7 @@ async function verify(){
     assert.deepEqual(await styles('scene'),expected);
     assert.deepEqual(await styles('shader'),expected);
     await changeEditor('scene','UV 编辑器');
+    await checkDenseUV(page);
     assert.deepEqual(await styles('uv'),expected);
     const uv=page.locator('.editor-area[data-editor=uv]:visible').first();
     const texture=uv.getByLabel('UV 画布',{exact:true});

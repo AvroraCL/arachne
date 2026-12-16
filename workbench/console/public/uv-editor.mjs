@@ -4,7 +4,7 @@ import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
 import {chromeButton,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {uvTopology,pickUV,uvBounds,uvTransform,readLinkedUV,modelSelectionFromUV} from './uv-topology.mjs';
-import {drawUVOverlay,exportUVLayout} from './uv-overlay.mjs';
+import {drawUVOverlay,disposeUVOverlay,exportUVLayout} from './uv-overlay.mjs';
 import {showUVAtlas} from './uv-atlas-dialog.mjs';
 import {markLimit} from './marking-layer.mjs';
 import {showArrangeDialog} from './arrange-dialog.mjs';
@@ -551,7 +551,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     return true;
   }
   window.addEventListener('blur',()=>{if(drag||transform)cancel();},{signal});
-  signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
+  signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
   return {sync,schedule,keydown,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
     state:()=>({uvOptions:{...options},uvMode:mode,uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};

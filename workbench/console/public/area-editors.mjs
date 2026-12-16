@@ -2423,7 +2423,8 @@ function createImageEditor(ctx,bridge,uv){
   });
   function updateStatus(size=extent()){
     const {inspection,status:preview}=uv?uvMaterial():{};
-    status.textContent=`${Math.round(size*zoom/textureLayout(project.document,slot||project.document?.source.material).size*1000)/10}%　${materialPreviewText(frame,inspection,preview,project.document?.revision)}`;
+    const text=`${Math.round(size*zoom/textureLayout(project.document,slot||project.document?.source.material).size*1000)/10}%　${materialPreviewText(frame,inspection,preview,project.document?.revision)}`;
+    if(status.textContent!==text)status.textContent=text;
   }
   function layout(){
     if(!shown)return;
