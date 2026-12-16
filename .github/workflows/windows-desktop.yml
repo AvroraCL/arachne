@@ -18,7 +18,8 @@ concurrency:
 jobs:
   desktop:
     runs-on: windows-2025
-    timeout-minutes: 25
+    # Leave headroom for cold Rust builds and artifact upload after desktop verification.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
