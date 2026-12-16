@@ -1,4 +1,5 @@
 //! Local cosmetic assets only. No game process, network or persistent unpack cache.
+mod index;
 mod model;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -52,30 +53,6 @@ fn resolve_root(input: &str) -> Result<PathBuf> {
         "请选择包含 content/base/res/dynModelDesc.bin 的游戏目录"
     );
     Ok(root.components().collect())
-}
-fn packs(root: &Path) -> BTreeMap<String, PathBuf> {
-    let mut out = BTreeMap::new();
-    for prefix in RES {
-        for kind in TYPES {
-            for entry in fs::read_dir(root.join(prefix).join(kind))
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                    continue;
-                };
-                if !name.ends_with(".grp")
-                    || name.contains("_xray")
-                    || !entry.file_type().is_ok_and(|f| f.is_file())
-                {
-                    continue;
-                }
-                out.insert(format!("{kind}/{name}"), entry.path());
-            }
-        }
-    }
-    out
 }
 fn list_pack(path: &Path) -> Result<Vec<String>> {
     let file = vehicle::map(path)?;
@@ -181,36 +158,17 @@ fn exterior(pack: &str, names: &[String], labels: &BTreeMap<String, [String; 2]>
     }
     items
 }
-fn run(method: &str, args: &Value, output: Option<&Path>) -> Result<Value> {
+fn run(method: &str, args: &Value, output: Option<&Path>, cache: Option<Value>) -> Result<Value> {
     let root = resolve_root(args["root"].as_str().context("缺少安装路径")?)?;
-    let files = packs(&root);
-    let labels = labels(&root);
-    let translated = labels.is_ok();
-    let labels = labels.unwrap_or_default();
     match method {
-        "wt-assets.catalog" => {
-            let mut items = Vec::new();
-            let mut skipped = 0;
-            for (pack, path) in files {
-                match list_pack(&path) {
-                    Ok(names) => {
-                        items.extend(exterior(&pack, &names, &labels));
-                    }
-                    Err(_) => skipped += 1,
-                }
-            }
-            ensure!(
-                !items.is_empty(),
-                "未找到可读取的载具资源，请检查游戏文件是否完整"
-            );
-            Ok(json!({"root":root,"items":items,"skipped":skipped,"translated":translated}))
-        }
+        "wt-assets.catalog" => index::catalog(&root, cache),
         "wt-assets.model" => {
             let name = args["name"].as_str().context("请选择模型")?;
             let pack = args["pack"].as_str().context("请选择资源包")?;
-            let path = files.get(pack).context("资源包已变更，请重新扫描")?;
+            let path = index::lookup(&root, pack).context("资源包已变更，请重新扫描")?;
+            let labels = labels(&root).unwrap_or_default();
             ensure!(
-                exterior(pack, &list_pack(path)?, &labels)
+                exterior(pack, &list_pack(&path)?, &labels)
                     .iter()
                     .any(|v| v["name"] == name),
                 "资源包中未找到该模型"
@@ -225,7 +183,7 @@ fn run(method: &str, args: &Value, output: Option<&Path>) -> Result<Value> {
                 .context("贴图精度无效")?;
             model::convert(
                 &root,
-                path,
+                &path,
                 name,
                 lod as usize,
                 size as u32,
@@ -251,15 +209,24 @@ fn main() -> Result<()> {
             run(
                 &format!("wt-assets.{}", method.to_string_lossy()),
                 &args,
-                out.as_deref()
+                out.as_deref(),
+                None
             )?
         );
     } else {
-        let req: Value = serde_json::from_reader(io::stdin())?;
+        let mut req: Value = serde_json::from_reader(io::stdin())?;
         let mut reply = json!({"jsonrpc":"2.0","id":req["id"]});
+        let cache = req["params"]
+            .as_object_mut()
+            .and_then(|p| p.remove("cache"));
         let params = &req["params"];
         let out = (params["output"] == "model.glb").then_some(Path::new("model.glb"));
-        match run(req["method"].as_str().unwrap_or(""), &params["args"], out) {
+        match run(
+            req["method"].as_str().unwrap_or(""),
+            &params["args"],
+            out,
+            cache,
+        ) {
             Ok(value) => reply["result"] = value,
             Err(e) => reply["error"] = json!({"code":-32001,"message":format!("{e:#}")}),
         }

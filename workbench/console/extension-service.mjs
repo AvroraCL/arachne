@@ -2,6 +2,8 @@ import {openExtensions} from './extension-manager.mjs';
 import {executeExtension,modelSource} from './extension-runtime.mjs';
 import {ensure} from './update-format.mjs';
 import {aepCatalog} from './plugins/agent/aep.mjs';
+import path from 'node:path';
+import fs from 'node:fs/promises';
 
 function surfaceAssets({revision,source,paint}){
   return {revision,materials:[source.material,...Object.keys(paint.textureSets??{})],
@@ -10,6 +12,7 @@ function surfaceAssets({revision,source,paint}){
 
 export async function extensionService({root,data,origin,read,body,send,notify,agent,onChange,trusted,onExecution}){
   const manager=await openExtensions(root,data);
+  const vehicleIndex=path.join(data,'.extensions','wt-assets-index.json');
   const busy=new Map();
   const switching=new Set();
   const switches=new Set(['approve','restore','rollback','enable','disable','remove']);
@@ -29,7 +32,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     const signal=parent?AbortSignal.any([parent,abort.signal]):abort.signal;
     try{
       signal.throwIfAborted();
-      if(modelResponse)return await modelSource(manager,input,modelResponse,signal);
+      if(modelResponse)return await modelSource(manager,input,modelResponse,signal,vehicleIndex);
       const module=req&&!manager.get(id)?.active?trusted?.(id):undefined;
       const target=module?{enabled:key=>key===id&&module.enabled,isOfficial:key=>key===id,
         get:key=>key===id?{active:{manifest:module.direct.manifest,digest:module.hash}}:undefined}:manager;
@@ -75,6 +78,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     }
     try{
       const result=await manager.manage(input,ui,signal);
+      if(ui&&input.action==='remove'&&input.id==='wt-assets')await fs.rm(vehicleIndex,{force:true});
       if(key&&!manager.enabled('agent'))agent?.stop();
       if(!['catalog','list','inspect'].includes(input.action))
         await onChange?.(input.action,input.id??result.id);

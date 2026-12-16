@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {ensure} from './update-format.mjs';
+import {ensure,atomic,readJson,sha} from './update-format.mjs';
 import {nativePolicy} from './extension-package.mjs';
 import {pluginRuntime} from './plugins/runtime.mjs';
 import {previewLayerChanges,runPaintCommands} from './paint.mjs';
@@ -75,7 +75,7 @@ async function rpc(entry,pkg,method,params,signal,prepare,collect){
 
 // A model source works before a project exists. Never send project data or
 // accept a file path from the reply. Stream while the RPC directory is owned.
-export async function modelSource(manager,{command,packageDigest,args},res,signal){
+export async function modelSource(manager,{command,packageDigest,args,rebuild},res,signal,indexFile){
   ensure(command==='wt-assets.catalog'||command==='wt-assets.model','未知模型来源');
   const [id,name]=command.split('.'),entry=manager.get(id)?.active;
   function current(){
@@ -90,9 +90,35 @@ export async function modelSource(manager,{command,packageDigest,args},res,signa
   await nativePolicy({manifest:pkg.manifest,official:false,command:name,args},signal);
   current();
   const params=name==='catalog'?{args}:{args,output:'model.glb'};
+  // Only this host can supply previous state. The browser never chooses a
+  // cache path or sees the untranslated records. A new grant starts cold.
+  const limit=2*1024*1024;
+  if(name==='catalog'&&indexFile){
+    params.cache=null;
+    if(rebuild!==true){
+      try{
+        const stat=await fs.lstat(indexFile);
+        if(stat.isFile()&&stat.size<=limit){
+          const saved=await readJson(indexFile);
+          if(saved.digest===packageDigest&&saved.hash===sha(JSON.stringify(saved.cache)))params.cache=saved.cache;
+        }
+      }catch{/* An absent or damaged index is rebuilt from local files. */}
+    }
+    current();
+  }
   return rpc(entry,pkg,command,params,signal,current,async(dir,result)=>{
     current();
-    if(name==='catalog')return result;
+    if(name==='catalog'){
+      const {cache,...catalog}=result;
+      if(indexFile&&cache){
+        const saved={digest:packageDigest,hash:sha(JSON.stringify(cache)),cache};
+        try{
+          ensure(Buffer.byteLength(JSON.stringify(saved))<=limit);
+          await atomic(indexFile,saved);
+        }catch{catalog.persisted=false;}
+      }
+      return catalog;
+    }
     const file=path.join(dir,'model.glb'),stat=await fs.lstat(file);
     ensure(stat.isFile()&&stat.nlink===1&&stat.size>=28&&stat.size<=capacity.modelBytes,'模型无效或超过工程容量上限');
     const handle=await fs.open(file,'r');

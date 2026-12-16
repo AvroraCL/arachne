@@ -1,7 +1,7 @@
 import {LoadingManager} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {modelPreview} from './profile-preview.mjs';
-import {enhanceSelectMenu} from './paint-select.mjs';
+import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {studio} from './studio-runtime.mjs';
 
 const tr=(zh,en)=>studio.locale==='en'?en:zh;
@@ -10,10 +10,10 @@ const regions={usa:'美国',us:'美国',uk:'英国',germ:'德国',ussr:'苏联',
 const region=code=>code?tr(regions[code]??code.toUpperCase(),code.toUpperCase()):tr('未标注','Unmarked');
 const types={aircrafts:tr('航空','Aircraft'),tanks:tr('地面','Ground'),ships:tr('海上','Naval')};
 const key='arachne.wt-assets.root';
-async function request(packageDigest,command,args,signal){
+async function request(packageDigest,command,args,signal,rebuild=false){
   const response=await fetch('/api/extensions',{method:'POST',signal,
     headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
-    body:JSON.stringify({action:'model-source',packageDigest,command:'wt-assets.'+command,args})});
+    body:JSON.stringify({action:'model-source',packageDigest,command:'wt-assets.'+command,args,rebuild})});
   if(!response.ok)throw Error((await response.json()).error);
   return response;
 }
@@ -40,7 +40,8 @@ export function openVehicles(digest,create,activate){
   const cancel=find('footer button'),submit=find('.primary');
   const text=(node,value)=>node.textContent=value;
   text(find('strong'),tr('导入模型　战争雷霆','Import Model　War Thunder'));
-  text(scan,tr('重新扫描','Rescan'));text(cancel,tr('取消','Cancel'));text(submit,tr('导入为新工程','Import as New Project'));
+  text(scan,tr('更新索引','Refresh index'));text(cancel,tr('取消','Cancel'));text(submit,tr('导入为新工程','Import as New Project'));
+  scan.title=tr('检查新增、变更和移除的资源包。按住 Shift 点击可重建全部索引。','Check for changes. Shift-click to rebuild the entire index.');
   root.value=localStorage.getItem(key)??'';
   root.placeholder=tr('自动检测，或输入 War Thunder 安装目录','Auto-detect or enter the War Thunder directory');
   search.placeholder=tr('搜索中文名、英文名或模型 ID','Search name or model ID');
@@ -58,6 +59,8 @@ export function openVehicles(digest,create,activate){
   for(const select of [kind,country,lod,size])enhanceSelectMenu(select);
   dialog.showModal();
   let all=[],rows=[],selected,loadedRoot='',preview,timer,task,loading=false,committing=false,scanning=false;
+  const summary=find('header span');
+  let indexState='';
   const loader=new GLTFLoader(new LoadingManager().setURLModifier(()=>{throw Error(tr('预览不允许外部资源','External preview data blocked'));}));
   const controls=[root,scan,search,kind,country,lod,size];
   function lock(busy){
@@ -105,29 +108,43 @@ export function openVehicles(digest,create,activate){
     }
     list.append(fragment);
   }
-  function filter(){
+  function filter(previous){
     if(loading||scanning)return;
     const q=normalize(search.value);
     rows=all.filter(x=>(!kind.value||kind.value===x.kind)&&(!country.value||country.value===region(x.country))&&x.search.includes(q));
-    text(find('header span'),rows.length+' / '+all.length);
-    list.replaceChildren();list.scrollTop=0;append();pick(0);
+    text(summary,indexState+rows.length+' / '+all.length);
+    const index=previous?Math.max(0,rows.findIndex(x=>x.pack===previous.pack&&x.name===previous.name)):0;
+    list.replaceChildren();list.scrollTop=0;
+    do{append();}while(list.children.length<=index&&list.children.length<rows.length);
+    pick(index);
   }
-  async function refresh(){
+  async function refresh(rebuild=false){
+    const previous=selected,previousCountry=country.value;
     const signal=start();
     scanning=true;scan.disabled=submit.disabled=true;selected=null;all=[];rows=[];list.replaceChildren();preview?.clear();
-    text(status,'');text(stage,tr('正在索引本地资源…','Indexing local assets…'));
+    text(summary,'');summary.title='';indexState='';
+    text(status,'');text(stage,rebuild?tr('正在重建索引…','Rebuilding index…'):tr('正在检查本地资源…','Checking local assets…'));
     try{
       const path=root.value.trim();
-      const catalog=await (await request(digest,'catalog',{root:path},signal)).json();
+      const catalog=await (await request(digest,'catalog',{root:path},signal,rebuild)).json();
       signal.throwIfAborted();
       loadedRoot=catalog.root;root.value=loadedRoot;
       if(path)localStorage.setItem(key,loadedRoot);else localStorage.removeItem(key);
+      const stats=catalog.stats;
+      if(stats){
+        const changes=stats.scanned+stats.removed;
+        const label=stats.cold?tr('索引已建立','Indexed'):changes||stats.relabel?tr('索引已更新','Updated'):tr('索引已复用','Up to date');
+        indexState=(catalog.persisted===false?tr('索引未保存','Index not saved'):label)+' · ';
+        summary.title=tr(`资源包　复用 ${stats.reused}　扫描 ${stats.scanned}　移除 ${stats.removed}　跳过 ${catalog.skipped}`,
+          `Packs: ${stats.reused} reused, ${stats.scanned} scanned, ${stats.removed} removed, ${catalog.skipped} skipped`);
+      }
+      if(catalog.skipped||!catalog.translated)indexState+=tr('部分资源不可读 · ','Partial catalogue · ');
       all=catalog.items.map(x=>({...x,kind:x.pack.split('/')[0],title:tr(x.label?.[1],x.label?.[0])||x.label?.[0]||x.name,
         search:normalize([x.name,...(x.label??[])].join(' '))}));
       const countries=[...new Set(all.map(x=>region(x.country)))].sort();
       choices(country,tr('资源包地区','Pack region'),[['',tr('所有地区','All regions')],...countries.map(c=>[c,c])]);
-      scanning=false;scan.disabled=false;filter();
-      if(catalog.skipped||!catalog.translated)text(find('header span'),rows.length+tr(' 项 · 部分资源不可读',' items · partial catalogue'));
+      if(countries.includes(previousCountry)){country.value=previousCountry;syncSelectMenu(country);}
+      scanning=false;scan.disabled=false;filter(previous);
     }catch(e){if(!signal.aborted)text(stage,tr('请检查游戏目录','Check game directory'));fail(e,signal);}
     finally{if(!signal.aborted){scanning=false;scan.disabled=false;}}
   }
@@ -157,11 +174,11 @@ export function openVehicles(digest,create,activate){
     e.preventDefault();const i=Math.max(0,Math.min(rows.length-1,rows.indexOf(selected)+(e.key==='ArrowDown'?1:-1)));
     if(i>=list.children.length)append();pick(i);
   };
-  kind.onchange=country.onchange=search.oninput=filter;
+  kind.onchange=country.onchange=search.oninput=()=>filter();
   lod.onchange=()=>{if(selected)pick(rows.indexOf(selected));};
-  root.oninput=()=>{start();scanning=false;scan.disabled=false;all=[];filter();text(stage,tr('按回车扫描目录','Press Enter to scan'));};
+  root.oninput=()=>{start();scanning=false;scan.disabled=false;indexState='';summary.title='';all=[];filter();text(stage,tr('按回车挂载目录','Press Enter to mount'));};
   root.onkeydown=e=>{if(e.key==='Enter')void refresh();};
-  scan.onclick=refresh;submit.onclick=proceed;
+  scan.onclick=event=>refresh(event.shiftKey);submit.onclick=proceed;
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(committing)e.preventDefault();};
   dialog.onclose=()=>{clearTimeout(timer);task?.abort();preview?.dispose();dialog.remove();};
