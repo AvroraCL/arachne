@@ -1,4 +1,5 @@
 import {studio,recordActivity} from './studio-runtime.mjs';
+import {APP_VERSION} from './app-version.mjs';
 // A session belongs to a single open project and is opt-in on each page.
 // Navigation never writes project data. Only the newest *committed* revision
 // can move the view, including when a prior model is still loading.
@@ -6,8 +7,52 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
   const text=notice.querySelector('output'),locate=notice.querySelector('[data-locate]');
   const undoButton=notice.querySelector('[data-undo]'),details=notice.querySelector('details');
   const caption=button.querySelector('span');
+  const menu=document.getElementById('follow-menu'),trigger=menu.querySelector('summary');
+  const panel=menu.querySelector('.follow-panel');
   let stream,project,receipt,observed,enabled=false,generation=0,flashTimer;
-  let pending=false;
+  let connection='connecting',lastEdit,pending=false;
+  function status(){
+    const doc=read(),en=studio.locale==='en',paused=button.dataset.follow==='paused';
+    const label=(zh,english)=>en?english:zh;
+    const state=connection==='retry'?label('正在重连','Reconnecting'):
+      connection==='closed'?label('已断开','Disconnected'):
+      connection==='connecting'?label('正在连接','Connecting'):
+      !enabled?label('已连接','Connected'):
+      lastEdit?label('跟随中','Following'):label('等待提交','Waiting');
+    const name=label('跟随智能体','Follow Agent');
+    const action=enabled?state:paused?label('继续跟随','Resume'):name;
+    const title=enabled?state:state+' · '+(paused?label('已暂停','Paused'):label('未开启跟随','Follow off'));
+    button.dataset.stream=connection;
+    caption.textContent=action;
+    button.setAttribute('aria-label',name+' · '+title);
+    button.title=[doc?.name,title,enabled?label('手动操作将暂停跟随','Manual edits pause follow'):action].filter(Boolean).join(' · ');
+    trigger.title=label('跟随状态','Follow status');
+    trigger.setAttribute('aria-label',trigger.title);
+    panel.querySelector('strong').textContent=title;
+    panel.querySelector('[data-reconnect]').hidden=connection!=='closed';
+    if(!doc)return;
+    panel.querySelector('[data-project]').textContent=doc.name+' · r'+doc.revision;
+    panel.querySelector('[data-id]').textContent=doc.id;
+    panel.querySelector('[data-service]').textContent=location.host+' · '+APP_VERSION;
+    panel.querySelector('[data-last]').textContent=lastEdit?
+      'r'+lastEdit.revision+' · '+lastEdit.time.toLocaleString(en?'en-GB':'zh-CN',{hour12:false}):
+      label('本次尚未收到 CLI 提交','No CLI edits received this session');
+  }
+  function fitPanel(){
+    if(!menu.open)return;
+    panel.style.translate='';
+    const {left,right}=panel.getBoundingClientRect();
+    panel.style.translate=(Math.max(8-left,Math.min(0,innerWidth-8-right)))+'px';
+  }
+  menu.addEventListener('toggle',()=>{
+    if(menu.open){status();fitPanel();}
+  });
+  window.addEventListener('resize',fitPanel);
+  for(const item of menu.querySelectorAll('[data-open]'))item.onclick=()=>{
+    menu.open=false;
+    document.getElementById(item.dataset.open).click();
+  };
+  panel.querySelector('[data-reconnect]').onclick=connect;
   const latest=target=>target&&target===receipt&&target.project===read()?.id&&target.revision===read().revision;
   const navigable=target=>target.area==='modeling'?target.nodes.length>0:
     target.area==='animation'||target.area==='drawing'||target.area==='material';
@@ -15,21 +60,19 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     enabled=value;
     button.setAttribute('aria-pressed',String(value));
     button.dataset.follow=enabled?'active':manual?'paused':'off';
-    caption.textContent=enabled?'跟随中':manual?'继续跟随':'跟随智能体';
-    button.title=enabled?'正在跟随本工程的 CLI 修改  点击关闭，手动操作自动暂停':
-      (manual?'已暂停  点击继续跟随':'跟随智能体  自动切换工作区并定位 CLI 的修改');
+    status();
     if(!enabled){generation++;pending=false;}
     else if(receipt&&navigable(receipt)){
       pending=true;sync();
     }
   }
   button.onclick=()=>toggle(!enabled);
-  if(studio.follow)toggle(true);
   window.addEventListener('studio-changed',({detail:{previous}})=>{
     if(previous.follow!==studio.follow)toggle(studio.follow);
+    else if(previous.locale!==studio.locale)status();
   });
   function takeOver(event){
-    if(!enabled||event.composedPath().includes(button)&&
+    if(!enabled||event.composedPath().includes(menu)||event.composedPath().includes(button)&&
        (event.type==='pointerdown'||['Enter',' '].includes(event.key)))return;
     if(event.type==='keydown'&&['Shift','Control','Alt','Meta'].includes(event.key))return;
     toggle(false,true);
@@ -76,6 +119,10 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     }
   }
   function sync(){
+    if(menu.open){
+      const doc=read(),field=panel.querySelector('[data-project]');
+      if(doc&&field.textContent!==doc.name+' · r'+doc.revision)status();
+    }
     const target=receipt;
     if(!target)return;
     const doc=read();
@@ -113,6 +160,8 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     const data=JSON.parse(event.data),doc=read();
     if(!doc||event.target!==stream||data.project!==doc.id||data.revision<doc.revision||
        receipt&&!receipt.plugin&&receipt.revision>=data.revision)return;
+    lastEdit={revision:data.revision,time:new Date(data.committedAt??Date.now())};
+    status();
     if(!enabled&&!material&&button.dataset.follow!=='paused'){
       if(doc.revision<data.revision)void refresh();
       return;
@@ -185,9 +234,23 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     stream?.close();
     const doc=read();
     if(!doc)return;
-    if(project!==doc.id){clear();project=doc.id;toggle(false);}
+    connection='connecting';
+    if(project!==doc.id){
+      clear();lastEdit=null;menu.open=false;
+      const initial=project===undefined;
+      project=doc.id;toggle(initial&&!!studio.follow);
+    }else status();
+    menu.hidden=false;
     button.disabled=false;
     const events=stream=new EventSource('/api/projects/'+doc.id+'/paint/material-events?since='+doc.revision);
+    events.onopen=()=>{
+      if(stream!==events)return;
+      connection='connected';status();
+    };
+    events.onerror=()=>{
+      if(stream!==events)return;
+      connection=events.readyState===EventSource.CLOSED?'closed':'retry';status();
+    };
     events.onmessage=event=>receive(event,true);
     events.addEventListener('activity',event=>receive(event,false));
     events.addEventListener('plugin',receivePlugin);
@@ -195,7 +258,7 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
       if(event.target===stream)window.dispatchEvent(new CustomEvent('arachne-plugin-catalog',{detail:JSON.parse(event.data)}));
     });
   }
-  window.addEventListener('pagehide',()=>{stream?.close();generation++;});
+  window.addEventListener('pagehide',()=>{stream?.close();stream=null;generation++;});
   window.addEventListener('pageshow',event=>{if(event.persisted)connect();});
   notice.querySelector('[data-dismiss]').onclick=clear;
   locate.onclick=()=>{

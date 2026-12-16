@@ -591,6 +591,10 @@ fn run(cli: Cli) -> Result<Value, Error> {
             json!({"projects":[]})
         };
         result["dataDir"] = json!(absolute);
+        result["cliVersion"] = json!(local_workbench::app_version());
+        if result.get("workbench").is_none() {
+            result["workbench"] = Value::Null;
+        }
         return Ok(result);
     }
     let mut result = run_material(&data, &id, request)?;
@@ -613,6 +617,11 @@ fn workspace_build_id(workspace: &Path) -> Result<Option<String>, Error> {
     Ok(Some(id.to_owned()))
 }
 
+fn offline_status(id: &str) -> Value {
+    json!({"mode":"offline","project":id,"published":false,
+        "hint":"本数据目录没有工作台服务，修改仅保存在此工程。请核对 --data-dir 和工程 ID。"})
+}
+
 fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error> {
     let data = data.canonicalize().map_err(Error::io)?;
     let workspace = workspace()?;
@@ -621,23 +630,31 @@ fn run_material(data: &Path, id: &str, request: Request) -> Result<Value, Error>
         let service = local_workbench::Workbench::from_url(&owner.url).map_err(Error::io)?;
         let build_id = workspace_build_id(&workspace)?;
         let payload = json!({"data":data,"version":local_workbench::app_version(),"buildId":build_id,"project":id,"request":request});
-        return service
+        let mut result = service
             .post("/api/cli/material", payload.as_object().unwrap().clone())
             .map_err(|error| {
                 serde_json::from_str::<Error>(&error.to_string())
                     .unwrap_or_else(|_| Error::new("service", error.to_string()))
-            });
+            })?;
+        if result.get("projects").is_some() && result.get("workbench").is_none() {
+            result["workbench"] = json!({"service":service.base});
+        }
+        return Ok(result);
     }
     let Access::Offline(_ownership) = access else {
         unreachable!()
     };
-    material_command::execute(
+    let mut result = material_command::execute(
         &data,
         id,
         &offline_layout(&workspace)?,
         request,
         &timestamp()?,
-    )
+    )?;
+    if result["changed"] == true {
+        result["follow"] = offline_status(result["project"].as_str().unwrap_or(id));
+    }
+    Ok(result)
 }
 
 fn offline_layout(workspace: &Path) -> Result<Value, Error> {
@@ -713,15 +730,21 @@ fn output(value: &Value, json_output: bool) {
             "数据目录：{}",
             value["dataDir"].as_str().unwrap_or_default()
         );
+        if let Some(url) = value["workbench"]["service"].as_str() {
+            println!("工作台：{url}（订阅数不代表已开启自动定位）");
+        } else {
+            println!("此目录未连接工作台，离线修改不会发送跟随通知。");
+        }
         if rows.is_empty() {
             println!("此目录中没有已登记的工程。");
         }
         for row in rows {
             println!(
-                "{}\t{}\tr{}",
+                "{}\t{}\tr{}{}",
                 row["id"].as_str().unwrap_or(""),
                 row["name"].as_str().unwrap_or(""),
-                row["revision"]
+                row["revision"],
+                row["subscribers"].as_u64().map(|n| format!("\t{n} 个订阅")).unwrap_or_default()
             )
         }
     } else if let Some(slots) = value["slots"].as_array() {
@@ -743,6 +766,9 @@ fn output(value: &Value, json_output: bool) {
             print_layer(row);
         }
     } else {
+        if let Some(hint) = value["follow"]["hint"].as_str() {
+            println!("{hint}");
+        }
         println!(
             "{} / {} · r{} · {}",
             value["slot"],
@@ -1022,7 +1048,14 @@ fn main() -> ExitCode {
     let short = !fixed_json && (cli.brief || preference.as_deref() == Some("brief"));
     let json_output = fixed_json || json_output || short || preference.as_deref() == Some("json");
     match run(cli) {
-        Ok(value) => {
+        Ok(mut value) => {
+            if !fixed_json && value["follow"].is_object() {
+                let follow = &mut value["follow"];
+                follow["cliVersion"] = json!(local_workbench::app_version());
+                if follow["subscribers"] == 0 {
+                    follow["hint"] = json!("此工程没有窗口订阅。请在同一服务中打开对应工程，核对 ID 并开启跟随。");
+                }
+            }
             let value = if short {
                 brief(value, projected)
             } else {

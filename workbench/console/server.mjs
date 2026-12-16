@@ -129,24 +129,32 @@ function sendDesktopProfile(res,action,input){
 }
 // Share the material event stream. Reconnects only need the newest target.
 const cliListeners=new Set(),lastCliEdit=new Map();
+// A subscription is not proof that a window has applied a revision or moved its camera.
+function followStatus(project){
+  let subscribers=0;
+  for(const listener of cliListeners)if(listener.project===project&&!listener.res.destroyed)subscribers++;
+  return {mode:'online',service:local,serviceVersion:APP_VERSION,packageVersion:PACKAGE_VERSION,project,subscribers};
+}
 function publishCli(data,type=''){
   const {project,revision}=data;
-  if(lastCliEdit.get(project)?.revision>=revision)return;
-  const event=(type?'event: '+type+'\n':'')+'id: '+revision+'\ndata: '+JSON.stringify(data)+'\n\n';
+  if(lastCliEdit.get(project)?.revision>=revision)return false;
+  const event=(type?'event: '+type+'\n':'')+'id: '+revision+'\ndata: '+JSON.stringify({...data,committedAt:Date.now()})+'\n\n';
   lastCliEdit.delete(project);
   lastCliEdit.set(project,{revision,event});
   if(lastCliEdit.size>128)lastCliEdit.delete(lastCliEdit.keys().next().value);
   for(const {project:id,res} of cliListeners)if(id===project&&!res.destroyed)res.write(event);
+  return true;
 }
 function notifyCli(req,project,kind,input,result,primary){
   if(req.headers['x-arachne-client']!=='arachne-cli')return;
   const target=cliActivity(kind,input,result,primary);
-  if(target)publishCli({project,...target},'activity');
+  if(target)return {...followStatus(project),published:publishCli({project,...target},'activity')};
 }
 function announceMaterialEdit(receipt){
   const {project,revision,slot,layerId,layer,changes,verification}=receipt;
-  publishCli({project,revision,slot,layerId,layer,changes:changes.map(({field,before,after})=>({field,before,after})),
+  const published=publishCli({project,revision,slot,layerId,layer,changes:changes.map(({field,before,after})=>({field,before,after})),
     maskUnchanged:verification.maskUnchanged,otherSlotsUnchanged:verification.otherSlotsUnchanged});
+  return {...followStatus(project),published};
 }
 function sendPaintSnapshot(req,res,id,url){
   const known=url.searchParams.get("knownRevision");
@@ -534,7 +542,11 @@ const server=http.createServer(async(req,res)=>{
         JSON.stringify([input.request,new Date().toISOString()])));
       if(result.Err){const e=result.Err;send(res,e.code==='not_found'?404:['conflict','unsaved_draft'].includes(e.code)?409:422,e);}
       else{
-        if(result.Ok.changed)announceMaterialEdit(result.Ok);
+        if(input.request.action==='projects'){
+          result.Ok.workbench={service:local,serviceVersion:APP_VERSION,packageVersion:PACKAGE_VERSION};
+          for(const row of result.Ok.projects)row.subscribers=followStatus(row.id).subscribers;
+        }
+        if(result.Ok.changed)result.Ok.follow=announceMaterialEdit(result.Ok);
         send(res,200,result.Ok);
       }
       return;
@@ -573,8 +585,12 @@ const server=http.createServer(async(req,res)=>{
         send(res,409,{error:'工程修订已变化'});return;
       }
       delete request.ifRevision;
-      send(res,200,await editRegisteredParts(doc,request,result=>
-        notifyCli(req,id,'part',{...request,revision:doc.revision},result)));return;
+      let follow;
+      const edited=await editRegisteredParts(doc,request,result=>{
+        follow=notifyCli(req,id,'part',{...request,revision:doc.revision},result);
+      });
+      if(follow)edited.follow=follow;
+      send(res,200,edited);return;
     }
     if(req.method==='GET'&&parts.length===3){
       if(url.searchParams.get('fields')==='revision'){
@@ -668,7 +684,11 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method==='GET'&&operation==='history-usage'){send(res,200,await historySnapshotUsage(id));return;}
       if(req.method==='GET'&&operation==='texture-sets'&&parts.length===5){send(res,200,await textureSetInventory(doc));return;}
-      if(req.method==='GET'&&operation==='studio'){send(res,200,await studioInfo(doc));return;}
+      if(req.method==='GET'&&operation==='studio'){
+        const result=await studioInfo(doc);
+        result.follow=followStatus(id);
+        send(res,200,result);return;
+      }
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
       if(req.method==='GET'&&operation==='model-log'){file(res,modelGeometryLog(doc,url.searchParams.get('binding')));return;}
@@ -721,7 +741,7 @@ const server=http.createServer(async(req,res)=>{
       }
       if(operation==='studio'){
         const result=await studioPlan(doc,b);
-        if(result.committed)notifyCli(req,id,'commands',b,result,doc.source.material);
+        if(result.committed)result.follow=notifyCli(req,id,'commands',b,result,doc.source.material);
         send(res,200,result);return;
       }
       if(operation==='commands'){
@@ -904,7 +924,8 @@ const server=http.createServer(async(req,res)=>{
       if(operation==='model'){send(res,200,await saveProjectModel(doc,b));return;}
       if(operation==='mesh-edit'&&parts.length===5){
         const result=await editProjectMesh(doc,b);
-        notifyCli(req,id,'mesh',b,result);
+        const follow=notifyCli(req,id,'mesh',b,result);
+        if(follow)result.follow=follow;
         send(res,200,result);return;
       }
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):await importPaint(doc,b));

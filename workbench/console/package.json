@@ -31,6 +31,7 @@
     "verify:image-embedded": "node tests/image-embedded-integration.mjs",
     "verify:image-size": "node tests/image-size-integration.mjs",
     "verify:cli-delivery": "node tests/cli-delivery-integration.mjs",
+    "verify:cli-follow": "node tests/cli-follow-integration.mjs",
     "verify:drawing": "node tests/drawing-integration.mjs",
     "verify:drawing-batch": "node tests/image-layer-batch-integration.mjs",
     "verify:drawing-bake": "node tests/image-layer-bake-integration.mjs",

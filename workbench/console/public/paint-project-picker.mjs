@@ -134,6 +134,7 @@ export function setupProjectPicker({list,current,open,canOpen}){
   const confirm=document.getElementById('confirm-open-project');
   const error=document.getElementById('open-project-error');
   let projects=[],request=0,opening=false;
+  const duplicateNames=new Set();
   const picker=createSearchPicker({
     input:search,list:results,message:document.getElementById('project-results-message'),onSelect:activate,
     onActive:id=>{confirm.disabled=opening||!id;}
@@ -147,7 +148,9 @@ export function setupProjectPicker({list,current,open,canOpen}){
       name.textContent=name.title=project.name;
       const detail=document.createElement('span');
       detail.className='picker-row-detail';
-      detail.textContent=[project.id===current()?'当前工程':'',projectDate(project)].filter(Boolean).join(' · ');
+      detail.textContent=[project.id===current()?'当前工程':'',duplicateNames.has(project.name)?project.id.slice(0,8):'',
+        projectDate(project)].filter(Boolean).join(' · ');
+      detail.title=project.id;
       return {value:project.id,content:[name,detail]};
     });
     picker.setItems(items,terms.length?'没有匹配的工程':'还没有涂装工程');
@@ -187,6 +190,12 @@ export function setupProjectPicker({list,current,open,canOpen}){
     void list().then(items=>{
       if(!dialog.open||token!==request)return;
       projects=orderedProjects(items,false);
+      duplicateNames.clear();
+      const names=new Set();
+      for(const {name} of projects){
+        if(names.has(name))duplicateNames.add(name);
+        names.add(name);
+      }
       render();
       search.disabled=false;
       if(document.activeElement===close||document.activeElement===dialog)search.focus();

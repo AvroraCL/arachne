@@ -129,10 +129,32 @@
   </nav>
   <span class="window-project-title" hidden></span>
   <div class="project-tools" role="group" aria-label="工程保存">
-    <button id="agent-follow" type="button" aria-pressed="false" aria-label="跟随智能体" disabled>
-      <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/><path d="M8 7v6l5-3Z" fill="currentColor" stroke-width="1"/></svg>
-      <span>跟随智能体</span>
-    </button>
+    <div class="follow-tools">
+      <button id="agent-follow" type="button" aria-pressed="false" aria-label="跟随智能体" disabled>
+        <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/><path d="M8 7v6l5-3Z" fill="currentColor" stroke-width="1"/></svg>
+        <span>跟随智能体</span>
+      </button>
+      <details id="follow-menu" class="paint-menu" name="paint-menubar-menu" hidden>
+        <summary aria-label="跟随状态" title="跟随状态">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+        </summary>
+        <div class="follow-panel">
+          <strong role="status"></strong>
+          <button type="button" data-reconnect data-en="Reconnect" hidden>重新连接</button>
+          <dl>
+            <dt data-en="Project">当前工程</dt><dd><output data-project></output></dd>
+            <dt data-en="Project ID">工程 ID</dt><dd><output data-id></output></dd>
+            <dt data-en="Service">工作台服务</dt><dd><output data-service></output></dd>
+            <dt data-en="Last CLI edit">最近提交</dt><dd><output data-last></output></dd>
+          </dl>
+          <p data-en="Only live CLI edits to this project appear here. Offline files and other projects stay separate. Compare the service and ID with arachne project list.">只接收当前工程的在线提交。离线源稿和其他工程的修改不会自动显示。用 arachne project list 核对服务地址和工程 ID。</p>
+          <div class="follow-actions">
+            <button type="button" data-open="open-projects" data-en="Switch project">切换工程</button>
+            <button type="button" data-open="open-paint-import" data-en="Open .arcd">打开 .arcd</button>
+          </div>
+        </div>
+      </details>
+    </div>
     <button id="render-background-status" type="button" aria-haspopup="dialog" hidden>
       <svg viewBox="0 0 20 20" class="chrome-icon" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="15" height="11" rx="1.5"/><path d="M6 5 7 3.5h6L14 5"/><circle cx="10" cy="10.5" r="3"/></svg>
       <span></span>

@@ -395,8 +395,14 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, cmd: Studio) -> Result<
                 .ok_or_else(|| "缺少参数说明".into());
         }
         Studio::Inspect => {
-            let (service, id, _) = registered_scene::desktop_workbench(project, data)?;
-            return service.request(&format!("/api/projects/{id}/paint/studio"), None);
+            let (service, id, dir) = registered_scene::desktop_workbench(project, data)?;
+            let mut result = service.request(&format!("/api/projects/{id}/paint/studio"), None)?;
+            if result.get("follow").is_none() {
+                result["follow"] = json!({"mode":"online","service":service.base,"project":id,
+                    "hint":"此工作台版本未提供窗口订阅信息。"});
+            }
+            result["follow"]["dataDir"] = json!(dir);
+            return Ok(result);
         }
         Studio::Camera { from, edit } => {
             plan.camera = Some(read(from)?);

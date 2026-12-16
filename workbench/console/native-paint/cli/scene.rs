@@ -150,7 +150,8 @@ fn read(file: &Path) -> Result<Scene> {
     Ok(s)
 }
 fn receipt(s: &Scene, path: &Path) -> Value {
-    json!({"project":s.name,"file":path,"revision":s.revision,"partCount":s.parts.len()})
+    json!({"project":s.name,"file":path,"revision":s.revision,"partCount":s.parts.len(),
+        "follow":{"mode":"file","published":false,"hint":"本地建模源稿不会同步到工作台。保存为 .arcd 后可在工作台打开副本。"}})
 }
 pub fn create(c: Create) -> Result<Value> {
     if c.name.trim().is_empty() {
@@ -487,5 +488,6 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
         fs::hard_link(archive, &c.output)?
     }
     r["archive"] = json!(c.output);
+    r["follow"] = super::archive_parts::archive_status();
     Ok(r)
 }

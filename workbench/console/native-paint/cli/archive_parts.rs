@@ -59,6 +59,10 @@ pub fn translate(
     )
 }
 
+pub(super) fn archive_status() -> Value {
+    json!({"mode":"archive","published":false,"hint":"已另存工程文件。请在工作台打开这个文件，原窗口不会自动切换。"})
+}
+
 pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value> {
     let names: Vec<String> = serde_json::from_value(request["names"].clone())?;
     if !super::is_project_archive(output) {
@@ -126,6 +130,7 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
     let mut result = changed;
     let receipt = result.as_object_mut().ok_or("无效的修改回执")?;
     receipt.remove("project");
+    receipt.insert("follow".into(), archive_status());
     receipt.insert("archive".into(), json!(output));
     receipt.insert("source".into(), json!(input));
     receipt.insert("verification".into(), verification);

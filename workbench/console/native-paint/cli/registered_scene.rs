@@ -104,6 +104,12 @@ fn offline(data: &Path, input: &Value) -> Result<Value> {
     piped(offline_command(data)?, input)
 }
 
+fn offline_edit(data: &Path, id: &str, input: &Value) -> Result<Value> {
+    let mut result = offline(data, input)?;
+    result["follow"] = super::offline_status(id);
+    Ok(result)
+}
+
 pub fn mesh_edit(project: Option<&str>, configured: Option<PathBuf>, input: Value) -> Result<Value> {
     let fields = input.as_object().ok_or("网格操作请求必须是 JSON 对象")?;
     let (data, id) = location(project, configured, false)?;
@@ -111,7 +117,7 @@ pub fn mesh_edit(project: Option<&str>, configured: Option<PathBuf>, input: Valu
     match access(&data)? {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
             &format!("/api/projects/{id}/paint/mesh-edit"), fields.clone()),
-        Access::Offline(_guard) => offline(&data, &json!({"id":id,"meshEdit":input})),
+        Access::Offline(_guard) => offline_edit(&data, &id, &json!({"id":id,"meshEdit":input})),
     }
 }
 
@@ -186,14 +192,17 @@ pub fn desktop_workbench(
     configured: Option<PathBuf>,
 ) -> Result<(Workbench, String, PathBuf)> {
     let (data, id) = location(project, configured, false)?;
+    let missing_service = || super::Error::new("service", format!(
+        "此操作需要运行中的工作台。请用 arachne project list 核对 --data-dir 和 --project，确认工作台使用同一数据目录（{}）。",
+        data.display()
+    ));
+    if !data.try_exists()? {
+        return Err(missing_service().into());
+    }
     let data = data.canonicalize()?;
     match access(&data)? {
         Access::Desktop(lock) => Ok((Workbench::from_url(&lock.url)?, id, data)),
-        Access::Offline(_) => Err(super::Error::new(
-            "service",
-            "此操作需要连接运行中的阿拉克涅工作台，请先启动工作台服务",
-        )
-        .into()),
+        Access::Offline(_) => Err(missing_service().into()),
     }
 }
 
@@ -439,7 +448,12 @@ pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.upload_zip(&input)?,
         Access::Offline(_) => offline(&data, &json!({"archive":input}))?,
     };
-    Ok(json!({"opened":true,"project":doc["id"],"name":doc["name"],"revision":doc["revision"]}))
+    let mut follow = json!({"mode":"registered","published":false,"project":doc["id"],
+        "hint":"副本已登记。请在同一数据目录的工作台中按工程 ID 打开，原窗口不会自动切换。"});
+    if let Access::Desktop(lock) = &owner {
+        follow["service"] = json!(lock.url);
+    }
+    Ok(json!({"opened":true,"project":doc["id"],"name":doc["name"],"revision":doc["revision"],"follow":follow}))
 }
 pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) -> Result<Value> {
     let (data, id) = location(project, configured, false)?;
@@ -450,7 +464,7 @@ pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) 
             request.as_object().unwrap().clone(),
         ),
         Access::Offline(_guard) if request["action"] == "list" => list_parts(&data, &id),
-        Access::Offline(_guard) => offline(&data, &json!({"id":id,"edit":request})),
+        Access::Offline(_guard) => offline_edit(&data, &id, &json!({"id":id,"edit":request})),
     }
 }
 

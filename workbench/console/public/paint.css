@@ -31,7 +31,27 @@ button.primary:hover:not(:disabled){background:#4b4b4b}
 #agent-follow[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:#fff}
 #agent-follow[aria-pressed=true]:hover{background:var(--chrome-accent-hover,#5480c4)}
 #agent-follow:focus-visible{outline:0;filter:brightness(1.35)}
+.follow-tools{display:inline-flex;align-items:center;position:relative}
+.follow-tools:has(details:not([hidden])) #agent-follow{border-radius:5px 0 0 5px}
+#follow-menu{position:static}
+#follow-menu summary{display:grid;place-items:center;width:20px;height:24px;padding:0;border-radius:0 5px 5px 0;background:#303030}
+#follow-menu[open] summary,#follow-menu summary:hover{background:#484848}
+#agent-follow[aria-pressed=true]:is([data-stream=retry],[data-stream=closed]){background:#805721}
+.follow-panel{
+  position:absolute;top:calc(100% + 4px);right:0;z-index:20;width:min(322px,calc(100vw - 20px));
+  font-size:12px;line-height:1.5;color:#ddd;background:#292929;box-shadow:0 6px 18px #0008;
+  border:1px solid #171717;border-radius:5px;padding:12px;white-space:normal;text-align:left;
+}
+.follow-panel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:10px 0}
+.follow-panel dt,.follow-panel p{color:#bdbdbd}
+.follow-panel dd{margin:0;overflow-wrap:anywhere;user-select:text;font-variant-numeric:tabular-nums}
+.follow-panel p{margin:0 0 10px;border-top:1px solid #ffffff14;padding-top:8px}
+.follow-actions{display:flex;gap:6px}
+.follow-panel button{flex:1;background:#404040;border:0;border-radius:4px;padding:5px}
+.follow-panel button:hover{background:#505050}
+.follow-panel [data-reconnect]{margin-left:8px}
 @media(max-width:875px){
+  .follow-panel{right:auto;left:0}
   #agent-follow{min-width:24px;padding:0 4px}
   #agent-follow span{display:none}
 }
