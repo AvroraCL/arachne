@@ -26,7 +26,7 @@ export function cliActivity(kind,input,result,primary){
   const documentId=input.documentId??input.imageLayer?.documentId;
   if(documentId)return {revision,area:'drawing',label:kind==='text'?'编辑文字':'导入图像',
     documentId,layerId:result.layerId??input.layerId??input.imageLayer?.layerId};
-  const target={revision,area:'material',slot:input.textureSet??primary};
+  const target={revision,area:'material',slot:input.textureSet??input.textureSlots?.[0]??primary};
   if(kind==='commands'){
     const last=result.studio?input.operations?.findLast(item=>['textureSet','fittedText'].includes(item.op))??input.operations?.at(-1):input.operations?.at(-1);
     const op=last?.op==='textureSet'?last.edit:last;

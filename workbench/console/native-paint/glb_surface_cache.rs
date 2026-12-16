@@ -205,6 +205,8 @@ pub(crate) fn load_model_surface<'a>(
         .map(|region| ProtectionRegion { low: region.min, high: region.max }).collect()).collect();
     let mut labels = HashMap::new();
     let mut inputs = Vec::new();
+    let mut axes = Vec::new();
+    let repeat = if frames_only { Vec::new() } else { crate::glb_texture_maps::repeat_axes(model.metadata)? };
     for (i, binding) in model.plan.primitives.iter().enumerate() {
         let name = &node_names[binding.node];
         if settings.registered_objects.as_ref().is_some_and(|names| !names.contains(name)) { continue; }
@@ -216,6 +218,7 @@ pub(crate) fn load_model_surface<'a>(
         let (positions, changed) = if let Some(replay) = edited.as_mut() {
             (std::mem::take(&mut replay.vertices[i]), replay.changed[i])
         } else { (rows(&primitive.positions), false) };
+        axes.push(repeat.get(binding.material as usize).copied().unwrap_or_default());
         inputs.push(SurfaceSource { positions, indices: primitive.triangle_indices(),
             normals: primitive.normals.as_ref().filter(|_| !changed).map(rows),
             uv: if frames_only { None } else { primitive.uv.as_ref().map(rows) },
@@ -223,7 +226,18 @@ pub(crate) fn load_model_surface<'a>(
             material, protected: settings.projection_exclude_materials.iter().any(|name| name == label) ||
                 settings.projection_exclude_objects.contains(name), regions: &regions[binding.node] });
     }
-    Ok((collect_surface(&inputs, frames_only)?, labels, node_names))
+    let mut surface = collect_surface(&inputs, frames_only)?;
+    let mut start = 0;
+    for (input, axes) in inputs.iter().zip(axes) {
+        let end = start + input.indices.len();
+        if axes != [false; 2] && input.uv.is_some() {
+            for i in start..end {
+                surface.valid[i] = u8::from(crate::registration_surface::accepts_uv(surface.uv[i], axes));
+            }
+        }
+        start = end;
+    }
+    Ok((surface, labels, node_names))
 }
 
 // Retain the registered triangles across slots, not the per-material 4K maps.

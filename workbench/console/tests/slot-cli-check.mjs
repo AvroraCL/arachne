@@ -6,6 +6,7 @@ import {execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+import {capacity} from '../public/uv-selection-geometry.mjs';
 
 export async function verifySlotCli({origin,data,panels,json,stop}){
   const file=name=>path.join(data,name);
@@ -63,6 +64,7 @@ Image.new('RGB',(24,16),(204,92,30)).save(sys.argv[3])
   await cli('asset','import','--slot','Latch','--file','label.png','--placement-json','place.json');
   const decal=stack(await read()).at(-1);
   assert.equal(decal.kind,'decal');
+  assert.equal(decal.scale,.25);
   const edit=(...opts)=>cli('material','layer','--slot','Latch','--layer-id',decal.id,...opts);
   await edit('--hide','--x','0.25','--scale','0.4');
   const moved=stack(await read()).at(-1);
@@ -71,6 +73,27 @@ Image.new('RGB',(24,16),(204,92,30)).save(sys.argv[3])
   assert.equal(stack(await read()).at(-1).visible,true);
   await assert.rejects(edit('--delete','--if-revision','0'));
   await edit('--delete');
+  const placeInline=scale=>cli('asset','import','--slot','Latch','--file','label.png',
+    '--placement-json',JSON.stringify({x:.5,y:.5,scale}));
+  await assert.rejects(placeInline(0));
+  await placeInline(1);
+  const fullDecal=stack(await read()).at(-1);
+  assert.deepEqual([fullDecal.space,fullDecal.x,fullDecal.y,fullDecal.scale],['uv',.5,.5,1]);
+  await cli('material','layer','--slot','Latch','--layer-id',fullDecal.id,'--delete');
+  const multi=name=>cli('asset','import','--slot','Shell','--slot',name,'--file','label.png',
+    '--placement-json','{"x":0.5,"y":0.5,"scale":1}');
+  const before=await read();
+  await assert.rejects(multi('Missing'));
+  await assert.rejects(multi('Shell'));
+  assert.equal((await read()).revision,before.revision);
+  const both=await multi('Latch');
+  const after=await read();
+  assert.equal(after.revision,before.revision+1);
+  assert.ok(both.asset.id);
+  for(const layer of [after.paint.layers.at(-1),stack(after).at(-1)])
+    assert.deepEqual([layer.image,layer.scale],[both.asset.id,1]);
+  await cli('project','undo');
+  assert.deepEqual((await read()).paint,before.paint);
   assert.equal(stack(await read()).length,3);
   const pngSize=async name=>{
     const bytes=await fs.readFile(file(name));
@@ -94,10 +117,56 @@ assert image.getextrema()[0][1]>150,image.getextrema()
   await fs.writeFile(file('draw.json'),JSON.stringify(many));
   await draw();
   const full=await read();assert.equal(stack(full).length,128);
-  await assert.rejects(cli('material','fill','--slot','Latch','--layer','Overflow','--color','#112233'));
-  assert.equal((await read()).revision,full.revision);
+  const extra=()=>cli('material','fill','--slot','Latch','--layer','Overflow','--color','#112233');
+  if(capacity.materialLayers>128){
+    await extra();
+    assert.equal(stack(await read()).length,129);
+    await cli('project','undo');
+  }else{
+    await assert.rejects(extra());
+    assert.equal((await read()).revision,full.revision);
+  }
   await cli('project','undo');
   assert.equal(stack(await read()).length,3);
+  // Two disjoint panels use a single source map. One triangle set is a
+  // full repeat away, and both map to exactly the same texels.
+  execFileSync(pythonExecutable(),['-B','-c',`
+from tests.glb_fixtures import append_texture,png_bytes,write_glb
+from PIL import Image
+import sys,json,struct
+doc=json.loads(sys.argv[1])
+raw=bytearray(sys.stdin.buffer.read())
+doc['materials']=doc['materials'][1:]
+pbr=doc['materials'][0]['pbrMetallicRoughness']
+pbr.pop('metallicRoughnessTexture')
+pbr['baseColorTexture']=append_texture(doc,raw,png_bytes(Image.new('RGB',(32,32),(0,0,16))),'Blue')
+for i,p in enumerate(doc['meshes'][0]['primitives']):
+    p['material']=0
+    doc['accessors'].append(dict(doc['accessors'][2],bufferView=len(doc['bufferViews'])))
+    doc['bufferViews'].append(dict(buffer=0,byteOffset=len(raw),byteLength=32))
+    u=1+i
+    raw.extend(struct.pack('<8f',u,1,u+1,1,u+1,0,u,0))
+    p['attributes']['TEXCOORD_0']=len(doc['accessors'])-1
+write_glb(sys.argv[2],doc,raw)
+Image.new('RGB',(32,32),(220,40,30)).save(sys.argv[3])
+`,JSON.stringify(model),file('repeated.glb'),file('shared.png')],{input:binary});
+  const repeated=await fetch(origin+'/api/projects/model-import?material=0&preserveTextures=1',{
+    method:'POST',headers:{Origin:origin,'Content-Type':'model/gltf-binary'},body:await fs.readFile(file('repeated.glb'))});
+  const fixture=await repeated.json();
+  assert.equal(repeated.status,201,JSON.stringify(fixture).slice(0,280));
+  const run=(...args)=>promisify(execFile)(exe,['--project',fixture.id,'--json',...args],
+    {env:{...process.env,ARACHNE_DATA_DIR:data},cwd:data});
+  await run('asset','import','--file','shared.png','--placement-json','{"x":0.5,"y":0.5,"scale":1}');
+  await run('material','preview','--slot',fixture.source.material,'--size','512','--output','shared-result.png');
+  execFileSync(pythonExecutable(),['-B','-c',`
+from PIL import Image
+import sys
+rgb=Image.open(sys.argv[1]).convert('RGB')
+for pt in [(51,60),(260,267),(470,31)]:
+    r,g,b=rgb.getpixel(pt)
+    assert r>185 and g<70 and b<60,(pt,r,g,b)
+`,file('shared-result.png')]);
+  console.log('PASS repeated GLB panels, full UV decal on shared texels');
   await stop();
   // Reproduce a pre-fix source layer on the isolated fixture only.
   const draft=file('projects/'+doc.id+'/project-draft.json');

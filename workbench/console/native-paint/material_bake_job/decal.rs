@@ -36,6 +36,7 @@ enum Placement {
 pub(super) struct Decal {
     image: Arc<MaterialImage>,
     placement: Placement,
+    full_uv: bool,
     pub(super) binding: Option<String>,
 }
 
@@ -55,6 +56,7 @@ impl Decal {
         current: &str,
     ) -> Result<Self> {
         let size = image.bytes().1;
+        let mut full_uv = false;
         let placement = if !entry["projector"].is_null() {
             let projector: SpatialProjector = serde_json::from_value(entry["projector"].clone())?;
             Placement::Spatial(projector.with_image(size))
@@ -71,6 +73,9 @@ impl Decal {
                 canvas,
             );
             if canvas {
+                full_uv = config.x == 0.5 && config.y == 0.5 && config.scale == 1.0
+                    && config.rotation == 0.0 && config.uv_scale == [1.0; 2]
+                    && entry["text"].is_null();
                 Placement::Canvas(plan)
             } else {
                 Placement::Legacy(plan)
@@ -83,6 +88,7 @@ impl Decal {
         Ok(Self {
             image,
             placement,
+            full_uv,
             binding,
         })
     }
@@ -170,6 +176,24 @@ impl Decal {
                         written,
                     );
                 }
+                // A 1:1 UV image intentionally addresses the same texel on all
+                // its owners. Never relax the 3D brush or projection masks.
+                if self.full_uv && layer.geometry.is_none() && !layer.has_mask_operations()
+                    && layer.layout.image.is_none() && self.binding.is_none()
+                    && scene.atlas.collision[tile.start..end].contains(&1)
+                {
+                    let side = tile.side;
+                    let (ids, uv): (Vec<_>, Vec<_>) = (tile.start..end)
+                        .filter(|&i| scene.atlas.protected[i] == 0
+                            && scene.atlas.owner.get(i).is_some_and(|face| face >= 0))
+                        .filter_map(|i| {
+                            let point = [i % side, i / side].map(|v| (v as f64 + 0.5) / side as f64);
+                            Some(((i - tile.start) as isize, plan.at(point)?))
+                        })
+                        .unzip();
+                    let uv = MaterialUv::Wide(&uv);
+                    return self.blend(layer, tile, &ids, uv, Some(uv), result, written);
+                }
                 match plan.tile(allowed, reference, tile.start, end) {
                     PlanarSamples::Canvas(ids, uv) => self.blend(
                         layer,
@@ -216,8 +240,10 @@ impl Decal {
         let mut weights = Vec::with_capacity(ids.len());
         for (i, (&id, &[_, _, _, alpha])) in ids.iter().zip(&ink).enumerate() {
             let weight = (layer.opacity * alpha) * mask.at(i);
-            if !layer.input_only {
-                written[id as usize] |= u8::from(weight > 0.0);
+            if !layer.input_only && weight > 0.0 {
+                let shared = self.full_uv && tile.surface.is_some_and(|scene|
+                    scene.atlas.collision[tile.start + id as usize] != 0);
+                written[id as usize] |= if shared { crate::material_bake_output::SHARED_UV_WRITE } else { 1 };
             }
             weights.push(weight);
         }

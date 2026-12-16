@@ -30,7 +30,29 @@ impl Raster<'_> {
         for &id in selection {
             let face = id as usize;
             let Some(&triangle) = points.get(face) else { return 2 };
-            covered |= self.triangle::<STEP>(id, triangle, uv[face], flags[face] != 0);
+            let coords = uv[face];
+            if crate::registration_surface::uv_in_range(coords) {
+                covered |= self.triangle::<STEP>(id, triangle, coords, flags[face] != 0);
+                continue;
+            }
+            // Translate the triangle as a whole. Wrapping its three vertices
+            // independently would stretch every triangle crossing a seam.
+            let mut span = [1usize; 2];
+            let mut local = coords;
+            for (axis, count) in span.iter_mut().enumerate() {
+                let [a,b,c] = coords.map(|p| p[axis]);
+                let low = a.min(b).min(c).floor();
+                *count = ((a.max(b).max(c).ceil() - low) as usize).max(1);
+                for p in &mut local { p[axis] -= low; }
+            }
+            // Prevent malformed input from requesting unbounded raster passes.
+            if span[0].saturating_mul(span[1]) > 256 { return 3; }
+            for y in 0..span[1] {
+                for x in 0..span[0] {
+                    let sample = local.map(|[u,v]| [u - x as f64, v - y as f64]);
+                    covered |= self.triangle::<STEP>(id, triangle, sample, flags[face] != 0);
+                }
+            }
         }
         u8::from(covered)
     }
@@ -140,6 +162,7 @@ pub(crate) fn rasterize_grid<const STEP: usize>(
     match raster.draw::<STEP>(points, uv, flags, selection) {
         0 => Ok(None),
         1 => Ok(Some(atlas)),
+        3 => Err("单个三角面跨越超过 256 个 UV 周期，请先细分该面"),
         _ => Err("原 UV 缓存引用了无效的三角面"),
     }
 }
@@ -188,6 +211,7 @@ pub(crate) fn rasterize_bands(
         match raster.draw::<1>(points, uv, flags, selection) {
             0 => (),
             1 => covered = true,
+            3 => return Err("单个三角面跨越超过 256 个 UV 周期，请先细分该面"),
             _ => return Err("原 UV 缓存引用了无效的三角面"),
         }
         if let Some(file) = positions.as_deref_mut() {
@@ -203,6 +227,18 @@ pub(crate) fn rasterize_bands(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_crosses_seam_without_folding_geometry_or_losing_protection() {
+        let points = [[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]];
+        let uv = [[[0.75,-1.],[1.25,-1.],[0.75,0.]]];
+        let atlas = rasterize(&points,&uv,&[1],&[0],8,None).unwrap();
+        assert_eq!(&atlas.owner[..8], &[0,0,-1,-1,-1,-1,0,0]);
+        assert_eq!(atlas.protected[0],1);
+        assert_eq!(atlas.xyz[0],[0.625,0.0625,0.]);
+        let huge = [[[0.,0.],[1e12,0.],[0.,1.]]];
+        assert!(rasterize(&points,&huge,&[0],&[0],8,None).is_err());
+    }
 
     #[test]
     fn sparse_grid_matches_full_centers_with_clipping_overlaps_and_small_faces() {

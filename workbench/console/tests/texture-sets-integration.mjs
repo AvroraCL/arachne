@@ -1158,7 +1158,10 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
 }
 try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
-  if(process.argv.includes('--slot-cli')){
+  if(process.argv.includes('--pager')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    await (await import('./texture-pager-integration.mjs')).verifyPager(await browser.newPage(),origin);
+  }else if(process.argv.includes('--slot-cli')){
     const {verifySlotCli}=await import('./slot-cli-check.mjs');
     await verifySlotCli({origin,data,panels:panels(),json,stop:()=>stopFixture(server)});
   }else{

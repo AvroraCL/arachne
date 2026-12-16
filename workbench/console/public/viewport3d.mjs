@@ -824,6 +824,23 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     for (const [name, list] of materials) {
       if(onlyName&&onlyName!==name)continue;
       const slotMaps=slotTextures.get(name)?.maps;
+      const first=materialState.get(list.values().next().value);
+      const tiled=textureLayout(doc,name).tiles.length>0;
+      // Preserve the source glTF sampler when replacing its images with live
+      // or baked PBR maps. Explicit UDIM layouts have their own tile lookup.
+      const wrap=map=>{
+        if(!map)return;
+        const wrapS=tiled?THREE.ClampToEdgeWrapping:first?.map?.wrapS??THREE.ClampToEdgeWrapping;
+        const wrapT=tiled?THREE.ClampToEdgeWrapping:first?.map?.wrapT??THREE.ClampToEdgeWrapping;
+        if(map.wrapS!==wrapS||map.wrapT!==wrapT){
+          map.wrapS=wrapS;map.wrapT=wrapT;map.needsUpdate=true;
+        }
+      };
+      if(name===doc.source.material){
+        for(const map of Object.values(livePaint??{}))wrap(map);
+        if(preview){wrap(texture);for(const map of Object.values(scalarTextures))wrap(map);}
+      }
+      for(const map of Object.values(slotMaps??{}))wrap(map);
       const saved=doc.paint?.sourceMaterials?.[name];
       const factors=sourcePreview?.name===name?{...saved,...sourcePreview.patch}:saved;
       const coverage=markedMaps.get(name);

@@ -43,14 +43,27 @@ pub(crate) struct Config {
     pub inputs: Inputs,
 }
 
+// Separate an intentional shared UV write from a conflicting 3D write.
+// A mixed flag (3) must still fail the conflict check.
+pub(crate) const SHARED_UV_WRITE: u8 = 2;
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Coverage {
+    shared_uv_texels_written: usize,
     written_texels: usize,
     eligible_texels: usize,
     protected_texels_written: usize,
     conflict_texels_written: usize,
     conflict_texels: usize,
+}
+
+#[test]
+fn shared_uv_accounting_keeps_conflicting_and_protected_writes_visible() {
+    let stats = Coverage::count([&[0,0,0,1], &[1,1,1,0], &[SHARED_UV_WRITE,1,3,1], &[0;4]]);
+    assert_eq!(stats.shared_uv_texels_written, 1);
+    assert_eq!(stats.conflict_texels_written, 2);
+    assert_eq!(stats.protected_texels_written, 1);
 }
 
 impl Coverage {
@@ -62,7 +75,11 @@ impl Coverage {
             stats.written_texels += usize::from(written != 0);
             stats.eligible_texels += usize::from(eligible != 0);
             stats.protected_texels_written += usize::from(written != 0 && protected != 0);
-            stats.conflict_texels_written += usize::from(written != 0 && conflict != 0);
+            if written == SHARED_UV_WRITE && conflict != 0 {
+                stats.shared_uv_texels_written += 1;
+            } else {
+                stats.conflict_texels_written += usize::from(written != 0 && conflict != 0);
+            }
             stats.conflict_texels += usize::from(conflict != 0);
         }
         stats

@@ -451,7 +451,10 @@ impl ProofViews {
                         }
                     }
                     let rgb = colors.map_or([145, 148, 153], |tex| {
-                        let at = |n: f64| ((n * 512.) as usize).min(511);
+                        let at = |n: f64| {
+                            let local = if (0.0..=1.0).contains(&n) { n } else { n.rem_euclid(1.) };
+                            ((local * 512.) as usize).min(511)
+                        };
                         let s = at(dot(weights, uv.map(|p| p[0])));
                         let t = at(1. - dot(weights, uv.map(|p| p[1])));
                         tex[t * 512 + s]

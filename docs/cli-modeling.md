@@ -149,9 +149,12 @@ cargo run --locked --release -p arachne-cli --example project_bench -- \
 ```sh
 arachne asset import --project ID --file label.png --name '机身标识' --json
 arachne asset import --project ID --file label.png --placement-json position.json --if-revision N
+arachne asset import --project ID --file color.png --slot Shell --slot Shell_2 --placement-json '{"x":0.5,"y":0.5,"scale":1}'
 ```
 
 PNG 最大 24 MiB，宽高各不超过 8192 像素。只导入素材时，重复导入相同图片会复用现有素材。加上 `--placement-json` 会新建贴花层，位置文件的内容例如 `{"x":0.25,"y":0.5}`。离线只导入素材时，Rust 直接写入工作副本，支持撤销和重做。
+
+位置也可直接传 JSON 对象。默认缩放为 0.25，可用 `scale` 指定 0.01 到 4。居中、无旋转、缩放为 1 的整图 UV 贴花可覆盖共享 UV，受保护区域和三维笔触仍遵循原来的限制。重复指定 `--slot` 可同时向多个槽放置同一张图，一次撤销，材质槽名需逐个列出。多槽导入不接受 `parentId` 或节点目标。
 
 ### 添加与修改文字
 

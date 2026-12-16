@@ -312,6 +312,7 @@ Version 0.3.0 supports trials, decals and editable text on secondary slots of re
 
 - Try `draw --slot Latch --from layers.json --preview draft.png`. Replace `--preview draft.png` with `--confirm TOKEN` to commit shapes and text in one undo step.
 - Add a decal with `asset import --slot Latch --file logo.png --placement-json place.json`. A minimal placement file contains `{"x":0.5,"y":0.3}`.
+- For a full UV map, use `asset import --slot Shell --slot Shell_2 --file color.png --placement-json '{"x":0.5,"y":0.5,"scale":1}'`. List each target slot explicitly. One undo restores all slots. The default scale is 0.25.
 - Find IDs with `material layers --slot Latch --brief`. Edit a label with `text set --slot Latch --layer-id ID --text B14`.
 - Adjust a UV decal in place with `material layer --slot Latch --layer-id ID --x 0.4 --scale 0.25 --rotation 15`. Replace the transform options with `--hide`, `--show` or `--delete` to change visibility or remove a layer. Deleting a group removes its children.
 - For older projects, make a backup and run `material layer --slot Latch --layer-id ID --restore-maps` on the secondary source layer. This undoable operation recovers missing normal, ambient occlusion and emission maps from the original GLB. It skips configured channels.

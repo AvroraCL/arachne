@@ -168,6 +168,12 @@ pub(crate) fn paint_uv([u, v]: [f64; 2]) -> [f64; 2] {
     [u + 0., 1. - v]
 }
 
+pub(crate) fn accepts_uv(uv: Uv, repeat: [bool; 2]) -> bool {
+    uv.iter().all(|p| p.iter().enumerate().all(|(i, v)| {
+        v.is_finite() && (repeat[i] || (0.0..=1.0).contains(v))
+    }))
+}
+
 pub(crate) fn uv_in_range(uv: Uv) -> bool {
     uv.iter().flatten().all(|coordinate| (0.0..=1.0).contains(coordinate))
 }

@@ -222,6 +222,44 @@ struct Sampler {
 
 fn repeat() -> u32 { 10497 }
 
+#[test]
+fn repeat_respects_explicit_axis_clamping_and_untextured_materials() {
+    let source = br#"{"materials":[{},{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+        {"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}],
+        "textures":[{},{"sampler":0}],"samplers":[{"wrapS":33071}]}"#;
+    assert_eq!(repeat_axes(source).unwrap(), [[false,false],[true,true],[false,true]]);
+}
+
+// A material without a source image may instead be authored as UDIM.
+// Only the sampler for the imported UV0 image authorizes periodic coverage.
+pub(crate) fn repeat_axes(metadata: &[u8]) -> Result<Vec<[bool; 2]>> {
+    #[derive(Deserialize, Default)]
+    struct Maps {
+        #[serde(default)]
+        materials: Vec<serde_json::Value>,
+        #[serde(default)]
+        textures: Vec<serde_json::Value>,
+        #[serde(default)]
+        samplers: Vec<Sampler>,
+    }
+    let doc: Maps = serde_json::from_slice(metadata)?;
+    Ok(doc.materials.iter().map(|m| {
+        let info = &m["pbrMetallicRoughness"]["baseColorTexture"];
+        let Some(texture) = info["index"].as_u64().and_then(|i| doc.textures.get(i as usize)) else {
+            return [false; 2];
+        };
+        if info["texCoord"].as_u64().unwrap_or(0) != 0 { return [false; 2]; }
+        let sampler = match texture["sampler"].as_u64() {
+            None => Sampler::default(),
+            Some(i) => match doc.samplers.get(i as usize) {
+                Some(s) => *s,
+                None => return [false; 2],
+            }
+        };
+        [sampler.wrap_s == repeat(), sampler.wrap_t == repeat()]
+    }).collect())
+}
+
 impl Default for Sampler {
     fn default() -> Self {
         Self { wrap_s: repeat(), wrap_t: repeat(), mag_filter: None }

@@ -7,7 +7,7 @@ use crate::glb_topology::write_model_topology;
 use crate::mesh_vectors::{cross, difference, dot, unit, Point};
 use crate::model_transform::{compose, replay_steps, Matrix, Step};
 use crate::registered_glb::{with_registered_geometry, with_registration_source, RegisteredGlb, RegistrationSource};
-use crate::registration_surface::{drawable_uv, normal_basis, paint_uv, transform, uv_in_range};
+use crate::registration_surface::{accepts_uv, drawable_uv, normal_basis, paint_uv, transform};
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, value::{to_raw_value, RawValue}};
@@ -196,6 +196,7 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
     let hierarchy = Hierarchy::from_model(model);
     let worlds = hierarchy.worlds()?;
     let mut digest = Sha256::new();
+    let repeat = crate::glb_texture_maps::repeat_axes(model.metadata)?;
     let mut eligible = Vec::new();
     let mut known = HashSet::new();
     let mut vertex_count = 0;
@@ -224,7 +225,8 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
             if !usable {
                 if let Some(uv) = &part.uv {
                     let uv = ids.map(|i| paint_uv(uv.vector::<2>(i)));
-                    usable = uv_in_range(uv) && drawable_uv(unit(cross(difference(b, a), difference(c, a))), uv);
+                    let axes = repeat.get(binding.material as usize).copied().unwrap_or_default();
+                    usable = accepts_uv(uv, axes) && drawable_uv(unit(cross(difference(b, a), difference(c, a))), uv);
                 }
             }
         }

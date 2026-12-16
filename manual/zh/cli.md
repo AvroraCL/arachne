@@ -312,6 +312,7 @@ arachne limits --reset
 
 - 用 `draw --slot Latch --from layers.json --preview draft.png` 查看效果。满意后把 `--preview draft.png` 换成 `--confirm TOKEN`，图形和文字可一起撤销。
 - 用 `asset import --slot Latch --file logo.png --placement-json place.json` 添加贴花。位置文件可写成 `{"x":0.5,"y":0.3}`。
+- 整张 UV 贴图可用 `asset import --slot Shell --slot Shell_2 --file color.png --placement-json '{"x":0.5,"y":0.5,"scale":1}'`。逐个列出需要同步导入的槽，一次撤销。省略 `scale` 时仍用 0.25。
 - 用 `material layers --slot Latch --brief` 查图层 ID。用 `text set --slot Latch --layer-id ID --text B14` 修改文字。
 - 用 `material layer --slot Latch --layer-id ID --x 0.4 --scale 0.25 --rotation 15` 原位调整 UV 贴花。把变换参数换成 `--hide`、`--show` 或 `--delete` 可隐藏、显示或删除图层。删除组会同时删除子层。
 - 旧工程若缺图，先备份，再对副槽的源材质贴图层执行 `material layer --slot Latch --layer-id ID --restore-maps`。命令从原始 GLB 补回缺失的法线、环境遮蔽和自发光贴图，跳过已配置的通道，可撤销。

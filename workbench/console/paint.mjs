@@ -1458,7 +1458,31 @@ export async function importBinaryPaint(id,request,stage,chunks){
 export function importPreparedPaint(doc,request,stage,asset){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
   const png=stagedPaintAsset(doc,stage,asset,request.name);
+  if(request.textureSlots!==undefined)return importSlotDecals(doc,request,png);
   return withSlotAssets(doc,request,(view,write)=>applyImportedPaint(doc,request,png,view,write));
+}
+function importedDecal(placement,png){
+  const {x,y,scale=.25,parentId}=fields(placement,['x','y','parentId','scale']);
+  if(!ranged(scale,.01,4))throw Error('贴花缩放需在 0.01 到 4 之间');
+  if(!unit(x)||!unit(y))throw Error('画布图片放置参数无效');
+  return {op:'add',kind:'decal',parentId,patch:{image:png.entry.id,name:png.label,space:'uv',x,y,scale}};
+}
+async function importSlotDecals(doc,request,png){
+  const {revision,textureSlots:names,placement}=request;
+  if(doc.revision!==revision)throw revisionError(doc);
+  if(!Array.isArray(names)||names.length<2||names.length>128||new Set(names).size!==names.length||
+    names.some(name=>typeof name!=='string'||!name.trim()))throw Error('请指定 2–128 个不同的材质槽');
+  if(!placement||['textureSet','maskLayerId','nodeId','materialId','imageLayer','decalTarget'].some(k=>request[k]!==undefined)||
+    placement.parentId!==undefined)throw Error('多槽导入只支持不指定父级的贴花');
+  const operations=names.map(name=>({op:'textureSet',name,edit:importedDecal(placement,png)}));
+  const registered=await renderSceneObjects(doc);
+  const seeds=await prepareTextureSetMaps(doc,{revision,operations},registered);
+  try{
+    return writePaintAsset(doc,revision,png,'批量导入贴花',next=>{
+      applyOperations(next,operations,registered,{textureSeeds:seeds});
+      installSlotSeeds(next,seeds);
+    });
+  }finally{if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});}
 }
 function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,textureSet,imageLayer,decalTarget},png,view,write){
   if(doc.revision!==revision)throw revisionError(doc);
@@ -1485,8 +1509,8 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
   const targetGraph=graphIn(view);
   const imageNode=nodeId===undefined?null:targetGraph?.nodes.find(node=>node.id===nodeId&&node.type==='image');
   if(nodeId!==undefined&&(!imageNode||maskLayerId!==undefined||placement!==undefined))throw Error('请选择单个图像节点导入 PNG');
-  const place=placement===undefined?null:fields(placement,['x','y','parentId']);
-  if(place&&(!unit(place.x)||!unit(place.y)||maskLayerId!==undefined))throw Error('画布图片放置参数无效');
+  const place=placement===undefined?null:importedDecal(placement,png);
+  if(place&&maskLayerId!==undefined)throw Error('画布图片放置参数无效');
   const target=maskLayerId===undefined?null:view.paint.layers.find(layer=>layer.id===maskLayerId);
   if(maskLayerId!==undefined&&!target)throw Error('蒙版图层不存在');
   requireUnlocked(view.paint.layers,target);
@@ -1511,9 +1535,7 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
     if(image)applyOperations(p,[{op:'image',action:'addLayer',documentId:image.documentId,layerId:image.layerId,kind:'image',
       index:image.index,parentId:image.parentId,patch:{asset:entry.id,name:label,...(image.x===undefined?{}:{x:image.x,y:image.y}),
         ...(image.scale===undefined?{}:{scale:image.scale}),...channelPatch}}]);
-    if(place)applyOperations(p,[{op:'add',kind:'decal',parentId:place.parentId,patch:{
-      image:entry.id,name:label,space:'uv',x:place.x,y:place.y,scale:.25
-    }}]);
+    if(place)applyOperations(p,[place]);
   }));
 }
 const renderTextFile=promisify(execFile);

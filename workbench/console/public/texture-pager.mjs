@@ -96,6 +96,10 @@ export function materialPager(host,request,hitAt){
     const entry=entries.get(name);
     const present=inspection?entry?.pages.some(p=>p.channel===inspection):entry?.tiles.length||entry?.raw;
     const page=enabled&&present?entry:null;
+    if(page&&!page.tiles.length){
+      page.repeatS=material.map?.wrapS===THREE.RepeatWrapping;
+      page.repeatT=material.map?.wrapT===THREE.RepeatWrapping;
+    }
     let hook=hooks.get(material);
     if(!hook&&!page)return;
     if(!hook||hook.compile!==material.onBeforeCompile){
@@ -103,20 +107,29 @@ export function materialPager(host,request,hitAt){
       // Three may reuse a program when only the image on a tile changes.
       // Keep the uniform wrappers stable across replacements and undo.
       hook={key,region:{value:null},atlas:{value:null}};hooks.set(material,hook);
-      material.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+(hook.page?.pages.map(t=>t.channel+t.number).join(',')??'off');
+      material.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+
+        (hook.page?.tiles.length?hook.page.pages.map(t=>t.channel+t.number).join(','):
+          hook.page?'raw'+Number(hook.page.repeatS)+Number(hook.page.repeatT):'off');
       hook.compile=material.onBeforeCompile=function(shader,renderer){
         compile.call(this,shader,renderer);
-        const owner=hook.page;if(!owner)return;
-        const {pages,cols}=owner;
+        // Three reuses the last compiled uniform table when a cached program
+        // returns. Keep these bindings even in variants that do not sample them.
         shader.uniforms.pageRegion=hook.region;
         shader.uniforms.pageDetail=detail;
+        shader.uniforms.pageOverview=hook.atlas;
+        const owner=hook.page;if(!owner)return;
+        const {pages,cols}=owner;
         let declarations='varying vec2 tileUV;\nuniform vec4 pageRegion;\nuniform sampler2D pageDetail;\n';
         let fragment='vec2 localUV = vec2(fract(tileUV.x), 1.0-fract(1.0-tileUV.y));\n'+
           'float tileNo=1001.0+floor(tileUV.x)+10.0*floor(1.0-tileUV.y);\n'+
           'if(tileUV.x<0.0||tileUV.x>=10.0)tileNo=-2.0;\n';
+        if(!owner.tiles.length){
+          fragment+='tileNo=1001.0;\n';
+          if(!owner.repeatS)fragment+='if(tileUV.x<0.0||tileUV.x>1.0)tileNo=-2.0;\n';
+          if(!owner.repeatT)fragment+='if(tileUV.y<0.0||tileUV.y>1.0)tileNo=-2.0;\n';
+        }
         if(pages.length){
           declarations+='uniform sampler2D pageOverview;\n';
-          shader.uniforms.pageOverview=hook.atlas;
           const names=new Set(pages.map(p=>p.channel));
           for(const name of names)fragment+='float cell_'+name+'=-1.0;\n';
           pages.forEach((p,i)=>fragment+='if(tileNo=='+p.number+'.0)cell_'+p.channel+'='+i+'.0;\n');
@@ -185,7 +198,12 @@ export function materialPager(host,request,hitAt){
     if(disposed||!doc||!entries.size)return;
     const rect=host.getBoundingClientRect();
     const hit=hitAt(...(point||[rect.left+rect.width/2,rect.top+rect.height/2]));
-    const tile=hit&&udimAt(hit.u,hit.v),owner=entries.get(hit?.sourceMaterial||doc.source.material);
+    const owner=entries.get(hit?.sourceMaterial||doc.source.material);
+    const tile=hit&&owner&&!owner.tiles.length?{
+      number:1001,
+      u:owner.repeatS?hit.u-Math.floor(hit.u):Math.min(1,Math.max(0,hit.u)),
+      v:owner.repeatT?hit.v-Math.floor(hit.v):Math.min(1,Math.max(0,hit.v))
+    }:hit&&udimAt(hit.u,hit.v);
     const item=tile&&tileMap(owner?.tiles.find(t=>t.number===tile.number),'color');
     const raw=!item&&tile?.number===1001?owner?.raw:null;
     if(!owner?.region||!tile||(!item?.asset&&!raw)){if(focus)reset();return;}

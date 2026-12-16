@@ -19,16 +19,16 @@ pub enum Asset {
 
 #[derive(Args)]
 pub struct AssetImport {
-    /// 投放贴花或绑定图像节点的材质槽，省略使用主槽
+    /// 材质槽，省略使用主槽。贴花可重复指定 --slot，一次写入多个槽
     #[arg(long, conflicts_with = "material_id")]
-    slot: Option<String>,
+    slot: Vec<String>,
     /// 本地 PNG 图片路径（不超过 24 MiB）
     #[arg(long)]
     file: PathBuf,
     /// 素材名称（默认使用文件名）
     #[arg(long)]
     name: Option<String>,
-    /// 放置中心 JSON，如 {"x":0.4,"y":0.3}，支持可选 parentId
+    /// 放置 JSON 文件或内联对象，如 {"x":0.5,"y":0.5,"scale":1}，支持可选 parentId
     #[arg(long)]
     placement_json: Option<PathBuf>,
     /// 可选：直接绑定到指定材质节点 ID
@@ -144,16 +144,25 @@ fn check_keys(v: &Value, name: &str, allowed: &[&str]) -> Result<()> {
 }
 
 fn placement(path: &Path, image: bool) -> Result<Value> {
-    let v = read_json_object(path, "placement-json")?;
+    let v = match path.to_str().map(str::trim_start) {
+        Some(raw) if raw.starts_with('{') => serde_json::from_str(raw)
+            .map_err(|e| Error::new("usage", format!("placement-json 格式错误：{e}")))?,
+        _ => read_json_object(path, "placement-json")?,
+    };
     check_keys(
         &v,
         "placement-json",
         if image {
             &["x", "y", "parentId", "index", "anchor"]
         } else {
-            &["x", "y", "parentId"]
+            &["x", "y", "parentId", "scale"]
         },
     )?;
+    if let Some(scale) = v.get("scale") {
+        if !scale.as_f64().is_some_and(|n| (0.01..=4.0).contains(&n)) {
+            return Err(Error::new("usage", "placement-json.scale 需 0.01..4").into());
+        }
+    }
     for k in ["x", "y"] {
         if !v[k].as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)) {
             return Err(Error::new(
@@ -217,11 +226,18 @@ pub fn run_asset(
     if let Some(path) = &args.placement_json {
         body.insert("placement".into(), placement(path, false)?);
     }
-    if let Some(slot) = args.slot {
-        if slot.trim().is_empty() || (args.placement_json.is_none() && args.node_id.is_none()) {
+    if !args.slot.is_empty() {
+        if args.slot.iter().any(|s| s.trim().is_empty()) || (args.placement_json.is_none() && args.node_id.is_none()) {
             return Err(Error::new("usage", "--slot 需要指定槽名，并配合 --placement-json 或 --node-id").into());
         }
-        body.insert("textureSet".into(), json!(slot));
+        if args.slot.len() == 1 {
+            body.insert("textureSet".into(), json!(args.slot[0]));
+        } else {
+            if args.node_id.is_some() || body["placement"].get("parentId").is_some() {
+                return Err(Error::new("usage", "多槽导入只支持不指定 parentId 的贴花").into());
+            }
+            body.insert("textureSlots".into(), json!(args.slot));
+        }
     }
     if let Some(node_id) = args.node_id {
         body.insert("nodeId".into(), json!(node_id));
