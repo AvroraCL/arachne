@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "wt-protect",
+  "name": "原始贴图保护",
+  "version": "1.0.0",
+  "description": "配合战雷涂装导出，按合集生成 UV 蒙版，检查重叠区域，在涂装包中保留导入模型的颜色、Alpha 和 N 图。",
+  "permissions": ["texture.read", "model.read", "mesh.read"],
+  "commands": [{"id":"inspect","kind":"host","label":"查看可用工程素材"}]
+}

@@ -10,6 +10,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const limit=32*1024**2;
 export const components={
+  'wt-protect':['wt-protect.mjs','wt-protect.css','wt-original-source.mjs','wt-protect-worker.mjs'],
   video:['composition-studio.mjs','composition-engine.mjs','composition-scene.mjs','composition-viewport.mjs',
     'composition-studio.css','interlace-renderer.mjs','interlace-shaders.mjs'],
   'wt-skin':['chromove-skin.mjs','chromove-skin.css','chromove-wt-plan.mjs','chromove-wt-archive.mjs','chromove-skin-worker.mjs','chromove-dds.wasm'],

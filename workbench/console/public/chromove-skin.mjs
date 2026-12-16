@@ -4,6 +4,17 @@ import {buildSkinPlan,templateConflicts} from './chromove-wt-plan.mjs';
 import {field,element,panel} from './surface-addon.mjs';
 import {downloadTexture} from './texture-output.mjs';
 import {textureLayout} from './texture-layout.mjs';
+import {activeExtension} from './extension-center.mjs';
+import {protectionPlan} from './wt-protection-settings.mjs';
+
+function protection(doc,plan,wtSource){
+  const rules=protectionPlan(doc,plan.groups,activeExtension('wt-protect'));
+  if(rules.length&&!wtSource)throw Error('保护原图时请选择「战雷原图」法线约定');
+  return rules;
+}
+function checkProtection(doc,plan,rules){
+  if(JSON.stringify(rules)!==JSON.stringify(protection(doc,plan,true)))throw Error('保护规则已变化，请重新导出');
+}
 
 function encode(request,signal,status){
   signal.throwIfAborted();
@@ -20,14 +31,16 @@ function encode(request,signal,status){
     worker.postMessage(request);
   });
 }
-export async function exportSourceSkin(context,ref,size,status){
+export async function exportSourceSkin(context,ref,size,status,doc){
   const {id,revision,slot,signal}=context;
   const plan=buildSkinPlan([{slot,name:ref.colorFrom,colorFrom:ref.colorFrom,
     material:ref.normalLoaded,normalFrom:ref.normalFrom}]);
-  const file=await encode({id,revision,plan,size,flip:false,wtSource:true,bc3:false,alpha:0},signal,status);
+  const protections=protection(doc,plan,true);
+  const file=await encode({id,revision,plan,size,protections,flip:false,wtSource:true,bc3:false,alpha:0},signal,status);
   await context.verify();
+  checkProtection(doc,plan,protections);
   context.download(file,plan.name+'.zip');
-  status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验';
+  status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验'+(protections.length?' · 已保护 '+protections[0].name:'');
 }
 export function open(ctx){
   const ui=panel(ctx),{doc,slot,body,signal,status}=ui;
@@ -126,7 +139,9 @@ export function open(ctx){
         }
       }
       const p=plan();
-      status.textContent=[...p.warnings,...p.maps.map(m=>m.from+' → '+m.to+'  ·  '+m.type),p.name+'.blk'].join('\n');
+      const protectedSlots=protection(doc,p,mode.selectedIndex===0).map(r=>'原图保护 · '+r.slot+' · '+r.name);
+      if(protectedSlots.length&&format.selectedIndex===1)protectedSlots.push('DXT5 为有损压缩，精确保留请使用无损 32 位');
+      status.textContent=[...protectedSlots,...p.warnings,...p.maps.map(m=>m.from+' → '+m.to+'  ·  '+m.type),p.name+'.blk'].join('\n');
       status.classList.remove('wt-error');
       submit.disabled=false;
     }catch(e){status.textContent=e.message;status.classList.add('wt-error');submit.disabled=true;}
@@ -137,11 +152,14 @@ export function open(ctx){
   });
   const submit=ui.action('导出并校验',async()=>{
     const p=plan();
-    const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:Number(size.value),flip:flip.checked,
+    const protections=protection(doc,p,mode.selectedIndex===0);
+    const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:Number(size.value),protections,flip:flip.checked,
       wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex},signal,status);
     await ui.verify();
+    checkProtection(doc,p,protections);
     downloadTexture(file,p.name+'.zip');
-    status.textContent=p.files.length+' 张 DDS 已校验，BLK 引用和压缩包完整';
+    status.textContent=p.files.length+' 张 DDS 已校验，BLK 引用和压缩包完整'+
+      (protections.length?' · 已保护 '+protections.length+' 个纹理集':'');
   },true);
   body.oninput=describe;describe();
 }

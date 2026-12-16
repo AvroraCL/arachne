@@ -3,7 +3,7 @@ import {gameArchive} from './chromove-wt-archive.mjs';
 import {checkSupplement} from './chromove-wt-plan.mjs';
 import {readMaterialBands,pbrStride} from './material-frame.mjs';
 
-async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha}){
+async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protections=[]}){
   const zip=gameArchive(plan);
   for(const {file} of plan.supplements){
     checkSupplement(new Uint8Array(await file.slice(0,148).arrayBuffer()),file.size);
@@ -11,7 +11,16 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha}){
   const binary=await fetch('/chromove-dds.wasm');
   if(!binary.ok)throw Error('无法载入 DDS 编码器');
   const {instance:{exports:encoder}}=await WebAssembly.instantiate(await binary.arrayBuffer());
+  let original;
+  if(protections.length){
+    postMessage({status:'核对原始模型和保护范围'});
+    const {loadOriginalModel}=await import('./wt-original-source.mjs');
+    original=await loadOriginalModel(id,protections[0].model);
+  }
   for(const {slot,files} of plan.groups){
+    const rule=protections.find(r=>r.slot===slot);
+    if(rule&&original.model!==rule.model)throw Error('原图保护模型不匹配');
+    const region=rule&&original.prepare(encoder,slot,rule.objects,size,files.length===2);
     postMessage({status:'合成 '+slot+'  '+size+' px'});
     const res=await fetch('/api/projects/'+id+'/paint/live',{method:'POST',
       headers:{'Content-Type':'application/json'},
@@ -24,6 +33,10 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha}){
       new Uint8Array(encoder.memory.buffer,input,bytes.length).set(bytes);
       if(!encoder.push(top))throw Error('DDS 通道校验失败');
     });
+    if(region){
+      postMessage({status:'还原 '+rule.name+' · '+region.pixels+' 像素'});
+      region.restore();
+    }
     for(const [i,file] of files.entries()){
       postMessage({status:'校验并压缩 '+file});
       const ptr=encoder.finish(i);

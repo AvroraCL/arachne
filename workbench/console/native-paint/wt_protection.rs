@@ -1,0 +1,222 @@
+//! UV coverage and original PNG restoration before mipmap generation.
+//! UVs are glTF TEXCOORD_0 (top-left origin). Never premultiply color by alpha.
+use super::{ENCODER, HEADER};
+use std::{cell::RefCell, io::Cursor};
+
+#[derive(Default)]
+struct Protection {
+    size: usize,
+    mask: Vec<u8>, // bit 0: protected, bit 1: also covered by another object
+    input: Vec<u8>,
+    budget: usize,
+}
+thread_local! {static STATE:RefCell<Protection>=RefCell::default();}
+
+#[no_mangle]
+pub extern "C" fn protection_reset(size: usize) -> *const u8 {
+    if !(32..=4096).contains(&size) || !size.is_power_of_two() {
+        return std::ptr::null();
+    }
+    STATE.with_borrow_mut(|s| {
+        s.size = size;
+        s.mask.resize(size * size, 0);
+        s.mask.fill(0);
+        s.budget = 128 * size * size + 16_000_000;
+        s.mask.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn protection_buffer(bytes: usize) -> *mut u8 {
+    if bytes == 0 || bytes > 96 * 1024 * 1024 {
+        return std::ptr::null_mut();
+    }
+    STATE.with_borrow_mut(|s| {
+        s.input.resize(bytes, 0);
+        s.input.as_mut_ptr()
+    })
+}
+
+type Point = [f64; 2];
+fn edge(a: Point, b: Point, p: Point) -> f64 {
+    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+}
+fn triangle(
+    mask: &mut [u8],
+    size: usize,
+    budget: &mut usize,
+    tri: [Point; 3],
+    flag: u8,
+) -> Option<()> {
+    let [a, b, c] = tri;
+    let area = edge(a, b, c);
+    if area == 0.0 {
+        return Some(());
+    }
+    let limits = |i: usize| {
+        let min = a[i].min(b[i]).min(c[i]);
+        let max = a[i].max(b[i]).max(c[i]);
+        ((min - 0.5).ceil() as i32, (max - 0.5).floor() as i32)
+    };
+    let (left, right) = limits(0);
+    let (top, bottom) = limits(1);
+    if right < left || bottom < top {
+        return Some(());
+    }
+    *budget = budget.checked_sub((right - left + 1) as usize * (bottom - top + 1) as usize)?;
+    let sign = area.signum();
+    let wrap = |n: i32| n as usize & (size - 1);
+    for y in top..=bottom {
+        for x in left..=right {
+            let p = [x as f64 + 0.5, y as f64 + 0.5];
+            if edge(a, b, p) * sign >= 0.0
+                && edge(b, c, p) * sign >= 0.0
+                && edge(c, a, p) * sign >= 0.0
+            {
+                mask[wrap(y) * size + wrap(x)] |= flag;
+            }
+        }
+    }
+    Some(())
+}
+
+impl Protection {
+    fn mesh(&mut self, uv_bytes: usize, protected: bool) -> Option<()> {
+        if self.size == 0 || uv_bytes % 8 != 0 || uv_bytes >= self.input.len() {
+            return None;
+        }
+        let (uv, indices) = self.input.split_at(uv_bytes);
+        if indices.len() % 12 != 0 {
+            return None;
+        }
+        let mut points = Vec::with_capacity(uv.len() / 8);
+        for xy in uv.chunks_exact(8) {
+            let coord = |p: &[u8]| {
+                let v = f32::from_le_bytes(p.try_into().ok()?);
+                (-2.0..=3.0)
+                    .contains(&v)
+                    .then_some(v as f64 * self.size as f64)
+            };
+            points.push([coord(&xy[..4])?, coord(&xy[4..])?]);
+        }
+        for index in indices.chunks_exact(12) {
+            let point = |p: &[u8]| {
+                points
+                    .get(u32::from_le_bytes(p.try_into().ok()?) as usize)
+                    .copied()
+            };
+            let tri = [
+                point(&index[..4])?,
+                point(&index[4..8])?,
+                point(&index[8..])?,
+            ];
+            triangle(
+                &mut self.mask,
+                self.size,
+                &mut self.budget,
+                tri,
+                if protected { 1 } else { 2 },
+            )?;
+        }
+        Some(())
+    }
+
+    fn restore(&self, plane: u32) -> Option<()> {
+        let mut reader = png::Decoder::new(Cursor::new(&self.input))
+            .read_info()
+            .ok()?;
+        let info = reader.info();
+        let (w, h) = (info.width as usize, info.height as usize);
+        if w == 0
+            || w > 4096
+            || h == 0
+            || h > 4096
+            || info.color_type != png::ColorType::Rgba
+            || info.bit_depth != png::BitDepth::Eight
+            || info.animation_control.is_some()
+        {
+            return None;
+        }
+        let mut rgba = vec![0; w * h * 4];
+        reader.next_frame(&mut rgba).ok()?;
+        reader.finish().ok()?;
+        ENCODER.with_borrow_mut(|e| {
+            if self.size == 0
+                || self.size != e.side
+                || e.row != e.side
+                || e.output_len != 0
+                || (plane != 0 && (!e.options.wt_source || e.material.is_empty() || plane > 2))
+            {
+                return None;
+            }
+            let dst = if plane == 0 {
+                &mut e.color
+            } else {
+                &mut e.material
+            };
+            for (i, &bits) in self.mask.iter().enumerate() {
+                if bits & 1 == 0 {
+                    continue;
+                }
+                let (x, y) = (i % self.size, i / self.size);
+                let sx = (2 * x + 1) * w / (2 * self.size);
+                let sy = (2 * y + 1) * h / (2 * self.size);
+                let k = 4 * (sy * w + sx);
+                let p = &rgba[k..k + 4];
+                let offset = HEADER + 4 * i;
+                let d = &mut dst[offset..offset + 4];
+                // BGRA. Invert only the exact transforms from wt-assets::split.
+                match plane {
+                    0 => d.copy_from_slice(&[p[2], p[1], p[0], p[3]]),
+                    1 => {
+                        d[3] = p[0];
+                        d[1] = 255 - p[1];
+                    }
+                    _ => {
+                        d[0] = p[2];
+                        d[2] = 255 - p[1];
+                    }
+                }
+            }
+            Some(())
+        })
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn protection_mesh(uv_bytes: usize, protected: bool) -> bool {
+    STATE.with_borrow_mut(|s| s.mesh(uv_bytes, protected).is_some())
+}
+#[no_mangle]
+pub extern "C" fn protection_restore(plane: u32) -> bool {
+    STATE.with_borrow(|s| s.restore(plane).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_pixels_repeat_and_winding() {
+        let mut m = vec![0; 16];
+        let mut budget = 200;
+        let mut t = [[-1., 0.], [1., 0.], [-1., 2.]];
+        triangle(&mut m, 4, &mut budget, t, 1).unwrap();
+        t.reverse();
+        triangle(&mut m, 4, &mut budget, t, 2).unwrap();
+        assert_eq!(&m[..8], &[3, 0, 0, 3, 0, 0, 0, 3]);
+        assert!(triangle(&mut m, 4, &mut 0, t, 1).is_none());
+    }
+    #[test]
+    fn invalid_indices_or_uvs_fail_closed() {
+        let mut s = Protection {
+            size: 32,
+            input: vec![0; 20],
+            ..Default::default()
+        };
+        s.input[8] = 1;
+        assert!(s.mesh(8, true).is_none());
+        s.input[8] = 0;
+        s.input[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(s.mesh(8, true).is_none());
+    }
+}

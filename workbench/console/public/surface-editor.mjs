@@ -32,6 +32,7 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
   const addons=[
     ['photo-studio','摄影棚与海报','renderCamera',()=>import('./chromove-studio.mjs')],
     ['art-ballot','AI 候选盲选','image',()=>import('./chromove-ballot.mjs')],
+    ['wt-protect','原始贴图保护','mask',()=>import('./wt-protect.mjs')],
     ['wt-skin','战雷涂装导出','download',()=>import('./chromove-skin.mjs')],
   ];
   function items(){
@@ -46,7 +47,7 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
             const plugin=await load();
             if(signal.aborted||!activeExtension(id)||project.document?.id!==doc.id||!canStart())return;
             return plugin.open({id,label,project,bridge,signal,
-              sources:id==='wt-skin'?viewport.textureSources():undefined});
+              sources:id==='wt-skin'||id==='wt-protect'?viewport.textureSources():undefined});
           }
         })));
   }

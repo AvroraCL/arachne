@@ -18,7 +18,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
   const switches=new Set(['approve','restore','rollback','enable','disable','remove']);
   async function host(command,context){
     if(command==='agent.status')return agent.status(context.doc.id);
-    if(command==='wt-skin.inspect')return surfaceAssets(context.doc);
+    if(command==='wt-skin.inspect'||command==='wt-protect.inspect')return surfaceAssets(context.doc);
     if(command==='art-ballot.inspect')return surfaceAssets(context.doc);
     if(command==='photo-studio.inspect')return surfaceAssets(context.doc);
     if(command==='video.inspect')return context.doc.composition??null;

@@ -5,6 +5,7 @@ import {textureLayout} from './texture-layout.mjs';
 import {exportTiles} from './texture-output.mjs';
 import {textureContext} from './texture-plugins.mjs';
 import {activeExtension} from './extension-center.mjs';
+import {savedProtections} from './wt-protection-settings.mjs';
 
 // Project-only tools. No game directory, native command or second viewport.
 export function mountVehicleTools({body,signal},project,bridge,viewport){
@@ -20,6 +21,7 @@ export function mountVehicleTools({body,signal},project,bridge,viewport){
     <div class="vehicle-fields">
       <div class="vehicle-export"><select aria-label="涂装贴图通道"></select>
         <button type="button" data-png>导出 PNG</button></div>
+      <button type="button" data-protect hidden>原始贴图保护</button>
       <button type="button" data-skin>导出涂装包 ZIP</button>
       <small></small>
       <button type="button" data-cancel hidden>取消导出</button>
@@ -36,6 +38,24 @@ export function mountVehicleTools({body,signal},project,bridge,viewport){
   const read=()=>projectDocument(project.document);
   const current=()=>project.document?.source.material;
   let model,lookup,available={},task,slot,users;
+  const protect=find('[data-protect]');
+  protect.onclick=async()=>{
+    if(task||bridge.busy()){status.textContent='请先完成当前操作';return;}
+    try{
+      const plugin=await import('./wt-protect.mjs');
+      if(!signal.aborted&&activeExtension('wt-protect'))plugin.open({id:'wt-protect',label:'原始贴图保护',project,signal,sources:viewport.textureSources()});
+    }catch(error){status.textContent=error.message;}
+  };
+  function showProtection(){
+    protect.hidden=!activeExtension('wt-protect');
+    protect.disabled=!!task;
+    if(protect.hidden)return;
+    try{
+      const on=savedProtections(read().id).some(r=>r.slot===slot);
+      protect.textContent=on?'原始贴图保护 · 已设置':'原始贴图保护';
+    }catch(e){status.textContent=e.message;}
+  }
+  window.addEventListener('wt-protection-change',showProtection,{signal});
   function source(field,name,loaded){
     field.textContent=name?(loaded?name:name+'（未加载）'):'未关联';
     field.title=field.textContent;
@@ -70,6 +90,7 @@ export function mountVehicleTools({body,signal},project,bridge,viewport){
     if(slots.value!==slot)slots.value=slot;
     slots.disabled=!!task||slots.length<2;syncSelectMenu(slots);
     const ref=viewport.textureSources().get(slot);
+    showProtection();
     source(color,ref?.colorFrom,ref?.colorLoaded);
     source(normal,ref?.normalFrom,ref?.normalLoaded);
     const {size,tiles}=textureLayout(doc,slot);
@@ -119,7 +140,7 @@ export function mountVehicleTools({body,signal},project,bridge,viewport){
       const {size,tiles}=textureLayout(doc,name);
       if(!activeExtension('wt-skin')||!ref?.colorLoaded||tiles.length||size>4096)throw Error('请检查当前纹理集和导出插件');
       const {exportSourceSkin}=await import('./chromove-skin.mjs');
-      await exportSourceSkin(context,ref,size,status);
+      await exportSourceSkin(context,ref,size,status,doc);
     }catch(e){if(!signal.aborted)status.textContent=abort.aborted?'导出已取消':e.message;}
     finally{task=null;sync();}
   }

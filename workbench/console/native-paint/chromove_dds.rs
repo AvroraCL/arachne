@@ -2,6 +2,7 @@
 // Port of HAREKAZE-467/Chromove (38580bf), chromove-dds and chromove-wt-maps.
 // Consume unassociated PBR bytes. No canvas premultiplication, including alpha=0.
 use std::cell::RefCell;
+mod wt_protection;
 
 const HEADER: usize = 128;
 const STRIDE: usize = 15;

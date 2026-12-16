@@ -10,4 +10,5 @@ path = "../chromove_dds.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
+png = "=0.18.1"
 texpresso = "=2.0.2"
