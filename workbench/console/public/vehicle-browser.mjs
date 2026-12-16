@@ -29,6 +29,54 @@ async function request(packageDigest,command,args,signal,rebuild=false){
   if(!response.ok)throw Error((await response.json()).error);
   return response;
 }
+function textureFeedback(stage){
+  const panel=document.createElement('div');
+  panel.className='vehicle-texture-feedback';panel.hidden=true;
+  panel.innerHTML='<span id="vehicle-texture-phase" aria-live="polite"></span><span></span>'+
+    '<div role="progressbar" aria-labelledby="vehicle-texture-phase"></div>';
+  stage.append(panel);
+  const [phase,detail,bar]=panel.children;
+  let clock,dismiss;
+  function reset(){
+    clearInterval(clock);clearTimeout(dismiss);dismiss=null;
+    panel.hidden=true;bar.hidden=false;
+    bar.removeAttribute('aria-valuenow');bar.removeAttribute('aria-valuemax');
+    detail.textContent='';phase.textContent='';
+  }
+  function begin(signal){
+    // The plugin returns one GLB after conversion. Only image decoding has a known total.
+    signal.addEventListener('abort',reset,{once:true});
+    const since=performance.now();
+    phase.textContent=tr('正在加载贴图','Loading textures');
+    panel.hidden=false;
+    clock=setInterval(()=>{
+      detail.textContent=Math.floor((performance.now()-since)/1000)+tr(' 秒',' s');
+    },1000);
+  }
+  function decoded(done,total){
+    if(panel.hidden||dismiss)return;
+    if(done===1){
+      clearInterval(clock);
+      phase.textContent=tr('正在解码贴图','Decoding textures');
+    }
+    detail.textContent=done+' / '+total;
+    bar.setAttribute('aria-valuemax',total);
+    bar.setAttribute('aria-valuenow',done);
+    bar.style.setProperty('--fraction',done/total);
+  }
+  function finish(warning){
+    if(panel.hidden)return;
+    clearInterval(clock);
+    if(warning){
+      bar.hidden=true;detail.textContent='';
+      phase.textContent=warning;
+    }else{
+      phase.textContent=tr('贴图已加载','Textures loaded');
+    }
+    dismiss=setTimeout(()=>{panel.hidden=true;},warning?3500:550);
+  }
+  return {begin,decoded,finish};
+}
 export function openVehicles(digest,create,activate){
   if(document.querySelector('.vehicle-browser'))return;
   if(!document.getElementById('vehicle-styles')){
@@ -73,7 +121,7 @@ export function openVehicles(digest,create,activate){
   let all=[],rows=[],selected,loadedRoot='',preview,timer,task,loading=false,committing=false,scanning=false;
   const summary=find('header span');
   let indexState='';
-  const loader=createViewportModelLoader({embeddedOnly:true});
+  const feedback=textureFeedback(find('.vehicle-stage'));
   let shown=null;
   const controls=[root,scan,search,kind,country,lod,size];
   function lock(busy){
@@ -89,6 +137,11 @@ export function openVehicles(digest,create,activate){
   async function showModel(item,resolution,signal){
     const r=await request(digest,'model',args(item,resolution),signal);
     const bytes=await r.arrayBuffer();signal.throwIfAborted();
+    // Outstanding image decodes can outlive selection changes. Keep counts per request.
+    const loader=createViewportModelLoader({embeddedOnly:true});
+    if(resolution)loader.manager.onProgress=(_,done,total)=>{
+      if(!signal.aborted)feedback.decoded(done,total);
+    };
     const {scene}=await loader.parseAsync(bytes,'');
     let mapped=false;
     if(resolution)scene.traverse(o=>{
@@ -112,14 +165,19 @@ export function openVehicles(digest,create,activate){
       if(shown!==item||!Number(size.value))await showModel(item,0,signal);
       signal.throwIfAborted();
       if(!Number(size.value)){text(status,label+hint);return;}
+      feedback.begin(signal);
       text(status,label+tr('正在加载贴图…','Loading textures…')+'  ·  '+hint);
       const missing=await showModel(item,previewSize,signal);
       signal.throwIfAborted();
       const info=missing?tr('缺少 '+missing+' 张贴图',missing+' textures missing'):tr('预览上限 1K','1K preview limit');
+      feedback.finish(missing?info:null);
       text(status,label+info+'  ·  '+hint);
     }catch(e){
       if(signal.aborted)return;
-      if(shown===item)text(status,label+tr('保留模型预览 · ','Keeping model preview · ')+e.message);
+      if(shown===item){
+        feedback.finish(tr('贴图加载失败，保留模型预览','Textures failed to load · Keeping model preview'));
+        text(status,label+tr('保留模型预览 · ','Keeping model preview · ')+e.message);
+      }
       else{text(stage,tr('无法预览','Preview unavailable'));fail(e,signal);}
     }
   }

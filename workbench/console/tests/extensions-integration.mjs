@@ -359,6 +359,8 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await page.locator('[data-plugin="studio"] button[aria-pressed="true"]').waitFor();
       await capture('center',page.locator('#settings-dialog'));
       await page.locator('#save-settings').click();
+      const {checkVehiclePreview}=await import('./vehicle-preview-browser.mjs');
+      await checkVehiclePreview(page);
       // The center manages installation and grants. Commands live in the viewport.
       const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();
       const handle=viewport.locator('.model-sidebar-handle:visible,.vp-npanel-pull:visible').first();
