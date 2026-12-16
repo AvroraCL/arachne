@@ -38,7 +38,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
-export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false,previewOnly=false,clipRange=null,orbitLocked=false}){
+export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false,previewOnly=false,onPreviewPick,clipRange=null,orbitLocked=false}){
   let manualClip=clipRange?.near>0&&Number.isFinite(clipRange.far)&&clipRange.far>clipRange.near?{near:clipRange.near,far:clipRange.far}:null;
   let perspectiveFov=38;
   function readViewSettings(){
@@ -526,7 +526,20 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     const bookmarks=(sceneHelperArgs.bookmarks||[]).map(b=>b.id===spec.id?{...b,camera:draft.camera}:b);
     sceneHelpers?.update({...sceneHelperArgs,renderCamera,bookmarks,currentCamera:cameraState(),bounds:modelBounds,aspect:sceneHelperArgs.aspect||(host.clientWidth/Math.max(host.clientHeight,1))});
   }
-},onCommit:(spec,data)=>{sceneHelperArgs?.onCommitElementTransform?.(spec,data);}});syncEnvironment();camera=new THREE.PerspectiveCamera(38,1,.001,100000);camera.position.set(2,1.5,2);bindControls();resizeObserver=new ResizeObserver(onResize);resizeObserver.observe(host);stopWatchingScale=watchViewportScale(window,next=>{pixelRatio=next;scheduleFrame(false);});attachOrbitInput(renderer.domElement,()=>controls,selectionCenter,e=>model&&pickModel(e,model)?.point);let down;renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY,e.altKey?-1:e.button];});renderer.domElement.addEventListener('pointerup',e=>{if(!model||!down||down[2]!==0||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return;if(!previewOnly&&!onModelingPick?.(e))selectMaterialAt(e);});renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();state('三维上下文丢失，请刷新视口','error');});syncProjection();request();}
+},onCommit:(spec,data)=>{sceneHelperArgs?.onCommitElementTransform?.(spec,data);}});syncEnvironment();camera=new THREE.PerspectiveCamera(38,1,.001,100000);camera.position.set(2,1.5,2);bindControls();resizeObserver=new ResizeObserver(onResize);resizeObserver.observe(host);stopWatchingScale=watchViewportScale(window,next=>{pixelRatio=next;scheduleFrame(false);});attachOrbitInput(renderer.domElement,()=>controls,selectionCenter,e=>model&&pickModel(e,model)?.point);
+    let down;
+    renderer.domElement.addEventListener('pointerdown',e=>{
+      down=e.button===0&&!e.altKey?{x:e.clientX,y:e.clientY,id:e.pointerId,uuid:model?.uuid}:null;
+    });
+    renderer.domElement.addEventListener('pointercancel',()=>{down=null;});
+    renderer.domElement.addEventListener('pointerup',e=>{
+      const start=down;down=null;
+      if(!model||start?.uuid!==model.uuid||start.id!==e.pointerId||Math.hypot(e.clientX-start.x,e.clientY-start.y)>4)return;
+      if(previewOnly){
+        if(host.dataset.state==='ready')onPreviewPick?.(pickModel(e,model)?.object);
+      }else if(!onModelingPick?.(e))selectMaterialAt(e);
+    });
+    renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();state('三维上下文丢失，请刷新视口','error');});syncProjection();request();}
   function selectMaterialAt(event) {
     if(!manifest||host.dataset.state!=='ready')return;
     const hit = pickModel(event, model);
@@ -629,12 +642,17 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
         normal:textureName(base.normalMap),height:textureName(base.bumpMap),emission:textureName(base.emissiveMap),
         alpha:textureName(base.alphaMap),ao:textureName(base.aoMap),transmission:textureName(material.transmissionMap)}};
   }
+  function setObjectOutline(objects,helpers,activeObject){
+    objectOutline.setObjects(objects,helpers,activeObject);
+    wireDisplay.setSelection(objects,activeObject);
+    outlineCount=objects.length;setOutlineStatus();request();
+  }
   function modelingContext() {
     if (host.dataset.state !== 'ready') return null;
     applyModelState(model,null);
     return {
       modelSha256:manifest.modelSha256,model, scene, canvas: renderer.domElement, binding: manifest.key, pickVisible,
-      setObjectOutline:(objects,helpers,activeObject)=>{objectOutline.setObjects(objects,helpers,activeObject);wireDisplay.setSelection(objects,activeObject);outlineCount=objects.length;setOutlineStatus();request();},
+      setObjectOutline,
       getCamera: () => camera, overlay, request, updateModelBounds, showModelingPreview, inspectMaterial,
       frameBounds: bounds => fit(camera.position.clone().sub(controls.target),bounds,camera.up.clone()),
       readCamera: () => ({camera:cameraState(),frameMode:host.dataset.frameMode}),
@@ -1477,7 +1495,12 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     scheduleFrame(false);
   }
   return {
-    showPreviewModel,previewHit:event=>previewOnly&&model?pickModel(event,model)?.object:null,
+    showPreviewModel,
+    selectPreviewObject(object){
+      if(!previewOnly||!model)return;
+      const selected=object?.parent===model?object:null;
+      setObjectOutline(selected?[selected]:[],null,selected);
+    },
     viewMoving:()=>!!axisMotion,
     // Offscreen captures cannot wait for a visible editor's progressive previews.
     async prepareSequenceMaterials(read,size){

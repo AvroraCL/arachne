@@ -123,8 +123,8 @@ export function openVehicles(digest,create,activate){
   const summary=find('header span');
   let indexState='';
   const feedback=textureFeedback(find('.vehicle-stage'));
-  const parts=vehicleParts(find('.vehicle-library'),tr,hidden=>{
-    preview.exclude(hidden);
+  const parts=vehicleParts(find('.vehicle-library'),tr,(hidden,focused)=>{
+    preview.updateParts(hidden,focused);
     submit.disabled=loading||!parts.canImport();
   });
   let shown=null;

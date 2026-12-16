@@ -38,13 +38,15 @@ export function appearanceGroups(scene){
   for(const node of scene.children){
     const id=node.userData.arachnePart;
     if(!Number.isSafeInteger(id)||id<0||groups.has(id))return null;
+    // Wireframe selection resolves a mesh to its group, including multi-material nodes.
+    node.userData.modelingId=id;
     let faces=0;
     node.traverse(o=>{
       if(!o.isMesh)return;
       o.userData.modelingLabel=node.name;
       faces+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;
     });
-    if(faces)groups.set(id,{name:node.name,faces,art:node.userData.arachneAppearance});
+    if(faces)groups.set(id,{object:node,name:node.name,faces,art:node.userData.arachneAppearance});
   }
   return groups.size?{layout,groups}:null;
 }
@@ -166,6 +168,7 @@ export function vehicleParts(library,tr,onChange){
     return groups?[...groups.keys()].filter(id=>!chosen||chosen.has(id)):[];
   }
   function sync(){
+    if(chosen&&!chosen.has(focus))focus=undefined;
     const hidden=[],ids=selected();
     for(const [id,row] of rows){
       const checked=!chosen||chosen.has(id);
@@ -179,7 +182,7 @@ export function vehicleParts(library,tr,onChange){
       artwork.size?tr('点击模型定位 · F2 搜索游戏名称或重命名','Click to locate · F2 search artwork or rename'):
       tr('点击模型定位 · F2 重命名 · 只导入勾选项','Click to locate · F2 rename · Import checked only');
     toggle.title=note.textContent;
-    onChange(hidden);
+    onChange(hidden,groups.get(focus)?.object);
   }
   all.onclick=()=>{chosen=null;sync();};
   none.onclick=()=>{chosen=new Set();sync();};
@@ -217,8 +220,8 @@ export function vehicleParts(library,tr,onChange){
       only.textContent=tr('仅选','Only');
       only.onclick=()=>{focus=id;chosen=new Set([id]);sync();};
       box.onchange=()=>{
-        focus=id;chosen??=new Set(previous);
-        if(box.checked)chosen.add(id);else chosen.delete(id);
+        chosen??=new Set(previous);
+        if(box.checked){focus=id;chosen.add(id);}else chosen.delete(id);
         sync();
       };
       rows.set(id,row);fragment.append(row);
@@ -229,7 +232,10 @@ export function vehicleParts(library,tr,onChange){
     if(root.inert||root.hidden)return;
     while(object&&object.userData.arachnePart===undefined)object=object.parent;
     const id=object?.userData.arachnePart,row=rows.get(id);
-    if(!row)return;
+    if(!row){
+      if(focus!==undefined){focus=undefined;sync();}
+      return;
+    }
     focus=id;search.value='';expand(true);filter();sync();
     row.scrollIntoView({block:'nearest'});
     row.querySelector('label input').focus({preventScroll:true});

@@ -9,7 +9,7 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh,onPick){
   host.className='editor-viewport';
   axisRoot.className='vp-axis';axisRoot.dataset.axisSpace='blender';
   stage.append(host,axisRoot);
-  const viewport=createViewport({host,axisRoot,localUI:true,animateAxes:true,previewOnly:true});
+  const viewport=createViewport({host,axisRoot,localUI:true,animateAxes:true,previewOnly:true,onPreviewPick:onPick});
   const display=previewDisplayControls(viewport,tr);
   settings.prepend(display.bar);
   const ready=()=>host.dataset.state==='ready';
@@ -27,9 +27,6 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh,onPick){
     projectionButton.setAttribute('aria-pressed',String(ortho));
   }
   host.addEventListener('viewport-camera',syncProjection);
-  if(onPick)host.addEventListener('click',event=>{
-    if(ready()&&event.target.tagName==='CANVAS')onPick(viewport.previewHit(event));
-  });
   host.addEventListener('keydown',event=>{
     if(!ready())return;
     if(!navigateView(viewport,navigationCommand(event)))return;
@@ -42,7 +39,10 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh,onPick){
       display.setTextured(textured);
       viewport.setActive(true);syncProjection();display.bar.inert=false;
     },
-    exclude(names){viewport.setExcludedObjects(names);},
+    updateParts(hidden,selected){
+      viewport.setExcludedObjects(hidden);
+      viewport.selectPreviewObject(selected);
+    },
     clear(){
       display.bar.inert=true;viewport.setActive(false);viewport.showPreviewModel(null);
     },
