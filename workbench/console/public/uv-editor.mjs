@@ -26,7 +26,7 @@ const allIds=groups=>groups.map((_,i)=>i);
 
 export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,signal,material,followMaterial,view,setView,handHeld,showTiles}){
   const {project,state}=ctx;
-  const options={overlay:true,grid:true,wire:true,image:true,tools:true,panel:false,snap:false,link:false,cursorPivot:false,
+  const options={overlay:true,grid:false,wire:true,image:true,tools:true,panel:false,snap:false,link:false,cursorPivot:false,
     tab:0,pixelUnits:false,fixedGrid:false,divisions:16,opacity:72,wireOpacity:55,keepPaint:false,...state.uvOptions};
   let mode=modes[state.uvMode]?state.uvMode:3,tool='box',mesh=null,sourceKey='',generation=0;
   let selected=new Set(),vertices=new Set(),pointer=null,drag=null,transform=null,pending=false;

@@ -265,6 +265,23 @@ async function verify(){
       assert.deepEqual(metrics.clipped,[],'UV clipped controls at '+width);
     };
     const bar=uv.locator('.uv-toolbar');
+    await resizeHeader(584);
+    const viewMenu=bar.getByRole('button',{name:'视图',exact:true});
+    const uvMenu=await bar.getByRole('button',{name:'UV',exact:true}).boundingBox();
+    const channel=await bar.getByRole('button',{name:'图像通道',exact:true}).boundingBox();
+    assert.ok(channel.x-uvMenu.x-uvMenu.width<=10,'channel stays next to UV menu');
+    assert.notEqual(await viewMenu.evaluate(b=>getComputedStyle(b).backgroundImage),'none');
+    // The top margin of this fitted square has no tile, UV edges or cursor.
+    const gridVisible=()=>uv.locator('canvas.uv-lines').evaluate(canvas=>{
+      const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,16).data;
+      return pixels.some((v,i)=>i%4===3&&v>0);
+    });
+    assert.equal(await gridVisible(),false);
+    for(const enabled of [true,false]){
+      await viewMenu.click();
+      await page.getByRole('menuitem',{name:'显示网格',exact:true}).click();
+      await until(async()=>await gridVisible()===enabled,'UV grid toggle');
+    }
     for(const width of [760,511,450,409,320,260,180])await resizeHeader(width);
     const compactMenu=bar.getByRole('button',{name:'UV 菜单',exact:true});
     await compactMenu.click();
