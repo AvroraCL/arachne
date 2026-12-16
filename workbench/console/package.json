@@ -49,6 +49,7 @@
     "verify:stability": "node tests/stability-workflow-integration.mjs && node tests/render-stability-integration.mjs",
     "verify:project-file": "node tests/workspace-appearance-integration.mjs --project-file-smoke",
     "verify:workspace": "node tests/workspace-appearance-integration.mjs",
+    "verify:collections": "node tests/scene-collections-integration.mjs",
     "verify:mac-desktop": "node tests/macos-desktop-integration.mjs",
     "verify:model-import": "node tests/model-import-integration.mjs",
     "verify:hard-surface": "node tests/hard-surface-integration.mjs"

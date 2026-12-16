@@ -3,36 +3,36 @@ import {areaIcons,contextPopover,followMenuPointer} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {renamedObjects} from './scene-object-names.mjs';
 import {shadingMenu} from './object-shading.mjs';
-import {collectionObjectIds,normalizeSceneCollections} from './scene-collections.mjs';
+import {collectionObjectIds,normalizeSceneCollections,nextCollectionName} from './scene-collections.mjs';
 import {fitMenuAxis,menuFocusIndex,planSceneOutline} from './uv-selection-geometry.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
-export function createSceneContextMenu({host,project,ctx,renderFlags,changeRendered}){
+export function createSceneContextMenu({host,project,ctx,renderFlags,changeRendered,readScene=()=>project.scene}){
   const menu=el('div','scene-context-menu');menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label','物体操作');host.append(menu);
   followMenuPointer(menu);
   let snapshot=null;
   const {show,close}=contextPopover(menu);
   function current(requireIds=true){
-    const scene=project.scene;
-    if(project.document?.id!==snapshot?.projectId||scene?.binding!==snapshot.binding||scene.dragging||(requireIds&&snapshot.ids.some(id=>!scene.sceneItems.some(item=>item.id===id))))
+    const scene=readScene();
+    if(!scene||project.document?.id!==snapshot?.projectId||scene.binding!==snapshot.binding||scene.dragging||(requireIds&&snapshot.ids.some(id=>!scene.sceneItems.some(item=>item.id===id))))
       throw Error('物体目标已变化，请重新打开菜单');
     return scene;
   }
   function run(action,requireIds=true){Promise.resolve().then(()=>{current(requireIds);return action();}).catch(ctx.error).finally(close);}
   function position(x,y){const r=menu.getBoundingClientRect();positionPopup(menu,fitMenuAxis(x,innerWidth,r.width),fitMenuAxis(y,innerHeight,r.height));}
 
-  function openSimpleRename({titleText,labelText,initial,maxLength=100,onSubmit}){
+  function openSimpleRename({titleText,labelText,initial,maxLength=100,onSubmit,submitText='重命名'}){
     menu.replaceChildren();menu.setAttribute('role','dialog');menu.setAttribute('aria-label',titleText);
     const form=el('form','scene-rename-form'),title=el('strong','',titleText),label=el('label','',labelText),input=el('input');
     input.type='text';input.maxLength=maxLength;input.required=true;input.setAttribute('aria-label',labelText);input.value=initial;
     label.append(input);
-    const preview=el('output','scene-rename-preview'),actions=el('div','scene-rename-actions'),cancel=el('button','','取消'),save=el('button','','重命名');
+    const preview=el('output','scene-rename-preview'),actions=el('div','scene-rename-actions'),cancel=el('button','','取消'),save=el('button','',submitText);
     cancel.type='button';cancel.onclick=close;save.type='submit';actions.append(cancel,save);
     form.append(title,label,preview,actions);menu.append(form);
     const update=()=>{const v=input.value.trim();save.disabled=!v;preview.textContent=v?'':'名称不能为空';};
     input.oninput=update;
-    form.onsubmit=event=>{event.preventDefault();const name=input.value.trim();if(!name)return;save.disabled=true;run(()=>onSubmit(name),false);};
+    form.onsubmit=event=>{event.preventDefault();const name=input.value.trim();if(!name||save.disabled)return;save.disabled=true;run(()=>onSubmit(name));};
     update();position(snapshot.x,snapshot.y);input.focus();input.select();
   }
 
@@ -46,6 +46,16 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     input.oninput=update;form.onsubmit=event=>{event.preventDefault();const names=renamedObjects(items,snapshot.ids,input.value),origin={id:snapshot.projectId,revision:snapshot.revision};save.disabled=true;run(()=>project.commands([{op:'renameObjects',names}],origin));};update();position(snapshot.x,snapshot.y);input.focus();input.select();
   }
 
+  function openMove(at,ids){
+    const scene=readScene(),doc=project.document;
+    if(!doc||!scene?.binding||scene.dragging||!ids?.length)return;
+    const names=new Map(scene.sceneItems.map(item=>[item.id,item.label]));
+    const sources=ids.map(id=>names.get(id));
+    if(sources.some(name=>!name))return;
+    close();
+    snapshot={ids:[...ids],projectId:doc.id,revision:doc.revision,binding:scene.binding,x:at.clientX,y:at.clientY};
+    openAssignPicker(sources);
+  }
   function openAssignPicker(sourceNames){
     const {collections,members}=normalizeSceneCollections(project.document?.paint.sceneCollections);
     const origin={id:snapshot.projectId,revision:snapshot.revision};
@@ -53,21 +63,31 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     const singleCol=currentCols.size===1?[...currentCols][0]:undefined;
     menu.replaceChildren();menu.setAttribute('role','menu');menu.setAttribute('aria-label','移至集合');
     menu.append(el('div','scene-context-title','移至集合 · '+sourceNames.length+' 个物体'));
-    const addRow=(label,icon,action,checked=false)=>{
+    const addRow=(label,icon,action,checked=false,depth=0)=>{
       const b=el('button');b.type='button';b.setAttribute('role','menuitem');b.setAttribute('aria-label',label);
       const glyph=el('span','scene-menu-icon');glyph.innerHTML=workspaceIcons[icon]||areaIcons[icon]||'';
       b.append(glyph,el('span','scene-menu-label',label),el('kbd','',checked?'✓':''));
-      b.onclick=()=>run(action,false);
+      if(depth)b.style.paddingInlineStart=(6+Math.min(depth,7)*12)+'px';
+      if(action)b.onclick=()=>run(action);
       menu.append(b);
+      return b;
     };
-    addRow('场景集合（根级）','collection',()=>project.commands([{op:'sceneCollections',action:'assign',objects:sourceNames,collectionId:null}],origin),singleCol===null);
-    if(collections.length)menu.append(el('hr'));
-    for(const col of collections){
-      addRow(col.name,'collection',()=>project.commands([{op:'sceneCollections',action:'assign',objects:sourceNames,collectionId:col.id}],origin),singleCol===col.id);
-    }
+    const create=addRow('新建集合','collectionNew');
+    create.onclick=()=>openSimpleRename({
+      titleText:'新建集合',labelText:'集合名称',initial:nextCollectionName(collections),submitText:'创建并移入',
+      onSubmit:name=>project.commands([{op:'sceneCollections',action:'add',name,parentId:null,objects:sourceNames}],origin)
+    });
     menu.append(el('hr'));
-    addRow('新建集合并移入','collectionNew',()=>project.commands([{op:'sceneCollections',action:'add',parentId:null,objects:sourceNames}],origin));
-    position(snapshot.x,snapshot.y);menu.querySelector('button:enabled')?.focus();
+    function destination(label,collectionId,depth){
+      const checked=singleCol===collectionId;
+      const row=addRow(label,'collection',()=>checked?undefined:
+        project.commands([{op:'sceneCollections',action:'assign',objects:sourceNames,collectionId}],origin),checked,depth);
+      row.title=label;
+      for(const child of collections)if(child.parentId===collectionId)destination(child.name,child.id,depth+1);
+    }
+    destination('场景集合（根级）',null,0);
+    if(!menu.matches(':popover-open'))menu.showPopover();
+    menu.scrollTop=0;position(snapshot.x,snapshot.y);create.focus({preventScroll:true});
   }
 
   function open(event,target=null,outlineIds=null){
@@ -223,10 +243,12 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     present();
   }
   menu.addEventListener('keydown',event=>{
-    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}
+    event.stopPropagation();
+    if(event.isComposing)return;
+    if(event.key==='Escape'){event.preventDefault();close();return;}
     if(event.target.closest('input')||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
     event.preventDefault();const buttons=[...menu.querySelectorAll('button:enabled')],index=buttons.indexOf(document.activeElement);
     buttons[menuFocusIndex(buttons.length,index,event.key,true)]?.focus();
   });
-  return {open,dispose(){close();menu.remove();}};
+  return {open,openMove,close,dispose(){close();menu.remove();}};
 }

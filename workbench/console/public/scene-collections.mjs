@@ -12,7 +12,7 @@ function cleanName(value) {
   return trimmed;
 }
 
-function nextCollectionName(collections, base = '集合') {
+export function nextCollectionName(collections, base = '集合') {
   const taken = new Set(collections.map(c => c.name));
   let index = 1;
   while (taken.has(`${base} ${index}`)) index++;

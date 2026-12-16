@@ -517,10 +517,26 @@ export function registerAreaEditors(registry,bridge){
       read:()=>({modelState,modeler,mode,selectedElement,weld,disposed,lastPointer}),
       project,bridge,view,menu:viewportMenu,setMode,signal,onError:ctx.error,focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})
     });
+    let moveMenu;
+    signal.addEventListener('abort',()=>moveMenu?.dispose(),{once:true});
+    function canMoveToCollection(){
+      return mode==='object'&&shown&&!disposed&&view.dataset.state==='ready'&&
+        !project.sceneElement&&!!modelState?.selectedIds.length&&!modelState.dragging&&!modelState.modal&&
+        !navigating&&!marquee.isArmed()&&!regionGesture.armed()&&!focusGesture.armed()&&!bridge.busy();
+    }
+    function moveToCollection(){
+      if(!canMoveToCollection())return false;
+      const rect=view.getBoundingClientRect();
+      moveMenu??=createSceneContextMenu({host,project,ctx,readScene:()=>modelState});
+      moveMenu.openMove(lastPointer??{clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2},modelState.selectedIds);
+      return true;
+    }
+    const moveItem=()=>({label:'移至集合',icon:'collection',shortcut:'M',enabled:canMoveToCollection(),run:moveToCollection});
     const meshItems=()=>[
       ...objectActions.items(),null,
       ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','loop','weld','subdivide','setNormals']),
         {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
+        moveItem(),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
         {label:'隐藏未选物体',icon:'hidden',shortcut:'Shift H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideUnselected()},
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
@@ -1245,7 +1261,7 @@ export function registerAreaEditors(registry,bridge){
       isOpen:()=>panel?.getState().sidebarOpen===true,toggle(){syncSidebar();panel.toggle();},
       getState:()=>({...sidebarState,...panel?.getState()}),dispose(){sidebarEvents?.abort();panel?.dispose();}};
     syncSidebar();
-    display=createViewportDisplayControls({ctx,view,viewport,isModeling:inModeling,isEditing:()=>modeler.isDragging()||painter.isEditing(),
+    display=createViewportDisplayControls({ctx,view,viewport,isModeling:inModeling,moveToCollection,isEditing:()=>modeler.isDragging()||painter.isEditing(),
       openRenderSettings:()=>bridge.renderSettings?.openSettings(),renderPlayback:pauseRender,
       onMode:displayModeChanged,
       change:({mode,channel,xray,wireCreases,overlays,faceOrientation,axis:showAxis,transform})=>{
@@ -1496,7 +1512,7 @@ export function registerAreaEditors(registry,bridge){
           title=modelState.selectedIds.length>1?'已选 '+modelState.selectedIds.length+' 个物体':'物体';
           if(modelState.selectedIds.length)items.push(...shadingMenu(project,modelState.selectedIds,project.origin()),null);
           items.push({label:'进入编辑模式',icon:'editMode',shortcut:'Tab',run:()=>setMode('edit')},
-            ...objectActions.items(),null,
+            ...objectActions.items(),moveItem(),null,
             {label:'聚焦所选物体',icon:'focus',run:()=>navigate('focus')},
             {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel']),null,deletionAction(),null);
         }
@@ -1532,7 +1548,7 @@ export function registerAreaEditors(registry,bridge){
       if(next!==mode&&mode==='view'&&viewport.pickedSurface()){viewport.select(null);project.notifyView('surfacePick');}
       if(modeler.isDragging()||painter.isEditing()){modes.value=mode;syncSelectMenu(modes);return;}
       marks.cancel();marquee.cancel();viewportMenu.close();snapping.close();proportional.close();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
-      if(mode!==next)weld.close();
+      if(mode!==next){weld.close();moveMenu?.close();}
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
         if(['object','edit','sculpt','retopo'].includes(mode)){modeler.open(viewport.modelingContext(),project.document.id);modeler.setMode(mode==='retopo'?'sculpt':mode);modeler.setElement(selectedElement);modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);}
@@ -1840,7 +1856,7 @@ export function registerAreaEditors(registry,bridge){
       if(event.kind==='view'&&event.source==='materialStrokeSave'){syncPreviewStatus();painter.render();return;}
       if(event.kind==='view'&&event.source==='cameraGuides'){syncCameraGuides();sidebar?.sync();return;}
       if(event.kind==='sceneElement'){syncViewportSceneHelpers();sidebar?.sync();return;}
-      if(event.kind==='project'){viewportMenu.close();weld.sync();syncProjectCamera();syncCameraFrame();sidebar?.sync();}
+      if(event.kind==='project'){viewportMenu.close();moveMenu?.close();weld.sync();syncProjectCamera();syncCameraFrame();sidebar?.sync();}
       if(event.kind==='selection'){layerGeneration++;setPicking(false);}
       if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&['object','edit'].includes(mode)){
         const ids=(project.scene.selectedLabels||[]).map(label=>modelState?.sceneItems.find(item=>item.label===label)?.id).filter(id=>id!==undefined);
@@ -2996,6 +3012,17 @@ function createSceneEditor(ctx,animation){
     const row=event.target.closest('[data-scene-object-id]'),colRow=event.target.closest('[data-scene-collection-id]'),lightRow=event.target.closest('[data-scene-light-id]'),bookmarkRow=event.target.closest('[data-scene-camera-bookmark]');
     const id=row?Number(row.dataset.sceneObjectId):activeId(),keyName=event.key;
     const stop=()=>{event.preventDefault();event.stopPropagation();};
+    if(!event.altKey&&!event.shiftKey&&keyName.toLowerCase()==='m'&&row&&!colRow&&!lightRow&&!bookmarkRow&&
+        !event.target.closest('input,textarea,select,[contenteditable]')&&!project.sceneElement){
+      const ids=treeSelection??scene.selectedIds;
+      if(!ids.includes(id))return;
+      stop();
+      if(!event.repeat){
+        const rect=row.getBoundingClientRect();
+        contextMenu.openMove({clientX:rect.left+30,clientY:rect.bottom},ids);
+      }
+      return;
+    }
     if(!event.altKey&&event.shiftKey&&event.code==='KeyD'&&row&&!colRow&&!lightRow&&!bookmarkRow&&scene.editObjects&&
       !event.target.closest('input,textarea,select,[contenteditable]')&&!project.sceneElement){
       const ids=treeSelection??scene.selectedIds;

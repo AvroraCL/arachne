@@ -69,7 +69,7 @@ function field(source,key){
   return label;
 }
 
-export function createViewportDisplayControls({ctx,view,viewport,change,onMode,openRenderSettings,isEditing,isModeling,renderPlayback}){
+export function createViewportDisplayControls({ctx,view,viewport,change,onMode,openRenderSettings,isEditing,isModeling,moveToCollection,renderPlayback}){
   const {state,areaId,tools}=ctx,lifecycle=new AbortController(),signal=lifecycle.signal;
   const root=el('div','viewport-display-controls');root.setAttribute('role','group');root.setAttribute('aria-label','视口显示');
   tools.after(root);
@@ -200,7 +200,10 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
       const index=at<0?(event.shiftKey?channels.length-1:0):(at+(event.shiftKey?-1:1)+channels.length)%channels.length;
       event.preventDefault();event.stopPropagation();setChannel(channels[index]);return;
     }
-    if(key==='m'&&!event.shiftKey){event.preventDefault();event.stopPropagation();setChannel('');return;}
+    if(key==='m'&&!event.shiftKey){
+      event.preventDefault();event.stopPropagation();
+      if(!moveToCollection())setChannel('');
+    }
   }
   view.addEventListener('keydown',viewportKey,{signal});
   // A committed value leaves focus on its property group or on the page.
