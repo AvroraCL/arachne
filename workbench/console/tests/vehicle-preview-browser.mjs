@@ -16,9 +16,20 @@ export async function checkVehiclePreview(page){
   const geometry=writer(doc,bin).finish();
   doc.scenes[0].nodes=[0];
   const reduced=writer(doc,bin).finish();
+  // Two material slots use one image; one node spans multiple images.
+  doc.scenes[0].nodes=[0,1];
+  doc.scenes[0].extras.arachneTextureLayout='tex1-fixture';
+  const primitive=doc.meshes[0].primitives[0];
+  doc.materials=['petals','paper','petals',null].map((key,i)=>({
+    ...doc.materials[0],name:'mat'+i,extras:{arachneTexture:{key,id:i===2?0:i,slot:i+1}}
+  }));
+  doc.meshes=[[0,1],[2,3]].map(ids=>({primitives:ids.map(material=>({...primitive,material}))}));
+  doc.nodes[1].mesh=1;
+  const grouped=writer(doc,bin).finish();
+  let textureRequest;
   const artwork={'skin/blue':['Blue motif','蓝色花纹'],'decals/rose':['Rose','玫瑰'],
     'second/snow':['Snow','雪景'],'first/other':['Cloud','云朵']};
-  const items=['first','second','missing'].map(name=>({name,unit:name,pack:'ships/sample.grp'}));
+  const items=['first','second','missing','grouped'].map(name=>({name,unit:name,pack:'ships/sample.grp'}));
   const pending=Promise.withResolvers(),ready=Promise.withResolvers(),selection=Promise.withResolvers();
   const routeName='**/api/extensions';
   async function respond(route){
@@ -27,9 +38,11 @@ export async function checkVehiclePreview(page){
     if(input.command==='wt-assets.catalog')return route.fulfill({json:{root:'sample',items,artwork,translated:true}});
     const {size,name,lod}=input.args;
     if(input.command==='wt-assets.selection'){
-      selection.resolve(input.args);
+      if(name==='grouped')textureRequest=input.args;
+      else selection.resolve(input.args);
       return route.fulfill({status:400,json:{error:'selection received'}});
     }
+    if(name==='grouped')return route.fulfill({contentType:'model/gltf-binary',body:grouped});
     if(lod)return route.fulfill({contentType:'model/gltf-binary',body:reduced});
     if(size&&name==='first')await pending.promise;
     if(size&&name==='second')await ready.promise;
@@ -172,9 +185,27 @@ export async function checkVehiclePreview(page){
     await dialog.locator('select').nth(3).selectOption('0',{force:true});
     await panel.waitFor({state:'hidden'});
     await dialog.locator('.editor-viewport[data-state=ready]').waitFor();
+    await dialog.locator('.vehicle-list [role=option]').nth(3).click();
+    await parts.getByText('按贴图分组').waitFor();
+    assert.equal(await boxes.count(),3);
+    assert.equal(await parts.getByText('petals',{exact:true}).count(),1);
+    await parts.getByText('petals',{exact:true}).click();
+    assert.equal(await checkedCount(),3);
+    assert.equal(await outlined(),'1');
+    assert.match(await current.innerText(),/8 面 · M01 · M03/);
+    await parts.getByText('无底色贴图 · M04').waitFor();
+    await query.fill('M03');
+    assert.equal(await boxes.count(),1);
+    await current.getByText('仅选',{exact:true}).click();
+    await query.fill('');
+    assert.equal(await checkedCount(),1);
+    await dialog.locator('footer .primary').click();
+    await status.filter({hasText:'selection received'}).waitFor();
+    assert.equal(textureRequest.layout,'tex1-fixture');
+    assert.deepEqual(textureRequest.groups,[0]);
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'detached'});
-    console.log('PASS texture progress, cancellation, shading, independent focus and import checkboxes, LOD, failure and geometry only');
+    console.log('PASS texture progress, cancellation, shading, independent focus and import checkboxes, LOD, failure, geometry only and shared texture groups');
   }finally{
     pending.resolve();ready.resolve();
     await page.unroute(routeName,respond);

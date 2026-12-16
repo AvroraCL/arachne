@@ -208,11 +208,30 @@ fn layout_id(vehicle: &Vehicle) -> String {
     format!("{:016x}", hash.finish())
 }
 
+// Use the first source slot for each exact base-color key, before filtering
+// or reordering. Two untextured materials have no shared image to group by.
+fn texture_groups(name: &str, keys: &[[Option<&str>; 2]]) -> (String, Vec<usize>) {
+    let mut hash = DefaultHasher::new();
+    name.hash(&mut hash);
+    keys.hash(&mut hash);
+    let mut first = HashMap::new();
+    let ids = keys
+        .iter()
+        .enumerate()
+        .map(|(slot, pair)| match pair[0].filter(|k| !k.is_empty()) {
+            Some(key) => *first.entry(key).or_insert(slot),
+            None => slot,
+        })
+        .collect();
+    (format!("tex1-{:016x}", hash.finish()), ids)
+}
+
 fn select_groups(
     vehicle: &mut Vehicle,
     layout: &str,
     selection: &Value,
     artwork: &crate::language::Titles,
+    texture_ids: Option<&[usize]>,
 ) -> Result<HashMap<usize, String>> {
     ensure!(selection["layout"] == layout, "部件索引已变更，请重新预览");
     let groups = selection["groups"].as_array().context("请选择外观部件")?;
@@ -220,7 +239,8 @@ fn select_groups(
         !groups.is_empty() && groups.len() <= vehicle.meshes.len(),
         "部件数量无效"
     );
-    let available: HashSet<_> = vehicle.meshes.iter().map(|m| m.node).collect();
+    let id_for = |m: &wt_unpack::vehicle::Mesh| texture_ids.map_or(m.node, |ids| ids[m.material]);
+    let available: HashSet<_> = vehicle.meshes.iter().map(id_for).collect();
     let mut keep = HashSet::new();
     let mut aliases = HashMap::new();
     for value in groups {
@@ -260,7 +280,7 @@ fn select_groups(
             aliases.insert(id, alias.to_owned());
         }
     }
-    vehicle.meshes.retain(|m| keep.contains(&m.node));
+    vehicle.meshes.retain(|m| keep.contains(&id_for(m)));
     Ok(aliases)
 }
 
@@ -319,10 +339,6 @@ pub fn convert(
                 .any(|s| shader.ends_with(s))
     });
     let layout = layout_id(&vehicle);
-    let aliases = selection
-        .map(|s| select_groups(&mut vehicle, &layout, s, artwork))
-        .transpose()?
-        .unwrap_or_default();
     let mut glb = Glb::default();
     let mut materials = Vec::new();
     let mut textures = HashMap::new();
@@ -332,6 +348,22 @@ pub fn convert(
     let desc = description(root, name)?;
     let keys = slots(&desc);
     ensure!(keys.len() == vehicle.materials.len(), "材质槽无法匹配");
+    let (texture_layout, texture_ids) = texture_groups(name, &keys);
+    let mut aliases = HashMap::new();
+    let mut texture_aliases = HashMap::new();
+    if let Some(s) = selection {
+        if s["layout"] == texture_layout {
+            texture_aliases = select_groups(
+                &mut vehicle,
+                &texture_layout,
+                s,
+                artwork,
+                Some(&texture_ids),
+            )?;
+        } else {
+            aliases = select_groups(&mut vehicle, &layout, s, artwork, None)?;
+        }
+    }
     let mut labels = appearance::labels(&vehicle, &keys, &aliases, artwork);
     let mut counts = vec![0usize; keys.len()];
     for m in &vehicle.meshes {
@@ -358,11 +390,19 @@ pub fn convert(
     };
     for &i in &order {
         let m = &vehicle.materials[i];
-        let mut label = keys[i][0].unwrap_or(&m.name).to_owned();
-        if !names.insert(label.clone()) {
-            label = format!("{}_{}", label, i);
+        let group = texture_ids[i];
+        let base = texture_aliases
+            .get(&group)
+            .map(String::as_str)
+            .unwrap_or_else(|| keys[i][0].unwrap_or(&m.name));
+        let mut label = base.to_owned();
+        let mut suffix = i;
+        while !names.insert(label.clone()) {
+            label = format!("{base}_{suffix}");
+            suffix += 1;
         }
-        let mut mat = json!({"name":label,"doubleSided":m.double_sided});
+        let mut mat = json!({"name":label,"doubleSided":m.double_sided,
+            "extras":{"arachneTexture":{"id":group,"slot":i+1,"key":keys[i][0]}}});
         match m.alpha {
             Alpha::Opaque => {}
             Alpha::Blend => mat["alphaMode"] = json!("BLEND"),
@@ -429,6 +469,7 @@ pub fn convert(
     );
     let stats = json!({"name":name,"parts":parts.len(),"materials":order.len(),"colors":colors,"normals":normals,"missing":missing});
     let mut scene = grouped_scene(&vehicle, parts, &layout, &labels);
+    scene["scenes"][0]["extras"]["arachneTextureLayout"] = json!(texture_layout);
     scene["materials"] = Value::Array(materials);
     glb.finish(scene, path)?;
     Ok(stats)
@@ -436,6 +477,53 @@ pub fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn texture_selection_filters_primitives_without_merging_nodes() {
+        let keys = [
+            [Some("rose"), None],
+            [Some("linen"), None],
+            [Some("rose"), Some("detail_n")],
+            [None, None],
+            [None, None],
+        ];
+        let (layout, ids) = texture_groups("demo", &keys);
+        assert_eq!(ids, [0, 1, 0, 3, 4]);
+        let mut v = Vehicle {
+            name: "demo".into(),
+            nodes: vec![],
+            materials: vec![],
+            meshes: [(3, 0), (3, 1), (7, 2), (8, 3), (8, 4)]
+                .into_iter()
+                .map(|(node, material)| wt_unpack::vehicle::Mesh {
+                    node,
+                    material,
+                    ..Default::default()
+                })
+                .collect(),
+        };
+        let pick = |v: &mut Vehicle, groups: Value| {
+            select_groups(
+                v,
+                &layout,
+                &json!({"layout":layout,"groups":groups}),
+                &Default::default(),
+                Some(&ids),
+            )
+        };
+        assert!(pick(&mut v, json!([2])).is_err());
+        let aliases = pick(&mut v, json!([{"id":0,"alias":"花纹"}])).unwrap();
+        assert_eq!(aliases[&0], "花纹");
+        assert_eq!(
+            v.meshes
+                .iter()
+                .map(|m| (m.node, m.material))
+                .collect::<Vec<_>>(),
+            [(3, 0), (7, 2)]
+        );
+        let mut changed = keys;
+        changed[2][0] = Some("new");
+        assert_ne!(layout, texture_groups("demo", &changed).0);
+    }
     #[test]
     fn shared_materials_and_mixed_slots_keep_independent_groups() {
         let mut v = Vehicle {
@@ -472,7 +560,8 @@ mod tests {
                 &mut v,
                 &layout,
                 &json!({"layout":layout,"groups":groups}),
-                &Default::default()
+                &Default::default(),
+                None
             )
             .is_err());
         }
@@ -480,7 +569,8 @@ mod tests {
             &mut v,
             &layout,
             &json!({"layout":"old","groups":[3]}),
-            &Default::default()
+            &Default::default(),
+            None
         )
         .is_err());
         assert_eq!(v.meshes.len(), 3);
@@ -489,6 +579,7 @@ mod tests {
             &layout,
             &json!({"layout":layout,"groups":[{"id":3,"alias":"花瓣"}]}),
             &Default::default(),
+            None,
         )
         .unwrap();
         assert_eq!(aliases[&3], "花瓣");
@@ -499,9 +590,9 @@ mod tests {
         .into();
         let sel =
             json!({"layout":layout,"groups":[{"id":3,"artwork":"decals/rose","language":"zh"}]});
-        assert!(select_groups(&mut v, &layout, &sel, &Default::default()).is_err());
+        assert!(select_groups(&mut v, &layout, &sel, &Default::default(), None).is_err());
         assert_eq!(
-            select_groups(&mut v, &layout, &sel, &art).unwrap()[&3],
+            select_groups(&mut v, &layout, &sel, &art, None).unwrap()[&3],
             "玫瑰花"
         );
         assert_eq!(v.meshes.len(), 2);

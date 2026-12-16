@@ -55,6 +55,18 @@
 }
 .vehicle-part-list .vehicle-rename[hidden]{display:none}
 .vehicle-part-list .vehicle-part-select i{width:12px;height:12px;flex:none;border-radius:2px;box-shadow:inset 0 0 0 1px #ffffff17}
+.vehicle-part-list .vehicle-part-select .vehicle-texture-thumb{
+  grid-row:1/3;width:32px;height:32px;overflow:hidden;background:var(--ui-panel);box-shadow:none;
+}
+.vehicle-browser .vehicle-part-list button.vehicle-texture-select{
+  display:grid;grid-template-columns:32px minmax(0,1fr);grid-template-rows:auto auto;
+  height:auto;min-height:40px;gap:1px 8px;align-content:center;text-align:left;font-size:13px;line-height:17px;
+}
+.vehicle-part-list .vehicle-texture-select :is(span,small){
+  display:block;text-align:left;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.vehicle-part-list .vehicle-texture-select small{font-size:11px;line-height:14px}
+.vehicle-texture-thumb canvas{display:block;width:100%;height:100%}
 .vehicle-part-list .vehicle-part-select b{font-size:11px;font-weight:400;color:#aaa;font-variant-numeric:tabular-nums}
 .vehicle-part-list .vehicle-part-select b:empty{display:none}
 .vehicle-browser .vehicle-part-list .vehicle-rename{width:20px;padding:0;opacity:0}

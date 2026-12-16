@@ -157,7 +157,8 @@ export function openVehicles(digest,create,activate){
       signal.throwIfAborted();
       throw Error(tr('未能解码底色贴图','Could not decode color textures'));
     }
-    const groups=appearanceGroups(scene);
+    let groups;
+    try{groups=appearanceGroups(scene);}catch(error){releaseUnusedScene(scene);throw error;}
     preview??=createPreviewViewport(find('.vehicle-stage'),find('.vehicle-settings'),tr,parts.locate);
     preview.show(scene,{textured:mapped,preserveView:shown===item});
     parts.attach(groups);
