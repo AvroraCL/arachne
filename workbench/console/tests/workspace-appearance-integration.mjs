@@ -246,6 +246,47 @@ async function verify(){
   const list=page.getByRole('listbox');
   const trigger=(area,name)=>area.getByRole('button',{name,exact:true});
   const hasFocus=control=>control.evaluate(element=>element===document.activeElement);
+  async function checkUVHeader(uv){
+    // Check the actual remaining header width, including area menus and both pickers.
+    const originalStyle=await uv.getAttribute('style');
+    const resizeHeader=async width=>{
+      await uv.evaluate((el,w)=>Object.assign(el.style,{position:'fixed',left:'0',top:'60px',
+        width:w+'px',height:'340px',zIndex:'1000'}),width);
+      const metrics=await uv.locator('.area-header-tools').evaluate(async tools=>{
+        await new Promise(requestAnimationFrame);
+        const rect=tools.getBoundingClientRect();
+        return {width:tools.clientWidth,scroll:tools.scrollWidth,
+          clipped:[...tools.querySelectorAll('button')].filter(b=>{
+            const r=b.getBoundingClientRect();
+            return r.width&&(r.left<rect.left-1||r.right>rect.right+1||r.width<22);
+          }).map(b=>b.title)};
+      });
+      assert.equal(metrics.scroll,metrics.width,'UV header overflow at '+width);
+      assert.deepEqual(metrics.clipped,[],'UV clipped controls at '+width);
+    };
+    const bar=uv.locator('.uv-toolbar');
+    for(const width of [760,511,450,409,320,260,180])await resizeHeader(width);
+    const compactMenu=bar.getByRole('button',{name:'UV 菜单',exact:true});
+    await compactMenu.click();
+    const item=name=>page.getByRole('menuitem',{name,exact:true});
+    await item('选择模式').click();
+    await item('UV 边选择').click();
+    await resizeHeader(320);
+    const modeMenu=bar.getByRole('button',{name:'UV 选择模式 · 边'});
+    await modeMenu.click();
+    await item('UV 岛选择').click();
+    await compactMenu.click();
+    await item('视图').hover();
+    await item('适应全部').waitFor({state:'visible'});
+    await compactMenu.click();
+    await item('视图').waitFor({state:'hidden'});
+    await resizeHeader(511);
+    assert.equal(await bar.getByRole('button',{name:'UV 岛选择',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.ok(await bar.getByRole('button',{name:'视图',exact:true}).isVisible());
+    assert.ok(await bar.getByRole('button',{name:'图像通道',exact:true}).isVisible());
+    assert.ok(await bar.getByRole('button',{name:'UV 侧栏',exact:true}).isVisible());
+    await uv.evaluate((el,style)=>style===null?el.removeAttribute('style'):el.setAttribute('style',style),originalStyle);
+  }
   async function checkStatusBars(size){
     async function styles(editor){
       const bar=page.locator(`.editor-area[data-editor="${editor}"] .editor-status-bar:visible`).first();
@@ -273,6 +314,7 @@ async function verify(){
     const uv=page.locator('.editor-area[data-editor=uv]:visible').first();
     const texture=uv.getByLabel('UV 画布',{exact:true});
     await texture.waitFor();
+    if(size==='wide')await checkUVHeader(uv);
     const bounds=await texture.boundingBox();
     const sidebar=uv.getByRole('complementary',{name:'UV 侧栏'});
     await trigger(uv,'展开UV 侧栏').click();

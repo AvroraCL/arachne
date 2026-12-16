@@ -56,15 +56,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   toggleButton(start,'同步选择','chain','link').title='同步三维与 UV 选择 · 物体模式同步物体，编辑模式同步顶点、边和面';
   start.append(switches);
-  const modeButtons=['vertexSelect','edgeSelect','faceSelect','uv'].map((icon,i)=>{
-    const b=button('UV '+modes[i]+'选择',icon,()=>{changeMode(i);focus();},i+1);
+  const modeIcons=['vertexSelect','edgeSelect','faceSelect','uv'];
+  const chooseMode=i=>{changeMode(i);focus();};
+  const modeButtons=modeIcons.map((icon,i)=>{
+    const b=button('UV '+modes[i]+'选择',icon,()=>chooseMode(i),i+1);
     switches.append(b);return b;
   });
-  function menu(label,items){
+  function menu(label,items,cls='uv-main-menu'){
     const list=createContextActions(label,ctx.error);menus.push(list);
     const b=button(label,null,()=>{
       const r=b.getBoundingClientRect();list.open({clientX:r.left,clientY:r.bottom},null,items());
-    });list.bindTrigger(b);start.append(b);
+    });list.bindTrigger(b);b.classList.add(cls);start.append(b);return b;
   }
   const fit=()=>setView(1,[0,0]);
   const resolution=()=>textureLayout(project.document,material()).size;
@@ -81,11 +83,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     setView(next,pan.map(v=>v*next/zoom));
   }
   const check=(label,key,shortcut)=>command(label,()=>toggle(key),shortcut,true,options[key]?'eye':'hidden');
-  menu('视图',()=>[command('适应全部',fit,'Home',true,'fit'),command('聚焦所选',frameSelection,'F',!!vertices.size,'focus'),
+  const viewItems=()=>[command('适应全部',fit,'Home',true,'fit'),command('聚焦所选',frameSelection,'F',!!vertices.size,'focus'),
     command('实际大小',actual,'100%'),null,check('工具栏','tools','T'),check('侧栏','panel','N'),
     check('显示网格','grid'),check('显示贴图','image'),check('显示内部边','wire'),check('显示 UV','overlay','Shift Z'),null,
     command('检查 UV…',showInspection,'',!!mesh,'uv'),...['stretch','density'].map((key,i)=>
-      command(i?'显示纹素密度':'显示拉伸',()=>inspection.toggle(inspection.active()===key?'off':key),'',!!mesh,inspection.active()===key?'eye':'hidden'))]);
+      command(i?'显示纹素密度':'显示拉伸',()=>inspection.toggle(inspection.active()===key?'off':key),'',!!mesh,inspection.active()===key?'eye':'hidden'))];
   function showInspection(){
     options.panel=true;options.tab=3;options.compact=false;
     refresh();ctx.onChange();focus();
@@ -147,7 +149,18 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command(vertices.size?'从所选 UV 创建参数化图形…':'新建参数化图形…',marking,'',available,'marking'),
       command('导出 UV 布局 PNG',()=>exportUVLayout(mesh,material(),resolution()),'',!!mesh,'download')];
   }
-  menu('选择',selectionItems);menu('UV',editItems);
+  const modeItems=()=>[...modes.map((name,i)=>command('UV '+name+'选择',()=>chooseMode(i),
+    String(i+1),true,modeIcons[i])),null,check('同步选择','link')];
+  const modeMenu=menu('UV 选择模式',modeItems,'uv-mode-menu');
+  menu('视图',viewItems);menu('选择',selectionItems);menu('UV',editItems);
+  const compact=menu('UV 菜单',()=>[
+    {label:'视图',icon:'eye',children:viewItems()},
+    {label:'选择',icon:'boxTool',children:selectionItems()},
+    ...(!modeMenu.getClientRects().length&&!switches.getClientRects().length?
+      [{label:'选择模式',icon:modeIcons[mode],children:modeItems()}]:[]),
+    null,...editItems()
+  ],'uv-compact-menu');
+  compact.textContent='UV';compact.setAttribute('aria-label','UV 菜单');compact.title='视图、选择与 UV 操作';
   registerEditorCommands(ctx,signal,focus,()=>pending||transform||drag?[]:[
     ['UV',editItems()],['UV 选择',selectionItems()],['UV 视图',[
       command('检查 UV…',showInspection,'',!!mesh),command('适应全部',fit,'Home'),command('聚焦所选',frameSelection,'F',!!vertices.size),
@@ -193,6 +206,11 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function refresh(){
     for(const [b,key] of toggles)if(b.type==='checkbox')b.checked=options[key];else pressed(b,options[key]);
     modeButtons.forEach((b,i)=>pressed(b,i===mode));
+    if(modeMenu.dataset.mode!==String(mode)){
+      modeMenu.dataset.mode=String(mode);
+      modeMenu.title='UV 选择模式 · '+modes[mode];
+      chromeButton(modeMenu,modeIcons[mode],modeMenu.title);
+    }
     for(const [id,b] of toolButtons)pressed(b,id===tool);
     stage.dataset.uvTool=tool;stage.dataset.uvCount=String(selected.size);
     canvas.style.opacity=options.image?options.opacity/100:0;

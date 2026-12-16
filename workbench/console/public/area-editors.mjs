@@ -2382,12 +2382,16 @@ function createImageEditor(ctx,bridge,uv){
   function controlsHost(){const dummy=el('div');return dummy;}
   if(!uv)toolbar.append(button('适应',()=>{zoom=1;pan=[0,0];layout();}),button('100%',()=>{zoom=textureLayout(project.document,slot||project.document?.source.material).size/Math.max(1,extent());layout();}));
   const channels=choice('图像通道',paintChannels.map(k=>[k,channelSpecs[k].name]),channel,value=>{channel=value;sync();ctx.onChange();});toolbar.append(channels);
-  enhanceSelectMenu(channels,{menuIcon:channelMenuIcon});
+  enhanceSelectMenu(channels,uv?{optionIcon:channelMenuIcon}:{menuIcon:channelMenuIcon});
   let slot=state.textureSet||'',slotNames='',slotDocument,slotSources={},slotDraft=null,slotFrame=null,slotStatus=null;
   const slotPicker=choice('UV 纹理集',[],slot,value=>{
     slot=value;resetSlot();sync();bridge.viewportDisplayChanged();ctx.onChange();
   });
-  if(uv){toolbar.append(slotPicker);enhanceSelectMenu(slotPicker,{menuIcon:()=>workspaceIcons.material});}
+  if(uv){
+    toolbar.append(slotPicker);enhanceSelectMenu(slotPicker,{optionIcon:()=>workspaceIcons.material});
+    channels.parentElement.classList.add('uv-channel');
+    slotPicker.parentElement.classList.add('uv-texture-set');
+  }
   const slotView=uv&&createLiveView({canvas:el('canvas'),guide:el('canvas'),renderCanvas:false,viewport:{showLivePaint(){}},
     context:()=>{
       const doc=project.document;
@@ -2426,7 +2430,7 @@ function createImageEditor(ctx,bridge,uv){
   }
   function uvMaterial(){return slot?{frame:slotFrame,status:slotStatus}:bridge.materialPreview();}
   const exitInspection=button('',bridge.clearMaterialInspection),retry=button('重试预览',()=>slot?slotView.retryDetail():void bridge.retryPreview().catch(ctx.error));
-  exitInspection.hidden=retry.hidden=true;if(uv)toolbar.append(exitInspection,retry);
+  exitInspection.hidden=retry.hidden=true;if(uv)footer.prepend(exitInspection,retry);
   if(!uv){for(const [id,label] of [['orbit','抓手'],['paint','画笔'],['mask','蒙版']])toolbar.append(button(label,()=>{selection.stop();mode=id;painter.setMode(id);layout();}));toolbar.append(button('新建绘制层',async()=>{try{const before=new Set(project.document.paint.layers.map(l=>l.id));await project.commands([{op:'add',kind:'paint'}]);const added=project.document.paint.layers.find(l=>!before.has(l.id));if(added)project.selectLayer(added.id);mode='paint';painter.setMode('paint');}catch(error){ctx.error(error);}}));host.insertBefore(controls.bar,stage);}
   let uvEditor;
   function extent(){
