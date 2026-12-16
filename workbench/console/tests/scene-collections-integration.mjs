@@ -53,6 +53,23 @@ try{
     assert.ok((await saved).ok());
     await page.locator('.scene-context-menu:popover-open').waitFor({state:'hidden'});
   };
+  // Camera motion must not invalidate every object label in the outliner.
+  // Count affected nodes instead of setting timing thresholds on software GL.
+  await rows.first().waitFor();
+  await canvas.hover();
+  const session=await page.context().newCDPSession(page);
+  const trace=[];
+  session.on('Tracing.dataCollected',({value})=>trace.push(...value));
+  await session.send('Tracing.start',{categories:'devtools.timeline,disabled-by-default-devtools.timeline.invalidationTracking',transferMode:'ReportEvents'});
+  await page.mouse.wheel(0,60);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const complete=once(session,'Tracing.tracingComplete');
+  await session.send('Tracing.end');
+  await complete;
+  await session.detach();
+  assert.ok(trace.some(e=>e.name==='UpdateLayoutTree'));
+  const affected=trace.filter(e=>e.name==='StyleRecalcInvalidationTracking'&&e.args.data?.nodeName?.includes('editor-object-label'));
+  assert.equal(affected.length,0,'zoom triggered outliner style recalculation');
   await rows.nth(0).click();
   await rows.nth(1).click({modifiers:['Shift']});
   await canvas.press('m');
@@ -100,6 +117,14 @@ try{
   await paintCanvas.press('m');
   await channel.waitFor({state:'hidden'});
   assert.equal(await menu.count(),0);
+  const tiles=page.locator('.texture-pages:visible').first();
+  await tiles.getByRole('button',{name:/^UDIM /}).click();
+  const brush=tiles.locator('[data-surface]');
+  await brush.click();
+  assert.equal(await paintCanvas.evaluate(c=>getComputedStyle(c).cursor),'crosshair');
+  await page.keyboard.press('Escape');
+  assert.equal(await brush.getAttribute('aria-pressed'),'false');
+  assert.equal(await page.locator('#workspace[data-texture-brush]').count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS M in viewport and outliner, multi-selection, cancel, create, undo/redo, root, existing collection, reload and material shortcut');
 }finally{

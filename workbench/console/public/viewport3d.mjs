@@ -19,7 +19,7 @@ import {createMeshShading} from './mesh-shading.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
 import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
-import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures} from './viewport-materials.mjs';
+import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
@@ -683,7 +683,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     }
   }
   function disposeModel() {
-    clearTimeout(pageOutTimer);pagedOut=false;clearTimeout(proxyTimer);proxyKey='';pager.clear();savedPaint=null;
+    clearTimeout(pageOutTimer);pagedOut=false;cancelProxy();pager.clear();savedPaint=null;
     shading.clear();
     if (!model) return;
     wireDisplay.clear();wireDisplay.setSelection([]);wireTopology=null;
@@ -745,10 +745,15 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
   const budget=proxyBudget();
   const requestedSize=side=>budget(proxySize(side,textureLayout(doc,doc.source.material).size,projected),livePaint);
   const pager=materialPager(host,request,(x,y)=>pickTargetUV(x,y,true));
-  let proxyTimer,pageOutTimer,pagedOut=false,projected=1024,proxyKey='';
+  let proxyJob=null,pageOutTimer,pagedOut=false,projected=1024;
+  function cancelProxy(){
+    clearTimeout(proxyJob?.timer);
+    proxyJob=null;
+  }
   function pageInactiveSlots(){
     clearTimeout(pageOutTimer);
     if(!active){
+      cancelProxy();
       pageOutTimer=setTimeout(()=>{
         if(active||disposed||sequenceActive||animationPaint||!model)return;
         pagedOut=true;
@@ -764,19 +769,38 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     const depth=camera.isOrthographicCamera?1:Math.max(1e-6,camera.position.distanceTo(controls.target));
     projected=radius*height*Math.abs(camera.projectionMatrix.elements[5])/depth;
     pager.camera(cameraSignature+height,projected);
-    if(!savedPaint||savedPaint[1]<=512||!livePaint)return;
+    if(!savedPaint||savedPaint[1]<=512||savedPaint[2]||!livePaint)return;
     const desired=requestedSize(savedPaint[1]);
-    if(desired===livePaint.color.image.width){clearTimeout(proxyTimer);proxyKey='';return;}
-    if(proxyKey===desired)return;
-    clearTimeout(proxyTimer);proxyKey=desired;
-    proxyTimer=setTimeout(()=>{
-      proxyKey='';
-      if(savedPaint&&model&&active&&!disposed&&!playingTexture())applyLivePaint(...savedPaint);
-    },180);
+    if(desired===livePaint.color.image.width){cancelProxy();return;}
+    if(proxyJob?.size===desired)return;
+    cancelProxy();
+    const job=proxyJob={size:desired};
+    job.timer=setTimeout(()=>prepareProxy(job),180);
+  }
+  async function prepareProxy(job){
+    const current=()=>proxyJob===job&&model&&active&&!disposed&&!playingTexture();
+    try{
+      if(!current())return;
+      const [raw,original,,metadata]=savedPaint;
+      const channels=activePaintChannels(doc.paint);
+      const maps=await prepareLivePaintProxy(raw,original,job.size,channels,
+        space=>createLiveTexture(space,job.size),current);
+      if(!maps)return;
+      if(!current()||requestedSize(original)!==job.size){
+        for(const map of Object.values(maps))map.dispose();
+        return;
+      }
+      for(const map of Object.values(livePaint))map.dispose();
+      livePaint=maps;
+      publishLivePaint(raw,original,job.size,metadata,channels,true);
+    }catch(error){
+      if(current())state('更新视口贴图失败 · '+error.message,'error');
+    }finally{
+      if(proxyJob===job)proxyJob=null;
+    }
   }
   function restoreTextureDetail(){
     if(!animationPaint&&savedPaint&&livePaint&&livePaint.color.image.width<savedPaint[1]){
-      clearTimeout(proxyTimer);proxyKey='';
       applyLivePaint(...savedPaint);
     }
   }
@@ -1352,6 +1376,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     return point?fromView(point):null;
   }
   function releaseLivePaint(){
+    cancelProxy();
     if(!livePaint)return false;
     for(const map of new Set(Object.values(livePaint)))map.dispose();
     livePaint=null;paintFrame=null;liveUsageKey='';pager.source(doc?.source?.material,null,null);
@@ -1363,6 +1388,7 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     if(!animationPaint)applyLivePaint(pixels,size,solo,metadata);
   }
   function applyLivePaint(pixels,size,solo,metadata={}){
+    cancelProxy();
     if(!pixels){
       if(releaseLivePaint()&&model)paintMaterials();
       return;
@@ -1382,7 +1408,10 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     const {maps,changed}=updateLivePaintTextures(livePaint,size,channels,create);
     livePaint=maps;
     fillLivePaintTextures(pixels,size,livePaint,solo);
-    pager.source(doc.source.material,maps,raw,original);
+    publishLivePaint(raw,original,size,metadata,channels,changed);
+  }
+  function publishLivePaint(raw,original,size,metadata,channels,changed){
+    pager.source(doc.source.material,livePaint,raw,original);
     host.dataset.textureProxy=String(size);
     paintFrame={revision:metadata.revision,size,draft:metadata.draft===true};
     for(const map of Object.values(livePaint))map.needsUpdate=true;

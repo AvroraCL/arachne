@@ -60,8 +60,8 @@ body :is(input[type=number],output,.workspace-range-value){font-variant-numeric:
 #bottom-dock{flex-basis:clamp(90px,var(--bottom-height,216px),42dvh)}
 .tool-rail button{min-height:var(--paint-tool-height)}
 :root[data-ui-density=comfortable] #workspace:not([data-work-area=modeling],[data-focus-views]){--tool-width:56px}
-#workspace:has(#left-dock:not([hidden])){--left-track:clamp(var(--side-min),var(--left-width,280px),var(--side-max))}
-#workspace:has(#paint-inspector:not([hidden])){--right-track:clamp(var(--side-min),var(--inspector-width,min(27vw,340px)),var(--side-max))}
+#workspace:where(:not(.modular-workspace)):has(#left-dock:not([hidden])){--left-track:clamp(var(--side-min),var(--left-width,280px),var(--side-max))}
+#workspace:where(:not(.modular-workspace)):has(#paint-inspector:not([hidden])){--right-track:clamp(var(--side-min),var(--inspector-width,min(27vw,340px)),var(--side-max))}
 #layers{display:grid;gap:4px;margin-block:10px 6px}
 #layers .layer-row{min-height:var(--paint-layer-height);align-items:center;grid-template-columns:30px minmax(0,1fr) 26px 38px;gap:4px}
 #layers .layer-row[data-folder]{grid-template-columns:30px 18px minmax(0,1fr) 26px 38px;column-gap:2px}
@@ -88,7 +88,7 @@ body :is(input[type=number],output,.workspace-range-value){font-variant-numeric:
 .property-material{margin:var(--paint-section-gap) 0;padding:4px 9px 8px}
 .property-material legend{font-size:var(--paint-font-ui);padding:0 6px}
 .property-channel+.property-channel{margin-top:8px;padding-top:7px}
-#workspace[data-work-area=modeling]:has(#model-outliner:not([hidden])){--right-track:clamp(240px,25vw,340px)}
+#workspace:where(:not(.modular-workspace))[data-work-area=modeling]:has(#model-outliner:not([hidden])){--right-track:clamp(240px,25vw,340px)}
 #model-outliner{container-type:inline-size}
 #model-outliner header{min-height:var(--paint-title-height);padding:5px 10px;font-size:var(--paint-font-body)}
 #model-outliner input[type=search]{min-height:var(--paint-control-height);margin:8px 10px;width:calc(100% - 20px);padding:5px 8px}

@@ -79,7 +79,7 @@ async function renderTile(blob,size,ink,channel,{number,runs}){
 }
 
 export function viewportBrush({bridge,button,diameter,status,read,run}){
-  let stroke,pending,controller;
+  let stroke,pending,controller,workspace;
   const queue=[];
   const brush={pointer,disarm};
   const active=()=>bridge.textureSetBrush===brush;
@@ -98,6 +98,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     cancel();if(abort)controller?.abort();
     if(!active())return;
     bridge.textureSetBrush=null;button.setAttribute('aria-pressed','false');
+    workspace?.removeAttribute('data-texture-brush');workspace=null;
     window.removeEventListener('keydown',escape,true);
     window.removeEventListener('blur',cancel);
     status.textContent='';
@@ -106,6 +107,8 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(active()){disarm();return;}
     bridge.textureSetBrush?.disarm();
     bridge.textureSetBrush=brush;button.setAttribute('aria-pressed','true');
+    // Keep the cursor in sync without observing every mutation in the workspace via :has().
+    workspace=button.closest('#workspace');workspace?.setAttribute('data-texture-brush','');
     window.addEventListener('keydown',escape,true);
     window.addEventListener('blur',cancel);
     status.textContent='在三维视口拖动绘制 · Esc 退出';

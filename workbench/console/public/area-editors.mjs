@@ -74,7 +74,7 @@ import {renderOpticsDefaults} from './render-optics.mjs';
 import {createRenderResultEditor} from './render-result-editor.mjs';
 import {checkRenderLighting,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightLimit,resolvedLightKind} from './render-lighting.mjs';
 import {renderBookmarkLimit} from './paint-delivery-options.mjs';
-import {normalizeSceneCollections,collectionObjectIds,collectionSubtreeIds,collectionEffectiveFlags,objectEffectiveFlags,excludedObjectNames,unselectableObjectNames,holdoutObjectNames} from './scene-collections.mjs';
+import {normalizeSceneCollections,collectionObjectIds,collectionSubtreeIds,collectionEffectiveFlags,sceneRestrictionIndex} from './scene-collections.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function visible(control,on){control.hidden=!on;(control.closest('.custom-select')||control).hidden=!on;}
 function button(text,action,title=text){const b=el('button','',text);b.type='button';b.title=title;b.onclick=action;return b;}
@@ -110,6 +110,7 @@ export function registerAreaEditors(registry,bridge){
   registry.register('viewport',ctx=>{
     const {host,project,state,onChange}=ctx,lifecycle=new AbortController(),signal=lifecycle.signal;
     let mode=state.mode||'object',disposed=false,shown=true,loading=null,projectId=null,modelSource=null,revision=-1,activeSlot=null,frame=null,modelState=null,lastScene=null,placement=null,lastPointer=null,layerGeneration=0,modeGeneration=0;
+    let restrictionSource,restrictionRevision,restrictionLists;
     let picking=false,sampledBrush=null,pickerMessage='',navigating=false,wheelTimer=null,display,sidebar,textureMessage='';
     const projectViews=createViewportProjectViews(state,bridge.legacyCameraProject);
     let cameraFrame=false,returnCamera=null,renderPaused=false,projectCameraView=false,projectCameraKey='';
@@ -1278,6 +1279,16 @@ export function registerAreaEditors(registry,bridge){
         axis.hidden=!showAxis;nav.hidden=!showAxis;
       }
     });
+    // Camera events reuse the project snapshot until membership or flags change.
+    function sceneRestrictions(doc){
+      const source=doc?.paint?.sceneCollections;
+      if(!restrictionLists||source!==restrictionSource||doc?.revision!==restrictionRevision){
+        const {excluded,unselectable,holdout}=sceneRestrictionIndex(source);
+        restrictionLists={excluded:[...excluded],unselectable:[...unselectable],holdout:[...holdout]};
+        restrictionSource=source;restrictionRevision=doc?.revision;
+      }
+      return restrictionLists;
+    }
     display.refresh();
     function syncRenderPreview(retry=false){
       const doc=project.document;
@@ -1291,8 +1302,8 @@ export function registerAreaEditors(registry,bridge){
           {optics:doc.paint.renderOptics,focusTarget:doc.paint.renderCamera.target}:{})
       }:null;
       if(enabled)view.dataset.renderLighting=rig?'project':'viewport';else delete view.dataset.renderLighting;
-      const cols=doc?.paint?.sceneCollections;
-      const restrictions={excluded:[...excludedObjectNames(cols)],holdout:[...holdoutObjectNames(cols)]};
+      const {excluded,holdout}=sceneRestrictions(doc);
+      const restrictions={excluded,holdout};
       viewport.setRenderPreview({enabled,paused:renderPaused,suspended,interacting:navigating||wheelTimer!==null,
         sampling,project:rig,restrictions},retry);
     }
@@ -1656,8 +1667,7 @@ export function registerAreaEditors(registry,bridge){
       display.setChannels(viewport.inspectionChannels(doc.paint));
       syncSceneCursor();
       {
-        const cols=doc.paint.sceneCollections;
-        const excluded=[...excludedObjectNames(cols)],unselectable=[...unselectableObjectNames(cols)];
+        const {excluded,unselectable}=sceneRestrictions(doc);
         viewport.setExcludedObjects(excluded);
         modeler.setSceneRestrictions({excluded,unselectable});
       }
@@ -3182,9 +3192,8 @@ function createSceneEditor(ctx,animation){
     if(!objects.length)return;
     void project.commands([{op:'sceneCollections',action:'setObjectFlag',objects,flag,value:nextValue}],origin,{rebase:true}).catch(ctx.error);
   }
-  function appendObjectRow({item,depth,ancestorGuides,hasNext,hasChildren,expanded:open,matched},filtered){
-    const colData=normalizeSceneCollections(project.document?.paint.sceneCollections);
-    const objFlags=objectEffectiveFlags(colData,item.sourceLabel);
+  function appendObjectRow({item,depth,ancestorGuides,hasNext,hasChildren,expanded:open,matched},filtered,index){
+    const objFlags=index.objectFlags(item.sourceLabel);
     const row=el('div','editor-layer-row'),name=button('',event=>{
       const scene=project.scene;if(!scene||scene.dragging)return;
       const extend=event?.shiftKey||event?.metaKey||event?.ctrlKey;
@@ -3235,7 +3244,7 @@ function createSceneEditor(ctx,animation){
       event.dataTransfer.setData('application/x-arachne-scene-objects',JSON.stringify(sourceLabels));
     };
     row.ondragend=clearOutlineDrag;
-    const ownerCol=normalizeSceneCollections(project.document?.paint.sceneCollections).members[item.sourceLabel]??null;
+    const ownerCol=index.data.members[item.sourceLabel]??null;
     bindOutlineDrop(row,ownerCol,{highlight:ownerCol?(list.querySelector(`[data-scene-collection-id="${CSS.escape(ownerCol)}"]`)||row):(sceneRoot||row)});
   }
   function rebuildRows(query,filterIds){
@@ -3245,7 +3254,8 @@ function createSceneEditor(ctx,animation){
     collectionViews.length=0;
     const customSearch=!!query&&(opts.exactMatch||opts.caseSensitive);
     const filtered=filtering(),rows=outlineRows(items,{query:customSearch?'':query,collapsed:[...closed],filterIds}),expanded=!rootClosed||filtered;
-    const colData=normalizeSceneCollections(project.document?.paint.sceneCollections);
+    const index=sceneRestrictionIndex(project.document?.paint.sceneCollections);
+    const colData=index.data;
     const paint=project.document?.paint,activeEl=selectedExtra();
     const bookmarks=paint?.renderBookmarks||[],lights=paint?.renderLighting?.preset==='custom'?paint.renderLighting.lights:[];
     const activeBookmark=paint?.renderCamera?bookmarks.find(entry=>sameDeliveryCamera(entry.camera,paint.renderCamera)):null;
@@ -3309,7 +3319,7 @@ function createSceneEditor(ctx,animation){
         const childCols=childColsOf(col.id);
         const colRows=sortedRows(byCol.get(col.id)||[]);
         const memberIds=collectionObjectIds(colData,col.id,items);
-        const colFlags=collectionEffectiveFlags(colData,col.id);
+        const colFlags=index.collectionFlags(col.id);
         const isOpen=filtered||!colClosed.has(col.id);
         const hasKids=childCols.length>0||colRows.length>0;
         const row=el('div','editor-layer-row editor-collection-row');
@@ -3399,7 +3409,7 @@ function createSceneEditor(ctx,animation){
           let idx=0;
           for(const child of childCols){renderCollection(child,nextGuides,++idx<totalKids);}
           for(const entry of colRows){
-            appendObjectRow({...entry,ancestorGuides:[...nextGuides,...entry.ancestorGuides],hasNext:++idx<totalKids},filtered);
+            appendObjectRow({...entry,ancestorGuides:[...nextGuides,...entry.ancestorGuides],hasNext:++idx<totalKids},filtered,index);
           }
         }
       }
@@ -3408,7 +3418,7 @@ function createSceneEditor(ctx,animation){
       let topIndex=0;
       for(const col of topCols){renderCollection(col,[],++topIndex<topTotal);}
       for(const entry of sortedRootObjects){
-        appendObjectRow({...entry,hasNext:++topIndex<topTotal},filtered);
+        appendObjectRow({...entry,hasNext:++topIndex<topTotal},filtered,index);
       }
       if(hasCamera){
         const inCam=!!scene?.inCameraView?.();

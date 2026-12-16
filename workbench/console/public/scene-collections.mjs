@@ -267,8 +267,21 @@ export function collectionObjectIds(sceneCollections, collectionId, sceneItems) 
 }
 
 export function collectionEffectiveFlags(sceneCollections, collectionId) {
-  const { collections } = normalizeSceneCollections(sceneCollections);
+  return collectionFlagLookup(sceneCollections)(collectionId);
+}
+
+// One lookup per snapshot. Resolving parent flags never needs the mesh table.
+function collectionFlagLookup(sceneCollections) {
+  const collections = Array.isArray(sceneCollections?.collections) ? sceneCollections.collections : [];
   const byId = new Map(collections.map(c => [c.id, c]));
+  const flags = new Map();
+  return id => {
+    if (!flags.has(id)) flags.set(id, resolveFlags(byId, id));
+    return flags.get(id);
+  };
+}
+
+function resolveFlags(byId, collectionId) {
   const self = byId.get(collectionId);
   if (!self) {
     return { excluded: false, selectable: true, holdout: false, inheritedExcluded: false, inheritedUnselectable: false, inheritedHoldout: false };
@@ -291,11 +304,27 @@ export function collectionEffectiveFlags(sceneCollections, collectionId) {
 }
 
 export function objectEffectiveFlags(sceneCollections, sourceName) {
+  return sceneRestrictionIndex(sceneCollections).objectFlags(sourceName);
+}
+
+export function sceneRestrictionIndex(sceneCollections) {
   const data = normalizeSceneCollections(sceneCollections);
-  const colId = data.members[sourceName] ?? null;
-  const colFlags = colId ? collectionEffectiveFlags(data, colId) : null;
-  const ownUnselectable = data.unselectable.includes(sourceName);
-  const ownHoldout = data.holdout.includes(sourceName);
+  const flags = collectionFlagLookup(data);
+  const locked = new Set(data.unselectable), masked = new Set(data.holdout);
+  const excluded = new Set(), unselectable = new Set(locked), holdout = new Set(masked);
+  for (const [obj, colId] of Object.entries(data.members)) {
+    const col = flags(colId);
+    if (col.excluded) excluded.add(obj);
+    if (!col.selectable) unselectable.add(obj);
+    if (col.holdout) holdout.add(obj);
+  }
+  return {
+    data, excluded, unselectable, holdout, collectionFlags: flags,
+    objectFlags: name => resolveObjectFlags(flags(data.members[name]), locked.has(name), masked.has(name))
+  };
+}
+
+function resolveObjectFlags(colFlags, ownUnselectable, ownHoldout) {
   const inheritedExcluded = !!colFlags?.excluded;
   const inheritedUnselectable = colFlags ? !colFlags.selectable : false;
   const inheritedHoldout = !!colFlags?.holdout;
@@ -311,28 +340,13 @@ export function objectEffectiveFlags(sceneCollections, sourceName) {
 }
 
 export function excludedObjectNames(sceneCollections) {
-  const data = normalizeSceneCollections(sceneCollections);
-  const out = new Set();
-  for (const [obj, colId] of Object.entries(data.members)) {
-    if (collectionEffectiveFlags(data, colId).excluded) out.add(obj);
-  }
-  return out;
+  return sceneRestrictionIndex(sceneCollections).excluded;
 }
 
 export function unselectableObjectNames(sceneCollections) {
-  const data = normalizeSceneCollections(sceneCollections);
-  const out = new Set(data.unselectable);
-  for (const [obj, colId] of Object.entries(data.members)) {
-    if (!collectionEffectiveFlags(data, colId).selectable) out.add(obj);
-  }
-  return out;
+  return sceneRestrictionIndex(sceneCollections).unselectable;
 }
 
 export function holdoutObjectNames(sceneCollections) {
-  const data = normalizeSceneCollections(sceneCollections);
-  const out = new Set(data.holdout);
-  for (const [obj, colId] of Object.entries(data.members)) {
-    if (collectionEffectiveFlags(data, colId).holdout) out.add(obj);
-  }
-  return out;
+  return sceneRestrictionIndex(sceneCollections).holdout;
 }

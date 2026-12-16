@@ -1,7 +1,7 @@
-import {validMaterialStride} from './material-frame.mjs';
+import {bandRows,validMaterialStride} from './material-frame.mjs';
 import * as THREE from 'three';
 import {liveStride} from './paint-channels.mjs';
-import {packLiveTextures} from './uv-selection-geometry.mjs';
+import {packLiveTextures,reduceMaterial} from './uv-selection-geometry.mjs';
 
 // Display-only alternate. The imported PBR material remains available unchanged.
 export function createUnlitMaterial(source) {
@@ -163,6 +163,36 @@ export function fillLivePaintTextures(pixels, size, maps, solo = null) {
   const stride = liveStride(pixels,size);
   if(!validMaterialStride(stride))throw Error('实时贴图尺寸无效');
   packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo);
+}
+
+// Chaining high-priority continuations can still starve animation frames.
+const yieldToInput=()=>globalThis.scheduler?.postTask?.(()=>{},{priority:'background'})??new Promise(resolve=>setTimeout(resolve,0));
+
+// Stage only the destination maps, leaving the currently displayed maps intact.
+// Each band uses the same Rust reduction and channel packing as a full frame.
+export async function prepareLivePaintProxy(pixels,side,size,channels,create,current,pause=yieldToInput){
+  const stride=liveStride(pixels,side);
+  const inputBytes=bandRows*side*stride,outputBytes=bandRows*size*(size/side)*4;
+  if(!validMaterialStride(stride))throw Error('实时贴图尺寸无效');
+  const {maps}=updateLivePaintTextures(null,size,channels,create);
+  let ready=false;
+  try{
+    let start=performance.now();
+    for(let i=0,offset=0;i<pixels.length;i+=inputBytes,offset+=outputBytes){
+      if(i&&(i===inputBytes||performance.now()-start>=4)){
+        await pause();
+        if(!current())return null;
+        start=performance.now();
+      }
+      const band=reduceMaterial(pixels.subarray(i,i+inputBytes),side,size,bandRows);
+      const out=map=>map?.image.data.subarray(offset,offset+outputBytes);
+      packLiveTextures(band,stride,out(maps.color),out(maps.scalar),out(maps.detail),out(maps.normal),out(maps.emission));
+    }
+    ready=true;
+    return maps;
+  }finally{
+    if(!ready)for(const map of Object.values(maps))map.dispose();
+  }
 }
 
 // A source-material mark uses a transparent, original-UV pigment map. Preserve

@@ -851,7 +851,7 @@
 .texture-pages .texture-line>button:not(:disabled):hover,#workspace .texture-grid button:hover{background:#484849}
 .texture-pages .texture-line>button:disabled{opacity:.45}
 .texture-pages .texture-line>button[data-surface][aria-pressed=true]{background:var(--chrome-item-selected,#395579);color:white}
-#workspace:has(.texture-pages [data-surface][aria-pressed=true]) .editor-viewport>canvas{cursor:crosshair;touch-action:none}
+#workspace[data-texture-brush] .editor-viewport>canvas{cursor:crosshair;touch-action:none}
 .editor-viewport>.udim-stroke-preview{position:absolute;inset:0;pointer-events:none;opacity:.75;z-index:2}
 .texture-pages input[type=color]{width:30px;padding:2px}
 .texture-config{display:grid;gap:6px}

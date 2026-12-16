@@ -1,9 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures} from '../public/viewport-materials.mjs';
+import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy} from '../public/viewport-materials.mjs';
 import {createHash} from 'node:crypto';
 import {createViewportModelLoader} from '../public/viewport-model-loader.mjs';
+import {reduceMaterial} from '../public/uv-selection-geometry.mjs';
+
+test('zoom proxies match whole-frame PBR reduction and discard interrupted work',async()=>{
+  const side=1024, size=512, channels=['color','alpha','normal','emission'];
+  let disposed=0;
+  const create=()=>({image:{width:size,data:new Uint8Array(size*size*4)},dispose(){disposed++;}});
+  for(const stride of [6,15]){
+    const pixels=new Uint8Array(side*side*stride);
+    for(let i=0;i<pixels.length;i++)pixels[i]=(i*29+(i>>>12))&255;
+    const expected=updateLivePaintTextures(null,size,channels,create).maps;
+    fillLivePaintTextures(reduceMaterial(pixels,side,size),size,expected);
+    const actual=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>true);
+    for(const key of Object.keys(expected))assert.deepEqual(actual[key].image.data,expected[key].image.data);
+    let current=true;
+    const cancelled=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>current,async()=>{current=false;});
+    assert.equal(cancelled,null);
+    assert.equal(disposed,5);disposed=0;
+  }
+});
 
 test('model previews accept embedded image views but never resolve URI resources from the model',async()=>{
   const loader=createViewportModelLoader({embeddedOnly:true});

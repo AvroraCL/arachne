@@ -396,8 +396,8 @@ footer{border-top:1px solid #2b2b2b;color:#eee}
 @media(max-width:560px){header{gap:4px;padding:5px}:is(#properties,.editor-properties) label{grid-template-columns:1fr}.material{padding:5px}.material span{display:none}}
 
 #workspace{padding:0;--left-track:0px;--right-track:0px;--left-divider:0px;--right-divider:0px;--side-min:150px;--side-max:min(35vw,520px);--tool-width:46px;position:relative;display:grid;grid-template-columns:var(--tool-width) var(--left-track) var(--left-divider) minmax(0,1fr) var(--right-divider) var(--right-track);grid-template-rows:minmax(0,1fr);grid-template-areas:"tools left left-divider work right-divider right";min-height:0}
-#workspace:has(#left-dock:not([hidden])){--left-track:clamp(var(--side-min),var(--left-width,250px),var(--side-max));--left-divider:6px}
-#workspace:has(#paint-inspector:not([hidden])){--right-track:clamp(var(--side-min),var(--inspector-width,min(24vw,300px)),var(--side-max));--right-divider:6px}
+#workspace:where(:not(.modular-workspace)):has(#left-dock:not([hidden])){--left-track:clamp(var(--side-min),var(--left-width,250px),var(--side-max));--left-divider:6px}
+#workspace:where(:not(.modular-workspace)):has(#paint-inspector:not([hidden])){--right-track:clamp(var(--side-min),var(--inspector-width,min(24vw,300px)),var(--side-max));--right-divider:6px}
 #workspace:is([data-focus-views],[data-work-area=modeling]){--tool-width:0px}
 #workspace:is([data-focus-views],[data-work-area=modeling]) .tool-rail{display:none}
 .work-area{grid-area:work;display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -411,7 +411,7 @@ footer{border-top:1px solid #2b2b2b;color:#eee}
 #inspector-splitter{grid-area:right-divider}
 #left-dock{grid-area:left}
 #paint-inspector{grid-area:right}
-#workspace[data-work-area=modeling]:has(#model-outliner:not([hidden])){
+#workspace:where(:not(.modular-workspace))[data-work-area=modeling]:has(#model-outliner:not([hidden])){
   --right-track:clamp(148px,21vw,258px);
 }
 #model-outliner{
