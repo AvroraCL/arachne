@@ -112,3 +112,13 @@
 .vehicle-browser footer .primary:hover:enabled{background:var(--chrome-accent-hover)}
 .vehicle-browser footer .primary:disabled{opacity:.45}
 @media(max-width:660px){.vehicle-content{grid-template-columns:1fr;grid-template-rows:1fr 1.25fr}.vehicle-settings label>*:last-child{width:78px}}
+.vehicle-browser .vehicle-artwork{
+  position:absolute;z-index:12;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  background:var(--ui-panel);padding:3px;border:1px solid var(--ui-line);border-radius:var(--ui-radius);box-shadow:var(--ui-shadow);
+}
+.vehicle-artwork [role=option]{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;cursor:default;border-radius:var(--chrome-radius)}
+.vehicle-artwork [role=option] span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vehicle-artwork [role=option] small{flex:none}
+.vehicle-artwork [role=option]:hover{background:var(--chrome-item-hover)}
+.vehicle-artwork [aria-selected=true]{background:var(--chrome-item-selected);color:white}
+.vehicle-artwork [aria-selected=true] small{color:#ceddf1}

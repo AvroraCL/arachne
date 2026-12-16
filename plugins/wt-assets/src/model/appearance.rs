@@ -100,6 +100,8 @@ fn uv_cell(uvs: &[[f32; 2]]) -> Option<String> {
 pub(super) struct Label {
     pub title: String,
     original: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artwork: Option<String>,
     surface: &'static str,
     cell: Option<String>,
     slot: usize,
@@ -110,6 +112,7 @@ pub(super) fn labels(
     v: &Vehicle,
     keys: &[[Option<&str>; 2]],
     aliases: &HashMap<usize, String>,
+    titles: &crate::language::Titles,
 ) -> HashMap<usize, Label> {
     // Pick before slot reordering. Filtering unrelated groups must not rename a selection.
     let mut primary = HashMap::<usize, &Mesh>::new();
@@ -122,6 +125,10 @@ pub(super) fn labels(
     let mut out = HashMap::new();
     for (id, m) in primary {
         let source = v.nodes.get(id).map(|n| n.name.trim()).unwrap_or_default();
+        // Require a full cosmetic key. Shared suffixes and texture names are ambiguous.
+        let key = titles
+            .get_key_value(&source.to_ascii_lowercase())
+            .map(|(k, _)| k.clone());
         let art = artwork(source);
         let original = art.map(|_| source.to_owned());
         let texture = keys[m.material][0];
@@ -157,6 +164,7 @@ pub(super) fn labels(
             Label {
                 title,
                 original,
+                artwork: key,
                 surface,
                 cell,
                 slot,

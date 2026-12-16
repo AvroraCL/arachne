@@ -1,5 +1,7 @@
 //! Local cosmetic assets only. No game process, network or persistent unpack cache.
 mod index;
+mod language;
+use language::labels;
 mod model;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -71,32 +73,6 @@ fn list_pack(path: &Path) -> Result<Vec<String>> {
 }
 // Only expose exterior models. Resolve translated display names from the user's
 // language pack, never ship a copy of the game's catalogue.
-fn labels(root: &Path) -> Result<BTreeMap<String, [String; 2]>> {
-    let vfs = wt_unpack::vromfs::Vromfs::parse(&fs::read(root.join("lang.vromfs.bin"))?)?;
-    let table = vfs.get("lang/units.csv").context("缺少载具名称表")?;
-    let mut lines = std::str::from_utf8(&table.data)?.lines();
-    let zh = lines
-        .next()
-        .context("名称表为空")?
-        .split(';')
-        .position(|c| c.contains("<Chinese>"))
-        .context("缺少中文列")?;
-    let mut labels = BTreeMap::new();
-    for line in lines {
-        let mut cols = line.split("\";\"").map(|s| {
-            s.trim_matches('"')
-                .replace("\"\"", "\"")
-                .replace('\u{200b}', "")
-        });
-        let Some(id) = cols.next() else { continue };
-        if let Some(key) = id.strip_suffix("_shop") {
-            let en = cols.next().unwrap_or_default();
-            let title = cols.nth(zh.saturating_sub(2)).unwrap_or_default();
-            labels.insert(key.to_ascii_lowercase(), [en, title]);
-        }
-    }
-    Ok(labels)
-}
 fn exterior(pack: &str, names: &[String], labels: &BTreeMap<String, [String; 2]>) -> Vec<Value> {
     let (kind, file) = pack.split_once('/').unwrap();
     let stem = file.trim_end_matches(".grp");
@@ -137,15 +113,15 @@ fn exterior(pack: &str, names: &[String], labels: &BTreeMap<String, [String; 2]>
         let direct = name.to_ascii_lowercase();
         let key = country.map(|c| format!("{c}_{direct}")).unwrap_or_default();
         let title = labels
-            .get(&key)
+            .get_key_value(&key)
             .or_else(|| {
                 if country == Some("usa") {
-                    labels.get(&format!("us_{direct}"))
+                    labels.get_key_value(&format!("us_{direct}"))
                 } else {
                     None
                 }
             })
-            .or_else(|| labels.get(&direct));
+            .or_else(|| labels.get_key_value(&direct));
         let paired = |suffix: &str| names.contains(&format!("{name}{suffix}"));
         let main = if kind == "aircrafts" {
             title.is_some() || paired("_cockpit")
@@ -153,7 +129,7 @@ fn exterior(pack: &str, names: &[String], labels: &BTreeMap<String, [String; 2]>
             paired("_dmg") || paired("_xray")
         };
         if main {
-            items.push(json!({"pack":pack,"name":name,"country":country,"label":title}));
+            items.push(json!({"pack":pack,"name":name,"country":country,"label":title.map(|(_,t)|t),"unit":title.map(|(k,_)|k)}));
         }
     }
     items
@@ -166,13 +142,16 @@ fn run(method: &str, args: &Value, output: Option<&Path>, cache: Option<Value>) 
             let name = args["name"].as_str().context("请选择模型")?;
             let pack = args["pack"].as_str().context("请选择资源包")?;
             let path = index::lookup(&root, pack).context("资源包已变更，请重新扫描")?;
-            let labels = labels(&root).unwrap_or_default();
-            ensure!(
-                exterior(pack, &list_pack(&path)?, &labels)
-                    .iter()
-                    .any(|v| v["name"] == name),
-                "资源包中未找到该模型"
-            );
+            let mut labels = labels(&root).unwrap_or_default();
+            let item = exterior(pack, &list_pack(&path)?, &labels.units)
+                .into_iter()
+                .find(|v| v["name"] == name)
+                .context("资源包中未找到该模型")?;
+            labels.artwork.retain(|key, _| {
+                key.split_once('/').is_some_and(|(scope, _)| {
+                    matches!(scope, "skin" | "decals") || Some(scope) == item["unit"].as_str()
+                })
+            });
             let lod = args["lod"]
                 .as_u64()
                 .filter(|n| *n <= 7)
@@ -184,6 +163,7 @@ fn run(method: &str, args: &Value, output: Option<&Path>, cache: Option<Value>) 
             model::convert(
                 &root,
                 &path,
+                &labels.artwork,
                 name,
                 lod as usize,
                 size as u32,

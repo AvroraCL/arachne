@@ -212,6 +212,7 @@ fn select_groups(
     vehicle: &mut Vehicle,
     layout: &str,
     selection: &Value,
+    artwork: &crate::language::Titles,
 ) -> Result<HashMap<usize, String>> {
     ensure!(selection["layout"] == layout, "部件索引已变更，请重新预览");
     let groups = selection["groups"].as_array().context("请选择外观部件")?;
@@ -233,7 +234,27 @@ fn select_groups(
             available.contains(&id) && keep.insert(id),
             "部件重复或在该精度下不可用，请重新预览"
         );
-        if value.is_object() {
+        if let Some(key) = value.get("artwork") {
+            let title = key
+                .as_str()
+                .and_then(|k| artwork.get(k))
+                .context("外观名称已变更，请更新索引")?;
+            let locale = match value["language"].as_str() {
+                Some("zh") => 1,
+                Some("en") => 0,
+                _ => anyhow::bail!("无效的名称语言"),
+            };
+            ensure!(value.get("alias").is_none(), "名称重复");
+            aliases.insert(
+                id,
+                if title[locale].is_empty() {
+                    &title[1 - locale]
+                } else {
+                    &title[locale]
+                }
+                .clone(),
+            );
+        } else if value.is_object() {
             let alias = value["alias"].as_str().context("缺少自定义名称")?.trim();
             ensure!(appearance::valid_alias(alias), "无效的外观名称");
             aliases.insert(id, alias.to_owned());
@@ -278,6 +299,7 @@ fn grouped_scene(
 pub fn convert(
     root: &Path,
     pack: &Path,
+    artwork: &crate::language::Titles,
     name: &str,
     lod: usize,
     size: u32,
@@ -298,7 +320,7 @@ pub fn convert(
     });
     let layout = layout_id(&vehicle);
     let aliases = selection
-        .map(|s| select_groups(&mut vehicle, &layout, s))
+        .map(|s| select_groups(&mut vehicle, &layout, s, artwork))
         .transpose()?
         .unwrap_or_default();
     let mut glb = Glb::default();
@@ -310,7 +332,7 @@ pub fn convert(
     let desc = description(root, name)?;
     let keys = slots(&desc);
     ensure!(keys.len() == vehicle.materials.len(), "材质槽无法匹配");
-    let mut labels = appearance::labels(&vehicle, &keys, &aliases);
+    let mut labels = appearance::labels(&vehicle, &keys, &aliases, artwork);
     let mut counts = vec![0usize; keys.len()];
     for m in &vehicle.meshes {
         counts[m.material] += m.indices.len();
@@ -446,19 +468,42 @@ mod tests {
             json!([-1]),
             json!(["9"]),
         ] {
-            assert!(
-                select_groups(&mut v, &layout, &json!({"layout":layout,"groups":groups})).is_err()
-            );
+            assert!(select_groups(
+                &mut v,
+                &layout,
+                &json!({"layout":layout,"groups":groups}),
+                &Default::default()
+            )
+            .is_err());
         }
-        assert!(select_groups(&mut v, &layout, &json!({"layout":"old","groups":[3]})).is_err());
+        assert!(select_groups(
+            &mut v,
+            &layout,
+            &json!({"layout":"old","groups":[3]}),
+            &Default::default()
+        )
+        .is_err());
         assert_eq!(v.meshes.len(), 3);
         let aliases = select_groups(
             &mut v,
             &layout,
             &json!({"layout":layout,"groups":[{"id":3,"alias":"花瓣"}]}),
+            &Default::default(),
         )
         .unwrap();
         assert_eq!(aliases[&3], "花瓣");
+        let art = [(
+            "decals/rose".to_owned(),
+            ["Rose".to_owned(), "玫瑰花".to_owned()],
+        )]
+        .into();
+        let sel =
+            json!({"layout":layout,"groups":[{"id":3,"artwork":"decals/rose","language":"zh"}]});
+        assert!(select_groups(&mut v, &layout, &sel, &Default::default()).is_err());
+        assert_eq!(
+            select_groups(&mut v, &layout, &sel, &art).unwrap()[&3],
+            "玫瑰花"
+        );
         assert_eq!(v.meshes.len(), 2);
         assert!(v.meshes.iter().all(|m| m.node == 3));
         assert_eq!(layout_id(&v), layout);

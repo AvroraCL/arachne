@@ -233,6 +233,7 @@ export function openVehicles(digest,create,activate){
       const path=root.value.trim();
       const catalog=await (await request(digest,'catalog',{root:path},signal,rebuild)).json();
       signal.throwIfAborted();
+      parts.setArtwork(catalog.artwork);
       loadedRoot=catalog.root;root.value=loadedRoot;
       if(path)localStorage.setItem(key,loadedRoot);else localStorage.removeItem(key);
       const stats=catalog.stats;

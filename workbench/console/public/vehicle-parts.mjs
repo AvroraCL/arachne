@@ -1,3 +1,4 @@
+import {artworkCatalog,suggestArtwork} from './vehicle-artwork.mjs';
 const finishes={Decal:'贴花',Glass:'玻璃',Chrome:'镀铬',Rubber:'橡胶',Metal:'金属',Fabric:'织物',
   Wood:'木纹',Emblem:'徽标',Lettering:'文字',Paint:'涂装',Camo:'迷彩',Stripe:'条纹',Marking:'标记',
   Plastic:'塑料',Leather:'皮革',Texture:'贴图',Material:'材质'};
@@ -6,7 +7,7 @@ const aliasKey=layout=>'arachne.wt-assets.labels.'+layout;
 function readAliases(layout){
   try{
     const stored=JSON.parse(localStorage.getItem(aliasKey(layout))||'[]');
-    return new Map(stored.filter(([id,name])=>Number.isSafeInteger(id)&&validAlias(name)));
+    return new Map(stored.filter(([id,name])=>Number.isSafeInteger(id)&&(validAlias(name)||typeof name?.artwork==='string')));
   }catch{return new Map();}
 }
 const normalize=s=>s.toLowerCase().replace(/[\s_.#-]+/g,'');
@@ -70,10 +71,17 @@ export function vehicleParts(library,tr,onChange){
   // IDs, so returning to a more detailed mesh restores the user's selection.
   let item,layout,groups,chosen=null,previous,focus,aliases;
   const rows=new Map();
+  let catalog=artworkCatalog(null,tr),artwork=new Map();
+  function official(id){
+    const alias=aliases.get(id);
+    return typeof alias==='string'?null:artwork.get(alias?.artwork??groups.get(id).art?.artwork);
+  }
   function begin(next){
     if(item!==next){
+      artwork=next?catalog(next.unit):new Map();
       item=next;layout=previous=focus=undefined;chosen=null;search.value='';
     }
+    list.querySelector('.vehicle-alias')?.blur();
     groups=null;rows.clear();list.replaceChildren();root.hidden=true;
   }
   function filter(){
@@ -97,16 +105,17 @@ export function vehicleParts(library,tr,onChange){
     const sample=color?tint(color,tr):'';
     const kind=sample&&meta.surface==='Texture'?sample:surface;
     const fallback=[kind,cell||slot].filter(Boolean).join(' · ');
-    const name=meta?(aliases.get(id)||meta.original||fallback):legacy;
+    const entry=official(id),alias=aliases.get(id);
+    const name=meta?((typeof alias==='string'&&alias)||entry?.title||meta.original||fallback):legacy;
     const label=meta?name+' #'+num:name;
     row.querySelector('span').textContent=name;
     row.querySelector('b').textContent=meta?'#'+num:'';
     const swatch=row.querySelector('i');
     swatch.hidden=!color;swatch.style.backgroundColor=color;
-    row.title=[label,meta?.original&&name!==meta.original?meta.original:'',
+    row.title=[label,entry&&[entry.kind,entry.zh,entry.en].filter(Boolean).join(' · '),meta?.original&&name!==meta.original?meta.original:'',
       [surface,slot,cell].filter(Boolean).join(' · '),color&&tr('贴图采样 ','Sample ')+sample+' '+color,
       faces.toLocaleString()+tr(' 面',' tris')].filter(Boolean).join('\n');
-    row.dataset.search=[label,legacy,meta?.original,meta?.surface,meta?.title,surface,slot,cell,color,sample].filter(Boolean).map(normalize).join('|');
+    row.dataset.search=[label,legacy,entry?.zh,entry?.en,meta?.original,meta?.surface,meta?.title,surface,slot,cell,color,sample].filter(Boolean).map(normalize).join('|');
     row.querySelector('label input').setAttribute('aria-label',label);
     row.querySelector('.vehicle-only').setAttribute('aria-label',tr('仅选','Select only ')+label);
     const edit=row.querySelector('.vehicle-rename');
@@ -119,9 +128,12 @@ export function vehicleParts(library,tr,onChange){
     input.className='vehicle-alias';input.type='text';input.maxLength=40;
     input.setAttribute('aria-label',tr('外观名称','Appearance name'));
     input.placeholder=tr('留空恢复默认名称','Clear to reset');
-    input.value=aliases.get(id)||'';
+    const saved=aliases.get(id);
+    input.value=typeof saved==='string'?saved:artwork.get(saved?.artwork)?.title??'';
+    const initial=input.value;
     label.hidden=true;row.prepend(input);input.focus();input.select();
-    let cancelled=false;
+    let cancelled=false,confirmed=false,chosenKey;
+    suggestArtwork(input,artwork,tr,key=>{chosenKey=key;input.blur();});
     const validate=()=>{
       const s=input.value.trim();
       input.setCustomValidity(!s||validAlias(s)?'':tr('请使用文字、数字、空格、括号、短横线或下划线','Use letters, numbers, spaces, parentheses, hyphens or underscores'));
@@ -129,15 +141,20 @@ export function vehicleParts(library,tr,onChange){
     input.oninput=validate;
     input.onkeydown=e=>{
       e.stopPropagation();
-      if(e.isComposing)return;
+      if(e.isComposing||e.defaultPrevented)return;
       if(e.key==='Escape'){e.preventDefault();cancelled=true;input.blur();}
-      if(e.key==='Enter'){e.preventDefault();if(input.reportValidity())input.blur();}
+      if(e.key==='Enter'){e.preventDefault();if(input.reportValidity()){confirmed=true;input.blur();}}
     };
     input.onblur=()=>{
       const name=input.value.trim();
       input.remove();label.hidden=false;
-      if(cancelled||rows.get(id)!==row||name&&!validAlias(name))return;
-      if(name)aliases.set(id,name);else aliases.delete(id);
+      if(cancelled||rows.get(id)!==row)return;
+      // A search fragment is not a rename when the user clicks away.
+      if(artwork.size&&!chosenKey&&!confirmed)return;
+      if(chosenKey)aliases.set(id,{artwork:chosenKey});
+      else if(name===initial||name&&!validAlias(name))return;
+      else if(name)aliases.set(id,name);
+      else aliases.delete(id);
       try{
         if(aliases.size)localStorage.setItem(aliasKey(layout),JSON.stringify([...aliases]));
         else localStorage.removeItem(aliasKey(layout));
@@ -159,6 +176,7 @@ export function vehicleParts(library,tr,onChange){
     count.textContent=ids.length+' / '+groups.size;
     const absent=previous?[...previous].filter(id=>!groups.has(id)).length:0;
     note.textContent=absent?tr('当前精度缺少 '+absent+' 个部件',absent+' parts unavailable at this LOD'):
+      artwork.size?tr('点击模型定位 · F2 搜索游戏名称或重命名','Click to locate · F2 search artwork or rename'):
       tr('点击模型定位 · F2 重命名 · 只导入勾选项','Click to locate · F2 rename · Import checked only');
     toggle.title=note.textContent;
     onChange(hidden);
@@ -180,6 +198,7 @@ export function vehicleParts(library,tr,onChange){
       previous=focus=undefined;
       aliases=readAliases(index.layout);
     }
+    list.querySelector('.vehicle-alias')?.blur();
     layout=index.layout;groups=index.groups;
     previous??=new Set();
     rows.clear();
@@ -216,11 +235,17 @@ export function vehicleParts(library,tr,onChange){
     row.querySelector('label input').focus({preventScroll:true});
   }
   return {root,begin,attach,locate,
+    setArtwork:entries=>{catalog=artworkCatalog(entries,tr);},
     canImport:()=>chosen===null||selected().length>0,
     selection(){
       if(!groups)return null;
-      const ids=selected(),named=id=>groups.get(id).art&&aliases.has(id);
-      if(chosen===null&&!ids.some(named))return null;
-      return {layout,groups:ids.map(id=>named(id)?{id,alias:aliases.get(id)}:id)};
+      const ids=selected().map(id=>{
+        if(!groups.get(id).art)return id;
+        const alias=aliases.get(id),entry=official(id);
+        if(entry)return {id,artwork:entry.key,language:tr('zh','en')};
+        return typeof alias==='string'?{id,alias}:id;
+      });
+      if(chosen===null&&ids.every(Number.isInteger))return null;
+      return {layout,groups:ids};
     }};
 }

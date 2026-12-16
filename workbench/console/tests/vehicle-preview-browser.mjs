@@ -8,7 +8,7 @@ export async function checkVehiclePreview(page){
   doc.scenes[0].extras={arachnePartLayout:'preview-fixture'};
   doc.scenes[0].nodes=[0,1];
   doc.nodes=[1,4].map(id=>({mesh:0,name:'Part_'+id,extras:{arachnePart:id},translation:[id-2,0,0]}));
-  doc.nodes[0].extras.arachneAppearance={original:'Red_Stripe',surface:'Stripe',slot:1,cell:'B2'};
+  doc.nodes[0].extras.arachneAppearance={original:'Red_Stripe',artwork:'skin/blue',surface:'Stripe',slot:1,cell:'B2'};
   doc.nodes[1].extras.arachneAppearance={surface:'Texture',slot:3,cell:'C5',swatch:'#555555'};
   const textured=writer(doc,bin).finish();
   delete doc.materials[0].pbrMetallicRoughness.baseColorTexture;
@@ -16,13 +16,15 @@ export async function checkVehiclePreview(page){
   const geometry=writer(doc,bin).finish();
   doc.scenes[0].nodes=[0];
   const reduced=writer(doc,bin).finish();
-  const items=['first','second','missing'].map(name=>({name,pack:'ships/sample.grp'}));
+  const artwork={'skin/blue':['Blue motif','蓝色花纹'],'decals/rose':['Rose','玫瑰'],
+    'second/snow':['Snow','雪景'],'first/other':['Cloud','云朵']};
+  const items=['first','second','missing'].map(name=>({name,unit:name,pack:'ships/sample.grp'}));
   const pending=Promise.withResolvers(),ready=Promise.withResolvers(),selection=Promise.withResolvers();
   const routeName='**/api/extensions';
   async function respond(route){
     const req=route.request(),input=req.method()==='POST'?req.postDataJSON():null;
     if(input?.packageDigest!=='preview-test')return route.fallback();
-    if(input.command==='wt-assets.catalog')return route.fulfill({json:{root:'sample',items,translated:true}});
+    if(input.command==='wt-assets.catalog')return route.fulfill({json:{root:'sample',items,artwork,translated:true}});
     const {size,name,lod}=input.args;
     if(input.command==='wt-assets.selection'){
       selection.resolve(input.args);
@@ -49,6 +51,7 @@ export async function checkVehiclePreview(page){
     const parts=dialog.locator('.vehicle-parts'),boxes=parts.getByRole('checkbox');
     await parts.locator('.vehicle-part-toggle').click();
     const query=parts.getByRole('searchbox');
+    await parts.getByText('蓝色花纹').waitFor();
     await query.fill('red stripe');
     assert.equal(await boxes.count(),1);
     await query.fill('UV C5');
@@ -69,7 +72,30 @@ export async function checkVehiclePreview(page){
     await parts.getByText('全不选',{exact:true}).click();
     assert.equal(await dialog.locator('footer .primary').isDisabled(),true);
     await boxes.last().press('F2');
-    const editor=parts.getByRole('textbox',{name:'外观名称'});
+    const editor=parts.getByRole('combobox',{name:'外观名称'});
+    const menu=dialog.locator('.vehicle-artwork');
+    await menu.getByText('雪景').waitFor();
+    assert.equal(await menu.getByText('云朵').count(),0);
+    await editor.fill('rose');
+    await query.click();
+    await parts.getByText('深灰 · UV C5').waitFor();
+    await boxes.last().press('F2');
+    await editor.fill('rose');
+    await editor.press('ArrowDown');
+    await editor.press('Enter');
+    await parts.getByText('玫瑰').waitFor();
+    await query.fill('Rose');
+    assert.equal(await boxes.count(),1);
+    await query.fill('');
+    await boxes.last().press('F2');
+    await editor.fill('');
+    await menu.getByText('雪景').click();
+    await parts.getByText('雪景').waitFor();
+    await boxes.last().press('F2');
+    await editor.fill('');
+    await editor.press('Enter');
+    await parts.getByText('深灰 · UV C5').waitFor();
+    await boxes.last().press('F2');
     await editor.fill('试用');
     await editor.press('Escape');
     await parts.getByText('深灰 · UV C5').waitFor();

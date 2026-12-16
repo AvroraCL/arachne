@@ -11,7 +11,7 @@ use std::{
     time::SystemTime,
 };
 
-type Labels = BTreeMap<String, [String; 2]>;
+use super::language::Names;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 struct Stamp {
@@ -38,7 +38,7 @@ struct Entry {
 struct Index {
     root: PathBuf,
     language: Option<Stamp>,
-    labels: Labels,
+    labels: Names,
     packs: BTreeMap<String, Entry>,
 }
 
@@ -118,7 +118,7 @@ fn scan(
     previous: Value,
     persist: bool,
     read_names: impl Fn(&Path) -> Result<Vec<String>>,
-    read_labels: impl Fn(&Path) -> Result<Labels>,
+    read_labels: impl Fn(&Path) -> Result<Names>,
 ) -> Result<Value> {
     let prior = serde_json::from_value::<Index>(previous)
         .ok()
@@ -127,7 +127,7 @@ fn scan(
     let mut index = prior.unwrap_or_else(|| Index {
         root: root.to_owned(),
         language: None,
-        labels: Labels::new(),
+        labels: Names::default(),
         packs: BTreeMap::new(),
     });
     let language = fs::metadata(root.join("lang.vromfs.bin"))
@@ -160,7 +160,7 @@ fn scan(
                 }
             }
         };
-        items.extend(exterior(&key, &entry.names, &index.labels));
+        items.extend(exterior(&key, &entry.names, &index.labels.units));
         index.packs.insert(key, entry);
     }
     ensure!(
@@ -168,7 +168,7 @@ fn scan(
         "未找到可读取的载具资源，请检查游戏文件是否完整"
     );
     let removed = old.len();
-    let mut result = json!({"root":root,"items":items,"skipped":skipped,"translated":!index.labels.is_empty(),
+    let mut result = json!({"root":root,"items":items,"skipped":skipped,"translated":!index.labels.units.is_empty(),"artwork":index.labels.artwork,
         "stats":{"cold":cold,"scanned":scanned,"reused":reused,"removed":removed,"relabel":relabel}});
     if persist && (cold || relabel || scanned > 0 || removed > 0) {
         result["cache"] = serde_json::to_value(index)?;
@@ -206,9 +206,12 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    fn titles(root: &Path) -> Result<Labels> {
+    fn titles(root: &Path) -> Result<Names> {
         let zh = fs::read_to_string(root.join("lang.vromfs.bin"))?;
-        Ok([("demo".to_owned(), ["Demo".to_owned(), zh])].into())
+        Ok(Names {
+            units: [("demo".to_owned(), ["Demo".to_owned(), zh.clone()])].into(),
+            artwork: [("skin/art".to_owned(), ["Art".to_owned(), zh])].into(),
+        })
     }
     fn read(path: &Path) -> Result<Vec<String>> {
         Ok(vec![fs::read_to_string(path)?])
@@ -231,6 +234,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(warm["items"], initial["items"]);
+        assert_eq!(warm["artwork"]["skin/art"][1], "first");
         assert!(warm.get("cache").is_none());
         fs::write(&two, "demo").unwrap();
         let plus = scan(
@@ -270,6 +274,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(removed["stats"]["removed"], 1);
+        assert_eq!(removed["artwork"]["skin/art"][1], "second");
         assert_eq!(removed["items"][0]["label"][1], "second");
     }
 
