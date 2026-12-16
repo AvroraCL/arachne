@@ -144,7 +144,7 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
     const visible=b=>b.getClientRects().length&&!b.closest('[inert],[aria-hidden="true"]')&&getComputedStyle(b).visibility==='visible';
     if(!entries.some(b=>b.dataset.pluginTab&&visible(b))){
       for(const entry of entries){
-        const panel=entry.closest('.model-sidebar,.vp-npanel');
+        const panel=entry.closest('.editor-sidebar');
         if(!panel?.id)continue;
         const handle=document.querySelector('.model-sidebar-handle[aria-controls="'+CSS.escape(panel.id)+'"]');
         if(handle&&visible(handle)){handle.click();break;}

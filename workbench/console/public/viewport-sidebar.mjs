@@ -8,7 +8,7 @@ import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {mountViewportPlugins} from './plugin-viewport.mjs';
-import {createSidebarHandle} from './editor-sidebar.mjs';
+import {createEditorSidebar} from './editor-sidebar.mjs';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
@@ -199,8 +199,7 @@ function createCard(title,open=true){
 
 export function createViewportSidebar({stage,areaId,project,bridge,viewport,state={},onChange,signal,actions}){
   let open=state.sidebarOpen===true;
-  let width=Number.isFinite(state.sidebarWidth)?Math.max(190,Math.min(420,Math.round(state.sidebarWidth))):254;
-  let activeTab=['item','tool','view'].includes(state.sidebarTab)?state.sidebarTab:'item';
+  const settings={width:state.sidebarWidth,tab:state.sidebarTab,compact:state.sidebarCompact};
   let rotationOrder=ROTATION_ORDERS.some(([k])=>k===state.rotationOrder)?state.rotationOrder:'XYZ';
   const locksByTarget=new Map();
   function locksFor(target){
@@ -214,129 +213,14 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
   }
   let busy=false;
 
-  const root=el('div','vp-npanel');
-  root.id='viewport-sidebar-'+areaId;
-  root.setAttribute('role','complementary');
-  root.setAttribute('aria-label','3D 视口侧边栏');
-
-  const pullBtn=createSidebarHandle(root,'侧边栏','拖出或点击展开侧边栏  N');
-
-  const resizeHandle=el('div','vp-npanel-resize');
-  resizeHandle.setAttribute('role','separator');
-  resizeHandle.setAttribute('aria-orientation','vertical');
-  resizeHandle.setAttribute('aria-label','拖动调整侧边栏宽度，向右拖到底可收起');
-  resizeHandle.title='左右拖动调整宽度，向右拖到底收起侧边栏';
-
-  const panel=el('div','vp-npanel-surface');
-  const tabsBar=el('div','vp-npanel-tabs');
-  tabsBar.setAttribute('role','tablist');
-  tabsBar.setAttribute('aria-label','侧边栏分类');
-  tabsBar.setAttribute('aria-orientation','vertical');
-
-  const tabSpecs=[
-    ['item','条目'],
-    ['tool','工具'],
-    ['view','视图']
-  ];
-  const tabButtons=new Map(),tabPanels=new Map();
-
-  for(const [key,label] of tabSpecs){
-    const btn=el('button','vp-npanel-tab',label);
-    btn.type='button';btn.dataset.tab=key;btn.setAttribute('role','tab');
-    btn.setAttribute('aria-selected','false');
-    btn.title=label;
-    btn.onclick=()=>{
-      if(activeTab!==key){activeTab=key;sync();onChange?.();}
-      if(!open)setOpen(true);
-    };
-    const pane=el('div','vp-npanel-pane');
-    pane.dataset.pane=key;pane.setAttribute('role','tabpanel');
-    pane.hidden=true;
-    tabButtons.set(key,btn);
-    tabPanels.set(key,pane);
-    tabsBar.append(btn);
-    panel.append(pane);
-  }
-
-  const unmountPlugins=mountViewportPlugins(tabsBar,{areaId,project,bridge,className:'vp-npanel-tab'});
-  root.append(resizeHandle,panel,tabsBar);
-  stage.append(pullBtn,root);
-
-  function applyWidth(px){
-    const clamped=Math.max(190,Math.min(420,Math.round(px)));
-    stage.style.setProperty('--npanel-w',clamped+'px');
-    return clamped;
-  }
-  applyWidth(width);
-
-  // Blender-authentic pull-out gesture on the closed '<' handle (click OR drag left).
-  let pullDrag=null;
-  pullBtn.addEventListener('pointerdown',event=>{
-    if(event.button!==0)return;
-    event.preventDefault();event.stopPropagation();
-    pullDrag={pointer:event.pointerId,startX:event.clientX,opened:false};
-    pullBtn.setPointerCapture(event.pointerId);
-  },{signal});
-  pullBtn.addEventListener('pointermove',event=>{
-    if(!pullDrag||event.pointerId!==pullDrag.pointer)return;
-    const pulled=pullDrag.startX-event.clientX;
-    if(!pullDrag.opened&&pulled>18){
-      pullDrag.opened=true;
-      setOpen(true,{focusCanvas:false});
-    }
-    if(pullDrag.opened){
-      const targetW=Math.max(190,Math.min(420,pulled+36));
-      width=applyWidth(targetW);
-    }
-  },{signal});
-  const endPull=event=>{
-    if(!pullDrag||event.pointerId!==pullDrag.pointer)return;
-    const done=pullDrag;pullDrag=null;
-    if(pullBtn.hasPointerCapture(done.pointer))pullBtn.releasePointerCapture(done.pointer);
-    if(event.type==='pointercancel')return;
-    if(!done.opened)setOpen(true,{focusCanvas:true});
-    else{actions.focusCanvas?.();onChange?.();}
-  };
-  pullBtn.addEventListener('pointerup',endPull,{signal});
-  pullBtn.addEventListener('pointercancel',endPull,{signal});
-  pullBtn.addEventListener('click',()=>{if(!open)setOpen(true);},{signal});
-  pullBtn.addEventListener('keydown',event=>{
-    if(event.key==='Enter'||event.key===' '){event.preventDefault();setOpen(true,{focusCanvas:true});}
-  },{signal});
-
-  // Blender-authentic left-edge resize + drag-right-to-collapse gesture.
-  let resizeDrag=null;
-  resizeHandle.addEventListener('pointerdown',event=>{
-    if(event.button!==0)return;
-    event.preventDefault();event.stopPropagation();
-    resizeDrag={pointer:event.pointerId,startX:event.clientX,startWidth:width,collapsing:false};
-    resizeHandle.setPointerCapture(event.pointerId);
-    root.setAttribute('data-resizing','');
-  },{signal});
-  resizeHandle.addEventListener('pointermove',event=>{
-    if(!resizeDrag||event.pointerId!==resizeDrag.pointer)return;
-    const raw=resizeDrag.startWidth+(resizeDrag.startX-event.clientX);
-    const collapsing=raw<135;
-    resizeDrag.collapsing=collapsing;
-    root.toggleAttribute('data-collapsing',collapsing);
-    if(!collapsing)width=applyWidth(raw);
-  },{signal});
-  const endResize=event=>{
-    if(!resizeDrag||event.pointerId!==resizeDrag.pointer)return;
-    const done=resizeDrag;resizeDrag=null;
-    root.removeAttribute('data-resizing');
-    root.removeAttribute('data-collapsing');
-    if(resizeHandle.hasPointerCapture(done.pointer))resizeHandle.releasePointerCapture(done.pointer);
-    if(event.type==='pointercancel'){width=applyWidth(done.startWidth);return;}
-    if(done.collapsing){
-      width=applyWidth(done.startWidth);
-      setOpen(false,{focusCanvas:true});
-    }else{
-      onChange?.();
-    }
-  };
-  resizeHandle.addEventListener('pointerup',endResize,{signal});
-  resizeHandle.addEventListener('pointercancel',endResize,{signal});
+  const sidebar=createEditorSidebar({
+    stage,id:'viewport-sidebar-'+areaId,label:'侧边栏',tabLabel:'侧栏分类',
+    entries:[['item','项目'],['tool','工具'],['view','视图']],
+    panelClass:'vp-npanel',minWidth:190,settings,refresh:sync,onChange,
+    toggle:()=>setOpen(!open,{focusCanvas:open})
+  });
+  const {panel:root,pages}=sidebar;
+  const unmountPlugins=mountViewportPlugins(sidebar.tabs,{areaId,project,bridge});
 
   // Stop viewport canvas clicks/wheel from leaking through the floating N-panel.
   for(const evt of ['pointerdown','pointerup','wheel','contextmenu']){
@@ -344,7 +228,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
   }
 
   // ── TAB 1: 条目 (Item) ─────────────────────────────────────────────────
-  const itemPane=tabPanels.get('item');
+  const itemPane=pages.get('item').body;
   const transformCard=createCard('变换',true);
   itemPane.append(transformCard.card);
 
@@ -506,7 +390,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
   });
 
   // ── TAB 2: 工具 (Tool) ─────────────────────────────────────────────────
-  const toolPane=tabPanels.get('tool');
+  const toolPane=pages.get('tool').body;
   const activeToolCard=createCard('活动工具',true);
   toolPane.append(activeToolCard.card);
   const toolNameRow=el('div','vp-npanel-kv');
@@ -540,7 +424,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
   transformOptCard.body.append(pivotRow);enhanceSelectMenu(pivotSelect);
 
   // ── TAB 3: 视图 (View) ─────────────────────────────────────────────────
-  const viewPane=tabPanels.get('view');
+  const viewPane=pages.get('view').body;
   const viewCard=createCard('视图',true);
   viewPane.append(viewCard.card);
 
@@ -610,31 +494,17 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     const value=!!next;
     const changed=open!==value;
     open=value;
-    root.toggleAttribute('data-open',open);
-    stage.toggleAttribute('data-sidebar-open',open);
-    pullBtn.hidden=open;
-    pullBtn.setAttribute('aria-expanded',String(open));
-    syncTabs();
-    if(open)sync();
+    sync();
     if(focusCanvas)actions.focusCanvas?.();
+    else if(open)sidebar.focus();
     if(changed)onChange?.();
-  }
-
-  function syncTabs(hasItem=!!currentTarget()){
-    const itemBtn=tabButtons.get('item');
-    itemBtn.hidden=!hasItem;
-    const effectiveTab=!hasItem&&activeTab==='item'?'tool':activeTab;
-    for(const [key,btn] of tabButtons){
-      const selected=open&&effectiveTab===key&&!btn.hidden;
-      btn.setAttribute('aria-selected',String(selected));
-      tabPanels.get(key).hidden=!selected;
-    }
   }
 
   function sync(){
     const t=currentTarget();
-    syncTabs(!!t);
-    if(!open)return;
+    pages.get('item').button.hidden=!t;
+    sidebar.sync(open);
+    if(!open||settings.compact)return;
 
     // 1. Sync Item tab
     const locks=t&&locksFor(t);
@@ -730,14 +600,14 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     resetCursorBtn.disabled=busy||!project.document?.paint?.sceneCursor;
   }
 
-  setOpen(open);
+  sync();
 
   return {
-    toggle(){setOpen(!open,{focusCanvas:true});},
+    toggle(){setOpen(!open,{focusCanvas:open});},
     setOpen,
     isOpen:()=>open,
     sync,
-    getState:()=>({sidebarOpen:open,sidebarWidth:width,sidebarTab:activeTab,rotationOrder}),
-    dispose(){unmountPlugins();pullBtn.remove();root.remove();stage.removeAttribute('data-sidebar-open');}
+    getState:()=>({sidebarOpen:open,sidebarWidth:settings.width,sidebarTab:settings.tab,sidebarCompact:settings.compact,rotationOrder}),
+    dispose(){unmountPlugins();sidebar.dispose();}
   };
 }

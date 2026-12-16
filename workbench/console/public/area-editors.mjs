@@ -1238,7 +1238,7 @@ export function registerAreaEditors(registry,bridge){
         }
         meshPanel=mesh;sidebarEvents=new AbortController();
         panel=mesh?makeMeshSidebar(sidebarState):makeSceneSidebar(sidebarState,sidebarEvents.signal);
-        for(const select of stage.querySelectorAll('.model-sidebar select,.vp-npanel select'))enhanceSelectMenu(select);
+        for(const select of stage.querySelectorAll('.editor-sidebar select'))enhanceSelectMenu(select);
       }else if(mesh)panel.refresh();else panel.sync();
     }
     sidebar={refresh:syncSidebar,sync:syncSidebar,refreshView(){if(meshPanel)panel.refreshView();else syncSidebar();},

@@ -589,19 +589,20 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .editor-viewport-stage[data-sidebar-empty] .model-sidebar-resize{display:none}
 .editor-viewport-stage[data-model-sidebar]>.vp-axis{right:calc(var(--model-sidebar-width) + 12px)}
 .editor-viewport-stage[data-model-sidebar]>.viewport-nav{right:calc(var(--model-sidebar-width) + 9px)}
-.model-sidebar-handle,.model-sidebar{position:absolute;right:0;z-index:7}
+.model-sidebar-handle,.editor-sidebar{position:absolute;right:0;z-index:7}
+.model-sidebar-handle{touch-action:none}
 #workspace .model-sidebar-handle{top:6px;min-height:0;width:12px;height:22px;padding:0;border:0;background:#303030;color:#bbb;font-size:16px}
-.model-sidebar{inset-block:0;width:var(--model-sidebar-width);box-sizing:border-box;display:flex;align-items:flex-start;background:transparent;overflow:visible;color:#ddd;font-size:12px;pointer-events:none}
-.model-sidebar[aria-hidden=true]{visibility:hidden;transform:translateX(100%)}
-.model-sidebar section{flex:1;min-width:0;max-height:100%;box-sizing:border-box;overflow:auto;padding:5px 3px 5px 5px}
+.editor-sidebar{inset-block:0;width:var(--model-sidebar-width);box-sizing:border-box;display:flex;align-items:flex-start;background:transparent;overflow:visible;color:#ddd;font-size:12px;pointer-events:none}
+.editor-sidebar[aria-hidden=true]{visibility:hidden;transform:translateX(100%)}
+.editor-sidebar>[role=tabpanel]{flex:1;min-width:0;max-height:100%;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;padding:5px 3px 5px 5px}
 .model-sidebar details{pointer-events:auto;background:#393939;border:1px solid transparent;border-radius:4px;padding:0 7px 6px}
 .model-sidebar details:not([open]){padding-bottom:0}
 .model-sidebar summary{cursor:pointer;padding:6px 0;font-weight:500}
 .model-sidebar-resize{position:absolute;left:0;top:0;bottom:0;width:5px;cursor:ew-resize;touch-action:none;pointer-events:auto}
-.model-sidebar[inert] *{pointer-events:none}
+.editor-sidebar[inert] *{pointer-events:none}
 @media(prefers-reduced-motion:no-preference){
-  .model-sidebar{transition:transform 100ms cubic-bezier(.333333,.666667,.666667,1),visibility 0s}
-  .model-sidebar[aria-hidden=true]{transition:transform 100ms cubic-bezier(.333333,0,.666667,.333333),visibility 0s 100ms}
+  .editor-sidebar{transition:transform 100ms cubic-bezier(.333333,.666667,.666667,1),visibility 0s}
+  .editor-sidebar[aria-hidden=true]{transition:transform 100ms cubic-bezier(.333333,0,.666667,.333333),visibility 0s 100ms}
   .editor-viewport-stage>.vp-axis,.editor-viewport-stage>.viewport-nav{transition:right 100ms ease-out}
   .editor-viewport-stage:has(.model-sidebar-resize:active)>:is(.vp-axis,.viewport-nav){transition:none}
 }
@@ -613,8 +614,9 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .model-sidebar-tabs{order:1;display:flex;flex-direction:column;align-items:stretch;gap:2px;width:21px;flex:none;margin:3px 3px 0 auto;pointer-events:auto}
 #workspace .model-sidebar-tabs button{margin:0;padding:4px 3px;min-height:0;border:0;border-radius:0;background:transparent;color:#aaa}
 #workspace .model-sidebar-tabs [role=tab]{writing-mode:vertical-rl;text-orientation:sideways;letter-spacing:0;padding:6px 2px;background:#282828;border:1px solid transparent;border-radius:3px}
-#workspace .model-sidebar-tabs [aria-selected=true]{color:#fff;background:#484848}
-.model-sidebar[hidden],.model-sidebar [hidden],.model-sidebar-handle[hidden]{display:none!important}
+#workspace .model-sidebar-tabs [role=tab]:hover{color:#eee;background:#393939}
+#workspace .model-sidebar-tabs [role=tab][aria-selected=true]{color:#fff;background:#484848}
+.editor-sidebar[hidden],.editor-sidebar [hidden],.model-sidebar-handle[hidden]{display:none!important}
 .model-sidebar .model-vector{border:0;padding:0;margin:5px 0 8px;min-width:0}
 .model-vector legend{padding:0;margin-bottom:3px;color:#c6c6c6}
 .model-sidebar label.model-euler-order{margin:2px 0 6px}
@@ -626,7 +628,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 #workspace .model-axis-lock[aria-pressed=true]{color:#eee}
 .model-axis-lock svg{width:15px;height:15px}
 #workspace .model-euler-order .custom-select-button{width:100%;min-height:20px;height:20px;padding-block:0}
-.model-sidebar [role=tabpanel]>details+details{margin-top:2px}
+.editor-sidebar [role=tabpanel]>details+details{margin-top:2px}
 .model-sidebar [id$="-view"]>details>label:not(.model-view-check){margin:2px 0;gap:8px}
 .model-sidebar [id$="-view"]>details>label>span:first-child{flex-basis:40%}
 .model-sidebar .model-view-check{display:flex;align-items:center;gap:4px;margin:4px 0 4px 40%;font-size:12px}
@@ -692,76 +694,19 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .viewport-pie-wheel button span{display:grid;place-items:center}
 .viewport-pie-wheel button svg{width:14px;height:14px}
 
-/* Blender-style 3D Viewport N-Panel (Sidebar) */
-.editor-viewport-stage[data-sidebar-open]>.vp-axis{right:calc(var(--npanel-w,254px) + 54px)}
-.editor-viewport-stage[data-sidebar-open]>.viewport-nav{right:calc(var(--npanel-w,254px) + 51px)}
-.editor-viewport-stage>.model-sidebar-handle{touch-action:none}
-.editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>.model-sidebar-handle,
-.editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>.vp-npanel{display:none}
+.editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>:is(.model-sidebar-handle,.editor-sidebar){display:none}
 
-.vp-npanel{
-  position:absolute;top:8px;right:6px;max-height:calc(100% - 16px);z-index:7;
-  display:flex;align-items:stretch;gap:5px;
-  background:transparent;overflow:visible;
-  pointer-events:none;user-select:none;
-  transition:opacity 100ms ease;
+/* Keep the tabs reachable in short split views, with or without plugins. */
+.model-sidebar-tabs{
+  max-height:calc(100% - 3px);overflow-y:auto;overflow-x:hidden;
+  scrollbar-width:none;overscroll-behavior:contain;
 }
-.vp-npanel:not([data-open]){display:none}
-.vp-npanel[data-collapsing]{opacity:.36}
-.vp-npanel-resize{
-  pointer-events:auto;position:relative;flex:none;width:8px;margin-right:-7px;z-index:2;
-  cursor:ew-resize;touch-action:none;
-}
-.vp-npanel-resize::after{
-  content:'';position:absolute;top:4px;bottom:4px;left:3px;width:2px;border-radius:1px;
-  background:transparent;transition:background-color 120ms ease;
-}
-.vp-npanel-resize:hover::after,.vp-npanel[data-resizing] .vp-npanel-resize::after{
-  background:rgba(120,168,230,.75);
-}
-.vp-npanel-surface{
-  pointer-events:auto;width:var(--npanel-w,254px);max-height:100%;overflow-x:hidden;overflow-y:auto;
-  overscroll-behavior:contain;
-  display:flex;flex-direction:column;gap:6px;background:transparent;
-}
-.vp-npanel-surface::-webkit-scrollbar{width:4px}
-.vp-npanel-pane{display:flex;flex-direction:column;gap:6px}
-.vp-npanel-pane[hidden]{display:none}
-
-.vp-npanel-tabs{
-  pointer-events:auto;align-self:flex-start;display:flex;flex-direction:column;gap:4px;flex:none;
-}
-.vp-npanel-tab{
-  display:grid;place-items:center;
-  width:24px;min-height:46px;padding:7px 2px;
-  writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;
-  font-size:12px;line-height:1;font-weight:500;
-  border:1px solid transparent;border-radius:4px;
-  background:rgba(24,24,24,.78);color:#9e9e9e;backdrop-filter:blur(8px);
-  cursor:pointer;
-}
-.vp-npanel-tab:hover{background:rgba(48,48,48,.88);color:#e4e4e4}
-.vp-npanel-tab[aria-selected=true]{
-  background:rgba(56,56,56,.88);color:#f3f3f3;
-  box-shadow:0 2px 6px rgba(0,0,0,.32);
-}
-.vp-npanel-tab[hidden]{display:none}
-
-/* Keep the native viewport tabs reachable when many plugins are enabled. */
-.editor-viewport-stage :is(.model-sidebar-tabs,.vp-npanel-tabs):has([data-plugin-tab]){
-  overflow-y:auto;overflow-x:hidden;scrollbar-width:none;overscroll-behavior:contain;
-}
-.editor-viewport-stage .model-sidebar-tabs:has([data-plugin-tab]){max-height:calc(100% - 3px)}
-.vp-npanel-tabs:has([data-plugin-tab]){align-self:stretch}
-.editor-viewport-stage :is(.model-sidebar-tabs,.vp-npanel-tabs):has([data-plugin-tab]) [role=tab]{flex:none;white-space:nowrap}
-.editor-viewport-stage [data-plugin-tab]{max-height:200px;overflow:hidden;text-overflow:ellipsis}
+.model-sidebar-tabs [role=tab]{flex:none;white-space:nowrap}
+.model-sidebar-tabs [data-plugin-tab]{max-height:200px;overflow:hidden;text-overflow:ellipsis}
 
 .vp-npanel-card{
-  border-radius:6px;overflow:hidden;
-  background:rgba(50,50,50,.80);border:1px solid transparent;
-  box-shadow:0 4px 16px rgba(0,0,0,.38);backdrop-filter:blur(8px);
+  pointer-events:auto;border-radius:4px;background:#393939;border:1px solid transparent;
 }
-.vp-npanel-card[hidden]{display:none}
 .vp-npanel-card-header{
   list-style:none;display:flex;align-items:center;gap:6px;
   padding:8px 12px;cursor:pointer;color:#e8e8e8;font-size:13px;font-weight:500;

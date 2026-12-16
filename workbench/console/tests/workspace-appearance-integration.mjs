@@ -235,6 +235,16 @@ async function verify(){
     await sidebar.getByRole('tab',{selected:true}).press('n');
     await sidebar.waitFor({state:'hidden'});
     assert.deepEqual(await texture.boundingBox(),bounds,'closing the UV sidebar preserves the canvas');
+    const pull=await trigger(uv,'展开UV 侧栏').boundingBox();
+    const x=pull.x+pull.width/2,y=pull.y+pull.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x-130,y,{steps:6});
+    await page.mouse.up();
+    await sidebar.waitFor();
+    assert.deepEqual(await texture.boundingBox(),bounds,'dragging out the UV sidebar preserves the canvas');
+    await sidebar.getByRole('tab',{selected:true}).press('n');
+    await sidebar.waitFor({state:'hidden'});
     await page.screenshot({path:path.join(evidence,'status-bars-'+size+'.png')});
     await changeEditor('uv','渲染结果');
     assert.deepEqual(await styles('renderResult'),expected);

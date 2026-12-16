@@ -365,10 +365,21 @@ try{
   const mode=second.locator('.custom-select:has([data-flow="viewport.mode"]) > button');
   await mode.click();
   await page.locator('.viewport-mode-menu [role=option]').filter({hasText:'查看'}).click();
-  const scene=second.locator('.vp-npanel-tabs');
+  const scene=second.locator('.vp-npanel .model-sidebar-tabs');
   const sceneCommand=scene.locator('[data-plugin-tab="example.project-list"]');
   await sceneCommand.waitFor();
+  assert.deepEqual(await style(sceneCommand),await style(tab('example.project-list')));
   assert.deepEqual(await style(sceneCommand),await style(scene.locator('[data-tab=view]')));
+  const tool=scene.locator('[data-tab=tool]'),view=scene.locator('[data-tab=view]');
+  await tool.press('ArrowDown');
+  assert.equal(await view.getAttribute('aria-selected'),'true');
+  const visiblePages=second.getByRole('tabpanel');
+  await view.click();
+  assert.equal(await visiblePages.count(),0);
+  await view.click();
+  assert.equal(await visiblePages.count(),1);
+  await view.press('ArrowUp');
+  assert.equal(await tool.getAttribute('aria-selected'),'true');
   const splitDownload=page.waitForEvent('download');
   await sceneCommand.click();
   assert.equal((await splitDownload).suggestedFilename(),'projects.json');
@@ -384,6 +395,7 @@ try{
   await page.mouse.move(grip.x-220,grip.y+grip.height/2,{steps:8});
   await page.mouse.up();
   await scene.waitFor();
+  assert.equal(await scene.evaluate(el=>el.parentElement.offsetWidth),262,'the sidebar follows the full drag, not just the opening threshold');
   await second.locator('.editor-viewport canvas').first().press('n');
   await sceneHandle.waitFor();
   await sceneHandle.evaluate(button=>button.click());
@@ -443,7 +455,7 @@ try{
   await page.locator('[data-plugin-tab="demo.notes"]:disabled').waitFor({state:'detached'});
   assert.equal(downloads.filter(file=>file==='notes.txt').length,1,'simultaneous activations in two viewports run only once');
   await checkParameterTypes(page,{manage,install,action,close,tab});
-  assert.doesNotMatch(await page.locator('[data-plugin-tab],[data-plugin-command],.model-sidebar-handle,.vp-npanel-resize').evaluateAll(elements=>
+  assert.doesNotMatch(await page.locator('[data-plugin-tab],[data-plugin-command],.model-sidebar-handle,.model-sidebar-resize').evaluateAll(elements=>
     elements.map(el=>el.title+el.textContent).join('')),/[·•]/);
   await manage();
   const pending={...limited,id:'demo.pending',point:'workspace.command',name:'等待任务'};
