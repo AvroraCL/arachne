@@ -4,7 +4,7 @@ import {createViewportNavigation} from './viewport-navigation-bar.mjs';
 import {viewIcons} from './viewport-navigation-icons.mjs';
 import {previewDisplayControls} from './viewport-display-controls.mjs';
 
-export function createPreviewViewport(stage,settings,tr=zh=>zh){
+export function createPreviewViewport(stage,settings,tr=zh=>zh,onPick){
   const host=document.createElement('div'),axisRoot=document.createElement('div');
   host.className='editor-viewport';
   axisRoot.className='vp-axis';axisRoot.dataset.axisSpace='blender';
@@ -27,6 +27,9 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh){
     projectionButton.setAttribute('aria-pressed',String(ortho));
   }
   host.addEventListener('viewport-camera',syncProjection);
+  if(onPick)host.addEventListener('click',event=>{
+    if(ready()&&event.target.tagName==='CANVAS')onPick(viewport.previewHit(event));
+  });
   host.addEventListener('keydown',event=>{
     if(!ready())return;
     if(!navigateView(viewport,navigationCommand(event)))return;
@@ -34,10 +37,12 @@ export function createPreviewViewport(stage,settings,tr=zh=>zh){
   });
   return {
     show(scene,{textured=false,preserveView=false}={}){
+      viewport.setExcludedObjects([]);
       viewport.showPreviewModel(scene,{preserveView});
       display.setTextured(textured);
       viewport.setActive(true);syncProjection();display.bar.inert=false;
     },
+    exclude(names){viewport.setExcludedObjects(names);},
     clear(){
       display.bar.inert=true;viewport.setActive(false);viewport.showPreviewModel(null);
     },

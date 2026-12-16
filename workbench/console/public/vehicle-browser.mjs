@@ -1,5 +1,6 @@
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {createPreviewViewport} from './viewport-preview.mjs';
+import {appearanceGroups,vehicleParts} from './vehicle-parts.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {studio} from './studio-runtime.mjs';
 
@@ -122,12 +123,16 @@ export function openVehicles(digest,create,activate){
   const summary=find('header span');
   let indexState='';
   const feedback=textureFeedback(find('.vehicle-stage'));
+  const parts=vehicleParts(find('.vehicle-library'),tr,hidden=>{
+    preview.exclude(hidden);
+    submit.disabled=loading||!parts.canImport();
+  });
   let shown=null;
   const controls=[root,scan,search,kind,country,lod,size];
   function lock(busy){
     loading=busy;
     for(const control of controls)control.disabled=busy;
-    list.inert=busy;submit.disabled=busy||!selected;
+    list.inert=parts.root.inert=busy;submit.disabled=busy||!selected||!parts.canImport();
   }
   function start(){
     clearTimeout(timer);task?.abort();task=new AbortController();return task.signal;
@@ -152,8 +157,10 @@ export function openVehicles(digest,create,activate){
       signal.throwIfAborted();
       throw Error(tr('未能解码底色贴图','Could not decode color textures'));
     }
-    preview??=createPreviewViewport(find('.vehicle-stage'),find('.vehicle-settings'),tr);
+    const groups=appearanceGroups(scene);
+    preview??=createPreviewViewport(find('.vehicle-stage'),find('.vehicle-settings'),tr,parts.locate);
     preview.show(scene,{textured:mapped,preserveView:shown===item});
+    parts.attach(groups);
     shown=item;
     text(stage,'');
     return Number(r.headers.get('X-Arachne-Missing'));
@@ -182,7 +189,8 @@ export function openVehicles(digest,create,activate){
     }
   }
   function pick(index){
-    const signal=start();selected=rows[index];submit.disabled=!selected;
+    const signal=start();selected=rows[index];parts.begin(selected);
+    submit.disabled=!selected||!parts.canImport();
     preview?.clear();shown=null;
     list.querySelector('[aria-selected=true]')?.setAttribute('aria-selected','false');
     const row=list.children[index];
@@ -218,6 +226,7 @@ export function openVehicles(digest,create,activate){
     const previous=selected,previousCountry=country.value;
     const signal=start();
     scanning=true;scan.disabled=submit.disabled=true;selected=shown=null;all=[];rows=[];list.replaceChildren();preview?.clear();
+    parts.begin(null);
     text(summary,'');summary.title='';indexState='';
     text(status,'');text(stage,rebuild?tr('正在重建索引…','Rebuilding index…'):tr('正在检查本地资源…','Checking local assets…'));
     try{
@@ -245,11 +254,12 @@ export function openVehicles(digest,create,activate){
     finally{if(!signal.aborted){scanning=false;scan.disabled=false;}}
   }
   async function proceed(){
-    if(!selected||loading||scanning)return;
+    if(!selected||loading||scanning||!parts.canImport())return;
     const signal=start();lock(true);
     text(status,tr('正在转换模型与贴图…','Converting model and textures…'));
     try{
-      const r=await request(digest,'model',args(selected,Number(size.value)),signal);
+      const selection=parts.selection();
+      const r=await request(digest,selection?'selection':'model',{...args(selected,Number(size.value)),...selection},signal);
       const file=new File([await r.blob()],selected.name.replace(/[^\p{L}\d_-]/gu,'_').slice(0,96)+'.glb',{type:'model/gltf-binary'});
       signal.throwIfAborted();
       const missing=Number(r.headers.get('X-Arachne-Missing'));
@@ -262,7 +272,7 @@ export function openVehicles(digest,create,activate){
     finally{committing=false;cancel.disabled=false;lock(false);}
   }
   list.onscroll=()=>{if(list.scrollTop+list.clientHeight>=list.scrollHeight-100)append();};
-  list.onclick=e=>{const row=e.target.closest('[role=option]');if(row)pick(Number(row.id.slice(8)));};
+  list.onclick=e=>{const row=e.target.closest('[role=option]');if(row&&row.getAttribute('aria-selected')!=='true')pick(Number(row.id.slice(8)));};
   list.ondblclick=e=>{if(e.target.closest('[role=option]'))void proceed();};
   list.onkeydown=search.onkeydown=e=>{
     if(e.key==='Enter'){e.preventDefault();void proceed();return;}

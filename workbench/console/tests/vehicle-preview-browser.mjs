@@ -4,18 +4,29 @@ import {unpack,writer} from '../mesh-glb.mjs';
 
 // Exercise the preview without installing a native plugin or needing a game library.
 export async function checkVehiclePreview(page){
-  const textured=seamModel(),{doc,bin}=unpack(textured);
+  const {doc,bin}=unpack(seamModel());
+  doc.scenes[0].extras={arachnePartLayout:'preview-fixture'};
+  doc.scenes[0].nodes=[0,1];
+  doc.nodes=[1,4].map(id=>({mesh:0,name:'Part_'+id,extras:{arachnePart:id},translation:[id-2,0,0]}));
+  const textured=writer(doc,bin).finish();
   delete doc.materials[0].pbrMetallicRoughness.baseColorTexture;
   delete doc.textures;delete doc.images;
   const geometry=writer(doc,bin).finish();
+  doc.scenes[0].nodes=[0];
+  const reduced=writer(doc,bin).finish();
   const items=['first','second','missing'].map(name=>({name,pack:'ships/sample.grp'}));
-  const pending=Promise.withResolvers(),ready=Promise.withResolvers();
+  const pending=Promise.withResolvers(),ready=Promise.withResolvers(),selection=Promise.withResolvers();
   const routeName='**/api/extensions';
   async function respond(route){
     const req=route.request(),input=req.method()==='POST'?req.postDataJSON():null;
     if(input?.packageDigest!=='preview-test')return route.fallback();
     if(input.command==='wt-assets.catalog')return route.fulfill({json:{root:'sample',items,translated:true}});
-    const {size,name}=input.args;
+    const {size,name,lod}=input.args;
+    if(input.command==='wt-assets.selection'){
+      selection.resolve(input.args);
+      return route.fulfill({status:400,json:{error:'selection received'}});
+    }
+    if(lod)return route.fulfill({contentType:'model/gltf-binary',body:reduced});
     if(size&&name==='first')await pending.promise;
     if(size&&name==='second')await ready.promise;
     if(size&&name==='missing')return route.fulfill({status:400,json:{error:'missing texture'}});
@@ -33,6 +44,9 @@ export async function checkVehiclePreview(page){
     await dialog.locator('.vehicle-list [role=option]').nth(1).click();
     await status.filter({hasText:/second.*正在加载贴图/}).waitFor();
     pending.resolve();
+    const parts=dialog.locator('.vehicle-parts'),boxes=parts.getByRole('checkbox');
+    await parts.locator('.vehicle-part-toggle').click();
+    await boxes.first().uncheck();
     await dialog.getByRole('button',{name:'线框',exact:true}).click();
     ready.resolve();
     await status.filter({hasText:/second.*预览上限/}).waitFor();
@@ -41,6 +55,24 @@ export async function checkVehiclePreview(page){
     await panel.waitFor({state:'hidden'});
     assert.equal(await dialog.getByRole('button',{name:'线框',exact:true}).getAttribute('aria-pressed'),'true');
     assert.deepEqual(await settings.boundingBox(),before);
+    assert.equal(await boxes.first().isChecked(),false);
+    await parts.getByText('全不选',{exact:true}).click();
+    assert.equal(await dialog.locator('footer .primary').isDisabled(),true);
+    await parts.getByRole('button',{name:'仅选部件 005'}).click();
+    await dialog.locator('select').nth(3).selectOption('0',{force:true});
+    await status.filter({hasNotText:/预览上限/}).waitFor();
+    const lod=dialog.locator('select').nth(2);
+    await lod.selectOption('1',{force:true});
+    await parts.getByText('当前精度缺少 1 个部件').waitFor();
+    assert.equal(await dialog.locator('footer .primary').isDisabled(),true);
+    await lod.selectOption('0',{force:true});
+    await parts.getByText('部件 005').waitFor();
+    assert.equal(await boxes.last().isChecked(),true);
+    await dialog.locator('footer .primary').click();
+    await status.filter({hasText:'selection received'}).waitFor();
+    assert.deepEqual((await selection.promise).groups,[4]);
+    assert.equal((await selection.promise).layout,'preview-fixture');
+    await dialog.locator('select').nth(3).selectOption('2048',{force:true});
     await dialog.locator('.vehicle-list [role=option]').nth(2).click();
     await panel.filter({hasText:'贴图加载失败'}).waitFor();
     assert.equal(await bar.isVisible(),false);
@@ -49,7 +81,7 @@ export async function checkVehiclePreview(page){
     await dialog.locator('.editor-viewport[data-state=ready]').waitFor();
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'detached'});
-    console.log('PASS texture progress, cancellation, shading, failure and geometry only');
+    console.log('PASS texture progress, cancellation, shading, part selection, LOD, failure and geometry only');
   }finally{
     pending.resolve();ready.resolve();
     await page.unroute(routeName,respond);

@@ -1477,7 +1477,8 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     scheduleFrame(false);
   }
   return {
-    showPreviewModel,viewMoving:()=>!!axisMotion,
+    showPreviewModel,previewHit:event=>previewOnly&&model?pickModel(event,model)?.object:null,
+    viewMoving:()=>!!axisMotion,
     // Offscreen captures cannot wait for a visible editor's progressive previews.
     async prepareSequenceMaterials(read,size){
       const target=doc;

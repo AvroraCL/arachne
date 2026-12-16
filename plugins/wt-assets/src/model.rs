@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     path::Path,
 };
@@ -195,12 +196,72 @@ impl Glb {
         Ok(result?)
     }
 }
+// Mesh positions are already in model space. Keep the source node as a stable
+// group across LODs, even if a different material becomes the primary slot.
+fn layout_id(vehicle: &Vehicle) -> String {
+    let mut hash = DefaultHasher::new();
+    vehicle.name.hash(&mut hash);
+    for node in &vehicle.nodes {
+        (&node.name, node.parent).hash(&mut hash);
+    }
+    format!("{:016x}", hash.finish())
+}
+
+fn select_groups(vehicle: &mut Vehicle, layout: &str, selection: &Value) -> Result<()> {
+    ensure!(selection["layout"] == layout, "部件索引已变更，请重新预览");
+    let groups = selection["groups"].as_array().context("请选择外观部件")?;
+    ensure!(
+        !groups.is_empty() && groups.len() <= vehicle.meshes.len(),
+        "部件数量无效"
+    );
+    let available: HashSet<_> = vehicle.meshes.iter().map(|m| m.node).collect();
+    let mut keep = HashSet::new();
+    for value in groups {
+        let id = value
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .context("部件编号无效")?;
+        ensure!(
+            available.contains(&id) && keep.insert(id),
+            "部件重复或在该精度下不可用，请重新预览"
+        );
+    }
+    vehicle.meshes.retain(|m| keep.contains(&m.node));
+    Ok(())
+}
+
+fn grouped_scene(vehicle: &Vehicle, parts: Vec<Value>, layout: &str) -> Value {
+    let mut indices = HashMap::new();
+    let mut meshes = Vec::<Value>::new();
+    let mut nodes = Vec::new();
+    // First use order keeps the primary paint material first. Share textures
+    // across nodes, but never merge objects just because they share a slot.
+    for (mesh, part) in vehicle.meshes.iter().zip(parts) {
+        let id = mesh.node;
+        let index = *indices.entry(id).or_insert_with(|| {
+            let index = nodes.len();
+            let name = format!("Part_{:03}", id + 1);
+            nodes.push(json!({"name":name,"mesh":index,"extras":{"arachnePart":id}}));
+            meshes.push(json!({"name":name,"primitives":[]}));
+            index
+        });
+        meshes[index]["primitives"]
+            .as_array_mut()
+            .unwrap()
+            .push(part);
+    }
+    let roots: Vec<_> = (0..nodes.len()).collect();
+    json!({"asset":{"version":"2.0","generator":"Arachne wt-assets / wt-unpack"},"scene":0,
+        "scenes":[{"nodes":roots,"extras":{"arachnePartLayout":layout}}],"nodes":nodes,"meshes":meshes})
+}
+
 pub fn convert(
     root: &Path,
     pack: &Path,
     name: &str,
     lod: usize,
     size: u32,
+    selection: Option<&Value>,
     path: &Path,
 ) -> Result<Value> {
     let mut vehicle = Library::with_index(root, Default::default())?
@@ -210,10 +271,15 @@ pub fn convert(
     // would obscure the paintable mesh in a generic glTF viewport.
     vehicle.meshes.retain(|mesh| {
         let shader = &vehicle.materials[mesh.material].name;
-        !["_propeller_front", "_propeller_side", "_aces_weapon_fire"]
-            .iter()
-            .any(|s| shader.ends_with(s))
+        !mesh.indices.is_empty()
+            && !["_propeller_front", "_propeller_side", "_aces_weapon_fire"]
+                .iter()
+                .any(|s| shader.ends_with(s))
     });
+    let layout = layout_id(&vehicle);
+    if let Some(selection) = selection {
+        select_groups(&mut vehicle, &layout, selection)?;
+    }
     let mut glb = Glb::default();
     let mut materials = Vec::new();
     let mut textures = HashMap::new();
@@ -311,17 +377,58 @@ pub fn convert(
         materials.push(mat);
     }
     ensure!(
-        size == 0 || colors > 0,
+        size == 0
+            || colors > 0
+            || selection.is_some() && order.iter().all(|&i| keys[i][0].is_none()),
         "本地没有可读的底色贴图，请检查资源完整性，或选择仅模型"
     );
     let stats = json!({"name":name,"parts":parts.len(),"materials":order.len(),"colors":colors,"normals":normals,"missing":missing});
-    glb.finish(json!({"asset":{"version":"2.0","generator":"Arachne wt-assets / wt-unpack"},"scene":0,
-        "scenes":[{"nodes":[0]}],"nodes":[{"name":name,"mesh":0}],"meshes":[{"name":name,"primitives":parts}],"materials":materials}),path)?;
+    let mut scene = grouped_scene(&vehicle, parts, &layout);
+    scene["materials"] = Value::Array(materials);
+    glb.finish(scene, path)?;
     Ok(stats)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_materials_and_mixed_slots_keep_independent_groups() {
+        let mut v = Vehicle {
+            name: "fixture".into(),
+            nodes: vec![],
+            materials: vec![],
+            meshes: [(3, 0), (9, 0), (3, 1)]
+                .into_iter()
+                .map(|(node, material)| wt_unpack::vehicle::Mesh {
+                    node,
+                    material,
+                    ..Default::default()
+                })
+                .collect(),
+        };
+        let layout = layout_id(&v);
+        let scene = grouped_scene(&v, vec![json!(1), json!(2), json!(3)], &layout);
+        assert_eq!(scene["scenes"][0]["nodes"], json!([0, 1]));
+        assert_eq!(scene["meshes"][0]["primitives"], json!([1, 3]));
+        assert_eq!(scene["nodes"][1]["extras"]["arachnePart"], 9);
+        for groups in [
+            json!([]),
+            json!([3, 3]),
+            json!([7]),
+            json!([-1]),
+            json!(["9"]),
+        ] {
+            assert!(
+                select_groups(&mut v, &layout, &json!({"layout":layout,"groups":groups})).is_err()
+            );
+        }
+        assert!(select_groups(&mut v, &layout, &json!({"layout":"old","groups":[3]})).is_err());
+        assert_eq!(v.meshes.len(), 3);
+        select_groups(&mut v, &layout, &json!({"layout":layout,"groups":[3]})).unwrap();
+        assert_eq!(v.meshes.len(), 2);
+        assert!(v.meshes.iter().all(|m| m.node == 3));
+        assert_eq!(layout_id(&v), layout);
+    }
     #[test]
     fn primary_uv_is_not_repacked_or_flipped() {
         let uvs = vec![[0.0, 0.1], [0.25, 0.75], [1.0, -0.5]];

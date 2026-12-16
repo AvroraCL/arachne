@@ -162,7 +162,7 @@ fn run(method: &str, args: &Value, output: Option<&Path>, cache: Option<Value>) 
     let root = resolve_root(args["root"].as_str().context("缺少安装路径")?)?;
     match method {
         "wt-assets.catalog" => index::catalog(&root, cache),
-        "wt-assets.model" => {
+        "wt-assets.model" | "wt-assets.selection" => {
             let name = args["name"].as_str().context("请选择模型")?;
             let pack = args["pack"].as_str().context("请选择资源包")?;
             let path = index::lookup(&root, pack).context("资源包已变更，请重新扫描")?;
@@ -187,6 +187,7 @@ fn run(method: &str, args: &Value, output: Option<&Path>, cache: Option<Value>) 
                 name,
                 lod as usize,
                 size as u32,
+                (method == "wt-assets.selection").then_some(args),
                 output.context("请从导入模型菜单选择载具，或为 CLI 指定 GLB 文件")?,
             )
         }

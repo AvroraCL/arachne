@@ -76,7 +76,7 @@ async function rpc(entry,pkg,method,params,signal,prepare,collect){
 // A model source works before a project exists. Never send project data or
 // accept a file path from the reply. Stream while the RPC directory is owned.
 export async function modelSource(manager,{command,packageDigest,args,rebuild},res,signal,indexFile){
-  ensure(command==='wt-assets.catalog'||command==='wt-assets.model','未知模型来源');
+  ensure(['wt-assets.catalog','wt-assets.model','wt-assets.selection'].includes(command),'未知模型来源');
   const [id,name]=command.split('.'),entry=manager.get(id)?.active;
   function current(){
     signal.throwIfAborted();
