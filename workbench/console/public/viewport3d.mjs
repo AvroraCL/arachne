@@ -39,7 +39,7 @@ import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {vehicleTextureSources} from './vehicle-texture-source.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
-export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false,previewOnly=false,onPreviewPick,clipRange=null,orbitLocked=false}){
+export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,selectionCenter,animateAxes=false,localUI=false,previewOnly=false,onPreviewPick,clipRange=null,orbitLocked=false}){
   let manualClip=clipRange?.near>0&&Number.isFinite(clipRange.far)&&clipRange.far>clipRange.near?{near:clipRange.near,far:clipRange.far}:null;
   let perspectiveFov=38;
   function readViewSettings(){
@@ -1008,7 +1008,10 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     try{init();disposeModel();onMaterials([]);let r=await fetch(`/api/projects/${doc.id}/viewport`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});let next=await r.json();if(!r.ok)throw Error(next.error||'模型请求失败');
       while(next.status==='running'){await new Promise(resolve=>setTimeout(resolve,650));if(token!==sequence)return;const r=await fetch(`/api/projects/${nextDoc.id}/viewport`);next=await r.json();if(!r.ok)throw Error(next.error||'模型准备状态读取失败');}
       if(token!==sequence)return;if(next.status!=='ready')throw Error(next.error||'模型尚未准备好');
-      state('正在载入模型与原 UV 贴图…');const gltf=await loader.loadAsync(next.modelUrl);if(token!==sequence){gltf.scene.traverse(o=>o.geometry?.dispose());return;}manifest=next;model=gltf.scene;scene.add(model);
+      state('正在载入模型与原 UV 贴图…');
+      const gltf=await (viewportCache?viewportCache.load(loader,next):loader.loadAsync(next.modelUrl));
+      if(token!==sequence){gltf.scene.traverse(o=>o.geometry?.dispose());return;}
+      manifest=next;model=gltf.scene;scene.add(model);
       const {nodes=[],meshes=[]}=gltf.parser.json;
       textureSources=vehicleTextureSources(gltf.parser.json);
       meshNamesByNode=nodes.map(node=>node.mesh==null?undefined:meshes[node.mesh].name||('网格 '+(node.mesh+1)));
@@ -1401,7 +1404,10 @@ export function createViewport({host,axisRoot,onAxisAlign,onStatus=()=>{},onMate
     const original=size,raw=pixels;
     if(size>512&&!solo&&!playingTexture()){
       size=requestedSize(size);
-      if(size!==original)pixels=reduceMaterial(pixels,original,size);
+      if(size!==original){
+        const reduce=()=>reduceMaterial(raw,original,size);
+        pixels=viewportCache?viewportCache.reduced(metadata.cacheFrame,size,reduce):reduce();
+      }
     }
     const create=colorSpace=>createLiveTexture(colorSpace,size);
     const channels=activePaintChannels(doc.paint);

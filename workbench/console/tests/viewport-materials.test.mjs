@@ -3,8 +3,80 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy} from '../public/viewport-materials.mjs';
 import {createHash} from 'node:crypto';
-import {createViewportModelLoader} from '../public/viewport-model-loader.mjs';
+import {createViewportModelLoader,workspaceViewportCache} from '../public/viewport-model-loader.mjs';
 import {reduceMaterial} from '../public/uv-selection-geometry.mjs';
+
+test('workspace handoff shares decoded images but isolates transforms, edits and texture settings',async()=>{
+  const cache=workspaceViewportCache(),first=new AbortController(),second=new AbortController();
+  const manifest={projectId:'p',modelUrl:'scene.glb',modelSha256:'a'.repeat(64)};
+  let loads=0;
+  const loader={async loadAsync(){
+    loads++;
+    const geometry=new THREE.BoxGeometry(),material=new THREE.MeshStandardMaterial();
+    material.map=new THREE.DataTexture(new Uint8Array([11,22,33,255]),1,1);
+    const node=new THREE.Mesh(geometry,material),scene=new THREE.Group();
+    scene.add(node,new THREE.Mesh(geometry,material));
+    return {scene,parser:{json:{},associations:new Map([[node,{nodes:3,meshes:1}]])}};
+  }};
+  cache.connect(first.signal);
+  const original=(await cache.load(loader,manifest)).scene.children[0];
+  const image=original.material.map.image;
+  original.position.x=3;
+  original.material.color.set(0);
+  original.material.map.offset.x=0.4;
+  original.geometry.attributes.position.setX(0,9);
+  first.abort();cache.connect(second.signal);
+  const copy=await cache.load(loader,manifest),[node,sibling]=copy.scene.children;
+  assert.equal(loads,1);
+  assert.equal(node.position.x,0);
+  assert.equal(node.material.color.getHex(),0xffffff);
+  assert.equal(node.material.map.offset.x,0);
+  assert.equal(node.material.map.image,image);
+  assert.equal(node.material,sibling.material);
+  assert.equal(node.geometry,sibling.geometry);
+  assert.equal(node.geometry.attributes.position.getX(0),0.5);
+  assert.deepEqual(copy.parser.associations.get(node),{nodes:3,meshes:1});
+  node.material.map.offset.x=0.5;
+  assert.equal((await cache.load(loader,manifest)).scene.children[0].material.map.offset.x,0);
+  await cache.load(loader,{...manifest,modelSha256:'b'.repeat(64)});
+  await cache.load(loader,{...manifest,projectId:'q',modelSha256:'b'.repeat(64)});
+  assert.equal(loads,3);
+  second.abort();await Promise.resolve();
+  cache.connect(new AbortController().signal);
+  await cache.load(loader,{...manifest,projectId:'q',modelSha256:'b'.repeat(64)});
+  assert.equal(loads,4);
+});
+
+test('animated, externally referenced and unverified scenes are always loaded afresh',async()=>{
+  const cache=workspaceViewportCache(),manifest={projectId:'p',modelUrl:'scene.glb',modelSha256:'f'.repeat(64)};
+  const owner=new AbortController();
+  cache.connect(owner.signal);
+  for(const json of [{skins:[{}]},{images:[{uri:'paint.png'}]},{buffers:[{uri:'vertices.bin'}]},{}]){
+    const source=Object.keys(json).length?manifest:{...manifest,modelSha256:null};
+    let loads=0;
+    const loader={async loadAsync(){
+      loads++;
+      return {scene:new THREE.Group(),parser:{json,associations:new Map()}};
+    }};
+    await cache.load(loader,source);
+    await cache.load(loader,source);
+    assert.equal(loads,2);
+  }
+  owner.abort();
+});
+
+test('only a matching published frame and size can reuse a reduced material',()=>{
+  const cache=workspaceViewportCache(),frame={pixels:new Uint8Array(4)};
+  let calls=0;
+  const reduce=()=>++calls;
+  assert.equal(cache.reduced(frame,1024,reduce),1);
+  assert.equal(cache.reduced(frame,1024,reduce),1);
+  assert.equal(cache.reduced({...frame},1024,reduce),2);
+  assert.equal(cache.reduced(frame,512,reduce),3);
+  assert.equal(cache.reduced(frame,1024,reduce),4);
+  assert.equal(cache.reduced(frame,2048,reduce),5);
+  assert.equal(cache.reduced(frame,2048,reduce),6);
+});
 
 test('zoom proxies match whole-frame PBR reduction and discard interrupted work',async()=>{
   const side=1024, size=512, channels=['color','alpha','normal','emission'];
