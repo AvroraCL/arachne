@@ -2,9 +2,9 @@
 
 <img src="docs/images/arachne-banner.jpg" alt="Made in Arachne. Threads and fragments of code connect a marble bust, a ceramic vase and a golden horse." width="100%">
 
-<img src="workbench/console/public/arachne-icon.png" alt="Arachne app icon" width="160" height="160">
-
 # Arachne
+
+**Geometry as warp, imagery as weft — teaching machines to weave.**
 
 [![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#installation-and-updates)
@@ -16,8 +16,6 @@
   <a href="https://upstar.dev/r/AvroraCL/arachne"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools-dark.svg"><img alt="Upstar: #1 Riser Of The Day in Design tools, December 15, 2026" src="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools.svg" height="54"></picture></a>&ensp;
   <a href="https://trendoday.com/github/rising/2026/12/15?entry=%2Favroracl%2Farachne#entry-%2Favroracl%2Farachne" title="Trendoday Rising · Daily #14, December 15, 2026"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15&amp;theme=dark"><img src="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15" alt="Trendoday Rising · Daily #14, December 15, 2026" height="54"></picture></a>
 </p>
-
-**Geometry as warp, imagery as weft — teaching machines to weave.**
 
 **An AI-native, open, extensible digital content creation (DCC) platform.**
 Built from the ground up around shared project data and executable semantics so artists and AI agents can co-author modeling, UVs, materials, 2D artwork, animation, and rendering inside one continuously editable workspace.

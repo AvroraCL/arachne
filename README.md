@@ -2,9 +2,9 @@
 
 <img src="docs/images/arachne-banner.jpg" alt="用阿拉克涅绘制的《织造》，丝线与代码碎片串起大理石胸像、瓷瓶和金马" width="100%">
 
-<img src="workbench/console/public/arachne-icon.png" alt="阿拉克涅软件图标" width="160" height="160">
-
 # 阿拉克涅 Arachne
+
+**以几何为经纬，以图像为丝线，让机器学会编织。**
 
 [![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#安装与更新)
@@ -16,8 +16,6 @@
   <a href="https://upstar.dev/r/AvroraCL/arachne"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools-dark.svg"><img alt="Upstar 设计工具日榜冠军 · 2026 年 12 月 15 日" src="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools.svg" height="54"></picture></a>&ensp;
   <a href="https://trendoday.com/github/rising/2026/12/15?entry=%2Favroracl%2Farachne#entry-%2Favroracl%2Farachne" title="Trendoday 新星榜第 14 名 · 2026 年 12 月 15 日"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15&amp;theme=dark"><img src="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15" alt="Trendoday 新星榜第 14 名 · 2026 年 12 月 15 日" height="54"></picture></a>
 </p>
-
-**以几何为经纬，以图像为丝线，让机器学会编织。**
 
 **AI原生、开放、可扩展的数字内容创作平台（DCC）。**
 从工程数据结构与操作语义重新设计人机协同创作，让设计师与AI智能体在统一的可编辑工程中共同完成建模、UV、材质、绘制、动画与渲染。
