@@ -108,18 +108,51 @@ export function createEditorSidebar({stage,id,label,tabLabel,entries,settings,to
     else onChange();
   };
   stage.append(handle,panel);
-  function currentTab(){return pages.get(settings.tab).button.hidden?available()[0]:settings.tab;}
-  function select(key){settings.tab=key;refresh();onChange();}
+  // Extension pages are transient. Never serialize a plugin ID as a workspace tab.
+  let extra;
+  function clearExtra(){
+    if(!extra)return;
+    const {button,body,controller}=extra;
+    extra=null;
+    controller.abort();
+    body.remove();
+    button.removeAttribute('aria-controls');
+    button.setAttribute('aria-selected','false');
+    stage.removeAttribute('data-sidebar-extension');
+  }
+  function toggleExtra(button,parent){
+    const close=extra?.button===button;
+    clearExtra();
+    if(close){settings.compact=true;refresh();onChange();return;}
+    const body=element('section'),controller=new AbortController();
+    const {signal}=controller;
+    body.id=button.id+'-page';
+    body.setAttribute('role','tabpanel');body.setAttribute('aria-labelledby',button.id);
+    button.setAttribute('aria-controls',body.id);button.setAttribute('aria-selected','true');
+    panel.insertBefore(body,grip);
+    extra={button,body,controller};
+    stage.setAttribute('data-sidebar-extension','');
+    const compact=settings.compact;
+    settings.compact=false;refresh();
+    if(compact)onChange();
+    parent.addEventListener('abort',()=>{clearExtra();refresh();},{once:true,signal});
+    return {body,signal};
+  }
+  function currentTab(){return extra?null:pages.get(settings.tab).button.hidden?available()[0]:settings.tab;}
+  function select(key){clearExtra();settings.tab=key;refresh();onChange();}
   panel.addEventListener('keydown',event=>{
     if(event.key!=='Tab'||!event.ctrlKey||event.metaKey||event.altKey)return;
     event.preventDefault();event.stopPropagation();
     settings.compact=false;
     const keys=available();
-    select(keys[(keys.indexOf(currentTab())+(event.shiftKey?keys.length-1:1))%keys.length]);
+    const index=extra&&event.shiftKey?0:keys.indexOf(currentTab());
+    select(keys[(index+(event.shiftKey?keys.length-1:1))%keys.length]);
     focus();
   });
-  function focus(){pages.get(currentTab()).button.focus({preventScroll:true});}
+  function focus(){(extra??pages.get(currentTab())).button.focus({preventScroll:true});}
   function sync(show,enabled=true,empty=false){
+    if(!show||settings.compact)clearExtra();
+    if(extra)empty=false;
     const tab=currentTab(),compact=settings.compact;
     panel.inert=!show;panel.setAttribute('aria-hidden',String(!show));
     handle.hidden=!enabled||show;handle.setAttribute('aria-expanded',String(show));
@@ -133,9 +166,10 @@ export function createEditorSidebar({stage,id,label,tabLabel,entries,settings,to
     }
   }
   function dispose(){
+    clearExtra();
     panel.remove();handle.remove();
     for(const key of ['data-model-sidebar','data-sidebar-compact','data-sidebar-empty'])stage.removeAttribute(key);
     stage.style.removeProperty('--model-sidebar-preferred');
   }
-  return {panel,tabs,pages,sync,focus,dispose};
+  return {panel,tabs,pages,sync,focus,toggleExtra,dispose};
 }

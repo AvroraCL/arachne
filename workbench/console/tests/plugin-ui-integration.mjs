@@ -172,6 +172,46 @@ try{
   const tab=id=>tabs.locator('[data-plugin-tab="'+id+'"]');
   if(!await tabs.isVisible())await viewport.locator('.model-sidebar-handle').click();
   await tabs.waitFor();
+  // A project shortcut tab never launches the native importer or its command dialog.
+  const catalog=origin+'/api/plugins';
+  const withVehicle=async route=>{
+    const response=await route.fetch(),json=await response.json();
+    json.plugins.push({id:'aep.wt-assets',name:'战雷载具资源库',kind:'aep',native_id:'wt-assets',
+      point:'aep.command',enabled:true,hash:'sidebar-test'});
+    await route.fulfill({response,json});
+  };
+  const refreshCatalog=()=>page.evaluate(async()=>{await (await import('/plugin-client.mjs')).refresh();});
+  await page.route(catalog,withVehicle);
+  await refreshCatalog();
+  const vehicle=tab('aep.wt-assets'),tools=viewport.locator('.vehicle-tools').first();
+  const slotRequest=page.waitForResponse(r=>r.url().endsWith('/paint/render-objects'));
+  await vehicle.click();
+  await tools.waitFor();
+  assert.equal(await vehicle.getAttribute('aria-selected'),'true');
+  assert.equal(await viewport.locator('[role=tabpanel]:visible').count(),1);
+  assert.equal(await page.locator('dialog[open],.vehicle-browser').count(),0);
+  assert.equal(await viewport.locator('[data-skin]').isDisabled(),true);
+  const slots=Object.keys((await (await slotRequest).json()).textureSlots);
+  assert.ok(slots.includes('Housing'));
+  assert.deepEqual(await tools.locator('select option').allTextContents(),slots);
+  assert.equal(await tools.locator('select').inputValue(),'Housing');
+  assert.equal(await tools.locator('select').isDisabled(),slots.length===1);
+  assert.deepEqual(await tools.locator('.vehicle-source span').allTextContents(),['未关联','未关联']);
+  await tools.locator('[data-pick]').click();
+  assert.match(await viewport.locator('.vehicle-tools output').innerText(),/请先在视口中选择物体/);
+  await vehicle.click();
+  await tools.waitFor({state:'detached'});
+  await vehicle.click();
+  await tools.waitFor();
+  await tabs.locator('[data-tab=view]').click();
+  await tools.waitFor({state:'detached'});
+  await vehicle.click();
+  await tools.waitFor();
+  await page.unroute(catalog,withVehicle);
+  await refreshCatalog();
+  await tools.waitFor({state:'detached'});
+  assert.equal(await tabs.locator('[data-tab=view]').getAttribute('aria-selected'),'true');
+  await tabs.locator('[data-tab=item]').click();
   const windowMenu=page.locator('#window-menu>summary');
   const panel=page.locator('.texture-pages:visible').first();
   const screenshot=async name=>{

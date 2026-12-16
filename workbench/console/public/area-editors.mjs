@@ -1206,7 +1206,7 @@ export function registerAreaEditors(registry,bridge){
     function displayModeChanged(){syncRenderPreview();syncPreviewStatus();bridge.viewportDisplayChanged?.();}
     const sidebarChoices=bar=>[...bar.querySelectorAll('button[data-value]')].map(b=>[b.dataset.value,b.title]);
     const tools=sidebarChoices(modelTools.rail),operations=sidebarChoices(modelTools.options);
-    const makeMeshSidebar=state=>createModelViewportSidebar({stage,areaId:ctx.areaId,project,bridge,state,onChange,error:ctx.error,
+    const makeMeshSidebar=state=>createModelViewportSidebar({stage,areaId:ctx.areaId,project,bridge,viewport,state,onChange,error:ctx.error,
       read:()=>({modeling:inModeling(),edit:mode==='edit',locked:view.dataset.state!=='ready'||bridge.busy()||!!modelState?.dragging,
         tool:viewportTool,operation:boxOperation,tools,operations,projection:view.dataset.projection||'perspective',hasSelection:!!modelState?.hasTransformTarget}),
       readItem:order=>{

@@ -6,6 +6,7 @@ import {downloadTexture} from './texture-output.mjs';
 import {textureLayout} from './texture-layout.mjs';
 
 function encode(request,signal,status){
+  signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const worker=new Worker('/chromove-skin-worker.mjs',{type:'module'});
     const abort=()=>{worker.terminate();reject(signal.reason);};
@@ -18,6 +19,15 @@ function encode(request,signal,status){
     };
     worker.postMessage(request);
   });
+}
+export async function exportSourceSkin(context,ref,size,status){
+  const {id,revision,slot,signal}=context;
+  const plan=buildSkinPlan([{slot,name:ref.colorFrom,colorFrom:ref.colorFrom,
+    material:ref.normalLoaded,normalFrom:ref.normalFrom}]);
+  const file=await encode({id,revision,plan,size,flip:false,wtSource:true,bc3:false,alpha:0},signal,status);
+  await context.verify();
+  context.download(file,plan.name+'.zip');
+  status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验';
 }
 export function open(ctx){
   const ui=panel(ctx),{doc,slot,body,signal,status}=ui;

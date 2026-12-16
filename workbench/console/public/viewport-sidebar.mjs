@@ -220,7 +220,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     toggle:()=>setOpen(!open,{focusCanvas:open})
   });
   const {panel:root,pages}=sidebar;
-  const unmountPlugins=mountViewportPlugins(sidebar.tabs,{areaId,project,bridge});
+  const unmountPlugins=mountViewportPlugins(sidebar,{areaId,project,bridge,viewport});
 
   // Stop viewport canvas clicks/wheel from leaking through the floating N-panel.
   for(const evt of ['pointerdown','pointerup','wheel','contextmenu']){

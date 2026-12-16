@@ -39,6 +39,11 @@ export function setupPaintAreas(hooks){
     let value,failure;const ok=await hooks.run(async()=>{try{value=await action();return value;}catch(error){failure=error;throw error;}},errorOutput,options);
     if(ok!==true)throw failure||Error('操作未完成，请结束当前编辑后重试');return value;
   };
+  async function flushMaterialChanges(){
+    await Promise.all(areas.editors().map(editor=>editor.flushUdim?.()));
+    if(materialStrokes.editing)throw Error('请先完成当前材质笔触');
+    if(materialStrokes.size&&!await materialStrokes.flush())throw Error('请先保存或放弃待保存的材质笔触');
+  }
   const project=createProjectState({
     focusMaterial:(...args)=>hooks.focusMaterial?.(...args),
     pendingImageStrokes:()=>{
@@ -63,9 +68,7 @@ export function setupPaintAreas(hooks){
     },
     beforeTravel:async()=>{
       await Promise.all(areas.editors().map(editor=>editor.finishWeld?.()));
-      await Promise.all(areas.editors().map(editor=>editor.flushUdim?.()));
-      if(materialStrokes.editing)throw Error('请先完成当前材质笔触');
-      if(materialStrokes.size&&!await materialStrokes.flush())throw Error('请先保存或放弃待保存的材质笔触');
+      await flushMaterialChanges();
     },
     travel:async(direction,origin)=>{
       const until=Date.now()+30000;
@@ -171,6 +174,7 @@ export function setupPaintAreas(hooks){
     project.setEditorDomain('image');
   }
   const bridge={openImage,film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
+    flushMaterialChanges,
     pickedSurface:()=>preferredViewport?.pickedSurface()||null,
     beginSourcePreview:name=>{
       const previews=visibleEditors.filter(editor=>editor.kind==='viewport'&&editor.isReady())
