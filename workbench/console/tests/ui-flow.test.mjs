@@ -42,23 +42,6 @@ test('wait responds to cancellation and deadlines',async()=>{
   await assert.rejects(until(()=>false,AbortSignal.timeout(8)),{name:'TimeoutError'});
 });
 
-// The existing Windows job builds the native tools and installs Chromium
-// before npm test. Reuse its diagnostics artifact for this bundled fixture.
-if(process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_WORKFLOW==='Windows desktop'){
-  test('M-01 workbench, Rust CLI, recording and recovery',{timeout:240000},async()=>{
-    const {spawn}=await import('node:child_process');
-    const {once}=await import('node:events');
-    const {fileURLToPath}=await import('node:url');
-    const {join}=await import('node:path');
-    const out=join(process.env.RUNNER_TEMP,'arachne-screenshots','ui-flow');
-    const child=spawn(process.execPath,['scripts/ui-run.mjs','--verify','--out',out],{
-      cwd:fileURLToPath(new URL('../',import.meta.url)),stdio:'inherit',windowsHide:true,timeout:225000
-    });
-    const [code]=await once(child,'exit');
-    assert.equal(code,0,'See ui-flow/report.json in windows-workbench-screenshots');
-  });
-}
-
 test('Rust preserves gesture endpoints, pressure and pen lifts while limiting preview work',async()=>{
   const {planUIGesture}=await import('../public/uv-selection-geometry.mjs');
   const step={op:'stroke',target:'image.brush',writes:1,value:{plane:'material',layer:'ink',document:'doc',

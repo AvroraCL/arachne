@@ -64,6 +64,14 @@ async function checkpoint(point){
     }
   }
 }
+async function clickControl(button){
+  const area=await button.getAttribute('data-area-mode');
+  if(!area)return button.click();
+  // A workspace switch rebuilds the editors in place. Check the actual
+  // selection on this exact button, without waiting for a page navigation.
+  await button.click({noWaitAfter:true});
+  await button.and(page.locator('[aria-pressed="true"]')).waitFor({timeout:15000});
+}
 async function setup(){
   const deadline=Date.now()+30000;
   while(!await fetch(base+'/api/health').then(r=>r.ok,()=>false)){
@@ -82,7 +90,7 @@ async function setup(){
   if(!options.native)await page.exposeFunction('arachneTestInput',async({op,token,value,point,scrub})=>{
     if(op==='checkpoint')return checkpoint(point);
     const locator=page.locator('[data-flow-hit="'+token+'"]');
-    if(op==='click')await locator.click();
+    if(op==='click')await clickControl(locator);
     else if(scrub){
       await locator.press('F2');
       const editor=page.locator('.workspace-range-editor');
@@ -100,13 +108,15 @@ async function setup(){
     throw Error('链接未清理或仍存在用户录制面板');
   const query=await invoke('query','--prefix','workspace.');
   if(query.controls?.length!==4)throw Error('工作区控件未就绪');
+  if(options.verify&&query.workspace==='modeling'&&await page.locator('.editor-viewport:visible').count())
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor({timeout:30000});
   return query.revision;
 }
 async function verify(){
   const assert=(await import('node:assert/strict')).default;
   const recorded=path.join(out,'recorded.json');
   await invoke('record');
-  await page.locator('[data-area-mode=material]').click();
+  await clickControl(page.locator('[data-area-mode=material]'));
   await page.locator('[data-flow="texture.diameter"]').waitFor({state:'attached'});
   const input=page.locator('[data-flow="texture.diameter"]');
   if(!await input.isVisible())await page.locator('[data-flow="texture.expand"]').click();
@@ -114,7 +124,7 @@ async function verify(){
   const result=await invoke('stop','--output',recorded);
   assert.ok(result.steps>=3);
   await input.fill('18');await input.blur();
-  await page.locator('[data-area-mode=modeling]').click();
+  await clickControl(page.locator('[data-area-mode=modeling]'));
   const rejected=await invoke('run','--from',recorded,'--if-revision','9999999');
   assert.equal(rejected.passed,false);
   const replay=await invoke('run','--from',recorded);

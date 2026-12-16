@@ -40,6 +40,11 @@ jobs:
       - name: Run unit tests on Windows
         working-directory: workbench/console
         run: npm test
+      # Keep the 4K project and software renderer out of the parallel test pool.
+      - name: Verify M-01 workbench, Rust CLI, recording and recovery
+        working-directory: workbench/console
+        timeout-minutes: 4
+        run: node scripts/ui-run.mjs --verify --out "$env:RUNNER_TEMP/arachne-screenshots/ui-flow"
       - name: Verify source CLI and offline ZIP round trips
         working-directory: workbench/console/native-paint
         run: cargo test --locked --release -p arachne-cli --tests -- --include-ignored
