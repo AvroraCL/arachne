@@ -13,14 +13,8 @@
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
 <p align="center">
-  <a href="https://upstar.dev/r/AvroraCL/arachne"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools-dark.svg">
-    <img alt="Upstar 设计工具日榜冠军 · 2026 年 12 月 15 日" src="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools.svg" height="54">
-  </picture></a>
-  <a href="https://trendoday.com/github/rising/2026/12/15?entry=%2Favroracl%2Farachne#entry-%2Favroracl%2Farachne" title="Trendoday 新星榜第 14 名 · 2026 年 12 月 15 日"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15&amp;theme=dark">
-    <img src="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15" alt="Trendoday 新星榜第 14 名 · 2026 年 12 月 15 日" height="54">
-  </picture></a>
+  <a href="https://upstar.dev/r/AvroraCL/arachne"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools-dark.svg"><img alt="Upstar 设计工具日榜冠军 · 2026 年 12 月 15 日" src="https://upstar.dev/badge/AvroraCL/arachne/day/design-tools.svg" height="54"></picture></a>&ensp;
+  <a href="https://trendoday.com/github/rising/2026/12/15?entry=%2Favroracl%2Farachne#entry-%2Favroracl%2Farachne" title="Trendoday 新星榜第 14 名 · 2026 年 12 月 15 日"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15&amp;theme=dark"><img src="https://trendoday.com/badge/github/repo/avroracl/arachne.svg?v=rank-history-3&amp;source=github-rising&amp;date=2026-12-15" alt="Trendoday 新星榜第 14 名 · 2026 年 12 月 15 日" height="54"></picture></a>
 </p>
 
 **以几何为经纬，以图像为丝线，让机器学会编织。**
