@@ -4,6 +4,8 @@ import {syncSelectMenu} from './paint-select.mjs';
 // Only translate registered UI labels. Never run substitutions on document names,
 // layer content, user text, saved command IDs or the automation protocol.
 const dictionary=new Map(Object.entries({
+  '启动图':'Splash image','选择图片':'Choose image','默认海报':'Default poster',
+  '建议比例 2∶1，仅保存在本机':'2:1 recommended. Stored locally.',
   '同时关闭开始界面和恢复上次工程后，直接使用首选模板新建工程。':'Turn off both the splash and resume options to start a new project using your preferred template.',
   '浏览':'Browse','文件':'File','编辑':'Edit','渲染':'Render','窗口':'Window','设置':'Preferences',
   '建模':'Modeling','材质':'Material','绘制':'Painting','动画':'Animation','新建工程':'New Project',

@@ -45,6 +45,26 @@ try{
   await page.goto(origin);
   await page.locator('#welcome-none').waitFor();
   assert.equal(await page.locator('#welcome-resume').isVisible(),false);
+  const cover=card.locator('.welcome-cover');
+  const settings=page.locator('#settings-dialog');
+  const editCover=async()=>{
+    await click('open-settings');await settings.waitFor();await click('settings-tab-interface');
+  };
+  assert.equal(await cover.getAttribute('data-cover'),'default');
+  await editCover();
+  await click('cover-m01');await click('cancel-settings');
+  assert.equal(await cover.getAttribute('data-cover'),'default');
+  await editCover();
+  await page.locator('#cover-file').setInputFiles(path.resolve(import.meta.dirname,'../public/welcome-m01.jpg'));
+  await page.locator('#cover-preview[src^="data:image/jpeg"]').waitFor();
+  await click('save-settings');await settings.waitFor({state:'hidden'});
+  await page.reload();
+  await page.locator('.welcome-cover[data-cover=custom]').waitFor();
+  await editCover();await click('cover-default');await click('save-settings');
+  await page.locator('.welcome-cover[data-cover=default]').waitFor();
+  await page.locator('#welcome-none').waitFor();
+  if(process.env.ARACHNE_WELCOME_SHOT)await card.screenshot({path:process.env.ARACHNE_WELCOME_SHOT});
+  console.log('PASS splash custom image, cancel, reload and reset');
   await file.click();await recentTrigger.press('ArrowRight');
   await recents.getByText('暂无最近的工程').waitFor();
   assert.ok(await recentItems.first().isDisabled());

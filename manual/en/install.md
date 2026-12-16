@@ -14,6 +14,8 @@ Both Windows builds are unsigned. The Mac build is locally signed and has no App
 - **Windows portable**　Extract the entire ZIP. Open `Arachne.exe` from the extracted folder and keep its companion files together.
 - **Mac**　Extract the ZIP and drag 阿拉克涅 into Applications. Requires Apple Silicon and macOS 14 or later.
 
+Under Settings → Interface → Splash image, choose the default poster, M-01 or a local picture and save your settings. Local PNG, JPEG and WebP files up to 24 MiB are center-cropped to 2∶1 and stored on this device only.
+
 ## Open your first project
 
 1. Download [M-01](assets/M-01.arcd). Choose Open Project File (打开工程文件) on the start screen or under File (文件).

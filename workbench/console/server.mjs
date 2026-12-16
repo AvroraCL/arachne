@@ -1,4 +1,4 @@
-import {syncCapacity} from './store.mjs';
+import {syncCapacity,atomic} from './store.mjs';
 import {heapMiB} from './public/uv-selection-geometry.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
 import {createPluginHost} from './plugins/host.mjs';
@@ -461,6 +461,27 @@ const server=http.createServer(async(req,res)=>{
     if(parts[1]==='desktop-activity'&&parts.length===2&&req.method==='GET'){
       const state=importingFiles||importingPaintArchive?'saving':hasPendingJobs()?'jobs':'ready';
       send(res,200,{state});return;
+    }
+    if(parts[1]==='welcome-cover'&&parts.length===2){
+      // The cover belongs to the local profile, never a project or portable settings.
+      const target=path.join(DATA,'welcome-cover.json');
+      const valid=value=>value==='default'||value==='m01'||(typeof value==='string'&&
+        value.length<=1024*1024&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value));
+      if(req.method==='GET'){
+        let cover='default';
+        try{
+          const value=JSON.parse(await fs.promises.readFile(target,'utf8'));
+          if(valid(value))cover=value;
+        }catch(e){if(e.code!=='ENOENT')console.warn('无法读取启动图，使用默认海报');}
+        send(res,200,{cover});return;
+      }
+      if(req.method==='POST'&&[local,`http://localhost:${PORT}`].includes(req.headers.origin)){
+        const {cover}=await body(req,1024*1024+128);
+        if(!valid(cover)){send(res,400,{error:'启动图格式无效'});return;}
+        atomic(target,cover);
+        send(res,200,{saved:true});return;
+      }
+      send(res,403,{error:'请在本机工作台设置启动图'});return;
     }
     if(parts[1]==='desktop-settings'&&parts.length===2){
       if(req.method==='GET'){sendDesktopProfile(res,'load-settings',null);return;}

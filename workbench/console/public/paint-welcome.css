@@ -30,16 +30,20 @@
 }
 .welcome-cover{
   position:relative;width:100%;aspect-ratio:2/1;
-  background:linear-gradient(0deg,#02060955,transparent 18%,transparent 75%,#03090e30),#0e2931 url('/welcome-m01.jpg') center/cover;
+  background:#090a0d var(--welcome-image,url('/welcome-arachne.jpg')) center/cover;
   color:white;text-shadow:0 1px 4px #0008;
 }
+.welcome-cover:not([data-cover="m01"]) :is(#welcome-title,.welcome-caption){
+  position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;
+}
+.welcome-cover:not([data-cover="m01"]) .welcome-caption{display:none}
 #welcome-title{
   display:flex;align-items:center;position:absolute;left:2.2%;top:5%;
   margin:0;letter-spacing:-.045em;font:bold clamp(25px,5.8vw,34px)/1 system-ui,sans-serif;
 }
 #welcome-title img{width:1.42em;height:1.42em;margin-right:-.02em}
 #welcome-version,.welcome-caption{position:absolute;right:12px;font-size:12px}
-#welcome-version{top:8px;font-variant-numeric:tabular-nums}
+#welcome-version{top:8px;font-variant-numeric:tabular-nums;background:#0008;border-radius:4px;padding:2px 5px}
 .welcome-caption{bottom:10px;color:#fffc}
 .welcome-body{padding:15px 30px 20px}
 .welcome-columns{display:grid;grid-template-columns:.8fr 1.3fr;gap:24px}

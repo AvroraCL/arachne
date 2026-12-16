@@ -1,4 +1,5 @@
 import {APP_VERSION} from './app-version.mjs';
+import {welcomeCover} from './welcome-cover.mjs';
 import {compositionKey} from './text-input.mjs';
 import {studioSettings} from './studio-settings.mjs';
 import {portableSettings,fields,studio} from './studio-runtime.mjs';
@@ -21,6 +22,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   const storageNotice=()=>showStatus(storageLabel,storageLabel==='保存策略由本机共享'?'Save policy shared on this device':storageLabel==='设置保存在本机'?'Saved on this device':'Saved in this browser');
   let draft=null,focusBefore=null,baseline=null,saving=false,opening=false;
   const message=text=>{error.textContent=text;};
+  const cover=welcomeCover(changed,message);
   const defaults={...preferenceDefaults,autoSave:{enabled:true,minutes:5}};
   const importTools=$('settings-import-tools'),optIn=importTools.querySelector('input');
   let legacyTools=null,lastTab='interface';
@@ -94,7 +96,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     updateReadouts();
     if(form.matches(':invalid')){showStatus('设置值超出范围或未填写','Check missing or invalid values');return;}
     try{
-      if(JSON.stringify(collect())===JSON.stringify(baseline))storageNotice();
+      if(!cover.dirty()&&JSON.stringify(collect())===JSON.stringify(baseline))storageNotice();
       else showStatus('有未保存的更改','Unsaved changes');
       message('');
     }catch(issue){showStatus('请调整冲突的设置','Resolve invalid settings');message(issue.message);}
@@ -111,6 +113,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     usageRequest=null;$('settings-history-usage').textContent='';
     let issue='';
     try{
+      await cover.open();
       if(refresh){
         const latest=await refresh();
         if(latest&&JSON.stringify(latest)!==JSON.stringify(snapshot()))apply(latest);
@@ -125,7 +128,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   }
   const close=()=>{if(!saving)dialog.close();};
   $('open-settings').onclick=open;$('close-settings').onclick=close;$('cancel-settings').onclick=close;
-  dialog.addEventListener('close',()=>{message('');if(focusBefore?.isConnected)focusBefore.focus({preventScroll:true});});
+  dialog.addEventListener('close',()=>{cover.cancel();message('');if(focusBefore?.isConnected)focusBefore.focus({preventScroll:true});});
   dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();else message('');});
   document.addEventListener('keydown',event=>{
     if(!dialog.open&&!compositionKey(event)&&(event.metaKey||event.ctrlKey)&&event.key===','){
@@ -143,12 +146,18 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     const commit=$('save-settings'),cancel=$('cancel-settings'),closeButton=$('close-settings'),reset=$('reset-settings');
     const draftControls=dialog.querySelector('.settings-body');
     saving=commit.disabled=cancel.disabled=closeButton.disabled=reset.disabled=draftControls.inert=true;
-    try{const bundle=await save(collect());apply(bundle,optIn.checked?legacyTools:null);dialog.close();}
+    try{
+      cover.check();
+      const bundle=await save(collect());
+      apply(bundle,optIn.checked?legacyTools:null);
+      await cover.save();
+      dialog.close();
+    }
     catch(error){message(error.message);}
     finally{saving=commit.disabled=cancel.disabled=closeButton.disabled=reset.disabled=draftControls.inert=false;}
   };
   $('reset-settings').onclick=()=>{
-    populate({version:2,preferences:defaults});optIn.checked=false;
+    populate({version:2,preferences:defaults});cover.reset();optIn.checked=false;
     showStatus('默认值已载入，保存后生效','Save to apply defaults');message('');
   };
   $('export-settings').onclick=()=>{
@@ -180,6 +189,7 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
     autoDetail:'4K 高清 预览',detailDelay:'停笔 延迟 4K',laptopViews:'数字键 视角 笔记本',invertZoom:'鼠标 滚轮'};
   const entries=[...controls.map(el=>({el,title:el.getAttribute('aria-label')||el.labels[0].textContent.trim(),
     aliases:synonyms[el.dataset.setting]||''})),...custom.keys.rows,...shortcuts.filter(el=>!custom.keys.rows.some(row=>row.title===el.textContent)).map(el=>({el,title:el.textContent,aliases:el.nextElementSibling.textContent}))];
+  entries.push({el:$('cover-choose'),title:'启动图',aliases:'开始界面 封面 海报 图片 splash cover'});
   entries.push({el:$('settings-updates').querySelector('h2'),title:'软件更新',aliases:'版本 锁定 回滚 渠道 升级 update'});
   for(const entry of entries){
     const f=fields.find(x=>x.id===entry.el.dataset.setting);
