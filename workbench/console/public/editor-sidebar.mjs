@@ -1,5 +1,13 @@
 const element=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 
+export function createSidebarHandle(panel,label,title='侧栏  N'){
+  const handle=element('button','‹');
+  handle.className='model-sidebar-handle';handle.type='button';handle.title=title;
+  handle.setAttribute('aria-keyshortcuts','N');
+  handle.setAttribute('aria-controls',panel.id);handle.setAttribute('aria-label','展开'+label);
+  return handle;
+}
+
 // The 3D and UV editors share the handle, tabs and draggable edge.
 // Each area owns its own width, selected page and compact state.
 export function createEditorSidebar({stage,id,label,tabLabel,entries,settings,toggle,refresh,onChange}){
@@ -8,11 +16,9 @@ export function createEditorSidebar({stage,id,label,tabLabel,entries,settings,to
   settings.width=Number.isFinite(settings.width)?Math.max(90,settings.width):280;
   settings.compact=settings.compact===true;
   stage.style.setProperty('--model-sidebar-preferred',settings.width+'px');
-  const panel=element('aside'),handle=element('button','‹'),tabs=element('div'),pages=new Map();
+  const panel=element('aside'),tabs=element('div'),pages=new Map();
   panel.className='model-sidebar';panel.id=id;panel.setAttribute('aria-label',label);
-  handle.className='model-sidebar-handle';handle.type='button';handle.title='侧栏  N';
-  handle.setAttribute('aria-keyshortcuts','N');
-  handle.setAttribute('aria-controls',panel.id);handle.setAttribute('aria-label','展开'+label);
+  const handle=createSidebarHandle(panel,label);
   handle.onclick=toggle;tabs.className='model-sidebar-tabs';tabs.setAttribute('role','tablist');
   tabs.setAttribute('aria-label',tabLabel);tabs.setAttribute('aria-orientation','vertical');
   panel.append(tabs);

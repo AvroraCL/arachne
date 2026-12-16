@@ -363,7 +363,7 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await checkVehiclePreview(page);
       // The center manages installation and grants. Commands live in the viewport.
       const viewport=page.locator('.editor-area[data-editor=viewport]:visible').first();
-      const handle=viewport.locator('.model-sidebar-handle:visible,.vp-npanel-pull:visible').first();
+      const handle=viewport.locator('.model-sidebar-handle:visible');
       const pluginTab=id=>viewport.locator('[data-plugin-tab="aep.'+id+'"]:visible').first();
       if(!await pluginTab('studio').isVisible()&&await handle.isVisible())await handle.click();
       await pluginTab('studio').click();

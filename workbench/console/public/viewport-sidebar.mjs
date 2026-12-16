@@ -8,6 +8,7 @@ import {renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {mountViewportPlugins} from './plugin-viewport.mjs';
+import {createSidebarHandle} from './editor-sidebar.mjs';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
@@ -15,7 +16,6 @@ const LOCK_OPEN_SVG='<svg class="vp-npanel-lock-icon" viewBox="0 0 16 16" fill="
 const LOCK_CLOSED_SVG='<svg class="vp-npanel-lock-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7.5" width="9" height="6.5" rx="1.4" fill="currentColor" fill-opacity=".18"/><path d="M5.5 7.5V5.4a2.5 2.5 0 0 1 5 0v2.1"/></svg>';
 const CHEVRON_DOWN_SVG='<svg class="vp-npanel-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25 6 7.75l3.5-3.5"/></svg>';
 const GRIP_DOTS_SVG='<svg class="vp-npanel-grip" viewBox="0 0 16 10" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2.5" r=".9"/><circle cx="6" cy="2.5" r=".9"/><circle cx="10" cy="2.5" r=".9"/><circle cx="14" cy="2.5" r=".9"/><circle cx="2" cy="7.5" r=".9"/><circle cx="6" cy="7.5" r=".9"/><circle cx="10" cy="7.5" r=".9"/><circle cx="14" cy="7.5" r=".9"/></svg>';
-const PULL_CHEVRON_SVG='<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.75 2.5 4.25 6l3.5 3.5"/></svg>';
 
 const ROTATION_ORDERS=[
   ['XYZ','XYZ 欧拉'],
@@ -219,13 +219,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
   root.setAttribute('role','complementary');
   root.setAttribute('aria-label','3D 视口侧边栏');
 
-  const pullBtn=el('button','vp-npanel-pull');
-  pullBtn.type='button';
-  pullBtn.innerHTML=PULL_CHEVRON_SVG;
-  pullBtn.title='拖出或点击展开侧边栏  N';
-  pullBtn.setAttribute('aria-controls',root.id);
-  pullBtn.setAttribute('aria-label','展开侧边栏');
-  pullBtn.setAttribute('aria-keyshortcuts','N');
+  const pullBtn=createSidebarHandle(root,'侧边栏','拖出或点击展开侧边栏  N');
 
   const resizeHandle=el('div','vp-npanel-resize');
   resizeHandle.setAttribute('role','separator');

@@ -695,16 +695,8 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 /* Blender-style 3D Viewport N-Panel (Sidebar) */
 .editor-viewport-stage[data-sidebar-open]>.vp-axis{right:calc(var(--npanel-w,254px) + 54px)}
 .editor-viewport-stage[data-sidebar-open]>.viewport-nav{right:calc(var(--npanel-w,254px) + 51px)}
-.vp-npanel-pull{
-  position:absolute;top:6px;right:0;z-index:7;
-  display:grid;place-items:center;width:15px;height:28px;padding:0;
-  border:1px solid transparent;border-right:0;border-radius:4px 0 0 4px;
-  background:rgba(36,36,36,.82);color:#9f9f9f;backdrop-filter:blur(6px);cursor:ew-resize;touch-action:none;
-}
-.vp-npanel-pull:hover{background:rgba(62,62,62,.92);color:#fff}
-.vp-npanel-pull svg{width:11px;height:11px;pointer-events:none}
-.vp-npanel-pull[hidden]{display:none}
-.editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>.vp-npanel-pull,
+.editor-viewport-stage>.model-sidebar-handle{touch-action:none}
+.editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>.model-sidebar-handle,
 .editor-viewport-stage:has(>.editor-viewport:not([data-state=ready]))>.vp-npanel{display:none}
 
 .vp-npanel{

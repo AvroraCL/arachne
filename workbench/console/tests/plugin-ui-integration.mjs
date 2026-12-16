@@ -374,7 +374,17 @@ try{
   assert.equal((await splitDownload).suggestedFilename(),'projects.json');
   await screenshot('sidebar-scene');
   await second.locator('.editor-viewport canvas').first().press('n');
-  const sceneHandle=second.locator('.vp-npanel-pull');
+  const sceneHandle=second.locator('.model-sidebar-handle');
+  await sceneHandle.waitFor();
+  assert.equal(await sceneHandle.textContent(),'‹');
+  assert.deepEqual(await sceneHandle.evaluate(b=>[b.offsetWidth,b.offsetHeight]),[12,22]);
+  const grip=await sceneHandle.boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x-220,grip.y+grip.height/2,{steps:8});
+  await page.mouse.up();
+  await scene.waitFor();
+  await second.locator('.editor-viewport canvas').first().press('n');
   await sceneHandle.waitFor();
   await sceneHandle.evaluate(button=>button.click());
   assert.ok(await scene.isVisible(),'a follow event can expand the scene sidebar through the native handle');
@@ -433,7 +443,7 @@ try{
   await page.locator('[data-plugin-tab="demo.notes"]:disabled').waitFor({state:'detached'});
   assert.equal(downloads.filter(file=>file==='notes.txt').length,1,'simultaneous activations in two viewports run only once');
   await checkParameterTypes(page,{manage,install,action,close,tab});
-  assert.doesNotMatch(await page.locator('[data-plugin-tab],[data-plugin-command],.model-sidebar-handle,.vp-npanel-pull,.vp-npanel-resize').evaluateAll(elements=>
+  assert.doesNotMatch(await page.locator('[data-plugin-tab],[data-plugin-command],.model-sidebar-handle,.vp-npanel-resize').evaluateAll(elements=>
     elements.map(el=>el.title+el.textContent).join('')),/[·•]/);
   await manage();
   const pending={...limited,id:'demo.pending',point:'workspace.command',name:'等待任务'};

@@ -146,7 +146,7 @@ export function createCliFollow({button,notice,read,blocked,refresh,areas,undo,r
       for(const entry of entries){
         const panel=entry.closest('.model-sidebar,.vp-npanel');
         if(!panel?.id)continue;
-        const handle=document.querySelector('[aria-controls="'+CSS.escape(panel.id)+'"]:is(.model-sidebar-handle,.vp-npanel-pull)');
+        const handle=document.querySelector('.model-sidebar-handle[aria-controls="'+CSS.escape(panel.id)+'"]');
         if(handle&&visible(handle)){handle.click();break;}
       }
     }
