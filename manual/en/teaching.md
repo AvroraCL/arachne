@@ -54,6 +54,17 @@ Choose one observable result per shot and the shortest sequence that shows it. U
 |Hold and capture|Give each `checkpoint` a unique name. Reserve `pause` with ms for pacing. Use state waits for loading. `writes` checks a revision delta of 0 or 1 after execution.|
 |Reproduce gestures|Reuse recorded `stroke` and `drag` data. Match the initial model, layers, texture set and channel. Keep `bind` for new material layers. Never invent pressure, transforms or projection data.|
 
+## Batch viewport controls
+
+Use Object mode in the connected Modeling workspace. Run `arachne viewport status --project ID` to get the area, revision and model fingerprint. Specify `--area` when several viewports are visible. Supply the same project ID for each command.
+
+- `viewport list` returns node IDs, display and source names, collections, materials and visibility. Use `--name` for exact matches. Combine `--match`, `--material`, `--collection`, `--visible` and `--selected` as needed. Pass `nextOffset` to `--offset` for the next page.
+- `viewport select --ids 0,4,8` replaces the selection. Other actions include `add`, `remove`, `toggle`, `all`, `invert` and `clear`. Check targets with `--dry-run` and guard changes with `--if-revision` and `--if-model`. Invalid IDs, ambiguous names and attempts to select locked objects reject the entire batch.
+- `viewport isolate` frames the selection in local view. Use `exit-local` to restore the camera and retain earlier hides. Use `frame` to focus, `hide` or `hide-unselected` to hide, `show --ids 4` to exit local view and reveal a node, and `show-all` to reset temporary visibility.
+- `viewport select --from selection.json` accepts an array of node IDs or names, or a successful selection receipt from the same project and model. It reads the receipt's `selection`. Mesh indices can differ from node IDs.
+
+Scripts can use `{"op":"objects","value":{"action":"isolate","ids":[0,4]}}`. In a single viewport, assert `viewport.local`, `viewport.counts.visible` or `viewport.selection.length`. These commands leave project history unchanged.
+
 ## Collect gestures and export video
 
 With the operator's consent, run `arachne ui record --project PROJECT_ID --json` in the dedicated session. The status bar indicates recording. Once changes are saved, run `arachne ui stop --project PROJECT_ID --output take.json --json`. Review `warnings` before replaying from the same initial state. Esc discards the capture. The script contains actions only.

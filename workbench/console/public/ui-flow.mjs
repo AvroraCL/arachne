@@ -1,10 +1,12 @@
 import {planUIGesture} from './uv-selection-geometry.mjs';
+import {validateViewport,viewportReadOnly} from './viewport-commands.mjs';
 // v1 has no DOM, CSS, script evaluation, timers for synchronization or project
 // mutators. Hosts supply the control catalogue, state reader and presentation.
-const operations=new Set(['click','set','reveal','view','assert','wait','checkpoint','pause','stroke','drag']);
+const operations=new Set(['click','set','reveal','view','objects','assert','wait','checkpoint','pause','stroke','drag']);
 const scalar=v=>typeof v==='boolean'||typeof v==='string'&&v.length<=4096||Number.isFinite(v);
 const bounded=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const fields={
+  objects:['value'],
   stroke:['target','value','writes'],drag:['target','value','writes'],
   click:['target','writes','bind'],set:['target','value','writes'],reveal:['target'],
   view:['value'],assert:['target','path','equals'],wait:['target','path','equals'],
@@ -40,6 +42,10 @@ export function validateFlow(script){
     }
     if(s.op==='set'&&!scalar(s.value))fail('value');
     if(s.op==='view'&&!camera(s.value))fail('view');
+    if(s.op==='objects'){
+      try{validateViewport(s.value);}catch(error){fail(error.message);}
+      if(viewportReadOnly(s.value))fail('请用 assert 查询视口状态');
+    }
     if(s.op==='pause'&&!bounded(s.ms,0,60000))fail('ms');
     if(s.op==='checkpoint'){
       if(typeof s.name!=='string'||!/^[\p{L}\p{N}_-]{1,64}$/u.test(s.name)||names.has(s.name))fail('检查点名称或重名');
@@ -105,7 +111,7 @@ export async function playFlow(script,host,{signal,start=0,show,progress=()=>{}}
       const ids=step.bind&&host.layerIds();
       await show?.before(step,control,guard);
       guard.throwIfAborted();check();
-      if((gesture||['click','set','view'].includes(step.op))&&host.snapshot().revision!==before.revision)
+      if((gesture||['click','set','view','objects'].includes(step.op))&&host.snapshot().revision!==before.revision)
         throw Error('定位期间工程已变化，请核对后继续');
       switch(step.op){
         case 'assert':

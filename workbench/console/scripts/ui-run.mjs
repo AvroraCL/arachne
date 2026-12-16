@@ -155,6 +155,7 @@ try{
   if(!report.passed)throw Error('第 '+report.step+' 步 '+report.error);
   if((await doc()).revision!==report.final.revision)throw Error('工程回读失败');
   if(options.verify)await verify();
+  if(options.verify)await (await import('../tests/viewport-cli-integration.mjs')).verifyViewport({page,invoke,doc,folder:run.path});
   if(options.gestures)report.gestures=await (await import('../tests/ui-gesture-integration.mjs')).verifyGestures({page,invoke,doc,out});
   if(!(await invoke('disconnect')).disconnected)throw Error('未断开协作');
   await page.locator('.agent-status').waitFor({state:'detached'});

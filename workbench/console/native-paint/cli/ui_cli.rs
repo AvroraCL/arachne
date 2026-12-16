@@ -9,6 +9,8 @@ mod teaching;
 
 #[derive(clap::Subcommand)]
 pub enum Ui {
+    /// 三维视口批量选择、显隐、独显和聚焦，同 arachne viewport
+    Viewport(super::viewport_cli::Viewport),
     /// 离线读取 AI 教学手册和示例脚本，无需打开工程
     Guide {
         #[arg(long, default_value = "zh", value_parser = ["zh", "en"])]
@@ -60,6 +62,7 @@ pub fn run(
     let (workbench, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let mut save = None;
     let message = match args {
+        Ui::Viewport(view) => view.request(&id)?,
         Ui::Guide { .. } => unreachable!(),
         Ui::Connect => {
             registered_scene::desktop_revision(&workbench, &id)?;

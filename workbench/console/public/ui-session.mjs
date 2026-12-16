@@ -3,6 +3,7 @@ import {setGesturePlayback} from './ui-gesture.mjs';
 import {playFlow,validateFlow} from './ui-flow.mjs';
 import {recordFlow} from './ui-controls.mjs';
 import {claimUIFlow,createUIFlowHost} from './ui-runner.mjs';
+import {viewportReadOnly} from './viewport-commands.mjs';
 
 // No local recorder UI. The dedicated agent tab owns a single control session.
 export function connectFlow(context,ticket){
@@ -44,6 +45,7 @@ export function connectFlow(context,ticket){
     if(controller)throw Error('正在回放');
     const state=host.snapshot();
     if(req.action==='query')return {passed:true,...state,controls:host.query(req.prefix)};
+    if(req.action==='viewport'&&viewportReadOnly(req.value))return host.viewport(req.value);
     if(studio.agentAccess==='read')throw Error('工作台仅允许智能体查询');
     if(req.action==='stop'){
       if(!record)throw Error('没有录制中的操作');
@@ -54,6 +56,16 @@ export function connectFlow(context,ticket){
     if(req.action==='record'){
       record=recordFlow(host);recovery=null;
       sync();return {passed:true,...state};
+    }
+    if(req.action==='viewport'){
+      if(context.editing()||context.busy())throw Error('请先完成当前编辑');
+      if(document.hidden||document.querySelector('dialog[open]'))throw Error('请将已连接工作台切至前台并关闭对话框');
+      const release=claimUIFlow('cli-viewport');
+      try{
+        const result=host.viewport(req.value);
+        recovery=null;
+        return result;
+      }finally{release();}
     }
     if(!['run','resume'].includes(req.action))throw Error('未知请求');
     let start=0;

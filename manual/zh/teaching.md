@@ -54,6 +54,17 @@ arachne ui run --project PROJECT_ID --from demo.json --if-revision REVISION --te
 |停留与取证|`checkpoint` 使用唯一的 name。`pause` 用 ms 控制镜头停留，不用它等待加载。`writes` 为 0 或 1，事后核对工程修订增量。|
 |笔触与拖拽|`stroke` 和 `drag` 复用真实轨迹。保持相同模型、图层、纹理集、通道与初始状态，保留新建材质层的 `bind`。不要杜撰压感、矩阵或投影数据。|
 
+## 批量控制三维视口
+
+在已连接的工作台切到建模工作区的物体模式。先运行 `arachne viewport status --project ID` 查看视口、模型指纹和修订号。多个视口同时可见时，用 `--area` 指定目标。以下命令沿用同一个工程 ID。
+
+- `viewport list` 返回节点 ID、显示名、源名、合集、材质和可见状态。按 `--name` 精确查找，或用 `--match`、`--material`、`--collection`、`--visible`、`--selected` 组合筛选。按回执的 `nextOffset` 用 `--offset` 翻页。
+- `viewport select --ids 0,4,8` 替换选择。也可用 `add`、`remove`、`toggle`、`all`、`invert`、`clear`。编号来自当前模型。先用 `--dry-run` 核对目标，再用 `--if-revision` 和 `--if-model` 防止误选。重名、无效编号或选中不可选物体时整批拒绝。
+- `viewport isolate` 独显并聚焦所选，`exit-local` 恢复原视角并保留之前的隐藏状态。可用 `frame` 单独聚焦。`hide`、`hide-unselected`、`show --ids 4` 和 `show-all` 控制临时显隐。显示指定物体会退出局部视图，显示全部会重置临时显隐。
+- `viewport select --from selection.json` 接受 ID 或名称数组，也可复用同一工程、同一模型的成功选择回执。读取的是回执中的 `selection`。请勿把网格编号当作物体节点 ID。
+
+脚本可用 `{"op":"objects","value":{"action":"isolate","ids":[0,4]}}`。单视口可断言 `viewport.local`、`viewport.counts.visible` 和 `viewport.selection.length`。所有操作只作用于当前工作台视图，不写入工程历史。
+
 ## 采集轨迹和制作视频
 
 需要复用人工操作时，先获得操作者同意。在专用协作页运行 `arachne ui record --project PROJECT_ID --json`，底栏会提示正在记录。完成操作并等保存结束后执行 `arachne ui stop --project PROJECT_ID --output take.json --json`。检查 `warnings`，再从相同初始状态回放。按 Esc 可放弃采集。操作记录不含屏幕视频。

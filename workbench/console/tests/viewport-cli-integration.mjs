@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+export async function verifyViewport({page,invoke,doc,folder}){
+  await page.locator('[data-area-mode=modeling]').click();
+  const editor=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const canvas=editor.locator('.editor-viewport[data-state=ready]');
+  await canvas.waitFor({timeout:30000});
+  const vp=async(...args)=>{
+    const r=await invoke('viewport',...args);
+    assert.equal(r.passed,true,r.error);
+    return r;
+  };
+  const before=await doc(),list=await vp('list','--limit','3');
+  const [a,b,c]=list.objects;
+  assert.ok(a&&b&&c&&list.model);
+  assert.equal(list.revision,before.revision);
+  const ids=[a.id,b.id],arg=ids.join(',');
+  const file=path.join(folder,'视口 清单.json');
+  await fs.writeFile(file,JSON.stringify([...ids,a.id]));
+  const check=await vp('isolate','--from',file,'--dry-run');
+  assert.deepEqual(check.targets,ids);
+  assert.equal(check.local,false);
+  const selected=await vp('select','--from',file,'--if-revision',String(list.revision),'--if-model',list.model);
+  assert.deepEqual(selected.selection,ids);
+  await fs.writeFile(file,JSON.stringify(selected));
+  for(const args of [['select','--ids',arg+',2147483647'],['isolate','--if-revision','999999'],
+    ['clear','--if-model','outdated'],['hide','--area','missing'],['show'],['hide','--match','no-match-999999']]){
+    assert.equal((await invoke('viewport',...args)).passed,false,args.join(' '));
+  }
+  assert.deepEqual((await vp('status')).views[0].selection,ids);
+  assert.deepEqual((await vp('remove','--ids',String(a.id))).selection,[b.id]);
+  assert.deepEqual((await vp('add','--name',a.name)).selection,[b.id,a.id]);
+  assert.deepEqual((await vp('toggle','--ids',arg)).selection,[]);
+  const hidden=await vp('hide','--ids',String(c.id));
+  assert.equal(hidden.counts.visible,list.counts.visible-1);
+  assert.equal((await invoke('viewport','select','--ids',a.id+','+c.id)).passed,false);
+  const isolated=await vp('isolate','--from',file);
+  assert.equal(isolated.local,true);
+  assert.equal(isolated.counts.visible,2);
+  assert.deepEqual(JSON.parse(await canvas.getAttribute('data-object-selection')),ids);
+  const next=await vp('isolate','--ids',String(b.id));
+  assert.equal(next.counts.visible,1);
+  assert.equal((await vp('exit-local')).counts.visible,hidden.counts.visible);
+  assert.equal((await vp('exit-local')).local,false);
+  assert.equal((await vp('show','--ids',String(c.id))).counts.visible,list.counts.visible);
+  assert.equal((await vp('hide-unselected','--ids',arg)).counts.visible,2);
+  assert.equal((await vp('show-all')).counts.visible,list.counts.visible);
+  assert.equal((await vp('all')).selection.length,list.counts.visible);
+  assert.equal((await vp('invert')).selection.length,0);
+  await vp('frame','--ids',arg);
+  await fs.writeFile(file,JSON.stringify({version:1,steps:[
+    {op:'objects',value:{action:'isolate',ids}},
+    {op:'assert',path:'viewport.local',equals:true},
+    {op:'assert',path:'viewport.counts.visible',equals:2},
+    {op:'objects',value:{action:'exit-local'}},
+    {op:'objects',value:{action:'clear'}}
+  ]}));
+  const flow=await invoke('run','--from',file);
+  assert.ok(flow.passed,flow.error);
+  assert.equal((await doc()).revision,before.revision);
+  assert.deepEqual((await vp('status')).views[0].selection,[]);
+  await editor.locator('.area-menu>summary').click();
+  await editor.getByRole('button',{name:'左右分割'}).click();
+  const second=page.locator('.editor-area[data-editor=viewport]:visible').nth(1);
+  await second.locator('.editor-viewport[data-state=ready]').waitFor({timeout:30000});
+  const views=(await vp('status')).views;
+  assert.equal(views.length,2);
+  assert.match((await invoke('viewport','isolate','--ids',arg)).error,/--area/);
+  const area=views[1].area;
+  assert.equal((await vp('isolate','--ids',arg,'--area',area)).counts.visible,2);
+  const split=(await vp('status')).views;
+  assert.deepEqual(split.map(v=>v.local),[false,true]);
+  assert.equal(split[0].counts.visible,list.counts.visible);
+  await vp('exit-local','--area',area);
+  await vp('clear','--area',area);
+  await second.locator('.area-menu>summary').click();
+  await second.getByRole('button',{name:'关闭区域'}).click();
+  assert.equal((await vp('status')).views.length,1);
+  assert.equal((await doc()).revision,before.revision);
+  console.log('视口批量选择、预检、独显、显隐恢复、多视口、脚本回读与工程修订保护通过');
+}

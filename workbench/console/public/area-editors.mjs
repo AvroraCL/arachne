@@ -1088,12 +1088,24 @@ export function registerAreaEditors(registry,bridge){
       if(mode!=='object'&&mode!=='edit')setMode('object');
       return modeler.frameObjects(ids);
     }
+    // sceneItems is replaced on model attach. Reuse both directions for bulk selection.
+    let indexedItems,labelsById,idsByLabel;
+    function indexScene(items){
+      if(items===indexedItems&&labelsById)return;
+      indexedItems=items;
+      labelsById=new Map();idsByLabel=new Map();
+      for(const {id,label} of items??[]){
+        labelsById.set(id,label);
+        if(!idsByLabel.has(label))idsByLabel.set(label,id);
+      }
+    }
     function publishScene(){
       if(!lastScene||disposed)return;
       const {sceneItems,activeId,selectedIds}=lastScene;
+      indexScene(sceneItems);
       project.publishScene({...lastScene,owner:ctx.areaId,
-        activeLabel:sceneItems.find(item=>item.id===activeId)?.label||null,
-        selectedLabels:selectedIds.map(id=>sceneItems.find(item=>item.id===id)?.label).filter(Boolean),
+        activeLabel:labelsById.get(activeId)||null,
+        selectedLabels:selectedIds.map(id=>labelsById.get(id)).filter(Boolean),
         select:(id,extend)=>{if(id!=null)project.selectSceneElement?.(null,'scene');setMode('object');modeler.selectObject(id,extend);},
         readComponents:modeler.readComponents,
         selectComponents:selection=>{
@@ -1872,8 +1884,10 @@ export function registerAreaEditors(registry,bridge){
       if(event.kind==='project'){viewportMenu.close();moveMenu?.close();weld.sync();syncProjectCamera();syncCameraFrame();sidebar?.sync();}
       if(event.kind==='selection'){layerGeneration++;setPicking(false);}
       if(event.kind==='scene'&&project.scene?.owner&&project.scene.owner!==ctx.areaId&&['object','edit'].includes(mode)){
-        const ids=(project.scene.selectedLabels||[]).map(label=>modelState?.sceneItems.find(item=>item.label===label)?.id).filter(id=>id!==undefined);
-        const activeId=modelState?.sceneItems.find(item=>item.label===project.scene.activeLabel)?.id;
+        indexScene(modelState?.sceneItems);
+        const sameModel=modelState?.binding&&modelState.binding===project.scene.binding&&modelState.projectId===project.scene.projectId;
+        const ids=sameModel?project.scene.selectedIds:(project.scene.selectedLabels||[]).map(label=>idsByLabel.get(label)).filter(id=>id!==undefined);
+        const activeId=sameModel?project.scene.activeId:idsByLabel.get(project.scene.activeLabel);
         if(JSON.stringify(modelState?.selectedIds||[])!==JSON.stringify(ids)||modelState?.activeId!==activeId)modeler.setObjectSelection(ids,activeId);
       }
       void sync(event.kind==='resource').catch(ctx.error);
@@ -1881,6 +1895,23 @@ export function registerAreaEditors(registry,bridge){
     setMode(mode);viewportControllers.set(ctx.areaId,publishScene);
     viewport.setActive(true);void sync().catch(ctx.error);
     return {kind:'viewport',viewport,flowSurface:view,
+      viewportInfo(){
+        const state=modeler.viewportInfo();
+        const ready=!!state&&view.dataset.state==='ready'&&projectId===project.document?.id&&modelState?.projectId===projectId;
+        return {area:ctx.areaId,visible:shown&&!disposed&&!!view.getClientRects().length,ready,mode,...(ready?state:{})};
+      },
+      viewportRows:()=>modeler.viewportRows(project.document?.paint.objectNames??{}),
+      checkViewport(action){
+        if(!canDragView()||bridge.busy()||navigating||marquee.isArmed()||placement||picking)
+          throw Error('视口正在操作，请完成当前编辑后重试');
+        if((cameraLocked||cameraFrame)&&['isolate','exit-local','show','show-all','frame'].includes(action))
+          throw Error('请先退出相机视图并解除相机锁定');
+      },
+      applyViewport(action,ids){
+        if(!['frame','exit-local','hide','show','show-all'].includes(action))project.selectSceneElement?.(null,'scene');
+        modeler.applyViewport(action,ids);
+        if(project.scene?.owner!==ctx.areaId)publishScene();
+      },
       flowView(value){
         if(cameraLocked)throw Error('请先解除相机锁定');
         if(typeof value==='string'&&value!=='oblique')return navigate(value==='selection'?'focus':value);

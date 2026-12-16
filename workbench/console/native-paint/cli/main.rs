@@ -22,6 +22,7 @@ mod studio;
 mod delivery_cli;
 mod scene;
 mod ui_cli;
+mod viewport_cli;
 #[allow(dead_code)]
 #[path = "../service_lock.rs"]
 mod service_lock;
@@ -75,6 +76,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   image export --project ID --output canvas.png
   export glb --project ID --size 2048 --output model.glb  贴图上限 512、1024、2048、4096、8192
   ui guide --json  读取 AI 教学模式说明和示例。ui connect --project ID --json 获取一次性协作链接
+  viewport status | list | select | isolate | exit-local  查询或控制已连接的三维视口，详见 viewport -h
   plugin list | inspect ID | install SOURCE | enable ID | disable ID | update ID | rollback ID | remove ID
   plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N]
   composition --project ID [--shots shots.json --if-revision N] --json  读取视频序列或替换三维镜头
@@ -142,6 +144,8 @@ enum Command {
     /// AI 工作台协作、教学演示及自动化测试
     #[command(subcommand)]
     Ui(ui_cli::Ui),
+    /// 操作已连接工作台的三维视口，批量选择、显隐、独显和聚焦
+    Viewport(viewport_cli::Viewport),
     /// 按交付分辨率验收越界、受保护通道、色块数和文字位置
     Check(check::Check),
     /// 测量可印面、列出 UV 岛与可复用的区域坐标
@@ -507,6 +511,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
                 .map_err(scene_error)
         }
         Command::Ui(c) => return ui_cli::run(project, configured, c).map_err(scene_error),
+        Command::Viewport(c) => return ui_cli::run(project, configured, ui_cli::Ui::Viewport(c)).map_err(scene_error),
         Command::Composition(c) => return composition_cli::run(project, configured, c).map_err(scene_error),
         Command::Animation(c) => return animation_cli::run(project, configured, c).map_err(scene_error),
         Command::Image(c) => return delivery_cli::image(project, configured, c).map_err(scene_error),
@@ -1008,7 +1013,7 @@ fn main() -> ExitCode {
     }
     let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }) | Command::Limits(_));
     let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_) | Command::Aep(_));
-    let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_));
+    let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_) | Command::Viewport(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     // Executable recipes and plugin protocol replies have fixed JSON shapes.
     // Ordinary commands never open the plugin catalog or start its runtime.

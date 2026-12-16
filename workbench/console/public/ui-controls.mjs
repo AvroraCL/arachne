@@ -1,4 +1,5 @@
 import {listenGestures,gestureFor} from './ui-gesture.mjs';
+import {runViewport} from './viewport-commands.mjs';
 import {planUIGesture} from './uv-selection-geometry.mjs';
 import {readPath,until,delay} from './ui-flow.mjs';
 
@@ -205,6 +206,7 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     issue();await dispatch(c.e,'set',signal,end);
   }
   return {snapshot,locate,idle,view,verify,layerIds,
+    viewport:value=>runViewport(areas,read(),value),
     resetBindings(){bindings.clear();},
     bind(key,previous){
       const added=[...layerIds()].filter(id=>!previous.has(id));
@@ -224,6 +226,7 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     query(prefix=''){return catalogue().filter(c=>c.id.startsWith(prefix)&&visible(c.face)).map(description);},
     read(target,path){
       if(!target){
+        if(path.startsWith('viewport.'))return readPath(view()?.viewportInfo?.(),path.slice(9));
         if(path.startsWith('paint.'))return readPath(read(),path);
         if(path.startsWith('camera.'))return readPath(view()?.viewport.readCamera(),path.slice(7));
         return readPath(snapshot(),path);
@@ -233,6 +236,10 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     },
     async perform(step,c,signal,issue,show){
       if(document.querySelector('dialog[open]'))throw Error('请先处理对话框');
+      if(step.op==='objects'){
+        runViewport(areas,read(),step.value,issue);
+        return;
+      }
       if(step.op==='view'){
         if(![...document.querySelectorAll('.editor-area[data-editor="viewport"]')].some(visible)){
           areas.openEditor('viewport');

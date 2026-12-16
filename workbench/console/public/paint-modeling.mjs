@@ -852,6 +852,63 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
 
+  // Query the rendered hierarchy without computing bounding boxes for every node.
+  function viewportRows(names={}){
+    const materials=new Map();
+    for(const mesh of meshes){
+      const owner=ownerOf(mesh);
+      if(!materials.has(owner))materials.set(owner,new Set());
+      for(const m of mesh.userData.original?.userData.viewportOriginalMaterials||[]){
+        const name=m?.userData?.sourceMaterial||m?.name;
+        if(name)materials.get(owner).add(name);
+      }
+    }
+    return sceneItems.map(({id,label,parentId})=>{
+      const node=objects.get(id);
+      return {id,parentId,source:label,name:Object.hasOwn(names,label)?names[label]:label,
+        materials:[...(materials.get(node)??[])],selected:selectedObjects.has(node),selectable:isSelectable(node),
+        hidden:!visibilityState.visible(node),visibility:isExcluded(node)?'excluded':visibilityState.status(node)};
+    });
+  }
+
+  function viewportInfo(){
+    if(!active||!visibilityState)return null;
+    const counts={visible:0,hidden:0,inherited:0,outside:0,excluded:0};
+    for(const node of objects.values())counts[isExcluded(node)?'excluded':visibilityState.status(node)]++;
+    return {model:context.modelSha256,total:objects.size,counts,local:visibilityState.local,
+      selection:[...selectedObjects].map(node=>node.userData.modelingId),activeId:object?.userData.modelingId??null};
+  }
+
+  function applyViewport(action,ids){
+    if(!active||mode!=='object'||gesture||saving||pendingOperation||gizmo.dragging)throw Error('物体模式不可用或操作尚未完成');
+    const nodes=ids.map(id=>objects.get(id));
+    if(nodes.includes(undefined))throw Error('视口物体已变化');
+    switch(action){
+      case 'frame':if(!frameObjects(ids))throw Error('无法聚焦空物体');return;
+      case 'hide':case 'show':setObjectVisibility(ids,action==='show');return;
+      case 'show-all':showAll();return;
+      case 'exit-local':
+        if(visibilityState.local){leaveLocalView();updateSelection();}
+        return;
+      case 'all':case 'clear':selectAll(action==='all');return;
+      case 'invert':invertSelection();return;
+      case 'isolate':
+        // Replace the local roots without overwriting the original camera.
+        if(visibilityState.local)visibilityState.update('leave');
+        else localCamera=context.readCamera();
+        visibilityState.update('isolate',nodes);
+        applyLocalView();
+        break;
+    }
+    selected.clear();
+    const op=({add:'extend',remove:'subtract',toggle:'toggle'})[action]??'assign';
+    assignObjectSelection(op,nodes,action==='remove'?object:nodes.at(-1));
+    error='';selectionVersion++;
+    if(action==='hide-unselected'){hideUnselected();return;}
+    updateSelection();
+    if(action==='isolate')frameSelection();
+  }
+
   function toggleVisibility(id) {
     const node = objects.get(id);
     if (!active || gesture || saving || !node || !visibilityState.update('toggle',[node])) return;
@@ -871,6 +928,7 @@ export function createPaintModeling(report, project = {}) {
     for(const item of selectedObjects)for(let node=item;node;node=node.parent)keep.add(node);
     const others=[...objects.values()].filter(node=>!keep.has(node)&&isVisible(node)&&inLocalView(node));
     if(others.length){visibilityState.update('hide',others);visibilityChanged();}
+    else updateSelection();
     return true;
   }
 
@@ -1904,6 +1962,7 @@ export function createPaintModeling(report, project = {}) {
         context?.request();
       };
     },
+    viewportRows,viewportInfo,applyViewport,
     syncDocument(){if(active&&!gesture&&!saving&&readDraft()){error='已同步工程建模修改';replay();}},
     setObjectSelection(ids,activeId,materialName){
       if(!active||gesture||saving)return;
