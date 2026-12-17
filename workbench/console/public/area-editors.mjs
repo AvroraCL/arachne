@@ -2085,12 +2085,15 @@ export function registerAreaEditors(registry,bridge){
       if(ref.library!=='slots')return getResource(project,{pin:ref})||{...ref,name:ref.name||'资源不可用',missing:true};
       const name=ref.id;
       if(!name)return {missing:true};
-      if(name===doc.source.material)return null;
+      if(name===doc.source.material&&!doc.pendingTextureSet)return null;
       if(Object.hasOwn(doc.paint.textureSets??{},name))
         return {slot:true,name,graph:doc.paint.textureSets[name].materialGraph};
       const identity={name,projectId:doc.id,binding:doc.source.files?.[doc.source.reviewSource]};
-      const source=bridge.inspectSource(identity)||selectedSlot(doc)?.object?.materials.find(slot=>slot.name===name);
-      return source?{slot:true,name,source:{...source,...identity}}:{slot:true,name,missing:true};
+      const source=bridge.inspectSource({...identity,shader:true})||selectedSlot(doc)?.object?.materials.find(slot=>slot.name===name);
+      if(!source||source.painted)return {slot:true,name,missing:true};
+      const patch=doc.paint.sourceMaterials?.[name];
+      const reason=patch?.mark?'此材质有投影标记，请先合并标记':!source.shaderInputs?'此材质缺少可绘制的 UV':'';
+      return {slot:true,name,source:{...source,...identity},reason};
     }
     function mountEnvironment(fields){
       const color=el('input'),strength=el('input'),message=el('output','editor-message');

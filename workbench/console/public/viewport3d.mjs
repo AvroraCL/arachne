@@ -19,7 +19,7 @@ import {createMeshShading} from './mesh-shading.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
 import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
-import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor} from './viewport-materials.mjs';
+import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
@@ -69,7 +69,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   let colorWatcher,displayColorPreference='auto';
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
   let renderer,scene,camera,controls,model,previewModel,manifest,doc,sequence=0,active=false,frame=null,sceneChanged=true;
-  let textureSources=new Map();
+  let textureSources=new Map(),shaderInputs=new Map();
   let meshNamesByNode=[];
   const meshName=id=>meshNamesByNode[id];
   const viewportSize=new THREE.Vector2();
@@ -633,10 +633,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     else applyModelState(model,doc.modeling);
     updateModelBounds();
   }
-  function inspectMaterial(material){
+  function inspectMaterial(material,includePending=false){
     const name=material.userData.sourceMaterial||material.name,base=materialState.get(material);
     if(!manifest||!base)return null;
-    if(name===doc.source.material)return {name,painted:true};
+    if(name===doc.source.material&&!(includePending&&doc.pendingTextureSet))return {name,painted:true};
     if(!material.isMeshStandardMaterial||doc.source.format!=='glb')return null;
     const textureName=texture=>texture&&(texture.name||'内嵌贴图');
     return {name,users:materialUsers.get(name),color:'#'+base.color.getHexString(),metallic:base.metalness,roughness:base.roughness,transmission:base.transmission,
@@ -717,7 +717,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     worldBounds?.dispose();
     worldBounds=boundsRoot=null;
     modelBounds.makeEmpty();
-    materials.clear();materialUsers.clear();sourceChannels.clear();
+    materials.clear();materialUsers.clear();sourceChannels.clear();shaderInputs.clear();
     texture = null;for(const value of Object.values(scalarTextures))value.dispose();scalarTextures={};
   }
   function hasProjectedFill(){
@@ -1061,6 +1061,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       manifest=next;model=gltf.scene;scene.add(model);
       const {nodes=[],meshes=[]}=gltf.parser.json;
       textureSources=vehicleTextureSources(gltf.parser.json);
+      shaderInputs=importedMaterialInputs(gltf.parser.json);
       meshNamesByNode=nodes.map(node=>node.mesh==null?undefined:meshes[node.mesh].name||('网格 '+(node.mesh+1)));
       const contactBounds=touchingPaintBounds(model,next.targetMaterial);
       const transmissionMaterials=new Set((gltf.parser.json.materials||[]).filter(m=>m.extensions?.KHR_materials_transmission).map(m=>m.name));
@@ -1291,8 +1292,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function sourceMaterial(target){
     if(!manifest||target.projectId!==doc.id||target.binding!==manifest.modelSha256)return null;
     for(const material of materials.get(target.name)||[]){
-      const base=inspectMaterial(material);
-      if(base&&!base.painted)return {...base,projectId:doc.id,binding:target.binding};
+      const base=inspectMaterial(material,target.shader===true);
+      if(base&&!base.painted)return {...base,projectId:doc.id,binding:target.binding,
+        ...(target.shader?{shaderInputs:shaderInputs.get(target.name)}:{})};
     }
     return null;
   }

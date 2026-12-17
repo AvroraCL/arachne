@@ -728,6 +728,67 @@ async function verifyTextureCommands(doc,route){
   }
 }
 
+async function verifySourceShader(doc,route){
+  browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1530,height:960}});
+  const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
+  page.setDefaultTimeout(15000);
+  const shader=page.locator('.editor-area[data-editor=shader]'),stage=shader.locator('.shader-stage');
+  const add=shader.getByRole('button',{name:'添加材质节点',exact:true});
+  async function selectSlot(){
+    await page.locator('.editor-viewport[data-state=ready]').first().waitFor();
+    const name=shader.getByRole('textbox',{name:'节点资源名称'});
+    if(await name.inputValue()!=='Latch'){
+      await shader.getByRole('button',{name:'节点编辑材质',exact:true}).click();
+      await page.getByRole('option',{name:/Latch/}).click();
+    }
+    await shader.locator('[data-node=paint]').waitFor();
+    assert.equal(await name.inputValue(),'Latch');
+    assert.ok(await add.isEnabled());
+  }
+  await page.goto(origin+'/paint.html?project='+doc.id);
+  await page.locator('[data-area-mode=modeling]').click();
+  await selectSlot();
+  assert.equal((await json(route)).revision,doc.revision);
+  const inputs=shader.locator('[data-node=pbr] [data-direction=in][data-linked]');
+  assert.deepEqual((await inputs.evaluateAll(nodes=>nodes.map(node=>node.dataset.port))).sort(),['alpha','color','metallic','roughness']);
+  // The very first connection edit must target the original slot and only
+  // disconnect the requested port. Undo restores the load-only graph.
+  const roughness=shader.locator('[data-node=pbr] [data-port=roughness][data-direction=in]');
+  await stage.focus();await page.keyboard.press('Home');
+  await roughness.click({modifiers:['Alt']});
+  await shader.locator('[data-node=pbr] [data-port=roughness]:not([data-linked])').waitFor();
+  const disconnected=await json(route);
+  assert.deepEqual(disconnected.paint.textureSets.Latch.materialGraph.links.filter(l=>l.from.node==='paint').map(l=>l.to.port).sort(),['alpha','color','metallic']);
+  await stage.focus();await page.keyboard.press('Control+z');
+  await shader.locator('[data-node=pbr] [data-port=roughness][data-linked]').waitFor();
+  doc=await json(route);
+  assert.ok(!doc.paint.textureSets?.Latch);
+  await stage.focus();await page.keyboard.press('Shift+A');
+  await page.getByRole('searchbox',{name:'搜索可添加的节点'}).fill('波纹');
+  const saved=page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST');
+  await page.getByRole('menuitem',{name:'波纹纹理',exact:true}).click();
+  const result=await saved;assert.ok(result.ok(),result.ok()?'':await result.text());
+  const wave=shader.locator('.shader-node[data-type=wave]');await wave.waitFor();
+  const updated=await json(route),stack=updated.paint.textureSets.Latch;
+  assert.equal(updated.revision,doc.revision+1);
+  assert.deepEqual(updated.paint.layers,doc.paint.layers);
+  assert.deepEqual(updated.paint.materialGraph,doc.paint.materialGraph);
+  assert.deepEqual(Object.keys(stack.layers[0].maps).sort(),['alpha','color','metallic','roughness']);
+  assert.deepEqual(stack.materialGraph.links.filter(link=>link.from.node==='paint').map(link=>link.to.port).sort(),Object.keys(stack.layers[0].maps).sort());
+  assert.ok(stack.materialGraph.nodes.some(node=>node.type==='wave'));
+  await stage.focus();await page.keyboard.press('Control+z');
+  await wave.waitFor({state:'detached'});
+  assert.ok(!(await json(route)).paint.textureSets?.Latch);
+  assert.ok(await add.isEnabled());
+  await stage.focus();await page.keyboard.press('Control+Shift+z');
+  await wave.waitFor();
+  assert.deepEqual((await json(route)).paint.textureSets.Latch,stack);
+  await page.reload();await selectSlot();await wave.waitFor();
+  assert.equal(await inputs.count(),4);
+  assert.deepEqual(errors,[]);
+  console.log('PASS direct source graph, GLB map links, isolated save, undo/redo and reopen');
+}
 async function verifyBrowser(doc,route){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1530,height:960}});
@@ -1172,7 +1233,7 @@ try{
   }else{
     const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke||hiddenBakeSmoke)});
     const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
-    await (hiddenRenderSmoke?verifyHiddenRender:hiddenBakeSmoke?verifyHiddenBake:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
+    await (process.argv.includes('--source-shader')?verifySourceShader:hiddenRenderSmoke?verifyHiddenRender:hiddenBakeSmoke?verifyHiddenBake:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
   }
 }finally{
   await browser?.close();

@@ -4,6 +4,29 @@ import {liveStride} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {packLiveTextures,packProxyBand,reduceMaterial} from './uv-selection-geometry.mjs';
 
+// Match the GLB channels extracted by glb_texture_maps::convert_maps on the
+// first texture-set write. Read only metadata here, never decode images on pick.
+export function importedMaterialInputs({meshes=[],materials=[]}){
+  const slots=new Map();
+  for(const mesh of meshes)for(const primitive of mesh.primitives){
+    if(primitive.attributes?.TEXCOORD_0==null)continue;
+    const m=materials[primitive.material];
+    if(!m?.name||slots.has(m.name))continue;
+    const channels=[],pbr=m.pbrMetallicRoughness;
+    if(pbr?.baseColorTexture){
+      channels.push('color');
+      if(m.alphaMode&&m.alphaMode!=='OPAQUE')channels.push('alpha');
+    }
+    if(pbr?.metallicRoughnessTexture)channels.push('metallic','roughness');
+    if(m.normalTexture)channels.push('normal');
+    if(m.occlusionTexture)channels.push('ao');
+    const strength=m.extensions?.KHR_materials_emissive_strength?.emissiveStrength??1;
+    if(m.emissiveTexture&&Math.max(...(m.emissiveFactor??[0,0,0]))*strength<=1)channels.push('emission');
+    slots.set(m.name,channels);
+  }
+  return slots;
+}
+
 // Display-only alternate. The imported PBR material remains available unchanged.
 export function createUnlitMaterial(source) {
   const material = new THREE.MeshBasicMaterial({

@@ -81,6 +81,8 @@
 .shader-outputs{padding:3px 0}
 .shader-port-row.out{position:relative;display:flex;justify-content:flex-end;align-items:center;min-height:26px;padding:0 12px;font-size:13px;color:#c6c6c6}
 .shader-params{padding:3px 10px 7px;display:flex;flex-direction:column;gap:2px}
+.shader-source-fields{display:flex;flex-direction:column;gap:2px}
+.shader-source-input{position:relative}
 .shader-outputs+.shader-params{border-top:1px solid #ffffff06}
 .shader-input-row,.shader-parameter-row{position:relative;display:grid;grid-template-columns:70px minmax(0,1fr);align-items:center;gap:7px;min-height:30px;font-size:13px}
 .shader-param-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#cdcdcd;font-size:13px}

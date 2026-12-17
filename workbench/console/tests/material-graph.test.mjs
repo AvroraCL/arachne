@@ -1,10 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {compileMaterialGraph,defaultMaterialGraph,defaultPaintStackGraph,makeNode} from '../public/material-graph.mjs';
+import {compileMaterialGraph,defaultMaterialGraph,defaultPaintStackGraph,importedMaterialGraph,makeNode} from '../public/material-graph.mjs';
+import {importedMaterialInputs} from '../public/viewport-materials.mjs';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {textureColorSpaces} from '../public/image-color-spaces.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+
+test('imported slots keep original factors and connect only maps extracted by the GLB seeder',()=>{
+  const map={index:0},pbrMetallicRoughness={baseColorTexture:map,metallicRoughnessTexture:map};
+  const materials=[{name:'No UV'},{name:'Glass'},{name:'Decal',pbrMetallicRoughness,alphaMode:'MASK',
+    normalTexture:map,occlusionTexture:map,emissiveTexture:map},
+    {name:'HDR',pbrMetallicRoughness,emissiveTexture:map,emissiveFactor:[1,0,0],extensions:{KHR_materials_emissive_strength:{emissiveStrength:2}}}];
+  const slots=importedMaterialInputs({materials,meshes:[{primitives:materials.map((_,material)=>({
+    material,attributes:material?{TEXCOORD_0:0}:{}
+  }))}]});
+  assert.equal(slots.has('No UV'),false);
+  assert.deepEqual(slots.get('Glass'),[]);
+  assert.deepEqual(slots.get('HDR'),['color','metallic','roughness']);
+  assert.deepEqual(slots.get('Decal'),['color','alpha','metallic','roughness','normal','ao','emission']);
+  for(const [name,shaderInputs] of slots){
+    const source={color:'#d3e7f9',metallic:.3,roughness:.15,shaderInputs};
+    const graph=importedMaterialGraph(source,{metallic:0,transmission:.8});
+    assert.deepEqual(graph.nodes.find(n=>n.id==='pbr').params,{color:source.color,metallic:0,roughness:.15});
+    assert.deepEqual(graph.links.filter(l=>l.from.node==='paint').map(l=>l.to.port).sort(),[...shaderInputs].sort(),name);
+    assert.ok(compileMaterialGraph(graph));
+  }
+});
 
 test('the automatic stack graph connects only channels from contributing layers',()=>{
   const paint={base:{color:'#2a4866',metallic:.18,roughness:.64},layers:[]};

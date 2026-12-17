@@ -1,5 +1,5 @@
 import {materialGraphSchema,processMaterialGraph,processPaintMaterials,processProjectLibrary} from './uv-selection-geometry.mjs';
-import {effectiveBaseValues,paintChannels} from './paint-channels.mjs';
+import {effectiveBaseValues,paintChannels,legacyChannels} from './paint-channels.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 
 export const {
@@ -23,6 +23,10 @@ function defaultGraph(preset,values,channels){
   return processMaterialGraph({domain:material,action:'edit',operation:{kind:'defaultGraph',preset,values,channels}});
 }
 export const defaultMaterialGraph=()=>defaultGraph('material');
+export function importedMaterialGraph(source,overrides){
+  const values=Object.fromEntries(legacyChannels.map(key=>[key,overrides?.[key]??source[key]]));
+  return defaultGraph('material',values,source.shaderInputs);
+}
 export function defaultPaintStackGraph(paint){
   const visible=paint.layers.filter(layer=>layer.opacity!==0);
   const inputs=visible.filter(layer=>layer.kind!=='group'&&

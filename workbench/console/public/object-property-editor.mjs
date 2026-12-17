@@ -21,7 +21,10 @@ export function createSourceMaterialFields(sourceControls,project,readTarget,err
   const inputs={},labels={};
   for(const [key,title,channel] of [['color','底色','RGB'],['metallic','金属度','B'],['roughness','粗糙度','G'],['transmission','透射','R']]){
     const input=el('input');input.type=key==='color'?'color':'number';
-    if(key!=='color'){input.min='0';input.max='1';input.step='any';}
+    if(key!=='color'){
+      input.min='0';input.max='1';input.step='any';
+      input.dataset.scrubNumber='';input.dataset.scrubSpeed='.01';
+    }
     input.setAttribute('aria-label','模型材质'+title);
     if(key==='color'){
       input.beginColorPreview=close=>{
@@ -129,7 +132,7 @@ export function createSourceMaterialFields(sourceControls,project,readTarget,err
     catch(failure){materialMessage.textContent=failure.message;error(failure);}
     finally{endScrub();pending=null;sync(true);}
   }
-  return {sync,dispose:endScrub};
+  return {sync,dispose:endScrub,rows:Object.fromEntries(Object.entries(labels).map(([key,label])=>[key,label.item]))};
 }
 
 // Object edits use the same modeler and project revision as the 3D viewport.

@@ -889,6 +889,7 @@ async function verifyObjectMaterialNavigation(id){
     await canvas.press('c');await canvas.press('c');await canvas.press('c');
     await viewport.and(page.locator('[data-inspected-channel=roughness]')).waitFor();
     assert.deepEqual(await pixelAt(page,x,y),[153,153,153]);
+    await roughness.scrollIntoViewIfNeeded();
     const field=await roughness.locator('..').boundingBox();
     const startX=Math.floor(field.x+field.width/2),startY=Math.floor(field.y+field.height/2);
     const scrub=async delta=>{
@@ -915,7 +916,12 @@ async function verifyObjectMaterialNavigation(id){
     await page.keyboard.press('Control+Shift+z');
     await until(async()=>await roughness.inputValue()==='0.2',5000);
     assert.deepEqual(await pixelAt(page,x,y),[51,51,51]);
-    await canvas.press('m');
+    // M opens Move to Collection when a modeling object is selected.
+    const shading=page.getByRole('button',{name:'着色设置',exact:true});
+    await shading.click();
+    await page.getByRole('button',{name:'视口材质通道',exact:true}).click();
+    await page.getByRole('option',{name:'完整材质',exact:true}).click();
+    if(await shading.getAttribute('aria-expanded')==='true')await shading.click();
     await viewport.and(page.locator('[data-inspected-channel]')).waitFor({state:'hidden'});
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();
     await page.locator('#undo').click();
@@ -932,8 +938,8 @@ async function verifyObjectMaterialNavigation(id){
     await sourceRough.waitFor();
     assert.equal(await sourceRough.inputValue(),'0.6');
     const owner=page.locator('.editor-area[data-editor=layers]:visible .layer-stack-owner');
-    assert.equal(await owner.innerText(),'主材质\n'+before.source.material);
-    const addToPrimary=page.getByRole('button',{name:'＋ 主材质绘制层',exact:true});
+    assert.equal(await owner.innerText(),'当前材质\n'+before.source.material);
+    const addToPrimary=page.getByRole('button',{name:'＋ 当前材质绘制层',exact:true});
     assert.ok((await addToPrimary.getAttribute('title')).includes(before.source.material));
     assert.ok((await original.innerText()).includes('表面材料'));
     assert.equal(await properties.locator('.editor-properties').isVisible(),false);
@@ -1001,7 +1007,7 @@ async function verifyObjectMaterialNavigation(id){
     await properties.locator('.editor-properties').waitFor();
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
     await until(async()=>JSON.stringify((await api('/api/projects/'+id)).paint)===JSON.stringify(before.paint));
-    await page.getByRole('button',{name:coat.name,exact:true}).click();
+    await page.getByRole('button',{name:'选择图层内容 · '+coat.name,exact:true}).click();
     await properties.locator('.editor-properties').waitFor();
     assert.equal(await original.isVisible(),false);
     await pickSurface(.55,.48);
@@ -1017,7 +1023,7 @@ async function verifyObjectMaterialNavigation(id){
     assert.deepEqual((await api('/api/projects/'+id)).paint,before.paint);
     const end=await api('/api/projects/'+id);
     const cleared=await api('/api/projects/'+id+'/paint/commands',{revision:end.revision,operations:[{op:'remove',id:coat.id}]});
-    assert.deepEqual(cleared.paint,originalProject.paint);
+    assert.deepEqual(cleared.paint,{workingColorSpace:'srgb',...originalProject.paint});
     console.log('PASS switching workspaces follows the single object into its material and back to the newly picked object');
     console.log('PASS clicking a source in the material workspace edits that material and preserves the paint-layer target on undo');
   }finally{await page.close();}
@@ -1048,6 +1054,8 @@ async function verifyMultiMaterialPick(){
     const inspector=page.locator('.object-property-editor:visible'),slot=inspector.getByRole('button',{name:'物体材质槽'});
     const box=await view.boundingBox(),hit=x=>page.mouse.click(box.x+box.width*x,box.y+box.height*.55);
     await hit(.775);await until(async()=>await slot.innerText()==='遮挡材料',10000);
+    // Box select is the default. Activate the transform handles before testing them.
+    await page.getByRole('button',{name:'移动工具',exact:true}).click();
     // The Z handle covers the blue half of the already selected two-material mesh.
     const handleX=box.x+box.width*.494,handleY=box.y+box.height*.424;
     await page.mouse.click(handleX,handleY);
@@ -1086,8 +1094,8 @@ async function verifyMultiMaterialPick(){
     const nodeSlot=shader.getByRole('button',{name:'节点编辑器材质槽'});
     await nodeSlot.click();await page.getByRole('option',{name:/槽 .*表面材料/}).click();
     assert.equal(await nodeName.inputValue(),'表面材料');
-    const path=shader.getByLabel('节点编辑路径').locator('.shader-path-name');
-    assert.deepEqual(await path.allTextContents(),['双色试片','试片网格','表面材料']);
+    const nodePath=shader.getByLabel('节点编辑路径').locator('.shader-path-name');
+    assert.deepEqual(await nodePath.allTextContents(),['双色试片','试片网格','表面材料']);
     await nodeSlot.click();await page.getByRole('option',{name:/槽 .*遮挡材料/}).click();
     assert.equal(Number(await nodeRoughness.inputValue()),.7);
     assert.equal((await api('/api/projects/'+doc.id)).paint.materialGraph,undefined);
@@ -1096,6 +1104,20 @@ async function verifyMultiMaterialPick(){
     const changed=await api('/api/projects/'+doc.id);
     assert.equal(changed.paint.sourceMaterials['遮挡材料'].roughness,.24);
     assert.deepEqual(changed.paint.layers,doc.paint.layers);
+    const stage=shader.locator('.shader-stage');
+    await shader.getByRole('button',{name:'添加材质节点',exact:true}).click();
+    await page.getByRole('searchbox',{name:'搜索可添加的节点'}).fill('波纹');
+    await page.getByRole('menuitem',{name:'波纹纹理',exact:true}).click();
+    await stage.locator('.shader-node[data-type=wave]').waitFor();
+    const edited=await api('/api/projects/'+doc.id);
+    const stack=edited.paint.textureSets['遮挡材料'];
+    assert.equal(stack.materialGraph.nodes.find(n=>n.type==='pbr').params.roughness,.24);
+    assert.deepEqual(stack.layers,[]);
+    assert.deepEqual(edited.paint.layers,doc.paint.layers);
+    await stage.focus();await page.keyboard.press('Control+z');
+    await nodeRoughness.waitFor();
+    assert.equal(Number(await nodeRoughness.inputValue()),.24);
+    assert.deepEqual((await api('/api/projects/'+doc.id)).paint,changed.paint);
     await hit(.36);await inspector.getByRole('button',{name:'打开材质工作区'}).waitFor();assert.equal(await slot.innerText(),'表面材料');
     await shader.locator('[data-node=pbr]').waitFor();
     assert.deepEqual(await shader.locator('.shader-stage .shader-node').evaluateAll(nodes=>nodes.map(node=>node.dataset.node)),['pbr','output']);
@@ -1117,7 +1139,7 @@ async function verifyMultiMaterialPick(){
     assert.deepEqual((await api('/api/projects/'+doc.id)).paint,{...doc.paint,workingColorSpace:'srgb'});
     await slot.click();await page.getByRole('option',{name:'表面材料',exact:true}).click();
     await inspector.getByRole('button',{name:'打开材质工作区'}).click();await view.waitFor();
-    await page.locator('.editor-area[data-editor=properties]').getByText('请选择材质图层',{exact:true}).filter({visible:true}).waitFor();
+    await page.locator('.editor-area[data-editor=properties] .property-empty-state').getByRole('button',{name:'新建填充层'}).waitFor();
     await workspace('modeling');await inspector.getByRole('button',{name:'打开材质工作区'}).waitFor();
     assert.equal(await slot.innerText(),'表面材料');
     console.log('PASS face picking and manual slot choice edit the correct material on a multi-material object across both workspaces');
@@ -1229,7 +1251,8 @@ async function verifyMarkedMaterialInspection(){
     const {asset,document}=await api(path+'/assets',{revision:painted.revision,name:'校准块.png',data:png});
     await page.goto(origin+'/paint.html?project='+project.id);
     await page.locator('[data-area-mode=material]').click();
-    await page.getByRole('button',{name:'机壳罩漆',exact:true}).click();
+    const coat=page.getByRole('button',{name:'选择图层内容 · 机壳罩漆',exact:true});
+    await coat.click();
     const view=page.locator('.editor-viewport[data-state=ready]').first();await view.waitFor();
     const box=await view.boundingBox(),x=Math.floor(box.x+box.width*.5),y=Math.floor(box.y+box.height*.74);
     await page.mouse.click(x,y);
@@ -1305,7 +1328,7 @@ async function verifyMarkedMaterialInspection(){
     try{
       const loading=page.waitForRequest('**/model.glb*');
       await page.reload({waitUntil:'domcontentloaded'});await loading;
-      await page.getByRole('button',{name:'机壳罩漆',exact:true}).click();
+      await coat.click();
     }finally{gate.resolve();}
     await view.waitFor();await view.and(page.locator('[data-inspected-channel=color]')).waitFor();
     await shows(0,mark);
@@ -1338,8 +1361,11 @@ async function verifyMarkedMaterialInspection(){
 
 async function verifyRenderedSurfacePicking(id){
   const page=await browser.newPage({viewport:{width:1200,height:800}});
+  // Switching workspaces and capturing pixels can also wait for SwiftShader.
+  // Use the same budget as the rendered viewport below.
+  page.setDefaultTimeout(90000);
   try{
-    await page.addInitScript(()=>localStorage.setItem('arachne-cycles-viewport-v1',JSON.stringify({maxSamples:4,denoise:false})));
+    await page.addInitScript(()=>localStorage.setItem('arachne-viewport-sampling-v1',JSON.stringify({maxSamples:4,denoise:false})));
     await page.goto(origin+'/paint.html?project='+id);
     await page.locator('[data-area-mode=modeling]').click();
     const view=page.locator('.editor-viewport[data-state=ready]').first();await view.waitFor();

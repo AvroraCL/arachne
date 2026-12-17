@@ -5,7 +5,7 @@ import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBr
 import {cutMaterialWires,muteMaterialWires,materialLinkKey,firstMaterialInsertion,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
 import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nearestNodePort,nodeViewPoint,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
-import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultPaintStackGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
+import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultPaintStackGraph,importedMaterialGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
@@ -39,7 +39,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   let target=null,nodeTypes=materialNodeTypes,socketSpecs=new Map();
   const nodeWidth=node=>node.type==='reroute'?20:224;
   const portNames={...materialPortNames,brush:'笔刷',worldRadius:'三维半径',uvRadius:'二维半径',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度'};
-  const draft=(graph,at=origin)=>onDraft(graph,at);
+  // Uninitialized GLB slots have no image assets to preview until the first
+  // transaction extracts their maps. Never send a draft to the primary slot.
+  const draft=(graph,at=origin)=>{if(!graph||!target?.source)onDraft(graph,at);};
   const compileMaterialGraph=(graph,assets)=>target?.library==='materials'?compileLibraryMaterial(graph,assets):target?.library==='brushes'?(evaluateBrushGraph(graph),compileNodeGraph(graph,assets)):compileNodeGraph(graph,assets);
   const defaultResourceGraph=()=>target.library==='brushes'?defaultBrushGraph():defaultLibraryMaterial();
   const makeNode=(type,x,y)=>makeGraphNode(graph,type,x,y);
@@ -131,7 +133,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     return nodeViewPoint(e.clientX-r.left,e.clientY-r.top,pose);
   }
   function showError(e){error.title=error.textContent=e?.message||e||'';error.dataset.tone=e instanceof Error?'error':'info';}
-  function allowed(){const t=readTarget();return !!read()&&!busy()&&!writing&&!t?.missing&&!t?.source&&!t?.world;}
+  function allowed(){const t=readTarget();return !!read()&&!busy()&&!writing&&!t?.missing&&!t?.reason&&!t?.world;}
   function portCenter(node,port,direction){
     const button=world.querySelector(`[data-node="${node}"] [data-port="${port}"][data-direction="${direction}"]`);
     if(!button)return null;
@@ -174,19 +176,21 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   }
   function canRemove(){return selection.size>0&&!graph?.nodes.some(node=>selection.has(node.id)&&node.type==='output');}
   function controls(){
-    const on=!!graph&&!collapsed;
-    for(const c of [add,actions])c.disabled=!on||!allowed();
+    const on=!!graph&&!collapsed,editable=allowed();
+    for(const c of [add,actions])c.disabled=!on||!editable;
     for(const c of [add,actions])(c.closest('.custom-select')||c).hidden=!!target?.world;
     frame.disabled=!on;focus.disabled=!on;
     for(const c of world.querySelectorAll('.shader-node input,.shader-node select,.shader-port,.shader-image-open,.shader-ramp-editor button')){
-      if(c.closest('.source-material-fields,.shader-environment-fields'))continue;
-      c.disabled=!allowed()||(c.classList.contains('shader-image-open')&&!importImage);
+      if(!c.classList.contains('shader-port')&&c.closest('.source-material-fields,.shader-environment-fields'))continue;
+      c.disabled=!editable||(c.classList.contains('shader-image-open')&&!importImage);
       if(c.tagName==='SELECT')syncSelectMenu(c);
     }
     actions.options[1].disabled=!graph?.nodes.some(node=>selection.has(node.id)&&node.type!=='output');
     actions.options[2].disabled=!canRemove();
     focus.disabled||=!selection.size;maximize.disabled=!read();
-    summary.textContent=target?.source?'原模型材质，可编辑参数':graph?(selection.size?`已选择 ${selection.size} 个节点`:`${graph.nodes.length} 个节点，${graph.links.length} 条连线`):'';
+    actions.options[3].disabled=!!target?.source;
+    const sourceHint=target?.source?.shaderInputs?.length?'原模型材质 · 编辑节点时自动保留原贴图':'原模型材质 · 可编辑节点';
+    summary.textContent=target?.source?target.reason||sourceHint:graph?(selection.size?`已选择 ${selection.size} 个节点`:`${graph.nodes.length} 个节点，${graph.links.length} 条连线`):'';
     sourceFields?.sync();
     material.title=material.textContent;syncSelectMenu(actions);
   }
@@ -278,16 +282,25 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         box.append(params);world.append(box);continue;
       }
       if(node.type==='pbr'&&target?.source){
-        sourceFields=mountSource(params,target.name);
-        for(const [channel,name] of Object.entries(target.source.maps)){
-          if(name&&!['color','metallic','roughness','transmission'].includes(channel))
-            params.append(el('small','source-texture-channel',`${labels[channel]}贴图　${name}`));
+        const fields=el('div','shader-source-fields');params.append(fields);
+        sourceFields=mountSource(fields,target.name);
+        if(target.reason){
+          for(const [channel,name] of Object.entries(target.source.maps??{})){
+            if(name&&!['color','metallic','roughness','transmission'].includes(channel))
+              params.append(el('small','source-texture-channel',`${labels[channel]}贴图　${name}`));
+          }
+          box.append(params);world.append(box);continue;
         }
-        box.append(params);world.append(box);continue;
+        for(const [port,row] of Object.entries(sourceFields.rows)){
+          if(!spec.inputs[port])continue;
+          const wrapper=el('div','shader-source-input');
+          row.replaceWith(wrapper);wrapper.append(row,socket(node,port,'in',spec.inputs[port],incoming.has(port)));
+        }
       }
       const menuParams=['pattern','profile','operation','asset','colorSpace','tipAsset','textureAsset'];
       for(const param of menuParams)if(Object.hasOwn(values,param))params.append(parameterRow(param,values[param]));
       for(const [port,type] of Object.entries(spec.inputs)){
+        if(node.type==='pbr'&&target?.source&&sourceFields.rows[port])continue;
         if(!incoming.has(port)&&Object.hasOwn(values,port)){params.append(parameterRow(port,values[port]));continue;}
         const row=el('div','shader-input-row'),caption=el('span','shader-param-name',portNames[port]),from=incoming.get(port);
         row.append(socket(node,port,'in',type,!!from),caption);
@@ -384,14 +397,15 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     actions.options[3].textContent=target?.library?'重置节点':'还原涂装连接';
     host.dataset.resource=target?.world?'world':target?.library||'output';
     stage.setAttribute('aria-label',target?.world?'世界环境节点画布':target?.library==='brushes'?'笔刷节点画布':'材质节点画布');
-    const view=doc?doc.id+(target?.world?':world':target?.library?':'+target.library+':'+target.id:target?.slot?(target.source?':source:':':slot:')+target.name:''):null;
+    const view=doc?doc.id+(target?.world?':world':target?.library?':'+target.library+':'+target.id:target?.slot?':slot:'+target.name:''):null;
     const frameDefault=loadPose(view);origin=currentOrigin();
     const selectedGraph=resource?resource.graph:doc?.paint.materialGraph;
     const source=target?.source;
     const previousImplicit=implicitStack,hadPaint=graph?.nodes.some(node=>node.type==='paint');
     implicitStack=doc&&!selectedGraph&&!source&&!target?.world&&!target?.missing&&!target?.library?
       (target?.slot?doc.paint.textureSets[target.name]:doc.paint):null;
-    graph=target?.world?worldGraph:selectedGraph?structuredClone(selectedGraph):source?defaultLibraryMaterial():
+    graph=target?.world?worldGraph:selectedGraph?structuredClone(selectedGraph):source?
+      target.reason?defaultLibraryMaterial():importedMaterialGraph(source,doc.paint.sourceMaterials?.[target.name]):
       implicitStack?defaultPaintStackGraph(implicitStack):doc&&target?.library&&!target.missing?defaultResourceGraph():null;
     selection=new Set([...selection].filter(id=>graph?.nodes.some(n=>n.id===id)));if(!selection.has(selected))selected=[...selection].at(-1)||null;draw();
     const implicitTopologyChanged=previousImplicit&&implicitStack&&hadPaint!==graph.nodes.some(node=>node.type==='paint');
