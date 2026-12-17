@@ -3,10 +3,42 @@ import {paragraphOrigin,textDefaults,textPreviewStyle,loadProjectFont} from './i
 import {compositionKey} from './text-input.mjs';
 import {imagePlacement,isMeshWarp,warpPoint} from './image-warp.mjs';
 import {createCanvasTextDraft} from './uv-selection-geometry.mjs';
+import {layerTreeRows} from './paint-layer-tree.mjs';
 
 const inside=point=>point.every(n=>n>=0&&n<=1);
 
-export function createImageCanvasText({stage,canvas,parameters,signal,context,preview,materialDraft,save,onChange,openProperties}){
+// Use the same top-to-bottom traversal as the Layers panel, including collapsed
+// groups. The text tool also accepts spaces between letters and paragraph lines.
+function textAt(state,point){
+  if(!state.layers.some(layer=>layer.text))return null;
+  for(const {layer,visible,lockOwner} of layerTreeRows(state.layers)){
+    if(!layer.text||!visible||!layer.opacity)continue;
+    const placement=imagePlacement(layer,state.assets);
+    const target=placement&&warpPoint(layer.warp,placement.toLayer(point),true);
+    if(target&&inside(target))return {layer,lockOwner};
+  }
+  return null;
+}
+
+// The first press lands on the canvas before a textarea exists. Let the
+// browser shape the same text under the same transform to locate that caret.
+function caretProbe(input){
+  const mirror=document.createElement('div'),style=getComputedStyle(input);
+  for(const key of ['font','fontFamily','fontSize','fontWeight','fontStyle','fontOpticalSizing','lineHeight',
+    'letterSpacing','whiteSpace','overflowWrap','textAlign','direction','tabSize'])mirror.style[key]=style[key];
+  Object.assign(mirror.style,{position:'absolute',inset:'0',width:input.clientWidth+'px',opacity:'0',
+    overflow:'hidden',pointerEvents:'auto',userSelect:'text'});
+  mirror.textContent=input.value;
+  input.parentElement.append(mirror);
+  mirror.scrollTop=input.scrollTop;mirror.scrollLeft=input.scrollLeft;
+  return {remove:()=>mirror.remove(),at({clientX,clientY}){
+    const caret=document.caretPositionFromPoint?.(clientX,clientY)??document.caretRangeFromPoint?.(clientX,clientY);
+    if(caret&&(caret.offsetNode??caret.startContainer)===mirror.firstChild)return caret.offset??caret.startOffset;
+    return input.value.length;
+  }};
+}
+
+export function createImageCanvasText({stage,canvas,parameters,signal,context,activate,preview,materialDraft,save,onChange,openProperties}){
   const form=document.createElement('form'),input=document.createElement('textarea'),status=document.createElement('output');
   form.className='document-inline-text';form.hidden=true;
   input.rows=1;input.maxLength=480;input.spellcheck=false;
@@ -20,19 +52,26 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
   resize.setAttribute('aria-hidden','true');resize.hidden=true;
   form.append(input,overflow,resize);stage.append(form,status);
   const tools=document.createElement('div');tools.className='editor-toolbar document-type-tools';tools.hidden=true;
-  const hint=document.createElement('span');hint.textContent='单击输入文字 · 拖动建立段落框';
+  const hint=document.createElement('span');hint.textContent='点文字编辑 · 点空白新建 · 拖动创建段落';
   const meshHint=document.createElement('span');meshHint.textContent='在输入框修改文字，画布实时预览网格变形';
   meshHint.hidden=true;
   function button(label,action){
     const item=document.createElement('button');item.type='button';item.textContent=label;item.onclick=action;return item;
   }
   const apply=button('应用文字',commit),cancel=button('取消文字',close);
-  const properties=button('文字设置…',()=>{
+  apply.title='应用文字 · Ctrl / ⌘ + Enter';cancel.title='放弃本次编辑 · Esc';
+  const edit=button('编辑文字',()=>editLayer(context().layer));
+  const properties=button('文字设置…',async()=>{
+    if(session&&!await commit())return;
     const state=context();
-    if(state.layer?.text)openProperties(state.origin,state.layer);
+    if(!signal.aborted&&state.editable)openProperties(state.origin,state.layer);
   });
-  tools.append(hint,apply,cancel,properties,meshHint);parameters.append(tools);
-  let session=null,drag=null,resizing=null,previewTimer=null,composing=false;
+  tools.append(edit,properties,apply,cancel,hint,meshHint);parameters.append(tools);
+  let session=null,drag=null,resizing=null,previewTimer=null,composing=false,selecting=null;
+  function endSelection(){
+    selecting?.probe.remove();
+    selecting=null;
+  }
   const meshEditing=()=>isMeshWarp(session?.layer?.warp);
   function queueTextPreview(){
     clearTimeout(previewTimer);
@@ -48,17 +87,21 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
   }
   signal.addEventListener('abort',()=>{
     clearTimeout(previewTimer);
+    endSelection();
     session?.draft.close();drag?.draft.close();
     session=drag=resizing=null;
   },{once:true});
   function layout(){
     const state=context();
+    if(!session&&(!state.active||status.dataset.lockRevision!==String(state.origin.revision)))status.hidden=true;
     tools.hidden=!state.active&&!session;
     apply.hidden=cancel.hidden=!session;
     hint.hidden=!!session;
     meshHint.hidden=!meshEditing();
-    properties.hidden=!!session||!state.layer?.text;
-    properties.disabled=!state.editable;
+    properties.hidden=session?!session.layer&&!input.value.trim():!state.layer?.text;
+    properties.disabled=session?session.saving:!state.editable;
+    edit.hidden=!!session||properties.hidden||!state.layer?.visible;
+    edit.disabled=!state.editable;
     form.hidden=!session&&!drag?.boxed;
     if(form.hidden)return;
     const style=session?.style??textDefaults;
@@ -74,20 +117,24 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     input.hidden=!session;resize.hidden=!box||!session;
     input.wrap=box?'soft':'off';
     const {backgroundClip,backgroundImage,...ink}=textPreviewStyle(style,1,session?.state.fonts);
-    Object.assign(input.style,ink,{color:style.effects?.gradient?.start??ink.color});
+    const overlay=session?.layer?.styles?.overlay;
+    Object.assign(input.style,ink,{color:overlay?.enabled?overlay.color:style.effects?.gradient?.start??ink.color});
     input.style.height=box?'100%':'auto';
-    if(!box&&session)input.style.height=Math.max(style.fontSize*1.4,input.scrollHeight)+'px';
+    if(!box&&session){
+      if(!meshEditing()&&input.scrollWidth>input.clientWidth)form.style.width=(input.scrollWidth+2)+'px';
+      input.style.height=Math.max(style.fontSize*1.4,input.scrollHeight)+'px';
+    }
     overflow.hidden=!box||!session||input.scrollHeight<=input.clientHeight+1;
     form.classList.toggle('is-sizing',!session);
   }
-  async function open(state,layer,point,box){
+  async function open(state,layer,point,box,event){
     const style={...textDefaults,color:state.color,...layer?.text,...(box?{box}:{})};
     if(state.fonts[style.font]){
       try{await loadProjectFont(state.origin.id,style.font,state.fonts[style.font]);}
       catch(error){status.textContent=error.message;status.hidden=false;return;}
       const current=context();
       if(signal.aborted||session||!current.usable||!current.active||current.origin.revision!==state.origin.revision||
-         current.origin.id!==state.origin.id||current.layer?.id!==layer?.id)return;
+         current.origin.id!==state.origin.id||current.origin.documentId!==state.origin.documentId||current.layer?.id!==layer?.id)return;
     }
     const dimensions=layer&&state.assets[layer.asset],placement=layer&&imagePlacement(layer,state.assets);
     const offset=layer?.textOrigin??(layer?.text.box?paragraphOrigin(layer.text):[0,0]);
@@ -100,14 +147,49 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     if(layer&&!meshEditing())preview({op:'image',action:'updateLayer',documentId:state.origin.documentId,layerId:layer.id,patch:{visible:false}});
     layout();
     input.focus({preventScroll:true});
-    if(layer)input.select();
     onChange();
+    if(layer&&event&&!meshEditing()){
+      const probe=caretProbe(input),start=probe.at(event);
+      input.setSelectionRange(start,start);
+      if(stage.hasPointerCapture(event.pointerId))selecting={pointer:event.pointerId,start,probe};
+      else probe.remove();
+    }else if(layer)input.select();
   }
+  function editLayer(layer,event){
+    if(!layer?.text||session||drag||!context().usable)return false;
+    activate(layer.id);
+    const state=context();
+    if(!state.active||!state.editable||!state.layer.visible||state.layer.id!==layer.id)return false;
+    void open(state,state.layer,[layer.x,layer.y],null,event);
+    return true;
+  }
+  function editAt(point,event){
+    const state=context();
+    if(!state.usable||session||drag)return false;
+    const hit=textAt(state,point);
+    if(!hit)return false;
+    if(hit.lockOwner){
+      status.dataset.lockRevision=state.origin.revision;
+      status.textContent='请先解锁「'+hit.lockOwner.name+'」再编辑文字';status.hidden=false;
+      return true;
+    }
+    if(event)stage.setPointerCapture(event.pointerId);
+    return editLayer(hit.layer,event);
+  }
+  stage.addEventListener('pointermove',event=>{
+    if(selecting?.pointer!==event.pointerId||!session)return;
+    const end=selecting.probe.at(event),{start}=selecting;
+    input.setSelectionRange(Math.min(start,end),Math.max(start,end),end<start?'backward':'forward');
+  },{signal});
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,event=>{
+    if(selecting?.pointer===event.pointerId)endSelection();
+  },{signal});
   function close(){
     if(!session||session.saving)return false;
     clearTimeout(previewTimer);composing=false;
     const edited=session.layer,pointer=resizing;
     session.draft.close();
+    endSelection();
     session=null;resizing=null;status.hidden=true;
     if(pointer!==null&&stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     if(edited){preview(null);materialDraft(null);}
@@ -115,13 +197,14 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     return true;
   }
   async function commit(){
-    if(!session||session.saving)return;
+    if(!session||session.saving||composing||resizing!==null)return false;
     const editing=session,{state,style,layer,draft}=editing;
     const plan=draft.command({action:'commit',content:input.value});
-    if(plan.action==='close'){close();return;}
+    if(plan.action==='close')return close();
     if(plan.action==='empty'){
       status.textContent='请输入文字，或按 Esc 保留原文字';status.hidden=false;
-      return;
+      input.focus({preventScroll:true});
+      return false;
     }
     clearTimeout(previewTimer);
     status.hidden=true;
@@ -130,7 +213,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
       const {point,content,box}=plan;
       await save(state.origin,layer,layer?undefined:{...state.insertion,x:point[0],y:point[1],anchor:'start'},
         {...style,content,box:box??undefined});
-      if(session===editing){editing.saving=false;close();}
+      if(session===editing){editing.saving=false;return close();}
     }catch(error){
       if(session===editing){editing.saving=false;status.textContent=error.message;status.hidden=false;queueTextPreview();}
     }finally{
@@ -176,14 +259,17 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
   },{signal});
   stage.addEventListener('pointerdown',event=>{
     const state=context();
-    if(!state.active||session||drag||!state.usable||event.button!==0||event.target!==canvas)return;
+    if(!state.active||drag||event.button!==0||(event.target!==canvas&&event.target!==stage))return;
+    if(session){
+      event.preventDefault();event.stopImmediatePropagation();
+      void commit();return;
+    }
+    if(!state.usable||event.target!==canvas)return;
     const start=canvasPoint(canvas,event);
     if(!inside(start))return;
-    const layer=state.layer;
-    if(!event.shiftKey&&state.editable&&layer?.visible&&layer.text){
-      const placement=imagePlacement(layer,state.assets);
-      const target=placement&&warpPoint(layer.warp,placement.toLayer(start),true);
-      if(target&&inside(target)){open(state,layer,start);event.preventDefault();event.stopImmediatePropagation();return;}
+    status.hidden=true;
+    if(!event.shiftKey&&editAt(start,event)){
+      event.preventDefault();event.stopImmediatePropagation();return;
     }
     if(!state.canInsert)return;
     drag={draft:createCanvasTextDraft({point:start,fontSize:textDefaults.fontSize}),
@@ -216,5 +302,5 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     layout();return true;
   }
-  return {layout,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
+  return {layout,editAt,editLayer,commit,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
 }

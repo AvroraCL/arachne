@@ -2340,6 +2340,7 @@ export function registerAreaEditors(registry,bridge){
   }));
   registry.register('textureSets',ctx=>mountTextureSets(ctx,bridge));
   registry.register('imageLayers',ctx=>createImagePanel('layers',{...ctx,busy:bridge.busy,openImageText:bridge.openImageText,
+    editCanvasText:bridge.editCanvasText,commitCanvasText:bridge.commitCanvasText,
     imageAdjustment:bridge.imageAdjustment,imageSelection:bridge.imageSelection,sampleLayerSelection:bridge.sampleLayerSelection}));
   registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
   registry.register('library',ctx=>{

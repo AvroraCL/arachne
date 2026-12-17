@@ -41,6 +41,9 @@ try{
   async function saved(label){
     const before=doc.revision;
     doc=await until(async()=>{const next=await api(route);return next.revision===before+1&&next;},label);
+    // The API can publish the revision before the browser receives the receipt.
+    await input.waitFor({state:'hidden'});
+    await page.locator('#open-welcome:enabled').waitFor({state:'attached'});
   }
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1580,height:960}}),errors=[];
@@ -51,6 +54,11 @@ try{
   const stage=editor.locator('.document-image-stage'),input=editor.getByRole('textbox',{name:'画布文字',exact:true});
   const stack=page.locator('.editor-area[data-editor=imageLayers]').first();
   const properties=page.getByRole('dialog',{name:'编辑文字',exact:true});
+  async function applyProperties(label){
+    await properties.getByRole('button',{name:'应用',exact:true}).click();
+    await saved(label);
+    await properties.waitFor({state:'hidden'});
+  }
   const modifier=process.platform==='darwin'?'Meta':'Control';
   const textTool=editor.getByRole('button',{name:'文字工具',exact:true});
   const waitCanvas=()=>stage.locator('xpath=self::*[@data-preview-size="4096"]').waitFor({timeout:65000});
@@ -91,6 +99,62 @@ try{
   };
   const initialNumberAnchor=numberAnchor();
   const stableNumberAnchor=()=>assert.ok(numberAnchor().every((n,i)=>Math.abs(n-initialNumberAnchor[i])<1e-8));
+  const thumb=id=>stack.locator('[data-image-layer-id="'+id+'"] .document-layer-select');
+  const move=editor.getByRole('button',{name:'移动图层',exact:true});
+  const range=()=>input.evaluate(el=>[el.selectionStart,el.selectionEnd]);
+  const numberPoint=async u=>point(imagePlacement(number(),doc.paint.assets).toCanvas([u,.5]));
+  await thumb(titleId).click();
+  await page.mouse.click(...await numberPoint(.35));
+  await input.waitFor();
+  assert.equal(await input.inputValue(),'071');
+  assert.deepEqual(await range(),[1,1]);
+  assert.equal(await thumb(numberId).getAttribute('aria-pressed'),'true');
+  await input.press('Escape');
+  await page.mouse.move(...await numberPoint(.04));await page.mouse.down();
+  await page.mouse.move(...await numberPoint(.66),{steps:6});await page.mouse.up();
+  assert.deepEqual(await range(),[0,2]);
+  await input.fill('074');await move.click();await saved('切换工具时提交文字');
+  await input.waitFor({state:'hidden'});
+  assert.equal(number().text.content,'074');
+  assert.equal(await move.getAttribute('aria-pressed'),'true');
+  await thumb(titleId).click();
+  await page.mouse.dblclick(...await numberPoint(.45));
+  await input.waitFor({timeout:5000});
+  assert.equal(await input.inputValue(),'074');
+  assert.deepEqual(await range(),[0,3]);
+  await input.fill('075');await thumb(titleId).click();await saved('切换图层时提交文字');
+  await input.waitFor({state:'hidden'});
+  assert.equal(number().text.content,'075');
+  assert.equal(await thumb(titleId).getAttribute('aria-pressed'),'true');
+  await move.click();await thumb(numberId).dblclick();
+  await input.waitFor({timeout:5000});
+  assert.equal(await input.inputValue(),'075');
+  assert.deepEqual(await range(),[0,3]);
+  await input.fill('071');await page.mouse.click(...await point([.5,.7]));
+  await saved('单击空白提交文字且没有添加副本');
+  await input.waitFor({state:'hidden'});
+  assert.equal(number().text.content,'071');
+  assert.equal(layers().filter(l=>l.text).length,2);
+  stableNumberAnchor();
+  await page.keyboard.down('Shift');
+  await page.mouse.click(...await numberPoint(.5));
+  await page.keyboard.up('Shift');
+  assert.equal(await input.inputValue(),'');
+  await input.press('Escape');
+  const toggle=async(action,label)=>{
+    await stack.getByRole('button',{name:action+' '+number().name,exact:true}).click();
+    await saved(label);
+  };
+  await toggle('锁定','锁定文字');
+  await page.mouse.click(...await numberPoint(.5));
+  await editor.locator('.document-inline-text-status').getByText(/解锁/).waitFor({timeout:5000});
+  assert.equal(await input.isVisible(),false);
+  await toggle('解锁','解锁文字');
+  await toggle('隐藏','隐藏文字');
+  await page.mouse.click(...await numberPoint(.5));
+  assert.equal(await input.inputValue(),'');
+  await input.press('Escape');
+  await toggle('显示','显示文字');
   async function styleDialog(){
     await editor.getByRole('button',{name:'文字设置…',exact:true}).click();
     await properties.waitFor();
@@ -107,7 +171,7 @@ try{
   await properties.getByRole('spinbutton',{name:'偏移 X',exact:true}).fill('28');
   await properties.getByRole('checkbox',{name:'启用颜色叠加',exact:true}).check();
   await properties.getByLabel('叠加颜色',{exact:true}).fill('#f4d477');
-  await properties.getByRole('button',{name:'应用',exact:true}).click();await saved('保存等宽字体和图层样式');
+  await applyProperties('保存等宽字体和图层样式');
   assert.equal(number().text.font,'plexMono');assert.equal(number().text.tracking,24);
   assert.equal(number().text.leading,200);assert.equal(number().text.effects.outline.width,12);
   assert.equal(number().text.effects.shadow.x,28);assert.equal(number().text.effects.overlay.color,'#f4d477');
@@ -131,7 +195,7 @@ try{
   await styleDialog();
   await properties.getByRole('checkbox',{name:'启用渐变叠加',exact:true}).check();
   await properties.getByRole('spinbutton',{name:'渐变角度',exact:true}).fill('0');
-  await properties.getByRole('button',{name:'应用',exact:true}).click();await saved('设置渐变叠加');
+  await applyProperties('设置渐变叠加');
   assert.equal(number().text.effects.gradient.angle,0);
   assert.equal(number().text.effects.overlay.color,'#f4d477');
 
@@ -143,7 +207,7 @@ try{
   await properties.getByRole('checkbox',{name:'启用投影',exact:true}).check();
   await properties.getByRole('spinbutton',{name:'偏移 X',exact:true}).fill('-26');
   await properties.getByRole('spinbutton',{name:'偏移 Y',exact:true}).fill('-18');
-  await properties.getByRole('button',{name:'应用',exact:true}).click();await saved('调整标题字距与行距');
+  await applyProperties('调整标题字距与行距');
   assert.equal(title().text.leading,220);
   assert.deepEqual(paragraphPoint(title()),initialParagraph);
   const oldBox=structuredClone(title().text.box);
@@ -196,6 +260,14 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
 `,png],{stdio:'inherit'});
   await page.reload();await canvas.waitFor();await waitCanvas();
   assert.deepEqual((await api(route)).paint.imageDocuments.design.layers,beforeReopen);
+  await thumb(numberId).dblclick();
+  await input.waitFor({timeout:5000});
+  assert.equal(await input.inputValue(),'073');
+  await editor.getByRole('button',{name:'文字设置…',exact:true}).click();
+  await properties.waitFor();
+  assert.equal(await properties.locator('input[name=fontSize]').inputValue(),'176');
+  await properties.getByRole('button',{name:'关闭',exact:true}).click();
+  assert.equal((await api(route)).revision,doc.revision);
   await page.screenshot({path:path.join(data,'drawing-typography.png')});
   const imgOp=(action,fields)=>({op:'image',action,documentId:'design',...fields});
   const paragraphWarp={mode:'perspective',points:[[0,.08],[1,0],[.93,1],[.08,.94]]};
@@ -430,7 +502,8 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
     await area.locator('.editor-viewport[data-state=ready]').waitFor({timeout:65000});
     await area.locator('.editor-viewport canvas').focus();
     await page.keyboard.press('Numpad7');
-    const view=area.locator('.editor-viewport[data-rendered-paint-revision="'+doc.revision+'"][data-rendered-paint-resolution="4096"][data-rendered-paint-draft=false]');
+    // The text is bound to base color. Scalar PBR maps use an adaptive proxy.
+    const view=area.locator('.editor-viewport[data-rendered-paint-revision="'+doc.revision+'"][data-texture-color="4096"][data-rendered-paint-draft=false]');
     await view.waitFor({timeout:65000});
     await delay(450);
     const shot=await view.screenshot({path:path.join(data,name+'.png')});

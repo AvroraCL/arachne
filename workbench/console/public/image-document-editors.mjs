@@ -1155,7 +1155,7 @@ export function createDocumentEditor(ctx,bridge){
   const penButton=chromeButton(button('钢笔工具',()=>{selection.stop();setMode('pen');stage.focus({preventScroll:true});}),'penPath');
   penButton.title='钢笔工具 · P';penButton.setAttribute('aria-keyshortcuts','P');
   const textTool=button('文字工具',()=>{selection.stop();setMode('text');});
-  chromeButton(textTool,'text');textTool.title='文字工具 · T';textTool.setAttribute('aria-keyshortcuts','T');
+  chromeButton(textTool,'text');textTool.title='文字工具 · T · 单击文字编辑 · Shift 单击强制新建';textTool.setAttribute('aria-keyshortcuts','T');
   const shapeButton=button('形状工具',()=>{selection.stop();setMode('shape');stage.focus({preventScroll:true});});
   chromeButton(shapeButton,'drawShape');shapeButton.title='形状工具 · U / Shift+U · Shift 等比 · Alt 从中心';
   shapeButton.setAttribute('aria-keyshortcuts','U Shift+U');
@@ -1267,7 +1267,7 @@ export function createDocumentEditor(ctx,bridge){
     rotateView.setAttribute('aria-pressed',String(next==='rotateView'));
     painter.setMode(['rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
     moveButton.setAttribute('aria-pressed',String(next==='move'));
-    moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · 单击画布选层 · Shift 加选';
+    moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · 单击选层 · Shift 加选 · 双击文字编辑';
     moveTool?.setActive(next==='move');
     if(previous!==next&&[previous,next].some(tool=>tool==='move'||tool==='warp')&&!pendingMoveWindow)live.refresh();
     warpButton.setAttribute('aria-pressed',String(next==='warp'));
@@ -1712,8 +1712,14 @@ export function createDocumentEditor(ctx,bridge){
       const layer=editableImageLayer(project),origin=imageSelectionOrigin(project);
       const usable=!!currentDocument(project)&&origin.target!=='mask'&&!space&&!nav&&!bridge.busy()&&
         !pendingImageEdit&&!importing&&!cutting&&!strokeQueue.size&&!selection.isDragging()&&!selection.isTransforming();
-      return {layer,origin,active:mode==='text',usable,editable:usable&&layer?.text&&!layer.locked,canInsert:canInsertImage(project),
+      return {layer,layers:currentDocument(project)?.layers??[],origin,active:mode==='text',usable,editable:usable&&layer?.text&&!layer.locked,canInsert:canInsertImage(project),
         color:bridge.foreground(),assets:project.document?.paint.assets??{},fonts:project.document?.paint.textFonts??{},insertion:imageInsertion(project)};
+    },
+    activate(id){
+      imageView.activate();
+      selection.stop();
+      setMode('text');
+      selectImage(project,{layerId:id,layerIds:[id],target:'pixels'},{reveal:true});
     },
     preview:operation=>live.update(operation),materialDraft:operation=>project.draft(operation),
     save:async(origin,layer,placement,text)=>{
@@ -1723,6 +1729,12 @@ export function createDocumentEditor(ctx,bridge){
     onChange:()=>{sync();ctx.onChange();bridge.saveStateChanged();},
     openProperties:(origin,layer)=>bridge.openImageText(origin,layer)
   });
+  toolList.addEventListener('click',event=>{
+    const button=event.target.closest('button');
+    if(!button||button===textTool||!canvasText.isEditing())return;
+    event.preventDefault();event.stopImmediatePropagation();
+    void canvasText.commit().then(ok=>{if(ok&&!disposed&&button.isConnected)button.click();});
+  },{capture:true,signal});
   penTool=createImagePenTool({stage,canvas,parameters,signal,context:()=>{
     const image=currentDocument(project),origin=imageSelectionOrigin(project);
     return {origin,owner:image?[origin.id,origin.documentId]:null,paths:image?.paths??[],
@@ -1948,11 +1960,13 @@ export function createDocumentEditor(ctx,bridge){
     strokePan=null;holdHand(false);
   },{signal});window.addEventListener('blur',()=>{strokePan=null;holdHand(false);finishNavigation(true);edgeTool.cancel();penTool.cancelDrag();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();painter.cancel({preserveMode:true});selection.cancel();},{signal});
   stage.addEventListener('dblclick',event=>{
-    if(mode!=='move'||(event.target!==canvas&&event.target!==stage)||writing()||!currentDocument(project)?.layers.some(l=>l.embedded))return;
+    if(mode!=='move'||(event.target!==canvas&&event.target!==stage)||writing()||moveTool.isEditing()||!currentDocument(project))return;
     const bounds=canvas.getBoundingClientRect();
     if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)return;
     const origin=imageSelectionOrigin(project),point=canvasPoint(canvas,event);
     if(point.some(value=>value<0||value>1))return;
+    if(canvasText.editAt(point)){event.preventDefault();event.stopPropagation();return;}
+    if(!currentDocument(project).layers.some(l=>l.embedded))return;
     void run(async()=>{
       const response=await fetch('/api/projects/'+origin.id+'/paint/image-layout-probe',{method:'POST',signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,point,layerIds:[],resolution:512})});
@@ -2041,6 +2055,15 @@ export function createDocumentEditor(ctx,bridge){
     canCut,cutSelection,pasteSystemImage,canPasteInPlace:()=>canPaste()&&canInsertImage(project)&&!!copiedImage(),pasteInPlace:()=>pasteSelection(true),
     getSelection(origin){return shown&&project.document?.id===origin.id&&project.imageContext?.documentId===origin.documentId&&
       !selection.isDragging()&&!selection.isTransforming()?selection.clip():null;},
+    editCanvasText(origin,layerId){
+      if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId||
+         writing()||drawingGesture()||selection.isTransforming())return false;
+      const image=currentDocument(project),layer=image?.layers.find(item=>item.id===layerId);
+      return !!layer?.text&&layerIsVisible(image.layers,layer)&&!layerLockOwner(image.layers,layer)&&canvasText.editLayer(layer);
+    },
+    commitCanvasText(){
+      if(canvasText.isEditing())return canvasText.commit();
+    },
     sampleLayerSelection(origin,layerId,source,operation){
       if(!shown||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId||writing())return false;
       imageView.activate();
@@ -2240,6 +2263,16 @@ export function createImagePanel(type,ctx){
     feedbackTimer=setTimeout(()=>{completedAction='';updateBatchFeedback();},3500);
   }
   function selectRow(item,event){
+    const pending=ctx.commitCanvasText?.();
+    if(pending){
+      const origin=imageSelectionOrigin(project);
+      void pending.then(ok=>{
+        if(!ok||project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return;
+        const updated=currentDocument(project)?.layers.find(layer=>layer.id===item.id);
+        if(updated)selectRow(updated,event);
+      });
+      return;
+    }
     if(event.shiftKey&&selectionAnchor){
       const from=renderedRows.findIndex(row=>row.layer.id===selectionAnchor),to=renderedRows.findIndex(row=>row.layer===item);
       if(from>=0&&to>=0){
@@ -2709,7 +2742,12 @@ export function createImagePanel(type,ctx){
     });
     select.className='document-layer-select';
     select.append(preview,textThumb,effectThumb,folderThumb);
-    select.ondblclick=event=>view.item.embedded?openEmbeddedSource(project,view.item):event.target.closest('.document-text-thumbnail')?editText(view.item):startRename(view);
+    select.ondblclick=()=>{
+      if(view.item.embedded)return openEmbeddedSource(project,view.item);
+      if(!view.item.text)return startRename(view);
+      const origin=imageSelectionOrigin(project);
+      if(!ctx.editCanvasText?.(origin,view.item.id))editText(view.item,origin);
+    };
     name.setAttribute('aria-hidden','true');
     name.onclick=event=>{
       select.focus({preventScroll:true});

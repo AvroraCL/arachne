@@ -198,6 +198,8 @@ export function setupPaintAreas(hooks){
     renderProperties:hooks.renderProperties,propertyKey:hooks.propertyKey,propertyTarget:hooks.propertyTarget,parking,busy:hooks.busy,foreground:hooks.foreground,setForeground:hooks.setForeground,maskInk:hooks.maskInk,setMaskInk:hooks.setMaskInk,colorKey:hooks.colorKey,colorPair:hooks.colorPair,setColor:hooks.setColor,preferences:hooks.preferences,viewAsset:hooks.viewAsset,
     importPersonal:async(item,libraryRevision,placement,textureSet)=>{const origin=project.origin();if(!origin)throw Error('请先打开工程');const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/library-import',{revision:origin.revision,libraryRevision,id:item.id,placement,textureSet,maskTarget:item.kind==='smartMasks'&&hooks.layerSelection().length===1?hooks.layerId():undefined}));if(project.document?.id!==origin.id)throw Error('资源已导入原工程，请打开原工程查看');project.publish(result.document);return result;},
     createSelection:createUVSelection,openImageText:hooks.openImageText,
+    editCanvasText:(origin,id)=>imageEditor()?.editCanvasText(origin,id),
+    commitCanvasText:()=>imageEditor()?.commitCanvasText(),
     async saveImageText(origin,layer,placement,text){
       const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/text',{
         revision:origin.revision,documentId:origin.documentId,layerId:layer?.id,placement,text
