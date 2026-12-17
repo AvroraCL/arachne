@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 // Exercise the public binary with a private store and no browser or UI ticket.
+import {verifyAnimation} from './animation-scenario.mjs';
 import {verifyStudio} from './studio-scenario.mjs';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -29,6 +30,7 @@ try{
     await delay(125);
   }
   await verifyStudio(cli,tmp.path);
+  await verifyAnimation(cli,tmp.path);
   const art=cli('image','create','--name','199 笔','--width','1200','--height','800');
   const image=(...args)=>cli('image',...args,'--project',art.project);
   // Hold the real event stream open without replying, as a suspended tab would.

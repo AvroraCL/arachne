@@ -86,6 +86,8 @@ Choose 绑定模型 glTF to export one mesh hierarchy and rig with all named ani
 
 **CLI**　With the workbench running, use `arachne animation --project ID --json` to read the clip. Add `--frame 24` to sample frame 24. Use `arachne animation --project ID --from clip.json` to replace the entire clip in one undoable edit. Keep any tracks you want to retain in that file.
 
+**Concurrent edits (development build)**　Before reading the animation, get the `revision` from `arachne project history --project ID --json`. For revision 2, add `--if-revision 2` to the import. If the project has changed, the command returns `conflict` and the current revision without writing or adding an undo entry. Read the latest animation and merge your changes before retrying. Omitting the flag keeps the original full replacement behavior.
+
 Add this top-level field to the full animation JSON, keeping the existing tracks and rig. This example requires frames 1 through 48.
 
 ```json
