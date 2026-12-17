@@ -6,6 +6,7 @@ import {createPublicKey,sign,verify} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {RELEASE_TAG} from './public/app-version.mjs';
 import {asset,ensure,sha,readJson} from './update-format.mjs';
+import {compatibility} from './plugins/compatibility.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const limit=32*1024**2;
@@ -65,7 +66,8 @@ export function unpack(bytes){
   if(manifest.panel)ensure(files[manifest.panel].length<=1024*1024,'面板文件过大');
   return {digest,signer,manifest,files};
 }
-export function nativePolicy(input,signal){
+export async function nativePolicy(input,signal){
+  compatibility(input.manifest?.requires);
   return new Promise((resolve,reject)=>{
     const child=spawn(paintToolsExecutable(),['aep'],{windowsHide:true,signal});
     let text='',err='';

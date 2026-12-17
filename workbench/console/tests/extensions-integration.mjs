@@ -403,7 +403,16 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       if(!await pluginTab('studio').isVisible()&&await handle.isVisible())await handle.click();
       await pluginTab('studio').click();
       const form=page.locator('.extension-dialog');
-      await form.getByRole('combobox',{name:'插件命令'}).selectOption('render');
+      const commands=form.getByRole('combobox',{name:'插件命令'});
+      await commands.selectOption('array');
+      const object=form.locator('fieldset:visible select[name=node]');
+      await object.locator('option').nth(1).waitFor({state:'attached'});
+      assert.ok(await object.locator('option').count()>2);
+      await object.selectOption({index:1});
+      assert.equal(await form.locator('fieldset:visible input[name=count]').inputValue(),'2');
+      await commands.selectOption('layer');
+      assert.ok(await form.locator('fieldset:visible select[name=slot] option').count()>1);
+      await commands.selectOption('render');
       await form.getByRole('button',{name:'预览'}).click();
       await form.locator('pre').filter({hasText:'1200 × 900 PNG'}).waitFor();
       await form.locator('summary').click();

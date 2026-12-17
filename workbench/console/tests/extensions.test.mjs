@@ -285,6 +285,18 @@ const propose=(permissions,kind,args,extra={})=>nativePolicy({
   manifest:{...manifest,permissions:['process',...permissions],executable:'plugin',commands:[{id:'demo',kind:'rpc',label:'Demo'}]},
   command:'demo',args:{},action:{kind,args},...extra
 });
+test('AEP typed parameters and compatibility checks remain opt-in',async()=>{
+  const {compatibility}=await import('../plugins/compatibility.mjs');
+  assert.deepEqual(compatibility({minVersion:'0.1.0',platforms:[process.platform],capabilities:['animation.clips']}),[]);
+  assert.equal(compatibility({minVersion:'99.0.0',capabilities:['unknown']} ).length,2);
+  assert.throws(()=>compatibility({platforms:[]}));
+  const response=await plan('array',{node:1,mm:2});
+  assert.deepEqual(response.args,{node:1,mm:2,count:2,axis:'X'});
+  const rpc=field=>nativePolicy({manifest:{...manifest,executable:'demo.py',permissions:['process'],
+    commands:[{id:'run',label:'Run',kind:'rpc',parameters:{mode:field}}]}});
+  for(const bad of [{type:'string',selector:'bone'},{type:'number',minimum:4,maximum:3},
+    {type:'string',enum:['A','B'],default:'C'},{type:'number',default:'2'}])await assert.rejects(rpc(bad));
+});
 test('AEP mesh commands constrain both declarative and native proposals',async()=>{
   const args={node:0,axis:'X',count:3,mm:12};
   const grants=['model.read','model.write'];

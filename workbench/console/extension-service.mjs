@@ -1,3 +1,5 @@
+import {parameterChoices} from './extension-actions.mjs';
+import {nativePolicy} from './extension-package.mjs';
 import {openExtensions} from './extension-manager.mjs';
 import {executeExtension,modelSource} from './extension-runtime.mjs';
 import {ensure} from './update-format.mjs';
@@ -57,6 +59,16 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     res.once('close',()=>{if(!res.writableEnded)abort.abort();});
     const input=await body(req,40*1024*1024);
     ensure(input&&typeof input.action==='string','无效的插件请求');
+    if(input.action==='choices'){
+      const entry=manager.get(input.id)?.active;
+      const check=()=>ensure(ui&&entry&&typeof input.project==='string'&&/^[\w-]{1,100}$/.test(input.project)&&entry.digest===input.packageDigest&&manager.enabled(input.id)&&
+        manager.get(input.id)?.active===entry&&read(input.project).revision===input.revision,'插件或工程已变化，请重新打开面板');
+      check();
+      await nativePolicy({manifest:entry.manifest,official:manager.isOfficial(input.id)},signal);
+      const result=await parameterChoices(read(input.project),entry.manifest);
+      check();
+      return send(res,200,result);
+    }
     if(input.action==='panel'){
       const entry=manager.get(input.id)?.active;
       ensure(ui&&entry&&entry.digest===input.packageDigest&&manager.enabled(input.id)&&entry.manifest.panel,'面板未启用');

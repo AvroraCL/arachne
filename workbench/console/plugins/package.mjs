@@ -1,10 +1,11 @@
 import {createHash} from 'node:crypto';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {compatibility} from './compatibility.mjs';
 import {validateCommands} from './agent/protocol.mjs';
 
 export const packageLimit=1024*1024;
 export const fingerprint=bytes=>createHash('sha256').update(bytes).digest('hex');
-const allowed=['id','name','version','api','point','permissions'];
+const allowed=['id','name','version','api','point','permissions','requires'];
 const points=new Map([
   ['texture.export',new Set(['texture.read','download'])],
   ['workspace.command',new Set(['projects.list','download'])]
@@ -27,7 +28,8 @@ export function manifest(input){
   if(![1,2].includes(api)||!permissions)throw Error('插件版本或扩展点不受支持');
   if(!Array.isArray(requested)||requested.some(p=>!permissions.has(p))||new Set(requested).size!==requested.length)
     throw Error('插件申请了未知或重复的权限');
-  return {id,name,version,api,point,permissions:requested,
+  compatibility(input.requires);
+  return {id,name,version,api,point,permissions:requested,...(input.requires?{requires:input.requires}:{}),
     ...(api===2?{commands:validateCommands(input.commands)}:{})};
 }
 

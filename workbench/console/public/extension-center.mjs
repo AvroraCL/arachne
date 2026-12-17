@@ -142,11 +142,16 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
   if(m.description)parent.append(el('p',m.description));
+  if(m.requires){
+    const {minVersion,platforms=[],capabilities=[]}=m.requires;
+    const needs=[minVersion&&'Arachne ≥ '+minVersion,...platforms,...capabilities].filter(Boolean);
+    if(needs.length)parent.append(el('p',tr('运行要求  ','Requires  ')+needs.join(' / ')));
+  }
   if(m.shortcut)parent.append(el('p',m.shortcut));
   if(m.permissions.length)parent.append(el('p',permissions(m)));
   const from=row.source==='bundled'?tr('内置组件','Bundled component'):row.source==='local'?tr('本地文件','Local file'):row.source;
@@ -207,6 +212,7 @@ export async function showExtensionCenter(){
       const row=el('article');row.dataset.plugin=id;root.append(row);
       const top=el('div',null,'extension-actions');row.append(top);
       const title=el('span',m.name,'extension-name');top.append(title);
+      if(p.incompatible?.length)row.append(el('p',p.incompatible.join('，'),'error'));
       if(p.installed){
         const b=button(top,p.enabled?tr('已启用','Enabled'):tr('已停用','Disabled'),()=>call({action:p.enabled?'disable':'enable',id}));
         b.setAttribute('aria-pressed',String(p.enabled));
@@ -307,6 +313,7 @@ async function openCommands(p,parent){
   },{signal});
   const writes=def=>!['inspect','brush.list','mesh.get','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
   const proofs=new Map();
+  let choices={};
   async function run({command,args={},preview=false,revision:rev=revision}){
     if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
     const def=p.manifest.commands.find(c=>c.id===command);
@@ -353,6 +360,11 @@ async function openCommands(p,parent){
     menu.dataset.noCustomSelect='';
     for(const def of p.manifest.commands)menu.add(new Option(def.label,def.id));
     if(menu.length>1)body.append(menu);
+    if(p.manifest.commands.some(c=>Object.values(c.parameters??{}).some(v=>v.selector))){
+      try{
+        choices=await request({action:'choices',id:p.id,project:doc.id,revision,packageDigest:p.digest},signal);
+      }catch(error){output.textContent=error.message;return;}
+    }
     const boxes=p.manifest.commands.map(def=>commandForm(def));
     menu.onchange=()=>{
       boxes.forEach((box,i)=>box.hidden=i!==menu.selectedIndex);
@@ -370,23 +382,44 @@ async function openCommands(p,parent){
       track:'轨道类型',target:'目标',clips:'动画片段',keys:'关键帧',width:'宽度',height:'高度',samples:'采样数',device:'渲染设备',job:'任务编号'};
     const standard=def.kind.includes('.');
     const defaults=standard?{seed:1,axis:'X',count:2,mm:10,primitive:0,radius:.01,opacity:1,width:1200,height:900,samples:64,device:'auto'}:{};
-    const inputs=Object.entries(def.parameters??{}).map(([key,type])=>{
-      const options=standard?({axis:['X','Y','Z'],device:['auto','cpu','gpu'],track:['object','camera','opacity','bone']})[key]:null;
-      const label=el('label',def.kind==='mesh.replace'&&key==='triangles'?tr('三角面顶点','Triangle vertices'):standard&&Object.hasOwn(labels,key)?tr(labels[key],key):key),c=el(options?'select':'input');
-      c.name=key;
+    const inputs=Object.entries(def.parameters??{}).map(([key,field])=>{
+      const spec=typeof field==='string'?{type:field}:field;
+      const {type,selector}=spec;
+      const options=spec.enum??(standard?({axis:['X','Y','Z'],device:['auto','cpu','gpu'],track:['object','camera','opacity','bone']})[key]:null);
+      const title=spec.description??(def.kind==='mesh.replace'&&key==='triangles'?tr('三角面顶点','Triangle vertices'):standard&&Object.hasOwn(labels,key)?tr(labels[key],key):key);
+      const label=el('label',title),c=el(options||selector?'select':'input');
+      c.name=key;c.ariaLabel=title;
       label.append(c);box.append(label);
-      if(options){
+      const value=spec.default??(Object.hasOwn(defaults,key)?defaults[key]:undefined);
+      if(options||selector){
         c.dataset.noCustomSelect='';
-        for(const value of options)c.add(new Option(value,value));
-      }else c.type=({boolean:'checkbox',number:'number',color:'color'})[type]??'text';
-      if(type==='number')c.step='any';
-      if(type==='array')c.placeholder=tr('JSON 数组','JSON array');
-      if(Object.hasOwn(defaults,key))c.value=defaults[key];
-      return [key,c,type];
+        const items=selector?(choices[selector]??[]):options.map(v=>[v,String(v)]);
+        if(selector)c.add(new Option(tr('请选择','Select…'),''));
+        for(const [id,name] of items){
+          const entry=selector==='object'&&type==='string'?name:id;
+          c.add(new Option(selector&&id!==name?name+'  ('+id+')':name,String(entry)));
+        }
+        if(value!==undefined)c.value=String(value);
+      }else{
+        c.type=({boolean:'checkbox',number:'number',color:'color'})[type]??'text';
+        if(type==='number'){
+          c.step='any';
+          if(spec.minimum!=null)c.min=spec.minimum;
+          if(spec.maximum!=null)c.max=spec.maximum;
+        }
+        if(type==='array')c.placeholder=tr('JSON 数组','JSON array');
+        if(type==='boolean')c.checked=value??false;
+        else if(value!==undefined)c.value=value;
+      }
+      return ()=>{
+        if((selector||type==='number')&&!c.value||!c.checkValidity())throw Error(title+tr(' 的值无效',' is invalid'));
+        const v=type==='boolean'?(options?c.value==='true':c.checked):type==='number'?Number(c.value):type==='array'?JSON.parse(c.value):c.value;
+        return [key,v];
+      };
     });
     async function submit(preview){
       try{
-        const args=Object.fromEntries(inputs.map(([k,c,t])=>[k,t==='boolean'?c.checked:t==='number'?c.valueAsNumber:t==='array'?JSON.parse(c.value):c.value]));
+        const args=Object.fromEntries(inputs.map(read=>read()));
         const result=await run({command:def.id,args,preview});
         if(!box.hidden){
           output.textContent=pluginMessage(standard?commandSummary(def,args,result):JSON.stringify(result.data??result.changes??result,null,2));

@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {zipSync} from 'three/addons/libs/fflate.module.js';
+import {requireCompatible,compatibility} from './plugins/compatibility.mjs';
 import {limit as aepLimit,nativePolicy,packDirectory,unpack} from './extension-package.mjs';
 import {parsePackage,packageLimit,fingerprint} from './plugins/package.mjs';
 import {readBlenderLink} from './plugins/blender/link.mjs';
@@ -34,6 +35,7 @@ async function inspect({action,source,output}){
     await nativePolicy({manifest:meta});
     kind='aep';
   }else ({meta,hash}=parsePackage(bytes));
+  if(action==='validate')requireCompatible(meta);
   if(action==='pack'){
     try{await fs.writeFile(output,bytes,{flag:'wx',flush:true});}
     catch(e){
@@ -41,7 +43,7 @@ async function inspect({action,source,output}){
       throw e;
     }
   }
-  return {protocol,passed:true,action,kind,plugin:meta,hash,signer,bytes:bytes.length,output,code_executed:false};
+  return {protocol,passed:true,action,kind,plugin:meta,hash,signer,...(meta.requires?{incompatible:compatibility(meta.requires)}:{}),bytes:bytes.length,output,code_executed:false};
 }
 try{
   let body='';

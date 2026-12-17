@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {requireCompatible} from './compatibility.mjs';
 import {parsePackage,validId,packageLimit} from './package.mjs';
 
 const conflict=message=>Object.assign(Error(message),{status:409,code:'conflict'});
@@ -44,7 +45,9 @@ export function registry(data,bundled){
     }finally{fs.rmSync(tmp,{force:true});}
   }
   function installed(bytes,enabled,record){
-    return {...parsePackage(bytes),enabled,builtin:false,bytes,installation:provenance(record)};
+    const pkg=parsePackage(bytes);
+    requireCompatible(pkg.meta);
+    return {...pkg,enabled,builtin:false,bytes,installation:provenance(record)};
   }
   function restore(id){
     if(bundled.unavailable.has(id))return;
@@ -67,7 +70,8 @@ export function registry(data,bundled){
         if(entry.meta.commands?.some(c=>activeNamespaces.has(id+'.'+c.id)))throw Error('命令与发行模块冲突');
         entries.set(id,entry);
       }
-    }catch{
+    }catch(error){
+      if(error.code==='incompatible_plugin'){errors.push(id+' '+error.message);return;}
       if(builtin)builtin.enabled=false;
       errors.push(id+' 的本地记录损坏，已停止加载');
     }

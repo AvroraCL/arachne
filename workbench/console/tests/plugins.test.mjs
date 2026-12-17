@@ -17,6 +17,15 @@ const spec={id:'demo.ink',name:'墨色',version:'1.0.0',api:1,point:'texture.exp
 function archive(fields={},extra={},code='async function run(api){return {message:api.slot}}'){
   return zipSync({'plugin.json':strToU8(JSON.stringify({...spec,...fields})),'main.mjs':strToU8(code),...extra});
 }
+test('ZIP host requirements distinguish version, platform and optional features',async()=>{
+  await using run=await createTestRun('plugin-compat-');
+  const store=registry(run.path,bundledPlugins([]));
+  for(const requires of [{minVersion:'500.0.0'},{platforms:[process.platform==='linux'?'win32':'linux']},{capabilities:['not.installed']}]){
+    assert.throws(()=>store.install(archive({requires})),{code:'incompatible_plugin'});
+  }
+  const requires={capabilities:['zip-1'],platforms:[process.platform]};
+  assert.deepEqual(store.install(archive({requires})).requires,requires);
+});
 const native=existsSync(paintToolsPath());
 test('a plain workbench starts without Camo or a dedicated preference',async()=>{
   assert.equal(bundledPlugins().entries.some(p=>p.meta.id==='camo'),false);

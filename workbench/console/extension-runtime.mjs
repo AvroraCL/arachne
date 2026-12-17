@@ -163,7 +163,8 @@ function externalRenderer(manager,entry,command,policy){
 }
 
 export async function executeExtension(manager,input,{read,notify,host,signal,origin,previews}){
-  const {command,project,revision,preview=false,args={}}=input;
+  const {command,project,revision,preview=false}=input;
+  let args=input.args??{};
   ensure(typeof command==='string'&&/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(command)&&
     typeof project==='string'&&/^[\w-]{1,100}$/.test(project)&&typeof preview==='boolean','请指定工程与插件命令');
   const [id,name]=command.split('.'),entry=manager.get(id)?.active;
@@ -174,6 +175,7 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
   // A stored grant is bound to the original package, including declarative actions.
   const pkg=official?null:await manager.bytes(entry);
   const validated=await nativePolicy(policy,signal);
+  if(validated.args)args=policy.args=validated.args;
   let action=validated.action;
   const def=manifest.commands.find(c=>c.id===name);
   const doc=read(project);

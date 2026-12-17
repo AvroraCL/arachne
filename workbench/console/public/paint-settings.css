@@ -153,12 +153,12 @@
 .extension-dialog select{margin:12px 12px 0;width:calc(100% - 24px)}
 .extension-dialog fieldset{margin:0;min-width:0;text-align:right}
 .extension-dialog fieldset label{justify-content:space-between;text-align:left;overflow-wrap:anywhere}
-.extension-dialog fieldset input{width:65%}
+.extension-dialog fieldset input,.extension-dialog fieldset select{width:65%;min-width:0}
 .extension-dialog fieldset input[type=checkbox]{width:auto}
 .extension-dialog fieldset button{margin:6px 0 0 6px}
 .extension-dialog fieldset .extension-run{background:#426ba5;color:white}
 .extension-dialog pre:empty{display:none}
-.extension-dialog fieldset select{margin:0;width:65%}
+.extension-dialog fieldset select{margin:0}
 .extension-dialog details{padding:0 12px 12px;color:#aaa}
 .extension-dialog summary{cursor:pointer}
 .extension-dialog pre{overflow-wrap:anywhere}

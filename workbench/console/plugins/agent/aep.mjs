@@ -32,7 +32,9 @@ export function aepCatalog(manager){
   return {snapshot,source};
 }
 
-function parameter(t){
+function parameter(field){
+  const {type:t,...constraints}=typeof field==='string'?{type:field}:field;
+  if(typeof field!=='string')return {...parameter(t),...constraints};
   if(t==='color')return {type:'string',pattern:'^#[0-9a-fA-F]{6}$'};
   if(t==='array')return {type:t,items:{}};
   return {type:t};
@@ -42,12 +44,12 @@ export function aepCommands(p){
   return p.manifest.commands.map(c=>{
     const fields=Object.entries(c.parameters??{});
     const params={type:'object',properties:Object.fromEntries(fields.map(([k,v])=>[k,parameter(v)])),
-      required:fields.map(([k])=>k),additionalProperties:false};
+      required:fields.filter(([,v])=>!Object.hasOwn(v,'default')).map(([k])=>k),additionalProperties:false};
     return {id:p.id+'.'+c.id,description:c.label+(c.description?' '+c.description:''),
       execution:'aep-preview',requires:['aep-1'],preview_only:true,
       direct_command:p.native_id+'.'+c.id,
       input_schema:{type:'object',additionalProperties:false,properties:{...projectProperties,params},
-        required:['project','if_revision',...(fields.length?['params']:[])]}};
+        required:['project','if_revision',...(params.required.length?['params']:[])]}};
   });
 }
 
@@ -55,7 +57,8 @@ export async function prepareAep(extensions,p,desc,input,signal){
   keysOnly(input,['project','if_revision','params']);
   check(input.params===undefined||object(input.params),'请输入 AEP 命令参数对象');
   const args=input.params??{},name=desc.direct_command.slice(p.native_id.length+1);
-  await nativePolicy({manifest:p.manifest,official:p.official,command:name,args},signal);
+  const validated=await nativePolicy({manifest:p.manifest,official:p.official,command:name,args},signal);
+  if(validated.args)Object.assign(args,validated.args);
   const request={project:input.project,revision:input.if_revision,command:desc.direct_command,
     args,preview:true,packageDigest:p.digest};
   return {input:{...input,params:args},binding:{digest:p.hash,preview:true},

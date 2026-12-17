@@ -5,6 +5,7 @@ import {atomic,readJson,ensure} from './update-format.mjs';
 import {idOK,loadRegistry,saveRegistry,archiveRegistry,collectPackages} from './extension-registry.mjs';
 import {download,sourceUrl} from './extension-download.mjs';
 import {bundled,components,nativePolicy,unpack} from './extension-package.mjs';
+import {compatibility,requireCompatible} from './plugins/compatibility.mjs';
 import {installation,provenance} from './plugins/registry.mjs';
 
 const missing=e=>{if(e.code!=='ENOENT')throw e;};
@@ -49,19 +50,23 @@ export async function openExtensions(root,data){
   const own=(obj,id)=>Object.hasOwn(obj,id)?obj[id]:undefined;
   const get=id=>own(state.installed,id)??(defaults.get(id)?.available?
     {active:defaults.get(id),enabled:id==='video'&&catalog?.[id]?.enabledByDefault!==false}:undefined);
-  const enabled=id=>!damaged&&!!get(id)?.enabled;
+  function issues(entry){
+    try{return compatibility(entry?.manifest?.requires);}catch(error){return [error.message];}
+  }
+  const enabled=id=>!damaged&&!!get(id)?.enabled&&!issues(get(id).active).length;
   function list(ui=true){
     const ids=new Set([...defaults.keys(),...Object.keys(state.installed),...Object.keys(state.pending)]);
     return {api:1,damaged,setup:!damaged&&setup&&!state.configured,sources:state.sources,plugins:[...ids].map(id=>{
       const item=get(id),entry=item?.active,offer=defaults.get(id),pending=own(state.pending,id);
       if(!entry&&!offer&&!pending)return null;
-      return {id,installed:!!entry,removeRequested:!!item?.removeRequested,enabled:enabled(id),bundled:!!offer?.available,official:!!offer,download:catalog?.[id]?.url,
+      return {id,incompatible:issues(entry),installed:!!entry,removeRequested:!!item?.removeRequested,enabled:enabled(id),bundled:!!offer?.available,official:!!offer,download:catalog?.[id]?.url,
         ...(offer?{installed_by:'system'}:provenance(entry??pending)),
         ...portableSummary(entry??offer??pending),locked:!!item?.locked,previous:item?.previous?.manifest.version,
         pending:pending&&{...summary(pending),token:ui?pending.token:undefined}};
     }).filter(Boolean)};
   }
   async function bytes(entry){
+    requireCompatible(entry.manifest);
     const id=entry.manifest.id;
     const raw=entry.source==='bundled'?(catalog?await fs.readFile(path.join(root,'extensions',id+'.arcplugin'),'utf8'):await bundled(root,id)):
       await fs.readFile(packagePath(entry.digest),'utf8');
@@ -89,6 +94,7 @@ export async function openExtensions(root,data){
     if(input.digest)ensure(input.digest===digest,'插件与清单摘要不符');
     if(defaults.has(id))ensure(signer&&catalog?.[id]?.digest===digest,'官方组件必须签名且与本次发行的摘要一致');
     await nativePolicy({manifest,official:defaults.has(id)},signal);
+    requireCompatible(manifest);
     const old=get(id);
     if(old?.active?.digest===digest){
       // Only restore the exact bytes already approved. No new trust, activation,

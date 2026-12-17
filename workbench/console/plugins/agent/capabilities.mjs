@@ -1,3 +1,5 @@
+import {capabilities as hostCapabilities} from '../compatibility.mjs';
+import {APP_VERSION} from '../../public/app-version.mjs';
 import path from 'node:path';
 import {protocol,hashObject,errorInfo} from './protocol.mjs';
 import {readRecord,writeRecord} from './storage.mjs';
@@ -42,7 +44,7 @@ export function capabilities({repo,plugins,online}){
       return info;
     }));
     items.sort((a,b)=>a.id.localeCompare(b.id));
-    const record={protocol,online,plugins:items,errors,blender_configured:plugins.blenderConfigured,blender_runtime:plugins.blenderProvider};
+    const record={protocol,online,host:{version:APP_VERSION,platform:process.platform+'-'+process.arch,capabilities:hostCapabilities},plugins:items,errors,blender_configured:plugins.blenderConfigured,blender_runtime:plugins.blenderProvider};
     const catalog_id=hashObject(record);
     const updated_at=latest?.catalog_id===catalog_id?latest.updated_at:new Date().toISOString();
     latest={...record,catalog_id,updated_at};

@@ -1,6 +1,7 @@
 //! AEP 1 policy boundary. A program proposes changes, never raw workbench requests.
 mod actions;
 pub mod frame;
+mod parameters;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, io::Read};
@@ -10,6 +11,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Manifest {
     api: u32,
+    #[serde(rename = "requires")]
+    _requires: Option<Requirements>,
     id: String,
     name: String,
     version: String,
@@ -30,6 +33,16 @@ struct Manifest {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Requirements {
+    #[serde(rename = "minVersion")]
+    _min_version: Option<String>,
+    #[serde(rename = "platforms")]
+    _platforms: Option<Vec<String>>,
+    #[serde(rename = "capabilities")]
+    _capabilities: Option<Vec<String>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Command {
     id: String,
     label: String,
@@ -37,7 +50,7 @@ struct Command {
     #[serde(default)]
     description: String,
     #[serde(default)]
-    parameters: std::collections::BTreeMap<String, String>,
+    parameters: std::collections::BTreeMap<String, parameters::Parameter>,
 }
 fn id(s: &str) -> bool {
     s.len() <= 64
@@ -122,13 +135,7 @@ impl Manifest {
                 || c.label.trim().is_empty()
                 || c.label.len() > 160
                 || c.description.len() > 2048
-                || c.parameters.iter().any(|(k, v)| {
-                    !id(k)
-                        || !matches!(
-                            v.as_str(),
-                            "string" | "number" | "boolean" | "array" | "color"
-                        )
-                })
+                || c.parameters.iter().any(|(k, v)| !id(k) || !v.valid(self))
             {
                 return Err("命令名或参数声明无效".into());
             }
@@ -137,7 +144,9 @@ impl Manifest {
                 && (c.parameters.len() != 3
                     || [("slot", "string"), ("layers", "array"), ("color", "color")]
                         .iter()
-                        .any(|(key, ty)| c.parameters.get(*key).map(String::as_str) != Some(*ty)))
+                        .any(|(key, ty)| {
+                            c.parameters.get(*key).map(parameters::Parameter::kind) != Some(*ty)
+                        }))
             {
                 return Err("调色命令需要声明 slot、layers 和 color 参数".into());
             }
@@ -172,32 +181,19 @@ struct Edit {
 fn color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
 }
-fn check(input: Value) -> Result<Value> {
+fn check(mut input: Value) -> Result<Value> {
     let m: Manifest = serde_json::from_value(input["manifest"].clone())?;
     m.check(input["official"] == true)?;
     let mut action = None;
+    let mut normalized = false;
     if let Some(name) = input["command"].as_str() {
         let c = m
             .commands
             .iter()
             .find(|c| c.id == name)
             .ok_or("插件命令不存在")?;
-        let args = input["args"].as_object().ok_or("请输入 JSON 对象")?;
-        if args.len() != c.parameters.len()
-            || c.parameters.iter().any(|(k, t)| {
-                let v = &input["args"][k];
-                !match t.as_str() {
-                    "string" => v.is_string(),
-                    "array" => v.is_array(),
-                    "number" => v.is_number(),
-                    "boolean" => v.is_boolean(),
-                    "color" => v.as_str().is_some_and(color),
-                    _ => false,
-                }
-            })
-        {
-            return Err("插件参数不符合命令声明，请用 plugin inspect 查看参数".into());
-        }
+        normalized =
+            parameters::normalize(c, input["args"].as_object_mut().ok_or("请输入 JSON 对象")?)?;
         if c.kind == "tint" {
             check_tint(&input["args"])?;
         }
@@ -264,6 +260,9 @@ fn check(input: Value) -> Result<Value> {
         }
     }
     let mut result = json!({"operations":ops});
+    if normalized {
+        result["args"] = input["args"].take();
+    }
     if let Some(a) = action {
         result["action"] = a;
     }

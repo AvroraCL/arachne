@@ -200,7 +200,7 @@ pub(super) fn declared(m: &Manifest, c: &Command) -> Result<bool> {
     if s.fields.len() != c.parameters.len()
         || s.fields
             .iter()
-            .any(|(k, t)| c.parameters.get(*k).map(String::as_str) != Some(*t))
+            .any(|(k, t)| c.parameters.get(*k).map(super::parameters::Parameter::kind) != Some(*t))
     {
         return Err(format!("{} 的参数声明与协议不符", c.kind).into());
     }

@@ -16,6 +16,19 @@ async function modelObjects(doc){
   return objectSlots.map(({nodeIndex,name})=>({node:nodeIndex,name}));
 }
 
+// Resolve picker values at the same revision as the form. No RPC is launched.
+export async function parameterChoices(doc,manifest){
+  const selectors=new Set(manifest.commands.flatMap(c=>Object.values(c.parameters??{}).map(v=>v.selector)));
+  const choices={};
+  if(selectors.has('object'))choices.object=(await modelObjects(doc)).map(o=>[o.node,o.name]);
+  if(selectors.has('bone'))choices.bone=(doc.paint.animation?.bones??[]).map(b=>[b.id,b.name]);
+  if(selectors.has('slot'))choices.slot=[doc.source.material,...Object.keys(doc.paint.textureSets??{})].map(k=>[k,k]);
+  if(selectors.has('document'))choices.document=Object.entries(doc.paint.imageDocuments??{}).map(([id,d])=>[id,d.name]);
+  if(selectors.has('brush'))choices.brush=Object.entries(doc.paint.brushes??{}).map(([id,b])=>[id,b.name]);
+  if(selectors.has('image'))choices.image=brushInventory(doc).images.map(i=>[i.id,i.id+'  '+i.width+' × '+i.height]);
+  return choices;
+}
+
 function paintTargets(doc){
   const p=doc.paint;
   const layers=stack=>stack.layers.map(({id,name,kind,locked})=>({id,name,kind,locked:!!locked}));
