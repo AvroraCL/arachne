@@ -732,6 +732,7 @@ async function verifySourceShader(doc,route){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1530,height:960}});
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
+  page.on('console',message=>{if(message.type()==='error'&&/Shader Error|VALIDATE_STATUS|GL_INVALID/.test(message.text()))errors.push(message.text());});
   page.setDefaultTimeout(15000);
   const shader=page.locator('.editor-area[data-editor=shader]'),stage=shader.locator('.shader-stage');
   const add=shader.getByRole('button',{name:'添加材质节点',exact:true});
@@ -788,6 +789,94 @@ async function verifySourceShader(doc,route){
   assert.equal(await inputs.count(),4);
   assert.deepEqual(errors,[]);
   console.log('PASS direct source graph, GLB map links, isolated save, undo/redo and reopen');
+  if(process.argv.includes('--glass'))await verifyGlass(page,shader,route,selectSlot,errors);
+}
+async function verifyGlass(page,shader,route,selectSlot,errors){
+  const stage=shader.locator('.shader-stage'),paint=route+'/paint';
+  const frame=async()=>{await stage.focus();await page.keyboard.press('Home');};
+  const commit=async action=>{
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/paint/commands')&&r.request().method()==='POST'),
+      action()
+    ]);
+    assert.ok(response.ok(),response.ok()?'':await response.text());
+    await shader.locator('button.shader-port:enabled').first().waitFor();
+  };
+  await frame();await page.keyboard.press('Shift+A');
+  await page.getByRole('searchbox',{name:'搜索可添加的节点'}).fill('玻璃');
+  await commit(()=>page.getByRole('menuitem',{name:'玻璃 BSDF',exact:true}).click());
+  const glass=shader.locator('.shader-node[data-type=glass]');
+  const ior=glass.getByLabel('玻璃 BSDF 折射率',{exact:true});
+  assert.equal(await ior.inputValue(),'1.5');
+  assert.equal(await glass.locator('.shader-port[data-direction=in]').count(),4);
+  await commit(async()=>{await ior.fill('1.62');await ior.press('Enter');});
+  const stack=async()=>(await json(route)).paint.textureSets.Latch.materialGraph;
+  const connected=g=>g.links.find(l=>l.to.node==='output').from.node;
+  assert.equal(connected(await stack()),'pbr');
+  await frame();
+  const source=glass.locator('[data-direction=out][data-port=surface]');
+  const target=shader.locator('[data-node=output] [data-direction=in][data-port=surface]');
+  await commit(async()=>{
+    const from=await source.boundingBox(),to=await target.boundingBox();
+    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
+    await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8});await page.mouse.up();
+  });
+  const saved=await json(route),graph=saved.paint.textureSets.Latch.materialGraph;
+  assert.equal(connected(graph),graph.nodes.find(n=>n.type==='glass').id);
+  assert.ok(graph.nodes.some(n=>n.type==='pbr'));
+  const r=await fetch(origin+paint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:saved.revision,resolution:256,textureSet:'Latch'})});
+  assert.ok(r.ok,r.ok?'':await r.text());
+  const pixels=Buffer.from(await r.arrayBuffer());
+  assert.deepEqual([...pixels.subarray(0,5)],[255,255,255,0,0]);
+  await frame();await page.keyboard.press('Control+z');
+  await until(async()=>connected(await stack())==='pbr','undo glass');
+  await frame();await page.keyboard.press('Control+Shift+z');
+  await until(async()=>connected(await stack())===connected(graph),'redo glass');
+  await page.reload();await selectSlot();
+  assert.equal(await ior.inputValue(),'1.62');
+  assert.deepEqual(await stack(),graph);
+  await page.getByRole('button',{name:'材质预览',exact:true}).click();
+  const view=page.locator('.editor-viewport[data-state=ready]').first();
+  const picture=()=>view.locator('canvas').first().screenshot({style:'.editor-viewport > :not(canvas){visibility:hidden !important}'});
+  const before=await picture();
+  await frame();
+  await glass.locator('.shader-node-title').click();
+  await page.getByRole('button',{name:'聚焦所选节点',exact:true}).click();
+  await commit(async()=>{await ior.fill('2.4');await ior.press('Enter');});
+  const after=await picture();
+  assert.ok(!before.equals(after),'changing just glass IOR must change visible material pixels');
+  await frame();await page.keyboard.press('Control+z');
+  await until(async()=>await ior.inputValue()==='1.62','undo glass IOR');
+  await until(async()=>before.equals(await picture()),'restore glass pixels');
+  assert.deepEqual(errors,[]);
+  console.log('PASS glass socket drag, native tint/roughness, undo, redo and reload');
+  if(!process.argv.includes('--glb-smoke'))return;
+  const finished=({id})=>until(async()=>{
+    const job=await json(route+'/jobs/'+id);
+    if(['failed','interrupted','cancelled'].includes(job.status))throw Error(job.error);
+    return job.status==='completed'&&job;
+  },id);
+  const {revision}=await json(route);
+  const preview=await finished(await json(paint+'/preview',{revision}));
+  const delivery=await finished(await json(paint+'/export-glb',{revision,previewId:preview.id,confirmed:true}));
+  const bytes=Buffer.from(await (await fetch(origin+delivery.glbUrl)).arrayBuffer());
+  const scene=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  const ext=scene.materials.find(m=>m.name==='Latch').extensions;
+  assert.equal(ext.KHR_materials_transmission.transmissionFactor,1);
+  assert.equal(ext.KHR_materials_ior.ior,1.62);
+  assert.ok(scene.extensionsUsed.includes('KHR_materials_transmission')&&scene.extensionsUsed.includes('KHR_materials_ior'));
+  assert.ok(!scene.materials.find(m=>m.name==='Shell').extensions?.KHR_materials_transmission);
+  console.log('PASS GLB transmission and IOR only on the connected slot');
+  if(process.argv.includes('--render-smoke')){
+    const camera={projection:'orthographic',eye:[0,0,3],target:[0,0,0],up:[0,1,0],fov:40,orthoHeight:2};
+    const settings={width:128,height:128,samples:4,device:'cpu',camera};
+    const render=await finished(await json(paint+'/render',{revision,settings}));
+    const png=Buffer.from(await (await fetch(origin+render.renderUrl)).arrayBuffer());
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[128,128]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS path traced render with glass and opaque material');
+  }
 }
 async function verifyBrowser(doc,route){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});

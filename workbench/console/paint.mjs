@@ -14,7 +14,7 @@ import {validateObjectShading,changeObjectShading} from './public/object-shading
 import {validateSceneCollections,applySceneCollectionsCommand,excludedObjectNames,holdoutObjectNames} from './public/scene-collections.mjs';
 import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
-import {compileMaterialGraph,compilePaintMaterials} from './public/material-graph.mjs';
+import {compileMaterialGraph,compilePaintMaterials,glassSurfaces} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
@@ -1948,7 +1948,7 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
   }
   let result;
   await run('glb-input',{...glbModelOptions(doc,model,out),textureSize:j.textureSize,material:doc.source.material,bake,
-    highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
+    glassSurfaces:Object.fromEntries(glassSurfaces(doc)),highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
     {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
   signal?.throwIfAborted();
   if(!result)throw Error('GLB 导出未返回文件校验值');
@@ -1970,6 +1970,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
     assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;
+  renderer.glassSurfaces=Object.fromEntries(glassSurfaces(doc));
   if(doc.paint.objectShading)renderer.objectShading=doc.paint.objectShading;
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
   let render;

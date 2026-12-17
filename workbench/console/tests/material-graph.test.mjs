@@ -2,10 +2,54 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {compileMaterialGraph,defaultMaterialGraph,defaultPaintStackGraph,importedMaterialGraph,makeNode} from '../public/material-graph.mjs';
-import {importedMaterialInputs} from '../public/viewport-materials.mjs';
+import {importedMaterialInputs,glassMaterial} from '../public/viewport-materials.mjs';
+import {glassSurfaces,compileLibraryMaterial} from '../public/material-graph.mjs';
+import {MeshStandardMaterial,Texture} from 'three';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {textureColorSpaces} from '../public/image-color-spaces.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+
+test('glass optics follow just the connected surface, including scalar math, reroutes and drafts',()=>{
+  const graph=defaultMaterialGraph();
+  const glass=makeNode('glass',0,0,'glass');
+  const wire=(node,port,to,input)=>({from:{node,port},to:{node:to,port:input}});
+  graph.nodes.push(glass);
+  assert.equal(compileMaterialGraph(graph).glassIor,undefined);
+  const doc={source:{material:'A'},paint:{materialGraph:graph,assets:{},textureSets:{B:{}}}};
+  assert.equal(glassSurfaces(doc).size,0);
+  const pbr=structuredClone(graph);
+  graph.links.find(l=>l.to.node==='output').from.node='glass';
+  assert.equal(compileMaterialGraph(graph).glassIor,1.5);
+  assert.deepEqual([...glassSurfaces(doc)],[['A',1.5]]);
+  assert.equal(glassSurfaces(doc,{op:'shader',graph:pbr}).size,0);
+  assert.deepEqual([...glassSurfaces(doc,{op:'textureSet',name:'B',edit:{op:'shader',graph}})],[['A',1.5],['B',1.5]]);
+  const number=makeNode('value',0,0,'n'),math=makeNode('math',0,0,'m');
+  number.params.value=3.4;
+  graph.nodes.push(number,math,makeNode('reroute',0,0,'r'));
+  graph.links.push(wire('n','value','m','a'),wire('m','value','r','input'),wire('r','output','glass','ior'));
+  assert.equal(compileMaterialGraph(graph).glassIor,1.7);
+  graph.links.at(-1).muted=true;
+  assert.equal(compileMaterialGraph(graph).glassIor,1.5);
+  delete graph.links.at(-1).muted;
+  number.params.value=0;
+  assert.throws(()=>compileMaterialGraph(graph),/折射率/);
+  graph.links.find(l=>l.to.node==='m').from={node:'paint',port:'roughness'};
+  assert.throws(()=>compileMaterialGraph(graph),/常量/);
+  assert.throws(()=>compileLibraryMaterial(pbr),/玻璃/);
+});
+
+test('glass keeps tint, roughness and normal maps while leaving the imported material intact',()=>{
+  const source=new MeshStandardMaterial({color:0xbbddff,opacity:.25,transparent:true,metalness:1,roughness:.23});
+  source.map=new Texture();source.roughnessMap=new Texture();source.normalMap=new Texture();
+  const glass=glassMaterial(source,1.63);
+  assert.ok(glass.isMeshPhysicalMaterial&&glass.defines.PHYSICAL==='');
+  assert.equal(glass.transmission,1);assert.equal(glass.ior,1.63);
+  assert.equal(glass.opacity,1);assert.equal(glass.transparent,false);assert.equal(glass.metalness,0);
+  for(const key of ['map','roughnessMap','normalMap','roughness'])assert.equal(glass[key],source[key]);
+  assert.equal(glass.color.getHex(),source.color.getHex());
+  assert.equal(glassMaterial(source,1.4,glass),glass);assert.equal(glass.ior,1.4);
+  assert.equal(source.opacity,.25);assert.equal(source.metalness,1);
+});
 
 test('imported slots keep original factors and connect only maps extracted by the GLB seeder',()=>{
   const map={index:0},pbrMetallicRoughness={baseColorTexture:map,metallicRoughnessTexture:map};

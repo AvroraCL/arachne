@@ -27,6 +27,27 @@ export function importedMaterialInputs({meshes=[],materials=[]}){
   return slots;
 }
 
+// A separate physical variant keeps the imported material intact on undo.
+// Copy only standard PBR fields, never the original transmission/alpha masks.
+export function glassMaterial(source,ior,material=new THREE.MeshPhysicalMaterial()){
+  if(source.isMeshStandardMaterial)THREE.MeshStandardMaterial.prototype.copy.call(material,source);
+  else{
+    material.name=source.name;material.map=source.map;material.color.copy(source.color);
+    material.side=source.side;material.userData={...source.userData};
+  }
+  material.defines={STANDARD:'',PHYSICAL:''};
+  material.metalness=0;material.metalnessMap=null;
+  material.emissive.set(0);material.emissiveMap=null;
+  material.alphaTest=0;material.alphaHash=false;material.alphaMap=null;
+  material.transparent=false;material.opacity=1;material.depthWrite=true;
+  material.transmission=1;material.ior=ior;
+  // Screen-space refraction needs a finite distance. The path tracer uses
+  // geometry for the exit interface when the surface has nonzero thickness.
+  material.thickness=source.thickness||.01;
+  material.needsUpdate=true;
+  return material;
+}
+
 // Display-only alternate. The imported PBR material remains available unchanged.
 export function createUnlitMaterial(source) {
   const material = new THREE.MeshBasicMaterial({

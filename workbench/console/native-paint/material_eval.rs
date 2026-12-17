@@ -352,7 +352,9 @@ impl Plan {
                         .push(Node::Ramp(get("value", s("value")?)?, stops, colors));
                     fields(&[("color", slot(Kind::Color))])
                 }
-                "pbr" => {
+                // Glass shares the baked tint, roughness and tangent normal fields.
+                // Transmission and IOR belong to the surface, never the alpha map.
+                "pbr" | "glass" => {
                     let base = [
                         Source::Color(rgb(p["color"].as_str().unwrap_or("#262a30"), table)?),
                         Source::Scalar(Scalar::Int(0)),

@@ -106,7 +106,7 @@ impl Schema {
         let ui = json!({
             "nodeTypes": material,
             "brushNodeTypes": brush,
-            "libraryNodeTypes": material.iter().filter(|(key, _)| *key != "paint").collect::<IndexMap<_, _>>(),
+            "libraryNodeTypes": material.iter().filter(|(key, _)| !matches!(key.as_str(), "paint" | "glass")).collect::<IndexMap<_, _>>(),
             "channels": data["channels"],
             "packedLayouts": data["packedLayouts"],
             "colorGroups": data["colorGroups"],

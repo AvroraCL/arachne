@@ -85,7 +85,7 @@ export function setupPaintAreas(hooks){
       }
       const slotDraft=['image','textureSet'].includes(edit?.op)?op:null;
       for(const editor of visibleEditors){
-        if(editor.kind==='viewport'&&editor.isReady())editor.viewport.previewSlotEdit(slotDraft);
+        if(editor.kind==='viewport'&&editor.isReady())editor.viewport.previewSlotEdit(edit?.op==='shader'?edit:slotDraft);
         if(editor.kind==='uv')editor.previewSlotEdit?.(slotDraft);
       }
       if(edit?.op==='textureSet'||edit?.op==='image'&&!Object.hasOwn(mainSources,edit.documentId)){

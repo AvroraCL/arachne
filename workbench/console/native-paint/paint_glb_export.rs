@@ -39,6 +39,8 @@ struct SceneExport {
     #[serde(default)]
     source_materials: HashMap<String, Override>,
     #[serde(default)]
+    glass_surfaces: HashMap<String, f64>,
+    #[serde(default)]
     marks: HashMap<String, PathBuf>,
     asset_files: Option<AssetFiles>,
     #[serde(default, rename = "verifyNativeUV")]
@@ -853,6 +855,9 @@ fn export_scene<T>(
             }
         }
         apply_paint_layers(stacks, &mut materials, &meshes, &mut textures)?;
+        if !config.glass_surfaces.is_empty() {
+            apply_glass_surfaces(&mut scene, &mut materials, &config.glass_surfaces)?;
+        }
     }
 
     let mut asset: Object = required(&scene, "asset")?;
@@ -895,6 +900,37 @@ fn write_delivered_glb(path: &Path, metadata: &[u8], binary: &[u8]) -> io::Resul
     let mut file = HashWriter::new(BufWriter::new(File::create_new(path)?));
     write_glb_chunks(&mut file, metadata, binary, lengths)?;
     file.finish()
+}
+
+fn apply_glass_surfaces(
+    scene: &mut Object,
+    materials: &mut [Object],
+    surfaces: &HashMap<String, f64>,
+) -> Result<()> {
+    let mut used: Vec<String> = field(scene, "extensionsUsed")?.unwrap_or_default();
+    for key in ["KHR_materials_transmission", "KHR_materials_ior"] {
+        if !used.iter().any(|name| name == key) {
+            used.push(key.to_owned());
+        }
+    }
+    set(scene, "extensionsUsed", used)?;
+    for material in materials {
+        let Some(name) = field::<String>(material, "name")? else { continue };
+        let Some(&ior) = surfaces.get(&name) else { continue };
+        if !(1.0..=1000.0).contains(&ior) {
+            return Err("玻璃折射率无效".into());
+        }
+        let mut ext: Object = field(material, "extensions")?.unwrap_or_default();
+        ext.shift_remove("KHR_materials_unlit");
+        set(&mut ext, "KHR_materials_transmission", json!({"transmissionFactor":1.0}))?;
+        set(&mut ext, "KHR_materials_ior", json!({"ior":ior}))?;
+        set(material, "extensions", ext)?;
+        set(material, "alphaMode", "OPAQUE")?;
+        material.shift_remove("alphaCutoff");
+        material.shift_remove("emissiveTexture");
+        material.shift_remove("emissiveFactor");
+    }
+    Ok(())
 }
 
 fn apply_paint_layers(

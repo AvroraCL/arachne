@@ -16,10 +16,11 @@ import {channelSpecs,activePaintChannels} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {applyModelState} from './paint-model-state.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
+import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
 import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
-import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs} from './viewport-materials.mjs';
+import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs,glassMaterial} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
@@ -143,6 +144,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  function notifyCamera(){const data=camera.matrixWorld.elements.concat(camera.projectionMatrix.elements).map(n=>n.toPrecision(12)).join(',');if(data!==cameraSignature){cameraSignature=data;host.dataset.projection=camera.isOrthographicCamera?'orthographic':'perspective';host.dispatchEvent(new CustomEvent('viewport-camera'));}}
 
   const materialState=new WeakMap(), contactMaterials=new WeakSet(),sourceChannels=new Set();
+  const glassVariants=new Map();
+  let glass=new Map(),glassDraft=false;
   const markedMaps=new Map();
   let sourcePreview=null;
   const materials=new Map(),materialUsers=new Map(),loader=createViewportModelLoader(),gizmoState={instance:null};
@@ -683,6 +686,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    for(const variant of glassVariants.values())variant.dispose();
+    glassVariants.clear();glass.clear();glassDraft=false;
     clearTimeout(pageOutTimer);pagedOut=false;cancelProxy();pager.clear();savedPaint=null;
     shading.clear();
     if (!model) return;
@@ -901,6 +906,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function previewSlotEdit(operation){
     const edit=Array.isArray(operation)?operation[0]:operation;
+    const shader=edit?.op==='shader'||edit?.op==='textureSet'&&edit.edit?.op==='shader';
+    if(shader||glassDraft){
+      glassDraft=shader;
+      syncGlass(shader?edit:null);
+    }
     for(const [name,entry] of slotTextures){
       const marks=Array.isArray(operation)&&operation.length&&operation.every(o=>o?.op==='textureSet'&&o.name===name&&o.edit?.stroke?.marking);
       const next=marks?operation.map(o=>o.edit):edit?.op==='textureSet'&&edit.name===name?edit.edit:edit&&Object.hasOwn(entry.sources,edit.documentId)?operation:null;
@@ -909,7 +919,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
 
+  function syncGlass(draft){
+    const next=glassSurfaces(doc,draft),previous=glass;
+    glass=next;
+    for(const name of new Set([...previous.keys(),...next.keys()])){
+      if(previous.get(name)!==next.get(name))paintMaterials(name);
+    }
+  }
   function paintMaterials(onlyName) {
+    let rebind=false;
     const projected=hasProjectedFill();
     const enabled=new Set(livePaint?activePaintChannels(doc.paint):manifest?.activeChannels||activePaintChannels(doc?.paint));
     const mapKey=key=>key==='ao'?'scalar':key==='height'||key==='alpha'?'detail':key;
@@ -999,9 +1017,17 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         }
         if(sourcePbr)inspectSourceChannel(material,slotMaps?{...sourcePbr,metalnessMap:slotMaps.scalar,roughnessMap:slotMaps.scalar,roughness:1,metalness:1}:sourcePbr,slotMaps?null:factors,inspectionChannel);
         pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel);
+        const variant=glassVariants.get(material);
+        if(glass.has(name)&&!sourcePbr&&!inspectionChannel&&!maskPreview&&!dimmed){
+          glassVariants.set(material,glassMaterial(material,glass.get(name),variant));
+          if(!variant)rebind=true;
+        }else if(variant){
+          variant.dispose();glassVariants.delete(material);rebind=true;
+        }
         material.needsUpdate = true;
       }
     }
+    if(rebind&&model)bindShading();
     request();
   }
   function textureStatus(){if(!manifest)return;if(['image_generation','pbr_paint'].includes(doc?.workflowType)){host.dataset.textureKind=manifest.textureRevision===null?'original':'baked';host.dataset.textureRevision=String(manifest.textureRevision);state(manifest.textureLabel,'ready');return;}host.dataset.textureKind=manifest.textureRevision===null?'original':'baked';host.dataset.textureRevision=String(manifest.textureRevision);const current=manifest.textureRevision===doc?.revision;state(manifest.textureLabel+(current?'　与当前版本一致':'　画板修改尚未烘焙到此贴图'),current?'ready':'notice');}
@@ -1119,6 +1145,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       applyModelState(model,doc.modeling);
       topUp.fromArray(next.topUp);host.dataset.meshes=String(next.metadata.mesh_count);host.dataset.uvUnchanged=String(next.metadata.uv_unchanged);
       prepareModelScene(doc.paint?.renderLighting);
+      glass=glassSurfaces(doc);
       onMaterials(next.metadata.materials);if(unlit)shade(true);await applyTexture(resolvedTexture(next),token);if(token!==sequence)return;if(excludedObjects.size)applyExcludedObjects();if(previousCamera)applyCamera(previousCamera);else fit();host.dataset.state='ready';syncSlotTextures();if(doc.paint.textureLayout)paintMaterials();
     }catch(e){if(token!==sequence)return;host.dataset.state='error';state('三维视口：'+e.message,'error');}
   }
@@ -1169,6 +1196,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       applyModelState(model,doc.modeling);updateModelBounds();request();
     }
     if(model&&host.dataset.state==='ready'){
+      glassDraft=false;syncGlass();
       syncSlotTextures();
       if(JSON.stringify(previous.paint?.textureLayout)!==JSON.stringify(next.paint?.textureLayout)){
         if(savedPaint&&previous.source.material===doc.source.material)applyLivePaint(...savedPaint);
@@ -1543,13 +1571,17 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function shade(flat) {
     unlit = flat;
     if (!model) return;
+    bindShading();
+    paintMaterials();
+  }
+  function bindShading(){
     model.traverse(object => {
       if (!object.isMesh) return;
-      const list = flat ? object.userData.viewportUnlitMaterials : object.userData.viewportOriginalMaterials;
-      object.material = list.length === 1 ? list[0] : list;
+      const list = unlit ? object.userData.viewportUnlitMaterials : object.userData.viewportOriginalMaterials;
+      const display=material=>glassVariants.get(material)??material;
+      object.material = list.length === 1 ? display(list[0]) : glassVariants.size?list.map(display):list;
     });
     previewModel?.traverse(object=>{if(object.isMesh&&object.userData.original?.isMesh)object.material=object.userData.original.material;});
-    paintMaterials();
   }
   function setDisplay(mode,nextXray,inspectMask,creases=false,orientation=false){
     wireCreases=creases;

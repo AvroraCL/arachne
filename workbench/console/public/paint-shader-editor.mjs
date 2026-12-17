@@ -12,18 +12,18 @@ import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {readNodeClipboard,writeNodeClipboard} from './node-clipboard.mjs';
 
-const labels={...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
+const labels={ior:'折射率',...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
 const operations={add:'加',subtract:'减',multiply:'乘',divide:'除',minimum:'最小值',maximum:'最大值'};
 // Blender 5.1 node_add_menu_shader.py, restricted to nodes this graph can create.
 const wireStroke=kind=>['cut','mute','reroute-cut'].includes(kind);
 const nodeMenuGroups=[
-  ['输入',['color','uv','value','paint','brush']],['输出',['output']],['着色器',['pbr']],
+  ['输入',['color','uv','value','paint','brush']],['输出',['output']],['着色器',['glass','pbr']],
   ['颜色',['ramp','mix','combineColor','separateColor']],['纹理',['image','noise','noise3d','wave']],
   ['实用工具',[['数学',['math']],['矢量',['mapping']]]],['布局',['reroute']]
 ];
 const nodeIcons={reroute:'chain',paint:'fillLayer',color:'colorRange',value:'adjustment',uv:'grid',mapping:'transform',
   wave:'smooth',noise:'rendered',noise3d:'rendered',image:'image',separateColor:'colorRange',combineColor:'colorRange',
-  mix:'adjustment',math:'plus',ramp:'gradient',pbr:'material',brush:'brush',output:'exportFile'};
+  mix:'adjustment',math:'plus',ramp:'gradient',pbr:'material',glass:'material',brush:'brush',output:'exportFile'};
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 // The world exposes the renderer's existing environment, whose connection is fixed.
 const worldTypes={
@@ -191,6 +191,10 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     actions.options[3].disabled=!!target?.source;
     const sourceHint=target?.source?.shaderInputs?.length?'原模型材质 · 编辑节点时自动保留原贴图':'原模型材质 · 可编辑节点';
     summary.textContent=target?.source?target.reason||sourceHint:graph?(selection.size?`已选择 ${selection.size} 个节点`:`${graph.nodes.length} 个节点，${graph.links.length} 条连线`):'';
+    if(selection.size===1&&graph?.nodes.some(n=>n.type==='glass'&&selection.has(n.id))&&
+      !graph.links.some(link=>!link.muted&&selection.has(link.from.node))){
+      summary.textContent='将 BSDF 输出连接到「材质输出」的「表面」';
+    }
     sourceFields?.sync();
     material.title=material.textContent;syncSelectMenu(actions);
   }
@@ -252,7 +256,8 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   function socket(node,port,direction,type,linked=false){
     const dot=el('button','shader-port');dot.type='button';dot.dataset.port=port;dot.dataset.direction=direction;dot.dataset.type=type;
     dot.toggleAttribute('data-linked',linked||direction==='out');
-    dot.title=`${nodeTypes[node.type].name} · ${portNames[port]}${direction==='in'?'输入':'输出'}`;dot.setAttribute('aria-label',dot.title);return dot;
+    const label=node.type==='glass'&&port==='surface'?'BSDF':portNames[port];
+    dot.title=`${nodeTypes[node.type].name} · ${label}${direction==='in'?'输入':'输出'}`;dot.setAttribute('aria-label',dot.title);return dot;
   }
   function draw(){
     sourceFields?.dispose?.();sourceFields=undefined;
@@ -268,12 +273,12 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         box.append(socket(node,'input','in',spec.inputs.input,graph.links.some(l=>l.to.node===node.id)),socket(node,'output','out',spec.outputs.output));world.append(box);continue;
       }
       const header=el('div','shader-node-title'),symbol=el('span','shader-node-icon'),name=el('span','shader-node-name',spec.name),grip=el('span','shader-node-grip');
-      symbol.innerHTML=workspaceIcons[{paint:'fillLayer',image:'image',uv:'grid',mapping:'transform',output:'return',pbr:'material',color:'rendered',value:'settings',math:'settings',mix:'material',ramp:'rendered',brush:'brush',environment:'world',worldOutput:'return'}[node.type]]||workspaceIcons.settings;
+      symbol.innerHTML=workspaceIcons[{paint:'fillLayer',image:'image',uv:'grid',mapping:'transform',output:'return',pbr:'material',glass:'material',color:'rendered',value:'settings',math:'settings',mix:'material',ramp:'rendered',brush:'brush',environment:'world',worldOutput:'return'}[node.type]]||workspaceIcons.settings;
       symbol.setAttribute('aria-hidden','true');grip.setAttribute('aria-hidden','true');header.dataset.move=node.id;header.append(symbol,name,grip);box.append(header);
       const values={...spec.defaults,...node.params},inlineOutputs=new Set(Object.keys(spec.outputs).filter(port=>Object.hasOwn(values,port)&&!Object.hasOwn(spec.inputs,port)));
       const outputs=el('div','shader-outputs');
       for(const [port,type] of Object.entries(spec.outputs))if(!inlineOutputs.has(port)){
-        const row=el('div','shader-port-row out');row.append(el('span','',portNames[port]),socket(node,port,'out',type));outputs.append(row);
+        const row=el('div','shader-port-row out');row.append(el('span','',node.type==='glass'?'BSDF':portNames[port]),socket(node,port,'out',type));outputs.append(row);
       }
       if(outputs.children.length)box.append(outputs);
       const params=el('div','shader-params'),incoming=new Map(graph.links.filter(link=>link.to.node===node.id&&!link.muted).map(link=>[link.to.port,link.from]));
@@ -301,13 +306,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       for(const param of menuParams)if(Object.hasOwn(values,param))params.append(parameterRow(param,values[param]));
       for(const [port,type] of Object.entries(spec.inputs)){
         if(node.type==='pbr'&&target?.source&&sourceFields.rows[port])continue;
-        if(!incoming.has(port)&&Object.hasOwn(values,port)){params.append(parameterRow(port,values[port]));continue;}
+        if(!incoming.has(port)&&Object.hasOwn(values,port)&&!(node.type==='glass'&&port==='normal')){params.append(parameterRow(port,values[port]));continue;}
         const row=el('div','shader-input-row'),caption=el('span','shader-param-name',portNames[port]),from=incoming.get(port);
         row.append(socket(node,port,'in',type,!!from),caption);
         if(from){
           row.classList.add('shader-linked');const source=graph.nodes.find(n=>n.id===from.node),text=nodeTypes[source.type].name;
           const reference=el('span','shader-link-source',text);reference.title=`来自 ${text} · ${portNames[from.port]}；拖动输入线头改接，放空断开`;row.append(reference);
-        }else row.append(el('span','shader-unlinked','未连接'));
+        }else row.append(el('span','shader-unlinked',node.type==='glass'&&port==='normal'?'默认法线':'未连接'));
         params.append(row);
       }
       if(node.type==='ramp'){
@@ -341,9 +346,10 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
             input.step='any';
             if(Number.isFinite(spec.defaults?.[param]))input.dataset.scrubDefault=String(spec.defaults[param]);
             input.dataset.scrubSpeed=['uvRadius','smoothing','tipAngle','roundness','scatter','grain'].includes(param)?'1':param==='rotation'?'.5':'.01';
-            const limits=node.type==='brush'?brushParamRanges[param]:
+            const limits=node.type==='brush'?brushParamRanges[param]:param==='ior'?[1,1000]:
               ['noise','noise3d'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
             if(limits)[input.min,input.max]=limits.map(String);
+            if(param==='ior')input.title='折射率（IOR） · 支持固定数值或常量数学运算';
           }
         }
         input.value=value;if(input.type==='checkbox')input.checked=value;input.setAttribute('aria-label',`${spec.name} ${labels[param]}`);input.dataset.param=param;row.append(caption,input);
@@ -423,7 +429,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         }
         if(!nodeTypes[entry])return [];
         if(entry==='output')return [{label:nodeTypes.output.name,icon:nodeIcons.output,enabled:false,title:'此节点树已有唯一的输出节点'}];
-        return [{label:nodeTypes[entry].name,icon:nodeIcons[entry],keywords:entry,run:()=>addNode(entry,at)}];
+        return [{label:nodeTypes[entry].name,icon:nodeIcons[entry],keywords:entry==='glass'?'glass bsdf 折射 透射':entry,run:()=>addNode(entry,at)}];
       });
     }
     return items(nodeMenuGroups);

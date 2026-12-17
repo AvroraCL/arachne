@@ -184,6 +184,47 @@ struct PlanNode<'a> {
     inputs: IndexMap<&'a str, &'a Value>,
 }
 
+fn scalar_math(operation: &str, a: f64, b: f64) -> f64 {
+    match operation {
+        "add" => a + b,
+        "subtract" => a - b,
+        "multiply" => a * b,
+        "divide" => if b.abs() > 1e-12 { a / b } else { 0.0 },
+        "minimum" | "maximum" if a.is_nan() || b.is_nan() => f64::NAN,
+        "minimum" => a.min(b),
+        "maximum" => a.max(b),
+        _ => unreachable!(),
+    }
+}
+
+// Both glTF and the path tracer have one IOR per surface. Resolve only
+// uniform scalar expressions, following the same active links as the baker.
+fn glass_ior(plan: &[PlanNode<'_>]) -> Result<f64, &'static str> {
+    let mut values = HashMap::new();
+    for node in plan {
+        let scalar = |key: &str| match node.inputs.get(key) {
+            Some(link) => values.get(link["node"].as_str()?).copied(),
+            None => node.params.get(key)?.as_f64(),
+        };
+        let value = match node.kind {
+            "value" => scalar("value"),
+            "math" => scalar("a").zip(scalar("b")).map(|(a, b)| {
+                scalar_math(node.params["operation"].as_str().unwrap(), a, b)
+            }),
+            "reroute" => scalar("input"),
+            "glass" => {
+                let ior = scalar("ior").ok_or("玻璃折射率仅支持固定数值或常量数学运算")?;
+                return (1.0..=1000.0).contains(&ior).then_some(ior).ok_or("玻璃折射率须在 1 到 1000 之间");
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            values.insert(node.id, value);
+        }
+    }
+    Err("玻璃材质缺少折射率")
+}
+
 pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice::<Request>(bytes)
         .map_err(|_| GRAPH.to_owned())
@@ -300,6 +341,9 @@ impl Request {
 
     fn compile_library(&self, graph: &Value) -> Result<Value, String> {
         let plan = self.compile(graph)?;
+        if graph["nodes"].as_array().is_some_and(|nodes| nodes.iter().any(|node| node["type"] == "glass")) {
+            return Err("玻璃 BSDF 需要连接物体材质输出，不能用作填充层".into());
+        }
         if graph.is_null()
             || graph["nodes"]
                 .as_array()
@@ -393,7 +437,7 @@ impl Request {
             return Err(if brush {
                 "笔刷输出需要连接笔刷参数"
             } else {
-                "材质输出需要连接基础 PBR"
+                "材质输出需要连接基础 PBR 或玻璃 BSDF"
             }
             .into());
         }
@@ -442,7 +486,11 @@ impl Request {
         if self.action == Action::EvaluateBrush {
             return self.evaluate_brush(&plan);
         }
-        Ok(json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan }))
+        let mut result = json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan });
+        if plan.iter().any(|node| node.kind == "glass") {
+            result["glassIor"] = json!(glass_ior(&plan)?);
+        }
+        Ok(result)
     }
 
     fn node<'a>(
@@ -486,6 +534,7 @@ impl Request {
         defaults: &Map<String, Value>,
     ) -> Result<(), &'static str> {
         let (valid, error) = match (kind, key) {
+            ("glass", "ior") => (in_range(value, 1.0, 1000.0), "玻璃折射率须在 1 到 1000 之间"),
             ("ramp", "stops") => (
                 value
                     .as_array()
@@ -594,22 +643,7 @@ impl Request {
                 "value" => Output::Scalar(node.params["value"].as_f64().unwrap()),
                 "math" => {
                     let (a, b) = (scalar("a"), scalar("b"));
-                    Output::Scalar(match node.params["operation"].as_str().unwrap() {
-                        "add" => a + b,
-                        "subtract" => a - b,
-                        "multiply" => a * b,
-                        "divide" => {
-                            if b.abs() > 1e-12 {
-                                a / b
-                            } else {
-                                0.0
-                            }
-                        }
-                        "minimum" | "maximum" if a.is_nan() || b.is_nan() => f64::NAN,
-                        "minimum" => a.min(b),
-                        "maximum" => a.max(b),
-                        _ => unreachable!(),
-                    })
+                    Output::Scalar(scalar_math(node.params["operation"].as_str().unwrap(), a, b))
                 }
                 "brush" => Output::Settings(Value::Object(
                     self.types()["brush"]

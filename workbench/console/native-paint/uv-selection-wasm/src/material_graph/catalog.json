@@ -37,6 +37,7 @@
     "math": {"name":"数学","inputs":{"a":"scalar","b":"scalar"},"outputs":{"value":"scalar"},"defaults":{"operation":"multiply","a":1,"b":0.5}},
     "ramp": {"name":"颜色渐变","inputs":{"value":"scalar"},"outputs":{"color":"color"},"defaults":{"low":"#000000","high":"#ffffff","value":0.5}},
     "pbr": {"name":"基础 PBR","outputs":{"surface":"surface"}},
+    "glass": {"name":"玻璃 BSDF","inputs":{"color":"color","roughness":"scalar","ior":"scalar","normal":"color"},"outputs":{"surface":"surface"},"defaults":{"color":"#ffffff","roughness":0,"ior":1.5,"normal":"#8080ff"}},
     "output": {"name":"材质输出","inputs":{"surface":"surface"},"outputs":{},"defaults":{}}
   },
   "brush": {
@@ -90,6 +91,7 @@
     "b": "B",
     "factor": "系数",
     "surface": "表面",
+    "ior": "折射率",
     "red": "红色",
     "green": "绿色",
     "blue": "蓝色"

@@ -3,7 +3,7 @@ import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
 import {createExrScanlines,prepareMoveKernel} from './image-move-kernel.mjs';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
-import {applySurfaceMarks,applySourceFactors} from './viewport-materials.mjs';
+import {applySurfaceMarks,applySourceFactors,glassMaterial} from './viewport-materials.mjs';
 import {applyModelState} from './paint-model-state.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
 import {channelSpecs} from './paint-channels.mjs';
@@ -81,6 +81,18 @@ async function loadModel(input){
       if(maps.alpha){material.alphaMap=maps.alpha;material.opacity=1;material.transparent=material.alphaTest===0;material.depthWrite=!material.transparent;}
       material.needsUpdate=true;
     }
+  }
+  if(input.glassSurfaces&&Object.keys(input.glassSurfaces).length){
+    const variants=new Map();
+    const surface=source=>{
+      const name=renderMaterialName(source);
+      if(!Object.hasOwn(input.glassSurfaces,name))return source;
+      if(!variants.has(source))variants.set(source,glassMaterial(source,input.glassSurfaces[name]));
+      return variants.get(source);
+    };
+    root.traverse(node=>{
+      if(node.isMesh)node.material=Array.isArray(node.material)?node.material.map(surface):surface(node.material);
+    });
   }
   if(holdoutNames.size){
     const holdoutMat=new THREE.MeshStandardMaterial({color:0x000000,roughness:1,metalness:0});

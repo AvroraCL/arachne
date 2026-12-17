@@ -41,6 +41,22 @@ export function compileMaterialGraph(graph,assets={}){
   if(graph==null)return null;
   return processMaterialGraph({domain:material,graph,action:'compile'},assets);
 }
+// Only the reachable surface affects optics. The Rust compiler follows
+// reroutes, muted wires and constant math just as it does for baking.
+export function glassSurfaces(doc,draft){
+  const surfaces=new Map(),primary=doc.source.material;
+  const inspect=(name,stack,edit)=>{
+    const graph=edit?.op==='shader'?edit.graph:stack?.materialGraph;
+    if(!graph?.nodes.some(node=>node.type==='glass'))return;
+    const {glassIor}=compileMaterialGraph(graph,doc.paint.assets);
+    if(glassIor!=null)surfaces.set(name,glassIor);
+  };
+  inspect(primary,doc.paint,draft);
+  for(const [name,stack] of Object.entries(doc.paint.textureSets??{})){
+    inspect(name,stack,draft?.op==='textureSet'&&draft.name===name?draft.edit:null);
+  }
+  return surfaces;
+}
 export function compileLibraryMaterial(graph,assets={}){
   return processMaterialGraph({domain:material,graph,action:'compileLibrary'},assets);
 }
