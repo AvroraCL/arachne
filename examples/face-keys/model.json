@@ -1,0 +1,15 @@
+{
+  "parts": [
+    {"name":"Head","shape":"cube","position":[0,0.16,0],"size":[0.32,0.225,0.185],"bevel":0.038,"material":{"name":"Porcelain","color":"#DCE5E9","metallic":0.1,"roughness":0.42}},
+    {"name":"Face","shape":"cube","position":[0,0.159,0.082],"size":[0.285,0.185,0.059],"bevel":0.026,"material":{"name":"Glass","color":"#102235","metallic":0.32,"roughness":0.3}},
+    {"name":"Ear.L","shape":"cube","position":[0.165,0.157,0],"size":[0.039,0.1,0.113],"bevel":0.016,"material":{"name":"Lava","color":"#FA6720","metallic":0.1,"roughness":0.42}},
+    {"name":"Ear.R","shape":"cube","position":[-0.165,0.157,0],"size":[0.039,0.1,0.113],"bevel":0.016,"material":{"name":"Lava","color":"#FA6720","metallic":0.1,"roughness":0.42}},
+    {"name":"Band","shape":"cube","position":[0,0.273,0],"size":[0.099,0.017,0.09],"bevel":0.007,"material":{"name":"Lava","color":"#FA6720","metallic":0.1,"roughness":0.42}},
+    {"name":"Eye.L","shape":"cube","position":[0.067,0.179,0.112],"size":[0.027,0.059,0.009],"bevel":0.0038,"material":{"name":"Ice","color":"#44ECFC","metallic":0,"roughness":0.32}},
+    {"name":"Eye.R","shape":"cube","position":[-0.067,0.179,0.112],"size":[0.027,0.059,0.009],"bevel":0.0038,"material":{"name":"Ice","color":"#44ECFC","metallic":0,"roughness":0.32}},
+    {"name":"Mouth","shape":"cube","position":[0,0.123,0.112],"size":[0.056,0.009,0.009],"bevel":0.004,"material":{"name":"Ice","color":"#44ECFC","metallic":0,"roughness":0.32}},
+    {"name":"Neck","shape":"cube","position":[0,0.033,0],"size":[0.11,0.066,0.108],"bevel":0.014,"material":{"name":"Glass","color":"#102235","metallic":0.32,"roughness":0.3}}
+  ],
+  "camera": {"eye":[0,0.16,0.95],"target":[0,0.16,0],"fov":29},
+  "lighting":"metal"
+}

@@ -77,6 +77,7 @@ AEP 命令的 `parameters` 可以同时使用原类型简写和以下详细声�
 
 - `studio.timeline` 返回 `clips` 和骨骼摘要 `bones`。用 `studio.clips`（`animation.clips`）传 `{"clips":[{"name":"Idle","start":1,"end":24}]}` 替换整个命名区间列表，传空数组清除分段，保留关键帧。
 - `studio.keys` 新增 `track:"bone"`，目标为实际骨骼 ID。示例为 `{"track":"bone","target":"root","keys":[{"frame":4,"values":[0,0,0,0,0,15],"interpolation":"linear"}]}`。前 3 项为位移，后 3 项为旋转角度。写入需要动画读取和写入权限。
+- [分层角色表情示例](../examples/face-keys/README.md)用 Rust 把转头、眨眼和张嘴转换为可预览的 `studio.keys` 请求，附可编辑工程和检查图。
 - `studio.page`（`mesh.page`）需 `mesh.read`。从 `{"node":0,"primitive":0,"offset":0,"limit":4096}` 开始。每次用返回的 `next` 作为下一页 offset，直到为 null。分页期间使用同一修订号。顶点和三角面分别从同一行号起读，数量可能不同，三角面索引保持全局编号。实际页长受内存预算限制。受信任程序传入相同四个参数可在 `params.mesh` 中读取对应页。
 - `studio.patch`（`mesh.patch`）另需 `mesh.write`。传 `{"node":0,"primitive":0,"offset":100,"positions":[[1,2,3],[4,5,6]]}` 修改第 100、101 号顶点的局部绝对坐标。每块单独预览、提交和撤销。每次写入后重新读取修订和目标顶点。稀疏修改仍可用 `mesh.move`，整网格换拓扑仍用 `mesh.replace`。原生策略请求上限为 8 MiB。
 

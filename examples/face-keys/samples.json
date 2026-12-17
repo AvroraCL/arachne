@@ -1,0 +1,21 @@
+{
+  "head": "head",
+  "leftEye": "Eye.L",
+  "rightEye": "Eye.R",
+  "mouth": "Mouth",
+  "closedScale": 0.12,
+  "openScale": 4,
+  "samples": [
+    {"frame": 1,  "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 0},
+    {"frame": 7,  "pitch": -5, "yaw": -22, "roll": -4, "blinkL": 0, "blinkR": 0, "jawOpen": 0},
+    {"frame": 11, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 0},
+    {"frame": 13, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 1, "blinkR": 1, "jawOpen": 0},
+    {"frame": 15, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 0.5},
+    {"frame": 19, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 1},
+    {"frame": 23, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 0},
+    {"frame": 25, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 1, "blinkR": 0, "jawOpen": 0},
+    {"frame": 27, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 0},
+    {"frame": 31, "pitch": 8,  "yaw": 24,  "roll": 6,  "blinkL": 0, "blinkR": 0, "jawOpen": 0},
+    {"frame": 37, "pitch": 0,  "yaw": 0,   "roll": 0,  "blinkL": 0, "blinkR": 0, "jawOpen": 0}
+  ]
+}

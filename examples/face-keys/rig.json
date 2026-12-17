@@ -1,0 +1,54 @@
+{
+  "start": 1,
+  "end": 37,
+  "fps": 24,
+  "bones": [
+    {
+      "id": "head",
+      "name": "Head",
+      "object": "Head",
+      "head": [
+        0,
+        0,
+        0.153
+      ],
+      "tail": [
+        0,
+        0,
+        0.245
+      ],
+      "weight": 1,
+      "bindings": {
+        "Face": {
+          "weight": 1,
+          "weights": {}
+        },
+        "Ear.L": {
+          "weight": 1,
+          "weights": {}
+        },
+        "Ear.R": {
+          "weight": 1,
+          "weights": {}
+        },
+        "Band": {
+          "weight": 1,
+          "weights": {}
+        },
+        "Eye.L": {
+          "weight": 1,
+          "weights": {}
+        },
+        "Eye.R": {
+          "weight": 1,
+          "weights": {}
+        },
+        "Mouth": {
+          "weight": 1,
+          "weights": {}
+        }
+      }
+    }
+  ],
+  "tracks": []
+}
