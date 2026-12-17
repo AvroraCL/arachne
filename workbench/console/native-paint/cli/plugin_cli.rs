@@ -34,13 +34,13 @@ pub struct Reference {
 
 #[derive(Subcommand)]
 pub enum Plugin {
-    /// 将目录中的 plugin.json 和 main.mjs 打包，无需安装或执行
+    /// 根据清单打包 .zip 或 .arcplugin，无需安装或执行
     Pack {
         directory: PathBuf,
         #[arg(long)]
         output: PathBuf,
     },
-    /// 静态检查 ZIP 结构、声明、权限和参数定义
+    /// 静态检查 ZIP 或 .arcplugin 的结构、权限和参数定义
     Validate { zip: PathBuf },
     /// 插件目录。--available 含本机与按需安装的 Blender 模块，查询不下载
     List {
@@ -125,8 +125,11 @@ pub enum Plugin {
     },
     /// 提交计划，或调用原生 AEP 命令 ID.COMMAND
     Run {
-        #[arg(required_unless_present="plan", conflicts_with_all=["plan","key","wait","timeout"])]
+        #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         command: Option<String>,
+        /// 用计划输入执行命令，需 --key；AEP 计划只生成预览
+        #[arg(long, requires_all = ["command","key"], conflicts_with_all = ["from","preview","if_revision"])]
+        input: Option<PathBuf>,
         #[arg(long, requires = "command")]
         from: Option<PathBuf>,
         #[arg(long, requires = "command")]
@@ -139,9 +142,9 @@ pub enum Plugin {
         #[arg(long, required_unless_present = "command", requires = "key",
             conflicts_with_all = ["from", "preview", "if_revision"])]
         plan: Option<String>,
-        #[arg(long, requires = "plan")]
+        #[arg(long)]
         key: Option<String>,
-        #[arg(long, requires = "plan")]
+        #[arg(long, requires = "key")]
         wait: bool,
         /// 秒数，超时不会取消后台任务
         #[arg(long, default_value_t = 1800, value_parser = clap::value_parser!(u64).range(1..=86400))]
@@ -248,6 +251,16 @@ fn request(dir: &Path, mut body: Value) -> Result<Value> {
 fn aep_id(id: &str) -> String {
     id.strip_prefix("aep.").unwrap_or(id).to_owned()
 }
+fn aep_package(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let mut prefix = [0; 64];
+    let Ok(n) = fs::File::open(path).and_then(|mut f| f.read(&mut prefix)) else {
+        return false;
+    };
+    prefix[..n].iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
+}
 fn aep_action(op: &Plugin) -> Option<Aep> {
     match op {
         Plugin::Inspect { id } => Some(Aep::Inspect { id: aep_id(id) }),
@@ -262,23 +275,23 @@ fn aep_action(op: &Plugin) -> Option<Aep> {
             ..
         } => {
             let source = path.to_str()?;
-            (source.starts_with("https://")
-                || source.starts_with("github:")
-                || source.to_ascii_lowercase().ends_with(".arcplugin"))
-            .then(|| Aep::Install {
-                source: source.to_owned(),
-                manual: *manual,
-            })
+            (source.starts_with("https://") || source.starts_with("github:") || aep_package(path))
+                .then(|| Aep::Install {
+                    source: source.to_owned(),
+                    manual: *manual,
+                })
         }
         Plugin::Run {
             command: Some(command),
+            input: None,
+            key: None,
             from,
             preview,
             if_revision,
             if_preview,
             ..
         } => Some(Aep::Run {
-            command: command.clone(),
+            command: aep_id(command),
             from: from.clone(),
             preview: *preview,
             if_revision: *if_revision,
@@ -289,6 +302,55 @@ fn aep_action(op: &Plugin) -> Option<Aep> {
 }
 
 pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) -> Result<Value> {
+    if let Plugin::Run {
+        command: Some(_),
+        input: None,
+        key: Some(_),
+        ..
+    } = &op
+    {
+        return Err(super::Error::new("usage", "--key 需要 --input 或 --plan").into());
+    }
+    // Reuse the scheduler, including its hash checks and idempotency key.
+    if let Plugin::Run {
+        command: Some(command),
+        input: Some(input),
+        key,
+        wait,
+        timeout,
+        ..
+    } = op
+    {
+        let plan = plugin(
+            project,
+            configured.clone(),
+            Plugin::Plan {
+                command,
+                input,
+                expected: None,
+            },
+        )?;
+        if plan["passed"] == false {
+            return Ok(plan);
+        }
+        let id = plan["plan_id"].as_str().ok_or("未返回插件计划编号")?;
+        return plugin(
+            project,
+            configured,
+            Plugin::Run {
+                command: None,
+                input: None,
+                from: None,
+                preview: false,
+                if_revision: None,
+                if_preview: None,
+                plan: Some(id.to_owned()),
+                key,
+                wait,
+                timeout,
+            },
+        );
+    }
     if let Some(action) = aep_action(&op) {
         return aep::run(project, configured, action);
     }

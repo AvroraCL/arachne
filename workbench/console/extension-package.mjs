@@ -35,6 +35,11 @@ export async function makePackage(manifest,folder,names,key){
   ensure(Buffer.byteLength(bytes)<=limit,'插件包超过 32 MiB');
   return bytes;
 }
+export async function packDirectory(folder,key){
+  const manifest=await readJson(path.join(folder,'manifest.json'));
+  await nativePolicy({manifest});
+  return makePackage(manifest,folder,[...new Set([manifest.panel,manifest.executable].filter(Boolean))],key);
+}
 export function unpack(bytes){
   ensure(Buffer.byteLength(bytes)<=limit,'插件包超过 32 MiB');
   const {payload,digest,key,signature}=JSON.parse(bytes);

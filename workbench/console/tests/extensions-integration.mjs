@@ -79,6 +79,10 @@ try{
     const {pending}=await ui({action:'inspect',id});
     return {action:'approve',id,token:pending.token};
   };
+  const packed=path.join(tmp.path,'tint.arcplugin');
+  await plugin('pack',path.resolve('../../examples/plugins/tint'),'--output',packed);
+  const verified=await plugin('validate',packed);
+  assert.equal(verified.kind,'aep');assert.equal(verified.code_executed,false);
   const first=await sample('tint');
   await assert.rejects(plugin('enable','tint'));
   assert.equal((await plugin('list')).plugins.some(p=>p.id==='aep.tint'&&p.enabled),false);
@@ -92,6 +96,7 @@ try{
   assert.ok((await plugin('capabilities')).plugins.some(p=>p.id==='aep.tint'&&p.commands.length===2));
   const run=(key,...args)=>plugin('run',key,'--project',project,...args);
   const slot=(await run('tint.layers')).data.slots[0];
+  assert.equal((await run('aep.tint.layers')).data.slots[0].name,slot.name);
   const layers=slot.layers.filter(l=>l.kind==='fill'&&l.channels.color&&!l.mapped.includes('color')).slice(0,2).map(l=>l.id);
   assert.equal(layers.length,2);
   const file=path.join(tmp.path,'args.json');
@@ -296,6 +301,7 @@ try{
   await ui(await sample('tint','1.0.1'));
   await assert.rejects(tint(...rev),/重新预览/);
   await plugin('rollback','tint');
+  await ui({action:'lock',id:'tint',locked:false});
   const changed=path.join(tmp.path,'changed.json');
   await fs.writeFile(changed,JSON.stringify({slot:slot.name,layers,color:'#ff0000'}));
   await assert.rejects(run('tint.apply','--from',changed,...rev,'--if-preview',proof.previewToken),/重新预览/);

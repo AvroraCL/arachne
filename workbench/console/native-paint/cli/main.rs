@@ -78,7 +78,8 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   ui guide --json  读取 AI 教学模式说明和示例。ui connect --project ID --json 获取一次性协作链接
   viewport status | list | select | isolate | exit-local  查询或控制已连接的三维视口，详见 viewport -h
   plugin list | inspect ID | install SOURCE | enable ID | disable ID | update ID | rollback ID | remove ID
-  plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N]
+  plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N --if-preview TOKEN]
+  plugin run ID.COMMAND --input request.json --key KEY --wait
   composition --project ID [--shots shots.json --if-revision N] --json  读取视频序列或替换三维镜头
   animation --project ID [--frame 24 | --clip Walk --frame 0 | --from clip.json] --json
   material layers --slot Shell --project ID --kind text --fields id,color,bounds,content,editable --brief

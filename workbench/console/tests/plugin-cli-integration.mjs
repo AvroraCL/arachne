@@ -114,6 +114,8 @@ let receipt;
   assert.equal(plan.name,meta.name);
   receipt=cli('plugin','run','--plan',plan.plan_id,'--key',key,'--wait');
   assert.equal(receipt.status,'succeeded',JSON.stringify(receipt));
+  const shortcut=cli('plugin','run',command,'--input',inputFile,'--key',key,'--wait');
+  assert.equal(shortcut.job_id,receipt.job_id);
   assert.ok(receipt.verified&&receipt.artifacts_published&&!receipt.project_changed);
   const artifact=JSON.parse(await fs.readFile(path.join(receipt.output_directory,'result.json'),'utf8'));
   assert.equal(artifact.sandbox,true);assert.equal(artifact.command,command);

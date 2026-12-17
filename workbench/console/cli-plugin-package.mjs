@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {zipSync} from 'three/addons/libs/fflate.module.js';
+import {limit as aepLimit,nativePolicy,packDirectory,unpack} from './extension-package.mjs';
 import {parsePackage,packageLimit,fingerprint} from './plugins/package.mjs';
 import {readBlenderLink} from './plugins/blender/link.mjs';
 import {check,protocol,errorInfo,problem} from './plugins/agent/protocol.mjs';
@@ -13,17 +14,26 @@ async function file(input,limit){
 }
 async function inspect({action,source,output}){
   check(path.isAbsolute(source)&&['pack','validate'].includes(action));
-  let bytes;
+  let bytes,meta,hash,kind,signer;
   if(action==='pack'){
     check((await fs.lstat(source)).isDirectory(),'请选择插件源码目录');
-    check(path.isAbsolute(output)&&path.extname(output).toLowerCase()==='.zip','输出需要 ZIP 文件名');
-    bytes=zipSync({'plugin.json':await file(path.join(source,'plugin.json'),8192),
+    check(path.isAbsolute(output));
+    const files=await fs.readdir(source);
+    const aep=files.includes('manifest.json');
+    check(!aep||!files.includes('plugin.json'),'请只保留一种插件清单');
+    const ext=aep?'.arcplugin':'.zip';
+    check(path.extname(output).toLowerCase()===ext,'输出文件扩展名应为 '+ext);
+    bytes=aep?Buffer.from(await packDirectory(source)):zipSync({'plugin.json':await file(path.join(source,'plugin.json'),8192),
       'main.mjs':await file(path.join(source,'main.mjs'),packageLimit)},{level:6,mtime:new Date(2000,0,1)});
-  }else bytes=await file(source,packageLimit);
+  }else bytes=await file(source,aepLimit);
   const ref=action==='validate'?readBlenderLink(bytes):undefined;
   if(ref)return {protocol,passed:true,action,kind:'blender-reference',plugin:ref,hash:fingerprint(bytes),
     bytes:bytes.length,code_executed:false};
-  const {meta,hash}=parsePackage(bytes);
+  if(/^\s*\{/.test(bytes.subarray(0,64).toString())){
+    ({manifest:meta,digest:hash,signer}=unpack(bytes.toString('utf8')));
+    await nativePolicy({manifest:meta});
+    kind='aep';
+  }else ({meta,hash}=parsePackage(bytes));
   if(action==='pack'){
     try{await fs.writeFile(output,bytes,{flag:'wx',flush:true});}
     catch(e){
@@ -31,7 +41,7 @@ async function inspect({action,source,output}){
       throw e;
     }
   }
-  return {protocol,passed:true,action,plugin:meta,hash,bytes:bytes.length,output,code_executed:false};
+  return {protocol,passed:true,action,kind,plugin:meta,hash,signer,bytes:bytes.length,output,code_executed:false};
 }
 try{
   let body='';
