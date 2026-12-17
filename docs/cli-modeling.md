@@ -45,6 +45,40 @@ arachne project save --file design.json --output model.zip
 
 草稿状态下可继续使用 `studio run`。直接写入正式工程的 `material set` 需要先保存。
 
+### 组装、剖面与材质检查
+
+例如把桌面和支架分别存成 `top.json` 和 `legs.json`。支架的长轴从局部 Y 转向世界 Z。
+
+```json
+[{"name":"Top","shape":"cube","position":[0,0.76,0],"size":[1.2,0.04,0.68]}]
+```
+
+```json
+[{"name":"Rail","shape":"cylinder","rotation":[90,0,90],"position":[0,0.71,0],"size":[0.04,0.6,0.04]}]
+```
+
+源稿用米和角度，Y 轴向上。`rotation: [90,0,90]` 表示依次绕固定世界轴 X、Y、Z 右手旋转。等效的局部轴顺序为 Z、Y、X。此例中，部件原来的局部 +X、+Y、+Z 分别朝向世界 +Y、+Z、+X。圆柱原本沿 +Y，旋转后沿 +Z。
+
+单独保存桌面和支架的部件数组，再逐批加入同一份源稿。做剖面时可以用相同步骤新建另一份源稿，只加入要保留的部件。部件名须唯一，同名材质的颜色、金属度和粗糙度须相同。
+
+```sh
+arachne project create --file desk.json --name Desk
+arachne part add --file desk.json --from top.json
+arachne part add --file desk.json --from legs.json
+arachne project save --file desk.json --output desk.arcd
+arachne project open desk.arcd --json
+```
+
+将 `ID` 换成打开工程时返回的工程 ID。下面的命令为每排视角输出两行，灰模在上，材质在下。两行共用正交机位、暖光和可见范围。可加 `--focus 部件名` 单看一个部件。
+
+```sh
+arachne view --project ID --views front,hero --compare-materials --output pair.png
+```
+
+快速预览使用底色、金属度和粗糙度。未绘制的槽使用 GLB 材质参数。玻璃透射、法线细节和场景灯光请在路径追踪出图中检查。
+
+若自行组装了 GLB，可在导入前运行 `arachne part check-materials --glb room.glb --json`。错误时命令返回非零状态，`details.issues` 列出节点、网格、图元和槽号，编号从 0 开始。`unusedSlots` 指没有任何网格图元引用的材质，`defaultMaterialPrimitives` 统计使用默认材质的图元。两者都不算错误。检查只读，不会删槽或重排索引。
+
 ### 撤销、重做与保存
 
 对已登记的涂装工程，先用 `arachne --project ID project history` 查看当前修订和可撤销、重做的操作。工作台关闭时也能使用这些命令。

@@ -380,17 +380,20 @@ fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary,
 }
 
 #[derive(Serialize)]
-struct Base {
+pub(crate) struct Base {
     color: String,
-    metallic: f64,
-    roughness: f64,
+    pub(crate) metallic: f64,
+    pub(crate) roughness: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     alpha: Option<f64>,
 }
 
 fn base_material(metadata: &SceneMetadata, index: isize) -> Result<(Base, [u8; 3])> {
     let empty = Object::new();
-    let material = metadata.materials.get(index as usize).unwrap_or(&empty);
+    material_base(metadata.materials.get(index as usize).unwrap_or(&empty))
+}
+
+pub(crate) fn material_base(material: &Object) -> Result<(Base, [u8; 3])> {
     let pbr: Object = field(material, "pbrMetallicRoughness")?.unwrap_or_default();
     let values: [f64; 4] = field(&pbr, "baseColorFactor")?.unwrap_or([1.; 4]);
     let [r, g, b, a] = values.map(|value| value.clamp(0.0, 1.0));

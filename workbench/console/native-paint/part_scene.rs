@@ -1,4 +1,6 @@
 //! Compile named, editable primitive parts to the workbench's native GLB input.
+mod slots;
+pub use slots::check_materials;
 use crate::{
     glb_binary::{split_glb, write_glb_stream},
     primitive_glb::write_primitive_glb,
@@ -179,8 +181,10 @@ pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
         {
             return Err("材质名或 PBR 数值无效".into());
         }
-        if materials.insert(&m.name, m).is_some_and(|prior| prior != m) {
-            return Err(format!("同名材质参数冲突：{}", m.name).into());
+        if let Some((prior, owner)) = materials.insert(&m.name, (m, &p.name)) {
+            if prior != m {
+                return Err(format!("同名材质参数冲突：{}（部件 {} 和 {}）", m.name, owner, p.name).into());
+            }
         }
     }
     Ok(())

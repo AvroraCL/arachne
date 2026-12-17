@@ -1,5 +1,7 @@
 //! Orthographic contact sheets for checking UV placement without a render service.
-//! This deliberately previews base colour under a fixed light, not the final PBR render.
+//! The default previews base colour. An optional second row compares material highlights.
+mod comparison;
+use comparison::{Comparison, Light};
 use crate::{
     document_png::{document_png_info, encode_scanlines},
     glb_surface_cache::{load_model_surface, SurfaceSettings},
@@ -90,6 +92,7 @@ pub struct ProofViews {
     objects: Vec<String>,
     slots: HashMap<String, i32>,
     colors: HashMap<i32, Vec<[u8; 3]>>,
+    comparison: Option<Comparison>,
 }
 
 impl ProofViews {
@@ -107,11 +110,16 @@ impl ProofViews {
             objects,
             slots: HashMap::new(),
             colors: HashMap::new(),
+            comparison: None,
         };
         view.png(&[[1.0, 0.69, 1.2]], 256)
     }
 
     pub fn open(doc: &Value) -> Result<Self> {
+        Self::open_for_proof(doc, false)
+    }
+
+    pub fn open_for_proof(doc: &Value, compare: bool) -> Result<Self> {
         let source = &doc["source"];
         if source["format"] != "glb" {
             return Err("多视角预览需要已登记的 GLB 模型".into());
@@ -132,6 +140,7 @@ impl ProofViews {
                     mesh,
                     focus: None,
                     objects,
+                    comparison: compare.then(|| Comparison::new(model, &slots, doc)).transpose()?,
                     slots: slots.into_iter().map(|(n, i)| (n.to_owned(), i)).collect(),
                     colors: HashMap::new(),
                 })
@@ -185,6 +194,9 @@ impl ProofViews {
         if let Some(&id) = self.slots.get(slot) {
             if self.colors.len() >= 128 {
                 return Err("预览最多支持 128 个纹理集".into());
+            }
+            if let Some(pair) = &mut self.comparison {
+                pair.maps.insert(id, frame.chunks_exact(15).map(|p| [p[3], p[4]]).collect());
             }
             self.colors.insert(
                 id,
@@ -321,10 +333,11 @@ impl ProofViews {
         }
         let columns = directions.len().min(3);
         let width = columns * size;
-        let height = directions.len().div_ceil(columns) * size;
+        let row_height = size * if self.comparison.is_some() { 2 } else { 1 };
+        let height = directions.len().div_ceil(columns) * row_height;
         let mut pixels = vec![[36, 39, 44]; width * height];
         for (index, &eye) in directions.iter().enumerate() {
-            let offset = (index / columns) * size * width + index % columns * size;
+            let offset = (index / columns) * row_height * width + index % columns * size;
             if let Some(g) = &mut guide {
                 g.samples.resize(size * size, 0);
                 g.samples.fill(0);
@@ -399,6 +412,7 @@ impl ProofViews {
         let light = unit(std::array::from_fn(|i| {
             eye[i] - 0.55 * down[i] - 0.3 * right[i]
         }));
+        let lighting = Light::new(eye, light);
         for (face, triangle) in self.mesh.positions.iter().enumerate() {
             if !visible(face) {
                 continue;
@@ -418,6 +432,11 @@ impl ProofViews {
                 .get(&self.mesh.materials[face])
                 .filter(|_| self.mesh.valid[face] != 0);
             let uv = self.mesh.uv[face];
+            let slot = self.mesh.materials[face];
+            let surface = self.comparison.as_ref().map(|pair| {
+                let fallback = pair.factors.get(&slot).copied().unwrap_or([145,148,153,0,160]);
+                (pair.maps.get(&slot), fallback)
+            });
             let lights = self.mesh.shading[face].map(|n| 0.54 + 0.52 * dot(n, light).max(0.));
             for y in range(1) {
                 for x in range(0) {
@@ -450,17 +469,35 @@ impl ProofViews {
                             continue;
                         }
                     }
-                    let rgb = colors.map_or([145, 148, 153], |tex| {
+                    let sample = colors.map(|tex| {
                         let at = |n: f64| {
                             let local = if (0.0..=1.0).contains(&n) { n } else { n.rem_euclid(1.) };
                             ((local * 512.) as usize).min(511)
                         };
                         let s = at(dot(weights, uv.map(|p| p[0])));
                         let t = at(1. - dot(weights, uv.map(|p| p[1])));
-                        tex[t * 512 + s]
+                        let index = t * 512 + s;
+                        (tex[index], index)
                     });
-                    let strength = dot(weights, lights);
-                    pixels[y * stride + x] = rgb.map(|c| (c as f64 * strength).round() as u8);
+                    let pixel = y * stride + x;
+                    if let Some((map, fallback)) = surface {
+                        let material = match (sample, map) {
+                            (Some(([r, g, b], index)), Some(map)) => {
+                                let [m, s] = map[index];
+                                [r, g, b, m, s]
+                            }
+                            _ => fallback,
+                        };
+                        let normals = self.mesh.shading[face];
+                        let normal = std::array::from_fn(|i| dot(weights, normals.map(|n| n[i])));
+                        let [clay, shaded] = lighting.pair(normal, material);
+                        pixels[pixel] = clay;
+                        pixels[pixel + size * stride] = shaded;
+                    } else {
+                        let rgb = sample.map_or([145, 148, 153], |(rgb, _)| rgb);
+                        let strength = dot(weights, lights);
+                        pixels[pixel] = rgb.map(|c| (c as f64 * strength).round() as u8);
+                    }
                 }
             }
         }

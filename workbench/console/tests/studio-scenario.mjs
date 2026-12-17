@@ -147,6 +147,16 @@ export async function verifyStudio(cli,dir){
   assert.throws(()=>tryRun('--preview',...fix('/layers/4/array/step',[.4,0])),/layers\[4\]/);
   const focused=cli('view','--focus','Dial','--views','front','--size','128','--output',path.join(dir,'dial.png'),...target);
   assert.equal(focused.focus,'Dial');
+  const paired=path.join(dir,'paired.png');
+  const compare=cli('view','--compare-materials','--focus','Dial','--views','front,hero,left,back',
+    '--size','128','--output',paired,...target);
+  assert.deepEqual(compare.comparison.rows,['clay','material']);
+  assert.equal(compare.revision,focused.revision);
+  const png=await fs.readFile(paired);
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[384,512]);
+  assert.throws(()=>cli('view','--compare-materials','--output',paired,...target));
+  assert.deepEqual(await fs.readFile(paired),png);
+  assert.equal(snapshot().revision,focused.revision);
   console.log('PASS bounds, dial orientation, patterns, text alignment, layer replacement and undo');
   console.log('PASS multi-slot studio, per-slot validation, preview and shared undo');
   console.log('PASS studio recipe, dry run, diagnostics, stale revision and one-step undo');

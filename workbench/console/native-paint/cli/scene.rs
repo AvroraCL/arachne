@@ -53,6 +53,11 @@ pub struct Save {
 }
 #[derive(Subcommand)]
 pub enum Edit {
+    /// 只读检查组装或剖切后的 GLB 材质引用，列出错误节点、图元、槽号和未用材质
+    CheckMaterials {
+        #[arg(long, conflicts_with = "project")]
+        glb: PathBuf,
+    },
     /// 新建部件：用 --name 和 --shape，或用 --from 批量添加 JSON 部件数组
     Add {
         #[command(flatten)]
@@ -80,6 +85,7 @@ pub enum Edit {
         position: Option<[f64; 3]>,
         #[arg(long,value_parser=vector,allow_hyphen_values=true)]
         size: Option<[f64; 3]>,
+        /// 绝对欧拉角（度），依次绕固定世界 X、Y、Z 轴旋转，例如 90,0,90
         #[arg(long,value_parser=vector,allow_hyphen_values=true)]
         rotation: Option<[f64; 3]>,
         /// 工程中沿参考坐标轴平移（米），省略参考物体时使用世界轴
@@ -238,6 +244,15 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
         _ => {}
     }
     let file = match &cmd {
+        Edit::CheckMaterials { glb } => {
+            let report = part_scene::check_materials(glb)?;
+            if report["valid"] == false {
+                let mut error = super::Error::new("invalid_material_binding", "GLB 网格或材质引用无效，请检查 details.issues");
+                error.details = Some(report);
+                return Err(error.into());
+            }
+            return Ok(report);
+        }
         Edit::Add { src, .. } => Some(src.file.clone()),
         Edit::Transform { src, .. } | Edit::Material { src, .. } | Edit::List { src, .. } => {
             src.file.clone()
@@ -285,6 +300,7 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
     let _lock = lock(&file)?;
     let mut s = read(&file)?;
     match cmd {
+        Edit::CheckMaterials { .. } => unreachable!("read-only GLB checks return before locking"),
         Edit::Add {
             from: Some(batch), ..
         } => {

@@ -19,7 +19,7 @@
     "shape":["cube","sphere","cylinder","plane","cone","torus","ring","knob","cyclorama"],
     "required":["name","shape"],
     "defaults":{"position":[0,0,0],"rotation":[0,0,0],"size":[1,1,1],"material":{"name":"Default","color":"#aaaaaa","metallic":0,"roughness":0.5}},
-    "units":"Y 向上。position 和 size 为米，size 为 XYZ 全尺寸，均须正数。rotation 为 XYZ 度。名称唯一，同名材质四个字段须全部相同。color 为 #RRGGBB，metallic、roughness 为 0..1。",
+    "units":"Y 向上。position 和 size 为米，size 为 XYZ 全尺寸，均须正数。rotation 为 XYZ 度，按世界固定轴 X、Y、Z 依次右手旋转。例 [90,0,90] 将局部 +X、+Y、+Z 分别转向世界 +Y、+Z、+X。名称唯一，同名材质四个字段须全部相同。color 为 #RRGGBB，metallic、roughness 为 0..1。",
     "bevel":"cube、正圆柱、knob 可选倒角半径，须小于最短边的一半。knob 默认最短边的 4%。旋钮、圆环及带倒角圆柱的 X 和 Z 直径须相等。",
     "radius":"ring 内孔半径小于 X/2，默认 0.35X。cyclorama 圆弧半径小于 min(Y,Z)，默认其 1/4。底面中心为原点，背景墙位于 -Z。请留出浮点精度。",
     "examples":[{"name":"Sweep","shape":"cyclorama","size":[3,1.8,2.6],"position":[0,0,0.35],"radius":0.55},{"name":"Collar","shape":"ring","size":[0.06,0.01,0.06],"radius":0.024},{"name":"Dial","shape":"knob","rotation":[90,0,0],"size":[0.045,0.025,0.045]}]

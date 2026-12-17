@@ -449,9 +449,12 @@ pub fn view_names() -> clap::builder::PossibleValuesParser {
 
 #[derive(Args)]
 #[command(
-    after_help = "例：arachne view --project ID --views left,right,hero --output proof.png\n按顺序排版，每行最多三张。固定光照与 512 像素色彩图，未绘制的槽用中性灰，细节用 material preview --size 4096 --crop。"
+    after_help = "例：arachne view --project ID --views left,right,hero --output proof.png\n按顺序排版，每行最多三张。默认使用固定光照与 512 像素色彩图，未绘制的槽用中性灰。加 --compare-materials 对照灰模和材质，未绘制的槽使用 GLB 材质参数。细节用 material preview --size 4096 --crop。"
 )]
 pub struct View {
+    /// 逐排对照灰模（上）与材质（下），共享正交机位和固定暖光，使用底色、金属度和粗糙度
+    #[arg(long, conflicts_with = "regions")]
+    compare_materials: bool,
     /// 只读 UV 方向图：白点为起点，红箭头 +X、绿箭头 +Y，返回可见区域的屏幕角度
     #[arg(long)]
     regions: Option<PathBuf>,
@@ -476,6 +479,7 @@ impl View {
             size,
             regions: None,
             focus: None,
+            compare_materials: false,
         }
     }
 }
@@ -516,11 +520,15 @@ pub fn render_sheet(
         .as_deref()
         .map(super::regions::Regions::load)
         .transpose()?;
-    let mut sheet = session.proof_sheet(draft)?;
+    let mut sheet = session.proof_sheet(draft, args.compare_materials)?;
     if let Some(name) = &args.focus {
         sheet.focus(name)?;
     }
     let mut result = json!({"preview":args.output,"revision":session.revision,"views":args.views,"tile":args.size,"unpaintedSlots":sheet.missing()});
+    if args.compare_materials {
+        result["comparison"] = json!({"rows":["clay","material"],"columns":args.views.len().min(3),
+            "lighting":"fixed-warm","channels":["color","metallic","roughness"]});
+    }
     if let Some(name) = args.focus { result["focus"] = json!(name); }
     let png = if let Some(map) = regions {
         let (png, angles) =

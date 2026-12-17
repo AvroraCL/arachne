@@ -30,6 +30,66 @@ impl Fixture {
     }
 }
 #[test]
+fn material_check_reports_shared_mesh_users_without_rewriting_input() {
+    let f = Fixture(std::env::temp_dir().join(format!("arachne-slots-{}", Uuid::new_v4())));
+    fs::create_dir(&f.0).unwrap();
+    let parts = serde_json::from_value::<Vec<arachne_paint::part_scene::Part>>(json!([
+        {"name":"Cable","shape":"cube","rotation":[90,0,90]},
+        {"name":"Cap","shape":"sphere","material":{"name":"Dark","color":"#223344","metallic":0.7,"roughness":0.25}}
+    ])).unwrap();
+    let mut output = Vec::new();
+    arachne_paint::part_scene::write_sized(&parts, &mut output, true).unwrap();
+    let path = f.0.join("room.glb");
+    fs::write(&path, &output).unwrap();
+    let check = ["part", "check-materials", "--glb", "room.glb"];
+    let clean = f.ok(&check);
+    assert_eq!(clean["valid"], true);
+    assert_eq!(clean["unusedSlots"], json!([]));
+    let end = 20 + u32::from_le_bytes(output[12..16].try_into().unwrap()) as usize;
+    let mut doc: Value = serde_json::from_slice(&output[20..end]).unwrap();
+    // Rz(90) Ry(0) Rx(90) maps local X, Y, Z onto world Y, Z, X.
+    for value in doc["nodes"][0]["rotation"].as_array().unwrap() {
+        assert!((value.as_f64().unwrap() - 0.5).abs() < 1e-12);
+    }
+    doc["nodes"][1]["mesh"] = json!(0);
+    doc["meshes"][1]["primitives"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("material");
+    let write = |doc: &Value| {
+        let mut json = serde_json::to_vec(doc).unwrap();
+        while json.len() % 4 != 0 {
+            json.push(b' ');
+        }
+        let mut updated = output[..20].to_vec();
+        updated[12..16].copy_from_slice(&(json.len() as u32).to_le_bytes());
+        updated.extend(json);
+        updated.extend(&output[end..]);
+        let length = updated.len() as u32;
+        updated[8..12].copy_from_slice(&length.to_le_bytes());
+        fs::write(&path, &updated).unwrap();
+        updated
+    };
+    write(&doc);
+    let unused = f.ok(&check);
+    assert_eq!(unused["unusedSlots"], json!([{"slot":1,"name":"Dark"}]));
+    assert_eq!(unused["defaultMaterialPrimitives"], 1);
+    doc["meshes"][0]["primitives"][0]["material"] = json!(2);
+    let invalid = write(&doc);
+    let result = f.cli(&check);
+    assert!(!result.status.success());
+    let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["code"], "invalid_material_binding");
+    let issue = &error["details"]["issues"][0];
+    assert_eq!(
+        issue["nodes"],
+        json!([{"node":0,"name":"Cable"},{"node":1,"name":"Cap"}])
+    );
+    assert_eq!(issue["invalidBindings"], json!([{"primitive":0,"slot":2}]));
+    assert_eq!(fs::read(path).unwrap(), invalid);
+}
+
+#[test]
 fn standalone_save_checks_archive_without_sibling_tools() {
     let f = Fixture(std::env::temp_dir().join(format!("arachne 离线保存 {}", Uuid::new_v4())));
     fs::create_dir(&f.0).unwrap();

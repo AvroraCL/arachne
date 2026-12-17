@@ -304,9 +304,10 @@ impl PaintSession {
     pub fn proof_sheet(
         &self,
         draft: Option<(&str, &[Value])>,
+        compare: bool,
     ) -> Result<arachne_paint::ProofViews> {
         let doc = self.document()?;
-        let mut sheet = arachne_paint::ProofViews::open(&doc)?;
+        let mut sheet = arachne_paint::ProofViews::open_for_proof(&doc, compare)?;
         let mut slots = preview_slots(doc, self.revision)?;
         if let Some((slot, operations)) = draft {
             let body = json!({"revision":self.revision,"operations":operations,"textureSet":slot});

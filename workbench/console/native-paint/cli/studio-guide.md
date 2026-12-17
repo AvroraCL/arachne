@@ -4,6 +4,8 @@ Arachne Studio / 产品棚拍速查（命令须连接工作台，可全程加 --
 从零到成图：在清单中加入 "parts" 数组，运行 arachne studio run --new Product --from plan.json --output product.png --json。
 --new 只运行一次。后续用 --project ID，忽略 parts。也可先用 project create --file draft.json --name Product，再用 part add --file draft.json --from parts.json。
 parts.json 是数组，例如 [{"name":"Case","shape":"cube","size":[0.36,0.14,0.24],"position":[0,0.07,0]}]。
+rotation 按固定世界 X、Y、Z 顺序右手旋转，等价于绕随动局部 Z、Y、X 旋转。[90,0,90] 使局部 +X、+Y、+Z 分别指向世界 +Y、+Z、+X。
+part check-materials --glb assembly.glb --json 检查材质引用与空闲槽。view --project ID --views front,hero --compare-materials --output pair.png 在同一暖光和机位下对照灰模（上）与材质（下）。
 Y 向上，尺寸为完整边长，单位米，可用 cyclorama 无缝背景、knob 滚花旋钮、ring 圆环、cone 圆锥与 torus 圆环体。立方体和正圆柱可加 "bevel":0.002 做 2 mm 圆角，rotation 为 XYZ 度。project save --file draft.json --output product.arcd 后用 project open product.arcd --json 取 project。
 把下面 JSON 保存为 plan.json。slot 要换成实际槽名，objects 使用 inspect 返回的 node。可省略不需要的字段。
 {"slot":"Default","layers":[{"fill":{"name":"底漆","color":"#205453","metallic":0.1,"roughness":0.45}},{"name":"色带","rect":[0.36,0.54,0.63,0.57],"color":"#D8A848"},{"text":"S-09","fit":[0.39,0.61,0.58,0.77],"font":"plexMono","color":"#EAE6DC"}],"camera":{"eye":[0.42,0.34,0.62],"target":[0,0.08,0],"fov":30},"lighting":"studio","shading":[{"objects":[0],"mode":"auto","angle":30}],"appearance":{"viewTransform":"AgX","exposure":0},"render":{"width":1200,"height":900,"samples":64,"oidn":true}}

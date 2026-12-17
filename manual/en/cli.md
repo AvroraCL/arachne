@@ -319,3 +319,39 @@ Version 0.3.0 supports trials, decals and editable text on secondary slots of re
 - Export existing texture sets with `material preview --all-slots --channel all --size original --output maps`. Each slot uses its first mapped fill, preferring base color, with a 4096-pixel long edge limit. Missing dimensions fall back to 512×512 and set `sizeFallback` in the receipt. Explicit sizes include `1024`, `2048` and `2048x1024`.
 
 Version 0.3.0 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
+
+{{development}}
+
+## Assembly and shape checks
+
+Source parts use meters, degrees and a Y-up world. For `rotation: [90,0,90]`, apply right-handed rotations about fixed world axes X, Y and Z in that order. The equivalent moving-axis order is local Z, Y, X. Local +X, +Y and +Z now point along world +Y, +Z and +X, respectively. A cylinder originally aligned with +Y points along +Z.
+
+Save the tabletop and supports as separate part arrays and add them to the same source file. For a cutaway, build a fresh source from just the parts you want to keep. Give each part a unique name. Shared material names require identical color, metallic and roughness values.
+
+Save the following arrays as `top.json` and `legs.json`, respectively.
+
+```json
+[{"name":"Top","shape":"cube","position":[0,0.76,0],"size":[1.2,0.04,0.68]}]
+```
+
+```json
+[{"name":"Rail","shape":"cylinder","rotation":[90,0,90],"position":[0,0.71,0],"size":[0.04,0.6,0.04]}]
+```
+
+```sh
+arachne project create --file desk.json --name Desk
+arachne part add --file desk.json --from top.json
+arachne part add --file desk.json --from legs.json
+arachne project save --file desk.json --output desk.arcd
+arachne project open desk.arcd --json
+```
+
+Replace `ID` with the returned project ID. For each row of views the next command renders clay above material using the same orthographic camera, framing and warm light. Add `--focus NAME` to isolate a part.
+
+```sh
+arachne view --project ID --views front,hero --compare-materials --output pair.png
+```
+
+The quick proof uses base color, metallic and roughness. Unpainted slots use GLB material factors. Check glass transmission, normal detail and scene lighting in a path-traced render.
+
+For a GLB assembled outside the workbench, run `arachne part check-materials --glb room.glb --json` before import. Broken references return a nonzero exit code and list zero-based node, mesh, primitive and slot indices in `details.issues`. The report lists slots unused by any mesh primitive in `unusedSlots` and counts primitives using the default material in `defaultMaterialPrimitives`. Both are informational. The check never removes slots or rewrites indices.
