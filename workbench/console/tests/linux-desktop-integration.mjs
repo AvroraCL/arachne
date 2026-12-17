@@ -46,7 +46,8 @@ try{
   if(process.env.ARACHNE_DESKTOP_SCREENSHOTS)
     await page.screenshot({path:path.join(process.env.ARACHNE_DESKTOP_SCREENSHOTS,'linux-desktop.png')});
   const png=path.join(run.path,'瓷瓶.png'),glb=path.join(run.path,'瓷瓶.glb');
-  const rendered=await invoke('render','start','--project',id,'--width','256','--height','320','--samples','4','--output',png);
+  const rendered=await invoke('render','start','--project',id,'--width','256','--height','320','--samples','4','--oidn','--output',png);
+  assert.equal(rendered.render.oidn,true);
   const pixels=await fs.readFile(png);
   assert.equal(hash(pixels),rendered.render.pngSha256);
   assert.deepEqual([pixels.readUInt32BE(16),pixels.readUInt32BE(20)],[256,320]);

@@ -9,3 +9,4 @@ Icon=com.arachne.Workbench
 Terminal=false
 Categories=Graphics;3DGraphics;
 MimeType=application/x-arachne-project;
+StartupWMClass=arachne-desktop
