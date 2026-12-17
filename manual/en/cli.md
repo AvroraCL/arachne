@@ -304,6 +304,8 @@ Start the local workbench and open a project. Use `arachne plugin list --json` t
 2. Run `arachne plugin run tint.layers --project ID --json`. Put the actual slot and layer IDs into `args.json`, for example `{"slot":"Porcelain","layers":["LAYER_ID"],"color":"#3274b6"}`.
 3. Run `arachne plugin run tint.apply --project ID --from args.json --preview --json`. Check the proposed changes and replace `--preview` with `--if-revision N` using the returned revision. Undo restores the entire batch.
 
+**Development builds** support `plugin pack` and `plugin validate` for ZIP and AEP packages. Check `host.capabilities` in `plugin capabilities --json`. When the preview returns a `previewToken`, include `--if-preview TOKEN` with the revision to verify the plugin version, inputs and proposed edits. These features are not in the 0.3.2 release.
+
 [Sample code and packaging instructions](https://github.com/AvroraCL/arachne/blob/main/docs/extensions.en.md)
 
 ## Painting and revising multiple material slots

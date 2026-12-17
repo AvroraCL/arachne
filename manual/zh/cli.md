@@ -304,6 +304,8 @@ arachne limits --reset
 2. 用 `arachne plugin run tint.layers --project ID --json` 查询图层。把实际槽名和图层 ID 写进 `args.json`，例如 `{"slot":"Porcelain","layers":["图层ID"],"color":"#3274b6"}`。
 3. 用 `arachne plugin run tint.apply --project ID --from args.json --preview --json` 核对变化。将 `--preview` 换成 `--if-revision N`，其中 N 是预览返回的修订号。整批修改可一次撤销。
 
+**开发版**可用 `plugin pack` 和 `plugin validate` 打包及检查 ZIP 和 AEP 插件。通过 `plugin capabilities --json` 的 `host.capabilities` 查看支持的能力。预览返回 `previewToken` 时，建议提交时在修订号后追加 `--if-preview TOKEN`，核对插件版本、参数和修改内容。0.3.2 正式包尚未包含这些新功能。
+
 [下载示例源码及查看打包步骤](https://github.com/AvroraCL/arachne/blob/main/docs/extensions.zh-CN.md)
 
 ## 多材质槽绘制与返工

@@ -1,5 +1,6 @@
 {
-  "api":1,"id":"studio","version":"1.0.0","name":"工作台工具示例",
+  "api":1,"id":"studio","version":"1.1.0","name":"工作台工具示例",
+  "requires":{"capabilities":["parameters.selectors","animation.clips","animation.bone","mesh.page","mesh.patch"]},
   "permissions":["model.read","model.write","paint.read","paint.write","animation.read","animation.write","render.read","render.run","mesh.read","mesh.write","brush.read","brush.write"],
   "commands":[
     {"id":"objects","label":"查询物体","kind":"model.list"},

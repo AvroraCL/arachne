@@ -23,6 +23,63 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 Use `{"slot":"Porcelain","layers":["LAYER_ID"],"color":"#3274b6"}` for `args.json`. Substitute actual IDs from the same slot, choosing editable fills with a base color and no color map. Review `changes` and repeat the preview if the revision changes. A `committed` result updates the workbench. Save your project separately.
 
+## Development builds
+
+If you use the 0.3.2 binaries, use the [matching Studio sample](https://github.com/AvroraCL/arachne/tree/v0.3.2/examples/plugins/studio).
+
+These additions are on main. The published 0.3.2 binaries do not include them. Check `host.capabilities` in `plugin capabilities --json` to distinguish builds with the same version number.
+
+### Packaging and invocation
+
+Run these commands at the repository root. The CLI detects the manifest format. Validation does not execute plugin code. Existing signing scripts and approval steps still apply.
+
+```sh
+arachne plugin pack examples/plugins/studio --output studio.arcplugin
+arachne plugin validate studio.arcplugin
+arachne plugin pack examples/plugins/project-summary --output summary.zip
+arachne plugin validate summary.zip
+arachne plugin capabilities --json
+```
+
+- Run either format with `plugin run COMMAND --input request.json --key UNIQUE_KEY --wait`. This combines planning and execution with the same input as `plugin plan`. Reuse a key for a retry. AEP jobs on this path only produce previews.
+- Direct AEP calls take raw parameters in `--from args.json`. Both `studio.array` and `aep.studio.array` work. Use `--if-revision N` for writes and render submissions, including tint and native layer edits.
+- Preview with `--preview`, then replace that flag with `--if-revision N --if-preview TOKEN` using the response fields `revision` and `previewToken`. Preview again after changes to the project, package, arguments or proposed edits. Trusted programs can still perform external operations during a preview.
+- Older scripts can continue direct submissions with the revision alone. For direct CLI previews the running host remembers the latest matching project, command and revision in a cache of up to 512 entries. Pass an explicit token for concurrent use, restarts and scheduled plans.
+
+### Optional requirements and fields
+
+Add `requires` at the top level of either manifest. All three fields are optional. Use an OS name or OS and architecture. Cross-platform packaging is supported. Installation and validation check the current host. Capability requests never grant permissions.
+
+```json
+{
+  "requires": {
+    "minVersion": "0.3.2",
+    "platforms": ["darwin", "win32-x64", "linux"],
+    "capabilities": ["animation.clips", "parameters.selectors"]
+  }
+}
+```
+
+Mix type strings and detailed fields in an AEP command's `parameters`. Bounds are inclusive. Enum values must match the declared type. Scalars with defaults may be omitted. Forms and CLI calls share the Rust validator.
+
+```json
+{
+  "node": {"type":"number","selector":"object"},
+  "axis": {"type":"string","enum":["X","Y","Z"],"default":"X"},
+  "count": {"type":"number","minimum":2,"maximum":128,"default":2},
+  "mm": "number"
+}
+```
+
+The `object` selector requires `model.read` and returns a numeric node index or a string name. Other selectors return strings. Use `bone` with `animation.read`, `slot` or `document` with `paint.read`, and `brush` or `image` with `brush.read`.
+
+### Animation and mesh pages
+
+- `studio.timeline` includes `clips` and `bones`. Pass `{"clips":[{"name":"Idle","start":1,"end":24}]}` to `studio.clips` (`animation.clips`) to replace all named ranges. An empty array removes ranges and keeps keys.
+- `studio.keys` supports `{"track":"bone","target":"root","keys":[{"frame":4,"values":[0,0,0,0,0,15],"interpolation":"linear"}]}`. Use an existing bone ID. Values are XYZ translation followed by rotation in degrees. Both edits require animation read and write permissions.
+- With `mesh.read`, start `studio.page` (`mesh.page`) with `{"node":0,"primitive":0,"offset":0,"limit":4096}`. Keep the revision fixed and use the returned `next` offset until null. Vertex and triangle rows start at the same offset and may end separately. Triangle indices stay global. Available memory limits page size. Trusted programs can supply the same four arguments to read a page in `params.mesh`.
+- With additional `mesh.write`, pass `{"node":0,"primitive":0,"offset":100,"positions":[[1,2,3],[4,5,6]]}` to `studio.patch` (`mesh.patch`) to set local absolute positions for rows 100 and 101. Preview, apply and undo each chunk separately. Read the new revision and target vertices after each write. Keep using `mesh.move` for sparse edits and `mesh.replace` for whole topology replacement. Native policy requests are limited to 8 MiB.
+
 ## Distribution and trust
 
 Install a local file, an HTTPS URL or `github:owner/repo/asset` for an asset from the latest stable release. A custom HTTPS catalog serves a JSON array with entries like `{"id":"tint","name":"Tint","version":"1.0.0","url":"https://example.org/tint.arcplugin","digest":"64 hex digits from the packer"}`. Expand the source to select a package. Resuming a download requires range requests and a strong ETag.
@@ -39,7 +96,7 @@ If local extension records cannot be read, extensions pause and projects remain 
 
 ## Modeling, painting, animation and rendering
 
-The [studio example](../examples/plugins/studio/manifest.json) exposes 21 commands without an executable. Build the current native tools, start the workbench and run these commands in `workbench/console`.
+The [studio example](../examples/plugins/studio/manifest.json) exposes 24 commands without an executable. Build the current native tools, start the workbench and run these commands in `workbench/console`.
 
 ```sh
 npm run plugin:pack -- ../../examples/plugins/studio studio.arcplugin
@@ -77,7 +134,7 @@ Trusted programs receive scoped summaries in `params.model`, `params.paint`, `pa
 
 These six commands are included in studio. Use a copy. Older builds may not replay the new geometry steps.
 
-- `mesh.read` enables `mesh.get` for one static GLB triangle primitive. Pass zero-based `node` and `primitive` to obtain local positions, UVs, normals, triangle indices, world matrix and groups. Trusted RPC calls with both arguments receive `params.mesh`. Limits are 32768 vertices and 65536 triangles.
+- `mesh.read` enables `mesh.get` for one static GLB triangle primitive. Pass zero-based `node` and `primitive` to obtain local positions, UVs, normals, triangle indices, world matrix and groups. Trusted RPC calls with both arguments receive `params.mesh`. Use mesh.page for large primitives on current main.
 - Add `mesh.write` for `mesh.move`, e.g. `{"node":0,"primitive":0,"moves":[[2,[0.1,0.2,0.3]]]}`. Absolute local positions move shared seam vertices together and preserve UVs. For `mesh.replace`, pass the same address plus `positions`, per-vertex `uv` and `triangles`. Replacement rebuilds normals and clears seam and sharp flags on that primitive. Textures are not reprojected.
 - `brush.read` exposes presets and tip image IDs through `brush.list` and RPC `params.brushes`. Add `brush.write` for `brush.create`, e.g. `{"id":"chalk","name":"Chalk","settings":[["roundness",35],["grain",25],["pressureSize",true]]}`. Use existing image IDs for `tipAsset` and `textureAsset`.
 - `brush.stroke` needs `brush.read`, `paint.read` and `paint.write`. Pass `brush,document,layer,color,points,seed` for an existing 2D pixel layer. Use normalized stamps as in `paint.image`. Resolved settings and an unsigned 32-bit seed allow replay without the plugin.
@@ -103,7 +160,7 @@ Declare `render.external` directly. Preview never launches it. The queued job su
 
 ### Manifest and permissions
 
-See the [isolated tint panel](../examples/plugins/tint), [Python palette reader](../examples/plugins/swatches) and [Rust validator](../workbench/console/native-paint/aep.rs). Set `api` to 1. Use three numeric version components. IDs start with a lowercase letter and may contain lowercase letters, digits and hyphens. Commands are addressed as `plugin.command`. All declared `parameters` are required. Types are `string`, `number`, `boolean`, `array` and `color`.
+See the [isolated tint panel](../examples/plugins/tint), [Python palette reader](../examples/plugins/swatches) and [Rust validator](../workbench/console/native-paint/aep.rs). Set `api` to 1. Use three numeric version components. IDs start with a lowercase letter and may contain lowercase letters, digits and hyphens. Commands are addressed as `plugin.command`. Parameters without defaults are required. Types are `string`, `number`, `boolean`, `array` and `color`.
 
 | Permission | Host capability |
 | --- | --- |

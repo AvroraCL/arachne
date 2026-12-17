@@ -23,9 +23,66 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 把 `ID` 换成工程 ID，`N` 换成预览返回的 `revision`。`args.json` 示例为 `{"slot":"Porcelain","layers":["实际图层ID"],"color":"#3274b6"}`。请用查询结果中的同一纹理集和可编辑的底色填充层。检查 `changes` 的前后值。修订冲突时重新读取和预览。`committed` 为真表示已提交到工作台，交付文件仍需保存。
 
+## 开发版新增能力
+
+仍使用 0.3.2 安装包时，请下载[匹配的工作台工具示例](https://github.com/AvroraCL/arachne/tree/v0.3.2/examples/plugins/studio)。
+
+以下内容适用于当前 main。0.3.2 正式安装包尚未包含这些功能。请用 `plugin capabilities --json` 检查 `host.capabilities`，单看版本号无法区分同版本的开发构建。
+
+### 打包、检查和执行
+
+从仓库根目录运行以下命令。打包按清单识别格式，检查时不执行插件代码。原来的签名打包脚本和单独的安装授权流程仍然可用。
+
+```sh
+arachne plugin pack examples/plugins/studio --output studio.arcplugin
+arachne plugin validate studio.arcplugin
+arachne plugin pack examples/plugins/project-summary --output summary.zip
+arachne plugin validate summary.zip
+arachne plugin capabilities --json
+```
+
+- 两种格式都可用 `plugin run 命令 --input request.json --key 唯一执行键 --wait` 合并预检和执行。输入沿用 `plugin plan` 的完整格式。重复同一任务时复用执行键。AEP 在这条路径上只生成预览。
+- 直接调用 AEP 仍用 `--from args.json`，只传参数。可使用 `studio.array` 或 `aep.studio.array`。写入和提交渲染都需要 `--if-revision N`，包括批量调色和本机程序返回的图层修改。
+- 推荐先传 `--preview`，再将其换为 `--if-revision N --if-preview TOKEN`。N 和 TOKEN 分别取自回执的 `revision` 与 `previewToken`。工程、插件包、参数或待写入内容改变时请重新预览。预览不限制已受信任程序在系统中的行为。
+- 旧脚本仍可只传修订号直接提交。当前工作台会为旧 CLI 在同一工程、命令和修订下检查最近一次直接预览，最多缓存 512 条。跨会话、并发或使用计划文件时，请显式传入预览令牌。
+
+### 可选兼容声明与参数
+
+把以下 `requires` 加在 `manifest.json` 或 `plugin.json` 顶层。版本、平台、能力均可省略。平台可以指定系统或系统加架构。打包可以跨平台，安装和验证以实际宿主为准。能力声明不会增加权限。
+
+```json
+{
+  "requires": {
+    "minVersion": "0.3.2",
+    "platforms": ["darwin", "win32-x64", "linux"],
+    "capabilities": ["animation.clips", "parameters.selectors"]
+  }
+}
+```
+
+AEP 命令的 `parameters` 可以同时使用原类型简写和以下详细声明。范围包含两端，枚举值必须匹配类型。带默认值的标量可省略，CLI 和界面使用相同的 Rust 校验。
+
+```json
+{
+  "node": {"type":"number","selector":"object"},
+  "axis": {"type":"string","enum":["X","Y","Z"],"default":"X"},
+  "count": {"type":"number","minimum":2,"maximum":128,"default":2},
+  "mm": "number"
+}
+```
+
+`selector` 控制宿主表单。物体选择器 `object` 需 `model.read`，数字返回节点编号，字符串返回名称。以下选择器均返回字符串。骨骼 `bone` 需 `animation.read`，纹理集 `slot` 和图像文档 `document` 需 `paint.read`，笔刷 `brush` 和笔尖图片 `image` 需 `brush.read`。
+
+### 动画和大网格
+
+- `studio.timeline` 返回 `clips` 和骨骼摘要 `bones`。用 `studio.clips`（`animation.clips`）传 `{"clips":[{"name":"Idle","start":1,"end":24}]}` 替换整个命名区间列表，传空数组清除分段，保留关键帧。
+- `studio.keys` 新增 `track:"bone"`，目标为实际骨骼 ID。示例为 `{"track":"bone","target":"root","keys":[{"frame":4,"values":[0,0,0,0,0,15],"interpolation":"linear"}]}`。前 3 项为位移，后 3 项为旋转角度。写入需要动画读取和写入权限。
+- `studio.page`（`mesh.page`）需 `mesh.read`。从 `{"node":0,"primitive":0,"offset":0,"limit":4096}` 开始。每次用返回的 `next` 作为下一页 offset，直到为 null。分页期间使用同一修订号。顶点和三角面分别从同一行号起读，数量可能不同，三角面索引保持全局编号。实际页长受内存预算限制。受信任程序传入相同四个参数可在 `params.mesh` 中读取对应页。
+- `studio.patch`（`mesh.patch`）另需 `mesh.write`。传 `{"node":0,"primitive":0,"offset":100,"positions":[[1,2,3],[4,5,6]]}` 修改第 100、101 号顶点的局部绝对坐标。每块单独预览、提交和撤销。每次写入后重新读取修订和目标顶点。稀疏修改仍可用 `mesh.move`，整网格换拓扑仍用 `mesh.replace`。原生策略请求上限为 8 MiB。
+
 ## 建模、绘制、动画与渲染
 
-[工作台工具示例](../examples/plugins/studio/manifest.json) 包含 21 条命令，不需要信任外部程序。用新版原生工具，在 `workbench/console` 目录运行以下命令。
+[工作台工具示例](../examples/plugins/studio/manifest.json) 包含 24 条命令，不需要信任外部程序。用新版原生工具，在 `workbench/console` 目录运行以下命令。
 
 ```sh
 npm run plugin:pack -- ../../examples/plugins/studio studio.arcplugin
@@ -63,7 +120,7 @@ arachne plugin run studio.array --project ID --from args.json --if-revision N --
 
 以下六条命令已包含在 studio 示例中。请在副本上操作，旧工作台可能无法重放新的网格修改记录。
 
-- `mesh.read` 允许 `mesh.get` 按从 0 开始的 `node`、`primitive` 读取一个静态 GLB 三角网格。返回局部位置、UV、法线、三角面索引、世界矩阵和顶点组。受信任的 RPC 同时传这两个参数可读取 `params.mesh`。单次上限为 32768 个顶点和 65536 个三角面。
+- `mesh.read` 允许 `mesh.get` 按从 0 开始的 `node`、`primitive` 读取一个静态 GLB 三角网格。返回局部位置、UV、法线、三角面索引、世界矩阵和顶点组。受信任的 RPC 同时传这两个参数可读取 `params.mesh`。开发版可用 mesh.page 分块读取大网格。
 - 再加 `mesh.write` 可调用 `mesh.move`，例如 `{"node":0,"primitive":0,"moves":[[2,[0.1,0.2,0.3]]]}`。坐标是局部绝对位置，接缝两侧共用的顶点一起移动，保留 UV。换拓扑用 `mesh.replace`，同样指定网格并传 `positions`、逐顶点 `uv` 和 `triangles`。这会重建法线、清除该网格原有的接缝及锐边标记，原贴图不会重新投影。
 - `brush.read` 可用 `brush.list` 查看工程笔刷和笔尖图片 ID，也可通过 RPC 读取 `params.brushes`。再加 `brush.write` 可用 `brush.create` 创建预设，如 `{"id":"chalk","name":"粉笔","settings":[["roundness",35],["grain",25],["pressureSize",true]]}`。支持已有图片的 `tipAsset` 和 `textureAsset`。
 - `brush.stroke` 需要 `brush.read`、`paint.read` 和 `paint.write`。传 `brush`、`document`、`layer`、`color`、`points` 和 32 位无符号整数 `seed`。目标为已有二维像素层，坐标和压力同 `paint.image`。笔触保存实际参数与随机种子，停用插件后仍可重放。
@@ -99,7 +156,7 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 
 ## 写插件
 
-参考 [批量调色面板](../examples/plugins/tint) 和 [Python 色板统计](../examples/plugins/swatches)。`manifest.json` 的 `api` 为 1，`version` 为三段数字，`id` 用小写字母开头，可含数字和连字符。命令使用局部 ID，公开名为 `插件ID.命令ID`。`parameters` 的所有参数必填，类型支持 `string`、`number`、`boolean`、`color` 和 `array`。完整校验规则见 [Rust 实现](../workbench/console/native-paint/aep.rs)。
+参考 [批量调色面板](../examples/plugins/tint) 和 [Python 色板统计](../examples/plugins/swatches)。`manifest.json` 的 `api` 为 1，`version` 为三段数字，`id` 用小写字母开头，可含数字和连字符。命令使用局部 ID，公开名为 `插件ID.命令ID`。`parameters` 中未设默认值的参数必填，类型支持 `string`、`number`、`boolean`、`color` 和 `array`。完整校验规则见 [Rust 实现](../workbench/console/native-paint/aep.rs)。
 
 | 权限 | 能做什么 |
 | --- | --- |
