@@ -75,8 +75,13 @@ export async function verifyViewport({page,invoke,doc,folder}){
   assert.equal(split[0].counts.visible,list.counts.visible);
   await vp('exit-local','--area',area);
   await vp('clear','--area',area);
-  await second.locator('.area-menu>summary').click();
-  await second.getByRole('button',{name:'关闭区域'}).click();
+  // Restoring the full M-01 scene in two software-rendered viewports can
+  // outlast the CLI reply. Wait for the cleared view and real, stable controls.
+  const redraw={timeout:30000};
+  await second.locator('.editor-viewport[data-state=ready][data-object-selection="[]"]:not([data-local-view])').waitFor(redraw);
+  await second.locator('.area-menu>summary').click(redraw);
+  await second.getByRole('button',{name:'关闭区域'}).click(redraw);
+  await second.waitFor({...redraw,state:'detached'});
   assert.equal((await vp('status')).views.length,1);
   assert.equal((await doc()).revision,before.revision);
   console.log('视口批量选择、预检、独显、显隐恢复、多视口、脚本回读与工程修订保护通过');
