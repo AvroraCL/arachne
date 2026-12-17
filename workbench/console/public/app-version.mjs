@@ -1,3 +1,3 @@
-export const APP_VERSION='0.3.0';
-export const PACKAGE_VERSION='0.3.0';
+export const APP_VERSION='0.3.2';
+export const PACKAGE_VERSION='0.3.2';
 export const RELEASE_TAG='v'+APP_VERSION;
