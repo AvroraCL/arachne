@@ -5,6 +5,7 @@ import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,mapLayoutPoints} fr
 import {documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
+import {checkImageLayerDuplicate} from './image-layer-batch.mjs';
 import {createContextActions} from './area-chrome.mjs';
 
 const alignments=[
@@ -19,7 +20,7 @@ const button=(label,action)=>{const node=element('button');node.type='button';no
 const guidesFrom=value=>Object.fromEntries(['x','y'].map(axis=>[axis,Array.isArray(value?.[axis])
   ?value[axis].filter(n=>Number.isFinite(n)&&n>=0&&n<=1):[]]));
 
-export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,onError,onChange}){
+export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,onError,onChange,selection}){
   const options=element('div','editor-toolbar document-move-options');
   const overlay=svg('svg','document-layout-overlay'),guides=svg('g','document-layout-guides');
   const box=svg('g','document-layout-handles'),outline=svg('polygon','document-layout-outline');
@@ -89,13 +90,28 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const point=event=>{
     return canvasPoint(canvas,event);
   };
-  const command=(state,transforms)=>{
+  function copyTarget(state,region){
+    if(region){
+      const layer=state.image.layers.find(item=>item.id===state.ids[0]);
+      if(state.ids.length!==1||layer?.kind!=='pixel')throw Error('复制选区需要单个像素层。按 Ctrl+D 取消选区后可复制整层');
+      if(layer.alphaLocked||!layer.visible)throw Error('请先显示图层并解锁透明像素');
+      return {region};
+    }
+    const {roots}=checkImageLayerDuplicate(state.image.layers,state.ids);
+    return {copyIds:roots.map(()=>crypto.randomUUID())};
+  }
+  const command=(state,transforms,copy)=>{
+    if(copy?.region){
+      const {clip:rect,...shape}=copy.region;
+      return {op:'image',action:'transform',documentId:state.origin.documentId,layerId:state.ids[0],
+        transform:{rect,...shape,offset:transforms[0].offset,scale:[1,1],angle:0,copy:true,interpolation:'linear'}};
+    }
     if(state.mask){
       const {pivot,offset,scale,angle}=transforms[0];
       return {op:'image',action:'transformMask',documentId:state.origin.documentId,layerId:state.mask.id,
         transform:{pivot,offset,scale:[scale,scale],angle}};
     }
-    return {op:'image',action:'layoutLayers',documentId:state.origin.documentId,transforms};
+    return {op:'image',action:'layoutLayers',documentId:state.origin.documentId,transforms,...(copy&&{copyIds:copy.copyIds})};
   };
   const isChanged=transform=>transform.angle!==0||transform.scale!==1||transform.offset.some(n=>Math.abs(n)>1e-8);
   snap.onchange=()=>{snapped=[null,null];onChange();layout();};
@@ -238,14 +254,17 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
         run(){referenceLines.x=[];referenceLines.y=[];onChange();layout();}}
     ]);
   }
-  function makeDraft(state){
+  function makeDraft(state,duplicate=false){
     if(!state.enabled){if(state.reason)onError(Error(state.reason));return null;}
-    let selection;
-    try{selection=plan(state);}catch(error){onError(error);return null;}
-    const items=selectedBounds(state,selection.roots);
-    if(!items.length||items.length!==selection.roots.length){onError(Error('请等待所选图层的边界就绪'));return null;}
-    const bounds=unionImageBounds(items.map(item=>item.bounds));
-    return {state,bounds,targets:selection.targets,transform:{...identity(boundsCenter(bounds)),layerIds:state.ids}};
+    let layoutPlan,copy;
+    try{
+      layoutPlan=plan(state);
+      if(duplicate)copy=copyTarget(state,selection.clip());
+    }catch(error){onError(error);return null;}
+    const items=selectedBounds(state,layoutPlan.roots);
+    if(!copy?.region&&(!items.length||items.length!==layoutPlan.roots.length)){onError(Error('请等待所选图层的边界就绪'));return null;}
+    const bounds=copy?.region?.clip??unionImageBounds(items.map(item=>item.bounds));
+    return {state,bounds,copy,targets:layoutPlan.targets,transform:{...identity(boundsCenter(bounds)),layerIds:state.ids}};
   }
   function startTransform(){
     if(!active||draft||gesture)return false;
@@ -277,13 +296,14 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft.presented||previous.angle!==transform.angle||previous.scale!==transform.scale||
        previous.offset.some((v,i)=>v!==transform.offset[i])||previous.pivot.some((v,i)=>v!==transform.pivot[i])){
       draft.presented=true;
-      preview(isChanged(transform)?command(draft.state,[transform]):null);
+      preview(isChanged(transform)?command(draft.state,[transform],draft.copy):null);
     }
     if(coordinates&&draft===currentDraft)positionOverlay(draft.bounds,coordinates);
     else layout();
   }
   function release(){
     const pointer=gesture?.pointer;
+    stage.removeAttribute('data-copy-drag');
     gesture=null;snapped=[null,null];
     if(pointer!==undefined&&stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
   }
@@ -304,12 +324,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   async function apply(){
     if(!draft)return;
-    const {state,transform,recording}=draft;
-    if(recording&&isChanged(transform))recordedGesture?.({op:'drag',target:'image.transform',writes:1,value:{
-      kind:'layout',ids:state.ids,mask:!!state.mask,document:state.origin.documentId,path:recording.path
+    const {state,transform,recording,copy}=draft;
+    if(recording&&!copy?.region&&isChanged(transform))recordedGesture?.({op:'drag',target:'image.transform',writes:1,value:{
+      kind:'layout',ids:state.ids,mask:!!state.mask,document:state.origin.documentId,path:recording.path,...(copy&&{copy:true})
     }});
     release();draft=null;
-    try{if(isChanged(transform))await commit(command(state,[transform]),state.origin);}
+    try{if(isChanged(transform))await commit(command(state,[transform],copy),state.origin);}
     finally{if(!isChanged(transform))preview(null);layout();}
   }
   function translate(base,start,pointer,shift,allowSnap,view){
@@ -335,6 +355,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function capture(event,kind,working,operation){
     gesture={pointer:event.pointerId,start:point(event),startClient:[event.clientX,event.clientY],kind,base:working?.transform,
       operation,state:context(),moved:false,sequence:++inputSequence};
+    gesture.copy=event.altKey&&operation!=='transform'&&!gesture.state.mask;
+    stage.toggleAttribute('data-copy-drag',gesture.copy);
     stage.setPointerCapture(event.pointerId);
   }
   function localPixelHit(state,[u,v]){
@@ -400,6 +422,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     capture(event,'move',null,extend?'extend':'replace');
     // In an existing selection, preserve the whole set for a drag (including off-canvas bounds).
     // Outside it, resolve the hit on pointer-down so an unselected layer can be dragged.
+    if(gesture.copy&&selection.hasSelection())return;
     if(!insideSelected){
       if(outside){gesture.hit=Promise.resolve(null);return;}
       const g=gesture;
@@ -408,13 +431,23 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       if(state.pendingMove)g.previousBounds=measurements;
       g.hit=(state.pendingMove?pickAfterMove(g,at,controller):probeHit(g.state,at,controller))
         .finally(()=>{if(pick===controller)pick=null;});
-    }else gesture.continued=continueSelection?.();
+    }else if(!gesture.copy)gesture.continued=continueSelection?.();
   },{capture:true,signal});
   function planIfAvailable(state){
     try{return plan(state).roots;}catch{return [];}
   }
+  function beginDrag(g,event){
+    clearClicks();
+    // Latch the modifier at drag start, including a key press between the
+    // mouse down and the first movement. Releasing Alt must not move the source.
+    if(g.copy||!event.altKey||g.operation==='transform'||g.state.mask)return;
+    g.copy=true;
+    stage.setAttribute('data-copy-drag','');
+    if(g.continued){preview(null);g.continued=false;}
+    if(selection.hasSelection()){g.controller?.abort();g.hit=null;}
+  }
   function movePointer(g,event,at,view,render=true){
-    update(translate(g.base,g.start,at,event.shiftKey,!event.altKey,view),view,render);
+    update(translate(g.base,g.start,at,event.shiftKey,g.copy||!event.altKey,view),view,render);
   }
   function updatePointer(g,event,at,view){
     if(g.kind==='move'){movePointer(g,event,at,view);return;}
@@ -428,12 +461,13 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(state.ids.length!==1||state.ids[0]!==hit)return false;
     // Only the previously selected layer was written. Its siblings keep their
     // measured bounds until the next revision's bounds request completes.
-    const working=makeDraft(previous&&!state.pixelBounds?{...state,pixelBounds:previous}:state);
+    const working=makeDraft(previous&&!state.pixelBounds?{...state,pixelBounds:previous}:state,g.copy);
     if(!working)return false;
     g.base=working.transform;draft=working;return true;
   }
   stage.addEventListener('pointermove',event=>{
     if(!active)return;
+    if(!gesture)stage.toggleAttribute('data-copy-drag',event.altKey&&!draft&&!context().mask);
     const view=canvasCoordinates(canvas),at=view.fromClient(event.clientX,event.clientY);
     if(at.every(n=>n>=0&&n<=1))lastPointer=at;
     if(gesture?.pointer!==event.pointerId)return;
@@ -443,7 +477,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     g.last={event,at};
     if(!g.moved){
       g.moved=true;
-      clearClicks();
+      beginDrag(g,event);
       if(!draft){
         if(g.hit){
           void g.hit.then(hit=>{
@@ -451,7 +485,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
           });
           return;
         }
-        const working=makeDraft(g.state);
+        const working=makeDraft(g.state,g.copy);
         if(!working){release();return;}
         g.base=working.transform;draft=working;
       }
@@ -496,9 +530,9 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const g=gesture,at=point(event);
     const moved=g.moved||Math.hypot(event.clientX-g.startClient[0],event.clientY-g.startClient[1])>=3;
     if(moved&&!g.moved&&g.operation!=='transform'){
-      clearClicks();
+      beginDrag(g,event);
       if(!g.hit){
-        const working=makeDraft(g.state);
+        const working=makeDraft(g.state,g.copy);
         if(working){g.base=working.transform;draft=working;}
       }
     }
@@ -518,6 +552,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       return;
     }
     if(g.continued)preview(null);
+    if(g.copy){g.controller?.abort();return;}
     if(g.previousBounds){
       void g.hit.then(hit=>{
         if(hit!==undefined&&active&&inputSequence===g.sequence)enqueueClick(g,at);
@@ -527,12 +562,48 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   for(const name of ['pointercancel','lostpointercapture'])stage.addEventListener(name,event=>{
     if(gesture?.pointer===event.pointerId)cancel();
   },{signal});
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Alt'&&active&&!gesture&&!draft&&!context().mask)stage.setAttribute('data-copy-drag','');
+  },{signal});
+  for(const name of ['keyup','blur'])window.addEventListener(name,event=>{
+    if((name==='blur'||event.key==='Alt')&&!gesture)stage.removeAttribute('data-copy-drag');
+  },{signal});
+  // Keyboard repeats may arrive before the server selects the previous copy.
+  // Resolve each step against its predecessor, never against a stale layer ID.
+  const repeat=[];
+  async function queueCopy(arrow,shift){
+    repeat.push({arrow,shift});
+    if(repeat.length>1)return;
+    const first=context(),sequence=inputSequence;
+    try{
+      while(repeat.length&&active&&sequence===inputSequence&&!signal.aborted){
+        const state=context(),step=repeat[0];
+        if(!state.enabled||!state.ids.length||state.mask||state.origin.id!==first.origin.id||
+           state.origin.documentId!==first.origin.documentId)break;
+        plan(state);
+        const copy=copyTarget(state,selection.clip());
+        const offset=imageLayoutNudge(...step.arrow,step.shift);
+        const tr={...identity(),offset,layerIds:state.ids};
+        const op=command(state,[tr],copy);
+        if(!await commit(op,state.origin))break;
+        const next=context();
+        if(copy.copyIds?!copy.copyIds.includes(next.origin.layerId):
+          next.origin.layerId!==state.origin.layerId||!selection.hasSelection())break;
+        repeat.shift();
+      }
+    }catch(error){onError(error);}
+    finally{repeat.length=0;}
+  }
   function key(event){
     if(!active)return false;
     if(event.key==='Escape')return cancel();
     if(event.key==='Enter'&&draft){void apply().catch(onError);return true;}
     const arrow={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]}[event.key];
-    if(!arrow||gesture||event.metaKey||event.ctrlKey||event.altKey)return false;
+    if(!arrow||gesture||event.metaKey||event.ctrlKey)return false;
+    if(event.altKey){
+      if(!draft)queueCopy(arrow,event.shiftKey);
+      return true;
+    }
     const delta=imageLayoutNudge(...arrow,event.shiftKey);
     if(draft)update(translate(draft.transform,[0,0],delta,false,false));
     else{
@@ -544,11 +615,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     return true;
   }
   return {
-    async replay({ids,path,mask},play,signal,issue){
+    async replay({ids,path,mask,copy=false},play,signal,issue){
       const state=context();
       if(!active||!state.enabled||draft||gesture||!!state.mask!==mask||
          ids.some(id=>!state.image.layers.some(l=>l.id===id)))throw Error('图像移动目标不可用');
       plan(state);
+      const duplicate=copy&&!mask?copyTarget({...state,ids}):null;
       function frame(i){
         const [,x,y,dx,dy,scale,angle]=path[i];
         return {pivot:[x,y],offset:[dx,dy],scale,angle,layerIds:ids};
@@ -558,18 +630,18 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
         const local=canvasCoordinates(canvas).toLocal({left:0,top:0});
         await play(i=>{
           const t=frame(i);
-          preview(command(state,[t]));
+          preview(command(state,[t],duplicate));
           return local(t.pivot.map((n,j)=>n+t.offset[j]));
         });
         signal.throwIfAborted();
         if(!current(state))throw Error('图像文档已变化');
         issue();
-        saved=await commit(command(state,[frame(path.length-1)]),state.origin);
+        saved=await commit(command(state,[frame(path.length-1)],duplicate),state.origin);
         if(!saved)throw Error('图像移动未保存');
       }finally{if(!saved)preview(null);layout();}
     },
     layout,startTransform,key,cancel,
-    setActive(next){if(active&&!next)cancel();active=next;layout();},
+    setActive(next){if(active&&!next){cancel();stage.removeAttribute('data-copy-drag');}active=next;layout();},
     isEditing:()=>!!(draft||gesture),
     getState:()=>({snap:snap.checked,guides:guidesFrom(referenceLines),showGuides:guidesVisible}),
     dispose(){cancel();boundsRequest?.abort();arrangeMenu.dispose();guideMenu.dispose();}

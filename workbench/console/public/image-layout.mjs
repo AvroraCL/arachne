@@ -61,6 +61,7 @@ export function matchesLayerPatch(before,after,index,patch){
 }
 // Exterior pixels are unchanged when moving independently composited placed layers.
 export function layoutDamage(layers,assets,operation){
+  if(operation?.copyIds)return null;
   const placement=layer=>{
     const dimensions=imagePlacementDimensions(layer,assets);
     if(!dimensions)return null;

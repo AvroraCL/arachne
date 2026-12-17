@@ -334,13 +334,22 @@ export function imageDocumentOperation(paint,o){
   }
   const batchFields=['op','action','documentId','layerIds'];
   if(o.action==='layoutLayers'){
-    if(!exact(o,['op','action','documentId','transforms']))throw Error('请选择要变换的图层');
-    const edits=drawingLayerPlan('layoutTransforms',doc.layers,undefined,{transforms:o.transforms});
+    if(!exact(o,['op','action','documentId','transforms','copyIds']))throw Error('请选择要变换的图层');
+    // Preview and commit use the same tree. Publish the new roots only after
+    // both the copy plan and the complete transform have passed validation.
+    let layers=doc.layers,transforms=o.transforms;
+    if(o.copyIds!==undefined){
+      if(!Array.isArray(transforms)||transforms.length!==1||!transforms[0]?.layerIds)throw Error('请选择要复制的图层');
+      layers=duplicateImageLayerBatch(layers,transforms[0].layerIds,o.copyIds);
+      transforms=[{...transforms[0],layerIds:o.copyIds}];
+    }
+    const edits=drawingLayerPlan('layoutTransforms',layers,undefined,{transforms});
     for(const {index,patch,stroke} of edits){
-      const layer=doc.layers[index];
+      const layer=layers[index];
       Object.assign(layer,patch);
       if(stroke)(layer.strokes??=[]).push(stroke);
     }
+    doc.layers=layers;
     return;
   }
   if(o.action==='moveLayers'){

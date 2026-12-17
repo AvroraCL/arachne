@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {imageDocumentOperation,imageLayerDefaults,validateImageDocuments} from '../public/image-documents.mjs';
 import {imageBatchSelection,planImageLayerMove,planImageLayerDelete,imageLayerMoveStep} from '../public/image-layer-batch.mjs';
 import {imageStackBase} from '../public/image-layer-tree.mjs';
+import {validatePaintStroke,validateSelectionTransform} from '../public/uv-selection-geometry.mjs';
 
 const pixel=(id,patch={})=>({id,kind:'pixel',name:id,...imageLayerDefaults,...patch});
 const group=(id,patch={})=>pixel(id,{kind:'group',blend:'passThrough',...patch});
@@ -12,7 +13,7 @@ function image(layers){
   const paint={layers:[],assets:{},imageDocuments:{doc:{name:'纹理',width:4096,height:4096,colorSpace:'srgb',layers}}};
   return {get layers(){return paint.imageDocuments.doc.layers;},edit(action,change){
     imageDocumentOperation(paint,{op:'image',action,documentId:'doc',...change},{requireUnlocked(){}});
-    validateImageDocuments(paint,{checkStroke(){}});
+    validateImageDocuments(paint,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform});
   }};
 }
 
@@ -50,6 +51,24 @@ test('batch copies assign new IDs and preserve masks, references, inherited lock
   assert.equal(clipBase(state.layers,'solo-copy'),'base');
   assert.throws(()=>state.edit('duplicateLayers',{layerIds:['base','clip'],copyIds:['base-copy','new']}),/副本编号/);
   assert.throws(()=>state.edit('moveLayers',{layerIds:['folder'],anchorId:'base',placement:'below'}),{status:423});
+});
+
+test('copy-drag remaps nested roots once, translates only copies and rejects invalid edits atomically',()=>{
+  const state=image([group('folder'),pixel('ink',{parentId:'folder',maskEnabled:true,maskBase:1}),pixel('other')]);
+  const before=structuredClone(state.layers);
+  const tr={layerIds:['ink','folder','other'],pivot:[.5,.5],offset:[.125,0],scale:1,angle:0};
+  const copy=(transforms,copyIds=['new','last'])=>state.edit('layoutLayers',{copyIds,transforms});
+  assert.throws(()=>copy([tr,tr]));
+  assert.throws(()=>copy([tr],['ink','last']));
+  assert.throws(()=>copy([{...tr,scale:0}]));
+  assert.deepEqual(state.layers,before);
+  copy([tr]);
+  assert.deepEqual(state.layers.filter(l=>['folder','ink','other'].includes(l.id)),before);
+  const nested=state.layers.find(l=>l.parentId==='new');
+  assert.notEqual(nested.id,'ink');
+  assert.deepEqual(nested.maskTransform.slice(4),tr.offset);
+  for(const layer of [nested,state.layers.find(l=>l.id==='last')])
+    assert.deepEqual(layer.strokes.map(s=>s.transformUV.offset),[tr.offset]);
 });
 
 test('batch deletion releases only clips whose base is removed and rejects locked descendants atomically',()=>{

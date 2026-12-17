@@ -555,12 +555,12 @@ export function createDocumentEditor(ctx,bridge){
   function draft(op,origin){const mapped=mapOperation(op,origin);live.update(mapped);project.draft(mapped);}
   const writing=()=>canvasText?.isEditing()||penTool?.isEditing()||edgeTool?.isEditing()||bridge.busy()||!!pendingImageEdit||strokeQueue.size>0||importing||cutting;
   function submitEdit(operation,origin,onSaved){
-    const savedWindow=operation?.action==='layoutLayers'?live.moveSaveWindow(operation):null;
+    const savedWindow=operation?.action==='layoutLayers'&&!operation.copyIds?live.moveSaveWindow(operation):null;
     pendingMoveWindow=savedWindow;
     const task=(async()=>{
       try{
         const saved=await project.commands([operation],origin);
-        if(!disposed){live.finishMove(savedWindow,saved?.revision);onSaved?.();}
+        if(!disposed){live.finishMove(savedWindow,saved?.revision);await onSaved?.();}
         return true;
       }catch(error){if(!disposed)ctx.error(error);return false;}
       finally{pendingMoveWindow=null;if(!disposed){live.update(null);project.draft(null);}}
@@ -588,8 +588,9 @@ export function createDocumentEditor(ctx,bridge){
     }
   }
   function previewMove(operation){
+    selection.previewOffset(operation?.transform?.copy?operation.transform.offset:null);
     const run=moveRun;
-    if(matchesMoveRun(run)){
+    if(matchesMoveRun(run)&&!operation?.copyIds){
       const tr=operation?.transforms?.[0];
       if(!operation||operation.transforms?.length===1&&isMoveSelection(run.saved.state.moveSource,tr)){
         const offset=tr?mapLayoutPoints([run.offset],{pivot:[0,0],offset:tr.offset,scale:1,angle:0})[0]:run.offset;
@@ -605,6 +606,24 @@ export function createDocumentEditor(ctx,bridge){
   }
   function commitMove(operation,origin){
     let run=matchesMoveRun(moveRun)?moveRun:null;
+    if(operation.copyIds||operation.transform?.copy){
+      const copies=operation.copyIds;
+      const roots=copies&&checkImageLayerDuplicate(currentDocument(project).layers,operation.transforms[0].layerIds).roots;
+      const submit=revision=>submitEdit(operation,{...origin,revision},()=>{
+        const current=imageSelectionOrigin(project);
+        if(current.id!==origin.id||current.documentId!==origin.documentId||current.layerId!==origin.layerId)return;
+        if(copies){
+          const index=roots.findIndex(layer=>layer.id===origin.layerId);
+          selectImage(project,{layerIds:copies,layerId:copies[index]??copies.at(-1),target:'pixels'},{reveal:true});
+        }else return selection.moveBoundary(operation.transform.offset);
+      }).finally(()=>selection.previewOffset(null));
+      if(!run)return submit(origin.revision);
+      return run.tail.then(ok=>{
+        if(!ok||!matchesMoveRun(run)){previewMove(null);return false;}
+        if(moveRun===run)moveRun=null;
+        return submit(run.revision);
+      });
+    }
     const transform=operation.transforms?.[0];
     const saved=run?.saved??live.moveSaveWindow(operation);
     if(!saved?.local||operation.transforms?.length!==1||
@@ -1246,7 +1265,9 @@ export function createDocumentEditor(ctx,bridge){
         ?[['Enter','确认'],['Esc','取消'],['Shift','等比']]
         :brushMode
           ?[['[ / ]','笔刷大小'],['Alt','吸色'],['X','前背景色']]
-          :[['B','画笔'],['M','选区'],['V','变换'],['X','前背景色']];
+          :mode==='move'&&colorTarget()!=='mask'
+            ?[['Alt+拖动','复制'],['Shift','限制方向'],['Esc','取消']]
+            :[['B','画笔'],['M','选区'],['V','变换'],['X','前背景色']];
       setShortcutHints(shortcutHints,hints);
     }
     if(ctx.root.dataset.statusTool!==caption)ctx.root.dataset.statusTool=caption;
@@ -1267,7 +1288,7 @@ export function createDocumentEditor(ctx,bridge){
     rotateView.setAttribute('aria-pressed',String(next==='rotateView'));
     painter.setMode(['rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
     moveButton.setAttribute('aria-pressed',String(next==='move'));
-    moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · 单击选层 · Shift 加选 · 双击文字编辑';
+    moveButton.title=colorTarget()==='mask'?'移动蒙版 · V · 解除链接后可拖动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
     moveTool?.setActive(next==='move');
     if(previous!==next&&[previous,next].some(tool=>tool==='move'||tool==='warp')&&!pendingMoveWindow)live.refresh();
     warpButton.setAttribute('aria-pressed',String(next==='warp'));
@@ -1490,7 +1511,7 @@ export function createDocumentEditor(ctx,bridge){
     preview:operation=>{live.update(operation);project.draft(operation);},
     commit:submitEdit,sample:([u,v])=>sampleImage({u,v},imageOrigin())});
   cloneTool=createImageCloneTool({stage,canvas,parameters,settings:state.clone,context:brushContext,onChange:ctx.onChange,onError:ctx.error});
-  moveTool=createImageMoveTool({stage,canvas,parameters,signal,settings:state.move,context:()=>{
+  moveTool=createImageMoveTool({stage,canvas,parameters,signal,selection,settings:state.move,context:()=>{
     const image=currentDocument(project),origin=imageSelectionOrigin(project),selected=project.imageContext;
     const ids=(selected?.layerIds??(selected?.layerId?[selected.layerId]:[])).filter(id=>image?.layers.some(layer=>layer.id===id));
     const mask=selected?.target==='mask'?editableImageLayer(project):null;
@@ -1960,7 +1981,7 @@ export function createDocumentEditor(ctx,bridge){
     strokePan=null;holdHand(false);
   },{signal});window.addEventListener('blur',()=>{strokePan=null;holdHand(false);finishNavigation(true);edgeTool.cancel();penTool.cancelDrag();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();painter.cancel({preserveMode:true});selection.cancel();},{signal});
   stage.addEventListener('dblclick',event=>{
-    if(mode!=='move'||(event.target!==canvas&&event.target!==stage)||writing()||moveTool.isEditing()||!currentDocument(project))return;
+    if(mode!=='move'||event.altKey||(event.target!==canvas&&event.target!==stage)||writing()||moveTool.isEditing()||!currentDocument(project))return;
     const bounds=canvas.getBoundingClientRect();
     if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)return;
     const origin=imageSelectionOrigin(project),point=canvasPoint(canvas,event);

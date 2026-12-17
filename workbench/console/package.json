@@ -37,7 +37,7 @@
     "verify:drawing-bake": "node tests/image-layer-bake-integration.mjs",
     "bench:move-4k": "node tests/image-layout-integration.mjs --move-feedback",
     "verify:transform-4k": "node tests/image-layout-integration.mjs --free-feedback && node tests/image-layout-integration.mjs --transform-feedback && node tests/image-layout-integration.mjs --gpu-overlap && node tests/image-layout-integration.mjs --transform-feedback --software-transform",
-    "verify:drawing-layout": "node tests/image-layout-integration.mjs",
+    "verify:drawing-layout": "node tests/image-layout-integration.mjs && node tests/image-layout-integration.mjs --alt-copy",
     "verify:drawing-brush-view": "node tests/image-brush-view-integration.mjs",
     "verify:drawing-text": "node tests/image-text-integration.mjs",
     "verify:drawing-color": "node tests/image-color-integration.mjs",

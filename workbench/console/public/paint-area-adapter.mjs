@@ -64,7 +64,7 @@ export function setupPaintAreas(hooks){
         return hooks.api(endpoint+'commands',{revision:origin.revision,operations,
           ...(origin.strokeRequestId?{strokeRequestId:origin.strokeRequestId}:{})});
       },origin.strokeRequestId?false:undefined,{backgroundStroke:isBgStroke,lightweight:!isBake&&!isBgStroke,
-        imageLayout:operation?.op==='image'&&operation.action==='layoutLayers'});
+        imageLayout:operation?.op==='image'&&operation.action==='layoutLayers'&&!operation.copyIds});
     },
     beforeTravel:async()=>{
       await Promise.all(areas.editors().map(editor=>editor.finishWeld?.()));

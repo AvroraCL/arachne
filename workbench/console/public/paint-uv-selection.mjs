@@ -45,6 +45,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   const traceAnchor=polygonTool?document.createElementNS('http://www.w3.org/2000/svg','circle'):null;
   if(traceAnchor){traceAnchor.classList.add('uv-polygon-anchor');traceAnchor.setAttribute('r','4');overlay.append(traceAnchor);}
   let tool='none',region=null,owner=null,draft=null,gesture=null,trace=null,lastDeselected=null,request=null;
+  let previewShift=null;
   let combination=uvSelectionModes.includes(selectionMode)?selectionMode:'replace';
   let feather=featherControl&&Number.isInteger(selectionFeather)?clamp(selectionFeather,0,maxUVFeather):0;
   if(featherControl)featherControl.value=feather;
@@ -176,7 +177,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     const host=pane.getBoundingClientRect(),project=canvasCoordinates(canvas).toLocal(host);
     const bounds=draft?.region.rect||rect;
     const [cx,cy]=center(bounds);
-    const shift=gesture?.kind==='move-selection'?gesture.shift:null;
+    const shift=gesture?.kind==='move-selection'?gesture.shift:previewShift;
     const transform=point=>project(draft?selectionDraftPoint(draft,point):shift?point.map((n,i)=>n+shift[i]):point);
     const points=uvCorners(bounds).map(transform);
     border.setAttribute('points',points.map(p=>p.join(',')).join(' '));
@@ -634,6 +635,18 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   },true);
   const observer=new ResizeObserver(render);observer.observe(pane);
   return {dispose(){stopRequest();cancel();observer.disconnect();refinementHistory.close();},choose,selectAll,invert,reselect,loadSelection,start,clear:()=>clear(true),erase,fill,nudge,stop,cancel,apply,sync,render,
+    previewOffset(offset){
+      if(!previewShift&&!offset)return;
+      previewShift=offset;render();
+    },
+    moveBoundary(offset){
+      previewShift=null;
+      const state=context(),selected=selectedRegion(state);
+      if(!selected)return;
+      const transform={offset,scale:[1,1],angle:0,pivot:center(selected.rect)};
+      if(selected.coverage)return sample({source:'refine',operation:'reshape',transform},state,selected);
+      assign(transformUVSelection(selected,transform),state);render();
+    },
     sampleLayer:(layerId,source,operation)=>{const state=context();return !draft&&!busySelection()&&state.active&&state.interactive&&
       sample({layerId,source,operation},state);},
     refineLocal:edge=>{const state=context(),selected=selectedRegion(state);return !!selected&&!busySelection()&&!draft&&state.interactive&&

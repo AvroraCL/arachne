@@ -158,9 +158,14 @@ export function moveSource(image,ids,assets){
     layers:image.layers.map(layer=>{
       const shown=Boolean(layer.visible&&layer.opacity),strokes=layer.strokes??[];
       const strokeBounds=shown&&layer.kind==='pixel'&&!layer.raster?rectStrokeBounds(strokes):null;
+      // A solid color overlay is already baked into the isolated ink and
+      // preserves its exact alpha footprint. Shadows and outlines can extend it.
+      const styled=layer===selected&&layer.kind==='image'
+        ?Object.entries(layer.styles??{}).some(([name,effect])=>name!=='overlay'&&effect.enabled)
+        :hasImageStyle(layer);
       return {id:layer.id,kind:layer.kind,blend:layer.blend,shown,locked:Boolean(layer.locked),
         parented:Boolean(layer.parentId),clipped:Boolean(layer.clipped),adjustedBlend:Boolean(layer.blendIf||layer.edgeDecontaminate),
-        detachedMask:Boolean(layer.maskEnabled&&layer.maskLinked===false),styled:hasImageStyle(layer),
+        detachedMask:Boolean(layer.maskEnabled&&layer.maskLinked===false),styled,
         warped:Boolean(layer.warp&&(layer!==selected||layer.warp.mode==='smooth')||(ids.includes(layer.id)&&layer.kind==='pixel'&&!strokeBounds&&
           strokes.some(s=>s.transformUV||s.strokeBlock&&blockSpan(s)?.moved!==false))),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
         raster:Boolean(layer.raster),invert:layer.adjustment?.type==='invert',
@@ -478,7 +483,7 @@ export function createMovePreview(onReady,onLoss){
       beforeDraw(continuing);
       if(floating?.firstChild!==surface){
         hideFloating();
-        if(!pair)uncover();
+        if(!pair&&!op.copyIds)uncover();
         floating=canvas.ownerDocument.createElement('div');
         floating.className='document-move-plane';floating.setAttribute('aria-hidden','true');
         Object.assign(floating.style,{width:canvas.style.width,height:canvas.style.height,transform:canvas.style.transform});
@@ -491,6 +496,13 @@ export function createMovePreview(onReady,onLoss){
         floating.children[1]?.remove();
       }else if(pair.canvas.parentElement!==floating)floating.append(pair.canvas);
       return [{original:view.original,destination:view.damage,empty:view.empty,floating:true,x:x-ox,y:y-oy,pair}];
+    }
+    if(op.copyIds){
+      // A topmost normal sprite can ride over the unchanged canvas directly.
+      // Interleaved and occluded copies need the authoritative stack compositor.
+      if(!single||!translate||moving[0].front.length||!ctx.canvas?.ownerDocument)return;
+      const view=moving[0],surface=displaySurface(view.part,ctx);
+      return present(surface,view,...view.destination.slice(0,2));
     }
     if(single){
       const view=moving[0],{part,front,empty,visible}=view;

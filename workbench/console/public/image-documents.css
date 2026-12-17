@@ -201,6 +201,7 @@
 .document-image-stage[data-hand-held]:active,.document-image-stage[data-hand-held]:active>canvas,.document-image-stage[data-rotate-view]:active{cursor:grabbing}
 .document-image-stage[data-text-placement]>canvas{cursor:text}
 .document-image-stage[data-image-move]>canvas{cursor:move}
+.document-image-stage[data-image-move][data-copy-drag]>canvas{cursor:copy}
 .document-layout-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
 .document-layout-overlay [hidden],.document-layout-overlay[hidden]{display:none}
 .document-layout-outline,.document-layout-arm{fill:none;stroke:#b5b5b5;stroke-width:1}

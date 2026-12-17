@@ -231,6 +231,16 @@ test('saved tile rows are clipped to the document and retain each buffer stride'
   assert.deepEqual([...liveTileRows([0,0,32],frame)],[0,0,0,0,0,0]);
 });
 
+test('an editable cover title with a solid color overlay can use native move pixels',()=>{
+  const title={id:'title',kind:'image',asset:'text',visible:true,opacity:1,blend:'normal',
+    x:.8,y:.74,scale:.31640625,rotation:0,stretch:[1,1],styles:{overlay:{enabled:true,color:'#ffffff'}}};
+  const image={width:4000,height:2250,colorSpace:'srgb',layers:[title]};
+  const plan=()=>moveSource(image,['title'],{text:{width:1296,height:190}});
+  assert.ok(plan());
+  title.styles.shadow={enabled:true,blur:8};
+  assert.equal(plan(),undefined);
+});
+
 test('native drag planning preserves overlapping movers around a wide overlay',()=>{
   const mover={kind:'shape',visible:true,locked:false,blend:'normal',opacity:1,x:.45,y:.5,
     scale:.1,rotation:0,stretch:[1,1],shape:{width:200,height:160}};
