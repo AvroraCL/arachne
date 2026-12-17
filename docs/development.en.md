@@ -77,3 +77,14 @@ The built-in agent runs inside the `workbench/console` Node service and needs no
 - Browser integration test: `npm --prefix workbench/console run verify:agent` (requires the built native CLI and Playwright Chromium; starts an isolated workbench and exercises approval, task timeline, settings and rollback against a fake model server).
 - After changing the editor catalogue in `native-paint/desktop_preferences.rs`, rebuild `public/project-transaction-kernel.wasm` and `public/uv-selection-kernel.wasm` (see the WebAssembly notes in [WORKBENCH.zh-CN.md](../WORKBENCH.zh-CN.md)).
 - Agent configuration and events are stored in the workbench data directory under `agent-config.json` and `agent/projects/<id>.jsonl`. Override configuration with `ARACHNE_LLM_*` / `ARACHNE_AGENT_*` environment variables, and point `ARACHNE_CLI` at an `arachne` executable when testing a tree that is not next to the native tools.
+
+## Animation contact sheets
+
+After installing dependencies in `workbench/console`, run either command there. The first takes an extracted PNG sequence and the second preserves the order of individual views.
+
+```sh
+node scripts/frame-sheet.mjs --frames ./frames --count 12 --columns 4 --output review.png
+node scripts/frame-sheet.mjs front.png left.png right.png --columns 3 --output views.png
+```
+
+Sequence mode sorts `frame_NUMBER.png` numerically and samples evenly across existing files, keeping both endpoints and original filenames even across gaps. A single frame also works. Choose 2–64 samples (default 12) and 1–8 columns. Output must be a new PNG. The script works offline without opening a project or rendering. Thanks to [@zdu881 for the idea](https://github.com/AvroraCL/arachne/issues/25).

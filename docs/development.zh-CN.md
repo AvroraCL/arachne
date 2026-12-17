@@ -77,3 +77,14 @@ Linux x64 目前为实验性支持。在 Ubuntu 24.04 或 26.04 上打包时，�
 - 端到端浏览器测试：`npm --prefix workbench/console run verify:agent`（需要已构建原生 CLI 与 Playwright Chromium，启动隔离工作台并用假模型服务完成审批、时间线、设置与回滚流程）。
 - 修改 `native-paint/desktop_preferences.rs` 的编辑器目录后，需要重新生成 `public/project-transaction-kernel.wasm` 与 `public/uv-selection-kernel.wasm`（命令见 [WORKBENCH.zh-CN.md](../WORKBENCH.zh-CN.md) 的 WebAssembly 说明）。
 - 智能体配置与事件保存在工作台数据目录的 `agent-config.json` 与 `agent/projects/<id>.jsonl`；可分别用环境变量 `ARACHNE_AGENT_CONFIG` 之外的 `ARACHNE_LLM_*` / `ARACHNE_AGENT_*` 覆盖，或设置 `ARACHNE_CLI` 指向额外构建的 `arachne` 可执行文件。
+
+## 动画检查图
+
+在 `workbench/console` 安装项目依赖后，直接使用导出的 PNG。第一条命令读取解压后的序列，第二条按指定顺序排列视角图。
+
+```sh
+node scripts/frame-sheet.mjs --frames ./frames --count 12 --columns 4 --output review.png
+node scripts/frame-sheet.mjs front.png left.png right.png --columns 3 --output views.png
+```
+
+序列按 `frame_数字.png` 的原始帧号排序。默认最多取 12 张，在现有文件间均匀抽取，保留首尾和每张原文件名，缺帧不补号。单张序列也能使用。可指定 2 到 64 张、1 到 8 列。输出须为新 PNG，不打开工程，不重新渲染。感谢 [@zdu881 的建议](https://github.com/AvroraCL/arachne/issues/25)。
