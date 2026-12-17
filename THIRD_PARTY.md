@@ -10,6 +10,7 @@
 - Source Han Sans SC、Sarasa UI SC 和 IBM Plex Mono 遵循 SIL Open Font License 1.1，版权声明随字体保留。
 - Mac 构建保留 Node.js 和 Chromium 随附的许可证与声明。
 - Windows 桌面构建随附 Electron 与 Chromium 的许可。
+- 默认启动图中的雕像由阿拉克涅渲染，模型取自丹麦国家美术馆（SMK）对米开朗基罗《垂死的奴隶》石膏翻模的[公有领域扫描，馆藏号 KAS87](https://commons.wikimedia.org/wiki/File:Michelangelo_Buonarroti,_Den_d%C3%B8ende_slave,_,_KAS87,_Statens_Museum_for_Kunst,_3D_model.stl)。
 
 绘制原生库和浏览器的图层拖动 WebAssembly 使用 Rust 运行库。[Rust 的 Apache-2.0 和 MIT 许可文本](workbench/console/release-support/licenses/)也随桌面包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
 
