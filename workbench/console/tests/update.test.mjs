@@ -62,9 +62,10 @@ test('interrupted Range response resumes from disk, reuses unchanged files and r
     const bytes=body.subarray(start,positions.length===1?start+901:end+1);
     return new Response(bytes,{status:206,headers:{'Content-Range':'bytes '+start+'-'+end+'/'+body.length}});
   };
-  await assert.rejects(stage(source),/下载中断/);
+  const reports=[];
+  await stage({...source,progress:(_n,_t,_p,details)=>{if(details?.retry)reports.push(details);}});
   assert.equal((await state(dir)).active,'base');
-  await stage(source);
+  assert.equal(reports.length,1);
   assert.deepEqual(positions,[first,first+901]);
   await atomic(stateFile(dir),{active:'base',pending:buildId});
   assert.equal((await boot(dir,host,'select')).buildId,buildId);
@@ -87,7 +88,12 @@ test('reject malformed paths, downgrades, wrong key, platform, channel, tampered
   const corrupt=Buffer.from(pkg);corrupt[corrupt.length-1]^=1;
   await fs.writeFile(archive,corrupt);
   await assert.rejects(stage({...source,offline:archive}));
-  await assert.rejects(stage({...source,fetcher:async()=>{throw Error('offline');}}),/offline/);
+  const waits=[];
+  await assert.rejects(stage({...source,fetcher:async()=>{throw Error('offline');},
+    progress(_received,_total,_phase,detail){if(detail?.retry)waits.push(detail.delay);}
+  }),/offline/);
+  assert.deepEqual(waits,[1000,2000,4000,8000]);
+  assert.equal((await state(dir)).active,'base');
   await stage({...source,full:true,fetcher:async()=>new Response(pkg)});
   const slot=path.join(dir,'slots',m.buildId,'workspace',file);
   assert.equal(sha(await fs.readFile(slot)),m.files.find(f=>f.name===file).hash);
@@ -187,4 +193,98 @@ test('a failed state replacement keeps the previous state and removes scratch fi
   assert.equal(rename.mock.callCount(),1);
   assert.equal((await state(dir)).locked,true);
   assert.deepEqual(await fs.readdir(dir),['state.json']);
+});
+
+test('pause interrupts backoff and the next download uses the saved prefix',async()=>{
+  await using tmp=await createTestRun('pause-network-');
+  const {archive,root,m,host}=await fixture(tmp.path);
+  const body=await fs.readFile(archive),positions=[];
+  const fetcher=async(url,signal,{Range})=>{
+    const [,start,end]=Range.match(/(\d+)-(\d+)/).map(Number);
+    positions.push(start);
+    const stop=positions.length===1?start+1024:end+1;
+    return new Response(body.subarray(start,stop),{status:206,
+      headers:{'Content-Range':'bytes '+start+'-'+end+'/'+body.length}});
+  };
+  const service=updateCenter({host,root,dir:tmp.path,version:host.version,
+    locate:async()=>({m,urls:['https://fixture.invalid'],fetcher})});
+  async function until(test){
+    const deadline=Date.now()+5000;
+    while(Date.now()<deadline){
+      const s=await service.status();
+      if(test(s))return s;
+      await delay(10);
+    }
+    assert.fail('update status timed out');
+  }
+  await service.action({action:'check'});
+  await until(s=>!s.busy);
+  await service.action({action:'download'});
+  const retry=await until(s=>s.phase==='retry');
+  assert.equal(retry.received,1024);
+  assert.equal(retry.retry,1);
+  assert(retry.retryAt>0);
+  await service.action({action:'pause'});
+  const paused=await until(s=>!s.busy);
+  assert.equal(paused.phase,'paused');
+  assert(paused.resumable);
+  assert.equal(positions.length,1);
+  await service.action({action:'download'});
+  const final=await until(s=>!s.busy);
+  assert.equal(final.pending?.id,m.buildId,final.message);
+  assert.deepEqual(positions,[positions[0],positions[0]+1024]);
+});
+
+test('a failed source switches at the exact byte and remains behind the backup',async()=>{
+  await using tmp=await createTestRun('backup-range-');
+  const {archive,source,m}=await fixture(tmp.path);
+  const data=await fs.readFile(archive);
+  const urls=['https://primary.invalid','https://backup.invalid'];
+  const hits=[];
+  await stage({...source,urls,fetcher:async(url,signal,{Range})=>{
+    const [,start,end]=Range.match(/(\d+)-(\d+)/).map(Number);
+    hits.push([url,start]);
+    const stop=url===urls[0]?start+345:end+1;
+    return new Response(data.subarray(start,stop),{status:206,
+      headers:{'Content-Range':'bytes '+start+'-'+end+'/'+m.length}});
+  }});
+  assert.deepEqual(hits,[[urls[0],hits[0][1]],[urls[1],hits[0][1]+345]]);
+});
+
+test('a complete download uses bounded ranges or accepts one full 200 response',async()=>{
+  await using tmp=await createTestRun('full-range-');
+  const {root,host}=await fixture(tmp.path);
+  const resources=path.join(tmp.path,'full');
+  await fs.cp(root,path.join(resources,'workspace'),{recursive:true});
+  await fs.writeFile(path.join(resources,'workspace','workspace-paths.json'),randomBytes(2*1024*1024+1024));
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const info={...host,updateKey:publicKey.export({format:'pem',type:'spki'}),buildId:randomUUID(),version:'0.2.1'};
+  await atomic(path.join(resources,'build-info.json'),info);
+  const {archive,manifest:m}=await buildUpdate(resources,resources,'stable',privateKey,'');
+  const data=await fs.readFile(archive);
+  for(const ranges of [true,false]){
+    const requests=[];
+    const dir=path.join(tmp.path,String(ranges));
+    await stage({m,dir,root,urls:['https://fixture.invalid'],full:true,signal:AbortSignal.timeout(10000),
+      progress(){},fetcher:async(url,signal,{Range})=>{
+        const [,start,end]=Range.match(/(\d+)-(\d+)/).map(Number);
+        requests.push([start,end]);
+        if(!ranges)return new Response(data);
+        return new Response(data.subarray(start,end+1),{status:206,
+          headers:{'Content-Range':'bytes '+start+'-'+end+'/'+data.length}});
+      }});
+    assert.deepEqual(requests[0],[0,2097151]);
+    assert.equal(requests.length,ranges?2:1);
+    if(ranges)assert.deepEqual(requests[1],[2097152,data.length-1]);
+  }
+});
+
+test('update feedback shows throughput, ETA and reconnect or mirror state',async()=>{
+  const {updateStatus,updateDetails}=await import('../public/updates.mjs');
+  const progress={phase:'download',received:1024,total:8192,speed:1024,eta:7};
+  assert.match(updateDetails(progress),/1 KiB\/s.*7 秒/);
+  assert.match(updateStatus({phase:'retry',retry:2,retryAt:3000},1000),/2 秒后重新连接.*第 2 次/);
+  assert.match(updateStatus({phase:'retry',retry:1,retryAt:1,switching:true},1000),/切换下载源/);
+  assert.doesNotMatch(updateDetails({...progress,phase:'paused'}),/预计|\/s/);
+  assert.equal(updateDetails({...progress,phase:'verify'}),'');
 });

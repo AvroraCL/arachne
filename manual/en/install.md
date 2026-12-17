@@ -47,3 +47,11 @@ Selecting a file displays a read-only summary and, where available, a model thum
 - Formats v1 and v2 open after validation. Older files may lack environment metadata. Some delivery archives require an existing registered model.
 - For newer formats or unsupported fields, only readable metadata is available. Use the corresponding application.
 - Switching versions does not undo edits. Compatible builds share the local project library. Retaining an older build does not back up your projects.
+
+{{development}}
+
+## Updating on slow networks
+
+Update Center shows transfer speed, estimated time remaining and retries. Downloads continue while data is arriving. If the connection drops, the updater retries automatically and prefers an available alternative source. Choose Pause to stop a transfer or a retry.
+
+If retries run out, keep the download cache and resume when online. After restarting the app, check for updates and select the same version again. The 0.3.2 client still uses the earlier downloader. Select the incremental download again to resume after a timeout.

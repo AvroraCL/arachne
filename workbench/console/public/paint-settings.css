@@ -74,6 +74,7 @@
 #update-version{font-size:15px;color:#eee}
 #update-status,#update-offer p,#archive-preview p{color:#bbb;font-size:12px;line-height:1.65;margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 #update-offer{padding:12px;background:#292929;border-radius:6px}
+#update-details{font-size:12px;line-height:1.65;color:#bbb;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #update-progress{width:100%;height:6px;accent-color:#669ce3}
 #settings-updates button{padding:5px 12px;min-height:28px}
 #settings-updates summary{cursor:pointer;color:#bbb}

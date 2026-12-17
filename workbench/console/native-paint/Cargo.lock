@@ -144,6 +144,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "arachne_update_policy"
+version = "0.0.0"
+
+[[package]]
 name = "arachne_uv_selection"
 version = "0.0.0"
 dependencies = [

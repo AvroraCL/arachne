@@ -24,14 +24,18 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
     // A concurrent commit can finish while enumerating history. Never pair
     // an old pending slot with the new idle state.
     if(snapshot!==revision)return status();
+    const {metrics,...snapshotProgress}=progress;
     return {version,enabled:true,settings:option(s),problem:s.problem,history,previous,pending,current,
-      checked:s.checked,busy:!!job,...progress,offer:offer?.summary};
+      checked:s.checked,busy:!!job,...snapshotProgress,...metrics?.(),offer:offer?.summary};
   }
   function start(work){
     const controller=new AbortController();
     job=controller;progress={phase:'check'};
     return work(controller.signal).then(()=>{progress={phase:'idle'};}).catch(e=>{
-      progress={phase:controller.signal.aborted?'paused':'error',message:controller.signal.aborted?'下载已暂停，可继续':e.message};
+      const {received,total,retries,full}=progress;
+      const resumable=!!total&&received<total&&!full&&!!offer;
+      progress={received,total,retries,full,resumable,phase:controller.signal.aborted?'paused':'error',
+        message:controller.signal.aborted?'已暂停':e.message};
     }).finally(()=>{job=null;});
   }
   function allowed(s,m){
@@ -42,7 +46,7 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
   async function prepare(s,source,signal,full=false){
     const {m}=source;
     allowed(s,m);
-    const report=(received,total,phase='download')=>{progress={phase,received,total};};
+    const report=(received,total,phase='download',details)=>{progress={phase,received,total,full,...details};};
     report(0,full||source.offline?m.length:source.summary.bytes);
     await transfer({...source,dir,root,signal,progress:report,full});
     signal.throwIfAborted();
@@ -54,7 +58,9 @@ export function updateCenter({host,dir,root,version=APP_VERSION,locate=discover,
   }
   async function check(s,signal,automatic){
     offer=null;
-    const found=await locate(host,option(s),signal),{m}=found;
+    const found=await locate(host,option(s),signal,info=>{
+      progress={phase:'retry',...info,retryAt:Date.now()+info.delay};
+    }),{m}=found;
     const newer=compare(m.version,version)>0;
     const bytes=newer?(await plan(root,m,signal)).bytes:0;
     signal.throwIfAborted();

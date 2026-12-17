@@ -209,7 +209,12 @@ struct Kernel {
     filename: &'static str,
 }
 
-const KERNELS: [Kernel; 5] = [
+const KERNELS: [Kernel; 6] = [
+    Kernel {
+        name: "update-policy",
+        package: Some("arachne_update_policy"),
+        filename: "update-policy.wasm",
+    },
     Kernel {
         name: "chromove-dds",
         package: Some("chromove_dds"),
@@ -237,7 +242,7 @@ const KERNELS: [Kernel; 5] = [
     },
 ];
 
-const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|chromove-dds> [输出目录]";
+const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|chromove-dds|update-policy> [输出目录]";
 
 fn execute(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     let action = args.next();
