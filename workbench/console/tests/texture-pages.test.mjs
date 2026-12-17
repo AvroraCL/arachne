@@ -64,10 +64,20 @@ test('texture counters deduplicate shared pixel views and track mipmaps',()=>{
 test('interactive proxy budget counts other viewports and recovers on release',()=>{
   const budget=proxyBudget(),map={image:{width:8192,height:8192},generateMipmaps:false};
   assert.equal(budget(2048),2048);
+  assert.ok(budget.fitsColor(4096,2048));
+  assert.ok(!budget.fitsColor(8192,512));
   updateTextureUsage(map,{textures:[map],sources:[]});
   assert.equal(budget(2048),512);
+  assert.ok(!budget.fitsColor(4096,512));
+  map.image.height=4096;
+  updateTextureUsage(map,{textures:[map],sources:[]});
+  assert.equal(budget(2048),2048);
+  assert.equal(budget(2048,null,4096),1024);
+  assert.ok(budget.fitsColor(4096,1024));
+  assert.ok(!budget.fitsColor(4096,2048));
   updateTextureUsage(map,null);
   assert.equal(budget(2048),2048);
+  assert.ok(budget.fitsColor(4096,2048));
 });
 
 test('disk eviction, checksums and clear touch only derived previews',async()=>{

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy} from '../public/viewport-materials.mjs';
+import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor} from '../public/viewport-materials.mjs';
 import {createHash} from 'node:crypto';
 import {createViewportModelLoader,workspaceViewportCache} from '../public/viewport-model-loader.mjs';
 import {reduceMaterial} from '../public/uv-selection-geometry.mjs';
@@ -76,6 +76,20 @@ test('only a matching published frame and size can reuse a reduced material',()=
   assert.equal(cache.reduced(frame,1024,reduce),4);
   assert.equal(cache.reduced(frame,2048,reduce),5);
   assert.equal(cache.reduced(frame,2048,reduce),6);
+});
+
+test('native color matches full PBR packing across bands and skips superseded frames',async()=>{
+  const side=512,create=space=>({space,image:{width:side,data:new Uint8Array(side*side*4)},dispose(){}});
+  for(const stride of [6,15]){
+    const pixels=new Uint8Array(side*side*stride);
+    for(let i=0;i<pixels.length;i++)pixels[i]=(i*29+(i>>>12))&255;
+    const {maps}=updateLivePaintTextures(null,side,[],create);
+    fillLivePaintTextures(pixels,side,maps);
+    const color=await prepareLiveColor(pixels,side,create,()=>true);
+    assert.equal(color.space,THREE.SRGBColorSpace);
+    assert.deepEqual(color.image.data,maps.color.image.data);
+    assert.equal(await prepareLiveColor(pixels,side,()=>assert.fail('stale allocation'),()=>false),null);
+  }
 });
 
 test('zoom proxies match whole-frame PBR reduction and discard interrupted work',async()=>{

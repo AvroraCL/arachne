@@ -604,13 +604,15 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     const state=context();
     if(detailTimer!==null||!state?.detail||intent?.key!==state.key||intent.operation||intent.size===detailSize||
        detailFailure?.key===state.key||baseFrame?.request.key===state.key&&baseFrame.request.size>=detailSize)return;
-    // Count idle time from the committed revision while its fast frame loads.
+    // On opening a viewport, start detail alongside the first quick preview.
+    // Once a frame exists, keep the user's idle delay after edits.
+    const opening=state.eagerViewportDetail&&!frame&&!baseFrame;
     const group=intent.group;
     detailTimer=setTimeout(()=>{
       detailTimer=null;
       const latest=context();
       if(latest?.key===state.key&&latest.detail&&intent?.group===group)requestFrame(latest,null,detailSize);
-    },state.detailDelay??900);
+    },opening?0:state.detailDelay??900);
   }
 
   function suspend(){

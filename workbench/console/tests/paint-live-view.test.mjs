@@ -844,6 +844,23 @@ test('turning auto 4K off cancels pending detail, quick re-enable respects the n
 });
 
 
+test('a new viewport requests detail immediately but retains the post-edit delay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {view,requests,configure,finish,revise}=fixture(t,true);
+  configure({detailDelay:900,eagerViewportDetail:true});
+  view.refresh();
+  t.mock.timers.tick(0);
+  assert.deepEqual(requests.map(r=>r.data.resolution),[256,4096]);
+  await finish(0,1);
+  revise(2);view.refresh();
+  assert.equal(requests[1].signal.aborted,true);
+  t.mock.timers.tick(899);
+  assert.equal(requests.length,3);
+  t.mock.timers.tick(1);
+  assert.equal(requests[3].data.resolution,4096);
+  view.clear();
+});
+
 test('the saved revision counts down beside fast preview and a late fast response cannot downgrade 4K',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const {view,requests,drawn,configure,finish}=fixture(t,true,{rgba:true});

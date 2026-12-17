@@ -1,6 +1,7 @@
 import {bandRows,validMaterialStride} from './material-frame.mjs';
 import * as THREE from 'three';
 import {liveStride} from './paint-channels.mjs';
+import {renderChannel} from './paint-live-raster.mjs';
 import {packLiveTextures,reduceMaterial} from './uv-selection-geometry.mjs';
 
 // Display-only alternate. The imported PBR material remains available unchanged.
@@ -167,6 +168,30 @@ export function fillLivePaintTextures(pixels, size, maps, solo = null) {
 
 // Chaining high-priority continuations can still starve animation frames.
 const yieldToInput=()=>globalThis.scheduler?.postTask?.(()=>{},{priority:'background'})??new Promise(resolve=>setTimeout(resolve,0));
+
+// Extract just the sRGB map with the Rust rasterizer, without expanding all
+// the other channels at native resolution. Never expose a partial texture.
+export async function prepareLiveColor(pixels,side,create,current,pause=yieldToInput){
+  await pause();
+  if(!current())return null;
+  const map=create(THREE.SRGBColorSpace),data=map.image.data;
+  let ready=false;
+  try{
+    let start=performance.now();
+    for(let first=0;first<side*side;first+=side*bandRows){
+      if(performance.now()-start>=4){
+        await pause();
+        if(!current())return null;
+        start=performance.now();
+      }
+      renderChannel(pixels,side,'color',data.subarray(first*4,(first+side*bandRows)*4),first);
+    }
+    ready=true;
+    return map;
+  }finally{
+    if(!ready)map.dispose();
+  }
+}
 
 // Stage only the destination maps, leaving the currently displayed maps intact.
 // Each band uses the same Rust reduction and channel packing as a full frame.

@@ -37,19 +37,50 @@ export async function verifyPager(page,origin){
       while(!host.dataset.texturePage&&performance.now()<until)await new Promise(r=>setTimeout(r,20));
     };
     draw(true);
-    await refine('first');
+    const start=performance.now();
+    for(let i=0;i<12&&!host.dataset.texturePage;i++){
+      pager.camera('orbit'+i,1000);
+      await new Promise(r=>setTimeout(r,20));
+    }
+    const duringOrbit=!!host.dataset.texturePage;
+    while(!host.dataset.texturePage&&performance.now()-start<3000)await new Promise(r=>setTimeout(r,10));
+    const elapsed=Math.round(performance.now()-start);
     const first=draw(true),off=draw(false),again=draw(true);
+    u=.25;
+    await refine('left');
+    const movedPage=host.dataset.texturePage;
     pager.camera('out',12);
-    u+=1;
+    u=1.75;
     const uv=geo.attributes.uv;
     for(let i=0;i<uv.count;i++)uv.setX(i,uv.getX(i)+1);
     uv.needsUpdate=true;
     await refine('repeat');
     const repeated=draw(true);
     pager.dispose();material.dispose();geo.dispose();map.dispose();renderer.dispose();
-    return {first,off,again,repeated};
+    return {first,off,again,repeated,duringOrbit,elapsed,movedPage};
   });
   console.log('WebGL page samples',results);
+  assert.ok(results.duringOrbit,'camera motion must not starve local texture detail');
+  assert.equal(results.movedPage,'1001/0/0');
   for(const key of ['first','again','repeated'])assert.ok(results[key][1]>200&&results[key][0]<60,key);
   assert.ok(results.off[0]>200&&results.off[1]<60);
+}
+
+export async function verifyResidentColor(page,origin,id){
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(origin+'/paint.html?project='+id);
+  await page.locator('[data-area-mode=material]').click();
+  const view=page.locator('.editor-viewport[data-state=ready]').first();
+  await view.waitFor();
+  await page.waitForFunction(()=>document.querySelector('.editor-viewport[data-texture-color="4096"]'),null,{timeout:60000});
+  const initial=await view.getAttribute('data-texture-proxy');
+  assert.ok(Number(initial)<4096);
+  await view.hover();
+  await page.mouse.wheel(0,Number(initial)>512?1500:-1500);
+  await page.waitForFunction(size=>document.querySelector('.editor-viewport[data-state=ready]').dataset.textureProxy!==size,initial,{timeout:10000});
+  assert.equal(await view.getAttribute('data-texture-color'),'4096');
+  assert.equal(await view.getAttribute('data-texture-page'),null);
+  assert.deepEqual(errors,[]);
+  console.log('PASS 4K color retained across PBR zoom',initial,'->',await view.getAttribute('data-texture-proxy'));
 }

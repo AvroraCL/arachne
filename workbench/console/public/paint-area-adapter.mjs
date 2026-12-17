@@ -113,6 +113,7 @@ export function setupPaintAreas(hooks){
     const prefs=hooks.preferences(),inspectMask=target?.kind==='mask'?target.id:undefined,isolatedLayer=target?.kind==='layer'?target.id:undefined;
     return {id:doc.id,revision:doc.revision,textureSet:doc.textureSetName,inspectMask,isolatedLayer,modeling:!!doc.modeling?.steps?.length,
       textureLimit:textureLayout(doc,doc.source.material).size,
+      eagerViewportDetail:!target&&visibleEditors.some(editor=>editor.kind==='viewport'),
       sizedMaterial:textureLayout(doc,doc.source.material).size===512,fastSize:512,detail:prefs.autoDetail&&textureLayout(doc,doc.source.material).size>512&&(!!target||materialDetail),detailDelay:prefs.detailDelay,key:JSON.stringify([doc.id,doc.revision,doc.source.material,inspectMask,isolatedLayer]),
       reuseKey:renderEdit?.id===doc.id&&renderEdit.to===doc.revision?JSON.stringify([doc.id,renderEdit.from,doc.source.material,inspectMask,isolatedLayer]):undefined};
   }

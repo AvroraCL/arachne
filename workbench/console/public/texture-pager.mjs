@@ -187,7 +187,7 @@ export function materialPager(host,request,hitAt){
     hook.page=page;hook.inspection=inspection;
   }
   function clear(){
-    clearTimeout(timer);stamp='';dropFocus();
+    clearTimeout(timer);timer=null;stamp='';dropFocus();
     for(const name of entries.keys())remove(name);
     usage();
   }
@@ -212,34 +212,56 @@ export function materialPager(host,request,hitAt){
     const offset=v=>Math.max(0,Math.min(side-edge,Math.round((v*side-step)/step)*step));
     const x=offset(tile.u),y=offset(tile.v),key=[tile.number,x,y].join('/');
     if(focus?.owner===owner&&focus.key===key)return;
-    reset();
-    const job=focus={owner,key,controller:new AbortController()};
-    const canvas=surface(edge),ctx=canvas.getContext('2d');
     if(raw){
-      const image=ctx.createImageData(edge,edge),stride=raw.pixels.length/(side*side);
+      // Keep one GPU allocation while moving across cells of the same map.
+      if(focus?.owner!==owner||!detail.value?.isDataTexture){
+        dropFocus();
+        focus={owner,key,controller:new AbortController()};
+        const map=detail.value=new THREE.DataTexture(new Uint8Array(edge*edge*4),edge,edge);
+        map.colorSpace=THREE.SRGBColorSpace;
+        map.magFilter=map.minFilter=THREE.LinearFilter;
+        usage();
+      }
+      focus.key=key;
+      const data=detail.value.image.data,stride=raw.pixels.length/(side*side);
       for(let j=0,d=0;j<edge;j++){
         for(let i=0,k=((y+j)*side+x)*stride;i<edge;i++,k+=stride){
-          image.data[d++]=raw.pixels[k];image.data[d++]=raw.pixels[k+1];image.data[d++]=raw.pixels[k+2];image.data[d++]=255;
+          data[d++]=raw.pixels[k];data[d++]=raw.pixels[k+1];data[d++]=raw.pixels[k+2];data[d++]=255;
         }
       }
-      ctx.putImageData(image,0,0);
+      detail.value.needsUpdate=true;
     }else{
+      reset();
+      const job=focus={owner,key,controller:new AbortController()};
+      const canvas=surface(edge),ctx=canvas.getContext('2d');
       const blob=await readTile(doc.id,item.asset,job.controller.signal);
+      if(focus!==job)return;
       const asset=doc.paint.assets[item.asset],sx=asset.width/side,sy=asset.height/side;
       const bmp=await createImageBitmap(blob,Math.floor(x*sx),Math.floor(y*sy),Math.max(1,Math.round(edge*sx)),Math.max(1,Math.round(edge*sy)),
         {resizeWidth:edge,resizeHeight:edge,resizeQuality:'high'});
       try{if(focus!==job)return;ctx.drawImage(bmp,0,0);}finally{bmp.close();}
+      detail.value=pageTexture(canvas);usage();
     }
-    if(focus!==job||disposed)return;
-    detail.value=pageTexture(canvas);host.dataset.texturePage=key;
+    host.dataset.texturePage=key;
     owner.region.value.set(x/side,y/side,edge/side,tile.number);
-    usage();request();
+    request();
   }
   function schedule(){
+    const entriesNow=[...entries.values()];
+    // Coalesce motion without indefinitely postponing a local memory read.
+    // Remote UDIM decodes still wait for the pointer to settle.
+    const local=entriesNow.some(e=>e.raw&&!e.tiles.length);
+    if(zoom<680||(!local&&!entriesNow.some(e=>e.atlas))){
+      clearTimeout(timer);timer=null;
+      if(focus)reset();
+      return;
+    }
+    if(local&&timer!=null)return;
     clearTimeout(timer);
-    if(zoom<680){if(focus)reset();return;}
-    if([...entries.values()].some(e=>e.atlas||e.raw))
-      timer=setTimeout(()=>refine().catch(e=>{if(e.name!=='AbortError'){reset();console.warn(e.message);}}),130);
+    timer=setTimeout(()=>{
+      timer=null;
+      refine().catch(e=>{if(e.name!=='AbortError'){reset();console.warn(e.message);}});
+    },local?32:130);
   }
   function move(e){point=[e.clientX,e.clientY];schedule();}
   function leave(){point=null;schedule();}

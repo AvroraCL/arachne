@@ -4,17 +4,29 @@ const views=new Map();
 let allocationVersion=0;
 export function proxyBudget(){
   let version=-1,other=0;
-  return (side,current)=>{
+  function available(current){
     if(version!==allocationVersion){
       version=allocationVersion;
       const local=new Set(Object.values(current??{}));
       other=textureUsage().gpu;
       for(const map of local)if(map?.image?.data)other-=map.image.data.byteLength*(map.generateMipmaps?4/3:1);
     }
-    // Reserve space for all five possible PBR textures and mip levels.
-    while(side>512&&other+side*side*4*5*4/3>studio.gpuMiB*1024**2)side/=2;
+    // Number of RGBA texels we can keep, including their mip chains.
+    return (studio.gpuMiB*1024**2-other)*3/16;
+  }
+  function budget(side,current,nativeColor=0){
+    const limit=available(current);
+    // Zooming in should not evict a native color map just to grow scalar maps.
+    if(nativeColor>=side&&nativeColor**2+4*512**2<=limit){
+      while(side>512&&nativeColor**2+4*side**2>limit)side/=2;
+      return side;
+    }
+    while(side>512&&side*side*5>limit)side/=2;
     return side;
-  };
+  }
+  // Replace only the color map. Reserve four proxy maps for other PBR channels.
+  budget.fitsColor=(side,proxy,current)=>side*side+4*proxy*proxy<=available(current);
+  return budget;
 }
 export function updateTextureUsage(owner,resources){
   if(resources)views.set(owner,resources);else views.delete(owner);

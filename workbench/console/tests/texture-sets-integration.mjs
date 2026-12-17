@@ -1160,7 +1160,12 @@ try{
   await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
   if(process.argv.includes('--pager')){
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-    await (await import('./texture-pager-integration.mjs')).verifyPager(await browser.newPage(),origin);
+    const page=await browser.newPage({viewport:{width:1350,height:860}});
+    const {verifyPager,verifyResidentColor}=await import('./texture-pager-integration.mjs');
+    await verifyPager(page,origin);
+    const res=await fetch(origin+'/api/projects/gltf-import?name=Color%20detail',{method:'POST',headers:{Origin:origin},body:panels()});
+    assert.equal(res.status,201);
+    await verifyResidentColor(page,origin,(await res.json()).id);
   }else if(process.argv.includes('--slot-cli')){
     const {verifySlotCli}=await import('./slot-cli-check.mjs');
     await verifySlotCli({origin,data,panels:panels(),json,stop:()=>stopFixture(server)});
