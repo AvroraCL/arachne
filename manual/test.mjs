@@ -52,6 +52,21 @@ try{
  await el('.language').click();
  await page.waitForURL(/\/cli.html#s13/);
  assert.match(await el('#s13').innerText(),/arachne export glb/);
+ for(const p of ['s09.html','en/s09.html','next/s09.html','next/en/s09.html']){
+   await page.goto(base+p);
+   const charts=el('main img[src*="s09-"][src$=".svg"]');
+   assert.equal(await charts.count(),2);
+   for(const width of [320,768,1280,1632]){
+     await page.setViewportSize({width,height:810});
+     assert.ok(await charts.evaluateAll(images=>images.every(img=>{
+       const rect=img.getBoundingClientRect(),column=img.closest('main').getBoundingClientRect();
+       return img.naturalWidth>0 && rect.width>0 && rect.left>=column.left && rect.right<=column.right+1;
+     })),width+' '+p);
+   }
+   await charts.first().press('Enter');
+   assert.ok(await el('#lightbox').isVisible());
+   await page.keyboard.press('Escape');
+ }
  for(const width of [320,390,768,960,1280,1440]){
    await page.setViewportSize({width,height:810});
    for(const p of ['','en/','next/en/','en/cli.html','sequence.html','next/en/sequence.html','next/model.html','shortcuts.html','render.html','m01.html']){

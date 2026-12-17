@@ -70,10 +70,10 @@ article :is(h2,strong){color:var(--text)}
 article :is(p,ol,ul,pre,blockquote,.table,.downloads){margin:16px 0}
 article :is(p,li,td) a,main>p a{color:var(--link);text-underline-offset:4px}
 article p a:hover,article li a:hover,main>p a:hover{text-decoration:underline}
-article img,article p:has(img){width:100%;display:block;border-radius:10px}
-article p img,.demo{cursor:zoom-in}
-article p:has(img){color:var(--soft);font-size:13px;line-height:1.7;margin:24px 0}
-article p img{margin-bottom:9px}
+article img,main>p img,main p:has(img){width:100%;display:block;border-radius:10px}
+main p img,.demo{cursor:zoom-in}
+main p:has(img){color:var(--soft);font-size:13px;line-height:1.7;margin:24px 0}
+main p img{margin-bottom:9px}
 article li{padding-left:5px;margin:10px 0}
 li::marker{color:var(--link);font-weight:600}
 ul,ol{padding-left:1.4em}

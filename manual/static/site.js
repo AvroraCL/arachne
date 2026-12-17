@@ -123,7 +123,7 @@ document.addEventListener('keydown',e=>{
 });
 finder.onclick=e=>{if(e.target===finder)finder.close();};
 lightbox.onclick=()=>lightbox.close();
-for(const img of all('article p img,.demo')){
+for(const img of all('main p img,.demo')){
   img.tabIndex=0;
   img.setAttribute('role','button');
   img.onclick=()=>{
