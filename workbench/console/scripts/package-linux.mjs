@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import {archive,installLinuxBrowser} from './linux-runtime.mjs';
+import {oidnRelease} from './oidn-release.mjs';
 import path from 'node:path';
 import {stagePackages} from '../extension-package.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
@@ -57,6 +58,19 @@ try{
     ensure((await readJson(path.join(src,'package.json'))).version===version,'依赖版本不一致：'+name);
     await copy(src,path.join(target,'node_modules',name));
   }
+  const localOidn=path.join(root,'oidn');
+  if(await fs.stat(path.join(localOidn,'lib/libOpenImageDenoise.so')).catch(()=>null)){
+    for(const folder of ['lib','doc'])
+      await fs.cp(path.join(localOidn,folder),path.join(target,'oidn',folder),{recursive:true,verbatimSymlinks:true});
+  }else{
+    const [oidnName,oidnUrl,oidnHash]=oidnRelease('linux-x64');
+    const oidnArchive=await archive(oidnName,oidnUrl+oidnName,oidnHash);
+    const oidnStage=path.join(staging,'oidn');
+    await fs.mkdir(oidnStage,{recursive:true});
+    run('tar',['-xf',oidnArchive,'-C',oidnStage,'--strip-components','1']);
+    for(const folder of ['lib','doc'])
+      await fs.cp(path.join(oidnStage,folder),path.join(target,'oidn',folder),{recursive:true,verbatimSymlinks:true});
+  }
   await stagePackages(root,target);
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',target]);
   run(tool,['check-runtime',path.join(target,'libarachne_paint.so'),shell,node]);
@@ -86,7 +100,8 @@ try{
   // Use the actual ELF requirements, including the build host's glibc version.
   await fs.mkdir(path.join(deb,'DEBIAN'));
   await write(path.join(staging,'debian/control'),'Source: arachne\n\nPackage: arachne\nArchitecture: amd64\n');
-  const required=run('dpkg-shlibdeps',['-O','--ignore-missing-info','-l'+bundle,gui,node,shell,cli,tool,path.join(target,'libarachne_paint.so')],
+  const required=run('dpkg-shlibdeps',['-O','--ignore-missing-info','-l'+bundle,'-l'+path.join(target,'oidn/lib'),
+    gui,node,shell,cli,tool,path.join(target,'libarachne_paint.so'),path.join(target,'oidn/lib/libOpenImageDenoise.so')],
     {cwd:staging,stdio:['ignore','pipe','inherit'],encoding:'utf8'}).trim().replace(/^shlibs:Depends=/,'');
   ensure(required.includes('libc6'),'无法确定运行时依赖');
   const size=run('du',['-sk',deb],{stdio:'pipe',encoding:'utf8'}).split('\t')[0];

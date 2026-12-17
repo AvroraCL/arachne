@@ -46,6 +46,9 @@ pub struct Start {
     /// 路径追踪采样数
     #[arg(long)]
     samples: Option<u32>,
+    /// 使用 Open Image Denoise 降噪（需要 OIDN 运行库）
+    #[arg(long)]
+    oidn: bool,
     /// 启用透明背景
     #[arg(long)]
     transparent: bool,
@@ -313,6 +316,9 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
             }
             if let Some(s) = args.samples {
                 settings.insert("samples".into(), json!(s));
+            }
+            if args.oidn {
+                settings.insert("oidn".into(), json!(true));
             }
             if args.transparent {
                 settings.insert("transparent".into(), json!(true));

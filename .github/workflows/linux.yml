@@ -55,6 +55,7 @@ jobs:
           npm ci
           python -m pip install -r requirements.txt
           npm run install:chromium:linux
+          npm run install:oidn
       - name: Build and test native components
         working-directory: workbench/console/native-paint
         run: |
