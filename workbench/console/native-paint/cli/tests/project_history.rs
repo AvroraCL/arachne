@@ -146,3 +146,123 @@ fn missing_project_and_empty_stack_leave_no_draft() {
     }
     assert!(!s.folder().join("project-draft.json").exists());
 }
+
+// A Windows scanner can keep the journal open after both renames succeeded.
+// Simulate the same cleanup failure on Unix by making the directory read-only.
+#[test]
+fn verified_commit_remains_readable_while_journal_cleanup_is_blocked() {
+    use arachne_project_transaction::storage_value;
+    use sha2::{Digest, Sha256};
+    let s = Store::new();
+    let folder = s.folder();
+    let marker = folder.join(".save-pending.json");
+    let stage = folder.join(".save-abc123");
+    fs::create_dir(&stage).unwrap();
+    let document = project(2).to_string();
+    let history = json!({"undo":[project(1)],"redo":[]}).to_string();
+    let hash = |s: &str| {
+        Sha256::digest(s.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    fs::write(folder.join("project.json"), &document).unwrap();
+    fs::write(folder.join("history.json"), &history).unwrap();
+    let record = json!({"version":1, "stage":".save-abc123", "files":{
+        "project.json":hash(&document), "history.json":hash(&history)
+    }});
+    fs::write(&marker, record.to_string()).unwrap();
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&marker)
+            .unwrap()
+    };
+    #[cfg(unix)]
+    let original = {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::metadata(&folder).unwrap().permissions();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        permissions
+    };
+    let read = storage_value(&folder, "read-formal", "ink");
+    let blocked = marker.exists();
+    #[cfg(windows)]
+    assert!(blocked);
+    let write = storage_value(&folder, "save", [&history, &project(3).to_string()]);
+    #[cfg(unix)]
+    fs::set_permissions(&folder, original).unwrap();
+    #[cfg(windows)]
+    drop(lock);
+    assert_eq!(read.unwrap()["revision"], 2);
+    if blocked {
+        assert!(write.is_err());
+        assert_eq!(s.read("project.json"), project(2));
+        assert_eq!(storage_value(&folder, "recover", ()).unwrap(), true);
+        assert!(!marker.exists() && !stage.exists());
+    }
+}
+
+// Exercise the same history commit as material set. Hold project.json until the
+// journal is published, then deny deletion of the journal through readback.
+#[test]
+fn formal_commit_logs_once_even_when_windows_locks_the_journal() {
+    use arachne_project_transaction::storage_value;
+    let s = Store::new();
+    let folder = s.folder();
+    let formal = folder.join("project.json");
+    fs::write(&formal, project(1).to_string()).unwrap();
+    fs::write(folder.join("history.json"), br#"{"undo":[],"redo":[]}"#).unwrap();
+    let layout = json!({"windows":cfg!(windows),"workspace":s.0,"cwd":s.0,"roots":[],"files":{}});
+    let request = json!([4,[{"layout":layout,"draft":false},1,project(2),
+        "2026-12-17T10:04:14.273Z",{"summary":"材质修改"}]]);
+    #[cfg(windows)]
+    let lock = {
+        use std::{
+            os::windows::fs::OpenOptionsExt,
+            thread,
+            time::{Duration, Instant},
+        };
+        // Share read/write, but deny FILE_SHARE_DELETE.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&formal)
+            .unwrap();
+        let marker = folder.join(".save-pending.json");
+        thread::spawn(move || {
+            let start = Instant::now();
+            while !marker.exists() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "journal not published"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+            let locked = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(marker)
+                .unwrap();
+            drop(held);
+            locked
+        })
+    };
+    let saved = storage_value(&folder, "history", &request).unwrap();
+    assert_eq!(saved["revision"], 2, "{saved}");
+    let read = storage_value(&s.0.join("projects"), "read", json!(["ink", layout])).unwrap();
+    assert_eq!(read["document"]["revision"], 2);
+    #[cfg(windows)]
+    {
+        let held = lock.join().unwrap();
+        assert!(saved["cleanupWarning"].is_string());
+        drop(held);
+    }
+    let stale = storage_value(&folder, "history", &request).unwrap();
+    assert_eq!(stale["conflict"], 2);
+    assert_eq!(s.read("operations.jsonl")["revision"], 2);
+    assert!(!folder.join(".save-pending.json").exists());
+}

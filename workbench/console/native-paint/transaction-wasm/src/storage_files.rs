@@ -90,11 +90,28 @@ pub(crate) fn take_host_error() -> Option<String> {
     })
 }
 
+// Windows indexing and on-access scanners can briefly deny delete sharing.
+// Retry only the failed syscall, never a write, a history entry or a command.
+// Report only the final error to the thread-local storage request.
+fn retry_sharing_violation<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    for delay in [10, 20, 40, 80, 160] {
+        match operation() {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    operation()
+}
+
 pub(crate) struct HostReader(File);
 
 impl HostReader {
     pub(crate) fn open(path: &str) -> Result<Option<Self>, Failure> {
-        match File::open(file(path)) {
+        let path = file(path);
+        match retry_sharing_violation(|| File::open(&path)) {
             Ok(file) => Ok(Some(Self(file))),
             Err(error) if absent(&error) => Ok(None),
             Err(error) => host(Err(error)),
@@ -118,17 +135,16 @@ pub(crate) fn write(path: &str, bytes: &[u8], flush: bool) -> Result<(), Failure
 }
 
 pub(crate) fn append(path: &str, bytes: &[u8]) -> Result<(), Failure> {
-    let mut target = host(
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(file(path)),
-    )?;
+    let path = file(path);
+    let mut target = host(retry_sharing_violation(|| {
+        OpenOptions::new().append(true).create(true).open(&path)
+    }))?;
     host(target.write_all(bytes))
 }
 
 pub(crate) fn replace(from: &str, to: &str) -> Result<(), Failure> {
-    host(fs::rename(file(from), file(to)))
+    let (from, to) = (file(from), file(to));
+    host(retry_sharing_violation(|| fs::rename(&from, &to)))
 }
 
 pub(crate) fn clone_snapshot(from: &str, to: &str) -> Result<(), Failure> {
@@ -183,6 +199,11 @@ pub(crate) fn create_stage() -> Result<String, Failure> {
     }
 }
 
+pub(crate) fn staged_file_exists(path: &str) -> Result<bool, Failure> {
+    let path = file(path);
+    host(retry_sharing_violation(|| path.try_exists()))
+}
+
 pub(crate) fn path_exists(path: &str) -> bool {
     file(path).exists()
 }
@@ -192,7 +213,8 @@ pub(crate) fn prepare_directory(path: &str) -> Result<(), Failure> {
 }
 
 pub(crate) fn remove_file(path: &str) -> Result<(), Failure> {
-    host(fs::remove_file(file(path)))
+    let path = file(path);
+    host(retry_sharing_violation(|| fs::remove_file(&path)))
 }
 
 pub(crate) fn clear_stage(stage: &str, unpublished: bool) {

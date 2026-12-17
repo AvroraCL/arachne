@@ -235,7 +235,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
                 serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;
             let (left, right) = (left.as_bytes(), right.as_bytes());
             match action {
-                "save" => files::save(left, right, false),
+                "save" => files::save(left, right, false).map(|_| true),
                 "publish" => files::publish_new(left, right),
                 _ => files::replace_document(left, right),
             }

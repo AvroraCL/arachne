@@ -404,6 +404,8 @@ fn publish_revision(
         revision: u64,
         #[serde(rename = "logWarning", skip_serializing_if = "Option::is_none")]
         log_warning: Option<String>,
+        #[serde(rename = "cleanupWarning", skip_serializing_if = "Option::is_none")]
+        cleanup_warning: Option<String>,
         #[serde(rename = "pruneWarning", skip_serializing_if = "Option::is_none")]
         prune_warning: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -422,11 +424,11 @@ fn publish_revision(
     document.insert("source".into(), resolved);
     let mut history = stored_index(index)?;
     history.push(b'\n');
-    match save(&history, &project, draft) {
-        Ok(_) => {}
+    let cleanup_warning = match save(&history, &project, draft) {
+        Ok(warning) => warning,
         Err(Failure::Invalid) => return Some(br#"{"saveError":"pending"}"#.to_vec()),
         Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
-    }
+    };
     // Journaling is best-effort after the document and history are durable.
     let log_warning = match append_operation(revision, time, operation) {
         Ok(()) => None,
@@ -440,6 +442,7 @@ fn publish_revision(
     serde_json::to_vec(&Saved {
         revision,
         log_warning,
+        cleanup_warning,
         prune_warning,
         restored: include_document.then_some(document),
     })

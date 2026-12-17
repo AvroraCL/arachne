@@ -88,20 +88,28 @@ pub(crate) fn sync_write(path: &str, bytes: &[u8]) -> Result<(), Failure> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn apply(folder: &str, record: &Transaction, recovering: bool) -> Result<(), Failure> {
+#[derive(Clone, Copy, PartialEq)]
+enum ApplyMode {
+    Publish,
+    RecoverForRead,
+    RecoverForWrite,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn apply(folder: &str, record: &Transaction, mode: ApplyMode) -> Result<Option<String>, Failure> {
     let stage = format!("{folder}{}", record.stage);
-    let entries = [
+    let mut entries = [
         (HISTORY, &record.files.history),
         (PROJECT, &record.files.project),
     ]
     .map(|(name, hash)| {
         let source = format!("{stage}/{name}");
-        let staged = path_exists(&source);
         let target = if record.draft && name == PROJECT { DRAFT } else { name };
-        (format!("{folder}{target}"), source, staged, hash)
+        (format!("{folder}{target}"), source, true, hash)
     });
-    if recovering {
-        for (name, source, staged, expected) in &entries {
+    if mode != ApplyMode::Publish {
+        for (name, source, staged, expected) in &mut entries {
+            *staged = staged_file_exists(source)?;
             let actual = if *staged { source.as_str() } else { name };
             let file = HostReader::open(actual)?.ok_or(Failure::Invalid)?;
             if &sha256_reader(file).map_err(|_| Failure::Host)? != *expected {
@@ -114,14 +122,33 @@ fn apply(folder: &str, record: &Transaction, recovering: bool) -> Result<(), Fai
             replace(&source, &name)?;
         }
     }
-    remove_file(&format!("{folder}{PENDING}"))?;
+    // Both files have been installed or verified by digest. A locked marker
+    // cannot invalidate this commit. Never overwrite it with a later save.
+    if let Err(error) = remove_file(&format!("{folder}{PENDING}")) {
+        if !ignore_missing_error() {
+            if mode == ApplyMode::RecoverForWrite {
+                return Err(error);
+            }
+            return Ok(take_host_error());
+        }
+    }
     clear_stage(&stage, false);
-    Ok(())
+    Ok(None)
 }
 
 /// Recover relative to the host root or a validated directory prefix ending in '/'.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn recover(folder: &str) -> Result<bool, Failure> {
+    recover_in(folder, ApplyMode::RecoverForWrite)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn recover_for_read(folder: &str) -> Result<bool, Failure> {
+    recover_in(folder, ApplyMode::RecoverForRead)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recover_in(folder: &str, mode: ApplyMode) -> Result<bool, Failure> {
     let Some(file) = HostReader::open(&format!("{folder}{PENDING}"))? else {
         return Ok(false);
     };
@@ -140,12 +167,12 @@ pub(crate) fn recover(folder: &str) -> Result<bool, Failure> {
     {
         return Err(Failure::Invalid);
     }
-    apply(folder, &record, true)?;
+    apply(folder, &record, mode)?;
     Ok(true)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<bool, Failure> {
+pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<Option<String>, Failure> {
     recover("")?;
     let stage = create_stage()?;
     let prepare = || -> Result<Transaction, Failure> {
@@ -174,8 +201,7 @@ pub(crate) fn save(history: &[u8], project: &[u8], draft: bool) -> Result<bool, 
             return Err(error);
         }
     };
-    apply("", &record, false)?;
-    Ok(true)
+    apply("", &record, ApplyMode::Publish)
 }
 
 pub fn valid_project_id(id: &str) -> bool {

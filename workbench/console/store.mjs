@@ -246,7 +246,8 @@ export function list({includeSource=false}={}){
   flushAllProjects();
   return listProjectRecords(projects,includeSource);
 }
-function finishRevision({logWarning,pruneWarning}){
+function finishRevision({logWarning,pruneWarning,cleanupWarning}){
+  if(cleanupWarning)console.warn('工程已保存，待清理保存记录',cleanupWarning);
   if(pruneWarning)console.warn('无法清理已移出撤销历史的快照',pruneWarning);
   if(logWarning)console.warn('工程已保存，无法写入操作日志',logWarning);
 }

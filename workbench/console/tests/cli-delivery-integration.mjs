@@ -88,7 +88,16 @@ assert Image.open(sys.argv[1]).convert('RGBA').getpixel((600,752))==(227,109,54,
     body:JSON.stringify({workflowType:'pbr_paint',modelTemplate:'cube',name:'GLB 纯色与识别带'})});
   const doc=await response.json(),slot=doc.source.material;
   const edit=(...args)=>cli(...args,'--project',doc.id);
-  edit('material','fill','--slot',slot,'--layer','整面青色','--color','#00AA96');
+  // #21: immediately edit the formal project after checkpointing the live draft.
+  const fill=edit('material','fill','--slot',slot,'--layer','整面青色','--color','#81868e');
+  const checkpoint=edit('project','checkpoint','--if-revision',String(fill.revision));
+  const saved=edit('material','set','--slot',slot,'--layer-id',fill.createdLayer,
+    '--color','#00AA96','--if-revision',String(checkpoint.revision));
+  assert.equal(saved.changed,true);
+  assert.equal(saved.revision,fill.revision+1);
+  assert.equal(saved.verification.savedValues.color,'#00aa96');
+  const log=await fs.readFile(path.join(tmp.path,'projects',doc.id,'operations.jsonl'),'utf8');
+  assert.equal(log.trim().split('\n').filter(line=>JSON.parse(line).revision===saved.revision).length,1);
   async function deliver(name,size){
     const output=tmp.path+'/'+name+'.glb';
     const receipt=edit('export','glb','--size',String(size),'--output',output);

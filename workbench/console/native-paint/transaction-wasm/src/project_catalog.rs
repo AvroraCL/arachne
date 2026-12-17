@@ -2,7 +2,7 @@
 
 use crate::transaction::{
     birthtime, directory_names, ignore_missing_error, open_working_project, parse_project_revision, publish_formal_project,
-    recover, remove_file, take_host_error, valid_project_id, Failure, HostReader, DRAFT, PROJECT,
+    recover, recover_for_read, remove_file, take_host_error, valid_project_id, Failure, HostReader, DRAFT, PROJECT,
 };
 use crate::workspace_paths::Layout;
 use indexmap::IndexMap;
@@ -89,7 +89,7 @@ fn list_records(include_source: bool) -> Result<Vec<Listed>, Failure> {
 
 fn catalog_entry(id: &str, include_source: bool) -> Result<Option<Listed>, Failure> {
     let directory = format!("{id}/");
-    recover(&directory)?;
+    recover_for_read(&directory)?;
     let Some(created) = birthtime(id)? else {
         return Ok(None);
     };
@@ -180,7 +180,7 @@ pub(crate) fn read_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
     }
 
     let id: String = serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
-    recover("")?;
+    recover_for_read("")?;
     let Some(file) = HostReader::open(PROJECT)? else {
         return Opened::Error("missing").encode();
     };
@@ -278,7 +278,7 @@ pub(crate) fn open_project(request: &[u8], action: &str) -> Result<Vec<u8>, Fail
     if !valid_project_id(&id) {
         return Opened::Error("id").encode();
     }
-    match recover(&format!("{id}/")) {
+    match recover_for_read(&format!("{id}/")) {
         Ok(_) => {}
         Err(Failure::Invalid) => return Opened::Error("pending").encode(),
         Err(error) => return Err(error),

@@ -624,7 +624,7 @@ pub fn execute(
     })?;
     receipt["revision"] = json!(next);
     receipt["changed"] = json!(true);
-    for key in ["logWarning", "pruneWarning"] {
+    for key in ["logWarning", "pruneWarning", "cleanupWarning"] {
         if let Some(value) = result.get(key) {
             receipt[key] = value.clone()
         }

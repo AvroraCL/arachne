@@ -803,7 +803,7 @@ fn output(value: &Value, json_output: bool) {
                 println!("槽 {}  {}", entry["slot"], entry["layers"]);
             }
         }
-        for key in ["logWarning", "pruneWarning"] {
+        for key in ["logWarning", "pruneWarning", "cleanupWarning"] {
             if let Some(w) = value[key].as_str() {
                 eprintln!("{w}")
             }
