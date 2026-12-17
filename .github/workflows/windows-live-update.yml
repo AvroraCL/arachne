@@ -6,7 +6,7 @@ on:
       base:
         description: Published installer
         type: choice
-        options: ['0.2.0', '0.2.5']
+        options: ['0.2.0', '0.2.5', '0.3.0']
         default: '0.2.0'
         required: true
       transfer:
@@ -55,6 +55,7 @@ jobs:
           $expected = switch ($version) {
             '0.2.0' { 'dc2c797d0ecd90e23c9b87eb354c10e2fd8d9c596bf6caaed4a18c60218dc1b0' }
             '0.2.5' { '2a1087d4229a5bca23716bf8c36e704b35382a653ce8e1fc4374acbe18c8635a' }
+            '0.3.0' { 'cc958ad35370fd3c5cd8d8656c1899728e3ca8ef8cf54890aa09be5824a750f9' }
             default { throw 'Unrecognized baseline' }
           }
           $url = "https://github.com/AvroraCL/arachne/releases/download/v$version/Arachne-$version-windows-x64-setup.exe"
