@@ -355,3 +355,19 @@ arachne view --project ID --views front,hero --compare-materials --output pair.p
 快速预览使用底色、金属度和粗糙度。未绘制的槽使用 GLB 材质参数。玻璃透射、法线细节和场景灯光请在路径追踪出图中检查。
 
 若自行组装了 GLB，可在导入前运行 `arachne part check-materials --glb room.glb --json`。错误时命令返回非零状态，`details.issues` 列出节点、网格、图元和槽号，编号从 0 开始。`unusedSlots` 指没有任何网格图元引用的材质，`defaultMaterialPrimitives` 统计使用默认材质的图元。两者都不算错误。检查只读，不会删槽或重排索引。
+
+{{development}}
+
+## 动画导入与批量采样
+
+**多人修改**　读取动画前，用 `arachne project history --project ID --json` 记下 `revision`。如果是 2，写回时加 `--if-revision 2`。工程有新改动时，命令返回 `conflict` 和当前修订号，不写入，也不增加撤销记录。请重新读取并合并改动后再提交。省略参数仍会整体替换动画。
+
+{{animationImport}}
+
+**批量采样**　工作台只读取一次工程。用 `--frames 起始帧:结束帧[:步长]` 指定范围，步长默认为 1。下面的例子返回第 1、3、5 帧，直到第 239 帧。只有步长正好落在结束帧时才包含它。
+
+{{animationFrames}}
+
+返回工程修订号 `revision`、帧率 `fps` 和按顺序排列的 `frames`。每项包含请求帧号 `frame`、时间轴帧号 `sourceFrame` 和与单帧采样一致的 `pose`。加上 `--clip Walk` 时，从片段第 0 帧开始计数。比如片段从第 25 帧开始，`--clip Walk --frames 0:2` 对应时间轴第 25 至 27 帧。
+
+一次最多采样 4096 帧、合计 131072 条轨道姿态。请求过大时请分段，合并前确认各段的修订号一致。

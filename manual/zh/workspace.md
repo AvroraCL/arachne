@@ -86,8 +86,6 @@
 
 **命令行**　启动工作台后，运行 `arachne animation --project ID --json` 读取动画，加 `--frame 24` 查看第 24 帧。修改完整动画 JSON 后，用 `arachne animation --project ID --from clip.json` 替换轨道，可撤销。只想改一条轨道时，请保留文件内的其他轨道。
 
-**多人修改（开发版）**　读取动画前，用 `arachne project history --project ID --json` 记下 `revision`。如果是 2，写回时加 `--if-revision 2`。工程有新改动时，命令返回 `conflict` 和当前修订号，不写入，也不增加撤销记录。请重新读取并合并改动后再提交。省略参数仍会整体替换动画。
-
 在完整动画 JSON 的顶层添加以下字段，保留原来的轨道和骨架。示例要求时间轴包含第 1 至 48 帧。
 
 ```json

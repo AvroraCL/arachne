@@ -355,3 +355,19 @@ arachne view --project ID --views front,hero --compare-materials --output pair.p
 The quick proof uses base color, metallic and roughness. Unpainted slots use GLB material factors. Check glass transmission, normal detail and scene lighting in a path-traced render.
 
 For a GLB assembled outside the workbench, run `arachne part check-materials --glb room.glb --json` before import. Broken references return a nonzero exit code and list zero-based node, mesh, primitive and slot indices in `details.issues`. The report lists slots unused by any mesh primitive in `unusedSlots` and counts primitives using the default material in `defaultMaterialPrimitives`. Both are informational. The check never removes slots or rewrites indices.
+
+{{development}}
+
+## Animation imports and batch sampling
+
+**Concurrent edits**　Before reading the animation, get the `revision` from `arachne project history --project ID --json`. For revision 2, add `--if-revision 2` to the import. If the project has changed, the command returns `conflict` and the current revision without writing or adding an undo entry. Read the latest animation and merge your changes before retrying. Omitting the flag keeps the original full replacement behavior.
+
+{{animationImport}}
+
+**Batch sampling**　The command reads the project once. Use `--frames START:END[:STEP]` with a default step of 1. The example returns frames 1, 3, 5 and so on through 239. It includes the end frame only if the stride lands on it.
+
+{{animationFrames}}
+
+The response contains the project `revision`, `fps` and an ordered `frames` array. Each row gives the requested `frame`, its timeline `sourceFrame` and the same `pose` as single-frame sampling. With `--clip Walk`, local frames start at zero. For a clip starting at frame 25, `--clip Walk --frames 0:2` samples timeline frames 25 through 27.
+
+Each call accepts up to 4096 frames and 131072 track poses in total. Split larger jobs into batches and check that all revisions match before combining results.

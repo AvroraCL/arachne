@@ -81,7 +81,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N --if-preview TOKEN]
   plugin run ID.COMMAND --input request.json --key KEY --wait
   composition --project ID [--shots shots.json --if-revision N] --json  读取视频序列或替换三维镜头
-  animation --project ID [--frame 24 | --clip Walk --frame 0 | --from clip.json [--if-revision N]] --json
+  animation --project ID [--frame 24 | --frames 1:240:2 | --clip Walk --frame 0 | --from clip.json [--if-revision N]] --json
   material layers --slot Shell --project ID --kind text --fields id,color,bounds,content,editable --brief
   text set --project ID --layer-id ID --text A12 --tracking 4
   material layer --project ID --slot Shell --layer-id LAYER_ID --hide  也可用 --show、--delete 或 --x 0.4 --scale 0.25
