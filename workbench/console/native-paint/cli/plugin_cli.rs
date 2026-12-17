@@ -133,6 +133,9 @@ pub enum Plugin {
         preview: bool,
         #[arg(long, requires = "command")]
         if_revision: Option<u64>,
+        /// 核对预览回执中的 previewToken，防止参数、插件或修改内容变化
+        #[arg(long, requires = "if_revision", conflicts_with = "preview")]
+        if_preview: Option<String>,
         #[arg(long, required_unless_present = "command", requires = "key",
             conflicts_with_all = ["from", "preview", "if_revision"])]
         plan: Option<String>,
@@ -272,12 +275,14 @@ fn aep_action(op: &Plugin) -> Option<Aep> {
             from,
             preview,
             if_revision,
+            if_preview,
             ..
         } => Some(Aep::Run {
             command: command.clone(),
             from: from.clone(),
             preview: *preview,
             if_revision: *if_revision,
+            if_preview: if_preview.clone(),
         }),
         _ => None,
     }

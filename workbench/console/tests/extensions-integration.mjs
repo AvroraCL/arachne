@@ -271,7 +271,17 @@ try{
   assert.deepEqual(result.changes,proof.changes);
   assert.equal(result.committed,false);
   assert.deepEqual(await read(),before);
-  const applied=await tint('--if-revision',String(before.revision));
+  await assert.rejects(tint(),/if-revision/);
+  const rev=['--if-revision',String(before.revision)];
+  await assert.rejects(tint(...rev,'--if-preview','bad'),/重新预览/);
+  await ui(await sample('tint','1.0.1'));
+  await assert.rejects(tint(...rev),/重新预览/);
+  await plugin('rollback','tint');
+  const changed=path.join(tmp.path,'changed.json');
+  await fs.writeFile(changed,JSON.stringify({slot:slot.name,layers,color:'#ff0000'}));
+  await assert.rejects(run('tint.apply','--from',changed,...rev,'--if-preview',proof.previewToken),/重新预览/);
+  assert.deepEqual(await read(),before);
+  const applied=await tint(...rev,'--if-preview',proof.previewToken);
   assert.equal(applied.revision,before.revision+1);
   const edited=await read();
   for(const id of layers)assert.equal(edited.paint.layers.find(l=>l.id===id).values.color.toLowerCase(),'#3274b6');

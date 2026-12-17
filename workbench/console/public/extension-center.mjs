@@ -306,6 +306,7 @@ async function openCommands(p,parent){
     if(!current?.enabled||current.digest!==p.digest)d.close();
   },{signal});
   const writes=def=>!['inspect','brush.list','mesh.get','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
+  const proofs=new Map();
   async function run({command,args={},preview=false,revision:rev=revision}){
     if(waiting||signal.aborted||doc.id!==host.read()?.id)throw Error('工程已切换或任务忙');
     const def=p.manifest.commands.find(c=>c.id===command);
@@ -318,7 +319,10 @@ async function openCommands(p,parent){
     }
     waiting=true;
     try{
-      const r=await request({action:'run',command:p.id+'.'+command,project:doc.id,revision:rev,args,preview,packageDigest:p.digest},signal);
+      const r=await request({action:'run',command:p.id+'.'+command,project:doc.id,revision:rev,args,preview,packageDigest:p.digest,
+        ifPreview:preview?undefined:proofs.get(command)},signal);
+      if(r.previewToken)proofs.set(command,r.previewToken);
+      else if(!preview)proofs.delete(command);
       revision=r.revision;
       if(r.committed)await host.refresh();
       return r;

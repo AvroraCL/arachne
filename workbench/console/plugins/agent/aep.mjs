@@ -63,10 +63,10 @@ export async function prepareAep(extensions,p,desc,input,signal){
     async run({signal,output}){
       const response=await extensions.preview(request,signal);
       check(response.preview&&!response.committed&&response.revision===input.if_revision,'预览回执无效');
-      const {command,inputRevision,revision,preview,committed,data,changes}=response;
+      const {command,inputRevision,revision,preview,previewToken,committed,data,changes}=response;
       // Deliberately omit random execution IDs and elapsed time from the artifact.
       await fs.writeFile(path.join(output,'result.json'),JSON.stringify(
-        {command,inputRevision,revision,preview,committed,data,changes},null,2),{flag:'wx',signal});
+        {command,inputRevision,revision,preview,previewToken,committed,data,changes},null,2),{flag:'wx',signal});
       return {files:['result.json'],preview:true,committed:false,changes:changes?.length??0};
     }};
 }

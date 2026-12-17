@@ -47,6 +47,9 @@ pub enum Plugin {
         preview: bool,
         #[arg(long)]
         if_revision: Option<u64>,
+        /// 核对预览回执中的 previewToken，防止参数、插件或修改内容变化
+        #[arg(long, requires = "if_revision", conflicts_with = "preview")]
+        if_preview: Option<String>,
     },
 }
 pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -> Result<Value> {
@@ -78,12 +81,13 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -
             from,
             preview,
             if_revision,
+            if_preview,
         } => {
             let args: Value = match from {
                 Some(file) => serde_json::from_slice(&fs::read(file)?)?,
                 None => json!({}),
             };
-            json!({"action":"run","command":command,"project":id,"args":args,"preview":preview,"revision":if_revision})
+            json!({"action":"run","command":command,"project":id,"args":args,"preview":preview,"revision":if_revision,"ifPreview":if_preview})
         }
     };
     Workbench::from_url(&owner.url)?

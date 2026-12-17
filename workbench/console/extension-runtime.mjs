@@ -1,3 +1,4 @@
+import {hashObject} from './plugins/agent/protocol.mjs';
 import {pluginContext,executeAction} from './extension-actions.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -161,7 +162,7 @@ function externalRenderer(manager,entry,command,policy){
   }};
 }
 
-export async function executeExtension(manager,input,{read,notify,host,signal,origin}){
+export async function executeExtension(manager,input,{read,notify,host,signal,origin,previews}){
   const {command,project,revision,preview=false,args={}}=input;
   ensure(typeof command==='string'&&/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(command)&&
     typeof project==='string'&&/^[\w-]{1,100}$/.test(project)&&typeof preview==='boolean','请指定工程与插件命令');
@@ -185,6 +186,19 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
       throw Object.assign(Error('工程修订已变化，请刷新再试'),{status:409,currentRevision:actual});
   }
   current();
+  const key=project+'/'+command;
+  const previous=previews?.get(key);
+  const expected=input.ifPreview??(previous?.revision===revision?previous.token:null);
+  const binding=hashObject({project,command,revision:doc.revision,args,digest:entry.digest,signer:entry.signer,version:manifest.version});
+  const conflict=()=>{throw Object.assign(Error('插件、参数或修改内容已变化，请重新预览'),{status:409});};
+  if(!preview&&expected!=null&&(!Number.isSafeInteger(revision)||typeof expected!=='string'||!expected.startsWith(binding+'.')))conflict();
+  let previewToken;
+  function guardWrite(plan){
+    if(!preview&&!Number.isSafeInteger(revision))throw Error('提交前请指定工程修订号 --if-revision');
+    const token=binding+'.'+hashObject(plan);
+    if(!preview&&expected!=null&&expected!==token)conflict();
+    if(preview)previewToken=token;
+  }
   const slots=inventory(doc,manifest.permissions);
   let data,edits;
   if(def.kind==='inspect')data={slots};
@@ -218,13 +232,14 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
   let result,changes;
   if(action){
     current();
-    if(action.write&&!preview&&!Number.isSafeInteger(revision))throw Error('提交前请指定工程修订号 --if-revision');
+    if(action.write)guardWrite(action);
     const renderer=def.kind==='render.external'?externalRenderer(manager,entry,command,policy):null;
     const outcome=await executeAction(action,{doc,preview,current,signal,notify,renderer});
     ({result,changes}=outcome);
     data=outcome.data??data;
   }else if(edits!==undefined){
     const {operations}=await nativePolicy({...policy,edits},signal);
+    guardWrite(operations);
     const next=await previewLayerChanges(doc,operations);
     current();
     changes=operations.map(({name,edit})=>{
@@ -238,6 +253,11 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
       notify(project,request,result,doc.source.material);
     }
   }else current();
-  return {execution:randomUUID(),command,version:manifest.version,project,inputRevision:doc.revision,
+  if(previews&&previewToken){
+    previews.delete(key);
+    if(previews.size>=512)previews.delete(previews.keys().next().value);
+    previews.set(key,{revision:doc.revision,token:previewToken});
+  }else if(!preview&&expected!=null)previews?.delete(key);
+  return {execution:randomUUID(),command,version:manifest.version,project,inputRevision:doc.revision,previewToken,
     revision:result?.revision??doc.revision,committed:!!result,preview,changes,data,elapsedMs:Math.round(performance.now()-t)};
 }

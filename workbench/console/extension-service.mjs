@@ -14,6 +14,9 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
   const manager=await openExtensions(root,data);
   const vehicleIndex=path.join(data,'.extensions','wt-assets-index.json');
   const busy=new Map();
+  // Legacy CLI callers only send --if-revision. Keep their most recent
+  // preview per command for this workbench session, never plugin payloads.
+  const cliPreviews=new Map();
   const switching=new Set();
   const switches=new Set(['approve','restore','rollback','enable','disable','remove']);
   async function host(command,context){
@@ -40,7 +43,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
         module.assertCurrent();
         return module.direct.execute(command,{...ctx,hash:module.hash});
       }:host;
-      const result=await executeExtension(target,input,{read,host:route,signal,origin,
+      const result=await executeExtension(target,input,{previews:req&&!req.headers.origin?cliPreviews:null,read,host:route,signal,origin,
         notify:(...args)=>notify(req,...args)});
       if(req&&!req.headers.origin)onExecution?.(result,module?id:'aep.'+id,target.get(id)?.active?.manifest.name);
       return result;
