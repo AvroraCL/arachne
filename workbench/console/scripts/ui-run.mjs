@@ -85,6 +85,8 @@ async function setup(){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   page=await browser.newPage({viewport:{width:1600,height:960},deviceScaleFactor:1,reducedMotion:'reduce'});
   page.setDefaultTimeout(8000);
+  // Navigating away from a software-rendered 4K scene can outlast a control interaction.
+  page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')logs=(logs+'\n'+m.text()).slice(-8000);});
   if(!options.native)await page.exposeFunction('arachneTestInput',async({op,token,value,point,scrub})=>{
@@ -102,7 +104,7 @@ async function setup(){
   });
   invite=await invoke('connect');
   if(!invite.passed||invite.project!==id||new URL(invite.url).origin!==base)throw Error('未取得本机协作链接');
-  await page.goto(invite.url);
+  await page.goto(invite.url,{waitUntil:'domcontentloaded'});
   await page.locator('.agent-status[data-state=ready]').waitFor({timeout:30000});
   if(new URL(page.url()).hash||await page.locator('#open-ui-flow,.flow-dock').count())
     throw Error('链接未清理或仍存在用户录制面板');
@@ -164,7 +166,7 @@ try{
     const reuse=await fetch(base+'/api/projects/'+id+'/ui/connect?ticket='+key);
     await reuse.body.cancel();
     if(reuse.status!==403)throw Error('已用链接未失效');
-    await page.reload();
+    await page.reload({waitUntil:'domcontentloaded'});
     await page.locator('[data-area-mode="material"]:enabled').waitFor({timeout:30000});
     if(await page.locator('.agent-status,#open-ui-flow,.flow-dock').count())throw Error('普通页面不应接入协作');
   }
