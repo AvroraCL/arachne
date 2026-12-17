@@ -18,6 +18,9 @@ pub struct Clip {
     pub end: u32,
     pub fps: u32,
     tracks: Vec<Track>,
+    // Named delivery ranges share the evaluated timeline, rig and skin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    clips: Vec<ClipRange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bones: Vec<motion::Bone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -40,6 +43,13 @@ pub struct Clip {
     markers: Vec<Marker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preview: Option<[u32; 2]>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ClipRange {
+    name: String,
+    start: u32,
+    end: u32,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -195,6 +205,20 @@ fn valid(kind: &str, v: &[f64]) -> bool {
     }
 }
 impl Clip {
+    /// Resolve a zero-based frame in a named export range on the source timeline.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn clip_frame(&self, name: &str, offset: u32) -> Result<u32, String> {
+        let range = self
+            .clips
+            .iter()
+            .find(|c| c.name == name)
+            .ok_or("找不到指定的动画片段")?;
+        if offset > range.end - range.start {
+            return Err(format!("片段帧号应在 0 到 {} 之间", range.end - range.start));
+        }
+        Ok(range.start + offset)
+    }
+
     pub fn read(value: Value) -> Result<Self, String> {
         let mut clip: Self = serde_json::from_value(value).map_err(|_| "动画数据格式无效")?;
         if !(1..=120).contains(&clip.fps)
@@ -204,6 +228,16 @@ impl Clip {
             || clip.tracks.iter().map(|t| t.keys.len()).sum::<usize>() > crate::capacity::KEYS
         {
             return Err("动画帧范围、帧率或轨道数量超限".into());
+        }
+        let mut names = HashSet::new();
+        for range in &mut clip.clips {
+            range.name = range.name.trim().to_owned();
+            if !name(&range.name) || !names.insert(&range.name) {
+                return Err("动画片段名称不能为空或重复".into());
+            }
+            if range.start < clip.start || range.end > clip.end || range.start > range.end {
+                return Err(format!("动画片段「{}」的帧范围无效或超出时间轴", range.name));
+            }
         }
         let mut marks = HashSet::new();
         if clip
@@ -615,6 +649,21 @@ mod tests {
     fn clip(mode: &str) -> Value {
         json!({"start":1,"end":25,"fps":24,"tracks":[{"kind":"opacity","target":"a","keys":[
  {"frame":1,"values":[0.],"interpolation":mode},{"frame":25,"values":[1.],"interpolation":"linear"}]}]})
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn named_clip_frames_are_relative_and_inclusive() {
+        let mut v = clip("linear");
+        v["clips"] = json!([
+            {"name":"Idle","start":1,"end":13},
+            {"name":" Walk ","start":13,"end":25}
+        ]);
+        let c = Clip::read(v).unwrap();
+        assert_eq!(c.clip_frame("Walk", 0).unwrap(), 13);
+        assert_eq!(c.clip_frame("Walk", 12).unwrap(), 25);
+        assert!(c.clip_frame("Walk", 13).is_err());
+        assert!(c.clip_frame("Idle", u32::MAX).is_err());
+        assert!(c.clip_frame("Missing", 0).is_err());
     }
     #[test]
     fn camera_orbit_preserves_radius_and_exact_keys() {

@@ -74,6 +74,10 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 
 **Interchange**　Export glTF or FBX to bake local object and bone transforms per frame. Choose 绑定模型 glTF or 绑定模型 FBX to include meshes, joints, skin weights, shape keys and baked animation. Deliver materials and audio separately. Import replaces matching unlocked tracks starting at the current frame. Select any companion `.bin` file as well. Disable existing strips, IK and drivers to inspect baked motion on its own.
 
+**Multiple animations on one rig**　In Animation → Interchange → glTF animation clips (动画 → 交换 → glTF 动画片段), add a range from the current frame or preview range. Give it a unique name, set both endpoints and play it to check the motion. Ranges share one timeline, include both endpoints and may overlap. Removing a range keeps its keyframes.
+
+Choose 绑定模型 glTF to export one mesh hierarchy and rig with all named animations. Each starts at zero seconds and uses the project frame rate. Without named ranges, glTF exports the entire timeline as `Motion`. FBX always exports the full timeline.
+
 **Export**　Playback uses real-time materials. Pausing restores viewport shading. Choose a custom range, the playback range or a single frame. Reduce resolution or increase the frame step for a quick preview. PNG keeps source frame numbers and video adjusts playback rate. Export using real-time materials or GPU path tracing with configurable samples and optional WebGPU OIDN. MP4 uses H.264 and AAC. WebM uses VP8 and Opus. Availability depends on browser encoders. Only PNG sequences support transparency and resuming.
 
 **Effects**　Motion blur samples 2, 4 or 8 times per frame. Larger shutter angles increase blur. Path tracing divides samples across these times with at least one per time. Temporal denoising blends similar pixels from adjacent frames and resets at camera cuts. Both effects default to off. Temporal denoising needs continuous rendering, so it disables resume.
@@ -81,6 +85,17 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 **Resume PNG sequences**　After interruption, repeat the export with the same project revision, camera and settings on the same site in the same browser. Clearing site data or storage pressure can remove saved frames. Split ZIP files larger than 1 GiB into shorter frame ranges.
 
 **CLI**　With the workbench running, use `arachne animation --project ID --json` to read the clip. Add `--frame 24` to sample frame 24. Use `arachne animation --project ID --from clip.json` to replace the entire clip in one undoable edit. Keep any tracks you want to retain in that file.
+
+Add this top-level field to the full animation JSON, keeping the existing tracks and rig. This example requires frames 1 through 48.
+
+```json
+"clips": [
+  {"name": "Idle", "start": 1, "end": 24},
+  {"name": "Walk", "start": 25, "end": 48}
+]
+```
+
+After writing the file back, run `arachne animation --project ID --clip Walk --frame 0 --json` to sample the first frame of Walk, which is frame 25 on the source timeline.
 
 ## Personalize the workbench
 

@@ -10,6 +10,9 @@ pub struct Animation {
     /// 读取指定帧的插值结果
     #[arg(long, conflicts_with = "from")]
     frame: Option<u32>,
+    /// 按名称采样动画片段，--frame 从片段首帧 0 开始
+    #[arg(long, requires = "frame", conflicts_with = "from")]
+    clip: Option<String>,
 }
 pub fn run(
     project: Option<&str>,
@@ -38,7 +41,12 @@ pub fn run(
         value
     };
     if let Some(frame) = args.frame {
-        return Ok(Clip::read(clip)?.sample(frame as f64));
+        let clip = Clip::read(clip)?;
+        let frame = match args.clip {
+            Some(name) => clip.clip_frame(&name, frame)?,
+            None => frame,
+        };
+        return Ok(clip.sample(frame as f64));
     }
     Ok(clip)
 }

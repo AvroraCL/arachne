@@ -57,7 +57,6 @@ export function prepareRig(data,clip,rows,shapeValues){
     const head=yUp(b.head),parent=joints.get(b.parent);
     row.bind=head;row.parent=parent;
     row.rest=xyz(head,parent?.bind||[0,0,0]);
-    row.translation=row.translation.map((v,i)=>v+row.rest[i%3]);
     joints.set(b.id,row);
   }
   if(meshes.some(m=>m.weights.some(row=>row.some(([id])=>id===null)))){
@@ -68,11 +67,7 @@ export function prepareRig(data,clip,rows,shapeValues){
     const r=rows.get('object/'+track.target),p=pivots.get(track.target);
     if(!p||!r)continue;
     objects.set(track.target,r);
-    // Convert pivot-relative translation to a world-space transform offset.
-    for(let j=0;j<r.translation.length;j+=3){
-      const d=p.clone().multiply(new T.Vector3().fromArray(r.scale,j)).applyQuaternion(new T.Quaternion().fromArray(r.rotation,j/3*4));
-      p.clone().sub(d).toArray().forEach((x,i)=>r.translation[j+i]+=x);
-    }
+    r.pivot=p;
   }
   for(const t of clip.tracks)if(t.kind==='object'&&objects.has(t.target)&&t.target!=='*')
     objects.get(t.target).parent=objects.get(t.parent)||objects.get('*');
@@ -91,7 +86,22 @@ export function prepareRig(data,clip,rows,shapeValues){
   return {meshes,joints};
 }
 
-export function addGltfMeshes(json,rows,rig,add,animate){
+// The hierarchy stays fixed across clips. Only the sampled arrays change.
+export function applyRigOffsets(rows){
+  for(const r of rows){
+    if(r.rest)for(let i=0;i<r.translation.length;i++)r.translation[i]+=r.rest[i%3];
+    const p=r.pivot;
+    if(!p)continue;
+    // Convert pivot-relative translation to a world-space transform offset.
+    for(let j=0;j<r.translation.length;j+=3){
+      const d=p.clone().multiply(new T.Vector3().fromArray(r.scale,j)).applyQuaternion(new T.Quaternion().fromArray(r.rotation,j/3*4));
+      p.clone().sub(d).toArray().forEach((x,i)=>r.translation[j+i]+=x);
+    }
+  }
+}
+
+export function addGltfMeshes(json,rows,rig,add){
+  const morphs=new Map();
   const {nodes,meshes,skins}=json;
   const link=(i,parent)=>{if(parent)(nodes[rows.indexOf(parent)].children??=[]).push(i);else json.scenes[0].nodes.push(i);};
   rows.forEach((r,i)=>{if(r.rest)nodes[i].translation=r.rest;link(i,r.parent);});
@@ -122,8 +132,9 @@ export function addGltfMeshes(json,rows,rig,add,animate){
       primitive.targets=m.shapes.map(s=>({POSITION:add(s.delta,'VEC3',5126,true)}));
       mesh.extras={targetNames:m.shapes.map(s=>s.name)};
       mesh.weights=m.shapes.map(()=>0);
-      animate(i,'weights',m.shapes[0].values.flatMap((_,k)=>m.shapes.map(s=>s.values[k])),'SCALAR');
+      morphs.set(i,m.shapes);
     }
   }
   if(!skins.length)delete json.skins;
+  return morphs;
 }

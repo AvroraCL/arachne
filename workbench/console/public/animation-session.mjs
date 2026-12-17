@@ -246,11 +246,11 @@ export function createSession(project,getView,error){
     next.tracks=next.tracks.filter(t=>t.keys.length);
     write(next,n);
   }
-  function play(){
+  function play(){playRange(clip.preview||[clip.start,clip.end]);}
+  function playRange([from,to]){
     if(exporting)return;
     if(playing)return stop();
     if(posePreview)seek(frame);
-    const [from,to]=clip.preview||[clip.start,clip.end];
     if(frame>=to||frame<from)seek(from);
     const run=++playback,base=frame,began=performance.now(),length=to-from+1;
     const sound=(start,at)=>audio.start(audioTracks(clip),start,clip.fps,at,to).catch(error);
@@ -407,6 +407,9 @@ export function createSession(project,getView,error){
     setBindingEdit(on){if(bindingEdit!==on){bindingEdit=on;preview();}},
     get pose(){return draft?[...pose.filter(p=>!same(p,current)),{...current,values:draft}]:pose;},
     title,entries,values,track,key,select,write,save,changeKey,play,stop,output,sync,
+    playClip({start,end}){
+      stop();seek(start);playRange([start,end]);
+    },
     audio,getView,error,preview,
     get posePreview(){return posePreview;},
     previewPose(asset){

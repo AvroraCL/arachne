@@ -75,10 +75,11 @@ try{
  assert.equal(digest(await fs.readFile(doc.source.reviewSource)),'8d256550f215519a146a4f7ed6fba0520264a031320d3e3cc218d27c11fe7998');
  assert.equal(doc.source.uvSha256,'68a86ed51eb3e85b36b4e1961e8e874b38c43fada303cc07d7b5400f2f5585f8');
  assert.equal(doc.paint.layers.filter(l=>l.mask||l.maskStrokes?.length).length,21);
- const clip={start:1,end:25,fps:24,tracks:[{kind:'opacity',target:doc.paint.layers[0].id,
+ const clip={start:1,end:25,fps:24,clips:[{name:'Start',start:1,end:12},{name:'结束',start:13,end:25}],tracks:[{kind:'opacity',target:doc.paint.layers[0].id,
    keys:[{frame:1,values:[0],interpolation:'linear'},{frame:25,values:[1],interpolation:'linear'}]}]};
  doc=await api(paint(doc)+'/commands',{revision:doc.revision,operations:[{op:'animation',clip}]});
  assert.equal(doc.paint.animation.tracks.length,1);
+ assert.deepEqual(doc.paint.animation.clips,clip.clips);
  const before=await render(doc);
  const backup=await completed(doc,(await queue(doc,'backup')).id);
  const bytes=await (await fetch(base+backup.archiveUrl)).arrayBuffer();

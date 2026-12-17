@@ -11,7 +11,7 @@ export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el})
   panel.hidden=true;ctx.host.prepend(bar);ctx.host.append(panel);
   let selectedRig;
   let tab='keys',currentBone,currentShape,currentStrip=0,currentDriver=0,brush,oldClip,oldId,oldTarget;
-  let currentAction=0,oldFrame,currentSound=0,currentPose=0,oldPreview;
+  let currentClip=0,currentAction=0,oldFrame,currentSound=0,currentPose=0,oldPreview;
   const settings={limit:4,threshold:.01,blend:.10,radius:36,value:1,amount:.015,axis:0,normalize:true,smooth:false,mirror:false};
   const closeBrush=()=>{if(brush){brush.close();brush=null;s.preview();}};
   const visit=key=>{
@@ -410,6 +410,38 @@ export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el})
     }
     tip('可多选文件从当前帧开始混音。波形随工程保存，原音频缓存在本机浏览器中。');
   }
+  function clipRanges(){
+    const {clips=[],start,end,preview}=s.clip;
+    heading('glTF 动画片段');
+    currentClip=Math.max(0,Math.min(currentClip,clips.length-1));
+    const active=clips[currentClip];
+    const add=async()=>{
+      const names=new Set(clips.map(c=>c.name));
+      let n=clips.length+1;
+      while(names.has('Clip '+n))n++;
+      const [first,last]=preview||[s.frame,end];
+      currentClip=clips.length;
+      await save({clips:[...clips,{name:'Clip '+n,start:first,end:last}]});
+    };
+    if(active){
+      pick('当前片段',clips.map((c,i)=>[i,c.name+'　'+c.start+'–'+c.end]),currentClip,v=>{
+        currentClip=+v;s.stop();s.seek(clips[currentClip].start);show();
+      });
+      const update=patch=>save({clips:clips.map(c=>c===active?{...c,...patch}:c)});
+      const name=input('片段名称',active.name,value=>{
+        if(!value||clips.some(c=>c!==active&&c.name===value)){
+          name.value=active.name;s.error(Error('动画片段名称不能为空或重复'));return;
+        }
+        if(value!==active.name)update({name:value});
+      });
+      scalar('片段起始帧',active.start,start,active.end,1,v=>update({start:v}));
+      scalar('片段结束帧',active.end,active.start,end,1,v=>update({end:v}));
+      row(act('播放片段',()=>s.playClip(active)),act('移除片段',()=>save({clips:clips.filter(c=>c!==active)})));
+    }
+    row(act(preview?'从预览范围添加片段':'从当前帧添加片段',add));
+    tip(active?'glTF 将导出 '+clips.length+' 个独立片段。移除片段会保留关键帧。FBX 仍导出整条时间轴。':
+      '未分段时导出整条时间轴。添加片段后，glTF 只导出已命名的范围。');
+  }
   function exchange(){
     heading('交换物体与骨骼动作');
     row(files('导入动画','.glb,.gltf,.fbx,.bin',async files=>{
@@ -430,6 +462,7 @@ export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el})
     heading('交付绑定模型');
     row(act('绑定模型 glTF',output('gltf',true),true),act('绑定模型 FBX',output('fbx',true)));
     tip('包含网格、骨架、蒙皮、形态键和逐帧烘焙的动作。材质贴图和音频需单独交付。');
+    clipRanges();
   }
   function show(){
     panel.replaceChildren();
@@ -448,7 +481,7 @@ export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el})
   };
   window.addEventListener('keydown',extrudeKey,true);
   return {sync(){
-    if(oldId!==s.document?.id){oldId=s.document?.id;selectedRig=undefined;currentBone=currentShape=null;currentDriver=currentStrip=currentPose=currentSound=0;}
+    if(oldId!==s.document?.id){oldId=s.document?.id;selectedRig=undefined;currentBone=currentShape=null;currentClip=currentDriver=currentStrip=currentPose=currentSound=0;}
     if(oldPreview!==s.posePreview||oldClip!==s.clip||oldTarget!==s.current||brush&&(s.playing||s.exporting)||tab==='rig'&&!brush&&!s.playing&&oldFrame!==s.frame){
       oldPreview=s.posePreview;oldFrame=s.frame;
       closeBrush();oldClip=s.clip;oldTarget=s.current;

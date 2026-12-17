@@ -1,6 +1,6 @@
 import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
-import {prepareRig,addGltfMeshes} from './animation-rig-data.mjs';
+import {prepareRig,applyRigOffsets,addGltfMeshes} from './animation-rig-data.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 
 const RAD=Math.PI/180;
@@ -14,52 +14,70 @@ const display=id=>id==='*'?'ArachneRoot':id;
 // offsets for motion-only files. Restore bind transforms for full rig delivery.
 export async function writeMotion(clip,type,data){
   const shapes=new Map(clip.shapes?.map(s=>[s.id,[]]));
-  const count=clip.end-clip.start+1,rows=new Map(),names=new Set();
+  const rows=new Map(),names=new Set();
   const bones=new Map(clip.bones?.map(b=>[b.id,b]));
   const step=Math.min(32,Math.ceil(512/Math.max(1,clip.tracks.length)));
-  for(let start=clip.start;start<=clip.end;start+=step){
-    const batch=animationFrames({...clip,markers:[]},start,Math.min(step,clip.end-start+1));
-    for(const pose of batch){
-      if(data)for(const [id,values] of shapes)values.push(pose.find(p=>p.kind==='shape'&&p.target===id)?.values[0]||0);
-      const matrices=new Map(pose.filter(p=>p.matrix).map(p=>[p.target,new T.Matrix4().set(...p.matrix.flat(),0,0,0,1)]));
-      for(const p of pose){
-        if(!['object','bone'].includes(p.kind))continue;
-        const b=p.kind==='bone'?bones.get(p.target):null;
-        const id=p.kind+'/'+p.target;
-        if(!rows.has(id)){
-          const name=clean(b?.name||display(p.target));
-          if(!name||names.has(name))throw Error('导出名称为空或重复，请重命名 · '+name);
-          if(count*(rows.size+1)>500000)throw Error('烘焙帧数过多，请缩短帧范围');
-          names.add(name);rows.set(id,{name,translation:[],rotation:[],scale:[]});
+  let rig,lastYield=performance.now();
+  async function bake({start:first,end}){
+    const count=end-first+1;
+    for(const r of rows.values())r.translation.length=r.rotation.length=r.scale.length=0;
+    for(const values of shapes.values())values.length=0;
+    if(count*(rows.size-Number(rows.has('rest')))>500000)throw Error('烘焙帧数过多，请缩短帧范围');
+    for(let start=first;start<=end;start+=step){
+      const batch=animationFrames({...clip,markers:[]},start,Math.min(step,end-start+1));
+      for(const pose of batch){
+        if(data)for(const [id,values] of shapes)values.push(pose.find(p=>p.kind==='shape'&&p.target===id)?.values[0]||0);
+        const matrices=new Map(pose.filter(p=>p.matrix).map(p=>[p.target,new T.Matrix4().set(...p.matrix.flat(),0,0,0,1)]));
+        for(const p of pose){
+          if(!['object','bone'].includes(p.kind))continue;
+          const b=p.kind==='bone'?bones.get(p.target):null;
+          const id=p.kind+'/'+p.target;
+          if(!rows.has(id)){
+            const name=clean(b?.name||display(p.target));
+            if(!name||names.has(name))throw Error('导出名称为空或重复，请重命名 · '+name);
+            if(count*(rows.size+1)>500000)throw Error('烘焙帧数过多，请缩短帧范围');
+            names.add(name);rows.set(id,{name,translation:[],rotation:[],scale:[]});
+          }
+          const row=rows.get(id),v=p.values;
+          let q;
+          if(b){
+            const local=matrices.get(b.id).clone();
+            if(b.parent)local.premultiply(matrices.get(b.parent).clone().invert());
+            const head=new T.Vector3(...b.head);
+            row.translation.push(...head.clone().applyMatrix4(local).sub(head).applyQuaternion(yUp).toArray());
+            q=new T.Quaternion().setFromRotationMatrix(local).premultiply(yUp).multiply(zUp);
+          }else{
+            row.translation.push(v[0],v[2],-v[1]);
+            q=new T.Quaternion().setFromEuler(new T.Euler(v[3]*RAD,v[5]*RAD,-v[4]*RAD,'YZX'));
+            row.scale.push(v[6],v[8],v[7]);
+          }
+          const r=row.rotation;
+          if(r.length&&q.dot(new T.Quaternion().fromArray(r,r.length-4))<0)r.push(...q.toArray().map(v=>-v));
+          else r.push(...q.toArray());
         }
-        const row=rows.get(id),v=p.values;
-        let q;
-        if(b){
-          const local=matrices.get(b.id).clone();
-          if(b.parent)local.premultiply(matrices.get(b.parent).clone().invert());
-          const head=new T.Vector3(...b.head);
-          row.translation.push(...head.clone().applyMatrix4(local).sub(head).applyQuaternion(yUp).toArray());
-          q=new T.Quaternion().setFromRotationMatrix(local).premultiply(yUp).multiply(zUp);
-        }else{
-          row.translation.push(v[0],v[2],-v[1]);
-          q=new T.Quaternion().setFromEuler(new T.Euler(v[3]*RAD,v[5]*RAD,-v[4]*RAD,'YZX'));
-          row.scale.push(v[6],v[8],v[7]);
-        }
-        const r=row.rotation;
-        if(r.length&&q.dot(new T.Quaternion().fromArray(r,r.length-4))<0)r.push(...q.toArray().map(v=>-v));
-        else r.push(...q.toArray());
+      }
+      if(!rows.size&&!(data&&shapes.size))throw Error('请先创建物体或骨骼动画');
+      if(performance.now()-lastYield>24){
+        await new Promise(resolve=>setTimeout(resolve,0));
+        lastYield=performance.now();
       }
     }
-    if(!rows.size&&!(data&&shapes.size))throw Error('请先创建物体或骨骼动画');
-    if((start-clip.start)%(step*8)===0)await new Promise(resolve=>setTimeout(resolve,0));
+
+    if(data){
+      rig??=prepareRig(data,clip,rows,shapes);
+      applyRigOffsets(rows.values());
+    }
+    return Array.from({length:count},(_,i)=>i/clip.fps);
   }
-  const times=Array.from({length:count},(_,i)=>i/clip.fps);
-  const rig=data&&prepareRig(data,clip,rows,shapes);
-  return (type==='fbx'?fbx:gltf)([...rows.values()],times,rig);
+  const ranges=type!=='fbx'&&clip.clips?.length?clip.clips:[{name:'Motion',start:clip.start,end:clip.end}];
+  const times=await bake(ranges[0]);
+  const nodes=[...rows.values()];
+  if(type==='fbx')return fbx(nodes,times,rig);
+  return gltf(nodes,rig,ranges,times,bake);
 }
 
-function gltf(rows,times,rig){
-  const parts=[],bufferViews=[],accessors=[],channels=[],samplers=[];
+async function gltf(rows,rig,ranges,firstTimes,bake){
+  const parts=[],bufferViews=[],accessors=[];
   let size=0;
   function add(data,type,componentType=5126,limits=false){
     const ArrayType=componentType===5126?Float32Array:componentType===5125?Uint32Array:Uint16Array;
@@ -74,20 +92,34 @@ function gltf(rows,times,rig){
     }
     return accessors.push(acc)-1;
   }
-  const input=add(times,'SCALAR',5126,true);
-  function animate(node,path,data,type){
-    if(!data.length)return;
-    const output=add(data,type);
-    channels.push({target:{node,path},sampler:samplers.length});
-    samplers.push({input,output,interpolation:'LINEAR'});
-  }
-  rows.forEach((r,node)=>{
-    for(const path of ['translation','rotation','scale'])animate(node,path,r[path],path==='rotation'?'VEC4':'VEC3');
-  });
   const json={asset:{version:'2.0',generator:'Arachne'},scene:0,scenes:[{nodes:[]}],
-    nodes:rows.map(({name})=>({name})),animations:[{name:'Motion',channels,samplers}],accessors,bufferViews};
-  if(rig){json.meshes=[];json.skins=[];addGltfMeshes(json,rows,rig,add,animate);}
-  else json.scenes[0].nodes=rows.map((_,i)=>i);
+    nodes:rows.map(({name})=>({name})),animations:[],accessors,bufferViews};
+  let morphs;
+  if(rig){
+    json.meshes=[];json.skins=[];
+    morphs=addGltfMeshes(json,rows,rig,add);
+  }else json.scenes[0].nodes=rows.map((_,i)=>i);
+  // Each animation owns its sampler indices. Only time accessors with the same
+  // length can be reused, since all ranges use the same frame rate and start at 0.
+  const clocks=new Map();
+  for(const [index,range] of ranges.entries()){
+    const times=index===0?firstTimes:await bake(range);
+    if(!clocks.has(times.length))clocks.set(times.length,add(times,'SCALAR',5126,true));
+    const input=clocks.get(times.length),channels=[],samplers=[];
+    function animate(node,path,data,type){
+      if(!data.length)return;
+      const output=add(data,type);
+      channels.push({target:{node,path},sampler:samplers.length});
+      samplers.push({input,output,interpolation:'LINEAR'});
+    }
+    rows.forEach((r,node)=>{
+      for(const path of ['translation','rotation','scale'])animate(node,path,r[path],path==='rotation'?'VEC4':'VEC3');
+    });
+    if(morphs)for(const [node,shapes] of morphs){
+      animate(node,'weights',shapes[0].values.flatMap((_,k)=>shapes.map(s=>s.values[k])),'SCALAR');
+    }
+    json.animations.push({name:range.name,channels,samplers});
+  }
   const bytes=new Uint8Array(size);
   let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}
   let base64='';

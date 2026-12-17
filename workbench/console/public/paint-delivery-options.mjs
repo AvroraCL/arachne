@@ -57,8 +57,8 @@ export function sameDeliveryCamera(a,b){
 const projectRender=request=>processRenderOptions({operation:'project',request,catalog:renderOptionsCatalog});
 // Vertex weights and audio envelopes never participate in time evaluation.
 function motionData(clip){
-  if(!clip.bones&&!clip.shapes&&!clip.audio&&!clip.sounds&&!clip.poses&&!clip.actions)return clip;
-  return {...clip,actions:undefined,audio:undefined,sounds:undefined,poses:undefined,bones:clip.bones?.map(b=>({...b,weights:undefined,bindings:undefined})),shapes:clip.shapes?.map(s=>({...s,deltas:undefined}))};
+  if(!clip.clips&&!clip.bones&&!clip.shapes&&!clip.audio&&!clip.sounds&&!clip.poses&&!clip.actions)return clip;
+  return {...clip,clips:undefined,actions:undefined,audio:undefined,sounds:undefined,poses:undefined,bones:clip.bones?.map(b=>({...b,weights:undefined,bindings:undefined})),shapes:clip.shapes?.map(s=>({...s,deltas:undefined}))};
 }
 export const animationCurve=(clip,index,count,view)=>projectRender({action:'curve',clip:motionData(clip),index,count,view});
 export const animationFrames=(clip,frame,count,step=1)=>projectRender({action:'frames',clip:motionData(clip),frame,count,step});
