@@ -121,6 +121,11 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
             write: None,
             fields: &[],
         },
+        "animation.clips" => Spec {
+            read: "animation.read",
+            write: Some("animation.write"),
+            fields: &[("clips", "array")],
+        },
         "animation.insert" => Spec {
             read: "animation.read",
             write: Some("animation.write"),
@@ -308,10 +313,11 @@ fn brush(kind: &str, a: &Value) -> Result<Value> {
 }
 fn keyframes(a: &Value) -> Result<Value> {
     let width = match a["track"].as_str() {
+        Some("bone") => 6,
         Some("object") => 9,
         Some("camera") if a["target"] == "view" => 12,
         Some("opacity") => 1,
-        _ => return Err("请选择物体、活动摄像机或图层不透明度".into()),
+        _ => return Err("请选择骨骼、物体、活动摄像机或图层不透明度".into()),
     };
     let keys = a["keys"].as_array().ok_or("缺少关键帧")?;
     if !(1..=128).contains(&keys.len()) {
@@ -386,6 +392,15 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
             json!({"settings":{"width":a["width"],"height":a["height"],"samples":a["samples"],"device":a["device"]}})
         }
         "model.list" | "paint.list" | "animation.list" => json!({}),
+        "animation.clips" => {
+            // Use the project reader for name normalization, duplicates and types.
+            // The editor then validates the actual timeline before preview/commit.
+            let clip = arachne_paint::animation::Clip::read(json!({
+                "start":0, "end":100000, "fps":24, "tracks":[], "clips":a["clips"]
+            }))?;
+            let normalized = serde_json::to_value(clip)?;
+            json!({"clips":normalized.get("clips").cloned().unwrap_or(json!([]))})
+        }
         "animation.insert" => keyframes(a)?,
         "paint.layer" => {
             json!({"operation":{"op":"textureSet","name":a["slot"],"edit":{"op":"add","kind":"paint","patch":{"name":a["name"]}}}})

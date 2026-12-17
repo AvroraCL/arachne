@@ -153,6 +153,25 @@ try{
     assert.deepEqual(doc.paint.animation.tracks.find(t=>t.target===fade.target).keys,fade.keys);
     await assert.rejects(studio('keys',fade,'--preview'),/已有关键帧/);
   });
+  const clips=[{name:'Idle',start:1,end:3},{name:'Walk',start:4,end:6}];
+  await verifyEdit('clips',{clips},async()=>{
+    assert.deepEqual((await studio('timeline',{})).data.clips,clips);
+    assert.deepEqual((await cli('animation','--project',project)).clips,clips);
+  });
+  await assert.rejects(studio('clips',{clips:[{name:'Outside',start:1,end:timeline.end+1}]},'--preview'));
+  const rigFile=path.join(tmp.path,'rig.json');
+  const bone={id:'root',name:'Root',object:objects[0].name,head:[0,0,0],tail:[0,0,1],weight:1};
+  await fs.writeFile(rigFile,JSON.stringify({start:1,end:24,fps:24,tracks:[],clips,bones:[bone]}));
+  await cli('animation','--project',project,'--from',rigFile);
+  const rig=(await studio('timeline',{})).data;
+  assert.equal(rig.bones[0].id,'root');
+  const pose={track:'bone',target:'root',keys:[{frame:4,values:[0,0,0,0,0,15],interpolation:'linear'}]};
+  await assert.rejects(studio('keys',{...pose,target:'missing'},'--preview'));
+  await verifyEdit('keys',pose,async doc=>{
+    assert.deepEqual(doc.paint.animation.clips,clips);
+    assert.equal(doc.paint.animation.tracks[0].keys[0].values[5],15);
+  });
+  await cli('project','undo','--project',project);
   const targets=(await studio('targets',{})).data;
   const name='插件笔触测试';
   const start=await read();

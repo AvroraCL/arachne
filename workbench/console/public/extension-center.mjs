@@ -274,8 +274,8 @@ function commandSummary(def,args,result){
     ...result.data.images.map(i=>i.width+' × '+i.height+'  '+i.id)].join('\n')||tr('暂无笔刷或笔尖图片','No brushes or tips');
   if(def.kind==='model.list')return result.data.objects.map(o=>o.node+'  '+(o.name||'—')).join('\n');
   if(def.kind==='animation.list'){
-    const {start,end,fps,tracks}=result.data;
-    return [start+' – '+end+'   '+fps+' fps',...tracks.map(t=>t.kind+'  '+t.target+'  ('+t.keys.length+')')].join('\n');
+    const {start,end,fps,tracks,clips=[],bones=[]}=result.data;
+    return [start+' – '+end+'   '+fps+' fps',...clips.map(c=>c.name+'  '+c.start+'–'+c.end),...bones.map(b=>b.name+'  '+b.id),...tracks.map(t=>t.kind+'  '+t.target+'  ('+t.keys.length+')')].join('\n');
   }
   if(result.data?.created?.length)return result.data.created.map(l=>l.name+'  '+l.id).join('\n');
   if(result.preview||result.committed){
@@ -367,11 +367,11 @@ async function openCommands(p,parent){
     body.append(box);
     const labels={id:'编号',settings:'笔刷参数',brush:'笔刷编号',seed:'随机种子',moves:'顶点修改',positions:'顶点位置',uv:'UV 坐标',node:'物体编号',axis:'轴向',count:'数量',mm:'距离 (mm)',primitive:'网格编号',triangles:'三角面编号',
       document:'图像文档 ID',layer:'图层 ID',slot:'纹理集',points:'笔触点',radius:'半径',opacity:'不透明度',name:'名称',color:'颜色',value:'蒙版值',
-      track:'轨道类型',target:'目标',keys:'关键帧',width:'宽度',height:'高度',samples:'采样数',device:'渲染设备',job:'任务编号'};
+      track:'轨道类型',target:'目标',clips:'动画片段',keys:'关键帧',width:'宽度',height:'高度',samples:'采样数',device:'渲染设备',job:'任务编号'};
     const standard=def.kind.includes('.');
     const defaults=standard?{seed:1,axis:'X',count:2,mm:10,primitive:0,radius:.01,opacity:1,width:1200,height:900,samples:64,device:'auto'}:{};
     const inputs=Object.entries(def.parameters??{}).map(([key,type])=>{
-      const options=standard?({axis:['X','Y','Z'],device:['auto','cpu','gpu'],track:['object','camera','opacity']})[key]:null;
+      const options=standard?({axis:['X','Y','Z'],device:['auto','cpu','gpu'],track:['object','camera','opacity','bone']})[key]:null;
       const label=el('label',def.kind==='mesh.replace'&&key==='triangles'?tr('三角面顶点','Triangle vertices'):standard&&Object.hasOwn(labels,key)?tr(labels[key],key):key),c=el(options?'select':'input');
       c.name=key;
       label.append(c);box.append(label);

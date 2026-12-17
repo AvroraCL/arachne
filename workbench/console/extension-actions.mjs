@@ -37,8 +37,9 @@ async function edit({doc,preview,current,notify,signal},operation,describe){
 }
 
 function animationInfo(doc){
-  const {start,end,fps,tracks}=doc.paint.animation??blankClip();
-  return {start,end,fps,tracks:tracks.map(({kind,target,locked,keys})=>({
+  const {start,end,fps,tracks,clips=[],bones=[]}=doc.paint.animation??blankClip();
+  const joints=bones.map(({id,name,object,parent,armature,head,tail})=>({id,name,object,parent,armature,head,tail}));
+  return {start,end,fps,clips,bones:joints,tracks:tracks.map(({kind,target,locked,keys})=>({
     kind,target,locked:!!locked,keys:keys.map(({frame,values,interpolation,channels})=>({frame,values,interpolation,channels}))
   }))};
 }
@@ -46,6 +47,7 @@ function animationInfo(doc){
 async function insertKeys(ctx,{kind,target,keys}){
   const {doc,current}=ctx;
   const clip=structuredClone(doc.paint.animation??blankClip());
+  if(kind==='bone'&&!clip.bones?.some(b=>b.id===target))throw Error('找不到目标骨骼 ID');
   if(kind==='object'&&target!=='*'){
     const matches=(await modelObjects(doc)).filter(o=>o.name===target);
     current();
@@ -135,6 +137,11 @@ export async function executeAction({kind,details},ctx){
   if(kind==='brush.stroke')return useBrush(ctx,details);
   if(kind.startsWith('render.'))return renderAction(kind,details,ctx);
   if(kind==='animation.list')return {data:animationInfo(doc)};
+  if(kind==='animation.clips'){
+    const source=doc.paint.animation??blankClip();
+    const clip={...source,clips:details.clips};
+    return edit(ctx,{op:'animation',clip},()=>({kind,before:source.clips??[],after:details.clips}));
+  }
   if(kind==='animation.insert')return insertKeys(ctx,details);
   if(kind==='paint.list')return {data:paintTargets(doc)};
   if(kind.startsWith('paint.')){

@@ -13,6 +13,7 @@
     {"id":"mask","label":"蒙版笔触","kind":"paint.mask","parameters":{"slot":"string","layer":"string","points":"array","radius":"number","opacity":"number","value":"number"}},
     {"id":"image","label":"图像笔触","kind":"paint.image","parameters":{"document":"string","layer":"string","points":"array","radius":"number","opacity":"number","color":"color"}},
     {"id":"timeline","label":"查询时间轴","kind":"animation.list"},
+    {"id":"clips","label":"设置动画片段","kind":"animation.clips","parameters":{"clips":"array"}},
     {"id":"keys","label":"插入关键帧","kind":"animation.insert","parameters":{"track":"string","target":"string","keys":"array"}},
     {"id":"info","label":"查询渲染限制","kind":"render.info"},
     {"id":"render","label":"渲染 PNG","kind":"render.submit","parameters":{"width":"number","height":"number","samples":"number","device":"string"}},
