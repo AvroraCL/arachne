@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 // Exercise the public binary with a private store and no browser or UI ticket.
+import {verifyAnimation} from './animation-scenario.mjs';
 import {verifyStudio} from './studio-scenario.mjs';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
@@ -29,6 +30,7 @@ try{
     await delay(125);
   }
   await verifyStudio(cli,tmp.path);
+  await verifyAnimation(cli,tmp.path);
   const art=cli('image','create','--name','199 笔','--width','1200','--height','800');
   const image=(...args)=>cli('image',...args,'--project',art.project);
   // Hold the real event stream open without replying, as a suspended tab would.
@@ -140,17 +142,6 @@ assert im.getpixel((4096,2048))[:3] == (0,170,150)`],{input:data});
   const native8k=await deliver('stripe-8k',8192);
   assert.deepEqual(native8k.dims,[[8192,8192]]);
   assert.equal(native8k.pbr.baseColorTexture.index,0);
-
-  // An older copy of the clip must not overwrite the first editor's change.
-  const clip=path.join(tmp.path,'clip.json');
-  const saveClip=revision=>edit('animation','--from',clip,'--if-revision',String(revision));
-  const revision=edit('studio','inspect','--brief').revision;
-  await fs.writeFile(clip,JSON.stringify({start:1,end:48,fps:24,tracks:[]}));
-  const first=saveClip(revision);
-  await fs.writeFile(clip,JSON.stringify({...first.animation,end:72}));
-  assert.throws(()=>saveClip(revision),/conflict/);
-  assert.deepEqual(edit('animation'),first.animation);
-  assert.equal(edit('studio','inspect','--brief').revision,first.revision);
 }finally{
   server.kill();
   await done;

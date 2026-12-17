@@ -553,6 +553,40 @@
       "onFailure": [
         "Check the revision, affected layer index and job ID before retrying."
       ]
+    },
+    {
+      "id": "animationImport",
+      "development": true,
+      "command": "arachne animation --project PROJECT_ID --from clip.json --if-revision REVISION --json",
+      "requires": [
+        "Running workbench, permission to replace the animation and a complete clip",
+        "Use the revision recorded before reading the original clip"
+      ],
+      "verify": [
+        "project",
+        "revision",
+        "animation"
+      ],
+      "onFailure": [
+        "On conflict, re-read and merge edits before retrying. Do not bypass the revision check."
+      ]
+    },
+    {
+      "id": "animationFrames",
+      "development": true,
+      "command": "arachne animation --project PROJECT_ID --frames 1:240:2 --json",
+      "requires": [
+        "Running workbench"
+      ],
+      "verify": [
+        "project",
+        "revision",
+        "fps",
+        "frames"
+      ],
+      "onFailure": [
+        "Split large requests and compare revisions before combining results."
+      ]
     }
   ]
 }
