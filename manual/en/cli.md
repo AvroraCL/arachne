@@ -37,7 +37,7 @@ The [operation reference](operations.json) lists arguments, preconditions, comma
 
 ## Offline drawing and inspection
 
-Use the 0.3.0 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
+Use the 0.3.2 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
 
 {{summary}}
 
@@ -308,7 +308,7 @@ Start the local workbench and open a project. Use `arachne plugin list --json` t
 
 ## Painting and revising multiple material slots
 
-Version 0.3.0 supports trials, decals and editable text on secondary slots of registered GLB projects. Replace `Latch` with your slot name and prefix each command with `arachne --project PROJECT_ID`.
+Version 0.3.2 supports trials, decals and editable text on secondary slots of registered GLB projects. Replace `Latch` with your slot name and prefix each command with `arachne --project PROJECT_ID`.
 
 - Try `draw --slot Latch --from layers.json --preview draft.png`. Replace `--preview draft.png` with `--confirm TOKEN` to commit shapes and text in one undo step.
 - Add a decal with `asset import --slot Latch --file logo.png --placement-json place.json`. A minimal placement file contains `{"x":0.5,"y":0.3}`.
@@ -318,9 +318,7 @@ Version 0.3.0 supports trials, decals and editable text on secondary slots of re
 - For older projects, make a backup and run `material layer --slot Latch --layer-id ID --restore-maps` on the secondary source layer. This undoable operation recovers missing normal, ambient occlusion and emission maps from the original GLB. It skips configured channels.
 - Export existing texture sets with `material preview --all-slots --channel all --size original --output maps`. Each slot uses its first mapped fill, preferring base color, with a 4096-pixel long edge limit. Missing dimensions fall back to 512×512 and set `sizeFallback` in the receipt. Explicit sizes include `1024`, `2048` and `2048x1024`.
 
-Version 0.3.0 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
-
-{{development}}
+Version 0.3.2 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
 
 ## Assembly and shape checks
 

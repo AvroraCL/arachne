@@ -10,7 +10,7 @@
 
 **以几何为经纬，以图像为丝线，让机器学会编织。**
 
-[![Release 0.3.0](https://img.shields.io/badge/release-0.3.0-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)
+[![Release 0.3.2](https://img.shields.io/badge/release-0.3.2-586575?style=flat-square&logo=github&logoColor=white)](https://github.com/AvroraCL/arachne/releases/tag/v0.3.2)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#安装与更新)
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#安装与更新)
 [![Linux x64 实验版 DEB](https://img.shields.io/badge/Linux%20x64-Experimental-586575?style=flat-square&logo=linux&logoColor=white)](#安装与更新)
@@ -24,7 +24,7 @@
 **AI原生、开放、可扩展的数字内容创作平台（DCC）。**
 从工程数据结构与操作语义重新设计人机协同创作，让设计师与AI智能体在统一的可编辑工程中共同完成建模、UV、材质、绘制、动画与渲染。
 
-**下载0.3.0**　[Windows安装版](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-windows-x64-setup.exe)　[Windows便携版](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-windows-x64.zip)　[Mac版](https://github.com/AvroraCL/arachne/releases/download/v0.3.0/Arachne-0.3.0-macos-arm64.zip)
+**下载 0.3.2**　[Windows安装版](https://github.com/AvroraCL/arachne/releases/download/v0.3.2/Arachne-0.3.2-windows-x64-setup.exe)　[Windows便携版](https://github.com/AvroraCL/arachne/releases/download/v0.3.2/Arachne-0.3.2-windows-x64.zip)　[Mac版](https://github.com/AvroraCL/arachne/releases/download/v0.3.2/Arachne-0.3.2-macos-arm64.zip)
 
 **社区插件**　[功能介绍](docs/plugins-overview.zh-CN.md)　[插件开发指南](docs/community-plugins.zh-CN.md)　原生CLI可独立运行，Blender、MCP与Camo按需接入。
 
@@ -68,8 +68,8 @@
 
 | 阶段 | 当前覆盖范围 |
 | :--- | :--- |
-| **已实现（0.3.0稳定版）** | 桌面图形工作台、网格建模与UV编辑、多纹理集分层PBR绘制与UDIM多瓦片绘制、二维绘制、时间轴与动画导出、原生路径追踪与OIDN降噪、原生Rust CLI（查询、修订校验、材质与图层读写、批量预览、历史撤销重做与出图）。 |
-| **0.3.0 新增与改进** | 离线Schema与多槽单修订棚拍流水线、参数化UV图元与局部原位替换、角色雕刻与骨骼权重工具、可停靠内置智能体面板、API 2与AEP 1统一插件系统、按需桥接外部Blender操作符与受信任本机渲染器。 |
+| **已实现（0.3.2稳定版）** | 桌面图形工作台、网格建模与UV编辑、多纹理集分层PBR绘制与UDIM多瓦片绘制、二维绘制、时间轴与动画导出、原生路径追踪与OIDN降噪、原生Rust CLI（查询、修订校验、材质与图层读写、批量预览、历史撤销重做与出图）。 |
+| **0.3.2 新增与改进** | 直接编辑导入的 GLB 材质，制作玻璃与薄膜效果，按住 Alt 拖动复制图层或选区，按 M 移动物体到集合，保护战雷涂装原始贴图，用 CLI 对照检查灰模与材质。 |
 | **长期研究目标** | 通用设计意图表示（DIR）与可执行依赖图、面向三维表面空间关系的语义三方合并、跨入口结构化执行轨迹（SET），以及从重复生产经验自动提炼新设计原语的闭环机制。[查看研究方案](docs/research.zh-CN.md) |
 
 阿拉克涅遵循GPL-3.0协议完全开源、本机运行，致力于降低专业数字内容生产的技术门槛与经济成本。无论你是独立创作者、小型工作室，还是正在构建三维AI工作流与行业插件的开发者，都可以自由使用、审阅并扩展这套基础设施。
@@ -110,9 +110,9 @@
 - **Mac**　需要 Apple 芯片和 macOS 14 或更新版本。解压后将「阿拉克涅」拖进「应用程序」。此版本使用本地签名，未经 Apple 公证。
 - **Linux x64（实验性支持）**　在 Ubuntu 24.04 或 26.04 上[从源码构建 DEB](docs/development.zh-CN.md#桌面打包)。更新时手动安装新版 DEB，暂不接入正式发布渠道。
 
-Windows 和 Mac 用户从 0.1.0 升级时请手动安装 0.3.0。0.2.0 和 0.2.5 用户可在「设置 → 更新中心」管理更新和回滚。回滚软件会保留工程修改，切换版本前建议[导出工程备份](https://avroracl.github.io/arachne/install.html#s4)。
+Windows 和 Mac 用户从 0.1.0 升级时请手动安装 0.3.2。0.2.0、0.2.5 和 0.3.0 用户可在「设置 → 更新中心」管理更新和回滚。回滚软件会保留工程修改，切换版本前建议[导出工程备份](https://avroracl.github.io/arachne/install.html#s4)。
 
-[发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.3.0)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
+[发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.3.2)　[功能与快捷键](docs/features.zh-CN.md)　[反馈问题](https://github.com/AvroraCL/arachne/issues)
 
 ## 实验简报：Arachne CLI vs Blender MCP
 

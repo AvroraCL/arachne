@@ -1,6 +1,6 @@
 # AI teaching mode
 
-An agent guide for live demonstrations, video production and reproduction of UI actions. Use the matching 0.3.0 workbench and CLI. Release 0.1.0 lacks these commands. [Markdown](https://avroracl.github.io/arachne/en/teaching.md) · [Agent JSON](https://avroracl.github.io/arachne/en/teaching.json)
+An agent guide for live demonstrations, video production and reproduction of UI actions. Use the matching 0.3.2 workbench and CLI. Release 0.1.0 lacks these commands. [Markdown](https://avroracl.github.io/arachne/en/teaching.md) · [Agent JSON](https://avroracl.github.io/arachne/en/teaching.json)
 
 ## Choose an execution mode
 
