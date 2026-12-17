@@ -27,20 +27,62 @@ export function importedMaterialInputs({meshes=[],materials=[]}){
   return slots;
 }
 
+// Linear filtering of the two bytes also interpolates the encoded logarithm.
+export function glassIndexTexture(bytes){
+  const side=Math.sqrt(bytes.byteLength/2);
+  if(!Number.isInteger(side)||!side)throw Error('折射率贴图尺寸无效');
+  const map=new THREE.DataTexture(new Uint8Array(bytes),side,side,THREE.RGFormat);
+  map.magFilter=THREE.LinearFilter;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;map.needsUpdate=true;
+  return map;
+}
+
+function glassShader(shader){
+  // Glass is dielectric. Its otherwise unused metalness sampler carries the
+  // optical pass, so both renderers use the same UV and texture lifecycle.
+  const physical=THREE.ShaderChunk.lights_physical_fragment.replace('material.ior = ior;',`
+    #ifdef USE_METALNESSMAP
+      vec2 code = texture2D(metalnessMap, vMetalnessMapUv).rg;
+      material.ior = max(0.0001, exp2(dot(code, vec2(256., 1.)) * (log2(1001.) / 257.)) - 1.);
+    #else
+      material.ior = ior;
+    #endif
+  `);
+  shader.fragmentShader=shader.fragmentShader
+    .replace('#include <lights_physical_fragment>',physical+`
+      float cosI = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
+      bool totalReflection = 1. - cosI*cosI > material.ior*material.ior;
+      if(totalReflection) material.specularColor = vec3(1.);
+    `)
+    .replace('#include <transmission_pars_fragment>',THREE.ShaderChunk.transmission_pars_fragment
+      .replace('normalize( refractionVector )','(length(refractionVector)>0. ? normalize(refractionVector) : vec3(0.))'))
+    .replace('#include <transmission_fragment>',THREE.ShaderChunk.transmission_fragment
+      .replace('material.transmission = transmission;', 'material.transmission = totalReflection ? 0. : transmission;'));
+}
+
 // A separate physical variant keeps the imported material intact on undo.
 // Copy only standard PBR fields, never the original transmission/alpha masks.
-export function glassMaterial(source,ior,material=new THREE.MeshPhysicalMaterial()){
+export function glassMaterial(source,surface,material=new THREE.MeshPhysicalMaterial(),indexMap=null){
+  const {ior,anisotropy=0,anisotropyRotation=0,filmThickness=0,filmIor=1.33}=surface;
   if(source.isMeshStandardMaterial)THREE.MeshStandardMaterial.prototype.copy.call(material,source);
   else{
     material.name=source.name;material.map=source.map;material.color.copy(source.color);
     material.side=source.side;material.userData={...source.userData};
   }
   material.defines={STANDARD:'',PHYSICAL:''};
-  material.metalness=0;material.metalnessMap=null;
+  material.metalness=0;material.metalnessMap=indexMap;
   material.emissive.set(0);material.emissiveMap=null;
   material.alphaTest=0;material.alphaHash=false;material.alphaMap=null;
   material.transparent=false;material.opacity=1;material.depthWrite=true;
-  material.transmission=1;material.ior=ior;
+  material.transmission=1;material.ior=Math.max(.0001,ior);
+  material.anisotropy=Math.abs(anisotropy);
+  material.anisotropyRotation=(anisotropyRotation+(anisotropy<0?.25:0))*2*Math.PI;
+  material.iridescence=filmThickness>0?1:0;
+  material.iridescenceIOR=filmIor;
+  material.iridescenceThicknessRange=[filmThickness,filmThickness];
+  material.userData.arachneGlass=true;
+  material.onBeforeCompile=glassShader;
   // Screen-space refraction needs a finite distance. The path tracer uses
   // geometry for the exit interface when the surface has nonzero thickness.
   material.thickness=source.thickness||.01;

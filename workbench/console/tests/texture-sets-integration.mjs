@@ -11,7 +11,7 @@ import {pythonExecutable} from './python-runtime.mjs';
 import {captureRenderPreset,restoreArchivedPaint,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 import {processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
-import {defaultMaterialGraph} from '../public/material-graph.mjs';
+import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {renderPathTrace} from '../path-trace-render.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {verifyRegisteredViewport} from '../model-binding.mjs';
@@ -857,6 +857,27 @@ async function verifyGlass(page,shader,route,selectSlot,errors){
     if(['failed','interrupted','cancelled'].includes(job.status))throw Error(job.error);
     return job.status==='completed'&&job;
   },id);
+  const field=async(param,value)=>{
+    const input=glass.locator('input[data-param="'+param+'"]');
+    assert.ok((await input.boundingBox()).height>0,param+' has a usable control');
+    await commit(async()=>{
+      await input.fill(String(value));await input.press('Enter');
+      const message=await shader.locator('.shader-error').textContent();
+      if(message)throw Error(message);
+    });
+  };
+  await frame();
+  await field('ior',.8);
+  assert.equal((await stack()).nodes.find(n=>n.type==='glass').params.ior,.8);
+  await field('ior',1.62);
+  await field('anisotropy',-.7);
+  await glass.locator('.shader-node-title').click();
+  await page.getByRole('button',{name:'聚焦所选节点',exact:true}).click();
+  await field('anisotropyRotation',.125);
+  await glass.locator('summary').click();
+  await field('filmThickness',390);
+  await field('filmIor',1.38);
+  assert.ok(!before.equals(await picture()),'film changes reflection');
   const {revision}=await json(route);
   const preview=await finished(await json(paint+'/preview',{revision}));
   const delivery=await finished(await json(paint+'/export-glb',{revision,previewId:preview.id,confirmed:true}));
@@ -865,6 +886,10 @@ async function verifyGlass(page,shader,route,selectSlot,errors){
   const ext=scene.materials.find(m=>m.name==='Latch').extensions;
   assert.equal(ext.KHR_materials_transmission.transmissionFactor,1);
   assert.equal(ext.KHR_materials_ior.ior,1.62);
+  assert.equal(ext.KHR_materials_anisotropy.anisotropyStrength,.7);
+  assert.equal(ext.KHR_materials_anisotropy.anisotropyRotation,Math.PI*.75);
+  assert.equal(ext.KHR_materials_iridescence.iridescenceIor,1.38);
+  assert.equal(ext.KHR_materials_iridescence.iridescenceThicknessMaximum,390);
   assert.ok(scene.extensionsUsed.includes('KHR_materials_transmission')&&scene.extensionsUsed.includes('KHR_materials_ior'));
   assert.ok(!scene.materials.find(m=>m.name==='Shell').extensions?.KHR_materials_transmission);
   console.log('PASS GLB transmission and IOR only on the connected slot');
@@ -876,6 +901,47 @@ async function verifyGlass(page,shader,route,selectSlot,errors){
     assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[128,128]);
     assert.deepEqual(errors,[]);
     console.log('PASS path traced render with glass and opaque material');
+    const mapped=await stack(),wave=mapped.nodes.find(n=>n.type==='wave');
+    const math=makeNode('math',20,20,'adjust-index');
+    math.params.operation='add';math.params.b=.8;
+    mapped.nodes.push(math);
+    mapped.links.push({from:{node:wave.id,port:'value'},to:{node:math.id,port:'a'}},
+      {from:{node:math.id,port:'value'},to:{node:connected(mapped),port:'ior'}});
+    // Exercise a registered PNG through the same scalar socket, without
+    // changing the saved material or its PBR channels.
+    const imageGraph=structuredClone(mapped);
+    const image=makeNode('image',0,0,'index-image');
+    image.params.asset=(await json(route)).paint.textureSets.Latch.layers[0].maps.color;
+    image.params.colorSpace='linear';
+    imageGraph.nodes.push(image);
+    imageGraph.links.at(-2).from.node=image.id;
+    const draft=await fetch(origin+paint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision,resolution:512,textureSet:'Latch',glassIndexPass:true,format:'pbr8',operation:{op:'shader',graph:imageGraph}})});
+    assert.ok(draft.ok,draft.ok?'':await draft.text());
+    const sample=Buffer.from(await draft.arrayBuffer());
+    assert.equal(sample.length,512*512*2);
+    const pngIndex=1001**(sample.readUInt16BE(0)/65535)-1;
+    assert.ok(pngIndex>.8&&pngIndex<1.8,String(pngIndex));
+    console.log('PASS registered PNG index draft',pngIndex);
+    const updated=await json(paint+'/commands',{revision,operations:[{op:'textureSet',name:'Latch',edit:{op:'shader',graph:mapped}}]});
+    const optical=page.waitForResponse(r=>r.url().endsWith('/paint/live')&&r.request().postDataJSON()?.glassIndexPass,{timeout:45000});
+    await page.reload();await selectSlot();
+    const result=await optical;assert.ok(result.ok(),result.ok()?'':await result.text());
+    const rg=await result.body();
+    assert.equal(rg.length,2048*2048*2);
+    let min=Infinity,max=0;
+    for(let i=0;i<rg.length;i+=202){
+      const code=rg.readUInt16BE(i);if(!code)continue;
+      const value=1001**(code/65535)-1;
+      min=Math.min(min,value);max=Math.max(max,value);
+    }
+    assert.ok(Math.abs(min-.8)<.001&&Math.abs(max-1.8)<.001,JSON.stringify({min,max}));
+    assert.deepEqual(await stack(),mapped);
+    const traced=await finished(await json(paint+'/render',{revision:updated.revision,settings}));
+    const changed=Buffer.from(await (await fetch(origin+traced.renderUrl)).arrayBuffer());
+    assert.ok(!changed.equals(png));
+    assert.deepEqual(errors,[]);
+    console.log('PASS mapped glass IOR, range',min,max,'and path trace');
   }
 }
 async function verifyBrowser(doc,route){

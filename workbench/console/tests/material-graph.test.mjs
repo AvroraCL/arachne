@@ -5,9 +5,27 @@ import {compileMaterialGraph,defaultMaterialGraph,defaultPaintStackGraph,importe
 import {importedMaterialInputs,glassMaterial} from '../public/viewport-materials.mjs';
 import {glassSurfaces,compileLibraryMaterial} from '../public/material-graph.mjs';
 import {MeshStandardMaterial,Texture} from 'three';
+import {PhysicalPathTracingMaterial} from 'three-gpu-pathtracer';
+import {installGlassOptics} from '../public/path-trace-glass.mjs';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {textureColorSpaces} from '../public/image-color-spaces.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+
+test('path tracer keeps mapped optics isolated when material slots change',()=>{
+  const shader=new PhysicalPathTracingMaterial();
+  installGlassOptics(shader);
+  const pbr=new MeshStandardMaterial(),map=new Texture();
+  const glass=glassMaterial(pbr,{ior:1.45,anisotropy:-.5,anisotropyRotation:.125},undefined,map);
+  const table=shader.materials,code=i=>table.image.data[i*47*4+47];
+  table.updateFrom([pbr,glass],[map]);
+  assert.equal(code(0),0);
+  assert.equal(code(1),-(1+1536*2048+1024));
+  glassMaterial(pbr,{ior:1.45},glass);
+  table.updateFrom([glass,pbr],[]);
+  assert.equal(code(0),1);
+  assert.equal(code(1),0);
+  shader.dispose();pbr.dispose();glass.dispose();map.dispose();
+});
 
 test('glass optics follow just the connected surface, including scalar math, reroutes and drafts',()=>{
   const graph=defaultMaterialGraph();
@@ -20,9 +38,18 @@ test('glass optics follow just the connected surface, including scalar math, rer
   const pbr=structuredClone(graph);
   graph.links.find(l=>l.to.node==='output').from.node='glass';
   assert.equal(compileMaterialGraph(graph).glassIor,1.5);
-  assert.deepEqual([...glassSurfaces(doc)],[['A',1.5]]);
+  const defaults={ior:1.5,iorMap:false,anisotropy:0,anisotropyRotation:0,filmThickness:0,filmIor:1.33};
+  for(const key of ['anisotropy','anisotropyRotation','filmThickness','filmIor'])delete glass.params[key];
+  assert.deepEqual([...glassSurfaces(doc)],[['A',defaults]]);
+  glass.params.ior=.75;
+  assert.equal(glassSurfaces(doc).get('A').ior,.75);
+  for(const [key,value] of Object.entries({ior:-1,anisotropy:1.1,anisotropyRotation:-.1,filmThickness:100001,filmIor:.9})){
+    glass.params[key]=value;
+    assert.throws(()=>compileMaterialGraph(graph));
+    glass.params[key]=defaults[key];
+  }
   assert.equal(glassSurfaces(doc,{op:'shader',graph:pbr}).size,0);
-  assert.deepEqual([...glassSurfaces(doc,{op:'textureSet',name:'B',edit:{op:'shader',graph}})],[['A',1.5],['B',1.5]]);
+  assert.deepEqual([...glassSurfaces(doc,{op:'textureSet',name:'B',edit:{op:'shader',graph}})],[['A',defaults],['B',defaults]]);
   const number=makeNode('value',0,0,'n'),math=makeNode('math',0,0,'m');
   number.params.value=3.4;
   graph.nodes.push(number,math,makeNode('reroute',0,0,'r'));
@@ -32,22 +59,30 @@ test('glass optics follow just the connected surface, including scalar math, rer
   assert.equal(compileMaterialGraph(graph).glassIor,1.5);
   delete graph.links.at(-1).muted;
   number.params.value=0;
-  assert.throws(()=>compileMaterialGraph(graph),/折射率/);
+  assert.equal(compileMaterialGraph(graph).glassIor,0);
   graph.links.find(l=>l.to.node==='m').from={node:'paint',port:'roughness'};
-  assert.throws(()=>compileMaterialGraph(graph),/常量/);
+  assert.equal(glassSurfaces(doc).get('A').iorMap,true);
   assert.throws(()=>compileLibraryMaterial(pbr),/玻璃/);
 });
 
 test('glass keeps tint, roughness and normal maps while leaving the imported material intact',()=>{
   const source=new MeshStandardMaterial({color:0xbbddff,opacity:.25,transparent:true,metalness:1,roughness:.23});
   source.map=new Texture();source.roughnessMap=new Texture();source.normalMap=new Texture();
-  const glass=glassMaterial(source,1.63);
+  const glass=glassMaterial(source,{ior:1.63});
   assert.ok(glass.isMeshPhysicalMaterial&&glass.defines.PHYSICAL==='');
   assert.equal(glass.transmission,1);assert.equal(glass.ior,1.63);
   assert.equal(glass.opacity,1);assert.equal(glass.transparent,false);assert.equal(glass.metalness,0);
   for(const key of ['map','roughnessMap','normalMap','roughness'])assert.equal(glass[key],source[key]);
   assert.equal(glass.color.getHex(),source.color.getHex());
-  assert.equal(glassMaterial(source,1.4,glass),glass);assert.equal(glass.ior,1.4);
+  const map=new Texture();
+  assert.equal(glassMaterial(source,{ior:.7,anisotropy:-.5,anisotropyRotation:.25,filmThickness:420,filmIor:1.4},glass,map),glass);
+  assert.equal(glass.ior,.7);assert.equal(glass.metalnessMap,map);
+  assert.equal(glass.anisotropy,.5);assert.equal(glass.anisotropyRotation,Math.PI);
+  assert.equal(glass.iridescenceIOR,1.4);assert.equal(glass.iridescence,1);
+  assert.deepEqual(glass.iridescenceThicknessRange,[420,420]);
+  glassMaterial(source,{ior:0},glass);
+  assert.ok(glass.ior>0);assert.equal(glass.metalnessMap,null);
+  assert.equal(glass.anisotropy,0);assert.equal(glass.iridescence,0);
   assert.equal(source.opacity,.25);assert.equal(source.metalness,1);
 });
 

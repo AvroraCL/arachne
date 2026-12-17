@@ -30,6 +30,17 @@ const REFERENCE: &str = "GLB 内嵌贴图引用无效";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GlassSurface {
+    ior: f64,
+    ior_map: bool,
+    anisotropy: f64,
+    anisotropy_rotation: f64,
+    film_thickness: f64,
+    film_ior: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SceneExport {
     model: Model,
     revision: u64,
@@ -39,7 +50,7 @@ struct SceneExport {
     #[serde(default)]
     source_materials: HashMap<String, Override>,
     #[serde(default)]
-    glass_surfaces: HashMap<String, f64>,
+    glass_surfaces: HashMap<String, GlassSurface>,
     #[serde(default)]
     marks: HashMap<String, PathBuf>,
     asset_files: Option<AssetFiles>,
@@ -905,7 +916,7 @@ fn write_delivered_glb(path: &Path, metadata: &[u8], binary: &[u8]) -> io::Resul
 fn apply_glass_surfaces(
     scene: &mut Object,
     materials: &mut [Object],
-    surfaces: &HashMap<String, f64>,
+    surfaces: &HashMap<String, GlassSurface>,
 ) -> Result<()> {
     let mut used: Vec<String> = field(scene, "extensionsUsed")?.unwrap_or_default();
     for key in ["KHR_materials_transmission", "KHR_materials_ior"] {
@@ -913,23 +924,47 @@ fn apply_glass_surfaces(
             used.push(key.to_owned());
         }
     }
-    set(scene, "extensionsUsed", used)?;
     for material in materials {
         let Some(name) = field::<String>(material, "name")? else { continue };
-        let Some(&ior) = surfaces.get(&name) else { continue };
+        let Some(glass) = surfaces.get(&name) else { continue };
+        let ior = glass.ior;
+        if glass.ior_map {
+            return Err(format!("{name} 使用折射率贴图，GLB 仅支持固定折射率").into());
+        }
         if !(1.0..=1000.0).contains(&ior) {
-            return Err("玻璃折射率无效".into());
+            return Err(format!("{name} 折射率小于 1，GLB 无法保留该折射效果").into());
         }
         let mut ext: Object = field(material, "extensions")?.unwrap_or_default();
         ext.shift_remove("KHR_materials_unlit");
         set(&mut ext, "KHR_materials_transmission", json!({"transmissionFactor":1.0}))?;
         set(&mut ext, "KHR_materials_ior", json!({"ior":ior}))?;
+        let anisotropy = "KHR_materials_anisotropy";
+        let film = "KHR_materials_iridescence";
+        ext.shift_remove(anisotropy);
+        ext.shift_remove(film);
+        if glass.anisotropy != 0.0 {
+            let turns = glass.anisotropy_rotation + if glass.anisotropy < 0.0 { 0.25 } else { 0.0 };
+            set(&mut ext, anisotropy, json!({
+                "anisotropyStrength":glass.anisotropy.abs(),
+                "anisotropyRotation":turns * std::f64::consts::TAU
+            }))?;
+            if !used.iter().any(|s| s == anisotropy) { used.push(anisotropy.into()); }
+        }
+        if glass.film_thickness > 0.0 {
+            set(&mut ext, film, json!({
+                "iridescenceFactor":1.0, "iridescenceIor":glass.film_ior,
+                "iridescenceThicknessMinimum":glass.film_thickness,
+                "iridescenceThicknessMaximum":glass.film_thickness
+            }))?;
+            if !used.iter().any(|s| s == film) { used.push(film.into()); }
+        }
         set(material, "extensions", ext)?;
         set(material, "alphaMode", "OPAQUE")?;
         material.shift_remove("alphaCutoff");
         material.shift_remove("emissiveTexture");
         material.shift_remove("emissiveFactor");
     }
+    set(scene, "extensionsUsed", used)?;
     Ok(())
 }
 

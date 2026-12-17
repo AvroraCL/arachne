@@ -12,7 +12,7 @@ import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {readNodeClipboard,writeNodeClipboard} from './node-clipboard.mjs';
 
-const labels={ior:'折射率',...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
+const labels={anisotropy:'各向异性',anisotropyRotation:'旋转（圈）',filmThickness:'厚度 (nm)',filmIor:'薄膜折射率',ior:'折射率',...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
 const operations={add:'加',subtract:'减',multiply:'乘',divide:'除',minimum:'最小值',maximum:'最大值'};
 // Blender 5.1 node_add_menu_shader.py, restricted to nodes this graph can create.
 const wireStroke=kind=>['cut','mute','reroute-cut'].includes(kind);
@@ -51,6 +51,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     return doc?{id:doc.id,revision:doc.revision,...(t?.library?{target:{library:t.library,id:t.id}}:t?.slot?{textureSet:t.name}:{})}:null;
   };
   const originCurrent=value=>JSON.stringify(currentOrigin())===JSON.stringify(value);
+  const openFilms=new Set();
   let origin=null,graph=null,implicitStack=null,key='',selected=null,selection=new Set(),gesture=null,writing=false,cursor=null,sourceFields;
   const contextMenu=createContextActions('节点上下文菜单',showError);
   const addMenu=createContextActions('添加节点',showError,'shader-node-menu');
@@ -325,6 +326,16 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
           if(saveNow){void commit(next,expected);return;}
           draft(JSON.stringify(next)===JSON.stringify(graph)?null:next,expected);
         }));
+      }else if(node.type==='glass'){
+        const film=el('details','shader-film');
+        film.open=openFilms.has(node.id);
+        film.append(el('summary','','薄膜干涉'),parameterRow('filmThickness',values.filmThickness),parameterRow('filmIor',values.filmIor));
+        film.ontoggle=()=>{
+          if(!film.isConnected)return;
+          if(film.open)openFilms.add(node.id);else openFilms.delete(node.id);
+          lines();
+        };
+        params.append(parameterRow('anisotropy',values.anisotropy),parameterRow('anisotropyRotation',values.anisotropyRotation),film);
       }else for(const [param,value] of Object.entries(values))if(!Object.hasOwn(spec.inputs,param)&&!menuParams.includes(param))params.append(parameterRow(param,value));
       function parameterRow(param,value){
         const row=el('div','shader-parameter-row'),caption=el('span','shader-param-name',labels[param]),inputOrigin=origin&&structuredClone(origin);let input;
@@ -345,11 +356,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
           if(input.type==='number'){
             input.step='any';
             if(Number.isFinite(spec.defaults?.[param]))input.dataset.scrubDefault=String(spec.defaults[param]);
-            input.dataset.scrubSpeed=['uvRadius','smoothing','tipAngle','roundness','scatter','grain'].includes(param)?'1':param==='rotation'?'.5':'.01';
-            const limits=node.type==='brush'?brushParamRanges[param]:param==='ior'?[1,1000]:
+            input.dataset.scrubSpeed=['filmThickness','uvRadius','smoothing','tipAngle','roundness','scatter','grain'].includes(param)?'1':param==='rotation'?'.5':'.01';
+            const limits=node.type==='brush'?brushParamRanges[param]:node.type==='glass'?({ior:[0,1000],roughness:[0,1],anisotropy:[-1,1],anisotropyRotation:[0,1],filmThickness:[0,100000],filmIor:[1,1000]})[param]:
               ['noise','noise3d'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
             if(limits)[input.min,input.max]=limits.map(String);
-            if(param==='ior')input.title='折射率（IOR） · 支持固定数值或常量数学运算';
+            if(param==='ior')input.title='折射率 · 可连接图像的数值输出或数学节点';
+            if(param==='anisotropy')input.title='拉伸高光，负值将方向旋转 90°';
+            if(param==='filmThickness')input.title='厚度为 0 时关闭薄膜干涉';
           }
         }
         input.value=value;if(input.type==='checkbox')input.checked=value;input.setAttribute('aria-label',`${spec.name} ${labels[param]}`);input.dataset.param=param;row.append(caption,input);
@@ -630,7 +643,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   },true);
   stage.addEventListener('auxclick',e=>{if(e.button===1){e.preventDefault();e.stopPropagation();}},true);
   stage.addEventListener('pointerdown',e=>{
-    if(!graph||gesture||e.defaultPrevented||e.target.closest('input,select,.custom-select,.workspace-range-field,.shader-image-open,.shader-image-preview,.shader-ramp-editor'))return;
+    if(!graph||gesture||e.defaultPrevented||e.target.closest('input,select,summary,.custom-select,.workspace-range-field,.shader-image-open,.shader-image-preview,.shader-ramp-editor'))return;
     if(e.button===0&&space){startPan(e);return;}
     if(e.button!==0||!allowed())return;
     cursor=point(e);

@@ -197,9 +197,8 @@ fn scalar_math(operation: &str, a: f64, b: f64) -> f64 {
     }
 }
 
-// Both glTF and the path tracer have one IOR per surface. Resolve only
-// uniform scalar expressions, following the same active links as the baker.
-fn glass_ior(plan: &[PlanNode<'_>]) -> Result<f64, &'static str> {
+// Fold uniform expressions. Spatial inputs are evaluated per texel by the baker.
+fn glass_ior(plan: &[PlanNode<'_>]) -> Result<Option<f64>, &'static str> {
     let mut values = HashMap::new();
     for node in plan {
         let scalar = |key: &str| match node.inputs.get(key) {
@@ -213,8 +212,8 @@ fn glass_ior(plan: &[PlanNode<'_>]) -> Result<f64, &'static str> {
             }),
             "reroute" => scalar("input"),
             "glass" => {
-                let ior = scalar("ior").ok_or("玻璃折射率仅支持固定数值或常量数学运算")?;
-                return (1.0..=1000.0).contains(&ior).then_some(ior).ok_or("玻璃折射率须在 1 到 1000 之间");
+                let Some(ior) = scalar("ior") else { return Ok(None) };
+                return (0.0..=1000.0).contains(&ior).then_some(Some(ior)).ok_or("玻璃折射率须在 0 到 1000 之间");
             }
             _ => None,
         };
@@ -488,7 +487,10 @@ impl Request {
         }
         let mut result = json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan });
         if plan.iter().any(|node| node.kind == "glass") {
-            result["glassIor"] = json!(glass_ior(&plan)?);
+            match glass_ior(&plan)? {
+                Some(ior) => result["glassIor"] = json!(ior),
+                None => result["glassIorMap"] = json!(true),
+            }
         }
         Ok(result)
     }
@@ -515,6 +517,7 @@ impl Request {
                 !params.contains_key(key)
                     && key != "colorSpace"
                     && !(kind == "pbr" && SCHEMA.optional_pbr.contains_key(key))
+                    && !(kind == "glass" && matches!(key.as_str(), "anisotropy" | "anisotropyRotation" | "filmThickness" | "filmIor"))
                     && !(kind == "brush" && SCHEMA.optional_brush(key))
             })
         {
@@ -534,7 +537,11 @@ impl Request {
         defaults: &Map<String, Value>,
     ) -> Result<(), &'static str> {
         let (valid, error) = match (kind, key) {
-            ("glass", "ior") => (in_range(value, 1.0, 1000.0), "玻璃折射率须在 1 到 1000 之间"),
+            ("glass", "ior") => (in_range(value, 0.0, 1000.0), "玻璃折射率须在 0 到 1000 之间"),
+            ("glass", "anisotropy") => (in_range(value, -1.0, 1.0), "各向异性须在 -1 到 1 之间"),
+            ("glass", "anisotropyRotation") => (in_range(value, 0.0, 1.0), "各向异性旋转须在 0 到 1 圈之间"),
+            ("glass", "filmThickness") => (in_range(value, 0.0, 100000.0), "薄膜厚度须在 0 到 100000 纳米之间"),
+            ("glass", "filmIor") => (in_range(value, 1.0, 1000.0), "薄膜折射率须在 1 到 1000 之间"),
             ("ramp", "stops") => (
                 value
                     .as_array()

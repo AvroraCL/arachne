@@ -959,10 +959,14 @@ function compiledMaterialFingerprint({materialPlan:output,fillMaterialPlans:fill
   return processPaintFingerprint({kind:'material',output,fills,bindings,imageDocuments:bindings.length?imageDocuments:undefined});
 }
 const materialAssetPaths=doc=>Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]));
-export function paintInput(doc,binding=paintBinding(doc)){
+export function paintInput(doc,binding=paintBinding(doc),glassIndexPass=false){
   const {textureSets,imageDocuments,uvTransfers,...paint}=doc.paint;
   if(uvTransfers)paint.uvTransfers=uvTransfers.filter(item=>item.material===doc.source.material);
   const compiled=compilePaintMaterials(paint),model=modelFingerprint(doc);
+  if(glassIndexPass){
+    if(!compiled.materialPlan?.glassIorMap)throw Error('当前材质没有折射率贴图');
+    compiled.materialPlan.glassIndexPass=true;
+  }
   const sources=materialImageSources(imageDocuments,compiled.bindings);
   return {activeChannels:compiled.activeChannels,fillMaterialPlans:compiled.fillMaterialPlans,materialPlan:compiled.materialPlan,
     materialFingerprint:compiledMaterialFingerprint(compiled,sources),source:doc.source,
@@ -993,7 +997,15 @@ function liveDraftOperations(doc,operation,operations,imageDocumentId){
     channels:operation?.op==='base'||operation?.op==='baseChannels'?channels:undefined});
   return hasBatch?operations:[operation];
 }
-export function livePaintInput(doc,{revision,operation,operations,animationOpacity,inspectMask,isolatedLayer,pickUv,uvGuide,rawLayer=false,resolution=256,format='legacy'}){
+// Keep only the two linear optical bytes from the dedicated native pass.
+export function glassIndexPixels(frame,size){
+  const stride=frame.length/(size*size);
+  if(![6,15].includes(stride))throw Error('折射率贴图尺寸无效');
+  const rg=Buffer.allocUnsafe(size*size*2);
+  for(let i=3,j=0;i<frame.length;i+=stride){rg[j++]=frame[i];rg[j++]=frame[i+1];}
+  return rg;
+}
+export function livePaintInput(doc,{revision,operation,operations,glassIndexPass=false,animationOpacity,inspectMask,isolatedLayer,pickUv,uvGuide,rawLayer=false,resolution=256,format='legacy'}){
   if(doc.revision!==revision)throw revisionError(doc);
   let animationEdits;
   if(animationOpacity!==undefined){
@@ -1028,7 +1040,8 @@ export function livePaintInput(doc,{revision,operation,operations,animationOpaci
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
   if(inspectMask&&!next.paint.layers.some(l=>l.id===inspectMask))throw Error('蒙版图层不存在');
   if(isolatedLayer!==undefined&&(inspectMask||!next.paint.layers.some(l=>l.id===isolatedLayer)))throw Error('独显图层无效');
-  const input=paintInput(next);
+  if(glassIndexPass&&(rawLayer||pickUv||inspectMask||isolatedLayer||resolution>2048))throw Error('折射率贴图请求无效');
+  const input=paintInput(next,undefined,glassIndexPass);
   if(rawLayer){input.paint={...input.paint,base:{color:'#383838',metallic:0,roughness:.5}};delete input.paint.baseChannels;delete input.paint.materialGraph;input.materialPlan=null;delete input.materialFingerprint;}
   return {...input,inspectMask,isolatedLayer,uvGuide:uvGuide===true,liveResolution:resolution,liveFormat:format};
 }
@@ -1971,12 +1984,22 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   },{signal});
   if(colHoldout.length)renderer.holdout=colHoldout;
   renderer.glassSurfaces=Object.fromEntries(glassSurfaces(doc));
+  const glassMaps=new Map();
+  for(const [name,surface] of Object.entries(renderer.glassSurfaces)){
+    if(!surface.iorMap)continue;
+    const scoped=textureSetDocument(doc,name);
+    const geometry=await preparePaintGeometry(scoped,{signal,frozen:true});
+    const live=livePaintInput(scoped,{revision:doc.revision,format:'pbr8',resolution:2048,glassIndexPass:true});
+    const frame=await livePaint({...live,source:geometry.source,surfaceSources:geometry.surfaceSources},{signal});
+    surface.url='/input/ior-'+glassMaps.size+'.bin';
+    glassMaps.set(surface.url,glassIndexPixels(frame,live.liveResolution));
+  }
   if(doc.paint.objectShading)renderer.objectShading=doc.paint.objectShading;
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
   let render;
   try{
     stage(j,'路径追踪渲染冻结修订');
-    const result=await renderPathTrace(renderer,files,{signal,pngFile,exrFile:path.join(pending,'render.exr'),
+    const result=await renderPathTrace(renderer,files,{glassMaps,signal,pngFile,exrFile:path.join(pending,'render.exr'),
       onDenoise:()=>{stage(j,'OIDN · 正在降噪');update(j,{progress:{phase:'denoise'}});},
       onFallback:()=>{stage(j,'显卡不可用，正在用 CPU 重新渲染');update(j,{progress:{phase:'fallback'}});},
       onSample:sample=>{

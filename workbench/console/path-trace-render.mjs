@@ -61,7 +61,7 @@ export function renderWatchdog(expire,delay=30*60*1000){
   };
 }
 
-async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrowser,pngFile,exrFile}){
+async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();
   let inputs,browser,closing,timeout,expired=false;
   const closeBrowser=()=>closing??=browser?.close().catch(()=>{});
@@ -113,6 +113,7 @@ async function renderAttempt(input,files,{signal,onSample,onDenoise,registerBrow
         onDenoise?.();
         return route.continue({headers:{...route.request().headers(),...inputHeaders}});
       }
+      if(glassMaps?.has(name)&&!url.search)return route.fulfill({body:glassMaps.get(name),contentType:'application/octet-stream'});
       if(Object.hasOwn(files,name)&&!url.search)return route.continue({
         headers:{...route.request().headers(),...inputHeaders}
       });

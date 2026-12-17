@@ -48,8 +48,11 @@ export function glassSurfaces(doc,draft){
   const inspect=(name,stack,edit)=>{
     const graph=edit?.op==='shader'?edit.graph:stack?.materialGraph;
     if(!graph?.nodes.some(node=>node.type==='glass'))return;
-    const {glassIor}=compileMaterialGraph(graph,doc.paint.assets);
-    if(glassIor!=null)surfaces.set(name,glassIor);
+    const {nodes,glassIor,glassIorMap}=compileMaterialGraph(graph,doc.paint.assets);
+    const node=nodes.find(n=>n.type==='glass');
+    if(!node)return;
+    const {ior,anisotropy=0,anisotropyRotation=0,filmThickness=0,filmIor=1.33}=node.params;
+    surfaces.set(name,{ior:glassIor??ior,iorMap:!!glassIorMap,anisotropy,anisotropyRotation,filmThickness,filmIor});
   };
   inspect(primary,doc.paint,draft);
   for(const [name,stack] of Object.entries(doc.paint.textureSets??{})){

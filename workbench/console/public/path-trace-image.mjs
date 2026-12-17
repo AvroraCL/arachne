@@ -3,7 +3,7 @@ import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
 import {createExrScanlines,prepareMoveKernel} from './image-move-kernel.mjs';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
-import {applySurfaceMarks,applySourceFactors,glassMaterial} from './viewport-materials.mjs';
+import {applySurfaceMarks,applySourceFactors,glassMaterial,glassIndexTexture} from './viewport-materials.mjs';
 import {applyModelState} from './paint-model-state.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
 import {channelSpecs} from './paint-channels.mjs';
@@ -83,11 +83,17 @@ async function loadModel(input){
     }
   }
   if(input.glassSurfaces&&Object.keys(input.glassSurfaces).length){
-    const variants=new Map();
+    const variants=new Map(),indices=new Map();
+    for(const [name,surface] of Object.entries(input.glassSurfaces)){
+      if(!surface.iorMap)continue;
+      const response=await fetch(surface.url);
+      if(!response.ok)throw Error('无法读取折射率贴图');
+      indices.set(name,glassIndexTexture(await response.arrayBuffer()));
+    }
     const surface=source=>{
       const name=renderMaterialName(source);
       if(!Object.hasOwn(input.glassSurfaces,name))return source;
-      if(!variants.has(source))variants.set(source,glassMaterial(source,input.glassSurfaces[name]));
+      if(!variants.has(source))variants.set(source,glassMaterial(source,input.glassSurfaces[name],undefined,indices.get(name)));
       return variants.get(source);
     };
     root.traverse(node=>{

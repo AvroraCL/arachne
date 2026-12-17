@@ -111,10 +111,13 @@ struct InputNode {
 
 #[derive(Deserialize)]
 struct InputPlan {
+    #[serde(default, rename = "glassIndexPass")]
+    glass_index_pass: bool,
     nodes: Vec<InputNode>,
 }
 
 pub struct Plan {
+    glass_index: Option<Source>,
     nodes: Vec<Node>,
     surface: Option<Surface>,
     images: usize,
@@ -161,6 +164,7 @@ impl Plan {
         let mut plan = Self {
             nodes: Vec::new(),
             surface: None,
+            glass_index: None,
             images: 0,
             slots: 0,
             fused,
@@ -355,6 +359,9 @@ impl Plan {
                 // Glass shares the baked tint, roughness and tangent normal fields.
                 // Transmission and IOR belong to the surface, never the alpha map.
                 "pbr" | "glass" => {
+                    if kind == "glass" && input.glass_index_pass {
+                        plan.glass_index = Some(get("ior", s("ior")?)?);
+                    }
                     let base = [
                         Source::Color(rgb(p["color"].as_str().unwrap_or("#262a30"), table)?),
                         Source::Scalar(Scalar::Int(0)),
@@ -1119,15 +1126,30 @@ unsafe fn evaluate_tile(
         arena: Arena::default(),
     };
     tile.run(plan, images);
+    // Separate optical pass. Log encoding keeps precision near 1.0 across
+    // the whole 0..1000 range. These two linear bytes never enter PBR bakes.
+    let index_bytes = plan.glass_index.map(|source| {
+        let values = tile.get(source);
+        let mut high = Vec::with_capacity(count);
+        let mut low = Vec::with_capacity(count);
+        for row in 0..count {
+            let ior = values.value(row, 0).clamp(0.0, 1000.0);
+            let bits = (ior.ln_1p() * (65535.0 / 1001.0_f64.ln())).round() as u16;
+            high.push((bits >> 8) as f32 / 255.0);
+            low.push((bits & 255) as f32 / 255.0);
+        }
+        [tile.arena.floats(high, 1), tile.arena.floats(low, 1)]
+    });
     let mut fields = Vec::with_capacity(8);
     for (i, channel) in CHANNELS.iter().enumerate() {
         let (start, components) = (channel.start, channel.samples);
         if start + components > width {
             break;
         }
-        let data = plan
-            .surface
-            .map(|surface| tile.get(surface[i]))
+        let data = index_bytes
+            .filter(|_| matches!(i, 1 | 2))
+            .map(|bytes| bytes[i - 1])
+            .or_else(|| plan.surface.map(|surface| tile.get(surface[i])))
             .unwrap_or_else(|| tile.paint.component(start))
             .data;
         fields.push(SurfaceInput {
