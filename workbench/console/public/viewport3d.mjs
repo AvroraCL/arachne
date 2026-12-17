@@ -750,7 +750,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const layout=textureLayout(doc,doc.source.material);
     return budget(proxySize(side,layout.size,projected),livePaint,nativeColorAllowed(side,layout,draft)?side:0);
   }
-  const pager=materialPager(host,request,(x,y)=>pickTargetUV(x,y,true));
+  const pager=materialPager(host,request,(x,y)=>pickTargetUV(x,y,true,true));
   let proxyJob=null,colorJob=null,pageOutTimer,pagedOut=false,projected=1024;
   function cancelProxy(){
     clearTimeout(proxyJob?.timer);
@@ -800,45 +800,54 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const depth=camera.isOrthographicCamera?1:Math.max(1e-6,camera.position.distanceTo(controls.target));
     projected=radius*height*Math.abs(camera.projectionMatrix.elements[5])/depth;
     pager.camera(cameraSignature+height,projected);
-    if(!savedPaint||savedPaint[1]<=512||savedPaint[2]||!livePaint)return;
+    // Publish the incoming frame before adapting it to a moving camera.
+    if(proxyJob?.initial||!savedPaint||savedPaint[1]<=512||savedPaint[2]||!livePaint)return;
     const [raw,side]=savedPaint,desired=requestedSize(side),proxy=livePaint.scalar.image.width;
     const full=livePaint.color.image.width===side;
     const fits=nativeColorFits(side,Math.max(proxy,desired));
-    if(!full&&fits&&!colorJob)promoteColor(raw,side);
+    if(!full&&fits&&!colorJob&&desired===proxy)promoteColor(raw,side);
     if(desired===proxy&&(!full||proxy===side||fits)){cancelProxy();return;}
     if(proxyJob?.size===desired)return;
     cancelProxy();
     const job=proxyJob={size:desired};
-    job.timer=setTimeout(()=>prepareProxy(job),180);
+    job.timer=setTimeout(()=>prepareProxy(job),full&&fits?60:180);
   }
   async function prepareProxy(job){
-    const current=()=>proxyJob===job&&model&&active&&!disposed&&!playingTexture();
+    const current=()=>proxyJob===job&&model&&active&&!disposed&&(job.initial||!playingTexture());
     try{
       if(!current())return;
       const [raw,original,,metadata]=savedPaint;
       const channels=activePaintChannels(doc.paint);
+      const native=job.initial||job.size<original&&nativeColorFits(original,job.size);
+      const keepColor=native&&!job.initial&&livePaint.color.image.width===original;
+      const colorMode=keepColor?'reuse':native?'native':'proxy';
       const maps=await prepareLivePaintProxy(raw,original,job.size,channels,
-        space=>createLiveTexture(space,job.size),current);
+        createLiveTexture,current,{colorMode});
       if(!maps)return;
-      if(!current()||requestedSize(original)!==job.size){
+      if(!current()||(!job.initial&&requestedSize(original)!==job.size)||
+         (colorMode!=='proxy'&&!budget.fitsColor(original,job.size,livePaint))){
         for(const map of Object.values(maps))map.dispose();
+        if(current()&&job.initial)applyLivePaint(...savedPaint,true);
+        else if(current())request();
         return;
       }
       // Camera motion may resize the scalar maps. Keep the uploaded color
       // texture and mip chain across that transition.
-      const keepColor=livePaint.color.image.width===original&&nativeColorFits(original,job.size);
-      if(keepColor){maps.color.dispose();maps.color=livePaint.color;}
-      for(const map of Object.values(livePaint))if(map!==maps.color)map.dispose();
+      if(keepColor)maps.color=livePaint.color;
+      for(const map of Object.values(livePaint??{}))if(map!==maps.color)map.dispose();
       livePaint=maps;
       publishLivePaint(raw,original,job.size,metadata,channels,true,keepColor);
     }catch(error){
-      if(current())state('更新视口贴图失败 · '+error.message,'error');
+      if(current()){
+        if(job.initial)applyLivePaint(...savedPaint,true);
+        state('更新视口贴图失败 · '+error.message,'error');
+      }
     }finally{
       if(proxyJob===job)proxyJob=null;
     }
   }
   function restoreTextureDetail(){
-    if(!animationPaint&&savedPaint&&livePaint&&livePaint.scalar.image.width<savedPaint[1]){
+    if(!animationPaint&&savedPaint&&(proxyJob?.initial||livePaint&&livePaint.scalar.image.width<savedPaint[1])){
       applyLivePaint(...savedPaint);
     }
   }
@@ -1306,7 +1315,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         return hit&&(hit.sourceMaterial||doc.source.material)===slot?hit:null;
       }};
   }
-  function pickTargetUV(clientX,clientY,includeSource=false){
+  function pickTargetUV(clientX,clientY,includeSource=false,uvOnly=false){
     if(!model||!manifest||host.dataset.state!=='ready')return null;
     const rect=renderer.domElement.getBoundingClientRect();
     if(!rect.width||!rect.height)return null;
@@ -1318,6 +1327,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const material=Array.isArray(hit.object.material)?hit.object.material[hit.face.materialIndex]:hit.object.material;
     const name=material.userData.sourceMaterial||material.name;
     if(name!==doc.source.material&&(!includeSource||doc.source.format!=='glb'))return null;
+    if(uvOnly)return {sourceMaterial:name,u:hit.uv.x,v:hit.uv.y};
     const uv=hit.object.geometry.getAttribute('uv');
     if(!uv)return null;
     const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
@@ -1429,7 +1439,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     savedPaint=pixels?[pixels,size,solo,{...metadata,samePixels:false}]:null;
     if(!animationPaint)applyLivePaint(pixels,size,solo,metadata);
   }
-  function applyLivePaint(pixels,size,solo,metadata={}){
+  function applyLivePaint(pixels,size,solo,metadata={},fallback=false){
     colorJob=null;
     cancelProxy();
     if(!pixels){
@@ -1446,6 +1456,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(size>512&&!solo&&!playingTexture()){
       size=requestedSize(size,!!metadata.draft);
       if(size!==original){
+        if(!fallback&&active&&nativeColorAllowed(original,textureLayout(doc,doc.source.material),metadata.draft)
+            &&budget.fitsColor(original,size,livePaint)){
+          const job=proxyJob={size,initial:true};
+          void prepareProxy(job);
+          return;
+        }
         const reduce=()=>reduceMaterial(raw,original,size);
         pixels=viewportCache?viewportCache.reduced(metadata.cacheFrame,size,reduce):reduce();
       }

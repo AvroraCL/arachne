@@ -192,6 +192,134 @@ pub unsafe extern "C" fn pack_live_textures(
     }
 }
 
+// Native color already has a filtered mip chain. Reduce the linear maps
+// directly into their GPU layout, without computing an unused sRGB proxy.
+struct ProxyMaps<'a> {
+    scalar: &'a mut [[u8; 4]],
+    detail: Option<&'a mut [[u8; 4]]>,
+    normal: Option<&'a mut [[u8; 4]]>,
+    emission: Option<&'a mut [[u8; 4]]>,
+}
+
+impl ProxyMaps<'_> {
+    fn reduce<const STRIDE: usize, const SCALE: usize>(&mut self, pixels: &[u8], width: usize) {
+        let count = (SCALE * SCALE) as u32;
+        let avg = |sum: u32| ((sum + count / 2) / count) as u8;
+        let extended = STRIDE == 15;
+        let detail = extended && self.detail.is_some();
+        let normal = extended && self.normal.is_some();
+        let emission = extended && self.emission.is_some();
+        let mut dst = 0;
+        for band in pixels.chunks_exact(width * STRIDE * SCALE) {
+            for x in (0..width * STRIDE).step_by(STRIDE * SCALE) {
+                let mut sum = [0u32; 15];
+                for row in band.chunks_exact(width * STRIDE) {
+                    for p in row[x..x + SCALE * STRIDE].chunks_exact(STRIDE) {
+                        sum[3] += p[3] as u32;
+                        sum[4] += p[4] as u32;
+                        if extended {
+                            sum[14] += p[14] as u32;
+                            if detail {
+                                sum[9] += p[9] as u32;
+                                sum[13] += p[13] as u32;
+                            }
+                            if normal {
+                                for i in 6..9 {
+                                    sum[i] += p[i] as u32;
+                                }
+                            }
+                            if emission {
+                                for i in 10..13 {
+                                    sum[i] += p[i] as u32;
+                                }
+                            }
+                        }
+                    }
+                }
+                let ao = if extended { avg(sum[14]) } else { 255 };
+                self.scalar[dst] = [ao, avg(sum[4]), avg(sum[3]), 255];
+                if let Some(map) = &mut self.detail {
+                    map[dst] = if extended {
+                        [avg(sum[9]), avg(sum[13]), 0, 255]
+                    } else {
+                        [128, 255, 0, 255]
+                    };
+                }
+                if let Some(map) = &mut self.normal {
+                    map[dst] = if extended {
+                        [avg(sum[6]), avg(sum[7]), avg(sum[8]), 255]
+                    } else {
+                        [128, 128, 255, 255]
+                    };
+                }
+                if let Some(map) = &mut self.emission {
+                    map[dst] = if extended {
+                        [avg(sum[10]), avg(sum[11]), avg(sum[12]), 255]
+                    } else {
+                        [0, 0, 0, 255]
+                    };
+                }
+                dst += 1;
+            }
+        }
+    }
+}
+
+/// # Safety
+/// Input covers width * rows records. Disjoint output buffers hold one
+/// RGBA per source pixel for color and one per reduced pixel for other maps.
+#[no_mangle]
+pub unsafe extern "C" fn pack_proxy_band(
+    pixels: *const u8,
+    width: usize,
+    rows: usize,
+    stride: usize,
+    scale: usize,
+    color: *mut [u8; 4],
+    scalar: *mut [u8; 4],
+    detail: *mut [u8; 4],
+    normal: *mut [u8; 4],
+    emission: *mut [u8; 4],
+) -> bool {
+    if !matches!(stride, 6 | 15)
+        || !matches!(scale, 2 | 4 | 8)
+        || !(1..=4096).contains(&width)
+        || !(1..=64).contains(&rows)
+        || width % scale != 0
+        || rows % scale != 0
+        || pixels.is_null()
+        || scalar.is_null()
+    {
+        return false;
+    }
+    let count = width * rows / (scale * scale);
+    let pixels = unsafe { from_raw_parts(pixels, width * rows * stride) };
+    if !color.is_null() {
+        let output = unsafe { from_raw_parts_mut(color, width * rows) };
+        for (p, rgba) in pixels.chunks_exact(stride).zip(output) {
+            *rgba = [p[0], p[1], p[2], 255];
+        }
+    }
+    let mut maps = unsafe {
+        ProxyMaps {
+            scalar: from_raw_parts_mut(scalar, count),
+            detail: (!detail.is_null()).then(|| from_raw_parts_mut(detail, count)),
+            normal: (!normal.is_null()).then(|| from_raw_parts_mut(normal, count)),
+            emission: (!emission.is_null()).then(|| from_raw_parts_mut(emission, count)),
+        }
+    };
+    match (stride, scale) {
+        (6, 2) => maps.reduce::<6, 2>(pixels, width),
+        (6, 4) => maps.reduce::<6, 4>(pixels, width),
+        (6, 8) => maps.reduce::<6, 8>(pixels, width),
+        (15, 2) => maps.reduce::<15, 2>(pixels, width),
+        (15, 4) => maps.reduce::<15, 4>(pixels, width),
+        (15, 8) => maps.reduce::<15, 8>(pixels, width),
+        _ => return false,
+    }
+    true
+}
+
 fn channel_rgba<const STRIDE: usize>(
     source: &[u8], output: &mut [[u8; 4]], offset: usize, components: usize, fill: [u8; 4],
 ) {

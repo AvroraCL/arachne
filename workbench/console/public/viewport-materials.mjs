@@ -2,7 +2,7 @@ import {bandRows,validMaterialStride} from './material-frame.mjs';
 import * as THREE from 'three';
 import {liveStride} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
-import {packLiveTextures,reduceMaterial} from './uv-selection-geometry.mjs';
+import {packLiveTextures,packProxyBand,reduceMaterial} from './uv-selection-geometry.mjs';
 
 // Display-only alternate. The imported PBR material remains available unchanged.
 export function createUnlitMaterial(source) {
@@ -194,14 +194,19 @@ export async function prepareLiveColor(pixels,side,create,current,pause=yieldToI
 }
 
 // Stage only the destination maps, leaving the currently displayed maps intact.
-// Each band uses the same Rust reduction and channel packing as a full frame.
-export async function prepareLivePaintProxy(pixels,side,size,channels,create,current,pause=yieldToInput){
+// Native color and reuse both bypass sRGB reduction. In reuse mode the result
+// deliberately omits color, so cancelling never disposes the displayed map.
+export async function prepareLivePaintProxy(pixels,side,size,channels,create,current,{pause=yieldToInput,colorMode='proxy'}={}){
   const stride=liveStride(pixels,side);
   const inputBytes=bandRows*side*stride,outputBytes=bandRows*size*(size/side)*4;
-  if(!validMaterialStride(stride))throw Error('实时贴图尺寸无效');
-  const {maps}=updateLivePaintTextures(null,size,channels,create);
+  if(!validMaterialStride(stride)||!['native','reuse','proxy'].includes(colorMode))throw Error('实时贴图尺寸无效');
+  const maps={};
   let ready=false;
   try{
+    for(const [key,space] of Object.entries(livePaintTextureSpaces(channels))){
+      if(key==='color'&&colorMode==='reuse')continue;
+      maps[key]=create(space,key==='color'&&colorMode==='native'?side:size);
+    }
     let start=performance.now();
     for(let i=0,offset=0;i<pixels.length;i+=inputBytes,offset+=outputBytes){
       if(i&&(i===inputBytes||performance.now()-start>=4)){
@@ -209,7 +214,12 @@ export async function prepareLivePaintProxy(pixels,side,size,channels,create,cur
         if(!current())return null;
         start=performance.now();
       }
-      const band=reduceMaterial(pixels.subarray(i,i+inputBytes),side,size,bandRows);
+      const source=pixels.subarray(i,i+inputBytes);
+      if(colorMode!=='proxy'){
+        packProxyBand(source,side,stride,side/size,maps,i/inputBytes);
+        continue;
+      }
+      const band=reduceMaterial(source,side,size,bandRows);
       const out=map=>map?.image.data.subarray(offset,offset+outputBytes);
       packLiveTextures(band,stride,out(maps.color),out(maps.scalar),out(maps.detail),out(maps.normal),out(maps.emission));
     }

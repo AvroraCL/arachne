@@ -2267,6 +2267,29 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
   }
 }
 
+// One upload per input band. The color output is optional and stays at source
+// resolution, while each other output is already reduced and packed for WebGL.
+export function packProxyBand(pixels,side,stride,scale,maps,first){
+  const count=side*bandRows,scaled=count/(scale*scale);
+  if(!validMaterialStride(stride)||pixels.length!==count*stride||![2,4,8].includes(scale))
+    throw Error('材质缩放尺寸无效');
+  let length=pixels.length;
+  const outputs=[maps.color,maps.scalar,maps.detail,maps.normal,maps.emission];
+  const offsets=outputs.map((map,i)=>{
+    if(!map)return 0;
+    const at=length;length+=(i===0?count:scaled)*4;return at;
+  });
+  const bytes=materialBuffer(length),ptr=bytes.byteOffset;
+  bytes.set(pixels);
+  if(!kernel.pack_proxy_band(ptr,side,bandRows,stride,scale,...offsets.map(at=>at?ptr+at:0)))
+    throw Error('材质分块失败');
+  outputs.forEach((map,i)=>{
+    if(!map)return;
+    const offset=offsets[i],size=(i===0?count:scaled)*4;
+    map.image.data.set(bytes.subarray(offset,offset+size),first*size);
+  });
+}
+
 export function liveChannelFormat(channel,outline=false){
   requireKernel();
   return withKernelBytes(encoder.encode(channel??''),(pointer,length)=>{

@@ -25,7 +25,8 @@ export async function verifyPager(page,origin){
       return [...pixel];
     };
     let u=.75;
-    const pager=materialPager(host,()=>{},()=>({u,v:.25}));
+    let picks=0;
+    const pager=materialPager(host,()=>{},()=>{picks++;return {u,v:.25};});
     const raw=new Uint8Array(1024*1024*4);
     for(let i=0;i<1024*1024;i++)raw[4*i+Number(i%1024>=512)]=255;
     pager.sync({id:'probe',source:{material:'Shared'},paint:{}});
@@ -56,12 +57,19 @@ export async function verifyPager(page,origin){
     uv.needsUpdate=true;
     await refine('repeat');
     const repeated=draw(true);
+    const before=picks;
+    pager.camera('pending',1200);
+    pager.source('Shared',{color:{image:{width:1024,height:1024}}},raw,1024);
+    for(let i=0;i<10;i++)pager.camera('resident'+i,1200);
+    await new Promise(r=>setTimeout(r,160));
+    const extraPicks=picks-before;
     pager.dispose();material.dispose();geo.dispose();map.dispose();renderer.dispose();
-    return {first,off,again,repeated,duringOrbit,elapsed,movedPage};
+    return {first,off,again,repeated,duringOrbit,elapsed,movedPage,extraPicks};
   });
   console.log('WebGL page samples',results);
   assert.ok(results.duringOrbit,'camera motion must not starve local texture detail');
   assert.equal(results.movedPage,'1001/0/0');
+  assert.equal(results.extraPicks,0,'native color must retire pending picks and avoid new ones');
   for(const key of ['first','again','repeated'])assert.ok(results[key][1]>200&&results[key][0]<60,key);
   assert.ok(results.off[0]>200&&results.off[1]<60);
 }

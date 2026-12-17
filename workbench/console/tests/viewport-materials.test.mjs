@@ -104,9 +104,41 @@ test('zoom proxies match whole-frame PBR reduction and discard interrupted work'
     const actual=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>true);
     for(const key of Object.keys(expected))assert.deepEqual(actual[key].image.data,expected[key].image.data);
     let current=true;
-    const cancelled=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>current,async()=>{current=false;});
+    const cancelled=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>current,{pause:async()=>{current=false;}});
     assert.equal(cancelled,null);
     assert.equal(disposed,5);disposed=0;
+  }
+});
+
+test('fused Rust proxy bands match reference packing without allocating a throwaway color map',async()=>{
+  const side=512;
+  for(const stride of [6,15]){
+    const pixels=new Uint8Array(side*side*stride);
+    for(let i=0;i<pixels.length;i++)pixels[i]=(i*31+(i>>>9)*7+(i>>>14))&255;
+    for(const scale of [2,4,8])for(const channels of [[],['height','normal','emission']]){
+      const size=side/scale;
+      let allocations=0,released=0;
+      const create=(space,width=size)=>{
+        allocations++;
+        return {space,image:{width,data:new Uint8Array(width*width*4)},dispose(){released++;}};
+      };
+      const expected=updateLivePaintTextures(null,size,channels,create).maps;
+      fillLivePaintTextures(reduceMaterial(pixels,side,size),size,expected);
+      const native=await prepareLiveColor(pixels,side,space=>create(space,side),()=>true);
+      for(const colorMode of ['native','reuse']){
+        allocations=0;
+        const maps=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>true,{colorMode});
+        assert.equal(allocations,Object.keys(expected).length-Number(colorMode==='reuse'));
+        if(colorMode==='native')assert.deepEqual(maps.color.image.data,native.image.data);
+        else assert.equal(maps.color,undefined);
+        for(const key of Object.keys(expected))if(key!=='color')
+          assert.deepEqual(maps[key].image.data,expected[key].image.data,key);
+        allocations=released=0;
+        const cancelled=await prepareLivePaintProxy(pixels,side,size,channels,create,()=>false,{colorMode});
+        assert.equal(cancelled,null);
+        assert.equal(released,allocations);
+      }
+    }
   }
 });
 

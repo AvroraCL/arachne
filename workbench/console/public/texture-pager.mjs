@@ -16,7 +16,7 @@ function surface(size){
 // pointer across materials. Each cell overrides one PBR channel.
 export function materialPager(host,request,hitAt){
   const entries=new Map(),hooks=new WeakMap();
-  let doc,focus,timer,point,stamp='',disposed=false,zoom=0;
+  let doc,focus,timer,point,stamp='',disposed=false,zoom=0,local=false,remote=false;
   const detail={value:null};
   function dropFocus(){
     if(focus?.owner.region)focus.owner.region.value.w=-1;
@@ -31,11 +31,17 @@ export function materialPager(host,request,hitAt){
   }
   function usage(){
     const textures=[],sources=[];
+    local=false;remote=false;
     for(const entry of entries.values()){
+      if(entry.raw&&!entry.tiles.length)local=true;
+      if(entry.atlas)remote=true;
       if(entry.atlas)textures.push(entry.atlas);
       for(const map of Object.values(entry.maps||{}))textures.push(map);
       if(entry.pixels)sources.push(entry.pixels);
     }
+    // A completed native map can supersede a scheduled hit test before
+    // the next camera frame. No pointer or camera work remains in that case.
+    if(!local&&!remote&&timer!=null){clearTimeout(timer);timer=null;}
     if(detail.value)textures.push(detail.value);
     updateTextureUsage(entries,entries.size?{textures,sources}:null);
   }
@@ -247,11 +253,10 @@ export function materialPager(host,request,hitAt){
     request();
   }
   function schedule(){
-    const entriesNow=[...entries.values()];
     // Coalesce motion without indefinitely postponing a local memory read.
     // Remote UDIM decodes still wait for the pointer to settle.
-    const local=entriesNow.some(e=>e.raw&&!e.tiles.length);
-    if(zoom<680||(!local&&!entriesNow.some(e=>e.atlas))){
+    if(!local&&!remote)return;
+    if(zoom<680){
       clearTimeout(timer);timer=null;
       if(focus)reset();
       return;
