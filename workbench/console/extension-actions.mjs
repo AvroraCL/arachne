@@ -129,7 +129,8 @@ export async function pluginContext(doc,permissions,args,signal){
   const context={};
   if(permissions.includes('brush.read'))context.brushes=brushInventory(doc);
   if(permissions.includes('mesh.read')&&args.node!==undefined&&args.primitive!==undefined)
-    context.mesh=await readPluginMesh(doc,args,signal);
+    context.mesh=await readPluginMesh(doc,
+      {node:args.node,primitive:args.primitive,...(args.offset!==undefined&&args.limit!==undefined?{offset:args.offset,limit:args.limit}:{})},signal);
   if(permissions.includes('model.read'))context.model=await modelObjects(doc);
   if(permissions.includes('paint.read'))context.paint=paintTargets(doc);
   if(permissions.includes('animation.read'))context.animation=animationInfo(doc);
@@ -168,7 +169,7 @@ export async function executeAction({kind,details},ctx){
     current();
     return {data:{objects}};
   }
-  if(kind==='mesh.get'){
+  if(kind==='mesh.get'||kind==='mesh.page'){
     const data=await readPluginMesh(doc,details,ctx.signal);
     current();
     return {data};

@@ -1,5 +1,6 @@
 //! All coordinates are local to one primitive. Bound work before mesh evaluation.
 use super::{index, json, BTreeSet, Result, Value};
+use arachne_paint::capacity;
 fn vector<const N: usize>(v: &Value) -> Result<[f32; N]> {
     let a = v
         .as_array()
@@ -20,11 +21,41 @@ pub(super) fn plan(kind: &str, a: &Value) -> Result<Value> {
     if kind == "mesh.get" {
         return Ok(json!({"node":node,"primitive":primitive}));
     }
+    if kind == "mesh.page" {
+        let offset = index(&a["offset"])?;
+        let limit = index(&a["limit"])?;
+        if limit == 0 {
+            return Err("每页至少读取一行".into());
+        }
+        return Ok(json!({"node":node,"primitive":primitive,"offset":offset,"limit":limit}));
+    }
+    // Keep wire and edit budgets separate. Large edits still use the same
+    // replayable vertexPatch operation as legacy sparse moves.
+    let faces = capacity::current(2).min(capacity::current(3));
+    let vertices = faces.saturating_mul(3);
+    if kind == "mesh.patch" {
+        let offset = index(&a["offset"])?;
+        let positions = a["positions"]
+            .as_array()
+            .filter(|p| (1..=vertices).contains(&p.len()))
+            .ok_or("顶点分块为空或超过本机预算")?;
+        let mut moves = Vec::with_capacity(positions.len());
+        for (i, point) in positions.iter().enumerate() {
+            let row = offset
+                .checked_add(u32::try_from(i)?)
+                .ok_or("顶点索引超出范围")?;
+            vector::<3>(point)?;
+            moves.push(json!([row, point]));
+        }
+        return Ok(
+            json!({"operation":{"type":"vertexPatch","node":node,"primitive":primitive,"moves":moves}}),
+        );
+    }
     if kind == "mesh.move" {
         let moves = a["moves"]
             .as_array()
-            .filter(|m| (1..=32768).contains(&m.len()))
-            .ok_or("需要 1 至 32768 项顶点修改")?;
+            .filter(|m| (1..=vertices).contains(&m.len()))
+            .ok_or("顶点修改为空或超过本机预算")?;
         let mut vertices = BTreeSet::new();
         for pair in moves {
             let p = pair
@@ -42,7 +73,7 @@ pub(super) fn plan(kind: &str, a: &Value) -> Result<Value> {
     }
     let positions = a["positions"]
         .as_array()
-        .filter(|v| (3..=32768).contains(&v.len()))
+        .filter(|v| (3..=vertices).contains(&v.len()))
         .ok_or("顶点数量无效")?;
     let uv = a["uv"]
         .as_array()
@@ -57,7 +88,7 @@ pub(super) fn plan(kind: &str, a: &Value) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     let triangles = a["triangles"]
         .as_array()
-        .filter(|v| (1..=65536).contains(&v.len()))
+        .filter(|v| (1..=faces).contains(&v.len()))
         .ok_or("三角面数量无效")?;
     let mut faces = BTreeSet::new();
     for f in triangles {

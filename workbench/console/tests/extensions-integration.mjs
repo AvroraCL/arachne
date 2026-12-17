@@ -135,9 +135,23 @@ try{
   const address={node:objects[0].node,primitive:0};
   const getMesh=async()=> (await studio('mesh',address)).data;
   const original=await getMesh();
+  const windows=[];
+  let offset=0;
+  do{
+    const page=(await studio('page',{...address,offset,limit:Math.ceil(Math.max(original.positions.length,original.triangles.length)/3)})).data;
+    assert.equal(page.offset,offset);
+    windows.push(page);offset=page.next;
+  }while(offset!==null);
+  for(const key of ['positions','triangles','uv','normals'])
+    if(original[key])assert.deepEqual(windows.flatMap(w=>w[key]),original[key]);
   const row=original.triangles[0][0],xyz=original.positions[row].slice();
   xyz[0]+=.0001;
   const coords=mesh=>mesh.triangles.flatMap(t=>t.map(i=>mesh.uv[i]));
+  await verifyEdit('patch',{...address,offset:row,positions:[xyz]},async()=>{
+    const edited=await getMesh();
+    assert.deepEqual(coords(edited),coords(original));
+    assert.ok(edited.positions.some(v=>v.every((x,i)=>x===Math.fround(xyz[i]))));
+  });
   await verifyEdit('move',{...address,moves:[[row,xyz]]},async()=>{
     const edited=await getMesh();
     assert.deepEqual(coords(edited),coords(original));
@@ -409,6 +423,7 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await object.locator('option').nth(1).waitFor({state:'attached'});
       assert.ok(await object.locator('option').count()>2);
       await object.selectOption({index:1});
+      await capture('object-picker',form);
       assert.equal(await form.locator('fieldset:visible input[name=count]').inputValue(),'2');
       await commands.selectOption('layer');
       assert.ok(await form.locator('fieldset:visible select[name=slot] option').count()>1);

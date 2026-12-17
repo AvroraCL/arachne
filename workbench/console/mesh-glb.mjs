@@ -44,22 +44,33 @@ export function writer(doc,original){
   }};
 }
 
-export function rows({doc,bin},id,type,flat=false){
+// Validate the whole accessor before reading any subrange. Both in-memory
+// modeling and file-backed plugin pages share component and stride handling.
+export function accessorRange(doc,id,type,byteLength,first=0,limit=Infinity){
   const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView],dims={SCALAR:1,VEC2:2,VEC3:3}[type];
   const format={5121:[1,'readUInt8'],5123:[2,'readUInt16LE'],5125:[4,'readUInt32LE'],5126:[4,'readFloatLE']}[a?.componentType];
   if(a?.type!==type||a.sparse||!view||view.buffer!==0||!format||!Number.isSafeInteger(a.count)||a.count<1)
     throw Error('此编辑工具需要普通三角网格、顶点和 UV 属性');
   if(a.count>capacity.triangles*3)throw Error('网格属性数量超出本机内存预算，请分段编辑');
   const [size,read]=format,start=(view.byteOffset??0)+(a.byteOffset??0),stride=view.byteStride??dims*size;
-  if(start<0||stride<dims*size||start+(a.count-1)*stride+dims*size>bin.length)throw Error('网格缓冲区无效');
+  if(![start,stride,first].every(Number.isSafeInteger)||first<0||start<0||stride<dims*size||
+     start+(a.count-1)*stride+dims*size>byteLength)throw Error('网格缓冲区无效');
   const divisor=a.normalized?2**(8*size)-1:1;
-  // A scalar row per index would allocate millions of tiny arrays.
-  if(flat&&dims===1){
-    const indices=new Array(a.count);
-    for(let i=0;i<a.count;i++)indices[i]=bin[read](start+i*stride)/divisor;
-    return indices;
-  }
-  return Array.from({length:a.count},(_,i)=>Array.from({length:dims},(_,k)=>bin[read](start+i*stride+k*size)/divisor));
+  const count=Math.min(limit,Math.max(0,a.count-first));
+  if(!Number.isSafeInteger(count)||count<0)throw Error('网格行数无效');
+  return {offset:start+first*stride,length:count?(count-1)*stride+dims*size:0,
+    decode(bin,base=0,flat=false){
+      if(flat&&dims===1){
+        const indices=new Array(count);
+        for(let i=0;i<count;i++)indices[i]=bin[read](base+i*stride)/divisor;
+        return indices;
+      }
+      return Array.from({length:count},(_,i)=>Array.from({length:dims},(_,k)=>bin[read](base+i*stride+k*size)/divisor));
+    }};
+}
+export function rows({doc,bin},id,type,flat=false){
+  const range=accessorRange(doc,id,type,bin.length);
+  return range.decode(bin,range.offset,flat);
 }
 
 export function worldMatrix(doc,id){

@@ -2,7 +2,7 @@ import {APP_VERSION} from '../public/app-version.mjs';
 import {compare,ensure} from '../update-format.mjs';
 
 // Protocol capabilities describe the host. They never grant project access.
-export const capabilities=['aep-1','zip-1','zip-2','animation.clips','animation.bone','parameters.selectors','preview.token'];
+export const capabilities=['aep-1','zip-1','zip-2','animation.clips','animation.bone','parameters.selectors','preview.token','mesh.page','mesh.patch'];
 export function compatibility(req){
   if(req===undefined)return [];
   ensure(req&&typeof req==='object'&&!Array.isArray(req)&&

@@ -362,6 +362,38 @@ test('AEP raw mesh access is separate from high-level modeling grants',async()=>
     await assert.rejects(plan('replace',{...mesh,...patch}));
 });
 
+test('AEP pages preserve global indices across the old mesh ceiling',async()=>{
+  const {writer}=await import('../mesh-glb.mjs');
+  const {meshWindow}=await import('../extension-mesh.mjs');
+  const n=70005,xyz=new Float32Array(n*3),uv=new Float32Array(n*2),faces=new Uint32Array((n-2)*3);
+  for(let i=0;i<n;i++){
+    xyz[i*3]=i;xyz[i*3+1]=i%2;
+    if(i<n-2)faces.set([i,i+1,i+2],3*i);
+  }
+  const target={node:0,primitive:0},signal=new AbortController().signal;
+  const g={buffers:[{}],bufferViews:[],accessors:[],nodes:[{mesh:0}]};
+  const w=writer(g,Buffer.alloc(0));
+  const attributes={POSITION:w.attribute(xyz,'VEC3',5126),TEXCOORD_0:w.attribute(uv,'VEC2',5126)};
+  g.meshes=[{primitives:[{attributes,indices:w.attribute(faces,'SCALAR',5125)}]}];
+  await using run=await createTestRun('plugin-pages-');
+  const file=path.join(run.path,'large.glb');
+  await fs.writeFile(file,w.finish());
+  let offset=0,vertices=0,triangles=0;
+  do{
+    const page=await meshWindow(file,{...target,offset,limit:8192},signal);
+    assert.equal(page.positions[0][0],offset);
+    assert.deepEqual(page.triangles[0],[offset,offset+1,offset+2]);
+    vertices+=page.positions.length;triangles+=page.triangles.length;offset=page.next;
+  }while(offset!==null);
+  assert.deepEqual([vertices,triangles],[n,n-2]);
+  await assert.rejects(meshWindow(file,{...target,offset:n,limit:1},signal));
+  await assert.rejects(plan('page',{...target,offset:1,limit:0}));
+  const patch={...target,offset:65536,positions:[[1,2,3],[2,3,4]]};
+  assert.deepEqual((await plan('patch',patch)).action.details.operation.moves,[[65536,[1,2,3]],[65537,[2,3,4]]]);
+  await assert.rejects(propose(['mesh.read'],'mesh.patch',patch));
+  await assert.rejects(plan('patch',{...patch,offset:4294967295}));
+});
+
 test('AEP brush authors can create presets without receiving painting authority',async()=>{
   const key={id:'dotted',name:'Dotted',settings:[['roundness',20],['pressure',true]]};
   await propose(['brush.read','brush.write'],'brush.create',key);

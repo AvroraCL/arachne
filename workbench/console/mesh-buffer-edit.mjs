@@ -1,3 +1,4 @@
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
 import {polygonNormal,triangles} from './mesh-glb.mjs';
 
@@ -9,7 +10,7 @@ function point(v,size){
   return v.map(Math.fround);
 }
 export function patchVertices(mesh,moves){
-  if(!Array.isArray(moves)||!moves.length||moves.length>32768)throw Error('无效的顶点修改');
+  if(!Array.isArray(moves)||!moves.length||moves.length>capacity.triangles*3)throw Error('无效的顶点修改');
   const edits=new Map();
   for(const [row,xyz] of moves){
     const id=mesh.renderIds[row],p=new Vector3(...point(xyz,3));
@@ -34,7 +35,7 @@ export function patchVertices(mesh,moves){
 
 export function replaceTriangles(mesh,{positions,uv,triangles:faces}){
   if(!Array.isArray(positions)||!Array.isArray(uv)||!Array.isArray(faces)||positions.length!==uv.length||
-      positions.length>32768||!faces.length||faces.length>65536)throw Error('网格数据超限或缺少 UV');
+      positions.length>capacity.triangles*3||!faces.length||faces.length>capacity.faces)throw Error('网格数据超限或缺少 UV');
   const corners=positions.map((v,id)=>({id,p:new Vector3(...point(v,3)),uv:new Vector2(...point(uv[id],2)),n:null}));
   const rebuilt=new Map();
   for(const [index,tri] of faces.entries()){

@@ -71,6 +71,26 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
             write: None,
             fields: &[("node", "number"), ("primitive", "number")],
         },
+        "mesh.page" => Spec {
+            read: "mesh.read",
+            write: None,
+            fields: &[
+                ("node", "number"),
+                ("primitive", "number"),
+                ("offset", "number"),
+                ("limit", "number"),
+            ],
+        },
+        "mesh.patch" => Spec {
+            read: "mesh.read",
+            write: Some("mesh.write"),
+            fields: &[
+                ("node", "number"),
+                ("primitive", "number"),
+                ("offset", "number"),
+                ("positions", "array"),
+            ],
+        },
         "mesh.move" => Spec {
             read: "mesh.read",
             write: Some("mesh.write"),
@@ -366,7 +386,9 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
         "brush.list" => json!({}),
         "brush.create" => preset(a)?,
         "brush.stroke" => brush(kind, a)?,
-        "mesh.get" | "mesh.move" | "mesh.replace" => mesh::plan(kind, a)?,
+        "mesh.get" | "mesh.page" | "mesh.patch" | "mesh.move" | "mesh.replace" => {
+            mesh::plan(kind, a)?
+        }
         "render.info" => json!({}),
         "render.status" => {
             let job = a["job"].as_str().ok_or("缺少任务编号")?;

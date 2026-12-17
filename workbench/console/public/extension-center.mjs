@@ -274,6 +274,7 @@ function commandSummary(def,args,result){
       change?.useProjectCamera?tr('工程相机','Saved camera'):tr('默认视角','Default view')].join('  /  ');
   }
   if(def.kind==='render.status')return tr('渲染状态','Render status')+'  '+result.data.status;
+  if(def.kind==='mesh.page')return tr('下一页起点 ','Next offset ')+(result.data.next??'—')+' / '+Math.max(result.data.vertexCount,result.data.triangleCount);
   if(def.kind==='mesh.get')return result.data.positions.length+tr(' 个顶点',' vertices')+'  /  '+
     result.data.triangles.length+tr(' 个三角面',' triangles');
   if(def.kind==='brush.list')return [...result.data.brushes.map(b=>b.name+'  '+b.id),
@@ -311,7 +312,7 @@ async function openCommands(p,parent){
     const current=store.get(p.id);
     if(!current?.enabled||current.digest!==p.digest)d.close();
   },{signal});
-  const writes=def=>!['inspect','brush.list','mesh.get','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
+  const writes=def=>!['inspect','brush.list','mesh.get','mesh.page','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
   const proofs=new Map();
   let choices={};
   async function run({command,args={},preview=false,revision:rev=revision}){
@@ -377,7 +378,7 @@ async function openCommands(p,parent){
     const box=el('fieldset');
     if(p.manifest.commands.length===1)box.append(el('legend',def.label));
     body.append(box);
-    const labels={id:'编号',settings:'笔刷参数',brush:'笔刷编号',seed:'随机种子',moves:'顶点修改',positions:'顶点位置',uv:'UV 坐标',node:'物体编号',axis:'轴向',count:'数量',mm:'距离 (mm)',primitive:'网格编号',triangles:'三角面编号',
+    const labels={offset:'起始行',limit:'每页行数',id:'编号',settings:'笔刷参数',brush:'笔刷编号',seed:'随机种子',moves:'顶点修改',positions:'顶点位置',uv:'UV 坐标',node:'物体编号',axis:'轴向',count:'数量',mm:'距离 (mm)',primitive:'网格编号',triangles:'三角面编号',
       document:'图像文档 ID',layer:'图层 ID',slot:'纹理集',points:'笔触点',radius:'半径',opacity:'不透明度',name:'名称',color:'颜色',value:'蒙版值',
       track:'轨道类型',target:'目标',clips:'动画片段',keys:'关键帧',width:'宽度',height:'高度',samples:'采样数',device:'渲染设备',job:'任务编号'};
     const standard=def.kind.includes('.');
