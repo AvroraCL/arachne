@@ -1,13 +1,22 @@
 /* Shared editor chrome. Workspace presets change layout, not control styling.
    Keep content previews, node sockets, masks and transform handles independent. */
 :root{
-  --chrome-header:#2b2b2b;--chrome-panel-title:#303030;--chrome-line:#151515;
-  --chrome-button:#383838;--chrome-field:#1e1e1e;--chrome-hover:#454545;
-  --chrome-accent:#4772b3;--chrome-accent-hover:#5480c4;
-  --chrome-selected:#4772b3;--chrome-text:#e0e0e0;--chrome-radius:4px;
+  --radius-xs:3px;--radius-sm:4px;--radius-md:6px;--radius-lg:8px;
+  --chrome-header:#2b2b2b;--chrome-panel-title:#313131;--chrome-line:#151515;
+  --chrome-hairline:#ffffff0d;--chrome-surface:#242424;--chrome-card:#2c2c2c;
+  --chrome-button:#383838;--chrome-field:#1d1d1d;--chrome-hover:#454545;
+  --chrome-accent:#4772b3;--chrome-accent-hover:color-mix(in srgb,var(--chrome-accent) 84%,white);
+  --chrome-accent-soft:color-mix(in srgb,var(--chrome-accent) 26%,transparent);
+  --chrome-selected:var(--chrome-accent);--chrome-text:#e2e2e2;--chrome-muted:#9c9c9c;--chrome-radius:var(--radius-sm);
+  --chrome-dialog-bg:#282828;--chrome-dialog-radius:var(--radius-lg);
+  --chrome-dialog-shadow:0 16px 44px #00000088,0 0 0 1px #ffffff10;
+  --chrome-popover-bg:#262626;--chrome-popover-radius:var(--radius-md);
+  --chrome-popover-shadow:0 8px 24px #00000080,0 0 0 1px #ffffff12;
+  --chrome-backdrop:#0000007a;
   --outline-background:#282828;--outline-active:#355078;
   --chrome-item-hover:#31353b;--chrome-item-selected:#2f4464;
-  --chrome-active-marker:#6b9be0;--chrome-focus:#6b9be0;
+  --chrome-active-marker:color-mix(in srgb,var(--chrome-accent) 72%,white);
+  --chrome-focus:color-mix(in srgb,var(--chrome-accent) 72%,white);
   --chrome-edit:#414141;--chrome-keyboard:#566883;--chrome-invalid:#673c39;
   --menu-icon:16px;--menu-gap:7px;--menu-inset:7px;
   --chrome-status-height:24px;--chrome-control:26px;--chrome-header-height:32px;--chrome-section-height:28px;
@@ -31,14 +40,14 @@ input[type=checkbox]:not(#project-autosave):hover:not(:checked):not(:indetermina
 input[type=checkbox]:not(#project-autosave):active:not(:disabled){transform:scale(.93)}
 input[type=checkbox]:not(#project-autosave):checked{
   box-shadow:inset 0 1px 0 #ffffff34,0 1px 2px #00000048;
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.25 5 8.5 9.25 3.75'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,#5b8ad0 0%,#426dab 100%);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.25 5 8.5 9.25 3.75'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,color-mix(in srgb,var(--chrome-accent) 82%,white) 0%,var(--chrome-accent) 100%);
 }
 input[type=checkbox]:not(#project-autosave):checked:hover:not(:disabled){
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.25 5 8.5 9.25 3.75'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,#6897dd 0%,#4d7abb 100%);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 6.25 5 8.5 9.25 3.75'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,color-mix(in srgb,var(--chrome-accent) 72%,white) 0%,var(--chrome-accent-hover) 100%);
 }
 input[type=checkbox]:not(#project-autosave):indeterminate{
   box-shadow:inset 0 1px 0 #ffffff34,0 1px 2px #00000048;
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,#5b8ad0 0%,#426dab 100%);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E") center/12px 12px no-repeat,linear-gradient(180deg,color-mix(in srgb,var(--chrome-accent) 82%,white) 0%,var(--chrome-accent) 100%);
 }
 input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace :is(#properties,.editor-properties) input[type=checkbox]:not(#project-autosave){
@@ -124,8 +133,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 
 /* A single edge identifies a popup; items have no nested outlines. */
 :is(.paint-menu-content,.area-menu-content,.area-toolbar-menu-content,.custom-select-menu,.scene-context-menu){
-  padding:5px;gap:2px;border:1px solid transparent;border-radius:4px;
-  background:#2b2b2b;box-shadow:0 4px 12px #0006;
+  padding:5px;gap:2px;border:1px solid transparent;border-radius:var(--chrome-popover-radius);
+  background:var(--chrome-popover-bg);box-shadow:var(--chrome-popover-shadow);
 }
 :is(.paint-menu-content,.area-menu-content,.area-toolbar-menu-content) :is(button,a,label),
 .custom-select-menu .custom-select-option{
@@ -141,13 +150,16 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .property-inspector .property-target-scope{padding:0;border:0}
 #workspace .property-inspector details.property-section,
 #workspace details.render-settings-section{
-  margin:3px 4px;padding:0;border:0;border-radius:var(--chrome-radius);background:#2b2b2b;
+  margin:4px 4px;padding:0;border:0;border-radius:var(--radius-md);background:var(--chrome-card);
+  box-shadow:inset 0 1px 0 #ffffff08,0 1px 2px #00000028;
 }
 #workspace :is(.property-section,.render-settings-section)>summary{
-  min-height:var(--chrome-section-height);border-radius:var(--chrome-radius);color:#dedede
+  min-height:var(--chrome-section-height);border-radius:var(--radius-md);color:#dedede;
+  transition:background-color 100ms,color 100ms;
 }
 #workspace :is(.property-section,.render-settings-section)[open]>summary{
-  color:#fafafa;border-bottom-left-radius:0;border-bottom-right-radius:0
+  color:#fafafa;border-bottom-left-radius:0;border-bottom-right-radius:0;
+  box-shadow:inset 0 -1px 0 #ffffff09;
 }
 #workspace :is(.property-section,.render-settings-section,.motion-section)>summary:focus-visible{
   background:var(--chrome-keyboard);color:#fff
@@ -652,8 +664,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #settings-form{padding:22px 18px 28px 26px}
 .outline-filter-popover{
   position:fixed;inset:auto;margin:0;width:220px;max-height:calc(100vh - 16px);overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;
-  padding:8px 10px 10px;border:1px solid transparent;border-radius:5px;
-  background:#222222;color:#dcdcdc;box-shadow:0 6px 18px #0009;
+  padding:8px 10px 10px;border:1px solid transparent;border-radius:var(--chrome-popover-radius);
+  background:var(--chrome-popover-bg);color:#dcdcdc;box-shadow:var(--chrome-popover-shadow);
   font-size:12px;line-height:1.35;
 }
 .outline-filter-popover:popover-open{display:grid;gap:6px}
@@ -946,8 +958,8 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 :is(.area-menu-content,.area-toolbar-menu-content) button:enabled:focus-visible{background:var(--chrome-hover);outline:0;color:#eee}
 .paint-tooltip{
   position:fixed;inset:auto;margin:0;max-width:min(330px,calc(100vw - 12px));
-  max-height:calc(100dvh - 12px);overflow:hidden;padding:6px 9px;border:1px solid transparent;border-radius:3px;background:#252525;
-  color:#d4d4d4;box-shadow:0 3px 9px #0005;font:12px/1.5 var(--ui-font);
+  max-height:calc(100dvh - 12px);overflow:hidden;padding:6px 9px;border:1px solid transparent;border-radius:var(--chrome-popover-radius);background:var(--chrome-popover-bg);
+  color:#d8d8d8;box-shadow:var(--chrome-popover-shadow);font:12px/1.5 var(--ui-font);
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;user-select:none;
 }
 .paint-tooltip:not(:popover-open){display:none}

@@ -10,7 +10,7 @@
 .surface-overlay circle.pin{fill:none;stroke:#ff7244;stroke-width:3;cursor:default;pointer-events:none}
 [data-surface-tool=pen] .surface-overlay{pointer-events:all;cursor:crosshair}
 [data-surface-tool] :is(.projector-gizmo,.viewport-nav,.vp-axis){visibility:hidden}
-.surface-controls,.surface-hint,.surface-report{position:absolute;background:#262628f5;color:#eee;z-index:12;box-shadow:0 3px 12px #0006;border-radius:5px;font-size:12px}
+.surface-controls,.surface-hint,.surface-report{position:absolute;background:var(--chrome-popover-bg,#262626);color:var(--chrome-text,#e2e2e2);z-index:12;box-shadow:var(--chrome-popover-shadow,0 8px 24px #00000080,0 0 0 1px #ffffff12);border-radius:var(--chrome-popover-radius,6px);font-size:12px}
 .surface-controls,.surface-hint{left:50%;transform:translateX(-50%);max-width:calc(100% - 16px);width:max-content}
 .surface-controls{top:8px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:5px 8px}
 .surface-controls strong{padding-right:6px;font-weight:500}
@@ -18,9 +18,9 @@
 .surface-controls input[type=number]{width:65px;height:24px;padding:0 5px;text-align:right;background:#393939;color:inherit;border:none;appearance:textfield}
 .surface-controls input[type=number]::-webkit-inner-spin-button{appearance:none}
 .surface-controls input[type=color]{width:32px;height:23px;border:none;padding:0;background:none}
-.surface-controls button,.surface-report button{border:0;background:#404043;color:inherit;min-height:24px;padding:3px 9px;border-radius:4px}
-.surface-controls button:hover,.surface-report button:hover{background:#535357}
-.surface-controls button:is(.primary,[aria-pressed=true]){background:#416fa9}
+.surface-controls button,.surface-report button{border:0;background:var(--chrome-button,#383838);color:inherit;min-height:24px;padding:3px 9px;border-radius:var(--chrome-radius,4px)}
+.surface-controls button:hover,.surface-report button:hover{background:var(--chrome-hover,#454545)}
+.surface-controls button:is(.primary,[aria-pressed=true]){background:var(--chrome-accent,#4772b3);color:#fff}
 .surface-hint{bottom:9px;padding:5px 10px;pointer-events:none}
 .surface-report{top:52px;right:9px;max-height:40%;max-width:95%;overflow:auto;padding:7px}
 .surface-report:empty{display:none}
@@ -35,8 +35,10 @@
 .surface-addon details{padding:8px 0}
 .surface-addon summary{color:inherit;font-weight:600}
 .surface-addon footer{height:auto;min-height:44px;align-items:center;font-size:inherit;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;padding:8px 12px}
-.surface-addon footer button{padding:5px 12px;border:0;background:#414141;color:#eee;border-radius:4px}
-.surface-addon footer .primary{background:#406dab}
+.surface-addon footer button{padding:5px 12px;border:0;background:var(--chrome-button,#383838);color:var(--chrome-text,#e2e2e2);border-radius:var(--chrome-radius,4px)}
+.surface-addon footer button:hover{background:var(--chrome-hover,#454545)}
+.surface-addon footer .primary{background:var(--chrome-accent,#4772b3);color:#fff}
+.surface-addon footer .primary:hover{background:var(--chrome-accent-hover,#5480c4)}
 .surface-addon pre{color:#bbb;font:inherit;text-align:left}
 .surface-addon[open]{display:flex;flex-direction:column}
 .surface-addon .addon-content{min-height:0;overflow:auto}

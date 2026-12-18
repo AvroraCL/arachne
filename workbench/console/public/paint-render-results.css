@@ -13,11 +13,11 @@
 }
 #paint-render-dialog{
   width:min(880px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;
-  border:1px solid transparent;border-radius:4px;background:#282828;
-  color:var(--chrome-text);box-shadow:0 6px 20px #0007
+  border:0;border-radius:var(--chrome-dialog-radius,8px);background:var(--chrome-dialog-bg,#282828);
+  color:var(--chrome-text);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);overflow:hidden
 }
 #paint-render-dialog[open]{display:flex;flex-direction:column}
-#paint-render-dialog::backdrop{background:#0007}
+#paint-render-dialog::backdrop{background:var(--chrome-backdrop,#0000007a)}
 #paint-render-dialog>header,#paint-render-dialog>footer{
   display:flex;align-items:center;justify-content:space-between;flex:none;gap:8px;
   min-height:38px;padding:5px 10px;font-size:13px
@@ -50,7 +50,8 @@
 }
 #paint-render-dialog a:not([hidden]){display:inline-flex;align-items:center;text-decoration:none}
 #paint-render-dialog :is(button,a):hover:not(:disabled){background:var(--chrome-hover)}
-#paint-render-dialog button.primary{background:var(--chrome-selected)}
+#paint-render-dialog button.primary{background:var(--chrome-accent);color:#fff}
+#paint-render-dialog button.primary:hover:not(:disabled){background:var(--chrome-accent-hover);color:#fff}
 #paint-render-dialog button:disabled{opacity:.48}
 #paint-render-list{display:grid;gap:1px}
 #paint-render-list button{

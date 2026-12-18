@@ -1,8 +1,9 @@
 .paint-form-dialog.assign-material{width:min(350px,95vw);max-height:95vh;padding:0;border:0;
-  color:#e4e4e4;background:#292929;font-size:var(--paint-font-ui,13px);border-radius:8px;box-shadow:0 10px 45px #0009}
+  color:var(--chrome-text,#e2e2e2);background:var(--chrome-dialog-bg,#282828);font-size:var(--paint-font-ui,13px);border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);overflow:hidden}
+.assign-material::backdrop{background:var(--chrome-backdrop,#0000007a)}
 .assign-material header,.assign-material footer,.assign-material label,.assign-material .assign-modes{
   display:flex;align-items:center;gap:6px}
-.assign-material header{background:#222;padding:11px 14px;justify-content:space-between}
+.assign-material header{background:var(--chrome-header,#2b2b2b);border-bottom:1px solid var(--chrome-line,#151515);padding:9px 12px;justify-content:space-between}
 .assign-material header span,.assign-material output{font-size:12px;color:#aaa}
 .assign-material section{padding:14px}
 .assign-material [hidden]{display:none!important}
@@ -19,5 +20,5 @@
 .assign-material :is(.primary,[aria-pressed=true]):hover:enabled{background:var(--chrome-accent-hover)}
 .assign-material p{color:#bbb;font-size:12px;line-height:1.6;margin:12px 0 0}
 .assign-material [role=alert]{margin-top:8px;color:#ffb384}
-.assign-material .paint-form-footer{height:auto;border:0;background:#222;padding:10px 14px;justify-content:flex-end}
+.assign-material .paint-form-footer{height:auto;border:0;border-top:1px solid var(--chrome-line,#151515);background:transparent;padding:8px 12px;justify-content:flex-end}
 .assign-material footer button{min-width:70px}

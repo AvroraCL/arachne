@@ -24,7 +24,8 @@
 #paint-library>.library-grid:has(>.library-empty:only-child){flex:1}
 .library-empty button{padding:4px 10px;border-radius:var(--chrome-radius);background:var(--chrome-button);font-size:12px}
 .library-empty button:hover:enabled{background:var(--chrome-hover)}
-.library-name-dialog{min-width:300px;padding:20px;border:1px solid transparent;background:#292929;color:#ddd;border-radius:8px}
+.library-name-dialog{min-width:300px;padding:18px;border:0;background:var(--chrome-dialog-bg,#282828);color:var(--chrome-text,#e2e2e2);border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10)}
+.library-name-dialog::backdrop{background:var(--chrome-backdrop,#0000007a)}
 .library-name-dialog form{display:grid;gap:10px}
 .library-name-dialog label{display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;gap:8px}
 .library-name-dialog input{min-height:28px;min-width:0;padding:3px 6px}

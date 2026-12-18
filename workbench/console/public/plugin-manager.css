@@ -1,46 +1,59 @@
 #plugin-manager{
+  width:min(488px,calc(100vw / var(--studio-scale,1) - 24px));
   background:var(--outline-background);font-size:var(--paint-font-body);font-weight:400;
-  max-height:calc(100dvh / var(--studio-scale,1) - 24px);
+  border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);
+  max-height:calc(100dvh / var(--studio-scale,1) - 24px);overflow:hidden;
 }
+#plugin-manager::backdrop,#plugin-blender::backdrop,#plugin-parameters::backdrop{background:var(--chrome-backdrop,#0000007a)}
 #plugin-manager>:is(header,footer){
-  height:auto;padding:10px 14px;background:inherit;color:inherit;font:inherit;
+  height:auto;padding:10px 14px;background:var(--chrome-header);color:inherit;font:inherit;
 }
-#plugin-manager h2{margin:0;font-size:20px;font-weight:inherit}
+#plugin-manager>header{border-bottom:1px solid var(--chrome-line)}
+#plugin-manager>footer{background:inherit;border-top:1px solid var(--chrome-line)}
+#plugin-manager h2{margin:0;font-size:16px;font-weight:inherit}
 #plugin-manager [role=alert]{font:inherit;margin:0;padding:10px 14px;border-top:1px solid var(--chrome-line);overflow-wrap:anywhere}
-#plugin-manager section{overflow:auto;overscroll-behavior:contain}
+#plugin-manager section{overflow:auto;overscroll-behavior:contain;min-height:84px}
+#plugin-manager section:empty{display:grid;place-items:center;padding:24px 16px}
+#plugin-manager section:empty::after{content:'暂无已安装插件，可点击右上角安装 ZIP 包';color:var(--chrome-muted,#9c9c9c);font-size:var(--paint-font-ui,13px)}
 #plugin-manager article{
   display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;
 }
 #plugin-manager article+article{border-top:1px solid var(--chrome-line)}
 #plugin-manager article span{overflow-wrap:anywhere}
 #plugin-manager button{flex:none;min-width:80px;padding:4px 12px;background:var(--chrome-button)}
+#plugin-manager button:hover:enabled{background:var(--chrome-hover);color:#fff}
 #plugin-manager [data-install]{background:var(--outline-active);color:white}
+#plugin-manager [data-install]:hover:enabled{background:var(--outline-active);color:white;filter:brightness(1.15)}
 #plugin-manager [aria-pressed=true]{background:var(--shader-pbr-title);color:white}
-#plugin-manager button:hover:enabled{box-shadow:inset 0 0 0 1px #fff4}
+#plugin-manager [aria-pressed=true]:hover:enabled{background:var(--shader-pbr-title);filter:brightness(1.12)}
 #plugin-manager[aria-busy] :is([data-install],[data-action]){pointer-events:none}
 
 #plugin-blender{
   background:var(--outline-background);font-size:var(--paint-font-body);font-weight:400;
+  border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);
   width:min(488px,calc(100vw / var(--studio-scale,1) - 24px));
-  max-height:calc(100dvh / var(--studio-scale,1) - 24px);
+  max-height:calc(100dvh / var(--studio-scale,1) - 24px);overflow:hidden;
 }
 #plugin-blender>:is(header,footer){
-  height:auto;padding:10px 14px;background:inherit;color:inherit;font:inherit;
+  height:auto;padding:10px 14px;background:var(--chrome-header);color:inherit;font:inherit;
 }
-#plugin-blender h2{margin:0;font-size:20px;font-weight:inherit}
+#plugin-blender>header{border-bottom:1px solid var(--chrome-line)}
+#plugin-blender>footer{background:inherit;border-top:1px solid var(--chrome-line)}
+#plugin-blender h2{margin:0;font-size:16px;font-weight:inherit}
 #plugin-blender section{overflow:auto;overscroll-behavior:contain}
 #plugin-blender fieldset{margin:0;padding:10px 14px;min-width:0;border:0}
 #plugin-blender label{display:grid;grid-template-columns:36% 1fr;gap:8px;align-items:center;padding:4px 0}
 #plugin-blender label span{overflow-wrap:anywhere}
 #plugin-blender :is(button,a,select,input){font:inherit;color:inherit;border-radius:var(--chrome-radius)}
 #plugin-blender :is(input:not([type=checkbox]),select){
-  width:100%;min-width:0;padding:4px 6px;border:1px solid var(--chrome-line);background:var(--chrome-button);
+  width:100%;min-width:0;padding:4px 6px;border:1px solid transparent;background:var(--chrome-field);
 }
 #plugin-blender input[type=checkbox]{margin:0;justify-self:start;width:1em;height:1em;accent-color:var(--outline-active)}
 #plugin-blender :is(button,a){background:var(--chrome-button);padding:5px 12px;text-decoration:none}
 #plugin-blender [data-params]:not(:empty){margin-top:8px;padding-top:8px;border-top:1px solid var(--chrome-line)}
 #plugin-blender :is([data-run],[data-apply],[data-confirm]){background:var(--outline-active);color:white}
-#plugin-blender :is(button:enabled,a):hover{box-shadow:inset 0 0 0 1px #fff4}
+#plugin-blender :is(button:enabled,a):hover{background:var(--chrome-hover);color:#fff}
+#plugin-blender :is([data-run],[data-apply],[data-confirm]):hover:enabled{background:var(--outline-active);color:#fff;filter:brightness(1.15)}
 #plugin-blender [role=status]{padding:8px 14px 12px;overflow-wrap:anywhere;line-height:1.5}
 #plugin-blender nav{display:flex;gap:8px;flex-wrap:wrap;margin:10px 14px 4px}
 #plugin-blender [data-preview]{height:min(260px,35vh);background:#202020}
@@ -49,12 +62,15 @@
 
 #plugin-parameters{
   background:var(--outline-background);font-size:var(--paint-font-body);font-weight:400;
+  border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);
   width:min(488px,calc(100vw / var(--studio-scale,1) - 24px));
-  max-height:calc(100dvh / var(--studio-scale,1) - 24px);
+  max-height:calc(100dvh / var(--studio-scale,1) - 24px);overflow:hidden;
 }
 #plugin-parameters>:is(header,footer){
-  height:auto;padding:10px 14px;background:inherit;color:inherit;font:inherit;
+  height:auto;padding:10px 14px;background:var(--chrome-header);color:inherit;font:inherit;
 }
+#plugin-parameters>header{border-bottom:1px solid var(--chrome-line)}
+#plugin-parameters>footer{background:inherit;border-top:1px solid var(--chrome-line)}
 #plugin-parameters h2{margin:0;font-size:20px;font-weight:inherit;overflow-wrap:anywhere}
 #plugin-parameters form{padding:12px 14px;overflow:auto;overscroll-behavior:contain}
 #plugin-parameters label:not([hidden]){
@@ -66,9 +82,10 @@
 #plugin-parameters :is(button,label,input,select){color:inherit;font:inherit}
 #plugin-parameters :is(input:not([type=checkbox]),select){
   box-sizing:border-box;width:100%;min-width:0;padding:4px 7px;border-radius:var(--chrome-radius);
-  border:1px solid var(--chrome-line);background:var(--chrome-button);
+  border:1px solid transparent;background:var(--chrome-field);
 }
 #plugin-parameters input[type=checkbox]{justify-self:start;margin:0}
 #plugin-parameters button{min-width:80px;padding:4px 12px;background:var(--chrome-button)}
+#plugin-parameters button:hover:enabled{background:var(--chrome-hover);color:#fff}
 #plugin-parameters [data-run]{background:var(--outline-active);color:white}
-#plugin-parameters button:hover:enabled{box-shadow:inset 0 0 0 1px #fff4}
+#plugin-parameters [data-run]:hover:enabled{background:var(--outline-active);color:white;filter:brightness(1.15)}

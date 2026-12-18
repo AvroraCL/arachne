@@ -1,6 +1,6 @@
 /* Compact numeric bars shared by tools, dialogs and viewport panels. */
 span.workspace-range-field{
-  --range-fill:0%;--range-ink:#575757;--range-track:var(--chrome-button,#383838);
+  --range-fill:0%;--range-ink:#505050;--range-track:var(--chrome-button,#383838);
   position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
   flex:1 1 0%;width:100%;min-width:0;height:var(--paint-control-height,26px);min-height:var(--paint-control-height,26px);overflow:hidden;
   border:1px solid transparent;border-radius:var(--chrome-radius,4px);color:var(--chrome-text,#dedede);
@@ -8,7 +8,7 @@ span.workspace-range-field{
   background:linear-gradient(to right,var(--range-ink) 0 var(--range-fill),var(--range-track) var(--range-fill) 100%) border-box no-repeat;
   vertical-align:middle;cursor:ew-resize;
 }
-span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#656565;--range-track:var(--chrome-hover,#454545);border-color:transparent;color:#f2f2f2}
+span.workspace-range-field:hover:not(:has(>input:disabled)){--range-ink:#5e5e5e;--range-track:var(--chrome-hover,#454545);border-color:transparent;color:#f4f4f4}
 span.workspace-range-field:is([data-dragging],:has(>input:active:not(:disabled)),:has(>input:focus-visible)){
   --range-ink:var(--chrome-accent,#4772b3);--range-track:var(--chrome-item-selected,#2f4464);color:#fff;
 }
@@ -61,6 +61,16 @@ span.workspace-range-field[data-editing]>.workspace-number-input{visibility:hidd
 
 /* The axis and value share one hit target in every transform editor. */
 span.workspace-axis-field{--paint-control-height:21px;flex:none;display:flex;width:100%}
-.workspace-axis-field>.workspace-axis-tag{position:absolute;left:8px;top:50%;transform:translateY(-50%);font:400 12px/1.25 var(--ui-font,sans-serif);color:inherit;pointer-events:none;user-select:none}
+.workspace-axis-field>.workspace-axis-tag{position:absolute;left:8px;top:50%;transform:translateY(-50%);font:400 12px/1.25 var(--ui-font,sans-serif);color:#b8b8b8;pointer-events:none;user-select:none}
+.workspace-axis-field:hover>.workspace-axis-tag,.workspace-axis-field[data-dragging]>.workspace-axis-tag{color:inherit}
 span.workspace-axis-field>.workspace-range-value{padding-inline:23px 6px}
 .workspace-axis-field:is([data-editing],[data-number-typing])>.workspace-axis-tag{visibility:hidden}
+/* Join stacked X/Y/Z axis bars into one crisp Blender-style vector capsule. */
+:is(.property-vector,.model-vector)>span.workspace-axis-field:first-of-type,
+.model-vector>.model-axis-row:first-of-type>span.workspace-axis-field{border-radius:var(--chrome-radius,4px) var(--chrome-radius,4px) 1px 1px}
+:is(.property-vector,.model-vector)>span.workspace-axis-field:not(:first-of-type):not(:last-of-type),
+.model-vector>.model-axis-row:not(:first-of-type):not(:last-of-type)>span.workspace-axis-field{border-radius:1px}
+:is(.property-vector,.model-vector)>span.workspace-axis-field:last-of-type,
+.model-vector>.model-axis-row:last-of-type>span.workspace-axis-field{border-radius:1px 1px var(--chrome-radius,4px) var(--chrome-radius,4px)}
+:is(.property-vector,.model-vector)>span.workspace-axis-field:only-of-type,
+.model-vector>.model-axis-row:only-of-type>span.workspace-axis-field{border-radius:var(--chrome-radius,4px)}

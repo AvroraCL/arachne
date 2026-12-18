@@ -1,11 +1,11 @@
 /* Project, history, settings and export dialogs share the editor controls. */
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog,.image-size-dialog){
   --paint-control-height:var(--chrome-control);--select-height:var(--chrome-control);
-  padding:0;border:1px solid transparent;border-radius:4px;
-  background:#282828;color:var(--chrome-text);box-shadow:0 6px 20px #0007;
+  padding:0;border:0;border-radius:var(--chrome-dialog-radius,8px);
+  background:var(--chrome-dialog-bg,#282828);color:var(--chrome-text);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);
   max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);
 }
-:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog,.image-size-dialog)::backdrop{background:#0007}
+:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog,.image-size-dialog)::backdrop{background:var(--chrome-backdrop,#0000007a)}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog)>header,:is(#new-paint-dialog,#project-copy-dialog,#mmd-import)>form>header{
   flex:none;min-height:38px;gap:8px;padding:4px 10px;
   border:0;border-bottom:1px solid var(--chrome-line);background:var(--chrome-header);
@@ -20,9 +20,9 @@
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) button:not(.custom-select-button):hover:not(:disabled),
 .image-size-dialog button:not(.custom-select-button):hover:not(:disabled){background:var(--chrome-hover);border-color:transparent}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) button.primary,
-.image-size-dialog button.primary{background:var(--chrome-selected);border-color:transparent;color:#eee}
+.image-size-dialog button.primary{background:var(--chrome-accent);border-color:transparent;color:#fff}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) button.primary:hover:not(:disabled),
-.image-size-dialog button.primary:hover:not(:disabled){background:#525252}
+.image-size-dialog button.primary:hover:not(:disabled){background:var(--chrome-accent-hover);color:#fff}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) header button{min-height:var(--chrome-control);height:auto;padding:2px 7px;background:transparent;font-size:13px}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) .custom-select{
   --select-height:var(--chrome-control);--select-start-padding:7px;
@@ -48,7 +48,7 @@
 #settings-dialog{width:min(780px,calc(100vw - 24px));height:min(670px,calc(100dvh - 24px));max-width:calc(100vw / var(--studio-scale,1) - 16px);max-height:calc(100dvh / var(--studio-scale,1) - 16px)}
 #settings-dialog>header>div{gap:10px;min-width:0}
 .settings-body{grid-template-columns:144px minmax(0,1fr)}
-.settings-body>nav{gap:2px;padding:8px 6px;border-right:1px solid var(--chrome-line);background:transparent}
+.settings-body>nav{gap:2px;padding:8px 6px;border-right:1px solid var(--chrome-line);background:#222222}
 #settings-dialog .settings-body>nav>button{min-height:var(--chrome-control);padding:3px 10px;background:transparent;font-weight:400}
 #settings-dialog .settings-body>nav>button:hover{background:var(--chrome-item-hover)}
 #settings-dialog .settings-body>nav>button[aria-selected=true]{background:var(--studio-accent,#4772b3);color:#fff}
@@ -133,11 +133,11 @@
 
 .workbench-picker{
   width:min(520px,calc(100vw - 24px));max-height:min(540px,calc(100dvh - 24px));
-  padding:0;border:1px solid transparent;border-radius:4px;
-  background:#282828;color:var(--chrome-text);box-shadow:0 6px 20px #0007;
+  padding:0;border:0;border-radius:var(--chrome-dialog-radius,8px);
+  background:var(--chrome-dialog-bg,#282828);color:var(--chrome-text);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);
 }
 .workbench-picker[open]{display:flex;flex-direction:column;overflow:hidden}
-.workbench-picker::backdrop{background:#0007}
+.workbench-picker::backdrop{background:var(--chrome-backdrop,#0000007a)}
 .workbench-picker>header,.workbench-picker>footer{
   display:flex;flex:none;align-items:center;gap:8px;padding:5px 10px;min-height:36px;
 }
@@ -151,7 +151,8 @@
   background:transparent;color:inherit;font:inherit;white-space:nowrap;
 }
 .workbench-picker button:hover:not(:disabled){background:var(--chrome-hover)}
-.workbench-picker button.primary{background:var(--chrome-selected)}
+.workbench-picker button.primary{background:var(--chrome-accent);color:#fff}
+.workbench-picker button.primary:hover:not(:disabled){background:var(--chrome-accent-hover);color:#fff}
 .workbench-picker button:disabled{opacity:.5}
 .workbench-picker [role=alert]{
   min-width:0;margin:0 auto 0 0;font-size:12px;color:#ffaaa0;overflow-wrap:anywhere;
@@ -247,8 +248,8 @@
 :is(.new-paint-material-row,.new-paint-template-row)[hidden]{display:none}
 
 #render-batch-dialog{
-  width:min(450px,calc(100vw - 24px));border:1px solid transparent;border-radius:4px;
-  background:#282828;color:var(--chrome-text);box-shadow:0 6px 20px #0007;overflow:hidden
+  width:min(450px,calc(100vw - 24px));border:0;border-radius:var(--chrome-dialog-radius,8px);
+  background:var(--chrome-dialog-bg,#282828);color:var(--chrome-text);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);overflow:hidden
 }
 #render-batch-dialog>form{display:flex;flex-direction:column;max-height:calc(100dvh - 28px)}
 #render-batch-dialog header{flex:none;min-height:38px;padding:4px 10px;background:var(--chrome-header);border-bottom:1px solid var(--chrome-line)}

@@ -12,7 +12,7 @@
 .uv-toolbar .uv-compact-menu{display:none;--menu-trigger-padding:0 17px 0 4px}
 .uv-toolbar .custom-select-button>.chrome-icon{display:none}
 .uv-toolbar .area-icon-button[aria-pressed=true],.uv-toolbar .uv-modes .area-icon-button[aria-pressed=true],
-.uv-stage button.area-icon-button[aria-pressed=true]{background:#466fa8;color:white}
+.uv-stage button.area-icon-button[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:white}
 .uv-toolbar .uv-modes .area-icon-button:hover{background:#515151}
 .editor-image-stage.uv-stage{isolation:isolate;user-select:none;background:#272727;container-type:size;outline:0;overflow:clip}
 .uv-stage[data-uv-tool=pan]{cursor:grab}
@@ -55,8 +55,8 @@
 @container(max-width:540px){.uv-coordinates{display:none}}
 @container(max-height:230px){.uv-stage .uv-tool-buttons button{min-height:25px;width:25px}}
 .uv-count{max-width:35%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.paint-form-dialog.uv-atlas-dialog{width:min(674px,95vw);background:#292929;border:0;box-shadow:0 12px 40px #0006;max-height:94vh;overflow:auto}
-.uv-atlas-dialog header{display:flex;align-items:center;padding:10px 14px;background:#212121}
+.paint-form-dialog.uv-atlas-dialog{width:min(674px,95vw);background:var(--chrome-dialog-bg,#282828);border:0;border-radius:var(--chrome-dialog-radius,8px);box-shadow:var(--chrome-dialog-shadow,0 16px 44px #00000088,0 0 0 1px #ffffff10);max-height:94vh;overflow:auto}
+.uv-atlas-dialog header{display:flex;align-items:center;padding:8px 12px;background:var(--chrome-header,#2b2b2b);border-bottom:1px solid var(--chrome-line,#151515)}
 .uv-atlas-dialog header span{font-size:12px;color:#aaa}
 .uv-atlas-body{display:grid;grid-template-columns:minmax(0,1fr) 226px;gap:16px;padding:14px}
 .uv-atlas-body canvas{width:100%;height:auto;align-self:center;background:#191919;border-radius:4px}
@@ -68,11 +68,11 @@
 .uv-atlas-body :is(input[type=number],.workspace-range-field){width:95px;min-width:0}
 .uv-atlas-body output{color:#ffbc7d;font-variant-numeric:tabular-nums}
 .uv-atlas-body .uv-atlas-warning{margin-top:auto;font-size:12px;color:#d4c0a9}
-.uv-atlas-dialog .paint-form-footer{background:#232323;height:auto}
+.uv-atlas-dialog .paint-form-footer{background:transparent;border-top:1px solid var(--chrome-line,#151515);height:auto}
 .uv-atlas-dialog [role=alert]{flex:1;font-size:12px;overflow-wrap:anywhere}
 .uv-atlas-dialog footer button{flex:none;min-width:70px}
-.uv-atlas-dialog button[type=submit]{background:#466fa8;color:white}
-.uv-atlas-dialog button[type=submit]:hover:enabled{background:#5583c2}
+.uv-atlas-dialog button[type=submit]{background:var(--chrome-accent,#4772b3);color:white}
+.uv-atlas-dialog button[type=submit]:hover:enabled{background:var(--chrome-accent-hover,#5480c4)}
 @media(max-width:500px){.uv-atlas-body{grid-template-columns:1fr}.uv-atlas-body canvas{width:min(100%,32vh);justify-self:center}}
 .uv-stage .uv-tool-buttons .area-icon-button:nth-child(3),.uv-stage .uv-tool-buttons .area-icon-button:nth-child(6){margin-top:4px}
 @container uv-bar (max-width:740px){

@@ -1,5 +1,5 @@
 /* Contextual property inspector. The Area remains a replaceable editor. */
-:is(#properties,form.editor-properties).property-inspector{padding:0;background:#262626;color:#d0d0d0;font-size:13px;line-height:1.5}
+:is(#properties,form.editor-properties).property-inspector{padding:0;background:var(--area-bg,#242424);color:var(--chrome-text,#e2e2e2);font-size:13px;line-height:1.5}
 :is(#properties,form.editor-properties).property-inspector:focus{outline:none}
 :is(#properties,form.editor-properties).property-inspector .property-target{display:flex;align-items:center;gap:7px;padding:6px 10px;min-width:0;border-bottom:1px solid #191919;user-select:none}
 .property-target-icon{display:grid;place-items:center;flex:none;width:22px;height:22px;color:#bbb;background:none;border:0}
@@ -74,7 +74,7 @@
 }
 :is(#properties,form.editor-properties).property-inspector .property-slot-card{
   display:flex;align-items:stretch;min-width:0;min-height:38px;
-  border:1px solid transparent;border-radius:3px;background:#1e1e1e;overflow:hidden;
+  border:1px solid transparent;border-radius:var(--chrome-radius,4px);background:var(--chrome-field,#1d1d1d);overflow:hidden;
   transition:background-color 100ms;
 }
 :is(#properties,form.editor-properties).property-inspector .property-slot-card:hover{
@@ -204,7 +204,7 @@
 #workspace .property-layer-targets>button[aria-pressed=true]{background:#36557e}
 
 .material-tool{position:absolute;inset:0;pointer-events:none;z-index:12;color:#ddd;font-size:12px;user-select:none;overflow:hidden}
-.material-tool-bar,.material-tool-objects,.material-tool-handle{position:absolute;pointer-events:auto;background:#222f;border-radius:7px;padding:6px;box-shadow:0 3px 12px #0006}
+.material-tool-bar,.material-tool-objects,.material-tool-handle{position:absolute;pointer-events:auto;background:var(--chrome-popover-bg,#262626);border-radius:var(--chrome-popover-radius,6px);padding:6px;box-shadow:var(--chrome-popover-shadow,0 8px 24px #00000080,0 0 0 1px #ffffff12)}
 .material-tool-bar,.material-tool-bar>div,.material-tool-objects label:not([hidden]){display:flex;align-items:center;gap:5px}
 .material-tool-bar{left:50%;top:10px;transform:translateX(-50%);width:max-content;max-width:96%;flex-wrap:wrap;justify-content:center;z-index:1}
 .material-tool-bar>div{flex-wrap:wrap}
