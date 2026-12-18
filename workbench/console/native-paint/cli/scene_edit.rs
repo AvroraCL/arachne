@@ -32,7 +32,7 @@ pub fn inspect(
 ) -> Result<Value> {
     let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let mut route = format!("/api/projects/{id}/paint/scene-summary?");
-    let animation=args.is_some();
+    let animation = args.is_some();
     if let Some(opts) = args {
         for (name, val) in [
             ("kind", opts.kind),
@@ -48,9 +48,9 @@ pub fn inspect(
             }
         }
     }
-    let mut result=service.request(&route,None)?;
-    if let Some(map)=result.as_object_mut(){
-        map.remove(if animation {"lighting"}else{"animation"});
+    let mut result = service.request(&route, None)?;
+    if let Some(map) = result.as_object_mut() {
+        map.remove(if animation { "lighting" } else { "animation" });
     }
     Ok(result)
 }

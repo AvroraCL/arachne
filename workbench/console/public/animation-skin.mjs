@@ -33,8 +33,9 @@ export function bindingBounds(root,target){
 }
 export function attachBindings(pose,clip){
   if(!clip?.bones?.length&&!clip?.shapes?.length)return pose;
+  const bones=new Map(clip.bones?.map(b=>[b.id,b])),shapes=new Map(clip.shapes?.map(s=>[s.id,s]));
   return pose.map(p=>{
-    const binding=(p.kind==='bone'?clip.bones:p.kind==='shape'?clip.shapes:null)?.find(b=>b.id===p.target);
+    const binding=(p.kind==='bone'?bones:p.kind==='shape'?shapes:null)?.get(p.target);
     if(!binding)return p;
     return Object.defineProperty({...p},'binding',{value:binding});
   });
@@ -42,6 +43,28 @@ export function attachBindings(pose,clip){
 function localTransform(matrix,world){
   const mat=new T.Matrix4().set(...matrix.flat(),0,0,0,1);
   return world.clone().invert().multiply(inverse).multiply(mat).multiply(axes).multiply(world);
+}
+// Baked skeletons have many bones, but only a few affect any one vertex.
+// Keep influence order for exact accumulation. Nonzero fallback weights require
+// the dense algorithm, as do unusually dense painted bindings.
+function influences(slot,bones,offset,count){
+  if(bones.length<8||bones.some(([b])=>b.weight))return null;
+  const old=slot.influences;
+  if(old&&old.offset===offset&&old.count===count&&old.refs.length===bones.length&&
+      bones.every(([b],i)=>old.refs[i]===b.weights))return old.rows;
+  const entry=slot.influences={refs:bones.map(([b])=>b.weights),offset,count,rows:null};
+  const rows=new Array(count);
+  let size=0;
+  for(let j=0;j<bones.length;j++){
+    const weights=bones[j][0].weights;
+    for(const k in weights){
+      const i=Number(k)-offset;
+      if(i<0||i>=count||!weights[k]||!Object.hasOwn(weights,k))continue;
+      if(++size>count*16)return null;
+      (rows[i]??=[]).push(j,weights[k]);
+    }
+  }
+  return entry.rows=rows;
 }
 function deform(mesh,offset,items){
   const base=mesh.geometry,position=base.attributes.position;
@@ -58,6 +81,7 @@ function deform(mesh,offset,items){
   const key=JSON.stringify([offset,mesh.matrixWorld.elements,items.map(p=>p.matrix||p.values)]);
   if(slot.key===key&&items.every((p,i)=>p.binding===slot.refs[i]))return geometry;
   slot.key=key;slot.refs=items.map(p=>p.binding);
+  const sparse=influences(slot,bones,offset,position.count);
   const out=geometry.attributes.position,a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),d=new T.Vector3();
   for(let i=0;i<position.count;i++){
     a.fromBufferAttribute(position,i);
@@ -67,7 +91,14 @@ function deform(mesh,offset,items){
     }
     b.set(0,0,0);
     let weight=0;
-    for(const [bone,mat] of bones){
+    if(sparse){
+      const row=sparse[i];
+      if(row)for(let j=0;j<row.length;j+=2){
+        const w=row[j+1];
+        b.addScaledVector(c.copy(a).applyMatrix4(bones[row[j]][1]),w);
+        weight+=w;
+      }
+    }else for(const [bone,mat] of bones){
       const w=bone.weights?.[i+offset]??bone.weight;
       if(w){b.addScaledVector(c.copy(a).applyMatrix4(mat),w);weight+=w;}
     }

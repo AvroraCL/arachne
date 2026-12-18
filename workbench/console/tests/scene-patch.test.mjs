@@ -34,3 +34,24 @@ test('environment merge keeps siblings and rejects out of range foam',()=>{
   edit({ocean:null});
   assert.ok(!paint.renderLighting.world.ocean);
 });
+
+test('sparse skin agrees with dense weights, including split mesh offsets and rebinding',async()=>{
+  const {Group,Mesh,BoxGeometry}=await import('three');
+  const {withSkin}=await import('../public/animation-skin.mjs');
+  const root=new Group();
+  for(let i=0;i<2;i++){
+    const m=new Mesh(new BoxGeometry());m.userData.modelingId=i;m.name='body';root.add(m);
+  }
+  const joint=(x,weights,weight=0)=>({kind:'bone',binding:{object:'body',weights,weight},
+    matrix:[[1,0,0,x],[0,1,0,0],[0,0,1,0]]});
+  const evaluate=rows=>withSkin(root,rows,()=>root.children.map(m=>Array.from(m.geometry.attributes.position.array)));
+  const extra=Array.from({length:12},()=>joint(0,{}));
+  const a=joint(1,{0:.25,25:1}),b=joint(2,{0:.75,25:.5});
+  const expected=evaluate([a,b]);
+  assert.deepEqual(evaluate([a,b,...extra]),expected);
+  assert.deepEqual(evaluate([a,b,...extra]),expected);
+  const c=joint(3,{2:1},.01);
+  assert.deepEqual(evaluate([a,b,c,...extra]),evaluate([a,b,c]));
+  assert.deepEqual(evaluate([joint(1,{2:1}),b,...extra]),evaluate([joint(1,{2:1}),b]));
+  assert.notDeepEqual(expected,evaluate([]));
+});

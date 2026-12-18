@@ -68,6 +68,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     adaptiveSampler=null;
     denoiseStart=Infinity;
     lights=[];
+    sequence=false;lastHdr=undefined;
     meshSignature=materialSignature=lightingSignature=environmentKey=previousLensKey='';
   }
 
@@ -182,7 +183,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     return '';
   }
 
-  let sequenceLights=[];
+  let sequenceLights=[],sequence=false,lastHdr;
   function syncScene(root,camera,bounds,settings,sourceLights,project=options.project){
     world.sync(project?.lighting,root,project?.seconds,project?.trail);
     const meshes=[],imported=[];
@@ -214,10 +215,14 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       material.id,material.version,material.roughness,material.metalness,Object.values(material).filter(value=>value?.isTexture)
         .map(texture=>[texture.id,texture.version])
     ]));
-    const nextLighting=JSON.stringify([bounds.min,bounds.max,project?[project.lighting,project.transparent,
+    // The same 2K HDR can otherwise be stringified into 11 MB on every frame.
+    const hdr=project?.lighting?.world?.hdr;
+    const rig=hdr?{...project.lighting,world:{...project.lighting.world,hdr:undefined}}:project?.lighting;
+    const nextLighting=JSON.stringify([bounds.min,bounds.max,project?[rig,project.transparent,
       imported.map(light=>[light.id,light.matrixWorld.elements,light.intensity,light.color])]:
       [settings.environmentStrength,settings.background,settings.backgroundColor,sourceLights.map(light=>[light.position,light.intensity])]]);
-    const lightingChanged=nextLighting!==lightingSignature;
+    const lightingChanged=nextLighting!==lightingSignature||lastHdr!==hdr;
+    lastHdr=hdr;
     if(lightingChanged||nextMesh!==meshSignature&&showGround){
       setupLighting(settings,bounds,sourceLights,imported,project);
       lightingSignature=nextLighting;
@@ -242,7 +247,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         scene.add(surface);
       }
       if(showGround)scene.add(ground);
-      engine.setScene(scene,tracingCamera(camera));
+      if(sequence&&!showGround)engine.setFrame(scene,tracingCamera(camera),nextMaterial===materialSignature,!lightingChanged);
+      else engine.setScene(scene,tracingCamera(camera));
       syncStudioFloor(engine,showGround?ground:null);
       meshSignature=nextMesh;
     }else{
@@ -290,6 +296,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       options={enabled:true};
       await prepare();
       if(!engine)throw Error(status.text||'无法启动路径追踪');
+      sequence=true;
       engine.renderToCanvas=false;engine.dynamicLowRes=false;
       engine.tiles.set(1,1);engine.renderScale=1;
     },
