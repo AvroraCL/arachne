@@ -239,3 +239,96 @@ pub fn wake(k: Wake, matrix: [f64; 16]) -> Result<Value, &'static str> {
     Ok(json!({"x":x+matrix[12],"z":z+matrix[14],
         "length":length,"beam":beam,"heading":dx.atan2(dz).to_degrees().rem_euclid(360.)}))
 }
+
+// The timeline supplies newest-first world matrices. Emit a bounded strip in
+// world coordinates, never an accumulated simulation tied to playback speed.
+pub fn trail(
+    k: Wake,
+    matrices: Vec<[f64; 16]>,
+    age: f64,
+    stern: f64,
+) -> Result<Value, &'static str> {
+    if matrices.len() > 97
+        || matrices.len() < 2
+        || !(0.0..=18.0).contains(&age)
+        || k.anchor.is_none()
+        || !stern.is_finite()
+        || !(0.1..=10000.).contains(&k.beam)
+    {
+        return Err("尾流采样无效");
+    }
+    let (s, c) = k.heading.to_radians().sin_cos();
+    let x = k.x + s * stern;
+    let z = k.z + c * stern;
+    let step = age / (matrices.len() - 1) as f64;
+    let mut out = Vec::new();
+    let mut prev: Option<[f64; 2]> = None;
+    let mut distance = 0.;
+    for (i, m) in matrices.iter().enumerate() {
+        let px = m[0] * x + m[8] * z + m[12];
+        let pz = m[2] * x + m[10] * z + m[14];
+        let beam = k.beam * (m[0] * c - m[8] * s).hypot(m[2] * c - m[10] * s);
+        if beam < 1e-6 || !beam.is_finite() || !px.is_finite() || !pz.is_finite() {
+            break;
+        }
+        if let Some([a, b]) = prev {
+            let delta = (px - a).hypot(pz - b);
+            // Never connect a cut or teleport across open water.
+            if delta > beam * 0.4 + step * beam.max(15.) * 1.5 {
+                break;
+            }
+            distance += delta;
+        }
+        prev = Some([px, pz]);
+        if i % 4 == 0 || i + 1 == matrices.len() {
+            out.push([px, pz, beam, i as f64 * step]);
+        }
+    }
+    if distance < k.beam * 0.001 {
+        out.clear();
+    }
+    Ok(json!(out))
+}
+
+// Intersect 33 transverse stations with hull segments on the water plane.
+// Width is signed, so asymmetric hulls need no special casing in the shader.
+pub fn waterline(k: Wake, edges: Vec<[f64; 4]>) -> Result<Value, &'static str> {
+    if edges.is_empty() || edges.len() > 32768 {
+        return Ok(Value::Null);
+    }
+    let (s, c) = k.heading.to_radians().sin_cos();
+    let local = |x: f64, z: f64| [(x - k.x) * c - (z - k.z) * s, (x - k.x) * s + (z - k.z) * c];
+    let mut bow = f64::NEG_INFINITY;
+    let mut stern = f64::INFINITY;
+    let mut segments = Vec::new();
+    for [x, z, u, v] in edges {
+        let p = local(x, z);
+        let q = local(u, v);
+        bow = bow.max(p[1]).max(q[1]);
+        stern = stern.min(p[1]).min(q[1]);
+        segments.push((p, q));
+    }
+    let length = bow - stern;
+    if !(0.5..=1.5).contains(&(length / k.length)) {
+        return Ok(Value::Null);
+    }
+    let mut profile = Vec::new();
+    for i in 0..=32 {
+        let station = bow - length * (i as f64 / 32.).clamp(0.00001, 0.99999);
+        let mut left = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        for &(p, q) in &segments {
+            if (p[1] > station) == (q[1] > station) {
+                continue;
+            }
+            let x = p[0] + (q[0] - p[0]) * (station - p[1]) / (q[1] - p[1]);
+            left = left.min(x);
+            right = right.max(x);
+        }
+        if left > right || left.abs().max(right.abs()) > k.beam {
+            return Ok(Value::Null);
+        }
+        profile.push([left / k.beam, right / k.beam]);
+    }
+    Ok(json!({"bow":bow,"stern":stern,"profile":profile}))
+}

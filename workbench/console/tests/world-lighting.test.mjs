@@ -122,3 +122,26 @@ test('sky imports retain 2K detail while old lighting maps remain readable',asyn
   assert.throws(()=>panoramaWidth('A'.repeat(699048)));
   assert.equal(lighting(patch).world.sky,'hdr');
 });
+
+test('stern samples stay in world space across turns, seeks and cuts',async()=>{
+  const {Group,Box3,Vector3}=await import('three');
+  const {wakeHistory}=await import('../public/wake-history.mjs');
+  const root=new Group(),ship=new Group();
+  root.add(ship);ship.userData.modelingObject=0;
+  const bounds=new Box3(new Vector3(-2,-2,-5),new Vector3(2,2,5));
+  const wake={anchor:0,x:0,z:0,length:10,beam:4,heading:0};
+  const key=(frame,x,z,a)=>({frame,values:[x,-z,0,0,0,a,1,1,1],interpolation:'linear'});
+  const clip={start:1,end:301,fps:30,tracks:[{kind:'object',target:'*',keys:[
+    key(1,0,0,0),key(91,0,9,0),key(181,9,9,90),key(182,300,10,0),key(301,300,15,0)
+  ]}]};
+  const sample=f=>wakeHistory({wake},root,bounds,clip,f);
+  const first=sample(181);
+  assert.deepEqual(first.at(-1),[0,-5,4,6]);
+  assert.ok(Math.abs(first[0][0]-4)<1e-6&&Math.abs(first[0][1]-9)<1e-6);
+  assert.ok(first.some(([x,z])=>Math.abs(x)<1e-6&&z>3));
+  assert.deepEqual(sample(182),[]);
+  assert.ok(sample(301).every(([x])=>x===300));
+  assert.deepEqual(sample(181),first);
+  assert.equal(root.matrixAutoUpdate,true);
+  assert.equal(root.position.length(),0);
+});

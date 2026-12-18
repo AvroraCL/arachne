@@ -184,7 +184,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
 
   let sequenceLights=[];
   function syncScene(root,camera,bounds,settings,sourceLights,project=options.project){
-    world.sync(project?.lighting,root,project?.seconds);
+    world.sync(project?.lighting,root,project?.seconds,project?.trail);
     const meshes=[],imported=[];
     const excludedSet=new Set(options.restrictions?.excluded||[]);
     const holdoutSet=new Set(options.restrictions?.holdout||[]);
@@ -302,7 +302,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       engine.reset();
     },
     sequenceLights(camera,project,bounds,settings){
-      world.sync(project.lighting,null,project.seconds);
+      world.sync(project.lighting,null,project.seconds,project.trail);
       setupLighting(settings,bounds,[],sequenceLights,project);
       scene.updateMatrixWorld(true);
       engine.updateLights();
@@ -310,7 +310,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       this.sequenceCamera(camera,project);
     },
     sequenceCamera(camera,project){
-      world.pose(null,project.seconds);
+      world.pose(null,project.seconds,project.trail);
       options.project=project;
       lensKey=JSON.stringify([project.optics,project.focusTarget]);
       syncCamera(camera);
@@ -377,7 +377,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       else if(previous.interacting!==next.interacting||
          JSON.stringify(previous.sampling)!==JSON.stringify(next.sampling))accumulate();
     },
-    render(root,camera,bounds,settings,sourceLights,sceneChanged=true,animating=false,automaticClipping=true,lighting=null,seconds=0){
+    render(root,camera,bounds,settings,sourceLights,sceneChanged=true,animating=false,automaticClipping=true,lighting=null,seconds=0,trail=null){
       if(!options.enabled||!root||failed)return false;
       if(options.paused&&!options.suspended){
         publish('paused','路径追踪 已暂停',presented?.samples||0);
@@ -403,7 +403,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         engine.renderScale=viewportTraceScale(settings.resolution,size.x,size.y);
         engine.bounces=settings.bounces;
         if(sceneChanged||sceneRoot!==root){
-          const project=options.project?{...options.project,lighting:lighting||options.project.lighting,seconds}:null;
+          const project=options.project?{...options.project,lighting:lighting||options.project.lighting,seconds,trail}:null;
           if(!syncScene(root,camera,bounds,settings,sourceLights,project)){
             ai?.clear();
             sceneRoot=null;

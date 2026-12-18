@@ -6,6 +6,7 @@ import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
 import {automaticWeights} from './character-rig.mjs';
 import {bindingBounds,vertexBrush,attachBindings,bindMeshes} from './animation-skin.mjs';
+import {wakeHistory} from './wake-history.mjs';
 import {hullObjects} from './ocean.mjs';
 import {createToonPass} from './toon-pass.mjs';
 import {motionTools,aimPoint} from './animation-tools.mjs';
@@ -117,7 +118,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  }
  let toonPass,animationLook;
  function drawRealtime(){
-   environment?.followHull(previewModel||model);
+   environment?.followHull(previewModel||model,trail);
    if(!animationLook?.enabled||!toonPass||(!sequenceActive&&(unlit||inspectionChannel||maskPreview))){
      if(doc?.paint.renderLighting?.world&&!unlit&&!inspectionChannel&&!maskPreview)environment.drawWorld(camera);
      else renderer.render(scene,camera);
@@ -254,9 +255,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!tools3D&&(spec.tool||spec.trail||['bone','ik'].includes(spec.current.kind)))tools3D=motionTools({scene,canvas:renderer.domElement,getCamera:()=>camera,navigate:on=>{controls.enabled=on;},request});
     tools3D?.sync(spec,previewModel||model,modelBounds);
   }
-  let worldSeconds=0;
+  let worldSeconds=0,trail=null;
   function animationFrame(next,playing=false,clip,frame=clip?.start){
     worldSeconds=clip?(frame-clip.start)/clip.fps:0;
+    trail=wakeHistory(doc?.paint.renderLighting?.world?.ocean,previewModel||model,modelBounds,clip,frame);
     environment?.setWorldTime(worldSeconds);
     animationLook=clip?.toon;
     next=attachBindings(next,clip);
@@ -323,7 +325,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence();ready=true;}
       syncProjection(width,height);
-      const project={seconds:worldSeconds,lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
+      const project={seconds:worldSeconds,trail,lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
         appearance:doc.paint.renderAppearance,transparent:options.transparent,optics:doc.paint.renderOptics,focusTarget:controls.target.toArray()};
       // IK targets have already been resolved to bone matrices. Light-only
       // frames can update GPU uniforms without traversing or reskinning the model.
@@ -394,7 +396,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     });
     try{
       const traced=pathTracer.render(root,camera,modelBounds,displaySettings,scene.children.filter(object=>object.isDirectionalLight),scanScene,!!axisMotion,!manualClip,
-        pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):null,worldSeconds);
+        pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):null,worldSeconds,trail);
       if(!traced)renderScene();
       else if(pathTracer.state().phase==='paused')return;
       else drawTracedGrid();

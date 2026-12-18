@@ -1,5 +1,6 @@
 // Extension to the same three-gpu-pathtracer loop used by glass and the studio floor.
 // The sea is an analytic surface, so advancing time never rebuilds the model BVH.
+import {syncTrail} from './wake-history.mjs';
 import * as T from 'three';
 import {worldSun} from './world-texture.mjs';
 import {waterSurface,waterUniforms,syncWake,resolveWake} from './ocean.mjs';
@@ -130,12 +131,13 @@ export function createTraceWorld(engine){
       material.needsUpdate=true;
     }
   }
-  function pose(root,seconds=0){
+  function pose(root,seconds=0,trail){
     if(!sea)return;
+    syncTrail(sea,trail);
     sea.time.value=seconds*Math.sqrt(settings.wind/10);
     if(root)syncWake(sea,resolveWake(settings.wake,root));
   }
-  function sync(lighting,root,seconds){
+  function sync(lighting,root,seconds,trail){
     const world=lighting?.world;
     if(!world?.fog&&!world?.ocean&&!signature)return;
     if(u.seaBackdrop&&lighting)u.seaBackdrop.value.set(lighting.environmentColor);
@@ -162,7 +164,7 @@ export function createTraceWorld(engine){
       }else clear();
       signature=key;
     }
-    pose(root,seconds);
+    pose(root,seconds,trail);
   }
   return {sync,pose,dispose:clear};
 }

@@ -1,5 +1,6 @@
 // Three's Reflector owns the clipped mirror camera and its half-float target.
 // Only the surface displacement and optical response are specific to Arachne.
+import {findHull,syncTrail} from './wake-history.mjs';
 import * as T from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
@@ -36,6 +37,28 @@ uniform sampler2D ripples;
 uniform float time,amplitude,wind,foam;
 uniform vec2 along,heading;
 uniform vec4 wake;
+uniform int trailCount;
+uniform vec4 sternPath[25];
+// Each knot stores world XZ, beam and time since the ship passed. Use the
+// closest segment to avoid additive hot spots at bends or overlapping turns.
+float wakeTrail(vec2 p,float noise){
+  float nearest=1e20,age=0.,beam=1.;
+  for(int i=1;i<25;i++){
+    if(i>=trailCount)break;
+    vec4 a=sternPath[i-1],b=sternPath[i];
+    vec2 delta=b.xy-a.xy;
+    float t=clamp(dot(p-a.xy,delta)/max(1e-8,dot(delta,delta)),0.,1.);
+    vec4 k=mix(a,b,t);
+    vec2 offset=p-k.xy;
+    float d=dot(offset,offset);
+    if(d<nearest){nearest=d;age=k.w;beam=k.z;}
+  }
+  float width=beam*(.29+age*.026);
+  float r=sqrt(nearest)/width;
+  float core=exp(-r*r*1.55);
+  float side=exp(-pow(abs(r-1.05-noise*.36)*3.4,2.));
+  return (core*.79+side*.58)*exp(-age*.069)*(1.-smoothstep(13.,18.,age));
+}
 uniform vec3 sunDir,sunColor;
 void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,out vec3 n,out float fresnel,out vec3 sea){
   mat2 axis=mat2(along.y,-along.x,along.x,along.y);
@@ -67,7 +90,15 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,out vec3 n,out f
     float stern=smoothstep(.89,1.1,aft/wake.z)*exp(-across/(beam*.95));
     float fade=smoothstep(0.,.4*beam,aft)*(1.-smoothstep(.86,2.65,aft/wake.z));
     float froth=texture2D(ripples,vec2(across,aft-time*6.)/(beam*4.)).b;
-    float mask=clamp((wash*1.35+bow*.42+stern)*fade*(.7+2.1*(froth-.5)+a.z),0.,1.);
+    float mask=(wash*1.35+bow*.42+stern)*fade*(.7+2.1*(froth-.5)+a.z);
+    if(trailCount>0){
+      mask*=1.-smoothstep(.94,1.06,aft/wake.z);
+      if(trailCount>1){
+        float noise=a.z+b.z*.7+c.z*.4;
+        mask=max(mask,wakeTrail(surface.xz,noise)*max(.05,.91+noise*1.85));
+      }
+    }
+    mask=clamp(mask,0.,1.);
     white=max(white,mask*foam);
   }
   sea=mix(sea,vec3(.63,.81,.86)*(.54+.56*light*visibility),white);
@@ -98,7 +129,7 @@ export function waterUniforms(settings,sun){
   map.wrapS=map.wrapT=T.RepeatWrapping;map.generateMipmaps=true;
   map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true;
   const theta=T.MathUtils.degToRad(direction);
-  const u={time:0,amplitude:height,wind,foam,along:new T.Vector2(Math.sin(theta),Math.cos(theta)),
+  const u={trailCount:0,sternPath:Array.from({length:25},()=>new T.Vector4()),time:0,amplitude:height,wind,foam,along:new T.Vector2(Math.sin(theta),Math.cos(theta)),
     sunDir:sun.position.clone().sub(sun.target.position).normalize(),
     sunColor:sun.color.clone().multiplyScalar(sun.intensity),wake:new T.Vector4(0,0,0,0),
     heading:new T.Vector2(),ripples:map,waves:waves.map(w=>new T.Vector4(...w))};
@@ -117,10 +148,7 @@ export function hullObjects(root){
 // Pose transforms are temporary. Resolve the hull while drawPose still owns the scene.
 export function resolveWake(wake,root){
   if(wake?.anchor==null)return wake;
-  let hull;
-  root?.traverseVisible(node=>{
-    if((node.userData.original||node).userData.modelingObject===wake.anchor)hull=node;
-  });
+  const hull=findHull(root,wake.anchor);
   if(!hull)return null;
   hull.updateWorldMatrix(true,false);
   return processRenderLighting({operation:'wake',wake,matrix:hull.matrixWorld.elements});
@@ -144,7 +172,7 @@ export function createOcean(settings,sun){
   syncWake(u,settings.wake);
   mesh.rotation.x=-Math.PI/2;mesh.position.y=settings.level;mesh.frustumCulled=false;
   mesh.name='Ocean';mesh.raycast=()=>{};
-  return {mesh,follow(root){syncWake(u,resolveWake(settings.wake,root));},
+  return {mesh,follow(root,trail){syncWake(u,resolveWake(settings.wake,root));syncTrail(u,trail);},
     setTime(seconds){u.time.value=seconds*Math.sqrt(settings.wind/10);},
     dispose(){mesh.removeFromParent();u.ripples.value.dispose();mesh.geometry.dispose();mesh.dispose();}};
 }

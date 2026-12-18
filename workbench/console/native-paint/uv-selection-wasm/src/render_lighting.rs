@@ -327,6 +327,8 @@ fn studio_ground(bounds: [Point; 2], height: f64) -> Value {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Request {
+    Trail { wake: crate::world::Wake, matrices: Vec<[f64;16]>, age: f64, stern: f64 },
+    Waterline { wake: crate::world::Wake, edges: Vec<[f64;4]> },
     Wake { wake: crate::world::Wake, matrix: [f64;16] },
     Waves { wind: f64, direction: f64 },
     World { azimuth: f64, elevation: f64, haze: f64, sky: bool },
@@ -360,6 +362,8 @@ enum Request {
 pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
     Ok(
         match serde_json::from_slice(bytes).map_err(|_| "渲染布光设置无效")? {
+            Request::Trail { wake, matrices, age, stern } => crate::world::trail(wake,matrices,age,stern)?,
+            Request::Waterline { wake, edges } => crate::world::waterline(wake,edges)?,
             Request::Wake { wake, matrix } => crate::world::wake(wake,matrix)?,
             Request::Waves { wind, direction } => crate::world::waves(wind, direction)?,
             Request::World { azimuth, elevation, haze, sky } => crate::world::plan(azimuth, elevation, haze, sky)?,

@@ -58,7 +58,7 @@ export function createViewportWorld(scene,renderer){
     if(!world?.fog){renderer.render(scene,camera);return;}
     post.draw(renderer,scene,camera,{world,bloom:0,aperture:0,fringe:0,focus:1},renderer.getDrawingBufferSize(new T.Vector2()));
   }
-  return {sync,dispose,draw,follow(root){ocean?.follow(root);},
+  return {sync,dispose,draw,follow(root,trail){ocean?.follow(root,trail);},
     hideOcean(){
       const mesh=ocean?.mesh,visible=mesh?.visible;
       if(mesh)mesh.visible=false;
