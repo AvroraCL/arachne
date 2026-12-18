@@ -2,6 +2,7 @@
 mod plugin;
 mod animation_cli;
 mod scene_edit;
+mod scene_state;
 mod film;
 
 #[derive(clap::Subcommand)]
@@ -225,6 +226,16 @@ enum Project {
     Checkpoint {
         #[arg(long)]
         if_revision: u64,
+    },
+    /// 保存工作台当前工程各部分的指纹，不写入工程
+    Snapshot {
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// 对比工程指纹，仅返回变化的部分和轨道
+    Diff {
+        #[arg(long)]
+        from: PathBuf,
     },
     /// 查看可撤销／重做的工程历史记录
     History,
@@ -529,6 +540,10 @@ fn run(cli: Cli) -> Result<Value, Error> {
             return registered_scene::checkpoint(project, configured, if_revision)
                 .map_err(scene_error)
         }
+        Command::Project(Project::Snapshot { output }) =>
+            return scene_state::snapshot(project, configured, output).map_err(scene_error),
+        Command::Project(Project::Diff { from }) =>
+            return scene_state::diff(project, configured, from).map_err(scene_error),
         Command::Project(Project::History) => {
             return registered_scene::history(project, configured).map_err(scene_error)
         }

@@ -1,4 +1,4 @@
-import {sceneSummary} from './scene-summary.mjs';
+import {sceneSummary,sceneState} from './scene-summary.mjs';
 import {syncCapacity,atomic} from './store.mjs';
 import {heapMiB} from './public/uv-selection-geometry.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
@@ -679,12 +679,15 @@ const server=http.createServer(async(req,res)=>{
       notifyCli(req,id,operation,paintInput,result);
       send(res,200,result);return;
     }
-    const livePreview=paintWrite&&(operation==='texture-export'||operation==='image-live'||operation==='live'||operation==='draw-preview'||operation==='uv-panels');
+    const livePreview=paintWrite&&(operation==='scene-state'||operation==='texture-export'||operation==='image-live'||operation==='live'||operation==='draw-preview'||operation==='uv-panels');
     const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs'||(action==='paint'&&operation==='scene-summary'));
     const view=livePreview||passiveView?readPreviewProject(id):null;
     const version=livePreview?view.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=view?.document??read(id);
     if(action==='paint'&&doc.workflowType===PAINT){
+      if(paintWrite&&operation==='scene-state'&&parts.length===5){
+        send(res,200,sceneState(doc,paintInput));return;
+      }
       if(req.method==='GET'&&operation==='scene-summary'&&parts.length===5){
         send(res,200,sceneSummary(doc,url.searchParams));return;
       }

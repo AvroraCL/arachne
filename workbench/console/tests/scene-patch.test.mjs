@@ -66,3 +66,22 @@ test('first world patch initializes editor defaults without embedding HDR in ins
   assert.equal(summary.lighting.hdrWidth,512);
   assert.equal(summary.lighting.world.hdr,undefined);
 });
+
+import {sceneState} from '../scene-summary.mjs';
+test('fingerprints isolate selected keys and cover the rest of the project',()=>{
+  const doc={id:'p',revision:0,paint:{layers:['ink']}};
+  patch(doc.paint,{keys:[key(1),key(5)]});
+  const select=[{kind:'camera',target:'view',frame:5}];
+  const before=sceneState(doc,{select}),all=sceneState(doc);
+  assert.throws(()=>sceneState(doc,{select:select.concat(select)}),/重复/);
+  assert.equal(before.keys[0].key.values[9],40);
+  const track=doc.paint.animation.tracks[0];
+  track.keys[1].values[9]=44;
+  doc.revision++;doc.updated=123;
+  assert.deepEqual(sceneState(doc,{select}).sections,before.sections);
+  assert.notDeepEqual(sceneState(doc).sections,all.sections);
+  track.keys[0].values[2]=3.5;
+  assert.notDeepEqual(sceneState(doc,{select}).sections,before.sections);
+  doc.paint.layers.push('mark');
+  assert.notEqual(sceneState(doc).sections['/paint/layers'],all.sections['/paint/layers']);
+});
