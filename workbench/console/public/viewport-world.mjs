@@ -33,7 +33,7 @@ export function createViewportWorld(scene,renderer){
     if(world.background)scene.background=sky;
     else if(scene.background)scene.background=new T.Color(lighting.environmentColor);
     const rig=JSON.stringify([center,radius,world.azimuth,world.elevation,world.rotation,
-      world.haze,world.sky,world.strength,world.ocean]);
+      world.haze,world.sky,world.strength,world.ocean,lighting.environmentStrength]);
     if(rigKey===rig){renderer.shadowMap.enabled=sun.castShadow;return;}
     clearSun();
     sun=worldSun(world,new T.Vector3(...center),radius);
@@ -48,7 +48,7 @@ export function createViewportWorld(scene,renderer){
     scene.add(sun,sun.target);
     ocean?.dispose();ocean=null;
     if(world.ocean){
-      ocean=createOcean(world.ocean,sun);
+      ocean=createOcean(world.ocean,sun,lighting.environmentStrength);
       ocean.setTime(seconds);
       scene.add(ocean.mesh);
     }

@@ -37,5 +37,19 @@ export function wakeHistory(ocean,root,bounds,clip,frame){
 export function syncTrail(u,trail){
   const count=trail?.length??-1;
   u.trailCount.value=count;
-  for(let i=0;i<count;i++)u.sternPath.value[i].fromArray(trail[i]);
+  // A manual wake is an art-directed effect. Bound wakes follow actual motion.
+  u.wakePower.value=count<0?1:0;
+  if(count<2)return;
+  const [x,z,beam,t]=trail[0],[x1,z1,,t1]=trail[1];
+  const speed=Math.hypot(x-x1,z-z1)/Math.max(.0001,t1-t);
+  u.wakePower.value=Math.min(1,speed/(.42*beam));
+  const box=u.trailBounds.value;
+  box.set(Infinity,Infinity,-Infinity,-Infinity);
+  for(let i=0;i<count;i++){
+    const [a,b,width,age]=trail[i];
+    u.sternPath.value[i].fromArray(trail[i]);
+    const r=width*(2+.16*age);
+    box.x=Math.min(box.x,a-r);box.y=Math.min(box.y,b-r);
+    box.z=Math.max(box.z,a+r);box.w=Math.max(box.w,b+r);
+  }
 }

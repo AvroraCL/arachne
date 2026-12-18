@@ -1,4 +1,6 @@
 //! Shared world validation and deterministic daylight for the viewport and offline renderer.
+mod ocean;
+pub(crate) use ocean::waves;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -35,6 +37,14 @@ struct Ocean {
     wind: f64,
     direction: f64,
     foam: f64,
+    #[serde(default)]
+    water_color: Option<String>,
+    #[serde(default)]
+    swell: Option<f64>,
+    #[serde(default)]
+    detail: Option<f64>,
+    #[serde(default)]
+    wake_foam: Option<f64>,
     #[serde(default)]
     wake: Option<Wake>,
 }
@@ -89,11 +99,19 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
                 return Err("请核对航迹位置、方向和船宽，船宽不可超过船长");
             }
         }
+        if o.water_color.is_some_and(|v| {
+            v.len() != 7 || !v.starts_with('#') || !v[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err("海水颜色需要 #RRGGBB");
+        }
         if o.level.abs() > 1e6
             || !(0.0..=20.0).contains(&o.height)
             || !(0.0..=50.0).contains(&o.wind)
             || !(0.0..=360.0).contains(&o.direction)
             || !(0.0..=1.0).contains(&o.foam)
+            || !(0.0..=1.0).contains(&o.wake_foam.unwrap_or(o.foam))
+            || !ocean::SWELL.contains(&o.swell.unwrap_or(1.0))
+            || !(0.0..=2.0).contains(&o.detail.unwrap_or(1.0))
         {
             return Err("海面参数超出范围");
         }
@@ -159,60 +177,6 @@ pub fn plan(azimuth: f64, elevation: f64, haze: f64, sky: bool) -> Result<Value,
         result["pixels"] = json!(STANDARD.encode(data));
     }
     Ok(result)
-}
-
-// Deep-water dispersion. Pack angular frequencies and horizontal wave vectors
-// once per wind change. The GPU evaluates the phases at exact timeline times.
-pub fn waves(wind: f64, direction: f64) -> Result<Value, &'static str> {
-    if !(0.0..=50.0).contains(&wind) || !(0.0..=360.0).contains(&direction) {
-        return Err("无效风参数");
-    }
-    let mut waves = Vec::new();
-    for (i, (length, spread)) in [
-        (1., 0.),
-        (0.68, 31.),
-        (0.41, -27.),
-        (0.28, 65.),
-        (0.19, -14.),
-        (0.13, -58.),
-        (0.08, 23.),
-        (0.052, -38.),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let k = TAU / (length * (12.0 + wind * 2.6));
-        let (x, z) = (direction + spread).to_radians().sin_cos();
-        waves.push([
-            k * x,
-            k * z,
-            (9.81 * k).sqrt(),
-            length * (1.0 + 0.1 * (i as f64).sin()) * 0.48,
-        ]);
-    }
-    // Tileable paired slope components, plus a decorrelated foam mask.
-    let mut data = Vec::with_capacity(256 * 256 * 4);
-    let mut field = vec![[0.0; 3]; 256 * 256];
-    for j in 0..36 {
-        let a = (j as f64 * 2.399963).sin() * 1.28;
-        let f = 4. + (j * 17 % 49) as f64;
-        let dx = (a.sin() * f).round();
-        let dz = (a.cos() * f).round();
-        let weight = (6. / f).sqrt();
-        for (i, s) in field.iter_mut().enumerate() {
-            let phase =
-                TAU * (dx * (i % 256) as f64 + dz * (i / 256) as f64) / 256. + j as f64 * 1.731;
-            let (v, d) = phase.sin_cos();
-            s[0] += d * dx / f * weight;
-            s[1] += d * dz / f * weight;
-            s[2] += v * weight;
-        }
-    }
-    for s in field {
-        data.extend(s.map(|n| (128. + n * 22.).round() as u8));
-        data.push(255);
-    }
-    Ok(json!({"waves":waves,"ripples":STANDARD.encode(data)}))
 }
 
 // Column-major object-to-world transform after the animation pose is applied.

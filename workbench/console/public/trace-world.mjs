@@ -1,3 +1,4 @@
+import {swellShader} from './hull-waterline.mjs';
 // Extension to the same three-gpu-pathtracer loop used by glass and the studio floor.
 // The sea is an analytic surface, so advancing time never rebuilds the model BVH.
 import {syncTrail} from './wake-history.mjs';
@@ -12,26 +13,14 @@ uniform bool showSky;
 uniform vec3 fogSun;
 ${heightFog}
 #ifdef ARACHNE_WATER
+${swellShader}
 ${waterSurface}
-uniform vec4 waves[8];
-vec3 swell(vec2 p,float t){
-  vec3 result=vec3(0.);
-  float fade=1.-smoothstep(180.,1600.,t);
-  vec2 domain=waveDomain(p,time);
-  for(int k=0;k<8;k++){
-    vec4 w=waves[k];
-    float angle=dot(domain,w.xy)-w.z*time+float(k)*3.34;
-    result+=vec3(w.xy*cos(angle),sin(angle))*(amplitude*w.w*fade);
-  }
-  result.z+=bowLift(p)*min(1.,wind*.2);
-  return result;
-}
 // Refine the intersection inside the vertical bounds of the wave field.
 // Keep a bracket so a grazing ray cannot jump past the horizon.
 float seaHit(Ray r,float limit,out vec3 gradient){
-  if(r.direction.y>=-1e-6||r.origin.y<seaLevel-amplitude*1.5)return -1.;
+  if(r.direction.y>=-1e-6||r.origin.y<seaLevel-amplitude*1.5-min(.022*wake.w,.46))return -1.;
   float plane=(seaLevel-r.origin.y)/r.direction.y;
-  float range=(amplitude*1.5+min(.055*wake.w,.92))/-r.direction.y;
+  float range=(amplitude*1.5+min(.066*wake.w,1.38))/-r.direction.y;
   float lo=max(.0001,plane-range),hi=min(limit,plane+range);
   if(hi<lo)return -1.;
   // Test the model hit itself. A submerged hull is a valid lower bracket,
@@ -42,13 +31,15 @@ float seaHit(Ray r,float limit,out vec3 gradient){
     vec3 endPoint=r.origin+r.direction*limit;
     below=endPoint.y<seaLevel+swell(endPoint.xz,limit).z;
   }
+  // A fraction of a pixel at range, but keep the close-up contact precise.
+  float epsilon=bounded?.0005:clamp(plane*.000035,.0005,.025);
   float t=clamp(plane,lo,hi);
   if(bounded&&!below)t=lo;
   for(int j=0;j<9;j++){
     vec3 p=r.origin+r.direction*t;
     gradient=swell(p.xz,t);
     float f=p.y-seaLevel-gradient.z;
-    if(abs(f)<.0005)return t<limit?t:-1.;
+    if(abs(f)<epsilon)return t<limit?t:-1.;
     if(f>0.)lo=t;else{hi=t;below=true;}
     if(hi-lo<.0001)break;
     float d=r.direction.y-dot(gradient.xy,r.direction.xz);
@@ -83,7 +74,7 @@ const segment=`
   if(water){
     vec3 hit=ray.origin+tSea*ray.direction;
     SurfaceHit shadow;
-    bool occluded=traceScene(Ray(hit+vec3(0.,.002,0.),sunDir),state.fogMaterial,shadow)!=NO_HIT;
+    bool occluded=dot(sunColor,sunColor)>0.&&traceScene(Ray(hit+vec3(0.,.002,0.),sunDir),state.fogMaterial,shadow)!=NO_HIT;
     vec3 normal,sea;
     float reflection;
     waterLight(hit,waterSlope,-ray.direction,occluded?0.:1.,normal,reflection,sea);
@@ -157,7 +148,7 @@ export function createTraceWorld(engine){
     if(!world?.fog&&!world?.ocean&&!signature)return;
     if(u.seaBackdrop&&lighting)u.seaBackdrop.value.set(lighting.environmentColor);
     const key=world&&JSON.stringify([world.ocean,world.fog,world.background,world.azimuth,
-      world.elevation,world.haze,world.rotation,world.sky,world.strength]);
+      world.elevation,world.haze,world.rotation,world.sky,world.strength,lighting.environmentStrength]);
     if(signature!==key){
       if(!u.fogSun)install(material);
       settings=world?.ocean;
@@ -170,7 +161,7 @@ export function createTraceWorld(engine){
       if(sun)u.fogSun.value.copy(sun.position).normalize();
       if(settings){
         sea?.ripples.value.dispose();
-        sea=waterUniforms(settings,sun);
+        sea=waterUniforms(settings,sun,lighting.environmentStrength);
         Object.assign(u,sea);
         if(!material.defines.ARACHNE_WATER){
           material.defines.ARACHNE_WATER=1;

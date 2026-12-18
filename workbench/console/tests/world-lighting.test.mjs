@@ -202,3 +202,43 @@ test('an unlinked shader stops export before a broken frame can be cached',async
   renderer.info.programs.push({name:'Ocean',diagnostics:{runnable:false,vertexShader:{log:'missing uniform'}}});
   assert.throws(()=>checkRenderedFrame(renderer),/Ocean missing uniform/);
 });
+
+test('old oceans inherit foam, current oceans detach wake and conserve the spectrum',async()=>{
+  const {oceanDefault}=await import('../public/world-texture.mjs');
+  const {waterUniforms}=await import('../public/ocean.mjs');
+  for(const patch of [{swell:.1},{swell:5},{waterColor:'blue'},{waterColor:'#aaabbbcc'},{detail:-.5},{detail:2.1},{wakeFoam:1.1}]){
+    assert.throws(()=>lighting({ocean:{...oceanDefault,...patch}}));
+  }
+  const l=lighting({ocean:{...oceanDefault,swell:2,detail:0,waterColor:'#003355',wakeFoam:0}});
+  const [sun]=projectLightRig(l,new Vector3(),1);
+  const u=waterUniforms(oceanDefault,sun),v=waterUniforms(l.world.ocean,sun,.33);
+  assert.equal(u.wakeFoam.value,oceanDefault.foam);
+  assert.equal(v.waterColor.value.getHexString(),'003355');
+  assert.equal(v.wakeFoam.value,0);
+  assert.equal(v.detail.value,0);
+  assert.equal(v.skyStrength.value,.33);
+  assert.equal(u.waves.value[0].x*.5,v.waves.value[0].x);
+  assert.equal(u.ripples.value.image.data,v.ripples.value.image.data);
+  assert.notEqual(u.ripples.value,v.ripples.value);
+  u.ripples.value.dispose();v.ripples.value.dispose();
+});
+
+test('wake dynamics respect the current speed, old foam and a stationary cut',async()=>{
+  const {syncTrail}=await import('../public/wake-history.mjs');
+  const {waterUniforms}=await import('../public/ocean.mjs');
+  const {oceanDefault}=await import('../public/world-texture.mjs');
+  const [sun]=projectLightRig(lighting({}),new Vector3(),1);
+  const u=waterUniforms(oceanDefault,sun);
+  syncTrail(u,[[4,10,5,0],[4,10,5,1],[7,-20,5,3]]);
+  assert.equal(u.wakePower.value,0);
+  assert.equal(u.trailCount.value,3);
+  assert.ok(u.trailBounds.value.y< -20);
+  syncTrail(u,[[4,10,5,0],[4,5,5,1]]);
+  assert.equal(u.wakePower.value,1);
+  syncTrail(u,[]);
+  assert.equal(u.wakePower.value,0);
+  syncTrail(u,null);
+  assert.equal(u.trailCount.value,-1);
+  assert.equal(u.wakePower.value,1);
+  u.ripples.value.dispose();
+});

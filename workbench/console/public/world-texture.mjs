@@ -3,6 +3,7 @@
 import * as T from 'three';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
+export const oceanOptics={swell:1,detail:1,waterColor:'#124459'};
 export const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
 export const worldDefaults={sky:'daylight',background:true,azimuth:225,elevation:20,
   backgroundEv:0,rotation:0,strength:3,haze:.25,fog:.12,mixed:false};

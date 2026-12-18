@@ -40,32 +40,76 @@ uniform vec2 heading;
 uniform vec4 wake;
 uniform vec2 hullSpans[33];
 uniform bool fitted;
-// Long cross-swells modulate phase to break up regular interference bands.
-vec2 waveDomain(vec2 p,float t){
-  vec2 a=p*mat2(.021,.015,-.012,.027)+vec2(.063,-.042)*t;
-  vec2 b=p*mat2(-.044,.025,.031,.059)+vec2(.12,.096)*t;
-  return p+sin(a)*10.+sin(b)*2.7;
-}
-vec2 hullDistance(vec2 p){
+uniform float wakePower;
+// Signed distance from the waterline, station, and the actual slope of that
+// side of the hull. These derivatives also tilt the displaced bow wave.
+vec4 hullDistance(vec2 p){
+  vec2 lateral=vec2(heading.y,-heading.x);
   vec2 offset=p-wake.xy;
-  float side=dot(offset,vec2(heading.y,-heading.x));
+  float side=dot(offset,lateral);
   float aft=.5*wake.z-dot(offset,heading);
   float edge;
+  vec2 grad;
   if(fitted){
     float station=clamp(32.*aft/wake.z,0.,32.);
     int i=min(int(station),31);
-    vec2 limits=mix(hullSpans[i],hullSpans[i+1],station-float(i))*wake.w;
-    edge=max(side-limits.y,limits.x-side);
+    vec2 lo=hullSpans[i],hi=hullSpans[i+1];
+    vec2 limits=mix(lo,hi,station-float(i))*wake.w;
+    vec2 slope=(hi-lo)*(32.*wake.w/wake.z);
+    bool right=side-limits.y>limits.x-side;
+    edge=right?side-limits.y:limits.x-side;
+    grad=right?lateral+heading*slope.y:-lateral-heading*slope.x;
   }else{
     edge=abs(side)-min(.5*wake.w,max(0.,aft)*.27);
+    grad=sign(side)*lateral+heading*(aft>0.&&aft*.27<.5*wake.w?.27:0.);
   }
-  return vec2(max(edge,max(-aft,aft-wake.z)),aft);
+  if(-aft>edge){edge=-aft;grad=heading;}
+  if(aft-wake.z>edge){edge=aft-wake.z;grad=-heading;}
+  return vec4(edge,aft,grad);
 }
-float bowLift(vec2 p){
-  if(wake.z<=0.)return 0.;
-  vec2 hull=hullDistance(p);
+
+vec3 bowWave(vec2 p){
+  if(wake.z<=0.||wakePower<=0.)return vec3(0.);
+  vec2 local=p-wake.xy;
+  float aft=.5*wake.z-dot(local,heading);
   float b=wake.w;
-  float across=(hull.x-.045*b)/(.105*b);
-  float strength=(1.-smoothstep(0.,wake.z*.27,hull.y))*smoothstep(-.18*b,0.,hull.y);
-  return min(.055*b,.92)*exp(-across*across)*strength;
+  if(aft<-.26*b||aft>.33*wake.z||abs(dot(local,vec2(heading.y,-heading.x)))>1.25*b)return vec3(0.);
+  vec4 hull=hullDistance(p);
+  float inv=1./(.098*b);
+  float d=(hull.x-.061*b)*inv;
+  float q=clamp((aft+.26*b)/(.25*b),0.,1.);
+  float f=clamp(aft/(.33*wake.z),0.,1.);
+  float front=q*q*(3.-2.*q),fall=1.-f*f*(3.-2.*f);
+  float longitudinal=6.*(q*(1.-q)*fall/(.25*b)-front*f*(1.-f)/(.33*wake.z));
+  float crest=exp(-d*d);
+  float trough=exp(-.62*(d-1.85)*(d-1.85));
+  float lift=crest-.31*trough;
+  float across=(-2.*d*crest+.3844*(d-1.85)*trough)*inv;
+  return min(.066*b,1.38)*wakePower*
+    vec3(across*hull.zw*front*fall-longitudinal*lift*heading,lift*front*fall);
+}`;
+
+// The mesh and ray solver share displacement AND derivatives. The domain warp
+// Jacobian matters on short waves, especially near the horizon at grazing angles.
+export const swellShader=`
+uniform vec4 waves[8];
+uniform float time, amplitude;
+${contactShader}
+vec3 swell(vec2 p,float distanceToEye){
+  vec3 result=vec3(0.);
+  float fade=1.-smoothstep(225.,1900.,distanceToEye);
+  if(fade>0.&&amplitude>0.){
+    mat2 k=mat2(.012,.009,-.007,.016),h=mat2(-.038,.018,.026,.049);
+    vec2 a=p*k+vec2(.051,-.043)*time,b=p*h+vec2(.083,.067)*time;
+    vec2 domain=p+sin(a)*22.+sin(b)*3.4;
+    for(int i=0;i<8;i++){
+      vec4 w=waves[i];
+      float phase=dot(domain,w.xy)-time*w.z+float(i)*3.34;
+      float v=sin(phase);
+      result+=vec3(w.xy*cos(phase)*(1.+.28*v),v+.14*(v*v-.5))*w.w;
+    }
+    result.xy+=k*(cos(a)*22.*result.xy)+h*(cos(b)*3.4*result.xy);
+    result*=fade*amplitude;
+  }
+  return result+bowWave(p);
 }`;

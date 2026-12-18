@@ -1,4 +1,4 @@
-import {worldDefaults,oceanDefault,importPanorama,panoramaWidth} from './world-texture.mjs';
+import {worldDefaults,oceanDefault,oceanOptics,importPanorama,panoramaWidth} from './world-texture.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 
 export function worldEditor({el,row,number,check,hullObjects,parent,edit,project,error}){
@@ -40,15 +40,22 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
   const enable=check(body,'ocean','海洋',({ocean})=>update({ocean:ocean?oceanDefault:null}));
   const sea=el('div');body.append(sea);
   const waves=patch=>update({ocean:{...world.ocean,...patch}});
+  const color=el('input');color.type='color';color.setAttribute('aria-label','海水颜色');
+  row(sea,'海水颜色',color);
+  color.onchange=()=>waves({waterColor:color.value});
   const fields={
+    waterColor:color,
     level:number(sea,'level','海平面',-1e6,1e6,.01,.01,waves),
     height:number(sea,'height','浪高',0,20,.01,.01,waves),
+    swell:number(sea,'swell','波长倍率',.25,4,.01,.01,waves),
+    detail:number(sea,'detail','细波强度',0,2,.01,.01,waves),
     wind:number(sea,'wind','风速',0,50,.1,.1,waves),
     direction:number(sea,'direction','风向 °',0,360,.5,.1,waves),
     foam:number(sea,'foam','浪花',0,1,.01,.01,waves)
   };
   const wakeToggle=check(sea,'wake','船舶航迹',({wake})=>waves({wake:wake?{x:0,z:0,length:100,beam:15,heading:0}:null}));
   const trail=el('div');sea.append(trail);
+  fields.wakeFoam=number(trail,'wakeFoam','航迹泡沫',0,1,.01,.01,waves);
   const hull=el('select');
   hull.setAttribute('aria-label','跟随船体');
   row(trail,'跟随船体',hull);
@@ -65,7 +72,7 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
     enable.disabled=busy;enable.checked=!!world.ocean;sea.hidden=!world.ocean;
     if(world.ocean)for(const [k,input] of Object.entries(fields)){
       input.disabled=busy;
-      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=world.ocean[k];
+      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=world.ocean[k]??oceanOptics[k]??world.ocean.foam;
     }
     const wake=world.ocean?.wake;
     wakeToggle.disabled=busy;wakeToggle.checked=!!wake;trail.hidden=!wake;
