@@ -77,7 +77,12 @@ const segment=`
     bool occluded=dot(sunColor,sunColor)>0.&&traceScene(Ray(hit+vec3(0.,.002,0.),sunDir),state.fogMaterial,shadow)!=NO_HIT;
     vec3 normal,sea;
     float reflection;
-    waterLight(hit,waterSlope,-ray.direction,occluded?0.:1.,normal,reflection,sea);
+    float spread=abs(invProjectionMatrix[1][1])*2./resolution.y;
+    #if CAMERA_TYPE != 1
+    spread*=tSea;
+    #endif
+    float pixel=spread*inversesqrt(max(.01,-ray.direction.y));
+    waterLight(hit,waterSlope,-ray.direction,occluded?0.:1.,pixel,normal,reflection,sea);
     #ifdef ARACHNE_GUIDES
     firstFeature(waterAlbedo,normal);
     #endif

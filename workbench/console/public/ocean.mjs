@@ -48,7 +48,9 @@ void main(){
   // Mesh spacing expands at altitude. Evaluate the analytic normal per pixel
   // so that a wide shot does not stretch small waves into radial triangles.
   vec3 slope=swell(surface.xz,length(cameraPosition-surface));
-  waterLight(surface,slope,normalize(cameraPosition-surface),getShadowMask(),n,fresnel,sea);
+  vec2 dx=dFdx(surface.xz),dy=dFdy(surface.xz);
+  float pixel=sqrt(abs(dx.x*dy.y-dx.y*dy.x));
+  waterLight(surface,slope,normalize(cameraPosition-surface),getShadowMask(),pixel,n,fresnel,sea);
   vec2 uv=mirror.xy/max(.00001,mirror.w);
   vec2 warp=(viewMatrix*vec4(n-vec3(0.,1.,0.),0.)).xy;
   sea+=fresnel*texture2D(tDiffuse,clamp(uv+warp*.075,.002,.998)).rgb;
