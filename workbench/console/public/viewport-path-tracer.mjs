@@ -1,3 +1,4 @@
+import {traceTileCache} from './trace-tiles.mjs';
 import * as THREE from 'three';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,studioTraceCamera,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
@@ -43,7 +44,9 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     onStatus(status);
   }
 
+  const tiled=traceTileCache();
   function release(){
+    tiled.prune(true);
     offlineFilter?.dispose();offlineFilter=null;
     ai?.dispose();ai=null;
     adaptiveSampler?.dispose();
@@ -187,16 +190,19 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         if(object.layers.mask===0)return;
         const ownerName=meshOwnerName(object,root);
         if(excludedSet.size&&excludedSet.has(ownerName))return;
-        meshes.push({mesh:object,holdout:holdoutSet.has(ownerName)});
+        const resolve=m=>tiled.resolve(m,object.geometry);
+        const material=Array.isArray(object.material)?object.material.map(resolve):resolve(object.material);
+        meshes.push({mesh:object,material,holdout:holdoutSet.has(ownerName)});
       }else if(project&&(object.isDirectionalLight||object.isSpotLight||object.isPointLight||object.isRectAreaLight))imported.push(object);
     });
+    tiled.prune();
     if(!meshes.length&&!showGround)return false;
     if(project)sequenceLights=imported;
-    const nextMesh=JSON.stringify([showGround?[project?project.lighting.ground:[settings.groundColor,settings.groundHeight,settings.groundRoughness],bounds.min,bounds.max]:null,meshes.map(({mesh,holdout})=>[
+    const nextMesh=JSON.stringify([showGround?[project?project.lighting.ground:[settings.groundColor,settings.groundHeight,settings.groundRoughness],bounds.min,bounds.max]:null,meshes.map(({mesh,material,holdout})=>[
       mesh.id,mesh.geometry.id,mesh.geometry.attributes.position.version,mesh.matrixWorld.elements,
-      holdout?'holdout':[mesh.material].flat().map(material=>material.id)
+      holdout?'holdout':[material].flat().map(material=>material.id)
     ])]);
-    const materials=[...new Set(meshes.flatMap(({mesh,holdout})=>holdout?[]:mesh.material))];
+    const materials=[...new Set(meshes.flatMap(({material,holdout})=>holdout?[]:material))];
     const nextMaterial=JSON.stringify(materials.map(material=>[
       material.id,material.version,material.roughness,material.metalness,Object.values(material).filter(value=>value?.isTexture)
         .map(texture=>[texture.id,texture.version])
@@ -212,8 +218,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     const rebuild=nextMesh!==meshSignature;
     if(rebuild){
       for(const child of [...scene.children])if(child.isMesh)child.removeFromParent();
-      for(const {mesh,holdout} of meshes){
-        let mat=mesh.material;
+      for(const {mesh,material,holdout} of meshes){
+        let mat=material;
         if(holdout){
           if(!holdoutMaterial){
             holdoutMaterial=new THREE.MeshStandardMaterial({color:0x000000,roughness:1,metalness:0});

@@ -1,3 +1,4 @@
+import {tracePages} from './trace-tiles.mjs';
 import * as THREE from 'three';
 import {textureLayout,tileMap,udimAt,readTile} from './texture-layout.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
@@ -106,6 +107,7 @@ export function materialPager(host,request,hitAt){
       page.repeatS=material.map?.wrapS===THREE.RepeatWrapping;
       page.repeatT=material.map?.wrapT===THREE.RepeatWrapping;
     }
+    tracePages(material,inspection?null:page);
     let hook=hooks.get(material);
     if(!hook&&!page)return;
     if(!hook||hook.compile!==material.onBeforeCompile){

@@ -1,5 +1,7 @@
 //! Export edits to a registered GLB, with optional baked textures for delivery.
 
+#[path = "udim_delivery.rs"]
+mod udim_delivery;
 use crate::bicubic_resize::{bilinear_gray, bilinear_rgb_pixels};
 use crate::color_pixels::{unit_byte, SRGB_BYTES, SRGB_QUANTIZATION};
 use crate::document_png::{encode_filtered_scanlines, luma_byte, open_png, read_png_rgba};
@@ -54,6 +56,8 @@ struct SceneExport {
     #[serde(default)]
     marks: HashMap<String, PathBuf>,
     asset_files: Option<AssetFiles>,
+    #[serde(default)]
+    texture_layout: HashMap<String, udim_delivery::Layout>,
     #[serde(default, rename = "verifyNativeUV")]
     verify_native_uv: bool,
 }
@@ -831,10 +835,10 @@ fn export_scene<T>(
             &mut textures,
         )?;
     }
-    drop(data);
+    let atlas_source = config.texture_layout.values().any(|l| l.active()).then_some(data);
 
     let mut materials: Vec<Object> = field(&scene, "materials")?.unwrap_or_default();
-    if let Some(assets) = config.asset_files {
+    if let Some(assets) = &config.asset_files {
         for settings in config.source_materials.values() {
             if let Some(mark) = &settings.mark {
                 config
@@ -871,6 +875,15 @@ fn export_scene<T>(
         }
     }
 
+    let tiled = atlas_source.is_some();
+    if let Some(data) = atlas_source {
+        // The source UV digest was checked above. Only the output copy is remapped.
+        let model = RegisteredGlb::parse(&data)?;
+        udim_delivery::apply(
+            &config.texture_layout, config.asset_files.as_ref(), &model,
+            &mut scene, &mut meshes, &mut materials, &mut textures,
+        )?;
+    }
     let mut asset: Object = required(&scene, "asset")?;
     let mut extras: Object = field(&asset, "extras")?.unwrap_or_default();
     set(
@@ -899,7 +912,7 @@ fn export_scene<T>(
     let metadata = serde_json::to_vec(&scene)?;
     if let Some(expected) = digest {
         let result = RegisteredGlb::parse_chunks(&metadata, &textures.binary, false, true)?;
-        if result.uv_digest()? != expected {
+        if !tiled && result.uv_digest()? != expected {
             return Err("GLB 导出改变了原 UV 或拓扑顺序".into());
         }
     }

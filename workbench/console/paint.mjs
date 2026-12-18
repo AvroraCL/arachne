@@ -1960,7 +1960,7 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
     }
   }
   let result;
-  await run('glb-input',{...glbModelOptions(doc,model,out),textureSize:j.textureSize,material:doc.source.material,bake,
+  await run('glb-input',{...glbModelOptions(doc,model,out),textureLayout:doc.paint.textureLayout,textureSize:j.textureSize,material:doc.source.material,bake,
     glassSurfaces:Object.fromEntries(glassSurfaces(doc)),highResolution,textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
     {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
   signal?.throwIfAborted();
@@ -1998,6 +1998,22 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
   let render;
   try{
+    if(Object.values(doc.paint.textureLayout??{}).some(layout=>layout.tiles?.length)){
+      // Use the same frozen, verified material payload as external renderers.
+      const delivered=path.join(pending,'udim.glb');
+      const run=async(name,cfg,exe,args,{onLine})=>{
+        const file=path.join(pending,name+'.json');
+        atomic(file,cfg);
+        try{
+          const {stdout}=await renderTextFile(exe,[...args,file],{signal,windowsHide:true});
+          for(const line of stdout.split('\n'))onLine(line);
+        }catch(error){throw Error(error.stderr?.trim()||error.message);}
+        finally{await fsp.rm(file,{force:true});}
+      };
+      await writePaintGlb(doc,{bake:report,textureSetBakes,input,model,out:delivered,stage,j,run,signal});
+      files['/input/model.glb']=delivered;
+      Object.assign(renderer,{maps:{},textureSets:{},sourceMaterials:{},modeling:null,deliveredAtlas:true});
+    }
     stage(j,'路径追踪渲染冻结修订');
     const result=await renderPathTrace(renderer,files,{glassMaps,signal,pngFile,exrFile:path.join(pending,'render.exr'),
       onDenoise:()=>{stage(j,'OIDN · 正在降噪');update(j,{progress:{phase:'denoise'}});},
@@ -2006,6 +2022,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
         if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
       }
     });
+    if(renderer.deliveredAtlas)await fsp.rm(path.join(pending,'udim.glb'),{force:true});
     const publication={action:'finish',revision:doc.revision,settings,scene,bookmark,
       worker:{camera:result.camera,samples:result.samples,oidn:result.oidn,textureSampling:result.textureSampling,pngSha256:result.stagedPng.sha256,exrSha256:result.exrSha256},
       proof
