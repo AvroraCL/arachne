@@ -55,6 +55,7 @@ export async function verifyAnimation(cli,dir){
   assert.throws(()=>animation('--clip','Walk','--frames','0:24:25'),/片段帧号/);
   for(const args of [['--frames','1:2:0'],['--frames','2:1'],['--frames','1:4097'],
     ['--frames','1:2','--frame','1'],['--frames','1:2','--from',file],
+    ['--if-revision','1','--frame','1'],['--if-revision','1','--frames','1:2'],
     ['--clip','Walk'],['--if-revision','1']]){
     assert.throws(()=>animation(...args),e=>e.status===2&&JSON.parse(e.stderr).code==='usage');
   }

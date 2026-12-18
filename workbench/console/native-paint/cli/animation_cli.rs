@@ -9,7 +9,7 @@ pub struct Animation {
     #[arg(long)]
     from: Option<PathBuf>,
     /// 仅当工程修订号与导出时一致才导入
-    #[arg(long, requires = "from")]
+    #[arg(long, requires = "from", conflicts_with = "sampling")]
     if_revision: Option<u64>,
     /// 读取指定帧的插值结果
     #[arg(long, group = "sampling", conflicts_with = "from")]
