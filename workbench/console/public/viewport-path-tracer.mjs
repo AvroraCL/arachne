@@ -135,7 +135,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     const center=bounds.getCenter(new THREE.Vector3());
     const radius=Math.max(bounds.getSize(new THREE.Vector3()).length()/2,.001);
     const lighting=project?.lighting||renderLightingDefaults;
-    const key=project?(lighting.world?worldKey(lighting.world):'project:'+lighting.environmentColor):'viewport';
+    const key=project?(lighting.world?worldKey(lighting.world,environmentKey):'project:'+lighting.environmentColor):'viewport';
     scene.backgroundIntensity=2**(project?.lighting?.world?.backgroundEv||0);
     if(key!==environmentKey){
       environment?.dispose();

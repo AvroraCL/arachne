@@ -1,4 +1,4 @@
-import {heightFog} from './world-fog.mjs';
+import {heightFog,createFogPalette} from './world-fog.mjs';
 import * as T from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 
@@ -67,6 +67,7 @@ void main(){
 }`;
 export function createToonComposite(){
   let target,quad;
+  const fog=createFogPalette();
   function dispose(){
     target?.dispose();quad?.material.dispose();quad?.dispose();
     target=quad=null;
@@ -77,7 +78,7 @@ export function createToonComposite(){
       const type=renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType;
       target=new T.WebGLRenderTarget(size.x,size.y,{type,depthTexture:new T.DepthTexture(size.x,size.y)});
       const uniforms={};
-      for(const k of ['physical','skyBackground','density','seaLevel','invProjection','viewWorld','sunDir','image','depthMap','pixel','nearZ','farZ','focus','ortho','aperture','fringe','bloom'])uniforms[k]={value:null};
+      for(const k of ['fogHorizon','fogBasis','physical','skyBackground','density','seaLevel','invProjection','viewWorld','sunDir','image','depthMap','pixel','nearZ','farZ','focus','ortho','aperture','fringe','bloom'])uniforms[k]={value:null};
       quad=new FullScreenQuad(new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
         vertexShader:'varying vec2 coord; void main(){coord=uv; gl_Position=vec4(position.xy,0.,1.);}',fragmentShader}));
     }
@@ -90,7 +91,7 @@ export function createToonComposite(){
     try{renderer.setRenderTarget(target);renderer.render(scene,camera);}
     finally{renderer.setRenderTarget(original);}
     const az=T.MathUtils.degToRad((look.world?.azimuth||0)+(look.world?.sky==='hdr'?look.world.rotation||0:0)),elev=T.MathUtils.degToRad(look.world?.elevation||0);
-    const params={skyBackground:!!look.world?.background,physical:!!look.world,density:look.world?.fog||0,seaLevel:look.world?.ocean?.level||0,
+    const params={...fog(look.world,scene.environmentIntensity),skyBackground:!!look.world?.background,physical:!!look.world,density:look.world?.fog||0,seaLevel:look.world?.ocean?.level||0,
       invProjection:camera.projectionMatrixInverse,viewWorld:camera.matrixWorld,
       sunDir:new T.Vector3(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev)),image:target.texture,depthMap:target.depthTexture,pixel:new T.Vector2(1/size.x,1/size.y),
       nearZ:camera.near,farZ:camera.far,focus:look.focus,ortho:!!camera.isOrthographicCamera,

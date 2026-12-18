@@ -330,6 +330,7 @@ enum Request {
     Trail { wake: crate::world::Wake, matrices: Vec<[f64;16]>, age: f64, stern: f64 },
     Waterline { wake: crate::world::Wake, edges: Vec<[f64;4]> },
     Wake { wake: crate::world::Wake, matrix: [f64;16] },
+    Horizon { samples: Vec<[u8; 4]> },
     Waves { wind: f64, direction: f64, swell: Option<f64>, spectrum: Option<bool> },
     World { azimuth: f64, elevation: f64, haze: f64, sky: bool },
     Limits,
@@ -365,6 +366,7 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
             Request::Trail { wake, matrices, age, stern } => crate::world::trail(wake,matrices,age,stern)?,
             Request::Waterline { wake, edges } => crate::world::waterline(wake,edges)?,
             Request::Wake { wake, matrix } => crate::world::wake(wake,matrix)?,
+            Request::Horizon { samples } => crate::world::horizon(samples)?,
             Request::Waves { wind, direction, swell, spectrum } => {
                 crate::world::waves(wind, direction, swell.unwrap_or(1.), spectrum.unwrap_or(true))?
             }

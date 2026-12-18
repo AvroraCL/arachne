@@ -35,3 +35,18 @@ fn spectrum_is_bounded_and_reusable() {
         assert!(data[c..].iter().step_by(4).any(|x| *x > 190));
     }
 }
+
+#[path = "../src/world/horizon.rs"]
+mod horizon;
+
+#[test]
+fn airlight_ignores_an_isolated_sun_and_preserves_azimuth() {
+    let mut colors = vec![[64, 128, 192, 129]; 16 * 48];
+    colors[0] = [254, 255, 255, 143];
+    colors[47] = [0, 0, 0, 0];
+    colors[48..96].fill([128, 64, 1, 130]);
+    let v = horizon::horizon(colors).unwrap();
+    assert_eq!(v[0], serde_json::json!([0.5, 1.0, 1.5]));
+    assert_eq!(v[1][0], 2.0);
+    assert!(horizon::horizon(vec![]).is_err());
+}

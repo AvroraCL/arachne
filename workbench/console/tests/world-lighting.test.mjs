@@ -242,3 +242,32 @@ test('wake dynamics respect the current speed, old foam and a stationary cut',as
   assert.equal(u.wakePower.value,1);
   u.ripples.value.dispose();
 });
+
+test('HDR airlight is directional, independent of the sun disk and follows exposure',async()=>{
+  const {createFogPalette}=await import('../public/world-fog.mjs');
+  const {worldKey}=await import('../public/world-texture.mjs');
+  const fog=createFogPalette();
+  for(const width of [512,1024,2048]){
+    const pixels=Buffer.alloc(width*width*2);
+    for(let y=width/4;y<width/4+width/16;y++)for(let x=0;x<width;x++){
+      const i=4*(y*width+x);
+      pixels[i]=x<width/2?128:64;
+      pixels[i+1]=x<width/2?64:128;
+      pixels[i+2]=32;pixels[i+3]=129;
+    }
+    const world={...worldDefaults,sky:'hdr',hdr:pixels.toString('base64'),backgroundEv:-2};
+    const key=worldKey(world);
+    assert.equal(worldKey({...world},key),key);
+    const {fogHorizon,fogBasis}=fog(world);
+    assert.deepEqual(Array.from(fogHorizon.slice(0,3)),[1,.5,.25]);
+    assert.deepEqual(Array.from(fogHorizon.slice(45)),[.5,1,.25]);
+    assert.deepEqual(Array.from(fogBasis),[0,.25]);
+    world.rotation=90;
+    assert.notEqual(worldKey(world,key),key);
+    world.background=false;
+    const hidden=fog(world,.5);
+    assert.equal(hidden.fogHorizon,fogHorizon);
+    assert.deepEqual(Array.from(hidden.fogBasis),[.25,.5]);
+    assert.equal(fog(worldDefaults).fogBasis[1],-1);
+  }
+});

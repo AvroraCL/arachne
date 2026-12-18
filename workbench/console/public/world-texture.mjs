@@ -80,15 +80,24 @@ export function daylight({azimuth,elevation,haze,sky,rotation=0},pixels=false){
   return processRenderLighting({operation:'world',azimuth,elevation,haze,sky:pixels&&sky==='daylight'});
 }
 
+const exponents=Float32Array.from({length:256},(_,i)=>2**(i-136));
+
 export function worldTexture(world){
   const source=world.sky==='hdr'?world.hdr:daylight(world,true).pixels;
-  const W=panoramaWidth(source),H=W/2,raw=atob(source);
+  const W=panoramaWidth(source),H=W/2;
+  let raw;
+  if(Uint8Array.fromBase64)raw=Uint8Array.fromBase64(source);
+  else{
+    const bytes=atob(source);
+    raw=new Uint8Array(bytes.length);
+    for(let i=0;i<bytes.length;i++)raw[i]=bytes.charCodeAt(i);
+  }
   const pixels=new Float32Array(W*H*4);
   const shift=world.sky==='hdr'?Math.round((world.rotation||0)*W/360):0;
   for(let i=0;i<pixels.length;i+=4){
     const j=i-i%(W*4)+(i+4*shift)%(W*4);
-    const f=2**(raw.charCodeAt(j+3)-136);
-    for(let k=0;k<3;k++)pixels[i+k]=raw.charCodeAt(j+k)*f;
+    const f=exponents[raw[j+3]];
+    pixels[i]=raw[j]*f;pixels[i+1]=raw[j+1]*f;pixels[i+2]=raw[j+2]*f;
     pixels[i+3]=1;
   }
   const tex=new T.DataTexture(pixels,W,H,T.RGBAFormat,T.FloatType);
@@ -99,8 +108,11 @@ export function worldTexture(world){
   return tex;
 }
 
-export function worldKey(w){
-  return w.sky==='hdr'?w.rotation+'|'+w.hdr:[w.azimuth,w.elevation,w.haze].join('/');
+// Keep the multi-megabyte RGBE payload out of concatenated per-frame keys.
+export function worldKey(w,previous){
+  if(w.sky!=='hdr')return [w.azimuth,w.elevation,w.haze].join('/');
+  const rotation=w.rotation||0;
+  return previous?.rotation===rotation&&previous.hdr===w.hdr?previous:{rotation,hdr:w.hdr};
 }
 
 export function worldSun(world,center,radius){

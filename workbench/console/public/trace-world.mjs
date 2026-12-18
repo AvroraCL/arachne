@@ -5,7 +5,7 @@ import {syncTrail} from './wake-history.mjs';
 import * as T from 'three';
 import {worldSun} from './world-texture.mjs';
 import {waterSurface,waterUniforms,syncWake,resolveWake} from './ocean.mjs';
-import {heightFog} from './world-fog.mjs';
+import {heightFog,createFogPalette} from './world-fog.mjs';
 
 const functions=`
 uniform float seaLevel,density;
@@ -122,13 +122,14 @@ function install(material){
   for(const token of [start,init,trace])if(!source.includes(token))throw Error('路径追踪世界接口不兼容');
   material.fragmentShader=source.replace(start,functions+'\n'+start)
     .replace(init,init+' bool reflectedSea=false;').replace(trace,trace+segment);
-  Object.assign(material.uniforms,{seaBackdrop:{value:new T.Color()},seaPanorama:{value:false},density:{value:0},seaLevel:{value:0},showSky:{value:false},fogSun:{value:new T.Vector3()}});
+  Object.assign(material.uniforms,{fogHorizon:{value:null},fogBasis:{value:null},seaBackdrop:{value:new T.Color()},seaPanorama:{value:false},density:{value:0},seaLevel:{value:0},showSky:{value:false},fogSun:{value:new T.Vector3()}});
   material.needsUpdate=true;
 }
 
 export function createTraceWorld(engine){
   const material=engine._pathTracer.material,u=material.uniforms;
   let signature,settings,sea;
+  const fog=createFogPalette();
   function clear(){
     sea?.ripples.value.dispose();
     sea=null;
@@ -169,6 +170,11 @@ export function createTraceWorld(engine){
         }
       }else clear();
       signature=key;
+    }
+    if(u.fogHorizon){
+      const palette=fog(world,lighting?.environmentStrength);
+      u.fogHorizon.value=palette.fogHorizon;
+      u.fogBasis.value=palette.fogBasis;
     }
     pose(root,seconds,trail);
   }

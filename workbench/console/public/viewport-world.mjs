@@ -21,7 +21,7 @@ export function createViewportWorld(scene,renderer){
   function sync(lighting,center,radius){
     const world=lighting?.world;
     if(!world){if(sky)dispose();return;}
-    const next=worldKey(world);
+    const next=worldKey(world,key);
     if(next!==key){
       const replacement=worldTexture(world);
       sky?.dispose();sky=replacement;key=next;

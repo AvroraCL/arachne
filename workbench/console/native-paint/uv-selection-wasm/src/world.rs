@@ -1,5 +1,7 @@
 //! Shared world validation and deterministic daylight for the viewport and offline renderer.
 mod ocean;
+mod horizon;
+pub(crate) use horizon::horizon;
 pub(crate) use ocean::waves;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
