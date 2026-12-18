@@ -133,12 +133,12 @@ async function checkpoint(stamp){
     async clear(){await caches.delete(name);}
   };
 }
-export async function exportFrames({type,width,height,clip,audio,progress,cancelled,draw,stamp,options={}}){
+export async function exportFrames({type,width,height,clip,audio,progress,cancelled,draw,stamp,options={},cache}){
   const {start,end,fps,count,step}=framePlan(clip,options);
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
   let encoder,failure,mux,archive,File,size=0;
   const parts=[];
-  const cache=type==='png'&&options.resume?await checkpoint(stamp):null;
+  cache??=options.resume?await checkpoint(stamp):null;
   let previous;
   const check=()=>{if(cancelled())throw Error('已停止导出');if(failure)throw failure;};
   try{
@@ -172,6 +172,18 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       const repeated=!png&&await draw(n,canvas);
       check();
       if(encoder){
+        if(png){
+          const bitmap=await createImageBitmap(png);
+          try{
+            if(bitmap.width!==width||bitmap.height!==height)throw Error('缓存帧尺寸错误');
+            const ctx=canvas.getContext('2d');
+            ctx.clearRect(0,0,width,height);ctx.drawImage(bitmap,0,0);
+          }finally{bitmap.close();}
+        }else if(cache){
+          png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+          if(!png)throw Error('帧缓存编码失败');
+          await cache.save(n,png);
+        }
         const timestamp=Math.round(i*1e6/fps);
         const frame=new VideoFrame(canvas,{timestamp,duration:Math.round((i+1)*1e6/fps)-timestamp});
         try{encoder.encode(frame,{keyFrame:i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
@@ -189,7 +201,7 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
       }
       if(i%8===0)await new Promise(r=>setTimeout(r,0));
     }
-    if(encoder){await encoder.flush();check();download(mux.finish(),'Arachne-'+start+'-'+end+'.'+type);}
+    if(encoder){await encoder.flush();check();download(mux.finish(),'Arachne-'+start+'-'+end+'.'+type);await cache?.clear?.();}
     else{check();archive.end();check();await cache?.clear();}
   }finally{if(encoder&&encoder.state!=='closed')encoder.close();canvas.width=canvas.height=1;}
 }

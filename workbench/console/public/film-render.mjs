@@ -1,0 +1,87 @@
+import {createViewport} from './viewport3d.mjs';
+import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
+import {exportFrames,download} from './animation-export.mjs';
+import {framePlan} from './animation-edit.mjs';
+
+function frameCache(){
+  return {
+    async read(n){
+      const raw=await window.readFrame(n);
+      return raw?(await fetch('data:image/png;base64,'+raw)).blob():null;
+    },
+    async save(n,png){
+      const reader=new FileReader();
+      const data=await new Promise((ok,fail)=>{
+        reader.onload=()=>ok(reader.result);
+        reader.onerror=()=>fail(reader.error);
+        reader.readAsDataURL(png);
+      });
+      await window.storeFrame(n,data.split(',')[1]);
+    }
+  };
+}
+
+async function sheet({width,height,shots,compare},draw){
+  const cols=Math.ceil(Math.sqrt(shots.length)),rows=Math.ceil(shots.length/cols);
+  const canvas=document.createElement('canvas'),grid=document.createElement('canvas');
+  const w=cols*width,h=rows*height;
+  if(Math.max(w*(compare?2:1),h)>16384||w*h*(compare?2:1)>67108864)throw Error('对照图过大，请减小单帧分辨率');
+  canvas.width=width;canvas.height=height;grid.width=w*(compare?2:1);grid.height=h;
+  const ctx=grid.getContext('2d');
+  if(compare){
+    const image=new Image();image.src=compare;await image.decode();
+    if(image.naturalWidth!==w||image.naturalHeight!==h)throw Error('对照图尺寸与新图不一致');
+    ctx.drawImage(image,0,0);
+  }
+  for(const [i,{frame,camera}] of shots.entries()){
+    await draw(frame,canvas,camera);
+    ctx.drawImage(canvas,(compare?w:0)+i%cols*width,Math.floor(i/cols)*height);
+  }
+  const png=await new Promise(r=>grid.toBlob(r));
+  if(!png)throw Error('PNG 编码失败');
+  download(png,'views.png');
+}
+
+export async function renderFilm(job){
+  const {project,revision,width,height,options,shots,type}=job;
+  const res=await fetch('/api/projects/'+encodeURIComponent(project));
+  if(!res.ok)throw Error('无法读取工程');
+  const doc=await res.json(),clip=doc.paint.animation;
+  if(doc.revision!==revision)throw Error('工程修订已变化');
+  if(!clip)throw Error('工程还没有动画');
+  const movie=type!=='png',count=movie?framePlan(clip,options).count:shots.length;
+  const host=document.createElement('div');
+  host.style.cssText='position:fixed;inset:0';document.body.append(host);
+  const view=createViewport({host,localUI:true,onStatus(){}});
+  let capture;
+  try{
+    await view.loadProject(doc);
+    if(host.dataset.state!=='ready')throw Error(host.innerText||'模型加载失败');
+    capture=view.beginAnimationExport(width,height,options,()=>false);
+    const windowAt=motionWindow(clip);
+    let batch=[],from=-1,drawn=0,drawMs=0;
+    const draw=async(n,canvas,override)=>{
+      if(!Number.isInteger(n)||n<clip.start||n>clip.end)throw Error('帧号超出动画范围');
+      const started=performance.now(),{end,step=1}=options;
+      const i=(n-from)/step;
+      if(from<0||!Number.isInteger(i)||i<0||i>=batch.length){
+        const size=movie?Math.min(12,Math.floor((end-n)/step)+1):1;
+        batch=animationFrames(windowAt(n,size,step),n,size,step);
+        from=n;
+      }
+      let pose=batch[(n-from)/step];
+      if(override!==undefined){
+        if(!Array.isArray(override)||override.length!==12||!override.every(Number.isFinite)||override[9]<=0||override[9]>=180||
+            ![0,1].includes(override[11])||override[10]<=0)throw Error('camera 需要有效的 12 个数字');
+        pose=[...pose.filter(p=>p.kind!=='camera'),{kind:'camera',target:'view',values:override}];
+      }
+      view.animationFrame(pose,false,clip,n);
+      await capture.draw(canvas);
+      drawn++;drawMs+=performance.now()-started;
+    };
+    const started=performance.now();
+    if(movie)await exportFrames({type,width,height,clip,draw,progress(){},cancelled:()=>false,options,cache:options.resume?frameCache():null});
+    else await sheet(job,draw);
+    return {width,height,count,drawn,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
+  }finally{capture?.close();view.dispose();host.remove();}
+}

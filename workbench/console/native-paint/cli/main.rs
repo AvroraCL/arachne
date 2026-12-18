@@ -2,6 +2,7 @@
 mod plugin;
 mod animation_cli;
 mod scene_edit;
+mod film;
 
 #[derive(clap::Subcommand)]
 enum Environment {
@@ -99,6 +100,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N --if-preview TOKEN]
   plugin run ID.COMMAND --input request.json --key KEY --wait
   composition --project ID [--shots shots.json --if-revision N] --json  读取视频序列或替换三维镜头
+  animation render --project ID --frames 1:120 --resolution 1920x1080 --samples 8 --denoise oidn --output film.mp4
   animation inspect | patch | schema    environment inspect | patch | schema    material-batch
   animation --project ID [--frame 24 | --frames 1:240:2 | --clip Walk --frame 0 | --from clip.json [--if-revision N]] --json
   material layers --slot Shell --project ID --kind text --fields id,color,bounds,content,editable --brief

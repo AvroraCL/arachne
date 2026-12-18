@@ -311,7 +311,7 @@ export function createSession(project,getView,error){
             }
             const keys=poses.map(p=>JSON.stringify(p));
             if(keys.every(k=>k===keys[0])){poses.length=1;keys.length=1;}
-            const signature=keys.join('\n');
+            const signature=doc().paint.renderLighting?.world?.ocean?String(n):keys.join('\n');
             if(signature===last&&!temporal)return true;
             const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
             let image;

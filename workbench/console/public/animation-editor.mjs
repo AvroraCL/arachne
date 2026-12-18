@@ -212,17 +212,17 @@ function exporter(ctx,s){
   const blur=field(body,'运动模糊',select('运动模糊',[[1,'关闭'],[2,'2 次'],[4,'4 次'],[8,'8 次']],1,update));
   const shutter=field(body,'快门角度 °',num('快门角度',180,1,360,1,update));
   const temporal=toggle('跨帧降噪');temporal.onchange=update;
-  const oidn=toggle('OIDN 降噪'),alpha=toggle('透明背景'),resume=toggle('断点续渲',true);
+  const oidn=toggle('OIDN 降噪'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
   function update(){
     for(const n of [count,oidn])n.parentNode.hidden=engine.value!=='trace';
     const png=format.value==='png';
     alpha.parentNode.hidden=!png;
-    resume.parentNode.hidden=!png||temporal.checked;
+    resume.parentNode.hidden=temporal.checked;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
     shutter.parentNode.hidden=blur.value==='1';
     try{
       const plan=framePlan(s.clip,range());
-      info.textContent=dimensions().join(' × ')+'　'+plan.count+' 帧　'+Number(plan.fps.toFixed(3))+' fps'+(png?'　保留原帧号':'')+(temporal.checked&&png?'　跨帧降噪需要连续渲染':'');
+      info.textContent=dimensions().join(' × ')+'　'+plan.count+' 帧　'+Number(plan.fps.toFixed(3))+' fps'+(png?'　保留原帧号':'')+(temporal.checked?'　跨帧降噪需要连续渲染':'');
       go.disabled=false;
     }catch(e){info.textContent=e.message;go.disabled=true;}
   }
@@ -232,7 +232,7 @@ function exporter(ctx,s){
     const busy=b=>{for(const n of [go,format,size,scale,start,end,step,...presets.children,engine,count,oidn,alpha,resume,sound,blur,shutter,temporal])n.disabled=b;[size,scale,format,engine,blur].forEach(n=>syncSelectMenu(n));};
     busy(true);info.textContent='准备渲染…';
     const trace=engine.value==='trace',png=format.value==='png';
-    const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,transparent:png&&alpha.checked,resume:png&&!temporal.checked&&resume.checked,
+    const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
     try{await s.output(format.value,w,h,(n,count,status)=>info.textContent=(status||'正在导出')+' '+n+' / '+count,options);dialog.close();}
     catch(e){info.textContent=e.message;}

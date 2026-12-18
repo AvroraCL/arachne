@@ -5,6 +5,8 @@ use std::{fs, path::PathBuf, str::FromStr};
 
 #[derive(clap::Subcommand)]
 enum Action {
+    /// 调用工作台导出 MP4、WebM、PNG 或多机位对照图
+    Render(super::film::Film),
     /// 精简查询轨道或单个关键帧、修订、环境
     Inspect(super::scene_edit::Inspect),
     /// 局部增改或删除关键帧，数组格式见 animation schema
@@ -41,10 +43,10 @@ pub struct Animation {
 }
 
 #[derive(Clone, Debug)]
-struct FrameRange {
-    start: u32,
-    end: u32,
-    step: u32,
+pub(super) struct FrameRange {
+    pub(super) start: u32,
+    pub(super) end: u32,
+    pub(super) step: u32,
 }
 
 impl FromStr for FrameRange {
@@ -108,6 +110,7 @@ pub fn run(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     if let Some(action) = args.action {
         return match action {
+            Action::Render(opts) => super::film::run(project, configured, opts),
             Action::Inspect(q) => super::scene_edit::inspect(project, configured, Some(q)),
             Action::Patch(e) => super::scene_edit::edit(project, configured, e, "animationPatch"),
             Action::Schema => Ok(super::scene_edit::schema()),

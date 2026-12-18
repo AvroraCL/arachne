@@ -32,6 +32,7 @@ pub fn inspect(
 ) -> Result<Value> {
     let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let mut route = format!("/api/projects/{id}/paint/scene-summary?");
+    let animation=args.is_some();
     if let Some(opts) = args {
         for (name, val) in [
             ("kind", opts.kind),
@@ -47,7 +48,11 @@ pub fn inspect(
             }
         }
     }
-    service.request(&route, None)
+    let mut result=service.request(&route,None)?;
+    if let Some(map)=result.as_object_mut(){
+        map.remove(if animation {"lighting"}else{"animation"});
+    }
+    Ok(result)
 }
 
 pub fn edit(
@@ -92,6 +97,8 @@ pub fn edit(
 
 pub fn schema() -> Value {
     json!({
+        "render":"animation render --frames 1:120 --samples 8 --denoise oidn --resume --output film.mp4",
+        "proof":"animation render --frames 1,60,120 --resolution 640x360 --output views.png",
         "inspect":"animation inspect --kind camera --target view --frame 301",
         "edit":"--project ID --if-revision N --from file.json (or - for stdin)",
         "animation patch":[{"kind":"camera","target":"view","keys":[{"frame":1,"values":[2,1,3,0,0,0,0,1,0,40,4,0],"interpolation":"linear"}],"remove":[20]}],

@@ -16,7 +16,7 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
 工程 project history/undo/redo、limits、asset、export glb
 涂装 material slots/layers/layer/preview、layout、draw、check、text、image
 建模 studio guide/schema/inspect、part、mesh、viewport、render
-动画 animation inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
+动画 animation render/inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
 
 const OPEN: &str = r#"arachne project open FILE [--attachment FILE]... --brief
 将 .arcd/.zip/.obj/.glb/.gltf 打开为独立副本。回执 project 为工程 ID，import.material 为涂装槽。
@@ -48,6 +48,11 @@ pub(super) fn parse(args: Vec<OsString>) -> clap::error::Result<Cli> {
         .mut_subcommand("project", |c| {
             c.mut_subcommand("open", |open| open.override_help(OPEN))
         })
+        .mut_subcommand("animation", |c| c
+            .mut_subcommand("inspect", |q|q.override_help("arachne animation inspect --project ID [--kind camera --target view --frame 301] 返回 revision 和指定原始关键帧，省略筛选只查计数。"))
+            .mut_subcommand("patch", |q|q.override_help(r#"arachne animation patch --project ID --if-revision N --from file.json（- 读标准输入）
+[{"kind":"camera","target":"view","keys":[{"frame":301,"values":[2,1,3,0,0,0,0,1,0,42,4,0]}]}]
+只覆盖给出的字段。删除帧用 remove:[20]。"#)))
         .mut_subcommand("draw", |c| c.override_help(DRAW))
         .mut_subcommand("view", |c| c.override_help(VIEW))
         .try_get_matches_from(args)?;
