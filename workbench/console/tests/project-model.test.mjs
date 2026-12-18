@@ -682,5 +682,6 @@ test('streamed OBJ inspection keeps legacy labels, split Unicode and complete fa
   await assert.rejects(inspectObj(new File([coordinates,'f 1/1 2/2 3/4'],'bad.obj')),/编号超出范围/);
   await assert.rejects(inspectObj(new File([coordinates,'f 1/1 2/2 3 # mixed'],'mixed.obj')),/UV 引用不完整/);
   await assert.rejects(inspectObj(new File([coordinates,'f 1/1 2/2 \\\r\n'],'pending.obj')),/续行不完整/);
-  await assert.rejects(inspectObj(new File([coordinates,'f 1 2 3'],'no-uv.obj')),/没有可用的 UV/);
+  assert.deepEqual(await inspectObj(new File([coordinates,'f 1 2 3'],'no-uv.obj')),[]);
+  await assert.rejects(inspectObj(new File([coordinates],'empty.obj')),/没有网格面/);
 });

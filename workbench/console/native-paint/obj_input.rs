@@ -215,6 +215,7 @@ pub(crate) struct ObjInspection {
     counts: [usize; 3],
     material: String,
     materials: indexmap::IndexSet<String>,
+    has_faces: bool,
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -229,6 +230,7 @@ impl ObjInspection {
             counts,
             material,
             materials,
+            has_faces,
         } = self;
         text.push(bytes, last, |kind, data| {
             match kind {
@@ -240,7 +242,11 @@ impl ObjInspection {
                     material.clear();
                     material.push_str(name);
                 }
-                "f" if corners(data, *counts)?.is_some_and(|face| face[0].uv.is_some()) => {
+                "f" => {
+                    let Some(face) = corners(data, *counts)? else { return Ok(()) };
+                    *has_faces = true;
+                    // An empty material list signals that import will unwrap the mesh.
+                    if face[0].uv.is_none() { return Ok(()); }
                     let name = if material.is_empty() {
                         DEFAULT_MATERIAL
                     } else {
@@ -257,8 +263,8 @@ impl ObjInspection {
         if !last {
             return Ok(None);
         }
-        if materials.is_empty() {
-            return Err("OBJ 网格没有可用的 UV，请先展开 UV".into());
+        if !*has_faces {
+            return Err("OBJ 中没有网格面".into());
         }
         Ok(Some(
             materials

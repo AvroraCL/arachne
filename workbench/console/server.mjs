@@ -389,13 +389,15 @@ const server=http.createServer(async(req,res)=>{
       const options=planFileUpload({operation:'options',format:modelFormat,contentType:req.headers['content-type'],
         name:params.get('name'),material:params.get('material'),textures:params.get('textures'),upAxis:params.get('up')});
       const workingColorSpace=params.get('workingColorSpace')??undefined;
+      options.repeatUv=params.get('repeatUV')==='1';
+      options.receipt=params.get('receipt')==='1';
       const template=params.get('projectTemplate');
       if(template!==null&&!['texture','product'].includes(template))throw Error('请选择纹理绘制或产品渲染');
       const initialize=template?doc=>initializeTemplate(doc,template):undefined;
       const project=modelFormat==='glb'
         ?await receiveGlb(req,(input,scratch)=>{
           const {name,material,preserveTextures}=options;
-          return importModelProject(input,scratch,modelFormat,{name,material,preserveTextures,workingColorSpace,initialize});
+          return importModelProject(input,scratch,modelFormat,{name,material,preserveTextures,repeatUv:options.repeatUv,receipt:options.receipt,workingColorSpace,initialize});
         },options)
         :await receiveModelFiles(req,modelFormat,{...options,workingColorSpace,initialize});
       send(res,201,project);return;

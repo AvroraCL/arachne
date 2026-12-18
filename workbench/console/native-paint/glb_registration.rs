@@ -47,6 +47,8 @@ pub(crate) struct Config {
     pub(crate) retention: Option<Retention>,
     pub(crate) target_material: Option<String>,
     texture_import: Option<TextureImport>,
+    #[serde(skip)]
+    repeat_uv: bool,
     #[serde(default)]
     pub(crate) position_replay: Vec<Step>,
     #[serde(default)]
@@ -189,17 +191,19 @@ impl Hierarchy {
 struct Summary {
     uv: String,
     eligible: Vec<isize>,
+    outside: HashSet<isize>,
     vertex_count: usize,
     minimum: Point,
     maximum: Point,
 }
 
-fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
+fn summarize(model: &RegisteredGlb<'_>, metadata: &[u8]) -> Result<Summary> {
     let hierarchy = Hierarchy::from_model(model);
     let worlds = hierarchy.worlds()?;
     let mut digest = Sha256::new();
-    let repeat = crate::glb_texture_maps::repeat_axes(model.metadata)?;
+    let repeat = crate::glb_texture_maps::repeat_axes(metadata)?;
     let mut eligible = Vec::new();
+    let mut outside = HashSet::new();
     let mut known = HashSet::new();
     let mut vertex_count = 0;
     let (mut minimum, mut maximum) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -228,7 +232,10 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
                 if let Some(uv) = &part.uv {
                     let uv = ids.map(|i| paint_uv(uv.vector::<2>(i)));
                     let axes = repeat.get(binding.material as usize).copied().unwrap_or_default();
-                    usable = accepts_uv(uv, axes) && drawable_uv(unit(cross(difference(b, a), difference(c, a))), uv);
+                    if drawable_uv(unit(cross(difference(b, a), difference(c, a))), uv) {
+                        usable = accepts_uv(uv, axes);
+                        if !usable { outside.insert(binding.material); }
+                    }
                 }
             }
         }
@@ -238,7 +245,7 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
         minimum = [-0.5; 3];
         maximum = [0.5; 3];
     }
-    Ok(Summary { uv: digest_hex(digest.finalize()), eligible, vertex_count, minimum, maximum })
+    Ok(Summary { uv: digest_hex(digest.finalize()), eligible, outside, vertex_count, minimum, maximum })
 }
 
 pub(crate) struct Replay {
@@ -364,8 +371,11 @@ fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary,
             }
         }
     }
+    let outside_error = "UV 超出 0–1。无底色贴图的重复纹理可启用「超界 UV 平铺」或 --repeat-uv。已有贴图请检查采样器，UDIM 请勿平铺";
     if summary.eligible.is_empty() {
-        return Err("请选择至少有一个材质使用有效 TEXCOORD_0 且 UV 位于 0–1 内的 GLB".into());
+        return Err(if summary.outside.is_empty() {
+            "未找到可绘制的 UV，请检查 TEXCOORD_0 是否缺失或已退化"
+        } else { outside_error }.into());
     }
     if config.previous_model.is_some() {
         return summary.eligible.iter().copied().find(|&i| Some(metadata.label(i)) == config.target_material.as_deref())
@@ -378,6 +388,7 @@ fn choose_material(config: &Config, metadata: &SceneMetadata, summary: &Summary,
         _ => return Err("所选 GLB 材质不存在".into()),
     };
     if summary.eligible.contains(&selected) { Ok(selected) }
+    else if summary.outside.contains(&selected) { Err(outside_error.into()) }
     else { Err("所选材质没有有效 TEXCOORD_0 或 UV 超出 0–1".into()) }
 }
 
@@ -489,8 +500,9 @@ pub(crate) fn register_import(
     out: PathBuf,
     material: Option<Selection>,
     texture_import: Option<TextureImport>,
+    repeat_uv: bool,
 ) -> Result<Option<ImportedPaint>> {
-    Ok(register(Config { input, out, material, texture_import, ..Config::default() })?.paint)
+    Ok(register(Config { input, out, material, texture_import, repeat_uv, ..Config::default() })?.paint)
 }
 
 pub(crate) struct Registration {
@@ -506,13 +518,24 @@ pub(crate) fn register(config: Config) -> Result<Registration> {
 
 fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<Registration> {
     let model = &input.model;
-    let metadata = SceneMetadata::prepare(model)?;
-    let summary = summarize(model)?;
+    let mut metadata = SceneMetadata::prepare(model)?;
+    if config.repeat_uv {
+        for slot in &mut metadata.materials {
+            let pbr: Object = field(slot, "pbrMetallicRoughness")?.unwrap_or_default();
+            if pbr.contains_key("baseColorTexture") { continue; }
+            let mut extras: serde_json::Value = field(slot, "extras")?.unwrap_or(json!({}));
+            if !extras.is_object() { return Err("材质 extras 不是对象，无法记录 UV 平铺设置".into()); }
+            extras["arachneRepeatUV"] = json!(true);
+            set(slot, "extras", extras)?;
+        }
+        set(&mut metadata.document, "materials", &metadata.materials)?;
+    }
+    let normalized = serde_json::to_vec(&metadata.document)?;
+    let summary = summarize(model, &normalized)?;
     verify_update(&config, model, &metadata, &summary.uv)?;
     let selected = choose_material(&config, &metadata, &summary, model)?;
     let (base, rgb) = base_material(&metadata, selected)?;
     let output = config.out.join("model.glb");
-    let normalized = serde_json::to_vec(&metadata.document)?;
     let (sha, input_sha) = input.write_normalized(&output, &normalized)?;
     let model = &input.model;
     write_model_topology(model, &sha, &config.out.join("topology.json"))?;
@@ -522,6 +545,11 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
         "mesh_count":model.plan.primitives.len(), "vertex_count":summary.vertex_count,
         "material":metadata.label(selected), "base":base
     });
+    if let Some(slot) = metadata.materials.get(selected as usize) {
+        if let Some(extras) = field::<serde_json::Value>(slot, "extras")? {
+            if extras["arachneGeneratedUV"] == true { definition["generatedUV"] = json!(true); }
+        }
+    }
     if let Some(retention) = &config.retention {
         let previous = config.previous_model.as_deref().ok_or("历史投影模型清单无效")?;
         let history = retention.stage(previous, &config.out, &sha, &input_sha)?;

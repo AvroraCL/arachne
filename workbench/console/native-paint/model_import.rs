@@ -45,6 +45,8 @@ struct Request {
     scratch: PathBuf,
     data: PathBuf,
     preserve_textures: bool,
+    #[serde(default)]
+    repeat_uv: bool,
     #[serde(flatten)]
     model: Model,
 }
@@ -80,6 +82,7 @@ fn prepare(request: Request) -> Result<(Target, PathBuf, Value), ImportError> {
         scratch,
         data,
         preserve_textures,
+        repeat_uv,
         model,
     } = request;
     let converted = scratch.join("converted.glb");
@@ -125,7 +128,7 @@ fn prepare(request: Request) -> Result<(Target, PathBuf, Value), ImportError> {
     let animation = rig_import::extract(&input, &static_glb)
         .map_err(|error| ImportError::stage(error, "角色数据读取失败"))?;
     let input = if animation.is_some() { static_glb } else { input };
-    let paint = register_import(input, staging.clone(), material, textures)
+    let paint = register_import(input, staging.clone(), material, textures, repeat_uv)
         .map_err(|error| ImportError::stage(error, fallback))?;
     let target = Target::unique(&data);
     let mut document = target

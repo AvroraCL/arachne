@@ -180,6 +180,7 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
 export function setupProjectFiles({canOpen,create,restore,notice,activateTemplate,composition,openMmd}){
   const byId=id=>document.getElementById(id);
   const name=byId('new-paint-name'),material=byId('new-paint-material'),sourceTextures=byId('new-paint-source-textures');
+  const repeatUV=byId('new-paint-repeat-uv');
   const workingSpace=byId('new-paint-working-space');
   fillWorkingSpaces(workingSpace,'srgb',space=>space!=='linear');
   syncSelectMenu(workingSpace);
@@ -292,7 +293,14 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
       upAxisRow.hidden=format!=='obj';
       modelHint.hidden=!['obj','gltf'].includes(format);
       modelHint.textContent=format==='obj'?'可同时选择 OBJ、MTL 和引用的图片。':'请一并选择 glTF 引用的 BIN 和图片。';
-      sourceTextures.closest('label').hidden=!format||format==='svg';
+      const unmapped=format==='obj'&&model?.entries.length===0;
+      repeatUV.closest('label').hidden=!format||format==='svg'||unmapped;
+      sourceTextures.closest('label').hidden=!format||format==='svg'||unmapped;
+      if(model&&format==='obj'){
+        sourceTextures.checked=!unmapped&&model.attachments.length>0;
+        if(unmapped)modelHint.textContent='未找到 UV，将自动展开并打包。已有图片不会自动套用。';
+        else if(!model.attachments.length)modelHint.textContent='仅导入模型和材质槽。如需源贴图，请添加 MTL 和图片。';
+      }
       syncTemplate(model);
       material.replaceChildren(new Option('自动选择',''),...(model?.entries||[]).map(([id,title])=>new Option(title,id)));
       syncSelectMenu(material);
@@ -304,7 +312,7 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
       const chosen=model&&material.value!==''?material.value:null;
       const key=template.value;
       const canvas=key==='drawing'?{width:width.valueAsNumber,height:height.valueAsNumber}:undefined;
-      name.disabled=material.disabled=template.disabled=sourceTextures.disabled=upAxis.disabled=workingSpace.disabled=true;
+      name.disabled=material.disabled=template.disabled=repeatUV.disabled=sourceTextures.disabled=upAxis.disabled=workingSpace.disabled=true;
       syncSelectMenu(material);syncSelectMenu(template);syncSelectMenu(upAxis);syncSelectMenu(workingSpace);
       profileOptions.disabled=true;
       try{
@@ -312,12 +320,13 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
           const {profileFile}=await import('./profile-model.mjs');
           model={format:'glb',file:await profileFile(profile.parts,profile.file.name)};
         }
+        if(model)model.repeatUV=repeatUV.checked&&!repeatUV.closest('label').hidden;
         const ok=await create(value,model,error,chosen,key,sourceTextures.checked,upAxis.value,workingSpace.value,canvas);
         return ok&&key;
       }catch(failure){error.textContent=failure.message;return false;}
       finally{
         profileOptions.disabled=false;
-        name.disabled=material.disabled=template.disabled=sourceTextures.disabled=upAxis.disabled=workingSpace.disabled=false;
+        name.disabled=material.disabled=template.disabled=repeatUV.disabled=sourceTextures.disabled=upAxis.disabled=workingSpace.disabled=false;
         syncSelectMenu(material);syncSelectMenu(template);syncSelectMenu(upAxis);syncSelectMenu(workingSpace);
       }
     }
@@ -331,6 +340,12 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
     label:byId('paint-import-label'),size:byId('paint-import-size'),choose:byId('choose-paint-import'),
     close:byId('paint-import-close'),submit:byId('paint-import-submit'),error:byId('paint-import-error'),
     async check(files){
+      if(files.some(file=>modelExtension.test(file.name))){
+        if(files.some(file=>/\.(arcd|zip)$/i.test(file.name)))throw Error('请单独打开工程包或模型');
+        byId('paint-import-dialog').close();
+        show('model',files);
+        return;
+      }
       if(files.length!==1)throw Error('一次请选择一个工程文件');
       const [file]=files;
       await checkArchive(file);
@@ -361,7 +376,7 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
         '　'+p.layers+' 个主材质图层　'+p.cameras+' 个机位';
       area.querySelector('small').textContent=p.supported?'打开副本':'请使用匹配的版本打开';
     },
-    defaultLabel:'拖入 .arcd 或 .zip 文件',defaultHint:'工程副本或交付包',async commit(archive,error){
+    defaultLabel:'拖入工程或模型',defaultHint:'ARCD、ZIP、OBJ、GLB、glTF',async commit(archive,error){
       if(!archive.composition)return restore(archive.file,error);
       return composition(archive.composition,error);
     }
@@ -375,7 +390,7 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
       template.value=format||files?.length?'texture':initialTemplate;syncSelectMenu(template);
       width.value=height.value='2048';
       name.value=suggested=templateName();
-      sourceTextures.checked=true;upAxis.value='y';syncSelectMenu(upAxis);
+      repeatUV.checked=false;sourceTextures.checked=true;upAxis.value='y';syncSelectMenu(upAxis);
       modelFormat=format||files?.find(file=>modelExtension.test(file.name))?.name.match(modelExtension)?.[1].toLowerCase();
       const picker=modelPickers[modelFormat];
       name.placeholder=picker?'使用模型文件名':'';
@@ -420,9 +435,12 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
     document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
     try{
       const {openVehicles}=await import('./vehicle-browser.mjs');
-      openVehicles(digest,async(file,error)=>{
+      openVehicles(digest,async(file,error,repeatUV)=>{
         const model=await checkModel([file],'glb');
-        return create(file.name.slice(0,-4),model,error,model.entries[0]?.[0],'texture',true,'y','srgb');
+        // A UV accessor alone does not make the first material paintable.
+        // Let the native registrar choose after examining actual triangles.
+        model.repeatUV=repeatUV;
+        return create(file.name.slice(0,-4),model,error,null,'texture',true,'y','srgb');
       },()=>activateTemplate('texture'));
     }catch(e){notice?.(e.message);}
   };

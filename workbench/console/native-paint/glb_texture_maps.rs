@@ -247,6 +247,8 @@ pub(crate) fn repeat_axes(metadata: &[u8]) -> Result<Vec<[bool; 2]>> {
     let doc: Maps = serde_json::from_slice(metadata)?;
     Ok(doc.materials.iter().map(|m| {
         let info = &m["pbrMetallicRoughness"]["baseColorTexture"];
+        // A repeat opt-in applies only to slots without a source sampler.
+        if info.is_null() && m["extras"]["arachneRepeatUV"] == true { return [true; 2]; }
         let Some(texture) = info["index"].as_u64().and_then(|i| doc.textures.get(i as usize)) else {
             return [false; 2];
         };

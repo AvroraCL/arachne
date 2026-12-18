@@ -314,7 +314,7 @@ struct BuiltMesh {
     primitives: IndexMap<(usize, bool), Group>,
 }
 
-fn mesh(model: &Obj, object: &Object, z_up: bool) -> BuiltMesh {
+fn mesh(model: &Obj, object: &Object, z_up: bool, generated: &mut Option<std::vec::IntoIter<[f64; 2]>>) -> BuiltMesh {
     let orient = |[x, y, z]: Point| if z_up { [x, z, -y] } else { [x, y, z] }.map(|part| part as f32);
     let mut smooth = HashMap::<(usize, usize), Point>::new();
     for face in &object.faces {
@@ -329,18 +329,19 @@ fn mesh(model: &Obj, object: &Object, z_up: bool) -> BuiltMesh {
         welded: Vec::new(), primitives: IndexMap::new() };
     let (mut vertices, mut welded) = (HashMap::new(), HashMap::new());
     for (face_id, face) in object.faces.iter().enumerate() {
-        let has_uv = face.corners[0].uv.is_some();
+        let has_uv = generated.is_some() || face.corners[0].uv.is_some();
         let primitive = result.primitives.entry((face.material, has_uv)).or_default();
         let polygon = primitive.indices.len() / 3;
         primitive.faces.extend(std::iter::repeat_n(polygon, face.triangles.len()));
-        let references: Vec<_> = face.corners.iter().map(|&Corner { vertex, uv, normal }| {
+        let mut reference = |Corner { vertex, uv, normal }: Corner, projected: Option<[f64; 2]>| {
+            let coord = projected.or_else(|| uv.map(|i| model.uv[i])).unwrap_or_default().map(|v| v as f32);
             let split = if let Some(normal) = normal { SplitNormal::Authored(normal) }
                 else if let Some(group) = face.smoothing { SplitNormal::Smooth(group) }
                 else { SplitNormal::Flat(face_id) };
-            *vertices.entry((vertex, uv, split)).or_insert_with(|| {
+            *vertices.entry((vertex, uv, split, coord.map(f32::to_bits))).or_insert_with(|| {
                 let index = result.positions.len() as u32;
                 result.positions.push(orient(model.points[vertex]));
-                result.uv.push(uv.map_or([0.; 2], |index| model.uv[index].map(|v| v as f32)));
+                result.uv.push(coord);
                 let mut value = match split {
                     SplitNormal::Authored(n) => model.normals[n],
                     SplitNormal::Smooth(group) => smooth[&(vertex, group)],
@@ -355,8 +356,18 @@ fn mesh(model: &Obj, object: &Object, z_up: bool) -> BuiltMesh {
                 result.welded.push(*welded.entry(vertex).or_insert(index));
                 index
             })
-        }).collect();
-        primitive.indices.extend(face.triangles.iter().flatten().map(|&index| references[index]));
+        };
+        if let Some(coords) = generated {
+            // A polygon may span several projected charts. Keep face and weld IDs.
+            for &index in face.triangles.iter().flatten() {
+                let point = coords.next().expect("one UV per triangle corner");
+                primitive.indices.push(reference(face.corners[index], Some(point)));
+            }
+        } else {
+            // Retain the original OBJ converter's vertex numbering and UV digest.
+            let references: Vec<_> = face.corners.iter().map(|&c| reference(c, None)).collect();
+            primitive.indices.extend(face.triangles.iter().flatten().map(|&i| references[i]));
+        }
     }
     result
 }
@@ -374,17 +385,23 @@ pub(crate) fn convert(config: Config) -> Result<Option<usize>> {
     let files = crate::obj_material::attachment_paths(
         attachments.into_iter().map(|file| (file.name, file.path)))?;
     let properties = read_materials(&model.libraries, &files, preserve_textures)?;
-    let paintable: HashSet<_> = model.objects.iter().flat_map(|object| &object.faces)
+    let mut paintable: HashSet<_> = model.objects.iter().flat_map(|object| &object.faces)
         .filter_map(|face| face.corners[0].uv.is_some().then_some(face.material)).collect();
-    if paintable.is_empty() {
-        return Err("OBJ 没有可用的 UV，请先在建模软件中展开 UV".into());
-    }
+    // Only generate an atlas for a completely unmapped file. Never repack authored
+    // slots or silently map an existing image onto invented coordinates.
+    let mut generated = if paintable.is_empty() {
+        let indices = model.objects.iter().flat_map(|o| &o.faces).flat_map(|f| {
+            paintable.insert(f.material);
+            f.triangles.iter().flatten().map(|&i| f.corners[i].vertex)
+        }).collect();
+        Some(crate::uv_atlas::unwrap_mesh(model.points.clone(), indices)?.into_iter())
+    } else { None };
     let selected = material.as_ref().map(|name| model.materials.get_index_of(name)
         .filter(|key| paintable.contains(key)).ok_or("所选 OBJ 材质没有可用的 UV")).transpose()?;
     let mut output = GlbBuilder::default();
     let mut slots = HashMap::new();
     for object in model.objects.iter().filter(|object| !object.faces.is_empty()) {
-        let mesh = mesh(&model, object, z_up);
+        let mesh = mesh(&model, object, z_up, &mut generated);
         let position = output.vectors(&mesh.positions, Some(&mesh.welded))?;
         let normal = output.vectors(&mesh.normals, None)?;
         let uv = output.vectors(&mesh.uv, None)?;
@@ -398,7 +415,9 @@ pub(crate) fn convert(config: Config) -> Result<Option<usize>> {
                 let label = if !has_uv && paintable.contains(&key) { format!("{name} · 无 UV") }
                     else { name.to_owned() };
                 let slot = output.materials.len();
-                let data = write_material(&mut output, &label, properties.get(name), &files, preserve_textures && has_uv)?;
+                let mut data = write_material(&mut output, &label, properties.get(name), &files,
+                    preserve_textures && has_uv && generated.is_none())?;
+                if generated.is_some() { data["extras"]["arachneGeneratedUV"] = json!(true); }
                 output.materials.push(data);
                 slots.insert((key, has_uv), slot);
                 slot

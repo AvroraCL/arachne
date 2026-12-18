@@ -1223,6 +1223,7 @@ const newProjectFromTemplate=setupProjectFiles({
   create:(name,model,error,material,projectTemplate,preserveTextures,upAxis,workingColorSpace,canvas)=>run(async()=>{
     const options=new URLSearchParams({name,workingColorSpace,projectTemplate,...(material==null?{}:{material}),...(!preserveTextures?{textures:'blank'}:{})});
     let project;
+    if(model?.repeatUV)options.set('repeatUV','1');
     if(model&&model.format!=='glb'){
       const files=new FormData();
       files.append('model',model.file);

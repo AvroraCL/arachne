@@ -152,7 +152,7 @@
           <p data-en="Only live CLI edits to this project appear here. Offline files and other projects stay separate. Compare the service and ID with arachne project list.">只接收当前工程的在线提交。离线源稿和其他工程的修改不会自动显示。用 arachne project list 核对服务地址和工程 ID。</p>
           <div class="follow-actions">
             <button type="button" data-open="open-projects" data-en="Switch project">切换工程</button>
-            <button type="button" data-open="open-paint-import" data-en="Open .arcd">打开 .arcd</button>
+            <button type="button" data-open="open-paint-import" data-en="Open file">打开文件</button>
           </div>
         </div>
       </details>
@@ -853,6 +853,7 @@
       <label class="new-paint-material-row" hidden>涂装材质<select id="new-paint-material" aria-label="涂装材质"></select></label>
       <label class="new-paint-material-row" hidden>向上轴<select id="new-paint-up-axis" aria-label="向上轴"><option value="y">Y 向上</option><option value="z">Z 向上</option></select></label>
       <label class="new-paint-material-row" hidden>保留源贴图<input id="new-paint-source-textures" type="checkbox" checked title="将源贴图导入为可编辑填充层"></label>
+      <label class="new-paint-material-row" hidden title="用于没有底色贴图的重复纹理，保留原坐标。UDIM 请勿勾选">超界 UV 平铺<input id="new-paint-repeat-uv" type="checkbox"></label>
       <p class="project-copy-source" id="new-paint-sidecar-hint" hidden></p>
     </div>
     </div>
@@ -878,9 +879,9 @@
     <header><h2 id="paint-import-title">打开工程文件</h2><button id="paint-import-close" type="button">关闭</button></header>
     <div class="paint-form-content">
       <div id="paint-import-drop" class="project-file-drop" role="group" aria-label="工程文件">
-        <div><strong id="paint-import-label">拖入 .arcd 或 .zip 文件</strong><small id="paint-import-size">工程副本或交付包</small></div>
+        <div><strong id="paint-import-label">拖入工程或模型</strong><small id="paint-import-size">ARCD、ZIP、OBJ、GLB、glTF</small></div>
         <button id="choose-paint-import" type="button">选择文件…</button>
-        <input id="paint-import-file" type="file" accept=".arcd,.zip,application/zip" aria-label="选择工程文件" hidden>
+        <input id="paint-import-file" type="file" accept=".arcd,.zip,application/zip,.obj,.glb,.gltf,.mtl,.bin,.png,.jpg,.jpeg,.webp" aria-label="选择工程文件" multiple hidden>
       </div>
       <div id="archive-preview" hidden><img alt="登记模型预览" hidden><div><strong></strong><p></p><small></small></div></div>
     </div>

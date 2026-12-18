@@ -146,11 +146,14 @@ fn orient(c: &mut Chart, points: &mut [Uv]) {
     }
 }
 
-fn project(part: usize, p: &Part, angle: f64, out: &mut [Uv], charts: &mut Vec<Chart>) {
+fn project(part: usize, p: &Part, angle: f64, out: &mut [Uv], charts: &mut Vec<Chart>, chart_limit: usize) {
     let count = p.indices.len() / 3;
-    let mut aliases = vec![0; p.positions.len()];
-    crate::model_weld::position_aliases(&p.positions, &mut aliases);
-    let id = |i: usize| p.groups.as_ref().map_or(aliases[i] as usize, |g| g[i]);
+    let mut aliases = Vec::new();
+    if p.groups.is_none() {
+        aliases.resize(p.positions.len(), 0);
+        crate::model_weld::position_aliases(&p.positions, &mut aliases);
+    }
+    let id = |i: usize| p.groups.as_ref().map_or_else(|| aliases[i] as usize, |g| g[i]);
     let seams: HashSet<_> = p
         .seams
         .iter()
@@ -228,6 +231,8 @@ fn project(part: usize, p: &Part, angle: f64, out: &mut [Uv], charts: &mut Vec<C
                 let a = sub(p.positions[p.indices[3 * f + k]], origin);
                 [dot(a, u), dot(a, v)]
             });
+            // Bound quadratic overlap work on large, flat imported panels.
+            if faces.len() >= chart_limit { break; }
             if faces.iter().any(|&i| overlap(&tri, &out[3 * i..3 * i + 3])) {
                 continue;
             }
@@ -307,7 +312,31 @@ fn place(charts: &[Chart], scale: f64, pad: f64, rotate: bool) -> Option<Vec<Pla
     Some(result)
 }
 
-fn atlas(req: Request) -> Result<Value, &'static str> {
+struct Layout {
+    coords: Vec<Vec<Uv>>,
+    count: usize,
+    fixed: usize,
+    area: f64,
+    adjusted: Option<[usize; 2]>,
+}
+
+// Native import uses the same layout engine without serializing millions of corners.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn unwrap_mesh(positions: Vec<Point>, indices: Vec<usize>) -> Result<Vec<Uv>, &'static str> {
+    let part = Part {
+        uv: vec![[0.; 2]; positions.len()], islands: vec![0; indices.len() / 3],
+        groups: Some((0..positions.len()).collect()), positions, indices,
+        seams: Vec::new(), selected: None,
+    };
+    let layout = layout(Request {
+        parts: vec![part], angle: Some(55.), margin: 2, rotate: true,
+        normalize: false, correct: false, keep_size: false,
+    }, 1024)?;
+    Ok(layout.coords.into_iter().next().unwrap())
+}
+
+fn layout(req: Request, chart_limit: usize) -> Result<Layout, &'static str> {
     if !(1..=128).contains(&req.margin) || req.angle.is_some_and(|a| !(1.0..=85.0).contains(&a)) {
         return Err("请检查切分角度和 UV 间距");
     }
@@ -348,7 +377,7 @@ fn atlas(req: Request) -> Result<Value, &'static str> {
             }
         }
         if let Some(angle) = req.angle {
-            project(part, p, angle, &mut out, &mut charts);
+            project(part, p, angle, &mut out, &mut charts, chart_limit);
         }
         coords.push(out);
     }
@@ -449,9 +478,14 @@ fn atlas(req: Request) -> Result<Value, &'static str> {
             coverage += area(tri[0], tri[1], tri[2]).abs() * 0.5;
         }
     }
-    let mut result =
-        json!({"coords":coords,"count":charts.len(),"fixed":stationary.len(),"area":coverage});
-    if req.correct {
+    Ok(Layout { coords, count: charts.len(), fixed: stationary.len(), area: coverage,
+        adjusted: req.correct.then_some(adjusted) })
+}
+
+fn atlas(req: Request) -> Result<Value, &'static str> {
+    let Layout { coords, count, fixed, area, adjusted } = layout(req, usize::MAX)?;
+    let mut result = json!({"coords":coords,"count":count,"fixed":fixed,"area":area});
+    if let Some(adjusted) = adjusted {
         result["adjusted"] = json!(adjusted);
     }
     Ok(result)

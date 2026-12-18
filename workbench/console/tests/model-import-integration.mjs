@@ -520,7 +520,7 @@ async function chooseTextured(reopened,file){
   await dialog.getByRole('option',{name:'纹理绘制',exact:true}).click();
   await dialog.locator('#new-paint-model').setInputFiles(file);
   await dialog.getByLabel('保留源贴图').waitFor();
-  assert.equal(await dialog.getByLabel('保留源贴图').isChecked(),true);
+  assert.equal(await dialog.getByLabel('保留源贴图').isChecked(),!file.endsWith('.obj'));
   return dialog;
 }
 
@@ -554,6 +554,7 @@ async function verifyObjSidecars(reopened,legacy=false){
   ].join('\n'),objColor,objRoughness]);
   const countBeforeObj=(await api('/api/projects')).length;
   const objDialog=await chooseTextured(reopened,objFile);
+  await objDialog.locator('#new-paint-source-textures').check();
   await objDialog.locator('#new-paint-submit').click();
   await objDialog.getByText(/缺少 MTL/).waitFor();
   assert.equal((await api('/api/projects')).length,countBeforeObj);

@@ -134,7 +134,12 @@ export function openVehicles(digest,create,activate){
     submit.disabled=loading||!parts.canImport();
   },object=>preview.highlight(object),find('.vehicle-stage'),find('.vehicle-settings'));
   let shown=null;
-  const controls=[root,scan,search,kind,country,lod,size];
+  const wrap=document.createElement('label'),repeatUV=document.createElement('input');
+  repeatUV.type='checkbox';
+  wrap.append(repeatUV,tr('超界 UV 平铺','Repeat UVs'));
+  wrap.title=tr('无底色贴图时平铺超界 UV，保留原坐标。UDIM 请勿勾选','Repeat untextured UVs outside 0–1. Leave off for UDIM.');
+  find('.vehicle-settings').append(wrap);
+  const controls=[root,scan,search,kind,country,lod,size,repeatUV];
   function lock(busy){
     loading=busy;
     parts.objects.lock(busy);
@@ -280,7 +285,7 @@ export function openVehicles(digest,create,activate){
         text(status,tr('已取消导入','Import cancelled'));return;
       }
       committing=true;cancel.disabled=true;text(status,tr('正在创建涂装工程…','Creating paint project…'));
-      if(await create(file,status)){dialog.close();activate();}
+      if(await create(file,status,repeatUV.checked)){dialog.close();activate();}
     }catch(e){fail(e,signal);}
     finally{committing=false;cancel.disabled=false;lock(false);}
   }

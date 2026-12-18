@@ -393,6 +393,13 @@ mod viewport_tests {
 mod model_matrix;
 mod model_transform;
 mod morphology;
+#[path = "uv-selection-wasm/src/model_weld.rs"]
+mod model_weld;
+#[path = "uv-selection-wasm/src/uv_space.rs"]
+mod uv_space;
+#[allow(dead_code)]
+#[path = "uv-selection-wasm/src/uv_atlas.rs"]
+mod uv_atlas;
 mod obj_import;
 mod obj_input;
 mod obj_material;
