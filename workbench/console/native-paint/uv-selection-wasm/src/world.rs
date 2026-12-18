@@ -40,7 +40,9 @@ struct Ocean {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Wake {
+pub(crate) struct Wake {
+    #[serde(default)]
+    anchor: Option<u32>,
     x: f64,
     z: f64,
     heading: f64,
@@ -62,12 +64,16 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
         return Err("天空或太阳参数超出范围");
     }
     if let Some(map) = w.hdr {
-        if map.len() != 699052
-            || STANDARD.decode(map).map_or(true, |v| {
-                v.len() != 512 * 256 * 4 || v.chunks_exact(4).any(|p| p[3] > 143)
-            })
-        {
-            return Err("环境贴图必须为 512 × 256 的 RGBE 数据");
+        // Older archives use 512. Bound allocation before decoding untrusted data.
+        let bytes = [512usize, 1024, 2048]
+            .into_iter()
+            .map(|w| w * w * 2)
+            .find(|n| n.div_ceil(3) * 4 == map.len())
+            .ok_or("环境贴图尺寸无效")?;
+        if STANDARD.decode(map).map_or(true, |v| {
+            v.len() != bytes || v.chunks_exact(4).any(|p| p[3] > 143)
+        }) {
+            return Err("环境贴图需要有效的 RGBE 数据");
         }
     } else if w.sky == "hdr" {
         return Err("请选择 HDR 或 EXR 环境贴图");
@@ -133,11 +139,11 @@ pub fn plan(azimuth: f64, elevation: f64, haze: f64, sky: bool) -> Result<Value,
     let warm = (1.0 - y.max(0.0) * 2.0).max(0.0);
     let mut result = json!({"direction":direction,"color":[1.0,0.96-0.44*warm,0.91-0.68*warm],"gain":(y*9.0).clamp(0.0,1.0)});
     if sky {
-        let mut data = Vec::with_capacity(512 * 256 * 4);
-        for j in 0..256 {
-            let (mu, q) = ((j as f64 - 127.5) * PI / 256.0).sin_cos();
-            for i in 0..512 {
-                let (z, x) = ((i as f64 - 255.5) * TAU / 512.0).sin_cos();
+        let mut data = Vec::with_capacity(1024 * 512 * 4);
+        for j in 0..512 {
+            let (mu, q) = ((j as f64 - 255.5) * PI / 512.0).sin_cos();
+            for i in 0..1024 {
+                let (z, x) = ((i as f64 - 511.5) * TAU / 1024.0).sin_cos();
                 let rgb = radiance(
                     mu,
                     q * (x * direction[0] + z * direction[2]) + mu * y,
@@ -207,4 +213,29 @@ pub fn waves(wind: f64, direction: f64) -> Result<Value, &'static str> {
         data.push(255);
     }
     Ok(json!({"waves":waves,"ripples":STANDARD.encode(data)}))
+}
+
+// Column-major object-to-world transform after the animation pose is applied.
+// Use the horizontal projections of both axes for vessels with pitch and roll.
+pub fn wake(k: Wake, matrix: [f64; 16]) -> Result<Value, &'static str> {
+    if k.anchor.is_none() || !matrix.iter().all(|x| x.is_finite()) {
+        return Err("缺少航迹绑定物体");
+    }
+    let (s, c) = k.heading.to_radians().sin_cos();
+    let project = |x: f64, z: f64| {
+        [
+            matrix[0] * x + matrix[8] * z,
+            matrix[2] * x + matrix[10] * z,
+        ]
+    };
+    let [x, z] = project(k.x, k.z);
+    let [dx, dz] = project(s, c);
+    let [bx, bz] = project(c, -s);
+    let length = k.length * dx.hypot(dz);
+    let beam = k.beam * bx.hypot(bz);
+    if !(length > 1e-6 && beam > 1e-6) {
+        return Ok(Value::Null);
+    }
+    Ok(json!({"x":x+matrix[12],"z":z+matrix[14],
+        "length":length,"beam":beam,"heading":dx.atan2(dz).to_degrees().rem_euclid(360.)}))
 }

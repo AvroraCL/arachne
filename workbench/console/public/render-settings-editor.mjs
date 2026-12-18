@@ -163,7 +163,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   }
   const lightStrength=number(lightingFields,'lightStrength','灯光倍率',...renderLightingLimits.lightStrength,.02,.01,editLighting);
   const environmentStrength=number(lightingFields,'environmentStrength','环境倍率',...renderLightingLimits.environmentStrength,.02,.01,editLighting);
-  const syncWorld=worldEditor({el,row,number,check,parent:lightingFields,edit:editLighting,project,error:e=>ctx.error(e)});
+  const syncWorld=worldEditor({el,row,number,check,hullObjects:settings.hullObjects,parent:lightingFields,edit:editLighting,project,error:e=>ctx.error(e)});
   const studioFields=el('div');lightingFields.append(studioFields);
   const rotation=number(studioFields,'rotation','灯光旋转',...renderLightingLimits.rotation,1,1,editLighting);
   const environmentColor=el('input');environmentColor.type='color';environmentColor.setAttribute('aria-label','环境颜色');

@@ -6,7 +6,13 @@ import {processRenderLighting} from './uv-selection-geometry.mjs';
 export const worldDefaults={sky:'daylight',background:true,azimuth:225,elevation:20,
   backgroundEv:0,rotation:0,strength:3,haze:.25,fog:.12,mixed:false};
 
-const W=512,H=256;
+// Preserve the source up to 2K. Older projects still contain 512-wide RGBE.
+const widths=[512,1024,2048];
+export function panoramaWidth(hdr){
+  const width=widths.find(w=>Math.ceil(w*w*2/3)*4===hdr.length);
+  if(!width)throw Error('环境图尺寸无效');
+  return width;
+}
 function dimensions(buffer,exr){
   const bytes=new Uint8Array(buffer),header=new TextDecoder('latin1').decode(bytes.subarray(0,65536));
   if(!exr){
@@ -41,6 +47,7 @@ export async function importPanorama(file){
     (await import('three/addons/loaders/HDRLoader.js')).HDRLoader;
   const {data,width,height}=new Loader().setDataType(T.FloatType).parse(buffer);
   if(w!==width||h!==height||data.length!==w*h*4)throw Error('全景图数据无效');
+  const W=widths.filter(n=>n<=w).at(-1)||512,H=W/2;
   const out=new Uint8Array(W*H*4);
   let peak=0,azimuth=0,elevation=0;
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
@@ -72,7 +79,8 @@ export function daylight({azimuth,elevation,haze,sky,rotation=0},pixels=false){
 }
 
 export function worldTexture(world){
-  const raw=atob(world.sky==='hdr'?world.hdr:daylight(world,true).pixels);
+  const source=world.sky==='hdr'?world.hdr:daylight(world,true).pixels;
+  const W=panoramaWidth(source),H=W/2,raw=atob(source);
   const pixels=new Float32Array(W*H*4);
   const shift=world.sky==='hdr'?Math.round((world.rotation||0)*W/360):0;
   for(let i=0;i<pixels.length;i+=4){
@@ -82,6 +90,7 @@ export function worldTexture(world){
     pixels[i+3]=1;
   }
   const tex=new T.DataTexture(pixels,W,H,T.RGBAFormat,T.FloatType);
+  tex.wrapS=T.RepeatWrapping;
   tex.mapping=T.EquirectangularReflectionMapping;
   tex.minFilter=tex.magFilter=T.LinearFilter;
   tex.colorSpace=T.LinearSRGBColorSpace;tex.needsUpdate=true;

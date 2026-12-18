@@ -130,7 +130,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       sync();
     },
     sync,
-    setWorldTime:world.setTime,
+    setWorldTime:world.setTime,followHull:world.follow,
     drawWorld:camera=>world.draw(camera,customLighting?.world),
     get: () => settings,
     drawTransparent(draw){
@@ -151,13 +151,14 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       }
     },
     drawRenderOverlays(action) {
+      const restoreOcean=world.hideOcean();
       const floorVisible=floor.visible,shadows=renderer.shadowMap.enabled,gridOrder=grid.renderOrder;
       const axesOrder=axes.renderOrder;
       floor.visible=false;grid.userData.overRender=true;renderer.shadowMap.enabled=false;
       // The traced image is already on the canvas; let the depth pass precede the grid.
       grid.renderOrder=2;axes.renderOrder=3;
       try{return action();}
-      finally{floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;axes.renderOrder=axesOrder;renderer.shadowMap.enabled=shadows;}
+      finally{restoreOcean();floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;axes.renderOrder=axesOrder;renderer.shadowMap.enabled=shadows;}
     },
     dispose() {
       world.dispose();

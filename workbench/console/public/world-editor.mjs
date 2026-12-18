@@ -1,7 +1,7 @@
-import {worldDefaults,importPanorama} from './world-texture.mjs';
+import {worldDefaults,importPanorama,panoramaWidth} from './world-texture.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 
-export function worldEditor({el,row,number,check,parent,edit,project,error}){
+export function worldEditor({el,row,number,check,hullObjects,parent,edit,project,error}){
   const mode=el('select');
   mode.setAttribute('aria-label','世界环境');
   mode.append(new Option('默认',''),new Option('物理天空','daylight'),new Option('HDR 全景','hdr'));
@@ -38,7 +38,7 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
     fog:number(body,'fog','高度雾',0,2,.005,.001,update)
   };
   const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
-  const enable=check(body,'ocean','实时海洋',({ocean})=>update({ocean:ocean?oceanDefault:null}));
+  const enable=check(body,'ocean','海洋',({ocean})=>update({ocean:ocean?oceanDefault:null}));
   const sea=el('div');body.append(sea);
   const waves=patch=>update({ocean:{...world.ocean,...patch}});
   const fields={
@@ -50,6 +50,11 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
   };
   const wakeToggle=check(sea,'wake','船舶航迹',({wake})=>waves({wake:wake?{x:0,z:0,length:100,beam:15,heading:0}:null}));
   const trail=el('div');sea.append(trail);
+  const hull=el('select');
+  hull.setAttribute('aria-label','跟随船体');
+  row(trail,'跟随船体',hull);
+  hull.onchange=()=>waves({wake:{...world.ocean.wake,anchor:hull.value===''?null:Number(hull.value)}});
+  let hullKey;
   const wakeFields={};
   for(const [key,label,min,max] of [['x','中心 X',-1e6,1e6],['z','中心 Z',-1e6,1e6],['heading','航向 °',0,360],['length','船长',.1,10000],['beam','船宽',.1,10000]]){
     wakeFields[key]=number(trail,key,label,min,max,.1,.1,patch=>waves({wake:{...world.ocean.wake,...patch}}));
@@ -65,6 +70,18 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
     }
     const wake=world.ocean?.wake;
     wakeToggle.disabled=busy;wakeToggle.checked=!!wake;trail.hidden=!wake;
+    open.textContent=world.hdr?'导入 HDR / EXR ('+panoramaWidth(world.hdr)+' × '+panoramaWidth(world.hdr)/2+')':'导入 HDR / EXR';
+    if(wake){
+      const entries=hullObjects?.()||new Map();
+      if(wake.anchor!=null&&!entries.has(wake.anchor))entries.set(wake.anchor,'物体不可见，航迹暂停');
+      const key=JSON.stringify([...entries]);
+      if(key!==hullKey){
+        hullKey=key;
+        hull.replaceChildren(new Option('固定在世界坐标',''),...Array.from(entries,([id,name])=>new Option(name,id)));
+      }
+      hull.value=String(wake.anchor??'');hull.disabled=busy;syncSelectMenu(hull);
+      hull.title='绑定后，中心坐标、航向和尺寸以船体局部坐标为准';
+    }
     if(wake)for(const [k,input] of Object.entries(wakeFields)){
       input.disabled=busy;
       if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=wake[k];

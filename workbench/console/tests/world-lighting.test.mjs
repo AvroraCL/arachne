@@ -52,3 +52,22 @@ test('ocean validates wave controls and evaluates time from the frame, not the w
   assert.ok(u.waves.value.every(w=>Math.abs(w.z**2-9.81*Math.hypot(w.x,w.y))<1e-6));
   sea.dispose();
 });
+
+test('hull-local wake follows the posed hierarchy and disappears with its anchor',async()=>{
+  const {resolveWake}=await import('../public/ocean.mjs');
+  const {Group}=await import('three');
+  const root=new Group(),hull=new Group();
+  root.add(hull);hull.userData.modelingObject=0;
+  root.position.set(11,0,25);root.rotation.y=Math.PI/2;
+  hull.scale.set(2,1,3);
+  const k={anchor:0,x:1,z:2,heading:0,length:60,beam:8};
+  const projected=resolveWake(k,root);
+  assert.ok(Math.abs(projected.x-17)<1e-6&&Math.abs(projected.z-23)<1e-6);
+  assert.ok(Math.abs(projected.heading-90)<1e-6);
+  assert.equal(projected.length,180);
+  assert.equal(projected.beam,16);
+  hull.visible=false;
+  assert.equal(resolveWake(k,root),null);
+  assert.equal(resolveWake({...k,anchor:9},root),null);
+  assert.equal(resolveWake({...k,anchor:null},root).heading,0);
+});

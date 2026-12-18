@@ -226,6 +226,7 @@ export function setupPaintRenderSettings({
     setCameraLens:editProjectCameraLens,
     projectAppearance:()=>project()?.paint.renderAppearance||null,
     setAppearance:changeRenderAppearance,
+    hullObjects:()=>deliveryViewport()?.hullObjects?.()||new Map(),
     projectLighting:()=>project()?.paint.renderLighting||null,
     setLighting:changeRenderLighting,
     projectOptics:()=>project()?.paint.renderOptics||null,
