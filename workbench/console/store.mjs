@@ -1,4 +1,5 @@
-import {applyCapacity} from './public/uv-selection-geometry.mjs';
+import {getHeapStatistics} from 'node:v8';
+import {applyCapacity,capacity} from './public/uv-selection-geometry.mjs';
 import {checkProjectGrowth} from './public/project-capacity.mjs';
 import {readMachinePolicy,retainedSteps,checkpointWithCopy} from './studio-storage.mjs';
 import {dataDirectory} from './release-paths.mjs';
@@ -77,7 +78,12 @@ function projectFileState(id){
 const HOT_PROJECT_LIMIT=4;
 // Use serialized draft sizes as a lower-bound estimate. Oversized documents
 // stay in the native store, where revisions and history are already atomic.
-const HOT_PROJECT_BYTES=48*1024*1024;
+// Reserve headroom for the parsed document, the in-flight mutation and native
+// history buffers. Both the host limit and a constrained Node heap are binding.
+const HOT_PROJECT_BYTES=Math.floor(Math.min(
+  getHeapStatistics().heap_size_limit/32,capacity.memoryMiB*1024**2/128,192*1024**2
+));
+const previewDocumentLimit=BigInt(Math.floor(HOT_PROJECT_BYTES*2/3));
 const DEFERRED_BYTES=24*1024*1024;
 const DEFERRED_FLUSH_DEBOUNCE_MS=350;
 const DEFERRED_FLUSH_MAX_WAIT_MS=1500;
@@ -192,7 +198,7 @@ export function read(id){
 }
 
 // Share one parsed document across nearby read-only workbench requests.
-const previewDocumentLimit=32n*1024n*1024n;
+
 let previewProject=null,previewExpires;
 function retainPreviewProject(snapshot){
   previewProject=snapshot;
@@ -221,9 +227,13 @@ export function readPreviewProject(id){
   const snapshot={id,version,document:read(id)};
   // A second process can replace the draft during the native read.
   if(snapshot.document.workflowType==='pbr_paint'&&state&&state.size<=previewDocumentLimit&&projectFileVersion(id)===version){
-    retainPreviewProject(snapshot);
     const updatedHot=hotProjects.get(id);
-    if(updatedHot&&updatedHot.diskStamp===version)updatedHot.previewSnapshot=snapshot;
+    if(updatedHot&&updatedHot.diskStamp===version){
+      // Retain just the immutable hot copy, not the transient result of read().
+      snapshot.document=updatedHot.doc;
+      updatedHot.previewSnapshot=snapshot;
+    }
+    retainPreviewProject(snapshot);
   }
   return snapshot;
 }

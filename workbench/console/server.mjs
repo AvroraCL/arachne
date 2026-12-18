@@ -681,7 +681,12 @@ const server=http.createServer(async(req,res)=>{
     }
     const livePreview=paintWrite&&(operation==='scene-state'||operation==='texture-export'||operation==='image-live'||operation==='live'||operation==='draw-preview'||operation==='uv-panels');
     const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs'||(action==='paint'&&operation==='scene-summary'));
-    const view=livePreview||passiveView?readPreviewProject(id):null;
+    // A scene patch commits a clone synchronously. Borrowing the read-only
+    // snapshot avoids a second deep copy of dense tracks and embedded HDR.
+    const scenePatch=paintWrite&&operation==='commands'&&parts.length===5&&
+      Array.isArray(paintInput?.operations)&&paintInput.operations.length===1&&
+      ['animationPatch','environmentPatch'].includes(paintInput.operations[0]?.op);
+    const view=livePreview||passiveView||scenePatch?readPreviewProject(id):null;
     const version=livePreview?view.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=view?.document??read(id);
     if(action==='paint'&&doc.workflowType===PAINT){
