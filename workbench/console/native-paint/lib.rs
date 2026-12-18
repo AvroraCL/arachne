@@ -172,6 +172,7 @@ mod stroke_inflate;
 pub mod file_hash;
 mod archive_json;
 mod compact_json;
+mod archive_panorama;
 mod editable_manifest;
 pub mod file_checks;
 mod json_utf16;

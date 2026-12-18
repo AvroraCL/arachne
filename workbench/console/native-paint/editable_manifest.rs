@@ -417,6 +417,13 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
             archived_paint.insert(key, value);
         }
     }
+    let panorama = archived_paint.get("renderLighting")
+        .map(|raw| crate::archive_panorama::detach(raw,out)).transpose()?.flatten();
+    if let Some((lighting,_)) = &panorama {
+        archived_paint.insert("renderLighting",lighting);
+        let member = crate::archive_panorama::MEMBER;
+        files.insert(member.into(),out.join(member));
+    }
     let modeling = modeling.filter(|value| truthy(value));
     let model_fingerprint =
         modeling
@@ -469,7 +476,7 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
         asset_count: assets.len(),
         inventory,
         environment: serde_json::json!({
-            "schema":1, "format":version, "storage":1, "api":crate::WORKBENCH_API,
+            "schema":if panorama.is_some(){2}else{1}, "format":version, "storage":1, "api":crate::WORKBENCH_API,
             "application":include_str!("../public/app-version.mjs").lines().next().unwrap().split("'").nth(1),
             "build":std::env::var("ARACHNE_BUILD_ID").ok(),
             "platform":std::env::consts::OS, "arch":std::env::consts::ARCH,
@@ -477,8 +484,11 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
         }),
         geometry,
     };
-    let expected = registration.as_ref().into_iter().flat_map(|entry| &entry.files)
+    let mut expected: BTreeMap<String,String> = registration.as_ref().into_iter().flat_map(|entry| &entry.files)
         .map(|(name, sha)| (name.clone(), (*sha).to_owned())).collect();
+    if let Some((_,sha)) = panorama {
+        expected.insert(crate::archive_panorama::MEMBER.into(),sha);
+    }
     Ok(Prepared {
         revision,
         editable: serde_json::to_value(editable)?,

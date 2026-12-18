@@ -1,6 +1,6 @@
 //! Restore portable project and historical delivery ZIPs into a staging directory.
 
-use crate::archive_json;
+use crate::{archive_json, archive_panorama};
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
 use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry, Source};
@@ -433,11 +433,16 @@ fn unpack_assets<'a>(
     Ok(index)
 }
 
-fn restore_manifest(original: &[u8], assets: &BTreeMap<&str, RestoredAsset<'_>>) -> Result<Box<RawValue>> {
+fn restore_manifest(original: &[u8], panorama: Option<&[u8]>, assets: &BTreeMap<&str, RestoredAsset<'_>>) -> Result<Box<RawValue>> {
     type Fields<'a> = IndexMap<String, &'a RawValue>;
     // Borrow nested paint, stroke and model records without rewriting their order.
     let mut manifest: Fields<'_> = serde_json::from_slice(original)?;
     let mut paint: Fields<'_> = serde_json::from_str(manifest["paint"].get())?;
+    let lighting;
+    if let Some(bytes) = panorama {
+        lighting = archive_panorama::embed(paint["renderLighting"],bytes)?;
+        paint.insert("renderLighting".into(),&lighting);
+    }
     let original_assets: Fields<'_> = serde_json::from_str(paint["assets"].get())?;
     let checked: IndexMap<_, _> = original_assets.keys().map(|id| (id, &assets[id.as_str()])).collect();
     let checked = to_raw_value(&checked)?;
@@ -448,19 +453,20 @@ fn restore_manifest(original: &[u8], assets: &BTreeMap<&str, RestoredAsset<'_>>)
 }
 
 fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
-    check_archive(archive, output, Some(output), |_, bytes, assets| restore_manifest(bytes, assets))
+    check_archive(archive, output, Some(output), |_, bytes, sky, assets| restore_manifest(bytes, sky, assets))
 }
 
 fn compatible(manifest:&Value, report:&Value) -> bool {
     matches!(manifest["version"].as_u64(), Some(1 | 2))
+        && archive_panorama::reference(manifest,report).is_ok()
         && report["editable"].get("environment").is_none_or(|env|
-            env["schema"] == 1 && env["format"] == manifest["version"] && env["storage"] == 1
+            matches!(env["schema"].as_u64(),Some(1 | 2)) && env["format"] == manifest["version"] && env["storage"] == 1
             && env["api"].as_u64().is_some_and(|api| api <= crate::WORKBENCH_API as u64))
 }
 
 fn check_archive<T>(
     archive: &Path, output: &Path, asset_dir: Option<&Path>,
-    finish: impl FnOnce(&Value, &[u8], &BTreeMap<&str, RestoredAsset<'_>>) -> Result<T>,
+    finish: impl FnOnce(&Value, &[u8], Option<&[u8]>, &BTreeMap<&str, RestoredAsset<'_>>) -> Result<T>,
 ) -> Result<T> {
     let mut input = Input::open(archive)?;
     require(input.entries.contains_key(MANIFEST), "此 ZIP 缺少可编辑清单，请从新版涂装工作台重新交付")?;
@@ -473,6 +479,13 @@ fn check_archive<T>(
     require(compatible(&manifest,&report), "工程需要不同的格式或运行环境，请使用对应版本打开")?;
     metadata_matches(&manifest, &report, project)?;
     check_editable_manifest(&manifest, project)?;
+    let sky = if let Some(sha) = archive_panorama::reference(&manifest,&report)? {
+        let name = archive_panorama::MEMBER;
+        require(hash_of(hashes,name)? == sha && input.size(name)? == archive_panorama::SIZE as u64, INVALID)?;
+        let bytes = input.read(name,archive_panorama::SIZE as u64,Some(sha))?;
+        require(archive_panorama::valid(&bytes),INVALID)?;
+        Some(bytes)
+    } else { None };
     // Older projects retain their existing manifest, asset and geometry checks.
     if let Some(expected) = report["editable"].get("inventory") {
         crate::editable_manifest::check_inventory(&manifest_bytes, expected)?;
@@ -514,7 +527,7 @@ fn check_archive<T>(
         }
     }
     let assets = unpack_assets(&mut input, asset_dir, paint, field(&report, "editable")?, hashes)?;
-    finish(&manifest, &manifest_bytes, &assets)
+    finish(&manifest, &manifest_bytes, sky.as_deref(), &assets)
 }
 
 /// Inspect the hash-bound manifest only. No extraction, registration or migration.
@@ -557,7 +570,7 @@ pub(crate) fn verify_snapshot(archive: &Path, staging: &Path, doc: &Value) -> Re
     fs::create_dir(staging)?;
     let source = &doc["source"];
     let sha = source["reviewSource"].as_str().and_then(|path| source["files"].get(path));
-    check_archive(archive, staging, None, |manifest, _, _| {
+    check_archive(archive, staging, None, |manifest, _, _, _| {
         require(
             doc["revision"] == manifest["revision"] && doc["name"] == manifest["name"]
                 && sha == Some(&manifest["geometry"]["modelSha256"])
@@ -571,7 +584,7 @@ pub(crate) fn verify_snapshot(archive: &Path, staging: &Path, doc: &Value) -> Re
 /// The staging directory must be new and is removed by the caller.
 pub fn list_archive_parts(archive: &Path, staging: &Path) -> Result<Value> {
     fs::create_dir(staging)?;
-    check_archive(archive, staging, None, |_, _, _| Ok(()))?;
+    check_archive(archive, staging, None, |_, _, _, _| Ok(()))?;
     let model = staging.join("registration/model.glb");
     require(model.is_file(), "工程包未包含可读取的登记模型")?;
     crate::part_edit::list(&model)
