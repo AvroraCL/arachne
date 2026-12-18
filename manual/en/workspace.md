@@ -121,11 +121,11 @@ In a rigged project, move to the desired start frame and choose 动作重定向.
 
 ## Import MMD motion
 
-1. Enable MMD 动作与模型 under 设置 → 插件与工具. Choose 文件 → 导入模型 → MMD (PMX). Select the PMX and its base color textures (PNG, JPEG, BMP or TGA). Only selected files are read. The report flags missing or ambiguous textures.
+1. Enable MMD 动作与模型 under 设置 → 插件与工具. Choose 文件 → 导入模型 → MMD (PMX). Select the PMX and its textures (PNG, JPEG, BMP or TGA), including custom toon ramps and SPH/SPA sphere maps. Only selected files are read. The report flags missing or ambiguous textures.
 2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and stays in the local browser cache. Relink it on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
 3. Choose 新建工程 to enter Animation. Source frame 0 maps to frame 1 at 30 fps. Enter 150 for a five-second check or leave the limit blank. Bullet uses the PMX collision groups, bodies and joints. Disable baking to compare. Save as .arcd to edit without the plugin.
 
-Bone names must match. IK and append transforms are baked into keys. Review unmatched bones in the report. SDEF and QDEF use linear skinning. Material and UV morphs, toon and sphere shading are not reproduced.
+Bone names must match. IK and append transforms are baked into keys. Review unmatched bones in the report. SDEF and QDEF use linear skinning. Material and UV morphs are not reproduced.
 
 With the workbench running, repeat `--texture` for extra textures, substitute `--pose pose.vpd` for motion or add `--frames 150` and `--no-physics`. Add music in the UI.
 
@@ -133,6 +133,16 @@ With the workbench running, repeat `--texture` for extra textures, substitute `-
 arachne aep enable mmd
 arachne mmd --model model.pmx --texture eye.bmp --motion dance.vmd --camera camera.vmd --json
 ```
+
+## Toon rendering for animation
+
+Use Material Preview and open 动画属性 → 卡通. PMX imports enable it automatically. For other models turn it on manually. Export through 导出动画 → 实时材质. GPU path tracing uses the original materials. Keep a separate copy for older versions and reopen projects with toon settings in the development build.
+
+- Choose 2–6 lighting bands, the key light angle and shadow strength. External toon ramps override the default shading ramp. SPH multiplies the base color and SPA adds to it.
+- Outline width in output pixels is scaled by the material multiplier, vertex edge weight and distance fade. Set the multiplier to zero to disable a material’s outline.
+- The importer uses names, textures, joint weights and colors to suggest material roles. Select a material to override its role. Adjust eye and hair highlights and rim light separately.
+- Face shading follows the selected head joint. Include a `face.sdf.png` texture with the import to control the terminator via the red channel in face UV space. Brighter values stay lit longer as the key light moves to the side. The opposite side is mirrored. Without a map an analytic approximation is used.
+- Bloom, depth of field and chromatic aberration share one post pass. Focus distance 0 follows the camera target. Set all three effects to zero to skip the pass.
 
 ### External regression test
 
@@ -142,4 +152,4 @@ From `workbench/console` after building native tools, run the following with a l
 node tests/mmd-integration.mjs /path/to/samples /path/to/wavefile_v2.vmd /path/to/wavefile_camera.vmd --full
 ```
 
-Omit `--full` for a 150-frame check. This checks numeric tracks, mesh binding, physics on/off, pose and reopened project data. It does not compare rendered pixels.
+Omit `--full` for a 150-frame check. This checks numeric tracks, mesh binding, physics on/off, pose and reopened project data. It does not compare rendered pixels. The second PMX sample in the same folder exercises SPH and SPA import. Run `node tests/toon-browser.mjs http://127.0.0.1:8767` against a running workbench for WebGL pixel comparisons on a sphere.
