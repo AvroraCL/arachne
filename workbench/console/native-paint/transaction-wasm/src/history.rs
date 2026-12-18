@@ -757,6 +757,9 @@ fn prune_index(index: &Index) -> Result<(), Failure> {
     Ok(())
 }
 
+#[path = "history_chunks.rs"]
+mod chunks;
+
 fn compress(input: &[u8]) -> Option<Vec<u8>> {
     if packed_strokes_dominate(input) {
         // A short full-compression probe catches repeated checkpoints, which
@@ -781,7 +784,7 @@ fn compress(input: &[u8]) -> Option<Vec<u8>> {
             return (status == zlib_rs::ReturnCode::Ok).then_some(bytes);
         }
     }
-    gzip(input)
+    chunks::compress(input)
 }
 
 fn gzip(input: &[u8]) -> Option<Vec<u8>> {

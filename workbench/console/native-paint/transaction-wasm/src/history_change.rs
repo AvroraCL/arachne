@@ -542,6 +542,9 @@ pub(super) fn describe(
         ("sourceMaterials", "调整模型材质"),
         ("renderVisibility", "调整物体渲染显隐"),
         ("renderOptics", "调整相机景深"),
+        ("renderLighting", "调整灯光与环境"),
+        ("renderCamera", "调整渲染相机"),
+        ("animation", "编辑动画"),
         ("renderRegion", "调整相机渲染区域"),
     ] {
         if changed(&a, &b, key) {
