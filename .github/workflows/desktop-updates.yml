@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: [macos-15, windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -41,7 +41,10 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: npx --no-install playwright-core install --only-shell chromium
+      - if: runner.os != 'Linux'
+        run: npx --no-install playwright-core install --only-shell chromium
+      - if: runner.os == 'Linux'
+        run: npm run install:chromium:linux
       - run: node scripts/build-paint-kernel.mjs
       - run: node --test tests/update.test.mjs tests/animation.test.mjs
       - run: node tests/project-compatibility-integration.mjs
@@ -52,7 +55,7 @@ jobs:
     environment: desktop-signing
     strategy:
       matrix:
-        os: [macos-15, windows-2025]
+        os: [macos-15, windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -63,7 +66,14 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: npx --no-install playwright-core install --only-shell chromium
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev desktop-file-utils
+      - if: runner.os != 'Linux'
+        run: npx --no-install playwright-core install --only-shell chromium
+      - if: runner.os == 'Linux'
+        run: npm run install:chromium:linux
       - run: node scripts/install-oidn.mjs
       - name: Build desktop with pinned verification key
         env:

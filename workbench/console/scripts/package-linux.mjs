@@ -58,25 +58,48 @@ try{
     ensure((await readJson(path.join(src,'package.json'))).version===version,'依赖版本不一致：'+name);
     await copy(src,path.join(target,'node_modules',name));
   }
+  // Stage OIDN runtime libraries without symlinks or duplicate copies:
+  // keep libOpenImageDenoise.so (loaded by Rust) and each SONAME target once,
+  // skipping cmake files and unversioned dev symlinks.
+  const stageOidn=async(srcDir,dstDir)=>{
+    await fs.cp(path.join(srcDir,'doc'),path.join(dstDir,'doc'),{recursive:true});
+    const libSrc=path.join(srcDir,'lib'),libDst=path.join(dstDir,'lib');
+    await fs.mkdir(libDst,{recursive:true});
+    const entries=await fs.readdir(libSrc,{withFileTypes:true});
+    const sonameTargets=new Set();
+    for(const entry of entries){
+      if(!entry.isSymbolicLink())continue;
+      if(entry.name.endsWith('.so')&&entry.name!=='libOpenImageDenoise.so')continue;
+      const resolved=await fs.realpath(path.join(libSrc,entry.name));
+      if(entry.name!=='libOpenImageDenoise.so')sonameTargets.add(path.basename(resolved));
+      await fs.copyFile(resolved,path.join(libDst,entry.name));
+    }
+    for(const entry of entries){
+      if(!entry.isFile()||sonameTargets.has(entry.name))continue;
+      await fs.copyFile(path.join(libSrc,entry.name),path.join(libDst,entry.name));
+    }
+    ensure((await fs.readdir(libDst)).some(name=>name.startsWith('libOpenImageDenoise_core.so.')),'OIDN 核心库缺失');
+  };
   const localOidn=path.join(root,'oidn');
   if(await fs.stat(path.join(localOidn,'lib/libOpenImageDenoise.so')).catch(()=>null)){
-    for(const folder of ['lib','doc'])
-      await fs.cp(path.join(localOidn,folder),path.join(target,'oidn',folder),{recursive:true,verbatimSymlinks:true});
+    await stageOidn(localOidn,path.join(target,'oidn'));
   }else{
     const [oidnName,oidnUrl,oidnHash]=oidnRelease('linux-x64');
     const oidnArchive=await archive(oidnName,oidnUrl+oidnName,oidnHash);
     const oidnStage=path.join(staging,'oidn');
     await fs.mkdir(oidnStage,{recursive:true});
     run('tar',['-xf',oidnArchive,'-C',oidnStage,'--strip-components','1']);
-    for(const folder of ['lib','doc'])
-      await fs.cp(path.join(oidnStage,folder),path.join(target,'oidn',folder),{recursive:true,verbatimSymlinks:true});
+    await stageOidn(oidnStage,path.join(target,'oidn'));
   }
   await stagePackages(root,target);
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',target]);
   run(tool,['check-runtime',path.join(target,'libarachne_paint.so'),shell,node]);
   const inputs=await stageReleaseDemo(workspace,tool);
-  const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,buildId:randomUUID(),platform:'linux-x64',
-    electron,node:process.version,browser:chrome,inputs,updateKey:null};
+  const sourceCommit=run('git',['rev-parse','HEAD'],{stdio:'pipe',encoding:'utf8'}).trim();
+  const sourceDirty=run('git',['status','--porcelain'],{stdio:'pipe',encoding:'utf8'}).trim().length>0;
+  const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,buildId:randomUUID(),sourceCommit,sourceDirty,
+    platform:'linux-x64',electron,node:process.version,browser:chrome,created:new Date().toISOString(),inputs,
+    updateKey:process.env.ARACHNE_UPDATE_PUBLIC_KEY||null};
   await write(path.join(resources,'build-info.json'),JSON.stringify(info));
 
   const shared=path.join(root,'release-support/windows'),linux=path.join(root,'release-support/linux');
@@ -118,6 +141,10 @@ try{
   run('dpkg-deb',['--root-owner-group','-Zzstd','-z8','--build',deb,path.join(staging,filename)]);
   await fs.rename(path.join(staging,filename),destination);
   await write(destination+'.sha256',await digest(destination)+'  '+filename+'\n');
+  if(process.env.ARACHNE_STAGE_CANDIDATE==='1'){
+    const candidateDir=path.join(output,'arachne-'+APP_VERSION+'-linux-x64');
+    await fs.rename(bundle,candidateDir);
+  }
   console.log(destination);
 }finally{
   await fs.rm(staging,{recursive:true,force:true});
