@@ -13,6 +13,18 @@ type Result<T> = std::result::Result<T, Box<dyn StdError>>;
 
 #[derive(Subcommand)]
 pub enum Asset {
+    /// 批量替换 GLB 的 PBR 贴图，保留原模型和动画，另存新 GLB
+    #[command(after_help = r#"[{"material":"Steel","color":"steel.png","normal":"normal.png","orm":"orm.png"}]
+路径相对清单，可只替换部分贴图。ORM 同时绑定遮蔽、粗糙和金属度。"#)]
+    BindPbr {
+        #[arg(long)]
+        file: PathBuf,
+        /// JSON 数组，按唯一的材质名称或从 0 起算的编号选择
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// 从高度生成切线法线，按红 AO、绿粗糙、蓝金属打包 ORM。未指定贴图时按亮度估算
     Derive {
         #[arg(long)]
@@ -234,6 +246,10 @@ pub fn run_asset(
     command: Asset,
 ) -> Result<Value> {
     let args = match command {
+        Asset::BindPbr { file, from, output } => {
+            let (materials, images) = arachne_paint::bind_material_maps(&file, &from, &output)?;
+            return Ok(json!({"output":output,"materials":materials,"images":images}));
+        }
         Asset::Import(args) => args,
         Asset::Derive {
             file,

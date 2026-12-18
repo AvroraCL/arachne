@@ -237,6 +237,8 @@ mod material_mask;
 mod material_mask_stack;
 mod material_stack;
 mod material_images;
+mod glb_material_maps;
+pub use glb_material_maps::bind_material_maps;
 mod derived_maps;
 pub use derived_maps::{derive_maps,derive_material_maps,DerivedInputs};
 mod material_bake_output;

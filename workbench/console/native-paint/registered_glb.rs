@@ -163,16 +163,38 @@ impl GlbFile {
 
     /// Copy the original mesh and image payload without materializing it in RAM.
     pub(crate) fn write_with_metadata(self, path: &Path, json: &[u8]) -> GeometryResult<()> {
+        self.write_extended(path, json, 0, |_| Ok(()))
+    }
+
+    pub(crate) fn binary_size(&self) -> usize {
+        self.binary.size
+    }
+
+    /// Preserve every existing BIN byte and stream additional images after it.
+    pub(crate) fn write_extended(
+        self, path: &Path, json: &[u8], extra: usize,
+        append: impl FnOnce(&mut BufWriter<File>) -> GeometryResult<()>,
+    ) -> GeometryResult<()> {
         let GlbBinary { mut file, start, size } = self.binary;
-        let lengths = glb_lengths(json, size)?;
+        let length = size.checked_add(extra).ok_or("GLB 数据过大")?;
+        let lengths = glb_lengths(json, length)?;
         file.seek(SeekFrom::Start(start))?;
         let mut output = BufWriter::with_capacity(256 * 1024, File::create_new(path)?);
-        write_glb_header(&mut output, json, size, lengths)?;
-        if io::copy(&mut file.take(size as u64 + 1), &mut output)? != size as u64 {
-            return Err("编辑期间模型数据长度发生变化".into());
-        }
-        output.flush()?;
-        Ok(())
+        let result = (|| -> GeometryResult<()> {
+            write_glb_header(&mut output, json, length, lengths)?;
+            if io::copy(&mut file.take(size as u64 + 1), &mut output)? != size as u64 {
+                return Err("编辑期间模型数据长度发生变化".into());
+            }
+            append(&mut output)?;
+            output.flush()?;
+            if output.get_ref().metadata()?.len() != u64::from(lengths.1) {
+                return Err("模型输出长度无效".into());
+            }
+            Ok(())
+        })();
+        drop(output);
+        if result.is_err() { let _ = std::fs::remove_file(path); }
+        result
     }
 }
 
