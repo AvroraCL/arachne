@@ -125,10 +125,41 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, args: Film) -> Re
     piped(console_command(&data, "cli-film.mjs")?, &job)
 }
 
+// Success already confirms the requested output. Keep warnings and cache
+// hits visible. Full paths and sampling diagnostics are available with --json.
+pub(super) fn brief(mut receipt: Value) -> Value {
+    if let Some(map) = receipt.as_object_mut() {
+        map.retain(|key, v| match key.as_str() {
+            "width" | "height" | "output" | "project" | "exportMs" | "drawn" => false,
+            "textures" => v["reduced"] != false,
+            "reused" => v.as_u64() != Some(0),
+            _ => true,
+        });
+    }
+    receipt
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use clap::Parser;
+    #[test]
+    fn short_receipts_retain_warnings_and_resumed_frames() {
+        let mut r = json!({"output":"a","width":800,"height":600,"project":"id","count":12,"drawn":12,
+            "reused":0,"revision":7,"exportMs":123,"drawMs":120,"elapsedMs":260,
+            "textures":{"reduced":false}});
+        assert_eq!(
+            brief(r.clone()),
+            json!({"count":12,"revision":7,"drawMs":120,"elapsedMs":260})
+        );
+        r["textures"]["reduced"] = json!(true);
+        r["reused"] = json!(3);
+        r["cacheRetained"] = json!(true);
+        let result = brief(r);
+        assert_eq!(result["textures"]["reduced"], true);
+        assert_eq!(result["cacheRetained"], true);
+        assert_eq!(result["reused"], 3);
+    }
     #[derive(Parser)]
     struct Cmd {
         #[command(flatten)]

@@ -891,6 +891,9 @@ fn compact_check(report: &mut Value) {
 }
 
 fn brief(mut value: Value, projected: bool) -> Value {
+    if value["drawMs"].is_number() && value["drawn"].is_number() && value["count"].is_number() {
+        return film::brief(value);
+    }
     if let Some(slots) = value.get("unpaintedSlots").and_then(Value::as_array) {
         if slots.len() > 4 {
             value["unpaintedSlotCount"] = json!(slots.len());
