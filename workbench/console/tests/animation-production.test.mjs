@@ -129,3 +129,19 @@ test('WASM exposure combines subframes in linear light and rejects stale history
     assert.equal(frame[0],180);
   }finally{exposure.dispose();}
 });
+
+test('dense pose windows preserve Rust sampling across holds, gaps and batch boundaries',async()=>{
+  const {motionWindow}=await import('../public/paint-delivery-options.mjs');
+  const keys=Array.from({length:8200},(_,i)=>({frame:i*2+4,values:[i/100,0,0,0,0,0],interpolation:'linear'}));
+  const source={start:1,end:17000,fps:30,bones:[upper],tracks:[{kind:'bone',target:upper.id,keys}]};
+  const at=motionWindow(source);
+  for(const start of [1,3201.5,16995]){
+    const part=at(start,5,.5);
+    assert.ok(part.tracks[0].keys.length<=4);
+    assert.deepEqual(animationFrames(part,start,5,.5),animationFrames(source,start,5,.5));
+  }
+  for(const change of [{modifiers:{0:{cycle:true}}},{keys:keys.map(k=>({...k,channels:[0]}))}]){
+    const track={...source.tracks[0],...change};
+    assert.equal(motionWindow({...source,tracks:[track]})(50).tracks[0],track);
+  }
+});

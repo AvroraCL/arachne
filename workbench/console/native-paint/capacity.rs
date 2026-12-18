@@ -51,7 +51,10 @@ fn resolve(kind: usize, mib: usize, heap: usize, custom: usize) -> usize {
             7 => (ram / 64).min(512),
             8 => (ram / 512).min(64),
             9 => (ram / 16).min(2048),
-            10 => ram * 2,
+            // Dense physics tracks keep several copies during import, undo and
+            // serialization. Reserve ~4 KiB per key, budgeting under 5% of RAM
+            // and at most 1/4 of the workbench heap. Explicit limits still win.
+            10 => (ram * 12).min(heap.saturating_mul(64)).max(8192),
             11 => ram / 256 * 31_250,
             12 => ram / 8,
             _ => 0,

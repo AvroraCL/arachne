@@ -111,3 +111,30 @@ export function applyProjectRender(paint,command,visibility){
     else paint[key]=key==='renderBookmarks'?decodeBookmarks(value):value;
   }
 }
+
+// For a validated, immutable clip, send only the interpolation endpoints and
+// intervening keys for dense baked tracks. Rust still evaluates every pose.
+// Cycles, sparse channels and time remapping need the original key domain.
+export function motionWindow(clip){
+  if(clip.strips?.length||clip.drivers?.length||clip.tracks.reduce((n,t)=>n+t.keys.length,0)<8192)
+    return ()=>clip;
+  const dense=new Set(clip.tracks.filter(t=>t.keys.length>=32&&
+    ['bone','shape','camera'].includes(t.kind)&&!t.route&&!Object.keys(t.modifiers??{}).length&&
+    t.keys.every(k=>!k.channels&&k.interpolation==='linear')));
+  function upper(keys,frame){
+    let lo=0,hi=keys.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(keys[mid].frame<=frame)lo=mid+1;else hi=mid;
+    }
+    return lo;
+  }
+  return (first,count=1,step=1)=>{
+    const last=first+(count-1)*step;
+    return {...clip,tracks:clip.tracks.map(t=>{
+      if(!dense.has(t))return t;
+      const keys=t.keys;
+      return {...t,keys:keys.slice(Math.max(0,upper(keys,first)-1),upper(keys,last)+1)};
+    })};
+  };
+}

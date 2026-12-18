@@ -16,6 +16,19 @@ test('Rust 容量策略按物理内存扩展，网格另受进程堆约束，查
   assert.equal(modelUploadLimit(),capacity.modelBytes);
 });
 
+test('物理烘焙容量随内存和堆预算增长，保留手动上限',()=>{
+  const normal=capacityFor(24576,4096);
+  assert.ok(normal.keys>=216265);
+  assert.ok(capacityFor(8192,4096).keys<normal.keys);
+  assert.equal(capacityFor(24576,1024).keys,65536);
+  const before=capacity;
+  try{
+    applyCapacity({limitKeys:23456});
+    assert.equal(capacity.keys,23456);
+  }finally{applyCapacity({});}
+  assert.equal(capacity.keys,before.keys);
+});
+
 test('三角索引可超过 200 万条，仍检查缓冲区边界',()=>{
   const bin=Buffer.alloc(2000001);
   bin[2000000]=7;

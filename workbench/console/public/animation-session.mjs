@@ -3,7 +3,7 @@ import {pbrStride} from './material-frame.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose} from './animation-edit.mjs';
 import {blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
-import {animationFrames,sampleAnimation} from './paint-delivery-options.mjs';
+import {animationFrames,sampleAnimation,motionWindow} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
 
@@ -44,7 +44,7 @@ export function createSession(project,getView,error){
   let frame=1,clip=blankClip(),current={kind:'camera',target:'view'},draft=null;
   let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,disposed=false;
   let generation=0,playback=0,controller,exporting=false,cancelled=false,writing=false,previousView,focus='',missing='';
-  let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,rest,readyTargets;
+  let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,rest,readyTargets;
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
   let inactiveCache,filter='';
@@ -98,15 +98,15 @@ export function createSession(project,getView,error){
   }
   function sample(step=1,end=clip.end){
     draft=null;rest=null;posePreview=null;
-    resolved??=resolveMotion(clip,doc()?.paint);
+    if(!resolved){resolved=resolveMotion(clip,doc()?.paint);windowAt=motionWindow(resolved);}
     if(!clip.tracks.length&&!clip.markers?.length&&!clip.bones?.length)pose=[];
     else if(batch&&frame>=batch.start&&(frame-batch.start)%batch.step===0&&(frame-batch.start)/batch.step<batch.data.length)
       pose=batch.data[(frame-batch.start)/batch.step];
     else if(playing||exporting){
-      const count=Math.min(32,1+Math.floor((end-frame)/step),Math.ceil(512/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
-      batch={start:frame,step,data:animationFrames(resolved,frame,count,step)};
+      const count=Math.min(32,1+Math.floor((end-frame)/step),Math.ceil(4096/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
+      batch={start:frame,step,data:animationFrames(windowAt(frame,count,step),frame,count,step)};
       pose=batch.data[0];
-    }else pose=sampleAnimation(resolved,frame);
+    }else pose=sampleAnimation(windowAt(frame),frame);
     if(!clip.tracks.some(t=>t.kind==='camera'||t.solo)&&resolved.markers.some(m=>m.camera)){
       preCut??=packCamera(doc()?.paint.renderCamera||camera());
       if(!pose.some(t=>t.kind==='camera'))pose=[...pose,{kind:'camera',target:'view',values:preCut}];
@@ -302,7 +302,7 @@ export function createSession(project,getView,error){
               const delta=shutter/blur,holdLeft=n===clip.start||cuts.some(m=>m.frame===n);
               const holdRight=n===clip.end,left=holdLeft?blur/2:0,right=holdRight?blur/2:0;
               const first=n+(left+.5-blur/2)*delta,count=blur-left-right;
-              const samples=count?animationFrames(resolved,first,count,delta):[];
+              const samples=count?animationFrames(windowAt(first,count,delta),first,count,delta):[];
               if(preCut&&pose.some(p=>p.kind==='camera')){
                 for(const sub of samples)if(!sub.some(p=>p.kind==='camera'))
                   sub.push({kind:'camera',target:'view',values:preCut});
