@@ -3,8 +3,21 @@ use arachne_paint::animation::Clip;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, str::FromStr};
 
+#[derive(clap::Subcommand)]
+enum Action {
+    /// 精简查询轨道或单个关键帧、修订、环境
+    Inspect(super::scene_edit::Inspect),
+    /// 局部增改或删除关键帧，数组格式见 animation schema
+    Patch(super::scene_edit::Edit),
+    /// 查询命令格式、坐标顺序、补丁示例
+    Schema,
+}
+
 #[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct Animation {
+    #[command(subcommand)]
+    action: Option<Action>,
     /// 导入完整动画 JSON，替换当前动画并生成一条撤销记录
     #[arg(long)]
     from: Option<PathBuf>,
@@ -93,6 +106,13 @@ pub fn run(
     configured: Option<PathBuf>,
     args: Animation,
 ) -> Result<Value, Box<dyn std::error::Error>> {
+    if let Some(action) = args.action {
+        return match action {
+            Action::Inspect(q) => super::scene_edit::inspect(project, configured, Some(q)),
+            Action::Patch(e) => super::scene_edit::edit(project, configured, e, "animationPatch"),
+            Action::Schema => Ok(super::scene_edit::schema()),
+        };
+    }
     let (workbench, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let root = format!("/api/projects/{id}");
     if let Some(file) = args.from {

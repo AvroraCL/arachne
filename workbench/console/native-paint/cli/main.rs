@@ -1,6 +1,17 @@
 //! Shell entry point. Ownership and project transactions are shared with the GUI.
 mod plugin;
 mod animation_cli;
+mod scene_edit;
+
+#[derive(clap::Subcommand)]
+enum Environment {
+    /// 查看环境参数，省略 HDR 二进制
+    Inspect,
+    /// 合并环境补丁，如 {"world":{"fog":0.1,"ocean":{"foam":0.7}}}
+    Patch(scene_edit::Edit),
+    /// 查看参数格式和示例
+    Schema,
+}
 mod composition_cli;
 mod archive_parts;
 mod check;
@@ -88,6 +99,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   plugin run ID.COMMAND --project ID --from args.json [--preview] [--if-revision N --if-preview TOKEN]
   plugin run ID.COMMAND --input request.json --key KEY --wait
   composition --project ID [--shots shots.json --if-revision N] --json  读取视频序列或替换三维镜头
+  animation inspect | patch | schema    environment inspect | patch | schema    material-batch
   animation --project ID [--frame 24 | --frames 1:240:2 | --clip Walk --frame 0 | --from clip.json [--if-revision N]] --json
   material layers --slot Shell --project ID --kind text --fields id,color,bounds,content,editable --brief
   text set --project ID --layer-id ID --text A12 --tracking 4
@@ -149,6 +161,11 @@ enum Command {
     Studio(studio::Studio),
     /// 读取、采样或替换工程动画（需启动工作台）
     Animation(animation_cli::Animation),
+    /// 查看或局部调整太阳、HDR、海洋、高度雾和灯光
+    #[command(subcommand)]
+    Environment(Environment),
+    /// 原子修改多个 GLB 源材质。输入 [{name,patch}]，纹理集请使用图层
+    MaterialBatch(scene_edit::Edit),
     /// 读取合成或编排当前工程的三维镜头（需启动工作台）
     Composition(composition_cli::Composition),
     /// AI 工作台协作、教学演示及自动化测试
@@ -524,6 +541,12 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Ui(c) => return ui_cli::run(project, configured, c).map_err(scene_error),
         Command::Viewport(c) => return ui_cli::run(project, configured, ui_cli::Ui::Viewport(c)).map_err(scene_error),
         Command::Composition(c) => return composition_cli::run(project, configured, c).map_err(scene_error),
+        Command::MaterialBatch(e) => return scene_edit::edit(project,configured,e,"sourceMaterial").map_err(scene_error),
+        Command::Environment(a) => return match a {
+            Environment::Inspect => scene_edit::inspect(project,configured,None).map_err(scene_error),
+            Environment::Patch(e) => scene_edit::edit(project,configured,e,"environmentPatch").map_err(scene_error),
+            Environment::Schema => Ok(scene_edit::schema()),
+        },
         Command::Animation(c) => return animation_cli::run(project, configured, c).map_err(scene_error),
         Command::Image(c) => return delivery_cli::image(project, configured, c).map_err(scene_error),
         Command::Export(c) => return delivery_cli::export(project, configured, c).map_err(scene_error),

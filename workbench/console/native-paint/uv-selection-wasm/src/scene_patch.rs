@@ -1,0 +1,104 @@
+//! Small wire edits. The caller validates the complete merged field before committing.
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    kind: String,
+    target: String,
+    #[serde(default)]
+    keys: Vec<Value>,
+    #[serde(default)]
+    remove: Vec<u32>,
+}
+
+fn frame(key: &Value) -> Result<u32, &'static str> {
+    key["frame"]
+        .as_u64()
+        .and_then(|n| n.try_into().ok())
+        .ok_or("缺少有效帧号")
+}
+
+pub fn animation(mut clip: Value, patch: Value) -> Result<Value, &'static str> {
+    let rows: Vec<Row> =
+        serde_json::from_value(patch).map_err(|_| "需要轨道数组 kind,target,keys/remove")?;
+    if !(1..=128).contains(&rows.len()) {
+        return Err("需要 1 到 128 条轨道");
+    }
+    let tracks = clip["tracks"].as_array_mut().ok_or("请先创建动画")?;
+    let mut seen = HashSet::new();
+    for row in rows {
+        if !seen.insert((row.kind.clone(), row.target.clone()))
+            || row.keys.is_empty() && row.remove.is_empty()
+        {
+            return Err("轨道重复或没有要修改的关键帧");
+        }
+        let idx = tracks
+            .iter()
+            .position(|t| t["kind"] == row.kind && t["target"] == row.target);
+        let track = match idx {
+            Some(i) => &mut tracks[i],
+            None => {
+                tracks.push(json!({"kind":row.kind,"target":row.target,"keys":[]}));
+                tracks.last_mut().unwrap()
+            }
+        };
+        if track["locked"] == true {
+            return Err("轨道已锁定");
+        }
+        let old = track["keys"].take();
+        let mut keys = BTreeMap::new();
+        if let Value::Array(items) = old {
+            for key in items {
+                keys.insert(frame(&key)?, key);
+            }
+        }
+        let mut changed = HashSet::new();
+        for n in row.remove {
+            if keys.remove(&n).is_none() {
+                return Err("要删除的关键帧不存在");
+            }
+            changed.insert(n);
+        }
+        for key in row.keys {
+            let n = frame(&key)?;
+            if !changed.insert(n) {
+                return Err("同一帧不能重复修改或同时删除");
+            }
+            if let Some(existing) = keys.get_mut(&n) {
+                merge(existing, key)?;
+            } else {
+                keys.insert(n, key);
+            }
+        }
+        if keys.is_empty() {
+            return Err("不能删除最后一个关键帧");
+        }
+        track["keys"] = Value::Array(keys.into_values().collect());
+    }
+    Ok(clip)
+}
+
+pub fn merge(target: &mut Value, patch: Value) -> Result<(), &'static str> {
+    let Value::Object(changes) = patch else {
+        return Err("补丁必须是对象");
+    };
+    if changes.is_empty() {
+        return Err("补丁为空");
+    }
+    let obj = target.as_object_mut().ok_or("参数类型不一致")?;
+    for (k, v) in changes {
+        if v.is_null() {
+            if obj.shift_remove(&k).is_none() {
+                return Err("要清除的参数不存在");
+            }
+        } else if v.is_object() && obj.get(&k).is_some_and(Value::is_object) {
+            merge(&mut obj[&k], v)?;
+        } else {
+            obj.insert(k, v);
+        }
+    }
+    Ok(())
+}

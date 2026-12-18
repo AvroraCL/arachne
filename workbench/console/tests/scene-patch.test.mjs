@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {applyProjectRender} from '../public/paint-delivery-options.mjs';
+import {worldDefaults} from '../public/world-texture.mjs';
+import {sceneSummary} from '../scene-summary.mjs';
+const key=frame=>({frame,values:[1,2,3,0,0,0,0,1,0,40,4,0],interpolation:'linear'});
+const patch=(paint,row)=>applyProjectRender(paint,{op:'animationPatch',patch:[{kind:'camera',target:'view',...row}]});
+test('patch original keys atomically and return only requested key',()=>{
+  const paint={};
+  patch(paint,{keys:[key(5),key(1)]});
+  patch(paint,{keys:[{frame:5,values:key(5).values.with(9,42)},key(7)],remove:[1]});
+  const track=paint.animation.tracks[0];
+  assert.deepEqual(track.keys.map(k=>k.frame),[5,7]);
+  assert.equal(track.keys[0].interpolation,'linear');
+  const summary=sceneSummary({paint},new URLSearchParams('kind=camera&target=view&frame=5'));
+  assert.equal(summary.animation.rows[0].key.values[9],42);
+  assert.equal(summary.animation.keys,2);
+  const before=structuredClone(paint);
+  for(const row of [{keys:[key(8),key(8)]},{remove:[100]},{keys:[{frame:5,values:[0]}]},{remove:[5,7]}]){
+    assert.throws(()=>patch(paint,row));
+    assert.deepEqual(paint,before);
+  }
+  track.locked=true;
+  assert.throws(()=>patch(paint,{keys:[key(2)]}),/锁定/);
+});
+test('environment merge keeps siblings and rejects out of range foam',()=>{
+  const paint={};
+  const edit=world=>applyProjectRender(paint,{op:'environmentPatch',patch:{world}});
+  edit({...worldDefaults,ocean:{level:0,wind:9,height:1,direction:35,foam:.5}});
+  edit({ocean:{foam:.2},fog:.1});
+  assert.equal(paint.renderLighting.world.ocean.wind,9);
+  assert.throws(()=>edit({ocean:{foam:4}}));
+  assert.equal(paint.renderLighting.world.ocean.foam,.2);
+  edit({ocean:null});
+  assert.ok(!paint.renderLighting.world.ocean);
+});

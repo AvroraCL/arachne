@@ -16,7 +16,7 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
 工程 project history/undo/redo、limits、asset、export glb
 涂装 material slots/layers/layer/preview、layout、draw、check、text、image
 建模 studio guide/schema/inspect、part、mesh、viewport、render
-动画 animation、composition、mmd   协作 ui guide、plugin、job、aep"#;
+动画 animation inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
 
 const OPEN: &str = r#"arachne project open FILE [--attachment FILE]... --brief
 将 .arcd/.zip/.obj/.glb/.gltf 打开为独立副本。回执 project 为工程 ID，import.material 为涂装槽。

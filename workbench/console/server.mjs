@@ -1,3 +1,4 @@
+import {sceneSummary} from './scene-summary.mjs';
 import {syncCapacity,atomic} from './store.mjs';
 import {heapMiB} from './public/uv-selection-geometry.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
@@ -684,6 +685,9 @@ const server=http.createServer(async(req,res)=>{
     const version=livePreview?view.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=view?.document??read(id);
     if(action==='paint'&&doc.workflowType===PAINT){
+      if(req.method==='GET'&&operation==='scene-summary'&&parts.length===5){
+        send(res,200,sceneSummary(doc,url.searchParams));return;
+      }
       if(req.method==='GET'&&operation==='guide'&&parts.length===6&&['silhouette','receiver','protected'].includes(parts[5])){
         const source=doc.source.format==='glb'?(await prepareModelGeometry({...doc,modeling:undefined},{frozen:true})).source:doc.source;
         file(res,path.join(source.bundle,'top',parts[5]+'.png'));return;

@@ -1,3 +1,4 @@
+import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
 import {openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
 
@@ -65,6 +66,8 @@ export const animationFrames=(clip,frame,count,step=1)=>projectRender({action:'f
 export const sampleAnimation=(clip,frame)=>projectRender({action:'sample',clip:motionData(clip),frame});
 const projectRenderFields=projectRender({action:'catalog'});
 const projectRenderCommands=new Map(projectRenderFields.map(([op,field,payload])=>[op,{field,payload}]));
+projectRenderCommands.set('animationPatch',{field:'animation',payload:'patch'});
+projectRenderCommands.set('environmentPatch',{field:'renderLighting',payload:'patch'});
 export const isProjectRenderCommand=op=>projectRenderCommands.has(op);
 export const checkProjectRenderRegion=value=>processRenderOptions({
   operation:'projectRegion',value:encodeRenderField('renderRegion',value)??null
@@ -103,7 +106,9 @@ export function applyProjectRender(paint,command,visibility){
   const wire=Object.fromEntries(Object.entries(command).map(([key,value])=>
     [key,key===payload?(field==='renderBookmarks'?encodeBookmark(value):encodeRenderField(field,value)):value===undefined?null:value]));
   const changes=projectRender({
-    action:'edit',state:projectRenderState(paint),command:wire,
+    action:'edit',state:command.op==='animationPatch'||command.op==='environmentPatch'
+      ?{[field]:paint[field]??(field==='animation'?{start:1,end:120,fps:24,tracks:[]}:renderLightingDefaults)}
+      :projectRenderState(paint),command:wire,
     visibility:field==='renderVisibility'?visibility:undefined
   });
   for(const [key,value] of Object.entries(changes)){

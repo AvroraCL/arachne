@@ -1,5 +1,7 @@
 //! Edit and validate the saved scene cursor and render settings as one project state.
 
+#[path = "scene_patch.rs"]
+mod scene_patch;
 use super::{
     render_appearance, render_bookmarks, render_camera, render_lighting, render_options::Catalog,
     render_preferences, render_visibility,
@@ -148,6 +150,20 @@ fn edit(
     visibility: render_visibility::Flags,
     catalog: &Catalog,
 ) -> Result<Value> {
+    if matches!(command.get("op").and_then(Value::as_str),Some("animationPatch"|"environmentPatch")) {
+        if command.len()!=2 { return Err("补丁包含未知属性".into()); }
+        let patch=command.shift_remove("patch").ok_or("缺少补丁")?;
+        let mut state=state;
+        let (field,value)=if command["op"]=="animationPatch" {
+            let clip=state.shift_remove("animation").ok_or("请先创建动画")?;
+            ("animation",scene_patch::animation(clip,patch)?)
+        }else{
+            let mut lighting=state.shift_remove("renderLighting").ok_or("缺少环境设置")?;
+            scene_patch::merge(&mut lighting,patch)?;
+            ("renderLighting",lighting)
+        };
+        return Ok(json!({(field): normalize(field,value,catalog)?}));
+    }
     let &(_, field, payload) = FIELDS
         .iter()
         .find(|(op, _, _)| command.get("op").and_then(Value::as_str) == Some(op))
