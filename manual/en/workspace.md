@@ -125,7 +125,9 @@ In a rigged project, move to the desired start frame and choose 动作重定向.
 2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and stays in the local browser cache. Relink it on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
 3. Choose 新建工程 to enter Animation. Source frame 0 maps to frame 1 at 30 fps. Enter 150 for a five-second check or leave the limit blank. Bullet uses the PMX collision groups, bodies and joints. Disable baking to compare. Save as .arcd to edit without the plugin.
 
-Bone names must match. IK and append transforms are baked into keys. Review unmatched bones in the report. SDEF and QDEF use linear skinning. Material and UV morphs are not reproduced.
+Exact bone names take priority. The importer also accepts unambiguous English names, character-width variants and common Japanese finger spellings. It counts inactive tracks separately. For any remaining unmatched motion, check whether the model has the corresponding bones. IK and append transforms are baked into keys. SDEF and QDEF use linear skinning. Material and UV morphs are not reproduced.
+
+The keyframe budget scales with available memory unless you set it manually. Automatic clipping follows the animated model during playback and export. If hands disappear in close-ups, press N and check that 自动裁剪范围 is enabled.
 
 With the workbench running, repeat `--texture` for extra textures, substitute `--pose pose.vpd` for motion or add `--frames 150` and `--no-physics`. Add music in the UI.
 
