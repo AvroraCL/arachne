@@ -77,7 +77,12 @@ export function runStorageViaWorker(folder, input, timeoutMs = 30000) {
   const current = getWorker();
   const id = ++sequence;
   Atomics.store(current.signal, 0, 0);
-  current.worker.postMessage({id, folder, payload: input});
+  if (typeof input === 'string' && input.length > 65536) {
+    const payload = new TextEncoder().encode(input).buffer;
+    current.worker.postMessage({id, folder, payload}, [payload]);
+  } else {
+    current.worker.postMessage({id, folder, payload: input});
+  }
   const waited = Atomics.wait(current.signal, 0, 0, timeoutMs);
   if (waited === 'timed-out') {
     stopProjectStorageWorker();

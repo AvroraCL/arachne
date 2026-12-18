@@ -294,9 +294,11 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
   if(deferred&&draft){
     next.revision=expected+1;next.updated=updated;
     const entry=rememberHotProject(before.id,next,undefined,undefined,scenePatch);
-    entry.pending.push({expected,next:cloneProject(next),updated,summary,weldStart,draft,limit:historyLimit(before.id)});
-    // Spill pending revisions before another large copy can accumulate.
-    if((entry.pending.length+1)*entry.bytes>=DEFERRED_BYTES||entry.pending.length>=16)flushProject(before.id);
+    // Only a queued revision needs isolation from the result handed to the
+    // caller. Large documents flush synchronously before that handoff.
+    const flushNow=(entry.pending.length+2)*entry.bytes>=DEFERRED_BYTES||entry.pending.length>=15;
+    entry.pending.push({expected,next:flushNow?next:cloneProject(next),updated,summary,weldStart,draft,limit:historyLimit(before.id)});
+    if(flushNow)flushProject(before.id);
     else scheduleDeferredFlush(before.id,entry);
     return next;
   }
