@@ -118,7 +118,7 @@ test('settings edits retain only validated HDR pixels and round-trip a tiny patc
   const {lightingCommand,sameLighting,sameTraceProject}=await import('../public/lighting-state.mjs');
   const {checkRenderLighting,renderLightingDefaults}=await import('../public/render-lighting.mjs');
   const hdr=Buffer.alloc(512*512*2,103).toString('base64');
-  const world={...worldDefaults,sky:'hdr',hdr};
+  const world={...worldDefaults,sky:'hdr',hdr,ocean:{direction:9,level:0,wind:9,height:1,foam:.1}};
   const before=checkRenderLighting({...renderLightingDefaults,world});
   const after=checkRenderLighting({...before,world:{...before.world,fog:.51}});
   assert.ok(sameLighting(before,structuredClone(before)));
@@ -130,6 +130,7 @@ test('settings edits retain only validated HDR pixels and round-trip a tiny patc
   const paint={renderLighting:before};
   applyProjectRender(paint,patch);
   assert.deepEqual(paint.renderLighting,after);
+  assert.deepEqual(Object.keys(paint.renderLighting.world),Object.keys(world));
   const edit=world=>applyProjectRender(paint,{op:'environmentPatch',patch:{world}});
   assert.throws(()=>edit({hdr:null}));
   assert.throws(()=>edit({fog:-1}));

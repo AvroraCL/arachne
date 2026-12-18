@@ -787,7 +787,7 @@ const server=http.createServer(async(req,res)=>{
             typeof doc.paint.renderLighting?.world?.hdr==='string'&&
             result.paint.renderLighting?.world?.hdr===doc.paint.renderLighting.world.hdr){
           send(res,200,{id,revision:result.revision,updated:result.updated,
-            retainedPanorama:true,lighting:lightingFields(result.paint.renderLighting)});
+            retainedPanorama:true,lighting:lightingFields(result.paint.renderLighting,true)});
           return;
         }
         send(res,200,result);

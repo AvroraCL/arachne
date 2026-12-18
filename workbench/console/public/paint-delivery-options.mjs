@@ -137,7 +137,7 @@ export function applyProjectRender(paint,command,visibility){
     const world=wire.patch?.world;
     if(world===undefined||world&&!Object.hasOwn(world,'hdr')){
       hdr=retainedSky(state.renderLighting);
-      if(hdr)state.renderLighting=lightingFields(state.renderLighting);
+      if(hdr)state.renderLighting=lightingFields(state.renderLighting,true);
     }
   }
   const changes=projectRender({

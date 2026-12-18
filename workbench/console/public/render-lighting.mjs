@@ -14,7 +14,7 @@ export const renderLightRanges=Object.freeze(limits.light);
 export const presetRenderLights=preset=>processRenderLighting({operation:'preset',preset});
 export function checkRenderLighting(value){
   const hdr=retainedSky(value);
-  const next=processRenderLighting({operation:'check',value:hdr?lightingFields(value):value,retainedPanorama:!!hdr});
+  const next=processRenderLighting({operation:'check',value:hdr?lightingFields(value,true):value,retainedPanorama:!!hdr});
   return checkedLighting(next,hdr);
 }
 // Only the light rig is consumed by Rust's Lighting. In particular, never

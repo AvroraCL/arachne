@@ -1,7 +1,10 @@
 // A 4K RGBE sky occupies ~43 MiB in JSON. Compare immutable strings directly,
 // then serialize only settings. Never rely on a file name, length or prefix.
-export function lightingFields(lighting){
+export function lightingFields(lighting,keepPosition=false){
   if(typeof lighting?.world?.hdr!=='string')return lighting;
+  // Preserve insertion order in the wire record. Fingerprints also cover
+  // the JSON spelling, so reattaching a sky at the end would change a digest.
+  if(keepPosition)return {...lighting,world:{...lighting.world,hdr:null}};
   const {hdr,...world}=lighting.world;
   return {...lighting,world};
 }
