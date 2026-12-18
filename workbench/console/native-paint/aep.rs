@@ -135,7 +135,7 @@ impl Manifest {
                 || c.label.trim().is_empty()
                 || c.label.len() > 160
                 || c.description.len() > 2048
-                || c.parameters.iter().any(|(k, v)| !id(k) || !v.valid(self))
+                || c.parameters.iter().any(|(k, v)| !id(k) || !v.valid(self) || (v.kind()=="file" && c.kind!="rpc"))
             {
                 return Err("命令名或参数声明无效".into());
             }

@@ -23,6 +23,7 @@ pub(super) fn permission(p: &str) -> bool {
             | "model.write"
             | "paint.read"
             | "paint.write"
+            | "file.input"
             | "animation.read"
             | "animation.write"
             | "render.read"
@@ -145,6 +146,11 @@ pub(super) fn spec(kind: &str) -> Option<Spec> {
             read: "animation.read",
             write: Some("animation.write"),
             fields: &[("clips", "array")],
+        },
+        "animation.batch" => Spec {
+            read: "animation.read",
+            write: Some("animation.write"),
+            fields: &[("tracks", "array")],
         },
         "animation.insert" => Spec {
             read: "animation.read",
@@ -331,17 +337,17 @@ fn brush(kind: &str, a: &Value) -> Result<Value> {
         json!({"op":"textureSet","name":a["slot"],"edit":{"op":"stroke","target":target,"id":a["layer"],"stroke":stroke}}),
     )
 }
-fn keyframes(a: &Value) -> Result<Value> {
+fn keyframes(a: &Value, limit: usize) -> Result<Value> {
     let width = match a["track"].as_str() {
         Some("bone") => 6,
         Some("object") => 9,
         Some("camera") if a["target"] == "view" => 12,
-        Some("opacity") => 1,
-        _ => return Err("请选择骨骼、物体、活动摄像机或图层不透明度".into()),
+        Some("shape" | "opacity") => 1,
+        _ => return Err("请选择骨骼、形态键、物体、活动摄像机或图层不透明度".into()),
     };
     let keys = a["keys"].as_array().ok_or("缺少关键帧")?;
-    if !(1..=128).contains(&keys.len()) {
-        return Err("一次可插入 1 至 128 个关键帧".into());
+    if !(1..=limit).contains(&keys.len()) {
+        return Err(format!("一次可插入 1 至 {limit} 个关键帧").into());
     }
     let mut seen = BTreeSet::new();
     for key in keys {
@@ -423,7 +429,27 @@ pub(super) fn plan(m: &Manifest, kind: &str, a: &Value) -> Result<Value> {
             let normalized = serde_json::to_value(clip)?;
             json!({"clips":normalized.get("clips").cloned().unwrap_or(json!([]))})
         }
-        "animation.insert" => keyframes(a)?,
+        "animation.insert" => keyframes(a, 128)?,
+        "animation.batch" => {
+            let tracks = a["tracks"].as_array().ok_or("需要轨道列表")?;
+            let mut seen = BTreeSet::new();
+            let mut result = Vec::new();
+            let mut count = 0;
+            for track in tracks {
+                let target = track["target"].as_str().ok_or("缺少轨道目标")?;
+                if !track.as_object().is_some_and(|o| o.len() == 3)
+                    || target.trim().is_empty() || target.len() > 512
+                    || !seen.insert((track["track"].as_str(), target)) {
+                    return Err("轨道重复或目标无效".into());
+                }
+                let row = keyframes(track, 16384)?;
+                count += row["keys"].as_array().unwrap().len();
+                if count > 16384 { return Err("单批最多 16384 帧".into()); }
+                result.push(row);
+            }
+            if result.is_empty() { return Err("请选择动画轨道".into()); }
+            json!({"tracks":result})
+        },
         "paint.layer" => {
             json!({"operation":{"op":"textureSet","name":a["slot"],"edit":{"op":"add","kind":"paint","patch":{"name":a["name"]}}}})
         }

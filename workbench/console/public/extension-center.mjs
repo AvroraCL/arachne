@@ -142,7 +142,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'file.input':'读取手动选择的文件内容','render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -402,7 +402,7 @@ async function openCommands(p,parent){
         }
         if(value!==undefined)c.value=String(value);
       }else{
-        c.type=({boolean:'checkbox',number:'number',color:'color'})[type]??'text';
+        c.type=({file:'file',boolean:'checkbox',number:'number',color:'color'})[type]??'text';
         if(type==='number'){
           c.step='any';
           if(spec.minimum!=null)c.min=spec.minimum;
@@ -412,6 +412,17 @@ async function openCommands(p,parent){
         if(type==='boolean')c.checked=value??false;
         else if(value!==undefined)c.value=value;
       }
+      if(type==='file')return async()=>{
+        const file=c.files[0];
+        if(!file?.size||file.size>4*1024**2)throw Error('请选择 4 MiB 以内的文件');
+        const data=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onerror=()=>reject(reader.error);
+          reader.onload=()=>resolve(reader.result.split(',')[1]);
+          reader.readAsDataURL(file);
+        });
+        return [key,{name:file.name,data}];
+      };
       return ()=>{
         if((selector||type==='number')&&!c.value||!c.checkValidity())throw Error(title+tr(' 的值无效',' is invalid'));
         const v=type==='boolean'?(options?c.value==='true':c.checked):type==='number'?Number(c.value):type==='array'?JSON.parse(c.value):c.value;
@@ -420,7 +431,7 @@ async function openCommands(p,parent){
     });
     async function submit(preview){
       try{
-        const args=Object.fromEntries(inputs.map(read=>read()));
+        const args=Object.fromEntries(await Promise.all(inputs.map(read=>read())));
         const result=await run({command:def.id,args,preview});
         if(!box.hidden){
           output.textContent=pluginMessage(standard?commandSummary(def,args,result):JSON.stringify(result.data??result.changes??result,null,2));

@@ -50,34 +50,40 @@ async function edit({doc,preview,current,notify,signal},operation,describe){
 }
 
 function animationInfo(doc){
-  const {start,end,fps,tracks,clips=[],bones=[]}=doc.paint.animation??blankClip();
+  const {start,end,fps,tracks,clips=[],bones=[],shapes=[]}=doc.paint.animation??blankClip();
   const joints=bones.map(({id,name,object,parent,armature,head,tail})=>({id,name,object,parent,armature,head,tail}));
-  return {start,end,fps,clips,bones:joints,tracks:tracks.map(({kind,target,locked,keys})=>({
+  return {start,end,fps,clips,bones:joints,shapes:shapes.map(({id,name,object})=>({id,name,object})),tracks:tracks.map(({kind,target,locked,keys})=>({
     kind,target,locked:!!locked,keys:keys.map(({frame,values,interpolation,channels})=>({frame,values,interpolation,channels}))
   }))};
 }
 
-async function insertKeys(ctx,{kind,target,keys}){
+async function insertKeys(ctx,rows,batch=false){
   const {doc,current}=ctx;
   const clip=structuredClone(doc.paint.animation??blankClip());
-  if(kind==='bone'&&!clip.bones?.some(b=>b.id===target))throw Error('找不到目标骨骼 ID');
-  if(kind==='object'&&target!=='*'){
-    const matches=(await modelObjects(doc)).filter(o=>o.name===target);
-    current();
-    if(matches.length!==1)throw Error('物体不存在或重名');
+  let objects;
+  for(const {kind,target,keys} of rows){
+    if(kind==='shape'&&!clip.shapes?.some(s=>s.id===target))throw Error('找不到目标形态键 ID');
+    if(kind==='bone'&&!clip.bones?.some(b=>b.id===target))throw Error('找不到目标骨骼 ID');
+    if(kind==='object'&&target!=='*'){
+      objects??=await modelObjects(doc);
+      const matches=objects.filter(o=>o.name===target);
+      current();
+      if(matches.length!==1)throw Error('物体不存在或重名');
+    }
+    if(kind==='opacity'){
+      const {layers}=doc.paint,layer=layers.find(l=>l.id===target);
+      if(!layer||layerLockOwner(layers,layer))throw Error('图层不存在或已锁定');
+    }
+    let track=clip.tracks.find(t=>t.kind===kind&&t.target===target);
+    if(!track){track={kind,target,keys:[]};clip.tracks.push(track);}
+    if(track.locked)throw Error('轨道已锁定');
+    for(const key of keys){
+      if(key.frame<clip.start||key.frame>clip.end)throw Error('请在当前动画范围内插帧');
+      putKey(track,key);
+    }
   }
-  if(kind==='opacity'){
-    const {layers}=doc.paint,layer=layers.find(l=>l.id===target);
-    if(!layer||layerLockOwner(layers,layer))throw Error('图层不存在或已锁定');
-  }
-  let track=clip.tracks.find(t=>t.kind===kind&&t.target===target);
-  if(!track){track={kind,target,keys:[]};clip.tracks.push(track);}
-  if(track.locked)throw Error('轨道已锁定');
-  for(const key of keys){
-    if(key.frame<clip.start||key.frame>clip.end)throw Error('请在当前动画范围内插帧');
-    putKey(track,key);
-  }
-  return edit(ctx,{op:'animation',clip},()=>({kind:'animation.insert',track:kind,target,keys}));
+  const {kind,target,keys}=rows[0];
+  return edit(ctx,{op:'animation',clip},()=>batch?{kind:'animation.batch',tracks:rows}:{kind:'animation.insert',track:kind,target,keys});
 }
 
 function renderInfo(doc){
@@ -156,7 +162,8 @@ export async function executeAction({kind,details},ctx){
     const clip={...source,clips:details.clips};
     return edit(ctx,{op:'animation',clip},()=>({kind,before:source.clips??[],after:details.clips}));
   }
-  if(kind==='animation.insert')return insertKeys(ctx,details);
+  if(kind==='animation.insert')return insertKeys(ctx,[details]);
+  if(kind==='animation.batch')return insertKeys(ctx,details.tracks,true);
   if(kind==='paint.list')return {data:paintTargets(doc)};
   if(kind.startsWith('paint.')){
     const {operation}=details;

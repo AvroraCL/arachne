@@ -429,3 +429,22 @@ test('AEP only publishes a fully decoded frame of the requested size',async()=>{
   assert.deepEqual(await sharp(out).raw().toBuffer(),await sharp(png).raw().toBuffer());
   await assert.rejects(accept(160));
 });
+
+test('AEP batch validates the entire take and rejects repeated targets or ungranted files',async()=>{
+  const perms=['animation.read','animation.write'];
+  const key=values=>({frame:1,values,interpolation:'linear'});
+  const face={track:'shape',target:'smile',keys:[key([.2])]};
+  const tracks=[face,{track:'bone',target:'head',keys:[key([0,0,0,0,30,0])]}];
+  const result=await propose(perms,'animation.batch',{tracks});
+  assert.equal(result.action.details.tracks.length,2);
+  await assert.rejects(propose(['animation.read'],'animation.batch',{tracks}));
+  await assert.rejects(propose(perms,'animation.batch',{tracks:[...tracks,face]}));
+  await assert.rejects(propose(perms,'animation.insert',{...face,keys:[key([1.1])]}));
+  const run=(name,data,grant=true)=>nativePolicy({manifest:{...manifest,executable:'demo.py',
+    permissions:grant?['process','file.input']:['process'],commands:[{id:'read',label:'Read',kind:'rpc',parameters:{clip:'file'}}]},
+    command:'read',args:{clip:{name,data}}});
+  await run('demo.vpd','YWJj');
+  await assert.rejects(run('demo.vpd','YWJj',false));
+  await assert.rejects(run('../demo.vpd','YWJj'));
+  await assert.rejects(run('demo.vpd','bad!'));
+});

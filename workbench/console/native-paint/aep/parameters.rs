@@ -37,6 +37,16 @@ impl Parameter {
             "color" => v.as_str().is_some_and(color),
             "number" => v.is_number(),
             "array" => v.is_array(),
+            "file" => {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                v.as_object().is_some_and(|o| o.len() == 2)
+                    && v["name"].as_str().is_some_and(|s| {
+                        !s.is_empty() && s.len() <= 255 && !matches!(s, "." | "..")
+                            && !s.contains(['/', '\\', ':']) && !s.chars().any(char::is_control)
+                    })
+                    && v["data"].as_str().is_some_and(|s| !s.is_empty() && s.len() <= 5592408
+                        && STANDARD.decode(s).is_ok_and(|bytes| bytes.len() <= 4 * 1024 * 1024))
+            },
             "boolean" => v.is_boolean(),
             _ => false,
         };
@@ -53,6 +63,13 @@ impl Parameter {
     }
     pub(super) fn valid(&self, m: &Manifest) -> bool {
         let ty = self.kind();
+        if ty == "file" {
+            return m.permissions.contains("file.input") && match self {
+                Self::Type(_) => true,
+                Self::Field(f) => f.minimum.is_none() && f.maximum.is_none() && f.selector.is_none()
+                    && f.default.is_none() && f.choices.is_none() && f.description.as_ref().is_none_or(|v|v.len()<=1024)
+            };
+        }
         if !matches!(ty, "string" | "number" | "boolean" | "array" | "color") {
             return false;
         }

@@ -36,6 +36,8 @@ function parameter(field){
   const {type:t,...constraints}=typeof field==='string'?{type:field}:field;
   if(typeof field!=='string')return {...parameter(t),...constraints};
   if(t==='color')return {type:'string',pattern:'^#[0-9a-fA-F]{6}$'};
+  if(t==='file')return {type:'object',required:['name','data'],additionalProperties:false,
+    properties:{name:{type:'string'},data:{type:'string',contentEncoding:'base64'}}};
   if(t==='array')return {type:t,items:{}};
   return {type:t};
 }
