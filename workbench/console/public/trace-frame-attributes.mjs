@@ -1,0 +1,63 @@
+// Three's AttributesTextureArray stores normals, tangents, UVs and colors
+// in four RGBA32F layers. During a BVH refit, equal attribute versions do
+// not imply equal data. Compare actual float bits, including signed zero.
+const words=array=>new Uint32Array(array.buffer,array.byteOffset,array.length);
+const ONE=0x3f800000;
+
+function updateLayer(data,start,end,attribute){
+  const source=words(attribute.array),stride=attribute.itemSize;
+  const alpha=stride===3?ONE:0;
+  let i=0,j=start;
+  for(;i<source.length;i+=stride,j+=4){
+    if(data[j]!==source[i]||data[j+1]!==source[i+1]||
+       data[j+2]!==(stride===2?0:source[i+2])||
+       data[j+3]!==(stride===4?source[i+3]:alpha))break;
+  }
+  const tail=start+attribute.count*4;
+  if(i===source.length){
+    // A smaller mesh can fit the same square. Match the original zero fill.
+    while(j<end&&data[j]===0)j++;
+    if(j===end)return false;
+  }else if(stride===4){
+    data.set(source.subarray(i),j);
+  }else{
+    for(;i<source.length;i+=stride,j+=4){
+      data[j]=source[i];data[j+1]=source[i+1];
+      data[j+2]=stride===2?0:source[i+2];data[j+3]=alpha;
+    }
+  }
+  data.fill(0,tail,end);
+  return true;
+}
+
+export function refreshFrameAttributes(texture,attributes){
+  const {data,width,height,depth}=texture.image;
+  const count=attributes[0]?.count,layer=width*height*4;
+  if(!texture.isDataArrayTexture||!texture.addLayerUpdate||texture.internalFormat!=='RGBA32F'||
+      !(data instanceof Float32Array)||!count||depth!==4||attributes.length!==depth||
+      width!==height||Math.ceil(Math.sqrt(count))!==width||data.length!==layer*depth||
+      !attributes.every(a=>a?.isBufferAttribute&&!a.normalized&&!a.isInterleavedBufferAttribute&&
+        a.array instanceof Float32Array&&a.count===count&&[2,3,4].includes(a.itemSize)&&a.array.length===count*a.itemSize))
+    return false;
+  const target=words(data);
+  let changed=false;
+  for(let i=0;i<depth;i++){
+    if(updateLayer(target,i*layer,(i+1)*layer,attributes[i])){
+      texture.addLayerUpdate(i);
+      changed=true;
+    }
+  }
+  if(changed)texture.needsUpdate=true;
+  return true;
+}
+
+export function useFrameAttributes(engine,renderer){
+  const table=engine._pathTracer.material.attributesArray,upload=table.updateFrom;
+  table.updateFrom=function(...attributes){
+    // A new texture, a pending upload, or a lost context needs all layers.
+    if(engine.frameReuse&&renderer.properties.get(this).__version===this.version&&
+        refreshFrameAttributes(this,attributes))return;
+    this.clearLayerUpdates?.();
+    return upload.apply(this,attributes);
+  };
+}

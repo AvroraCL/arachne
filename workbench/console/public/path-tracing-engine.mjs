@@ -1,4 +1,5 @@
 import {installGlassOptics} from './path-trace-glass.mjs';
+import {useFrameAttributes} from './trace-frame-attributes.mjs';
 let backend;
 
 // In 0.0.24 all discarded faces advance by 1e-4 * max(abs(world point)).
@@ -41,6 +42,7 @@ export async function createPathTracingEngine(renderer){
     updateLights(){if(!this.frameReuse?.lights)super.updateLights();}
   }
   const engine=new SequenceTracer(renderer);
+  useFrameAttributes(engine,renderer);
   installThinSurfaceStep(engine._pathTracer.material);
   installGlassOptics(engine._pathTracer.material);
   // In 0.0.24 a fresh gradient reports a white top but has empty pixels.
