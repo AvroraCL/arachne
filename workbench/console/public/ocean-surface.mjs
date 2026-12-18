@@ -36,11 +36,15 @@ vec2 sternWash(vec2 p,float eddy,float lace){
   power*=(1.-smoothstep(max(0.,tail-3.),tail+.02,age))*exp(-age*.067);
   float x=sqrt(nearest)/beam;
   float spread=age*min(.84,speed/beam);
-  float r=x/(.29+.049*spread);
+  float r=x/(.33+.061*spread);
   float churn=bell((r-.34-.23*eddy)*1.95)+.37*bell(r*2.);
-  float outer=bell((x-.44-.18*spread-eddy*.29)/(.063+.021*spread));
-  float scum=churn*(1.-.59*smoothstep(1.,8.,age))+outer*.78;
-  float aeration=power*(.8*bell(r*.92)+outer*.38);
+  // Several broken edges, rather than a uniform stripe running the
+  // full length of each Kelvin arm. Carry pale entrained water below it.
+  float tangle=eddy+.085*lace;
+  float arm=x-.40-.19*spread-.29*tangle;
+  float outer=bell(arm/(.067+.024*spread))+.32*bell((arm+.24+.095*tangle)/(.066+.022*spread));
+  float scum=churn*(1.-.59*smoothstep(1.,8.,age))+outer*clamp(.48+.9*eddy,.14,.83);
+  float aeration=power*(.94*bell(r*.81)+outer*.31);
   return vec2(aeration,power*scum*max(.02,.76+lace+eddy*.75));
 }
 
@@ -61,14 +65,14 @@ vec3 breakingWake(vec2 p,float eddy,float lace){
     // diverging crests. Advect the churn aft, not with the camera.
     vec2 stream=vec2(x*1.67,aft/beam-time*.39);
     float churn=texture2D(ripples,stream*.43+eddy*.21).a-.5;
-    float d=x-.046*bow-.026*stern-(.036+.075*bow)*eddy;
-    float rim=exp(-abs(d)/(.027+.065*bow+.028*stern));
+    float d=x-.047*bow-.026*stern-(.041+.092*bow)*eddy;
+    float rim=exp(-abs(d)/(.036+.078*bow+.055*stern));
     float fan=(across-.31*aft/beam-.16*eddy);
     float slope=bell(fan/(.078+.20*max(0.,flow)));
     float outflow=(slope+.35*bell((fan+.34)/.11))*smoothstep(.025,.14,flow)
       *(1.-smoothstep(.18,.93,flow))*step(-.015,x);
-    float pressure=rim*(.49+.95*bow+.38*stern);
-    float wash=(pressure+.49*outflow)*max(0.,.70+lace+1.24*churn+.72*eddy);
+    float pressure=rim*(.64+1.10*bow+.55*stern);
+    float wash=(pressure+.53*outflow)*max(0.,.76+lace+1.24*churn+.72*eddy);
     result=vec3((rim*.58+outflow*.17)*live,wash*live,exp(-abs(x)*19.));
   }
   if(trailCount<0&&flow>.87){
@@ -112,8 +116,8 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,out vec3 n,out f
   if(wake.z>0.)wash=breakingWake(surface.xz,eddy,lace);
   white=max(white,clamp(wash.y*wakeFoam,0.,1.));
   vec3 light=skyStrength*vec3(.86,.97,1.08)+sunColor*(sunlit*.28);
-  vec3 deep=waterColor*(.76+.53*crest+.28*patchNoise.a+.18*a.a+.2*sunlit);
-  deep+=vec3(.005,.041,.047)*(crest*max(0.,.7+eddy));
+  vec3 deep=waterColor*(.84+.095*crest+.28*patchNoise.a+.18*a.a+.16*sunlit);
+  deep+=vec3(.001,.015,.019)*(crest*max(0.,.27+eddy));
   deep=mix(deep,vec3(.072,.29,.31),min(.75,wash.x*wakeFoam));
   sea=deep*light*(1.-fresnel)+sunColor*facet*visibility*(.5+1.8*fresnel);
   sea*=1.-.39*wash.z;

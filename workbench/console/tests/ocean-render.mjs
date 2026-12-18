@@ -24,7 +24,8 @@ export async function verifyOcean(browser,origin){
       scene.background=new T.Color(0x000000);
       camera.position.set(2,8,12);
       camera.lookAt(0,0,0);
-      const sea=createOcean(oceanDefault,worldSun(worldDefaults,new T.Vector3(),1));
+      const sun=worldSun(worldDefaults,new T.Vector3(),4);
+      const sea=createOcean(oceanDefault,sun);
       scene.add(sea.mesh);
       const draw=t=>{
         sea.setTime(t);renderer.render(scene,camera);
@@ -32,10 +33,21 @@ export async function verifyOcean(browser,origin){
       };
       try{
         const a=draw(1),b=draw(2),c=draw(1);
-        return {errors,animated:a!==b,repeatable:a===c};
+        scene.add(sun,sun.target);
+        sun.castShadow=true;
+        renderer.shadowMap.enabled=true;
+        const blocker=new T.Mesh(new T.BoxGeometry(5,10,5),new T.MeshBasicMaterial());
+        blocker.castShadow=true;
+        scene.add(blocker);
+        const bright=draw(1);
+        sea.mesh.receiveShadow=false;
+        const unshadowed=draw(1);
+        blocker.geometry.dispose();blocker.material.dispose();sun.shadow.dispose();
+        return {errors,animated:a!==b,repeatable:a===c,shadow:bright!==unshadowed};
       }finally{sea.dispose();renderer.dispose();}
     });
     assert.deepEqual(result.errors,[]);
+    assert.equal(result.shadow,true,'ocean receives shadows from real meshes');
     assert.ok(result.animated,'ocean must draw and animate');
     assert.ok(result.repeatable,'seeking must reproduce the same water');
   }finally{await page.close();}

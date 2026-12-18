@@ -9,6 +9,8 @@ import {Reflector} from 'three/addons/objects/Reflector.js';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
 const vertexShader=`
+#include <common>
+#include <shadowmap_pars_vertex>
 ${swellShader}
 uniform mat4 textureMatrix;
 varying vec4 mirror;
@@ -21,12 +23,20 @@ void main(){
   vec3 slope=swell(p,length(vec3(p.x,modelMatrix[3].y,p.y)-cameraPosition));
   surface=vec3(p.x,modelMatrix[3].y+slope.z,p.y);
   mirror=textureMatrix*vec4(p.x,-p.y,0.,1.);
-  gl_Position=projectionMatrix*viewMatrix*vec4(surface,1.);
+  vec4 worldPosition=vec4(surface,1.);
+  vec3 transformedNormal=mat3(viewMatrix)*normalize(vec3(-slope.x,1.,-slope.y));
+  #include <shadowmap_vertex>
+  gl_Position=projectionMatrix*viewMatrix*worldPosition;
 }`;
 
 export {waterSurface};
 
 const fragmentShader=`
+#include <common>
+#include <packing>
+#include <shadowmap_pars_fragment>
+uniform bool receiveShadow;
+#include <shadowmask_pars_fragment>
 uniform sampler2D tDiffuse;
 ${swellShader}
 ${waterSurface}
@@ -38,7 +48,7 @@ void main(){
   // Mesh spacing expands at altitude. Evaluate the analytic normal per pixel
   // so that a wide shot does not stretch small waves into radial triangles.
   vec3 slope=swell(surface.xz,length(cameraPosition-surface));
-  waterLight(surface,slope,normalize(cameraPosition-surface),1.,n,fresnel,sea);
+  waterLight(surface,slope,normalize(cameraPosition-surface),getShadowMask(),n,fresnel,sea);
   vec2 uv=mirror.xy/max(.00001,mirror.w);
   vec2 warp=(viewMatrix*vec4(n-vec3(0.,1.,0.),0.)).xy;
   sea+=fresnel*texture2D(tDiffuse,clamp(uv+warp*.075,.002,.998)).rgb;
@@ -100,10 +110,22 @@ export function syncWake(u,wake){
 
 export function createOcean(settings,sun,skyStrength){
   const values=waterUniforms(settings,sun,skyStrength);
-  const uniforms={...Reflector.ReflectorShader.uniforms};
+  const uniforms={...T.UniformsLib.lights,...Reflector.ReflectorShader.uniforms};
   for(const key of Object.keys(values))uniforms[key]={value:null};
   const mesh=new Reflector(new T.PlaneGeometry(2,2,256,256),{textureWidth:768,textureHeight:512,
     multisample:0,shader:{name:'ArachneOcean',uniforms,vertexShader,fragmentShader}});
+  mesh.material.lights=true;
+  mesh.receiveShadow=true;
+  // The mirror samples scene radiance like a traced reflection. Exposure of
+  // the visible backdrop is independent. Restore it even on a failed pass.
+  const mirrorPass=mesh.onBeforeRender;
+  mesh.onBeforeRender=function(renderer,scene,...args){
+    const previous=scene.backgroundIntensity;
+    if(scene.background?.isTexture&&scene.background===scene.environment)
+      scene.backgroundIntensity=scene.environmentIntensity;
+    try{return mirrorPass.call(this,renderer,scene,...args);}
+    finally{scene.backgroundIntensity=previous;}
+  };
   const u=mesh.material.uniforms;
   Object.assign(u,values);
   syncWake(u,settings.wake);
