@@ -2010,7 +2010,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
         }catch(error){throw Error(error.stderr?.trim()||error.message);}
         finally{await fsp.rm(file,{force:true});}
       };
-      await writePaintGlb(doc,{bake:report,textureSetBakes,input,model,out:delivered,stage,j,run,signal});
+      await writePaintGlb(doc,{bake:report??{files:{},activeChannels:[]},textureSetBakes,input,model,out:delivered,stage,j,run,signal});
       files['/input/model.glb']=delivered;
       Object.assign(renderer,{maps:{},textureSets:{},sourceMaterials:{},modeling:null,deliveredAtlas:true});
     }

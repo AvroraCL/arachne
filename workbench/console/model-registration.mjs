@@ -121,8 +121,8 @@ export async function registerMeshEdit(doc,revision,input,scratch,weldStart,tran
 async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,migration,authoredTopology=false,weldStart,beforeCommit}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
-  const snapshot=authoredTopology?structuredClone(doc):doc;
-  if(authoredTopology)pinSurfaceInputs(snapshot);
+  const snapshot=authoredTopology||migration?structuredClone(doc):doc;
+  if(authoredTopology||migration)pinSurfaceInputs(snapshot);
   const {id,workflowType,source,modeling,paint}=snapshot;
   const {sourceMaterials,surfaceBindings}=paint??{};
   const reproject=migration?[source.material,...Object.keys(paint.textureSets??{})].filter(name=>
@@ -143,7 +143,8 @@ async function updateRegistration(doc,revision,input,scratch,{editPaint,material
   }
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{
     beforeCommit?.();
-    if(authoredTopology){pinSurfaceInputs(next);delete next.modeling;}
+    if(authoredTopology||migration)pinSurfaceInputs(next);
+    if(authoredTopology)delete next.modeling;
     freezeOriginalBinding(next.paint,oldSha);
     for(const transfer of transfers)if(transfer.from!==transfer.to)bindUVLayout(next,transfer);
     if(migration)retainObjectSettings(next.paint,oldSha,registered.files[registered.reviewSource]);

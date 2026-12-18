@@ -48,6 +48,25 @@ function recipe(file,reset=false){
   return {steps:recipe.steps,base,frames:recipe.frames??[]};
 }
 export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
+function collectDependencies(steps,index,rebind,stable=false){
+  const old=steps[index];
+  const changed=new Set(old.targets?.map(t=>t.node)??[old.node]),unstable=new Set(stable?[]:changed);
+  for(let i=index+1;i<steps.length;i++){
+    const later=steps[i];
+    if(assemblyTypes.has(later.type)&&later.nodes.some(id=>unstable.has(id))&&
+      !['parentObjects','unparentObjects'].includes(later.type))
+      throw Error('后续物体操作使用了此网格，请先撤销相关操作');
+    if(unstable.has(later.node)&&(later.parts||later.moves||later.type==='replaceTriangles'))
+      throw Error('第 '+(i+1)+' 步直接依赖旧网格，无法安全重放');
+    if(later.targets?.some(t=>unstable.has(t.node))||
+      unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
+      rebind.set(i,null);
+    if(booleans.includes(later.type)&&(changed.has(later.cutter)||changed.has(later.node))){
+      changed.add(later.node);unstable.add(later.node);
+    }
+    if(changed.has(later.node)&&later.type==='bevel')unstable.add(later.node);
+  }
+}
 function changeSteps(previous,request,nextNode,rebind){
   const steps=structuredClone(previous),{operation,index}=request;
   // Keep the full editable stack. Never silently bake or drop earlier modifiers.
@@ -75,8 +94,7 @@ function changeSteps(previous,request,nextNode,rebind){
     else{
       const old=steps[index];
       if(!Number.isInteger(index)||old?.type!=='loft'||old.node!==operation.node)throw Error('放样记录已变化');
-      if(steps.slice(index+1).some(s=>s.node===old.node||s.nodes?.includes(old.node)||s.targets?.some(t=>t.node===old.node)||s.cutter===old.node))
-        throw Error('请先撤销依赖此放样的网格操作');
+      collectDependencies(steps,index,rebind);
       steps[index]={...op,node:old.node,position:old.position};
     }
     return steps;
@@ -94,8 +112,7 @@ function changeSteps(previous,request,nextNode,rebind){
       const old=steps[index];
       if(!Number.isInteger(index)||old?.type!=='addPrimitive'||old.node!==operation.node||old.shape!==operation.shape)
         throw Error('新增几何体记录已变化');
-      if(steps.slice(index+1).some(s=>s.node===old.node||s.cutter===old.node||s.nodes?.includes(old.node)||s.targets?.some(t=>t.node===old.node)))
-        throw Error('后续步骤已引用此几何体，请先撤销相关编辑');
+      collectDependencies(steps,index,rebind);
       Object.assign(old,{scale,segments});
       return steps;
     }
@@ -150,21 +167,7 @@ function changeSteps(previous,request,nextNode,rebind){
     // Inset width, loop fraction and same-direction extrusion keep face and vertex numbering.
     // A boolean remesh can break that correspondence, including when this node is its cutter.
     const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
-    const changed=new Set(old.targets?.map(t=>t.node)??[node]),unstable=new Set(stable?[]:changed);
-    for(const later of steps.slice(index+1)){
-      if(assemblyTypes.has(later.type)&&later.nodes.some(id=>unstable.has(id))&&
-        !['parentObjects','unparentObjects'].includes(later.type))
-        throw Error('后续物体操作使用了此网格，请先撤销相关操作');
-      if(unstable.has(later.node)&&(later.parts||later.moves||later.type==='replaceTriangles'))
-        throw Error('第 '+(steps.indexOf(later)+1)+' 步直接依赖旧网格，无法安全重放');
-      if(later.targets?.some(t=>unstable.has(t.node))||
-        unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
-        rebind.set(steps.indexOf(later),null);
-      if(booleans.includes(later.type)&&(changed.has(later.cutter)||changed.has(later.node))){
-        changed.add(later.node);unstable.add(later.node);
-      }
-      if(changed.has(later.node)&&later.type==='bevel')unstable.add(later.node);
-    }
+    collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
     if(type==='inset')steps[index].individual=op.individual;
     if(modifiers.includes(type)){
@@ -267,6 +270,7 @@ async function replayMesh(bytes,request,bakedBytes,capture){
     editCorrespondence(current,request.operation.material,edits):undefined;
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits),transfer};
   const rebind=capture??new Map();
+  const lastCapture=capture&&Array.from(capture.keys()).at(-1);
   const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind);
   if(!capture&&rebind.size){
     if(request.move&&rebind.has(request.index+request.move))throw Error('无法将修改器移过依赖其结果的选区');
@@ -400,7 +404,7 @@ async function replayMesh(bytes,request,bakedBytes,capture){
       const anchors=rebindStep(op,step,part,rebind.get(step),!!capture);
       if(capture){
         rebind.set(step,anchors);
-        if(step===Array.from(rebind.keys()).at(-1))return;
+        if(step===lastCapture)return;
       }
     }
     if(op.disabled&&modifiers.includes(op.type)){

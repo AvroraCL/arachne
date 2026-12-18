@@ -73,6 +73,15 @@ test('切割体阵列从六孔改八孔，保留原始操作并排除导出场�
   doc.nodes.push({mesh:0,name:'切割体',scale:[.03,.15,.04],translation:[-.75,0,0]});doc.scenes[0].nodes.push(1);
   const bytes=writer(doc,bin).finish(),array={type:'array',node:1,axis:'X',mm:200,count:6};
   const row=await edit(bytes,array),shell=await edit(row.bytes,{type:'difference',cutter:1});
+  const original=part(shell.bytes);
+  const edge=[1,-1].map(z=>{
+    const corner=[...original.faces.values()].flat().find(c=>c.p.x===-1&&c.p.y===-1&&c.p.z===z);
+    return original.renderIds.indexOf(corner.id);
+  });
+  const beveled=await edit(shell.bytes,{type:'bevel',edge,mm:1,segments:1});
+  const revised=await edit(beveled.bytes,{...array,count:8},0);
+  assert.deepEqual(meshHistory(revised.bytes).map(s=>s.type),['array','difference','bevel']);
+  assert.equal(boundary([...part(revised.bytes).faces.values()]).length,0);
   for(const [count,result] of [[6,shell],[8,await edit(shell.bytes,{...array,count:8},0)]]){
     const m=part(result.bytes);near(volume(m)*.025,.2-count*.06*.08*.1);
     assert.deepEqual(unpack(result.bytes).doc.scenes[0].nodes,[0]);assert.equal(boundary([...m.faces.values()]).length,0);
@@ -248,6 +257,9 @@ test('相邻阵列和镜像可重新排序，重开顺序与几何一致',async(
 test('新建圆柱体可回改段数和比例，不更改其他实例',async()=>{
   const op={type:'addPrimitive',shape:'cylinder'};
   const first=await evaluateMesh(cube(),{operation:op});
+  const copies=await edit(first.bytes,{node:1,type:'array',axis:'X',mm:5000,count:2});
+  const rebuilt=await evaluateMesh(copies.bytes,{index:0,operation:{...op,node:1,segments:12,scale:2}});
+  assert.equal(loadPart(unpack(rebuilt.bytes),1,0,false,true).faces.size,28);
   const changed=await evaluateMesh(first.bytes,{index:0,operation:{...op,node:1,segments:12,scale:2}});
   const mesh=loadPart(unpack(changed.bytes),1,0,false,true);
   assert.equal(mesh.faces.size,14);
