@@ -1,3 +1,4 @@
+import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
 import {openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
@@ -105,6 +106,14 @@ export function applyProjectRender(paint,command,visibility){
   const {field,payload}=projectRenderCommands.get(command.op);
   const wire=Object.fromEntries(Object.entries(command).map(([key,value])=>
     [key,key===payload?(field==='renderBookmarks'?encodeBookmark(value):encodeRenderField(field,value)):value===undefined?null:value]));
+  if(command.op==='environmentPatch'){
+    const world=wire.patch?.world,current=paint.renderLighting?.world;
+    if(world&&typeof world==='object'&&!Array.isArray(world)){
+      wire.patch={...wire.patch,world:current?{...world}:{...worldDefaults,...world}};
+      if(!current?.ocean&&world.ocean&&typeof world.ocean==='object'&&!Array.isArray(world.ocean))
+        wire.patch.world.ocean={...oceanDefault,...world.ocean};
+    }
+  }
   const changes=projectRender({
     action:'edit',state:command.op==='animationPatch'||command.op==='environmentPatch'
       ?{[field]:paint[field]??(field==='animation'?{start:1,end:120,fps:24,tracks:[]}:renderLightingDefaults)}

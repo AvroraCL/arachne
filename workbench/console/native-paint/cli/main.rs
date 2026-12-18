@@ -8,7 +8,7 @@ mod film;
 enum Environment {
     /// 查看环境参数，省略 HDR 二进制
     Inspect,
-    /// 合并环境补丁，如 {"world":{"fog":0.1,"ocean":{"foam":0.7}}}
+    /// 合并环境补丁或 --from file.hdr / file.exr，如 {"world":{"fog":0.1,"ocean":{"foam":0.7}}}
     Patch(scene_edit::Edit),
     /// 查看参数格式和示例
     Schema,

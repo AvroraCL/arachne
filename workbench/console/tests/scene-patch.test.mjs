@@ -55,3 +55,14 @@ test('sparse skin agrees with dense weights, including split mesh offsets and re
   assert.deepEqual(evaluate([joint(1,{2:1}),b,...extra]),evaluate([joint(1,{2:1}),b]));
   assert.notDeepEqual(expected,evaluate([]));
 });
+
+test('first world patch initializes editor defaults without embedding HDR in inspection',()=>{
+  const paint={};
+  applyProjectRender(paint,{op:'environmentPatch',patch:{world:{ocean:{foam:.25}}}});
+  assert.equal(paint.renderLighting.world.sky,'daylight');
+  assert.equal(paint.renderLighting.world.ocean.wind,10);
+  paint.renderLighting.world.hdr='a'.repeat(699052);
+  const summary=sceneSummary({paint},new URLSearchParams());
+  assert.equal(summary.lighting.hdrWidth,512);
+  assert.equal(summary.lighting.world.hdr,undefined);
+});

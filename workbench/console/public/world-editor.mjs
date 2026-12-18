@@ -1,4 +1,4 @@
-import {worldDefaults,importPanorama,panoramaWidth} from './world-texture.mjs';
+import {worldDefaults,oceanDefault,importPanorama,panoramaWidth} from './world-texture.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 
 export function worldEditor({el,row,number,check,hullObjects,parent,edit,project,error}){
@@ -37,7 +37,6 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
     haze:number(body,'haze','大气浑浊度',0,1,.005,.01,update),
     fog:number(body,'fog','高度雾',0,2,.005,.001,update)
   };
-  const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
   const enable=check(body,'ocean','海洋',({ocean})=>update({ocean:ocean?oceanDefault:null}));
   const sea=el('div');body.append(sea);
   const waves=patch=>update({ocean:{...world.ocean,...patch}});

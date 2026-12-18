@@ -13,6 +13,25 @@ type Result<T> = std::result::Result<T, Box<dyn StdError>>;
 
 #[derive(Subcommand)]
 pub enum Asset {
+    /// 从 PNG、JPEG 或 WebP 亮度派生切线法线和 ORM（红色恒白，绿粗糙，蓝金属）
+    Derive {
+        #[arg(long)]
+        file: PathBuf,
+        /// 新建目录，不覆盖已有贴图
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 1.0)]
+        strength: f32,
+        #[arg(long, default_value_t = 0.55)]
+        roughness: f32,
+        #[arg(long, default_value_t = 0.4, allow_hyphen_values = true)]
+        contrast: f32,
+        #[arg(long, default_value_t = 0.0)]
+        metallic: f32,
+        /// 对可平铺纹理使用循环边界
+        #[arg(long)]
+        wrap: bool,
+    },
     /// 导入本地 PNG 图片到工程素材库（可选直接绑定到节点或材质）
     Import(AssetImport),
 }
@@ -188,7 +207,25 @@ pub fn run_asset(
     configured: Option<PathBuf>,
     command: Asset,
 ) -> Result<Value> {
-    let Asset::Import(args) = command;
+    let args = match command {
+        Asset::Import(args) => args,
+        Asset::Derive {
+            file,
+            output,
+            strength,
+            roughness,
+            contrast,
+            metallic,
+            wrap,
+        } => {
+            let [width, height] = arachne_paint::derive_maps(
+                &file, &output, strength, roughness, contrast, metallic, wrap,
+            )?;
+            return Ok(
+                json!({"width":width,"height":height,"normal":output.join("normal.png"),"orm":output.join("orm.png")}),
+            );
+        }
+    };
     if args
         .file
         .extension()

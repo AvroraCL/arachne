@@ -61,12 +61,23 @@ pub fn edit(
     args: Edit,
     op: &str,
 ) -> Result<Value> {
-    let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
+    let (service, id, data) = registered_scene::desktop_workbench(project, configured)?;
     let revision = registered_scene::desktop_revision(&service, &id)?;
     if revision != args.if_revision {
         return Err(project_history::conflict(revision).into());
     }
-    let input: Value = if args.from.as_os_str() == "-" {
+    let ext = args
+        .from
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let input: Value = if op == "environmentPatch" && matches!(ext.as_str(), "hdr" | "exr") {
+        registered_scene::piped(
+            registered_scene::console_command(&data, "cli-panorama.mjs")?,
+            &json!({"source":std::path::absolute(&args.from)?}),
+        )?
+    } else if args.from.as_os_str() == "-" {
         serde_json::from_reader(std::io::stdin().lock())?
     } else {
         serde_json::from_slice(&fs::read(args.from)?)?
@@ -97,6 +108,7 @@ pub fn edit(
 
 pub fn schema() -> Value {
     json!({
+        "hdr":"environment patch --from studio.hdr --if-revision N",
         "render":"animation render --frames 1:120 --samples 8 --denoise oidn --resume --output film.mp4",
         "proof":"animation render --frames 1,60,120 --resolution 640x360 --output views.png",
         "inspect":"animation inspect --kind camera --target view --frame 301",

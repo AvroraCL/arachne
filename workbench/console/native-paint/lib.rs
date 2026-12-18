@@ -237,6 +237,8 @@ mod material_mask;
 mod material_mask_stack;
 mod material_stack;
 mod material_images;
+mod derived_maps;
+pub use derived_maps::derive_maps;
 mod material_bake_output;
 mod material_channels;
 pub use material_channels::baked_material_files;
