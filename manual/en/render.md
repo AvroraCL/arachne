@@ -37,4 +37,10 @@ In 渲染属性, open 场景布光 and enable 调整场景布光. Choose 物理�
 - 高度雾 softens the horizon. 海洋 evaluates waves at the timeline frame. Set sea level, wind direction, speed, wave height and foam. Enable 船舶航迹 and select a hull or parent mesh in 跟随船体. Align the center, heading, length and beam in local coordinates. The wake follows translation, rotation and scale. Beam cannot exceed length. Existing wakes stay in world coordinates until bound.
 - With animation toon shading on, enable 仅角色卡通着色 to restrict outlines and stepped shading to materials tagged by the MMD importer. The rest of the scene retains PBR shading.
 
-Both realtime rendering and path tracing support sky, sun, water and height fog. Enable 使用工程布光 in 渲染预览. Path tracing works for stills and animation exports. Choose realtime animation export for toon outlines. The wake follows the current pose without simulating its previous trail or buoyancy.
+Both realtime rendering and path tracing support sky, sun, water and height fog. Enable 使用工程布光 in 渲染预览. Path tracing works for stills and animation exports. Choose realtime animation export for toon outlines.
+
+### Turning wakes and bow waves
+
+In 跟随船体, select the hull mesh that crosses sea level. Animate the hull or its parent with object keyframes. Foam spreads and fades along the stern’s path over the previous 18 seconds. Seeking, reverse playback and out-of-order renders all use the same timeline history. A teleport breaks the trail. Manually placed wakes still extend along the current heading.
+
+Bow foam follows the intersection of the hull mesh and sea level. If it looks misplaced, check the water level, local heading, length and beam. The renderer estimates the hull profile from these settings when it cannot obtain a usable section. The effect does not simulate buoyancy or full fluid dynamics.
