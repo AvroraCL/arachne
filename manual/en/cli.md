@@ -360,6 +360,30 @@ For a GLB assembled outside the workbench, run `arachne part check-materials --g
 
 {{development}}
 
+## Local animation edits and rendering
+
+These commands require the updated workbench and CLI. Replace ID with the project ID and N with the current revision. Use a fresh output path. Read the original camera key before editing it. The second command changes just the field of view, then checks the saved value.
+
+```bash
+arachne animation key --project ID --kind camera --target view --frame 301 --channel 9 --brief
+arachne animation key --project ID --kind camera --target view --frame 301 --channel 9 --set 42 --if-revision N --brief
+arachne animation inspect --project ID --brief
+arachne animation schema
+```
+
+Channel indices start at zero. Use `animation patch --from keys.json --if-revision N` for multiple keys and `environment patch --from world.json --if-revision N` for partial lighting changes. Include `--project ID` in each call. Object fields merge, arrays replace, and null clears optional fields. Each edit creates one undo step. A locked track or stale revision aborts the edit. Use `environment inspect` to read parameters without the panorama. An HDR or EXR file can replace world.json.
+
+Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. CLI videos are silent.
+
+```bash
+arachne animation render --project ID --frames 281,335,341,430 --resolution 640x360 --output views.png
+arachne animation render --project ID --frames 281:430 --resolution 1920x1080 --samples 8 --denoise oidn --resume --output film.mp4
+```
+
+Use `--frame 301` for one PNG, `--shots shots.json` for an ordered list of frame and camera overrides, or `--compare views.png` to place a previous sheet on the left. MP4 and WebM support a frame range including both endpoints. With resume enabled, run the same command again to reuse verified PNG frames. Allow sufficient disk space. Changing the revision or render parameters starts a new cache. Completed jobs clear their frames.
+
+`arachne asset derive --file deck.png --output maps --wrap` estimates normal.png and orm.png from brightness. The red channel is white. Green stores roughness and blue stores metallic. These are estimates. Use `material-batch --project ID --from slots.json --if-revision N` for editable GLB source materials. The primary material and active texture sets use layers.
+
 ## Animation imports and batch sampling
 
 **Concurrent edits**　Before reading the animation, get the `revision` from `arachne project history --project ID --json`. For revision 2, add `--if-revision 2` to the import. If the project has changed, the command returns `conflict` and the current revision without writing or adding an undo entry. Read the latest animation and merge your changes before retrying. Omitting the flag keeps the original full replacement behavior.
