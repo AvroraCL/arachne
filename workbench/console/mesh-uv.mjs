@@ -4,6 +4,8 @@ import {validUVVertex} from './public/texture-layout.mjs';
 import {rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
 import {uvMeshTopology,uvAtlas,inspectUV} from './public/uv-selection-geometry.mjs';
 import {Vector3} from 'three';
+import {spawnSync} from 'node:child_process';
+import {paintToolsExecutable} from './paint-tools.mjs';
 import {deflateSync} from 'node:zlib';
 
 function parts(file,name){
@@ -25,16 +27,26 @@ function parts(file,name){
   if(!result.length)throw Error('当前材质没有可用的 UV');
   return result;
 }
-function topology(file,part){
-  const {POSITION,TEXCOORD_0}=part.attributes;
+function coordinate(set){
+  if(!Number.isSafeInteger(set)||set<0||set>7)throw Error('UV 通道无效');
+  return 'TEXCOORD_'+set;
+}
+export function uvSets(file,name){
+  const slots=parts(file,name);
+  return Array.from({length:8},(_,i)=>i).filter(i=>slots.every(s=>s.part.attributes[coordinate(i)]!=null));
+}
+function topology(file,part,set=0){
+  const {POSITION,[coordinate(set)]:TEXCOORD_0}=part.attributes;
   const positions=rows(file,POSITION,'VEC3'),uv=rows(file,TEXCOORD_0,'VEC2');
   const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
   const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
   return {...uvMeshTopology({positions,uv,indices,groups}),uv,positions,indices,groups};
 }
-export function readUVLayout(file,name){
-  return {layout:parts(file,name).map(({node,primitive,name,part})=>{
-    const {vertices,corners,islands,indices,aliases}=topology(file,part);
+export function readUVLayout(file,name,set=0){
+  const sets=uvSets(file,name);
+  if(!sets.includes(set))set=0;
+  return {sets,set,layout:parts(file,name).map(({node,primitive,name,part})=>{
+    const {vertices,corners,islands,indices,aliases}=topology(file,part,set);
     return {node,primitive,name,vertices,corners,islands,indices,aliases,faces:part.extras?.arachneFaceGroups};
   })};
 }
@@ -44,16 +56,16 @@ function toScene(file,node,positions){
   for(const row of positions)v.fromArray(row).applyMatrix4(world).toArray(row);
   return positions;
 }
-export function analyzeUVLayout(file,name){
+export function analyzeUVLayout(file,name,set=0){
   return inspectUV(parts(file,name).map(({node,part})=>{
     const positions=toScene(file,node,rows(file,part.attributes.POSITION,'VEC3'));
-    const uv=rows(file,part.attributes.TEXCOORD_0,'VEC2');
+    const uv=rows(file,part.attributes[coordinate(set)],'VEC2');
     const indices=part.indices==null?positions.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
     return {positions,indices,uv};
   }));
 }
 
-export function planUVEdit(file,{material,changes,udim,keepPaint}){
+export function planUVEdit(file,{material,changes,udim,keepPaint,set=0}){
   // Paint transfer still uses a single 0–1 atlas.
   const tiled=udim===true&&keepPaint!==true;
   const targets=new Map(parts(file,material).map(item=>[item.node+':'+item.primitive,item.part]));
@@ -61,7 +73,7 @@ export function planUVEdit(file,{material,changes,udim,keepPaint}){
   return changes.map(({node,primitive,points})=>{
     const key=node+':'+primitive,part=targets.get(key);
     if(!Number.isSafeInteger(node)||!Number.isSafeInteger(primitive)||!part||!targets.delete(key))throw Error('UV 目标已变化');
-    const {rows,vertices,corners,uv}=topology(file,part),edits=new Map();
+    const {rows,vertices,corners,uv}=topology(file,part,set),edits=new Map();
     if(!Array.isArray(points)||!points.length||points.length>vertices.length)throw Error('UV 选区无效');
     for(const [id,u,v] of points){
       if(!Number.isSafeInteger(id)||!vertices[id]||edits.has(id))throw Error('UV 选区无效');
@@ -79,7 +91,7 @@ export function planUVEdit(file,{material,changes,udim,keepPaint}){
 
 // Generate and preview exactly the same layout as the final write. No
 // client-supplied triangle indices or projected coordinates are trusted.
-export function planUVAtlas(file,{material,method,angle,rotate,margin,selection,normalize=false,keepSize=false,correct=false},preview=false){
+export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,selection,normalize=false,keepSize=false,correct=false},preview=false){
   if(!['unwrap','pack'].includes(method)||[rotate,normalize,keepSize,correct].some(v=>typeof v!=='boolean')||!Number.isSafeInteger(margin)||margin<1||margin>128||
     (method==='unwrap'&&!Number.isFinite(angle)))throw Error('UV 布局参数无效');
   const targets=parts(file,material);
@@ -87,7 +99,7 @@ export function planUVAtlas(file,{material,method,angle,rotate,margin,selection,
     !selection.some(ids=>ids?.length)||selection.some(ids=>!Array.isArray(ids)||ids.some(i=>!Number.isSafeInteger(i)||i<0))))
     throw Error('UV 岛选区无效');
   const input=targets.map(({node,part},i)=>{
-    const {positions,indices,groups,uv,islands}=topology(file,part);
+    const {positions,indices,groups,uv,islands}=topology(file,part,set);
     if(method==='unwrap'||normalize||correct)toScene(file,node,positions);
     return {positions,indices,groups,uv,islands,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
@@ -145,7 +157,7 @@ export function uvCorrespondence(edits){
 
 // Append only split seam vertices. Keep original indices for the first
 // occurrence, and copy raw attribute bytes (including normalized formats).
-function splitSeams(file,out,part,extra,indices,count){
+function splitSeams(file,out,part,extra,indices,count,key){
   const {doc,bin}=file;
   function duplicate(id,position){
     const a=doc.accessors[id],view=doc.bufferViews[a.bufferView];
@@ -169,13 +181,14 @@ function splitSeams(file,out,part,extra,indices,count){
     return doc.accessors.push(next)-1;
   }
   for(const [name,id] of Object.entries(part.attributes)){
-    if(!['TEXCOORD_0','TANGENT'].includes(name))part.attributes[name]=duplicate(id,name==='POSITION');
+    if(![key,'TANGENT'].includes(name))part.attributes[name]=duplicate(id,name==='POSITION');
   }
   for(const target of part.targets??[])for(const [name,id] of Object.entries(target))target[name]=duplicate(id,false);
   part.indices=out.attribute(indices,'SCALAR',5125);
 }
 
-export function writeUVLayout(file,edits){
+export function writeUVLayout(file,edits,set=0){
+  const key=coordinate(set);
   const {doc,bin}=file,out=writer(doc,bin);
   for(const {node,primitive,values,indices,extra=[],unchanged} of edits){
     if(unchanged)continue;
@@ -183,10 +196,10 @@ export function writeUVLayout(file,edits){
     if(doc.nodes.some(other=>other!==object&&other.mesh===object.mesh))
       object.mesh=doc.meshes.push(structuredClone(doc.meshes[object.mesh]))-1;
     const part=doc.meshes[object.mesh].primitives[primitive];
-    const original=doc.accessors[part.attributes.TEXCOORD_0];
+    const original=doc.accessors[part.attributes[key]??part.attributes.TEXCOORD_0];
     if((original.count+extra.length)*2!==values.length)throw Error('UV 顶点数量已变化');
-    if(extra.length)splitSeams(file,out,part,extra,indices,original.count);
-    part.attributes.TEXCOORD_0=out.attribute(values,'VEC2',5126,original.extras);
+    if(extra.length)splitSeams(file,out,part,extra,indices,original.count,key);
+    part.attributes[key]=out.attribute(values,'VEC2',5126,original.extras);
     delete part.attributes.TANGENT;
   }
   return out.finish();
@@ -210,4 +223,38 @@ export function applyUVFrame(mesh,offsets){
     if(assigned.has(p)&&(p.x!==u||p.y!==v))throw Error('无法在同一多边形内部切分 UV 接缝');
     p.set(u,v);assigned.add(p);
   }
+}
+
+export function copyUVSet(file,{material,set,from=0}){
+  const inputs=parts(file,material);
+  if(!set||inputs.some(({part})=>part.attributes[coordinate(set)]!=null||
+      part.attributes[coordinate(from)]==null||part.attributes[coordinate(set-1)]==null))
+    throw Error('UV 通道已存在或各部件通道不一致');
+  return inputs.map(({node,primitive,part})=>({node,primitive,
+    values:rows(file,part.attributes[coordinate(from)],'VEC2').flat()}));
+}
+export function relaxUV(file,{material,set=0,selected,pins,keepPaint}){
+  const changes=[];
+  let base=0;
+  const wanted=new Set(selected),locked=new Set(pins);
+  for(const {node,primitive,part} of parts(file,material)){
+    const {vertices,corners,positions,rows:ids}=topology(file,part,set);
+    const xyz=[],movable=[],fixed=[];
+    ids.forEach((id,i)=>{xyz[id]=positions[i];});
+    vertices.forEach((_,i)=>{
+      if(locked.has(base+i))fixed.push(i);
+      if(!wanted.size||wanted.has(base+i))movable.push(i);
+    });
+    base+=vertices.length;
+    if(!movable.length)continue;
+    const job=spawnSync(paintToolsExecutable(),['uv-relax'],{encoding:'utf8',windowsHide:true,maxBuffer:128*1024*1024,
+      input:JSON.stringify({points:vertices,corners,positions:xyz,movable,pins:fixed})});
+    if(job.error)throw job.error;
+    if(job.status)throw Error(job.stderr.trim()||'UV 松弛失败');
+    const points=JSON.parse(job.stdout).flatMap(([u,v],i)=>
+      Math.abs(vertices[i][0]-u)+Math.abs(vertices[i][1]-v)>1e-7?[[i,u,v]]:[]);
+    if(points.length)changes.push({node,primitive,points});
+  }
+  if(!changes.length)throw Error('没有可松弛的内部顶点，边界和固定点保持不动');
+  return {type:'uvEdit',material,set,changes,udim:!keepPaint,keepPaint};
 }

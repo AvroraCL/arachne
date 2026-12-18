@@ -18,7 +18,7 @@ import {primitiveGlb} from './primitive-model.mjs';
 
 import {prepareScenePrimitives,appendScenePrimitive,primitiveKey} from './mesh-primitives.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
-import {applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout,uvCorrespondence,editCorrespondence} from './mesh-uv.mjs';
+import {copyUVSet,relaxUV,applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout,uvCorrespondence,editCorrespondence} from './mesh-uv.mjs';
 
 const key='arachneHardSurface';
 const booleans=['difference','union','intersection'];
@@ -268,14 +268,17 @@ export async function evaluateMesh(bytes,request,bakedBytes){
 }
 async function replayMesh(bytes,request,bakedBytes,capture){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
-  const atlas=request.operation?.type==='uvAtlas',uvEdit=atlas||request.operation?.type==='uvEdit';
+  if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
+  const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
+  const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||request.operation?.type==='uvEdit';
   const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
   if(atlas&&request.preview)return planUVAtlas(target,request.operation,true);
   if(uvEdit&&(request.index!=null||request.beforeModifiers||request.preview))throw Error('UV 调整只能用于当前网格');
-  const edits=atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
-  const transfer=atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
+  if(uvEdit&&set&&previous)throw Error('附加 UV 请在无建模历史的 GLB 副本上编辑，避免覆盖修改器');
+  const edits=copy?copyUVSet(target,request.operation):atlas?planUVAtlas(target,request.operation):uvEdit?planUVEdit(current,request.operation):null;
+  const transfer=set||copy?undefined:atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
     editCorrespondence(current,request.operation.material,edits):undefined;
-  if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits),transfer};
+  if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits,set),transfer};
   const rebind=capture??new Map();
   const lastCapture=capture&&Array.from(capture.keys()).at(-1);
   const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind);

@@ -116,7 +116,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const count=picked.reduce((n,ids)=>n+ids.length,0);
     showUVAtlas({method,material:material(),settings:atlasSettings,focus,signal,layout,
       selection:count&&count<mesh.groups[3].length?picked:null,count,
-      request:(operation,preview)=>bridge.editMesh(origin,{operation,preview}),
+      request:(operation,preview)=>bridge.editMesh(origin,{operation:{...operation,set:uvSet},preview}),
       applied:()=>{options.overlay=true;fit();refresh();}
     });
   }
@@ -131,10 +131,32 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(regions.some(([l,t,r,b])=>r-l<1/4096||b-t<1/4096)){ctx.error(Error('请先选中有面积的 UV 区域'));return;}
     bridge.openMarking({slot:material(),regions});
   }
+  let uvSet=0,sets=[0],pinKey='';
+  const pins=new Set();
+  function pin(flag){
+    for(const id of vertices)if(flag)pins.add(id);else pins.delete(id);
+    refresh();
+  }
+  async function editSet(copy){
+    const set=copy?sets.length:uvSet;
+    pending=true;
+    try{
+      const operation=copy?{type:'uvCopy',set,from:uvSet,material:material()}:
+        {type:'uvRelax',material:material(),set,selected:[...vertices],pins:[...pins],keepPaint:!set&&options.keepPaint};
+      await bridge.editMesh(project.origin(),{operation});
+      if(copy){uvSet=set;sync();}
+    }catch(e){ctx.error(e);}
+    finally{pending=false;refresh();}
+  }
   function editItems(){
     const enabled=!!vertices.size&&!pending;
     const available=!!mesh&&!pending&&!transform&&!drag;
-    return [command('自动展开…',()=>atlas('unwrap'),'U',available,'uv'),
+    return [...sets.map(i=>command('UV '+(i+1)+(i?'':'（涂装）'),()=>{uvSet=i;sync();},'',available,i===uvSet?'eye':'uv')),
+      command('复制为新 UV 通道',()=>editSet(true),'',available&&sets.length<8),null,
+      command('固定所选顶点',()=>pin(true),'',enabled),command('取消固定所选',()=>pin(false),'',enabled&&!!pins.size),
+      command('清除固定点',()=>{pins.clear();refresh();},'',!!pins.size),
+      command('松弛 UV',()=>editSet(false),'',available),null,
+      command('自动展开…',()=>atlas('unwrap'),'U',available,'uv'),
       command('自动打包…',()=>atlas('pack'),'Ctrl P',available,'grid'),null,
       command('移动',()=>beginTransform('move'),'G',enabled,'move'),command('旋转',()=>beginTransform('rotate'),'R',enabled,'rotate'),
       command('缩放',()=>beginTransform('scale'),'S',enabled,'scale'),null,
@@ -188,7 +210,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   frameSidebar.panel.classList.add('uv-details');
   const inspection=createUVInspection({stage,body:frameSidebar.pages.get(3).body,make,project,signal,refresh,focus,onChange:ctx.onChange,
     read:()=>({mesh,options,busy:pending||!!transform||!!drag}),
-    request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvInspect:true}),
+    request:()=>bridge.editMesh(project.origin(),{preview:true,uvMaterial:material(),uvSet,uvInspect:true}),
     selectFaces:ids=>{mode=2;setSelection(ids);ctx.onChange();}
   });
   const sidebar=createUVSidebar({resolution,pages:frameSidebar.pages,options,cursor,button,make,toggle,toggles,apply,atlas,arrange,marking,fit,frameSelection,actual,
@@ -221,7 +243,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const single=mesh&&selected.size===1?mesh.nodes[vertices.values().next().value]:null;
     const source=single==null?'':mesh.layout.find(item=>item.node===single)?.name;
     const name=project.document?.paint.objectNames?.[source]||source;
-    summary.textContent=mesh?modes[mode]+' '+selected.size+' / '+mesh.groups[mode].length+(name?'  ·  '+name:''):'UV';
+    summary.textContent=mesh?'UV '+(uvSet+1)+(pins.size?' 固定 '+pins.size:'')+'  '+modes[mode]+' '+selected.size+' / '+mesh.groups[mode].length+(name?'  ·  '+name:''):'UV';
     summary.title=summary.textContent;
     if(options.panel)sidebar({mesh,vertices,pending:pending||!!transform,material:material(),tool:toolButtons.get(tool).title});
     schedule();
@@ -294,7 +316,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   function sync(){
     const doc=project.document,name=material();
-    const key=JSON.stringify([doc?.id,doc?.source.reviewSource,name]);
+    const key=JSON.stringify([doc?.id,doc?.source.reviewSource,name,uvSet]);
     if(key===sourceKey){if(!drag&&!transform)readScene();inspection.sync();return;}
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;
@@ -303,9 +325,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const supported=doc?.source.format==='glb'&&!doc.source.preservedSurface;
     message=supported?'正在读取 UV…':'';refresh();
     if(!supported){summary.textContent='UV 预览';return;}
-    bridge.editMesh(project.origin(),{preview:true,uvMaterial:name}).then(({layout})=>{
+    bridge.editMesh(project.origin(),{preview:true,uvMaterial:name,uvSet}).then(({layout,sets:available,set})=>{
       if(ticket!==generation||signal.aborted)return;
-      mesh=uvTopology(layout);message='';
+      sets=available??[0];uvSet=set??0;
+      const signatureKey=JSON.stringify([doc.id,name,uvSet,layout.map(p=>[p.node,p.primitive,p.vertices.length,p.corners.length])]);
+      if(pinKey!==signatureKey){pins.clear();pinKey=signatureKey;}
+      mesh=uvTopology(layout);mesh.pins=pins;message='';
       if(prior&&prior.name===name&&prior.mode===mode){
         sceneSelection=signature(project.scene);
         setSelection(prior.ids.filter(i=>i<mesh.groups[mode].length),false);
@@ -391,7 +416,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const original=mesh;
     restore={ids:[...selected],mode,name:material()};pending=true;refresh();
     try{
-      await bridge.editMesh(origin,{operation:{type:'uvEdit',material:material(),changes,udim:!options.keepPaint,keepPaint:!!options.keepPaint}});
+      await bridge.editMesh(origin,{operation:{type:'uvEdit',set:uvSet,material:material(),changes,udim:!options.keepPaint,keepPaint:!!options.keepPaint}});
     }catch(error){
       if(original===mesh){edit.restore();message=error.message;}
       if(rethrow)throw error;

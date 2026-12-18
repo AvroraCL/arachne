@@ -103,6 +103,10 @@ export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,sele
       drawWires(g,size,mesh,mode,selected,vertices,options);
     }
     g.restore();
+    if(mesh.pins?.size){
+      g.fillStyle='#ff5273';
+      for(const id of mesh.pins){const [u,v]=mesh.points[id];g.fillRect(X(u)-3,Y(v)-3,6,6);}
+    }
     if(vertices.size&&['move','scale','rotate'].includes(tool)){
       const [u,v]=options.cursorPivot?cursor:uvBounds(mesh.points,vertices).center;
       g.save();g.translate(X(u),Y(v));g.lineWidth=2;

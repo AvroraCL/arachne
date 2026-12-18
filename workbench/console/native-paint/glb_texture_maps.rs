@@ -73,6 +73,8 @@ struct Overrides {
 struct Document<'a> {
     #[serde(borrow)]
     materials: Vec<&'a RawValue>,
+    #[serde(default, borrow)]
+    meshes: Vec<&'a RawValue>,
     #[serde(default)]
     textures: Vec<Texture>,
     #[serde(default)]
@@ -551,6 +553,7 @@ pub(crate) fn registration_maps(
 }
 
 fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue, config: Options) -> Result<Vec<&'static str>> {
+    let slot = doc.materials.iter().position(|raw| std::ptr::eq(*raw, material));
     let material: Material = serde_json::from_str(material.get())?;
     let [r, g, b, a] = material.pbr_metallic_roughness.base_color_factor;
     let color = config.overrides.color.as_deref().map(color_override).transpose()?.unwrap_or([r, g, b]);
@@ -559,6 +562,24 @@ fn convert_maps(doc: &Document<'_>, binary: &mut GlbBinary, material: &RawValue,
     let mut output = Vec::new();
     let mut convert = |info: Option<&TextureInfo>, layers: &[Layer], color| -> Result<()> {
         if let Some(info) = info {
+            // The paint stack targets UV0. Keep secondary maps on their original
+            // glTF material instead of silently baking their pixels onto UV0.
+            let set = info.extensions.transform.as_ref().and_then(|v| v.tex_coord).unwrap_or(info.tex_coord);
+            if set != 0 {
+                let key = format!("TEXCOORD_{set}");
+                let mut found = false;
+                for raw in &doc.meshes {
+                    let mesh: serde_json::Value = serde_json::from_str(raw.get())?;
+                    for part in mesh["primitives"].as_array().into_iter().flatten() {
+                        if part["material"].as_u64().map(|v|v as usize) == slot {
+                            if !part["attributes"][&key].is_u64() { return Err(UV_ERROR.into()); }
+                            found = true;
+                        }
+                    }
+                }
+                if !found { return Err(UV_ERROR.into()); }
+                return Ok(());
+            }
             maps_for_texture(doc, binary, info, layers, color, &config.out)?;
             output.extend(layers.iter().map(|layer| layer.name()));
         }

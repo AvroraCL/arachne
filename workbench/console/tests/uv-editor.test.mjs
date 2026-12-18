@@ -323,3 +323,34 @@ test('edit selection uses primitive identity, links both sides of a UV seam and 
   assert.deepEqual(readLinkedUV(quad,{node:0,mode:'edge',parts:[{primitive:0,selected:[0,2]}]}),[]);
   assert.deepEqual(modelSelectionFromUV(quad,2,new Set([0]),0).parts,[{primitive:0,selected:[0,1]}]);
 });
+
+test('secondary UV edits and packing preserve UV0 and do not move paint',async()=>{
+  const source=cube(),material=unpack(source).doc.materials[0].name;
+  const copy=await evaluateMesh(source,{operation:{type:'uvCopy',material,set:1}});
+  const original=readUVLayout(unpack(source),material).layout;
+  assert.deepEqual(readUVLayout(unpack(copy.bytes),material).sets,[0,1]);
+  const move=await evaluateMesh(copy.bytes,{operation:{type:'uvEdit',set:1,keepPaint:true,material,
+    changes:[{node:0,primitive:0,points:[[0,.42,.41]]}]}});
+  assert.equal(move.transfer,undefined);
+  assert.deepEqual(readUVLayout(unpack(move.bytes),material).layout,original);
+  assert.notDeepEqual(readUVLayout(unpack(move.bytes),material,1).layout,original);
+  const pack=await evaluateMesh(copy.bytes,{operation:{type:'uvAtlas',set:1,material,method:'pack',rotate:true,margin:5}});
+  assert.deepEqual(readUVLayout(unpack(pack.bytes),material).layout,original);
+  assert.equal(pack.transfer,undefined);
+});
+
+test('native UV relaxation respects pins and restores the center of a distorted fan',async()=>{
+  const file=unpack(cube()),out=writer(file.doc,file.bin),p=file.doc.meshes[0].primitives[0];
+  const material=file.doc.materials[p.material].name;
+  delete p.extras;
+  p.attributes={POSITION:out.attribute([0,0,0,1,0,0,1,1,0,0,1,0,.5,.5,0],'VEC3',5126),
+    TEXCOORD_0:out.attribute([0,0,1,0,1,1,0,1,.7,.3],'VEC2',5126)};
+  p.indices=out.attribute([0,1,4,1,2,4,2,3,4,3,0,4],'SCALAR',5125);
+  const bytes=out.finish(),read=b=>readUVLayout(unpack(b),material).layout[0].vertices;
+  const before=read(bytes),center=before.findIndex(p=>p[0]>.6&&p[0]<.8);
+  const operation={type:'uvRelax',material,selected:[],pins:before.map((_,i)=>i).filter(i=>i!==center)};
+  const after=read((await evaluateMesh(bytes,{operation})).bytes);
+  for(const i of operation.pins)assert.deepEqual(after[i],before[i]);
+  assert.ok(after[center].every(v=>Math.abs(v-.5)<.001));
+  await assert.rejects(evaluateMesh(bytes,{operation:{...operation,pins:[center]}}),/内部顶点/);
+});

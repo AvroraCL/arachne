@@ -20,8 +20,8 @@ async function readCachedFile(file){
 async function handleJob({file,request,output,baked}){
   const bytes=await readCachedFile(file);
   if(request.preview&&typeof request.uvMaterial==='string'){
-    if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial);
-    return readUVLayout(unpack(bytes),request.uvMaterial);
+    if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial,request.uvSet);
+    return readUVLayout(unpack(bytes),request.uvMaterial,request.uvSet);
   }
   if(request.history)return meshHistory(bytes);
   const bakedBytes=baked?await fs.readFile(baked):null;
