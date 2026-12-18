@@ -682,8 +682,8 @@ const server=http.createServer(async(req,res)=>{
     }
     const livePreview=paintWrite&&(operation==='scene-state'||operation==='texture-export'||operation==='image-live'||operation==='live'||operation==='draw-preview'||operation==='uv-panels');
     const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs'||(action==='paint'&&operation==='scene-summary'));
-    // A scene patch commits a clone synchronously. Borrowing the read-only
-    // snapshot avoids a second deep copy of dense tracks and embedded HDR.
+    // Scene patches replace a whole field in a new snapshot. Both the input
+    // and the response are borrowed read-only until serialized below.
     const scenePatch=paintWrite&&operation==='commands'&&parts.length===5&&
       Array.isArray(paintInput?.operations)&&paintInput.operations.length===1&&
       ['animationPatch','environmentPatch'].includes(paintInput.operations[0]?.op);
@@ -780,7 +780,7 @@ const server=http.createServer(async(req,res)=>{
         send(res,200,result);return;
       }
       if(operation==='commands'){
-        const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1'});
+        const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1',readOnlyScene:scenePatch});
         notifyCli(req,id,'commands',b,result,doc.source.material);
         if(scenePatch&&b.operations[0].op==='environmentPatch'&&b.strokeRequestId===undefined&&
             url.searchParams.get('receipt')==='environment'&&result.revision===doc.revision+1&&

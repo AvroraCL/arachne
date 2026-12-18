@@ -170,6 +170,51 @@ test('preview shares one unchanged project and reloads same-revision replacement
   `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
   assert.equal(run.status,0,run.stderr);
 });
+test('read-only scene commits preserve old views, pending history and writable caller isolation',t=>{
+  const data=testFolder(t),entry=new URL('../store.mjs',import.meta.url).href;
+  const run=spawnSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict';
+    import path from 'node:path';
+    import {atomic,commitCurrent,flushProject,projectDir,read,readPreviewProject,travel} from ${JSON.stringify(entry)};
+    const id='scene',file=path.join(projectDir(id),'project.json');
+    const base={id,name:'水线测试',revision:0,schemaVersion:1,workflowType:'pbr_paint',
+      canvas:{width:256,height:256},layers:[],assets:{},fonts:{},source:{},
+      paint:{layers:[{id:'ink'}],animation:{tracks:[]},renderLighting:{world:{fog:0}}}};
+    atomic(file,base);
+    const preview=()=>readPreviewProject(id).document;
+    const write=(doc,fog,proof,readOnlyScene=true)=>commitCurrent(doc,doc.revision,(copy,checked)=>{
+      assert.equal(!!checked,proof);
+      copy.paint.renderLighting={world:{fog}};
+      return copy;
+    },[{op:'environmentPatch'}],undefined,{deferred:true,scenePatch:true,readOnlyScene});
+    const start=preview(),one=write(start,.1,false),two=write(preview(),.2,true);
+    assert.notEqual(one.paint,two.paint);
+    assert.equal(one.paint.animation,two.paint.animation);
+    assert.equal(preview(),two);
+    assert.equal(start.paint.renderLighting.world.fog,0);
+    assert.equal(one.paint.renderLighting.world.fog,.1);
+    const mutable=write(two,.3,true,false);
+    mutable.paint.animation.tracks.push({keys:[]});
+    mutable.paint.layers[0].id='leak';
+    assert.deepEqual(preview().paint.animation.tracks,[]);
+    assert.equal(read(id).paint.layers[0].id,'ink');
+    const external=read(id);
+    write(external,.4,false);
+    external.paint.layers[0].id='external';
+    flushProject(id);
+    assert.equal(read(id).paint.layers[0].id,'ink');
+    for(const [i,fog] of [.3,.2,.1,0].entries()){
+      const doc=travel(id,4+i,'undo');
+      assert.equal(doc.paint.renderLighting.world.fog,fog);
+      assert.equal(doc.paint.layers[0].id,'ink');
+      assert.deepEqual(doc.paint.animation.tracks,[]);
+    }
+    write(preview(),.5,false);
+    flushProject(id);
+  `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+  assert.equal(run.status,0,run.stderr);
+});
+
 function publish(folder,doc,index){
   saveProjectTransaction(folder,doc,storedProjectHistory(index));
   pruneHistorySnapshots(folder,index);

@@ -895,7 +895,7 @@ export async function previewLayerChanges(doc,operations){
   const registered=secondary&&doc.source.format==='glb'?await renderSceneObjects(doc):undefined;
   return applyOperations(structuredClone(doc),operations,registered,{compact:true});
 }
-export async function runPaintCommands(doc,body,{receipt=false,deferred=false,signal}={}){
+export async function runPaintCommands(doc,body,{receipt=false,deferred=false,signal,readOnlyScene=false}={}){
   if(receipt&&Array.isArray(body.operations)&&body.operations.length===1&&body.operations[0]?.op==='restoreSlotMaps')
     return restoreSlotMaps(doc,body.revision,body.operations[0]);
   if(receipt&&Array.isArray(body.operations)&&body.operations.some(o=>o?.op==='fittedText'))
@@ -909,7 +909,9 @@ export async function runPaintCommands(doc,body,{receipt=false,deferred=false,si
   const created=receipt?[]:undefined;
   try{
     signal?.throwIfAborted();
-    const saved=editPaint(usesScene?read(doc.id):doc,body,registered,seeds,{deferred:deferred&&!receipt,created});
+    const saved=editPaint(usesScene?read(doc.id):doc,body,registered,seeds,{
+      deferred:deferred&&!receipt,created,readOnlyScene:receipt||readOnlyScene
+    });
     return receipt?{revision:saved.revision,createdLayers:created}:saved;
   }finally{
     if(seeds)await fsp.rm(seeds.folder,{recursive:true,force:true});
@@ -950,7 +952,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     return edited;
   },Array.isArray(operations)?operations.map(o=>({
     op:o?.op,id:o?.id,...(Array.isArray(o?.ids)?{ids:o.ids}:{})
-  })):[],undefined,{deferred:Boolean(options.deferred&&!textureSeeds),scenePatch});
+  })):[],undefined,{deferred:Boolean(options.deferred&&!textureSeeds),scenePatch,readOnlyScene:options.readOnlyScene});
 }
 function paintBinding(doc){
   const model=modelFingerprint(doc),base=bindingFingerprint(doc);

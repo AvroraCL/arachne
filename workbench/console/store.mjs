@@ -110,10 +110,11 @@ function cloneProject(doc){
   return copy;
 }
 
-function rememberHotProject(id,doc,diskStamp,size,checkedScene=false){
+function rememberHotProject(id,doc,diskStamp,size,{checkedScene=false,readOnly=false}={}){
+  const snapshot=readOnly?doc:cloneProject(doc);
   const existing=hotProjects.get(id);
   if(existing){
-    existing.doc=cloneProject(doc);
+    existing.doc=snapshot;
     existing.checkedScene=checkedScene;
     if(diskStamp!==undefined)existing.diskStamp=diskStamp;
     existing.previewSnapshot=null;
@@ -123,7 +124,7 @@ function rememberHotProject(id,doc,diskStamp,size,checkedScene=false){
     if(diskStamp!==undefined)trimProjects();
     return existing;
   }
-  const entry={bytes:Number(size??projectFileState(id)?.size??0),doc:cloneProject(doc),checkedScene,diskStamp:diskStamp??null,previewSnapshot:null,pending:[],timer:null,firstQueuedAt:0,flushError:null};
+  const entry={bytes:Number(size??projectFileState(id)?.size??0),doc:snapshot,checkedScene,diskStamp:diskStamp??null,previewSnapshot:null,pending:[],timer:null,firstQueuedAt:0,flushError:null};
   hotProjects.set(id,entry);
   if(diskStamp!==undefined)trimProjects();
   return entry;
@@ -217,7 +218,8 @@ function retainPreviewProject(snapshot){
   previewExpires=setTimeout(()=>{previewProject=null;},5000).unref();
 }
 export function readPreviewProject(id){
-  // Callers treat this document as read-only. Commits and history use a fresh read.
+  // Callers treat this document as read-only. Scene edits replace individual
+  // fields in a new paint object. Mutable edits always use isolated copies.
   const hot=hotProjects.get(id);
   if(hot?.pending.length){
     const version=`hot:${hot.doc.revision}`;
@@ -280,24 +282,29 @@ export function commit(id,expected,mutator,summary,weldStart){
 }
 // Use a document read after the caller's last await. Native storage rechecks
 // the expected revision on disk before publishing the edit.
-export function commitCurrent(before,expected,mutator,summary,weldStart,{deferred=false,scenePatch=false}={}){
+export function commitCurrent(before,expected,mutator,summary,weldStart,{deferred=false,scenePatch=false,readOnlyScene=false}={}){
   if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   // Only a borrowed, unmodified hot snapshot can carry this proof. A
   // replacement on disk, undo, or any other edit forces normal validation.
   const hot=hotProjects.get(before.id);
-  const checked=scenePatch&&hot?.doc===before&&hot.checkedScene;
-  const copy=cloneProject(before);
+  const fromPreview=scenePatch&&hot?.doc===before;
+  const checked=fromPreview&&hot.checkedScene;
+  // Single-field Rust scene replacements neither mutate nor return nested
+  // input objects to a writer. Both ends must be immutable before sharing
+  // dense tracks across snapshots. Keep first validation on a private copy.
+  const readOnly=fromPreview&&readOnlyScene;
+  const copy=checked&&readOnly?{...before,paint:{...before.paint}}:cloneProject(before);
   const next=scenePatch?mutator(copy,checked):mutator(copy);
   if(next.paint)checkProjectGrowth(before.paint,next.paint);
   const updated=new Date().toISOString();
   const draft=usesRecoveryDraft(before);
   if(deferred&&draft){
     next.revision=expected+1;next.updated=updated;
-    const entry=rememberHotProject(before.id,next,undefined,undefined,scenePatch);
-    // Only a queued revision needs isolation from the result handed to the
-    // caller. Large documents flush synchronously before that handoff.
+    const entry=rememberHotProject(before.id,next,undefined,undefined,{checkedScene:scenePatch,readOnly});
+    // A queued revision can also reuse the private, read-only cache snapshot.
+    // Following edits always replace entry.doc and leave this revision intact.
     const flushNow=(entry.pending.length+2)*entry.bytes>=DEFERRED_BYTES||entry.pending.length>=15;
-    entry.pending.push({expected,next:flushNow?next:cloneProject(next),updated,summary,weldStart,draft,limit:historyLimit(before.id)});
+    entry.pending.push({expected,next:entry.doc,updated,summary,weldStart,draft,limit:historyLimit(before.id)});
     if(flushNow)flushProject(before.id);
     else scheduleDeferredFlush(before.id,entry);
     return next;
@@ -309,7 +316,7 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
   finishRevision(saved);
   if(draft){
     const state=projectFileState(before.id);
-    if(state&&state.size<=previewDocumentLimit)rememberHotProject(before.id,next,state.version,state.size,scenePatch);
+    if(state&&state.size<=previewDocumentLimit)rememberHotProject(before.id,next,state.version,state.size,{checkedScene:scenePatch,readOnly});
     else hotProjects.delete(before.id);
   }else hotProjects.delete(before.id);
   return next;
