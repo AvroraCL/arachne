@@ -102,6 +102,8 @@ fn plan(request: Request) -> Option<Plan> {
     } else {
         let budget = if request.clipboard {
             24 * MIB
+        } else if request.export && request.image && request.png {
+            520 * MIB // 8192 square RGBA16 with PNG overhead, streamed to file
         } else {
             crate::live_frame::MAX_BODY
         };

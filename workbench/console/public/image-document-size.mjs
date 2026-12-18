@@ -14,7 +14,7 @@ export function documentClip(doc){
 export function resizedDocument(doc,action,patch){
   const mode=action==='resizeImage'?0:action==='cropCanvas'?1:2;
   const {status,frame}=documentGeometry.resize(documentFrame(doc),mode,doc.width,doc.height,patch);
-  if(status)throw Error([null,'宽高须为 1 至 4096 的整数像素','裁切框应位于画布内',
+  if(status)throw Error([null,'宽高须为 1 至 8192 的整数像素','裁切框应位于画布内',
     '请选择画布锚点','此方向超出可绘制范围，请调整锚点或扩边尺寸'][status]);
   return {width:patch.width,height:patch.height,frame};
 }

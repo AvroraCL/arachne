@@ -84,12 +84,13 @@ fn create(request: &Request) -> Result<Value, &'static str> {
     if !request.document.is_null() {
         return Err(INVALID);
     }
-    let fields = ["name", "colorSpace", "width", "height"];
+    let fields = ["name", "colorSpace", "width", "height", "bitDepth"];
     let patch = if request.patch.is_null() {
         Map::new()
     } else {
         object(&request.patch, &fields, INVALID)?
     };
+    if patch.get("bitDepth").is_some_and(|v|!matches!(v.as_u64(),Some(8|16))){return Err(INVALID)}
     let dimension = |key| {
         patch
             .get(key)
@@ -141,7 +142,7 @@ fn resize(request: &Request) -> Result<Value, &'static str> {
         number(&request.patch["top"]),
     ) {
         0 => Ok(json!({"width": width, "height": height, "frame": frame})),
-        1 => Err("宽高须为 1 至 4096 的整数像素"),
+        1 => Err("宽高须为 1 至 8192 的整数像素"),
         2 => Err("裁切框应位于画布内"),
         3 => Err("请选择画布锚点"),
         _ => Err("此方向超出可绘制范围，请调整锚点或扩边尺寸"),

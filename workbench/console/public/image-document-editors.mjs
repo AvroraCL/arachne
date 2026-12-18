@@ -143,7 +143,7 @@ export function createDocumentEditor(ctx,bridge){
       const [left,top,width,height]=documentFrame(patch);
       operations.push({op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'shape',
         patch:{name:'背景',x:(left+width/2)/editingSide,y:(top+height/2)/editingSide,scale:Math.max(width,height)/editingSide,
-          shape:{kind:'rectangle',width,height,fill:background,stroke:null,strokeWidth:0,cornerRadius:0}}});
+          shape:{kind:'rectangle',width:Math.ceil(width),height:Math.ceil(height),fill:background,stroke:null,strokeWidth:0,cornerRadius:0}}});
     }
     operations.push({op:'image',action:'addLayer',documentId,layerId,kind:'pixel'});
     await project.commands(operations,origin);
@@ -215,7 +215,8 @@ export function createDocumentEditor(ctx,bridge){
         return downloadDocument(space);
       }
     }));
-    const choices=[{label:'场景线性 OpenEXR…',icon:'rendered',run:async()=>{
+    const choices=[{label:'16 位 PNG（工作空间）',icon:'image',run:()=>downloadDocument(undefined,undefined,undefined,16)},
+      {label:'场景线性 OpenEXR…',icon:'rendered',run:async()=>{
       const exr=await chooseExrCopy(image,signal);if(!exr)return;
       const current=imageSelectionOrigin(project);
       if(current.id!==origin.id||current.documentId!==origin.documentId||current.revision!==origin.revision)throw Error('图像已变化，请重新选择输出配置');
@@ -519,7 +520,7 @@ export function createDocumentEditor(ctx,bridge){
     if(previewCaption){
       const pending=strokeQueue?.failure||strokeQueue?.size>1?`　${strokeQueue.failure?'待恢复':'保存中'} ${strokeQueue.size} 笔`:'';
       const doc=currentDocument(project);
-      const label=`${(fitScale()*zoom*100).toFixed(1)}%　文档 ${doc?.width??4096} × ${doc?.height??4096}　${project.imageContext?.inspectMask?'蒙版　':''}${previewCaption}${gamutWarning&&canWarnGamut()?'　sRGB 色域警告':''}${pending}`;
+      const label=`${(fitScale()*zoom*100).toFixed(1)}%　文档 ${doc?.width??4096} × ${doc?.height??4096} ${doc?.bitDepth??8} 位　${project.imageContext?.inspectMask?'蒙版　':''}${previewCaption}${gamutWarning&&canWarnGamut()?'　sRGB 色域警告':''}${pending}`;
       if(status.textContent!==label)status.textContent=label;
     }
   }
@@ -1600,7 +1601,7 @@ export function createDocumentEditor(ctx,bridge){
     exportOptions.title=doc?.colorSpace==='linear'?'数据贴图按原始通道数值导出':'导出选项 · 色彩空间、OpenEXR、TIFF 和 ICC';
     download.title=exportRequest?'正在导出图像…':doc?`导出当前图像 · ${doc.width} × ${doc.height} PNG`:'导出当前图像 PNG';
   }
-  async function documentOutput({id,revision,documentId},{outputSpace,profile,proof,exr,imageChannel},signal){
+  async function documentOutput({id,revision,documentId},{outputSpace,profile,proof,exr,imageChannel,pngDepth},signal){
     let outputProfile;
     if(profile){
       const data=await new Promise((resolve,reject)=>{
@@ -1611,20 +1612,20 @@ export function createDocumentEditor(ctx,bridge){
     }
     const response=await fetch('/api/projects/'+id+'/paint/image-export',{
       method:'POST',headers:{'Content-Type':'application/json'},signal,
-      body:JSON.stringify({revision,documentId,outputSpace,outputProfile,proof,exr,imageChannel})
+      body:JSON.stringify({revision,documentId,outputSpace,outputProfile,proof,exr,imageChannel,pngDepth})
     });
     if(response.status===204)throw Error('图像已变化，请重新选择输出配置');
     if(!response.ok)throw Error((await response.json()).error||'图像输出失败');
     return response.blob();
   }
-  async function downloadDocument(outputSpace,profile,exr){
+  async function downloadDocument(outputSpace,profile,exr,pngDepth){
     const image=currentDocument(project);
     if(!image||exportRequest||!canPaste())return;
     const {id,revision,documentId}=imageSelectionOrigin(project);
     const controller=exportRequest=new AbortController();
     syncClipboard();
     try{
-      const result=await documentOutput({id,revision,documentId},{outputSpace,profile,exr},controller.signal);
+      const result=await documentOutput({id,revision,documentId},{outputSpace,profile,exr,pngDepth},controller.signal);
       if(controller.signal.aborted)return;
       const url=URL.createObjectURL(result),link=el('a');
       const name=image.name.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').replace(/[ .]+$/,'')||'贴图';

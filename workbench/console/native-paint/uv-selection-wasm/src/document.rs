@@ -10,7 +10,7 @@ fn integer(value: f64) -> bool {
 pub extern "C" fn valid_document_dimensions(width: f64, height: f64) -> bool {
     [width, height]
         .into_iter()
-        .all(|n| integer(n) && (1.0..=GRID).contains(&n))
+        .all(|n| integer(n) && (1.0..=8192.0).contains(&n))
 }
 
 #[no_mangle]
@@ -101,7 +101,7 @@ pub extern "C" fn document_preview_dimensions(
     frame_height: f64,
     resolution: f64,
 ) {
-    *output = if resolution == GRID {
+    *output = if resolution == GRID && width.max(height)<=GRID {
         [width, height]
     } else {
         let scale =

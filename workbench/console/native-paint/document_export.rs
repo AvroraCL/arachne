@@ -18,6 +18,7 @@ struct Request {
     document: DocumentInput,
     image_proof: Option<Proof>,
     image_channel: Option<usize>,
+    png_depth: Option<u8>,
     export_color_space: Option<String>,
     export_profile: Option<ProfileOutput>,
     export_exr: Option<ExrOutput>,
@@ -41,6 +42,20 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
         OutputFrame::Canvas
     };
     request.document.merge_documents();
+    if request.image_proof.is_none()
+        && request.image_channel.is_none()
+        && request.export_exr.is_none()
+        && request.export_profile.is_none()
+        && request.export_color_space.is_none()
+        && request.document.image_view_size.is_none()
+        && crate::document_raster::precision::write_png(
+            &request.document,
+            request.png_depth == Some(16),
+            &mut output,
+        )?
+    {
+        return Ok(output.flush()?);
+    }
     render_document(
         &request.document.image_document_id,
         &request.document.embedded_documents,

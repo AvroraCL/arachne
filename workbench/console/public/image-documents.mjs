@@ -101,7 +101,7 @@ export function materialImageSources(documents,layers){
   return Object.fromEntries(ids.map(id=>[id,documents[id]]));
 }
 
-const documentFields=({name,width,height,colorSpace,frame})=>({name,width,height,colorSpace,frame});
+const documentFields=({name,width,height,colorSpace,frame,bitDepth})=>({name,width,height,colorSpace,frame,bitDepth});
 const documentNames=documents=>Object.entries(documents).map(([key,doc])=>[key,doc.name]);
 
 function embedLayer(paint,documents,doc,layer,o){

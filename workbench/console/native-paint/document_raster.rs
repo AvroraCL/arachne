@@ -1,6 +1,7 @@
 //! Rasterize authored drawing layers on their original editing grid.
 
 mod embedded;
+pub(crate) mod precision;
 mod pixels;
 mod retouch;
 mod strokes;
@@ -233,6 +234,7 @@ pub(crate) fn with_layer_mask<T>(
     use_mask: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
 ) -> Result<T> {
     let canvas = Canvas {
+        image_cache: None,
         grid: [size, size, 0, 0],
         window: None,
         space: "srgb",
@@ -273,7 +275,7 @@ impl Document<'_> {
         let dimensions = [self.width.unwrap_or(EDITING_SIDE), self.height.unwrap_or(EDITING_SIDE)];
         if dimensions
             .iter()
-            .any(|&side| !(1..=EDITING_SIDE).contains(&side))
+            .any(|&side| !(1..=8192).contains(&side))
         {
             return Err("图像文档尺寸无效".into());
         }
@@ -294,7 +296,7 @@ impl Document<'_> {
         let (size, resolution) = match output {
             OutputFrame::Texture(limit) => texture_sample(dimensions, bounds, limit),
             OutputFrame::Canvas | OutputFrame::GridRegion(_) | OutputFrame::Point(_) => {
-                (dimensions, EDITING_SIDE)
+                (dimensions, if dimensions.iter().any(|n| *n > EDITING_SIDE) { 8192 } else { EDITING_SIDE })
             }
             OutputFrame::Preview { size, resolution } => (
                 size,
@@ -337,7 +339,7 @@ impl Document<'_> {
         {
             (point, [1, 1], Some(window))
         } else {
-            let window = if resolution != EDITING_SIDE && matches!(output,
+            let window = if resolution > EDITING_SIDE || resolution != EDITING_SIDE && matches!(output,
                 OutputFrame::Texture(_) | OutputFrame::Preview { resolution: Some(_), .. })
             {
                 None
@@ -391,6 +393,7 @@ fn render_mask(
         return Ok(vec![[0; 4]; frame.target[0] * frame.target[1]]);
     };
     let canvas = Canvas {
+        image_cache: None,
         grid,
         window,
         space: document.color_space,
@@ -514,6 +517,7 @@ pub(crate) fn render_brush_preview(
         | u8::from(feather != 0.0) * FEATHER;
     let brush = BrushWindow { size, x: x - left, y: y - top, side, feather, flags };
     let canvas = Canvas {
+        image_cache: None,
         grid: [size, EDITING_SIDE, left, EDITING_SIDE - top - size],
         window: Some(window),
         space: document.color_space,
@@ -573,6 +577,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
     let mut source = Canvas {
+        image_cache: None,
         grid: [size, size, 0, 0], window: None,
         space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
         assets: renderer.assets, embedded: renderer.prepare(authored, document.color_space)?,
@@ -636,6 +641,7 @@ fn render_stack<'a, T>(
     let side = grid[0];
     let transfer = WorkingTransfer::new(document.color_space);
     let canvas = Canvas {
+        image_cache: None,
         grid,
         window,
         space: document.color_space,
@@ -762,7 +768,10 @@ fn replay_mask_group(
         .ok_or_else(|| "蒙版笔触像素超出画布".into())
 }
 
+struct CachedImage { id:String, size:[usize;2], pixels:Vec<Pixel> }
+
 struct Canvas<'a> {
+    image_cache: Option<&'a CachedImage>,
     grid: [usize; 4],
     window: Option<[usize; 3]>,
     space: &'a str,
@@ -1266,6 +1275,9 @@ impl Canvas<'_> {
                     let image = &self.embedded[&instance];
                     self.image(paint, image.size, &image.pixels, placement, warp.as_ref())?;
                 } else {
+                    if let Some(image)=self.image_cache.filter(|img|raw["id"]==img.id && paint.channel.is_none()){
+                        return self.image(paint,image.size,&image.pixels,placement,warp.as_ref());
+                    }
                     let (size, pixels) = document_raster_plane(
                         self.asset(&raw["asset"])?,
                         self.space,

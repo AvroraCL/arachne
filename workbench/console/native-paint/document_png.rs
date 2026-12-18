@@ -679,6 +679,43 @@ pub(crate) fn document_raster_plane(
 ) -> Result<([usize; 2], Vec<[f32; 4]>), Box<dyn std::error::Error>> {
     let mut reader = open_raster(path)?;
     let (width, height) = (reader.info().width, reader.info().height);
+    if checkpoint.is_none()
+        && reader.info().bit_depth == BitDepth::Sixteen
+        && !reader.info().interlaced
+        && reader.info().trns.is_none()
+    {
+        let color = raster_color(reader.info(), space, authored)?;
+        if color.conversion.is_none() {
+            let size = crate::glb_image::checked_size(width, height)?;
+            let decode = crate::transfer::WorkingTransfer::new(color.transfer);
+            let channels = reader.info().color_type.samples();
+            let mut pixels = Vec::new();
+            pixels.try_reserve_exact(size[0] * size[1])?;
+            for _ in 0..height {
+                let row = reader.next_row()?.ok_or("16 位 PNG 不完整")?;
+                for p in row.data().chunks_exact(channels * 2) {
+                    let read =
+                        |i: usize| f32::from(u16::from_be_bytes([p[i * 2], p[i * 2 + 1]])) / 65535.;
+                    let rgb = if channels < 3 {
+                        [read(0); 3]
+                    } else {
+                        [read(0), read(1), read(2)]
+                    };
+                    let a = if channels % 2 == 0 {
+                        read(channels - 1)
+                    } else {
+                        1.
+                    };
+                    let [r, g, b] = decode.decode(rgb);
+                    pixels.push([r * a, g * a, b * a, a]);
+                }
+            }
+            if pixels.len() != size[0] * size[1] {
+                return Err("16 位 PNG 无效".into());
+            }
+            return Ok((size, pixels));
+        }
+    }
     let (crop, extent) = if let Some((side, window)) = checkpoint {
         let crop = window.map_or([0, 0, width, height], |[x, y, side]| {
             [x as u32, y as u32, side as u32, side as u32]

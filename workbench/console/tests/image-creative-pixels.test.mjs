@@ -3203,9 +3203,9 @@ with tempfile.TemporaryDirectory() as folder:
     try: open_file(untagged,'auto',profileFile=str(tag))
     except ValueError as error: assert '与图片通道不匹配' in str(error)
     else: raise AssertionError('accepted a gray profile for a color file')
-    source=root/'too-wide.png';Image.new('RGB',(4097,1)).save(source)
+    source=root/'too-wide.png';Image.new('RGB',(8193,1)).save(source)
     try:open_file(source)
-    except ValueError as error:assert '4096' in str(error)
+    except ValueError as error:assert '8192' in str(error)
     else:raise AssertionError('oversize image silently resized')
 `,photoTool],{cwd:new URL('..',import.meta.url)});
 });

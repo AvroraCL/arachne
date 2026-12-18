@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LAB_D50: &[u8] = include_bytes!("../public/color-profiles/Lab-D50.icc");
 const UNREADABLE: &str = "无法读取贴图";
-const OPEN_SIZE: &str = "绘制文档宽高须在 4096 像素以内，可先缩小图片或置入现有图像";
+const OPEN_SIZE: &str = "绘制文档宽高须在 8192 像素以内，可先缩小图片或置入现有图像";
 const BATCH_SIZE: &str = "转换后每张贴图须在 64 MiB 内，整批须在 128 MiB 内";
 const UPLOAD_SIZE: &str = "图片大小须在 24 MiB 以内";
 
@@ -43,6 +43,8 @@ struct Entry {
 struct DocumentInfo {
     color_space: String,
     source_profile: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bit_depth: Option<u8>,
 }
 
 struct Photo {
@@ -59,11 +61,10 @@ struct Photo {
 }
 
 fn photo_size(width: u32, height: u32, open: bool) -> Result<[usize; 2]> {
-    let size = checked_size(width, height)?;
-    if open && width.max(height) > 4096 {
+    if open && width.max(height) > 8192 {
         return Err(OPEN_SIZE.into());
     }
-    Ok(size)
+    checked_size(width, height)
 }
 
 fn photo_read_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
@@ -305,7 +306,7 @@ fn output_format(space: &str) -> PixelFormat {
     }
 }
 
-fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<DocumentInfo> {
+fn open_photo(mut photo: Photo, entry: &Entry, working: &str, placement: Placement) -> Result<DocumentInfo> {
     let assigned = entry.source_space.is_some() || entry.profile_file.is_some();
     let named = if assigned || working == "linear" {
         None
@@ -389,18 +390,59 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<Document
     } else {
         working
     };
-    if color_space == "linear" {
+    // Preserve the original samples for aligned, unconverted PNG imports.
+    // Re-encode only the pixels so unrelated source metadata stays private.
+    let mut wide = false;
+    if matches!(placement, Placement::Project)
+        && !assigned
+        && entry.name.to_ascii_lowercase().ends_with(".png")
+        && (color_space == "linear"
+            || (color_space == source_space
+                && embedded
+                    .as_deref()
+                    .is_none_or(|icc| profile_bytes(source_space).ok() == Some(icc))))
+        && image_orientation(&photo.tags) == 1
+    {
+        let mut png = open_png(BufReader::new(File::open(&entry.source)?))?;
+        let info = png.info();
+        if info.bit_depth == png::BitDepth::Sixteen && info.trns.is_none() && !info.interlaced {
+            let (tag, profile) = crate::document_png::working_png_tags(color_space);
+            let mut out = crate::document_png::document_png_info(
+                info.width,
+                info.height,
+                info.color_type,
+                tag,
+                profile,
+            );
+            out.bit_depth = png::BitDepth::Sixteen;
+            let height = info.height;
+            let dst = BufWriter::new(File::create_new(&entry.destination)?);
+            encode_scanlines(out, dst, |stream| {
+                for _ in 0..height {
+                    let row = png
+                        .next_row()
+                        .map_err(std::io::Error::other)?
+                        .ok_or_else(|| std::io::Error::other("PNG 数据不完整"))?;
+                    stream.write_all(row.data())?;
+                }
+                Ok(())
+            })?;
+            wide = true;
+        }
+    }
+    if !wide && color_space == "linear" {
         if device_color {
             return Err("CMYK 和 Lab 文件须选择颜色工作空间".into());
         }
         photo.write(&entry.destination, None, ColorType::Rgba, None)?;
-    } else {
+    } else if !wide {
         let source = embedded.as_deref().unwrap_or(profile_bytes(source_space)?);
         photo.write_in_space(&entry.destination, source, color_space, !device_color)?;
     }
     Ok(DocumentInfo {
         color_space: color_space.to_owned(),
         source_profile: description,
+        bit_depth: wide.then_some(16),
     })
 }
 
@@ -467,7 +509,7 @@ fn convert(entry: &Entry, placement: Placement) -> Result<Option<DocumentInfo>> 
     let convert = || -> Result<Option<DocumentInfo>> {
         let photo = Photo::read(entry)?;
         let info = if let Some(working) = &entry.open_working_space {
-            Some(open_photo(photo, entry, working)?)
+            Some(open_photo(photo, entry, working, placement)?)
         } else {
             place_photo(photo, entry, placement)?;
             None

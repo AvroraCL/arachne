@@ -344,12 +344,14 @@ fn validate(input: Input) -> Result<(), String> {
                     "frame",
                     "colorSpace",
                     "compositionColorSpace",
+                    "bitDepth",
                     "layers",
                     "selections",
                     "paths",
                 ],
             )
             || valid_name(&doc["name"]).is_none()
+            || doc.get("bitDepth").is_some_and(|v|!matches!(v.as_u64(),Some(8|16)))
             || !dimensions(doc)
             || doc.get("frame").is_some_and(|frame| {
                 !vector::<4>(frame).is_some_and(|frame| valid_document_frame(&frame))

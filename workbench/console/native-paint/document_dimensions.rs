@@ -30,6 +30,9 @@ pub(crate) fn selection_padded_bounds(
 }
 
 pub(crate) fn default_frame(width: f64, height: f64) -> [f64; 4] {
+    // Keep the old coordinate system for stored strokes. Two samples per unit
+    // for high resolution documents (including non-square and odd sizes).
+    let (width, height) = if width.max(height) > GRID { (width * 0.5, height * 0.5) } else { (width, height) };
     [
         ((GRID - width) / 2.0).floor(),
         ((GRID - height) / 2.0).floor(),

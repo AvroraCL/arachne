@@ -5,7 +5,7 @@ import {editingSide,resizedDocument} from './image-document-size.mjs';
 import {documentGeometry} from './uv-selection-geometry.mjs';
 
 const presets=[
-  ['4K 方形',editingSide,editingSide],['2K 方形',2048,2048],['1K 方形',1024,1024],
+  ['8K 方形',8192,8192],['4K 方形',editingSide,editingSide],['2K 方形',2048,2048],['1K 方形',1024,1024],
   ['全高清',1920,1080],['横幅',2048,512],['手机屏幕',1170,2532]
 ];
 
@@ -29,6 +29,7 @@ function newImageSettings(form,width,height,defaultName,workingSpace){
         <span>方向</span><button type="button">横向</button><button type="button">纵向</button>
       </div>
       <label>${workingSpace?'文档用途':'颜色空间'}<select class="working-color-space"></select></label>
+      <label>PNG 位深<select class="image-bit-depth"><option value="8">8 位</option><option value="16">16 位</option></select></label>
       <p class="new-image-profile-note"></p>
       <label>背景内容<select class="new-image-background"><option value="">透明</option><option value="#ffffff">白色</option><option value="#000000">黑色</option><option value="custom">自定颜色</option></select></label>
       <label class="new-image-color" hidden>背景颜色<input type="color" value="#808080"></label>
@@ -53,7 +54,7 @@ function newImageSettings(form,width,height,defaultName,workingSpace){
     presets.forEach((entry,i)=>grid.children[i].setAttribute('aria-pressed',String(entry===preset)));
     preview.querySelector('strong').textContent=preset?.[0]??'自定尺寸';
     paper.hidden=!valid;
-    preview.querySelector('output').textContent=valid?w+' × '+h+' px':'宽高须为 1 至 '+editingSide+' 像素';
+    preview.querySelector('output').textContent=valid?w+' × '+h+' px':'宽高须为 1 至 8192 像素';
     preview.querySelector('.new-image-preview-title span').textContent=valid?documentGeometry.aspect(w,h).join(' : '):'';
     if(valid){
       paper.style.setProperty('--paper-w',String(w/h));
@@ -65,8 +66,8 @@ function newImageSettings(form,width,height,defaultName,workingSpace){
     const usage={
       'gray-g22':'单通道灰度和透明度，使用 Gamma 2.2 曲线。',
       'gray-linear':'按线性光混合，保留灰度和透明度。',
-      'acescg':'使用 AP1 线性 RGB，PNG 保存 0–1 范围的 8 位颜色。',
-      'aces2065-1':'使用 AP0 线性 RGB，PNG 保存 0–1 范围的 8 位颜色。',
+      'acescg':'使用 AP1 线性 RGB，PNG 保存 0–1 范围的颜色。',
+      'aces2065-1':'使用 AP0 线性 RGB，PNG 保存 0–1 范围的颜色。',
       'linear-srgb':'按线性光处理颜色，预览会校正亮度。',
       'linear-p3':'Display P3 原色、D65 白点，按线性光绘制。',
       'linear-rec2020':'Rec.2020 原色、D65 白点，按线性光绘制。',
@@ -107,7 +108,7 @@ function newImageSettings(form,width,height,defaultName,workingSpace){
     setSize(i===0?Math.max(w,h):Math.min(w,h),i===0?Math.min(w,h):Math.max(w,h));
   });
   space.onchange=background.onchange=color.oninput=width.oninput=height.oninput=sync;sync();
-  return {name,space,readColor};
+  return {name,space,readColor,depth:layout.querySelector('.image-bit-depth')};
 }
 
 export function editDocumentSize(action,doc,{canvas,signal,defaultName,workingSpace}={}){
@@ -124,8 +125,8 @@ export function editDocumentSize(action,doc,{canvas,signal,defaultName,workingSp
     label.append(text,input);form.append(label);fields[key]=input;return input;
   }
   const w=doc?.width??editingSide,h=doc?.height??editingSide;
-  const width=number('width','宽度（像素）',w,1,crop?w:editingSide);
-  const height=number('height','高度（像素）',h,1,crop?h:editingSide);
+  const width=number('width','宽度（像素）',w,1,crop?w:8192);
+  const height=number('height','高度（像素）',h,1,crop?h:8192);
   const creation=action==='create'?newImageSettings(form,width,height,defaultName??'未命名图像',workingSpace):null;
   if(creation)dialog.classList.add('new-image-dialog');
   let anchor=4;
@@ -195,7 +196,7 @@ export function editDocumentSize(action,doc,{canvas,signal,defaultName,workingSp
     dialog.onclose=()=>{signal?.removeEventListener('abort',close);dialog.remove();resolve(result);};
     form.onsubmit=e=>{
       e.preventDefault();const patch=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.valueAsNumber]));
-      if(creation){patch.name=creation.name.value.trim();patch.colorSpace=creation.space.value;patch.background=creation.readColor();}
+      if(creation){patch.name=creation.name.value.trim();if(creation.depth.value==="16")patch.bitDepth=16;patch.colorSpace=creation.space.value;patch.background=creation.readColor();}
       if(action==='resizeCanvas')patch.anchor=anchor;
       try{if(doc)resizedDocument(doc,action,patch);}catch(e){error.textContent=e.message;return;}
       result=patch;dialog.close();

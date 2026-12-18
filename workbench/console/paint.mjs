@@ -1123,7 +1123,8 @@ export function imageClipboardInput(doc,request){
   return {...input,clipboardRegion:{rect,...uvShapePayload(request)}};
 }
 export async function imageExportInput(doc,request,{scratch,signal}={}){
-  const {revision,documentId,imageChannel,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr','imageChannel']);
+  const {revision,documentId,imageChannel,pngDepth,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr','imageChannel','pngDepth']);
+  if(pngDepth!==undefined&&(![8,16].includes(pngDepth)||imageChannel!==undefined||Object.keys(settings).length))throw Error('请选择原工作空间 8 或 16 位 PNG');
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
   if(imageChannel!==undefined){
     const index=['r','g','b','a'].indexOf(imageChannel);
@@ -1132,6 +1133,8 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
   }
   const image=doc.paint.imageDocuments[documentId],{width,height}=image;
   const source=imageCompositionSpace(image);
+  if(!Object.keys(settings).length&&(pngDepth??image.bitDepth)===16)
+    return {...input,exportDocument:true,imagePng:true,pngDepth:16};
   if(settings.outputSpace===undefined&&!settings.exr&&!settings.outputProfile&&source!==image.colorSpace)
     settings.outputSpace=image.colorSpace;
   const profile=settings.outputProfile;
@@ -1431,7 +1434,7 @@ export async function openDocumentPhoto(doc,request){
     const {colorSpace,sourceProfile}=photo.document;
     const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
     const png=stagedPaintAsset(doc,stage,photo,title);
-    const patch={name:title,colorSpace,width:photo.width,height:photo.height};
+    const patch={name:title,colorSpace,width:photo.width,height:photo.height,...(photo.document.bitDepth===16?{bitDepth:16}:{})};
     const documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
     const result=writePaintAsset(doc,revision,png,'打开图像 · '+title,current=>applyOperations(current,[
       {op:'image',action:'create',documentId,patch},
