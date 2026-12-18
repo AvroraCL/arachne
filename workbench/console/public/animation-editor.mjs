@@ -212,13 +212,16 @@ function exporter(ctx,s){
   const blur=field(body,'运动模糊',select('运动模糊',[[1,'关闭'],[2,'2 次'],[4,'4 次'],[8,'8 次']],1,update));
   const shutter=field(body,'快门角度 °',num('快门角度',180,1,360,1,update));
   const temporal=toggle('跨帧降噪');temporal.onchange=update;
-  const oidn=toggle('OIDN 降噪'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
+  const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
+  guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
+  oidn.onchange=alpha.onchange=update;
   let resumeEdited=false;
   resume.onchange=()=>{resumeEdited=true;};
   function update(){
     for(const n of [count,oidn])n.parentNode.hidden=engine.value!=='trace';
     const png=format.value==='png';
     alpha.parentNode.hidden=!png;
+    guides.parentNode.hidden=engine.value!=='trace'||!oidn.checked||(png&&alpha.checked);
     if(!resumeEdited)resume.checked=png;
     resume.parentNode.hidden=temporal.checked;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
@@ -232,10 +235,11 @@ function exporter(ctx,s){
   const cancel=button('取消',()=>s.exporting?s.cancel():dialog.close());
   const go=button('开始导出',async()=>{
     const [w,h]=dimensions();
-    const busy=b=>{for(const n of [go,format,size,scale,start,end,step,...presets.children,engine,count,oidn,alpha,resume,sound,blur,shutter,temporal])n.disabled=b;[size,scale,format,engine,blur].forEach(n=>syncSelectMenu(n));};
+    const busy=b=>{for(const n of [go,format,size,scale,start,end,step,...presets.children,engine,count,oidn,guides,alpha,resume,sound,blur,shutter,temporal])n.disabled=b;[size,scale,format,engine,blur].forEach(n=>syncSelectMenu(n));};
     busy(true);info.textContent='准备渲染…';
     const trace=engine.value==='trace',png=format.value==='png';
-    const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
+    const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,
+      guides:trace&&oidn.checked&&guides.checked&&!(png&&alpha.checked),transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
     try{await s.output(format.value,w,h,(n,count,status)=>info.textContent=(status||'正在导出')+' '+n+' / '+count,options);dialog.close();}
     catch(e){info.textContent=e.message;}

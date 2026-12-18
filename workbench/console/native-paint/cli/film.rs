@@ -24,8 +24,8 @@ pub struct Film {
     resolution: String,
     #[arg(long,default_value_t=8,value_parser=clap::value_parser!(u32).range(1..=65536))]
     samples: u32,
-    /// 启用 WebGPU OIDN
-    #[arg(long,value_parser=["oidn","off"],default_value="off",conflicts_with="realtime")]
+    /// OIDN 降噪。oidn-detail 同步采集底色与法线，保留纹理细节
+    #[arg(long,value_parser=["oidn","oidn-detail","off"],default_value="off",conflicts_with="realtime")]
     denoise: String,
     /// 使用实时材质代替默认的路径追踪
     #[arg(long, conflicts_with = "samples")]
@@ -66,7 +66,10 @@ impl Film {
         if !(2..=8192).contains(&w) || !(2..=8192).contains(&h) || movie && (w % 2 + h % 2 != 0) {
             return Err("分辨率须为 2..8192，视频宽高须为偶数".into());
         }
-        let mut options = json!({"trace":!self.realtime,"oidn":self.denoise=="oidn","samples":if self.realtime{1}else{self.samples},"bitrate":self.bitrate,"resume":self.resume});
+        let mut options = json!({"trace":!self.realtime,"oidn":self.denoise!="off","samples":if self.realtime{1}else{self.samples},"bitrate":self.bitrate,"resume":self.resume});
+        if self.denoise == "oidn-detail" {
+            options["guides"] = json!(true);
+        }
         let mut shots = Vec::new();
         if movie {
             if self.compare.is_some() {
@@ -153,5 +156,26 @@ mod tests {
         let sheet = plan(&["--frames", "20,10", "--realtime", "--output", "out.png"]).unwrap();
         assert_eq!(sheet["shots"][1]["frame"], 10);
         assert_eq!(sheet["options"]["trace"], false);
+        let detail = plan(&[
+            "--frame",
+            "22",
+            "--denoise",
+            "oidn-detail",
+            "--output",
+            "out.png",
+        ])
+        .unwrap();
+        assert_eq!(detail["options"]["guides"], true);
+        assert_eq!(detail["options"]["oidn"], true);
+        assert!(plan(&[
+            "--frame",
+            "22",
+            "--denoise",
+            "oidn-detail",
+            "--realtime",
+            "--output",
+            "out.png"
+        ])
+        .is_err());
     }
 }

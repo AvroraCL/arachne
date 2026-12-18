@@ -78,6 +78,9 @@ const segment=`
     vec3 normal,sea;
     float reflection;
     waterLight(hit,waterSlope,-ray.direction,occluded?0.:1.,normal,reflection,sea);
+    #ifdef ARACHNE_GUIDES
+    firstFeature(waterAlbedo,normal);
+    #endif
     gl_FragColor.rgb+=state.throughputColor*sea;
     state.throughputColor*=reflection;
     ray.direction=reflect(ray.direction,normal);

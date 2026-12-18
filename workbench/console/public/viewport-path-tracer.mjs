@@ -1,3 +1,4 @@
+import {captureSamples,installTraceGuides} from './trace-guides.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {createTraceWorld} from './trace-world.mjs';
 import {traceTileCache} from './trace-tiles.mjs';
@@ -24,7 +25,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
-  let ai=null,offlineFilter=null;
+  let ai=null,offlineFilter=null,staging=null,denoisedTexture=null;
   const surfaces=new WeakMap();
   let autoClip=true;
   const cameraWorld=new THREE.Matrix4(),cameraProjection=new THREE.Matrix4(),drawingSize=new THREE.Vector2();
@@ -53,7 +54,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     world?.dispose();world=null;
     textureAtlas?.dispose();textureAtlas=null;
     tiled.prune(true);
-    offlineFilter?.dispose();offlineFilter=null;
+    offlineFilter?.dispose();offlineFilter=staging=null;
+    denoisedTexture?.dispose();denoisedTexture=null;
     ai?.dispose();ai=null;
     adaptiveSampler?.dispose();
     engine?._colorBackground?.dispose();
@@ -296,10 +298,14 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     textureSampling(){return textureAtlas?.report();},
     // Offline batches use the same scene synchronizer but no draft tiles,
     // overlay draws or viewport denoise jobs. Keep one engine per export.
-    async prepareSequence(){
+    async prepareSequence({guides,transparent}={}){
       options={enabled:true};
       await prepare();
       if(!engine)throw Error(status.text||'无法启动路径追踪');
+      if(guides){
+        if(transparent)throw Error('透明背景请使用普通 OIDN');
+        installTraceGuides(engine,renderer);
+      }
       sequence=true;
       engine.renderToCanvas=false;engine.dynamicLowRes=false;
       engine.tiles.set(1,1);engine.renderScale=1;
@@ -327,7 +333,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       syncCamera(camera);
       engine.reset();
     },
-    async sequenceRender({samples,oidn},cancelled){
+    async sequenceRender({samples,oidn,guides},cancelled){
       const gl=renderer.getContext();
       let last=performance.now();
       while(engine.samples<samples){
@@ -354,14 +360,19 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       const target=completedPathTraceTarget(engine),{width,height}=target;
       let filtered;
       if(oidn){
-        const pixels=new Float32Array(width*height*4);
         try{
-          offlineFilter??=await loadFilter();
-          await renderer.readRenderTargetPixelsAsync(target,0,0,width,height,pixels);
-          const {output}=await offlineFilter.denoise({color:{data:pixels,width,height}},{});
-          restoreTraceAlpha(output.data,pixels,true);
-          filtered=new THREE.DataTexture(output.data,width,height,THREE.RGBAFormat,THREE.FloatType);
-          filtered.needsUpdate=true;
+          if(!staging||width!==staging.width||height!==staging.height){
+            staging=captureSamples(renderer,target,guides);
+            denoisedTexture?.dispose();denoisedTexture=null;
+          }
+          offlineFilter??=await loadFilter(guides);
+          const inputs=await staging.read(target);
+          const {output}=await offlineFilter.denoise(inputs,{});
+          restoreTraceAlpha(output.data,inputs.color.data,true);
+          denoisedTexture??=new THREE.DataTexture(output.data,width,height,THREE.RGBAFormat,THREE.FloatType);
+          denoisedTexture.image.data=output.data;
+          denoisedTexture.needsUpdate=true;
+          filtered=denoisedTexture;
         }catch(e){throw Error('OIDN 降噪不可用，请检查 WebGPU 或关闭降噪，'+e.message);}
       }
       const {toneMapping,toneMappingExposure}=renderer,quad=engine._quad;
@@ -370,7 +381,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         Object.assign(renderer,projectTone(renderAppearance,exposure));
         quad.material.map=filtered||target.texture;quad.material.opacity=1;
         quad.render(renderer);
-      }finally{filtered?.dispose();Object.assign(renderer,{toneMapping,toneMappingExposure});}
+      }finally{Object.assign(renderer,{toneMapping,toneMappingExposure});}
     },
     setOptions(next,retry=false){
       const previous=options;

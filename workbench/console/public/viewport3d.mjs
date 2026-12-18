@@ -324,7 +324,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }catch(e){close();throw e;}
     return {close,textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
-      if(tracer&&!ready){await tracer.prepareSequence();ready=true;}
+      if(tracer&&!ready){await tracer.prepareSequence(options);ready=true;}
       syncProjection(width,height);
       const project={seconds:worldSeconds,trail,lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
         appearance:doc.paint.renderAppearance,transparent:options.transparent,optics:doc.paint.renderOptics,focusTarget:controls.target.toArray()};

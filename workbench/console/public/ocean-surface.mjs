@@ -87,6 +87,9 @@ vec3 breakingWake(vec2 p,float eddy,float lace){
 
 // Bottomless water. Water colour controls diffuse scattering, never the
 // specular reflection. Direct and sky contributions respond independently.
+#ifdef ARACHNE_GUIDES
+vec3 waterAlbedo;
+#endif
 void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,out vec3 n,out float fresnel,out vec3 sea){
   mat2 axis=mat2(along.y,-along.x,along.x,along.y);
   vec2 p=surface.xz*axis;
@@ -119,6 +122,9 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,out vec3 n,out f
   vec3 deep=waterColor*(.84+.095*crest+.28*patchNoise.a+.18*a.a+.16*sunlit);
   deep+=vec3(.001,.015,.019)*(crest*max(0.,.27+eddy));
   deep=mix(deep,vec3(.072,.29,.31),min(.75,wash.x*wakeFoam));
+  #ifdef ARACHNE_GUIDES
+  waterAlbedo=mix(deep,vec3(.76,.85,.89),white);
+  #endif
   sea=deep*light*(1.-fresnel)+sunColor*facet*visibility*(.5+1.8*fresnel);
   sea*=1.-.39*wash.z;
   fresnel*=1.-.78*wash.z;

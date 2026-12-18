@@ -1,9 +1,9 @@
 import {DataTexture,FloatType,RGBAFormat} from 'three';
 import {restoreTraceAlpha} from './path-trace-display.mjs';
 
-export async function loadFilter(){
+export async function loadFilter(guided=false){
   const {loadDenoiser}=await import('/vendor/oidn-webgpu/dist/oidn.js');
-  return loadDenoiser('/oidn-rt-hdr.tza',{hdr:true});
+  return loadDenoiser(guided?'/oidn-rt-hdr-guided.tza':'/oidn-rt-hdr.tza',{hdr:true});
 }
 
 // At most one readback/inference per viewport. Keep showing the last result
