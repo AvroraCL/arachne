@@ -1,5 +1,7 @@
 use arachne_paint::capacity;
 mod aep;
+#[cfg(feature = "mmd")]
+mod mmd;
 mod icc_profiles;
 mod local_workbench;
 mod mesh_delete;
@@ -64,6 +66,11 @@ fn main() -> ExitCode {
     }
     let result = match args.as_slice() {
         [command] if command == "model-surface" => mesh_surface::run(),
+        #[cfg(feature = "mmd")]
+        [command, directory, index, ext] if command == "mmd-texture" =>
+            mmd::texture(Path::new(directory), index.to_str().unwrap_or(""), ext.to_str().unwrap_or("")),
+        #[cfg(feature = "mmd")]
+        [command, directory] if command == "mmd-import" => mmd::run(Path::new(directory)),
         [command] if command == "aep" => aep::run(),
         [command, input, output, width, height] if command == "aep-frame" =>
             aep::frame::publish(Path::new(input), Path::new(output), width, height),

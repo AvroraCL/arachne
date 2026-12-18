@@ -1,0 +1,240 @@
+//! Offline MMD import. The parser and Bullet run in a child process.
+//! Only host-staged filenames can be opened. PMX texture strings are metadata.
+mod bake;
+use glam::Vec3;
+use mmd_anim::format::{self, PmxParsedModel};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, fs, io::BufWriter, path::Path};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const SCALE: f32 = 0.08;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Options {
+    physics: bool,
+    frames: Option<usize>,
+}
+
+fn glb([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x * SCALE, y * SCALE, -z * SCALE]
+}
+fn up([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x * SCALE, z * SCALE, y * SCALE]
+}
+fn label(text: &str, id: usize) -> String {
+    let s: String = text
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    if s.is_empty() {
+        format!("MMD-{}", id + 1)
+    } else {
+        s
+    }
+}
+
+// The workbench numbers vertices consecutively across material primitives.
+// Reindex each part once and scatter the same weights and morphs to seam copies.
+fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<usize>)> {
+    let g = &model.geometry;
+    let source = &model.skeleton.bones;
+    let n = g.positions.len() / 3;
+    if n == 0
+        || g.normals.len() != n * 3
+        || g.uvs.len() != n * 2
+        || g.skin_indices.len() != n * 4
+        || g.skin_weights.len() != n * 4
+        || source.is_empty()
+        || source.len() > crate::capacity::BONES
+        || g.indices.len() / 3 > crate::capacity::TRIANGLES
+    {
+        return Err("PMX 顶点或骨架无效，或超出工程容量".into());
+    }
+    let mut copies = vec![Vec::new(); n];
+    let mut weights = vec![BTreeMap::<usize, f32>::new(); source.len()];
+    let mut parts = vec![];
+    let mut total = 0usize;
+    let mut offset = 0;
+    for group in &g.material_groups {
+        if group.count == 0 {
+            continue;
+        }
+        let mat = model
+            .materials
+            .get(group.material_index)
+            .ok_or("PMX 材质索引无效")?;
+        let mut local = std::collections::HashMap::new();
+        let (mut positions, mut normals, mut uv, mut indices) = (vec![], vec![], vec![], vec![]);
+        let faces = g
+            .indices
+            .get(
+                group.start
+                    ..group
+                        .start
+                        .checked_add(group.count)
+                        .ok_or("PMX 面范围无效")?,
+            )
+            .ok_or("PMX 面索引无效")?;
+        if faces.len() % 3 != 0 {
+            return Err("PMX 三角形不完整".into());
+        }
+        for tri in faces.chunks_exact(3) {
+            for &raw in &[tri[0], tri[2], tri[1]] {
+                let i = raw as usize;
+                if i >= n {
+                    return Err("PMX 顶点索引无效".into());
+                }
+                if !local.contains_key(&i) {
+                    let k = local.len();
+                    local.insert(i, k);
+                    copies[i].push(offset + k);
+                    positions.extend(glb(g.positions[i * 3..i * 3 + 3].try_into()?));
+                    let normal = &g.normals[i * 3..i * 3 + 3];
+                    normals.extend([normal[0], normal[1], -normal[2]]);
+                    uv.extend_from_slice(&g.uvs[i * 2..i * 2 + 2]);
+                    for j in i * 4..i * 4 + 4 {
+                        let w = g.skin_weights[j];
+                        if !w.is_finite() {
+                            return Err("非有限骨骼权重".into());
+                        }
+                        if w <= 0. {
+                            continue;
+                        }
+                        let bone = weights
+                            .get_mut(g.skin_indices[j] as usize)
+                            .ok_or("PMX 蒙皮引用无效")?;
+                        let entry = bone.entry(offset + k).or_default();
+                        *entry = (*entry + w).min(1.);
+                        total += 1;
+                        if total > crate::capacity::WEIGHTS {
+                            return Err("PMX 权重超出工程容量".into());
+                        }
+                    }
+                }
+                indices.push(local[&i]);
+            }
+        }
+        offset += local.len();
+        parts.push(json!({"name":label(&mat.name,group.material_index),"texture":mat.texture_path,"color":mat.diffuse.map(|v|v.clamp(0.,1.)),
+ "doubleSided":mat.flags.double_sided,"positions":positions,"normals":normals,"uv":uv,"indices":indices}));
+    }
+    if parts.is_empty() {
+        return Err("PMX 没有可用的面".into());
+    }
+    let mut bones = vec![];
+    let mut done = vec![false; source.len()];
+    while bones.len() < source.len() {
+        let before = bones.len();
+        for (i, b) in source.iter().enumerate() {
+            if done[i] {
+                continue;
+            }
+            let parent = if b.parent_index < 0 {
+                String::new()
+            } else {
+                if !*done.get(b.parent_index as usize).ok_or("PMX 父级不存在")? {
+                    continue;
+                }
+                format!("mmd-{}", b.parent_index)
+            };
+            let head = Vec3::from(up(b.position));
+            let mut tail = source
+                .get(b.tail_index as usize)
+                .map(|t| Vec3::from(up(t.position)))
+                .unwrap_or_else(|| head + Vec3::from(up(b.tail_position.unwrap_or([0., 1., 0.]))));
+            if head.distance(tail) < 1e-6 {
+                tail = head + Vec3::Z * SCALE
+            }
+            bones.push(json!({"id":format!("mmd-{i}"),"name":label(&b.name,i),"object":"MMD","parent":parent,
+ "head":head.to_array(),"tail":tail.to_array(),"weight":0,"weights":weights[i]}));
+            done[i] = true;
+        }
+        if before == bones.len() {
+            return Err("PMX 骨架存在循环".into());
+        }
+    }
+    let mut shapes = vec![];
+    let mut slots = vec![];
+    for (i, m) in model.morphs.iter().enumerate() {
+        let mut deltas = BTreeMap::new();
+        for d in &m.vertex_offsets {
+            for &k in copies
+                .get(d.vertex_index as usize)
+                .ok_or("PMX 表情顶点不存在")?
+            {
+                total += 1;
+                if total > crate::capacity::WEIGHTS {
+                    return Err("PMX 表情超出工程容量".into());
+                }
+                deltas.insert(k, glb(d.position));
+            }
+        }
+        if deltas.is_empty() {
+            continue;
+        }
+        if slots.len() >= 256 {
+            return Err("该模型超过 256 个可编辑顶点表情".into());
+        }
+        slots.push(i);
+        shapes.push(json!({"id":format!("face-{i}"),"object":"MMD","name":label(&m.name,i),"deltas":deltas}));
+    }
+    Ok((json!(parts), bones, shapes, slots))
+}
+
+pub fn run(dir: &Path) -> Result<()> {
+    let options: Options = serde_json::from_reader(fs::File::open(dir.join("options.json"))?)?;
+    let bytes = fs::read(dir.join("model.pmx"))?;
+    let model = format::parse_pmx_model(&bytes)?;
+    let (parts, bones, shapes, slots) = mesh(&model)?;
+    let rig = format::import_pmx_runtime(&bytes)?;
+    let (tracks, end, mut report) = bake::sample(dir, &model, rig, &slots, &options)?;
+    let clip = json!({"bones":bones,"shapes":shapes,"tracks":tracks,"start":1,"fps":30,"end":end});
+    report["name"] = json!(label(&model.metadata.name, 0));
+    report["vertices"] = json!(model.geometry.positions.len() / 3);
+    report["approximateSkinning"] = json!(model
+        .geometry
+        .sdef
+        .enabled
+        .iter()
+        .chain(&model.geometry.qdef.enabled)
+        .any(|v| *v != 0.));
+    report["unsupportedMorphs"] = json!(model
+        .morphs
+        .iter()
+        .filter(|m| !m.material_offsets.is_empty() || !m.uv_offsets.is_empty())
+        .count());
+    for (file, value) in [("mesh.json", parts), ("clip.json", clip)] {
+        let mut out = BufWriter::new(fs::File::create_new(dir.join(file))?);
+        serde_json::to_writer(&mut out, &value)?;
+        std::io::Write::flush(&mut out)?;
+    }
+    println!("{report}");
+    Ok(())
+}
+
+pub fn texture(dir: &Path, index: &str, ext: &str) -> Result<()> {
+    let i = index.parse::<usize>()?;
+    let format = match ext {
+        "bmp" => image::ImageFormat::Bmp,
+        "tga" => image::ImageFormat::Tga,
+        _ => return Err("无法识别贴图格式".into()),
+    };
+    let mut reader = image::ImageReader::with_format(
+        std::io::BufReader::new(fs::File::open(dir.join(format!("attachment-{i}")))?),
+        format,
+    );
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+    let mut file = BufWriter::new(fs::File::create_new(dir.join(format!("decoded-{i}.png")))?);
+    reader
+        .decode()?
+        .write_to(&mut file, image::ImageFormat::Png)?;
+    std::io::Write::flush(&mut file)?;
+    Ok(())
+}

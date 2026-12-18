@@ -25,7 +25,15 @@ crate-type = ["cdylib", "rlib"]
 name = "arachne-paint-tools"
 path = "main.rs"
 
+[features]
+default = ["mmd"]
+mmd = ["dep:mmd-anim", "dep:mmd-anim-physics-bullet", "dep:glam", "dep:image"]
+
 [dependencies]
+mmd-anim = { version = "=0.5.8", optional = true }
+mmd-anim-physics-bullet = { version = "=0.5.8", optional = true }
+glam = { version = "0.32.1", optional = true }
+image = { version = "0.25", default-features = false, features = ["bmp", "tga", "png"], optional = true }
 arachne_project_transaction = { path = "transaction-wasm" }
 base64.workspace = true
 flate2.workspace = true
