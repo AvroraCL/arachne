@@ -189,3 +189,13 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 在[社区插件目录](community-plugins.zh-CN.md)中，AEP 命令以 `aep.` 开头，统一计划只预览。原生提交、授权与回滚仍在 AEP 中完成。Camo 由独立的发行配置注册，详见[适配器说明](../examples/camo-translator/README.md)。
 
 运行 `node --test tests/extensions.test.mjs`、`npm run verify:extensions`。设置好 Camo Python 后运行 `npm run verify:extensions-camo` 验证交接。完整 DDS 和 BLK 导出需配置实际转换器并运行 `node tests/camo-live-integration.mjs`。
+
+## 文件参数和批量动画（开发版）
+
+本机 RPC 命令需 `process` 和 `file.input` 权限。声明 `"parameters":{"pose":"file"}`，用户选择后收到 `{"pose":{"name":"pose.vpd","data":"YWJj"}}`。文件名不带路径，内容为标准 Base64，单文件最多 4 MiB。该接口限制宿主提供的文件，不能限制已信任的本机程序自行读取磁盘。内置 MMD 单独使用流式上传。
+
+使用 `animation.read` 和 `animation.write`。从 `animation.list` 取得目标 ID。`animation.insert` 也接受 `shape`（权重 0 到 1）。`animation.batch` 将多条轨道合并为一次预览、提交和撤销，最多 16,384 个完整关键帧。轨道类型和目标组合必须唯一。目标不存在、锁定、重帧或越界会整批拒绝。
+
+```json
+{"aepAction":{"kind":"animation.batch","args":{"tracks":[{"track":"shape","target":"FACE_ID","keys":[{"frame":15,"values":[0.7],"interpolation":"linear"}]}]}}}
+```

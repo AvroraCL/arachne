@@ -116,3 +116,30 @@ Use dense accessors, rigid joint transforms and position morphs with weights fro
 ## Reuse motion on another rig
 
 In a rigged project, move to the desired start frame and choose 动作重定向. Check automatic matches and pair differently named joints manually. Optionally use the first frame as the reference pose. Scrub the preview to check orientation. 应用到当前帧 replaces entire matched bone tracks and leaves skipped tracks intact. Cancel to exit the preview without applying it.
+
+{{development}}
+
+## Import MMD motion
+
+1. Enable MMD 动作与模型 under 设置 → 插件与工具. Choose 文件 → 导入模型 → MMD (PMX). Select the PMX and its base color textures (PNG, JPEG, BMP or TGA). Only selected files are read. The report flags missing or ambiguous textures.
+2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and stays in the local browser cache. Relink it on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
+3. Choose 新建工程 to enter Animation. Source frame 0 maps to frame 1 at 30 fps. Enter 150 for a five-second check or leave the limit blank. Bullet uses the PMX collision groups, bodies and joints. Disable baking to compare. Save as .arcd to edit without the plugin.
+
+Bone names must match. IK and append transforms are baked into keys. Review unmatched bones in the report. SDEF and QDEF use linear skinning. Material and UV morphs, toon and sphere shading are not reproduced.
+
+With the workbench running, repeat `--texture` for extra textures, substitute `--pose pose.vpd` for motion or add `--frames 150` and `--no-physics`. Add music in the UI.
+
+```sh
+arachne aep enable mmd
+arachne mmd --model model.pmx --texture eye.bmp --motion dance.vmd --camera camera.vmd --json
+```
+
+### External regression test
+
+From `workbench/console` after building native tools, run the following with a local [MMD Tools samples folder](https://github.com/MMD-Blender/blender_mmd_tools/tree/b0ba6ae12fcf4e827f679f2a858875f0a0a4905a/samples) and the [three.js r171 WAVEFILE files](https://github.com/mrdoob/three.js/tree/r171/examples/models/mmd/vmds). See the original [motion by hino](https://www.nicovideo.jp/watch/sm13147122) and [camera](https://www.nicovideo.jp/watch/sm19168559) adapted by Takahiro. Follow the asset authors’ terms. No external assets are bundled.
+
+```sh
+node tests/mmd-integration.mjs /path/to/samples /path/to/wavefile_v2.vmd /path/to/wavefile_camera.vmd --full
+```
+
+Omit `--full` for a 150-frame check. This checks numeric tracks, mesh binding, physics on/off, pose and reopened project data. It does not compare rendered pixels.

@@ -193,3 +193,13 @@ The 0.3.2 AEP catalog includes video editing, the opt-in agent, War Thunder skin
 The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands under `aep.` for preview. AEP retains grants, commits and rollback. Camo registers through a separate build profile. See the [adapter](../examples/camo-translator/README.md).
 
 Run `node --test tests/extensions.test.mjs` and `npm run verify:extensions`. With the Camo Python environment configured, run `npm run verify:extensions-camo` to check handoff. Full DDS and BLK conversion requires the external converter and `node tests/camo-live-integration.mjs`.
+
+## File arguments and animation batches (development builds)
+
+Native RPC commands require `process` and `file.input`. Declare `"parameters":{"pose":"file"}` to receive e.g. `{"pose":{"name":"pose.vpd","data":"YWJj"}}` after selection. A file contains a basename and standard Base64, up to 4 MiB decoded. This limits host input only. Trusted executables still have OS access. The bundled MMD importer streams large uploads separately.
+
+Grant `animation.read` and `animation.write`. Get IDs from `animation.list`. Both `animation.insert` and `animation.batch` accept `shape` weights from 0 to 1. A batch takes up to 16,384 complete keys across distinct track/target pairs with one preview, commit and undo. Missing or locked targets, frame conflicts and out-of-range keys reject the entire batch.
+
+```json
+{"aepAction":{"kind":"animation.batch","args":{"tracks":[{"track":"shape","target":"FACE_ID","keys":[{"frame":15,"values":[0.7],"interpolation":"linear"}]}]}}}
+```

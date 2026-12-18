@@ -336,15 +336,25 @@ try{
   assert.ok((await plugin('context','--project',project)).context.slots.includes(slot.name));
   await assert.rejects(run('camo.textures'));
   // A trusted program can propose the same typed operation, without direct access to the document.
-  const rpc={api:1,id:'fade',name:'Fade',version:'1.0.0',permissions:['process','animation.read','animation.write','paint.read'],
-    executable:'fade.py',commands:[{id:'apply',label:'Fade',kind:'rpc'}]};
+  const rpc={api:1,id:'fade',name:'Fade',version:'1.0.0',permissions:['process','animation.read','animation.write','paint.read','file.input'],
+    executable:'fade.py',commands:[{id:'apply',label:'Fade',kind:'rpc'},
+      {id:'batch',label:'Batch',kind:'rpc',parameters:{source:'file'}}]};
   await fs.writeFile(path.join(tmp.path,'fade.py'),`import json, sys
 r=json.load(sys.stdin)
 p=r["params"]
 assert "model" not in p and "render" not in p and not p["slots"]
 target=next(l["id"] for l in p["paint"]["slots"][0]["layers"] if not l["locked"])
 args={"track":"opacity","target":target,"keys":[{"frame":p["animation"]["start"],"values":[0.6],"interpolation":"linear"}]}
-print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":{"aepAction":{"kind":"animation.insert","args":args}}}))
+action={"kind":"animation.insert","args":args}
+if "source" in p["args"]:
+    import base64
+    source=p["args"]["source"]
+    assert source["name"]=="keys.txt"
+    other=next(l["id"] for l in p["paint"]["slots"][0]["layers"] if l["id"]!=target and not l["locked"])
+    value=float(base64.b64decode(source["data"]))
+    extra={"track":"opacity","target":other,"keys":[{"frame":p["animation"]["start"],"values":[value],"interpolation":"linear"}]}
+    action={"kind":"animation.batch","args":{"tracks":[args,extra]}}
+print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":{"aepAction":action}}))
 `);
   await ui({action:'install',package:await makePackage(rpc,tmp.path,['fade.py'])});
   const proposal=(await ui({action:'inspect',id:'fade'})).pending;
@@ -354,7 +364,20 @@ print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":{"aepAction":{"kind":"an
   await run('fade.apply','--if-revision',String(plan.revision));
   assert.equal((await read()).paint.animation.tracks[0].keys[0].values[0],.6);
   await cli('project','undo','--project',project);
-  console.log('PASS M-01 Python RPC limited context, animation edit and undo');
+  const batchFile=path.join(tmp.path,'batch.json');
+  await fs.writeFile(batchFile,JSON.stringify({source:{name:'keys.txt',data:Buffer.from('0.42').toString('base64')}}));
+  const batch=(...flags)=>run('fade.batch','--from',batchFile,...flags);
+  const basePaint=(await read()).paint;
+  const previewBatch=await batch('--preview');
+  assert.equal(previewBatch.changes[0].kind,'animation.batch');
+  assert.deepEqual((await read()).paint,basePaint);
+  const appliedBatch=await batch('--if-revision',String(previewBatch.revision),'--if-preview',previewBatch.previewToken);
+  assert.equal(appliedBatch.revision,previewBatch.revision+1);
+  assert.deepEqual((await read()).paint.animation.tracks.map(t=>t.keys[0].values[0]),[.6,.42]);
+  await assert.rejects(batch('--preview'));
+  await cli('project','undo','--project',project);
+  assert.deepEqual((await read()).paint,basePaint);
+  console.log('PASS M-01 Python RPC file inputs, single and batch animation edits and undo');
   // Verify a third-party reader receives a rendered PNG, not a project path or raw document.
   const reader={api:1,id:'reader',name:'Read PNG',version:'1.0.0',permissions:['process','texture.read'],
     executable:'reader.py',commands:[{id:'read',label:'Dimensions',kind:'rpc',parameters:{tiles:'array'}}]};
