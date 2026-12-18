@@ -3,6 +3,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {toonLook} from './public/toon-look.mjs';
 import {writer} from './mesh-glb.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {stageMultipartUpload} from './file-upload.mjs';
@@ -36,9 +37,14 @@ async function assemble(scratch,parts,attachments,report){
     const {index,ext}=picks[0];
     if(seen.has(index))return seen.get(index);
     let file='attachment-'+index;
-    if(ext==='bmp'||ext==='tga'){
-      await tool('mmd-texture',scratch,String(index),ext);
-      file='decoded-'+index+'.png';
+    if(ext==='bmp'||ext==='tga'||ext==='sph'||ext==='spa'){
+      const magic=await fs.open(path.join(scratch,file),'r');
+      const signature=Buffer.alloc(2);
+      try{await magic.read(signature);}finally{await magic.close();}
+      if(![0x8950,0xffd8].includes(signature.readUInt16BE())){
+        await tool('mmd-texture',scratch,String(index),signature.toString()==='BM'?'bmp':'tga');
+        file='decoded-'+index+'.png';
+      }
     }
     const data=await fs.readFile(path.join(scratch,file));
     const png=data.length>=24&&data.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'));
@@ -47,24 +53,31 @@ async function assemble(scratch,parts,attachments,report){
     const id=(doc.textures??=[]).push({source})-1;
     seen.set(index,id);return id;
   }
-  const labels=new Set();
+  const labels=new Set(),surfaces=new Map();
+  const sdf=attachments.find(f=>path.posix.basename(f.key)==='face.sdf.png');
+  const faceMap=sdf?await texture(sdf.key):undefined;
   for(const part of parts){
     let name=part.name;
     for(let i=2;labels.has(name);i++)name=part.name+' '+i;
     labels.add(name);
     const index=await texture(part.texture);
+    const {sphere,ramp,role,width,...style}=part.look;
+    surfaces.set(name,{role,width});
+    const toon={...style,role,sphere:await texture(sphere),ramp:await texture(ramp),faceMap};
     const pbr={baseColorFactor:part.color,metallicFactor:0,roughnessFactor:.85};
     if(index!==undefined)pbr.baseColorTexture={index};
-    const material=doc.materials.push({name,doubleSided:part.doubleSided,pbrMetallicRoughness:pbr,
+    const material=doc.materials.push({name,extras:{arachneToon:toon},doubleSided:part.doubleSided,pbrMetallicRoughness:pbr,
       alphaMode:part.color[3]<1?'BLEND':index!==undefined?'MASK':'OPAQUE'})-1;
     doc.meshes[0].primitives.push({material,attributes:{
       POSITION:glb.attribute(part.positions,'VEC3',5126),NORMAL:glb.attribute(part.normals,'VEC3',5126),
-      TEXCOORD_0:glb.attribute(part.uv,'VEC2',5126)},indices:glb.attribute(part.indices,'SCALAR',5125)});
+      _ARACHNE_EDGE:glb.attribute(part.factors,'VEC2',5126),TEXCOORD_0:glb.attribute(part.uv,'VEC2',5126)},indices:glb.attribute(part.indices,'SCALAR',5125)});
   }
   report.textures=seen.size;
   report.missingTextures=[...missing];
   const input=path.join(scratch,'incoming.glb');
   await fs.writeFile(input,glb.finish(),{flag:'wx'});
+  report.materials=Object.fromEntries(surfaces);
+  report.faceMap=faceMap!==undefined;
   return input;
 }
 
@@ -84,7 +97,7 @@ export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
   }
   const attachments=files.attachment.map(({name},index)=>{
     const ext=path.extname(name).slice(1).toLowerCase();
-    if(!['png','jpg','jpeg','bmp','tga'].includes(ext))throw Error('贴图仅支持 PNG、JPEG、BMP、TGA');
+    if(!['png','jpg','jpeg','bmp','tga','sph','spa'].includes(ext))throw Error('贴图仅支持 PNG、JPEG、BMP、TGA、SPH、SPA');
     return {key:key(name),index,ext};
   });
   const read=async name=>JSON.parse(await fs.readFile(path.join(scratch,name+'.json'),'utf8'));
@@ -94,6 +107,7 @@ export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
   check();
   const input=await assemble(scratch,await read('mesh'),attachments,report);
   const clip=await read('clip');
+  clip.toon=toonLook(report.head??'',report.materials);
   if(files.sound.length){
     if(files.sound[0].bytes>1024*1024)throw Error('配乐信息过大');
     const sound=await read('sound');

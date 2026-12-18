@@ -18,7 +18,7 @@ pub struct Options {
     pose: Option<PathBuf>,
     #[arg(long)]
     camera: Option<PathBuf>,
-    /// 逐个指定 PNG、JPEG、BMP、TGA 贴图，可多次使用
+    /// 逐个指定 PNG、JPEG、BMP、TGA、SPH、SPA 或 face.sdf.png 贴图，可多次使用
     #[arg(long)]
     texture: Vec<PathBuf>,
     /// 从开头导入的帧数，默认完整导入

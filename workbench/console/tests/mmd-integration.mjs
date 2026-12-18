@@ -29,6 +29,7 @@ try{
   }
   const model=path.join(samples,'pmx','初音ミク.pmx'),texture=path.join(samples,'pmx','eye2.bmp');
   const input=['mmd','--model',model,'--texture',texture];
+
   const full=process.argv.includes('--full');
   const args=[...input,'--motion',motion,'--camera',camera,...(full?[]:['--frames','150'])];
   await assert.rejects(cli(...args),/MMD/);
@@ -39,6 +40,13 @@ try{
   assert.ok(r.physics&&r.rigidBodies&&r.joints&&r.ik&&r.boneTracks&&r.shapeTracks&&r.camera);
   assert.equal(r.frames,full?r.sourceFrames:150);
   assert.equal(r.textures,1);
+  const sphere=['mmd','--model',path.join(samples,'pmx','巡音ルカ.pmx'),'--no-physics'];
+  for(const f of ['eyelu.bmp','ao.bmp','a1.sph','a2.spa','a3.spa','a4.sph','metal.sph'])
+    sphere.push('--texture',path.join(samples,'pmx',f));
+  const second=await cli(...sphere);
+  assert.equal(second.report.textures,7);
+  assert.deepEqual(second.report.missingTextures,[]);
+  for(const role of ['hair','face','eye'])assert.ok(Object.values(r.materials).some(m=>m.role===role),role);
   assert.equal(r.missingTextures.length,0);
   const off=await cli(...args,...(full?['--frames','150']:[]),'--no-physics');
   assert.equal(off.report.physics,false);
@@ -58,6 +66,9 @@ try{
   assert.equal(clip.end,r.frames);
   const manual=(await project(off.id)).paint.animation;
   assert.equal(clip.fps,30);
+  assert.equal(clip.toon.head,r.head);
+  assert.ok(clip.bones.some(b=>b.id===clip.toon.head));
+  assert.deepEqual(clip.toon.materials,r.materials);
   assert.equal(clip.bones.length,r.bones);
   assert.equal(clip.shapes.length,r.morphs);
   const at=(c,frame,kind)=>sampleAnimation(c,frame).filter(k=>k.kind===kind).map(k=>k.values);

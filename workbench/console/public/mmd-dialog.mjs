@@ -8,13 +8,13 @@ export async function showMmd(openProject){
     <header><h2>导入 MMD 工程</h2><button type="button" aria-label="关闭">×</button></header>
     <fieldset class="paint-form-content">
       <label>模型 <input type="file" name="model" required accept=".pmx"></label>
-      <label>模型贴图 <input type="file" name="textures" multiple accept=".bmp,.png,.jpg,.jpeg,.tga"></label>
+      <label>模型贴图 <input type="file" name="textures" multiple accept=".bmp,.png,.jpg,.jpeg,.tga,.sph,.spa"></label>
       <label>动作或姿态 <input type="file" name="motion" accept=".vmd,.vpd"></label>
       <label>独立镜头 <input type="file" name="camera" accept=".vmd"></label>
       <label>配乐 <input type="file" name="music" accept="audio/*"></label>
       <label>帧数（留空全部）<input type="number" name="frames" min="1" max="100000" placeholder="全部"></label>
       <label><span><input type="checkbox" name="physics" checked> 烘焙刚体和关节动画</span></label>
-      <small>按 30 fps 导入。配乐从第一帧开始，音频缓存仅保存在本机。只读取选中的文件。</small>
+      <small>支持 SPH、SPA 和脸部阴影图 face.sdf.png。按 30 fps 导入。配乐从第一帧开始，音频缓存仅保存在本机。只读取选中的文件。</small>
     </fieldset>
     <footer class="paint-form-footer"><span role="alert"></span><button class="primary">新建工程</button></footer>
   </form>`;

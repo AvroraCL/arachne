@@ -1,6 +1,7 @@
 //! Offline MMD import. The parser and Bullet run in a child process.
 //! Only host-staged filenames can be opened. PMX texture strings are metadata.
 mod bake;
+mod material;
 use glam::Vec3;
 use mmd_anim::format::{self, PmxParsedModel};
 use serde::Deserialize;
@@ -53,6 +54,7 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
     {
         return Err("PMX 顶点或骨架无效，或超出工程容量".into());
     }
+    let influences: Vec<_>=source.iter().map(|b|material::influence(&b.name)).collect();
     let mut copies = vec![Vec::new(); n];
     let mut weights = vec![BTreeMap::<usize, f32>::new(); source.len()];
     let mut parts = vec![];
@@ -66,6 +68,8 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
             .materials
             .get(group.material_index)
             .ok_or("PMX 材质索引无效")?;
+        let mut factors=vec![];
+        let (mut head,mut hair)=(0.,0.);
         let mut local = std::collections::HashMap::new();
         let (mut positions, mut normals, mut uv, mut indices) = (vec![], vec![], vec![], vec![]);
         let faces = g
@@ -95,6 +99,7 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
                     let normal = &g.normals[i * 3..i * 3 + 3];
                     normals.extend([normal[0], normal[1], -normal[2]]);
                     uv.extend_from_slice(&g.uvs[i * 2..i * 2 + 2]);
+                    let mut face=0.;
                     for j in i * 4..i * 4 + 4 {
                         let w = g.skin_weights[j];
                         if !w.is_finite() {
@@ -106,6 +111,9 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
                         let bone = weights
                             .get_mut(g.skin_indices[j] as usize)
                             .ok_or("PMX 蒙皮引用无效")?;
+                        let factors=influences[g.skin_indices[j] as usize];
+                        face+=factors[0]*w;
+                        hair+=factors[1]*w;
                         let entry = bone.entry(offset + k).or_default();
                         *entry = (*entry + w).min(1.);
                         total += 1;
@@ -113,12 +121,21 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
                             return Err("PMX 权重超出工程容量".into());
                         }
                     }
+                    head+=face;
+                    let edge=g.edge_scale.get(i).copied().unwrap_or(1.);
+                    if !edge.is_finite(){return Err("描边权重无效".into());}
+                    factors.extend([edge.clamp(0.,8.),face.clamp(0.,1.)]);
                 }
                 indices.push(local[&i]);
             }
         }
         offset += local.len();
-        parts.push(json!({"name":label(&mat.name,group.material_index),"texture":mat.texture_path,"color":mat.diffuse.map(|v|v.clamp(0.,1.)),
+        let count=local.len() as f32;
+        let role=material::role(&format!("{} {} {}",mat.name,mat.english_name,mat.texture_path),mat.diffuse,head/count,hair/count);
+        let look=json!({"role":role,"width":if mat.flags.edge{mat.edge_size.clamp(0.,8.)}else{0.},
+            "ink":mat.edge_color.map(|x|x.clamp(0.,1.)),"sphere":mat.sphere_texture_path,"mode":mat.sphere_mode,
+            "ramp":mat.toon_texture_path,"shared":mat.shared_toon_index,"specular":mat.specular,"power":mat.specular_power});
+        parts.push(json!({"look":look,"factors":factors,"name":label(&mat.name,group.material_index),"texture":mat.texture_path,"color":mat.diffuse.map(|v|v.clamp(0.,1.)),
  "doubleSided":mat.flags.double_sided,"positions":positions,"normals":normals,"uv":uv,"indices":indices}));
     }
     if parts.is_empty() {
@@ -193,6 +210,7 @@ pub fn run(dir: &Path) -> Result<()> {
     let (tracks, end, mut report) = bake::sample(dir, &model, rig, &slots, &options)?;
     let clip = json!({"bones":bones,"shapes":shapes,"tracks":tracks,"start":1,"fps":30,"end":end});
     report["name"] = json!(label(&model.metadata.name, 0));
+    report["head"] = json!(model.skeleton.bones.iter().position(|b|material::head(&b.name) || material::head(&b.english_name)).map(|i|format!("mmd-{i}")));
     report["vertices"] = json!(model.geometry.positions.len() / 3);
     report["approximateSkinning"] = json!(model
         .geometry

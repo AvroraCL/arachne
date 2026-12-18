@@ -1,6 +1,8 @@
 //! The clip is project data. Preview, output and the CLI share frame evaluation.
 #[path = "animation_motion.rs"]
 mod motion;
+#[path = "animation_toon.rs"]
+mod toon;
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "animation_mp4.rs"]
 pub(crate) mod mp4;
@@ -43,6 +45,8 @@ pub struct Clip {
     markers: Vec<Marker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preview: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    toon: Option<toon::Look>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -221,6 +225,9 @@ impl Clip {
 
     pub fn read(value: Value) -> Result<Self, String> {
         let mut clip: Self = serde_json::from_value(value).map_err(|_| "动画数据格式无效")?;
+        if clip.toon.as_ref().is_some_and(|look| !look.valid()) {
+            return Err("卡通渲染参数超出范围".into());
+        }
         if !(1..=120).contains(&clip.fps)
             || clip.start > clip.end
             || clip.end > 100000
