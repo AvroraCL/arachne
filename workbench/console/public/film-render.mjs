@@ -94,6 +94,8 @@ export async function renderFilm(job){
     const started=performance.now();
     if(movie)await exportFrames({type,width,height,clip,draw,progress(){},cancelled:()=>false,options,cache:options.resume?frameCache():null});
     else await sheet(job,draw);
-    return {width,height,count,drawn,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
+    const maps=capture.textureSampling();
+    const textures=maps?.sources.length?{maps:maps.sources.length,atlas:maps.atlas,pages:maps.pages,uploads:maps.uploads,reduced:maps.reduced}:undefined;
+    return {width,height,count,drawn,textures,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
   }finally{capture?.close();view.dispose();host.remove();}
 }

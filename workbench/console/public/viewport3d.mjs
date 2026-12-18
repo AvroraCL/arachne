@@ -322,7 +322,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       for(const o of scene.children)if(o.userData.modelingDecorations||o.userData.isSceneHelper)hide(o);
       root.traverseVisible(o=>{if(!includedInRender(o))hide(o);});
     }catch(e){close();throw e;}
-    return {close,async draw(canvas,samples=options.samples){
+    return {close,textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence();ready=true;}
       syncProjection(width,height);

@@ -9,8 +9,11 @@ const MAX_EXACT_NUMBER: u64 = (1 << 53) - 1;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Limits {
+    #[serde(default)]
+    pack: bool,
     max_edge: u32,
     max_layers: usize,
+    max_tiles: Option<usize>,
     width: u32,
     height: u32,
     software: bool,
@@ -29,6 +32,43 @@ pub(super) struct Plan {
     atlas: [u64; 2],
     layers: Vec<[u64; 2]>,
     reduced: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offsets: Option<Vec<[u64; 3]>>,
+}
+
+// Pack small maps into the unused regions of array pages. Rendering keeps
+// source indices and UV domains intact; only the location in GPU memory changes.
+// First-fit descending shelves, deterministic ties by source index. The page
+// count can never exceed one per map. Do not rotate tangent-space images.
+fn pack_layers(layers: &[[u64; 2]], [width, height]: [u64; 2]) -> (Vec<[u64; 3]>, usize) {
+    let mut order: Vec<usize> = (0..layers.len()).collect();
+    order.sort_unstable_by_key(|&i| (std::cmp::Reverse((layers[i][1], layers[i][0])), i));
+    let mut offsets = vec![[0; 3]; layers.len()];
+    // Each entry is the next free X, Y, height and page for a shelf.
+    let mut shelves: Vec<[u64; 4]> = Vec::new();
+    let mut used: Vec<u64> = Vec::new();
+    for i in order {
+        let [w, h] = layers[i];
+        if let Some(row) = shelves.iter_mut().find(|s| s[0] + w <= width && h <= s[2]) {
+            offsets[i] = [row[0], row[1], row[3]];
+            row[0] += w;
+            continue;
+        }
+        let page = used
+            .iter()
+            .position(|y| y + h <= height)
+            .unwrap_or_else(|| {
+                used.push(0);
+                used.len() - 1
+            });
+        let y = used[page];
+        offsets[i] = [0, y, page as u64];
+        used[page] += h;
+        if w < width {
+            shelves.push([w, y, h, page as u64]);
+        }
+    }
+    (offsets, used.len())
 }
 
 fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
@@ -40,7 +80,12 @@ fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
     {
         return Err("无法确定源贴图尺寸");
     }
-    if count > limits.max_layers {
+    let max_tiles = if limits.pack {
+        limits.max_tiles.unwrap_or(limits.max_layers)
+    } else {
+        limits.max_layers
+    };
+    if count > max_tiles || (count > 0 && (limits.max_edge == 0 || limits.max_layers == 0)) {
         return Err("贴图数量超过当前设备支持的纹理层数");
     }
     let Some(maximum) = sizes.iter().flatten().copied().max() else {
@@ -48,6 +93,7 @@ fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
             atlas: [1, 1],
             layers: sizes,
             reduced: false,
+            offsets: None,
         });
     };
     // The tracer can allocate three RGBA32F buffers, depth, and the canvas.
@@ -58,7 +104,8 @@ fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
         (false, Some(m)) => (m / 12).clamp(512, 2048),
         (true, None) => 512,
         (false, None) => 1280,
-    } as u128 * MIB;
+    } as u128
+        * MIB;
     let reserved = u128::from(limits.width) * u128::from(limits.height) * 64 + 64 * MIB;
     let available = budget.saturating_sub(reserved);
     if available < count as u128 * 8 {
@@ -78,13 +125,23 @@ fn plan(sizes: Vec<[u64; 2]>, limits: Limits) -> Result<Plan, &'static str> {
             atlas[1] = atlas[1].max(layer[1]);
             uploads += u128::from(layer[0]) * u128::from(layer[1]);
         }
-        let bytes = 4 * (u128::from(atlas[0]) * u128::from(atlas[1]) * count as u128 + uploads);
+        let (offsets, pages) = if limits.pack {
+            let (positions, n) = pack_layers(&layers, atlas);
+            (Some(positions), n)
+        } else {
+            (None, count)
+        };
+        let bytes = 4 * (u128::from(atlas[0]) * u128::from(atlas[1]) * pages as u128 + uploads);
+        if pages > limits.max_layers {
+            return Err("贴图页数超过当前设备支持的纹理层数");
+        }
         if bytes <= available {
             let reduced = layers != sizes;
             return Ok(Plan {
                 atlas,
                 layers,
                 reduced,
+                offsets,
             });
         }
         let scale = (available as f64 / bytes as f64).sqrt().min(0.98);
@@ -105,20 +162,50 @@ pub(super) fn sampling_shader(source: &str, layers: usize) -> Option<String> {
     if !source.contains(UNIFORM) || !source.contains(SAMPLE) {
         return None;
     }
-    let sampler = format!(r#"
+    let sampler = format!(
+        r#"
         uniform sampler2DArray textures;
-        uniform vec2 arachneTextureSizes[{layers}];
+        uniform highp ivec4 arachneTiles[{layers}];
         vec4 arachneSampleTexture(vec3 coord) {{
-          ivec2 size = ivec2(arachneTextureSizes[int(coord.z)]);
-          if (all(equal(size,textureSize(textures,0).xy))) return texture(textures,coord);
+          ivec4 tile = arachneTiles[int(coord.z)];
+          ivec2 extent = textureSize(textures,0).xy;
+          int layer = tile.y / extent.y;
+          int modes = tile.x / extent.x;
+          ivec2 base = ivec2(tile.x % extent.x, tile.y % extent.y);
+          ivec2 size = tile.zw;
+          // Encoded per axis: repeat, clamp to edge, mirror. The copy pass
+          // never changes the source texture or relies on padding pixels.
+          if (modes != 0) {{
+            vec2 halfPixel = .5/vec2(size);
+            ivec2 mode = ivec2(modes%3,modes/3);
+            vec2 mirrored = 1.-abs(mod(coord.xy,2.)-1.);
+            vec2 uv = mix(coord.xy,mirrored,equal(mode,ivec2(2)));
+            coord.xy = mix(uv,clamp(uv,halfPixel,1.-halfPixel),notEqual(mode,ivec2(0)));
+          }}
+          #ifndef ARACHNE_PRECISE_MAPS
+          if (all(equal(size,extent))) return texture(textures,vec3(coord.xy,float(layer)));
+          #endif
           vec2 pos = fract(coord.xy) * vec2(size) - .5;
           ivec2 lo = ivec2(floor(pos));
-          ivec2 a = (lo + size) % size, b = (lo + 1) % size;
+          #ifndef ARACHNE_PRECISE_MAPS
+          // Hardware bilinear away from seams. At a seam the neighbouring
+          // texel wraps inside this map and must never sample an adjacent tile.
+          if (all(greaterThanEqual(lo,ivec2(0))) && all(lessThan(lo+1,size))) {{
+            return texture(textures,vec3((vec2(base)+pos+.5)/vec2(extent),float(layer)));
+          }}
+          #endif
+          // A GPU may quantize hardware interpolation weights to eight bits.
+          // Keep float interpolation for 16-bit PNG and OpenEXR gradients.
+          ivec2 a = base+(lo + size) % size, b = base+(lo + 1) % size;
           vec2 f = fract(pos);
-          int layer = int(coord.z);
           vec4 top = mix(texelFetch(textures,ivec3(a,layer),0),texelFetch(textures,ivec3(b.x,a.y,layer),0),f.x);
           vec4 bottom = mix(texelFetch(textures,ivec3(a.x,b.y,layer),0),texelFetch(textures,ivec3(b,layer),0),f.x);
           return mix(top,bottom,f.y);
-        }}"#);
-    Some(source.replace(SAMPLE, "arachneSampleTexture(").replacen(UNIFORM, &sampler, 1))
+        }}"#
+    );
+    Some(
+        source
+            .replace(SAMPLE, "arachneSampleTexture(")
+            .replacen(UNIFORM, &sampler, 1),
+    )
 }

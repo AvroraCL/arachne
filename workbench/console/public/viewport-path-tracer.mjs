@@ -1,3 +1,4 @@
+import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {createTraceWorld} from './trace-world.mjs';
 import {traceTileCache} from './trace-tiles.mjs';
 import {worldKey} from './world-texture.mjs';
@@ -19,7 +20,7 @@ const off={phase:'off',text:'',retry:false};
 
 export function createViewportPathTracer({renderer,host,request,accumulate=request,onStatus}){
   let options={enabled:false},status=off,engine=null,loading=false,failed=false,disposed=false;
-  let world;
+  let world,textureAtlas;
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
@@ -50,6 +51,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   const tiled=traceTileCache();
   function release(){
     world?.dispose();world=null;
+    textureAtlas?.dispose();textureAtlas=null;
     tiled.prune(true);
     offlineFilter?.dispose();offlineFilter=null;
     ai?.dispose();ai=null;
@@ -186,6 +188,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let sequenceLights=[],sequence=false,lastHdr;
   function syncScene(root,camera,bounds,settings,sourceLights,project=options.project){
     world.sync(project?.lighting,root,project?.seconds,project?.trail);
+    textureAtlas??=useRenderTextureAtlas(engine,renderer,null,{shared:true});
     const meshes=[],imported=[];
     const excludedSet=new Set(options.restrictions?.excluded||[]);
     const holdoutSet=new Set(options.restrictions?.holdout||[]);
@@ -290,6 +293,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   }
 
   return {
+    textureSampling(){return textureAtlas?.report();},
     // Offline batches use the same scene synchronizer but no draft tiles,
     // overlay draws or viewport denoise jobs. Keep one engine per export.
     async prepareSequence(){

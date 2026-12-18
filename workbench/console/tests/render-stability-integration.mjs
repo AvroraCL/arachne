@@ -41,7 +41,7 @@ try{
   },{
    '/input/model.glb':path.join(dir,'model.glb'),'/input/emission.png':path.join(dir,'square-emission.png'),
    '/input/roughness.png':path.join(dir,'square-roughness.png')
-  },{onSample(){}});
+  },{memoryMiB:8192,onSample(){}});
   assert.equal(reduced.textureSampling.reduced,true,JSON.stringify(reduced.textureSampling));
   assert.ok(reduced.textureSampling.atlas[0]<4096);
   await fs.writeFile(path.join(dir,'reduced.png'),reduced.png);

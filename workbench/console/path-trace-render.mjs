@@ -61,7 +61,10 @@ export function renderWatchdog(expire,delay=30*60*1000){
   };
 }
 
-async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,registerBrowser,pngFile,exrFile}){
+async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,registerBrowser,pngFile,exrFile,memoryMiB:budget}){
+  // A worker may be assigned only part of host memory. Never raise the host limit.
+  const memoryMiB=Number.isSafeInteger(budget)&&budget>0
+    ?Math.min(budget,capacity.memoryMiB):capacity.memoryMiB;
   signal?.throwIfAborted();
   let inputs,browser,closing,timeout,expired=false;
   const closeBrowser=()=>closing??=browser?.close().catch(()=>{});
@@ -118,7 +121,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
         headers:{...route.request().headers(),...inputHeaders}
       });
       if(name==='/image-move-kernel.wasm'||name==='/uv-selection-kernel.wasm')
-        return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'application/wasm',headers:{'X-Arachne-Memory-MiB':String(capacity.memoryMiB)}});
+        return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'application/wasm',headers:{'X-Arachne-Memory-MiB':String(memoryMiB)}});
       if(/^\/[\w-]+\.mjs$/.test(name))return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'text/javascript'});
       if(/^\/vendor\/three\/(?:build|examples\/jsm)(?:\/[\w.-]+)+\.js$/.test(name)||
         /^\/vendor\/(?:three-gpu-pathtracer|three-mesh-bvh)\/build\/index\.module\.js$/.test(name))

@@ -639,3 +639,24 @@ test('render PNG preserves the browser scanlines byte for byte across flushes an
     assert.equal(existsSync(cancelled),false);
   }finally{await rm(folder,{recursive:true,force:true});}
 });
+
+test('packed map pages honour device limits and never overlap smaller neighbours',()=>{
+  const limits={width:1920,height:1080,maxEdge:4096,maxLayers:5,maxTiles:64,pack:true,software:false,memoryMiB:24576};
+  const sizes=[[4096,4096],[4096,3072],...[256,1024,32,1024,512,64,128,1024,1024,256,512,256].map(w=>[w,w])];
+  const plan=planRenderTextures(sizes,limits);
+  assert.deepEqual(plan.layers,sizes);
+  assert.deepEqual(plan,planRenderTextures(sizes,limits));
+  assert.ok(Math.max(...plan.offsets.map(v=>v[2]))<3);
+  for(const [i,[x,y,page]] of plan.offsets.entries()){
+    const [w,h]=sizes[i];
+    assert.ok(x+w<=plan.atlas[0]&&y+h<=plan.atlas[1]);
+    for(const [j,[x2,y2,page2]] of plan.offsets.slice(0,i).entries()){
+      if(page===page2)assert.ok(x+w<=x2||y+h<=y2||x2+sizes[j][0]<=x||y2+sizes[j][1]<=y);
+    }
+  }
+  assert.throws(()=>planRenderTextures(sizes,{...limits,maxLayers:1}),/纹理层数/);
+  assert.throws(()=>planRenderTextures(sizes,{...limits,maxTiles:10}),/纹理层数/);
+  const low=planRenderTextures(sizes,{...limits,software:true,memoryMiB:4096,width:1920,height:1440});
+  assert.equal(low.reduced,true);
+  assert.deepEqual(low.layers[4],[32,32]);
+});
