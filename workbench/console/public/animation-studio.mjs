@@ -5,11 +5,13 @@ import {skinOf,editSkin} from './skin-weights.mjs';
 import {addJoint,moveJoint,reparent} from './character-rig.mjs';
 import {same} from './animation-session.mjs';
 
-const sections=[['keys','关键帧'],['rig','绑定'],['shapes','形态'],['nla','动作'],['driver','驱动'],['sound','音频'],['io','交换']];
+import {toonLook} from './toon-look.mjs';
+
+const sections=[['keys','关键帧'],['rig','绑定'],['shapes','形态'],['nla','动作'],['driver','驱动'],['sound','音频'],['toon','卡通'],['io','交换']];
 export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el}){
   const bar=el('div','motion-tabs'),panel=el('div','motion-inspector motion-studio editor-scroll');
   panel.hidden=true;ctx.host.prepend(bar);ctx.host.append(panel);
-  let selectedRig;
+  let selectedRig,selectedSurface;
   let tab='keys',currentBone,currentShape,currentStrip=0,currentDriver=0,brush,oldClip,oldId,oldTarget;
   let currentClip=0,currentAction=0,oldFrame,currentSound=0,currentPose=0,oldPreview;
   const settings={limit:4,threshold:.01,blend:.10,radius:36,value:1,amount:.015,axis:0,normalize:true,smooth:false,mirror:false};
@@ -468,12 +470,50 @@ export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el})
     tip('包含网格、骨架、蒙皮、形态键和逐帧烘焙的动作。材质贴图和音频需单独交付。');
     clipRanges();
   }
+  function toon(){
+    const look=s.clip.toon??{...toonLook(),enabled:false};
+    const set=patch=>save({toon:{...look,...patch}});
+    pick('卡通着色',[[1,'开启'],[0,'关闭']],+look.enabled,v=>set({enabled:!!+v}));
+    tip('用于材质预览和实时材质动画导出。路径追踪使用原材质。');
+    if(!look.enabled)return;
+    const slider=(key,title,max=3,min=0,step=.01)=>scalar(title,look[key],min,max,step,v=>set({[key]:v}));
+    heading('光影');
+    slider('bands','明暗层数',6,2,1);
+    slider('lightAngle','主光方向 °',180,-180,1);
+    slider('shadow','阴影强度',1);
+    slider('outline','描边宽度 px',6);
+    slider('distanceFade','远景衰减',1);
+    heading('材质');
+    const names=[...new Set([...Object.keys(look.materials),...s.getView()?.animationMaterials?.()||[]])].filter(Boolean);
+    if(!names.includes(selectedSurface))selectedSurface=names[0];
+    if(selectedSurface){
+      pick('当前材质',names.map(n=>[n,n]),selectedSurface,n=>{selectedSurface=n;show();});
+      const name=selectedSurface;
+      const surface=Object.hasOwn(look.materials,name)?look.materials[name]:{role:'standard',width:1};
+      const edit=patch=>set({materials:{...look.materials,[name]:{...surface,...patch}}});
+      pick('材质类型',[['standard','常规'],['skin','皮肤'],['face','脸部'],['hair','头发'],['eye','眼睛']],surface.role,role=>edit({role}));
+      scalar('描边倍率',surface.width,0,8,.05,width=>edit({width}));
+    }
+    pick('头部骨骼',[['','固定方向'],...(s.clip.bones||[]).map(b=>[b.id,b.name])],look.head,head=>set({head}));
+    slider('face','脸部 SDF 阴影',1);
+    slider('hair','头发高光');
+    slider('eye','眼睛高光');
+    slider('rim','边缘光');
+    heading('后期合成');
+    slider('bloom','辉光');
+    slider('aperture','景深强度');
+    slider('focus','对焦距离',10000);
+    tip('对焦距离为 0 时跟随镜头目标。');
+    slider('fringe','色差 px');
+    row(act('重置光影和后期',()=>set(toonLook(look.head,look.materials))));
+  }
   function show(){
     panel.replaceChildren();
     if(tab==='rig'||tab==='shapes')rig(tab==='shapes');
     if(tab==='nla')nla();
     if(tab==='driver')drivers();
     if(tab==='sound')sound();
+    if(tab==='toon')toon();
     if(tab==='io')exchange();
     panel.querySelectorAll('select').forEach(n=>enhanceSelectMenu(n));
   }

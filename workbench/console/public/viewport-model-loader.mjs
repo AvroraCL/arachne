@@ -5,7 +5,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 // Decoded image pixels are shared. Geometry, materials and texture settings
 // belong to each editor, including when two viewports are open side by side.
 function reusableScene({scene,parser:{json},animations}){
-  if(animations?.length||json.skins?.length||json.buffers?.some(b=>b.uri!==undefined)||
+  if(json.materials?.some(m=>m.extras?.arachneToon)||animations?.length||json.skins?.length||json.buffers?.some(b=>b.uri!==undefined)||
     json.images?.some(i=>i.uri!==undefined||!Number.isInteger(i.bufferView)))return false;
   const geometries=new Set();
   let bytes=0,supported=true;

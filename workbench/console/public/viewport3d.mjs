@@ -6,6 +6,7 @@ import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {manageWeights} from './skin-weights.mjs';
 import {automaticWeights} from './character-rig.mjs';
 import {bindingBounds,vertexBrush,attachBindings,bindMeshes} from './animation-skin.mjs';
+import {createToonPass} from './toon-pass.mjs';
 import {motionTools,aimPoint} from './animation-tools.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {animatedLights,drawPose,unpackCamera} from './animation-view.mjs';
@@ -113,6 +114,14 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
    if(showOverlays===value)return;
    showOverlays=value;sceneHelpers?.setVisible(showOverlays);refreshSceneHelpers();setOutlineStatus();syncEnvironment();request();
  }
+ let toonPass,animationLook;
+ function drawRealtime(){
+   if(!animationLook?.enabled||!toonPass||(!sequenceActive&&(unlit||inspectionChannel||maskPreview))){
+     renderer.render(scene,camera);return;
+   }
+   const focus=animationLook.focus||camera.position.distanceTo(controls.target);
+   toonPass.draw(renderer,scene,camera,previewModel||model,pose,{...animationLook,focus});
+ }
  function renderScene(){
    if(!unlit&&(displayMode==='wire'||(!displayMode&&wireframe))){
      wireDisplay.render(previewModel||model,{xray,creases:wireCreases,overlays:showOverlays,topology:wireTopology},
@@ -121,7 +130,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
    }
    const solid=!unlit&&displayMode==='solid';
    const orient=showOverlays&&faceOrientation&&!unlit&&!!previewModel&&(solid||displayMode==='material');
-   if(!solid&&!orient){renderer.render(scene,camera);return;}
+   if(!solid&&!orient){drawRealtime();return;}
    const saved=[];
    (previewModel||model)?.traverseVisible(object=>{
      if(!object.isMesh||object.userData.meshPaintPreview)return;
@@ -242,6 +251,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     tools3D?.sync(spec,previewModel||model,modelBounds);
   }
   function animationFrame(next,playing=false,clip){
+    animationLook=clip?.toon;
     next=attachBindings(next,clip);
     playingMotion=playing;
     pose=next;
@@ -318,8 +328,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }else{
         drawPose(root,materials,modelBounds,pose,()=>shading.draw(root,doc.paint.objectShading,()=>{
           if(tracer)tracer.sequenceScene(root,camera,modelBounds,displaySettings,project,renderOptions?.restrictions);
-          else if(options.transparent)environment.drawTransparent(()=>renderer.render(scene,camera));
-          else renderer.render(scene,camera);
+          else if(options.transparent)environment.drawTransparent(drawRealtime);
+          else drawRealtime();
         }));
         sceneKey=nextKey;
       }
@@ -686,6 +696,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    toonPass?.dispose();toonPass=null;
     for(const variant of glassVariants.values())variant.dispose();
     for(const name of glassMaps.keys())releaseGlassMap(name);
     glassVariants.clear();glass.clear();glassDraft=false;
@@ -1114,6 +1125,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(previewOnly)throw Error('A preview cannot open a project');
     clearSourcePreview();
     const changed=doc?.id!==nextDoc.id;
+    if(changed)animationLook=null;
     if(changed||doc?.source.reviewSource!==nextDoc.source.reviewSource){selected=null;pickedObject=null;}
     const previousCamera=!changed&&model&&camera?(axisMotion?.end||cameraState()):null;axisMotion=null;doc=nextDoc;manifest=null;if(changed)textureOverride=null;textureSequence++;delete host.dataset.meshes;delete host.dataset.uvUnchanged;meshNamesByNode=[];const token=++sequence;host.dataset.projectId=nextDoc.id;host.dataset.state='loading';state('正在准备真实模型…');
     try{init();disposeModel();onMaterials([]);let r=await fetch(`/api/projects/${doc.id}/viewport`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});let next=await r.json();if(!r.ok)throw Error(next.error||'模型请求失败');
@@ -1122,6 +1134,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       state('正在载入模型与原 UV 贴图…');
       const gltf=await (viewportCache?viewportCache.load(loader,next):loader.loadAsync(next.modelUrl));
       if(token!==sequence){gltf.scene.traverse(o=>o.geometry?.dispose());return;}
+      const pass=await createToonPass(gltf.parser);
+      if(token!==sequence){pass.dispose();gltf.scene.traverse(o=>o.geometry?.dispose());return;}
+      toonPass=pass;
       manifest=next;model=gltf.scene;scene.add(model);
       const {nodes=[],meshes=[]}=gltf.parser.json;
       textureSources=vehicleTextureSources(gltf.parser.json);
@@ -1718,7 +1733,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         request();
       }
     },item,shape,settings),
-    animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),dispose(){if(disposed)return;pager.dispose();reportMaterialFrame('');disposed=true;tools3D?.dispose();sequence++;textureSequence++;active=false;if(frame!==null)cancelAnimationFrame(frame);clearTimeout(bufferResize);resizeObserver?.disconnect();stopWatchingScale?.();colorWatcher?.dispose();controls?.dispose();pathTracer?.dispose();disposeModel();objectOutline?.dispose();tools3D?.dispose();elementGizmo?.dispose();sceneHelpers?.dispose();environment?.dispose();solidMaterial.dispose();solidFlatMaterial.dispose();faceMaterial.dispose();wireDisplay.dispose();renderer?.dispose();if(previewOnly)renderer?.forceContextLoss();renderer?.domElement.remove();cursorMark?.remove();},modelingContext,materialToolContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,setSceneCursor,cursorPointAt,showLivePaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
+    animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),dispose(){if(disposed)return;pager.dispose();reportMaterialFrame('');disposed=true;tools3D?.dispose();sequence++;textureSequence++;active=false;if(frame!==null)cancelAnimationFrame(frame);clearTimeout(bufferResize);resizeObserver?.disconnect();stopWatchingScale?.();colorWatcher?.dispose();controls?.dispose();pathTracer?.dispose();disposeModel();objectOutline?.dispose();tools3D?.dispose();elementGizmo?.dispose();sceneHelpers?.dispose();environment?.dispose();solidMaterial.dispose();solidFlatMaterial.dispose();faceMaterial.dispose();wireDisplay.dispose();renderer?.dispose();if(previewOnly)renderer?.forceContextLoss();renderer?.domElement.remove();cursorMark?.remove();},modelingContext,materialToolContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,setSceneCursor,cursorPointAt,showLivePaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
     for(const entry of slotTextures.values()){entry.view.setVisible(value);if(value)entry.view.refresh();}
     if(!active&&axisMotion)applyCamera(axisMotion.end);else request();},fit:frameAll,direction,projection,select,setWireframe(value){wireframe=value;paintMaterials();},setUnlit:shade,setSolo(value){solo=value;paintMaterials();},syncDocument,async setTextureSource(source){textureOverride=source;await this.refreshTexture();},async reload(){if(doc)return loadProject(doc);},async refreshTexture(){if(!doc||!manifest||host.dataset.state==='error')return;const token=sequence,textureToken=++textureSequence;try{const r=await fetch(`/api/projects/${doc.id}/viewport`);if(!r.ok)throw Error('贴图来源请求失败');const next=resolvedTexture(await r.json());if(token!==sequence||textureToken!==textureSequence)return;if(next.status==='ready'&&(next.textureUrl!==manifest.textureUrl||JSON.stringify(next.materialUrls)!==JSON.stringify(manifest.materialUrls)))await applyTexture(next,token,textureToken);else{manifest=next;textureStatus();}}catch(e){state('贴图更新失败：'+e.message,'error');}},getState(){return {projectId:doc?.id,modelRadius:radius,meshCount:host.dataset.meshes,frames:frameCount,clipping:camera?{near:camera.near,far:camera.far}:null,selected,wireframe,unlit,orthographic,position:camera?.position.toArray(),materialUrls:manifest?.materialUrls,textureUrl:manifest?.textureUrl,textureRevision:manifest?.textureRevision};}};
 }
