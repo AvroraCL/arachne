@@ -6,7 +6,23 @@
 
 Thank you to the artists and designers who put Arachne to the test on real projects. Your experience and eye for detail help us spot problems in everyday workflows and decide what to improve first.
 
-<!-- 经本人同意后在此列出昵称、专业领域、具体贡献和可选的作品集链接。 -->
+## 非代码贡献者 / Non-code Contributors
+
+<table>
+  <tr>
+    <td align="center" width="140">
+      <a href="https://live.warthunder.com/user/108004346/">
+        <img src="docs/images/contributors/TR_Richelieu.jpg" width="84" height="84" alt="TR_Richelieu"><br>
+        <strong>TR_Richelieu</strong>
+      </a>
+    </td>
+    <td>
+      <strong>《战争雷霆》载具涂装</strong>　<a href="https://live.warthunder.com/user/108004346/">WT Live 主页</a><br><br>
+      在制作 AGS 涂装时，他用截图记录了两个问题，分别是 OBJ 文件无法直接打开，以及整车导入在 UV 校验时受阻。他还分享了实际 Token 用量，帮助我们改进模型导入并精简命令行帮助。<br>
+      <sub><em>While creating an AGS skin for War Thunder, TR_Richelieu shared screenshots of issues opening OBJ files and validating UVs on the full vehicle, along with actual token usage. This feedback helped us improve model import and CLI help.</em></sub>
+    </td>
+  </tr>
+</table>
 
 ## 社区贡献者与衍生项目作者 / Contributors & Community Derivatives
 
