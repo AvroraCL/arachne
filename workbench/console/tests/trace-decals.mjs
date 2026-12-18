@@ -10,7 +10,7 @@ export async function verifyTraceDecals(browser,origin){
     const map=html.match(/<script type="importmap">.*?<\/script>/s)[0];
     await page.route(origin+'/test-decals',r=>r.fulfill({contentType:'text/html',body:map+'<body></body>'}));
     await page.goto(origin+'/test-decals');
-    const samples=await page.evaluate(async()=>{
+    const {samples,textures}=await page.evaluate(async()=>{
       const T=await import('three');
       const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
       const renderer=new T.WebGLRenderer();
@@ -30,6 +30,7 @@ export async function verifyTraceDecals(browser,origin){
         for(let i=0;i<3;i++)add(x,.004+i*.00032,x<0?{transparent:true,opacity:0}:{alphaTest:.5,opacity:0});
       }
       const results=[];
+      let textures;
       try{
         for(const x of [0,120,-120]){
           camera.position.set(x,0,2);
@@ -50,11 +51,44 @@ export async function verifyTraceDecals(browser,origin){
         }
       }finally{
         for(const mesh of scene.children)mesh.material.dispose();
-        plane.dispose();engine.dispose();renderer.dispose();
+        plane.dispose();engine.dispose();
+        textures=renderer.info.memory.textures;
+        renderer.dispose();
       }
-      return results;
+      return {samples:results,textures};
     });
+    assert.equal(textures,0,'tracer should release GPU tables before the next material preview');
     for(const [x,u,red,green] of samples)
       assert.ok(green>.95&&red<.05,`backing under ${u===8?'blend':'mask'} at ${x} m has RG ${red},${green}`);
+    await verifyTraceCancellation(page);
   }finally{await page.close();}
+}
+
+// Closing a wet viewport while the driver's async compiler is busy used to
+// leave a Three timer polling an already disposed renderer.
+async function verifyTraceCancellation(page){
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const result=await page.evaluate(async()=>{
+    const {WebGLRenderer}=await import('three');
+    const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
+    const renderer=new WebGLRenderer();
+    renderer.setSize(32,16);
+    const {engine}=await createPathTracingEngine(renderer);
+    const material=engine._pathTracer.material;
+    let calls=0;
+    const original=renderer.compile;
+    renderer.compile=(...args)=>{calls++;return original.apply(renderer,args);};
+    for(let i=1;i<=3;i++)material.setDefine('ARACHNE_TEST_SWITCH',i);
+    await Promise.resolve();
+    const pending=engine.isCompiling;
+    engine.dispose();renderer.dispose();
+    const start=performance.now();
+    do{
+      await new Promise(r=>setTimeout(r,30));
+    }while(engine.isCompiling&&performance.now()-start<2000);
+    return {calls,pending,finished:!engine.isCompiling};
+  });
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(result,{calls:1,pending:true,finished:true});
 }

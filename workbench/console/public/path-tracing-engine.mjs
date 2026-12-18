@@ -1,5 +1,6 @@
 import {installGlassOptics} from './path-trace-glass.mjs';
 import {useFrameAttributes} from './trace-frame-attributes.mjs';
+import {traceCompiler} from './trace-compiler.mjs';
 let backend;
 
 // In 0.0.24 all discarded faces advance by 1e-4 * max(abs(world point)).
@@ -19,6 +20,31 @@ function installThinSurfaceStep(shader){
   }`);
 }
 
+// three-gpu-pathtracer 0.0.24 releases the main render targets but retains
+// the uniform textures and the low-res pass. These belong to the tracer.
+// Scene materials, background maps and atlas pages have separate owners.
+function releaseTraceResources(engine){
+  const passes=[engine._pathTracer,engine._lowResPathTracer];
+  for(const pass of passes){
+    pass.material.removeEventListener('recompilation',pass._compileFunction);
+    pass._blendQuad.material.dispose();
+  }
+  for(const material of new Set(passes.map(p=>p.material))){
+    material.bvh.dispose();
+    material.attributesArray.dispose();
+    material.materialIndexAttribute.dispose();
+    material.materials.dispose();
+    material.lights.tex.dispose();
+    material.envMapInfo.dispose();
+    material.stratifiedTexture.dispose();
+    material.stratifiedOffsetTexture.dispose();
+    material.dispose();
+  }
+  engine._colorBackground?.dispose();
+  engine._internalBackground?.dispose();
+  engine._lowResPathTracer.dispose();
+}
+
 export async function createPathTracingEngine(renderer){
   if(!renderer.extensions.has('EXT_color_buffer_float'))
     throw Error('当前图形设备不支持路径追踪所需的浮点颜色缓冲');
@@ -29,6 +55,27 @@ export async function createPathTracingEngine(renderer){
   // on BVH refits. Keep its geometry handling and skip unchanged tables only
   // during synchronous export. A reordered material index always invalidates.
   class SequenceTracer extends library.WebGLPathTracer{
+    setScene(...args){
+      // The upstream constructor already calls setScene on an empty scene.
+      if(!this.compiler){
+        this.compiler=traceCompiler(renderer);
+        for(const pass of [this._pathTracer,this._lowResPathTracer]){
+          pass.compileMaterial=this.compiler.schedule;
+        }
+      }
+      return super.setScene(...args);
+    }
+    renderSample(){
+      this.compiler.check();
+      return super.renderSample();
+    }
+    dispose(){
+      if(this.released)return;
+      this.released=true;
+      this.compiler.dispose();
+      releaseTraceResources(this);
+      super.dispose();
+    }
     setFrame(scene,camera,materials,lights){
       this.frameReuse={materials:materials?this._materials:null,lights};
       try{return this.setScene(scene,camera);}

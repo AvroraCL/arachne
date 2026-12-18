@@ -273,7 +273,6 @@ export async function renderImage(input){
     return {camera:view,samples:sample,oidn:!!settings.oidn,textureSampling:textureAtlas.report()};
   }finally{
     ground?.geometry.dispose();ground?.material.dispose();
-    engine?._colorBackground?.dispose();
     world?.dispose();textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();
   }
 }

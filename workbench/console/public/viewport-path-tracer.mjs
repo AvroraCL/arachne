@@ -59,7 +59,6 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     denoisedTexture?.dispose();denoisedTexture=null;
     ai?.dispose();ai=null;
     adaptiveSampler?.dispose();
-    engine?._colorBackground?.dispose();
     engine?.dispose();
     denoiseMaterial?.dispose();
     holdoutMaterial?.dispose();

@@ -153,21 +153,15 @@ function install(material){
       #endif
       ${hit}`);
   Object.assign(material.uniforms,{fogHorizon:{value:null},fogBasis:{value:null},seaBackdrop:{value:new T.Color()},seaPanorama:{value:false},density:{value:0},seaLevel:{value:0},showSky:{value:false},fogSun:{value:new T.Vector3()}});
-  material.needsUpdate=true;
 }
 
 export function createTraceWorld(engine){
   const material=engine._pathTracer.material,u=material.uniforms;
   let signature,settings,sea;
   const fog=createFogPalette();
-  function clear(){
+  function releaseWater(){
     sea?.ripples.value.dispose();
     sea=null;
-    if(material.defines.ARACHNE_WATER){
-      delete material.defines.ARACHNE_WET;
-      delete material.defines.ARACHNE_WATER;
-      material.needsUpdate=true;
-    }
   }
   function pose(root,seconds=0,trail){
     if(!sea)return;
@@ -182,7 +176,8 @@ export function createTraceWorld(engine){
     const key=world&&JSON.stringify([world.ocean,world.fog,world.background,world.azimuth,
       world.elevation,world.haze,world.rotation,world.sky,world.strength,lighting.environmentStrength]);
     if(signature!==key){
-      if(!u.fogSun)install(material);
+      const installed=!!u.fogSun;
+      if(!installed)install(material);
       settings=world?.ocean;
       u.seaPanorama.value=!!world?.background;
       if(lighting)u.seaBackdrop.value.set(lighting.environmentColor);
@@ -194,17 +189,15 @@ export function createTraceWorld(engine){
       if(settings){
         sea=waterUniforms(settings,sun,lighting.environmentStrength,sea?.ripples.value);
         Object.assign(u,sea);
-        const wet=settings.wetness>0;
-        if(!!material.defines.ARACHNE_WET!==wet){
-          if(wet)material.defines.ARACHNE_WET=1;
-          else delete material.defines.ARACHNE_WET;
-          material.needsUpdate=true;
-        }
-        if(!material.defines.ARACHNE_WATER){
-          material.defines.ARACHNE_WATER=1;
-          material.needsUpdate=true;
-        }
-      }else clear();
+      }else releaseWater();
+      const water=!!settings,wet=water&&settings.wetness>0;
+      if(!installed||!!material.defines.ARACHNE_WATER!==water||!!material.defines.ARACHNE_WET!==wet){
+        if(water)material.defines.ARACHNE_WATER=1;
+        else delete material.defines.ARACHNE_WATER;
+        if(wet)material.defines.ARACHNE_WET=1;
+        else delete material.defines.ARACHNE_WET;
+        material.needsUpdate=true;
+      }
       signature=key;
     }
     if(u.fogHorizon){
@@ -214,5 +207,7 @@ export function createTraceWorld(engine){
     }
     pose(root,seconds,trail);
   }
-  return {sync,pose,dispose:clear};
+  // Leaving the editor destroys the renderer. Only a live switch to land
+  // should ask three-gpu-pathtracer to compile a replacement shader.
+  return {sync,pose,dispose:releaseWater};
 }

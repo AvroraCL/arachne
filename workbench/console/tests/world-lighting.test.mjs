@@ -118,6 +118,28 @@ test('the production path shader tracks posed water and releases the sampler on 
   }finally{world.dispose();material.dispose();}
 });
 
+test('one compilation for a wet scene and no recompile on viewport disposal',async()=>{
+  const {PhysicalPathTracingMaterial}=await import('three-gpu-pathtracer');
+  const {createTraceWorld}=await import('../public/trace-world.mjs');
+  const {installGlassOptics}=await import('../public/path-trace-glass.mjs');
+  const material=new PhysicalPathTracingMaterial();
+  installGlassOptics(material);
+  const world=createTraceWorld({_pathTracer:{material}});
+  let compiles=0,released=0;
+  material.addEventListener('recompilation',()=>compiles++);
+  try{
+    const ocean={level:-6,height:1,wind:10,direction:50,foam:.5,wetness:.9};
+    world.sync(lighting({ocean}));
+    assert.equal(compiles,1);
+    material.uniforms.ripples.value.addEventListener('dispose',()=>released++);
+    world.sync(lighting({ocean:{...ocean,wetness:.7}}));
+    assert.equal(compiles,1);
+    world.dispose();
+    assert.equal(released,1);
+    assert.equal(compiles,1);
+  }finally{world.dispose();material.dispose();}
+});
+
 test('sky imports retain 2K detail while old lighting maps remain readable',async()=>{
   const header='#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1024 +X 2048\n';
   const bytes=new Uint8Array(2048*1024*4);
