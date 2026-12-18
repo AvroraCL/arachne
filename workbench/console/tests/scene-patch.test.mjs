@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyProjectRender} from '../public/paint-delivery-options.mjs';
+import {applyProjectRender,normalizeProjectRender,validateProjectRender} from '../public/paint-delivery-options.mjs';
+import {processRenderOptions} from '../public/uv-selection-geometry.mjs';
+import {renderOptionsCatalog} from '../public/render-limits.mjs';
 import {worldDefaults} from '../public/world-texture.mjs';
 import {sceneSummary} from '../scene-summary.mjs';
 const key=frame=>({frame,values:[1,2,3,0,0,0,0,1,0,40,4,0],interpolation:'linear'});
@@ -23,6 +25,24 @@ test('patch original keys atomically and return only requested key',()=>{
   track.locked=true;
   assert.throws(()=>patch(paint,{keys:[key(2)]}),/锁定/);
 });
+test('validation returns no heavy fields and still checks unrelated scene settings',()=>{
+  const paint={};
+  patch(paint,{keys:[key(1),key(2)]});
+  const check=state=>processRenderOptions({operation:'project',catalog:renderOptionsCatalog,
+    request:{action:'normalize',validateOnly:true,state}});
+  assert.deepEqual(check(paint),{});
+  assert.ok(normalizeProjectRender(paint).animation);
+  const badClip={...paint,animation:{...paint.animation,fps:-1}};
+  assert.throws(()=>check(badClip));
+  assert.throws(()=>validateProjectRender(badClip,'environmentPatch'));
+  const badWorld={...paint,renderLighting:{world:{hdr:'invalid'}}};
+  assert.throws(()=>validateProjectRender(badWorld,'animationPatch'));
+  assert.throws(()=>validateProjectRender(badWorld));
+  const saved={...paint,renderPreset:{framing:'saved'}};
+  assert.throws(()=>validateProjectRender(saved,'environmentPatch'));
+  assert.throws(()=>validateProjectRender(saved,'animationPatch'));
+});
+
 test('environment merge keeps siblings and rejects out of range foam',()=>{
   const paint={};
   const edit=world=>applyProjectRender(paint,{op:'environmentPatch',patch:{world}});

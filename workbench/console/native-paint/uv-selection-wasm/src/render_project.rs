@@ -225,6 +225,8 @@ pub(super) enum Request {
         state: Object,
         #[serde(default)]
         restoring: bool,
+        #[serde(default, rename = "validateOnly")]
+        validate_only: bool,
     },
 }
 
@@ -276,9 +278,14 @@ impl Request {
                 visibility,
                 retained_panorama,
             } => edit(state, command, retained_panorama, visibility, catalog),
-            Self::Normalize { state, restoring } => Ok(Value::Object(normalized_state(
-                state, catalog, restoring, render_bookmarks::checked_bookmarks,
-            )?)),
+            Self::Normalize { state, restoring, validate_only } => {
+                let checked = normalized_state(
+                    state, catalog, restoring, render_bookmarks::checked_bookmarks,
+                )?;
+                // Validation has the same failure conditions as normalization.
+                // Avoid serializing a full clip and panorama back across WASM.
+                Ok(Value::Object(if validate_only { Object::new() } else { checked }))
+            }
         }
     }
 }

@@ -88,9 +88,17 @@ function encodeRenderField(field,value){
   return value;
 }
 
-function projectRenderState(paint){
+function projectRenderState(paint,checkedField){
   return Object.fromEntries(projectRenderFields.flatMap(([,field])=>
-    paint[field]===undefined?[]:[[field,encodeRenderField(field,paint[field])]]));
+    field===checkedField||paint[field]===undefined?[]:[[field,encodeRenderField(field,paint[field])]]));
+}
+
+export function validateProjectRender(paint,checkedPatch){
+  // Only these two single-field edits return a fully checked replacement.
+  // Keep dependent fields (e.g. preset and saved camera) together in Rust.
+  const field=checkedPatch==='environmentPatch'?'renderLighting':checkedPatch==='animationPatch'?'animation':undefined;
+  const state=projectRenderState(paint,field);
+  if(Object.keys(state).length)projectRender({action:'normalize',state,validateOnly:true});
 }
 
 export function normalizeProjectRender(paint,restoring=false){

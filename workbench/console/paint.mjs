@@ -41,7 +41,7 @@ import {renderSceneObjects} from './render-scene-objects.mjs';
 import {renderPathTrace} from './path-trace-render.mjs';
 import {projectTemplates} from './public/project-templates.mjs';
 import {renderLightingDefaults,presetRenderLights,studioGroundDefaults} from './public/render-lighting.mjs';
-import {captureRenderPreset,applyProjectRender,isProjectRenderCommand,normalizeProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
+import {captureRenderPreset,applyProjectRender,isProjectRenderCommand,validateProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
 import {patchTiles,textureLayout,tileFiles} from './public/texture-layout.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
@@ -317,7 +317,7 @@ function checkedTextureSetNames(sets,primary){
     name,keys:patchKeys(sets[name]),layersArray:Array.isArray(sets[name]?.layers)
   }))??null});
 }
-function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true}={}){
+function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true,checkedPatch}={}){
   if(doc.paint.textureSets!==undefined){
     const sets=doc.paint.textureSets;
     for(const name of checkedTextureSetNames(sets,doc.source?.material)){
@@ -332,7 +332,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true}={}
   validateSceneCollections(doc.paint.sceneCollections);
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark&&(!asset(doc,mark.image)||!asset(doc,mark.coverage)))throw Error('缺少投影标记素材');
   if(doc.paint.sourceMaterials!==undefined)checkSourceMaterials(doc.paint.sourceMaterials,doc.source?.material);
-  if(checkRender)normalizeProjectRender(doc.paint);
+  if(checkRender)validateProjectRender(doc.paint,checkedPatch);
   for(const [id,entry] of Object.entries(textFontRegistry(doc)))checkedFontEntry(id,entry);
   validateSurfaceBindings(doc.paint);
   validateLibraries(doc.paint);
@@ -941,7 +941,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
   return commitCurrent(doc,revision,(next,checked)=>{
     if(scenePatch){
       applyProjectRender(next.paint,operations[0]);
-      if(!checked)validate(next,{checkPending:false});
+      if(!checked)validate(next,{checkPending:false,checkedPatch:operations[0].op});
       return next;
     }
     const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds,created:options.created});
