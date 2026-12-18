@@ -43,7 +43,7 @@ vec2 sternWash(vec2 p,float eddy,float lace,float pixel,inout vec2 slope){
   // Several broken edges, rather than a uniform stripe running the
   // full length of each Kelvin arm. Carry pale entrained water below it.
   float tangle=eddy+.085*lace;
-  float arm=x-.40-.19*spread-.29*tangle;
+  float arm=x-.40-.19*spread-.36*tangle;
   float outer=bell(arm/(.067+.024*spread))+.32*bell((arm+.24+.095*tangle)/(.066+.022*spread));
   // The outer waves retain a slope behind a slowing ship. Limit short
   // oscillations to a resolvable pixel footprint to prevent aerial shimmer.
@@ -84,7 +84,11 @@ vec3 breakingWake(vec2 p,float eddy,float lace,float pixel,inout vec2 slope){
     float crest=bell((d-.009)/(.025+.036*bow+.027*stern));
     float bubble=clamp(.70+lace*.91+1.68*churn+.74*eddy+.62*vortex.x,0.,1.57);
     float pressure=rim*(.40+.37*bow+.27*stern)+crest*(.16+.52*bow+.32*stern);
-    float wash=(pressure+.47*outflow)*bubble;
+    // Capillary-scale variation in the edges of interacting foam bands.
+    float thread=abs(vortex.x+.29*lace+.22*churn);
+    float gaps=smoothstep(.045,.26,thread);
+    float laceMix=mix(.60+.48*gaps,1.,smoothstep(.0025,.015,pixel/beam));
+    float wash=(pressure+.47*outflow)*bubble*laceMix;
     float rill=bell((d-.122-.035*eddy)/(.03+.046*bow));
     wash+=rill*bow*max(.0,.20+eddy*.62+vortex.x);
     result=vec3((rim*.77+outflow*.21+rill*bow*.2)*live,wash*live,exp(-abs(x)*19.));
@@ -112,22 +116,27 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,float pixel,out 
   // Use a projected footprint in metres, shared by trace and mirror passes.
   float lod=log2(max(1.,pixel*float(textureSize(ripples,0).x)));
   vec2 off=vec2(.04,.70)*time;
+  // Vary the direction and spacing of wave groups over a longer fetch.
+  // Only the low frequencies deform the coordinates of the short ripples.
+  vec4 fetchField=textureLod(ripples,(p-1.86*off)/807.4,max(3.,lod-9.66))-.5;
+  p+=vec2(fetchField.w,fetchField.z)*18.4;
   vec4 patchNoise=textureLod(ripples,(p-off)/193.,lod-7.59)-.5;
-  vec2 drift=vec2(patchNoise.a,patchNoise.b)*2.17;
+  vec2 drift=vec2(patchNoise.a,fetchField.w)*2.38;
   mat2 tilt=mat2(.8,-.6,.6,.8);
-  vec4 broad=textureLod(ripples,((p+drift)*transpose(tilt)-off*1.49)/122.3,lod-6.93)-.5;
+  mat2 turn=mat2(.951057,.309017,-.309017,.951057);
+  vec4 broad=textureLod(ripples,((p+drift)*turn-off*1.49)/127.3,lod-6.99)-.5;
   vec4 a=textureLod(ripples,(p-vec2(.1,1.01)*time+drift)/46.,lod-5.52)-.5;
   vec4 b=textureLod(ripples,((p+drift)*tilt+vec2(.11,-.52)*time)/17.3,lod-4.11)-.5;
   vec4 c=textureLod(ripples,(p*transpose(tilt)-vec2(.23,.27)*time)/6.37,lod-2.67)-.5;
-  float gust=clamp(.81+.74*patchNoise.a+.41*broad.b,.31,1.43);
+  float gust=clamp(.83+.76*patchNoise.a+.41*broad.b+.52*fetchField.a,.31,1.53);
   float rough=detail*min(1.,amplitude)*min(1.22,.24+.052*wind)*gust;
   // Mix in longer wave groups at range. Short ripples are filtered out
   // before they can strobe on a moving camera.
   float wide=smoothstep(.09,.95,pixel);
   vec2 facets=a.xy*.56+tilt*b.xy*.38+transpose(tilt)*c.xy*.26;
-  vec2 groups=patchNoise.xy*.64+transpose(tilt)*broad.xy*.58;
+  vec2 groups=patchNoise.xy*.57+turn*broad.xy*.54+fetchField.xy*.42;
   vec2 grad=slope.xy*(1.-wide*.29)+axis*(facets+groups*(.41+.75*wide))*rough;
-  float eddy=.84*patchNoise.a+.68*a.a+.46*b.a+.41*broad.a;
+  float eddy=.71*patchNoise.a+.62*a.a+.51*b.a+.49*broad.a+.20*fetchField.z;
   float lace=2.12*a.z+1.67*b.z+1.29*c.z;
   vec3 wash=vec3(0.);
   if(wake.z>0.)wash=breakingWake(surface.xz,eddy,lace,pixel,grad);
@@ -141,7 +150,7 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,float pixel,out 
   // Wind streaks and short crests break out irregularly along a swell.
   float breaking=crest*.25+a.z*.72+b.z*.52+c.z*.38+patchNoise.w*.54
     +length(grad)*.43+.19*patchNoise.z+.34*a.w;
-  float white=smoothstep(.52,.93,breaking)*foam*min(1.,amplitude)*smoothstep(1.,11.,wind);
+  float white=smoothstep(.485,.86,breaking)*foam*min(1.,amplitude)*smoothstep(1.,11.,wind);
   white=max(white,clamp(wash.y*wakeFoam,0.,1.));
   vec3 light=skyStrength*vec3(.86,.97,1.08)+sunColor*(sunlit*.28);
   vec3 deep=waterColor*(.84+.095*crest+.28*patchNoise.a+.18*a.a+.16*sunlit);
@@ -153,7 +162,7 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,float pixel,out 
   sea=deep*light*(1.-fresnel)+sunColor*facet*visibility*(.5+1.8*fresnel);
   sea*=1.-.39*wash.z;
   fresnel*=1.-.78*wash.z;
-  float bubbles=clamp(.87+.24*b.z+.17*eddy+.12*crest,.72,1.);
+  float bubbles=clamp(.85+.28*b.z+.22*eddy+.12*crest+.145*c.z,.62,1.);
   sea=mix(sea,vec3(.76,.85,.89)*light*bubbles,white);
   fresnel*=1.-white;
 }`;
