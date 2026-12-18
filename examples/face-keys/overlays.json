@@ -1,0 +1,12 @@
+{
+  "head": "head",
+  "leftEye": {"layer": "closed-left"},
+  "rightEye": {"layer": "closed-right"},
+  "mouth": {"bone": "jaw", "rotation": [20, 0, 0]},
+  "samples": [
+    {"frame": 1,  "pitch": 0,   "yaw": 0,  "roll": 0,  "jawOpen": 0,   "blinkLeft": 0, "blinkRight": 0},
+    {"frame": 8,  "pitch": -8,  "yaw": 15, "roll": -5, "jawOpen": 0.6, "blinkLeft": 1, "blinkRight": 0},
+    {"frame": 11, "pitch": -10, "yaw": 18, "roll": -4, "jawOpen": 0.3, "blinkLeft": 0, "blinkRight": 0},
+    {"frame": 20, "pitch": 0,   "yaw": 0,  "roll": 0,  "jawOpen": 0,   "blinkLeft": 0, "blinkRight": 0}
+  ]
+}

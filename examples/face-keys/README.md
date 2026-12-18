@@ -23,13 +23,29 @@ cargo run --locked -- samples.json keys
 | 字段 | 含义 |
 | --- | --- |
 | `head` | 已绑定的头部骨骼 ID，用 `studio.timeline` 查询 |
-| `leftEye`、`rightEye`、`mouth` | 三个独立网格物体的名称，用 `studio.objects` 查询。眼口部件需随头骨运动 |
+| `leftEye`、`rightEye`、`mouth` | Kite 使用三个独立网格的名称，用 `studio.objects` 查询。也可指定眼睑图层和下颌骨，见下文 |
 | `frame` | 严格递增，落在工程时间轴内。保留原帧号，允许跳帧 |
 | `pitch`、`roll`、`yaw` | 俯仰、侧倾、左右转头，单位为度，依次对应示例骨骼的 X、Y、Z 轴 |
 | `blinkL`、`blinkR` | 各自从 0 睁眼过渡到 1 闭眼。完全闭眼时高度为原来的 `closedScale` 倍 |
 | `jawOpen` | 从 0 闭嘴过渡到 1 张嘴。完全张嘴时高度为原来的 `openScale` 倍 |
 
-本例以 Z 轴为高度，眼口沿自身原点缩放。嘴部用网格高度表现开合。使用局部骨轴、不同朝向或真实下颌骨时，请在 `Input::tracks` 中调整映射。每个关键帧包含完整的变换值，建议从没有同名轨道的工程副本开始。
+Kite 以 Z 轴为高度，眼口沿自身原点缩放。使用不同的头骨轴向时，请在 `Input::tracks` 中调整映射。每个关键帧包含完整的变换值，建议从没有同名轨道的工程副本开始。
+
+## 眼睑覆盖层与下颌骨
+
+[第二组示例](overlays.json)沿用 [@zdu881 在 PR #30 中提供的映射和采样](https://github.com/AvroraCL/arachne/pull/30)。在本目录运行以下命令。
+
+```sh
+cargo run --locked -- overlays.json overlay-keys
+```
+
+输入中的 ID 是占位符。接入自己的工程前，用 `studio.timeline` 查询头骨和下颌骨 ID，用 `studio.targets` 返回的 `data.slots[0].layers` 查询主材质的图层 ID。将这些 ID 填入输入文件后重新生成。Kite 使用网格眼口，若要测试这组参数，需要先准备相应的骨骼和图层。
+
+- `leftEye` 和 `rightEye` 可以分别写成 `{"layer":"闭眼图层ID"}`，生成独立的不透明度轨道。0 隐藏闭眼覆盖层，1 完全显示。也支持 `blinkLeft`、`blinkRight` 两个字段名。
+- `mouth` 可写成 `{"bone":"jaw","rotation":[20,0,0]}`。三个数是完全张嘴时绕 X、Y、Z 轴的旋转角度，方向相反时可用负数。示例第 8 帧的张嘴权重为 0.6，因此绕 X 轴转 12°。
+- 可以混用网格和图层、骨骼。网格眼睛需要 `closedScale`，网格嘴部需要 `openScale`。同一种轨道内的目标 ID 不能重复。
+
+预览和提交步骤与下方相同，把路径里的 `keys/` 换成 `overlay-keys/`。
 
 ## 在工作台验证
 
@@ -63,5 +79,7 @@ arachne project undo --project ID --if-revision N --json
 ## English quick start
 
 Open [Kite.arcd](Kite.arcd?raw=true) to inspect the finished animation. Run `cargo run --locked -- samples.json keys` in this folder to create editable requests offline. The converter maps pitch, roll and yaw in degrees to X, Y and Z and uses independent 0–1 blink and jaw samples to scale three mesh objects vertically. Adapt the axes and target names for your rig.
+
+For eyelid opacity layers and a jaw bone, use `cargo run --locked -- overlays.json overlay-keys`. Replace the layer and bone IDs with those of your own character. The rotation vector specifies the full opening in degrees, scaled by `jawOpen`. The sample data and mapping are adapted from [zdu881’s contribution](https://github.com/AvroraCL/arachne/pull/30).
 
 For a fresh test, use the two Kite setup commands above on a new project only. Importing the rig replaces its animation. Enable the [Studio example](../../docs/extensions.en.md) and preview each generated file separately. Verify the target and values, then supply that preview's revision and token to commit. Each file has at most 128 keys and its own undo entry.

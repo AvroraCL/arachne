@@ -6,14 +6,31 @@ use std::{env, fs, io::Write, path::PathBuf, process::ExitCode};
 // studio.keys accepts one target and up to 128 distinct frames per call.
 const BATCH: usize = 128;
 
+// zdu881's PR #30 adds eyelid overlays and a jaw bone alongside Kite's mesh rig.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Eye {
+    Mesh(String),
+    Overlay { layer: String },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Mouth {
+    Mesh(String),
+    Jaw { bone: String, rotation: [f64; 3] },
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Input {
     head: String,
-    left_eye: String,
-    right_eye: String,
-    mouth: String,
+    left_eye: Eye,
+    right_eye: Eye,
+    mouth: Mouth,
+    #[serde(default)]
     closed_scale: f64,
+    #[serde(default)]
     open_scale: f64,
     samples: Vec<Sample>,
 }
@@ -25,33 +42,55 @@ struct Sample {
     pitch: f64,
     yaw: f64,
     roll: f64,
+    #[serde(alias = "blinkLeft")]
     blink_l: f64,
+    #[serde(alias = "blinkRight")]
     blink_r: f64,
     jaw_open: f64,
 }
 
 impl Input {
     fn validate(&self) -> Result<(), String> {
-        let objects = [&self.left_eye, &self.right_eye, &self.mouth];
-        for name in [&self.head, &self.left_eye, &self.right_eye, &self.mouth] {
+        // Target IDs are only unique within a track kind.
+        let mut targets = std::collections::HashSet::new();
+        let mut register = |kind, name: &str| -> Result<(), String> {
             if name.trim().is_empty()
                 || name == "*"
                 || name.len() > 512
                 || name.chars().any(char::is_control)
             {
-                return Err("请指定有效的骨骼 ID 和物体名称，不能使用通配符".into());
+                return Err("请指定有效的骨骼 ID、图层 ID 或物体名称，不能使用通配符".into());
+            }
+            if !targets.insert((kind, name.to_owned())) {
+                return Err(format!("不能重复驱动同一条轨道 {kind} / {name}"));
+            }
+            Ok(())
+        };
+        register("bone", &self.head)?;
+        for eye in [&self.left_eye, &self.right_eye] {
+            match eye {
+                Eye::Mesh(name) => {
+                    register("object", name)?;
+                    if !(0. < self.closed_scale && self.closed_scale <= 1.) {
+                        return Err("网格眼睛需要大于 0 且不超过 1 的 closedScale".into());
+                    }
+                }
+                Eye::Overlay { layer } => register("opacity", layer)?,
             }
         }
-        for (i, target) in objects.iter().enumerate() {
-            if objects[..i].contains(target) {
-                return Err("左右眼和嘴需要三个独立物体".into());
+        match &self.mouth {
+            Mouth::Mesh(name) => {
+                register("object", name)?;
+                if !(1.0..=1e6).contains(&self.open_scale) {
+                    return Err("网格嘴部需要 1 到 1000000 之间的 openScale".into());
+                }
             }
-        }
-        if !(0. < self.closed_scale
-            && self.closed_scale <= 1.
-            && (1.0..=1e6).contains(&self.open_scale))
-        {
-            return Err("闭眼缩放应大于 0 且不超过 1，张嘴缩放应在 1 到 1000000 之间".into());
+            Mouth::Jaw { bone, rotation } => {
+                register("bone", bone)?;
+                if *rotation == [0.; 3] || rotation.iter().any(|v| !(-1e6..=1e6).contains(v)) {
+                    return Err("请指定张嘴时的非零旋转角度，每轴绝对值不能超过 1000000".into());
+                }
+            }
         }
         if self.samples.is_empty() {
             return Err("缺少表情采样".into());
@@ -96,6 +135,17 @@ impl Input {
         // Object animation scales about each object's pivot. Keep Z positive at full blink.
         let scale =
             |weight: f64, end: f64| json!([0, 0, 0, 0, 0, 0, 1, 1, (1.0 - weight) + weight * end]);
+        let eye = |target: &Eye, blink: fn(&Sample) -> f64| match target {
+            Eye::Mesh(name) => keys("object", name, &|s| scale(blink(s), self.closed_scale)),
+            Eye::Overlay { layer } => keys("opacity", layer, &|s| json!([blink(s)])),
+        };
+        let mouth = match &self.mouth {
+            Mouth::Mesh(name) => keys("object", name, &|s| scale(s.jaw_open, self.open_scale)),
+            Mouth::Jaw { bone, rotation } => keys("bone", bone, &|s| {
+                let [x, y, z] = rotation.map(|angle| angle * s.jaw_open);
+                json!([0, 0, 0, x, y, z])
+            }),
+        };
         [
             (
                 "head",
@@ -103,24 +153,9 @@ impl Input {
                     json!([0, 0, 0, s.pitch, s.roll, s.yaw])
                 }),
             ),
-            (
-                "left-eye",
-                keys("object", &self.left_eye, &|s| {
-                    scale(s.blink_l, self.closed_scale)
-                }),
-            ),
-            (
-                "right-eye",
-                keys("object", &self.right_eye, &|s| {
-                    scale(s.blink_r, self.closed_scale)
-                }),
-            ),
-            (
-                "mouth",
-                keys("object", &self.mouth, &|s| {
-                    scale(s.jaw_open, self.open_scale)
-                }),
-            ),
+            ("left-eye", eye(&self.left_eye, |s| s.blink_l)),
+            ("right-eye", eye(&self.right_eye, |s| s.blink_r)),
+            ("mouth", mouth),
         ]
     }
 }
@@ -175,6 +210,41 @@ mod tests {
     }
 
     #[test]
+    fn overlays_and_jaw_use_separate_target_namespaces() {
+        let mut input: Input = serde_json::from_str(include_str!("../overlays.json")).unwrap();
+        input.validate().unwrap();
+        let [(_, head), (_, left), (_, right), (_, jaw)] = input.tracks(&input.samples);
+        assert_eq!(head["keys"][1]["values"], json!([0, 0, 0, -8., -5., 15.]));
+        assert_eq!(left["track"], "opacity");
+        assert_eq!(left["keys"][1]["values"], json!([1.]));
+        assert_eq!(right["keys"][1]["values"], json!([0.]));
+        assert_eq!(jaw["track"], "bone");
+        assert_eq!(jaw["target"], "jaw");
+        assert_eq!(jaw["keys"][1]["values"], json!([0, 0, 0, 12., 0., 0.]));
+        input.mouth = Mouth::Jaw {
+            bone: "head".into(),
+            rotation: [-10., 0., 0.],
+        };
+        assert!(input.validate().is_err());
+        input.mouth = Mouth::Jaw {
+            bone: "jaw".into(),
+            rotation: [0., -10., 0.],
+        };
+        input.left_eye = Eye::Overlay {
+            layer: "jaw".into(),
+        };
+        input.validate().unwrap();
+        assert_eq!(
+            input.tracks(&input.samples)[3].1["keys"][1]["values"][4],
+            -6.
+        );
+        input.right_eye = Eye::Overlay {
+            layer: "jaw".into(),
+        };
+        assert!(input.validate().is_err());
+    }
+
+    #[test]
     fn reject_bad_input_before_writing() {
         let mut input = sample();
         input.samples[1].frame = 1;
@@ -183,7 +253,7 @@ mod tests {
         input.samples[2].jaw_open = -0.1;
         assert!(input.validate().is_err());
         input = sample();
-        input.right_eye = input.left_eye.clone();
+        input.right_eye = Eye::Mesh("Eye.L".into());
         assert!(input.validate().is_err());
         input = sample();
         input.closed_scale = 0.;
