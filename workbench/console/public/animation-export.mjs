@@ -1,3 +1,4 @@
+import {sequenceCacheVersion} from './render-validation.mjs';
 import {framePlan} from './animation-edit.mjs';
 import {audioTracks,mixBlock,rate} from './animation-audio.mjs';
 import {mp4Header} from './uv-selection-geometry.mjs';
@@ -121,7 +122,7 @@ export function download(blob,name){
 // setting change gets a different namespace. Never mix two revisions.
 async function checkpoint(stamp){
   if(!globalThis.caches)throw Error('浏览器存储不可用，请关闭断点续渲');
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stamp));
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sequenceCacheVersion+stamp));
   const id=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
   const prefix='arachne-sequence-v1-'+JSON.parse(stamp)[0]+'-';
   const name=prefix+id;

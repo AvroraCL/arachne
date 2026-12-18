@@ -9,7 +9,7 @@ import {processRenderLighting} from './uv-selection-geometry.mjs';
 const vertexShader=`
 ${contactShader}
 uniform vec4 waves[8];
-uniform float time, amplitude;
+uniform float time, amplitude, wind;
 uniform mat4 textureMatrix;
 varying vec4 mirror;
 varying vec3 surface, slope;

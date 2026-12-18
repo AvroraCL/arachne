@@ -1,3 +1,4 @@
+import {sequenceCacheVersion} from './public/render-validation.mjs';
 // CLI adapter for the production viewport. No editor, UI events or external network.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 
 async function installCache(page,job){
   const hash=data=>createHash('sha256').update(data).digest('hex');
-  const signature=hash(JSON.stringify(['v1',APP_VERSION,job.project,job.revision,job.width,job.height,job.options,job.type]));
+  const signature=hash(JSON.stringify([sequenceCacheVersion,APP_VERSION,job.project,job.revision,job.width,job.height,job.options,job.type]));
   const dir=path.join(process.env.ARACHNE_DATA_DIR,'.animation-cache',signature);
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   const file=n=>{

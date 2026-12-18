@@ -194,3 +194,11 @@ test('stern sampling matches a rendered hull under object and root animation',as
     assert.ok(samples[i].every((v,j)=>Math.abs(v-rendered[j])<1e-9));
   }
 });
+
+test('an unlinked shader stops export before a broken frame can be cached',async()=>{
+  const {checkRenderedFrame}=await import('../public/render-validation.mjs');
+  const renderer={getContext:()=>({isContextLost:()=>false}),info:{programs:[{}, {diagnostics:{runnable:true}}]}};
+  checkRenderedFrame(renderer);
+  renderer.info.programs.push({name:'Ocean',diagnostics:{runnable:false,vertexShader:{log:'missing uniform'}}});
+  assert.throws(()=>checkRenderedFrame(renderer),/Ocean missing uniform/);
+});

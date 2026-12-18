@@ -1,3 +1,4 @@
+import {checkRenderedFrame} from './render-validation.mjs';
 import {createTraceWorld} from './trace-world.mjs';
 import * as THREE from 'three';
 import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
@@ -263,6 +264,7 @@ export async function renderImage(input){
     createMeshShading().draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
     const sample=await sampleFrame(engine,gl,settings);
+    checkRenderedFrame(renderer);
     if(settings.oidn)await denoiseFrame(renderer,completedPathTraceTarget(engine),settings.transparent);
     if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
     else setPngOutputSpace(engine._quad.material,settings.pngSpace);

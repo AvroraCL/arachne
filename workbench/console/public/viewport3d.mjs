@@ -1,3 +1,4 @@
+import {checkRenderedFrame} from './render-validation.mjs';
 import {decalChart} from './chromove-decal-chart.mjs';
 import {proxyBudget} from './texture-resources.mjs';
 import {materialPager} from './texture-pager.mjs';
@@ -349,6 +350,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       lightKey=lights;
       if(tracer)await tracer.sequenceRender({...options,samples},cancelled);
+      checkRenderedFrame(renderer);
       const ctx=canvas.getContext('2d'),settings=environment.get();
       ctx.clearRect(0,0,width,height);
       if(!options.transparent&&!tracer&&settings.background==='gradient'){
