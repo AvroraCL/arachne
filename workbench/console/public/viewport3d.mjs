@@ -294,7 +294,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const overlays=showOverlays,root=previewModel||model,background=scene.background;
     const tracer=options.trace?createViewportPathTracer({renderer,host:document.createElement('div'),request(){},onStatus(){}}):null;
     const hidden=[],hide=o=>{if(o.visible){hidden.push(o);o.visible=false;}};
-    let ready=false,sceneKey,lightKey;
+    let ready=false,sceneKey,lightKey,sequenceDepth;
     function close(){
       sequenceActive=false;
       tracer?.dispose();
@@ -315,7 +315,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     return {close,async draw(canvas,samples=options.samples){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence();ready=true;}
-      syncProjection(width,height);updateDepthRange();
+      syncProjection(width,height);
       const project={lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
         appearance:doc.paint.renderAppearance,transparent:options.transparent,optics:doc.paint.renderOptics,focusTarget:controls.target.toArray()};
       // IK targets have already been resolved to bone matrices. Light-only
@@ -323,14 +323,19 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const nextKey=tracer&&JSON.stringify(pose?.filter(t=>!['camera','light','ik'].includes(t.kind))||[]);
       const lights=tracer&&JSON.stringify(project.lighting);
       if(tracer&&sceneKey===nextKey){
+        updateDepthRange(sequenceDepth);
         if(lights!==lightKey)tracer.sequenceLights(camera,project,modelBounds,displaySettings);
         else tracer.sequenceCamera(camera,project);
       }else{
-        drawPose(root,materials,modelBounds,pose,()=>shading.draw(root,doc.paint.objectShading,()=>{
-          if(tracer)tracer.sequenceScene(root,camera,modelBounds,displaySettings,project,renderOptions?.restrictions);
-          else if(options.transparent)environment.drawTransparent(drawRealtime);
-          else drawRealtime();
-        }));
+        drawPose(root,materials,modelBounds,pose,()=>{
+          sequenceDepth=poseDepth();
+          updateDepthRange(sequenceDepth);
+          return shading.draw(root,doc.paint.objectShading,()=>{
+            if(tracer)tracer.sequenceScene(root,camera,modelBounds,displaySettings,project,renderOptions?.restrictions);
+            else if(options.transparent)environment.drawTransparent(drawRealtime);
+            else drawRealtime();
+          });
+        });
         sceneKey=nextKey;
       }
       lightKey=lights;
@@ -364,8 +369,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function renderObserved(scanScene=true){
-    if(vertexOverlay)return drawPose(previewModel||model,materials,modelBounds,pose,renderOverlay);
-    return drawPose(previewModel||model,materials,modelBounds,pose,()=>renderWithMotion(scanScene));
+    return drawPose(previewModel||model,materials,modelBounds,pose,()=>{
+      const depth=poseDepth();
+      if(depth)updateDepthRange(depth);
+      return vertexOverlay?renderOverlay():renderWithMotion(scanScene);
+    });
   }
   function renderWithMotion(scanScene){
     if(!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe)))return renderShadedScene(scanScene);
@@ -679,13 +687,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       setNavigation: enabled => { controls.enabled = enabled; }
     };
   }
-  function updateDepthRange(){
+  function poseDepth(){
+    if(!manualClip&&pose?.some(p=>p.kind==='object'||p.binding))return worldBounds?.capturePose();
+  }
+  function updateDepthRange(depth=worldBounds?.depth){
     if(!model||modelBounds.isEmpty())return;
     camera.updateMatrixWorld();
     camera.getWorldDirection(depthForward);
     const p=camera.projectionMatrix.elements;
     const cornerCosine=camera.isPerspectiveCamera?1/Math.hypot(1,1/p[0],1/p[5]):0;
-    const range=manualClip??worldBounds.depth(camera.position,depthForward,camera.isOrthographicCamera,cornerCosine);
+    const range=manualClip??depth(camera.position,depthForward,camera.isOrthographicCamera,cornerCosine);
     if(range){
       let {near,far}=range;
       const expanded=!manualClip&&sceneHelpers?.expandDepthRange(camera,depthForward,near,far);

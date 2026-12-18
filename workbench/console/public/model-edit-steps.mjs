@@ -83,6 +83,8 @@ export function createViewportBounds(root,bounds){
     if(node.isMesh){indices.set(node,meshes.length);meshes.push(node);}
   });
   const state=openViewportWorldBounds(meshes.length);
+  const part=node=>({index:indices.get(node),local:localModelBounds(node),matrix:node.matrixWorld});
+  let posed,poseBox;
   return {
     update(changed){
       let selected=meshes;
@@ -94,11 +96,18 @@ export function createViewportBounds(root,bounds){
         }
         selected=[...affected];
       }else root.updateWorldMatrix(true,true);
-      state.update(selected.map(node=>({
-        index:indices.get(node),local:localModelBounds(node),matrix:node.matrixWorld
-      })),bounds);
+      state.update(selected.map(part),bounds);
     },
-    depth:state.depth,dispose:state.dispose
+    // Sample while drawPose has installed transient meshes and matrices. Keep
+    // edit bounds and pivots intact, even when only the export camera moves.
+    capturePose(){
+      posed??=openViewportWorldBounds(meshes.length);
+      root.updateWorldMatrix(true,true);
+      posed.update(meshes.map(part),poseBox??=new Box3());
+      return posed.depth;
+    },
+    depth:state.depth,
+    dispose(){posed?.dispose();state.dispose();}
   };
 }
 
