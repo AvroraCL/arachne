@@ -13,6 +13,8 @@ fn help(args: &[&str]) -> String {
 fn quick_recipes_keep_full_clap_help_discoverable() {
     let cases: &[(&[&str], &str, &str)] = &[
         (&[], "material layers", "studio schema"),
+        (&["animation", "render"], "oidn-detail", "--bitrate"),
+        (&["environment", "edit"], "--wetness", "--hdr-width"),
         (&["project", "open"], "--attachment", "--data-dir"),
         (&["draw"], "--confirm", "--region-grid"),
         (&["view"], "--size", "--compare-materials"),
@@ -92,5 +94,22 @@ fn animation_help_is_scoped_and_syntax_repairs_do_not_edit() {
         let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(err["code"], "usage");
         assert!(err["message"].as_str().unwrap().contains(hint), "{err}");
+    }
+}
+
+#[test]
+fn all_editable_water_and_sky_flags_stay_discoverable() {
+    let short = help(&["environment", "edit", "-h"]);
+    let full = help(&["help", "environment", "edit"]);
+    for line in full.lines() {
+        let flag = line.split_whitespace().next().unwrap_or_default();
+        if flag.starts_with("--") && !matches!(flag, "--json" | "--data-dir" | "--default-output") {
+            assert!(
+                short
+                    .split_whitespace()
+                    .any(|word| word.trim_start_matches('[') == flag),
+                "environment help lost {flag}"
+            );
+        }
     }
 }

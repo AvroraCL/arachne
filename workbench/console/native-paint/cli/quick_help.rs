@@ -24,6 +24,17 @@ const ANIMATION: &str = r#"已有帧改值 animation edit -h，单值查询 key 
 出片 animation render -h。省略子命令会读取整段动画，插值采样加 --frame N。
 完整参数 arachne help animation"#;
 
+const FILM: &str = r#"arachne animation render --project ID --frames 1:120 --output film.mp4 --brief
+视频 MP4/WebM 可加 --resume。PNG 用 --frame 1、--frames 1,60,120 或 --shots views.json，可加 --compare old.png。
+默认路径追踪，可加 --resolution 1920x1080 --samples 8 --denoise oidn-detail。快速预览用 --realtime。
+完整参数 arachne help animation render"#;
+
+const ENVIRONMENT_EDIT: &str = r#"arachne environment edit --project ID --fog 0.12 --height 1.2 --water-color '#124459' --brief
+只填改动项，自动检查修订并复核。可加 --if-revision N。
+天空 --hdr FILE [--hdr-width 1024|2048|4096] --environment-strength --azimuth --elevation --strength --rotation --background-ev --fog
+海面 --level --height --swell --wind --direction --detail --wetness --water-color --foam --wake-foam
+完整参数 arachne help environment edit"#;
+
 const EDIT: &str = r#"arachne animation edit --project ID --camera view --frame N --fov 度数
 通用 --kind KIND --target NAME --frame N --field FIELD --set VALUE
 批量 --from FILE（- 读标准输入），示例 [{"kind":"camera","target":"view","frame":1,"field":"fov","value":50}]
@@ -91,6 +102,7 @@ pub(super) fn parse(args: Vec<OsString>) -> clap::error::Result<Cli> {
             c.mut_subcommand("open", |open| open.override_help(OPEN))
         })
         .mut_subcommand("animation", |c| c.override_help(ANIMATION)
+            .mut_subcommand("render", |q|q.override_help(FILM))
             .mut_subcommand("edit", |q|q.override_help(format!("{EDIT}\n{}",super::animation_edit::field_help())))
             .mut_subcommand("key", |q|q.override_help(KEY))
             .mut_subcommand("inspect", |q|q.override_help("arachne animation inspect --project ID [--kind camera --target view --frame 301] 返回 revision 和指定原始关键帧，省略筛选只查计数。"))
@@ -98,7 +110,7 @@ pub(super) fn parse(args: Vec<OsString>) -> clap::error::Result<Cli> {
 [{"kind":"camera","target":"view","keys":[{"frame":301,"values":[2,1,3,0,0,0,0,1,0,42,4,0]}]}]
 只覆盖给出的字段。删除帧用 remove:[20]。"#)))
         .mut_subcommand("environment", |c| c.override_help("environment edit -h 直接修改并复核太阳、天空或海面。inspect [--ocean] 查参数。patch --if-revision N --from FILE 导入 HDR、EXR 或嵌套 JSON。")
-            .mut_subcommand("edit",|q|q.override_help("arachne environment edit --project ID --fog 0.12 --height 1.2 --swell 1.4 --water-color '#124459'\n只填要改的项，自动检查修订、提交并读回复核。可加 --if-revision N。\n天空 --environment-strength --azimuth --elevation --strength --rotation --background-ev --fog\n海面 --level --height --swell --wind --direction --detail --water-color --foam --wake-foam")))
+            .mut_subcommand("edit", |q|q.override_help(ENVIRONMENT_EDIT)))
         .mut_subcommand("draw", |c| c.override_help(DRAW))
         .mut_subcommand("view", |c| c.override_help(VIEW))
         .try_get_matches_from(args)?;
