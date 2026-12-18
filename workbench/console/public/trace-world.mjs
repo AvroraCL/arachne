@@ -1,3 +1,4 @@
+import {wetShader} from './ocean-wetness.mjs';
 import {swellShader} from './hull-waterline.mjs';
 // Extension to the same three-gpu-pathtracer loop used by glass and the studio floor.
 // The sea is an analytic surface, so advancing time never rebuilds the model BVH.
@@ -14,6 +15,9 @@ uniform vec3 fogSun;
 ${heightFog}
 #ifdef ARACHNE_WATER
 ${swellShader}
+#ifdef ARACHNE_WET
+${wetShader}
+#endif
 ${waterSurface}
 // Refine the intersection inside the vertical bounds of the wave field.
 // Keep a bracket so a grazing ray cannot jump past the horizon.
@@ -127,9 +131,27 @@ function install(material){
       ${bg}
       #endif
     `);
-  for(const token of [start,init,trace])if(!source.includes(token))throw Error('路径追踪世界接口不兼容');
+  const surface='scatterRec = bsdfSample( - ray.direction, surf );';
+  const guide='firstFeature(surf.color,surf.normal);';
+  const hit=source.includes(guide)?guide:surface;
+  for(const token of [start,init,trace,hit])if(!source.includes(token))throw Error('路径追踪世界接口不兼容');
   material.fragmentShader=source.replace(start,functions+'\n'+start)
-    .replace(init,init+' bool reflectedSea=false;').replace(trace,trace+segment);
+    .replace(init,init+' bool reflectedSea=false;').replace(trace,trace+segment)
+    .replace(hit,`
+      #ifdef ARACHNE_WET
+      if(!surf.volumeParticle&&surf.transmission<.01){
+        vec3 spot=ray.origin+surfaceHit.dist*ray.direction;
+        float wet=waterFilm(spot,surfaceHit.dist);
+        if(wet>0.){
+          surf.color*=filmTint(wet);
+          // Path tracing stores squared perceptual roughness.
+          float rough=filmRoughness(sqrt(surf.roughness),wet);
+          surf.roughness=rough*rough;
+          surf.filteredRoughness=applyFilteredGlossy(surf.roughness,state.accumulatedRoughness);
+        }
+      }
+      #endif
+      ${hit}`);
   Object.assign(material.uniforms,{fogHorizon:{value:null},fogBasis:{value:null},seaBackdrop:{value:new T.Color()},seaPanorama:{value:false},density:{value:0},seaLevel:{value:0},showSky:{value:false},fogSun:{value:new T.Vector3()}});
   material.needsUpdate=true;
 }
@@ -142,6 +164,7 @@ export function createTraceWorld(engine){
     sea?.ripples.value.dispose();
     sea=null;
     if(material.defines.ARACHNE_WATER){
+      delete material.defines.ARACHNE_WET;
       delete material.defines.ARACHNE_WATER;
       material.needsUpdate=true;
     }
@@ -169,9 +192,14 @@ export function createTraceWorld(engine){
       const sun=world&&worldSun(world,new T.Vector3(),1);
       if(sun)u.fogSun.value.copy(sun.position).normalize();
       if(settings){
-        sea?.ripples.value.dispose();
-        sea=waterUniforms(settings,sun,lighting.environmentStrength);
+        sea=waterUniforms(settings,sun,lighting.environmentStrength,sea?.ripples.value);
         Object.assign(u,sea);
+        const wet=settings.wetness>0;
+        if(!!material.defines.ARACHNE_WET!==wet){
+          if(wet)material.defines.ARACHNE_WET=1;
+          else delete material.defines.ARACHNE_WET;
+          material.needsUpdate=true;
+        }
         if(!material.defines.ARACHNE_WATER){
           material.defines.ARACHNE_WATER=1;
           material.needsUpdate=true;

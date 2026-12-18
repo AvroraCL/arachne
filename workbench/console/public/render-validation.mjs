@@ -12,4 +12,4 @@ export function checkRenderedFrame(renderer){
 
 // Bump whenever the rendering pipeline changes across development builds.
 // UI and CLI must both reject frames produced with an earlier shader.
-export const sequenceCacheVersion='ocean-6';
+export const sequenceCacheVersion='ocean-7';

@@ -1,6 +1,7 @@
 // Three's Reflector owns the clipped mirror camera and its half-float target.
 // Only the surface displacement and optical response are specific to Arachne.
 import {swellShader,hullWaterline} from './hull-waterline.mjs';
+import {createWaterFilm} from './ocean-wetness.mjs';
 import {waterSurface} from './ocean-surface.mjs';
 import {oceanOptics} from './world-texture.mjs';
 import {findHull,syncTrail} from './wake-history.mjs';
@@ -61,15 +62,17 @@ void main(){
 
 // One immutable CPU tile per page. Each owner keeps a disposable GPU texture.
 let tile;
-export function waterUniforms(settings,sun,skyStrength=1){
-  const {wind,direction,height,foam,wakeFoam,swell,detail,waterColor}={...oceanOptics,...settings};
+export function waterUniforms(settings,sun,skyStrength=1,texture){
+  const {wind,direction,height,foam,wakeFoam,swell,detail,waterColor,level,wetness}={...oceanOptics,...settings};
   const {waves,ripples}=processRenderLighting({operation:'waves',wind,direction,swell,spectrum:!tile});
   if(!tile)tile=Uint8Array.fromBase64?Uint8Array.fromBase64(ripples):Uint8Array.from(atob(ripples),c=>c.charCodeAt(0));
-  const map=new T.DataTexture(tile,256,256);
-  map.wrapS=map.wrapT=T.RepeatWrapping;map.generateMipmaps=true;
-  map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true;
+  const map=texture??new T.DataTexture(tile,256,256);
+  if(!texture){
+    map.wrapS=map.wrapT=T.RepeatWrapping;map.generateMipmaps=true;
+    map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true;
+  }
   const theta=T.MathUtils.degToRad(direction);
-  const u={wakePower:1,wakeFoam:wakeFoam??foam,detail,waterColor:new T.Color(waterColor),
+  const u={seaWetness:wetness,seaLevel:level,wakePower:1,wakeFoam:wakeFoam??foam,detail,waterColor:new T.Color(waterColor),
     skyStrength,trailBounds:new T.Vector4(),fitted:false,hullSpans:Array.from({length:33},()=>new T.Vector2()),trailCount:-1,sternPath:Array.from({length:25},()=>new T.Vector4()),time:0,amplitude:height,wind,foam,along:new T.Vector2(Math.sin(theta),Math.cos(theta)),
     sunDir:sun.position.clone().sub(sun.target.position).normalize(),
     sunColor:sun.color.clone().multiplyScalar(sun.intensity),wake:new T.Vector4(0,0,0,0),
@@ -133,7 +136,21 @@ export function createOcean(settings,sun,skyStrength){
   syncWake(u,settings.wake);
   mesh.rotation.x=-Math.PI/2;mesh.position.y=settings.level;mesh.frustumCulled=false;
   mesh.name='Ocean';mesh.raycast=()=>{};
-  return {mesh,follow(root,trail){syncWake(u,resolveWake(settings.wake,root,settings.level));syncTrail(u,trail);},
+  const film=createWaterFilm(u);
+  return {mesh,
+    update(next,light,strength){
+      const fields=waterUniforms(next,light,strength,u.ripples.value);
+      for(const key of Object.keys(fields))u[key].value=fields[key].value;
+      settings=next;
+      mesh.position.y=next.level;
+      syncWake(u,next.wake);
+      if(!next.wetness)film.clear();
+    },
+    follow(root,trail){
+      syncWake(u,resolveWake(settings.wake,root,settings.level));
+      syncTrail(u,trail);
+      if(settings.wetness)film.bind(root);
+    },
     setTime(seconds){u.time.value=seconds*Math.sqrt(settings.wind/10);},
-    dispose(){mesh.removeFromParent();u.ripples.value.dispose();mesh.geometry.dispose();mesh.dispose();}};
+    dispose(){film.clear();mesh.removeFromParent();u.ripples.value.dispose();mesh.geometry.dispose();mesh.dispose();}};
 }

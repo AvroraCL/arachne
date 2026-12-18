@@ -54,6 +54,7 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
     level:number(sea,'level','海平面',-1e6,1e6,.01,.01,waves),
     height:number(sea,'height','浪高',0,20,.01,.01,waves),
     swell:number(sea,'swell','波长倍率',.25,4,.01,.01,waves),
+    wetness:number(sea,'wetness','水线湿润',0,1,.01,.01,waves),
     detail:number(sea,'detail','细波强度',0,2,.01,.01,waves),
     wind:number(sea,'wind','风速',0,50,.1,.1,waves),
     direction:number(sea,'direction','风向 °',0,360,.5,.1,waves),

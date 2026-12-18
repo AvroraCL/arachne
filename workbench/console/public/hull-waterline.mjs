@@ -68,7 +68,7 @@ vec4 hullDistance(vec2 p){
   return vec4(edge,aft,grad);
 }
 
-vec3 bowWave(vec2 p){
+vec3 bowWave(vec2 p,float seconds){
   if(wake.z<=0.||wakePower<=0.)return vec3(0.);
   vec2 local=p-wake.xy;
   float aft=.5*wake.z-dot(local,heading);
@@ -85,8 +85,15 @@ vec3 bowWave(vec2 p){
   float trough=exp(-.62*(d-1.85)*(d-1.85));
   float lift=crest-.31*trough;
   float across=(-2.*d*crest+.3844*(d-1.85)*trough)*inv;
+  // The crest breaks in packets which travel aft. Differentiate the same
+  // envelope for the normal and cap it at one to preserve ray bounds.
+  float a=19.*aft/b-3.8*seconds;
+  float h=39.*aft/b-6.3*seconds+1.3;
+  float wave=.84+.10*sin(a)+.06*sin(h);
+  longitudinal=longitudinal*wave+front*fall*(1.9*cos(a)+2.34*cos(h))/b;
+  float envelope=front*fall*wave;
   return min(.066*b,1.38)*wakePower*
-    vec3(across*hull.zw*front*fall-longitudinal*lift*heading,lift*front*fall);
+    vec3(across*hull.zw*envelope-longitudinal*lift*heading,lift*envelope);
 }`;
 
 // The mesh and ray solver share displacement AND derivatives. The domain warp
@@ -95,21 +102,24 @@ export const swellShader=`
 uniform vec4 waves[8];
 uniform float time, amplitude;
 ${contactShader}
-vec3 swell(vec2 p,float distanceToEye){
+vec3 swellAt(vec2 p,float distanceToEye,float seconds){
   vec3 result=vec3(0.);
   float fade=1.-smoothstep(225.,1900.,distanceToEye);
   if(fade>0.&&amplitude>0.){
     mat2 k=mat2(.012,.009,-.007,.016),h=mat2(-.038,.018,.026,.049);
-    vec2 a=p*k+vec2(.051,-.043)*time,b=p*h+vec2(.083,.067)*time;
+    vec2 a=p*k+vec2(.051,-.043)*seconds,b=p*h+vec2(.083,.067)*seconds;
     vec2 domain=p+sin(a)*22.+sin(b)*3.4;
     for(int i=0;i<8;i++){
       vec4 w=waves[i];
-      float phase=dot(domain,w.xy)-time*w.z+float(i)*3.34;
+      float phase=dot(domain,w.xy)-seconds*w.z+float(i)*3.34;
       float v=sin(phase);
       result+=vec3(w.xy*cos(phase)*(1.+.28*v),v+.14*(v*v-.5))*w.w;
     }
     result.xy+=k*(cos(a)*22.*result.xy)+h*(cos(b)*3.4*result.xy);
     result*=fade*amplitude;
   }
-  return result+bowWave(p);
+  return result+bowWave(p,seconds);
+}
+vec3 swell(vec2 p,float distanceToEye){
+  return swellAt(p,distanceToEye,time);
 }`;

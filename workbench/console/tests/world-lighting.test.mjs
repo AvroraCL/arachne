@@ -97,14 +97,21 @@ test('the production path shader tracks posed water and releases the sampler on 
     assert.equal(u.seaLevel.value,-6);
     assert.equal(u.time.value,2);
     assert.equal(material.defines.ARACHNE_WATER,1);
+    assert.equal(material.defines.ARACHNE_WET,undefined);
     let released=0;
     u.ripples.value.addEventListener('dispose',()=>released++);
     world.pose(null,5);
     assert.equal(u.time.value,5);
     assert.ok(Math.abs(u.wake.value.x-5)<1e-6);
+    const ripple=u.ripples.value;
+    world.sync(lighting({ocean:{...rig.world.ocean,wetness:.9}}),root,5);
+    assert.equal(u.seaWetness.value,.9);
+    assert.equal(material.defines.ARACHNE_WET,1);
+    assert.equal(u.ripples.value,ripple);
     world.sync(lighting({fog:.4}),root,5);
     assert.equal(released,1);
     assert.equal(material.defines.ARACHNE_WATER,undefined);
+    assert.equal(material.defines.ARACHNE_WET,undefined);
     assert.equal(u.density.value,.4);
     world.sync(null,root,5);
     assert.equal(u.density.value,0);
@@ -215,15 +222,17 @@ test('an unlinked shader stops export before a broken frame can be cached',async
 test('old oceans inherit foam, current oceans detach wake and conserve the spectrum',async()=>{
   const {oceanDefault}=await import('../public/world-texture.mjs');
   const {waterUniforms}=await import('../public/ocean.mjs');
-  for(const patch of [{swell:.1},{swell:5},{waterColor:'blue'},{waterColor:'#aaabbbcc'},{detail:-.5},{detail:2.1},{wakeFoam:1.1}]){
+  for(const patch of [{swell:.1},{swell:5},{waterColor:'blue'},{waterColor:'#aaabbbcc'},{detail:-.5},{detail:2.1},{wakeFoam:1.1},{wetness:-.1},{wetness:1.01},{wetness:null}]){
     assert.throws(()=>lighting({ocean:{...oceanDefault,...patch}}));
   }
-  const l=lighting({ocean:{...oceanDefault,swell:2,detail:0,waterColor:'#003355',wakeFoam:0}});
+  const l=lighting({ocean:{...oceanDefault,swell:2,detail:0,waterColor:'#003355',wakeFoam:0,wetness:.78}});
   const [sun]=projectLightRig(l,new Vector3(),1);
   const u=waterUniforms(oceanDefault,sun),v=waterUniforms(l.world.ocean,sun,.33);
   assert.equal(u.wakeFoam.value,oceanDefault.foam);
   assert.equal(v.waterColor.value.getHexString(),'003355');
   assert.equal(v.wakeFoam.value,0);
+  assert.equal(u.seaWetness.value,0);
+  assert.equal(v.seaWetness.value,.78);
   assert.equal(v.detail.value,0);
   assert.equal(v.skyStrength.value,.33);
   assert.equal(u.waves.value[0].x*.5,v.waves.value[0].x);
@@ -279,4 +288,38 @@ test('HDR airlight is directional, independent of the sun disk and follows expos
     assert.deepEqual(Array.from(hidden.fogBasis),[.25,.5]);
     assert.equal(fog(worldDefaults).fogBasis[1],-1);
   }
+});
+
+test('water film composes with paged PBR channels and releases a removed mesh',async()=>{
+  const {Mesh,MeshStandardMaterial,MeshPhysicalMaterial,Group}=await import('three');
+  const {baseShader}=await import('../public/ocean-wetness.mjs');
+  const {createOcean}=await import('../public/ocean.mjs');
+  const {oceanDefault}=await import('../public/world-texture.mjs');
+  const [sun]=projectLightRig(lighting({}),new Vector3(),1);
+  const ocean=createOcean({...oceanDefault,wetness:1},sun);
+  const mesh=new Mesh(),paint=new MeshStandardMaterial(),glass=new MeshPhysicalMaterial({transmission:.8});
+  const root=new Group();
+  mesh.material.dispose();mesh.material=[paint,glass];root.add(mesh);
+  try{
+    ocean.follow(root);
+    assert.equal(baseShader(glass),glass);
+    const layer=baseShader(paint),version=paint.version;
+    let pages=2;
+    const update=layer.onBeforeCompile=shader=>{shader.uniforms.pages=pages;};
+    layer.customProgramCacheKey=()=>String(pages);
+    assert.equal(paint.customProgramCacheKey(),'2|water-film');
+    pages++;
+    ocean.follow(root);
+    assert.equal(paint.version,version);
+    assert.equal(paint.customProgramCacheKey(),'3|water-film');
+    const shader={fragmentShader:'#include <normal_fragment_begin>',uniforms:{}};
+    paint.onBeforeCompile(shader);
+    ocean.update({...oceanDefault,wetness:.35,level:3},sun,.8);
+    assert.equal(shader.uniforms.pages,3);
+    assert.equal(shader.uniforms.seaWetness.value,.35);
+    assert.equal(shader.uniforms.seaLevel.value,3);
+    root.remove(mesh);ocean.follow(root);
+    assert.equal(paint.onBeforeCompile,update);
+    assert.equal(paint.customProgramCacheKey(),'3');
+  }finally{ocean.dispose();mesh.geometry.dispose();paint.dispose();glass.dispose();}
 });

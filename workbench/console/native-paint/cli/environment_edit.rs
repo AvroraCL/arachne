@@ -70,6 +70,9 @@ pub struct Edit {
     /// 细波强度 0..2
     #[arg(long, value_parser=finite)]
     detail: Option<f64>,
+    /// 水线湿润 0..1，默认为 0，不改变原始贴图
+    #[arg(long, value_parser=finite)]
+    wetness: Option<f64>,
     /// 海水颜色 '#RRGGBB'
     #[arg(long)]
     water_color: Option<String>,

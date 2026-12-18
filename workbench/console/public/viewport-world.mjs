@@ -46,12 +46,14 @@ export function createViewportWorld(scene,renderer){
     sun.shadow.bias=-.000035;
     renderer.shadowMap.enabled=sun.castShadow;
     scene.add(sun,sun.target);
-    ocean?.dispose();ocean=null;
     if(world.ocean){
-      ocean=createOcean(world.ocean,sun,lighting.environmentStrength);
+      if(ocean)ocean.update(world.ocean,sun,lighting.environmentStrength);
+      else{
+        ocean=createOcean(world.ocean,sun,lighting.environmentStrength);
+        scene.add(ocean.mesh);
+      }
       ocean.setTime(seconds);
-      scene.add(ocean.mesh);
-    }
+    }else{ ocean?.dispose();ocean=null; }
     rigKey=rig;
   }
   function draw(camera,world){

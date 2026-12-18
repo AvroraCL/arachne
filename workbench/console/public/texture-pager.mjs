@@ -1,3 +1,4 @@
+import {baseShader} from './ocean-wetness.mjs';
 import {tracePages} from './trace-tiles.mjs';
 import * as THREE from 'three';
 import {textureLayout,tileMap,udimAt,readTile} from './texture-layout.mjs';
@@ -110,15 +111,16 @@ export function materialPager(host,request,hitAt){
     tracePages(material,inspection?null:page);
     let hook=hooks.get(material);
     if(!hook&&!page)return;
-    if(!hook||hook.compile!==material.onBeforeCompile){
-      const compile=material.onBeforeCompile,key=hook?.key??material.customProgramCacheKey.call(material);
+    const base=baseShader(material);
+    if(!hook||hook.compile!==base.onBeforeCompile){
+      const compile=base.onBeforeCompile,key=hook?.key??base.customProgramCacheKey.call(base);
       // Three may reuse a program when only the image on a tile changes.
       // Keep the uniform wrappers stable across replacements and undo.
       hook={key,region:{value:null},atlas:{value:null}};hooks.set(material,hook);
-      material.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+
+      base.customProgramCacheKey=()=>key+'|pages:'+hook.page?.cell+'|'+hook.inspection+'|'+
         (hook.page?.tiles.length?hook.page.pages.map(t=>t.channel+t.number).join(','):
           hook.page?'raw'+Number(hook.page.repeatS)+Number(hook.page.repeatT):'off');
-      hook.compile=material.onBeforeCompile=function(shader,renderer){
+      hook.compile=base.onBeforeCompile=function(shader,renderer){
         compile.call(this,shader,renderer);
         // Three reuses the last compiled uniform table when a cached program
         // returns. Keep these bindings even in variants that do not sample them.

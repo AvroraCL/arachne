@@ -46,6 +46,8 @@ struct Ocean {
     #[serde(default)]
     detail: Option<f64>,
     #[serde(default)]
+    wetness: f64,
+    #[serde(default)]
     wake_foam: Option<f64>,
     #[serde(default)]
     wake: Option<Wake>,
@@ -121,6 +123,7 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
             || !(0.0..=50.0).contains(&o.wind)
             || !(0.0..=360.0).contains(&o.direction)
             || !(0.0..=1.0).contains(&o.foam)
+            || !(0.0..=1.0).contains(&o.wetness)
             || !(0.0..=1.0).contains(&o.wake_foam.unwrap_or(o.foam))
             || !ocean::SWELL.contains(&o.swell.unwrap_or(1.0))
             || !(0.0..=2.0).contains(&o.detail.unwrap_or(1.0))

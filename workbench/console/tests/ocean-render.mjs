@@ -36,18 +36,38 @@ export async function verifyOcean(browser,origin){
         scene.add(sun,sun.target);
         sun.castShadow=true;
         renderer.shadowMap.enabled=true;
-        const blocker=new T.Mesh(new T.BoxGeometry(5,10,5),new T.MeshBasicMaterial());
+        const blocker=new T.Mesh(new T.BoxGeometry(5,10,5),new T.MeshStandardMaterial({color:0x9aa7b2,roughness:.82}));
         blocker.castShadow=true;
         scene.add(blocker);
         const bright=draw(1);
         sea.mesh.receiveShadow=false;
         const unshadowed=draw(1);
+        const material=blocker.material,old=material.onBeforeCompile;
+        const texture=sea.mesh.material.uniforms.ripples.value;
+        // Hide the sea itself. Any pixel difference now has to come from
+        // the actual PBR finish, not a different foam or reflection pass.
+        scene.add(new T.AmbientLight(0xffffff,.8));
+        sea.mesh.visible=false;
+        const dry=draw(1);
+        sea.update({...oceanDefault,wetness:1},sun,1);
+        sea.follow(blocker);
+        const wet=draw(1),moved=draw(2),again=draw(1);
+        sea.update(oceanDefault,sun,1);
+        const off=draw(1);
+        const restored=material.onBeforeCompile===old&&texture===sea.mesh.material.uniforms.ripples.value;
+        sea.update({...oceanDefault,wetness:1},sun,1);
+        sea.follow(blocker);
+        const reenabled=draw(1);
+        sea.follow(null);
+        const detached=material.onBeforeCompile===old;
         blocker.geometry.dispose();blocker.material.dispose();sun.shadow.dispose();
-        return {errors,animated:a!==b,repeatable:a===c,shadow:bright!==unshadowed};
+        return {errors,restored,detached,film:wet!==dry&&moved!==wet&&again===wet&&reenabled===wet&&off===dry,animated:a!==b,repeatable:a===c,shadow:bright!==unshadowed};
       }finally{sea.dispose();renderer.dispose();}
     });
     assert.deepEqual(result.errors,[]);
     assert.equal(result.shadow,true,'ocean receives shadows from real meshes');
+    assert.ok(result.film,'the wet PBR surface follows the wave phase and remains seekable');
+    assert.ok(result.restored&&result.detached,'dry materials and the ripple texture survive edits');
     assert.ok(result.animated,'ocean must draw and animate');
     assert.ok(result.repeatable,'seeking must reproduce the same water');
   }finally{await page.close();}
