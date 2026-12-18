@@ -1,6 +1,7 @@
 //! Shell entry point. Ownership and project transactions are shared with the GUI.
 mod plugin;
 mod animation_cli;
+mod animation_edit;
 mod scene_edit;
 mod scene_state;
 mod film;
@@ -1103,7 +1104,9 @@ fn main() -> ExitCode {
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     // Executable recipes and plugin protocol replies have fixed JSON shapes.
     // Ordinary commands never open the plugin catalog or start its runtime.
-    let fixed_json = schema || plugin_command;
+    let fixed_json = schema || plugin_command || matches!(&cli.command,
+        Command::Project(Project::Snapshot { .. } | Project::Diff { .. })) ||
+        matches!(&cli.command, Command::Animation(c) if c.structured_reply());
     let preference = if fixed_json { None } else { output_preference(&cli) };
     let short = !fixed_json && (cli.brief || preference.as_deref() == Some("brief"));
     let json_output = fixed_json || json_output || short || preference.as_deref() == Some("json");

@@ -5,6 +5,8 @@ use std::{fs, path::PathBuf, str::FromStr};
 
 #[derive(clap::Subcommand)]
 enum Action {
+    /// 读取原帧与修订、一次提交、从工作台读回并核对其余工程内容
+    Edit(super::animation_edit::Edit),
     /// 查询或修改单个关键帧数值并读回验证
     Key(super::scene_edit::Channel),
     /// 调用工作台导出 MP4、WebM、PNG 或多机位对照图
@@ -42,6 +44,21 @@ pub struct Animation {
     /// 按名称采样动画片段，--frame 和 --frames 均从片段首帧 0 开始
     #[arg(long, requires = "sampling")]
     clip: Option<String>,
+}
+
+impl Animation {
+    pub fn structured_reply(&self) -> bool {
+        matches!(
+            self.action,
+            Some(
+                Action::Edit(_)
+                    | Action::Key(_)
+                    | Action::Inspect(_)
+                    | Action::Patch(_)
+                    | Action::Schema
+            )
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +135,7 @@ pub fn run(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     if let Some(action) = args.action {
         return match action {
+            Action::Edit(args) => super::animation_edit::run(project, configured, args),
             Action::Key(args) => super::scene_edit::channel(project, configured, args),
             Action::Render(opts) => super::film::run(project, configured, opts),
             Action::Inspect(q) => super::scene_edit::inspect(project, configured, Some(q)),
