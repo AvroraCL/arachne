@@ -48,8 +48,8 @@ export async function importModelProject(input,scratch,format,{name,preserveText
   });
 }
 
-export async function updateProjectGlb(doc,revision,input,scratch,editPaint,materialForks){
-  return updateRegistration(doc,revision,input,scratch,{editPaint,materialForks});
+export async function updateProjectGlb(doc,revision,input,scratch,editPaint,materialForks,migration){
+  return updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,migration});
 }
 
 export function bindUVLayout(doc,{material,from,to}){
@@ -118,19 +118,35 @@ export async function registerMeshEdit(doc,revision,input,scratch,weldStart,tran
       retainObjectSettings(next.paint,doc.source.files[doc.source.reviewSource],registered.files[registered.reviewSource],copies);
     }});
 }
-async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,authoredTopology=false,weldStart,beforeCommit}){
+async function updateRegistration(doc,revision,input,scratch,{editPaint,materialForks,migration,authoredTopology=false,weldStart,beforeCommit}){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   const config=path.join(scratch,'update.json');
   const snapshot=authoredTopology?structuredClone(doc):doc;
   if(authoredTopology)pinSurfaceInputs(snapshot);
   const {id,workflowType,source,modeling,paint}=snapshot;
   const {sourceMaterials,surfaceBindings}=paint??{};
-  atomic(config,{workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
-  const {folder,value:{oldSha,source:registered,modeling:rebound}}=await runGlbRegistration('update-model-registration',config);
+  const reproject=migration?[source.material,...Object.keys(paint.textureSets??{})].filter(name=>
+    (name===source.material?paint:paint.textureSets[name]).layers?.length):undefined;
+  if(migration&&(!reproject.length||reproject.some(name=>paint.textureLayout?.[name]?.tiles?.length)))
+    throw Error('需要有图层的单瓦片纹理集才能迁移');
+  atomic(config,{reproject,workflowType,source,modeling:authoredTopology?undefined:modeling,sourceMaterials,surfaceBindings,input,scratch,materialForks,authoredTopology,data:DATA});
+  const {folder,value:{oldSha,source:registered,modeling:rebound,transfers=[]}}=await runGlbRegistration('update-model-registration',config);
+  if(migration){
+    const summary=transfers.map(({material,matched,missed,removed,examples})=>({material,matched,missed,removed,examples}));
+    const token=registered.files[registered.reviewSource];
+    if(migration==='preview'||migration!==token||summary.length!==reproject.length){
+      await fs.rm(folder,{recursive:true,force:true});
+      if(summary.length!==reproject.length)throw Error('新模型缺少待迁移材质，请检查材质槽');
+      if(migration!=='preview')throw Error('迁移预览已变化，请重新选择文件');
+      return {summary,token};
+    }
+  }
   return publishWithRegistration(folder,()=>commit(id,revision,next=>{
     beforeCommit?.();
     if(authoredTopology){pinSurfaceInputs(next);delete next.modeling;}
     freezeOriginalBinding(next.paint,oldSha);
+    for(const transfer of transfers)if(transfer.from!==transfer.to)bindUVLayout(next,transfer);
+    if(migration)retainObjectSettings(next.paint,oldSha,registered.files[registered.reviewSource]);
     editPaint?.(next,registered);
     next.source=registered;
     if(rebound)next.modeling=rebound;

@@ -42,6 +42,8 @@ pub(crate) struct Config {
     pub(crate) previous_model: Option<PathBuf>,
     #[serde(skip)]
     pub(crate) authored_topology: bool,
+    #[serde(skip)]
+    pub(crate) reproject: bool,
     pub(crate) retention: Option<Retention>,
     pub(crate) target_material: Option<String>,
     texture_import: Option<TextureImport>,
@@ -321,12 +323,12 @@ fn verify_layout(
             fork.source == original && fork.name == assigned && fork.nodes.contains(metadata.node_name(new.node)));
         if (old.node, old.primitive) != (new.node, new.primitive)
             || (!derived && (old.mesh != new.mesh || original != assigned))
-            || previous.primitive(old)?.positions.shape.count != model.primitive(new)?.positions.shape.count
+            || !config.reproject && previous.primitive(old)?.positions.shape.count != model.primitive(new)?.positions.shape.count
         {
             return Err(LAYOUT_CHANGED.into());
         }
     }
-    if previous.uv_digest()? != uv {
+    if !config.reproject && previous.uv_digest()? != uv {
         return Err("三角形索引或原 UV 已改变。请保留拓扑与 UV 后再更新，或另建工程".into());
     }
     if !config.position_replay.is_empty() {

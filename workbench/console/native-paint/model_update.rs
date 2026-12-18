@@ -1,5 +1,8 @@
 //! Stage an updated GLB, keeping authored surface and modeling bindings intact.
 
+#[path = "model_reprojection.rs"]
+mod reprojection;
+use crate::registered_glb::with_registered_geometry;
 use crate::glb_history::{Retention, INVALID_HISTORY};
 use crate::glb_registration::{field, register, set, Config, Object};
 use crate::model_binding::bind_steps;
@@ -50,6 +53,7 @@ struct Modeling {
 struct Request {
     #[serde(default)]
     authored_topology: bool,
+    reproject: Option<Vec<String>>,
     #[serde(default)]
     material_forks: Vec<crate::glb_registration::MaterialFork>,
     input: PathBuf,
@@ -68,6 +72,8 @@ struct Request {
 #[serde(rename_all = "camelCase")]
 struct Update {
     old_sha: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    transfers: Vec<reprojection::Transfer>,
     source: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     modeling: Option<Object>,
@@ -84,6 +90,10 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
         .ok_or(INVALID_HISTORY)?
         .clone();
     let mut config = Config::default();
+    config.reproject = request.reproject.is_some();
+    if config.reproject && (request.authored_topology || request.modeling.is_some() || !request.material_forks.is_empty()){
+        return Err("迁移前请先应用建模变换，并保留材质槽".into());
+    }
     config.authored_topology = request.authored_topology;
     let mut needs_topology = false;
     if let Some(raw) = &request.modeling {
@@ -118,7 +128,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     config.material_forks = request.material_forks;
     config.input = request.input;
     config.out = staging.to_owned();
-    config.previous_model = Some(source.review_source);
+    config.previous_model = Some(source.review_source.clone());
     config.target_material = Some(source.material);
     config.retention = Some(Retention {
         old_sha: old_sha.clone(),
@@ -133,6 +143,11 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     });
     fs::create_dir(staging)?;
     let registered = register(config)?;
+    let transfers = if let Some(slots) = request.reproject {
+        with_registered_geometry(&source.review_source, Some((&old_sha,INVALID_HISTORY)), |old|
+            with_registered_geometry(&staging.join("model.glb"), None, |new|
+                reprojection::plan(old,new,&slots)))?
+    } else {Vec::new()};
     let mut modeling = None;
     if let Some(raw) = request.modeling {
         let mut state: Object = serde_json::from_str(raw.get())?;
@@ -152,6 +167,7 @@ fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> 
     }
     let mut document = target.document(staging)?;
     Ok(Update {
+        transfers,
         old_sha,
         source: document["source"].take(),
         modeling,

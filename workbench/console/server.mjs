@@ -361,7 +361,7 @@ const server=http.createServer(async(req,res)=>{
       if(!/^(0|[1-9]\d*)$/.test(revision)||!Number.isSafeInteger(Number(revision)))throw Error('工程修订无效');
       flushProject(modelUpdate[1]);
       const doc=read(modelUpdate[1]);
-      send(res,200,await receiveGlb(req,(input,scratch)=>updateProjectGlb(doc,Number(revision),input,scratch)));return;
+      send(res,200,await receiveGlb(req,(input,scratch)=>updateProjectGlb(doc,Number(revision),input,scratch,undefined,undefined,url.searchParams.get('migration'))));return;
     }
     const modelFormat=modelImportRoutes[url.pathname];
     if(req.method==='POST'&&modelFormat){
