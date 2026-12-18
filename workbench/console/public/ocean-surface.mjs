@@ -13,8 +13,9 @@ float bell(float v){return exp(-v*v);}
 // Trace the ship's *past* stern positions. A conservative world-space box keeps
 // open water out of the knot loop. Evaluate speed at the closest pass so churn
 // survives braking and dies down behind an idling hull.
-vec2 sternWash(vec2 p,float eddy,float lace){
+vec2 sternWash(vec2 p,float eddy,float lace,float pixel,inout vec2 slope){
   if(any(lessThan(p,trailBounds.xy))||any(greaterThan(p,trailBounds.zw)))return vec2(0.);
+  vec2 radial=vec2(0.);
   float nearest=1e20,age=0.,beam=1.,speed=0.,alongTrack=0.;
   for(int i=1;i<25;i++){
     if(i>=trailCount)break;
@@ -26,7 +27,7 @@ vec2 sternWash(vec2 p,float eddy,float lace){
     vec2 offset=p-k.xy;
     float d=dot(offset,offset);
     if(d<nearest){
-      nearest=d;age=k.w;beam=k.z;
+      nearest=d;radial=offset;age=k.w;beam=k.z;
       speed=sqrt(span)/max(b.w-a.w,.0001);
       alongTrack=i==1?u*sqrt(span):beam;
     }
@@ -34,7 +35,8 @@ vec2 sternWash(vec2 p,float eddy,float lace){
   float tail=sternPath[trailCount-1].w;
   float power=smoothstep(.01,.38,speed/beam)*smoothstep(-.38,.18,alongTrack/beam);
   power*=(1.-smoothstep(max(0.,tail-3.),tail+.02,age))*exp(-age*.067);
-  float x=sqrt(nearest)/beam;
+  float radius=sqrt(nearest);
+  float x=radius/beam;
   float spread=age*min(.84,speed/beam);
   float r=x/(.33+.061*spread);
   float churn=bell((r-.34-.23*eddy)*1.95)+.37*bell(r*2.);
@@ -43,12 +45,17 @@ vec2 sternWash(vec2 p,float eddy,float lace){
   float tangle=eddy+.085*lace;
   float arm=x-.40-.19*spread-.29*tangle;
   float outer=bell(arm/(.067+.024*spread))+.32*bell((arm+.24+.095*tangle)/(.066+.022*spread));
+  // The outer waves retain a slope behind a slowing ship. Limit short
+  // oscillations to a resolvable pixel footprint to prevent aerial shimmer.
+  float ridges=sin((x-.19*spread)*34.+eddy*1.5);
+  float relief=.108*bell(arm/(.14+.045*spread))+.043*bell((arm+.3)/.145);
+  slope+=radial/max(.001,radius)*ridges*power*relief*(1.-smoothstep(.015,.069,pixel/beam));
   float scum=churn*(1.-.59*smoothstep(1.,8.,age))+outer*clamp(.48+.9*eddy,.14,.83);
   float aeration=power*(.94*bell(r*.81)+outer*.31);
   return vec2(aeration,power*scum*max(.02,.76+lace+eddy*.75));
 }
 
-vec3 breakingWake(vec2 p,float eddy,float lace,float pixel){
+vec3 breakingWake(vec2 p,float eddy,float lace,float pixel,inout vec2 slope){
   vec2 offset=p-wake.xy;
   float beam=wake.w;
   float across=abs(dot(offset,vec2(heading.y,-heading.x)))/beam;
@@ -64,23 +71,31 @@ vec3 breakingWake(vec2 p,float eddy,float lace,float pixel){
     // A pressure wave, narrow broken ribbon at the plating and two
     // diverging crests. Advect the churn aft, not with the camera.
     vec2 stream=vec2(x*1.67,aft/beam-time*.39);
-    float churn=textureLod(ripples,stream*.43+eddy*.21,log2(1.+pixel*125./beam)).a-.5;
-    float d=x-.047*bow-.026*stern-(.041+.092*bow)*eddy;
-    float rim=exp(-abs(d)/(.036+.078*bow+.055*stern));
-    float fan=(across-.31*aft/beam-.16*eddy);
-    float slope=bell(fan/(.078+.20*max(0.,flow)));
-    float outflow=(slope+.35*bell((fan+.34)/.11))*smoothstep(.025,.14,flow)
-      *(1.-smoothstep(.18,.93,flow))*step(-.015,x);
-    float pressure=rim*(.60+.91*bow+.49*stern);
-    float wash=(pressure+.53*outflow)*max(0.,.76+lace+1.24*churn+.72*eddy);
-    result=vec3((rim*.58+outflow*.17)*live,wash*live,exp(-abs(x)*19.));
+    vec2 vortex=textureLod(ripples,stream*.43+eddy*.17,log2(1.+pixel*125./beam)).ba-.5;
+    float churn=vortex.y;
+    float d=x-.056*bow-.034*stern-(.038+.067*bow)*eddy-.044*churn;
+    float rim=exp(-abs(d)/(.03+.058*bow+.046*stern));
+    float fan=across-.326*aft/beam-.14*eddy;
+    float wing=bell(fan/(.072+.14*max(0.,flow)));
+    float outflow=(wing+.38*bell((fan+.29)/.1))*smoothstep(.025,.14,flow)
+      *(1.-smoothstep(.17,.92,flow))*step(-.015,x);
+    // Wide, translucent aerated water underneath a narrower, broken surface.
+    // Foam is biased towards the crest's outboard lip and stretched aft.
+    float crest=bell((d-.009)/(.025+.036*bow+.027*stern));
+    float bubble=clamp(.70+lace*.91+1.68*churn+.74*eddy+.62*vortex.x,0.,1.57);
+    float pressure=rim*(.40+.37*bow+.27*stern)+crest*(.16+.52*bow+.32*stern);
+    float wash=(pressure+.47*outflow)*bubble;
+    float rill=bell((d-.122-.035*eddy)/(.03+.046*bow));
+    wash+=rill*bow*max(.0,.20+eddy*.62+vortex.x);
+    result=vec3((rim*.77+outflow*.21+rill*bow*.2)*live,wash*live,exp(-abs(x)*19.));
+    slope+=hull.zw*(.10*rim*churn+.065*bow*rill)*live*(1.-smoothstep(.02,.08,pixel/beam));
   }
   if(trailCount<0&&flow>.87){
     float power=smoothstep(.94,1.06,flow)*(1.-smoothstep(1.,2.5,flow));
     float streak=power*bell((across-.13-.24*eddy)/(.29+.25*(flow-1.)));
     result.xy=max(result.xy,vec2(.7*streak,streak*max(0.,.74+lace+eddy)));
   }else if(trailCount>1){
-    result.xy=max(result.xy,sternWash(p+vec2(eddy,lace*.12)*beam*.18,eddy,lace));
+    result.xy=max(result.xy,sternWash(p+vec2(eddy,lace*.12)*beam*.18,eddy,lace,pixel,slope));
   }
   return result;
 }
@@ -112,6 +127,10 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,float pixel,out 
   vec2 facets=a.xy*.56+tilt*b.xy*.38+transpose(tilt)*c.xy*.26;
   vec2 groups=patchNoise.xy*.64+transpose(tilt)*broad.xy*.58;
   vec2 grad=slope.xy*(1.-wide*.29)+axis*(facets+groups*(.41+.75*wide))*rough;
+  float eddy=.84*patchNoise.a+.68*a.a+.46*b.a+.41*broad.a;
+  float lace=2.12*a.z+1.67*b.z+1.29*c.z;
+  vec3 wash=vec3(0.);
+  if(wake.z>0.)wash=breakingWake(surface.xz,eddy,lace,pixel,grad);
   n=normalize(vec3(-grad.x,1.,-grad.y));
   float facing=clamp(dot(v,n),0.,1.);
   fresnel=.0204+.9796*pow(1.-facing,5.);
@@ -123,21 +142,18 @@ void waterLight(vec3 surface,vec3 slope,vec3 v,float visibility,float pixel,out 
   float breaking=crest*.25+a.z*.72+b.z*.52+c.z*.38+patchNoise.w*.54
     +length(grad)*.43+.19*patchNoise.z+.34*a.w;
   float white=smoothstep(.52,.93,breaking)*foam*min(1.,amplitude)*smoothstep(1.,11.,wind);
-  float eddy=.84*patchNoise.a+.68*a.a+.46*b.a+.41*broad.a;
-  float lace=2.12*a.z+1.67*b.z+1.29*c.z;
-  vec3 wash=vec3(0.);
-  if(wake.z>0.)wash=breakingWake(surface.xz,eddy,lace,pixel);
   white=max(white,clamp(wash.y*wakeFoam,0.,1.));
   vec3 light=skyStrength*vec3(.86,.97,1.08)+sunColor*(sunlit*.28);
   vec3 deep=waterColor*(.84+.095*crest+.28*patchNoise.a+.18*a.a+.16*sunlit);
   deep+=vec3(.001,.015,.019)*(crest*max(0.,.27+eddy));
-  deep=mix(deep,vec3(.068,.255,.283),min(.75,wash.x*wakeFoam));
+  deep=mix(deep,vec3(.073,.261,.298),min(.82,wash.x*wakeFoam));
   #ifdef ARACHNE_GUIDES
   waterAlbedo=mix(deep,vec3(.76,.85,.89),white);
   #endif
   sea=deep*light*(1.-fresnel)+sunColor*facet*visibility*(.5+1.8*fresnel);
   sea*=1.-.39*wash.z;
   fresnel*=1.-.78*wash.z;
-  sea=mix(sea,vec3(.76,.85,.89)*light,white);
+  float bubbles=clamp(.87+.24*b.z+.17*eddy+.12*crest,.72,1.);
+  sea=mix(sea,vec3(.76,.85,.89)*light*bubbles,white);
   fresnel*=1.-white;
 }`;
