@@ -71,3 +71,54 @@ test('hull-local wake follows the posed hierarchy and disappears with its anchor
   assert.equal(resolveWake({...k,anchor:9},root),null);
   assert.equal(resolveWake({...k,anchor:null},root).heading,0);
 });
+
+test('the production path shader tracks posed water and releases the sampler on switching to dry land',async()=>{
+  const {PhysicalPathTracingMaterial}=await import('three-gpu-pathtracer');
+  const {Group,Box3}=await import('three');
+  const {createTraceWorld}=await import('../public/trace-world.mjs');
+  const {installGlassOptics}=await import('../public/path-trace-glass.mjs');
+  const {drawPose}=await import('../public/animation-view.mjs');
+  const {studioGroundVisible}=await import('../public/path-trace-lighting.mjs');
+  const root=new Group(),ship=new Group();
+  ship.userData={modelingObject:3,modelingLabel:'Hull'};
+  root.add(ship);
+  const wake={anchor:3,x:1,z:2,heading:0,length:60,beam:8};
+  const rig=lighting({ocean:{level:-6,height:1,wind:10,direction:60,foam:.4,wake}});
+  assert.equal(studioGroundVisible({...rig,ground:{enabled:true}},false),false);
+  const material=new PhysicalPathTracingMaterial();
+  installGlassOptics(material);
+  const world=createTraceWorld({_pathTracer:{material}});
+  try{
+    const pose=[{kind:'object',target:'Hull',values:[3,-4,0,0,0,90,1,1,1]}];
+    drawPose(root,new Map(),new Box3(),pose,()=>world.sync(rig,root,2));
+    const u=material.uniforms;
+    assert.ok(Math.abs(u.wake.value.x-5)<1e-6&&Math.abs(u.wake.value.y-3)<1e-6);
+    assert.ok(Math.abs(u.heading.value.x-1)<1e-6);
+    assert.equal(u.seaLevel.value,-6);
+    assert.equal(u.time.value,2);
+    assert.equal(material.defines.ARACHNE_WATER,1);
+    let released=0;
+    u.ripples.value.addEventListener('dispose',()=>released++);
+    world.pose(null,5);
+    assert.equal(u.time.value,5);
+    assert.ok(Math.abs(u.wake.value.x-5)<1e-6);
+    world.sync(lighting({fog:.4}),root,5);
+    assert.equal(released,1);
+    assert.equal(material.defines.ARACHNE_WATER,undefined);
+    assert.equal(u.density.value,.4);
+    world.sync(null,root,5);
+    assert.equal(u.density.value,0);
+  }finally{world.dispose();material.dispose();}
+});
+
+test('sky imports retain 2K detail while old lighting maps remain readable',async()=>{
+  const header='#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1024 +X 2048\n';
+  const bytes=new Uint8Array(2048*1024*4);
+  bytes.set([128,64,32,129]);
+  const patch=await importPanorama(new File([header,bytes],'detail.hdr'));
+  const {panoramaWidth}=await import('../public/world-texture.mjs');
+  assert.equal(panoramaWidth(patch.hdr),2048);
+  assert.equal(panoramaWidth('A'.repeat(699052)),512);
+  assert.throws(()=>panoramaWidth('A'.repeat(699048)));
+  assert.equal(lighting(patch).world.sky,'hdr');
+});

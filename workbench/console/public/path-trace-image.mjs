@@ -1,3 +1,4 @@
+import {createTraceWorld} from './trace-world.mjs';
 import * as THREE from 'three';
 import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
@@ -227,7 +228,7 @@ async function denoiseFrame(renderer,target,transparent){
 export async function renderImage(input){
   const {settings,region}=input,appearance=input.appearance||renderAppearanceDefaults;
   const renderer=new THREE.WebGLRenderer({alpha:true,preserveDrawingBuffer:true,antialias:false});
-  let engine,environment,textureAtlas,ground;
+  let engine,environment,textureAtlas,ground,world;
   try{
     const gl=renderer.getContext(),limit=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
     if(settings.width>limit||settings.height>limit)throw Error('当前图形设备不支持所选输出分辨率');
@@ -247,12 +248,17 @@ export async function renderImage(input){
     const center=bounds.getCenter(new THREE.Vector3());
     const radius=Math.max(.001,bounds.getSize(new THREE.Vector3()).length()/2);
     const {camera,view}=makeCamera(settings,center,radius,input.optics,backend.library.PhysicalCamera);
+    if(input.lighting?.world?.ocean){
+      camera.near=Math.min(camera.near,.1);camera.updateProjectionMatrix();
+    }
     environment=setupLighting(scene,backend.library,input.lighting,center,radius,settings.transparent);
     if(studioGroundVisible(input.lighting,settings.transparent)){
       ground=createStudioGround();
       placeStudioGround(ground,bounds,input.lighting.ground.color);
       scene.add(ground);
     }
+    world=createTraceWorld(engine);
+    world.sync(input.lighting,root,0);
     textureAtlas=useRenderTextureAtlas(engine,renderer,settings);
     createMeshShading().draw(root,input.objectShading,()=>engine.setScene(scene,camera));
     syncStudioFloor(engine,ground);
@@ -266,6 +272,6 @@ export async function renderImage(input){
   }finally{
     ground?.geometry.dispose();ground?.material.dispose();
     engine?._colorBackground?.dispose();
-    textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();
+    world?.dispose();textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();
   }
 }

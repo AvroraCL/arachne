@@ -54,7 +54,7 @@ export function createStudioGround(){
 }
 
 export function studioGroundVisible(lighting,transparent){
-  return lighting?.ground?.enabled===true&&!transparent;
+  return lighting?.ground?.enabled===true&&!transparent&&!lighting.world?.ocean;
 }
 
 export function placeStudioGround(ground,bounds,color,roughness=.78,height=-.0002){

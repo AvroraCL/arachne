@@ -1,3 +1,4 @@
+import {heightFog} from './world-fog.mjs';
 import * as T from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 
@@ -10,6 +11,7 @@ uniform vec2 pixel;
 uniform float nearZ,farZ,focus,aperture,fringe,bloom;
 uniform bool ortho,physical,skyBackground;
 uniform float density,seaLevel;
+${heightFog}
 uniform mat4 invProjection,viewWorld;
 uniform vec3 sunDir;
 varying vec2 coord;
@@ -53,14 +55,8 @@ void main(){
     vec3 ray=mat3(viewWorld)*(p.xyz/p.w);
     vec3 origin=viewWorld[3].xyz;
     if(ortho){origin+=ray+viewWorld[2].xyz*z;ray=-viewWorld[2].xyz*z;}
-    float dy=clamp(ray.y/65.,-14.,14.);
-    float mean=abs(dy)<.001?1.:(1.-exp(-dy))/dy;
-    float optical=density*.0025*length(ray)*exp(clamp((seaLevel-origin.y)/65.,-14.,8.))*mean;
-    // Continue the same haze across the horizon and fade it towards the zenith.
-    if(depth>=1.)optical=density*.1625/max(.004,normalize(ray).y);
-    float phase=pow(max(dot(normalize(ray),sunDir),0.),6.);
-    vec3 fog=mix(vec3(.49,.59,.72),vec3(1.38,.86,.46),phase);
-    color.rgb=mix(color.rgb,fog*color.a,1.-exp(-optical));
+    vec4 fog=worldFog(origin,normalize(ray),length(ray),depth>=1.,sunDir);
+    color.rgb=mix(color.rgb,fog.rgb*color.a,fog.a);
   }
   gl_FragColor=vec4(color.rgb/max(color.a,.0001),color.a);
   if(physical){

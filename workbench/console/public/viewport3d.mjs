@@ -254,8 +254,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!tools3D&&(spec.tool||spec.trail||['bone','ik'].includes(spec.current.kind)))tools3D=motionTools({scene,canvas:renderer.domElement,getCamera:()=>camera,navigate:on=>{controls.enabled=on;},request});
     tools3D?.sync(spec,previewModel||model,modelBounds);
   }
+  let worldSeconds=0;
   function animationFrame(next,playing=false,clip,frame=clip?.start){
-    environment?.setWorldTime(clip?(frame-clip.start)/clip.fps:0);
+    worldSeconds=clip?(frame-clip.start)/clip.fps:0;
+    environment?.setWorldTime(worldSeconds);
     animationLook=clip?.toon;
     next=attachBindings(next,clip);
     playingMotion=playing;
@@ -321,12 +323,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence();ready=true;}
       syncProjection(width,height);
-      const project={lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
+      const project={seconds:worldSeconds,lighting:animatedLights(doc.paint.renderLighting||renderLightingDefaults,pose),
         appearance:doc.paint.renderAppearance,transparent:options.transparent,optics:doc.paint.renderOptics,focusTarget:controls.target.toArray()};
       // IK targets have already been resolved to bone matrices. Light-only
       // frames can update GPU uniforms without traversing or reskinning the model.
       const nextKey=tracer&&JSON.stringify(pose?.filter(t=>!['camera','light','ik'].includes(t.kind))||[]);
-      const lights=tracer&&JSON.stringify(project.lighting);
+      const lights=tracer&&JSON.stringify(project.lighting.lights);
       if(tracer&&sceneKey===nextKey){
         updateDepthRange(sequenceDepth);
         if(lights!==lightKey)tracer.sequenceLights(camera,project,modelBounds,displaySettings);
@@ -392,8 +394,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     });
     try{
       const traced=pathTracer.render(root,camera,modelBounds,displaySettings,scene.children.filter(object=>object.isDirectionalLight),scanScene,!!axisMotion,!manualClip,
-        pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):
-          doc?.paint.renderLighting?.world?doc.paint.renderLighting:null);
+        pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):null,worldSeconds);
       if(!traced)renderScene();
       else if(pathTracer.state().phase==='paused')return;
       else drawTracedGrid();
@@ -707,7 +708,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       let {near,far}=range;
       const expanded=!manualClip&&sceneHelpers?.expandDepthRange(camera,depthForward,near,far);
       if(expanded){near=expanded.near;far=expanded.far;}
-      if(!manualClip&&doc?.paint.renderLighting?.world?.ocean)far=Math.max(far,24000);
+      // Model-only clipping can place the near plane behind the foreground sea.
+      if(!manualClip&&doc?.paint.renderLighting?.world?.ocean){
+        near=Math.min(near,.1);far=Math.max(far,24000);
+      }
       if(camera.near!==near||camera.far!==far){
         camera.near=near;camera.far=far;camera.updateProjectionMatrix();
       }

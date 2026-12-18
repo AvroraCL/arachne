@@ -1,0 +1,168 @@
+// Extension to the same three-gpu-pathtracer loop used by glass and the studio floor.
+// The sea is an analytic surface, so advancing time never rebuilds the model BVH.
+import * as T from 'three';
+import {worldSun} from './world-texture.mjs';
+import {waterSurface,waterUniforms,syncWake,resolveWake} from './ocean.mjs';
+import {heightFog} from './world-fog.mjs';
+
+const functions=`
+uniform float seaLevel,density;
+uniform bool showSky;
+uniform vec3 fogSun;
+${heightFog}
+#ifdef ARACHNE_WATER
+${waterSurface}
+uniform vec4 waves[8];
+vec3 swell(vec2 p,float t){
+  vec3 result=vec3(0.);
+  float fade=1.-smoothstep(180.,1600.,t);
+  for(int k=0;k<8;k++){
+    vec4 w=waves[k];
+    float angle=dot(p,w.xy)-w.z*time+float(k)*3.34;
+    result+=vec3(w.xy*cos(angle),sin(angle))*(amplitude*w.w*fade);
+  }
+  return result;
+}
+// Refine the intersection inside the vertical bounds of the wave field.
+// Keep a bracket so a grazing ray cannot jump past the horizon.
+float seaHit(Ray r,float limit,out vec3 gradient){
+  if(r.direction.y>=-1e-6||r.origin.y<seaLevel-amplitude*1.5)return -1.;
+  float plane=(seaLevel-r.origin.y)/r.direction.y;
+  float range=amplitude*1.5/-r.direction.y;
+  float lo=max(.0001,plane-range),hi=min(limit,plane+range);
+  if(hi<lo)return -1.;
+  float t=clamp(plane,lo,hi);
+  for(int j=0;j<7;j++){
+    vec3 p=r.origin+r.direction*t;
+    gradient=swell(p.xz,t);
+    float f=p.y-seaLevel-gradient.z;
+    if(abs(f)<.0005)break;
+    if(f>0.)lo=t;else hi=t;
+    float d=r.direction.y-dot(gradient.xy,r.direction.xz);
+    float next=t-f/min(-.00001,d);
+    t=next>lo&&next<hi?next:(lo+hi)*.5;
+  }
+  return t<limit&&t>.0001?t:-1.;
+}
+#endif
+`;
+
+const segment=`
+  float distanceToHit=hitType==NO_HIT?INFINITY:surfaceHit.dist;
+  bool water=false;
+  #ifdef ARACHNE_WATER
+  vec3 waterSlope;
+  float tSea=seaHit(ray,distanceToHit,waterSlope);
+  water=tSea>0.;
+  if(water)distanceToHit=tSea;
+  #endif
+
+  bool skyMiss=!water&&hitType==NO_HIT;
+  if(density>0.&&(!skyMiss||(!state.firstRay||showSky&&backgroundAlpha>0.))){
+    vec4 haze=worldFog(ray.origin,ray.direction,distanceToHit,skyMiss,fogSun);
+    gl_FragColor.rgb+=state.throughputColor*haze.rgb*haze.a;
+    state.throughputColor*=1.-haze.a;
+  }
+  #ifdef ARACHNE_WATER
+  if(water){
+    vec3 hit=ray.origin+tSea*ray.direction;
+    SurfaceHit shadow;
+    bool occluded=traceScene(Ray(hit+vec3(0.,.002,0.),sunDir),state.fogMaterial,shadow)!=NO_HIT;
+    vec3 normal,sea;
+    float reflection;
+    waterLight(hit,waterSlope,-ray.direction,occluded?0.:1.,normal,reflection,sea);
+    gl_FragColor.rgb+=state.throughputColor*sea;
+    state.throughputColor*=reflection;
+    ray.direction=reflect(ray.direction,normal);
+    ray.direction.y=abs(ray.direction.y);
+    ray.origin=hit+normal*.002;
+    // A specular continuation has no competing direct-light sample.
+    if(i+1==bounces){
+      gl_FragColor.rgb+=state.throughputColor*environmentIntensity*
+        sampleEquirectColor(envMapInfo.map,envRotation3x3*ray.direction);
+      break;
+    }
+    reflectedSea=true;
+    state.transmissiveRay=false;
+    state.isShadowRay=false;
+    continue;
+  }
+  if(reflectedSea&&skyMiss){
+    gl_FragColor.rgb+=state.throughputColor*environmentIntensity*
+      sampleEquirectColor(envMapInfo.map,envRotation3x3*ray.direction);
+    break;
+  }
+  reflectedSea=false;
+  #endif
+`;
+
+function install(material){
+  const trace='int hitType = traceScene( ray, state.fogMaterial, surfaceHit );';
+  const start='void main() {',init='RenderState state = initRenderState();';
+  // WebGL 2 only guarantees 16 fragment samplers. Reuse the lighting panorama
+  // for the background and reserve the redundant slot for the ripple texture.
+  const bg='return backgroundIntensity * sampleEquirectColor( backgroundMap, sampleDir );';
+  let source=material.fragmentShader;
+  if(!source.includes(bg))throw Error('环境采样接口不兼容');
+  source=source.replace('uniform sampler2D backgroundMap;', 'uniform sampler2D backgroundMap; uniform vec3 seaBackdrop; uniform bool seaPanorama;')
+    .replace(bg,`
+      #ifdef ARACHNE_WATER
+      return seaPanorama?backgroundIntensity*sampleEquirectColor(envMapInfo.map,sampleDir):seaBackdrop;
+      #else
+      ${bg}
+      #endif
+    `);
+  for(const token of [start,init,trace])if(!source.includes(token))throw Error('路径追踪世界接口不兼容');
+  material.fragmentShader=source.replace(start,functions+'\n'+start)
+    .replace(init,init+' bool reflectedSea=false;').replace(trace,trace+segment);
+  Object.assign(material.uniforms,{seaBackdrop:{value:new T.Color()},seaPanorama:{value:false},density:{value:0},seaLevel:{value:0},showSky:{value:false},fogSun:{value:new T.Vector3()}});
+  material.needsUpdate=true;
+}
+
+export function createTraceWorld(engine){
+  const material=engine._pathTracer.material,u=material.uniforms;
+  let signature,settings,sea;
+  function clear(){
+    sea?.ripples.value.dispose();
+    sea=null;
+    if(material.defines.ARACHNE_WATER){
+      delete material.defines.ARACHNE_WATER;
+      material.needsUpdate=true;
+    }
+  }
+  function pose(root,seconds=0){
+    if(!sea)return;
+    sea.time.value=seconds*Math.sqrt(settings.wind/10);
+    if(root)syncWake(sea,resolveWake(settings.wake,root));
+  }
+  function sync(lighting,root,seconds){
+    const world=lighting?.world;
+    if(!world?.fog&&!world?.ocean&&!signature)return;
+    if(u.seaBackdrop&&lighting)u.seaBackdrop.value.set(lighting.environmentColor);
+    const key=world&&JSON.stringify([world.ocean,world.fog,world.background,world.azimuth,
+      world.elevation,world.haze,world.rotation,world.sky,world.strength]);
+    if(signature!==key){
+      if(!u.fogSun)install(material);
+      settings=world?.ocean;
+      u.seaPanorama.value=!!world?.background;
+      if(lighting)u.seaBackdrop.value.set(lighting.environmentColor);
+      u.seaLevel.value=settings?.level||0;
+      u.density.value=world?.fog||0;
+      u.showSky.value=!!world?.background;
+      const sun=world&&worldSun(world,new T.Vector3(),1);
+      if(sun)u.fogSun.value.copy(sun.position).normalize();
+      if(settings){
+        sea?.ripples.value.dispose();
+        sea=waterUniforms(settings,sun);
+        Object.assign(u,sea);
+        if(!material.defines.ARACHNE_WATER){
+          material.defines.ARACHNE_WATER=1;
+          material.needsUpdate=true;
+        }
+      }else clear();
+      signature=key;
+    }
+    pose(root,seconds);
+  }
+  return {sync,pose,dispose:clear};
+}

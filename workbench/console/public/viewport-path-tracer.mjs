@@ -1,3 +1,4 @@
+import {createTraceWorld} from './trace-world.mjs';
 import {traceTileCache} from './trace-tiles.mjs';
 import {worldKey} from './world-texture.mjs';
 import * as THREE from 'three';
@@ -18,6 +19,7 @@ const off={phase:'off',text:'',retry:false};
 
 export function createViewportPathTracer({renderer,host,request,accumulate=request,onStatus}){
   let options={enabled:false},status=off,engine=null,loading=false,failed=false,disposed=false;
+  let world;
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
@@ -47,6 +49,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
 
   const tiled=traceTileCache();
   function release(){
+    world?.dispose();world=null;
     tiled.prune(true);
     offlineFilter?.dispose();offlineFilter=null;
     ai?.dispose();ai=null;
@@ -84,6 +87,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     return createPathTracingEngine(renderer).then(({engine:prepared,library:backend})=>{
       if(disposed||!options.enabled){prepared.dispose();return;}
       engine=prepared;
+      world=createTraceWorld(engine);
       library=backend;
       engine.tiles.set(2,2);
       // One untiled, quarter-size sample follows each new camera pose. Keep it
@@ -180,6 +184,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
 
   let sequenceLights=[];
   function syncScene(root,camera,bounds,settings,sourceLights,project=options.project){
+    world.sync(project?.lighting,root,project?.seconds);
     const meshes=[],imported=[];
     const excludedSet=new Set(options.restrictions?.excluded||[]);
     const holdoutSet=new Set(options.restrictions?.holdout||[]);
@@ -297,6 +302,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       engine.reset();
     },
     sequenceLights(camera,project,bounds,settings){
+      world.sync(project.lighting,null,project.seconds);
       setupLighting(settings,bounds,[],sequenceLights,project);
       scene.updateMatrixWorld(true);
       engine.updateLights();
@@ -304,6 +310,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       this.sequenceCamera(camera,project);
     },
     sequenceCamera(camera,project){
+      world.pose(null,project.seconds);
       options.project=project;
       lensKey=JSON.stringify([project.optics,project.focusTarget]);
       syncCamera(camera);
@@ -370,7 +377,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       else if(previous.interacting!==next.interacting||
          JSON.stringify(previous.sampling)!==JSON.stringify(next.sampling))accumulate();
     },
-    render(root,camera,bounds,settings,sourceLights,sceneChanged=true,animating=false,automaticClipping=true,lighting=null){
+    render(root,camera,bounds,settings,sourceLights,sceneChanged=true,animating=false,automaticClipping=true,lighting=null,seconds=0){
       if(!options.enabled||!root||failed)return false;
       if(options.paused&&!options.suspended){
         publish('paused','路径追踪 已暂停',presented?.samples||0);
@@ -396,7 +403,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         engine.renderScale=viewportTraceScale(settings.resolution,size.x,size.y);
         engine.bounces=settings.bounces;
         if(sceneChanged||sceneRoot!==root){
-          const project=lighting?{...options.project,lighting}:options.project;
+          const project=options.project?{...options.project,lighting:lighting||options.project.lighting,seconds}:null;
           if(!syncScene(root,camera,bounds,settings,sourceLights,project)){
             ai?.clear();
             sceneRoot=null;
