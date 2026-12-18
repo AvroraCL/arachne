@@ -10,7 +10,7 @@ use std::f64::consts::{PI, TAU};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct World {
+struct World<'a> {
     sky: String,
     #[serde(rename = "background")]
     _background: bool,
@@ -23,8 +23,8 @@ struct World {
     elevation: f64,
     haze: f64,
     fog: f64,
-    #[serde(default)]
-    hdr: Option<String>,
+    #[serde(default, borrow)]
+    hdr: Option<&'a str>,
     #[serde(default)]
     ocean: Option<Ocean>,
     #[serde(default)]
@@ -63,7 +63,7 @@ pub(crate) struct Wake {
 }
 
 pub fn check(v: &Value) -> Result<(), &'static str> {
-    let w: World = serde_json::from_value(v.clone()).map_err(|_| "世界参数无效")?;
+    let w = World::deserialize(v).map_err(|_| "世界参数无效")?;
     if !matches!(w.sky.as_str(), "daylight" | "hdr")
         || !(0.0..=360.0).contains(&w.azimuth)
         || !(-12.0..=90.0).contains(&w.elevation)
@@ -77,14 +77,24 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
     }
     if let Some(map) = w.hdr {
         // Older archives use 512. Bound allocation before decoding untrusted data.
-        let bytes = [512usize, 1024, 2048]
+        let bytes = [512usize, 1024, 2048, 4096]
             .into_iter()
             .map(|w| w * w * 2)
             .find(|n| n.div_ceil(3) * 4 == map.len())
             .ok_or("环境贴图尺寸无效")?;
-        if STANDARD.decode(map).map_or(true, |v| {
-            v.len() != bytes || v.chunks_exact(4).any(|p| p[3] > 143)
-        }) {
+        // Decode whole RGBE pixels in bounded blocks. A single 4K panorama
+        // must not require another contiguous 32 MiB allocation during edits.
+        let mut scratch = [0u8; 12 * 1024];
+        let mut decoded = 0;
+        for chunk in map.as_bytes().chunks(16 * 1024) {
+            let n = STANDARD.decode_slice(chunk, &mut scratch)
+                .map_err(|_| "环境贴图需要有效的 RGBE 数据")?;
+            if n % 4 != 0 || scratch[..n].chunks_exact(4).any(|p| p[3] > 143) {
+                return Err("环境贴图需要有效的 RGBE 数据");
+            }
+            decoded += n;
+        }
+        if decoded != bytes {
             return Err("环境贴图需要有效的 RGBE 数据");
         }
     } else if w.sky == "hdr" {

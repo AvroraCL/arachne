@@ -6,6 +6,12 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
   mode.setAttribute('aria-label','世界环境');
   mode.append(new Option('默认',''),new Option('物理天空','daylight'),new Option('HDR 全景','hdr'));
   row(parent,'世界环境',mode);
+  const resolution=el('select');
+  resolution.setAttribute('aria-label','全景导入上限');
+  resolution.append(new Option('1K','1024'),new Option('2K','2048'),new Option('4K','4096'));
+  resolution.value='2048';
+  resolution.title='仅影响下次导入。4K 全景占用更多内存，工程内嵌约 43 MiB 数据。';
+  row(parent,'全景导入上限',resolution);
   const picker=el('input');picker.type='file';picker.accept='.hdr,.exr';picker.hidden=true;
   const open=el('button','','导入 HDR / EXR');open.type='button';parent.append(picker,open);
   const body=el('div');parent.append(body);
@@ -21,7 +27,7 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
     if(!file||!doc)return;
     open.disabled=true;
     try{
-      const patch=await importPanorama(file);
+      const patch=await importPanorama(file,Number(resolution.value));
       if(project.document?.id!==doc.id||project.document.revision!==doc.revision)throw Error('工程已变化，请重新导入环境图');
       await update(patch);
     }catch(e){error(e);}finally{open.disabled=false;}
@@ -68,7 +74,7 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
   return (value,busy)=>{
     world=value||worldDefaults;
     body.hidden=!value;
-    mode.disabled=open.disabled=busy;mode.value=value?.sky||'';syncSelectMenu(mode);
+    mode.disabled=open.disabled=resolution.disabled=busy;mode.value=value?.sky||'';syncSelectMenu(mode);
     enable.disabled=busy;enable.checked=!!world.ocean;sea.hidden=!world.ocean;
     if(world.ocean)for(const [k,input] of Object.entries(fields)){
       input.disabled=busy;

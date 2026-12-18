@@ -5,6 +5,7 @@ export function sceneSummary({id:project,revision,paint},query){
     const {hdr,...params}=world;
     settings.world=params;
     if(hdr)settings.hdrWidth=Math.round(Math.sqrt(hdr.length*3/8));
+    if(hdr&&query.get('panorama')==='digest')settings.hdrSha256=createHash('sha256').update(hdr).digest('hex');
   }
   if(query.get('section')==='environment')return {project,revision,lighting:settings};
   const {start,end,fps,tracks}=paint.animation??{start:1,end:120,fps:24,tracks:[]};

@@ -8,8 +8,8 @@ export const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
 export const worldDefaults={sky:'daylight',background:true,azimuth:225,elevation:20,
   backgroundEv:0,rotation:0,strength:3,haze:.25,fog:.12,mixed:false};
 
-// Preserve the source up to 2K. Older projects still contain 512-wide RGBE.
-const widths=[512,1024,2048];
+// Import at 2K by default. High-resolution skies opt into a larger embedded map.
+const widths=[512,1024,2048,4096];
 export function panoramaWidth(hdr){
   const width=widths.find(w=>Math.ceil(w*w*2/3)*4===hdr.length);
   if(!width)throw Error('环境图尺寸无效');
@@ -40,7 +40,8 @@ function dimensions(buffer,exr){
   throw Error('无法读取全景图尺寸');
 }
 
-export async function importPanorama(file){
+export async function importPanorama(file,maxWidth=2048){
+  if(!widths.includes(maxWidth))throw Error('不支持的全景导入分辨率');
   if(!/\.(hdr|exr)$/i.test(file.name)||file.size>128*1024*1024)throw Error('请选择 128 MiB 以内的 HDR 或 EXR 全景图');
   const exr=/\.exr$/i.test(file.name),buffer=await file.arrayBuffer();
   const [w,h]=dimensions(buffer,exr);
@@ -49,7 +50,7 @@ export async function importPanorama(file){
     (await import('three/addons/loaders/HDRLoader.js')).HDRLoader;
   const {data,width,height}=new Loader().setDataType(T.FloatType).parse(buffer);
   if(w!==width||h!==height||data.length!==w*h*4)throw Error('全景图数据无效');
-  const W=widths.filter(n=>n<=w).at(-1)||512,H=W/2;
+  const W=widths.filter(n=>n<=Math.min(w,maxWidth)).at(-1)||512,H=W/2;
   const out=new Uint8Array(W*H*4);
   let peak=0,azimuth=0,elevation=0;
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
@@ -70,9 +71,15 @@ export async function importPanorama(file){
     const at=(y*W+x)*4;
     out[at]=Math.min(255,r*s);out[at+1]=Math.min(255,g*s);out[at+2]=Math.min(255,b*s);out[at+3]=e+128;
   }
-  let str='';
-  for(let i=0;i<out.length;i+=8192)str+=String.fromCharCode(...out.subarray(i,i+8192));
-  return {sky:'hdr',hdr:btoa(str),azimuth,elevation};
+  // Avoid materializing a second image-sized binary string in the workbench.
+  let hdr;
+  if(out.toBase64)hdr=out.toBase64();
+  else{
+    const blocks=[];
+    for(let i=0;i<out.length;i+=12288)blocks.push(btoa(String.fromCharCode(...out.subarray(i,i+12288))));
+    hdr=blocks.join('');
+  }
+  return {sky:'hdr',hdr,azimuth,elevation};
 }
 
 export function daylight({azimuth,elevation,haze,sky,rotation=0},pixels=false){

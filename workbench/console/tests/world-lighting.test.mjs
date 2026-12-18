@@ -118,6 +118,15 @@ test('sky imports retain 2K detail while old lighting maps remain readable',asyn
   const patch=await importPanorama(new File([header,bytes],'detail.hdr'));
   const {panoramaWidth}=await import('../public/world-texture.mjs');
   assert.equal(panoramaWidth(patch.hdr),2048);
+  assert.equal(panoramaWidth('A'.repeat(44739244)),4096);
+  const reduced=await importPanorama(new File([header,bytes],'smaller.hdr'),1024);
+  assert.equal(panoramaWidth(reduced.hdr),1024);
+  await assert.rejects(importPanorama(new File([header,bytes],'invalid.hdr'),8192),/分辨率/);
+  // An invalid block at a valid RGBE size still fails Rust validation.
+  const invalid=Buffer.from(reduced.hdr,'base64');
+  invalid[12288+3]=255;
+  assert.throws(()=>lighting({...reduced,hdr:invalid.toString('base64')}),/RGBE/);
+  assert.throws(()=>lighting({...reduced,hdr:reduced.hdr.slice(0,16383)+'='+reduced.hdr.slice(16384)}));
   assert.equal(panoramaWidth('A'.repeat(699052)),512);
   assert.throws(()=>panoramaWidth('A'.repeat(699048)));
   assert.equal(lighting(patch).world.sky,'hdr');

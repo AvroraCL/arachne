@@ -104,3 +104,12 @@ test('camera edits and light planning do not walk unrelated motion or HDR payloa
   for(const plan of [renderLightPlan,renderSceneLightPlan])
     assert.deepEqual(plan(lighting,[0,0,0],1),plan(renderLightingDefaults,[0,0,0],1));
 });
+
+test('HDR verification returns a digest only on an explicit import request',()=>{
+  const doc={paint:{renderLighting:{world:{hdr:'abc'}}}};
+  const plain=sceneSummary(doc,new URLSearchParams('section=environment'));
+  const verified=sceneSummary(doc,new URLSearchParams('section=environment&panorama=digest'));
+  assert.equal(plain.lighting.hdrSha256,undefined);
+  assert.equal(verified.lighting.world.hdr,undefined);
+  assert.equal(verified.lighting.hdrSha256,'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
