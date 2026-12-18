@@ -64,7 +64,7 @@ pub(crate) struct Wake {
     beam: f64,
 }
 
-pub fn check(v: &Value) -> Result<(), &'static str> {
+pub fn check(v: &Value, retained_panorama: bool) -> Result<(), &'static str> {
     let w = World::deserialize(v).map_err(|_| "世界参数无效")?;
     if !matches!(w.sky.as_str(), "daylight" | "hdr")
         || !(0.0..=360.0).contains(&w.azimuth)
@@ -99,7 +99,7 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
         if decoded != bytes {
             return Err("环境贴图需要有效的 RGBE 数据");
         }
-    } else if w.sky == "hdr" {
+    } else if w.sky == "hdr" && !retained_panorama {
         return Err("请选择 HDR 或 EXR 环境贴图");
     }
     if let Some(o) = w.ocean {

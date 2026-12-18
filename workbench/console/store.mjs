@@ -100,10 +100,21 @@ function trimProjects(){
     hotProjects.delete(id);
   }
 }
-function rememberHotProject(id,doc,diskStamp,size){
+// structuredClone copies long strings as well as mutable state. Preserve
+// immutable sky bytes across independent documents and history snapshots.
+function cloneProject(doc){
+  const paint=doc?.paint,lighting=paint?.renderLighting,world=lighting?.world;
+  if(typeof world?.hdr!=='string')return structuredClone(doc);
+  const copy=structuredClone({...doc,paint:{...paint,renderLighting:{...lighting,world:{...world,hdr:null}}}});
+  copy.paint.renderLighting.world.hdr=world.hdr;
+  return copy;
+}
+
+function rememberHotProject(id,doc,diskStamp,size,checkedScene=false){
   const existing=hotProjects.get(id);
   if(existing){
-    existing.doc=structuredClone(doc);
+    existing.doc=cloneProject(doc);
+    existing.checkedScene=checkedScene;
     if(diskStamp!==undefined)existing.diskStamp=diskStamp;
     existing.previewSnapshot=null;
     if(size!==undefined)existing.bytes=Number(size);
@@ -112,7 +123,7 @@ function rememberHotProject(id,doc,diskStamp,size){
     if(diskStamp!==undefined)trimProjects();
     return existing;
   }
-  const entry={bytes:Number(size??projectFileState(id)?.size??0),doc:structuredClone(doc),diskStamp:diskStamp??null,previewSnapshot:null,pending:[],timer:null,firstQueuedAt:0,flushError:null};
+  const entry={bytes:Number(size??projectFileState(id)?.size??0),doc:cloneProject(doc),checkedScene,diskStamp:diskStamp??null,previewSnapshot:null,pending:[],timer:null,firstQueuedAt:0,flushError:null};
   hotProjects.set(id,entry);
   if(diskStamp!==undefined)trimProjects();
   return entry;
@@ -185,9 +196,9 @@ export function projectFileVersion(id){
 export function read(id){
   const hot=hotProjects.get(id);
   if(hot){
-    if(hot.pending.length)return structuredClone(hot.doc);
+    if(hot.pending.length)return cloneProject(hot.doc);
     const stamp=projectFileState(id)?.version??null;
-    if(stamp&&stamp===hot.diskStamp)return structuredClone(hot.doc);
+    if(stamp&&stamp===hot.diskStamp)return cloneProject(hot.doc);
     hotProjects.delete(id);
   }
   const doc=readProjectRecord(projects,id,workspacePathLayout());
@@ -269,16 +280,21 @@ export function commit(id,expected,mutator,summary,weldStart){
 }
 // Use a document read after the caller's last await. Native storage rechecks
 // the expected revision on disk before publishing the edit.
-export function commitCurrent(before,expected,mutator,summary,weldStart,{deferred=false}={}){
+export function commitCurrent(before,expected,mutator,summary,weldStart,{deferred=false,scenePatch=false}={}){
   if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
-  const next=mutator(structuredClone(before));
+  // Only a borrowed, unmodified hot snapshot can carry this proof. A
+  // replacement on disk, undo, or any other edit forces normal validation.
+  const hot=hotProjects.get(before.id);
+  const checked=scenePatch&&hot?.doc===before&&hot.checkedScene;
+  const copy=cloneProject(before);
+  const next=scenePatch?mutator(copy,checked):mutator(copy);
   if(next.paint)checkProjectGrowth(before.paint,next.paint);
   const updated=new Date().toISOString();
   const draft=usesRecoveryDraft(before);
   if(deferred&&draft){
     next.revision=expected+1;next.updated=updated;
-    const entry=rememberHotProject(before.id,next);
-    entry.pending.push({expected,next:structuredClone(next),updated,summary,weldStart,draft,limit:historyLimit(before.id)});
+    const entry=rememberHotProject(before.id,next,undefined,undefined,scenePatch);
+    entry.pending.push({expected,next:cloneProject(next),updated,summary,weldStart,draft,limit:historyLimit(before.id)});
     // Spill pending revisions before another large copy can accumulate.
     if((entry.pending.length+1)*entry.bytes>=DEFERRED_BYTES||entry.pending.length>=16)flushProject(before.id);
     else scheduleDeferredFlush(before.id,entry);
@@ -291,7 +307,7 @@ export function commitCurrent(before,expected,mutator,summary,weldStart,{deferre
   finishRevision(saved);
   if(draft){
     const state=projectFileState(before.id);
-    if(state&&state.size<=previewDocumentLimit)rememberHotProject(before.id,next,state.version,state.size);
+    if(state&&state.size<=previewDocumentLimit)rememberHotProject(before.id,next,state.version,state.size,scenePatch);
     else hotProjects.delete(before.id);
   }else hotProjects.delete(before.id);
   return next;

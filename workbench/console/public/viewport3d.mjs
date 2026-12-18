@@ -1271,7 +1271,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }else if(model&&manifest&&previewName)paintMaterials(previewName);
     if(JSON.stringify(previous.paint?.renderVisibility)!==JSON.stringify(next.paint?.renderVisibility))request();
     if(JSON.stringify(previous.paint?.objectShading)!==JSON.stringify(next.paint?.objectShading))request();
-    if(JSON.stringify(previous.paint?.renderLighting)!==JSON.stringify(next.paint?.renderLighting))environment?.setCustomLighting(next.paint?.renderLighting);
+    environment?.setCustomLighting(next.paint?.renderLighting);
     if(model&&!previewModel&&JSON.stringify(previous.modeling)!==JSON.stringify(next.modeling)){
       applyModelState(model,doc.modeling);updateModelBounds();request();
     }

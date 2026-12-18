@@ -1,3 +1,4 @@
+import {sameLighting} from './lighting-state.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
 import {sameDeliveryCamera,renderBookmarkLimit} from './paint-delivery-options.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -396,7 +397,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   const pinOptics=bookmarkCheck('镜头独立景深','保存此镜头的光圈、对焦方式及距离，用于切换镜头和批量出图');
   const currentLighting=()=>settings.projectLighting?.()||renderLightingDefaults;
   const currentOptics=()=>settings.projectOptics?.()??'source';
-  const lightingDiffers=entry=>!!entry?.lighting&&JSON.stringify(entry.lighting)!==JSON.stringify(currentLighting());
+  const lightingDiffers=entry=>!!entry?.lighting&&!sameLighting(entry.lighting,currentLighting());
   const opticsDiffer=entry=>!!entry?.optics&&JSON.stringify(entry.optics)!==JSON.stringify(currentOptics());
   const updateSnapshot=(origin,patch)=>project.commands([{op:'renderBookmark',action:'update',id:bookmarkId,patch}],origin);
   pinLighting.onchange=()=>void editBookmark(origin=>updateSnapshot(origin,{lighting:pinLighting.checked?currentLighting():null}));

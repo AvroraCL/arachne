@@ -1,3 +1,4 @@
+import {lightingFields,sameTraceProject} from './lighting-state.mjs';
 import {captureSamples,installTraceGuides} from './trace-guides.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {createTraceWorld} from './trace-world.mjs';
@@ -222,7 +223,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     ]));
     // The same 2K HDR can otherwise be stringified into 11 MB on every frame.
     const hdr=project?.lighting?.world?.hdr;
-    const rig=hdr?{...project.lighting,world:{...project.lighting.world,hdr:undefined}}:project?.lighting;
+    const rig=lightingFields(project?.lighting);
     const nextLighting=JSON.stringify([bounds.min,bounds.max,project?[rig,project.transparent,
       imported.map(light=>[light.id,light.matrixWorld.elements,light.intensity,light.color])]:
       [settings.environmentStrength,settings.background,settings.backgroundColor,sourceLights.map(light=>[light.position,light.intensity])]]);
@@ -394,7 +395,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       }
       if(retry){release();failed=false;}
       if(retry||previous.enabled!==next.enabled||previous.paused!==next.paused||previous.suspended!==next.suspended||
-         JSON.stringify(previous.project)!==JSON.stringify(next.project)||
+         !sameTraceProject(previous.project,next.project)||
          JSON.stringify(previous.restrictions)!==JSON.stringify(next.restrictions))request();
       else if(previous.interacting!==next.interacting||
          JSON.stringify(previous.sampling)!==JSON.stringify(next.sampling))accumulate();

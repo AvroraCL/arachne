@@ -1,3 +1,4 @@
+import {checkedLighting,lightingFields,retainedSky} from './lighting-state.mjs';
 import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
@@ -128,10 +129,22 @@ export function applyProjectRender(paint,command,visibility){
         wire.patch.world.ocean={...oceanDefault,...world.ocean};
     }
   }
+  const state=editState(paint,command.op,field);
+  // Only retain an existing sky for a pure settings patch. In particular,
+  // removal, replacement and explicit null must use normal validation.
+  let hdr;
+  if(command.op==='environmentPatch'){
+    const world=wire.patch?.world;
+    if(world===undefined||world&&!Object.hasOwn(world,'hdr')){
+      hdr=retainedSky(state.renderLighting);
+      if(hdr)state.renderLighting=lightingFields(state.renderLighting);
+    }
+  }
   const changes=projectRender({
-    action:'edit',state:editState(paint,command.op,field),command:wire,
+    action:'edit',state,command:wire,retainedPanorama:!!hdr,
     visibility:field==='renderVisibility'?visibility:undefined
   });
+  if(changes.renderLighting)checkedLighting(changes.renderLighting,hdr);
   for(const [key,value] of Object.entries(changes)){
     if(value===null)delete paint[key];
     else paint[key]=key==='renderBookmarks'?decodeBookmarks(value):value;

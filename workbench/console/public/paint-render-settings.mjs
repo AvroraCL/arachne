@@ -1,3 +1,4 @@
+import {lightingCommand,sameLighting} from './lighting-state.mjs';
 import {studio} from './studio-runtime.mjs';
 import {fillPngSpaceSelect} from './render-limits.mjs';
 import {defaultExrSpace,fillExrSpaceSelect} from './render-exr-color.mjs';
@@ -168,8 +169,8 @@ export function setupPaintRenderSettings({
     if(!doc)throw Error('请先打开工程');
     const current=doc.paint.renderLighting||null;
     const lighting=patch===null?null:checkRenderLighting({...(current||renderLightingDefaults),...patch});
-    if(JSON.stringify(lighting)===JSON.stringify(current))return;
-    await run(()=>command([{op:'renderLighting',lighting}]));
+    if(sameLighting(lighting,current))return;
+    await run(()=>command([lightingCommand(current,lighting)]));
   }
   async function changeRenderOptics(patch){
     const doc=project();

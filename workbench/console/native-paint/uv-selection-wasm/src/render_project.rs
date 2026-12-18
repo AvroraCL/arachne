@@ -147,6 +147,7 @@ fn deformation_count(clip: &Value) -> usize {
 fn edit(
     state: Object,
     mut command: Object,
+    retained_panorama: bool,
     visibility: render_visibility::Flags,
     catalog: &Catalog,
 ) -> Result<Value> {
@@ -154,15 +155,14 @@ fn edit(
         if command.len()!=2 { return Err("补丁包含未知属性".into()); }
         let patch=command.shift_remove("patch").ok_or("缺少补丁")?;
         let mut state=state;
-        let (field,value)=if command["op"]=="animationPatch" {
-            let clip=state.shift_remove("animation").ok_or("请先创建动画")?;
-            ("animation",scene_patch::animation(clip,patch)?)
-        }else{
-            let mut lighting=state.shift_remove("renderLighting").ok_or("缺少环境设置")?;
-            scene_patch::merge(&mut lighting,patch)?;
-            ("renderLighting",lighting)
-        };
-        return Ok(json!({(field): normalize(field,value,catalog)?}));
+        if command["op"] == "animationPatch" {
+            let clip = state.shift_remove("animation").ok_or("请先创建动画")?;
+            let clip = scene_patch::animation(clip, patch)?;
+            return Ok(json!({"animation": normalize("animation", clip, catalog)?}));
+        }
+        let mut lighting = state.shift_remove("renderLighting").ok_or("缺少环境设置")?;
+        scene_patch::merge(&mut lighting, patch)?;
+        return Ok(json!({"renderLighting": render_lighting::check_settings(lighting, retained_panorama)?}));
     }
     let &(_, field, payload) = FIELDS
         .iter()
@@ -216,6 +216,8 @@ pub(super) enum Request {
     Edit {
         state: Object,
         command: Object,
+        #[serde(default, rename = "retainedPanorama")]
+        retained_panorama: bool,
         #[serde(default)]
         visibility: render_visibility::Flags,
     },
@@ -272,7 +274,8 @@ impl Request {
                 state,
                 command,
                 visibility,
-            } => edit(state, command, visibility, catalog),
+                retained_panorama,
+            } => edit(state, command, retained_panorama, visibility, catalog),
             Self::Normalize { state, restoring } => Ok(Value::Object(normalized_state(
                 state, catalog, restoring, render_bookmarks::checked_bookmarks,
             )?)),

@@ -1,3 +1,4 @@
+import {lightingFields} from './public/lighting-state.mjs';
 import {sceneSummary,sceneState} from './scene-summary.mjs';
 import {syncCapacity,atomic} from './store.mjs';
 import {heapMiB} from './public/uv-selection-geometry.mjs';
@@ -781,6 +782,14 @@ const server=http.createServer(async(req,res)=>{
       if(operation==='commands'){
         const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1'});
         notifyCli(req,id,'commands',b,result,doc.source.material);
+        if(scenePatch&&b.operations[0].op==='environmentPatch'&&b.strokeRequestId===undefined&&
+            url.searchParams.get('receipt')==='environment'&&result.revision===doc.revision+1&&
+            typeof doc.paint.renderLighting?.world?.hdr==='string'&&
+            result.paint.renderLighting?.world?.hdr===doc.paint.renderLighting.world.hdr){
+          send(res,200,{id,revision:result.revision,updated:result.updated,
+            retainedPanorama:true,lighting:lightingFields(result.paint.renderLighting)});
+          return;
+        }
         send(res,200,result);
         return;
       }

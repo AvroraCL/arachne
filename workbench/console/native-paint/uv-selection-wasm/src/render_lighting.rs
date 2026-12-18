@@ -133,7 +133,13 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
         .collect()
 }
 
-pub(super) fn check(mut value: Value) -> Result<Value, &'static str> {
+pub(super) fn check(value: Value) -> Result<Value, &'static str> {
+    check_settings(value, false)
+}
+
+// Only a local, already validated panorama may be held outside an edit.
+// Full documents, archive restore and replacements always verify the bytes.
+pub(super) fn check_settings(mut value: Value, retained_panorama: bool) -> Result<Value, &'static str> {
     const FIELDS: [&str; 8] = [
         "preset",
         "lightStrength",
@@ -179,7 +185,7 @@ pub(super) fn check(mut value: Value) -> Result<Value, &'static str> {
         json!(environment.to_ascii_lowercase()),
     );
     if let Some(world) = map.get("world") {
-        if world.is_null() { map.remove("world"); } else { crate::world::check(world)?; }
+        if world.is_null() { map.remove("world"); } else { crate::world::check(world, retained_panorama)?; }
     }
     if let Some(ground) = map.get_mut("ground") {
         let error = "摄影棚地面设置无效";
@@ -338,6 +344,8 @@ enum Request {
         preset: Option<String>,
     },
     Check {
+        #[serde(default, rename = "retainedPanorama")]
+        retained_panorama: bool,
         value: Option<Value>,
     },
     Plan {
@@ -385,7 +393,7 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
             Request::Preset { preset } => {
                 json!(preset_lights(preset.as_deref().unwrap_or("studio")))
             }
-            Request::Check { value } => check(value.unwrap_or(Value::Null))?,
+            Request::Check { value, retained_panorama } => check_settings(value.unwrap_or(Value::Null), retained_panorama)?,
             Request::Plan {
                 lighting,
                 center,

@@ -1,3 +1,4 @@
+import {sameLighting} from './lighting-state.mjs';
 import {createViewportWorld} from './viewport-world.mjs';
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
@@ -124,8 +125,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     set(raw) { settings = sceneOptions(raw); sync(); },
     setCustomLighting(lighting) {
       const next = lighting?.world||lighting?.preset === 'custom' ? lighting : null;
-      if(next===customLighting)return;
-      if (JSON.stringify(next) === JSON.stringify(customLighting)) return;
+      if(sameLighting(next,customLighting))return;
       customLighting = next;
       sync();
     },

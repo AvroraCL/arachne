@@ -113,3 +113,38 @@ test('HDR verification returns a digest only on an explicit import request',()=>
   assert.equal(verified.lighting.world.hdr,undefined);
   assert.equal(verified.lighting.hdrSha256,'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 });
+
+test('settings edits retain only validated HDR pixels and round-trip a tiny patch',async()=>{
+  const {lightingCommand,sameLighting,sameTraceProject}=await import('../public/lighting-state.mjs');
+  const {checkRenderLighting,renderLightingDefaults}=await import('../public/render-lighting.mjs');
+  const hdr=Buffer.alloc(512*512*2,103).toString('base64');
+  const world={...worldDefaults,sky:'hdr',hdr};
+  const before=checkRenderLighting({...renderLightingDefaults,world});
+  const after=checkRenderLighting({...before,world:{...before.world,fog:.51}});
+  assert.ok(sameLighting(before,structuredClone(before)));
+  assert.ok(!sameLighting(before,after));
+  assert.ok(!sameTraceProject({lighting:before,seconds:1},{lighting:before,seconds:2}));
+  assert.ok(sameTraceProject({lighting:after},{lighting:structuredClone(after)}));
+  const patch=lightingCommand(before,after);
+  assert.deepEqual(patch,{op:'environmentPatch',patch:{world:{fog:.51}}});
+  const paint={renderLighting:before};
+  applyProjectRender(paint,patch);
+  assert.deepEqual(paint.renderLighting,after);
+  const edit=world=>applyProjectRender(paint,{op:'environmentPatch',patch:{world}});
+  assert.throws(()=>edit({hdr:null}));
+  assert.throws(()=>edit({fog:-1}));
+  assert.throws(()=>edit({hdr:hdr.slice(0,-8)+'////////'}));
+  assert.deepEqual(paint.renderLighting,after);
+  const different={...world,hdr:Buffer.alloc(512*512*2,53).toString('base64')};
+  assert.equal(lightingCommand(before,{...before,world:different}).op,'renderLighting');
+  assert.equal(sameLighting(before,{...before,world:different}),false);
+  edit(different);
+  assert.equal(paint.renderLighting.world.hdr,different.hdr);
+  edit({sky:'daylight',hdr:null});
+  assert.equal(paint.renderLighting.world.hdr,undefined);
+  assert.throws(()=>edit({sky:'hdr'}));
+  edit(null);
+  assert.equal(paint.renderLighting.world,undefined);
+  before.world.hdr='x'.repeat(hdr.length);
+  assert.throws(()=>checkRenderLighting(before));
+});

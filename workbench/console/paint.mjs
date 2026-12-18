@@ -933,14 +933,24 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     receipt=plan.receipt;
   }
   if(doc.revision!==revision)throw revisionError(doc);
-  return commitCurrent(doc,revision,next=>{
+  // These Rust commands replace one validated scene field. They never
+  // compact paint strokes, repin masks or reorder unrelated layers. This
+  // makes a narrow lighting reply safe even with a secondary slot active.
+  const scenePatch=!receipt&&Array.isArray(operations)&&operations.length===1&&
+    ['environmentPatch','animationPatch'].includes(operations[0]?.op);
+  return commitCurrent(doc,revision,(next,checked)=>{
+    if(scenePatch){
+      applyProjectRender(next.paint,operations[0]);
+      if(!checked)validate(next,{checkPending:false});
+      return next;
+    }
     const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds,created:options.created});
     installSlotSeeds(doc,textureSeeds);
     if(receipt)edited.strokeSaveReceipts=processStrokeQueue({check:'appendReceipt',receipt,receipts:next.strokeSaveReceipts??[]});
     return edited;
   },Array.isArray(operations)?operations.map(o=>({
     op:o?.op,id:o?.id,...(Array.isArray(o?.ids)?{ids:o.ids}:{})
-  })):[],undefined,{deferred:Boolean(options.deferred&&!textureSeeds)});
+  })):[],undefined,{deferred:Boolean(options.deferred&&!textureSeeds),scenePatch});
 }
 function paintBinding(doc){
   const model=modelFingerprint(doc),base=bindingFingerprint(doc);
