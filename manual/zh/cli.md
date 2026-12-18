@@ -362,7 +362,24 @@ arachne view --project ID --views front,hero --compare-materials --output pair.p
 
 ## 动画局部返工与出片
 
-使用同步更新的工作台和 CLI。把 ID 换成工程编号，N 换成当前修订号，输出文件使用新名称。下面先读第 301 帧相机的原始关键帧通道，再只改视场角并自动读回复核。
+工作台和 CLI 需要同步更新。已确定目标帧和新值时，Agent 优先使用一次 `animation edit`。命令会读取原始关键帧和当前修订，带修订提交一次，再从工作台读回核对。已知预期修订时可加 `--if-revision N`。把 ID 换成工程编号。
+
+```bash
+arachne animation edit --project ID --camera view --frame 80 --fov 50
+```
+
+单项回执给出原值、结果和修订号。若 `verified` 与 `othersUnchanged` 均为真，无需另查。检查覆盖同一帧全部数值、插值、其余轨道和工程文档字段，不含更新时间、修订号及外部文件内容。修订冲突时先检查最新状态。若已提交但复核失败，请先核对工程，勿直接重试。
+
+批量修改已有帧用 `arachne animation edit --project ID --from edits.json`。下面两项共用一次提交和一次撤销。文件也可通过 `--from -` 从标准输入读取。字段名及下标见 `animation edit -h`。同一通道不能重复指定。
+
+```json
+[{"kind":"camera","target":"view","frame":80,"field":"fov","value":50},
+ {"kind":"camera","target":"view","frame":80,"field":"eyeX","value":2}]
+```
+
+跨多次操作对比时，先运行 `arachne project snapshot --project ID --output before.json`，之后运行 `arachne project diff --project ID --from before.json`。只返回新增、删除或变化的分区和轨道路径。快照是文档指纹，不能用于恢复工程。请选择新文件名。
+
+只查询时用 `animation key`。省略通道返回一个原始关键帧。以下为分步操作，N 表示查到的修订号。
 
 ```bash
 arachne animation key --project ID --kind camera --target view --frame 301 --channel 9 --brief

@@ -108,6 +108,40 @@ fn names(kind: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+pub fn field_help() -> String {
+    [
+        "camera", "object", "bone", "ik", "light", "material", "opacity", "shape",
+    ]
+    .map(|k| format!("{k} {}", names(k).join(",")))
+    .join("\n")
+}
+
+pub fn channel_index(kind: &str, field: &str) -> Result<usize> {
+    let fields = names(kind);
+    if fields.is_empty() {
+        return Err(usage("可用 --kind camera,object,bone,ik,light,material,opacity,shape").into());
+    }
+    if let Some(index) = field
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n < fields.len())
+        .or_else(|| fields.iter().position(|f| f.eq_ignore_ascii_case(field)))
+    {
+        return Ok(index);
+    }
+    let hint = match (kind, field.to_ascii_lowercase().as_str()) {
+        ("camera", "fieldofview" | "viewangle" | "视场角") => "请改用 --field fov",
+        ("material", "metallic") => "请改用 --field metalness",
+        _ => {
+            return Err(usage(&format!(
+                "轨道 {kind} 不支持 {field}。可用 --field {}",
+                fields.join("|")
+            ))
+            .into())
+        }
+    };
+    Err(usage(hint).into())
+}
 fn plan(items: Vec<Change>) -> Result<Plan> {
     let mut plan = Plan::new();
     if items.is_empty() {
@@ -121,18 +155,7 @@ fn plan(items: Vec<Change>) -> Result<Plan> {
         value,
     } in items
     {
-        let fields = names(&kind);
-        let index = field
-            .parse::<usize>()
-            .ok()
-            .filter(|&n| n < fields.len())
-            .or_else(|| fields.iter().position(|f| f.eq_ignore_ascii_case(&field)))
-            .ok_or_else(|| {
-                usage(&format!(
-                    "轨道 {kind} 不支持 {field}。可用 --field {}",
-                    fields.join("|")
-                ))
-            })?;
+        let index = channel_index(&kind, &field)?;
         if !value.is_finite() {
             return Err(usage("需要有限数值").into());
         }

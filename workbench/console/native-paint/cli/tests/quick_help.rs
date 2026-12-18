@@ -38,3 +38,59 @@ fn global_options_and_other_commands_still_use_clap() {
     let full = help(&["help", "draw"]);
     assert!(full.contains("polygon") && full.contains("--if-revision"));
 }
+
+#[test]
+fn animation_help_is_scoped_and_syntax_repairs_do_not_edit() {
+    let overview = help(&["animation", "-h"]);
+    assert!(overview.contains("edit -h") && !overview.contains("material layers"));
+    let edit = help(&["animation", "edit", "-h"]);
+    assert!(edit.contains("--fov") && edit.contains("--from") && edit.contains("orthoHeight"));
+    for (args, hint) in [
+        (
+            vec!["edit", "--camera", "view", "--frame", "8", "--field", "fov"],
+            "--field FIELD --set VALUE",
+        ),
+        (
+            vec![
+                "edit",
+                "--camera",
+                "view",
+                "--frame",
+                "8",
+                "--field",
+                "fieldOfView",
+                "--set",
+                "38",
+            ],
+            "--field fov",
+        ),
+        (
+            vec![
+                "key",
+                "--kind",
+                "camera",
+                "--target",
+                "view",
+                "--frame",
+                "8",
+                "--channel",
+                "9",
+                "--set",
+                "38",
+            ],
+            "--if-revision",
+        ),
+        (vec!["edit", "--from", "-", "--frame", "8"], "--from"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_arachne"))
+            .arg("animation")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "usage");
+        assert!(err["message"].as_str().unwrap().contains(hint), "{err}");
+    }
+}

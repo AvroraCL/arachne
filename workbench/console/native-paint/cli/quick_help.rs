@@ -13,11 +13,24 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
   text set --project ID --layer-id 图层ID --text 新编号 --if-revision N
   view --project ID --views top --size 768 --output proof.png
   project save --project ID --output result.arcd
-工程 project history/undo/redo、limits、asset import/derive、export glb
+工程 project snapshot/diff/history/undo/redo、limits、asset import/derive、export glb
 涂装 material slots/layers/layer/preview、layout、draw、check、text、image
 建模 studio guide/schema/inspect、part、mesh、viewport、render
-动画 animation key --kind camera --target view --frame 301 --channel 9 [--set 42 --if-revision N] 查询或改值并复核
-动画 animation render/inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
+改原帧 animation edit --project ID --camera view --frame N --fov 度数
+  一次自动查修订和原帧、带修订提交、工作台读回复核其余值和轨道。无需另查。其他参数/批量见 animation edit -h
+动画 animation render/key/inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
+
+const ANIMATION: &str = r#"已有帧改值 animation edit -h，单值查询 key -h，查原帧 inspect -h，增删帧 patch -h。
+出片 animation render -h。省略子命令会读取整段动画，插值采样加 --frame N。
+完整参数 arachne help animation"#;
+
+const EDIT: &str = r#"arachne animation edit --project ID --camera view --frame N --fov 度数
+通用 --kind KIND --target NAME --frame N --field FIELD --set VALUE
+批量 --from FILE（- 读标准输入），示例 [{"kind":"camera","target":"view","frame":1,"field":"fov","value":50}]
+自动读取原帧和修订、一次提交、读回复核。可额外限制 --if-revision REV。verified 为真即已复核，无需重查。
+字段名或零起始下标。完整参数 arachne help animation edit"#;
+
+const KEY: &str = "arachne animation key --project ID --kind KIND --target NAME --frame N [--channel FIELD] 查原帧或单值与修订。修改推荐 animation edit -h。旧写法加 --channel FIELD --set VALUE --if-revision REV";
 
 const OPEN: &str = r#"arachne project open FILE [--attachment FILE]... --brief
 将 .arcd/.zip/.obj/.glb/.gltf 打开为独立副本。回执 project 为工程 ID，import.material 为涂装槽。
@@ -38,18 +51,48 @@ const VIEW: &str = r#"arachne view --project ID --views left,right,hero --size 5
 --size 每视角 128..1024。--focus 物体原名，--regions 文件标 UV 方向，--compare-materials 对照灰模和材质。
 详见 arachne help view"#;
 
+// Only suggest syntax. Never guess a value, revision or target for a write.
+fn missing_argument(error: clap::Error) -> clap::Error {
+    if error.kind() != clap::error::ErrorKind::MissingRequiredArgument {
+        return error;
+    }
+    let text = error.to_string();
+    let Some((missing, usage)) = text.split_once("Usage: ") else {
+        return error;
+    };
+    let Some((_, action)) = usage.split_once(" animation ") else {
+        return error;
+    };
+    let hint = if action.starts_with("key ") && missing.contains("--if-revision") {
+        "缺少 --if-revision。先用 arachne animation key --project ID --kind KIND --target NAME --frame N 取修订，或用 animation edit 自动检查修订"
+    } else if action.starts_with("edit ")
+        && (missing.contains("--field") || missing.contains("--set"))
+    {
+        "字段和值需成对使用。arachne animation edit --project ID --kind KIND --target NAME --frame N --field FIELD --set VALUE"
+    } else if action.starts_with("edit ")
+        && (missing.contains("--target") || missing.contains("--kind"))
+    {
+        "轨道需要 --kind 和 --target。相机可简写为 arachne animation edit --project ID --camera view --frame N --fov DEGREES"
+    } else {
+        return error;
+    };
+    clap::Error::raw(error.kind(), hint)
+}
+
 pub(super) fn parse(args: Vec<OsString>) -> clap::error::Result<Cli> {
     // Only change help text. Let clap resolve nested commands, validate
     // arguments and handle '--' so help-like file names remain positional.
     if args.len() > 1 && !args.iter().skip(1).any(|a| a == "-h" || a == "--help") {
-        return Cli::try_parse_from(args);
+        return Cli::try_parse_from(args).map_err(missing_argument);
     }
     let mut matches = Cli::command()
         .override_help(ROOT)
         .mut_subcommand("project", |c| {
             c.mut_subcommand("open", |open| open.override_help(OPEN))
         })
-        .mut_subcommand("animation", |c| c
+        .mut_subcommand("animation", |c| c.override_help(ANIMATION)
+            .mut_subcommand("edit", |q|q.override_help(format!("{EDIT}\n{}",super::animation_edit::field_help())))
+            .mut_subcommand("key", |q|q.override_help(KEY))
             .mut_subcommand("inspect", |q|q.override_help("arachne animation inspect --project ID [--kind camera --target view --frame 301] 返回 revision 和指定原始关键帧，省略筛选只查计数。"))
             .mut_subcommand("patch", |q|q.override_help(r#"arachne animation patch --project ID --if-revision N --from file.json（- 读标准输入）
 [{"kind":"camera","target":"view","keys":[{"frame":301,"values":[2,1,3,0,0,0,0,1,0,42,4,0]}]}]

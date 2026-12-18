@@ -111,6 +111,9 @@ pub fn schema() -> Value {
         "hdr":"environment patch --from studio.hdr --if-revision N",
         "render":"animation render --frames 1:120 --samples 8 --denoise oidn --resume --output film.mp4",
         "proof":"animation render --frames 1,60,120 --resolution 640x360 --output views.png",
+        "transaction":"animation edit --project ID --camera view --frame N --fov DEGREES",
+        "channels":super::animation_edit::field_help(),
+        "batch":[{"kind":"camera","target":"view","frame":1,"field":"fov","value":50}],
         "inspect":"animation inspect --kind camera --target view --frame 301",
         "edit":"--project ID --if-revision N --from file.json (or - for stdin)",
         "animation patch":[{"kind":"camera","target":"view","keys":[{"frame":1,"values":[2,1,3,0,0,0,0,1,0,40,4,0],"interpolation":"linear"}],"remove":[20]}],
@@ -130,9 +133,9 @@ pub struct Channel {
     target: String,
     #[arg(long)]
     frame: u32,
-    /// 从 0 开始的 values 下标，相机视场角为 9
-    #[arg(long)]
-    channel: usize,
+    /// 名称或从 0 开始的 values 下标。省略返回单个原帧
+    #[arg(long, visible_alias = "field")]
+    channel: Option<String>,
     /// 省略只查一个数值。写入后自动复核
     #[arg(long, requires = "if_revision", allow_hyphen_values = true)]
     set: Option<f64>,
@@ -141,6 +144,14 @@ pub struct Channel {
 }
 
 pub fn channel(project: Option<&str>, configured: Option<PathBuf>, args: Channel) -> Result<Value> {
+    let channel = args
+        .channel
+        .as_deref()
+        .map(|f| super::animation_edit::channel_index(&args.kind, f))
+        .transpose()?;
+    if args.set.is_some() && channel.is_none() {
+        return Err(super::Error::new("usage","请指定 --channel FIELD，或用 animation edit --kind KIND --target NAME --frame N --field FIELD --set VALUE").into());
+    }
     let (service, id, data) = registered_scene::desktop_workbench(project, configured)?;
     let lookup = || -> Result<(u64, Value)> {
         let query = Inspect {
@@ -154,13 +165,17 @@ pub fn channel(project: Option<&str>, configured: Option<PathBuf>, args: Channel
             .as_array()
             .and_then(|rows| rows.first())
             .ok_or("未找到目标轨道")?["key"];
-        if !key["values"][args.channel].is_number() {
+        if !key.is_object() || channel.is_some_and(|i| !key["values"][i].is_number()) {
             return Err("未找到关键帧或通道".into());
         }
-        Ok((rev, key["values"].clone()))
+        Ok((rev, key.clone()))
     };
-    let (rev, mut values) = lookup()?;
-    let before = values[args.channel].take();
+    let (rev, mut key) = lookup()?;
+    let Some(channel) = channel else {
+        return Ok(json!({"revision":rev,"key":key}));
+    };
+    let mut values = key["values"].take();
+    let before = values[channel].take();
     let Some(v) = args.set else {
         return Ok(json!({"revision":rev,"value":before}));
     };
@@ -170,7 +185,7 @@ pub fn channel(project: Option<&str>, configured: Option<PathBuf>, args: Channel
     if Some(rev) != args.if_revision {
         return Err(project_history::conflict(rev).into());
     }
-    values[args.channel] = json!(v);
+    values[channel] = json!(v);
     let body = json!({"revision":rev,"operations":[{"op":"animationPatch","patch":[{
         "kind":args.kind,"target":args.target,"keys":[{"frame":args.frame,"values":values}]
     }]}]});
@@ -180,8 +195,10 @@ pub fn channel(project: Option<&str>, configured: Option<PathBuf>, args: Channel
     )?;
     let saved = &result["revision"];
     let (current, readback) = lookup().map_err(|e| format!("已提交修订 {saved}，复核失败：{e}"))?;
-    if saved.as_u64() != Some(current) || readback[args.channel].as_f64() != Some(v) {
+    if saved.as_u64() != Some(current) || readback["values"][channel].as_f64() != Some(v) {
         return Err(format!("已提交修订 {saved}，读回结果不同，请核对修订 {current}").into());
     }
-    Ok(json!({"revision":current,"before":before,"value":readback[args.channel],"verified":true}))
+    Ok(
+        json!({"revision":current,"before":before,"value":readback["values"][channel],"verified":true}),
+    )
 }

@@ -362,7 +362,24 @@ For a GLB assembled outside the workbench, run `arachne part check-materials --g
 
 ## Local animation edits and rendering
 
-These commands require the updated workbench and CLI. Replace ID with the project ID and N with the current revision. Use a fresh output path. Read the original camera key before editing it. The second command changes just the field of view, then checks the saved value.
+Use matching workbench and CLI builds. When the frame and desired value are known, agents should use one `animation edit`. It reads the original key and revision, commits once with that revision and reads back from the workbench. Supply `--if-revision N` to require a specific prior revision. Replace ID with the project ID.
+
+```bash
+arachne animation edit --project ID --camera view --frame 80 --fov 50
+```
+
+A single edit returns the old and new values and revision. When both `verified` and `othersUnchanged` are true, skip additional queries. Checks cover every value and interpolation field in the key, other tracks and project document fields, excluding revision, update time and external file contents. Inspect current state on conflict. If verification fails after commit, check the project before retrying.
+
+For multiple existing channels use `arachne animation edit --project ID --from edits.json` or `--from -` for standard input. The following edits share one commit and one undo step. See `animation edit -h` for names and indices. Specify each channel only once per key.
+
+```json
+[{"kind":"camera","target":"view","frame":80,"field":"fov","value":50},
+ {"kind":"camera","target":"view","frame":80,"field":"eyeX","value":2}]
+```
+
+Across several operations, run `arachne project snapshot --project ID --output before.json` first, then `arachne project diff --project ID --from before.json` to list added, removed and changed sections and tracks. Choose a new filename. Fingerprints cannot restore a project.
+
+For a read-only query use `animation key`. Omit the channel to read one raw key. For the separate steps below, replace N with the revision you read.
 
 ```bash
 arachne animation key --project ID --kind camera --target view --frame 301 --channel 9 --brief

@@ -96,6 +96,8 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
     [{"points":[[0.1,0.2],[0.8,0.5]],"radius":12,"color":"#227799"}]  左上原点，半径为像素
   image export --project ID --output canvas.png
   export glb --project ID --size 2048 --output model.glb  贴图上限 512、1024、2048、4096、8192
+  animation edit --project ID --camera view --frame N --fov DEGREES  自动读取原帧和修订、提交并复核，成功无需再查
+  animation edit -h 查看字段和批量格式。只读用 animation key，跨操作验收用 project snapshot/diff
   ui guide --json  读取 AI 教学模式说明和示例。ui connect --project ID --json 获取一次性协作链接
   viewport status | list | select | isolate | exit-local  查询或控制已连接的三维视口，详见 viewport -h
   plugin list | inspect ID | install SOURCE | enable ID | disable ID | update ID | rollback ID | remove ID
