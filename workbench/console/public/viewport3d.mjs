@@ -390,7 +390,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     });
     try{
       const traced=pathTracer.render(root,camera,modelBounds,displaySettings,scene.children.filter(object=>object.isDirectionalLight),scanScene,!!axisMotion,!manualClip,
-        pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):null);
+        pose?.some(o=>o.kind==='light')?animatedLights(doc.paint.renderLighting,pose):
+          doc?.paint.renderLighting?.world?doc.paint.renderLighting:null);
       if(!traced)renderScene();
       else if(pathTracer.state().phase==='paused')return;
       else drawTracedGrid();

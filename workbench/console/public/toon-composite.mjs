@@ -8,7 +8,7 @@ const fragmentShader=`
 uniform sampler2D image,depthMap;
 uniform vec2 pixel;
 uniform float nearZ,farZ,focus,aperture,fringe,bloom;
-uniform bool ortho,physical;
+uniform bool ortho,physical,skyBackground;
 uniform float density,seaLevel;
 uniform mat4 invProjection,viewWorld;
 uniform vec3 sunDir;
@@ -48,7 +48,7 @@ void main(){
   color.rgb+=glow*(bloom/12.);
   // Analytic optical depth through a vertically exponential participating medium.
   float depth=texture2D(depthMap,coord).x;
-  if(density>0.&&depth<1.&&color.a>0.){
+  if(density>0.&&(depth<1.||skyBackground)&&color.a>0.){
     vec4 p=invProjection*vec4(2.*coord-1.,2.*depth-1.,1.);
     vec3 ray=mat3(viewWorld)*(p.xyz/p.w);
     vec3 origin=viewWorld[3].xyz;
@@ -56,6 +56,8 @@ void main(){
     float dy=clamp(ray.y/65.,-14.,14.);
     float mean=abs(dy)<.001?1.:(1.-exp(-dy))/dy;
     float optical=density*.0025*length(ray)*exp(clamp((seaLevel-origin.y)/65.,-14.,8.))*mean;
+    // Continue the same haze across the horizon and fade it towards the zenith.
+    if(depth>=1.)optical=density*.1625/max(.004,normalize(ray).y);
     float phase=pow(max(dot(normalize(ray),sunDir),0.),6.);
     vec3 fog=mix(vec3(.49,.59,.72),vec3(1.38,.86,.46),phase);
     color.rgb=mix(color.rgb,fog*color.a,1.-exp(-optical));
@@ -79,7 +81,7 @@ export function createToonComposite(){
       const type=renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType;
       target=new T.WebGLRenderTarget(size.x,size.y,{type,depthTexture:new T.DepthTexture(size.x,size.y)});
       const uniforms={};
-      for(const k of ['physical','density','seaLevel','invProjection','viewWorld','sunDir','image','depthMap','pixel','nearZ','farZ','focus','ortho','aperture','fringe','bloom'])uniforms[k]={value:null};
+      for(const k of ['physical','skyBackground','density','seaLevel','invProjection','viewWorld','sunDir','image','depthMap','pixel','nearZ','farZ','focus','ortho','aperture','fringe','bloom'])uniforms[k]={value:null};
       quad=new FullScreenQuad(new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
         vertexShader:'varying vec2 coord; void main(){coord=uv; gl_Position=vec4(position.xy,0.,1.);}',fragmentShader}));
     }
@@ -91,8 +93,8 @@ export function createToonComposite(){
     const original=renderer.getRenderTarget();
     try{renderer.setRenderTarget(target);renderer.render(scene,camera);}
     finally{renderer.setRenderTarget(original);}
-    const az=T.MathUtils.degToRad(look.world?.azimuth||0),elev=T.MathUtils.degToRad(look.world?.elevation||0);
-    const params={physical:!!look.world,density:look.world?.fog||0,seaLevel:look.world?.ocean?.level||0,
+    const az=T.MathUtils.degToRad((look.world?.azimuth||0)+(look.world?.sky==='hdr'?look.world.rotation||0:0)),elev=T.MathUtils.degToRad(look.world?.elevation||0);
+    const params={skyBackground:!!look.world?.background,physical:!!look.world,density:look.world?.fog||0,seaLevel:look.world?.ocean?.level||0,
       invProjection:camera.projectionMatrixInverse,viewWorld:camera.matrixWorld,
       sunDir:new T.Vector3(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev)),image:target.texture,depthMap:target.depthTexture,pixel:new T.Vector2(1/size.x,1/size.y),
       nearZ:camera.near,farZ:camera.far,focus:look.focus,ortho:!!camera.isOrthographicCamera,

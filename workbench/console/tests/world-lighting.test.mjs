@@ -14,7 +14,7 @@ test('Rust daylight uses one direction for the sky and scene sun',()=>{
   const map=projectEnvironment(null,l);
   assert.ok(map.image.data.some(n=>n>1));
   map.dispose();
-  for(const patch of [{fog:-1},{haze:2},{sky:'hdr'},{hdr:'untrusted'},{elevation:91},{invalid:1}])
+  for(const patch of [{backgroundEv:11},{rotation:-1},{mixed:1},{fog:-1},{haze:2},{sky:'hdr'},{hdr:'untrusted'},{elevation:91},{invalid:1}])
     assert.throws(()=>lighting(patch));
 });
 test('HDR is linear, north up and retained when background is disabled',async()=>{
@@ -23,6 +23,10 @@ test('HDR is linear, north up and retained when background is disabled',async()=
   const patch=await importPanorama(new File([header,bytes],'sky.hdr'));
   const l=lighting({...patch,background:false});
   assert.equal(l.world.background,false);
+  const turned=lighting({...patch,rotation:90,backgroundEv:-2,mixed:true});
+  const [x,y,z]=daylight(l.world).direction;
+  const rotated=daylight(turned.world).direction;
+  assert.ok(Math.hypot(rotated[0]-z,rotated[1]-y,rotated[2]+x)<1e-6);
   const texture=worldTexture(l.world);
   assert.ok(texture.image.data[1]>.9);
   assert.ok(texture.image.data.at(-4)>3.9);
@@ -36,10 +40,14 @@ test('ocean validates wave controls and evaluates time from the frame, not the w
   const ocean={level:-8,height:1.2,wind:10,direction:60,foam:.4};
   assert.throws(()=>lighting({ocean:{...ocean,wind:-1}}));
   const [sun]=projectLightRig(lighting({ocean}),new Vector3(),1);
-  const sea=createOcean(ocean,sun);
+  const wake={x:4,z:-54,heading:90,length:244,beam:26};
+  assert.throws(()=>lighting({ocean:{...ocean,wake:{...wake,beam:245}}}));
+  const sea=createOcean(lighting({ocean:{...ocean,wake}}).world.ocean,sun);
   const u=sea.mesh.material.uniforms;
   assert.equal(sea.mesh.position.y,-8);
   assert.equal(u.waves.value.length,8);
+  assert.deepEqual(u.wake.value.toArray(),[4,-54,244,26]);
+  assert.equal(u.heading.value.x,1);
   sea.setTime(8);sea.setTime(2);assert.equal(u.time.value,2);
   assert.ok(u.waves.value.every(w=>Math.abs(w.z**2-9.81*Math.hypot(w.x,w.y))<1e-6));
   sea.dispose();

@@ -10,6 +10,10 @@ struct World {
     sky: String,
     #[serde(rename = "background")]
     _background: bool,
+    #[serde(default)]
+    background_ev: f64,
+    #[serde(default)]
+    rotation: f64,
     strength: f64,
     azimuth: f64,
     elevation: f64,
@@ -31,6 +35,17 @@ struct Ocean {
     wind: f64,
     direction: f64,
     foam: f64,
+    #[serde(default)]
+    wake: Option<Wake>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wake {
+    x: f64,
+    z: f64,
+    heading: f64,
+    length: f64,
+    beam: f64,
 }
 
 pub fn check(v: &Value) -> Result<(), &'static str> {
@@ -39,6 +54,8 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
         || !(0.0..=360.0).contains(&w.azimuth)
         || !(-12.0..=90.0).contains(&w.elevation)
         || !(0.0..=20.0).contains(&w.strength)
+        || !(-10.0..=10.0).contains(&w.background_ev)
+        || !(0.0..=360.0).contains(&w.rotation)
         || !(0.0..=1.0).contains(&w.haze)
         || !(0.0..=2.0).contains(&w.fog)
     {
@@ -56,6 +73,16 @@ pub fn check(v: &Value) -> Result<(), &'static str> {
         return Err("请选择 HDR 或 EXR 环境贴图");
     }
     if let Some(o) = w.ocean {
+        if let Some(k) = o.wake {
+            if k.x.abs() > 1e6
+                || k.z.abs() > 1e6
+                || !(0.0..=360.0).contains(&k.heading)
+                || !(0.1..=10000.).contains(&k.length)
+                || !(0.1..=k.length).contains(&k.beam)
+            {
+                return Err("请核对航迹位置、方向和船宽，船宽不可超过船长");
+            }
+        }
         if o.level.abs() > 1e6
             || !(0.0..=20.0).contains(&o.height)
             || !(0.0..=50.0).contains(&o.wind)

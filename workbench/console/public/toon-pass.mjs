@@ -1,3 +1,4 @@
+import {daylight} from './world-texture.mjs';
 import * as T from 'three';
 import {vertexShader,fragmentShader} from './toon-shaders.mjs';
 import {createToonComposite} from './toon-composite.mjs';
@@ -73,12 +74,18 @@ export async function createToonPass(parser){
     const view=camera.matrixWorldInverse;
     forward.transformDirection(view);right.transformDirection(view);
     const a=look.lightAngle*Math.PI/180;
-    const light=new T.Vector3(Math.sin(a),.55,Math.cos(a)).transformDirection(view);
+    const light=look.world?.mixed
+      ?new T.Vector3().fromArray(daylight(look.world).direction)
+      :new T.Vector3(Math.sin(a),.55,Math.cos(a));
+    light.transformDirection(view);
     const size=renderer.getDrawingBufferSize(new T.Vector2());
     const pixel=new T.Vector2(2/size.x,2/size.y);
     try{
       for(const mesh of meshes){
         const source=mesh.material;
+        // Only MMD surfaces explicitly tagged by the importer enter the toon pass.
+        // Scene props keep their original PBR pipeline, normal maps and shadows.
+        if(look.world?.mixed&&!styles.has(label(source)))continue;
         const {fill,line,shell,style,uniforms:u}=slot(mesh,source);
         const surface=Object.hasOwn(look.materials,label(source))?look.materials[label(source)]:null;
         const map=source.map;

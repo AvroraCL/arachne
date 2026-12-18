@@ -33,7 +33,8 @@ void main(){
 const fragmentShader=`
 uniform sampler2D tDiffuse,ripples;
 uniform float time,amplitude,wind,foam;
-uniform vec2 along;
+uniform vec2 along,heading;
+uniform vec4 wake;
 uniform vec3 sunDir,sunColor;
 varying vec4 mirror;
 varying vec3 surface,slope;
@@ -60,6 +61,22 @@ void main(){
   vec3 sea=mix(body,reflected,fresnel)+sunColor*facet*2.3;
   float caps=smoothstep(.35,.77,crest*.75+a.z+b.z*.72+c.z*.58+length(grad)*.5-.32);
   sea=mix(sea,vec3(.63,.81,.86)*(.54+.56*light),caps*foam*min(1.,amplitude));
+  if(wake.z>0.){
+    vec2 q=surface.xz-wake.xy;
+    float aft=.5*wake.z-dot(q,heading);
+    float across=abs(dot(q,vec2(heading.y,-heading.x)));
+    float beam=wake.w*.5;
+    float hull=min(beam,max(aft,0.)*.37);
+    float spray=beam*(.075+.010*max(0.,aft/beam));
+    float churn=(a.z+b.z*.5)*beam*.36;
+    float wash=exp(-abs(across-hull-.034*aft+churn)/spray);
+    float bow=exp(-abs(across-.325*aft+churn*2.)/spray);
+    float stern=smoothstep(.89,1.1,aft/wake.z)*exp(-across/(beam*.95));
+    float fade=smoothstep(0.,.4*beam,aft)*(1.-smoothstep(.86,2.65,aft/wake.z));
+    float froth=texture2D(ripples,vec2(across,aft-time*6.)/(beam*4.)).b;
+    float mask=clamp((wash*1.35+bow*.42+stern)*fade*(.7+2.1*(froth-.5)+a.z),0.,1.);
+    sea=mix(sea,vec3(.66,.86,.89),mask*foam);
+  }
   gl_FragColor=vec4(sea,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -72,10 +89,13 @@ export function createOcean(settings,sun){
   map.wrapS=map.wrapT=T.RepeatWrapping;map.generateMipmaps=true;
   map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true;
   const uniforms={...Reflector.ReflectorShader.uniforms};
-  for(const key of ['time','amplitude','wind','foam','along','sunDir','sunColor','ripples','waves'])uniforms[key]={value:null};
+  for(const key of ['time','amplitude','wind','foam','along','sunDir','sunColor','wake','heading','ripples','waves'])uniforms[key]={value:null};
   const mesh=new Reflector(new T.PlaneGeometry(2,2,256,256),{textureWidth:768,textureHeight:512,
     multisample:0,shader:{name:'ArachneOcean',uniforms,vertexShader,fragmentShader}});
   const u=mesh.material.uniforms;
+  const wake=settings.wake,angle=T.MathUtils.degToRad(wake?.heading||0);
+  u.heading.value=new T.Vector2(Math.sin(angle),Math.cos(angle));
+  u.wake.value=wake?new T.Vector4(wake.x,wake.z,wake.length,wake.beam):new T.Vector4(0,0,0,0);
   u.time.value=0;u.ripples.value=map;u.amplitude.value=height;u.foam.value=foam;u.wind.value=wind;
   const theta=T.MathUtils.degToRad(direction);
   u.along.value=new T.Vector2(Math.sin(theta),Math.cos(theta));

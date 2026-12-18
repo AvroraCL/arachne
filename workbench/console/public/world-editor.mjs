@@ -27,7 +27,10 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
     }catch(e){error(e);}finally{open.disabled=false;}
   };
   const controls={
+    mixed:check(body,'mixed','仅角色卡通着色',update),
     background:check(body,'background','显示天空',update),
+    backgroundEv:number(body,'backgroundEv','背景曝光 EV',-10,10,.05,.1,update),
+    rotation:number(body,'rotation','全景旋转 °',0,360,.5,.1,update),
     azimuth:number(body,'azimuth','太阳方位 °',0,360,.5,.1,update),
     elevation:number(body,'elevation','太阳高度 °',-12,90,.2,.1,update),
     strength:number(body,'strength','太阳强度',0,20,.02,.01,update),
@@ -45,6 +48,12 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
     direction:number(sea,'direction','风向 °',0,360,.5,.1,waves),
     foam:number(sea,'foam','浪花',0,1,.01,.01,waves)
   };
+  const wakeToggle=check(sea,'wake','船舶航迹',({wake})=>waves({wake:wake?{x:0,z:0,length:100,beam:15,heading:0}:null}));
+  const trail=el('div');sea.append(trail);
+  const wakeFields={};
+  for(const [key,label,min,max] of [['x','中心 X',-1e6,1e6],['z','中心 Z',-1e6,1e6],['heading','航向 °',0,360],['length','船长',.1,10000],['beam','船宽',.1,10000]]){
+    wakeFields[key]=number(trail,key,label,min,max,.1,.1,patch=>waves({wake:{...world.ocean.wake,...patch}}));
+  }
   return (value,busy)=>{
     world=value||worldDefaults;
     body.hidden=!value;
@@ -54,11 +63,18 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
       input.disabled=busy;
       if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=world.ocean[k];
     }
+    const wake=world.ocean?.wake;
+    wakeToggle.disabled=busy;wakeToggle.checked=!!wake;trail.hidden=!wake;
+    if(wake)for(const [k,input] of Object.entries(wakeFields)){
+      input.disabled=busy;
+      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=wake[k];
+    }
+    controls.rotation.closest('label').hidden=world.sky!=='hdr';
     controls.haze.closest('label').hidden=world.sky==='hdr';
     for(const [k,input] of Object.entries(controls)){
       input.disabled=busy;
       if(input.type==='checkbox')input.checked=world[k];
-      else if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=world[k];
+      else if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=world[k]??worldDefaults[k];
     }
   };
 }

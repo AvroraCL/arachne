@@ -5,16 +5,17 @@ import {createToonComposite} from './toon-composite.mjs';
 
 export function createViewportWorld(scene,renderer){
   const post=createToonComposite();
-  let sun,sky,key,ocean,seconds=0;
+  let sun,sky,key,rigKey,ocean,seconds=0;
   function clearSun(){
     if(sun){scene.remove(sun,sun.target);sun.shadow.dispose();sun=null;}
   }
   function dispose(){
     clearSun();
     ocean?.dispose();ocean=null;
+    scene.backgroundIntensity=1;
     if(scene.environment===sky)scene.environment=null;
     if(scene.background===sky)scene.background=null;
-    sky?.dispose();sky=key=null;
+    sky?.dispose();sky=key=rigKey=null;
     post.dispose();
   }
   function sync(lighting,center,radius){
@@ -28,8 +29,12 @@ export function createViewportWorld(scene,renderer){
     scene.environment=sky;
     scene.environmentIntensity=lighting.environmentStrength;
     scene.environmentRotation.y=0;
+    scene.backgroundIntensity=2**(world.backgroundEv||0);
     if(world.background)scene.background=sky;
     else if(scene.background)scene.background=new T.Color(lighting.environmentColor);
+    const rig=JSON.stringify([center,radius,world.azimuth,world.elevation,world.rotation,
+      world.haze,world.sky,world.strength,world.ocean]);
+    if(rigKey===rig){renderer.shadowMap.enabled=sun.castShadow;return;}
     clearSun();
     sun=worldSun(world,new T.Vector3(...center),radius);
     sun.castShadow=world.strength>0;
@@ -47,6 +52,7 @@ export function createViewportWorld(scene,renderer){
       ocean.setTime(seconds);
       scene.add(ocean.mesh);
     }
+    rigKey=rig;
   }
   function draw(camera,world){
     if(!world?.fog){renderer.render(scene,camera);return;}
