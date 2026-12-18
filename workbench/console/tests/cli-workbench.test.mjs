@@ -412,3 +412,61 @@ test('M-01 N-08 has matching physical proportions on differently stretched UV pa
   }
   assert.deepEqual(read(),initial);
 });
+
+test('open raw models directly, preserve tiled UVs and generate an atlas only for unmapped OBJ',async t=>{
+  const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-cli-model-'));
+  t.after(()=>fs.rm(data,{recursive:true,force:true}));
+  const {unpack}=await import('../mesh-glb.mjs');
+  const run=(...args)=>{
+    const result=runCli(['--data-dir',data,'--brief',...args],{ARACHNE_NODE:process.execPath});
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const open=(...args)=>run('project','open',...args);
+  const read=async result=>JSON.parse(await fs.readFile(path.join(data,'projects',result.project,'project.json'),'utf8'));
+  const model=path.join(data,'整车.OBJ'),mtl=path.join(data,'车漆.mtl');
+  const body='mtllib 车漆.mtl\no Hull\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nusemtl Body\n';
+  await fs.writeFile(model,body+'f 1 2 3 4\n');
+  const unused=runCli(['project','open',model,'--material','默认材质','--data-dir',data,'--json'],{ARACHNE_NODE:process.execPath});
+  assert.match(unused.stderr,/所选 OBJ 材质/);
+  const bare=open(model);
+  assert.equal(bare.import.generatedUV,true);
+  assert.equal(bare.import.material,'Body');
+  assert.ok(!bare.follow);
+  const projected=unpack(await fs.readFile((await read(bare)).source.reviewSource));
+  const quad=projected.doc.meshes[0].primitives[0];
+  assert.deepEqual(quad.extras.arachneFaceGroups,[0,0]);
+  assert.equal(projected.doc.accessors[quad.attributes.TEXCOORD_0].count,4);
+
+  await fs.writeFile(mtl,'newmtl Body\nKd 0.75 0.25 0.5\nnewmtl Wheel\nKd 0 0 0\n');
+  const tiled=body+'vt 2.25 0.25\nvt 3.25 0.25\nvt 3.25 0.75\nf 1/1 2/2 3/3\n';
+  await fs.writeFile(model,tiled);
+  const rejected=runCli(['project','open',model,'--data-dir',data,'--json'],{ARACHNE_NODE:process.execPath});
+  assert.notEqual(rejected.status,0);
+  assert.match(rejected.stderr,/--repeat-uv/);
+  const imported=open(model,'--repeat-uv','--attachment',mtl);
+  assert.equal(imported.import.generatedUV,false);
+  const original=await read(imported);
+  const {doc,bin}=unpack(await fs.readFile(original.source.reviewSource));
+  const uv=doc.accessors[doc.meshes[0].primitives[0].attributes.TEXCOORD_0];
+  const start=(doc.bufferViews[uv.bufferView].byteOffset??0)+(uv.byteOffset??0);
+  assert.deepEqual(Array.from({length:6},(_,i)=>bin.readFloatLE(start+4*i)),[2.25,.75,3.25,.75,3.25,.25]);
+  assert.deepEqual(doc.materials[0].pbrMetallicRoughness.baseColorFactor.slice(0,3),[.75,.25,.5]);
+  assert.equal(doc.materials[0].extras.arachneRepeatUV,true);
+  assert.equal((await read(open(original.source.reviewSource))).source.uvSha256,original.source.uvSha256);
+  const archive=path.join(data,'vehicle.arcd');
+  run('project','save','--project',imported.project,'--output',archive);
+  const copy=await read(open(archive));
+  assert.equal(copy.source.uvSha256,original.source.uvSha256);
+  assert.deepEqual(await fs.readFile(copy.source.reviewSource),await fs.readFile(original.source.reviewSource));
+  assert.equal(await fs.readFile(model,'utf8'),tiled);
+
+  // The first material has UV accessors, but only the second fits the base tile.
+  await fs.writeFile(model,tiled+'o Wheel\nusemtl Wheel\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/4 3/5 4/6\n');
+  const vehicle=open(model,'--attachment',mtl);
+  assert.equal(vehicle.import.meshes,2);
+  assert.equal(vehicle.import.material,'Wheel');
+  assert.equal(open(model,'--attachment',mtl,'--repeat-uv','--material','Body').import.material,'Body');
+  await fs.writeFile(model,body+'f 1/1 2/2 3/3\n');
+  assert.match(runCli(['--data-dir',data,'project','open',model,'--repeat-uv','--json'],{ARACHNE_NODE:process.execPath}).stderr,/编号超出范围/);
+});

@@ -371,3 +371,19 @@ arachne view --project ID --views front,hero --compare-materials --output pair.p
 返回工程修订号 `revision`、帧率 `fps` 和按顺序排列的 `frames`。每项包含请求帧号 `frame`、时间轴帧号 `sourceFrame` 和与单帧采样一致的 `pose`。加上 `--clip Walk` 时，从片段第 0 帧开始计数。比如片段从第 25 帧开始，`--clip Walk --frames 0:2` 对应时间轴第 25 至 27 帧。
 
 一次最多采样 4096 帧、合计 131072 条轨道姿态。请求过大时请分段，合并前确认各段的修订号一致。
+
+## 直接打开整车模型
+
+在「文件 → 打开工程文件」选择 OBJ、GLB 或 glTF，也可以拖到工作台。只选 OBJ 会保留物体和材质槽。要读入材质参数和源贴图，一并选择 MTL 和图片。整个 OBJ 都没有 UV 时会自动展开并打包，不会把原图套到新坐标上。已有的 UV 不会重新排列。
+
+{{openModel}}
+
+将文件名换成你的模型。配套文件逐个加 `--attachment`，例如 `--attachment car.mtl --attachment hull.png`。外置 glTF 同样要指定 BIN 和图片。缺图时可用 `--no-textures`。默认 Y 向上，Z 向上的 OBJ 加 `--up z`。
+
+从回执取 `project` 和 `import.material`，用 `import.generatedUV` 确认是否自动展开。重复操作请复用工程 ID，每次打开都会创建新副本。自动选择会跳过不能绘制的材质，模型部件仍保留。需要指定目标时，OBJ 用 `--material 材质名`，GLB 和 glTF 用材质编号。
+
+仅当无底色贴图的材质需要在 0–1 之外重复同一图案时，勾选「超界 UV 平铺」或加 `--repeat-uv`。这会保留原坐标并按周期绘制。已有底色贴图遵循原采样器。各瓦片内容不同的 UDIM 请保持关闭。
+
+{{modelProof}}
+
+先在固定光照下对照灰模和材质，再用 `draw --preview` 试排图案。预览加 `--brief` 时，超过四个未绘制材质只返回数量，需要完整清单时用 `--json`。

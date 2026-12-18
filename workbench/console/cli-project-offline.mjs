@@ -3,15 +3,40 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DATA,read} from './store.mjs';
 import {restorePaint,runPaintCommands,previewDrawing,importPreparedPaint,savePaintText,textureSetDocument,livePaintInput} from './paint.mjs';
+import {importModelProject} from './model-registration.mjs';
+import {planFileUpload} from './public/uv-selection-geometry.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 import {livePaint,stopLivePaint} from './paint-live.mjs';
 import {editRegisteredParts} from './cli-part-edit.mjs';
+
+async function openModel({format,params,paths}){
+  const contentType=format==='glb'?'model/gltf-binary':'multipart/form-data; boundary=offline';
+  const {name,material,upAxis,preserveTextures,maxBytes,sizeError}=planFileUpload({
+    operation:'options',format,contentType,name:params.name,material:params.material,
+    textures:params.textures,upAxis:params.up
+  });
+  const [model,...files]=await Promise.all(paths.map(async file=>({
+    name:path.basename(file),bytes:(await fs.stat(file)).size
+  })));
+  if(format==='glb'){
+    if(model.bytes>maxBytes)throw Error(sizeError);
+  }else planFileUpload({operation:'files',format,models:[model],attachments:files});
+  const scratch=await fs.mkdtemp(path.join(DATA,'.open-model-'));
+  try{
+    const attachments=files.map(({name},i)=>({name,path:paths[i+1]}));
+    return await importModelProject(paths[0],scratch,format,{
+      name,material,upAxis,preserveTextures,attachments,receipt:true,repeatUv:params.repeatUV==='1'
+    });
+  }finally{await fs.rm(scratch,{recursive:true,force:true});}
+}
 
 async function execute(){
   let text='';
   for await(const chunk of process.stdin.setEncoding('utf8'))text+=chunk;
   const request=JSON.parse(text);
-  if(request.archive){
+  if(request.modelImport){
+    console.log(JSON.stringify(await openModel(request.modelImport)));
+  }else if(request.archive){
     const dir=await fs.mkdtemp(path.join(DATA,'.open-project-'));
     try{
       const {id,name,revision}=await restorePaint(request.archive,dir);

@@ -100,7 +100,7 @@ pub(super) fn console_command(data: &Path, script: &'static str) -> Result<Comma
         );
     Ok(cmd)
 }
-fn offline(data: &Path, input: &Value) -> Result<Value> {
+pub(super) fn offline(data: &Path, input: &Value) -> Result<Value> {
     piped(offline_command(data)?, input)
 }
 
@@ -449,12 +449,16 @@ pub fn open(archive: &Path, configured: Option<PathBuf>) -> Result<Value> {
         Access::Desktop(lock) => Workbench::from_url(&lock.url)?.upload_zip(&input)?,
         Access::Offline(_) => offline(&data, &json!({"archive":input}))?,
     };
+    Ok(opened(&doc, &owner))
+}
+
+pub(super) fn opened(doc: &Value, owner: &Access) -> Value {
     let mut follow = json!({"mode":"registered","published":false,"project":doc["id"],
         "hint":"副本已登记。请在同一数据目录的工作台中按工程 ID 打开，原窗口不会自动切换。"});
-    if let Access::Desktop(lock) = &owner {
+    if let Access::Desktop(lock) = owner {
         follow["service"] = json!(lock.url);
     }
-    Ok(json!({"opened":true,"project":doc["id"],"name":doc["name"],"revision":doc["revision"],"follow":follow}))
+    json!({"opened":true,"project":doc["id"],"name":doc["name"],"revision":doc["revision"],"follow":follow})
 }
 pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) -> Result<Value> {
     let (data, id) = location(project, configured, false)?;

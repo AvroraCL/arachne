@@ -13,6 +13,8 @@ mod limits;
 mod local_workbench;
 mod media_cli;
 mod mmd_cli;
+mod multipart;
+mod model_open;
 mod project_history;
 mod plugin_cli;
 mod query;
@@ -54,7 +56,9 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   plugin plan 命令ID --input input.json  预检后用 plugin run --plan 计划ID --key 操作ID --wait
   job status --key 操作ID  查询或恢复结果。job verify 任务ID  重新核对文件
 离线涂装速查（UV 左上原点，右、下为正，范围 0..1）
-  已有工作 ID 就从 view 开始。否则 project open scene.arcd --json 取 ID。
+  已有工程 ID 请直接复用。project open scene.arcd 打开工程，project open car.obj --brief 导入模型。
+  MTL、BIN 和图片逐个用 --attachment 指定。回执 import.material 为目标材质。
+  GLB/glTF 同样可直接打开。无底色贴图的跨界平铺用 --repeat-uv，缺贴图用 --no-textures。
   view --project ID --regions regions.json --output axes.png  只读方向图，红向右、绿向下
   layout --project ID --regions regions.json --brief  量可印面毫米尺寸。无区域文件可先用 --islands --json
   draw --project ID --regions regions.json --from layers.json --preview draft.png --brief
@@ -191,8 +195,8 @@ enum Command {
 }
 #[derive(Subcommand)]
 enum Project {
-    /// 打开工程包为独立的可编辑工作副本
-    Open { archive: PathBuf },
+    /// 打开工程包或直接导入 OBJ、GLB、glTF 为独立可编辑副本
+    Open(model_open::Options),
     /// 新建空的建模工程源稿
     Create(scene::Create),
     /// 保存为工作台可重开的原生工程包
@@ -494,8 +498,8 @@ fn run(cli: Cli) -> Result<Value, Error> {
             let input = serde_json::from_slice(&body).map_err(|err| scene_error(err.into()))?;
             return registered_scene::mesh_edit(project, configured, input).map_err(scene_error);
         }
-        Command::Project(Project::Open { archive }) => {
-            return registered_scene::open(&archive, configured).map_err(scene_error)
+        Command::Project(Project::Open(options)) => {
+            return model_open::run(options, configured).map_err(scene_error)
         }
         Command::Project(Project::Create(c)) => return scene::create(c).map_err(scene_error),
         Command::Project(Project::Save(c)) => {
@@ -833,6 +837,15 @@ fn compact_check(report: &mut Value) {
 }
 
 fn brief(mut value: Value, projected: bool) -> Value {
+    if let Some(slots) = value.get("unpaintedSlots").and_then(Value::as_array) {
+        if slots.len() > 4 {
+            value["unpaintedSlotCount"] = json!(slots.len());
+            value.as_object_mut().unwrap().remove("unpaintedSlots");
+        }
+    }
+    if value["opened"] == true && value.get("import").is_some() {
+        value.as_object_mut().unwrap().remove("follow");
+    }
     if value["studio"] == true {
         value.as_object_mut().unwrap().remove("createdLayers");
         value.as_object_mut().unwrap().remove("updatedLayers");

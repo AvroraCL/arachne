@@ -371,3 +371,19 @@ For a GLB assembled outside the workbench, run `arachne part check-materials --g
 The response contains the project `revision`, `fps` and an ordered `frames` array. Each row gives the requested `frame`, its timeline `sourceFrame` and the same `pose` as single-frame sampling. With `--clip Walk`, local frames start at zero. For a clip starting at frame 25, `--clip Walk --frames 0:2` samples timeline frames 25 through 27.
 
 Each call accepts up to 4096 frames and 131072 track poses in total. Split larger jobs into batches and check that all revisions match before combining results.
+
+## Open a vehicle model
+
+Choose File → Open Project File or drop an OBJ, GLB or glTF into the workbench. An OBJ alone retains objects and material slots. Select the MTL and images with it to load their contents. An OBJ with no mapped faces gets a new packed UV atlas without source images. Existing UVs stay in place.
+
+{{openModel}}
+
+Replace the filename with your model. Add each companion file explicitly, for example `--attachment car.mtl --attachment hull.png`. Include external BIN files and images for glTF. Use `--no-textures` if images are missing. OBJ defaults to Y up. Use `--up z` for Z up.
+
+Read `project` and `import.material` from the response. Check `import.generatedUV` for automatic unwrapping. Reuse the ID for edits. Each open creates a new copy. Automatic selection skips unpaintable slots and retains their objects. To select a slot explicitly, use `--material` with an OBJ material name or a glTF/GLB material index.
+
+Enable 超界 UV 平铺 or add `--repeat-uv` only when slots without base color images should repeat the same pattern outside 0–1. This preserves coordinates. Existing base color images follow their samplers. Leave it off for UDIM tiles with distinct contents.
+
+{{modelProof}}
+
+Compare geometry and materials under fixed lighting before trying artwork with `draw --preview`. For more than four unpainted slots, `view --brief` returns a count. Use `--json` to list every name.

@@ -144,6 +144,18 @@ impl Workbench {
         if ok { Ok(value) } else { Err(value.to_string().into()) }
     }
 
+    pub(crate) fn upload_model(&self, format: &str, query: &[(&str, &str)], mime: &str,
+        body: impl std::io::Read + 'static) -> Result<Value> {
+        let mut request = self.client.post(format!("{}/api/projects/{format}-import", self.base))
+            .header("Content-Type", mime)
+            .header("X-Arachne-Client", env!("CARGO_PKG_NAME"));
+        for &(key, value) in query { request = request.query(key, value); }
+        let mut res = request.send(ureq::SendBody::from_owned_reader(body))?;
+        let ok = res.status().is_success();
+        let value: Value = serde_json::from_reader(res.body_mut().as_reader())?;
+        if ok { Ok(value) } else { Err(value["error"].as_str().unwrap_or("模型导入失败").to_owned().into()) }
+    }
+
     pub(crate) fn upload_zip(&self, input:&Path)->Result<Value>{
         let mut res=self.client.post(format!("{}/api/projects/paint-import",self.base))
             .header("Content-Type","application/zip").send(File::open(input)?)?;

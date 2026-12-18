@@ -587,6 +587,22 @@
       "onFailure": [
         "Split large requests and compare revisions before combining results."
       ]
+    },
+    {
+      "id": "openModel",
+      "development": true,
+      "command": "arachne project open car.obj --brief",
+      "requires": ["Explicitly selected model and companion files"],
+      "verify": ["project", "revision", "import.material", "import.generatedUV"],
+      "onFailure": ["Check UV coverage and the selected slot. Only use --repeat-uv for repeating textures."]
+    },
+    {
+      "id": "modelProof",
+      "development": true,
+      "command": "arachne view --project PROJECT_ID --views left,right,hero --compare-materials --output vehicle.png --brief",
+      "requires": ["Registered project ID and a new output path"],
+      "verify": ["preview", "revision", "comparison"],
+      "onFailure": ["Inspect the target material and confirm the output path is writable."]
     }
   ]
 }
