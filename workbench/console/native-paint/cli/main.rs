@@ -18,6 +18,7 @@ mod model_open;
 mod project_history;
 mod plugin_cli;
 mod query;
+mod quick_help;
 mod regions;
 mod registered_scene;
 mod render_cli;
@@ -1039,7 +1040,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().collect();
     let json_output = args.iter().any(|arg| arg == "--json" || arg == "--brief");
     let plugin_args = plugin_invocation(&args);
-    let cli = match Cli::try_parse_from(args) {
+    let cli = match quick_help::parse(args) {
         Ok(cli) => cli,
         Err(error) if !(json_output || plugin_args) || !error.use_stderr() => error.exit(),
         Err(error) => {

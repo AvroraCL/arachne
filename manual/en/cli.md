@@ -9,6 +9,8 @@ Ask an agent to read the project and state which layer and channel it may change
 
 Run `arachne --help` to check the installation. Open an [R17 copy](r17.html), save it and find its ID under 文件 → 工程详情. Replace `PROJECT_ID` and `REVISION` below with actual values. Keep the layer name in Chinese.
 
+Use `arachne draw --help` for a quick preview and commit recipe. Run `arachne help draw` for all options and examples. The same pattern works for `project open` and `view`.
+
 ## Inspect before writing
 
 Read the target layer. Match `project`, `revision` and `slots` in the response. Continue only if `editability.color.editable` is true and no write blocker is present.
@@ -54,7 +56,7 @@ Save the following as `shapes.json`. Coordinates run from 0 to 1, right and down
 
 For a 2048 px delivery, specify `region` on every item and add `--region-grid 2048` to align each box inward to whole pixels before downsampling.
 
-Each shape adds a separate fill layer with a UV mask. Undo the entire batch in one step. Check the remaining layer count for each slot with `material slots`. Omitted channels stay unchanged. See `draw --help` for polygon and path examples.
+Each shape adds a separate fill layer with a UV mask. Undo the entire batch in one step. Check the remaining layer count for each slot with `material slots`. Omitted channels stay unchanged. See `arachne help draw` for polygon and path examples.
 
 Use `--fit` to center editable text in a box while preserving its aspect ratio. The primary slot is the default.
 
@@ -90,7 +92,7 @@ The command downsamples a 4K map to 2K by default. Use `--size 4096` for full re
 
 ## UV guides and batch drawing
 
-Run `arachne -h` for the offline painting reference. Path tracing with `render` requires a running workbench. Offline `view` supports 128–1024 pixels per view. Add `--regions` to mark texture directions on the model without editing it.
+Run `arachne -h` for common commands or `arachne guide` for the offline painting workflow. Path tracing with `render` requires a running workbench. Offline `view` supports 128–1024 pixels per view. Add `--regions` to mark texture directions on the model without editing it.
 
 Open two unpainted copies of M-01 for `PROJECT_ID` and `BASE_ID`. Reuse the `regions.json` above.
 

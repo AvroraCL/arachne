@@ -9,6 +9,8 @@
 
 执行 `arachne --help` 确认终端能找到工具。打开 [R17 副本](r17.html)，保存当前工程。在「文件 → 工程详情」找到工程 ID。以下命令中的 `PROJECT_ID` 与 `REVISION` 都需要替换为实际值。
 
+用 `arachne draw --help` 快查试绘和提交步骤。需要全部参数和示例时，运行 `arachne help draw`。同样的用法也适用于 `project open` 和 `view`。
+
 ## 查询后写入
 
 先查询目标图层。核对回执中的 `project`、`revision` 和 `slots`。只有 `editability.color.editable` 为真、没有写入阻碍时，才继续操作。
@@ -54,7 +56,7 @@
 
 若交付尺寸为 2048 像素，可给每项指定 `region`，再加 `--region-grid 2048` 将区域向内对齐完整像素，减少缩图串色。
 
-每项生成一个独立填充层和 UV 蒙版。整批可一次撤销。用 `material slots` 查看每个材质槽的剩余层数。未指定的通道保持原样。多边形和折线示例见 `draw --help`。
+每项生成一个独立填充层和 UV 蒙版。整批可一次撤销。用 `material slots` 查看每个材质槽的剩余层数。未指定的通道保持原样。多边形和折线示例见 `arachne help draw`。
 
 用 `--fit` 把可编辑文字等比放入指定框。默认写入主材质槽。
 
@@ -90,7 +92,7 @@
 
 ## 方向图与批量绘制
 
-用 `arachne -h` 查看离线涂装速查。路径追踪 `render` 需要运行工作台。离线 `view` 支持每个视角 128–1024 像素，`--regions` 可直接在模型上标注贴图方向，不修改工程。
+用 `arachne -h` 查看常用命令，`arachne guide` 查看完整涂装流程。路径追踪 `render` 需要运行工作台。离线 `view` 支持每个视角 128–1024 像素，`--regions` 可直接在模型上标注贴图方向，不修改工程。
 
 打开两份未绘制的 M-01，以一份为 `PROJECT_ID`，另一份为 `BASE_ID`。沿用上面的 `regions.json`。
 

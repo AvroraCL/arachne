@@ -381,7 +381,7 @@ pub fn run(project: Option<&str>, data: Option<PathBuf>, args: Draw) -> Result<V
     let mut added = 0;
     for (i, mut item) in entries.into_iter().enumerate() {
         let fail = |e: Box<dyn std::error::Error>| {
-            Error::new("usage", format!("图形 #{}: {e}（见 draw --help）", i + 1))
+            Error::new("usage", format!("图形 #{}: {e}（见 arachne help draw）", i + 1))
         };
         let pair = item.as_object_mut().and_then(|obj| obj.remove("pair"));
         if pair.is_some() && (item.get("mark").is_none() || item.get("layerId").is_some()) {
