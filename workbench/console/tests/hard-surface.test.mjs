@@ -331,3 +331,14 @@ test('曲线放样按控制截面生成独立网格，支持扭转、开口和 F
   assert.equal(boundary([...loadPart(unpack(next.bytes),1).faces.values()]).length,32);
   await assert.rejects(evaluateMesh(cube(),{operation:{...op,sections:[]}}));
 });
+
+test('阵列增减后重放原面选区，移除已选副本时保留原栈并指出冲突步骤',async()=>{
+  const op={type:'array',count:2,axis:'X',mm:3000};
+  const row=await edit(cube(),op);
+  const shell=await edit(row.bytes,{type:'inset',triangles:[12],mm:30});
+  const next=await edit(shell.bytes,{...op,count:3},0);
+  assert.equal(meshHistory(next.bytes)[1].type,'inset');
+  assert.equal(part(next.bytes).faces.size,part(shell.bytes).faces.size+6);
+  await assert.rejects(edit(next.bytes,{...op,count:3,mm:3100},0),/第 2 步/);
+  assert.equal(meshHistory(next.bytes)[0].mm,3000);
+});

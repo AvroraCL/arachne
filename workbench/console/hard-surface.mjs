@@ -1,3 +1,4 @@
+import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
 import {loftMesh} from './mesh-loft.mjs';
@@ -47,7 +48,7 @@ function recipe(file,reset=false){
   return {steps:recipe.steps,base,frames:recipe.frames??[]};
 }
 export function meshHistory(bytes){return recipe(unpack(bytes))?.steps??[];}
-function changeSteps(previous,request,nextNode){
+function changeSteps(previous,request,nextNode,rebind){
   const steps=structuredClone(previous),{operation,index}=request;
   // Keep the full editable stack. Never silently bake or drop earlier modifiers.
   const budget=capacity.steps;
@@ -154,9 +155,11 @@ function changeSteps(previous,request,nextNode){
       if(assemblyTypes.has(later.type)&&later.nodes.some(id=>unstable.has(id))&&
         !['parentObjects','unparentObjects'].includes(later.type))
         throw Error('后续物体操作使用了此网格，请先撤销相关操作');
-      if(later.targets?.some(t=>unstable.has(t.node)))throw Error('后续多网格编辑依赖此拓扑');
-      if(unstable.has(later.node)&&(later.edge||later.triangles||later.vertices||later.parts||later.moves))
-        throw Error('后续步骤引用了可能改变的网格选区，请先调整该步骤');
+      if(unstable.has(later.node)&&(later.parts||later.moves||later.type==='replaceTriangles'))
+        throw Error('第 '+(steps.indexOf(later)+1)+' 步直接依赖旧网格，无法安全重放');
+      if(later.targets?.some(t=>unstable.has(t.node))||
+        unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
+        rebind.set(steps.indexOf(later),null);
       if(booleans.includes(later.type)&&(changed.has(later.cutter)||changed.has(later.node))){
         changed.add(later.node);unstable.add(later.node);
       }
@@ -251,6 +254,9 @@ function weldMesh(mesh,op,countOnly){
   return {count:targets.size,survivors:new Set(Array.from(ids,id=>targets.get(id)??id))};
 }
 export async function evaluateMesh(bytes,request,bakedBytes){
+  return replayMesh(bytes,request,bakedBytes);
+}
+async function replayMesh(bytes,request,bakedBytes,capture){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
   const atlas=request.operation?.type==='uvAtlas',uvEdit=atlas||request.operation?.type==='uvEdit';
   const target=uvEdit&&bakedBytes?unpack(bakedBytes):current;
@@ -260,7 +266,14 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   const transfer=atlas?uvCorrespondence(edits):uvEdit&&request.operation.keepPaint===true?
     editCorrespondence(current,request.operation.material,edits):undefined;
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits),transfer};
-  const steps=uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length);
+  const rebind=capture??new Map();
+  const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind);
+  if(!capture&&rebind.size){
+    if(request.move&&rebind.has(request.index+request.move))throw Error('无法将修改器移过依赖其结果的选区');
+    if(bakedBytes||previous.frames.some(f=>f.at>request.index))
+      throw Error('后续变换或 UV 记录需要原拓扑，无法安全重放');
+    await replayMesh(bytes,{},null,rebind);
+  }
   const file=previous?.base??current,{doc}=file,baseMetadata=Buffer.from(JSON.stringify(doc));
   const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps.filter(op=>op.editObject==null));
   const frames=previous?.frames??[],changed=new Map(),hidden=new Set();
@@ -383,6 +396,13 @@ export async function evaluateMesh(bytes,request,bakedBytes){
   const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
     applyFrames(step);
+    if(rebind.has(step)){
+      const anchors=rebindStep(op,step,part,rebind.get(step),!!capture);
+      if(capture){
+        rebind.set(step,anchors);
+        if(step===Array.from(rebind.keys()).at(-1))return;
+      }
+    }
     if(op.disabled&&modifiers.includes(op.type)){
       for(let i=0;i<primitiveCount(op.node);i++)part(op.node,i);
       if(step===steps.length-1)selection={node:op.node,object:true};
