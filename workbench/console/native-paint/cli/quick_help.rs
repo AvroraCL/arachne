@@ -18,7 +18,7 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
 建模 studio guide/schema/inspect、part、mesh、viewport、render
 改原帧 animation edit --project ID --camera view --frame N --fov 度数
   一次自动查修订和原帧、带修订提交、工作台读回复核其余值和轨道。无需另查。其他参数/批量见 animation edit -h
-动画 animation render/key/inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
+动画 animation render/key/inspect/patch/schema、environment edit/inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
 
 const ANIMATION: &str = r#"已有帧改值 animation edit -h，单值查询 key -h，查原帧 inspect -h，增删帧 patch -h。
 出片 animation render -h。省略子命令会读取整段动画，插值采样加 --frame N。
@@ -97,6 +97,8 @@ pub(super) fn parse(args: Vec<OsString>) -> clap::error::Result<Cli> {
             .mut_subcommand("patch", |q|q.override_help(r#"arachne animation patch --project ID --if-revision N --from file.json（- 读标准输入）
 [{"kind":"camera","target":"view","keys":[{"frame":301,"values":[2,1,3,0,0,0,0,1,0,42,4,0]}]}]
 只覆盖给出的字段。删除帧用 remove:[20]。"#)))
+        .mut_subcommand("environment", |c| c.override_help("environment edit -h 直接修改并复核太阳、天空或海面。inspect [--ocean] 查参数。patch --if-revision N --from FILE 导入 HDR、EXR 或嵌套 JSON。")
+            .mut_subcommand("edit",|q|q.override_help("arachne environment edit --project ID --fog 0.12 --height 1.2 --swell 1.4 --water-color '#124459'\n只填要改的项，自动检查修订、提交并读回复核。可加 --if-revision N。\n天空 --environment-strength --azimuth --elevation --strength --rotation --background-ev --fog\n海面 --level --height --swell --wind --direction --detail --water-color --foam --wake-foam")))
         .mut_subcommand("draw", |c| c.override_help(DRAW))
         .mut_subcommand("view", |c| c.override_help(VIEW))
         .try_get_matches_from(args)?;

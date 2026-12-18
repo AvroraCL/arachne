@@ -33,6 +33,7 @@ pub fn inspect(
     let (service, id, _) = registered_scene::desktop_workbench(project, configured)?;
     let mut route = format!("/api/projects/{id}/paint/scene-summary?");
     let animation = args.is_some();
+    if !animation { route.push_str("section=environment"); }
     if let Some(opts) = args {
         for (name, val) in [
             ("kind", opts.kind),

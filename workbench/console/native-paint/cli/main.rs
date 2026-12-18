@@ -3,13 +3,20 @@ mod plugin;
 mod animation_cli;
 mod animation_edit;
 mod scene_edit;
+mod environment_edit;
 mod scene_state;
 mod film;
 
 #[derive(clap::Subcommand)]
 enum Environment {
     /// 查看环境参数，省略 HDR 二进制
-    Inspect,
+    Inspect {
+        /// 只返回海洋和航迹参数、工程修订
+        #[arg(long)]
+        ocean: bool,
+    },
+    /// 一次改动并复核。支持 --height、--swell、--water-color、--wake-foam、--fog 等
+    Edit(environment_edit::Edit),
     /// 合并环境补丁或 --from file.hdr / file.exr，如 {"world":{"fog":0.1,"ocean":{"foam":0.7}}}
     Patch(scene_edit::Edit),
     /// 查看参数格式和示例
@@ -563,7 +570,10 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Composition(c) => return composition_cli::run(project, configured, c).map_err(scene_error),
         Command::MaterialBatch(e) => return scene_edit::edit(project,configured,e,"sourceMaterial").map_err(scene_error),
         Command::Environment(a) => return match a {
-            Environment::Inspect => scene_edit::inspect(project,configured,None).map_err(scene_error),
+            Environment::Inspect { ocean } => scene_edit::inspect(project,configured,None).map(|v| {
+                if ocean {serde_json::json!({"revision":v["revision"],"ocean":v["lighting"]["world"]["ocean"]})}else{v}
+            }).map_err(scene_error),
+            Environment::Edit(e) => environment_edit::run(project,configured,e).map_err(scene_error),
             Environment::Patch(e) => scene_edit::edit(project,configured,e,"environmentPatch").map_err(scene_error),
             Environment::Schema => Ok(scene_edit::schema()),
         },

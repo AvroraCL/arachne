@@ -85,3 +85,10 @@ test('fingerprints isolate selected keys and cover the rest of the project',()=>
   doc.paint.layers.push('mark');
   assert.notEqual(sceneState(doc).sections['/paint/layers'],all.sections['/paint/layers']);
 });
+
+test('environment-only queries do not inspect tracks or expose HDR bytes',()=>{
+  const paint={renderLighting:{world:{hdr:'a'.repeat(699052),ocean:{height:1.15}}}};
+  Object.defineProperty(paint,'animation',{get(){throw Error('unexpected timeline read');}});
+  const view=sceneSummary({id:'test',revision:4,paint},new URLSearchParams('section=environment'));
+  assert.deepEqual(view,{project:'test',revision:4,lighting:{hdrWidth:512,world:{ocean:{height:1.15}}}});
+});
