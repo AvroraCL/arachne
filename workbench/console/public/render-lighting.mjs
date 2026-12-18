@@ -12,8 +12,11 @@ export const renderLightLimit=limits.count;
 export const renderLightRanges=Object.freeze(limits.light);
 export const presetRenderLights=preset=>processRenderLighting({operation:'preset',preset});
 export const checkRenderLighting=value=>processRenderLighting({operation:'check',value});
-export const renderLightPlan=(lighting,center,radius)=>processRenderLighting({operation:'plan',lighting,center,radius});
-export const renderSceneLightPlan=(lighting,center,radius)=>processRenderLighting({operation:'sceneLights',lighting,center,radius});
+// Only the light rig is consumed by Rust's Lighting. In particular, never
+// serialize the environment panorama on every gizmo move or light keyframe.
+const rig=({preset,lightStrength,rotation,lights})=>({preset,lightStrength,rotation,lights});
+export const renderLightPlan=(lighting,center,radius)=>processRenderLighting({operation:'plan',lighting:rig(lighting),center,radius});
+export const renderSceneLightPlan=(lighting,center,radius)=>processRenderLighting({operation:'sceneLights',lighting:rig(lighting),center,radius});
 export function resolvedLightKind(light){
   if(light?.kind&&Object.hasOwn(renderLightKinds,light.kind))return light.kind;
   const name=light?.name||'';

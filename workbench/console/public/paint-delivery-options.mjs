@@ -102,6 +102,20 @@ export function normalizeProjectRender(paint,restoring=false){
 
 export const restoreArchivedPaint=paint=>prepareArchivedPaint(paint,renderOptionsCatalog);
 
+// Full snapshots are for normalization and archive restore. Mirror the state
+// dependencies in render_project::edit here, before encoding a large timeline
+// or embedded HDR into the WASM request.
+const editDependencies=new Map([
+  ['renderCamera','renderPreset'],['animation','animation'],
+  ['renderBookmarks','renderBookmarks'],['renderVisibility','renderVisibility']
+]);
+function editState(paint,op,field){
+  if(op==='environmentPatch')return {renderLighting:paint.renderLighting??renderLightingDefaults};
+  if(op==='animationPatch')return {animation:paint.animation??{start:1,end:120,fps:24,tracks:[]}};
+  const key=editDependencies.get(field);
+  return !key||paint[key]===undefined?{}:{[key]:encodeRenderField(key,paint[key])};
+}
+
 export function applyProjectRender(paint,command,visibility){
   const {field,payload}=projectRenderCommands.get(command.op);
   const wire=Object.fromEntries(Object.entries(command).map(([key,value])=>
@@ -115,9 +129,7 @@ export function applyProjectRender(paint,command,visibility){
     }
   }
   const changes=projectRender({
-    action:'edit',state:command.op==='animationPatch'||command.op==='environmentPatch'
-      ?{[field]:paint[field]??(field==='animation'?{start:1,end:120,fps:24,tracks:[]}:renderLightingDefaults)}
-      :projectRenderState(paint),command:wire,
+    action:'edit',state:editState(paint,command.op,field),command:wire,
     visibility:field==='renderVisibility'?visibility:undefined
   });
   for(const [key,value] of Object.entries(changes)){

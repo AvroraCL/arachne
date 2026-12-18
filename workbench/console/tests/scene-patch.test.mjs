@@ -92,3 +92,15 @@ test('environment-only queries do not inspect tracks or expose HDR bytes',()=>{
   const view=sceneSummary({id:'test',revision:4,paint},new URLSearchParams('section=environment'));
   assert.deepEqual(view,{project:'test',revision:4,lighting:{hdrWidth:512,world:{ocean:{height:1.15}}}});
 });
+
+test('camera edits and light planning do not walk unrelated motion or HDR payloads',async()=>{
+  const {renderLightPlan,renderSceneLightPlan,renderLightingDefaults}=await import('../public/render-lighting.mjs');
+  const unread=()=>assert.fail('an unrelated asset was traversed');
+  const paint={renderPreset:{framing:'saved'}};
+  Object.defineProperties(paint,{animation:{get:unread},renderLighting:{get:unread}});
+  applyProjectRender(paint,{op:'renderCamera',camera:null});
+  assert.equal(paint.renderPreset.framing,'auto');
+  const lighting={...renderLightingDefaults,get world(){return unread();}};
+  for(const plan of [renderLightPlan,renderSceneLightPlan])
+    assert.deepEqual(plan(lighting,[0,0,0],1),plan(renderLightingDefaults,[0,0,0],1));
+});
