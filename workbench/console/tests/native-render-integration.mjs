@@ -1,4 +1,5 @@
 import {verifyOcean} from './ocean-render.mjs';
+import {verifyTraceDecals} from './trace-decals.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
@@ -98,6 +99,7 @@ try{
   // Prefer hardware rendering when available. Keep software WebGL available on CI hosts.
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--enable-unsafe-swiftshader']});
   await verifyOcean(browser,origin);
+  await verifyTraceDecals(browser,origin);
   let page=await browser.newPage({viewport:{width:1100,height:760}});
   const oldRequests=[];
   const recordOldRequests=request=>{
