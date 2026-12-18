@@ -1,3 +1,4 @@
+import {hullWaterline} from './hull-waterline.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {drawPose} from './animation-view.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
@@ -31,12 +32,12 @@ export function wakeHistory(ocean,root,bounds,clip,frame){
     hull.updateWorldMatrix(true,false);
     return hull.matrixWorld.toArray();
   }));
-  const stern=-wake.length/2;
+  const stern=hullWaterline(hull,wake,ocean.level)?.stern??-wake.length/2;
   return processRenderLighting({operation:'trail',wake,matrices,age,stern});
 }
 
 export function syncTrail(u,trail){
-  const count=trail?.length||0;
+  const count=trail?.length??-1;
   u.trailCount.value=count;
   for(let i=0;i<count;i++)u.sternPath.value[i].fromArray(trail[i]);
 }

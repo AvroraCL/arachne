@@ -17,11 +17,13 @@ uniform vec4 waves[8];
 vec3 swell(vec2 p,float t){
   vec3 result=vec3(0.);
   float fade=1.-smoothstep(180.,1600.,t);
+  vec2 domain=waveDomain(p,time);
   for(int k=0;k<8;k++){
     vec4 w=waves[k];
-    float angle=dot(p,w.xy)-w.z*time+float(k)*3.34;
+    float angle=dot(domain,w.xy)-w.z*time+float(k)*3.34;
     result+=vec3(w.xy*cos(angle),sin(angle))*(amplitude*w.w*fade);
   }
+  result.z+=bowLift(p)*min(1.,wind*.2);
   return result;
 }
 // Refine the intersection inside the vertical bounds of the wave field.
@@ -29,21 +31,34 @@ vec3 swell(vec2 p,float t){
 float seaHit(Ray r,float limit,out vec3 gradient){
   if(r.direction.y>=-1e-6||r.origin.y<seaLevel-amplitude*1.5)return -1.;
   float plane=(seaLevel-r.origin.y)/r.direction.y;
-  float range=amplitude*1.5/-r.direction.y;
+  float range=(amplitude*1.5+min(.055*wake.w,.92))/-r.direction.y;
   float lo=max(.0001,plane-range),hi=min(limit,plane+range);
   if(hi<lo)return -1.;
+  // Test the model hit itself. A submerged hull is a valid lower bracket,
+  // never let a failed grazing Newton step reveal dry sky below the bow.
+  bool bounded=limit<plane+range;
+  bool below=!bounded;
+  if(bounded){
+    vec3 endPoint=r.origin+r.direction*limit;
+    below=endPoint.y<seaLevel+swell(endPoint.xz,limit).z;
+  }
   float t=clamp(plane,lo,hi);
-  for(int j=0;j<7;j++){
+  if(bounded&&!below)t=lo;
+  for(int j=0;j<9;j++){
     vec3 p=r.origin+r.direction*t;
     gradient=swell(p.xz,t);
     float f=p.y-seaLevel-gradient.z;
-    if(abs(f)<.0005)break;
-    if(f>0.)lo=t;else hi=t;
+    if(abs(f)<.0005)return t<limit?t:-1.;
+    if(f>0.)lo=t;else{hi=t;below=true;}
+    if(hi-lo<.0001)break;
     float d=r.direction.y-dot(gradient.xy,r.direction.xz);
     float next=t-f/min(-.00001,d);
     t=next>lo&&next<hi?next:(lo+hi)*.5;
   }
-  return t<limit&&t>.0001?t:-1.;
+  if(!below)return -1.;
+  t=(lo+hi)*.5;
+  gradient=swell(r.origin.xz+t*r.direction.xz,t);
+  return t;
 }
 #endif
 `;
@@ -135,7 +150,7 @@ export function createTraceWorld(engine){
     if(!sea)return;
     syncTrail(sea,trail);
     sea.time.value=seconds*Math.sqrt(settings.wind/10);
-    if(root)syncWake(sea,resolveWake(settings.wake,root));
+    if(root)syncWake(sea,resolveWake(settings.wake,root,settings.level));
   }
   function sync(lighting,root,seconds,trail){
     const world=lighting?.world;

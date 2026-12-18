@@ -145,3 +145,30 @@ test('stern samples stay in world space across turns, seeks and cuts',async()=>{
   assert.equal(root.matrixAutoUpdate,true);
   assert.equal(root.position.length(),0);
 });
+
+test('waterline follows a tapered bow at the actual water level and ignores empty cuts',async()=>{
+  const {BufferGeometry,Float32BufferAttribute,Mesh}=await import('three');
+  const {hullWaterline}=await import('../public/hull-waterline.mjs');
+  const {resolveWake}=await import('../public/ocean.mjs');
+  const points=[];
+  for(const side of [-1,1]){
+    points.push(2*side,-1,-5, 2*side,1,-5, 0,-1,4, 0,-1,4, 2*side,1,-5, 0,1,4);
+  }
+  const mesh=new Mesh(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(points,3)));
+  mesh.userData.modelingObject=2;
+  const wake={anchor:2,x:0,z:0,length:10,beam:4,heading:0};
+  const atRest=hullWaterline(mesh,wake,0);
+  assert.equal(atRest.bow,4);
+  assert.equal(atRest.stern,-5);
+  assert.ok(atRest.profile[0][1]<.001);
+  assert.ok(Math.abs(atRest.profile[16][0]+.25)<1e-6);
+  mesh.position.set(4,0,1);mesh.rotation.y=Math.PI/2;
+  assert.equal(hullWaterline(mesh,wake,0),atRest);
+  const posed=resolveWake(wake,mesh,0);
+  assert.equal(posed.length,9);
+  assert.ok(Math.abs(posed.x-3.5)<1e-6);
+  mesh.position.y=3;
+  assert.equal(hullWaterline(mesh,wake,0),null);
+  assert.equal(resolveWake(wake,mesh,0).length,10);
+  mesh.geometry.dispose();mesh.material.dispose();
+});
