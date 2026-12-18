@@ -1,0 +1,69 @@
+import {soundtrack} from './animation-audio.mjs';
+
+export async function showMmd(openProject){
+  const dialog=document.createElement('dialog');
+  dialog.className='paint-form-dialog';
+  dialog.id='mmd-import';
+  dialog.innerHTML=`<form>
+    <header><h2>导入 MMD 工程</h2><button type="button" aria-label="关闭">×</button></header>
+    <fieldset class="paint-form-content">
+      <label>模型 <input type="file" name="model" required accept=".pmx"></label>
+      <label>模型贴图 <input type="file" name="textures" multiple accept=".bmp,.png,.jpg,.jpeg,.tga"></label>
+      <label>动作或姿态 <input type="file" name="motion" accept=".vmd,.vpd"></label>
+      <label>独立镜头 <input type="file" name="camera" accept=".vmd"></label>
+      <label>配乐 <input type="file" name="music" accept="audio/*"></label>
+      <label>帧数（留空全部）<input type="number" name="frames" min="1" max="100000" placeholder="全部"></label>
+      <label><span><input type="checkbox" name="physics" checked> 烘焙刚体和关节动画</span></label>
+      <small>按 30 fps 导入。配乐从第一帧开始，音频缓存仅保存在本机。只读取选中的文件。</small>
+    </fieldset>
+    <footer class="paint-form-footer"><span role="alert"></span><button class="primary">新建工程</button></footer>
+  </form>`;
+  const form=dialog.querySelector('form'),fields=form.elements,fieldset=form.querySelector('fieldset');
+  const status=form.querySelector('[role=alert]'),submit=form.querySelector('.primary'),close=form.querySelector('header button');
+  let pending=false,created=false;
+  close.onclick=()=>dialog.close();
+  dialog.oncancel=e=>{if(pending)e.preventDefault();};
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(pending)return;
+    if(created){dialog.close();return;}
+    pending=close.disabled=fieldset.disabled=submit.disabled=true;
+    try{
+      const data=new FormData(),query=new URLSearchParams({physics:fields.physics.checked?'1':'0'});
+      const motion=fields.motion.files[0],camera=fields.camera.files[0],music=fields.music.files[0];
+      if(fields.frames.value)query.set('frames',fields.frames.value);
+      data.append('model',fields.model.files[0]);
+      if(motion)data.append(/\.vpd$/i.test(motion.name)?'pose':'motion',motion);
+      if(camera)data.append('camera',camera);
+      for(const f of fields.textures.files)data.append('attachment',f);
+      if(music){
+        status.textContent='正在读取配乐…';
+        const player=soundtrack();
+        try{
+          const track=await player.load(music,1);
+          data.append('sound',new Blob([JSON.stringify(track)]),'sound.json');
+        }finally{player.dispose();}
+      }
+      status.textContent=fields.physics.checked?'正在导入并烘焙物理…':'正在导入…';
+      const response=await fetch('/api/projects/mmd?'+query,{method:'POST',body:data,headers:{'X-Arachne-MMD':'1'}});
+      const {id,error,report:r}=await response.json();
+      if(!response.ok)throw Error(error||'导入失败');
+      created=true;
+      fieldset.hidden=true;fieldset.style.display='none';submit.textContent='完成';
+      status.textContent='正在打开动画工作区…';
+      await openProject(id);
+      const info=[r.bones+' 根骨骼，'+r.morphs+' 个表情，'+r.frames+' 帧'];
+      if(r.physics)info.push('已烘焙 '+r.rigidBodies+' 个刚体、'+r.joints+' 个关节');
+      if(r.unmatchedBones)info.push(r.unmatchedBones+' 个动作骨名未匹配');
+      if(r.approximateSkinning)info.push('SDEF / QDEF 已转线性蒙皮');
+      if(r.unsupportedMorphs)info.push(r.unsupportedMorphs+' 个材质或 UV 变形未转换');
+      if(r.missingTextures.length)info.push('缺少贴图 '+r.missingTextures.slice(0,4).join('、'));
+      status.textContent=info.join('。');
+    }catch(e){status.textContent=(created?'工程已保存，请从最近工程打开。':'')+e.message;}
+    finally{pending=close.disabled=fieldset.disabled=submit.disabled=false;}
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  await new Promise(resolve=>dialog.onclose=resolve);
+  dialog.remove();
+}

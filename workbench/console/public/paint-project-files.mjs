@@ -177,7 +177,7 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
   return {open,receive,reset,confirm(){if(!submit.disabled)submit.click();}};
 }
 
-export function setupProjectFiles({canOpen,create,restore,notice,activateTemplate,composition}){
+export function setupProjectFiles({canOpen,create,restore,notice,activateTemplate,composition,openMmd}){
   const byId=id=>document.getElementById(id);
   const name=byId('new-paint-name'),material=byId('new-paint-material'),sourceTextures=byId('new-paint-source-textures');
   const workingSpace=byId('new-paint-working-space');
@@ -406,6 +406,14 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
     options.insertBefore(button,options.querySelector('hr'));
   }
   byId('new').onclick=()=>show('model');
+  byId('import-model-mmd').onclick=async()=>{
+    if(!canOpen())return;
+    document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
+    try{
+      const {showMmd}=await import('./mmd-dialog.mjs');
+      await showMmd(openMmd);
+    }catch(e){notice?.(e.message);}
+  };
   byId('import-model-wt').onclick=async event=>{
     if(!canOpen())return;
     const digest=event.currentTarget.dataset.digest;

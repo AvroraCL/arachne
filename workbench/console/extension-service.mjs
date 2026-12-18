@@ -26,6 +26,7 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     if(command==='wt-skin.inspect'||command==='wt-protect.inspect')return surfaceAssets(context.doc);
     if(command==='art-ballot.inspect')return surfaceAssets(context.doc);
     if(command==='photo-studio.inspect')return surfaceAssets(context.doc);
+    if(command==='mmd.inspect')return {enabled:true,formats:['pmx','vmd','vpd'],fps:30};
     if(command==='video.inspect')return context.doc.composition??null;
     throw Error('未注册的宿主命令');
   }

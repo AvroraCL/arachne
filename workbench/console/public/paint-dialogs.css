@@ -6,7 +6,7 @@
   max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);
 }
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog,.image-size-dialog)::backdrop{background:#0007}
-:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog)>header,:is(#new-paint-dialog,#project-copy-dialog)>form>header{
+:is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog)>header,:is(#new-paint-dialog,#project-copy-dialog,#mmd-import)>form>header{
   flex:none;min-height:38px;gap:8px;padding:4px 10px;
   border:0;border-bottom:1px solid var(--chrome-line);background:var(--chrome-header);
 }
@@ -40,7 +40,7 @@
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) .custom-select.open>.custom-select-button{background-color:var(--chrome-hover);border-color:transparent}
 :is(#settings-dialog,#delivery-dialog,#new-paint-dialog,#project-copy-dialog,#project-dialog) input[type=checkbox],
 .image-size-dialog input[type=checkbox]{width:14px;height:14px;margin:0;flex:none}
-#settings-dialog>footer,#delivery-dialog>.delivery-footer,:is(#new-paint-dialog,#project-copy-dialog) .paint-form-footer{
+#settings-dialog>footer,#delivery-dialog>.delivery-footer,:is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-footer{
   flex:none;min-height:44px;gap:8px;padding:7px 10px;
   border:0;border-top:1px solid var(--chrome-line);background:transparent;
 }
@@ -96,16 +96,22 @@
 #delivery-dialog .delivery-footer button{margin-left:auto;flex:none}
 
 /* Project creation and switching: a plain form with one aligned value column. */
-:is(#new-paint-dialog,#project-copy-dialog){width:min(480px,calc(100vw - 24px))}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import){width:min(480px,calc(100vw - 24px))}
 #project-dialog{width:min(520px,calc(100vw - 24px))}
 :is(#new-paint-dialog,#project-copy-dialog,#project-dialog)[open]{display:flex;flex-direction:column;overflow:hidden}
-:is(#new-paint-dialog,#project-copy-dialog)>form{display:flex;flex-direction:column;min-height:0;max-height:calc(100dvh - 26px)}
-:is(#new-paint-dialog,#project-copy-dialog) .paint-form-content{min-height:0;overflow:auto;gap:8px;padding:12px}
-:is(#new-paint-dialog,#project-copy-dialog) .paint-form-content label{grid-template-columns:100px minmax(0,1fr);align-items:center;gap:8px;min-height:var(--chrome-control);font-size:13px}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import)>form{display:flex;flex-direction:column;min-height:0;max-height:calc(100dvh - 26px)}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-content{min-height:0;overflow:auto;gap:8px;padding:12px}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-content label{grid-template-columns:100px minmax(0,1fr);align-items:center;gap:8px;min-height:var(--chrome-control);font-size:13px}
+#mmd-import .paint-form-content{border:0;margin:0;min-width:0}
+#mmd-import .paint-form-content input:not([type=checkbox]){min-width:0;width:100%;padding:4px 7px}
+#mmd-import .paint-form-content input::file-selector-button{border:0;border-radius:var(--chrome-radius);background:var(--chrome-button);color:inherit;padding:4px 8px;margin-right:8px}
+#mmd-import .paint-form-content input::file-selector-button:hover{background:var(--chrome-hover)}
+#mmd-import .paint-form-content span{grid-column:1/-1}
+#mmd-import .paint-form-footer{height:auto;overflow:auto;max-height:45dvh}
 #new-paint-name{width:100%;min-width:0;padding:3px 7px}
-:is(#new-paint-dialog,#project-copy-dialog) .paint-form-content small{font-size:12px;color:#999}
-:is(#new-paint-dialog,#project-copy-dialog) .paint-form-footer [role=alert]{flex:1;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
-:is(#new-paint-dialog,#project-copy-dialog) .paint-form-footer button{flex:none;margin-left:auto}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-content small{font-size:12px;color:#999}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-footer [role=alert]{flex:1;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
+:is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-footer button{flex:none;margin-left:auto}
 #project-dialog .project-dialog-content{min-height:0;overflow:auto;gap:12px;padding:12px}
 #project-dialog .project-dialog-content dl{grid-template-columns:70px minmax(0,1fr);gap:6px 10px;margin:0;font-size:13px;line-height:1.6}
 #project-dialog .project-dialog-content dd{min-width:0;overflow-wrap:anywhere}
@@ -122,7 +128,7 @@
   #delivery-dialog .delivery-render-options{grid-template-columns:1fr}
   #delivery-dialog .delivery-texture-options{grid-template-columns:minmax(0,1fr);gap:4px}
   #delivery-dialog .delivery-footer label{flex-basis:100%}
-  :is(#new-paint-dialog,#project-copy-dialog) .paint-form-content label,#project-dialog .project-dialog-content>label{grid-template-columns:1fr;gap:4px}
+  :is(#new-paint-dialog,#project-copy-dialog,#mmd-import) .paint-form-content label,#project-dialog .project-dialog-content>label{grid-template-columns:1fr;gap:4px}
 }
 
 .workbench-picker{

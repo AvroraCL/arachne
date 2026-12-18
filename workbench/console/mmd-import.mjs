@@ -1,0 +1,113 @@
+// Only staged uploads are readable. PMX texture references never become local paths.
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {writer} from './mesh-glb.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
+import {stageMultipartUpload} from './file-upload.mjs';
+import {importModelProject} from './model-registration.mjs';
+import {applyProjectRender} from './public/paint-delivery-options.mjs';
+
+const execute=promisify(execFile);
+async function tool(command,scratch,...args){
+  try{
+    return (await execute(paintToolsExecutable(),[command,scratch,...args],{
+      windowsHide:true,timeout:600000,maxBuffer:1024*1024
+    })).stdout;
+  }catch(e){
+    throw Error(e.killed?'MMD 处理超时，请缩短导入帧数':e.stderr?.trim().slice(0,240)||'MMD 处理失败，请检查文件');
+  }
+}
+function key(s){
+  return s.normalize('NFC').replaceAll('\\','/').replace(/^(\.\/)+/,'').toLowerCase();
+}
+async function assemble(scratch,parts,attachments,report){
+  const doc={asset:{version:'2.0',generator:'Arachne MMD / mmd-anim'},scene:0,scenes:[{nodes:[0]}],
+    nodes:[{name:'MMD',mesh:0}],meshes:[{name:'MMD',primitives:[]}],materials:[],buffers:[{}],bufferViews:[],accessors:[]};
+  const glb=writer(doc,Buffer.alloc(0)),seen=new Map(),missing=new Set();
+  async function texture(name){
+    if(!name)return;
+    const ref=key(name);
+    // Folder uploads may have a common parent. Never guess between duplicate basenames.
+    const matches=attachments.filter(f=>f.key===ref||f.key.endsWith('/'+ref));
+    const picks=matches.length?matches:attachments.filter(f=>path.posix.basename(f.key)===path.posix.basename(ref));
+    if(picks.length!==1){missing.add(name);return;}
+    const {index,ext}=picks[0];
+    if(seen.has(index))return seen.get(index);
+    let file='attachment-'+index;
+    if(ext==='bmp'||ext==='tga'){
+      await tool('mmd-texture',scratch,String(index),ext);
+      file='decoded-'+index+'.png';
+    }
+    const data=await fs.readFile(path.join(scratch,file));
+    const png=data.length>=24&&data.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'));
+    if(!png&&!(data[0]===255&&data[1]===216))throw Error('贴图格式不符 '+name);
+    const source=(doc.images??=[]).push({bufferView:glb.append(data),mimeType:png?'image/png':'image/jpeg'})-1;
+    const id=(doc.textures??=[]).push({source})-1;
+    seen.set(index,id);return id;
+  }
+  const labels=new Set();
+  for(const part of parts){
+    let name=part.name;
+    for(let i=2;labels.has(name);i++)name=part.name+' '+i;
+    labels.add(name);
+    const index=await texture(part.texture);
+    const pbr={baseColorFactor:part.color,metallicFactor:0,roughnessFactor:.85};
+    if(index!==undefined)pbr.baseColorTexture={index};
+    const material=doc.materials.push({name,doubleSided:part.doubleSided,pbrMetallicRoughness:pbr,
+      alphaMode:part.color[3]<1?'BLEND':index!==undefined?'MASK':'OPAQUE'})-1;
+    doc.meshes[0].primitives.push({material,attributes:{
+      POSITION:glb.attribute(part.positions,'VEC3',5126),NORMAL:glb.attribute(part.normals,'VEC3',5126),
+      TEXCOORD_0:glb.attribute(part.uv,'VEC2',5126)},indices:glb.attribute(part.indices,'SCALAR',5125)});
+  }
+  report.textures=seen.size;
+  report.missingTextures=[...missing];
+  const input=path.join(scratch,'incoming.glb');
+  await fs.writeFile(input,glb.finish(),{flag:'wx'});
+  return input;
+}
+
+export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
+  const check=()=>{if(!current())throw Error('MMD 插件已停用或请求已取消');};
+  const frames=url.searchParams.has('frames')?Number(url.searchParams.get('frames')):null;
+  const physics=url.searchParams.get('physics')??'1';
+  if(!['0','1'].includes(physics)||frames!==null&&(!Number.isSafeInteger(frames)||frames<1||frames>100000))
+    throw Error('请检查物理设置和帧数');
+  const files=await stageMultipartUpload(parts,scratch,contentType,'mmd',2048,'请使用 MMD 导入面板',limit,'素材超出导入预算');
+  if(files.model.length!==1||Object.values(files).some(a=>a.includes(null))||files.pose.length&&files.motion.length)
+    throw Error('请选择一个 PMX 和至多一份动作或姿态');
+  for(const [kind,ext] of Object.entries({model:'pmx',motion:'vmd',camera:'vmd',pose:'vpd',sound:'json'})){
+    const item=files[kind][0];if(!item)continue;
+    if(!item.bytes||!item.name.toLowerCase().endsWith('.'+ext))throw Error('文件类型不匹配 '+kind);
+    if(kind!=='model')await fs.rename(path.join(scratch,kind+'-0'),path.join(scratch,kind+'.'+ext));
+  }
+  const attachments=files.attachment.map(({name},index)=>{
+    const ext=path.extname(name).slice(1).toLowerCase();
+    if(!['png','jpg','jpeg','bmp','tga'].includes(ext))throw Error('贴图仅支持 PNG、JPEG、BMP、TGA');
+    return {key:key(name),index,ext};
+  });
+  const read=async name=>JSON.parse(await fs.readFile(path.join(scratch,name+'.json'),'utf8'));
+  check();
+  await fs.writeFile(path.join(scratch,'options.json'),JSON.stringify({physics:physics==='1',frames}),{flag:'wx'});
+  const report=JSON.parse(await tool('mmd-import',scratch));
+  check();
+  const input=await assemble(scratch,await read('mesh'),attachments,report);
+  const clip=await read('clip');
+  if(files.sound.length){
+    if(files.sound[0].bytes>1024*1024)throw Error('配乐信息过大');
+    const sound=await read('sound');
+    const {id,name,peaks,duration}=sound;
+    clip.sounds=[{id,name,peaks,duration,start:1,volume:.75,muted:false}];
+  }
+  const name=path.parse(files.model[0].name).name.trim().slice(0,80)||'MMD';
+  check();
+  const doc=await importModelProject(input,scratch,'glb',{name,workingColorSpace:'srgb',preserveTextures:!!report.textures,initialize(doc){
+    check();
+    applyProjectRender(doc.paint,{op:'animation',clip});
+    const v=clip.tracks.find(t=>t.kind==='camera')?.keys[0]?.values;
+    if(v)doc.paint.renderCamera={eye:v.slice(0,3),target:v.slice(3,6),up:v.slice(6,9),
+      fov:v[9],orthoHeight:v[10],projection:v[11]?'orthographic':'perspective'};
+  }});
+  return {id:doc.id,revision:doc.revision,report};
+}

@@ -7,7 +7,7 @@ import {renderLimits} from './public/render-limits.mjs';
 import {previewLayerChanges,runPaintCommands} from './paint.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
 import {defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './public/paint-library.mjs';
-import {blankClip,putKey} from './public/animation-keys.mjs';
+import {blankClip} from './public/animation-keys.mjs';
 import {layerLockOwner} from './public/paint-layer-tree.mjs';
 import {editProjectMesh} from './mesh-edit.mjs';
 
@@ -77,10 +77,15 @@ async function insertKeys(ctx,rows,batch=false){
     let track=clip.tracks.find(t=>t.kind===kind&&t.target===target);
     if(!track){track={kind,target,keys:[]};clip.tracks.push(track);}
     if(track.locked)throw Error('轨道已锁定');
+    // AEP supplies complete keys, so any overlap is a conflict. Sort once per track.
+    const frames=new Set(track.keys.map(k=>k.frame));
     for(const key of keys){
       if(key.frame<clip.start||key.frame>clip.end)throw Error('请在当前动画范围内插帧');
-      putKey(track,key);
+      if(frames.has(key.frame))throw Error('目标位置已有关键帧');
+      frames.add(key.frame);
+      track.keys.push(key);
     }
+    track.keys.sort((a,b)=>a.frame-b.frame);
   }
   const {kind,target,keys}=rows[0];
   return edit(ctx,{op:'animation',clip},()=>batch?{kind:'animation.batch',tracks:rows}:{kind:'animation.insert',track:kind,target,keys});

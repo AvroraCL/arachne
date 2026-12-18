@@ -130,6 +130,20 @@ impl Workbench {
         if ok { Ok(value) } else { Err(value.to_string().into()) }
     }
 
+    pub(crate) fn upload_mmd(&self, boundary: &str, body: impl std::io::Read + 'static, physics: bool, frames: Option<u32>) -> Result<Value> {
+        let mut request = self.client.post(format!("{}/api/projects/mmd", self.base))
+            .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+            .header("X-Arachne-MMD", "1")
+            .query("physics", if physics { "1" } else { "0" });
+        if let Some(n) = frames {
+            request = request.query("frames", n.to_string());
+        }
+        let mut res = request.send(ureq::SendBody::from_owned_reader(body))?;
+        let ok = res.status().is_success();
+        let value: Value = serde_json::from_reader(res.body_mut().as_reader())?;
+        if ok { Ok(value) } else { Err(value.to_string().into()) }
+    }
+
     pub(crate) fn upload_zip(&self, input:&Path)->Result<Value>{
         let mut res=self.client.post(format!("{}/api/projects/paint-import",self.base))
             .header("Content-Type","application/zip").send(File::open(input)?)?;

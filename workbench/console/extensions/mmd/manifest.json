@@ -1,0 +1,6 @@
+{
+  "api":1,"id":"mmd","name":"MMD 动作与模型","version":"1.0.0",
+  "description":"在文件菜单导入 PMX、VMD、VPD 和配乐，新建可编辑工程。采用 mmd-anim 和 Bullet，物理烘焙可选。",
+  "permissions":["file.input","model.write","animation.write"],
+  "commands":[{"id":"inspect","kind":"host","label":"查看 MMD 支持的格式"}]
+}

@@ -12,6 +12,7 @@ mod limits;
 #[path = "../local_workbench.rs"]
 mod local_workbench;
 mod media_cli;
+mod mmd_cli;
 mod project_history;
 mod plugin_cli;
 mod query;
@@ -46,6 +47,7 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   studio inspect --project ID --brief  查询物体编号、材质、灯光、相机和修订
   studio camera | lights | shade | run    render start --project ID --use-project-camera --output result.png
 插件和任务
+  mmd --model 角色.pmx --motion 动作.vmd --camera 镜头.vmd  导入到已启用 MMD 的工作台
   plugin list --json  查看本机插件、版本和权限。plugin describe ID --json 查看命令参数
   plugin list --available --query 关键词  按名称或用途查找可安装的扩展。需要下载时请先向用户提问
   plugin pack 目录 --output 扩展.zip  打包社区插件。plugin validate 扩展.zip  检查包结构
@@ -122,6 +124,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 用 MMD 插件创建独立工程，要求本机工作台已开启
+    Mmd(mmd_cli::Options),
     /// 插件管理、能力描述、规划和执行。默认返回 JSON
     #[command(subcommand, visible_alias = "plugins")]
     Plugin(plugin_cli::Plugin),
@@ -474,6 +478,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
     let project = cli.project.as_deref();
     let mut filter = None;
     let request = match cli.command {
+        Command::Mmd(opts) => return mmd_cli::run(configured, opts).map_err(scene_error),
         Command::Plugin(p) => return plugin_cli::plugin(project, configured, p).map_err(scene_error),
         Command::Aep(p) => return plugin::run(project, configured, p).map_err(scene_error),
         Command::Job(j) => return plugin_cli::job(project, configured, j).map_err(scene_error),

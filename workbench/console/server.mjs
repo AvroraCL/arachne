@@ -318,6 +318,18 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,local);
     if(url.pathname.startsWith('/api/agent/')){await agent.handle(req,res,url);return;}
     if(url.pathname==='/api/extensions'){await extensions.handle(req,res);return;}
+    if(req.method==='POST'&&url.pathname==='/api/projects/mmd'){
+      const enabled=()=>extensions.enabled('mmd');
+      if(!enabled()||req.headers['x-arachne-mmd']!=='1'){
+        send(res,403,{error:'请先在插件中心启用 MMD'});return;
+      }
+      const {receiveMmd}=await import('./mmd-import.mjs');
+      const limit=modelUploadLimit();
+      const result=await withFileImport(req,limit,'MMD 素材超出导入预算',(scratch,parts)=>
+        receiveMmd({scratch,parts,limit,url,contentType:req.headers['content-type'],
+          current:()=>enabled()&&!res.destroyed}));
+      send(res,201,result);return;
+    }
     if(plugins.matches(url))return await plugins.route(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/startup-composition'){
       if(!startupComposition||req.headers['x-arachne-composition']!=='1'){

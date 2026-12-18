@@ -43,6 +43,8 @@ function sync(list){
   const agent=byId('open-agent'),video=byId('new-composition');
   if(agent)agent.hidden=!activeExtension('agent');
   if(video)video.hidden=!activeExtension('video');
+  const mmd=byId('import-model-mmd');
+  if(mmd)mmd.hidden=!activeExtension('mmd');
   const wt=byId('import-model-wt'),source=store.get('wt-assets');
   if(wt){
     wt.hidden=!(source?.enabled&&source.trusted&&source.manifest?.commands?.some(c=>c.id==='model'&&c.kind==='rpc'));

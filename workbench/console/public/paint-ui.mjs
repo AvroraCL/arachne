@@ -1191,6 +1191,10 @@ async function importFilm(data){
   await load(target.id,{filmAssets:assets});
 }
 const newProjectFromTemplate=setupProjectFiles({
+  async openMmd(id){
+    await load(id);
+    areaSystem.areas.switchWorkspace('animation',{loading:true});
+  },
   composition:(data,error)=>run(async()=>{
     if(data)return importFilm(data);
     const {blankComposition}=await import('./composition-project.mjs');
