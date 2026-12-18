@@ -106,3 +106,9 @@ Open Preferences in the top bar and search by name or key. Modeling, illustratio
 - **System and paths**　The GPU budget affects real-time texture previews. Restart the workbench to apply preview memory, disk cache and bake thread limits. Cache and temporary subfolders stay under local data. The browser manages web downloads. External tool paths can be copied into local configuration and never launch programs automatically.
 - **Recovery**　Set Backup copies above zero to retain previous versions on future saves. Choose a draft or a saved version and select Recover a Copy to keep the original intact. These snapshots reference project assets. Export an archive for portability. The history budget is a soft limit that retains at least five available steps.
 - **Automation**　Restrict agent UI sessions to queries, require confirmation or disable connections. These controls apply only to UI collaboration. Set the default CLI format to JSON or brief JSON, or override it per command with `--json`, `--brief` or `--default-output`. Importing settings keeps device paths, permissions, follow mode and CLI output preferences local.
+
+## Importing rigged characters
+
+Import a GLB or glTF model through File, then open Animation to inspect joints, weights, morph targets and named clips. The mesh needs UVs. Motion is sampled into editable keys with consecutive clip ranges. Save an editable project as .arcd. Use Animation → Interchange → Rigged glTF to exchange the character. Regular painted GLB delivery exports static geometry.
+
+Use dense accessors, rigid joint transforms and position morphs with weights from 0 to 1. Joint scale or shear, sparse accessors and normal-only or tangent-only morphs are unsupported. Import independent object tracks separately through Interchange. Bone tails are inferred from child joints, so leaf bone display lengths may differ.

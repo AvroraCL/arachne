@@ -94,7 +94,7 @@ pub(crate) fn set(object: &mut Object, name: &str, value: impl Serialize) -> Res
     Ok(())
 }
 
-fn names(items: &mut [Object], prefix: &str, material: bool) -> Result<Vec<String>> {
+pub(crate) fn names(items: &mut [Object], prefix: &str, material: bool) -> Result<Vec<String>> {
     let mut used = HashSet::new();
     let mut names = Vec::with_capacity(items.len());
     for (i, item) in items.iter_mut().enumerate() {

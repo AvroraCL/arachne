@@ -80,9 +80,9 @@ struct Root {
 pub(crate) struct Node {
     pub(crate) mesh: Option<usize>,
     matrix: Option<[f64; 16]>,
-    rotation: Option<[f64; 4]>,
-    scale: Option<[f64; 3]>,
-    translation: Option<[f64; 3]>,
+    pub(crate) rotation: Option<[f64; 4]>,
+    pub(crate) scale: Option<[f64; 3]>,
+    pub(crate) translation: Option<[f64; 3]>,
     #[serde(default)]
     pub(crate) children: Vec<usize>,
     #[serde(default)]

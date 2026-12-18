@@ -1,5 +1,7 @@
 //! Convert an uploaded model, register it and prepare the editable project.
 
+#[path = "rig_import.rs"]
+mod rig_import;
 use crate::glb_registration::{register_import, Selection, TextureImport};
 use crate::model_source_install::Target;
 use crate::{gltf_embed, obj_import};
@@ -119,12 +121,17 @@ fn prepare(request: Request) -> Result<(Target, PathBuf, Value), ImportError> {
         out: scratch.join("paint-maps"),
         layer_id: uuid::Uuid::new_v4().to_string(),
     });
+    let static_glb = scratch.join("bind-geometry.glb");
+    let animation = rig_import::extract(&input, &static_glb)
+        .map_err(|error| ImportError::stage(error, "角色数据读取失败"))?;
+    let input = if animation.is_some() { static_glb } else { input };
     let paint = register_import(input, staging.clone(), material, textures)
         .map_err(|error| ImportError::stage(error, fallback))?;
     let target = Target::unique(&data);
     let mut document = target
         .document(&staging)
         .map_err(|error| ImportError::stage(error, fallback))?;
+    if let Some(clip) = animation { document["paint"]["animation"] = clip; }
     if let Some(paint) = paint {
         let mut paint = serde_json::to_value(paint)
             .map_err(|error| ImportError::stage(error.into(), fallback))?;

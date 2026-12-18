@@ -90,3 +90,9 @@ The rim of a cap must be nearly planar. Caps and bridges work within one mesh pr
 - Press `O` to include nearby vertices in a move, rotation or scale with `G`, `R` or `S`. Use the wheel during the transform to change the radius. The menu beside the circle in the viewport header offers six falloffs. Choose Connected Only to keep nearby, disconnected parts in place.
 
 ![Raising one corner of the M-01 cover. The circle shows the influence radius and the footer gives its size.](assets/manual-soft.jpg)
+
+## Revising a model without losing paint
+
+When revising an array or similar modifier, the workbench replays downstream selections with unique geometry matches. Changed or ambiguous selections stop the edit and identify the conflicting step. Dependent UV edits and raw vertex operations can still require undo.
+
+Update a GLB from the File menu. If the UVs, triangle indices or vertex count changed, review the matching and unmatched face counts before confirming. Keep object names, hierarchy and material slots in order and apply pending modeling transforms first. This works on a single 0–1 UV tile. A destination triangle must lie inside one unique source triangle. Check new surfaces and UV seams after transfer. Layers, masks and strokes remain editable. Cancel leaves the original untouched and an applied update can be undone.

@@ -35,7 +35,7 @@ export async function importModelProject(input,scratch,format,{name,preserveText
   const config=path.join(scratch,'import.json');
   atomic(config,{input,scratch,data:DATA,format,preserveTextures:!!preserveTextures,...options});
   const {stdout}=await execute(paintToolsExecutable(),['import-model-registration',config,'--owned'],{
-    cwd:ROOT,windowsHide:true,timeout:format==='glb'?180000:360000
+    cwd:ROOT,windowsHide:true,maxBuffer:Infinity,timeout:format==='glb'?180000:360000
   }).catch(error=>{throw Error(error.stderr?.trim()||'模型导入失败，请检查文件格式');});
   const result=JSON.parse(stdout);
   if(result.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});
