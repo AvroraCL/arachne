@@ -129,7 +129,7 @@ function setupLighting(scene,library,lighting,center,radius,transparent){
   const environment=projectEnvironment(library,lighting);
   scene.environment=environment;
   scene.environmentIntensity=environmentStrength;
-  if(!transparent)scene.background=new THREE.Color(environmentColor);
+  if(!transparent)scene.background=lighting?.world?.background?environment:new THREE.Color(environmentColor);
   for(const light of projectLightRig(lighting,center,radius))scene.add(light);
   return environment;
 }

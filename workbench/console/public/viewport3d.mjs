@@ -117,10 +117,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  let toonPass,animationLook;
  function drawRealtime(){
    if(!animationLook?.enabled||!toonPass||(!sequenceActive&&(unlit||inspectionChannel||maskPreview))){
-     renderer.render(scene,camera);return;
+     if(doc?.paint.renderLighting?.world&&!unlit&&!inspectionChannel&&!maskPreview)environment.drawWorld(camera);
+     else renderer.render(scene,camera);
+     return;
    }
    const focus=animationLook.focus||camera.position.distanceTo(controls.target);
-   toonPass.draw(renderer,scene,camera,previewModel||model,pose,{...animationLook,focus});
+   toonPass.draw(renderer,scene,camera,previewModel||model,pose,{...animationLook,focus,world:doc?.paint.renderLighting?.world});
  }
  function renderScene(){
    if(!unlit&&(displayMode==='wire'||(!displayMode&&wireframe))){

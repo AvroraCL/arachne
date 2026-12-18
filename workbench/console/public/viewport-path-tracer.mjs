@@ -1,4 +1,5 @@
 import {traceTileCache} from './trace-tiles.mjs';
+import {worldKey} from './world-texture.mjs';
 import * as THREE from 'three';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,studioTraceCamera,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
@@ -127,7 +128,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     const center=bounds.getCenter(new THREE.Vector3());
     const radius=Math.max(bounds.getSize(new THREE.Vector3()).length()/2,.001);
     const lighting=project?.lighting||renderLightingDefaults;
-    const key=project?'project:'+lighting.environmentColor:'viewport';
+    const key=project?(lighting.world?worldKey(lighting.world):'project:'+lighting.environmentColor):'viewport';
     if(key!==environmentKey){
       environment?.dispose();
       environmentKey=key;
@@ -140,7 +141,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     for(const light of lights)light.removeFromParent();
     if(project){
       scene.environmentIntensity=lighting.environmentStrength;
-      scene.background=project.transparent?null:new THREE.Color(lighting.environmentColor);
+      scene.background=project.transparent?null:lighting.world?.background?environment:new THREE.Color(lighting.environmentColor);
       lights=projectLightRig(lighting,center,radius);
       for(const source of imported){
         const light=source.clone(false);

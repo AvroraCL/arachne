@@ -134,12 +134,13 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
 }
 
 pub(super) fn check(mut value: Value) -> Result<Value, &'static str> {
-    const FIELDS: [&str; 7] = [
+    const FIELDS: [&str; 8] = [
         "preset",
         "lightStrength",
         "environmentStrength",
         "rotation",
         "environmentColor",
+        "world",
         "ground",
         "lights",
     ];
@@ -177,6 +178,9 @@ pub(super) fn check(mut value: Value) -> Result<Value, &'static str> {
         "environmentColor".into(),
         json!(environment.to_ascii_lowercase()),
     );
+    if let Some(world) = map.get("world") {
+        if world.is_null() { map.remove("world"); } else { crate::world::check(world)?; }
+    }
     if let Some(ground) = map.get_mut("ground") {
         let error = "摄影棚地面设置无效";
         let properties = ground.as_object().ok_or(error)?;
@@ -323,6 +327,7 @@ fn studio_ground(bounds: [Point; 2], height: f64) -> Value {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Request {
+    World { azimuth: f64, elevation: f64, haze: f64, sky: bool },
     Limits,
     Preset {
         preset: Option<String>,
@@ -353,6 +358,7 @@ enum Request {
 pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
     Ok(
         match serde_json::from_slice(bytes).map_err(|_| "渲染布光设置无效")? {
+            Request::World { azimuth, elevation, haze, sky } => crate::world::plan(azimuth, elevation, haze, sky)?,
             Request::Limits => json!({
                 "lighting": {"lightStrength": GAIN, "environmentStrength": GAIN, "rotation": ROTATION},
                 "count": crate::capacity::workbench_limit(8, 0),

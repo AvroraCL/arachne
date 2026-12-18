@@ -1,0 +1,129 @@
+//! Shared world validation and deterministic daylight for the viewport and offline renderer.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::f64::consts::{PI, TAU};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct World {
+    sky: String,
+    #[serde(rename = "background")]
+    _background: bool,
+    strength: f64,
+    azimuth: f64,
+    elevation: f64,
+    haze: f64,
+    fog: f64,
+    #[serde(default)]
+    hdr: Option<String>,
+    #[serde(default)]
+    ocean: Option<Ocean>,
+    #[serde(default)]
+    #[serde(rename = "mixed")]
+    _mixed: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Ocean {
+    level: f64,
+    height: f64,
+    wind: f64,
+    direction: f64,
+    foam: f64,
+}
+
+pub fn check(v: &Value) -> Result<(), &'static str> {
+    let w: World = serde_json::from_value(v.clone()).map_err(|_| "世界参数无效")?;
+    if !matches!(w.sky.as_str(), "daylight" | "hdr")
+        || !(0.0..=360.0).contains(&w.azimuth)
+        || !(-12.0..=90.0).contains(&w.elevation)
+        || !(0.0..=20.0).contains(&w.strength)
+        || !(0.0..=1.0).contains(&w.haze)
+        || !(0.0..=2.0).contains(&w.fog)
+    {
+        return Err("天空或太阳参数超出范围");
+    }
+    if let Some(map) = w.hdr {
+        if map.len() != 699052
+            || STANDARD.decode(map).map_or(true, |v| {
+                v.len() != 512 * 256 * 4 || v.chunks_exact(4).any(|p| p[3] > 143)
+            })
+        {
+            return Err("环境贴图必须为 512 × 256 的 RGBE 数据");
+        }
+    } else if w.sky == "hdr" {
+        return Err("请选择 HDR 或 EXR 环境贴图");
+    }
+    if let Some(o) = w.ocean {
+        if o.level.abs() > 1e6
+            || !(0.0..=20.0).contains(&o.height)
+            || !(0.0..=50.0).contains(&o.wind)
+            || !(0.0..=360.0).contains(&o.direction)
+            || !(0.0..=1.0).contains(&o.foam)
+        {
+            return Err("海面参数超出范围");
+        }
+    }
+    Ok(())
+}
+
+// Integrate single scattering through an exponential atmosphere. Distances in km.
+// Equirectangular orientation follows Three.js equirectUv (+Y at v=1).
+fn radiance(mu: f64, cos_theta: f64, sun_y: f64, haze: f64) -> [f64; 3] {
+    let air_mass = |y: f64| 1.0 / (y.max(0.0) + 0.025);
+    let ray = [0.046, 0.108, 0.267];
+    let mie = 0.013 + 0.20 * haze;
+    let g = 0.78;
+    let ray_phase = 3.0 * (1.0 + cos_theta * cos_theta) / (16.0 * PI);
+    let mie_phase = (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * cos_theta).powf(1.5));
+    let daylight = ((sun_y + 0.14) * 7.0).clamp(0.0, 1.0);
+    std::array::from_fn(|k| {
+        let tau = ray[k] + mie;
+        let trans = (-tau * air_mass(mu)).exp();
+        let sunlight = (-tau * air_mass(sun_y) * 0.65).exp();
+        let source = (ray[k] * ray_phase + mie * mie_phase) / tau;
+        let sky = 0.008 + daylight * (13.0 * source * (1.0 - trans) * sunlight + ray[k] * 1.25);
+        let disk = if cos_theta > 0.999966 && mu > 0.0 {
+            sunlight * daylight * 32.0
+        } else {
+            0.0
+        };
+        (sky + disk) * (1.0 - 0.9 * (-mu * 6.0).clamp(0.0, 1.0))
+    })
+}
+
+pub fn plan(azimuth: f64, elevation: f64, haze: f64, sky: bool) -> Result<Value, &'static str> {
+    if !(0.0..=360.0).contains(&azimuth)
+        || !(-12.0..=90.0).contains(&elevation)
+        || !(0.0..=1.0).contains(&haze)
+    {
+        return Err("太阳参数超出范围");
+    }
+    let (y, r) = elevation.to_radians().sin_cos();
+    let (s, c) = azimuth.to_radians().sin_cos();
+    let direction = [s * r, y, c * r];
+    let warm = (1.0 - y.max(0.0) * 2.0).max(0.0);
+    let mut result = json!({"direction":direction,"color":[1.0,0.96-0.44*warm,0.91-0.68*warm],"gain":(y*9.0).clamp(0.0,1.0)});
+    if sky {
+        let mut data = Vec::with_capacity(512 * 256 * 4);
+        for j in 0..256 {
+            let (mu, q) = ((j as f64 - 127.5) * PI / 256.0).sin_cos();
+            for i in 0..512 {
+                let (z, x) = ((i as f64 - 255.5) * TAU / 512.0).sin_cos();
+                let rgb = radiance(
+                    mu,
+                    q * (x * direction[0] + z * direction[2]) + mu * y,
+                    y,
+                    haze,
+                );
+                let e = rgb.into_iter().fold(0.0, f64::max).log2().floor() as i32 + 1;
+                let scale = 256.0 * 2.0_f64.powi(-e);
+                data.extend(rgb.map(|v| (v * scale).round() as u8));
+                data.push((e + 128) as u8);
+            }
+        }
+        result["pixels"] = json!(STANDARD.encode(data));
+    }
+    Ok(result)
+}

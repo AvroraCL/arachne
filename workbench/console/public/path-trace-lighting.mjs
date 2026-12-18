@@ -3,6 +3,8 @@ import {renderLightPlan,renderLightingDefaults,resolvedLightKind} from './render
 import {displayParameters,renderAppearanceDefaults} from './render-appearance.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
+import {worldTexture,worldSun} from './world-texture.mjs';
+
 const toneMappings={
   AgX:THREE.AgXToneMapping,Standard:THREE.LinearToneMapping,'Khronos PBR Neutral':THREE.NeutralToneMapping,
   Filmic:THREE.ACESFilmicToneMapping,Raw:THREE.NoToneMapping
@@ -13,6 +15,12 @@ export function projectTone(appearance=renderAppearanceDefaults,toneMappingExpos
 }
 
 export function projectLightRig(settings,center,radius){
+  if(settings?.world){
+    const sun=worldSun(settings.world,center,radius);
+    if(settings.preset!=='custom')return [sun];
+    const {world,...local}=settings;
+    return [sun,...projectLightRig(local,center,radius)];
+  }
   return renderLightPlan(settings||renderLightingDefaults,center.toArray(),radius).map(spec=>{
     const kind=resolvedLightKind(spec);
     let light;
@@ -113,6 +121,7 @@ export function syncStudioFloor(engine,ground){
 }
 
 export function projectEnvironment(library,settings){
+  if(settings?.world)return worldTexture(settings.world);
   const color=(settings||renderLightingDefaults).environmentColor;
   const environment=new library.GradientEquirectTexture(64);
   environment.topColor.set(color);

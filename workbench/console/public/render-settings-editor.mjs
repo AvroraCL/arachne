@@ -15,6 +15,8 @@ import {renderRegionPixels} from './render-region.mjs';
 import {renderAppearanceDefaults,renderAppearanceLimits,renderTransforms,renderLooks} from './render-appearance.mjs';
 import {studioGroundDefaults,presetRenderLights,renderLightingDefaults,renderLightingLimits,renderLightingPresets,renderLightKinds,renderLightLimit,renderLightRanges,resolvedLightKind} from './render-lighting.mjs';
 
+import {worldEditor} from './world-editor.mjs';
+
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 
 // Every instance owns its category and pins; edits still use shared project commands.
@@ -161,6 +163,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   }
   const lightStrength=number(lightingFields,'lightStrength','灯光倍率',...renderLightingLimits.lightStrength,.02,.01,editLighting);
   const environmentStrength=number(lightingFields,'environmentStrength','环境倍率',...renderLightingLimits.environmentStrength,.02,.01,editLighting);
+  const syncWorld=worldEditor({el,row,number,check,parent:lightingFields,edit:editLighting,project,error:e=>ctx.error(e)});
   const studioFields=el('div');lightingFields.append(studioFields);
   const rotation=number(studioFields,'rotation','灯光旋转',...renderLightingLimits.rotation,1,1,editLighting);
   const environmentColor=el('input');environmentColor.type='color';environmentColor.setAttribute('aria-label','环境颜色');
@@ -250,6 +253,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   function syncLighting(){
     const lighting=lightingPending?pendingLighting:settings.projectLighting?.(),value=lighting||renderLightingDefaults;
     lightingOverride.checked=!!lighting;lightingOverride.disabled=lightingPending||!project.document;
+    syncWorld(value.world,lightingPending);
     lightingFields.hidden=!lighting;studioFields.hidden=value.preset==='source';
     const floor=value.ground||studioGroundDefaults;
     studioGround.disabled=lightingPending;studioGround.checked=floor.enabled;

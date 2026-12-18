@@ -1,3 +1,4 @@
+import {createViewportWorld} from './viewport-world.mjs';
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {sceneOptions,SCENE_DEFAULTS} from './scene-options.mjs';
@@ -27,6 +28,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
   generator.dispose();
   scene.environment = reflections.texture;
 
+  const world=createViewportWorld(scene,renderer);
   const floor = createInfiniteGround();
   const grid = createInfiniteGrid(getTarget);
   const axes = createWorldAxes(getTarget);
@@ -45,15 +47,16 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       : current.background === 'transparent'
         ? 'repeating-conic-gradient(#323232 0% 25%, #252525 0% 50%) 0 0 / 20px 20px'
         : current.backgroundColor;
+    scene.environment = reflections.texture;
     scene.environmentIntensity = plan.environment;
     scene.environmentRotation.y = plan.rotation;
     if (ambient) ambient.intensity = plan.ambient;
     renderer.shadowMap.enabled = current.ground;
     const model = plan.model;
-    floor.visible = current.ground && !!model;
+    floor.visible = current.ground && !!model && !customLighting?.world?.ocean;
     grid.visible = current.grid && !!model;
     axes.visible = current.grid;
-    if (!model) { request(); return; }
+    if (!model) { world.dispose();request();return; }
     const {center,radius,shadowExtent,shadowNear,shadowFar,shadowNormalBias} = model;
     const useCustom = customLighting?.preset === 'custom' && Array.isArray(customLighting.lights);
     while (customLightsGroup.children.length) customLightsGroup.remove(customLightsGroup.children[0]);
@@ -102,6 +105,11 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
         light.shadow.bias = -.00002;
       });
     }
+    if(customLighting?.world){
+      lights.forEach(l=>{l.visible=false;});
+      if(ambient)ambient.intensity=0;
+    }
+    world.sync(customLighting,center,radius);
     floor.userData.height = model.floor;
     floor.material.color.set(current.groundColor);
     floor.material.roughness = current.groundRoughness;
@@ -115,12 +123,14 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
   return {
     set(raw) { settings = sceneOptions(raw); sync(); },
     setCustomLighting(lighting) {
-      const next = lighting?.preset === 'custom' ? lighting : null;
+      const next = lighting?.world||lighting?.preset === 'custom' ? lighting : null;
+      if(next===customLighting)return;
       if (JSON.stringify(next) === JSON.stringify(customLighting)) return;
       customLighting = next;
       sync();
     },
     sync,
+    drawWorld:camera=>world.draw(camera,customLighting?.world),
     get: () => settings,
     drawTransparent(draw){
       const background=scene.background,visible=floor.visible;
@@ -149,6 +159,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       finally{floor.visible=floorVisible;grid.userData.overRender=false;grid.renderOrder=gridOrder;axes.renderOrder=axesOrder;renderer.shadowMap.enabled=shadows;}
     },
     dispose() {
+      world.dispose();
       for (const object of [floor, grid, axes, customLightsGroup]) {
         scene.remove(object);
         object.geometry?.dispose?.();

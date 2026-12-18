@@ -1,0 +1,99 @@
+// A bounded linear RGBE panorama travels with the project, including its history.
+// Store rows south to north so both renderers sample the same equirectangular UV.
+import * as T from 'three';
+import {processRenderLighting} from './uv-selection-geometry.mjs';
+
+export const worldDefaults={sky:'daylight',background:true,azimuth:225,elevation:20,
+  strength:3,haze:.25,fog:.12,mixed:false};
+
+const W=512,H=256;
+function dimensions(buffer,exr){
+  const bytes=new Uint8Array(buffer),header=new TextDecoder('latin1').decode(bytes.subarray(0,65536));
+  if(!exr){
+    const match=header.match(/\n-Y\s+(\d+)\s+\+X\s+(\d+)\s*\n/);
+    if(match)return [+match[2],+match[1]];
+  }else{
+    const v=new DataView(buffer);
+    // Reject tiled, deep and multipart streams before allocating a scanline image.
+    if(v.byteLength<8||v.getUint32(0,true)!==20000630||(v.getUint32(4,true)&0x1a00))throw Error('请选择单层扫描线 EXR');
+    let i=8,window;
+    while(i<header.length&&bytes[i]){
+      const end=header.indexOf('\0',i),type=end<0?-1:header.indexOf('\0',end+1);
+      if(type<0||type+5>header.length)break;
+      const n=v.getUint32(type+1,true),p=type+5;
+      if(header.slice(i,end)==='dataWindow'){
+        if(window||n!==16||header.slice(end+1,type)!=='box2i')break;
+        window=[0,4].map(k=>v.getInt32(p+k+8,true)-v.getInt32(p+k,true)+1);
+      }
+      i=p+n;
+    }
+    if(window&&i<header.length&&!bytes[i])return window;
+  }
+  throw Error('无法读取全景图尺寸');
+}
+
+export async function importPanorama(file){
+  if(!/\.(hdr|exr)$/i.test(file.name)||file.size>128*1024*1024)throw Error('请选择 128 MiB 以内的 HDR 或 EXR 全景图');
+  const exr=/\.exr$/i.test(file.name),buffer=await file.arrayBuffer();
+  const [w,h]=dimensions(buffer,exr);
+  if(w<2||h<1||w!==2*h||w>8192)throw Error('需要 2:1 的等距柱状全景图，最大 8192 × 4096');
+  const Loader=exr?(await import('three/addons/loaders/EXRLoader.js')).EXRLoader:
+    (await import('three/addons/loaders/HDRLoader.js')).HDRLoader;
+  const {data,width,height}=new Loader().setDataType(T.FloatType).parse(buffer);
+  if(w!==width||h!==height||data.length!==w*h*4)throw Error('全景图数据无效');
+  const out=new Uint8Array(W*H*4);
+  let peak=0,azimuth=0,elevation=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const x0=Math.floor(x*w/W),x1=Math.max(x0+1,Math.floor((x+1)*w/W));
+    const y0=Math.floor(y*h/H),y1=Math.max(y0+1,Math.floor((y+1)*h/H));
+    let r=0,g=0,b=0;
+    for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
+      const k=4*((exr?j:h-j-1)*w+i);
+      r+=Math.max(0,data[k]);g+=Math.max(0,data[k+1]);b+=Math.max(0,data[k+2]);
+    }
+    const count=(x1-x0)*(y1-y0),m=Math.max(r,g,b)/count;
+    if(!Number.isFinite(m))throw Error('全景图含无效亮度');
+    if(m===0)continue;
+    if(y>=H/2&&m>peak){
+      peak=m;azimuth=(630-(x+.5)*360/W)%360;elevation=(y+.5)*180/H-90;
+    }
+    const e=Math.max(-127,Math.min(15,Math.floor(Math.log2(m))+1)),s=256*2**(-e)/count;
+    const at=(y*W+x)*4;
+    out[at]=Math.min(255,r*s);out[at+1]=Math.min(255,g*s);out[at+2]=Math.min(255,b*s);out[at+3]=e+128;
+  }
+  let str='';
+  for(let i=0;i<out.length;i+=8192)str+=String.fromCharCode(...out.subarray(i,i+8192));
+  return {sky:'hdr',hdr:btoa(str),azimuth,elevation};
+}
+
+export function daylight({azimuth,elevation,haze,sky},pixels=false){
+  return processRenderLighting({operation:'world',azimuth,elevation,haze,sky:pixels&&sky==='daylight'});
+}
+
+export function worldTexture(world){
+  const raw=atob(world.sky==='hdr'?world.hdr:daylight(world,true).pixels);
+  const pixels=new Float32Array(W*H*4);
+  for(let i=0;i<pixels.length;i+=4){
+    const f=2**(raw.charCodeAt(i+3)-136);
+    for(let k=0;k<3;k++)pixels[i+k]=raw.charCodeAt(i+k)*f;
+    pixels[i+3]=1;
+  }
+  const tex=new T.DataTexture(pixels,W,H,T.RGBAFormat,T.FloatType);
+  tex.mapping=T.EquirectangularReflectionMapping;
+  tex.minFilter=tex.magFilter=T.LinearFilter;
+  tex.colorSpace=T.LinearSRGBColorSpace;tex.needsUpdate=true;
+  return tex;
+}
+
+export function worldKey(w){
+  return w.sky==='hdr'?w.hdr:[w.azimuth,w.elevation,w.haze].join('/');
+}
+
+export function worldSun(world,center,radius){
+  const {direction,color,gain}=daylight(world);
+  const sun=new T.DirectionalLight(new T.Color(...color),gain*world.strength);
+  sun.position.fromArray(direction).multiplyScalar(radius*2).add(center);
+  sun.target.position.copy(center);
+  sun.target.updateMatrixWorld();
+  return sun;
+}
