@@ -54,7 +54,12 @@ export async function showMmd(openProject){
       await openProject(id);
       const info=[r.bones+' 根骨骼，'+r.morphs+' 个表情，'+r.frames+' 帧'];
       if(r.physics)info.push('已烘焙 '+r.rigidBodies+' 个刚体、'+r.joints+' 个关节');
-      if(r.unmatchedBones)info.push(r.unmatchedBones+' 个动作骨名未匹配');
+      if(r.aliasedBones)info.push('按别名匹配 '+r.aliasedBones+' 根骨骼');
+      if(r.ignoredNeutralBones)info.push('跳过 '+r.ignoredNeutralBones+' 条无位移和旋转的未匹配轨道');
+      if(r.unmatchedBones){
+        const names=r.unmatchedBoneNames?.slice(0,5).join('、');
+        info.push(r.unmatchedBones+' 条动作轨道未匹配'+(names?'（'+names+(r.unmatchedBones>5?' 等':'')+'）':''));
+      }
       if(r.approximateSkinning)info.push('SDEF / QDEF 已转线性蒙皮');
       if(r.unsupportedMorphs)info.push(r.unsupportedMorphs+' 个材质或 UV 变形未转换');
       if(r.missingTextures.length)info.push('缺少贴图 '+r.missingTextures.slice(0,4).join('、'));

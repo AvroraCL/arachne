@@ -117,12 +117,18 @@ fn camera(v: format::VmdCameraState) -> Vec<f32> {
 pub(super) fn sample(
     dir: &Path,
     model: &PmxParsedModel,
-    rig: format::PmxRuntimeImport,
+    mut rig: format::PmxRuntimeImport,
     slots: &[usize],
     opts: &Options,
 ) -> Result<(Vec<Value>, usize, Value)> {
     let (bytes, motion) = load(dir)?;
     let input = format::import_vmd_motion(&bytes)?;
+    let mapping = names::register(
+        model.skeleton.bones.iter().map(|b| (b.name.as_str(), b.english_name.as_str())),
+        &motion.bone_frames,
+        &mut rig.bone_name_to_index,
+        &mut rig.ik_solver_bone_name_to_index,
+    );
     let clip = format::build_mmd_registered_pair_clip(
         &rig.model,
         &input,
@@ -224,7 +230,8 @@ pub(super) fn sample(
     let report = json!({"frames":end,"sourceFrames":max+1,"bones":n,"ik":arena.ik_count(),"morphs":slots.len(),
  "rigidBodies":model.rigid_bodies.len(),"joints":model.joints.len(),"physics":physics.is_some(),
  "boneTracks":matches("bone"),"shapeTracks":matches("shape"),"camera":matches("camera")>0,
- "unmatchedBones":motion.bone_frames.iter().map(|b|&b.bone_name).filter(|s|!rig.bone_names.contains(s)).collect::<std::collections::BTreeSet<_>>().len()});
+ "aliasedBones":mapping.aliases,"ignoredNeutralBones":mapping.neutral,
+ "unmatchedBones":mapping.missing.len(),"unmatchedBoneNames":mapping.missing.iter().take(32).collect::<Vec<_>>()});
     Ok((tracks, end.max(2), report))
 }
 

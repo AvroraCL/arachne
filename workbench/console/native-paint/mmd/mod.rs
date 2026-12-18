@@ -2,6 +2,7 @@
 //! Only host-staged filenames can be opened. PMX texture strings are metadata.
 mod bake;
 mod material;
+mod names;
 use glam::Vec3;
 use mmd_anim::format::{self, PmxParsedModel};
 use serde::Deserialize;
