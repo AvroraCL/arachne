@@ -115,7 +115,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  function syncEnvironment(){environment?.set({...displaySettings,grid:showOverlays&&displaySettings.grid});}
  function setOverlays(value){
    if(showOverlays===value)return;
-   showOverlays=value;sceneHelpers?.setVisible(showOverlays);refreshSceneHelpers();setOutlineStatus();syncEnvironment();request();
+   showOverlays=value;tools3D?.setOverlays(value);sceneHelpers?.setVisible(showOverlays);refreshSceneHelpers();setOutlineStatus();syncEnvironment();request();
  }
  let toonPass,animationLook;
  function drawRealtime(){
@@ -254,6 +254,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       tools3D?.sync(null);return;
     }
     if(!tools3D&&(spec.tool||spec.trail||['bone','ik'].includes(spec.current.kind)))tools3D=motionTools({scene,canvas:renderer.domElement,getCamera:()=>camera,navigate:on=>{controls.enabled=on;},request});
+    tools3D?.setOverlays(showOverlays);
     tools3D?.sync(spec,previewModel||model,modelBounds);
   }
   let worldSeconds=0,trail=null;

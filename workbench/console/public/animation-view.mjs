@@ -51,25 +51,55 @@ function objectDeltas(objects,bounds,changes){
   return delta;
 }
 
-// For trajectory queries compute only the cumulative transform of one node.
-// No mutation, reskinning or traversal of the whole scene per time sample.
-export function sampleObjectMatrices(root,node,bounds,poses){
-  const objects=objectMap(root);
-  const names=new Map([...objects].map(([name,item])=>[item,name]));
+function objectChain(root,node,names){
   const chain=[];
   for(let item=node;item;item=item.parent){
     if(names.has(item))chain.push(names.get(item));
     if(item===root)break;
   }
-  return poses.map(pose=>{
-    const changes=new Map();
-    for(const {kind,target,values:v,parent} of pose){
-      if(kind==='object')changes.set(target,{v,parent});
+  return chain;
+}
+
+function poseDeltas(objects,bounds,pose){
+  const changes=new Map();
+  for(const {kind,target,values:v,parent} of pose){
+    if(kind==='object')changes.set(target,{v,parent});
+  }
+  return objectDeltas(objects,bounds,changes);
+}
+
+function applyChain(result,chain,delta){
+  for(const name of chain)if(delta.has(name))result.premultiply(delta.get(name));
+  return result;
+}
+
+// Bind coordinates already contain the rest transform. Apply only the
+// animated delta, once per bound object even on rigs with hundreds of bones.
+export function rigOffsets(root,bounds,pose){
+  const identity=new T.Matrix4();
+  if(!pose.some(p=>p.kind==='object'))return ()=>identity;
+  const objects=objectMap(root),delta=poseDeltas(objects,bounds,pose);
+  const names=new Map([...objects].map(([name,item])=>[item,name]));
+  const cache=new Map();
+  return name=>{
+    if(!objects.has(name))return delta.get('*')||identity;
+    if(!cache.has(name)){
+      const chain=objectChain(root,objects.get(name),names);
+      cache.set(name,applyChain(new T.Matrix4(),chain,delta));
     }
-    const delta=objectDeltas(objects,bounds,changes);
-    const result=node.matrixWorld.clone();
-    for(const name of chain)if(delta.has(name))result.premultiply(delta.get(name));
-    return result.toArray();
+    return cache.get(name);
+  };
+}
+
+// For trajectory queries compute only the cumulative transform of one node.
+// No mutation, reskinning or traversal of the whole scene per time sample.
+export function sampleObjectMatrices(root,node,bounds,poses){
+  const objects=objectMap(root);
+  const names=new Map([...objects].map(([name,item])=>[item,name]));
+  const chain=objectChain(root,node,names);
+  return poses.map(pose=>{
+    const delta=poseDeltas(objects,bounds,pose);
+    return applyChain(node.matrixWorld.clone(),chain,delta).toArray();
   });
 }
 
