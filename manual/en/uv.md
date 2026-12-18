@@ -55,3 +55,11 @@ Enable the chain icon in the UV header. In Object mode the two views follow the 
 - Turn off the chain icon to keep selections independent.
 
 ![Selecting a face on the M-01 head shell while checking the Porcelain texture set on the right.](assets/manual-uv-link.jpg)
+
+## Edit separate UV sets
+
+Use the UV menu to switch sets or choose 复制为新 UV 通道 to duplicate the current set. Paint uses the first set. Move, unwrap or pack the second independently. GLB export retains source textures such as ambient occlusion on the second set. Up to eight shared sets are shown per material. Finish modeling first, then edit additional sets on a GLB copy without modifier history.
+
+## Pin a marking and relax the surrounding mesh
+
+Select the four corners, then choose UV → 固定所选顶点. Select the surrounding area and choose 松弛 UV. An empty selection relaxes all interiors. Island boundaries and pins stay in place. Pins last for the current editor session. Set them again after switching materials or UV sets.

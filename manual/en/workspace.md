@@ -112,3 +112,7 @@ Open Preferences in the top bar and search by name or key. Modeling, illustratio
 Import a GLB or glTF model through File, then open Animation to inspect joints, weights, morph targets and named clips. The mesh needs UVs. Motion is sampled into editable keys with consecutive clip ranges. Save an editable project as .arcd. Use Animation → Interchange → Rigged glTF to exchange the character. Regular painted GLB delivery exports static geometry.
 
 Use dense accessors, rigid joint transforms and position morphs with weights from 0 to 1. Joint scale or shear, sparse accessors and normal-only or tangent-only morphs are unsupported. Import independent object tracks separately through Interchange. Bone tails are inferred from child joints, so leaf bone display lengths may differ.
+
+## Reuse motion on another rig
+
+In a rigged project, move to the desired start frame and choose 动作重定向. Check automatic matches and pair differently named joints manually. Optionally use the first frame as the reference pose. Scrub the preview to check orientation. 应用到当前帧 replaces entire matched bone tracks and leaves skipped tracks intact. Cancel to exit the preview without applying it.

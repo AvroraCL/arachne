@@ -4,7 +4,9 @@ Build markings, shapes and gradients on separate layers. Keep the source layers 
 
 ## Canvas and color space
 
-In Drawing (绘制), choose 新建图像. Each side supports 1–4096 pixels with 8-bit drawing layers. 文件 → 打开图像 accepts PNG, JPEG, WebP and single-page TIFF.
+In Drawing (绘制), choose 新建图像. Each side supports 1–8192 pixels. For smooth gradients choose 16 in PNG 位深. Keep the gradient layer and paint on a separate layer above it. Save the project to preserve editable layers.
+
+The preview uses up to 4096 pixels per side. Choose 16 位 PNG（工作空间） to export at full resolution in the working color space. 文件 → 打开图像 accepts PNG, JPEG, WebP and single-page TIFF.
 
 | Use | Suggested space |
 | --- | --- |
