@@ -288,3 +288,22 @@ test('update feedback shows throughput, ETA and reconnect or mirror state',async
   assert.doesNotMatch(updateDetails({...progress,phase:'paused'}),/预计|\/s/);
   assert.equal(updateDetails({...progress,phase:'verify'}),'');
 });
+
+test('linux-x64 signed update builds, decodes and stages into a slot directory',async()=>{
+  await using tmp=await createTestRun('update-linux-');
+  const {root,host}=await fixture(tmp.path);
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const linuxHost={...host,platform:'linux-x64',updateKey:publicKey.export({format:'pem',type:'spki'})};
+  const resources=path.join(tmp.path,'candidate');
+  await fs.cp(root,path.join(resources,'workspace'),{recursive:true});
+  const next={...linuxHost,buildId:randomUUID(),version:'0.2.1'};
+  await atomic(path.join(resources,'build-info.json'),next);
+  const {archive,index,manifest:m}=await buildUpdate(resources,tmp.path,'stable',privateKey,'linux release');
+  assert.equal(path.basename(archive),'arachne-stable-linux-x64.arcupdate');
+  assert.equal(decode(index,linuxHost,'stable').platform,'linux-x64');
+  const data=await fs.readFile(archive);
+  const slotDir=path.join(tmp.path,'user-updates');
+  await stage({m,dir:slotDir,root,urls:['https://fixture.invalid'],full:true,signal:AbortSignal.timeout(10000),
+    progress(){},fetcher:async()=>new Response(data)});
+  assert.equal(JSON.parse(await fs.readFile(path.join(slotDir,'slots',m.buildId,'build-info.json'),'utf8')).platform,'linux-x64');
+});
