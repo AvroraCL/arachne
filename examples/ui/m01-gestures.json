@@ -12,7 +12,7 @@
     {"op":"click","target":"history.undo","writes":1},
     {"op":"click","target":"history.undo","writes":1},
     {"op":"click","target":"workspace.material"},
-    {"op":"wait","path":"viewportReady","equals":true,"timeout":40000},
+    {"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000},
     {"op":"view","value":{"eye":[2.196110090440369,0.3725322820246221,0.060750002972781304],"fov":38,"orthoHeight":1.5123626919253663,"projection":"orthographic","target":[0,0.37253228202462196,0.06075000297278166],"up":[0,1,0]}},
     {"bind":"8012f5f2-8d83-4a9f-93fb-0ec983fc7168","op":"click","target":"viewport.paintLayer","writes":1,"caption":"新建绘制层"},
     {"op":"set","target":"viewport.ink","value":"#007ac9"},

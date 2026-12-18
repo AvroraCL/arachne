@@ -69,7 +69,7 @@ async function clickControl(button){
   if(!area)return button.click();
   // A workspace switch rebuilds the editors in place. Check the actual
   // selection on this exact button, without waiting for a page navigation.
-  await button.click({noWaitAfter:true});
+  await button.click({noWaitAfter:true,timeout:15000});
   await button.and(page.locator('[aria-pressed="true"]')).waitFor({timeout:15000});
 }
 async function setup(){

@@ -2,7 +2,7 @@
   "version": 1,
   "steps": [
     {"op":"click","target":"workspace.material","caption":"切换到材质工作区"},
-    {"op":"wait","path":"viewportReady","equals":true,"timeout":30000},
+    {"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000},
     {"op":"view","value":"fit"},
     {"op":"view","value":"right","caption":"从右侧检查机身"},
     {"op":"assert","path":"camera.projection","equals":"orthographic"},

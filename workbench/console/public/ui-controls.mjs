@@ -67,6 +67,11 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     viewportReady:!!view(),layers:read()?.paint.layers.length,layer:project.layerId,
     slot:project.document?.source.material,selection:project.scene?.selectedIds?.slice()});
   const inFrame=()=>!busy()&&!view()?.viewport?.viewMoving();
+  // Geometry can accept camera moves while the live material compositor is
+  // still uploading the first full-resolution slot frames. Only poll this on
+  // demand, never in the ordinary viewport loop or every CLI receipt.
+  const previewSettled=editor=>!busy()&&!editor?.viewport.viewMoving()&&
+    !previewPending()&&!editor?.viewport.slotPreviewPending();
   async function verify(path,expected,signal){
     const {id,revision}=read();
     const r=await fetch('/api/projects/'+id,{signal,cache:'no-store'});
@@ -226,6 +231,10 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     query(prefix=''){return catalogue().filter(c=>c.id.startsWith(prefix)&&visible(c.face)).map(description);},
     read(target,path){
       if(!target){
+        if(path==='viewport.previewReady'){
+          const editor=view();
+          return !!editor&&previewSettled(editor);
+        }
         if(path.startsWith('viewport.'))return readPath(view()?.viewportInfo?.(),path.slice(9));
         if(path.startsWith('paint.'))return readPath(read(),path);
         if(path.startsWith('camera.'))return readPath(view()?.viewport.readCamera(),path.slice(7));
@@ -256,7 +265,7 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     },
     async checkpoint(point,signal){
       // Geometry-ready can precede the full-resolution material frame.
-      const ready=()=>inFrame()&&!previewPending()&&!view()?.viewport.slotPreviewPending();
+      const ready=()=>previewSettled(view());
       do{
         await until(ready,signal);
         await new Promise((resolve,reject)=>{

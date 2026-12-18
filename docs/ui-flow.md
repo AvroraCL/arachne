@@ -61,6 +61,8 @@ arachne ui disconnect --project ID --json
 | checkpoint | 记录步骤、工程修订、工作区与视角。等待可见材质预览与重绘。隔离测试驱动另存截图。路径追踪收敛不在等待范围。 |
 | pause | 按 ms 停留，最长 60000 毫秒。依赖状态时请用 wait。 |
 
+仅调整镜头时可等待 `viewportReady`。切换材质工作区后，使用 `{"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000}` 等待当前视口停止移动、可见材质及材质槽预览完成。此条件不等待路径追踪采样收敛。
+
 query 只列当前可见的已登记控件。常用前缀有 workspace.、texture.、material.、image.、scene.、viewport.、timeline.、motion. 和 history.。例如 workspace.material、texture.size、material.opacity.图层ID、scene.object.物体ID、viewport.overlays、timeline.frame。动态面板需要先打开再查询。history.undo 和 history.redo 会自动打开菜单。
 
 脚本按顺序执行，每次重新定位目标并等待工作台的写入队列。返回 trace、checkpoints 和首个失败步骤，断言失败附带 observed。执行失败时 CLI 返回非零。若 canResume 为真，排除原因后可执行 `arachne ui resume --project ID --json`。仅同一会话、同一工程修订及工作区可从失败步骤继续。已发出但结果不确定的操作、中止和断线不会自动重试。用 Esc 或 `arachne ui cancel --project ID --json` 中止。检查点是观察记录，不能恢复工程文件。需要可重复的初始状态时，每次从同一个归档恢复副本。

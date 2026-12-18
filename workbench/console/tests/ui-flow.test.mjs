@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {validateFlow,readPath,until} from '../public/ui-flow.mjs';
+import {controls} from '../public/ui-controls.mjs';
 
 const flow=(...steps)=>({version:1,steps});
 
@@ -10,6 +11,33 @@ test('shipped M-01 workflow is valid, including state readback',async()=>{
   const script=validateFlow(JSON.parse(await readFile(file,'utf8')));
   assert.ok(script.steps.some(s=>s.op==='assert'&&s.path.startsWith('paint.')));
   assert.ok(script.steps.some(s=>s.op==='checkpoint'));
+  const ready=script.steps.findIndex(s=>s.op==='wait'&&s.path==='viewport.previewReady'&&s.equals===true);
+  const reveal=script.steps.findIndex(s=>s.target==='texture.diameter');
+  assert.ok(ready>0&&ready<reveal);
+});
+
+test('preview wait covers the live 4K frame and all visible slots without blocking camera readiness',t=>{
+  const face={isConnected:true,closest:()=>null,getClientRects:()=>[{}]};
+  let views=[],moving=false,busy=false,live=true,slot=true;
+  const editor={viewport:{viewMoving:()=>moving,slotPreviewPending:()=>slot}};
+  const host=controls({areas:{editorFor:()=>editor},busy:()=>busy,previewPending:()=>live});
+  const ready=()=>host.read(null,'viewport.previewReady');
+  const saved={document:globalThis.document,getComputedStyle:globalThis.getComputedStyle};
+  t.after(()=>{for(const [key,value] of Object.entries(saved)){
+    if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+  }});
+  globalThis.document={querySelectorAll:()=>views};
+  globalThis.getComputedStyle=()=>({visibility:'visible'});
+  assert.equal(ready(),false);
+  views=[face];
+  assert.equal(host.view(),editor);
+  assert.equal(ready(),false);
+  live=false;assert.equal(ready(),false);
+  slot=false;assert.equal(ready(),true);
+  moving=true;assert.equal(ready(),false);
+  moving=false;busy=true;assert.equal(ready(),false);
+  busy=false;live=true;assert.equal(ready(),false);
+  live=false;views=[face,face];assert.equal(ready(),false);
 });
 
 test('reject malformed or unsafe steps before executing the first operation',()=>{

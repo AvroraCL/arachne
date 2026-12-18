@@ -44,6 +44,8 @@ Require `passed:true`, seven steps in `trace`, brush in `checkpoints[0].name` an
 
 ## Plan shots and actions
 
+The demo works with 0.3.2. Wait for `viewportReady` when you only need to move the camera. On the main development branch, use `{"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000}` for step two before brush controls or screenshots. This waits until the view stops moving and the visible material and individual texture slots finish their preview requests. Path tracing may still be sampling.
+
 Choose one observable result per shot and the shortest sequence that shows it. Use `caption` on the relevant step. Skip narration of routine clicks. Teaching speed accepts `--speed` from 0.1 to 8 and defaults to 1. Omit `--teach` to run identical actions and assertions without the presentation.
 
 |Goal|Script contract|
