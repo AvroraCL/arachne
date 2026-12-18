@@ -28,3 +28,13 @@ Texture output offers separate channels, Unreal ORM or Unity HDRP. Unreal uses D
 ## Export a painted model
 
 To deliver a GLB without opening the editor, use [the GLB command](cli.html#s13). Start at 1024 for a preview. Increase the size if fine lettering looks soft. A uniform color can be stored directly in the material. A stripe covering only part of a surface still needs a map. Reopen the exported file to check both sides of the model.
+
+## Sky, ocean and characters
+
+In 渲染属性, open 场景布光 and enable 调整场景布光. Choose 物理天空 under 世界环境 to adjust sun angles and haze. 默认 clears the world. To keep the panorama for lighting while hiding it from the camera, turn off 显示天空.
+
+- 导入 HDR / EXR accepts 2∶1 equirectangular images up to 8192 × 4096 and 128 MiB. Use single-layer scanline EXR. The project embeds a 512 × 256 RGBE copy. Keep the original separately. The brightest patch above the horizon sets the initial sun direction. Adjust the angles if needed. 全景旋转 rotates the sun with the panorama. 背景曝光 adjusts the visible sky independently of environment lighting and reflections.
+- 高度雾 softens the horizon. 实时海洋 evaluates waves at the timeline frame. Set sea level, wind direction, speed, wave height and foam. For 船舶航迹, align the center, heading, length and beam to the hull. Beam cannot exceed length. Realign the wake when moving the ship.
+- With animation toon shading on, enable 仅角色卡通着色 to restrict outlines and stepped shading to materials tagged by the MMD importer. The rest of the scene retains PBR shading.
+
+Both realtime rendering and path tracing use the sky and sun. Use realtime material preview and realtime animation export for water, height fog and toon shading. Waves and wakes are visual effects with no buoyancy simulation.

@@ -38,7 +38,7 @@ Moving between tiles changes only UV coordinates. For manual moves, Keep Paint t
 | Numeric fields | Hold `Shift` / `Ctrl` while dragging | Fine control / snap to increments. Hover and press `Backspace` to reset fields with a defined default |
 | Animation timeline | `I` / `Space` / `Home` | Insert a keyframe / play or pause / frame the full timeline |
 | 3D Navigation | `MMB` / `Shift + MMB` / `Scroll` | Orbit / Pan / Zoom |
-| Environment Sweep | `Shift + Right-Drag` | Rotate HDRI environment lighting live in the viewport |
+| Environment Sweep | `Shift + Right-Drag` | Rotate the default viewport environment lighting |
 | Brush Control | `Ctrl + Right-Drag` (or `[` / `]`) | Drag horizontally for radius, vertically for hardness; `X` flips mask ink |
 | Channel Inspection | `C` / `M` | Cycle Base Color, Roughness, Metallic, Normal, Height / Return to Material |
 | Layer Stack | `Alt + Click` channel / eye / mask | Solo a PBR channel / Solo a layer / Inspect mask; `Delete` removes focused effect, mask, or layer |
