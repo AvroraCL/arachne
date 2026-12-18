@@ -154,7 +154,7 @@ export function createSession(project,getView,error){
     if(exporting&&missing)throw Error(missing);
     const editRest=bindingEdit&&!playing&&!exporting&&current.kind==='bone'&&!posePreview;
     if(editRest)next=next.filter(t=>t.kind==='camera'||t.kind==='light');
-    view.animationFrame(next,playing,clip);
+    view.animationFrame(next,playing,clip,frame);
     view.animationTools?.(exporting||playing||!current.target?null:{
       editRest,saveBones:bones=>write({...clip,bones}),current,pose:next,tool:posePreview||track()?.locked||track()?.route&&tool==='translate'?'':tool,trail,clip:resolved,values:values(),
       joints,pickBone:(id,extend)=>{

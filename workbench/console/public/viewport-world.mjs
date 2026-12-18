@@ -1,15 +1,17 @@
+import {createOcean} from './ocean.mjs';
 import * as T from 'three';
 import {worldKey,worldSun,worldTexture} from './world-texture.mjs';
 import {createToonComposite} from './toon-composite.mjs';
 
 export function createViewportWorld(scene,renderer){
   const post=createToonComposite();
-  let sun,sky,key;
+  let sun,sky,key,ocean,seconds=0;
   function clearSun(){
     if(sun){scene.remove(sun,sun.target);sun.shadow.dispose();sun=null;}
   }
   function dispose(){
     clearSun();
+    ocean?.dispose();ocean=null;
     if(scene.environment===sky)scene.environment=null;
     if(scene.background===sky)scene.background=null;
     sky?.dispose();sky=key=null;
@@ -39,10 +41,16 @@ export function createViewportWorld(scene,renderer){
     sun.shadow.bias=-.000035;
     renderer.shadowMap.enabled=sun.castShadow;
     scene.add(sun,sun.target);
+    ocean?.dispose();ocean=null;
+    if(world.ocean){
+      ocean=createOcean(world.ocean,sun);
+      ocean.setTime(seconds);
+      scene.add(ocean.mesh);
+    }
   }
   function draw(camera,world){
     if(!world?.fog){renderer.render(scene,camera);return;}
     post.draw(renderer,scene,camera,{world,bloom:0,aperture:0,fringe:0,focus:1},renderer.getDrawingBufferSize(new T.Vector2()));
   }
-  return {sync,dispose,draw};
+  return {sync,dispose,draw,setTime(t){seconds=t;ocean?.setTime(t);}};
 }

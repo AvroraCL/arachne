@@ -30,3 +30,17 @@ test('HDR is linear, north up and retained when background is disabled',async()=
   await assert.rejects(importPanorama(new File(['invalid'],'sky.hdr')));
   await assert.rejects(importPanorama(new File(['invalid'],'sky.exr')));
 });
+
+test('ocean validates wave controls and evaluates time from the frame, not the wall clock',async()=>{
+  const {createOcean}=await import('../public/ocean.mjs');
+  const ocean={level:-8,height:1.2,wind:10,direction:60,foam:.4};
+  assert.throws(()=>lighting({ocean:{...ocean,wind:-1}}));
+  const [sun]=projectLightRig(lighting({ocean}),new Vector3(),1);
+  const sea=createOcean(ocean,sun);
+  const u=sea.mesh.material.uniforms;
+  assert.equal(sea.mesh.position.y,-8);
+  assert.equal(u.waves.value.length,8);
+  sea.setTime(8);sea.setTime(2);assert.equal(u.time.value,2);
+  assert.ok(u.waves.value.every(w=>Math.abs(w.z**2-9.81*Math.hypot(w.x,w.y))<1e-6));
+  sea.dispose();
+});

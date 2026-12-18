@@ -252,7 +252,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(!tools3D&&(spec.tool||spec.trail||['bone','ik'].includes(spec.current.kind)))tools3D=motionTools({scene,canvas:renderer.domElement,getCamera:()=>camera,navigate:on=>{controls.enabled=on;},request});
     tools3D?.sync(spec,previewModel||model,modelBounds);
   }
-  function animationFrame(next,playing=false,clip){
+  function animationFrame(next,playing=false,clip,frame=clip?.start){
+    environment?.setWorldTime(clip?(frame-clip.start)/clip.fps:0);
     animationLook=clip?.toon;
     next=attachBindings(next,clip);
     playingMotion=playing;
@@ -703,6 +704,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       let {near,far}=range;
       const expanded=!manualClip&&sceneHelpers?.expandDepthRange(camera,depthForward,near,far);
       if(expanded){near=expanded.near;far=expanded.far;}
+      if(!manualClip&&doc?.paint.renderLighting?.world?.ocean)far=Math.max(far,24000);
       if(camera.near!==near||camera.far!==far){
         camera.near=near;camera.far=far;camera.updateProjectionMatrix();
       }

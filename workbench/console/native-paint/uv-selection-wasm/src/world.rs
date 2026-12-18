@@ -127,3 +127,57 @@ pub fn plan(azimuth: f64, elevation: f64, haze: f64, sky: bool) -> Result<Value,
     }
     Ok(result)
 }
+
+// Deep-water dispersion. Pack angular frequencies and horizontal wave vectors
+// once per wind change. The GPU evaluates the phases at exact timeline times.
+pub fn waves(wind: f64, direction: f64) -> Result<Value, &'static str> {
+    if !(0.0..=50.0).contains(&wind) || !(0.0..=360.0).contains(&direction) {
+        return Err("无效风参数");
+    }
+    let mut waves = Vec::new();
+    for (i, (length, spread)) in [
+        (1., 0.),
+        (0.68, 31.),
+        (0.41, -27.),
+        (0.28, 65.),
+        (0.19, -14.),
+        (0.13, -58.),
+        (0.08, 23.),
+        (0.052, -38.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let k = TAU / (length * (12.0 + wind * 2.6));
+        let (x, z) = (direction + spread).to_radians().sin_cos();
+        waves.push([
+            k * x,
+            k * z,
+            (9.81 * k).sqrt(),
+            length * (1.0 + 0.1 * (i as f64).sin()) * 0.48,
+        ]);
+    }
+    // Tileable paired slope components, plus a decorrelated foam mask.
+    let mut data = Vec::with_capacity(256 * 256 * 4);
+    let mut field = vec![[0.0; 3]; 256 * 256];
+    for j in 0..36 {
+        let a = (j as f64 * 2.399963).sin() * 1.28;
+        let f = 4. + (j * 17 % 49) as f64;
+        let dx = (a.sin() * f).round();
+        let dz = (a.cos() * f).round();
+        let weight = (6. / f).sqrt();
+        for (i, s) in field.iter_mut().enumerate() {
+            let phase =
+                TAU * (dx * (i % 256) as f64 + dz * (i / 256) as f64) / 256. + j as f64 * 1.731;
+            let (v, d) = phase.sin_cos();
+            s[0] += d * dx / f * weight;
+            s[1] += d * dz / f * weight;
+            s[2] += v * weight;
+        }
+    }
+    for s in field {
+        data.extend(s.map(|n| (128. + n * 22.).round() as u8));
+        data.push(255);
+    }
+    Ok(json!({"waves":waves,"ripples":STANDARD.encode(data)}))
+}

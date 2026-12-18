@@ -130,6 +130,7 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
       sync();
     },
     sync,
+    setWorldTime:world.setTime,
     drawWorld:camera=>world.draw(camera,customLighting?.world),
     get: () => settings,
     drawTransparent(draw){

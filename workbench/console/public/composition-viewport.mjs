@@ -52,7 +52,7 @@ export function compositionViewport(documentState){
       pose=pose.filter(t=>t.kind!=='camera');
       pose.push({kind:'camera',target:'view',values:packCamera(camera)});
     }
-    const signature=JSON.stringify(pose);
+    const signature=JSON.stringify(doc.paint.renderLighting?.world?.ocean?[at,pose]:pose);
     if(lastPose===signature)return canvas;
     const operations=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
     // Animated opacity can require a new bake on every scrub, even after export.
@@ -63,7 +63,7 @@ export function compositionViewport(documentState){
       signal.throwIfAborted();
       view.setAnimationPaint(pixels,side);paintKey=body;
     }
-    view.animationFrame(pose,false,clip);
+    view.animationFrame(pose,false,clip,at);
     await capture.draw(canvas);
     lastPose=signature;
     return canvas;

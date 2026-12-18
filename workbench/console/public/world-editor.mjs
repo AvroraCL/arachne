@@ -34,10 +34,26 @@ export function worldEditor({el,row,number,check,parent,edit,project,error}){
     haze:number(body,'haze','大气浑浊度',0,1,.005,.01,update),
     fog:number(body,'fog','高度雾',0,2,.005,.001,update)
   };
+  const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
+  const enable=check(body,'ocean','实时海洋',({ocean})=>update({ocean:ocean?oceanDefault:null}));
+  const sea=el('div');body.append(sea);
+  const waves=patch=>update({ocean:{...world.ocean,...patch}});
+  const fields={
+    level:number(sea,'level','海平面',-1e6,1e6,.01,.01,waves),
+    height:number(sea,'height','浪高',0,20,.01,.01,waves),
+    wind:number(sea,'wind','风速',0,50,.1,.1,waves),
+    direction:number(sea,'direction','风向 °',0,360,.5,.1,waves),
+    foam:number(sea,'foam','浪花',0,1,.01,.01,waves)
+  };
   return (value,busy)=>{
     world=value||worldDefaults;
     body.hidden=!value;
     mode.disabled=open.disabled=busy;mode.value=value?.sky||'';syncSelectMenu(mode);
+    enable.disabled=busy;enable.checked=!!world.ocean;sea.hidden=!world.ocean;
+    if(world.ocean)for(const [k,input] of Object.entries(fields)){
+      input.disabled=busy;
+      if(!input.closest('.workspace-range-field')?.matches('[data-dragging],[data-editing]'))input.value=world.ocean[k];
+    }
     controls.haze.closest('label').hidden=world.sky==='hdr';
     for(const [k,input] of Object.entries(controls)){
       input.disabled=busy;

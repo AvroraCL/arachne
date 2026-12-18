@@ -327,6 +327,7 @@ fn studio_ground(bounds: [Point; 2], height: f64) -> Value {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Request {
+    Waves { wind: f64, direction: f64 },
     World { azimuth: f64, elevation: f64, haze: f64, sky: bool },
     Limits,
     Preset {
@@ -358,6 +359,7 @@ enum Request {
 pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
     Ok(
         match serde_json::from_slice(bytes).map_err(|_| "渲染布光设置无效")? {
+            Request::Waves { wind, direction } => crate::world::waves(wind, direction)?,
             Request::World { azimuth, elevation, haze, sky } => crate::world::plan(azimuth, elevation, haze, sky)?,
             Request::Limits => json!({
                 "lighting": {"lightStrength": GAIN, "environmentStrength": GAIN, "rotation": ROTATION},
