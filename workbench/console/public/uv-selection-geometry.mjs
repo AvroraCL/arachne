@@ -2320,6 +2320,10 @@ export function viewportGridFade(radius,eyeHeight,planeHeight){
 }
 export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;
 export const processRenderAppearance=request=>projectJSON('process_render_appearance',request).value;
+export function sequencePaintSize(edge,slots,animated=false,memoryMiB=capacity.memoryMiB){
+  requireKernel();
+  return kernel.sequence_paint_size(edge,slots,memoryMiB,animated);
+}
 export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
 export function renderTextureShader(source,layers){
   requireKernel();

@@ -1563,6 +1563,11 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub extern "C" fn sequence_paint_size(edge: u32, slots: u32, memory_mib: u32, animated: bool) -> u32 {
+        render_texture_atlas::sequence_paint_size(edge, slots, memory_mib, animated)
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn plan_render_textures(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match render_texture_atlas::process(bytes) {

@@ -570,7 +570,12 @@ fn register_source(config: Config, mut input: RegistrationSource<'_>) -> Result<
             None
         } else {
             definition["importedMaps"] = json!(channels);
-            Some(import_paint(&textures.out, &textures.layer_id, &channels, &base, None)?)
+            let imported = import_paint(&textures.out, &textures.layer_id, &channels, &base, None)?;
+            // A seed layer is editable. Preserve a small reference to its
+            // original maps and transforms so export can avoid rasterizing
+            // an untouched GLB slot into a square intermediate.
+            definition["importedLayer"] = imported.layer.clone();
+            Some(imported)
         }
     } else {
         None

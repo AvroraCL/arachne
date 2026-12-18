@@ -1722,6 +1722,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         if(disposed||doc!==target)throw Error('场景已改变');
         applySlotFrame(name,entry,{pixels,request:{size,revision:doc.revision}});
       }
+      if(manifest.sourcePaintUnchanged&&manifest.revision===target.revision&&!manifest.textureUrl&&
+        !doc.textureSetName&&!textureOverride&&!savedPaint)return;
       const pixels=await read(doc.textureSetName,size);
       if(disposed||doc!==target)throw Error('场景已改变');
       showLivePaint(pixels,size,null,{revision:doc.revision});

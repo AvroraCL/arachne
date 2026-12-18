@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {DATA} from './store.mjs';
+import {hasOriginalPaint} from './viewport-source-paint.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {spawnViewportWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {latestViewportBake} from './jobs.mjs';
@@ -74,7 +75,8 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
     native:doc.source.format==='glb',modelReady:modelSha256!==null,workerStatus:state?.status,jobs:baked?[baked]:[]});
   return {error:state?.error,projectId:doc.id,revision:doc.revision,key,
     modelUrl,modelSha256,metadata,topUp,
-    targetMaterial:doc.source.material,...texture};
+    targetMaterial:doc.source.material,...texture,
+    ...(hasOriginalPaint(doc,metadata,modelSha256)?{sourcePaintUnchanged:true}:{})};
 }
 
 export async function viewportManifest(doc){

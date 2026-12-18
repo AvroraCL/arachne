@@ -1,7 +1,8 @@
 import {createViewport} from './viewport3d.mjs';
 import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
 import {exportFrames,download} from './animation-export.mjs';
-import {resolveMotion,animationPaintRequest,readAnimationPaint} from './animation-session.mjs';
+import {resolveMotion} from './animation-session.mjs';
+import {animationPaintRequest,readAnimationPaint,prepareSequencePaint,sequenceResolution} from './sequence-paint.mjs';
 import {packCamera} from './animation-view.mjs';
 import {framePlan} from './animation-edit.mjs';
 
@@ -62,7 +63,9 @@ export async function renderFilm(job){
     capture=view.beginAnimationExport(width,height,options,()=>false);
     const motion=resolveMotion(clip,doc.paint),windowAt=motionWindow(motion);
     const fallback=packCamera(doc.paint.renderCamera||view.readCamera());
-    let paintKey;
+    const paintSize=sequenceResolution(doc,width,height);
+    const dynamicSize=sequenceResolution(doc,width,height,true);
+    let paintKey,prepared=false;
     let batch=[],from=-1,drawn=0,drawMs=0;
     const draw=async(n,canvas,override)=>{
       if(!Number.isInteger(n)||n<clip.start||n>clip.end)throw Error('帧号超出动画范围');
@@ -80,11 +83,16 @@ export async function renderFilm(job){
         pose=[...pose.filter(p=>p.kind!=='camera'),{kind:'camera',target:'view',values:override}];
       }
       if(!pose.some(item=>item.kind==='camera'))pose=[...pose,{kind:'camera',target:'view',values:fallback}];
+      // Resume can skip the entire range. Never bake on a cache hit.
+      if(!prepared){
+        await prepareSequencePaint(view,doc,paintSize);
+        prepared=true;
+      }
       view.animationFrame(pose,false,clip,n);
       const opacity=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
-      const request=opacity.length?animationPaintRequest(doc,512,opacity):null;
+      const request=opacity.length?animationPaintRequest(doc,dynamicSize,opacity):null;
       if(request!==paintKey){
-        if(request)view.setAnimationPaint(await readAnimationPaint(project,request,512),512);
+        if(request)view.setAnimationPaint(await readAnimationPaint(project,request,dynamicSize),dynamicSize);
         else if(paintKey)view.setAnimationPaint(null);
         paintKey=request;
       }

@@ -209,3 +209,18 @@ pub(super) fn sampling_shader(source: &str, layers: usize) -> Option<String> {
             .replacen(UNIFORM, &sampler, 1),
     )
 }
+
+/// A composited paint slot holds the CPU frame, scalar/colour channels and
+/// live GPU textures. Reserve budget for the source GLB and renderer. The live
+/// compositor accepts saved 4K stacks but opacity drafts top out at 2K.
+pub(super) fn sequence_paint_size(edge: u32, slots: u32, memory_mib: u32, animated: bool) -> u32 {
+    let budget = u128::from((memory_mib / 10).clamp(256, 2048)) * MIB;
+    let fits = |side: u32| u128::from(side).pow(2) * 48 * u128::from(slots.max(1)) <= budget;
+    if !animated && edge > 2048 && fits(4096) {
+        4096
+    } else if edge > 512 && fits(2048) {
+        2048
+    } else {
+        512
+    }
+}

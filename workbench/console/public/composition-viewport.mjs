@@ -2,7 +2,8 @@
 // evaluator, PBR maps and capture path as the 3D animation editor.
 import {createViewport} from './viewport3d.mjs';
 import {sampleAnimation} from './paint-delivery-options.mjs';
-import {resolveMotion,animationPaintRequest,readAnimationPaint} from './animation-session.mjs';
+import {resolveMotion} from './animation-session.mjs';
+import {animationPaintRequest,readAnimationPaint,prepareSequencePaint,sequenceResolution} from './sequence-paint.mjs';
 import {packCamera} from './animation-view.mjs';
 
 export function compositionViewport(documentState){
@@ -24,9 +25,7 @@ export function compositionViewport(documentState){
   }
   async function loadMaterials(size){
     const doc=documentState();
-    view.setAnimationPaint(null);
-    await view.prepareSequenceMaterials((textureSetName,side)=>
-      readAnimationPaint(doc.id,animationPaintRequest({...doc,textureSetName},side),side,signal),size);
+    await prepareSequencePaint(view,doc,size,signal);
     materialSize=size;paintKey='';lastPose=null;
   }
   async function draw({shot,source},width,height,quality){
@@ -40,8 +39,9 @@ export function compositionViewport(documentState){
     }
     // Upgrade once per scene, not once per frame. Keep the high-resolution
     // maps for subsequent captures until this viewport is released.
-    if(materialSize<(quality?2048:512))await loadMaterials(quality?2048:512);
     const doc=documentState();
+    const size=quality?sequenceResolution(doc,width,height):512;
+    if(materialSize<size)await loadMaterials(size);
     const at=clip?Math.max(clip.start,Math.min(clip.end,source)):0;
     let pose=clip?sampleAnimation(clip,at):[];
     const id=shot.bookmark;
@@ -56,7 +56,7 @@ export function compositionViewport(documentState){
     if(lastPose===signature)return canvas;
     const operations=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
     // Animated opacity can require a new bake on every scrub, even after export.
-    const side=quality?2048:512;
+    const side=quality?sequenceResolution(doc,width,height,true):512;
     const body=operations.length?animationPaintRequest(doc,side,operations):'';
     if(body!==paintKey){
       const pixels=body?await readAnimationPaint(doc.id,body,side,signal):null;
