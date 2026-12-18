@@ -175,7 +175,7 @@ export function createMeshMapDialog({read,api,refresh,assetUrl}){
 
 export function bindNormalBakeDialog({read,refresh,assetUrl}){
   const dialog=document.getElementById('normal-bake-dialog'),form=dialog.querySelector('form');
-  const {high,resolution,front,rear,createLayer}=form.elements;
+  const {high,cage,pairNames,resolution,front,rear,createLayer}=form.elements;
   const status=form.querySelector('output'),preview=form.querySelector('img'),submit=form.querySelector('[type=submit]');
   const close=form.querySelector('[data-close]');
   let projectId,revision,controller;
@@ -199,15 +199,18 @@ export function bindNormalBakeDialog({read,refresh,assetUrl}){
     const file=high.files[0];
     if(!file)return;
     const params=new URLSearchParams({revision,resolution:resolution.value,front:front.value,rear:rear.value,createLayer:createLayer.checked});
+    let body=file;
+    if(cage.files[0]){body=new FormData();body.append('model',file);body.append('cage',cage.files[0]);}
+    if(pairNames.checked)params.set('pairNames','true');
     if(read().textureSetName)params.set('textureSet',read().textureSetName);
     controller=new AbortController();
-    for(const input of [high,resolution,front,rear,createLayer,submit])input.disabled=true;
+    for(const input of [high,cage,pairNames,resolution,front,rear,createLayer,submit])input.disabled=true;
     syncSelectMenu(resolution);
     close.textContent='取消烘焙';status.textContent='正在将高模表面投射到低模 UV…';
     preview.hidden=true;
     try{
       const response=await fetch('/api/projects/'+projectId+'/paint/mesh-normal?'+params,{method:'POST',
-        headers:{'Content-Type':'model/gltf-binary'},body:file,signal:controller.signal});
+        headers:body===file?{'Content-Type':'model/gltf-binary'}:{},body,signal:controller.signal});
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'法线烘焙失败');
       await refresh();
@@ -219,7 +222,7 @@ export function bindNormalBakeDialog({read,refresh,assetUrl}){
     }catch(error){status.textContent=controller.signal.aborted?'已取消烘焙':error.message;}
     finally{
       controller=null;close.textContent='关闭';
-      for(const input of [high,resolution,front,rear,createLayer,submit])input.disabled=false;
+      for(const input of [high,cage,pairNames,resolution,front,rear,createLayer,submit])input.disabled=false;
       syncSelectMenu(resolution);
     }
   };

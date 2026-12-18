@@ -273,12 +273,23 @@ impl LowFace {
     }
 
     fn bake(&self, xyz: Point, mesh: &Surface<'_>, front: f64, distance: f64) -> Option<[u8; 3]> {
+        self.project_from(xyz,mesh,front,distance,None)
+    }
+    fn project_from(&self,xyz:Point,mesh:&Surface<'_>,front:f64,distance:f64,cage:Option<&Triangle>)->Option<[u8;3]> {
         let delta = difference(xyz, self.origin);
         let u = dot(cross(delta, self.e2), self.plane) / self.area;
         let v = dot(cross(self.e1, delta), self.plane) / self.area;
         let normal = unit(self.shading.sample(u, v));
-        let origin = std::array::from_fn(|i| xyz[i] + normal[i] * front);
-        let detail = mesh.project(origin, normal.map(|value| -value), distance)?;
+        let (origin,direction,range)=if let Some(face)=cage {
+            let origin=Interpolation::from_corners(*face).sample(u,v);
+            let ray=difference(xyz,origin);
+            let length=dot(ray,ray).sqrt();
+            if length<1e-12{return None}
+            (origin,unit(ray),length+distance-front)
+        }else{
+            (std::array::from_fn(|i| xyz[i] + normal[i] * front),normal.map(|v|-v),distance)
+        };
+        let detail = mesh.project(origin, direction, range)?;
         let orthogonalize = |tangent: Point| {
             let projection = dot(normal, tangent);
             unit(std::array::from_fn(|i| tangent[i] - normal[i] * projection))
@@ -313,7 +324,14 @@ fn uv_basis<T: Copy + Into<f64> + Sub<Output = T> + Mul<Output = T>>(
 pub(crate) fn bake_normal_atlas(
     high: &HighMesh, low: &LowMesh<'_>, atlas: &crate::mesh_bake::BakeUv, front: f64, rear: f64,
 ) -> (Vec<[u8; 3]>, usize) {
-    let high = high.surface();
+    bake_paired_atlas(std::slice::from_ref(high), &[], None, low,atlas,front,rear)
+}
+
+pub(crate) fn bake_paired_atlas(
+    meshes:&[HighMesh], groups:&[usize], cage:Option<&[Triangle]>, low:&LowMesh<'_>,
+    atlas:&crate::mesh_bake::BakeUv, front:f64,rear:f64,
+)->(Vec<[u8;3]>,usize){
+    let sources:Vec<_>=meshes.iter().map(HighMesh::surface).collect();
     let mut output = vec![[128, 128, 255]; atlas.side * atlas.side];
     let mut previous_face = usize::MAX;
     let mut prepared = None;
@@ -329,7 +347,13 @@ pub(crate) fn bake_normal_atlas(
             previous_face = face;
         }
         let xyz = atlas.points[id].map(f64::from);
-        if let Some(pixel) = prepared.as_ref().unwrap().bake(xyz, &high, front, front + rear) {
+        let high=&sources[groups.get(face).copied().unwrap_or(0)];
+        let receiver=prepared.as_ref().unwrap();
+        let pixel=match cage {
+            Some(c)=>receiver.project_from(xyz,high,front,front+rear,Some(&c[face])),
+            None=>receiver.bake(xyz,high,front,front+rear)
+        };
+        if let Some(pixel) = pixel {
             output[atlas.png_index(id)] = pixel;
             hits += 1;
         }

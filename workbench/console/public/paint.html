@@ -760,6 +760,8 @@
       <p data-low></p>
       <label>高模 GLB<input type="file" name="high" accept=".glb" required></label>
       <label>贴图尺寸<select name="resolution"><option>512</option><option selected>1024</option><option>2048</option><option>4096</option></select></label>
+      <label><input name="pairNames" type="checkbox">按物体名配对（忽略 _low 和 _high）</label>
+      <label>投射外壳（可选）<input type="file" name="cage" accept=".glb" title="与低模节点和三角形顺序一致的 GLB，替代向外距离"></label>
       <label>向外距离（模型单位）<input name="front" type="number" value="0.05" min="0" step="any" required></label>
       <label>向内距离（模型单位）<input name="rear" type="number" value="0.05" min="0" step="any" required></label>
       <label><input name="createLayer" type="checkbox" checked>为低模材质新建法线填充层</label>

@@ -141,6 +141,7 @@ pub fn run(
     output: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut groups = match kind {
+        "projection" => vec![Group::new("model", "detail.glb", 1),Group::new("cage","cage-",1)],
         "gltf" => vec![
             Group::new("model", "incoming.gltf", 1),
             Group::new("attachment", "attachment-", limit),

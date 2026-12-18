@@ -37,6 +37,9 @@ struct Config {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NormalConfig {
+    #[serde(default)]
+    pair_names:bool,
+    cage:Option<PathBuf>,
     source: Source,
     resolution: usize,
     high_model: PathBuf,
@@ -250,6 +253,10 @@ pub fn bake_mesh_normal(folder: &Path) -> Result<()> {
     bake_normal(folder, serde_json::from_slice(&fs::read(folder.join("input.json"))?)?)
 }
 
+#[path="projection_pairs.rs"]
+mod pairs;
+use pairs::projection_inputs;
+
 fn high_mesh(file: &Path) -> Result<HighMesh> {
     let frames = with_projection_geometry(file, load_surface_frames)?;
     Ok(HighMesh::new(
@@ -260,7 +267,7 @@ fn high_mesh(file: &Path) -> Result<HighMesh> {
 
 fn bake_normal(
     folder: &Path,
-    NormalConfig { source, resolution, high_model, front, rear, steps }: NormalConfig,
+    NormalConfig { source, resolution, high_model, front, rear, steps,pair_names,cage }: NormalConfig,
 ) -> Result<()> {
     if !matches!(resolution, 512 | 1024 | 2048 | 4096) || front < 0.0 || rear < 0.0 ||
         !(front + rear).is_finite() || front + rear == 0.0 {
@@ -268,7 +275,7 @@ fn bake_normal(
     }
     let atlas = BakeUv::read(&source, resolution)?;
     let geometry = BakeGeometry::read(&source, &atlas)?;
-    let high = high_mesh(&high_model)?;
+    let (high,groups,cage_faces)=projection_inputs(&geometry,&source,&high_model,pair_names,cage.as_deref())?;
     let mut surface = CacheReader::open(&source.bundle.join("surfaces.npz"))?;
     let count = Some(geometry.valid.len());
     let shading = surface.array::<[[f64; 3]; 3]>("shading_normals", &[count, Some(3), Some(3)], 1)?
@@ -280,7 +287,11 @@ fn bake_normal(
             &geometry.nodes, &geometry.polygons)?
     } else { None };
     let low = LowMesh { triangles: &geometry.receivers, shading, uv, tangents };
-    let (pixels, hits) = bake_normal_atlas(&high, &low, &atlas, front, rear);
+    let (pixels,hits)=if groups.is_empty()&&cage_faces.is_none(){
+        bake_normal_atlas(&high[0],&low,&atlas,front,rear)
+    }else{
+        crate::normal_projection::bake_paired_atlas(&high,&groups,cage_faces.as_deref(),&low,&atlas,front,rear)
+    };
     if hits == 0 { return Err("没有命中高模，请检查两个模型的坐标与投射距离".into()); }
     fs::write(folder.join("normal.png"), encode(png_info(resolution, png::ColorType::Rgb), false,
         |row| pixels[row * resolution..(row + 1) * resolution].as_flattened())?)?;
@@ -295,6 +306,9 @@ struct WorkbenchRequest {
     plan: Plan,
     source: Option<Source>,
     high_model: Option<PathBuf>,
+    #[serde(default)]
+    pair_names:bool,
+    cage:Option<PathBuf>,
     image_file: Option<PathBuf>,
     steps: Option<Vec<Step>>,
 }
@@ -310,7 +324,7 @@ pub fn prepare_mesh_operation(folder: &Path, mut output: impl Write) -> Result<(
     let WorkbenchRequest {
         plan,
         source,
-        high_model,
+        high_model,pair_names,cage,
         steps,
         image_file,
     } = serde_json::from_slice(&fs::read(folder.join("input.json"))?)?;
@@ -358,7 +372,7 @@ pub fn prepare_mesh_operation(folder: &Path, mut output: impl Write) -> Result<(
                 NormalConfig {
                     source,
                     resolution,
-                    high_model,
+                    high_model,pair_names,cage,
                     front,
                     rear,
                     steps: steps.unwrap_or_default(),
@@ -464,6 +478,16 @@ mod tests {
         assert_eq!(hits, 2);
         assert_eq!(pixels, [[128,128,255], [128,128,255], [173,66,230], [128,128,255]]);
         assert_eq!(bake_normal_atlas(&high, &low, &atlas, 0., 0.05).1, 0);
+        // A nearby surface in group 0 must never contribute to group 1.
+        let detail = HighMesh::new(vec![geometry.positions[1]],
+            vec![geometry.shading[1].map(|p|[0.,p[1] as f32,p[2] as f32])]).unwrap();
+        let sources=[high,detail];
+        let (paired,hits)=crate::normal_projection::bake_paired_atlas(&sources,&[1],None,&low,&atlas,0.,0.6);
+        assert!(hits>0);
+        assert_ne!(paired,pixels);
+        let cage=[geometry.positions[0].map(|p|[p[0],p[1],p[2]+0.5])];
+        let (_,caged)=crate::normal_projection::bake_paired_atlas(&sources,&[1],Some(&cage),&low,&atlas,0.,0.6);
+        assert!(caged>0);
     }
 }
 

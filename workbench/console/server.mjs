@@ -340,7 +340,8 @@ const server=http.createServer(async(req,res)=>{
     }
     const normalBake=url.pathname.match(/^\/api\/projects\/([\w-]{1,100})\/paint\/mesh-normal$/);
     if(req.method==='POST'&&normalBake){
-      if(req.headers['content-type']!=='model/gltf-binary'){send(res,415,{error:'请选择 GLB 高模'});return;}
+      const multipart=req.headers['content-type']?.startsWith('multipart/form-data;');
+      if(!multipart&&req.headers['content-type']!=='model/gltf-binary'){send(res,415,{error:'请选择 GLB 高模'});return;}
       const params=url.searchParams,doc=read(normalBake[1]);
       if(params.get('revision')!==String(doc.revision)){send(res,409,{error:'工程修订已变化',currentRevision:doc.revision});return;}
       const request={revision:doc.revision,createLayer:params.get('createLayer')==='true',textureSet:params.get('textureSet')??undefined};
@@ -349,7 +350,14 @@ const server=http.createServer(async(req,res)=>{
       res.once('close',disconnect);
       const signal=AbortSignal.any([client.signal,meshMapShutdown.signal]);
       try{
-        const result=await receiveGlb(req,input=>meshMapQueue.submit(()=>meshMapOperation(read(doc.id),request,'mesh-normal',signal,input),signal));
+        const bake=(input,cage)=>meshMapQueue.submit(()=>meshMapOperation(read(doc.id),request,'mesh-normal',signal,input,
+          {pairNames:params.get('pairNames')==='true',cage}),signal);
+        const limit=modelUploadLimit(),sizeError='高模与外壳超出本机导入预算';
+        const result=multipart?await withFileImport(req,limit,sizeError,async(scratch,parts)=>{
+          const files=await stageMultipartUpload(parts,scratch,req.headers['content-type'],'projection',1,'请选择有效的 GLB 高模和外壳',limit,sizeError);
+          if(!files.model?.[0]||!files.cage?.[0])throw Error('高模或投射外壳缺失');
+          return bake(path.join(scratch,'detail.glb'),path.join(scratch,'cage-0'));
+        }):await receiveGlb(req,input=>bake(input));
         if(!res.destroyed)send(res,200,result);
       }finally{res.off('close',disconnect);}
       return;

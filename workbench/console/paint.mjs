@@ -1280,11 +1280,11 @@ export async function bakeImageLayers(doc,request,{signal}={}){
       validate(next);
     }).document);
 }
-export async function meshMapOperation(doc,request,operation,signal,highModel){
+export async function meshMapOperation(doc,request,operation,signal,highModel,projection){
   const {textureSet,...options}=request;
-  return withSlotAssets(doc,request,(view,write)=>runMeshMap(view,options,operation,signal,highModel,write));
+  return withSlotAssets(doc,request,(view,write)=>runMeshMap(view,options,operation,signal,highModel,write,projection));
 }
-async function runMeshMap(doc,request,operation,signal,highModel,write){
+async function runMeshMap(doc,request,operation,signal,highModel,write,projection){
   const {replaceImage,...params}=request;
   const plan=planMeshMapOperation(operation,params),{revision}=request;
   if(replaceImage!==undefined&&(operation!=='mesh-bake'||!plan.only||plan.only==='all'||!asset(doc,replaceImage)))
@@ -1301,7 +1301,7 @@ async function runMeshMap(doc,request,operation,signal,highModel,write){
     if(doc.revision!==revision)throw revisionError(doc);
     const {source}=await prepareModelGeometry(doc,{signal});
     config.source=source;
-    if(plan.kind==='mesh-normal')Object.assign(config,{highModel,steps:doc.modeling?.steps??[]});
+    if(plan.kind==='mesh-normal')Object.assign(config,{...projection,highModel,steps:doc.modeling?.steps??[]});
   }
   const folder=projectDir(doc.id),scratch=await fsp.mkdtemp(path.join(folder,'.mesh-bake-'));
   try{
