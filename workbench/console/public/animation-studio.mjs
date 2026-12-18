@@ -450,6 +450,10 @@ export function mountStudio(ctx,s,inspector,groups,{button,field,select,num,el})
       if(!confirm(result.summary))return;
       return result.patch;
     },true));
+    if(s.clip.bones?.length)row(files('动作重定向','.glb,.gltf,.fbx,.bin',async files=>{
+      const {readMotion}=await import('./animation-exchange.mjs');
+      return readMotion(files,s,true);
+    },true));
     const output=(type,full=false)=>async()=>{
       const {writeMotion}=await import('./animation-exchange.mjs');
       const clip=s.clip;

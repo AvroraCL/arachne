@@ -325,20 +325,24 @@ async function load(files){
     if(/\.fbx$/i.test(file.name)){
       const {FBXLoader}=await import('three/addons/loaders/FBXLoader.js');
       const group=new FBXLoader(manager).parse(bytes,'');
-      return {animations:group.animations,scale:(group.userData.unitScaleFactor??1)/100};
+      return {scene:group,animations:group.animations,scale:(group.userData.unitScaleFactor??1)/100};
     }
     const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
-    const {animations}=await new GLTFLoader(manager).parseAsync(bytes,'');
-    return {animations,scale:1};
+    const {animations,scene}=await new GLTFLoader(manager).parseAsync(bytes,'');
+    return {animations,scene,scale:1};
   }finally{for(const url of urls.values())URL.revokeObjectURL(url);}
 }
 
-export async function readMotion(files,s){
-  const {animations,scale}=await load(files);
+export async function readMotion(files,s,retarget=false){
+  const {animations,scale,scene}=await load(files);
   if(!animations.length)throw Error('文件里没有可读的动画');
   const index=animations.length===1?0:Number(prompt('选择动作序号\n'+animations.map((a,i)=>(i+1)+' · '+a.name).join('\n'),'1'))-1;
   const anim=animations[index];
   if(!anim)throw Error('没有选择动作');
+  if(retarget){
+    const {chooseRetarget}=await import('./motion-retarget.mjs');
+    return chooseRetarget(anim,scene,scale,s);
+  }
   const lookup=new Map(),groups=new Map(),missed=new Set();
   for(const kind of ['object','bone']){
     for(const [target,label] of s.entries(kind)){
