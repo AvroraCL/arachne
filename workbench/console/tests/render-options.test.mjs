@@ -1,9 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pathTraceOptions} from '../render-options.mjs';
+import {hardwareRenderArgs} from '../render-browser.mjs';
 import {checkRenderRegion,renderRegionPixels} from '../public/render-region.mjs';
 import {checkRenderVisibility,updateRenderVisibility} from '../public/render-visibility.mjs';
 import {shouldReportRenderSample} from '../public/uv-selection-geometry.mjs';
+
+test('headless film and still renders enable GPU acceleration and use Metal only on macOS',()=>{
+  assert.deepEqual(hardwareRenderArgs('darwin'),['--enable-gpu','--use-angle=metal']);
+  for(const os of ['linux','win32'])assert.deepEqual(hardwareRenderArgs(os),['--enable-gpu']);
+});
+
 const camera={projection:'perspective',eye:[1,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:10};
 test('formal output reports the first and last samples and coalesces intermediate samples',()=>{
   assert.equal(shouldReportRenderSample(0,0,1024,1000),false);

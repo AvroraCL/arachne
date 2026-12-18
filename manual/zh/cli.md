@@ -399,6 +399,8 @@ arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.
 
 加 `--brief` 精简回执。路径追踪动画可用 `--denoise oidn-detail` 保留材质细节，只支持不透明画面。
 
+动画导出与单张出图共用硬件加速设置，在 Mac 上优先使用 Metal。比较耗时请看 `--json` 回执。单位均为毫秒，`drawMs` 是累计绘制时间，`elapsedMs` 计到文件写完，`totalMs` 还计入启动命令和关闭渲染组件的时间。三者有重叠，不能相加。使用 `--brief` 时，只有额外等待达到一秒才会显示 `totalMs`。
+
 先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。CLI 视频为无声画面。
 
 ```bash

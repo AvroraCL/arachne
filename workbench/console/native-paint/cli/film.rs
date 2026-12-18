@@ -115,6 +115,7 @@ impl Film {
 }
 
 pub fn run(project: Option<&str>, configured: Option<PathBuf>, args: Film) -> Result<Value> {
+    let started = std::time::Instant::now();
     let mut job = args.plan()?;
     if args.output.try_exists()? {
         return Err("输出文件已存在，请更换文件名".into());
@@ -122,16 +123,25 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, args: Film) -> Re
     let (service, id, data) = desktop_workbench(project, configured)?;
     job["project"] = json!(id);
     job["base"] = json!(service.base);
-    piped(console_command(&data, "cli-film.mjs")?, &job)
+    let mut receipt = piped(console_command(&data, "cli-film.mjs")?, &job)?;
+    // elapsedMs stops at file creation. A full browser may take several
+    // seconds to shut down even after a successful export.
+    receipt["totalMs"] = json!(started.elapsed().as_millis());
+    Ok(receipt)
 }
 
 // Success already confirms the requested output. Keep warnings and cache
 // hits visible. Full paths and sampling diagnostics are available with --json.
 pub(super) fn brief(mut receipt: Value) -> Value {
+    let ready = receipt["elapsedMs"].as_u64();
     if let Some(map) = receipt.as_object_mut() {
         map.retain(|key, v| match key.as_str() {
             "width" | "height" | "output" | "project" | "exportMs" | "drawn" => false,
             "textures" => v["reduced"] != false,
+            "totalMs" => match (ready, v.as_u64()) {
+                (Some(file), Some(total)) => total.saturating_sub(file) >= 1000,
+                _ => true,
+            },
             "reused" => v.as_u64() != Some(0),
             _ => true,
         });
@@ -146,7 +156,7 @@ mod tests {
     #[test]
     fn short_receipts_retain_warnings_and_resumed_frames() {
         let mut r = json!({"output":"a","width":800,"height":600,"project":"id","count":12,"drawn":12,
-            "reused":0,"revision":7,"exportMs":123,"drawMs":120,"elapsedMs":260,
+            "reused":0,"revision":7,"exportMs":123,"drawMs":120,"elapsedMs":260,"totalMs":410,
             "textures":{"reduced":false}});
         assert_eq!(
             brief(r.clone()),
@@ -155,7 +165,9 @@ mod tests {
         r["textures"]["reduced"] = json!(true);
         r["reused"] = json!(3);
         r["cacheRetained"] = json!(true);
+        r["totalMs"] = json!(1260);
         let result = brief(r);
+        assert_eq!(result["totalMs"], 1260);
         assert_eq!(result["textures"]["reduced"], true);
         assert_eq!(result["cacheRetained"], true);
         assert_eq!(result["reused"], 3);

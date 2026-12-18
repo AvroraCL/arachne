@@ -5,6 +5,7 @@ import {scratchRoot} from './workbench-scratch.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
+import {hardwareRenderArgs} from './render-browser.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {openRenderInputs} from './path-trace-inputs.mjs';
 import {textureLabel} from './public/paint-channels.mjs';
@@ -76,7 +77,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     browser=await chromium.launch({
       ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
       args:cpu?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:
-        ['--enable-gpu','--enable-unsafe-swiftshader',...(process.platform==='darwin'?['--use-angle=metal']:[])]
+        [...hardwareRenderArgs(),'--enable-unsafe-swiftshader']
     });
     registerBrowser?.(browser);
     signal?.addEventListener('abort',onAbort,{once:true});

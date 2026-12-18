@@ -55,11 +55,18 @@ export async function renderFilm(job){
   const movie=type!=='png',count=movie?framePlan(clip,options).count:shots.length;
   const host=document.createElement('div');
   host.style.cssText='position:fixed;inset:0';document.body.append(host);
-  const view=createViewport({host,localUI:true,onStatus(){}});
+  let loadError;
+  const view=createViewport({host,localUI:true,onStatus(message,kind){
+    if(kind==='error')loadError=message;
+  }});
   let capture;
   try{
     await view.loadProject(doc);
-    if(host.dataset.state!=='ready')throw Error(host.innerText||'模型加载失败');
+    if(host.dataset.state!=='ready'){
+      if(/creating WebGL context/i.test(loadError))
+        throw Error('无法启动 WebGL 2 渲染，请检查显卡驱动或渲染组件。'+loadError);
+      throw Error(loadError||host.innerText||'模型加载失败');
+    }
     capture=view.beginAnimationExport(width,height,options,()=>false);
     const motion=resolveMotion(clip,doc.paint),windowAt=motionWindow(motion);
     const fallback=packCamera(doc.paint.renderCamera||view.readCamera());

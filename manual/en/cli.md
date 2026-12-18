@@ -399,6 +399,8 @@ arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.
 
 Use `--brief` for a short receipt. For opaque path-traced animation, use `--denoise oidn-detail` to retain fine material detail.
 
+Animation and still renders share the same hardware acceleration settings, with Metal preferred on macOS. Use `--json` to compare times in milliseconds. `drawMs` measures cumulative frame drawing, `elapsedMs` runs through file creation, and `totalMs` includes command setup and renderer shutdown. These times overlap. With `--brief`, `totalMs` appears only when the extra wait reaches one second.
+
 Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. CLI videos are silent.
 
 ```bash

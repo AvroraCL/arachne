@@ -6,6 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {APP_VERSION} from './public/app-version.mjs';
 import {pluginRuntime} from './plugins/runtime.mjs';
+import {hardwareRenderArgs} from './render-browser.mjs';
 import {fileURLToPath} from 'node:url';
 
 async function installCache(page,job){
@@ -39,7 +40,7 @@ async function render(job){
   if(runtime.desktop&&!runtime.browser)throw Error('桌面版缺少渲染组件');
   if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(job.base))throw Error('请使用本机工作台');
   const started=performance.now();
-  const browser=await chromium.launch({executablePath:runtime.browser,args:['--disable-background-networking']});
+  const browser=await chromium.launch({executablePath:runtime.browser,args:['--disable-background-networking',...hardwareRenderArgs()]});
   const tmp=job.output+'.'+randomUUID()+'.part';
   try{
     const page=await browser.newPage({acceptDownloads:true,serviceWorkers:'block',viewport:{width:960,height:540}});
