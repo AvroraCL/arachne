@@ -29,12 +29,17 @@ Texture output offers separate channels, Unreal ORM or Unity HDRP. Unreal uses D
 
 To deliver a GLB without opening the editor, use [the GLB command](cli.html#s13). Start at 1024 for a preview. Increase the size if fine lettering looks soft. A uniform color can be stored directly in the material. A stripe covering only part of a surface still needs a map. Reopen the exported file to check both sides of the model.
 
+{{development}}
+
 ## Sky, ocean and characters
 
 In 渲染属性, open 场景布光 and enable 调整场景布光. Choose 物理天空 under 世界环境 to adjust sun angles and haze. 默认 clears the world. To keep the panorama for lighting while hiding it from the camera, turn off 显示天空.
 
-- 导入 HDR / EXR accepts 2∶1 equirectangular images up to 8192 × 4096 and 128 MiB. Use single-layer scanline EXR. The project embeds an RGBE copy up to 2048 × 1024. Older projects retain their existing resolution. Import the original again to recover distant detail. The brightest patch above the horizon sets the initial sun direction. Adjust the angles if needed. 全景旋转 rotates the sun with the panorama. 背景曝光 adjusts the visible sky independently of environment lighting and reflections.
-- 高度雾 softens the horizon. 海洋 evaluates waves at the timeline frame. Set sea level, wind direction, speed, wave height and foam. Enable 船舶航迹 and select a hull or parent mesh in 跟随船体. Align the center, heading, length and beam in local coordinates. The wake follows translation, rotation and scale. Beam cannot exceed length. Existing wakes stay in world coordinates until bound.
+- 导入 HDR / EXR accepts 2∶1 equirectangular images up to 8192 × 4096 and 128 MiB. Use single-layer scanline EXR. Before importing the original, set 全景导入上限 to 1K for a lower memory footprint, 2K (default), or 4K (4096 × 2048) for distant detail. The choice only affects subsequent imports. Keep an older copy if you need to open the project in a build without 4K support.
+- The brightest patch above the horizon sets the initial sun direction. 全景旋转 rotates the sun with the panorama. 背景曝光 changes only the visible sky. Environment strength affects lighting and reflections. 高度雾 softens the horizon.
+- Under 海洋, align sea level with the waterline. Adjust 浪高 for height, 波长倍率 for crest spacing, and 细波强度 for fine highlights. Then set the water color, wind speed and direction. Check hull scale and wavelength if the surface looks repetitive.
+- 浪花 controls whitecaps on open water. 航迹泡沫 separately controls foam around the hull and in the wake. 水线湿润 darkens the wet surface and changes its reflections without editing the maps. Set it to zero to disable it.
+- Enable 船舶航迹 and choose a hull or parent mesh in 跟随船体. Align the center, heading, length and beam in local coordinates. Beam cannot exceed length. Existing unbound wakes remain in world coordinates.
 - With animation toon shading on, enable 仅角色卡通着色 to restrict outlines and stepped shading to materials tagged by the MMD importer. The rest of the scene retains PBR shading.
 
 Both realtime rendering and path tracing support sky, sun, water and height fog. Enable 使用工程布光 in 渲染预览. Path tracing works for stills and animation exports. Choose realtime animation export for toon outlines.
@@ -44,3 +49,5 @@ Both realtime rendering and path tracing support sky, sun, water and height fog.
 In 跟随船体, select the hull mesh that crosses sea level. Animate the hull or its parent with object keyframes. Foam spreads and fades along the stern’s path over the previous 18 seconds. Seeking, reverse playback and out-of-order renders all use the same timeline history. A teleport breaks the trail. Manually placed wakes still extend along the current heading.
 
 Bow foam follows the intersection of the hull mesh and sea level. If it looks misplaced, check the water level, local heading, length and beam. The renderer estimates the hull profile from these settings when it cannot obtain a usable section. The effect does not simulate buoyancy or full fluid dynamics.
+
+For a path-traced animation, enable OIDN 降噪 and 保留材质细节 to guide denoising with albedo and normals. Try this on wood grain, rivets or thin lines. It uses extra GPU memory and requires opaque output and multi-target floating-point blending. On unsupported devices, turn off 保留材质细节 to use ordinary OIDN.

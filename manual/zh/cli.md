@@ -390,6 +390,15 @@ arachne animation schema
 
 通道下标从 0 开始。多帧用 `animation patch --from keys.json --if-revision N`，局部布光用 `environment patch --from world.json --if-revision N`，都要加 `--project ID`。对象按字段合并，数组整体替换，清除可选字段用 null。每次提交可一步撤销，轨道锁定或修订过期时拒绝修改。`environment inspect` 省略全景大图。把 world.json 换成 HDR 或 EXR 文件即可导入全景。
 
+**快速调海**　一次修改并复核指定参数，保留其他设置。多人协作时加 `--if-revision N`。只调海面时省略 `--hdr` 和 `--hdr-width`，无需重传全景。航迹泡沫需要先在工作台配置船舶航迹。
+
+```bash
+arachne environment inspect --project ID --ocean --brief
+arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.36 --swell 1.33 --water-color '#123947' --detail 1.06 --wetness 0.89 --foam 0.46 --wake-foam 0.75 --fog 0.048 --brief
+```
+
+加 `--brief` 精简回执。路径追踪动画可用 `--denoise oidn-detail` 保留材质细节，只支持不透明画面。
+
 先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。CLI 视频为无声画面。
 
 ```bash
@@ -399,7 +408,20 @@ arachne animation render --project ID --frames 281:430 --resolution 1920x1080 --
 
 单帧 PNG 用 `--frame 301`，多机位用 `--shots shots.json`，数组每项包含 frame 和可选的 camera 数组。加 `--compare views.png` 把旧图放在左侧。MP4 和 WebM 的起止帧均包含在范围内。启用续渲后预留无损 PNG 的磁盘空间，中断后重跑原命令即可复用校验通过的帧。修改修订或渲染参数会使用新缓存，成功后清理本次缓存。
 
-`arachne asset derive --file deck.png --output maps --wrap` 按亮度估算法线 normal.png 和 orm.png。红通道恒白，绿通道为粗糙度，蓝通道为金属度，实际材质需人工确认。`material-batch --project ID --from slots.json --if-revision N` 批改可编辑的 GLB 源材质。主材质和已启用的纹理集仍用图层修改。
+**准备模型贴图**　只有底色时可用 `arachne asset derive --file deck.png --output maps --wrap` 按亮度估算凹凸。`--wrap` 适用于可平铺的图像。已有独立灰度图时，按实际尺寸生成法线，避免把甲板标线误当凸起。
+
+```bash
+arachne asset derive --file deck.png --height-map height.png --roughness-map rough.png --metallic-map metal.png --ao-map ao.png --size-m 244x26 --relief-mm 34 --sobel --output maps --brief
+arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.glb --brief
+```
+
+第一条生成 normal.png 和 orm.png。ORM 红、绿、蓝依次存环境遮蔽、粗糙度、金属度。省略遮蔽图时红通道为白色。第二条按 bindings.json 批量绑定贴图并另存 GLB。路径相对清单，材质用唯一名称或从 0 起算的编号。
+
+```json
+[{"material":"Flight deck","color":"deck.png","normal":"maps/normal.png","orm":"maps/orm.png","normalScale":0.93,"occlusionStrength":0.82}]
+```
+
+`material-batch --project ID --from slots.json --if-revision N` 批改已导入的 GLB 源材质。主材质和已启用的纹理集仍用图层修改。
 
 ## 动画导入与批量采样
 

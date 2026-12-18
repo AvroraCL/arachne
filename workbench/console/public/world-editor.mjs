@@ -10,7 +10,7 @@ export function worldEditor({el,row,number,check,hullObjects,parent,edit,project
   resolution.setAttribute('aria-label','全景导入上限');
   resolution.append(new Option('1K','1024'),new Option('2K','2048'),new Option('4K','4096'));
   resolution.value='2048';
-  resolution.title='仅影响下次导入。4K 全景占用更多内存，工程内嵌约 43 MiB 数据。';
+  resolution.title='仅影响下次导入。4K 全景解码前的 RGBE 数据为 32 MiB，运行时还需额外内存。旧版无法打开 4K 全景工程，请保留原件。';
   row(parent,'全景导入上限',resolution);
   const picker=el('input');picker.type='file';picker.accept='.hdr,.exr';picker.hidden=true;
   const open=el('button','','导入 HDR / EXR');open.type='button';parent.append(picker,open);

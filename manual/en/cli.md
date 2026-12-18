@@ -390,6 +390,15 @@ arachne animation schema
 
 Channel indices start at zero. Use `animation patch --from keys.json --if-revision N` for multiple keys and `environment patch --from world.json --if-revision N` for partial lighting changes. Include `--project ID` in each call. Object fields merge, arrays replace, and null clears optional fields. Each edit creates one undo step. A locked track or stale revision aborts the edit. Use `environment inspect` to read parameters without the panorama. An HDR or EXR file can replace world.json.
 
+**Edit the sea**　Set and verify only the listed parameters in one command. Add `--if-revision N` for concurrent work. Omit `--hdr` and `--hdr-width` to reuse the panorama. Configure a ship wake in the editor before adjusting its foam.
+
+```bash
+arachne environment inspect --project ID --ocean --brief
+arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.36 --swell 1.33 --water-color '#123947' --detail 1.06 --wetness 0.89 --foam 0.46 --wake-foam 0.75 --fog 0.048 --brief
+```
+
+Use `--brief` for a short receipt. For opaque path-traced animation, use `--denoise oidn-detail` to retain fine material detail.
+
 Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. CLI videos are silent.
 
 ```bash
@@ -399,7 +408,20 @@ arachne animation render --project ID --frames 281:430 --resolution 1920x1080 --
 
 Use `--frame 301` for one PNG, `--shots shots.json` for an ordered list of frame and camera overrides, or `--compare views.png` to place a previous sheet on the left. MP4 and WebM support a frame range including both endpoints. With resume enabled, run the same command again to reuse verified PNG frames. Allow sufficient disk space. Changing the revision or render parameters starts a new cache. Completed jobs clear their frames.
 
-`arachne asset derive --file deck.png --output maps --wrap` estimates normal.png and orm.png from brightness. The red channel is white. Green stores roughness and blue stores metallic. These are estimates. Use `material-batch --project ID --from slots.json --if-revision N` for editable GLB source materials. The primary material and active texture sets use layers.
+**Prepare model maps**　With color alone, `arachne asset derive --file deck.png --output maps --wrap` estimates relief from brightness. Use `--wrap` only for tiling images. Supply separate grayscale maps and physical dimensions to keep painted markings out of the relief.
+
+```bash
+arachne asset derive --file deck.png --height-map height.png --roughness-map rough.png --metallic-map metal.png --ao-map ao.png --size-m 244x26 --relief-mm 34 --sobel --output maps --brief
+arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.glb --brief
+```
+
+The first command writes normal.png and orm.png. ORM stores ambient occlusion, roughness and metallic in red, green and blue. Red defaults to white if no occlusion map is supplied. The second command uses bindings.json to write a separate GLB. Paths are relative to the manifest. Choose materials by unique name or zero-based index.
+
+```json
+[{"material":"Flight deck","color":"deck.png","normal":"maps/normal.png","orm":"maps/orm.png","normalScale":0.93,"occlusionStrength":0.82}]
+```
+
+Use `material-batch --project ID --from slots.json --if-revision N` for editable GLB source materials already in the project. The primary material and active texture sets use layers.
 
 ## Animation imports and batch sampling
 
