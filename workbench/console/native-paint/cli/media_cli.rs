@@ -13,7 +13,7 @@ type Result<T> = std::result::Result<T, Box<dyn StdError>>;
 
 #[derive(Subcommand)]
 pub enum Asset {
-    /// 从 PNG、JPEG 或 WebP 亮度派生切线法线和 ORM（红色恒白，绿粗糙，蓝金属）
+    /// 从高度生成切线法线，按红 AO、绿粗糙、蓝金属打包 ORM。未指定贴图时按亮度估算
     Derive {
         #[arg(long)]
         file: PathBuf,
@@ -28,6 +28,27 @@ pub enum Asset {
         contrast: f32,
         #[arg(long, default_value_t = 0.0)]
         metallic: f32,
+        /// 独立高度灰度图。避免把底色标线、阴影当作几何起伏
+        #[arg(long)]
+        height_map:Option<PathBuf>,
+        /// 粗糙度灰度图，代替亮度估算
+        #[arg(long)]
+        roughness_map:Option<PathBuf>,
+        /// 金属度灰度图，代替统一金属度
+        #[arg(long)]
+        metallic_map:Option<PathBuf>,
+        /// 环境遮蔽灰度图（默认纯白）
+        #[arg(long)]
+        ao_map:Option<PathBuf>,
+        /// 整幅贴图物理宽x高（米），例如 244x16
+        #[arg(long, value_parser=physical_size,requires="relief_mm",conflicts_with="strength")]
+        size_m:Option<[f32;2]>,
+        /// 高度图从黑到白的实际起伏毫米数，与 --size-m 一起使用
+        #[arg(long, requires="size_m")]
+        relief_mm:Option<f32>,
+        /// 使用 Sobel 梯度减少斜线和细纹的锯齿
+        #[arg(long)]
+        sobel:bool,
         /// 对可平铺纹理使用循环边界
         #[arg(long)]
         wrap: bool,
@@ -202,6 +223,11 @@ fn read_json_object(path: &Path, label: &str) -> Result<Value> {
     Ok(value)
 }
 
+fn physical_size(s:&str)->std::result::Result<[f32;2],String>{
+    let (w,h)=s.split_once('x').ok_or("物理尺寸格式为 宽x高，单位米")?;
+    Ok([w.parse().map_err(|_|"物理宽度无效")?,h.parse().map_err(|_|"物理高度无效")?])
+}
+
 pub fn run_asset(
     project: Option<&str>,
     configured: Option<PathBuf>,
@@ -216,10 +242,11 @@ pub fn run_asset(
             roughness,
             contrast,
             metallic,
-            wrap,
+            wrap,height_map,roughness_map,metallic_map,ao_map,size_m,relief_mm,sobel,
         } => {
-            let [width, height] = arachne_paint::derive_maps(
-                &file, &output, strength, roughness, contrast, metallic, wrap,
+            let inputs=arachne_paint::DerivedInputs{height_map,roughness_map,metallic_map,ao_map,size_m,relief_mm,sobel};
+            let [width, height] = arachne_paint::derive_material_maps(
+                &file, &output, strength, roughness, contrast, metallic, wrap,&inputs,
             )?;
             return Ok(
                 json!({"width":width,"height":height,"normal":output.join("normal.png"),"orm":output.join("orm.png")}),
