@@ -20,8 +20,61 @@ export function drawPose(root,materials,bounds,pose,draw){
   if(!root||!pose?.length)return draw();
   return withSkin(root,pose,()=>drawObjects(root,materials,bounds,pose,draw));
 }
+function objectMap(root){
+  const objects=new Map();
+  root.updateMatrixWorld(true);
+  objects.set('*',root);
+  root.traverse(n=>{
+    const o=n.userData.original||n;
+    if(n.userData.modelingId!=null||o.userData.modelingObject!=null)objects.set(o.userData.modelingLabel||n.name,n);
+  });
+  return objects;
+}
+
+function objectDeltas(objects,bounds,changes){
+  const root=objects.get('*'),delta=new Map();
+  const world=name=>{
+    if(delta.has(name))return delta.get(name);
+    const item=changes.get(name),node=objects.get(name);
+    if(!item||!node)return new T.Matrix4();
+    const {v,parent}=item;
+    const pivot=node===root?bounds.getCenter(new T.Vector3()):new T.Vector3().setFromMatrixPosition(node.matrixWorld);
+    const d=Math.PI/180;
+    const mat=new T.Matrix4().compose(pivot.clone().add(new T.Vector3(v[0],v[2],-v[1])),
+      new T.Quaternion().setFromEuler(new T.Euler(v[3]*d,v[5]*d,-v[4]*d,'YZX')),new T.Vector3(v[6],v[8],v[7]));
+    mat.multiply(new T.Matrix4().makeTranslation(-pivot.x,-pivot.y,-pivot.z));
+    if(parent&&parent!==name&&parent!=='*'&&name!=='*')mat.premultiply(world(parent));
+    delta.set(name,mat);
+    return mat;
+  };
+  for(const name of changes.keys())world(name);
+  return delta;
+}
+
+// For trajectory queries compute only the cumulative transform of one node.
+// No mutation, reskinning or traversal of the whole scene per time sample.
+export function sampleObjectMatrices(root,node,bounds,poses){
+  const objects=objectMap(root);
+  const names=new Map([...objects].map(([name,item])=>[item,name]));
+  const chain=[];
+  for(let item=node;item;item=item.parent){
+    if(names.has(item))chain.push(names.get(item));
+    if(item===root)break;
+  }
+  return poses.map(pose=>{
+    const changes=new Map();
+    for(const {kind,target,values:v,parent} of pose){
+      if(kind==='object')changes.set(target,{v,parent});
+    }
+    const delta=objectDeltas(objects,bounds,changes);
+    const result=node.matrixWorld.clone();
+    for(const name of chain)if(delta.has(name))result.premultiply(delta.get(name));
+    return result.toArray();
+  });
+}
+
 function drawObjects(root,materials,bounds,pose,draw){
-  const objects=new Map(),saved=[],pbr=[],changes=new Map(),delta=new Map();
+  const saved=[],pbr=[],changes=new Map();
   try{
     for(const {kind,target,values:v,parent} of pose){
       if(kind==='object')changes.set(target,{v,parent});
@@ -32,27 +85,8 @@ function drawObjects(root,materials,bounds,pose,draw){
       }
     }
     if(!changes.size)return draw();
-    root.updateMatrixWorld(true);
-    objects.set('*',root);
-    root.traverse(n=>{
-      const o=n.userData.original||n;
-      if(n.userData.modelingId!=null||o.userData.modelingObject!=null)objects.set(o.userData.modelingLabel||n.name,n);
-    });
-    const world=name=>{
-      if(delta.has(name))return delta.get(name);
-      const item=changes.get(name),node=objects.get(name);
-      if(!item||!node)return new T.Matrix4();
-      const {v,parent}=item;
-      const pivot=node===root?bounds.getCenter(new T.Vector3()):new T.Vector3().setFromMatrixPosition(node.matrixWorld);
-      const d=Math.PI/180;
-      const mat=new T.Matrix4().compose(pivot.clone().add(new T.Vector3(v[0],v[2],-v[1])),
-        new T.Quaternion().setFromEuler(new T.Euler(v[3]*d,v[5]*d,-v[4]*d,'YZX')),new T.Vector3(v[6],v[8],v[7]));
-      mat.multiply(new T.Matrix4().makeTranslation(-pivot.x,-pivot.y,-pivot.z));
-      if(parent&&parent!==name&&parent!=='*'&&name!=='*')mat.premultiply(world(parent));
-      delta.set(name,mat);
-      return mat;
-    };
-    for(const name of changes.keys())world(name);
+    const objects=objectMap(root);
+    const delta=objectDeltas(objects,bounds,changes);
     for(const [name,mat] of delta){
       const node=objects.get(name);
       const base=node.parent?.matrixWorld||new T.Matrix4();

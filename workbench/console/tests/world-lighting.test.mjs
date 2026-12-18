@@ -172,3 +172,25 @@ test('waterline follows a tapered bow at the actual water level and ignores empt
   assert.equal(resolveWake(wake,mesh,0).length,10);
   mesh.geometry.dispose();mesh.material.dispose();
 });
+
+test('stern sampling matches a rendered hull under object and root animation',async()=>{
+  const {Group,Box3,Vector3}=await import('three');
+  const {drawPose,sampleObjectMatrices}=await import('../public/animation-view.mjs');
+  const root=new Group(),parent=new Group(),hull=new Group();
+  root.add(parent);parent.add(hull);
+  parent.name='carrier';parent.userData.modelingId=1;
+  hull.name='shell';hull.userData.modelingId=2;
+  parent.position.set(2,1,-1);hull.position.set(0,3,5);
+  root.rotation.y=.4;
+  const bounds=new Box3(new Vector3(-2,-1,-2),new Vector3(4,8,9));
+  const turn=(target,yaw)=>({kind:'object',target,values:[2,-1,0,0,0,yaw,1,1,1]});
+  const poses=[[turn('*',30),turn('carrier',5),turn('shell',-10)],[],[turn('carrier',-20)]];
+  const samples=sampleObjectMatrices(root,hull,bounds,poses);
+  for(const [i,pose] of poses.entries()){
+    const rendered=drawPose(root,new Map(),bounds,pose,()=>{
+      hull.updateWorldMatrix(true,false);
+      return hull.matrixWorld.toArray();
+    });
+    assert.ok(samples[i].every((v,j)=>Math.abs(v-rendered[j])<1e-9));
+  }
+});

@@ -1,6 +1,6 @@
 import {hullWaterline} from './hull-waterline.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
-import {drawPose} from './animation-view.mjs';
+import {sampleObjectMatrices} from './animation-view.mjs';
 import {processRenderLighting} from './uv-selection-geometry.mjs';
 
 export function findHull(root,id){
@@ -16,7 +16,7 @@ export function findHull(root,id){
 // unless a driver or action ties the object to another kind of animation.
 export function wakeHistory(ocean,root,bounds,clip,frame){
   const wake=ocean?.wake;
-  if(wake?.anchor==null||!clip||frame<=clip.start||!root)return null;
+  if(wake?.anchor==null||!clip||!root)return null;
   const hull=findHull(root,wake.anchor);
   if(!hull)return null;
   const age=Math.min(18,(frame-clip.start)/clip.fps);
@@ -26,12 +26,10 @@ export function wakeHistory(ocean,root,bounds,clip,frame){
     if(!tracks.length)return null;
     motion={start:clip.start,end:clip.end,fps:clip.fps,tracks};
   }
+  if(!(age>0))return [];
   const steps=Math.ceil(age*4/3)*4;
   const poses=animationFrames(motion,frame,steps+1,-age*clip.fps/steps);
-  const matrices=poses.map(pose=>drawPose(root,null,bounds,pose.filter(t=>t.kind==='object'),()=>{
-    hull.updateWorldMatrix(true,false);
-    return hull.matrixWorld.toArray();
-  }));
+  const matrices=sampleObjectMatrices(root,hull,bounds,poses);
   const stern=hullWaterline(hull,wake,ocean.level)?.stern??-wake.length/2;
   return processRenderLighting({operation:'trail',wake,matrices,age,stern});
 }
