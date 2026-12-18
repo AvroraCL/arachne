@@ -484,7 +484,7 @@ export function registerAreaEditors(registry,bridge){
     function meshActions(types){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
-        return {icon:['voxel','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
+        return {icon:['solidify','voxel','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
       });
     }
@@ -543,7 +543,7 @@ export function registerAreaEditors(registry,bridge){
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
         {label:'隐藏未选物体',icon:'hidden',shortcut:'Shift H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideUnselected()},
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
-        ...meshActions(['mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'])
+        ...meshActions(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'])
       ]),null,deletionAction(),null,{label:'建模操作栈…',shortcut:'F9',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ];
     const meshButton=commandHeading('物体',meshMenu,meshItems);
@@ -1540,7 +1540,7 @@ export function registerAreaEditors(registry,bridge){
           items.push({label:'进入编辑模式',icon:'editMode',shortcut:'Tab',run:()=>setMode('edit')},
             ...objectActions.items(),moveItem(),null,
             {label:'聚焦所选物体',icon:'focus',run:()=>navigate('focus')},
-            {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel']),null,deletionAction(),null);
+            {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,...meshActions(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel']),null,deletionAction(),null);
         }
         items.push({label:'显示全部物体',icon:'eye',shortcut:'Alt H',run:()=>modeler.showAll()});
       }else if(mode==='edit'){

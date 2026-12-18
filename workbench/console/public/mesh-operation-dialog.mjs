@@ -11,7 +11,7 @@ export const objectEditLabels={
   flipNormals:'翻转法线',normalsOutside:'重新计算外侧',normalsInside:'重新计算内侧',
   triangulateFaces:'面三角化',joinTriangles:'三角面转四边面',markSeam:'标记缝合边',clearSeam:'清除缝合边'
 };
-export const meshLabels={...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
+export const meshLabels={...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -74,6 +74,12 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('nz','局部 Z',op.axis?.[1]??1,'any');
     }
     if(type==='mirror'||type==='array')select('axis','局部轴',[['X','X'],['Y','Y'],['Z','Z']],axis);
+    if(type==='solidify'){
+      numeric('mm','厚度（局部 mm）',op.mm??2,'any',0.000001);
+      select('direction','方向',[['in','向内'],['both','双向'],['out','向外']],op.direction??'in');
+      const rim=document.createElement('input');rim.type='checkbox';rim.checked=op.rim!==false;
+      field('rim','封边',rim);
+    }
     if(type==='array')numeric('count','数量',op.count??4,1,2,128);
     if(type==='array'||type==='mirror')select('material','副本材质',[['shared','共享材质'],['unique','独立材质槽']],op.uniqueMaterial?'unique':'shared');
     if(['extrude','inset','bevel','mirror','array'].includes(type)){
@@ -103,7 +109,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
     if(index==null&&!op.targets&&['extrude','inset','loop','bevel'].includes(type))
       select('scope','编辑范围',[['result','当前网格'],['source','原件及其镜像、阵列副本']],'result');
-    if(index!=null&&['array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
+    if(index!=null&&['solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
       const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=!op.disabled;
       field('enabled','启用修改器',enabled);
       select('move','顺序',[[0,'保持位置'],[-1,'上移一层'],[1,'下移一层']],0);
@@ -119,6 +125,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(axis)op.axis={X:'X',Y:'Z',Z:'Y'}[axis];
     if(fields.mm)op.mm=fields.mm.valueAsNumber*(axis==='Y'?-1:1);
     if(op.type==='weld'&&!(op.mm>0))throw Error('合并距离必须大于零');
+    if(fields.rim)Object.assign(op,{rim:fields.rim.checked,direction:fields.direction.value});
     if(fields.individual)op.individual=fields.individual.checked;
     if(fields.centroid)op.centroid=fields.centroid.checked;
     if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;

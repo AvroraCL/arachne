@@ -1872,7 +1872,7 @@ export function createPaintModeling(report, project = {}) {
         const op=this.meshOperation('bevel');
         return op&&(op.targets?.length??1)===1?{type,node:op.node,primitive:op.primitive,edge:op.edge}:null;
       }
-      if(['mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'].includes(type)){
+      if(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'].includes(type)){
         const parts=meshes.filter(m=>ownerOf(m)===object);
         return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
       }

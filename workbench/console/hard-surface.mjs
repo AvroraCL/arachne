@@ -22,7 +22,7 @@ import {applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout,uvCorrespondence,editC
 
 const key='arachneHardSurface';
 const booleans=['difference','union','intersection'];
-const modifiers=['mirror','array','subdivide','weightedNormals',...booleans];
+const modifiers=['solidify','mirror','array','subdivide','weightedNormals',...booleans];
 const types=new Set(['extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
@@ -131,6 +131,12 @@ function changeSteps(previous,request,nextNode,rebind){
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  if(type==='solidify'){
+    if(!(Number.isFinite(mm)&&mm>0))throw Error('请输入正厚度');
+    op.direction=operation.direction??'in';
+    if(!['in','out','both'].includes(op.direction))throw Error('厚度方向无效');
+    op.rim=operation.rim!==false;
+  }
   if(type==='setNormals'&&(!Array.isArray(axis)||axis.length!==3||!axis.every(Number.isFinite)))throw Error('法线方向无效');
   if(type==='dynamic'){
     if(index!=null||!vertices?.length||!Array.isArray(operation.positions)||operation.positions.length!==3*vertices.length||
@@ -169,6 +175,7 @@ function changeSteps(previous,request,nextNode,rebind){
     const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
+    if(type==='solidify')Object.assign(steps[index],{direction:op.direction,rim:op.rim});
     if(type==='inset')steps[index].individual=op.individual;
     if(modifiers.includes(type)){
       steps[index].disabled=operation.disabled===true;
@@ -532,6 +539,10 @@ async function replayMesh(bytes,request,bakedBytes,capture){
       appendGenerated(doc,op.output,changed,'体素重构 '+op.output,result);
       if(step===steps.length-1)selection={node:op.output,object:true};
       continue;
+    }else if(op.type==='solidify'){
+      const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+      solidify(inputs,op);
+      for(const input of inputs)indexSelection(input);
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide')subdivideSlots(inputs,op);
@@ -637,4 +648,44 @@ async function replayMesh(bytes,request,bakedBytes,capture){
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
   return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies};
+}
+
+function solidify(inputs,op){
+  const entries=[],points=[],lookup=new Map();
+  const faces=[];
+  for(const mesh of inputs){
+    for(const [id,face] of mesh.faces){
+      entries.push({mesh,id,face});
+      faces.push(face.map(c=>{
+        const key=c.p.toArray().join(',');
+        if(!lookup.has(key))lookup.set(key,points.push(c.p.toArray())-1);
+        return lookup.get(key);
+      }));
+    }
+  }
+  if(entries.length*2>capacity.faces)throw Error('实体化超出网格编辑预算');
+  const job=spawnSync(paintToolsExecutable(),['mesh-solidify'],{input:JSON.stringify({points,faces,distance:op.mm/1000}),
+    encoding:'utf8',maxBuffer:128*1024*1024,windowsHide:true});
+  if(job.error)throw job.error;
+  if(job.status!==0)throw Error(job.stderr.trim()||'实体化失败');
+  const [offsets,rims]=JSON.parse(job.stdout);
+  if(2*entries.length+(op.rim?rims.length:0)>capacity.faces)throw Error('封边超出网格编辑预算');
+  const sides=new Map(),factor={in:0,both:.5,out:1}[op.direction];
+  entries.forEach(({mesh,id,face},f)=>{
+    if(!sides.has(mesh))sides.set(mesh,new Map());
+    const ids=sides.get(mesh);
+    const layer=inner=>face.map((c,i)=>{
+      if(!ids.has(c.id))ids.set(c.id,mesh.nextVertex++);
+      return {...c,id:inner?ids.get(c.id):c.id,n:inner?c.n?.clone().negate():c.n,
+        p:c.p.clone().addScaledVector(new Vector3(...offsets[faces[f][i]]),factor-inner)};
+    });
+    const outer=layer(0),inside=layer(1);
+    entries[f].inside=inside;entries[f].outer=outer;
+    mesh.faces.set(id,outer);mesh.faces.set(mesh.nextFace++,[...inside].reverse());
+  });
+  if(op.rim)for(const [f,i] of rims){
+    const {mesh,inside,outer}=entries[f],j=(i+1)%outer.length;
+    mesh.faces.set(mesh.nextFace++,[outer[j],outer[i],inside[i],inside[j]].map((c,k)=>
+      ({...c,n:null,uv:c.uv.clone().set(+(k===0||k===3),+(k>1))})));
+  }
 }

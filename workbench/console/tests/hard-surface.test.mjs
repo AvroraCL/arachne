@@ -354,3 +354,13 @@ test('阵列增减后重放原面选区，移除已选副本时保留原栈并�
   await assert.rejects(edit(next.bytes,{...op,count:3,mm:3100},0),/第 2 步/);
   assert.equal(meshHistory(next.bytes)[0].mm,3000);
 });
+test('solidify replays thickness from source, switches direction and rim',async()=>{
+  const bytes=execFileSync(paintToolsExecutable(),['primitive-glb','plane','板']);
+  const op={type:'solidify',node:0,mm:5};
+  const a=await edit(bytes,op);
+  assert.equal(boundary([...part(a.bytes).faces.values()]).length,0);
+  near(volume(part(a.bytes)),.02);
+  const b=await evaluateMesh(a.bytes,{operation:{...op,mm:10,direction:'both',rim:false},index:0});
+  assert.equal(boundary([...part(b.bytes).faces.values()]).length,8);
+  assert.equal(meshHistory(b.bytes).length,1);
+});

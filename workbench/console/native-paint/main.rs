@@ -6,6 +6,7 @@ mod mesh_delete;
 mod mesh_surface;
 mod mesh_intersect;
 mod mesh_weld;
+mod solidify;
 mod model_build_request;
 mod multipart_upload;
 mod native_runtime;
@@ -80,6 +81,7 @@ fn main() -> ExitCode {
         [command] if command == "mesh-intersect" => mesh_intersect::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "mesh-delete" => mesh_delete::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "mesh-assembly" => arachne_paint::object_edit::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "mesh-solidify" => solidify::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "mesh-weld" => mesh_weld::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "prepare-path-trace-input" =>
