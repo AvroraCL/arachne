@@ -47,6 +47,10 @@ export async function verifyAnimation(cli,dir){
   const walk=animation('--clip','Walk','--frames','0:23');
   assert.equal(walk.clip,'Walk');
   assert.equal(walk.frames.length,24);
+  // Anchor the stride at the local start, without appending an unaligned end.
+  const part=animation('--clip','Walk','--frames','2:23:5');
+  assert.deepEqual(part.frames,[2,7,12,17,22].map(i=>walk.frames[i]));
+  assert.deepEqual(animation('--clip','Walk','--frames','23:23').frames,[walk.frames[23]]);
   for(const i of [0,23]){
     const pose=animation('--clip','Walk','--frame',String(i));
     assert.deepEqual(walk.frames[i],{frame:i,sourceFrame:25+i,pose});
