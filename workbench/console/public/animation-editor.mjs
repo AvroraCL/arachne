@@ -213,10 +213,13 @@ function exporter(ctx,s){
   const shutter=field(body,'快门角度 °',num('快门角度',180,1,360,1,update));
   const temporal=toggle('跨帧降噪');temporal.onchange=update;
   const oidn=toggle('OIDN 降噪'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
+  let resumeEdited=false;
+  resume.onchange=()=>{resumeEdited=true;};
   function update(){
     for(const n of [count,oidn])n.parentNode.hidden=engine.value!=='trace';
     const png=format.value==='png';
     alpha.parentNode.hidden=!png;
+    if(!resumeEdited)resume.checked=png;
     resume.parentNode.hidden=temporal.checked;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
     shutter.parentNode.hidden=blur.value==='1';

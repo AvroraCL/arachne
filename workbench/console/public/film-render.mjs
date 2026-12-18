@@ -1,6 +1,8 @@
 import {createViewport} from './viewport3d.mjs';
 import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
 import {exportFrames,download} from './animation-export.mjs';
+import {resolveMotion,animationPaintRequest,readAnimationPaint} from './animation-session.mjs';
+import {packCamera} from './animation-view.mjs';
 import {framePlan} from './animation-edit.mjs';
 
 function frameCache(){
@@ -58,7 +60,9 @@ export async function renderFilm(job){
     await view.loadProject(doc);
     if(host.dataset.state!=='ready')throw Error(host.innerText||'模型加载失败');
     capture=view.beginAnimationExport(width,height,options,()=>false);
-    const windowAt=motionWindow(clip);
+    const motion=resolveMotion(clip,doc.paint),windowAt=motionWindow(motion);
+    const fallback=packCamera(doc.paint.renderCamera||view.readCamera());
+    let paintKey;
     let batch=[],from=-1,drawn=0,drawMs=0;
     const draw=async(n,canvas,override)=>{
       if(!Number.isInteger(n)||n<clip.start||n>clip.end)throw Error('帧号超出动画范围');
@@ -75,7 +79,15 @@ export async function renderFilm(job){
             ![0,1].includes(override[11])||override[10]<=0)throw Error('camera 需要有效的 12 个数字');
         pose=[...pose.filter(p=>p.kind!=='camera'),{kind:'camera',target:'view',values:override}];
       }
+      if(!pose.some(item=>item.kind==='camera'))pose=[...pose,{kind:'camera',target:'view',values:fallback}];
       view.animationFrame(pose,false,clip,n);
+      const opacity=pose.filter(t=>t.kind==='opacity').map(t=>({id:t.target,opacity:t.values[0]}));
+      const request=opacity.length?animationPaintRequest(doc,512,opacity):null;
+      if(request!==paintKey){
+        if(request)view.setAnimationPaint(await readAnimationPaint(project,request,512),512);
+        else if(paintKey)view.setAnimationPaint(null);
+        paintKey=request;
+      }
       await capture.draw(canvas);
       drawn++;drawMs+=performance.now()-started;
     };

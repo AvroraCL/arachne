@@ -5,6 +5,8 @@ use std::{fs, path::PathBuf, str::FromStr};
 
 #[derive(clap::Subcommand)]
 enum Action {
+    /// 查询或修改单个关键帧数值并读回验证
+    Key(super::scene_edit::Channel),
     /// 调用工作台导出 MP4、WebM、PNG 或多机位对照图
     Render(super::film::Film),
     /// 精简查询轨道或单个关键帧、修订、环境
@@ -53,6 +55,15 @@ impl FromStr for FrameRange {
     type Err = &'static str;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let range = Self::for_movie(input)?;
+        if (range.end - range.start) / range.step + 1 > 4096 {
+            return Err("一次最多采样 4096 帧，请分块采样");
+        }
+        Ok(range)
+    }
+}
+impl FrameRange {
+    pub(super) fn for_movie(input: &str) -> Result<Self, &'static str> {
         const FORMAT: &str = "请使用 起始帧:结束帧[:步长]，例如 1:240:2";
         let mut parts = input.split(':');
         let number = |s: &str| {
@@ -69,9 +80,6 @@ impl FromStr for FrameRange {
         }
         if start > end || end > 100_000 || step == 0 {
             return Err("帧号应在 0 到 100000 之间，起始帧不超过结束帧，步长必须大于 0");
-        }
-        if (end - start) / step + 1 > 4096 {
-            return Err("一次最多采样 4096 帧，请分块采样");
         }
         Ok(Self { start, end, step })
     }
@@ -110,6 +118,7 @@ pub fn run(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     if let Some(action) = args.action {
         return match action {
+            Action::Key(args) => super::scene_edit::channel(project, configured, args),
             Action::Render(opts) => super::film::run(project, configured, opts),
             Action::Inspect(q) => super::scene_edit::inspect(project, configured, Some(q)),
             Action::Patch(e) => super::scene_edit::edit(project, configured, e, "animationPatch"),

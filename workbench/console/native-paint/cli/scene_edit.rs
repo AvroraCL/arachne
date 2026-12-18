@@ -121,3 +121,67 @@ pub fn schema() -> Value {
         "notes":"先 inspect。补丁只覆盖给出的字段，数组整体替换。删除可选参数用 null。一次提交一次撤销。"
     })
 }
+
+#[derive(clap::Args)]
+pub struct Channel {
+    #[arg(long)]
+    kind: String,
+    #[arg(long)]
+    target: String,
+    #[arg(long)]
+    frame: u32,
+    /// 从 0 开始的 values 下标，相机视场角为 9
+    #[arg(long)]
+    channel: usize,
+    /// 省略只查一个数值。写入后自动复核
+    #[arg(long, requires = "if_revision", allow_hyphen_values = true)]
+    set: Option<f64>,
+    #[arg(long, requires = "set")]
+    if_revision: Option<u64>,
+}
+
+pub fn channel(project: Option<&str>, configured: Option<PathBuf>, args: Channel) -> Result<Value> {
+    let (service, id, data) = registered_scene::desktop_workbench(project, configured)?;
+    let lookup = || -> Result<(u64, Value)> {
+        let query = Inspect {
+            kind: Some(args.kind.clone()),
+            target: Some(args.target.clone()),
+            frame: Some(args.frame),
+        };
+        let response = inspect(Some(&id), Some(data.clone()), Some(query))?;
+        let rev = response["revision"].as_u64().ok_or("未返回修订号")?;
+        let key = &response["animation"]["rows"]
+            .as_array()
+            .and_then(|rows| rows.first())
+            .ok_or("未找到目标轨道")?["key"];
+        if !key["values"][args.channel].is_number() {
+            return Err("未找到关键帧或通道".into());
+        }
+        Ok((rev, key["values"].clone()))
+    };
+    let (rev, mut values) = lookup()?;
+    let before = values[args.channel].take();
+    let Some(v) = args.set else {
+        return Ok(json!({"revision":rev,"value":before}));
+    };
+    if !v.is_finite() {
+        return Err("请输入有限数值".into());
+    }
+    if Some(rev) != args.if_revision {
+        return Err(project_history::conflict(rev).into());
+    }
+    values[args.channel] = json!(v);
+    let body = json!({"revision":rev,"operations":[{"op":"animationPatch","patch":[{
+        "kind":args.kind,"target":args.target,"keys":[{"frame":args.frame,"values":values}]
+    }]}]});
+    let result = service.post(
+        &format!("/api/projects/{id}/paint/commands?receipt=1"),
+        body.as_object().unwrap().clone(),
+    )?;
+    let saved = &result["revision"];
+    let (current, readback) = lookup().map_err(|e| format!("已提交修订 {saved}，复核失败：{e}"))?;
+    if saved.as_u64() != Some(current) || readback[args.channel].as_f64() != Some(v) {
+        return Err(format!("已提交修订 {saved}，读回结果不同，请核对修订 {current}").into());
+    }
+    Ok(json!({"revision":current,"before":before,"value":readback[args.channel],"verified":true}))
+}

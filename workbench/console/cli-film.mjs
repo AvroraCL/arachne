@@ -3,12 +3,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {chromium} from 'playwright-core';
+import {APP_VERSION} from './public/app-version.mjs';
 import {pluginRuntime} from './plugins/runtime.mjs';
 import {fileURLToPath} from 'node:url';
 
 async function installCache(page,job){
   const hash=data=>createHash('sha256').update(data).digest('hex');
-  const signature=hash(JSON.stringify(['v1',job.project,job.revision,job.width,job.height,job.options,job.type]));
+  const signature=hash(JSON.stringify(['v1',APP_VERSION,job.project,job.revision,job.width,job.height,job.options,job.type]));
   const dir=path.join(process.env.ARACHNE_DATA_DIR,'.animation-cache',signature);
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   const file=n=>{

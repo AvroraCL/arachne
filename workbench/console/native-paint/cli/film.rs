@@ -72,11 +72,9 @@ impl Film {
             if self.compare.is_some() {
                 return Err("--compare 只支持 PNG".into());
             }
-            let range = self
-                .frames
-                .as_deref()
-                .ok_or("视频需要 --frames 1:120")?
-                .parse::<super::animation_cli::FrameRange>()?;
+            let range = super::animation_cli::FrameRange::for_movie(
+                self.frames.as_deref().ok_or("视频需要 --frames 1:120")?,
+            )?;
             options["start"] = json!(range.start);
             options["end"] = json!(range.end);
             options["step"] = json!(range.step);
@@ -122,4 +120,38 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, args: Film) -> Re
     job["project"] = json!(id);
     job["base"] = json!(service.base);
     piped(console_command(&data, "cli-film.mjs")?, &job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cmd {
+        #[command(flatten)]
+        render: Film,
+    }
+    fn plan(args: &[&str]) -> Result<Value> {
+        Cmd::try_parse_from(std::iter::once("render").chain(args.iter().copied()))?
+            .render
+            .plan()
+    }
+    #[test]
+    fn split_video_sampling_limits_and_formats() {
+        let v = plan(&["--frames", "1:8000", "--resume", "--output", "out.mp4"]).unwrap();
+        assert_eq!(v["options"]["end"], 8000);
+        assert!(plan(&["--frame", "1", "--output", "out.mp4"]).is_err());
+        assert!(plan(&[
+            "--frames",
+            "1:2",
+            "--resolution",
+            "351x240",
+            "--output",
+            "out.mp4"
+        ])
+        .is_err());
+        let sheet = plan(&["--frames", "20,10", "--realtime", "--output", "out.png"]).unwrap();
+        assert_eq!(sheet["shots"][1]["frame"], 10);
+        assert_eq!(sheet["options"]["trace"], false);
+    }
 }

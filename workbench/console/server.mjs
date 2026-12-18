@@ -680,7 +680,7 @@ const server=http.createServer(async(req,res)=>{
       send(res,200,result);return;
     }
     const livePreview=paintWrite&&(operation==='texture-export'||operation==='image-live'||operation==='live'||operation==='draw-preview'||operation==='uv-panels');
-    const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs');
+    const passiveView=req.method==='GET'&&(action==='viewport'||action==='jobs'||(action==='paint'&&operation==='scene-summary'));
     const view=livePreview||passiveView?readPreviewProject(id):null;
     const version=livePreview?view.version:paintWrite&&deferredPaintReplies.has(operation)?projectFileVersion(id):null;
     const doc=view?.document??read(id);

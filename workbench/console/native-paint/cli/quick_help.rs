@@ -16,6 +16,7 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
 工程 project history/undo/redo、limits、asset import/derive、export glb
 涂装 material slots/layers/layer/preview、layout、draw、check、text、image
 建模 studio guide/schema/inspect、part、mesh、viewport、render
+动画 animation key --kind camera --target view --frame 301 --channel 9 [--set 42 --if-revision N] 查询或改值并复核
 动画 animation render/inspect/patch/schema、environment inspect/patch、material-batch、composition、mmd   协作 ui guide、plugin、job、aep"#;
 
 const OPEN: &str = r#"arachne project open FILE [--attachment FILE]... --brief
