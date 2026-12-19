@@ -17,7 +17,7 @@ import {createHash} from 'node:crypto';
 import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,polygonNormal,reserveOriginalUV} from './mesh-glb.mjs';
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
-import {editAcrossMeshes} from './mesh-multi-edit.mjs';
+import {editAcrossMeshes,metricEdit} from './mesh-multi-edit.mjs';
 import {bevelSelection,editMesh,edgeRows,markerCopies} from './mesh-operators.mjs';
 import {combinePrimitives,booleanMesh} from './mesh-boolean.mjs';
 import {primitiveGlb} from './primitive-model.mjs';
@@ -222,6 +222,11 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   }
   if(type==='inset'){
     op.individual=operation.individual===true;
+    op.outset=operation.outset??false;
+    op.depth=operation.depth??0;
+    if(typeof op.outset!=='boolean'||!Number.isFinite(op.depth)||Math.abs(op.depth)>1e7)
+      throw Error('内插方向或深度无效');
+    if(op.individual&&op.outset)throw Error('向外内插需要关闭逐面内插');
     // Unversioned history used independent insets on non-planar surfaces.
     if(index==null)op.regionInset=true;
   }
@@ -259,7 +264,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(type==='extrude')steps[index].method=op.method;
     if(type==='bevel')Object.assign(steps[index],{profile:op.profile,clampOverlap:op.clampOverlap});
     if(type==='solidify')Object.assign(steps[index],{direction:op.direction,rim:op.rim});
-    if(type==='inset')steps[index].individual=op.individual;
+    if(type==='inset')Object.assign(steps[index],{individual:op.individual,outset:op.outset,depth:op.depth});
     if(modifiers.includes(type)){
       steps[index].disabled=operation.disabled===true;
       if(op.display)steps[index].display=op.display;else delete steps[index].display;
@@ -850,7 +855,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       for(const entry of changed.values())if(entry.node===op.node)indexSelection(entry.mesh);
     }else{
       const metric=world.clone().setPosition(0,0,0);
-      const edit=op.type==='extrude'&&metric.determinant()<0?{...op,mm:-op.mm}:op;
+      const edit=metricEdit(op,metric);
       transform(target,metric);
       const result=editMesh(target,edit);
       if(op.type==='loop')loopEdges=result.get(0);

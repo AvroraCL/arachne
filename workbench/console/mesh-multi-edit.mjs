@@ -3,6 +3,15 @@ import {combinePrimitives} from './mesh-boolean.mjs';
 import {worldMatrix} from './mesh-glb.mjs';
 import {editMesh,edgeRows,bevelSelection} from './mesh-operators.mjs';
 
+// A reflected object reverses the winding-derived normal, but never width.
+export function metricEdit(op,metric){
+  if(metric.determinant()<0){
+    if(op.type==='extrude')return {...op,mm:-op.mm};
+    if(op.type==='inset'&&op.depth)return {...op,depth:-op.depth};
+  }
+  return op;
+}
+
 // Evaluate each owner in its own metric frame. Join coincident material borders
 // only for the operation, then put surviving polygons back into their slots.
 export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,onWidth}){
@@ -41,8 +50,8 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     const first=mesh.nextFace,before=new Set(mesh.faces.values()),metric=worldMatrix(doc,node).setPosition(0,0,0);
     if(op.type!=='loop')reserveAtlas(node,slot,mesh);
     transform(mesh,metric);
-    const width=editMesh(mesh,{...op,triangles:mesh.triFaces.map((_,i)=>i),edge:mesh.renderIds.map((_,i)=>i),
-      mm:op.type==='extrude'&&metric.determinant()<0?-op.mm:op.mm});
+    const width=editMesh(mesh,{...metricEdit(op,metric),
+      triangles:mesh.triFaces.map((_,i)=>i),edge:mesh.renderIds.map((_,i)=>i)});
     if(op.type==='bevel')onWidth?.(width);
     transform(mesh,metric.invert());
     if(mesh.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');

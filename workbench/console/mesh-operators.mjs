@@ -95,6 +95,29 @@ function chartChannel(mesh,faces,flipV,layout,name){
   });
 }
 
+// Keep the selected cap in place and borrow width from its neighbours.
+// Moving the cap outwards instead would leave overlapping coplanar faces.
+function outsetBoundary(mesh,selected,faces,rim,amount){
+  const ids=new Set(rim.flatMap(([a,b])=>[a.id,b.id])),patch=[];
+  for(const [id,f] of mesh.faces)if(!selected.has(id)&&f.some(c=>ids.has(c.id)))patch.push([id,f]);
+  const isolated=!patch.length;
+  const {offsets}=planMeshFaces({mode:'inset',selected:[],
+    picked:isolated?[]:rim.flatMap(([a,b])=>[a.id,b.id]),
+    faces:(isolated?faces:patch.map(([,f])=>f)).map(f=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
+  const shift=new Map(offsets.map(([id,v])=>[id,new Vector3(...v).multiplyScalar(isolated?-amount:amount)]));
+  const outer=c=>shift.has(c.id)?offset(c,shift.get(c.id),c.id):c;
+  for(const [id,f] of patch){
+    const moved=f.map(outer),normal=polygonNormal(f);
+    for(const [i,j,k] of triangles(f)){
+      const a=moved[i].p,b=moved[j].p,c=moved[k].p;
+      if(b.clone().sub(a).cross(c.clone().sub(a)).dot(normal)<=1e-15)
+        throw Error('向外内插超过相邻面尺寸，请减小宽度');
+    }
+    mesh.faces.set(id,moved);
+  }
+  return outer;
+}
+
 function region(mesh,op,pending,origins){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
@@ -115,7 +138,7 @@ function region(mesh,op,pending,origins){
   if(op.type==='inset'&&faces.length>1){
     const first=polygonNormal(faces[0]);
     folded=faces.some(f=>polygonNormal(f).dot(first)<.99999);
-    if(op.individual||folded&&!op.regionInset){
+    if(op.individual||folded&&!op.regionInset&&!op.outset){
       if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('内插结果超过 本机 '+capacity.faces+' 面预算');
       const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
       for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls,origins);
@@ -132,7 +155,12 @@ function region(mesh,op,pending,origins){
     face.forEach((a,i)=>neighbors.add(edgeKey(a.id,face[(i+1)%face.length].id)));
   const isolated=!inset&&rim.length&&rim.every(([a,b])=>op.shared?!op.shared.get(edgeKey(a.id,b.id)):!neighbors.has(edgeKey(a.id,b.id)));
   const lifts=along?normalOffsets(faces,amount):null;
-  if(folded){
+  const depth=inset&&op.depth?normalOffsets(faces,op.depth/1000):null;
+  let outer=flat;
+  if(inset&&op.outset){
+    if(amount<=0)throw Error('内插需要正宽度');
+    outer=outsetBoundary(mesh,selectedIds,faces,rim,amount);
+  }else if(folded){
     if(amount<=0)throw Error('内插需要正宽度');
     const {offsets}=planMeshFaces({mode:'inset',selected:[],
       faces:faces.map(f=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
@@ -157,7 +185,9 @@ function region(mesh,op,pending,origins){
       origins?.set(mesh.nextVertex,c.id);
       replacement.set(c.id,mesh.nextVertex++);
     }
-    return offset(c,inset?(deltas.get(c.id)??zero):(lifts?.get(c.id)??lift),replacement.get(c.id));
+    let delta=inset?(deltas.get(c.id)??zero):(lifts?.get(c.id)??lift);
+    if(depth)delta=delta.clone().add(depth.get(c.id));
+    return offset(c,delta,replacement.get(c.id));
   }
   for(const id of rows){
     const face=mesh.faces.get(id),cap=face.map(top);
@@ -165,12 +195,17 @@ function region(mesh,op,pending,origins){
       const j=(i+1)%face.length;
       return cap[j].p.clone().sub(cap[i].p).dot(face[j].p.clone().sub(a.p))<=1e-15;
     }))throw Error('内插宽度超过选区尺寸');
-    if(folded&&polygonNormal(cap).dot(polygonNormal(face))<=0)throw Error('内插宽度导致面翻转');
+    if((folded||depth)&&polygonNormal(cap).dot(polygonNormal(face))<=0)throw Error('内插宽度导致面翻转');
     if(!inset&&!isolated)cap.sourceTriangles=face.sourceTriangles;
     mesh.faces.set(id,isolated&&amount<0?cap.reverse():cap);
     if(isolated)addFace(mesh,amount>0?[...face].reverse():face);
   }
-  const walls=rim.map(([a,b])=>[flat(a),flat(b),top(b),top(a)]);
+  const walls=rim.map(([a,b])=>[outer(a),outer(b),top(b),top(a)]);
+  if(op.outset||depth)for(const wall of walls){
+    const [a,b,c,d]=wall.map(c=>c.p);
+    const n=b.clone().sub(a).cross(c.clone().sub(a)),m=c.clone().sub(a).cross(d.clone().sub(a));
+    if(n.dot(m)<=0)throw Error('内插侧面折叠或退化，请调整宽度或深度');
+  }
   const slots=folded&&mesh.slots&&new Map(rows.flatMap((id,i)=>faces[i].map((c,j)=>
     [edgeKey(c.id,faces[i][(j+1)%faces[i].length].id),mesh.slots.get(id)])));
   for(const wall of walls){

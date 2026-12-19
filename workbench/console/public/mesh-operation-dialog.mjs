@@ -145,7 +145,12 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('shift','偏移',op.shift??0,1);
     }
     if(type==='inset'){
+      numeric('depth','深度（mm）',op.depth??0,'any',-1e7,1e7);
+      const outset=document.createElement('input');outset.type='checkbox';outset.checked=!!op.outset;
+      field('outset','向外内插',outset);
       const individual=document.createElement('input');individual.type='checkbox';individual.checked=!!op.individual;
+      outset.onchange=()=>{if(outset.checked)individual.checked=false;};
+      individual.onchange=()=>{if(individual.checked)outset.checked=false;};
       field('individual',index!=null&&!op.regionInset?'逐面内插（旧版非共面时自动启用）':'逐面内插',individual);
     }
     if(type==='weld'){
@@ -222,7 +227,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.method)op.method=fields.method.value;
     if(fields.uvMode)Object.assign(op,{uvMode:fields.uvMode.value,useVerts:fields.useVerts.checked});
     if(fields.shift)op.shift=fields.shift.valueAsNumber;
-    if(fields.individual)op.individual=fields.individual.checked;
+    if(fields.individual)Object.assign(op,{individual:fields.individual.checked,outset:fields.outset.checked,depth:fields.depth.valueAsNumber});
     if(fields.centroid)op.centroid=fields.centroid.checked;
     if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;
     if(fields.useUnselected)op.useUnselected=fields.useUnselected.checked;

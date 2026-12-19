@@ -28,11 +28,27 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     let normals: Vec<_> = req.faces.iter().map(|f| unit(normal(f))).collect();
     let mut incoming = BTreeMap::new();
     let mut outgoing = BTreeMap::new();
-    for links in edges.values() {
+    // Outset uses the reverse side of the selected rim. Ignore the
+    // artificial outer boundary of the neighbouring one-ring patch.
+    let mut rim = BTreeMap::new();
+    for &[a, b] in req.picked.as_chunks::<2>().0 {
+        let key = [a.min(b), a.max(b)];
+        if rim.insert(key, b).is_some() || edges.get(&key).is_none_or(|v| v.len() != 1) {
+            return Err("向外内插需要连续的相邻面，请避开开放边界");
+        }
+    }
+    for (key, links) in edges {
+        if !rim.is_empty() && !rim.contains_key(key) {
+            continue;
+        }
+
         match links.as_slice() {
             &[(f, i)] => {
                 let face = &req.faces[f];
                 let (a, b) = (face[i], face[(i + 1) % face.len()]);
+                if rim.get(key).is_some_and(|v| *v != a.0) {
+                    return Err("向外内插需要一致的面朝向");
+                }
                 let side = unit(cross(normals[f], sub(b.1, a.1)));
                 if dot(side, side) < 0.5
                     || incoming.insert(b.0, (side, normals[f])).is_some()
