@@ -1774,6 +1774,8 @@ impl Stack {
         } else {
             1
         };
+        // Dense indices are immutable and identical for all cores and halos.
+        let ids: Vec<_> = (0..input_size as isize).collect();
         let bake_band = |band_start: usize,
                          out_band: &mut [[u8; STRIDE]],
                          mut written_band: Option<&mut [u8]>,
@@ -1781,7 +1783,6 @@ impl Stack {
          -> Result<()> {
             let mut working = vec![[0.0; 14]; capacity];
             let mut graph_work = vec![[0.0; 14]; if needs_graph { capacity } else { 0 }];
-            let ids: Vec<_> = (0..input_size as isize).collect();
             let mut texels = Vec::with_capacity(if needs_graph { capacity } else { 0 });
             let mut uv = Vec::with_capacity(input_size);
             let mut marks = vec![0u8; if margin > 0 && written_band.is_some() { capacity } else { 0 }];
@@ -1794,12 +1795,12 @@ impl Stack {
                 let input_start = first.saturating_sub(halo);
                 let input_end = total.min(first + out.len() + halo);
                 uv.clear();
-                uv.extend((input_start..input_end).map(|index| {
-                    [
-                        (index % side) as f64 / edge,
-                        1.0 - (index / side) as f64 / edge,
-                    ]
-                }));
+                for row in input_start / side..input_end.div_ceil(side) {
+                    let y = 1.0 - row as f64 / edge;
+                    let start_x = input_start.saturating_sub(row * side);
+                    let end_x = side.min(input_end - row * side);
+                    uv.extend((start_x..end_x).map(|x| [x as f64 / edge, y]));
+                }
                 let result = &mut working[..count];
                 let graph_work = &mut graph_work[..if needs_graph { count } else { 0 }];
                 if needs_graph {
@@ -2099,13 +2100,12 @@ impl Stack {
         let atlas = &scene.atlas;
         let side = atlas.side;
         let tile_rows = self.bake_layout(side).1 / side;
-        let rows = 512usize.div_ceil(tile_rows) * tile_rows;
+        let bands = delta_bands::preview_bands(side, tile_rows, active);
         std::thread::scope(|scope| -> Result<()> {
             let (tx, rx) = std::sync::mpsc::sync_channel(0);
             let producer = scope.spawn(move || -> std::result::Result<(), String> {
-                for top in (0..side).step_by(rows).rev() {
-                    let end = (top + rows).min(side);
-                    if active.is_some_and(|a| !a[top..end].contains(&true)) {
+                for (top, end, dirty) in bands.into_iter().rev() {
+                    if !dirty {
                         if tx.send((Vec::new(), (end-top)*side*STRIDE)).is_err() { break; }
                         continue;
                     }

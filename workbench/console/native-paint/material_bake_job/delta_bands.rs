@@ -84,3 +84,49 @@ pub fn write_material_delta<W: Write>(
             }
         })
 }
+
+// Test the already expanded mask at the original tile boundaries. Keep those
+// boundaries intact: moving a vertical blur's starting row can alter rounding.
+// Equal neighbours travel together, including empty runs at either edge.
+pub(super) fn preview_bands(
+    side: usize,
+    tile_rows: usize,
+    active: Option<&[bool]>,
+) -> Vec<(usize, usize, bool)> {
+    let limit = 512usize.div_ceil(tile_rows) * tile_rows;
+    let mut bands: Vec<(usize, usize, bool)> = Vec::new();
+    for top in (0..side).step_by(tile_rows) {
+        let end = side.min(top + tile_rows);
+        let dirty = active.is_none_or(|a| a[top..end].contains(&true));
+        if let Some((first, last, prev)) = bands.last_mut() {
+            if *prev == dirty && (!dirty || end - *first <= limit) {
+                *last = end;
+                continue;
+            }
+        }
+        bands.push((top, end, dirty));
+    }
+    bands
+}
+
+#[test]
+fn dirty_runs_preserve_partial_tiles_and_full_output_length() {
+    let mut rows = vec![false; 1234];
+    assert_eq!(preview_bands(1234, 64, Some(&rows)), [(0, 1234, false)]);
+    rows[64] = true;
+    rows[191] = true;
+    rows[1233] = true;
+    assert_eq!(
+        preview_bands(1234, 64, Some(&rows)),
+        [
+            (0, 64, false),
+            (64, 192, true),
+            (192, 1216, false),
+            (1216, 1234, true)
+        ]
+    );
+    assert_eq!(
+        preview_bands(1234, 48, None),
+        [(0, 528, true), (528, 1056, true), (1056, 1234, true)]
+    );
+}
