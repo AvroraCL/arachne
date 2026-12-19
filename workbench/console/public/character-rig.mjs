@@ -1,6 +1,6 @@
 import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
-import {segmentWeights} from './uv-selection-geometry.mjs';
+import {nearestSegmentWeights} from './uv-selection-geometry.mjs';
 import {reflected,reflectedName} from './animation-edit.mjs';
 
 export function automaticWeights(meshes,bones,object,blend=.10){
@@ -22,15 +22,15 @@ export function automaticWeights(meshes,bones,object,blend=.10){
   const segments=unlocked.flatMap(b=>[...b.head,...b.tail]);
   const next=unlocked.map(b=>({...b,weight:0,weights:{}}));
   let entries=0;
-  // Bound the dense temporary matrix to about 8 MiB even with large rigs.
-  const batchSize=3*Math.max(1,Math.min(4096,Math.floor(1048576/unlocked.length)));
+  // Four sparse (index, weight) pairs per point regardless of rig size.
+  const batchSize=3*65536;
   for(let j=0;j<points.length;j+=batchSize){
-    const batch=points.subarray(j,j+batchSize),out=segmentWeights(batch,segments,radius);
+    const batch=points.subarray(j,j+batchSize),out=nearestSegmentWeights(batch,segments,radius);
     for(let k=0;k<batch.length/3;k++){
       const i=j/3+k,free=1-locked.reduce((sum,b)=>sum+(b.weights?.[i]??b.weight),0);
       if(free< -1e-7)throw Error('锁定的权重总和超过 1');
-      for(let b=0;b<next.length;b++){
-        const w=out[k*next.length+b]*free;
+      for(let j=k*8;j<k*8+8;j+=2){
+        const b=out[j],w=out[j+1]*free;
         if(w>0){
           if(++entries>capacity.weights)throw Error('权重过多，请减少骨骼或简化网格');
           next[b].weights[i]=w;

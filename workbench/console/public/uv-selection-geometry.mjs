@@ -2774,13 +2774,13 @@ export function sculptDab(rows,triangles,args,tool){
   rows.set(new Float64Array(kernel.memory.buffer,at,n));
 }
 
-export function segmentWeights(points,bones,radius){
+export function nearestSegmentWeights(points,bones,radius){
   if(points.length%3||!bones.length||bones.length%6||!(radius>0))throw Error('自动权重输入无效');
   const n=points.length/3,m=bones.length/6,offset=points.length+bones.length;
-  const data=coordinates(offset+n*m),at=coordinatePointer;
+  const data=coordinates(offset+n*8),at=coordinatePointer;
   data.set(points);data.set(bones,points.length);
-  kernel.character_weights(at,n,at+points.length*8,m,at+offset*8,radius);
-  return data.slice(offset);
+  kernel.character_sparse_weights(at,n,at+points.length*8,m,at+offset*8,radius);
+  return new Float64Array(kernel.memory.buffer,at+offset*8,n*8).slice();
 }
 
 export function subdivideCage(data,corners,stride,levels){

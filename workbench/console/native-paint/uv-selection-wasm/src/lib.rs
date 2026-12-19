@@ -1822,12 +1822,12 @@ mod wasm {
     }
 
     /// # Safety
-    /// Caller allocates count positions, n segments and count*n disjoint output weights.
+    /// Caller allocates count positions, n segments and four disjoint (id, weight) pairs per point.
     #[no_mangle]
-    pub unsafe extern "C" fn character_weights(points: *const [f64; 3], count: usize,
+    pub unsafe extern "C" fn character_sparse_weights(points: *const [f64; 3], count: usize,
         bones: *const [f64; 6], n: usize, out: *mut f64, radius: f64) {
         unsafe { super::character::weights(std::slice::from_raw_parts(points, count),
-            std::slice::from_raw_parts(bones, n), std::slice::from_raw_parts_mut(out, count*n), radius); }
+            std::slice::from_raw_parts(bones, n), std::slice::from_raw_parts_mut(out, count*8), radius); }
     }
 
     /// # Safety

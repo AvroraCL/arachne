@@ -92,3 +92,13 @@ test('压平、绘制和扭转笔刷受遮罩约束',()=>{
     if(tool===8)assert.ok(r[1]>0);
   }
 });
+
+test('sparse bone search handles long segments and source-order ties across branches',async()=>{
+  const {nearestSegmentWeights}=await import('../public/uv-selection-geometry.mjs');
+  const segments=Array.from({length:40},(_,i)=>[i+10,0,0,i+11,0,0]);
+  for(const i of [2,6,12,18,32])segments[i]=[1,0,0,1,0,0];
+  segments[39]=[-1000,0,0,0,0,0];
+  const row=nearestSegmentWeights([0,0,0],segments.flat(),2);
+  assert.deepEqual([...row.filter((_,i)=>i%2===0)],[39,6,12,18]);
+  assert.deepEqual([...row.filter((_,i)=>i%2===1)],[.4,.2,.2,.2]);
+});

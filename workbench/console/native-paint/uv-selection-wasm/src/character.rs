@@ -141,46 +141,10 @@ pub fn dab(rows: &mut [[f64; 7]], triangles: &[[f64; 3]], args: &[f64; 13], tool
     }
 }
 
-// Compact support avoids weak influences from distant bones. Caller reserves
-// any locked weights first. Keep at most four new influences per vertex.
+#[path = "segment_index.rs"]
+mod segment_index;
 pub fn weights(points: &[Point], bones: &[[f64; 6]], out: &mut [f64], radius: f64) {
-    if bones.is_empty() || radius <= 0. {
-        return;
-    }
-    for (&p, row) in points.iter().zip(out.chunks_exact_mut(bones.len())) {
-        let mut best = [(f64::INFINITY, 0usize); 4];
-        for (i, b) in bones.iter().enumerate() {
-            let a = point(b);
-            let ab = sub(point(&b[3..]), a);
-            let ap = sub(p, a);
-            let d = sub(
-                ap,
-                mul(ab, (dot(ap, ab) / dot(ab, ab).max(1e-24)).clamp(0., 1.)),
-            );
-            let mut pair = (dot(d, d).sqrt(), i);
-            for slot in &mut best {
-                if pair.0 < slot.0 {
-                    std::mem::swap(slot, &mut pair);
-                }
-            }
-        }
-        row.fill(0.);
-        let mut total = 0.;
-        for (d, i) in best {
-            let t = (1. - (d - best[0].0) / radius).max(0.);
-            if t <= 0. {
-                break;
-            }
-            let w = t * t * (3. - 2. * t);
-            row[i] = w;
-            total += w;
-        }
-        if total > 0. {
-            for w in row {
-                *w /= total;
-            }
-        }
-    }
+    segment_index::weights(points, bones, out, radius);
 }
 
 #[cfg(test)]
@@ -204,13 +168,15 @@ mod tests {
     }
     #[test]
     fn separate_jaw() {
-        let mut result = [0.; 6];
+        let mut result = [0.; 24];
         weights(
             &[[0., 0., 1.], [0., 0., -1.], [0.; 3]],
             &[[0., 0., 0., 0., 0., 1.], [0., 0., 0., 0., 0., -1.]],
             &mut result,
             0.2,
         );
-        assert_eq!(result, [1., 0., 0., 1., 0.5, 0.5]);
+        assert_eq!(result[..4], [0., 1., 0., 0.]);
+        assert_eq!(result[8..12], [1., 1., 0., 0.]);
+        assert_eq!(result[16..20], [0., 0.5, 1., 0.5]);
     }
 }
