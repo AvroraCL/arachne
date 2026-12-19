@@ -70,6 +70,14 @@ pub(super) struct TileCoordinates {
 }
 
 impl TileCoordinates {
+    // Prepopulate the untransformed layout for a non-contiguous batch.
+    pub(super) fn selected(side: usize, indices: &[usize], allowed: &[u8]) -> Self {
+        let cells = indices.iter().zip(allowed).map(|(&i, &ok)| {
+            if ok == 0 { [u16::MAX; 2] } else { [(i % side) as u16, (i / side) as u16] }
+        }).collect();
+        Self { maps: Vec::new(), cells }
+    }
+
     pub(super) fn coordinates(
         &mut self,
         side: usize,

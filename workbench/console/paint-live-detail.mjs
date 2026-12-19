@@ -85,8 +85,12 @@ function start(task,finish){
       else result=exact?pixels:Buffer.concat(pixels,length);
     }
     pixels=null;
-    if(!error&&gzipRawBytes&&(result.readUInt16LE(0)!==0x8b1f||result.readUInt32LE(length-4)!==gzipRawBytes)){
-      finish(Error(overflow));return;
+    if(!error&&gzipRawBytes){
+      const size=length>=18?result.readUInt32LE(length-4):0;
+      const sparse=task.plan.sparseMaterial&&size>=8&&size<=8+19*1048576&&(size-8)%19===0;
+      if(length<18||result.readUInt16LE(0)!==0x8b1f||size!==gzipRawBytes&&!sparse){
+        finish(Error(overflow));return;
+      }
     }
     finish(error,result);
   });
@@ -107,6 +111,7 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
       selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
     plan=callProjectKernel('preview_detail_call',0,Buffer.from(JSON.stringify(metadata)),bytes=>JSON.parse(bytes));
     if(!plan||gzip&&!plan.gzipRawBytes)throw Error('4K 实时贴图尺寸无效');
+    if(config.liveMaskPatch!==undefined)plan.sparseMaterial=true;
     if(config.livePatch){
       const [,,width,height,stride]=config.livePatch.window;
       plan.gzipRawBytes=width*height*stride;

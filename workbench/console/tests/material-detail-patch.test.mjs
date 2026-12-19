@@ -50,3 +50,15 @@ test('material revisions share untouched pages and preserve old readers across a
     assert.deepEqual(original.subarray(0,bytes.length),bytes);
   }
 });
+
+test('PNG mask edits need negotiated support and unchanged mask identity',()=>{
+  const describe=createPatchHistory(),a=config(),layer=a.paint.layers[0];
+  delete layer.maskStrokes;
+  layer.mask='image';
+  const {token}=describe(a);
+  layer.visible=false;
+  assert.equal(describe(a,token).patch,undefined);
+  assert.deepEqual(describe(a,token,undefined,true).patch,{maskIndex:0});
+  layer.mask='changed';
+  assert.equal(describe(a,token,undefined,true).patch,undefined);
+});

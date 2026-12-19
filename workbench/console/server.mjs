@@ -970,6 +970,7 @@ const server=http.createServer(async(req,res)=>{
           const options={signal:controller.signal,gzip,onCache:value=>{cache=value;}};
           if(gzip&&b.materialDelta===true){
             options.detailBase=b.detailBase;
+            options.sparseMaterial=b.sparseMaterial===true;
             options.onDetail=value=>{detail=value;};
           }
           let pixels=await tryCoveragePreview(scoped,input,options);
@@ -996,7 +997,7 @@ const server=http.createServer(async(req,res)=>{
             'X-Paint-Resolution':String(resolution),'X-Paint-Revision':String(b.revision)};
           if(resolution===4096||thumbnail)headers.Vary='Accept-Encoding';
           if(detail?.token)headers['X-Paint-Detail-Key']=detail.token;
-          if(detail?.patch)headers['X-Paint-Material-Window']=detail.patch.window.join(',');
+          if(detail?.patch)headers['X-Paint-Material-Window']=detail.patch.window?.join(',')??'AP01';
           if(cache){
             headers['X-Paint-Cache']=cache;
             headers['X-Paint-Frame-Bytes']=String(pixels.readUInt32LE(pixels.length-4));

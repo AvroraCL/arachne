@@ -22,7 +22,7 @@ function windowFor(layer){
 export function createPatchHistory(){
   // Store digests only, never another 240 MiB frame or a project object.
   const history=new Map();
-  return (config,base,tool)=>{
+  return (config,base,tool,sparse=false)=>{
     const {revision,paint,...rest}=config;
     if(!paint||config.inspectMask||config.isolatedLayer||config.directCoverage||
        paint.uvTransfers?.length||config.modelFingerprint||config.materialPlan||
@@ -43,6 +43,10 @@ export function createPatchHistory(){
       if(index>=0)return {token};
       index=i;
     }
-    return {token,patch:index<0?undefined:windowFor(paint.layers[index])};
+    if(index<0)return {token};
+    const layer=paint.layers[index];
+    if(sparse&&layer.maskEnabled&&typeof layer.mask==='string'&&!layer.maskStrokes?.length)
+      return {token,patch:{maskIndex:index}};
+    return {token,patch:windowFor(layer)};
   };
 }

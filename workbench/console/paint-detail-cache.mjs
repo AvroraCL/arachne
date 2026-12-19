@@ -61,12 +61,16 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
       options.signal?.throwIfAborted();
       const tool=fileVersion(paintToolsExecutable());
       if(options.onDetail){
-        const detail=describe(config,options.detailBase,tool);
+        const detail=describe(config,options.detailBase,tool,options.sparseMaterial);
         if(detail.patch){
           try{
-            const bytes=await compose({...config,livePatch:detail.patch},options);
-            options.onDetail(detail);
-            options.onCache?.('patch');
+            const {maskIndex}=detail.patch;
+            const job=maskIndex===undefined?{livePatch:detail.patch}:{liveMaskPatch:maskIndex};
+            const bytes=await compose({...config,...job},options);
+            // A dense mask or an older worker may return the ordinary full body.
+            const full=maskIndex!==undefined&&bytes.readUInt32LE(bytes.length-4)===4096*4096*15;
+            options.onDetail(full?{token:detail.token}:detail);
+            options.onCache?.(full?'miss':'patch');
             return bytes;
           }catch(error){
             if(error.name==='AbortError'||error.status===503)throw error;

@@ -6,6 +6,7 @@ mod mask_strokes;
 mod mask_surface;
 mod paint_layers;
 mod preview_patch;
+mod sparse_preview;
 mod uv_transfer;
 
 use self::decal::Decal;
@@ -1976,8 +1977,12 @@ pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()
     if config["directCoverage"] == true {
         return direct_coverage::LiveCoverage::default().render(config, None, output);
     }
+    let mask_edit = config.get("liveMaskPatch").and_then(Value::as_u64);
     let patch = config.get("livePatch").cloned().map(serde_json::from_value).transpose()?;
     let preview: MaterialPreview = serde_json::from_value(config)?;
+    if let Some(index) = mask_edit {
+        return preview.write_mask_edit(index.try_into()?, output);
+    }
     if let Some(patch) = patch {
         return preview.prepare(None)?.write_patch(patch, output);
     }
