@@ -200,7 +200,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     op.clampOverlap=operation.clampOverlap!==false;
     // Preserve the original construction when replaying older projects.
     op.localStrip=index==null||steps[index]?.localStrip===true;
-    if(index==null){op.openStrip=true;op.loopStrip=true;}
+    if(index==null){op.openStrip=true;op.loopStrip=true;op.pathStrip=true;}
   }
   if(type==='solidify'){
     if(!(Number.isFinite(mm)&&mm>0))throw Error('请输入正厚度');

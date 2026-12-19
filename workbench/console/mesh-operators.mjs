@@ -317,7 +317,7 @@ function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot
   function arc(start,end,corner,other){
     const join=joins?.get(corner.id);
     if(join?.arc)return join.arc[0].id===start.id?join.arc:[...join.arc].reverse();
-    const c=trim?lerp(corner,other,trim(corner),-1):corner;
+    const c=trim?lerp(corner,other,trim(corner,other),-1):corner;
     const row=[start];
     for(let j=1;j<segments;j++){
       const t=j/segments,l=(1-t)**2,m=2*t*(1-t)*weight,h=t*t;
@@ -412,7 +412,7 @@ function openStripJoins(mesh,selected,incident){
 
 // Two sector points per selected vertex, one shared arc per fan. Keep every
 // original quad and its own corner attributes, including across UV seams.
-function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins){
+function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,pathStrip){
   const patch=[];
   for(const [id,face] of mesh.faces){
     if(!face.some(c=>incident.has(c.id)))continue;
@@ -423,7 +423,9 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins){
     faces:patch.map(([,f])=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
   if(!plan)return null;
   const {moves,strips,limit}=plan;
-  if(mesh.faces.size+strips.length*segments>capacity.faces)throw Error('倒角结果超过本机面数预算');
+  const ends=new Set(plan.ends);
+  if(!pathStrip&&ends.size)return null;
+  if(mesh.faces.size+strips.length*segments+ends.size*(segments+2)>capacity.faces)throw Error('倒角结果超过本机面数预算');
   if(width>limit&&!clamp)throw Error('倒角宽度超过边环可用空间');
   width=Math.min(width,limit);
   const corners=patch.map(([,face])=>face.slice()),joins=new Map(),walls=[];
@@ -431,7 +433,7 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins){
     const id=mesh.nextVertex++,[r,i]=sector[0],origin=patch[r][1][i];
     const p=origin.p.clone().addScaledVector(new Vector3(...shift),width);
     origins?.set(id,origin.id);
-    joins.set(origin.id,{});
+    if(!ends.has(origin.id))joins.set(origin.id,{});
     for(const [row,k,x,y] of sector){
       const f=patch[row][1],a=f[k],b=f[(k+3)%4],c=f[(k+1)%4];
       const u=x*width,v=y*width,w=1-u-v;
@@ -445,9 +447,24 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins){
     mesh.faces.set(id,next);
   }
   const pair=(r,i)=>[corners[r][i],corners[r][(i+1)%4]];
+  const trim=(c,d)=>ends.has(c.id)?width/c.p.distanceTo(d.p):0;
   for(const [r,i,s,j,cosine] of strips){
     const a=patch[r][1][i],b=patch[s][1][j];
-    bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,joins,
+    for(const [row,k] of [[r,i],[s,j]]){
+      const f=patch[row][1],inner=corners[row];
+      for(const [idx,other,first] of [[k,(k+3)%4,true],[(k+1)%4,(k+2)%4,false]]){
+        if(!ends.has(f[idx].id))continue;
+        const side=[f[idx],inner[idx],inner[other]];
+        // Three selected sides of a quad share a single end skirt.
+        if(ends.has(f[other].id)&&inner[other]!==f[other]){
+          if(!first)continue;
+          side.push(f[other]);
+        }
+        if(mesh.slots)mesh.slots.set(mesh.nextFace,mesh.slots.get(patch[row][0]));
+        addFace(mesh,first?side:side.reverse());
+      }
+    }
+    bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,joins,trim:ends.size?trim:null,
       slot:mesh.slots?.get(patch[r][0])});
   }
   chartFaces(mesh,walls);
@@ -489,8 +506,10 @@ function bevel(mesh,op,origins){
     const rows=[...selected.values()].flat();
     const ids=new Set(rows.map(([id])=>id)),shared=ids.size!==rows.length;
     const independent=op.angleStrip&&!shared&&rows.every(([,f])=>f.length===3);
-    const loop=op.loopStrip&&selected.size===incident.size&&selected.size>=3?
-      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap,origins):null;
+    // Keep the existing plane cut for isolated edges ending at a pole.
+    const path=op.pathStrip&&(selected.size>1||incident.get(a)===4&&incident.get(b)===4);
+    const loop=path||op.loopStrip&&selected.size===incident.size&&selected.size>=3?
+      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap,origins,op.pathStrip):null;
     const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip,loop,origins);
     if(clipped?.width!=null)return clipped.width*1000;
     if(clipped)chartFaces(mesh,clipped);

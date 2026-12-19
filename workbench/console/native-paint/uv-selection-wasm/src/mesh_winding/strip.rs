@@ -1,4 +1,4 @@
-//! A closed edge loop separates each vertex fan into two sectors. Give each
+//! A bevel path separates each interior vertex fan into two sectors. Give each
 //! sector one displaced point, without splitting any of the adjoining quads.
 //! Corner interpolation is local to a face so UV islands stay independent.
 use super::{cross, dot, normal, sub, unit, Edge, Edges, Link, Point, Request, Result};
@@ -21,7 +21,7 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
         }
     }
     if selected.is_empty()
-        || degree.values().any(|&n| n != 2)
+        || degree.values().any(|&n| n > 2)
         || req.faces.iter().any(|f| f.len() != 4)
     {
         return fallback();
@@ -38,7 +38,9 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
             if outgoing.insert((v, u), (r, i)).is_some() {
                 return fallback();
             }
-            remaining.insert((r, i));
+            if degree[&v] == 2 {
+                remaining.insert((r, i));
+            }
             let d = sub(q, p);
             limit = limit.min(dot(d, d).sqrt());
         }
@@ -46,6 +48,8 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     let mut moves = Vec::new();
     let mut strips = Vec::new();
     let mut max_scale = 1f64;
+    let mut ends = BTreeSet::new();
+    let mut links = BTreeMap::<u32, Vec<(usize, bool, u32)>>::new();
     for &edge in &selected {
         let Some(&[(a, i), (b, j)]) = edges.get(&edge).map(Vec::as_slice) else {
             return fallback();
@@ -54,10 +58,44 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
         if cosine < -0.999999 {
             return fallback();
         }
+        let e = strips.len();
+        let u = req.faces[a][i].0;
+        let v = req.faces[b][j].0;
+        if u == v {
+            return fallback();
+        }
+        links.entry(u).or_default().push((e, true, v));
+        links.entry(v).or_default().push((e, false, u));
         strips.push((a, i, b, j, cosine));
         for start in [(a, i), (b, j)] {
             let (r, k) = start;
             let (v, p, _) = req.faces[r][k];
+            // Retreat both rails at an end. The tip remains at the old vertex,
+            // keeping the rest of the fan and any unselected edge intact.
+            if degree[&v] == 1 {
+                ends.insert(v);
+                let (other, idx) = if r == a { (b, j) } else { (a, i) };
+                for (row, col, forward) in [(r, k, true), (other, (idx + 1) % 4, false)] {
+                    let f = &req.faces[row];
+                    let prev = sub(f[(col + 3) % 4].1, p);
+                    let next = sub(f[(col + 1) % 4].1, p);
+                    let area = dot(unit(normal(f)), cross(next, prev));
+                    if area <= 1e-15 {
+                        return fallback();
+                    }
+                    let lp = dot(prev, prev).sqrt();
+                    let ln = dot(next, next).sqrt();
+                    let (x, y) = if forward {
+                        (ln / area, 1. / ln)
+                    } else {
+                        (1. / lp, lp / area)
+                    };
+                    let shift: Point = std::array::from_fn(|k| prev[k] * x + next[k] * y);
+                    max_scale = max_scale.max(dot(shift, shift).sqrt()).max(limit * (x + y));
+                    moves.push((shift, vec![(row, col, x, y)]));
+                }
+                continue;
+            }
             let dir = unit(sub(req.faces[r][(k + 1) % 4].1, p));
             let left = unit(cross(normal(&req.faces[r]), dir));
             let mut sector: Vec<Link> = Vec::new();
@@ -110,5 +148,26 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     if !remaining.is_empty() || limit <= 0. {
         return fallback();
     }
-    Ok(json!({"moves":moves,"strips":strips,"limit":0.49*limit/max_scale}))
+    // One ordered chart per path, opening closed paths at a single vertex.
+    // Strip directions follow face winding, not the order of the selection.
+    let mut seen = vec![false; strips.len()];
+    let mut paths = Vec::new();
+    for &start in ends.iter().chain(links.keys()) {
+        let mut at = start;
+        let mut path = Vec::new();
+        while let Some(&(i, forward, to)) = links[&at].iter().find(|(i, _, _)| !seen[*i]) {
+            seen[i] = true;
+            let (r, k, _, _, _) = strips[i];
+            let f = &req.faces[r];
+            let d = sub(f[k].1, f[(k + 1) % 4].1);
+            path.push((i, forward, dot(d, d).sqrt()));
+            at = to;
+        }
+        if !path.is_empty() {
+            paths.push(path);
+        }
+    }
+    Ok(
+        json!({"moves":moves,"strips":strips,"ends":ends,"paths":paths,"limit":0.49*limit/max_scale}),
+    )
 }

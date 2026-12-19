@@ -232,3 +232,16 @@ test('M-01 顶盖镜像、阵列和实体化的每一层都继承接缝',async()
     assert.deepEqual(marks,params.uniqueMaterial?[1,1,1]:[count]);
   }
 });
+
+test('M-01 顶盖局部边链倒角封闭两端，保留有效选区',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  const ring=await apply(node,'loop',{edge:[0,1],factor:.5},bytes);
+  for(const count of [1,2,3,10,19]){
+    const edge=ring.selection.edges.slice(0,2*count);
+    const result=await apply(node,'bevel',{edge,mm:.1,segments:3},ring.bytes);
+    const info=inspectObject(result.bytes,node),m=loadPart(unpack(result.bytes),node);
+    assert.equal(info.boundary+info.winding+info.degenerate+info.nonManifold+info.duplicate,0);
+    assert.ok(result.selection.edges.length>edge.length);
+    assert.ok(result.selection.edges.every(i=>Number.isInteger(m.renderIds[i])));
+  }
+});
