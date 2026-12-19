@@ -1105,7 +1105,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
       for (const material of list) {
         const original = materialState.get(material);
-        const isTarget = name === doc.source.material;
+        const isTarget = name === doc.source.material&&!doc.pendingTextureSet;
         const dimmed = Boolean(solo && selected && name !== selected);
         material.wireframe = wireframe;
         const sourcePbr=!isTarget&&original.sourcePbr;
@@ -1724,6 +1724,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function showChannelPreview(frame,channel){
     if(!model)return false;
+    if(!frame&&doc.pendingTextureSet&&Object.hasOwn(channelSpecs,channel)){
+      // A source slot has no live paint buffer until its first edit.
+      clearChannelPreview();inspectionChannel=channel;paintMaterials();return true;
+    }
     if(!frame||!Object.hasOwn(channelSpecs,channel)){
       if(inspectionChannel){clearChannelPreview();paintMaterials();}
       return false;

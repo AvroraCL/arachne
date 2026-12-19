@@ -1388,7 +1388,7 @@ export function registerAreaEditors(registry,bridge){
       openRenderSettings:()=>bridge.renderSettings?.openSettings(),renderPlayback:pauseRender,
       onMode:displayModeChanged,
       change:({mode,channel,xray,wireCreases,overlays,faceOrientation,axis:showAxis,transform})=>{
-        const next=frame&&!frame.request.inspectMask?channel:'';
+        const next=(frame&&!frame.request.inspectMask||project.document?.pendingTextureSet)?channel:'';
         if(next!==displayedChannel||next&&channelFrame!==frame){
           displayedChannel=viewport.showChannelPreview(next?frame:null,next)?next:'';
           channelFrame=displayedChannel?frame:null;
