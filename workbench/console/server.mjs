@@ -454,8 +454,12 @@ const server=http.createServer(async(req,res)=>{
         revision:url.searchParams.get('revision')});
       flushProject(materialUpload[1]);
       const params=url.searchParams;
-      const stroke=params.has('udimSlot')||params.has('udimChannel')?
+      const relinks=req.headers['x-material-relinks'];
+      if(relinks!==undefined&&(params.has('udimSlot')||params.has('udimChannel')||req.headers['x-udim-edits']))
+        throw Error('贴图替换与瓦片编辑不能同时提交');
+      const stroke=relinks!==undefined?{relinks:JSON.parse(relinks)}:params.has('udimSlot')||params.has('udimChannel')?
         {slot:params.get('udimSlot'),channel:params.get('udimChannel'),edits:JSON.parse(req.headers['x-udim-edits']||'null')}:null;
+      if(relinks!==undefined&&!Array.isArray(stroke.relinks))throw Error('贴图替换列表无效');
       send(res,201,await receiveMaterialFiles(req,materialUpload[1],options,stroke));return;
     }
     const ddsUpload=req.method==='POST'&&req.headers['content-type']==='application/octet-stream'&&

@@ -912,3 +912,8 @@
 .material-audit{background:#19191a;width:min(100%,36vh);cursor:crosshair}
 .material-recipe .material-review label.audit-rule{display:flex;gap:6px;margin-top:3px}
 .material-review .audit-rule input[type=checkbox]{width:14px;min-height:14px;margin:0}
+.material-reference{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:0 8px;align-items:center;overflow-wrap:anywhere}
+.material-reference img{object-fit:contain;background:#1c1c1c}
+.material-reference summary{cursor:pointer}
+.material-reference small{grid-column:2/-1;white-space:pre-line}
+.material-reference>small{color:#88b9fa}
