@@ -73,6 +73,7 @@ try{
   const snap=async name=>{
     if(process.env.ARACHNE_ADDON_SHOTS)await page.screenshot({path:path.join(process.env.ARACHNE_ADDON_SHOTS,name+'.png')});
   };
+  let seamChecks;
   const before=await read();
   await tool('战雷涂装导出');
   const wt=addon('wt-skin');
@@ -147,11 +148,16 @@ try{
     assert.ok(inspection.fineSampled>700);
     assert.equal(inspection.sparseContrast,7);
     const repairs=inspection.issues.filter(i=>i.repair);
+    seamChecks=repairs;
     // The isolated speck on the right flank must not tint its clean neighbours.
     const speck=repairs.find(i=>i.object==='Flank_R'&&i.faces.join('/')==='12376/12501');
-    assert.equal(speck?.repair.pixels.length,1);
-    assert.equal(speck.repair.side,2048);
+    assert.equal(speck?.repair.previewPixels,1);
+    assert.equal(speck.repair.pixels.length,4);
+    assert.equal(speck.maxDelta4k,77);
+    assert.equal(repairs.length,11);
+    assert.equal(repairs.filter(r=>r.maxDelta4k===0).length,5);
     for(const issue of repairs){
+      assert.equal(issue.repair.side,4096);
       assert.ok(issue.review&&!issue.sparseContrast&&issue.independentPairs>=3);
       assert.equal(issue.triangles.length,2);
       assert.equal(issue.uvFaces.length,2);
@@ -325,6 +331,57 @@ try{
   const stale=await fetch(url+'/paint/photo-poster',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:saved.revision,name:'stale',width:100,height:100,layers:[]})});
   assert.ok(!stale.ok);
+  // Optional longer run. Use fresh scans after each click so stale patches
+  // cannot mask interference between adjacent repairs.
+  if(process.argv.includes('--repair')){
+    assert.ok(seamChecks,'Run --repair separately from --4k');
+    const copy=(await cli('open',path.resolve('../../examples/m01/M-01.arcd'))).project;
+    await page.goto(base+'/paint.html?project='+copy,{waitUntil:'domcontentloaded'});
+    await page.locator('[data-area-mode=material]:enabled').click();
+    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor();
+    const scan=wt.locator('dialog.wt-inspection');
+    async function inspect(){
+      await tool('战雷涂装导出');
+      await wt.getByText('检查全模型',{exact:true}).click();
+      await scan.waitFor({timeout:60000});
+    }
+    for(const issue of seamChecks){
+      await inspect();
+      await scan.getByLabel('材质',{exact:true}).selectOption(issue.slots[0]);
+      const list=scan.locator('.wt-issues select');
+      const labels=await list.locator('option').allTextContents();
+      const index=labels.findIndex(t=>t.includes(issue.faces.join(' / ')));
+      assert.ok(index>=0,issue.object);
+      await list.selectOption(String(index));
+      await scan.getByText('生成修复层',{exact:true}).click();
+      await scan.waitFor({state:'detached'});
+    }
+    await inspect();
+    await scan.getByText(/比色覆盖 100%，0 段待复核.*贴图识别 14 \/ 14/).first().waitFor();
+    await snap('repaired');
+    const {revision}=await read(copy);
+    for(const textureSet of new Set(seamChecks.map(r=>r.slots[0]))){
+      for(const resolution of [2048,4096]){
+        const response=await fetch(base+'/api/projects/'+copy+'/paint/live',{
+          method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+          body:JSON.stringify({revision,textureSet,tileBase:true,resolution,format:'legacy'})
+        });
+        assert.ok(response.ok);
+        const pixels=new Uint8Array(await response.arrayBuffer());
+        assert.equal(pixels.length,6*resolution*resolution);
+        for(const row of seamChecks.filter(r=>r.slots[0]===textureSet)){
+          const count=5*row.samplePairs*resolution/2048;
+          for(let k=0;k<count;k++){
+            const t=(k+.5)/count;
+            const [a,b]=row.samples.map(([x,y,u,v])=>6*(Math.floor((x+(u-x)*t)*resolution)
+              +resolution*Math.floor((y+(v-y)*t)*resolution)));
+            for(let c=0;c<3;c++)assert.equal(pixels[a+c],pixels[b+c],row.object+' '+resolution);
+          }
+        }
+      }
+    }
+    console.log('PASS M-01 repaired seams at 2K and 4K',seamChecks.length);
+  }
   for(const id of ['wt-skin','art-ballot','photo-studio']){
     await extension({action:'disable',id});
     assert.equal((await extension({action:'inspect',id})).enabled,false);
