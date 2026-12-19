@@ -351,3 +351,44 @@ test('M-01 转角倒角的三角封口允许环切在边上终止',async()=>{
     assert.ok(cut.selection.edges.length);
   }
 });
+
+function internalUV(faces){
+  const pairs=new Map();
+  let shared=0,split=0;
+  for(const f of faces)f.forEach((a,i)=>{
+    const b=f[(i+1)%f.length],pair=a.id<b.id?[a,b]:[b,a],key=pair.map(c=>c.id).join(':');
+    if(pairs.has(key)){
+      shared++;
+      if(pair.some((c,j)=>c.uv.distanceTo(pairs.get(key)[j].uv)>1e-6))split++;
+    }
+    pairs.set(key,pair);
+  });
+  return {shared,split};
+}
+
+test('M-01 顶盖弯曲开口可用 F 封口，自动栅格恢复面带并保持连续 UV 和选区',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  for(const n of [1,2,3,4,8,16]){
+    const cut=await apply(node,'deleteElements',{mode:'face',...parts(Array.from({length:n},(_,i)=>2*i))},bytes);
+    const open=loadPart(unpack(cut.bytes),node);
+    const edge=boundary([...open.faces.values()]).flatMap(pair=>pair.map(c=>open.renderIds.indexOf(c.id)));
+    for(const type of ['fillEdges','gridFill']){
+      const result=await apply(node,type,type==='gridFill'?{edge}:parts(edge),cut.bytes);
+      const mesh=loadPart(unpack(result.bytes),node),info=inspectObject(result.bytes,node);
+      assert.equal(info.boundary+info.nonManifold+info.winding+info.degenerate,0);
+      const added=[...mesh.faces.values()].slice(open.faces.size);
+      const selected=new Set(result.selection.triangles.map(i=>mesh.triFaces[i]));
+      assert.deepEqual([...selected].map(i=>mesh.faces.get(i)),added);
+      assert.ok(result.selection.edges.length>=edge.length);
+      if(type==='fillEdges'){assert.equal(added.length,1);continue;}
+      assert.equal(internalUV(added).split,0);
+      if(n<=4){
+        assert.equal(added.length,n);
+        for(const f of added)for(const [i,c] of f.entries()){
+          const angle=f[(i+1)%4].p.clone().sub(c.p).angleTo(f[(i+3)%4].p.clone().sub(c.p));
+          assert.ok(angle>Math.PI/3&&angle<2*Math.PI/3);
+        }
+      }
+    }
+  }
+});

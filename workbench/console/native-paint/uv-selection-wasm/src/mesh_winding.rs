@@ -2,6 +2,7 @@
 //! explicit seams and authored hard edges are never joined into a new quad.
 mod bevel;
 mod dissolve;
+mod grid;
 mod inset;
 mod knife;
 mod patch;
@@ -258,6 +259,7 @@ fn pair(req: &Request, edges: &Edges) -> Value {
 fn solve(req: Request) -> Result<Value> {
     let edges = edges(&req)?;
     match req.mode.as_str() {
+        "gridLayout" => grid::layout(&req),
         "quadPatch" => patch::quads(&req, &edges),
         "repairSolid" => patch::repair(req, edges),
         "outside" | "inside" => Ok(json!({"reverse":winding(&req,&edges)?.reverse})),

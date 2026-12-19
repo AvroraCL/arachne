@@ -1,4 +1,4 @@
-import {Vector3} from 'three';
+import {Vector2,Vector3} from 'three';
 import {blendData} from './mesh-corner-data.mjs';
 import {boundary,edgeKey,triangles,polygonNormal} from './mesh-glb.mjs';
 import {modelTools,capacity,planMeshFaces} from './public/uv-selection-geometry.mjs';
@@ -196,7 +196,10 @@ export function gridFill(mesh,op,chart){
     }
     for(const key of ['seams','sharpEdges'])if(mesh[key])mesh[key]=mesh[key].map(pair=>pair.map(i=>aliases.get(i)??i));
   }
-  const w=op.count||Math.floor(n/4),h=n/2-w,shift=op.shift??0;
+  // Stored recipes retain their original indexing and atlas placement.
+  const layout=op.fitGrid&&!op.count?planMeshFaces({mode:'gridLayout',selected:[],
+    faces:[loop.map(c=>[c.id,c.p.toArray(),c.uv.toArray()])]}):null;
+  const w=op.count||layout?.width||Math.floor(n/4),h=n/2-w,shift=(op.shift??0)+(layout?.shift??0);
   if(n%2||!Number.isInteger(w)||w<1||h<1||!Number.isSafeInteger(shift))throw Error('需要偶数条边，跨度小于边数的一半');
   if(w*h+mesh.faces.size>capacity.faces)throw Error('填充超过当前面数预算');
   const at=i=>loop[((i+shift)%n+n)%n],grid=[],created=[];
@@ -220,5 +223,13 @@ export function gridFill(mesh,op,chart){
     polygonNormal(f);triangles(f);mesh.faces.set(mesh.nextFace++,f);created.push(f);
   }
   boundary([...mesh.faces.values()]);
-  chart(mesh,created);
+  if(!op.fitGrid)return chart(mesh,created);
+  // Give the whole patch one atlas slot, shared across UV channels.
+  const faces=new Map(),size=Math.max(w,h);
+  const uv=(x,y)=>new Vector2(x/size,y/size);
+  for(const [i,f] of created.entries()){
+    const x=i%w,y=Math.floor(i/w);
+    faces.set(f,{slot:0,coords:[uv(x,y),uv(x+1,y),uv(x+1,y+1),uv(x,y+1)]});
+  }
+  chart(mesh,created,{layout:{faces,count:1}});
 }

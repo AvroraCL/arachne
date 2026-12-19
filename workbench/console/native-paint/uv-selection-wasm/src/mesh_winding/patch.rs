@@ -91,7 +91,13 @@ fn rings(req: &Request, edges: &Edges) -> Result<(Vec<Vec<u32>>, bool)> {
     Ok((loops, false))
 }
 
-fn cap(req: &Request, ring: &[u32], positions: &HashMap<u32, Point>) -> Result<Vec<Vec<u32>>> {
+fn cap(
+    req: &Request,
+    ring: &[u32],
+    positions: &HashMap<u32, Point>,
+    edges: Option<&Edges>,
+    tessellation: &mut Vec<[usize; 3]>,
+) -> Result<Vec<Vec<u32>>> {
     let ids: HashSet<_> = ring.iter().copied().collect();
     if req
         .faces
@@ -120,7 +126,50 @@ fn cap(req: &Request, ring: &[u32], positions: &HashMap<u32, Point>) -> Result<V
         .iter()
         .any(|id| dot(sub(positions[id], start), normal).abs() > length * extent.sqrt() * 1e-4)
     {
-        return Err("请先将开口边界调整到同一平面，或分段补面");
+        let edges = edges.ok_or("请先将开口边界调整到同一平面，或分段补面")?;
+        // Keep the polygon editable. Only its render triangles are projected.
+        // Reject crossed contours and existing interior diagonals instead of
+        // creating hidden non-manifold edges.
+        let invalid = "开口折叠或边界交叉，请分段补面";
+        let axis = (0..3)
+            .max_by(|&i, &j| normal[i].abs().total_cmp(&normal[j].abs()))
+            .unwrap();
+        let mut indices = Vec::<u32>::new();
+        earcut::Earcut::<f64>::new().earcut(
+            ring.iter().map(|id| {
+                let p = sub(positions[id], start);
+                [p[(axis + 1) % 3], p[(axis + 2) % 3]]
+            }),
+            &[],
+            &mut indices,
+        );
+        let n = ring.len();
+        if indices.len() != 3 * (n - 2) {
+            return Err(invalid);
+        }
+        let mut area = 0.;
+        for tri in indices.as_chunks::<3>().0 {
+            let mut t = tri.map(|i| i as usize);
+            if normal[axis] < 0. {
+                t.swap(1, 2);
+            }
+            let [a, b, c] = t.map(|i| positions[&ring[i]]);
+            let face = cross(sub(b, a), sub(c, a));
+            let signed = dot(normal, face);
+            if signed <= length * dot(face, face).sqrt() * 1e-6 {
+                return Err(invalid);
+            }
+            area += signed;
+            for (x, y) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if (x + 1) % n != y && edges.contains_key(&key(ring[x], ring[y])) {
+                    return Err(invalid);
+                }
+            }
+            tessellation.push(t);
+        }
+        if (area - length * length).abs() > length * length * 1e-7 {
+            return Err(invalid);
+        }
     }
     Ok(vec![ring.to_vec()])
 }
@@ -217,16 +266,19 @@ pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
     let (loops, open) = rings(req, edges)?;
     let mut inserted = vec![];
     let mut points = req.faces.iter().flatten().map(|c| (c.0, c.1)).collect();
+    let mut tessellation = Vec::new();
     let faces = match (req.mode.as_str(), loops.as_slice()) {
         ("bridgeEdges", [a, b]) => bridge(req, a, b, open, &mut points, edges, &mut inserted)?,
         ("bridgeEdges", _) => return Err("桥接需要两圈独立的开口边界"),
-        (_, [ring]) => cap(req, ring, &points)?,
+        (_, [ring]) => cap(req, ring, &points, Some(edges), &mut tessellation)?,
         _ => return Err("请选择一个开口，多个开口可分别封面"),
     };
     if req.faces.len() + faces.len() > crate::capacity::FACES {
         return Err("补面结果超过面数预算");
     }
-    Ok(json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted}))
+    Ok(
+        json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted,"tessellation":tessellation}),
+    )
 }
 
 // Return the source corners for each wall so the host can carry custom
@@ -311,7 +363,7 @@ pub(super) fn repair(mut req: Request, edges: Edges) -> Result<Value> {
         .map(|c| (c.0, c.1))
         .collect::<HashMap<_, _>>();
     for ring in &loops {
-        cap(&req, ring, &points)?;
+        cap(&req, ring, &points, None, &mut Vec::new())?;
         req.faces
             .push(ring.iter().map(|id| (*id, points[id], [0., 0.])).collect());
         req.selected.insert(req.faces.len() - 1);

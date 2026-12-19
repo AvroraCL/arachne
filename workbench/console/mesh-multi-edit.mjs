@@ -64,12 +64,11 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
       const input=inputs[mesh.slots.get(id)??slot];
       input.faces.set(id,face);
       if(!before.has(face))input.affected.add(face);
-      if(op.type==='gridFill'&&!mesh.slots.has(id))selected.add(id);
     }
     for(const [primitive,input] of inputs.entries()){
       if(!input.faces.size)throw Error('此操作将移除整个材质槽');
       indexSelection(input);
-      if(op.type==='bevel'){
+      if(op.type==='bevel'||op.type==='gridFill'){
         const pick=bevelSelection(input,first);
         if(pick.edges.length)output.push({node,primitive,...pick});
         continue;

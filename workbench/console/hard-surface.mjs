@@ -195,7 +195,10 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(!Number.isInteger(segments??1)||(segments??1)<1||segments>32)throw Error('顶点倒角段数须在 1 至 32 之间');
     op.roundCorners=true;
   }
-  if(type==='gridFill')op.shift=operation.shift??0;
+  if(type==='gridFill'){
+    op.shift=operation.shift??0;
+    if(index==null)op.fitGrid=true;
+  }
   if(type==='extrude'){
     op.method=operation.method??'region';
     if(!['region','normals','individual'].includes(op.method))throw Error('挤出方式无效');
@@ -890,7 +893,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const selected=[];
       if(selectedFaces)target.triFaces.forEach((id,i)=>{if(selectedFaces.delete(id))selected.push(i);});
       selection={node:op.node,primitive:op.primitive,triangles:selected};
-      if(op.type==='bevel')Object.assign(selection,bevelSelection(target,firstFace));
+      if(op.type==='bevel'||op.type==='gridFill')Object.assign(selection,bevelSelection(target,firstFace));
       if(loopEdges)selection.edges=edgeRows(target,loopEdges);
       if(op.type==='dynamic'||op.type==='multires'||modifiers.includes(op.type)&&!op.edge)
         selection.object=true;
