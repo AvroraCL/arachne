@@ -108,7 +108,24 @@ pub fn edit_archive(input: &Path, output: &Path, request: Value) -> Result<Value
         if original["paint"] != reopened["paint"] {
             return Err("另存的工程涂装回读不一致".into());
         }
-        if request["action"] == "rotate" {
+        if request["action"] == "resize" {
+            let mut bytes = Vec::new();
+            arachne_paint::part_edit::run(
+                model(&reopened)?,
+                Path::new(""),
+                br#"{"action":"design"}"#.as_slice(),
+                &mut bytes,
+            )?;
+            let design: Value = serde_json::from_slice(&bytes)?;
+            let part = design["parts"]
+                .as_array()
+                .and_then(|parts| parts.iter().find(|p| p["id"] == changed["after"]["id"]))
+                .ok_or("回读缺少参数部件")?;
+            if !arachne_paint::equal_json_values(part, &changed["after"]) {
+                return Err("尺寸或变换回读不一致".into());
+            }
+            json!({"geometry":true,"paint":true})
+        } else if request["action"] == "rotate" {
             arachne_paint::part_edit::verify_rotation(
                 model(&original)?,
                 model(&reopened)?,

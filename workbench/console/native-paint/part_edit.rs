@@ -1,5 +1,7 @@
 //! Edit the registered GLB in place at the JSON-chunk level. Mesh buffers,
 //! cameras, lights, animations and other unedited properties remain intact.
+#[path = "part_design.rs"]
+mod design;
 use crate::{
     glb_scene::ScenePlan,
     model_matrix::{multiply, solve, Matrix, IDENTITY},
@@ -18,6 +20,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Edit {
     List,
+    Design,
+    Resize {
+        names: Vec<String>,
+        size: Option<[f64; 3]>,
+        radius: Option<f64>,
+        bevel: Option<f64>,
+    },
     Translate {
         names: Vec<String>,
         delta: [f64; 3],
@@ -617,6 +626,11 @@ fn part_list(doc: &Value, plan: &ScenePlan) -> Result<Value> {
             "light":node.pointer("/extensions/KHR_lights_punctual/light")
         }));
     }
+    for (row, node) in parts.iter_mut().zip(&plan.nodes) {
+        if let Some(spec) = doc["nodes"][node.id].pointer("/extras/arachnePart") {
+            row["sourcePart"] = spec.clone();
+        }
+    }
     let mut result = json!({"partCount":parts.len(),"units":"m"});
     result["parts"] = Value::Array(parts);
     Ok(result)
@@ -638,6 +652,18 @@ pub fn run(input: &Path, output: &Path, request: impl Read, reply: impl Write) -
     let op: Edit = serde_json::from_reader(request)?;
     let (source, plan, mut doc) = read_scene(input)?;
     let result = match op {
+        Edit::Design => {
+            let inventory = design::inspect(input, &doc, &plan)?;
+            serde_json::to_writer(reply, &inventory)?;
+            return Ok(());
+        }
+        Edit::Resize { names, size, radius, bevel } => {
+            if names.len() != 1 { return Err("请指定一个部件".into()); }
+            let id = find(&doc, &plan, &names[0])?;
+            let result = design::resize(input, output, doc, &plan, id, size, radius, bevel)?;
+            serde_json::to_writer(reply, &result)?;
+            return Ok(());
+        }
         Edit::List => {
             serde_json::to_writer(reply, &part_list(&doc, &plan)?)?;
             return Ok(());

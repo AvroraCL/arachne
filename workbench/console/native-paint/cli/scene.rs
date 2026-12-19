@@ -101,6 +101,21 @@ pub enum Edit {
         #[arg(long, requires = "translate")]
         relative_to: Option<String>,
     },
+    /// 修改已登记参数部件的尺寸、内孔半径或圆角（米）。工程包始终另存副本。
+    Resize {
+        #[arg(long, requires="output", conflicts_with="project")]
+        archive: Option<PathBuf>,
+        #[arg(long, requires="archive")]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        name: String,
+        #[arg(long,value_parser=vector)]
+        size: Option<[f64;3]>,
+        #[arg(long)]
+        radius: Option<f64>,
+        #[arg(long)]
+        bevel: Option<f64>,
+    },
     /// 为选中的部件派生材质，只覆盖指定的 PBR 参数
     Material {
         /// 从工程 ZIP 派生材质并另存，核对其他使用者
@@ -184,6 +199,14 @@ fn target<'a>(s: &'a mut Scene, name: &str) -> Result<&'a mut Part> {
 }
 pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<Value> {
     match &cmd {
+        Edit::Resize { archive, output, name, size, radius, bevel } => {
+            let request = json!({"action":"resize","names":[name],"size":size,"radius":radius,"bevel":bevel});
+            return match (archive, output) {
+                (Some(input), Some(out)) => super::archive_parts::edit_archive(input, out, request),
+                (None, None) => super::registered_scene::edit(project, data, request),
+                _ => Err("请同时指定 --archive 和 --output".into()),
+            };
+        }
         Edit::List {
             archive: Some(input),
             ..
@@ -244,6 +267,7 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
         _ => {}
     }
     let file = match &cmd {
+        Edit::Resize { .. } => unreachable!(),
         Edit::CheckMaterials { glb } => {
             let report = part_scene::check_materials(glb)?;
             if report["valid"] == false {
@@ -300,7 +324,7 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
     let _lock = lock(&file)?;
     let mut s = read(&file)?;
     match cmd {
-        Edit::CheckMaterials { .. } => unreachable!("read-only GLB checks return before locking"),
+        Edit::Resize { .. } | Edit::CheckMaterials { .. } => unreachable!("read-only GLB checks return before locking"),
         Edit::Add {
             from: Some(batch), ..
         } => {

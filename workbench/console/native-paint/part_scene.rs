@@ -309,6 +309,17 @@ pub fn write_sized(
             }
         }
         nodes.push(json!({"name":p.name,"mesh":meshes.len(),"translation":p.position,"rotation":rotation(p.rotation),"scale":scale}));
+        if measured {
+            // Project-scoped identity survives node renames and changes of dimensions.
+            // Draft names are unique and are the stable keys in the v2 source format.
+            use sha2::{Digest, Sha256};
+            let id = crate::file_hash::digest_hex(Sha256::digest(p.name.as_bytes()));
+            let radius = if p.shape == Shape::Ring { p.profile_radius() } else { p.radius };
+            nodes.last_mut().unwrap()["extras"] = json!({"arachnePart":{
+                "version":1,"id":id,"units":"m","shape":p.shape,"size":p.size,
+                "radius":radius,"bevel":p.bevel
+            }});
+        }
         meshes.push(json!({"name":p.name,"primitives":[prim]}));
     }
     let doc = json!({"asset":{"version":"2.0","generator":"Arachne CLI"},"scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,"materials":mats,"meshes":meshes,"accessors":acc,"bufferViews":views,"buffers":[{"byteLength":bin.len()}]});
