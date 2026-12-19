@@ -51,15 +51,26 @@ pub(super) fn plane(values: &mut [f32], width: usize, r: usize) {
 
 fn blur_grid<const N: usize>(values: &mut [[f32; N]], width: usize, r: usize) {
     let height = values.len() / width;
+    const BLOCK: usize = 16;
+    let mut active = vec![false; width.div_ceil(BLOCK)];
     let mut scratch = vec![[0.; N]; height.max(width)];
     for row in values.chunks_exact_mut(width) {
         line(row, &mut scratch[..width], r);
         row.copy_from_slice(&scratch[..width]);
+        // Inspect the actual horizontal result, including floating-point
+        // residuals. A vertical pass cannot spread data between columns.
+        for (flag, cells) in active.iter_mut().zip(row.chunks(BLOCK)) {
+            if !*flag {
+                *flag = cells.iter().any(|v| !v[0].is_nan() && *v != [0.; N]);
+            }
+        }
     }
     // Gather adjacent columns together to avoid a page-stride scan per column.
-    const BLOCK: usize = 16;
     let mut strip = vec![[0.; N]; height * BLOCK];
     for x in (0..width).step_by(BLOCK) {
+        if !active[x / BLOCK] {
+            continue;
+        }
         let n = BLOCK.min(width - x);
         for (y, row) in values.chunks_exact(width).enumerate() {
             for (j, &v) in row[x..x + n].iter().enumerate() {
@@ -166,6 +177,33 @@ mod tests {
     use super::*;
     use crate::material_mask_stack::{evaluate_stack, Field};
     use serde_json::json;
+
+    #[test]
+    fn sparse_columns_match_two_unpruned_passes_with_gaps() {
+        let (w, h) = (79, 53);
+        let mut input = vec![[0.; 4]; w * h];
+        for i in (0..input.len()).step_by(31) {
+            input[i] = [f32::NAN; 4];
+        }
+        input[10 * w + 17] = [0.9, 0.1, 0.6, 1.];
+        input[22 * w + 76] = [0.01; 4];
+        let mut reference = input.clone();
+        for (src, dst) in input.chunks(w).zip(reference.chunks_mut(w)) {
+            line(src, dst, 6);
+        }
+        for x in 0..w {
+            let column: Vec<_> = (0..h).map(|y| reference[y * w + x]).collect();
+            let mut result = column.clone();
+            line(&column, &mut result, 6);
+            for (y, p) in result.into_iter().enumerate() {
+                reference[y * w + x] = p;
+            }
+        }
+        blur_grid(&mut input, w, 6);
+        for (a, b) in input.iter().zip(reference) {
+            assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+        }
+    }
 
     #[test]
     fn dense_mask_matches_selected_rows_with_uv_gaps_and_mixed_precision() {

@@ -97,6 +97,10 @@ impl Layer {
             }
             let mut scratch = vec![[0.; 14]; weights.len().min(8192)];
             for chunk in weights.chunks(scratch.len()) {
+                if chunk.iter().all(|&v| v == 0.) {
+                    rgba.resize(rgba.len()+chunk.len(), [0.; 4]);
+                    continue;
+                }
                 let pixels = &mut scratch[..chunk.len()];
                 pixels.fill([0.; 14]);
                 fill.apply_constant(pixels, &band.ids[..chunk.len()], chunk);
@@ -113,9 +117,9 @@ impl Layer {
         drop(weights);
         let region = &allowed[band.start..band.start + rgba.len()];
         filters.plan.blur_rgba_rows(&mut rgba, region, tile.side);
-        let mut ids = Vec::with_capacity(result.len());
-        let mut colors = Vec::with_capacity(result.len());
-        let mut amounts = Vec::with_capacity(result.len());
+        let mut ids = Vec::new();
+        let mut colors = Vec::new();
+        let mut amounts = Vec::new();
         for (i, &[r, g, b, a]) in rgba[core].iter().enumerate() {
             if region[first + i] == 0 || a == 0. { continue; }
             written[i] |= u8::from(a > 0.);
