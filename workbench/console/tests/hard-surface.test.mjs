@@ -528,3 +528,25 @@ test('loop cut tolerates unrelated defects but refuses an ambiguous crossing',as
   assert.equal(part((await edit(input,cut)).bytes).faces.size,12);
   await assert.rejects(edit(input,{...cut,edge:edge(rows.at(-1))}),/非流形/);
 });
+
+test('open bent sheet bevel shares arc vertices across a two-edge strip and replays',async()=>{
+  const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin),m=part(bytes);
+  const corner=(i,j)=>({id:i*3+j,p:new Vector3(i,j===0?1:0,j===2?1:0),uv:new Vector2(.2*i,.2*j)});
+  m.faces=new Map();
+  for(let i=0;i<2;i++)for(let j=0;j<2;j++)
+    m.faces.set(m.faces.size,[corner(i,j),corner(i+1,j),corner(i+1,j+1),corner(i,j+1)]);
+  file.doc.meshes[0].primitives=[encodeMesh(m,out)];
+  const input=out.finish(),source=part(input);
+  const ids=[0,1,2].map(x=>[...source.faces.values()].flat().find(c=>c.p.equals(new Vector3(x,0,0))).id);
+  const op={type:'bevel',edge:[ids[0],ids[1],ids[1],ids[2]],mm:50,segments:3};
+  const result=await edit(input,op);
+  for(const [r,n] of [[result,3],[await edit(result.bytes,{...op,segments:5},0),5]]){
+    const faces=[...part(r.bytes).faces.values()];
+    assert.equal(faces.length,4+2*n);
+    assert.equal(boundary(faces).length,8+2*n);
+    const mid=faces.flat().filter(c=>c.p.x===1);
+    assert.equal(new Set(mid.map(c=>c.id)).size,n+3);
+    assert.ok(mid.every(c=>c.p.y+c.p.z>0));
+  }
+  await assert.rejects(edit(input,{...op,edge:[0,1]}),/两个面共享/);
+});

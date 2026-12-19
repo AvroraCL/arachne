@@ -223,44 +223,87 @@ function ring(mesh,op){
 // A high-valence triangle fan can meet the clipping plane again far from
 // the selection. End the strip inside its two faces, keeping their outside
 // edges (and all neighbouring vertex IDs and UV seams) intact.
-function triangleBevel(mesh,rows,width,segments,profile){
+function localBevel(mesh,rows,width,segments,profile,walls,joins){
   const [[,[a,b]],[,[v,u]]]=rows;
-  if(v.id!==b.id||u.id!==a.id)throw Error('相邻三角面绕序不一致');
+  if(v.id!==b.id||u.id!==a.id)throw Error('相邻面绕序不一致');
   const cosine=polygonNormal(rows[0][1]).dot(polygonNormal(rows[1][1]));
   if(Math.abs(cosine)>1-1e-10)throw Error('所选边两侧没有有效的夹角');
   const inset=Math.min(.12,width/a.p.distanceTo(b.p));
-  const cuts=rows.map(([id,[x,y,z],room])=>{
+  const trim=c=>joins?.has(c.id)?0:inset;
+  const cuts=rows.map(([id,f,room])=>{
+    const [x,y,z]=f,prev=f.at(-1);
     const r=width/room;
-    if(r+2*inset>=1)throw Error('倒角宽度超过相邻面尺寸');
-    const cut=(l,h)=>lerp(lerp(l,h,inset/(1-r),-1),z,r,mesh.nextVertex++);
-    const p=cut(x,y),q=cut(y,x);
-    mesh.faces.set(id,[p,q,z]);
-    for(const face of [[x,p,z],[q,y,z]]){
+    if(!(r>0&&r+trim(x)+trim(y)<1))throw Error('倒角宽度超过相邻面尺寸');
+    const inward=polygonNormal(f).cross(y.p.clone().sub(x.p)).normalize();
+    const cut=(l,h,toward)=>{
+      const end=joins?.get(l.id),existing=end?.cuts.get(toward.id);
+      // Reuse the geometric cut across adjacent quads, interpolating the
+      // current side's own UVs and skin data even when it is a seam.
+      const ratio=existing?.ratio??width/inward.dot(toward.p.clone().sub(l.p));
+      const point=lerp(lerp(l,h,trim(l)/(1-ratio),-1),toward,ratio,existing?.id??mesh.nextVertex++);
+      if(end&&!existing)end.cuts.set(toward.id,{id:point.id,ratio});
+      return point;
+    };
+    const p=cut(x,y,prev),q=cut(y,x,z),remainder=[p,q,...f.slice(2)];
+    if(polygonNormal(remainder).dot(polygonNormal(f))<=0)throw Error('倒角宽度超过相邻面尺寸');
+    mesh.faces.set(id,remainder);
+    for(const [corner,face] of [[x,[x,p,prev]],[y,[q,y,z]]]){
+      if(!trim(corner))continue;
       if(mesh.slots)mesh.slots.set(mesh.nextFace,mesh.slots.get(id));
       addFace(mesh,face);
     }
     return [p,q];
   });
   const weight=Math.sqrt((1+cosine)/2)*(profile/(1-profile));
-  function arc(start,end,c){
+  function arc(start,end,corner,other){
+    const join=joins?.get(corner.id);
+    if(join?.arc)return join.arc[0].id===start.id?join.arc:[...join.arc].reverse();
+    const c=lerp(corner,other,trim(corner),-1);
     const row=[start];
     for(let j=1;j<segments;j++){
       const t=j/segments,l=(1-t)**2,m=2*t*(1-t)*weight,h=t*t;
       row.push(lerp(lerp(start,end,h/(l+h),-1),c,m/(l+m+h),mesh.nextVertex++));
     }
-    return [...row,end];
+    row.push(end);
+    if(join)join.arc=row;
+    return row;
   }
-  const left=arc(cuts[0][0],cuts[1][1],lerp(a,b,inset,-1));
-  const right=arc(cuts[0][1],cuts[1][0],lerp(b,a,inset,-1));
-  const walls=[];
+  const left=arc(cuts[0][0],cuts[1][1],a,b);
+  const right=arc(cuts[0][1],cuts[1][0],b,a);
+  const wall=face=>{
+    const flatFace=face.map(flat);
+    mesh.faces.set(mesh.nextFace++,flatFace);walls.push(flatFace);
+  };
   for(let j=0;j<segments;j++){
-    for(const face of [[right[j],left[j],left[j+1],right[j+1]],
-      [left[j],a,left[j+1]],[b,right[j],right[j+1]]]){
-      const wall=face.map(flat);
-      mesh.faces.set(mesh.nextFace++,wall);walls.push(wall);
+    wall([right[j],left[j],left[j+1],right[j+1]]);
+    if(trim(a))wall([left[j],a,left[j+1]]);
+    if(trim(b))wall([b,right[j],right[j+1]]);
+  }
+}
+
+// Open sheets have no closed volume to clip. At a free end let the arc
+// reach the boundary. Consecutive strips share the same cross section.
+// At irregular fans taper the strip locally without altering other faces.
+function openStripJoins(mesh,selected,incident){
+  const ends=new Map(),used=new Set();
+  for(const rows of selected.values()){
+    for(const [id] of rows){
+      if(used.has(id))throw Error('开放网格的倒角边共享同一面，请分次倒角');
+      used.add(id);
+    }
+    const [[,f],[,g]]=rows;
+    for(const [c,p,q] of [[f[0],f.at(-1),g[2]],[f[1],f[2],g.at(-1)]]){
+      if(!ends.has(c.id))ends.set(c.id,[]);
+      ends.get(c.id).push(edgeKey(p.id,q.id));
     }
   }
-  chartFaces(mesh,walls);
+  const joins=new Map();
+  for(const [id,neighbors] of ends){
+    if(incident.get(id)!==neighbors.length*2)continue;
+    if(neighbors.length===1||neighbors.length===2&&neighbors[0]===neighbors[1])
+      joins.set(id,{cuts:new Map()});
+  }
+  return joins;
 }
 
 function bevel(mesh,op){
@@ -271,11 +314,11 @@ function bevel(mesh,op){
   const segments=op.segments??1,profile=op.profile??.5;
   if(!Number.isInteger(segments)||segments<1||segments>32)throw Error('倒角段数须在 1 至 32 之间');
   if(!Number.isFinite(profile)||profile<.01||profile>.99)throw Error('倒角轮廓须在 0.01 至 0.99 之间');
-  const [a,b]=edges,selected=new Map(),incident=new Map();
+  const [a,b]=edges,selected=new Map(),incident=new Map(edges.map(id=>[id,0]));
   let clearance=Infinity;
   for(let i=0;i<edges.length;i+=2)selected.set(edgeKey(edges[i],edges[i+1]),[]);
   for(const [id,face] of mesh.faces)for(const [i,c] of face.entries()){
-    if(c.id===a||c.id===b)incident.set(c.id,(incident.get(c.id)??0)+1);
+    if(incident.has(c.id))incident.set(c.id,incident.get(c.id)+1);
     const next=face[(i+1)%face.length],rows=selected.get(edgeKey(c.id,next.id));
     if(!rows)continue;
     const f=[...face.slice(i),...face.slice(0,i)];
@@ -295,9 +338,14 @@ function bevel(mesh,op){
     width=Math.min(width,clearance*fraction);
   }
   if(complex){
-    if(local){
-      triangleBevel(mesh,pair,width,segments,profile);
-    }else chartFaces(mesh,bevelEdges(mesh,edges,width,segments,profile));
+    const clipped=local?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip);
+    if(clipped)chartFaces(mesh,clipped);
+    else{
+      const joins=local?null:openStripJoins(mesh,selected,incident),walls=[];
+      if(op.clampOverlap)width=Math.min(width,clearance*.75);
+      for(const rows of selected.values())localBevel(mesh,rows,width,segments,profile,walls,joins);
+      chartFaces(mesh,walls);
+    }
     return width*1000;
   }
   selectedEdge(mesh,op);

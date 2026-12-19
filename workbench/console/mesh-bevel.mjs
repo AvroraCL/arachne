@@ -4,7 +4,7 @@ import {edgeKey,polygonNormal,boundary} from './mesh-glb.mjs';
 
 // Clip a connected shell against a segmented bevel profile. Every face sharing a cut
 // edge gets the same vertex ID, but interpolates its own UV at material/UV seams.
-export function bevelEdges(mesh,edges,width,segments,profile=.5){
+export function bevelEdges(mesh,edges,width,segments,profile=.5,allowOpen=false){
   if(!(width>0)||!Number.isInteger(segments)||segments<1||segments>32)throw Error('倒角宽度或段数无效');
   const sides=new Map(),incident=new Map();
   for(const [id,face] of mesh.faces)face.forEach((c,i)=>{
@@ -19,6 +19,12 @@ export function bevelEdges(mesh,edges,width,segments,profile=.5){
     if(shellByFace.has(id))return shellByFace.get(id);
     const shell=new Set([id]);
     for(const j of shell)for(const c of mesh.faces.get(j))for(const k of incident.get(c.id))shell.add(k);
+    if(allowOpen){
+      for(const j of shell){
+        const f=mesh.faces.get(j);
+        if(f.some((c,i)=>sides.get(edgeKey(c.id,f[(i+1)%f.length].id)).length!==2))return null;
+      }
+    }
     if(boundary([...shell].map(j=>mesh.faces.get(j))).length)throw Error('多边倒角需要封闭的壳体');
     for(const j of shell)shellByFace.set(j,shell);
     return shell;
@@ -29,6 +35,7 @@ export function bevelEdges(mesh,edges,width,segments,profile=.5){
     const pair=sides.get(key);
     if(pair?.length!==2)throw Error('请选择由两个面共享的边');
     const shell=shellFor(pair[0].id);
+    if(!shell)return null;
     const directions=pair.map(({face,i})=>{
       const start=face[i].p,end=face[(i+1)%face.length].p;
       const direction=polygonNormal(face).cross(end.clone().sub(start)).normalize();
