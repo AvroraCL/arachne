@@ -1,6 +1,7 @@
 process.env.ARACHNE_CAPACITY=JSON.stringify({limitFaces:2100000});
 import fs from 'node:fs';
 import http from 'node:http';
+import {sendWorkerBVH} from '../vendor-bvh.mjs';
 import {execFileSync} from 'node:child_process';
 import {chromium} from 'playwright-core';
 const {D,ARACHNE_BROWSER}=process.env,ver=process.argv[2],count=Number(process.argv[3]),base=D+'/'+ver;
@@ -45,9 +46,12 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Content-Type','application/javascript');
  if(req.url==='/uv-selection-kernel.wasm')res.setHeader('Content-Type','application/wasm');
  if(/^\/[a-z0-9-]+\.(mjs|wasm)$/.test(req.url)){res.end(fs.readFileSync(base+'/public'+req.url));return}
+ if(req.url==='/vendor/three-mesh-bvh/build/index.module.js?worker'){
+   sendWorkerBVH(res,D+'/node_modules/three-mesh-bvh/build/index.module.js');return;
+ }
  if(req.url==='/bvh.js'){res.end(fs.readFileSync(D+'/node_modules/three-mesh-bvh/build/index.module.js'));return}
  if(req.url==='/preview'){res.end(imports+'export function mount(THREE,meshes){let previewSources;const ownerOf=m=>m,context={request(){}};return {'+preview+'\n}}}');return}
- res.end(fs.readFileSync(D+'/node_modules/three/build/'+(req.url==='/three.core.js'?'three.core.js':'three.module.js')));
+ res.end(fs.readFileSync(D+'/node_modules/three/build/'+(req.url.endsWith('/three.core.js')?'three.core.js':'three.module.js')));
  }catch(e){console.error(e);res.writeHead(500);res.end(String(e))}
 });
 const sendMeshPreview=(await import(base+'/mesh-wire.mjs')).sendMeshPreview;
@@ -85,7 +89,7 @@ const result=await page.evaluate(async({count,modern})=>{
  }
  }
  const nav=modern?(await import('/model-navigation.mjs')).createNavigation(()=>{}):null;
- const pick=modern?(await import('/model-picking.mjs')).modelRaycast:null;
+ const picking=modern?await import('/model-picking.mjs'):null,pick=picking?.modelRaycast;
  const view=mount(T,[src]),latency=[],px=new Uint8Array(4);let release,focus,dist;
  const draw=a=>{camera.position.copy(focus).add(new T.Vector3(Math.sin(a)*dist,.16*dist,Math.cos(a)*dist));camera.lookAt(focus);const render=()=>renderer.render(scene,camera);
    if(nav)nav.draw(scene,render);else render();
@@ -150,14 +154,22 @@ const result=await page.evaluate(async({count,modern})=>{
  probe.geometry.computeBoundingBox();
  const center=probe.geometry.boundingBox.getCenter(new T.Vector3());
  const ray=new T.Raycaster(center.clone().add(new T.Vector3(0,0,2)),new T.Vector3(0,0,-1));
- const picks=[];let hits;
+ const picks=[];let hits,buildMs=0,coldFace;
  for(let j=0;j<17;j++){
    const begin=ms();hits=ray.intersectObject(probe,false);picks.push(ms()-begin);
+   if(j===0){
+     coldFace=hits[0]?.faceIndex;
+     if(count&&picking?.pickingReady){
+       const start=ms();
+       if(!await picking.pickingReady(probe.geometry))throw Error('BVH background job failed');
+       buildMs=ms()-start;
+     }
+   }else if(coldFace!==hits[0]?.faceIndex)throw Error('BVH face mismatch');
  }
  const coldPick=picks.shift(),pickMs=picks.reduce((a,b)=>a+b,0)/picks.length;
  const pickingRSS=await window.rendererMiB();
  nav?.dispose();release();
- return {latency,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,pickMs,hits:hits.length,glError:gl.getError()};
+ return {latency,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
 },{count,modern});
 if(result.glError||!arr[0]?.peak)throw Error('GL or worker measurement failed');
 console.log(JSON.stringify({ver,count,...result,requests:arr.length,peak:Math.max(...arr.map(a=>a.peak))}));

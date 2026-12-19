@@ -1,3 +1,4 @@
+import {sendWorkerBVH} from './vendor-bvh.mjs';
 import {trackReceipt} from './public/animation-receipt.mjs';
 import {lightingFields} from './public/lighting-state.mjs';
 import {sceneSummary,sceneState} from './scene-summary.mjs';
@@ -485,7 +486,10 @@ const server=http.createServer(async(req,res)=>{
       }
       if(parts[0]==='vendor'&&['three-gpu-pathtracer','three-mesh-bvh'].includes(parts[1])&&
          parts.slice(2).join('/')==='build/index.module.js'){
-        file(res,path.join(ROOT,'node_modules',parts[1],'build','index.module.js'));return;
+        const entry=path.join(ROOT,'node_modules',parts[1],'build','index.module.js');
+        if(parts[1]==='three-mesh-bvh'&&url.searchParams.has('worker'))sendWorkerBVH(res,entry);
+        else file(res,entry);
+        return;
       }
       if(url.pathname==='/'){
         const page='/paint.html';

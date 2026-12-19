@@ -4,6 +4,38 @@ import {MeshBVH,acceleratedRaycast,CENTER} from 'three-mesh-bvh';
 const cache=new WeakMap(),ray=new Ray(),inverse=new Matrix4();
 const version=a=>a.data?.version??a.version;
 
+// Serialize builds so an assembly never clones every mesh at once. Until
+// the tree is ready use Three's exact picker, including after a worker error.
+let queue=Promise.resolve();
+function build(g,e){
+  return new Promise(resolve=>{
+    if(cache.get(g)!==e||e.pv!==version(e.p)||e.iv!==version(e.i))return resolve();
+    let worker,timer;
+    const finish=()=>{
+      clearTimeout(timer);worker?.terminate();resolve();
+    };
+    try{
+      worker=new Worker(new URL('./model-picking-worker.mjs',import.meta.url),{type:'module'});
+      worker.onerror=worker.onmessageerror=finish;
+      worker.onmessage=({data})=>{
+        try{
+          if(data&&cache.get(g)===e&&g.attributes.position===e.p&&g.index===e.i&&
+             e.pv===version(e.p)&&e.iv===version(e.i))
+            e.tree=MeshBVH.deserialize(data,g,{setIndex:false});
+        }finally{finish();}
+      };
+      timer=setTimeout(finish,30000);
+      const p=e.p.array.slice(),i=e.i.array.slice();
+      worker.postMessage({p,i},[p.buffer,i.buffer]);
+    }catch{finish();}
+  });
+}
+
+export function pickingReady(g){
+  const entry=cache.get(g);
+  return entry?.ready?.then(()=>!!entry.tree);
+}
+
 // Local to the modeling clones. The indirect tree preserves GLB triangle
 // order, and snap filters still receive back hits behind hidden faces.
 export function modelRaycast(caster,hits){
@@ -13,14 +45,17 @@ export function modelRaycast(caster,hits){
      this.isInstancedMesh||this.userData.original?.isSkinnedMesh)
     return Mesh.prototype.raycast.call(this,caster,hits);
   let e=cache.get(g);
-  if(!e||e.i!==i||e.iv!==version(i)||e.p!==p){
+  if(!e||e.i!==i||e.iv!==version(i)||e.p!==p||(!e.tree&&e.pv!==version(p))){
     if(!g.boundingBox)g.computeBoundingBox();
     if(!ray.copy(caster.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert()).intersectsBox(g.boundingBox))return;
-    e={i,iv:version(i),p,pv:version(p),tree:new MeshBVH(g,{indirect:true,strategy:CENTER,setBoundingBox:false})};
+    e={i,iv:version(i),p,pv:version(p)};
     cache.set(g,e);
+    if(typeof Worker==='function')e.ready=queue=queue.then(()=>build(g,e));
+    else e.tree=new MeshBVH(g,{indirect:true,strategy:CENTER,setBoundingBox:false});
   }else if(e.pv!==version(p)){
     e.tree.refit();e.pv=version(p);
   }
+  if(!e.tree)return Mesh.prototype.raycast.call(this,caster,hits);
   const previous=g.boundsTree;
   g.boundsTree=e.tree;
   try{return acceleratedRaycast.call(this,caster,hits);}
