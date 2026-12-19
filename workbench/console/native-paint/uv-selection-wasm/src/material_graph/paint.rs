@@ -75,7 +75,8 @@ fn active_channels(input: &Input) -> Vec<&'static str> {
                 || input.layers.iter().any(|layer| layer.channels[key] == true)
                 || nodes
                     .clone()
-                    .any(|node| node["type"] == "pbr" && node["params"].get(key).is_some()
+                    .any(|node| matches!(node["type"].as_str(), Some("transparent"|"emission"|"addSurface"|"mixSurface"))
+                        || (node["type"] == "pbr" || node["type"]=="principled") && node["params"].get(key).is_some()
                         || node["type"] == "glass" && key == "normal" && node["params"][key] != "#8080ff")
                 || links
                     .clone()

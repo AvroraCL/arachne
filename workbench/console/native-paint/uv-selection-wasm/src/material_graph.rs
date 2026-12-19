@@ -193,6 +193,11 @@ fn scalar_math(operation: &str, a: f64, b: f64) -> f64 {
         "minimum" | "maximum" if a.is_nan() || b.is_nan() => f64::NAN,
         "minimum" => a.min(b),
         "maximum" => a.max(b),
+        "power" => { let v=a.powf(b); if v.is_finite(){v}else{0.} },
+        "abs"=>a.abs(),"sqrt"=>a.max(0.).sqrt(),"sin"=>a.sin(),"cos"=>a.cos(),
+        "floor"=>a.floor(),"ceil"=>a.ceil(),"fract"=>a-a.floor(),
+        "less"=>f64::from(a<b),"greater"=>f64::from(a>b),
+        "modulo"=> if b.abs()>1e-12 {a%b}else{0.},
         _ => unreachable!(),
     }
 }
@@ -500,7 +505,19 @@ impl Request {
         value: &'a Value,
         nodes: &IndexMap<&str, Node<'_>>,
     ) -> Result<Node<'a>, &'static str> {
-        exact(value, &["id", "type", "x", "y", "params"]).ok_or(NODE)?;
+        exact(value, &["id", "type", "x", "y", "params","ui"]).ok_or(NODE)?;
+        if let Some(ui)=value.get("ui"){
+            for (k,v) in exact(ui,&["group","title","label","tint","fold","expose","frame"]).ok_or(NODE)?{
+                let ok=match k.as_str(){
+                    "group"=>v.as_str().is_some_and(id),
+                    "tint"=>color(v),
+                    "fold"|"frame"=>v.is_boolean(),
+                    "expose"=>v.as_array().is_some_and(|a|a.len()<=48 && a.iter().all(|k|k.as_str().is_some_and(id))),
+                    _=>v.as_str().is_some_and(|s|s.len()<=256),
+                };
+                if !ok{return Err(NODE);}
+            }
+        }
         let id = value["id"]
             .as_str()
             .filter(|key| id(key) && !nodes.contains_key(key))
@@ -537,6 +554,13 @@ impl Request {
         defaults: &Map<String, Value>,
     ) -> Result<(), &'static str> {
         let (valid, error) = match (kind, key) {
+            ("principled"|"fresnel", "ior") => (in_range(value,1.,1000.),"折射率须在 1 到 1000 之间"),
+            ("principled","coat"|"coatRoughness"|"sheen"|"sheenRoughness"|"transmission"|"subsurface") =>
+                (in_range(value,0.,1.),"着色参数须在 0 到 1 之间"),
+            ("blend","mode") => (matches!(value.as_str(),Some("multiply"|"screen"|"overlay"|"add"|"subtract"|"difference"|"darken"|"lighten"|"softLight")),"混合模式无效"),
+            ("mapping3","projection") => (matches!(value.as_str(),Some("xy"|"xz"|"yz")),"投影无效"),
+            ("vectorMath","vectorOp") => (matches!(value.as_str(),Some("add"|"subtract"|"multiply"|"divide"|"normalize"|"cross"|"dot"|"length")),"矢量运算无效"),
+            ("gradient","direction") => (matches!(value.as_str(),Some("linear"|"radial"|"sphere"|"diagonal")),"方向无效"),
             ("glass", "ior") => (in_range(value, 0.0, 1000.0), "玻璃折射率须在 0 到 1000 之间"),
             ("glass", "anisotropy") => (in_range(value, -1.0, 1.0), "各向异性须在 -1 到 1 之间"),
             ("glass", "anisotropyRotation") => (in_range(value, 0.0, 1.0), "各向异性旋转须在 0 到 1 圈之间"),
@@ -569,7 +593,7 @@ impl Request {
             ("math", "operation") => (
                 matches!(
                     value.as_str(),
-                    Some("add" | "subtract" | "multiply" | "divide" | "minimum" | "maximum")
+                    Some("add" | "subtract" | "multiply" | "divide" | "minimum" | "maximum" | "power" | "abs" | "sqrt" | "sin" | "cos" | "floor" | "ceil" | "fract" | "less" | "greater" | "modulo")
                 ),
                 "数学运算无效",
             ),

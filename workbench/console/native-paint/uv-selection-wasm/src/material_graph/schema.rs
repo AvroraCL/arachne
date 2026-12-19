@@ -68,6 +68,9 @@ impl Schema {
         material["paint"]["defaults"] = json!({});
         material["pbr"]["inputs"] = material["paint"]["outputs"].clone();
         material["pbr"]["defaults"] = Value::Object(pbr_defaults);
+        material["principled"]["inputs"] = material["pbr"]["inputs"].clone();
+        let base = material["pbr"]["defaults"].as_object().unwrap().clone();
+        material["principled"]["defaults"].as_object_mut().unwrap().extend(base);
         let material: NodeSpecs = serde_json::from_value(material).unwrap();
         let brush_ranges =
             serde_json::from_value::<IndexMap<String, [f64; 2]>>(data["brushParamRanges"].clone())

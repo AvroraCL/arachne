@@ -47,6 +47,7 @@ impl Scalar {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
+    Point,
     Scalar,
     Uv,
     Color,
@@ -54,6 +55,7 @@ enum Kind {
 
 #[derive(Clone, Copy)]
 enum Source {
+    Point([f64;3]),
     Slot(usize, Kind),
     Paint(usize, Kind),
     Uv,
@@ -67,11 +69,16 @@ impl Source {
         match self {
             Self::Slot(_, kind) | Self::Paint(_, kind) => kind,
             Self::Uv | Self::ZeroUv => Kind::Uv,
+            Self::Point(_) => Kind::Point,
             Self::Scalar(_) => Kind::Scalar,
             Self::Color(_) => Kind::Color,
         }
     }
 }
+
+#[path="material_nodes.rs"]
+mod effects;
+use effects::Op;
 
 type Surface = [Source; 8];
 
@@ -82,10 +89,11 @@ enum Port {
 }
 
 enum Node {
+    Extra(Box<effects::Compute>),
     Map(Source, [f64; 4]),
     Wave(Source, Source, Source, u8, u8),
     Noise(Source, Source, f64, f64),
-    Noise3d(Source, f64, f64),
+    Noise3d(Option<Source>,Source, f64, f64),
     Image(Source, usize, bool),
     Separate(Source),
     Combine([Source; 3]),
@@ -219,6 +227,19 @@ impl Plan {
                 plan.slots += 1;
                 value
             };
+            let mut emit=|op,args: Vec<Source>,output:Kind| {
+                plan.nodes.push(Node::Extra(Box::new(effects::Compute{op,args})));
+                slot(output)
+            };
+            let scalar_in=|k|get(k,s(k)?);
+            let color_in=|k|get(k,color(k)?);
+            let normal_in=|k| get(k,Source::Color(rgb(p[k].as_str().ok_or(INVALID)?,&LINEAR_BYTES)?));
+            let point=|k| get(k,Source::Point([0.;3]));
+            let surface=|key|match linked(key)?{
+                Some(Port::Surface(value))=>Ok(value),
+                None=>Ok([Source::Color([0.;3]),zero,zero,Source::Color([0.5,0.5,1.]),Source::Scalar(Scalar::Float(0.5)),Source::Color([0.;3]),zero,Source::Scalar(Scalar::Int(1))]),
+                _=>Err(INVALID)
+            };
             let ports = match kind.as_str() {
                 "paint" => fields(&CHANNELS.each_ref().map(|channel| {
                     (
@@ -238,10 +259,83 @@ impl Plan {
                             Some("scalar") => zero,
                             Some("color") => Source::Color([0.; 3]),
                             Some("vector") => Source::ZeroUv,
+                            Some("point") => Source::Point([0.;3]),
                             _ => return Err(INVALID),
                         })
                     },
                 )],
+                "mapRange" | "clamp" | "fresnel" => {
+                    let (op,keys)=match kind.as_str(){
+                        "mapRange"=>(Op::Range(p["clamp"]==true),&["value","fromMin","fromMax","toMin","toMax"][..]),
+                        "clamp"=>(Op::Clamp,&["value","lower","upper"][..]),
+                        _=>(Op::Fresnel,&["ior","cosine"][..]),
+                    };
+                    fields(&[("value",emit(op,keys.iter().map(|&k|scalar_in(k)).collect::<Result<_>>()?,Kind::Scalar))])
+                }
+                "invert"|"curves"|"blend"|"normalMap"|"normalBlend"|"bump"|"inspectUV"=>{
+                    let (op,args)=match kind.as_str(){
+                        "invert"=>(Op::Invert,vec![color_in("color")?,scalar_in("factor")?]),
+                        "inspectUV"=>(Op::Uv,vec![get("uv",Source::Uv)?]),
+                        "curves"=>(Op::Curve([number("black")?,number("shadows")?,number("mid")?,number("lights")?,number("white")?]),vec![color_in("color")?,scalar_in("factor")?]),
+                        "blend"=>(Op::Blend(choices(&p["mode"],&["multiply","screen","overlay","add","subtract","difference","darken","lighten","softLight"])?),vec![color_in("a")?,color_in("b")?,scalar_in("factor")?]),
+                        "normalMap"=>(Op::Normal(p["flipY"]==true),vec![normal_in("color")?,scalar_in("strength")?]),
+                        "normalBlend"=>(Op::Detail,vec![normal_in("normal")?,normal_in("detailNormal")?,scalar_in("strength")?]),
+                        _=>(Op::Bump(p["invert"]==true),vec![normal_in("normal")?,scalar_in("height")?,scalar_in("strength")?]),
+                    };
+                    let name=if matches!(op,Op::Normal(_)|Op::Detail|Op::Bump(_)){"normal"}else{"color"};
+                    fields(&[(name,emit(op,args,Kind::Color))])
+                }
+                "brick"|"voronoi"|"whiteNoise"|"checker"|"gradient"=>{
+                    let op=match kind.as_str(){
+                        "brick"=>Op::Brick(number("mortar")?),
+                        "voronoi"=>Op::Voronoi(number("randomness")?),
+                        "whiteNoise"=>Op::White,"checker"=>Op::Checker,
+                        _=>Op::Gradient(choices(&p["direction"],&["linear","radial","sphere","diagonal"])?)
+                    };
+                    let v=emit(op,vec![get("uv",Source::Uv)?,scalar_in("scale")?],Kind::Scalar);
+                    plan.nodes.push(Node::Combine([v;3]));
+                    fields(&[("value",v),("color",slot(Kind::Color))])
+                }
+                "coordinates"=>{
+                    plan.needs_positions=true;
+                    let world=emit(Op::Position,vec![],Kind::Point);
+                    let local=emit(Op::Offset([number("offsetX")?,number("offsetY")?,number("offsetZ")?]),vec![world],Kind::Point);
+                    fields(&[("uv",Source::Uv),("point",local),("vector",world)])
+                }
+                "geometryNormal"=>{
+                    plan.needs_positions=true;
+                    let n=emit(Op::Geometry,vec![],Kind::Point);
+                    fields(&[("point",n),("color",emit(Op::Encode,vec![n],Kind::Color))])
+                }
+                "mapping3"=>{
+                    let q=emit(Op::Map([number("scaleX")?,number("scaleY")?,number("scaleZ")?],[number("x")?,number("y")?,number("z")?]),vec![point("point")?],Kind::Point);
+                    fields(&[("point",q),("uv",emit(Op::Project(choices(&p["projection"],&["xy","xz","yz"])?),vec![q],Kind::Uv))])
+                }
+                "combineXYZ"=>fields(&[("point",emit(Op::Combine,vec![scalar_in("x")?,scalar_in("y")?,scalar_in("z")?],Kind::Point))]),
+                "separateXYZ"=>{
+                    plan.nodes.push(Node::Separate(point("point")?));
+                    fields(&[("x",slot(Kind::Scalar)),("y",slot(Kind::Scalar)),("z",slot(Kind::Scalar))])
+                }
+                "vectorMath"=>{
+                    let a=point("point")?;
+                    let b=get("vector",Source::Point([number("x")?,number("y")?,number("z")?]))?;
+                    let mode=choices(&p["vectorOp"],&["add","subtract","multiply","divide","normalize","cross","dot","length"])?;
+                    let v=emit(Op::Vector(mode),vec![a,b],Kind::Point);
+                    fields(&[("point",v),("value",emit(Op::Magnitude(mode),vec![v],Kind::Scalar))])
+                }
+                "mixSurface"|"addSurface"=>{
+                    let a=surface("first")?;let b=surface("second")?;
+                    let add=kind=="addSurface";
+                    let fac=if add{Source::Scalar(Scalar::Float(0.5))}else{scalar_in("factor")?};
+                    let out=std::array::from_fn(|i|emit(Op::Surface(i,add),vec![a[i],b[i],fac],a[i].kind()));
+                    vec![("surface",Port::Surface(out))]
+                }
+                "transparent"|"emission"=>{
+                    let mut out=surface("unused")?;
+                    if kind=="transparent"{out[0]=color_in("color")?;out[6]=scalar_in("alpha")?;}
+                    else {out[5]=emit(Op::Emission,vec![color_in("color")?,scalar_in("strength")?],Kind::Color);out[6]=Source::Scalar(Scalar::Int(1));}
+                    vec![("surface",Port::Surface(out))]
+                }
                 "mapping" => {
                     plan.nodes.push(Node::Map(
                         get("uv", Source::Uv)?,
@@ -272,8 +366,8 @@ impl Plan {
                     }
                     let scale = get("scale", s("scale")?)?;
                     let node = if kind == "noise3d" {
-                        plan.needs_positions = true;
-                        Node::Noise3d(scale, detail, roughness)
+                        let point=if inputs.contains_key("point"){Some(get("point",Source::Point([0.;3]))?)}else{plan.needs_positions=true;None};
+                        Node::Noise3d(point,scale, detail, roughness)
                     } else {
                         Node::Noise(get("uv", Source::Uv)?, scale, detail, roughness)
                     };
@@ -323,6 +417,10 @@ impl Plan {
                     ]));
                     fields(&[("color", slot(Kind::Color))])
                 }
+                "math" if matches!(p["operation"].as_str(), Some("power"|"abs"|"sqrt"|"sin"|"cos"|"floor"|"ceil"|"fract"|"less"|"greater"|"modulo"))=>{
+                    let mode=choices(&p["operation"],&["power","abs","sqrt","sin","cos","floor","ceil","fract","less","greater","modulo"])?;
+                    fields(&[("value",emit(Op::Math(mode),vec![scalar_in("a")?,scalar_in("b")?],Kind::Scalar))])
+                }
                 "math" => {
                     plan.nodes.push(Node::Math(
                         get("a", s("a")?)?,
@@ -358,7 +456,7 @@ impl Plan {
                 }
                 // Glass shares the baked tint, roughness and tangent normal fields.
                 // Transmission and IOR belong to the surface, never the alpha map.
-                "pbr" | "glass" => {
+                "pbr" | "glass" | "principled" => {
                     if kind == "glass" && input.glass_index_pass {
                         plan.glass_index = Some(get("ior", s("ior")?)?);
                     }
@@ -381,6 +479,9 @@ impl Plan {
                             base[i]
                         };
                         out[i] = get(name, fallback)?;
+                    }
+                    if kind=="principled" && number("subsurface")?>0. {
+                        out[0]=emit(Op::Scatter(number("subsurface")?),vec![out[0]],Kind::Color);
                     }
                     vec![("surface", Port::Surface(out))]
                 }
@@ -702,6 +803,7 @@ impl Tile<'_> {
             Source::Paint(_, _) => self.arena.scalar(Scalar::Float(0.0)),
             Source::Scalar(value) => self.arena.scalar(value),
             Source::Color(value) => self.arena.floats(value.to_vec(), 0),
+            Source::Point(v)=>self.arena.doubles(v.to_vec(),0),
             Source::ZeroUv => self.arena.doubles(vec![0., 0.], 0),
             Source::Uv => {
                 if let Some(uv) = self.uv {
@@ -835,6 +937,7 @@ impl Tile<'_> {
     fn run(&mut self, plan: &Plan, images: &[ImageField]) {
         for node in &plan.nodes {
             match node {
+                Node::Extra(op)=>self.compute(op),
                 Node::Map(source, [scale, degrees, x, y]) => {
                     let uv = self.get(*source);
                     let result = unsafe {
@@ -889,9 +992,10 @@ impl Tile<'_> {
                     };
                     self.slots.push(self.arena.floats(result, 1));
                 }
-                Node::Noise3d(scale, detail, roughness) => {
+                Node::Noise3d(point,scale, detail, roughness) => {
                     let scale = self.get(*scale).f32_values(self.count);
-                    let values = crate::material_noise::noise3(self.points, &scale, *detail, *roughness);
+                    let custom=point.map(|src|{let f=self.get(src);(0..self.count).map(|i| std::array::from_fn(|j|f.value(i,j) as f32)).collect::<Vec<_>>()});
+                    let values = crate::material_noise::noise3(custom.as_deref().unwrap_or(self.points), &scale, *detail, *roughness);
                     self.slots.push(self.arena.floats(values, 1));
                 }
                 Node::Image(source, index, srgb) => {
