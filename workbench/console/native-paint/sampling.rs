@@ -1469,6 +1469,52 @@ pub(crate) enum MaterialUv<'a> {
     Wide(&'a [[f64; 2]]),
 }
 
+// Dense bake UVs repeat the same X coordinates on every row. Check that
+// they land exactly on texels before dropping the horizontal interpolation.
+// Flipped V need not be integral, even for a native-size mask.
+pub(crate) fn sample_grid_mask(
+    bytes: &[u8], side: usize, uv: &[[f64; 2]],
+) -> Option<Vec<[f64; 1]>> {
+    let edge = (side - 1) as f64;
+    if bytes.len() != side * side || uv.len() % side != 0
+        || uv.get(..side)?.iter().enumerate().any(|(x, p)| p[0] * edge != x as f64)
+    {
+        return None;
+    }
+    let mut samples = Vec::with_capacity(uv.len());
+    for row in uv.chunks_exact(side) {
+        let (y0, y1, t) = texture_address::<0>(row[0][1] * edge, side)?;
+        let top = &bytes[y0 * side..(y0 + 1) * side];
+        if t == 0. {
+            samples.extend(top.iter().map(|&a| [f64::from(LINEAR_BYTES[a as usize])]));
+        } else {
+            let bottom = &bytes[y1 * side..(y1 + 1) * side];
+            samples.extend(top.iter().zip(bottom).map(|(&a, &b)| {
+                let hi = f64::from(LINEAR_BYTES[a as usize]);
+                let lo = f64::from(LINEAR_BYTES[b as usize]);
+                [hi * (1. - t) + lo * t]
+            }));
+        }
+    }
+    Some(samples)
+}
+
+#[test]
+fn aligned_mask_rows_are_bit_exact_after_v_flip() {
+    let side = 4096;
+    let edge = (side - 1) as f64;
+    let pixels: Vec<_> = (0..side * side).map(|i| (i % 251) as u8).collect();
+    let mut uv: Vec<_> = [0, 1, 999, 2048, 3198, 4094, 4095].into_iter()
+        .flat_map(|y| (0..side).map(move |x| [x as f64 / edge, 1. - y as f64 / edge])).collect();
+    let expected = sample_material_decal::<1, false>(
+        &pixels, [side; 2], MaterialUv::Wide(&uv), false,
+    ).unwrap();
+    assert_eq!(sample_grid_mask(&pixels, side, &uv).unwrap(), expected);
+    uv[1][0] += 1e-10;
+    assert!(sample_grid_mask(&pixels, side, &uv).is_none());
+}
+
+
 pub(crate) fn sample_material_decal<const C: usize, const PREMULTIPLY: bool>(
     bytes: &[u8], [width, height]: [usize; 2], uv: MaterialUv<'_>, srgb: bool,
 ) -> Option<Vec<[f64; C]>> {

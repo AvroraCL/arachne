@@ -533,6 +533,17 @@ impl Layer {
                 let value = bytes[tile.start + id as usize];
                 [f64::from(crate::color_pixels::LINEAR_BYTES[value as usize])]
             }).collect())
+        } else if let Some(samples) = self.mask.as_ref().and_then(|mask| {
+            let (bytes, size) = mask.bytes();
+            if !tile.grid || self.layout.mask.is_some() || local_uv.is_some()
+                || !std::ptr::eq(ids, tile.ids) || !matches!(tile.side, 4096 | 8192)
+                || size != [tile.side; 2] || tile.start % tile.side != 0
+            {
+                return None;
+            }
+            crate::sampling::sample_grid_mask(bytes, tile.side, tile.uv)
+        }) {
+            MaskCoverage::Wide(samples)
         } else if let Some(mask) = &self.mask {
             // Flat decals carry local UVs. Other masks follow the registered
             // surface, including the exact source texel sampled by a preview.
@@ -627,6 +638,13 @@ impl Layer {
         ids: &[isize],
     ) -> Result<Vec<f64>> {
         let coverage = self.coverage(tile, ids, None)?;
+        if let MaskCoverage::Wide(rows) = coverage {
+            let mut weights = rows.into_flattened();
+            if self.opacity != 1. {
+                for w in &mut weights { *w *= self.opacity; }
+            }
+            return Ok(weights);
+        }
         Ok((0..ids.len())
             .map(|row| self.opacity * coverage.at(row))
             .collect())
