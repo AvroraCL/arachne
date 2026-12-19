@@ -50,9 +50,50 @@ try{
   if(await setup.isVisible())await setup.click();
   await view.waitFor();
   const key=k=>page.keyboard.press(k);
+  const by=(name,role='button')=>page.getByRole(role,{name,exact:true});
+  await view.hover();await key('F1');
+  const help=page.locator('.shortcut-sheet:visible');
+  assert.match(await help.innerText(),/建模快捷键/);
+  await key('Escape');
+  await page.locator('#open-settings').click();await page.locator('#settings-tab-shortcuts').click();
+  await page.locator('[data-binding="global.settings"]').click();await key('g');
+  assert.equal(await page.locator('[data-binding][aria-invalid=true]').count(),3);
+  await by('建模 / 移动').click();
+  assert.ok(await page.locator('[data-binding="modeling.translate"]').isVisible());
+  await page.locator('#cancel-settings').click();
+
+  await by('建模选择').click();await by('按名称选择…','menuitem').click();
+  const find=by('按名称选择','dialog');
+  await find.locator('input').fill('陶瓷');
+  assert.match(await find.innerText(),/匹配 1 个可见物体/);
+  assert.equal(await page.locator('dialog:modal').count(),0);
+  assert.ok(await find.evaluate(el=>el.scrollHeight<=el.clientHeight+1));
+  await key('Escape');await find.waitFor({state:'hidden'});
+
+  const header=page.locator('[data-editor=viewport] .area-header').first();
+  const display=async name=>{
+    await header.locator('summary[aria-label=区域操作]').click();
+    await page.getByText(name,{exact:true}).filter({visible:true}).first().click();
+  };
+  await display('隐藏左侧工具栏');
+  assert.ok(!await page.locator('.model-tool-rail').first().isVisible());
+  await display('恢复区域显示');
+  assert.ok(await page.locator('.model-tool-rail').first().isVisible());
+  const search=page.locator('#command-search');
+  await view.hover();await key('F3');
+  for(const name of ['立方体','平面']){await search.fill(name);await search.press('Alt+Enter');}
+  await key('Escape');await view.hover();await key('q');
+  await search.press('Alt+ArrowDown');await key('Escape');await view.hover();await key('q');
+  await search.waitFor();
+  assert.deepEqual(await page.locator('#command-results .picker-row-name').allTextContents(),['平面','立方体']);
+  await key('Escape');
+  await page.setViewportSize({width:1024,height:640});
   const settings=page.locator('[data-editor=renderSettings]:visible');
   await settings.locator('button[data-category=render]').click();
-  await settings.getByText('视口采样',{exact:true}).click();
+  await settings.getByRole('button',{name:'定位属性分组'}).click();
+  await by('视口采样','menuitem').click();
+  await settings.locator('details[open] > summary').filter({hasText:'视口采样'}).first().waitFor();
+  await page.setViewportSize({width:1440,height:900});
   await settings.locator('input[aria-label=自适应采样]').check();
   const noise=settings.locator('input[aria-label=噪波阈值]:visible');
   const initial=await noise.inputValue();
@@ -114,6 +155,19 @@ try{
   assert.equal(changed.length,1);
   assert.ok(changed[0].maskStrokes?.length);
   assert.deepEqual(mask.paint.layers,original.paint.layers);
+  const library=page.locator('[data-editor=library]:visible');
+  await library.getByText('图片',{exact:true}).first().click();
+  const source=library.locator('[data-asset-id]:visible').first();
+  await source.waitFor();
+  const box=await source.boundingBox(),v=await view.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  await page.mouse.move(v.x+v.width*.12,v.y+v.height*.7,{steps:12});
+  const drop=view.locator('.asset-drop-hint');
+  await drop.waitFor();
+  assert.match(await drop.innerText(),/模型表面/);
+  await key('Escape');await page.mouse.up();await drop.waitFor({state:'hidden'});
+  assert.equal((await read()).revision,mask.revision);
   assert.deepEqual(errors,[]);
   console.log('PASS M-01 parameters, hints, brush palette, two painters, undo and mask isolation');
 }finally{

@@ -161,3 +161,12 @@ In the Material workspace, select a model part and a paint layer. Choose 2D text
 - Right-click in brush mode for presets and recent colors. Use `[` and `]` to resize the brush. Hold Ctrl and drag with the right mouse button horizontally for size or vertically for hardness.
 - Hold Shift for fine control while dragging a number or adjusting the brush. Enter confirms and Esc cancels. The status bar shows shortcuts for the current tool.
 - Right-click a numeric field to copy, paste or favorite it. Paste checks the allowed range and step. The favorites submenu jumps to fields available in the current layout. Favorites are stored locally. A reset arrow appears when a field with a defined default changes.
+
+## Customize the workbench
+
+- Hover over an editor and press F1 or click the question mark in the status bar for contextual help. Preferences → Shortcuts lists both sides of a conflict. Click an action to edit it. Separate workspaces may reuse the same key.
+- Right-click an area header to move it to the bottom, collapse header tools or hide the left toolbar where available. Restore area display resets that area only. Display choices stay on this device.
+- Star commands in F3 search. Press Q to open favorites and use Alt with the up or down arrow to reorder them.
+- Use the section list in the properties or material properties header to jump to a section or collapse all. Longer lists include a search box.
+- Select → Select by name shows how many visible objects match. Enter applies the selection. Esc or clicking outside cancels. Resource name and category edits also dismiss on an outside click.
+- Drag an image from the library over the model. The hint identifies a valid decal target, a required texture set change or an empty area. Esc cancels the drag.
