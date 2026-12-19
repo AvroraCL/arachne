@@ -30,6 +30,9 @@ pub struct Film {
     /// 跨帧降噪。auto 用于连续 OIDN 视频，续渲或超出 4K 像素预算时关闭
     #[arg(long, value_parser=["auto","on","off"], default_value="auto")]
     temporal: String,
+    /// 时序重建。quality 使用 75% 边长，balanced 与 Mac MetalFX 使用 2/3
+    #[arg(long,value_parser=["native","quality","balanced","metalfx"],default_value="native")]
+    upscale: String,
     /// 使用实时材质代替默认的路径追踪
     #[arg(long, conflicts_with = "samples")]
     realtime: bool,
@@ -80,6 +83,16 @@ impl Film {
         if self.temporal == "on" || (self.temporal == "auto" && continuous && self.denoise != "off")
         {
             options["temporal"] = json!(0.65);
+        }
+        if self.upscale != "native" {
+            if !continuous || self.realtime || self.temporal == "off" || w.min(h) < 16 {
+                return Err("时序重建需要连续路径追踪视频，边长至少 16，最多 8388608 像素，不能关闭跨帧降噪或续渲".into());
+            }
+            if self.upscale == "metalfx" && !cfg!(target_os = "macos") {
+                return Err("MetalFX 仅适用于支持该功能的 Mac，请使用 balanced".into());
+            }
+            options["temporal"] = json!(0.65);
+            options["upscale"] = json!(self.upscale);
         }
         let mut shots = Vec::new();
         if movie {
@@ -215,6 +228,24 @@ mod tests {
         }
         assert!(plan(&[base.as_slice(), &["--resume", "--temporal", "on"]].concat()).is_err());
         assert!(plan(&["--frame", "1", "--temporal", "on", "--output", "x.png"]).is_err());
+    }
+    #[test]
+    fn temporal_reconstruction_requires_continuous_trace_video() {
+        let base = [
+            "--frames",
+            "1:3",
+            "--upscale",
+            "balanced",
+            "--output",
+            "a.mp4",
+        ];
+        let job = plan(&base).unwrap();
+        assert_eq!(job["options"]["temporal"], 0.65);
+        assert_eq!(job["options"]["upscale"], "balanced");
+        for extra in [&["--temporal", "off"][..], &["--resume"], &["--realtime"]] {
+            assert!(plan(&[base.as_slice(), extra].concat()).is_err());
+        }
+        assert!(plan(&["--frame", "1", "--upscale", "quality", "--output", "x.png"]).is_err());
     }
     #[test]
     fn split_video_sampling_limits_and_formats() {

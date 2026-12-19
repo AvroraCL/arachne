@@ -401,6 +401,10 @@ Use `--brief` for a short receipt. For opaque path-traced animation, use `--deno
 
 Path-traced exports reuse the same sample sequence per pixel. Continuous MP4 and WebM exports with OIDN enable temporal filtering by default. Use `--temporal off` if fast motion leaves trails. With `--resume` or more than 8,388,608 pixels, OIDN runs per frame only. Explicit `--temporal on` requires a continuous video export within this pixel limit.
 
+Animation export defaults to `--upscale native`. Temporal filtering on continuous opaque path-traced video uses motion and depth to match visible surfaces, clears history at camera cuts and limits reuse on water. Multi-sample motion blur uses the previous temporal filter.
+
+For faster previews, add `--upscale quality` (75% of output width and height) or `--upscale balanced` (two thirds, e.g. 720p to 1080p). Macs with unified memory and MetalFX support on macOS 13 or newer can also use `--upscale metalfx` at two thirds. These modes enable temporal processing, require sides of at least 16 pixels and at most 8,388,608 output pixels in total, and exclude resume, multi-sample motion blur and `--temporal off`. Fine lines and text may soften. Compare against native before delivery.
+
 Animation and still renders share the same hardware acceleration settings, with Metal preferred on macOS. Use `--json` to compare times in milliseconds. `drawMs` measures cumulative frame drawing, `elapsedMs` runs through file creation, and `totalMs` includes command setup and renderer shutdown. These times overlap. With `--brief`, `totalMs` appears only when the extra wait reaches one second.
 
 Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. CLI videos are silent.

@@ -38,3 +38,13 @@ test('only continuous opaque trace exports allocate motion history',()=>{
   assert.deepEqual(jitter(0),jitter(16));
   assert.notDeepEqual(jitter(1),jitter(0));
 });
+
+test('reconstruction only changes tracing scale for compatible jobs',async()=>{
+  const {traceScale}=await import('../public/trace-temporal.mjs');
+  const job={trace:true,temporal:.65};
+  assert.equal(traceScale({}),1);
+  assert.equal(traceScale({...job,upscale:'quality'}),.75);
+  assert.equal(traceScale({...job,upscale:'balanced'}),2/3);
+  assert.throws(()=>traceScale({...job,blur:2,upscale:'quality'}));
+  assert.throws(()=>traceScale({...job,upscale:'unknown'}));
+});

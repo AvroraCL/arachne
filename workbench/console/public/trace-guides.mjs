@@ -23,7 +23,7 @@ export function installTraceGuides(engine,renderer,guides=true,motion=false){
   const source=material.fragmentShader;
   if(!source.includes(main)||!source.includes(surface))throw Error('路径追踪材质辅助通道接口不兼容');
   if(!renderer.extensions.has('EXT_float_blend')||renderer.getContext().getParameter(renderer.getContext().MAX_DRAW_BUFFERS)<count)
-    throw Error('设备不支持多通道浮点混合，请改用普通 OIDN');
+    throw Error('设备不支持多通道浮点混合，请使用原生尺寸和普通 OIDN，关闭跨帧降噪');
   const target=new T.WebGLRenderTarget(old.width,old.height,{
     count,depthBuffer:false,
     format:T.RGBAFormat,type:T.UnsignedByteType,

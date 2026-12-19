@@ -72,10 +72,10 @@ export function createTemporalResolve(width,height){
     vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
     depthTest:false,depthWrite:false,blending:T.NoBlending,toneMapped:false}));
   return {
-    render(renderer,frame,velocity,offset,reset,strength){
+    render(renderer,target,filtered,offset,reset,strength){
       const old=renderer.getRenderTarget();
-      uniforms.frame.value=frame;
-      uniforms.velocity.value=velocity;
+      uniforms.frame.value=filtered||target.texture;
+      uniforms.velocity.value=target.textures.at(-1);
       uniforms.history.value=history[0].texture;
       uniforms.offset.value=offset;
       uniforms.reset.value=reset;
@@ -96,4 +96,11 @@ export function createTemporalResolve(width,height){
 
 export function useTraceHistory(options){
   return !!(options.trace&&options.temporal&&!options.transparent&&(options.blur??1)===1&&!options.resume);
+}
+
+export function traceScale(options){
+  const mode=options.upscale||'native';
+  if(mode==='native')return 1;
+  if(!useTraceHistory(options)||!['quality','balanced','metalfx'].includes(mode))throw Error('时序重建需要连续的不透明路径追踪画面');
+  return mode==='quality' ? .75 : 2/3;
 }

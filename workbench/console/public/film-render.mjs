@@ -1,4 +1,4 @@
-import {useTraceHistory} from './trace-temporal.mjs';
+import {useTraceHistory,traceScale} from './trace-temporal.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
 import {exportFrames,download} from './animation-export.mjs';
@@ -125,6 +125,8 @@ export async function renderFilm(job){
     else await sheet(job,draw);
     const maps=capture.textureSampling();
     const textures=maps?.sources.length?{maps:maps.sources.length,atlas:maps.atlas,pages:maps.pages,uploads:maps.uploads,reduced:maps.reduced}:undefined;
-    return {width,height,count,drawn,textures,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
+    const scale=traceScale(options);
+    const reconstruction=scale<1?{mode:options.upscale,source:[Math.floor(width*scale),Math.floor(height*scale)]}:undefined;
+    return {width,height,count,drawn,textures,reconstruction,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
   }finally{exposure?.dispose();capture?.close();view.dispose();host.remove();}
 }

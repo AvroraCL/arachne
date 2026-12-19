@@ -1,5 +1,5 @@
 import {installMotion} from './trace-motion.mjs';
-import {createTemporalResolve,jitter,useTraceHistory} from './trace-temporal.mjs';
+import {createTemporalResolve,jitter,useTraceHistory,traceScale} from './trace-temporal.mjs';
 import {lightingFields,sameTraceProject} from './lighting-state.mjs';
 import {captureSamples,installTraceGuides} from './trace-guides.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
@@ -313,7 +313,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         if(history){
           motion=installMotion(engine,guides?3:1);
           const size=renderer.getDrawingBufferSize(new THREE.Vector2());
-          resolve=createTemporalResolve(size.x,size.y);
+          const create=config.upscale==='metalfx'?(await import('./trace-metalfx.mjs')).createMetalResolve:createTemporalResolve;
+          resolve=create(size.x,size.y);
           // History alpha holds log depth, while sequence presentation is opaque.
           const display=engine._quad.material;
           display.fragmentShader=display.fragmentShader.replace('return linearToOutputTexel( res );','res.a=1.; return linearToOutputTexel( res );');
@@ -332,7 +333,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       material.needsUpdate=true;
       sequence=true;
       engine.renderToCanvas=false;engine.dynamicLowRes=false;
-      engine.tiles.set(1,1);engine.renderScale=history?(config.inputScale??1):1;
+      engine.tiles.set(1,1);engine.renderScale=traceScale(config);
     },
     sequenceScene(root,camera,bounds,settings,project,restrictions){
       options={enabled:true,project,restrictions};
@@ -404,7 +405,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       }
       if(motion){
         if(target.textures.length!==(guides?4:2))throw Error('跨帧降噪需要不透明路径追踪画面');
-        filtered=resolve.render(renderer,filtered||target.texture,target.textures.at(-1),offset,reset,temporal);
+        filtered=await resolve.render(renderer,target,filtered,offset,reset,temporal);
         motion.save();
         phase++;
       }

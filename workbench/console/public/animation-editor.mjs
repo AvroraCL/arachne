@@ -211,9 +211,12 @@ function exporter(ctx,s){
   const sound=toggle('混入音频',true);
   const blur=field(body,'运动模糊',select('运动模糊',[[1,'关闭'],[2,'2 次'],[4,'4 次'],[8,'8 次']],1,update));
   const shutter=field(body,'快门角度 °',num('快门角度',180,1,360,1,update));
+  const modes=[['native','原生'],['quality','质量 75%'],['balanced','均衡 67%']];
+  if(/Mac/.test(navigator.platform))modes.push(['metalfx','MetalFX 67%']);
+  const upscale=field(body,'时序重建',select('时序重建',modes,'native',update));
   const temporal=toggle('跨帧降噪');
-  let temporalEdited=false;
-  temporal.onchange=()=>{temporalEdited=true;update();};
+  let temporalPreference;
+  temporal.onchange=()=>{temporalPreference=temporal.checked;update();};
   temporal.parentNode.title='追踪相邻帧的局部运动，减少明暗闪烁。切换机位时清空历史。';
   const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
   guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
@@ -226,7 +229,11 @@ function exporter(ctx,s){
     alpha.parentNode.hidden=!png;
     guides.parentNode.hidden=engine.value!=='trace'||!oidn.checked||(png&&alpha.checked);
     if(!resumeEdited)resume.checked=png;
-    if(!temporalEdited)temporal.checked=!png&&engine.value==='trace'&&oidn.checked&&!resume.checked;
+    const allow=engine.value==='trace'&&!png&&blur.value==='1';
+    upscale.closest('label').hidden=!allow;
+    const reconstruct=allow&&upscale.value!=='native';
+    temporal.disabled=reconstruct;
+    temporal.checked=reconstruct||(temporalPreference??(!png&&engine.value==='trace'&&oidn.checked&&!resume.checked));
     resume.parentNode.hidden=temporal.checked;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
     shutter.parentNode.hidden=blur.value==='1';
@@ -239,19 +246,20 @@ function exporter(ctx,s){
   const cancel=button('取消',()=>s.exporting?s.cancel():dialog.close());
   const go=button('开始导出',async()=>{
     const [w,h]=dimensions();
-    const busy=b=>{for(const n of [go,format,size,scale,start,end,step,...presets.children,engine,count,oidn,guides,alpha,resume,sound,blur,shutter,temporal])n.disabled=b;[size,scale,format,engine,blur].forEach(n=>syncSelectMenu(n));};
+    const busy=b=>{for(const n of [go,format,size,scale,start,end,step,...presets.children,engine,count,oidn,guides,alpha,resume,sound,blur,shutter,temporal,upscale])n.disabled=b;[size,scale,format,engine,blur,upscale].forEach(n=>syncSelectMenu(n));};
     busy(true);info.textContent='准备渲染…';
     const trace=engine.value==='trace',png=format.value==='png';
     const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,
       guides:trace&&oidn.checked&&guides.checked&&!(png&&alpha.checked),transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
+      upscale:trace&&!png&&blur.value==='1'?upscale.value:'native',
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
     try{await s.output(format.value,w,h,(n,count,status)=>info.textContent=(status||'正在导出')+' '+n+' / '+count,options);dialog.close();}
     catch(e){info.textContent=e.message;}
-    finally{busy(false);}
+    finally{busy(false);update();}
   },'motion-primary');
   dialog.oncancel=e=>{if(s.exporting){e.preventDefault();s.cancel();}};
   body.append(info);foot.append(cancel,go);dialog.append(header,body,foot);document.body.append(dialog);
-  [size,scale,format,engine,blur].forEach(n=>enhanceSelectMenu(n));
+  [size,scale,format,engine,blur,upscale].forEach(n=>enhanceSelectMenu(n));
   return {open(){
     s.stop();applyRange([s.clip.start,s.clip.end]);dialog.showModal();
   },dispose(){s.cancel();dialog.remove();}};
