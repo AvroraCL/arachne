@@ -1,7 +1,6 @@
-import {Matrix4} from 'three';
 import {quadPatch,average} from './mesh-quad-patch.mjs';
-import {reduce} from './mesh-modifiers.mjs';
-import {cutMeshes} from './mesh-cut.mjs';
+import {reduce,clipMirror} from './mesh-modifiers.mjs';
+import {quadPairs} from './mesh-quad-plan.mjs';
 import {edgeKey,triangles} from './mesh-glb.mjs';
 import {capacity,modelTools} from './public/uv-selection-geometry.mjs';
 
@@ -39,11 +38,14 @@ function refine(mesh,target,curvature){
 
 function mirror(mesh){
   const ids=new Map();
-  for(const f of [...mesh.faces.values()]){
+  for(const [id,f] of [...mesh.faces]){
+    // Pack the two halves independently in each source UV tile.
+    const tile=Math.floor(f.reduce((sum,c)=>sum+c.uv.x,0)/f.length);
+    mesh.faces.set(id,f.map(c=>({...c,uv:c.uv.clone().setX((tile+c.uv.x)/2)})));
     const opposite=f.map(c=>{
       const p=c.p.clone();p.x=-p.x;
-      if(!ids.has(c.id))ids.set(c.id,Math.abs(p.x)<1e-9?c.id:mesh.nextVertex++);
-      return {...c,id:ids.get(c.id),p,n:null,uv:c.uv.clone()};
+      if(!ids.has(c.id))ids.set(c.id,p.x===0?c.id:mesh.nextVertex++);
+      return {...c,id:ids.get(c.id),p,n:null,uv:c.uv.clone().setX(tile+1-(c.uv.x-tile)/2)};
     }).reverse();
     mesh.faces.set(mesh.nextFace++,opposite);
   }
@@ -56,16 +58,27 @@ export function autoQuad(mesh,op){
      !Number.isFinite(curvature)||curvature<0||curvature>10)throw Error('目标面数或曲率权重无效');
   const target=symmetry?Math.ceil(targetFaces/2):targetFaces;
   if(symmetry){
-    const rows=[...mesh.faces.values()];
-    if(rows.some(f=>f.some(c=>c.p.x>1e-9)&&f.some(c=>c.p.x< -1e-9)))
-      cutMeshes([mesh],{axis:'X',mm:0},null,null,new Matrix4());
-    for(const [id,f] of mesh.faces)if(!f.some(c=>c.p.x>1e-9))mesh.faces.delete(id);
-    if(!mesh.faces.size)throw Error('局部 X 正侧没有可镜像的表面');
+    // Pair first so a diagonal crossing the plane does not generate an
+    // extra vertex on every ring and force a global quad split.
+    for(const {id,drop,quad} of quadPairs(mesh,new Set(mesh.faces.keys()))){
+      mesh.faces.set(id,quad);mesh.faces.delete(drop);
+    }
+    clipMirror(mesh,'x',0,false);
   }
   if(!protect){mesh.seams=[];mesh.sharpEdges=[];}
   if(target){
     const n=[...mesh.faces.values()].reduce((s,f)=>s+triangles(f).length,0);
-    if(target<n/2)reduce(mesh,Math.min(1,target/(3*n)),curvature,protect);
+    if(target<n/2){
+      // A simplified patch may need more quads than the intact input when
+      // locked seams prevent reduction. Keep the closer of the two layouts.
+      const reduced={...mesh,faces:new Map(mesh.faces)};
+      reduce(reduced,target/(3*n),curvature,protect);
+      if(reduced.faces.size!==mesh.faces.size||reduced.nextFace!==mesh.nextFace){
+        quadPatch(reduced);
+        quadPatch(mesh);
+        if(Math.abs(reduced.faces.size-target)<Math.abs(mesh.faces.size-target))Object.assign(mesh,reduced);
+      }
+    }
   }
   quadPatch(mesh);
   while(mesh.faces.size<target&&refine(mesh,target,curvature)){}

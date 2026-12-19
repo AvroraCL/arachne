@@ -39,29 +39,33 @@ function capture(parts,object,edit,mask){
   function write(data,finish=false){
     const targets=[];
     for(const {mesh,g,a,start,back} of objects){
-      const vertices=[],positions=[];let first=a.count,last=-1;
+      const vertices=[],positions=[];
+      const attr=a.isInterleavedBufferAttribute?a.data:a,stride=attr.stride??a.itemSize;
+      let first=0,last=-1,ranges=0;
+      const flush=()=>attr.addUpdateRange(first*stride,(last-first+1)*stride);
       for(let i=0;i<a.count;i++){
         const j=(i+start)*7;
-        if(data[j]===before[j]&&data[j+1]===before[j+1]&&data[j+2]===before[j+2]&&!dirty.has(j))continue;
-        dirty.add(j);first=Math.min(first,i);last=i;p.fromArray(data,j).applyMatrix4(back);a.setXYZ(i,p.x,p.y,p.z);
+        if(!dirty[start+i]&&data[j]===before[j]&&data[j+1]===before[j+1]&&data[j+2]===before[j+2])continue;
+        dirty[start+i]=1;
+        // Keep sparse UV islands separate without submitting one upload per
+        // vertex. Leave queued ranges intact until Three consumes them.
+        if(last<0)first=i;
+        else if(i-last>64&&ranges<31){flush();first=i;ranges++;}
+        last=i;
+        p.fromArray(data,j).applyMatrix4(back);a.setXYZ(i,p.x,p.y,p.z);
         if(finish){vertices.push(i);positions.push(Math.fround(p.x),Math.fround(p.y),Math.fround(p.z));}
-      }
-      if(last<0)continue;
-      const attr=a.isInterleavedBufferAttribute?a.data:a,stride=attr.stride??a.itemSize;
-      attr.addUpdateRange(first*stride,(last-first+1)*stride);
-      attr.needsUpdate=true;
-      if(finish||data===before)rebuildModelGeometry(g,{normals:true});
-      else{
-        // Keep ray tests conservative while the exact bounds are deferred.
-        for(let i=first;i<=last;i++)if(dirty.has((start+i)*7)){
+        else if(data!==before){
           p.fromBufferAttribute(a,i);g.boundingBox?.expandByPoint(p);g.boundingSphere?.expandByPoint(p);
         }
       }
+      if(last<0)continue;
+      flush();attr.needsUpdate=true;
+      if(finish||data===before)rebuildModelGeometry(g,{normals:true});
       if(vertices.length)targets.push({mesh:mesh.userData.modelingMesh,vertices,positions});
     }
     return targets;
   }
-  const dirty=new Set();
+  const dirty=new Uint8Array(count);
   function masks(data){
     for(const {mesh,a,start} of objects){
       const values=new Float32Array(a.count);

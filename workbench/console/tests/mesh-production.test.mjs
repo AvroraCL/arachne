@@ -95,3 +95,14 @@ test('linked stacks propagate parameters, detach, reorder and bake actual mesh p
   assert.equal(read(baked).faces.size,read(twice).faces.size);
   await assert.rejects(stack(shared,'move',0,1),/跨越/);
 });
+
+test('a folded single shell can opt into winding repair',async()=>{
+  const source=cube(),matrix=new Matrix4().makeTranslation(1.5,0,0);
+  const tool=read(source),moving=new Set();
+  for(const f of tool.faces.values())for(const c of f)
+    if(c.p.x>0&&c.p.y>0&&c.p.z>0)moving.add(c.p);
+  for(const p of moving)p.set(.3,-1.7,.4);
+  const run=tolerant=>booleanMesh(read(source),tool,matrix,0,'difference',false,[],tolerant);
+  await assert.rejects(run(false),/自交/);
+  await run(true);
+});

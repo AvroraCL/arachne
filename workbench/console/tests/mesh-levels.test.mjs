@@ -129,3 +129,27 @@ test('M-01 RF_Pivot 分级雕刻跨材质，切级、清空上层和当前级保
   assert.deepEqual(slots(await edit(detail,1,{node,clearLevel:true})),before);
   assert.deepEqual(slots(await edit(await edit(coarse,0,{node,deleteHigher:true}),1,{node})),before);
 });
+
+test('M-01 上盖的集合布尔、剖切、投影和对称重拓扑保持封闭',async()=>{
+  const {doc,bin}=unpack(source),cutter=doc.nodes.length;
+  for(const x of [-.06,.06]){
+    const matrix=worldMatrix(doc,node).multiply(new Matrix4().makeTranslation(x,0,0))
+      .multiply(new Matrix4().makeScale(.12,2,.15));
+    doc.nodes.push({mesh:doc.nodes[node].mesh,matrix:matrix.toArray()});
+    doc.scenes[doc.scene??0].nodes.push(doc.nodes.length-1);
+  }
+  const inputs=writer(doc,bin).finish();
+  const ops=[{type:'difference',cutter,cutters:[cutter,cutter+1]},
+    {type:'bisect',axis:'X',mm:.17},{type:'knifeProject',axis:'Y',cutter},
+    ...[200,1200,2400].map(targetFaces=>({type:'autoQuad',curvature:4,targetFaces,symmetry:true,protect:true}))];
+  for(const op of ops){
+    const r=await evaluateMesh(inputs,{operation:{node,primitive:0,...op}});
+    const m=loadPart(unpack(r.bytes),r.selection.node);
+    assert.equal(boundary([...m.faces.values()]).length,0,op.type);
+    if(op.targetFaces){
+      assert.ok(Math.abs(m.faces.size/op.targetFaces-1)<.05);
+      assert.ok([...m.faces.values()].every(f=>f.length===4));
+      assert.notEqual(r.selection.node,node);
+    }else assert.ok(m.faces.size>loadPart(unpack(source),node).faces.size);
+  }
+});
