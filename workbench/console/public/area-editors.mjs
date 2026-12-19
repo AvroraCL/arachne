@@ -736,6 +736,17 @@ export function registerAreaEditors(registry,bridge){
       const op=modeler.meshOperation('voxel');
       if(op)void openMesh(op);else status.textContent='请先选中封闭网格';
     }));
+    const sculptLevelSelect=choice('雕刻级别',[['','分级雕刻'],...[0,1,2,3].map(n=>[String(n),'级别 '+n]),['finish','结束分级']],'',async value=>{
+      const node=modelState?.activeId;
+      try{
+        if(value==='')return;
+        if(node==null||node<0||bridge.busy())throw Error('请先选中可雕刻的网格');
+        await meshHooks.request(project.origin(),{operation:{type:'multires',node,count:Number(value),finish:value==='finish'}});
+        sculptOptions.dynamic=false;dynamic.setAttribute('aria-pressed','false');sculptUpdate();
+      }catch(error){ctx.error(error);}
+      finally{sculptLevelSelect.value=String(modelState?.sculptLevel??'');syncSelectMenu(sculptLevelSelect);}
+    });
+    sculptLevelSelect.options[0].disabled=true;sculptBar.append(sculptLevelSelect);enhanceSelectMenu(sculptLevelSelect);
     sculptBar.hidden=true;toolbar.insertBefore(sculptBar,component);
     const modeIcons={retopo:'editMode',sculpt:'brush',object:'objectMode',edit:'editMode',paint:'brush',mask:'mask',fill:'paintBucket',place:'image',view:'eye'};
     enhanceSelectMenu(modes,{menuClass:'viewport-mode-menu',optionIcon:option=>workspaceIcons[modeIcons[option.value]]});
@@ -1098,6 +1109,10 @@ export function registerAreaEditors(registry,bridge){
     cameraFrameObserver.observe(stage);
     const modeler=createPaintModeling(next=>{
       if(next.modal&&modelState?.modal){modelState=next;status.textContent=next.summary;return;}
+      sculptLevelSelect.options[5].disabled=next.sculptLevel==null;
+      if(mode==='sculpt'&&sculptLevelSelect.value!==String(next.sculptLevel??'')){
+        sculptLevelSelect.value=String(next.sculptLevel??'');syncSelectMenu(sculptLevelSelect);
+      }
       modelState=next;view.dataset.elementCount=String(next.elementCount);view.dataset.objectSelection=JSON.stringify(next.selectedIds);view.dataset.activeObject=String(next.activeId??'');visible(component,mode==='edit');visible(tool,['object','edit'].includes(mode));
       view.dataset.transformOrientation=next.orientation;visible(orientation,['object','edit'].includes(mode));orientation.disabled=next.dragging;syncSelectMenu(orientation);
       snapping.sync(inModeling(),next.dragging||!!project.sceneElement);

@@ -93,6 +93,7 @@ export function createPaintModeling(report, project = {}) {
     if(modal&&gesture.pickingBase)modal.label='指定吸附基点，'+snapLabels[gesture.pickingBase]+'，单击或 Enter 确认 / Esc 取消';
     if(modal&&gesture.duplicate)modal.label='复制　'+modal.label;
     report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,triangleCount,binding:context?.binding,projectId:currentProject,selectionVersion,
+      sculptLevel:object&&context?.model?.userData?.sculptLevel?.node===object.userData.modelingId?context.model.userData.sculptLevel.count:null,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
       hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!visibilityState?.local,
       selectionKey:mode==='edit'?selected.key():[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
@@ -2033,12 +2034,14 @@ export function createPaintModeling(report, project = {}) {
         const owner=ownerOf(mesh);
         if(!owner)throw Error('请选择可编辑网格');
         if(owner!==object)selectObject(owner.userData.modelingId);
-        return {object:owner,parts:editMeshes().filter(m=>ownerOf(m)===owner)};
+        return {object:owner,multires:context.model.userData.sculptLevel?.node===owner.userData.modelingId,parts:editMeshes().filter(m=>ownerOf(m)===owner)};
       },edit:editMeshGeometry,busy:()=>saving||pendingOperation||gesture,save:commitDeformation,
       refine(step,radius,restore){
         const target=step.targets[0],mesh=meshes[target.mesh],node=ownerOf(mesh).userData.modelingId;
         const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
         const operation={type:'dynamic',node,primitive,vertices:target.vertices,positions:target.positions,mm:radius*250};
+        const levels=context.model.userData.sculptLevel;
+        if(levels?.node===node)Object.assign(operation,{type:'multires',count:levels.count});
         trackOperation(project.refine(operation).catch(e=>{if(active){restore();context.request();}throw e;}));
       },
         report:e=>{error=e.message;notify();}});

@@ -133,8 +133,9 @@ export function sculptTool({context,hitAt,partsFor,edit,save,refine,busy,report}
       if(e.type==='pointerdown'){
         if(busy()||stroke)return;
         const {hit,camera,height}=hitAt(e);if(!hit?.face)return;
-        const {parts,object}=partsFor(hit.object);if(!parts.length)return;
-        const dynamic=settings.dynamic&&settings.tool!==5;
+        const {parts,object,multires}=partsFor(hit.object);if(!parts.length)return;
+        if(multires&&settings.dynamic)throw Error('分级雕刻期间请关闭动态拓扑');
+        const dynamic=(settings.dynamic||multires)&&settings.tool!==5;
         if(dynamic&&(parts.length!==1||mask.size))throw Error('动态拓扑需要单材质网格，请先清除遮罩');
         const space=object.matrixWorld.clone().invert();
         const center=hit.point.clone().applyMatrix4(space);

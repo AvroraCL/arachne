@@ -1,3 +1,4 @@
+import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
 import {repeatPreview,previewIndexedCopies} from './mesh-preview.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
@@ -92,11 +93,15 @@ function stableTail(steps,index){
     return s.node!==node||s.type==='vertexPatch'||preservesRows(s,s,false);
   });
 }
-function changeSteps(previous,request,nextNode,rebind){
+function changeSteps(previous,request,nextNode,rebind,frames,baked){
   const steps=structuredClone(previous),{operation,index}=request;
   // Keep the full editable stack. Never silently bake or drop earlier modifiers.
   const budget=capacity.steps;
   if(index==null&&steps.length>=budget)throw Error('本机建模栈已达 '+Math.ceil(budget)+' 步，请分段建模');
+  if(operation?.type==='multires'){
+    if(index!=null||request.beforeModifiers||operation.node>=nextNode)throw Error('请使用雕刻工具切换级别');
+    updateLevels(steps,operation,frames,baked);return steps;
+  }
   if(['vertexPatch','replaceTriangles'].includes(operation?.type)){
     const {type,node,primitive,moves,positions,uv,triangles}=operation;
     if(index!=null||request.beforeModifiers||![node,primitive].every(i=>Number.isSafeInteger(i)&&i>=0)||node>=nextNode)
@@ -353,7 +358,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits,set),transfer};
   const rebind=capture??new Map();
   const lastCapture=capture&&Array.from(capture.keys()).at(-1);
-  const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind);
+  const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
   if(binary&&request.preview&&!previous&&!bakedBytes&&!capture&&!request.beforeModifiers&&
       steps.length===1&&['mirror','array'].includes(steps[0].type)){
     const result=previewIndexedCopies(current,steps[0],request.gpuInstances===true);
@@ -672,6 +677,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         }
       }
       if(!target.faces.size)throw Error('合并后没有剩余面，请缩小距离');
+    }else if(op.type==='multires'){
+      if(primitiveCount(op.node)!==1)throw Error('分级雕刻需要单材质网格');
+      applyLevels(target,op,indexSelection);
     }else if(op.type==='dynamic'){
       refineStroke(target,op);
     }else if(op.type==='quadPatch'){
@@ -791,7 +799,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       if(selectedFaces)target.triFaces.forEach((id,i)=>{if(selectedFaces.delete(id))selected.push(i);});
       selection={node:op.node,primitive:op.primitive,triangles:selected};
       if(loopEdges)selection.edges=edgeRows(target,loopEdges);
-      if(op.type==='dynamic'||modifiers.includes(op.type)&&!op.edge)
+      if(op.type==='dynamic'||op.type==='multires'||modifiers.includes(op.type)&&!op.edge)
         selection.object=true;
       if(selectedVertices){
         selection.vertices=[];

@@ -1217,6 +1217,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(token!==sequence){pass.dispose();gltf.scene.traverse(o=>o.geometry?.dispose());return;}
       toonPass=pass;
       manifest=next;model=gltf.scene;scene.add(model);
+      const tail=gltf.parser.json.asset?.extras?.arachneHardSurface?.steps?.at(-1);
+      if(tail?.type==='multires'&&!tail.finished)model.userData.sculptLevel={node:tail.node,count:tail.count};
       const {nodes=[],meshes=[]}=gltf.parser.json;
       textureSources=vehicleTextureSources(gltf.parser.json);
       shaderInputs=importedMaterialInputs(gltf.parser.json);
