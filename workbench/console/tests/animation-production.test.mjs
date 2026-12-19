@@ -215,3 +215,21 @@ test('resident poses match the stateless sampler through seeks, FK drafts and la
   live.close();live.close();
   assert.throws(()=>live.sample(1),/已关闭/);
 });
+
+test('sliding a baked window replaces whole tracks atomically and preserves rig and layout',async()=>{
+  const {openMotionSampler}=await import('../public/uv-selection-geometry.mjs');
+  const tracks=[upper,lower].map(b=>({kind:'bone',target:b.id,keys:[key(1,0,0,0,0,0,0)]}));
+  const source={...clip,bones:[upper,{...lower,chain:undefined}],tracks};
+  const sampler=openMotionSampler(source);
+  try{
+    const initial=sampler.sample(1);
+    const next=tracks.map((t,i)=>({...t,keys:[key(6,i,1,0,0,0,0),key(9,i,2,0,0,0,20)]}));
+    const invalid=[next[0],{...next[1],keys:next[1].keys.slice().reverse()}];
+    assert.equal(sampler.slide(invalid,[0,1]),false);
+    assert.deepEqual(sampler.sample(1),initial);
+    assert.equal(sampler.slide(next,[0,1]),true);
+    for(const frame of [6,7.25,9])assert.deepEqual(sampler.sample(frame),sampleAnimation({...source,tracks:next},frame));
+    assert.equal(sampler.slide(tracks,[0,1]),true);
+    assert.deepEqual(sampler.sample(1),initial);
+  }finally{sampler.close();}
+});

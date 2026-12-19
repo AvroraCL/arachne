@@ -1071,6 +1071,14 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn slide_motion(
+        state: &mut Preview, pointer: *const f64, length: usize,
+    ) -> bool {
+        let rows = unsafe { std::slice::from_raw_parts(pointer, length) };
+        state.slide(rows).is_some()
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn sample_motion(
         state: &mut Preview, frame: f64, pointer: *const u8, length: usize,
     ) -> u64 {

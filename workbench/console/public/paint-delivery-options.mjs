@@ -178,6 +178,8 @@ export function applyProjectRender(paint,command,visibility){
   }
 }
 
+const slidingWindows=new WeakMap();
+
 // For a validated, immutable clip, send only the interpolation endpoints and
 // intervening keys for dense baked tracks. Rust still evaluates every pose.
 // Cycles, sparse channels and time remapping need the original key domain.
@@ -195,7 +197,7 @@ export function motionWindow(clip){
     }
     return lo;
   }
-  return (first,count=1,step=1)=>{
+  const windowAt=(first,count=1,step=1)=>{
     const last=first+(count-1)*step;
     return {...clip,tracks:clip.tracks.map(t=>{
       if(!dense.has(t))return t;
@@ -203,22 +205,33 @@ export function motionWindow(clip){
       return {...t,keys:keys.slice(Math.max(0,upper(keys,first)-1),upper(keys,last)+1)};
     })};
   };
+  // Only our own immutable windows can reuse the same prepared Rust rig.
+  // Custom curves, paths and alternate window providers keep the ordinary loader.
+  if(dense.size&&[...dense].every(t=>!t.path&&!t.limits&&t.keys.every(k=>!k.ease&&!k.curves))){
+    const indices=[];
+    clip.tracks.forEach((t,i)=>{if(dense.has(t))indices.push(i);});
+    slidingWindows.set(windowAt,{clip,indices});
+  }
+  return windowAt;
 }
 
 
-// Keep one bounded window per live editor. A revision, seek outside the
-// window or editor teardown releases the old Rust allocation.
+// Keep one bounded window per live editor. The Rust sampler can slide within
+// one immutable clip. A revision or editor teardown releases it.
 export function liveMotion(clip,windowAt=motionWindow(clip)){
   let state,first,last,closed=false;
+  const sliding=slidingWindows.get(windowAt);
   const span=Math.min(32,Math.ceil(4096/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
   return {
     sample(frame,draft,playing=false){
       if(closed)throw Error('动画采样已关闭');
       if(!state||frame<first||frame>last){
-        state?.close();state=null;
         const count=playing?span:1;
         const window=windowAt(frame,count);
-        state=openMotionSampler(motionData(window));
+        if(!state||sliding?.clip!==clip||!state.slide(window.tracks,sliding.indices)){
+          state?.close();state=null;
+          state=openMotionSampler(motionData(window));
+        }
         first=window===clip?-Infinity:frame;
         last=window===clip?Infinity:frame+count-1;
       }

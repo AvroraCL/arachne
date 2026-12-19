@@ -3065,6 +3065,27 @@ export function openMotionSampler(clip){
     return result;
   }
   return {
+    slide(tracks,indices){
+      if(!state||!kernel.slide_motion)return false;
+      let length=0;
+      for(const i of indices){
+        const {keys}=tracks[i];
+        if(!keys.length)return false;
+        length+=2+keys.length*(1+keys[0].values.length);
+      }
+      const rows=coordinates(length);
+      let at=0;
+      for(const i of indices){
+        const {keys}=tracks[i];
+        rows[at++]=i;rows[at++]=keys.length;
+        for(const key of keys){
+          if(key.values.length!==keys[0].values.length)return false;
+          rows[at++]=key.frame;
+          rows.set(key.values,at);at+=key.values.length;
+        }
+      }
+      return !!kernel.slide_motion(state,rows.byteOffset,at);
+    },
     sample(frame,draft){
       if(!state)throw Error('动画采样已关闭');
       const read=(p,n)=>{

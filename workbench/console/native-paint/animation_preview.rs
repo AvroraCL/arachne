@@ -15,6 +15,79 @@ impl Preview {
             layout: Value::Null,
         })
     }
+    // Sliding windows of a single immutable clip. Only replace complete
+    // linear keys, never targets, rig topology, constraints or authoring data.
+    // Rows are [track index, key count, (frame, values...) * count].
+    pub(crate) fn slide(&mut self, mut rows: &[f64]) -> Option<()> {
+        let tracks = &mut self.clip.tracks;
+        let mut total: usize = tracks.iter().map(|t| t.keys.len()).sum();
+        let mut updates = Vec::new();
+        let mut next_index = 0;
+        while !rows.is_empty() {
+            let (&[index, count], rest) = rows.split_first_chunk::<2>()?;
+            let i = index as usize;
+            let n = count as usize;
+            let t = tracks.get(i)?;
+            if i < next_index
+                || index != i as f64
+                || n == 0
+                || count != n as f64
+                || !matches!(t.kind.as_str(), "bone" | "shape" | "camera")
+                || !t.packed_only
+                || !t.modifiers.is_empty()
+                || t.keys
+                    .iter()
+                    .any(|k| k.interpolation != "linear" || k.ease.is_some())
+            {
+                return None;
+            }
+            next_index = i + 1;
+            let stride = 1 + t.keys.first()?.values.len();
+            let (data, rest) = rest.split_at_checked(n.checked_mul(stride)?)?;
+            let mut previous = -1.;
+            for key in data.chunks_exact(stride) {
+                let frame = key[0];
+                if frame <= previous
+                    || frame > 100000.
+                    || frame.fract() != 0.
+                    || !super::valid(&t.kind, &key[1..])
+                {
+                    return None;
+                }
+                previous = frame;
+            }
+            total = total.checked_sub(t.keys.len())?.checked_add(n)?;
+            updates.push((i, data, stride));
+            rows = rest;
+        }
+        if total > crate::capacity::KEYS {
+            return None;
+        }
+        // Validate the entire update before touching the last usable pose.
+        for (i, data, stride) in updates {
+            let t = &mut tracks[i];
+            let count = data.len() / stride;
+            if count != t.keys.len() {
+                t.keys.resize_with(count, || super::Key {
+                    frame: 0,
+                    values: vec![0.; stride - 1],
+                    interpolation: "linear".into(),
+                    ease: None,
+                    channels: None,
+                    curves: Default::default(),
+                });
+                for lane in &mut t.lanes {
+                    lane.clear();
+                    lane.extend(0..count);
+                }
+            }
+            for (key, row) in t.keys.iter_mut().zip(data.chunks_exact(stride)) {
+                key.frame = row[0] as u32;
+                key.values.copy_from_slice(&row[1..]);
+            }
+        }
+        Some(())
+    }
     pub(crate) fn sample(&mut self, frame: f64, draft: &[u8]) -> Option<Vec<u8>> {
         if !frame.is_finite() {
             return None;
