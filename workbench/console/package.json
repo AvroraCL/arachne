@@ -12,6 +12,7 @@
     "package:desktop": "node scripts/package-desktop.mjs",
     "package:mac": "node scripts/package-macos.mjs",
     "package:linux": "node scripts/package-linux.mjs",
+    "package:linux:portable": "node scripts/package-linux.mjs --portable",
     "verify:linux-desktop": "node tests/linux-desktop-integration.mjs",
     "package:win": "node scripts/package-windows.mjs",
     "package:win:installer": "node scripts/package-windows-installer.mjs",
