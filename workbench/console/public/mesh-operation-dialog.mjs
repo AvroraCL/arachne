@@ -322,7 +322,7 @@ export function createMeshOperationDialog({request,preview,focus}){
   dialog.oncancel=e=>{if(pending==='save')e.preventDefault();};
   dialog.onclose=()=>{resetPreview();pending=false;for(const el of form.elements)el.disabled=false;focus();};
   return {
-    async open(op,context,items){
+    async open(op,context,items,preferred){
       if(dialog.open)return;
       origin=context;objects=items;index=undefined;resetPreview();content.replaceChildren();
       const title=meshLabels[op?.type]??'建模操作栈';form.querySelector('h2').textContent=title;dialog.setAttribute('aria-label',title);
@@ -332,7 +332,7 @@ export function createMeshOperationDialog({request,preview,focus}){
         try{
           const steps=await request(context,{history:true});if(!dialog.open||token!==version)return;
           if(!steps.length){status.textContent='当前工程没有网格操作';return;}
-          const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+'  '+(s.disabled?'[停用] ':'')+meshLabels[s.type]+'  '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
+          const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+'  '+(s.disabled?'[停用] ':'')+meshLabels[s.type]+'  '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),preferred??steps.length-1);
           selector.closest('label').dataset.history='';
           const choose=()=>{
             resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=['multires','autoQuad','quadPatch','dynamic','voxel','retopology'].includes(step.type)||

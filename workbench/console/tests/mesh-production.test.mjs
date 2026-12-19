@@ -69,3 +69,29 @@ test('adaptive strips add complete rings and symmetric topology to a separate me
     assert.equal(read(result.bytes).faces.size,read(b).faces.size);
   }
 });
+
+test('linked stacks propagate parameters, detach, reorder and bake actual mesh prefixes',async()=>{
+  const stack=async(b,action,index,to)=> (await evaluateMesh(b,{stack:{node:0,index,action,to}})).bytes;
+  const array={type:'array',axis:'X',mm:3000,count:2};
+  const first=(await edit(solids(),array)).bytes;
+  const shared=await stack(first,'link',0,1);
+  const changed=(await edit(shared,{...array,count:3},{index:0})).bytes;
+  assert.deepEqual(meshHistory(changed).map(s=>s.count),[3,3]);
+  assert.equal(read(changed,1).faces.size,3*read(changed,2).faces.size);
+  const detached=await stack(changed,'unlink',0);
+  const independent=(await edit(detached,array,{index:0})).bytes;
+  assert.deepEqual(meshHistory(independent).map(s=>s.count),[2,3]);
+  const partial=await stack(independent,'apply',0);
+  assert.equal(meshHistory(partial)[0].node,1);
+  assert.equal(read(partial).faces.size,read(independent).faces.size);
+  assert.equal(read(partial,1).faces.size,read(independent,1).faces.size);
+  const twice=await stack(first,'duplicate',0);
+  assert.equal(read(twice).faces.size,read(first).faces.size*2);
+  const tail=(await edit(twice,{type:'weightedNormals'})).bytes;
+  const moved=await stack(tail,'move',2,0);
+  assert.equal(meshHistory(moved)[0].type,'weightedNormals');
+  const baked=await stack(moved,'apply',2);
+  assert.deepEqual(meshHistory(baked),[]);
+  assert.equal(read(baked).faces.size,read(twice).faces.size);
+  await assert.rejects(stack(shared,'move',0,1),/跨越/);
+});

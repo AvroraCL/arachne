@@ -1,3 +1,4 @@
+import {syncLinks,planStack} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
 import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
@@ -270,6 +271,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(modifiers.includes(type)){
       steps[index].disabled=operation.disabled===true;
       if(op.display)steps[index].display=op.display;else delete steps[index].display;
+      syncLinks(steps,index,frames,baked);
       const move=request.move??0;
       if(move!==0){
         const other=steps[index+move];
@@ -377,11 +379,26 @@ function copyCage(mesh){
     reservedUv:undefined,reservedCells:undefined,extraCharts:undefined};
 }
 export async function evaluateMesh(bytes,request,bakedBytes,session){
+  if(request.stack){
+    if(request.operation||request.index!=null||request.preview)throw Error('请单独执行修改器操作');
+    const previous=recipe(unpack(bytes)),{node}=request.stack;
+    const {steps,bake}=planStack(previous,request.stack,bakedBytes,capacity.steps);
+    let base=previous.base;
+    if(bake){
+      const prefix=await replayMesh(bytes,{[stackState]:{base,steps:bake,frames:[],bake:true}});
+      if(!steps.length)return prefix;
+      base=unpack(prefix.bytes);
+    }
+    const result=await replayMesh(bytes,{[stackState]:{base,steps,frames:previous.frames}},bakedBytes);
+    result.selection={node,primitive:0,object:true,triangles:[]};
+    return result;
+  }
   return replayMesh(bytes,request,bakedBytes,null,session);
 }
+const stackState=Symbol('validated stack');
 async function replayMesh(bytes,request,bakedBytes,capture,session){
   const binary=request.previewEncoding==='binary32';
-  const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
+  const current=unpack(bytes),previous=request[stackState]??recipe(current,request.useCurrentMesh===true&&request.index==null);
   if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
   const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
   const atlas=request.operation?.type==='uvAtlas',uvEdit=copy||atlas||request.operation?.type==='uvEdit';
@@ -398,7 +415,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const display=request.displayMode;
   if(display!=null&&(!request.preview||!['viewport','edit','cage'].includes(display)||request.operation||!previous))
     throw Error('修改器显示仅支持预览现有操作栈');
-  const steps=capture||uvEdit||display?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
+  const steps=request[stackState]||capture||uvEdit||display?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
   const overrides=display&&displayNodes(steps,display);
   if(display==='cage'&&(!binary||steps.at(-1)?.type!=='subdivide'))throw Error('需要末级细分曲面');
   const channel=display==='cage'?'render':display??(request.preview&&!capture?'viewport':'render');
@@ -574,7 +591,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies;
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
-  const reusable=!display&&session&&request.preview&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
+  const reusable=!display&&session&&request.preview&&!steps[requestedStep]?.link&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
     !rebind.size&&!request.move&&!request.useCurrentMesh&&insert<0&&requestedStep>0&&
     steps.slice(0,requestedStep).every(s=>checkpointTypes.has(s.type)&&!s.uniqueMaterial);
   const cached=reusable&&session.prefix?.bytes===bytes&&session.prefix.at===requestedStep;
@@ -919,6 +936,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   }
   for(const scene of doc.scenes)if(scene.nodes)scene.nodes=scene.nodes.filter(n=>!hidden.has(n));
   for(const node of doc.nodes)if(node.children)node.children=node.children.filter(n=>!hidden.has(n));
+  if(request[stackState]?.bake)return {bytes:out.finish(),faceCount,steps:[],selection};
   doc.asset.extras={...doc.asset.extras,[key]:{version:2,base:out.append(baseMetadata),binLength:baseBinLength,steps,frames}};
   const bytesOut=out.finish((doc,parts)=>{doc.asset.extras[key].digest=sceneDigest(doc,parts);});
   return {bytes:bytesOut,faceCount,mergedCount,steps,selection,visibleParts,transfer,copies,materialCopies};

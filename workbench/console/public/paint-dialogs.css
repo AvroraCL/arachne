@@ -297,3 +297,12 @@
 .loft-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) 24px;gap:4px;align-items:center;max-height:32vh;overflow:auto}
 .loft-grid>span{text-align:center;color:var(--muted,#bbb)}
 .loft-grid>button{padding:0}
+
+.modifier-stack header span{color:#bbb;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.modifier-stack section{display:grid;gap:6px;background:#303030;padding:8px;border-radius:5px}
+.modifier-stack section.drop{background:#354f73}
+.modifier-stack section>div{display:flex;gap:5px;align-items:center}
+.modifier-stack section[draggable=true] span{cursor:grab;color:#bbb}
+.modifier-stack section span+button,
+.modifier-stack section select{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.modifier-stack footer span{color:#ffbd92}

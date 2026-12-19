@@ -36,6 +36,7 @@ import {mountAgentExtension} from './extension-center.mjs';
 import {modelTemplates} from './model-templates.mjs';
 import {createWeldPanel} from './mesh-weld-panel.mjs';
 import {createMeshInteraction} from './mesh-interactive.mjs';
+import {createModifierStack} from './modifier-stack.mjs';
 import {createMeshOperationDialog,meshLabels} from './mesh-operation-dialog.mjs';
 import {createModelToolbar,createViewMarks} from './viewport-model-toolbar.mjs';
 import {createViewportMarquee} from './paint-model-marquee.mjs';
@@ -467,6 +468,8 @@ export function registerAreaEditors(registry,bridge){
       },
       focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})};
     const meshDialog=createMeshOperationDialog(meshHooks);
+    const modifierStack=createModifierStack({...meshHooks,signal,origin:project.origin,
+      edit:(context,items,index)=>meshDialog.open(null,context,items,index)});
     const meshGesture=createMeshInteraction({...meshHooks,stage,view,origin:project.origin,hoverEdge:event=>modeler.hoverEdge(event)});
     async function startMesh(type){
       await weld.finish();
@@ -615,6 +618,8 @@ export function registerAreaEditors(registry,bridge){
         ...meshActions(['bisect','knifeProject','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
       ]),null,{label:'拓扑检查…',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
       deletionAction(),null,{label:'调整上次操作…',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
+      {label:'修改器堆栈…',icon:'layers',enabled:project.document?.source.format==='glb'&&modelState?.activeId>=0&&modelState?.activeId!=null&&!bridge.busy(),
+        run:()=>modifierStack.open(modelState.activeId,modelState.sceneItems)},
       {label:'建模操作栈…',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ];
     const meshButton=commandHeading('物体',meshMenu,meshItems);
