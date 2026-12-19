@@ -5,13 +5,13 @@ import {sampleImagePixel} from './uv-selection-geometry.mjs';
 
 // The canvas uses top-down editing-grid coordinates, including when mirrored.
 // Only request integral output pixels intersecting the visible document.
-export function detailRegions(doc,[[u0,u1],[v0,v1]]){
+export function detailRegions(doc,[[u0,u1],[v0,v1]],limit=1280){
   const [ox,oy,w,h]=documentFrame(doc);
   if(w*2!==doc.width||h*2!==doc.height||!Number.isInteger(2*ox)||!Number.isInteger(2*oy))return [];
   const left=Math.max(0,Math.floor((u0-ox)*2)),top=Math.max(0,Math.floor((v0-oy)*2));
   const right=Math.min(doc.width,Math.ceil((u1-ox)*2)),bottom=Math.min(doc.height,Math.ceil((v1-oy)*2));
   if(right<=left||bottom<=top||(right-left)*(bottom-top)>8*1024*1024)return [];
-  const tiles=[],limit=1280;
+  const tiles=[];
   for(let y=top;y<bottom;y+=limit)for(let x=left;x<right;x+=limit)
     tiles.push([x,y,Math.min(limit,right-x),Math.min(limit,bottom-y)]);
   return tiles;
@@ -74,7 +74,7 @@ export function createNativeDetail(canvas,stage,changed){
     if(next===key)return;
     clear();key=next;
     timer=setTimeout(()=>{
-      const regions=detailRegions(doc,canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect()));
+      const regions=detailRegions(doc,canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect()),state.detailTile);
       if(!regions.length)return;
       controller=new AbortController();
       const {signal}=controller;

@@ -28,3 +28,10 @@ pub(crate) fn filter_margin(adjustment: &Value, density: usize) -> Option<usize>
         _ => Some(0),
     }
 }
+
+/// Sizes in editing-grid units. Keep the base budget at 2048 physical
+/// pixels and reserve at most one max-radius halo on each side. A scratch
+/// plane must never exceed a full editing grid, even in a magnified view.
+pub(crate) fn preview_limit(margin: usize, density: usize) -> usize {
+    (2048 / density + 2 * margin.min(3 * 256)).min(4096 / density)
+}

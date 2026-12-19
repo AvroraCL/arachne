@@ -78,7 +78,11 @@ test('stacked spatial filters on both sides of a tile boundary match full densit
     assert.equal(tile[0],87);
     assert.ok(tile.subarray(1).equals(expected),'filtered window at '+left);
   }
-  assert.equal(invoke('image-preview',{...config,liveResolution:256,imageWindow:[1024,1024,2048],imageWindowOnly:true}).length,0);
+  // A filter stack beyond the maximum halo still falls back without rendering a partial result.
+  const oversized=structuredClone(config);
+  oversized.paint.imageDocuments.art.layers.push({...paint.imageDocuments.art.layers.at(-1),
+    id:'extra',adjustment:{type:'gaussianBlur',radius:256}});
+  assert.equal(invoke('image-preview',{...oversized,liveResolution:256,imageWindow:[1024,1024,2048],imageWindowOnly:true}).length,0);
   const image=paint.imageDocuments.art;
   image.width=8192;image.height=512;
   const high=await imageExportInput(doc,origin,{});
@@ -121,6 +125,46 @@ test('transformed masks sample the original ink across displaced and warped wind
       const window=invoke('image-preview',{...config,liveResolution:256,imageWindow:[left,1920,256],imageWindowOnly:true});
       assert.equal(window[0],87);
       assert.ok(window.subarray(1).equals(expected),'window mismatch at '+left+', warped='+warped);
+    }
+  }
+});
+
+
+test('maximum blur keeps the full halo on a wide draft and odd-origin native detail',async()=>{
+  const {imageLivePatchPlan}=await import('../public/image-layout.mjs');
+  const {detailRegions}=await import('../public/image-native-detail.mjs');
+  for(const scale of [1,2]){
+    const paint={layers:[],assets:{}};
+    const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+    edit({action:'create',patch:{width:4096*scale,height:256*scale}});
+    edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+    edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,stamps:[[.494,.503],[.515,.507]],radius:96/4096,
+      opacity:.82,hardness:1,flow:1,spacing:.18,color:'#fe5b33',erase:false}});
+    edit({action:'addLayer',kind:'adjustment',layerId:'blur',patch:{adjustment:{type:'gaussianBlur',radius:256}}});
+    const image=paint.imageDocuments.art;
+    const {detailTile}=imageLivePatchPlan(image);
+    assert.equal(detailTile,1022);
+    const doc={paint,revision:1},origin={documentId:'art',revision:1};
+    const config=await imageExportInput(doc,origin,{});
+    const invoke=(command,data)=>execFileSync(paintToolsExecutable(),[command],{input:JSON.stringify(data),maxBuffer:12*1024*1024});
+    const png=invoke('image-export',config);
+    if(scale===1){
+      const tile=invoke('image-preview',{...config,liveResolution:256,imageWindow:[1280,1280,1536],imageWindowOnly:true});
+      assert.equal(tile[0],87);
+      const expected=await sharp(png).extract({left:1280,top:0,width:1536,height:256}).ensureAlpha().raw().toBuffer();
+      assert.ok(expected.some(b=>b));
+      assert.ok(tile.subarray(1+640*1536*4,1+896*1536*4).equals(expected));
+    }else{
+      const boxes=detailRegions(image,[[1792.5,2360],[1920.5,2090]],detailTile);
+      assert.deepEqual(boxes[0],[3585,1,1022,339]);
+      for(const nativeRegion of boxes){
+        const [left,top,width,height]=nativeRegion;
+        const expected=await sharp(png).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
+        const tile=invoke('image-preview',imageNativeRegionInput(doc,{...origin,nativeRegion}));
+        assert.equal(tile[0],78);
+        assert.ok(expected.some(b=>b));
+        assert.ok(tile.subarray(1).equals(expected));
+      }
     }
   }
 });

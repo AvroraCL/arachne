@@ -118,7 +118,14 @@ pub(super) fn plan(bytes: &[u8]) -> Value {
             }
         }
     }
-    json!({ "patchable": patchable, "localEdits": local_edits, "bleed": bleed })
+    // 8K detail can be requested independently of the active layer.
+    // Allow for the extra editing pixel needed at odd output origins.
+    let margin: usize = request.layers.iter()
+        .filter_map(|layer| crate::filter_footprint::filter_margin(&layer.adjustment, 2))
+        .sum();
+    let room = crate::filter_footprint::preview_limit(margin, 2).saturating_sub(2 * margin);
+    let detail_tile = (room * 2).saturating_sub(2).clamp(1022, 1280);
+    json!({ "patchable": patchable, "localEdits": local_edits, "bleed": bleed, "detailTile": detail_tile })
 }
 
 #[derive(Deserialize)]

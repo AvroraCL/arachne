@@ -27,7 +27,6 @@ impl BoxPass {
     ) {
         let rows = length + 2 * self.padding;
         let samples = &mut self.samples[..rows * lanes];
-        let totals = &mut self.totals[..(rows + 1) * lanes];
         if stride == lanes {
             let live_start = self.padding * lanes;
             let live_end = live_start + length * lanes;
@@ -46,6 +45,28 @@ impl BoxPass {
             }
         }
 
+        self.finish(length, lanes, pixels[start..].chunks_mut(stride).take(length));
+    }
+
+    // Each vertical worker owns only its strip of each row.
+    fn columns(&mut self, rows: &mut [&mut [f32]], strip: usize) {
+        let height = rows.len();
+        for start in (0..rows[0].len()).step_by(strip) {
+            let end = (start + strip).min(rows[0].len());
+            let lanes = end - start;
+            let samples = &mut self.samples[..(height + 2 * self.padding) * lanes];
+            for (index, sample) in samples.chunks_exact_mut(lanes).enumerate() {
+                let y = index.saturating_sub(self.padding).min(height - 1);
+                sample.copy_from_slice(&rows[y][start..end]);
+            }
+            self.finish(height, lanes, rows.iter_mut().map(|r| &mut r[start..end]));
+        }
+    }
+
+    fn finish<'a>(&mut self, length: usize, lanes: usize, output: impl Iterator<Item = &'a mut [f32]>) {
+        let rows = length + 2 * self.padding;
+        let samples = &self.samples[..rows * lanes];
+        let totals = &mut self.totals[..(rows + 1) * lanes];
         // Preserve the reference's prefix order, including repeated edge
         // samples. The outer taps round to f32 before joining the f64 sum.
         totals[..lanes].fill(0.0);
@@ -65,8 +86,7 @@ impl BoxPass {
             }
         }
 
-        for row in 0..length {
-            let out = start + row * stride;
+        for (row, out) in output.enumerate() {
             let near = row * lanes;
             let far = (row + self.width + 1) * lanes;
             let after_near = &totals[near + lanes..near + 2 * lanes];
@@ -76,7 +96,7 @@ impl BoxPass {
             for lane in 0..lanes {
                 let core = after_core[lane] - after_near[lane];
                 let edge = (outer_near[lane] + outer_far[lane]) * self.edge;
-                pixels[out + lane] = ((core + f64::from(edge)) / self.divisor) as f32;
+                out[lane] = ((core + f64::from(edge)) / self.divisor) as f32;
             }
         }
     }
@@ -90,11 +110,6 @@ pub extern "C" fn arachne_gaussian_box_v1(radius: f64, edge: &mut f64) -> usize 
     *edge = weight;
     half
 }
-
-#[derive(Copy, Clone)]
-struct SharedPixels(*mut f32, usize);
-unsafe impl Send for SharedPixels {}
-unsafe impl Sync for SharedPixels {}
 
 impl BoxPass {
     fn new(padding: usize, width: usize, edge: f64, scratch_size: usize, strip: usize) -> Self {
@@ -110,6 +125,16 @@ impl BoxPass {
 }
 
 pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: usize, half: usize, edge: f64) {
+    blur_occupied(pixels, height, width, channels, half, edge, [0, height, 0, width]);
+}
+
+// Pixels outside the occupied rectangle are zero. Expand by exactly one
+// pass at a time. Each shortened line starts and ends on a zero sample
+// unless it reaches a canvas edge, preserving edge replication and sums.
+fn blur_occupied(
+    pixels: &mut [f32], height: usize, width: usize, channels: usize,
+    half: usize, edge: f64, [mut top, mut bottom, mut left, mut right]: [usize; 4],
+) {
     let padding = half + 1;
     let box_width = 2 * half + 1;
     let row_length = width * channels;
@@ -138,56 +163,60 @@ pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: us
         }
         return;
     }
-    let strip_count = row_length.div_ceil(strip);
-    let v_workers = workers.min(strip_count);
-    let h_workers = workers.min(height);
     for _ in 0..3 {
-        if height > 1 {
+        top = top.saturating_sub(padding);
+        bottom = (bottom + padding).min(height);
+        let rows = bottom - top;
+        let band = &mut pixels[top * row_length..bottom * row_length];
+        let first = left * channels;
+        let end = right * channels;
+        let strip_count = (end - first).div_ceil(strip);
+        let v_workers = workers.min(strip_count);
+        if rows > 1 {
             if v_workers <= 1 {
                 let mut pass = BoxPass::new(padding, box_width, edge, scratch_size, strip);
-                for start in (0..row_length).step_by(strip) {
-                    pass.lines(pixels, start, row_length, height, strip.min(row_length - start));
+                for start in (first..end).step_by(strip) {
+                    pass.lines(band, start, row_length, rows, strip.min(end - start));
                 }
             } else {
                 let strips_per = strip_count.div_ceil(v_workers);
-                let shared = SharedPixels(pixels.as_mut_ptr(), pixels.len());
+                let chunk = strips_per * strip;
+                let mut groups: Vec<_> = (0..strip_count.div_ceil(strips_per))
+                    .map(|_| Vec::with_capacity(rows)).collect();
+                for row in band.chunks_exact_mut(row_length) {
+                    for (group, slice) in groups.iter_mut().zip(row[first..end].chunks_mut(chunk)) {
+                        group.push(slice);
+                    }
+                }
                 std::thread::scope(|scope| {
-                    for worker in 0..v_workers {
-                        let first_strip = worker * strips_per;
-                        let last_strip = (first_strip + strips_per).min(strip_count);
-                        if first_strip >= last_strip {
-                            continue;
-                        }
+                    for mut group in groups {
                         scope.spawn(move || {
-                            let shared = shared;
-                            let mut pass = BoxPass::new(padding, box_width, edge, (height + 2 * padding) * strip, strip);
-                            // SAFETY: Each worker operates strictly on disjoint column offsets
-                            // [first_strip * strip .. last_strip * strip) within every row.
-                            let buf = unsafe { std::slice::from_raw_parts_mut(shared.0, shared.1) };
-                            for s in first_strip..last_strip {
-                                let start = s * strip;
-                                pass.lines(buf, start, row_length, height, strip.min(row_length - start));
-                            }
+                            let mut pass = BoxPass::new(padding, box_width, edge, (rows + 2 * padding) * strip, strip);
+                            pass.columns(&mut group, strip);
                         });
                     }
                 });
             }
         }
-        if width > 1 {
+        left = left.saturating_sub(padding);
+        right = (right + padding).min(width);
+        let columns = right - left;
+        let h_workers = workers.min(rows);
+        if columns > 1 {
             if h_workers <= 1 {
-                let mut pass = BoxPass::new(padding, box_width, edge, (width + 2 * padding) * channels, channels);
-                for row in 0..height {
-                    pass.lines(pixels, row * row_length, channels, width, channels);
+                let mut pass = BoxPass::new(padding, box_width, edge, (columns + 2 * padding) * channels, channels);
+                for row in 0..rows {
+                    pass.lines(band, row * row_length + left * channels, channels, columns, channels);
                 }
             } else {
-                let rows_per = height.div_ceil(h_workers);
+                let rows_per = rows.div_ceil(h_workers);
                 std::thread::scope(|scope| {
-                    for band in pixels.chunks_mut(rows_per * row_length) {
+                    for band in band.chunks_mut(rows_per * row_length) {
                         let band_rows = band.len() / row_length;
                         scope.spawn(move || {
-                            let mut pass = BoxPass::new(padding, box_width, edge, (width + 2 * padding) * channels, channels);
+                            let mut pass = BoxPass::new(padding, box_width, edge, (columns + 2 * padding) * channels, channels);
                             for row in 0..band_rows {
-                                pass.lines(band, row * row_length, channels, width, channels);
+                                pass.lines(band, row * row_length + left * channels, channels, columns, channels);
                             }
                         });
                     }
@@ -333,14 +362,14 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v2(
     radius: f64, options: &SpatialOptions, region: &mut SpatialRegion,
 ) -> bool {
     let canvas = unsafe { from_raw_parts(canvas, width * height) };
-    let Some(planned) = plan_spatial_filter(canvas, width, width, radius, options) else { return false };
+    let Some((planned, _)) = plan_spatial_filter(canvas, width, width, radius, options) else { return false };
     *region = planned;
     true
 }
 
 pub(crate) fn plan_spatial_filter(
     canvas: &[[f32; 4]], width: usize, grid: usize, radius: f64, options: &SpatialOptions,
-) -> Option<SpatialRegion> {
+) -> Option<(SpatialRegion, [usize; 4])> {
     let height = canvas.len() / width;
     // A tile's stride is independent of the authored image's sample density.
     let radius = radius * grid as f64 / 4096.0;
@@ -354,12 +383,13 @@ pub(crate) fn plan_spatial_filter(
     }
     let (half, edge) = gaussian_box(radius);
     let padding = 3 * (half + 1);
-    let top = top.saturating_sub(padding);
-    let left = left.saturating_sub(padding);
-    Some(SpatialRegion {
-        top, left, width: (right + padding).min(width) - left,
-        height: (bottom + padding).min(height) - top, half, edge,
-    })
+    let y = top.saturating_sub(padding);
+    let x = left.saturating_sub(padding);
+    let region = SpatialRegion {
+        top: y, left: x, width: (right + padding).min(width) - x,
+        height: (bottom + padding).min(height) - y, half, edge,
+    };
+    Some((region, [top - y, bottom - y, left - x, right - x]))
 }
 
 /// Copy, blur and composite the region onto the original drawing.
@@ -379,23 +409,33 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v4(
     };
     let count = (region.top + region.height) * width;
     let canvas = unsafe { from_raw_parts_mut(canvas, count) };
-    let result = apply_spatial_filter(canvas, width, region, options, space, mask);
+    let occupied = [0, region.height, 0, region.width];
+    let result = apply_spatial_filter(canvas, width, region, options, space, mask, occupied);
     write_error(result.map_err(Into::into), error, capacity)
 }
 
 pub(crate) fn apply_spatial_filter(
     canvas: &mut [[f32; 4]], width: usize, region: &SpatialRegion, options: &SpatialOptions,
-    space: &str, mask: Option<&DrawingMask>,
+    space: &str, mask: Option<&DrawingMask>, occupied: [usize; 4],
 ) -> std::io::Result<()> {
     let transfer = options.sharpen.then(|| WorkingTransfer::new(space));
     let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
     let canvas = &mut canvas[top * width..(top + height) * width];
-    let mut backing = DrawingScratch::new(crop_width * height, true)?;
+    let [y0, y1, x0, x1] = occupied;
+    let count = crop_width * height;
+    // Large sparse strokes need only touch the pages that contain ink.
+    let mut backing = if (y1 - y0) * (x1 - x0) < count / 2 && count <= 4096 * 4096 {
+        DrawingScratch::anonymous(count)?
+    } else {
+        DrawingScratch::new(count, true)?
+    };
     let scratch = backing.pixels();
-    for (original, row) in canvas.chunks_exact(width).zip(scratch.chunks_exact_mut(crop_width)) {
-        row.copy_from_slice(&original[left..left + crop_width]);
+    for y in y0..y1 {
+        let source = y * width + left;
+        scratch[y * crop_width + x0..y * crop_width + x1]
+            .copy_from_slice(&canvas[source + x0..source + x1]);
     }
-    blur(scratch.as_flattened_mut(), height, crop_width, 4, half, edge);
+    blur_occupied(scratch.as_flattened_mut(), height, crop_width, 4, half, edge, occupied);
     let Some(mask) = mask else {
         composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options, transfer.as_ref());
         return Ok(());
@@ -483,4 +523,27 @@ pub unsafe extern "C" fn arachne_alpha_bounds_v1(
         alpha_bounds_from_rows(rows, width, height, pixel_stride)
     };
     unsafe { *output = bounds; }
+}
+
+#[test]
+fn sparse_passes_match_full_lines_at_edges_and_between_strips() {
+    let (width, height) = (603, 497);
+    let (half, edge) = gaussian_box(73.35);
+    for area @ [top, bottom, left, right] in [
+        [0, 12, 0, 91],
+        [237, 265, 221, 300],
+        [height - 5, height, width - 1, width],
+    ] {
+        let mut full = vec![0.0; width * height * 4];
+        for y in top..bottom {
+            for x in left..right {
+                let i = (y * width + x) * 4;
+                full[i..i + 4].copy_from_slice(&[(x % 31) as f32 / 31., 0.3, 0.8, 1.]);
+            }
+        }
+        let mut local = full.clone();
+        blur(&mut full, height, width, 4, half, edge);
+        blur_occupied(&mut local, height, width, 4, half, edge, area);
+        assert!(local == full, "sparse blur changed pixels at {area:?}");
+    }
 }

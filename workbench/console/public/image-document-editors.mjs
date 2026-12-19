@@ -746,7 +746,7 @@ export function createDocumentEditor(ctx,bridge){
         nativeCanvas:prefs.autoDetail,patchLayer:localEdits?selected?.id:null,maskEnabled:selected?.maskEnabled,
         imageDocument:image,opacityLayer:standard?selected?.id:null,savedBounds:patchable&&!c.inspectMask?previous=>savedLayerDamage(previous,image,doc.paint.assets):undefined,
         draftBounds:patchable?op=>layoutDamage(image.layers,doc.paint.assets,op):undefined,
-        fastSize,visiblePixels,strokeBleed,filteredStroke:adjusted&&localEdits,detail:prefs.autoDetail,detailDelay:prefs.detailDelay,key:JSON.stringify([doc.id,doc.revision,c.documentId,c.inspectMask?c.layerId:null])};
+        fastSize,visiblePixels,strokeBleed,filteredStroke:adjusted&&localEdits,detailTile:plan.detailTile,detail:prefs.autoDetail,detailDelay:prefs.detailDelay,key:JSON.stringify([doc.id,doc.revision,c.documentId,c.inspectMask?c.layerId:null])};
     },
     onFrame:frame=>{
       stage.dataset.strokeWindow=frame.window?.join(',')??'';

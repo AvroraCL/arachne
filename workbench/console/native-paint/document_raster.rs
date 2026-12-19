@@ -68,7 +68,7 @@ fn padded_window(
     authored: &[Value],
     layers: &[Layer<'_>],
 ) -> Option<[usize; 3]> {
-    padded_window_at([left, top, side], authored, layers, 1)
+    padded_window_at([left, top, side], authored, layers, 1, false)
 }
 
 fn padded_window_at(
@@ -76,11 +76,13 @@ fn padded_window_at(
     authored: &[Value],
     layers: &[Layer<'_>],
     density: usize,
+    preview: bool,
 ) -> Option<[usize; 3]> {
+    let mut filter_padding = 0;
     let mut padding = 0;
     let mut moved = Vec::new();
     for (index, entry) in authored.iter().enumerate() {
-        padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
+        filter_padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
         if !entry["gradientTransform"].is_null() {
             return None;
         }
@@ -122,6 +124,7 @@ fn padded_window_at(
             padding += 3 * (gaussian_box(feather).0 + 1);
         }
     }
+    padding += filter_padding;
     let all = padding + moved.iter().map(|(reach, _)| reach).sum::<usize>();
     padding = if side + 2 * all <= 2048 {
         all
@@ -135,7 +138,15 @@ fn padded_window_at(
         }).sum::<usize>()
     };
     let padded = side + 2 * padding;
-    (padded <= 2048).then(|| {
+    // Keep the output and all non-filter dependencies within the original
+    // 2048px budget. Only preview jobs may borrow an extra filter halo,
+    // capped at one 256px Gaussian per side, even for stacked adjustments.
+    let limit = if preview {
+        crate::filter_footprint::preview_limit(filter_padding, density)
+    } else {
+        2048
+    };
+    (padded <= limit).then(|| {
         let origin = |offset: usize| offset.saturating_sub(padding).min(EDITING_SIDE - padded);
         [origin(left), origin(top), padded]
     })
@@ -323,7 +334,10 @@ impl Document<'_> {
         };
         let window_for = |bounds, resolution| {
             exact_window(bounds, resolution)
-                .and_then(|window| padded_window(window, authored, layers))
+                .and_then(|window| {
+                    let preview = matches!(output, OutputFrame::GridRegion(_));
+                    padded_window_at(window, authored, layers, 1, preview)
+                })
         };
         let point_bounds = match output {
             OutputFrame::Point([x, y]) if x < dimensions[0] && y < dimensions[1] => {
@@ -1215,11 +1229,11 @@ impl Canvas<'_> {
                 sharpen,
             };
             let side = self.grid[0];
-            let Some(region) = plan_spatial_filter(target, side, self.grid[1], radius, &options) else {
+            let Some((region, occupied)) = plan_spatial_filter(target, side, self.grid[1], radius, &options) else {
                 return Ok(());
             };
             return self.with_layer_mask(raw, layer, |mask| {
-                apply_spatial_filter(target, side, &region, &options, self.space, mask)?;
+                apply_spatial_filter(target, side, &region, &options, self.space, mask, occupied)?;
                 Ok(())
             });
         }

@@ -13,7 +13,7 @@ export function imageLivePatchPlan(image){
     const {layers}=image,frame=documentFrame(image);
     // Dirty rectangles index the saved preview bytes, not the export pixels.
     const [width,height]=previewDimensions(image,editingSide);
-    const {patchable,localEdits,bleed}=planImageLivePatch({width,height,frame,
+    const {patchable,localEdits,bleed,detailTile}=planImageLivePatch({width,height,frame,
       layers:layers.map(layer=>({id:layer.id,kind:layer.kind,parentId:layer.parentId,
         needsStack:Boolean(layer.clipped||layer.edgeDecontaminate||layer.warp&&!layer.maskWarpSteps?.length||
           layer.maskWarpSteps?.some(step=>!step.space||!step.placement)||
@@ -23,7 +23,7 @@ export function imageLivePatchPlan(image){
     // An adjustment above the pen must be evaluated with the live pixels.
     // The independent brush planes cannot represent that dependency.
     const lastAdjustment=layers.findLastIndex(layer=>layer.kind==='adjustment');
-    plan={patchable,localEdits,layers:new Map(layers.map((layer,index)=>[layer.id,
+    plan={patchable,localEdits,detailTile,layers:new Map(layers.map((layer,index)=>[layer.id,
       {layer,bleed:bleed[index],...(index<lastAdjustment?{adjusted:true}:{})}]))};
     livePatchPlans.set(image,plan);
   }
