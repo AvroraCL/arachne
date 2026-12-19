@@ -107,3 +107,20 @@ test('drawing prefers the linked channel and respects an explicit mask selection
   assert.equal(shared.drawingSource({...selected,target:'mask'},'color').id,'mask');
   assert.equal(shared.drawingSource({...selected,multiple:true},'color'),null);
 });
+
+test('a slow material catalogue cannot override a later manual selection',async t=>{
+  const pending=Promise.withResolvers();
+  const fetch=t.mock.method(globalThis,'fetch',()=>pending.promise);
+  const shared=createProjectState({draft(){},focusMaterial(name,id,target,slot){
+    shared.publish(materialView(doc,name,slot));return true;
+  }});
+  shared.publish(doc);
+  const first=shared.focusSurface('Steel'),second=shared.focusSurface('Glass');
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(shared.pendingSurface,'Glass');
+  shared.selectTextureSet('Trim');
+  pending.resolve(Response.json({textureSlots:{Steel:{base:{}},Glass:{base:{}}}}));
+  assert.deepEqual(await Promise.all([first,second]),[false,false]);
+  assert.equal(shared.document.source.material,'Trim');
+  assert.equal(shared.pendingSurface,undefined);
+});

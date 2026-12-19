@@ -1331,6 +1331,9 @@ async function verifyMarkedMaterialInspection(){
     try{
       const loading=page.waitForRequest('**/model.glb*');
       await page.reload({waitUntil:'domcontentloaded'});await loading;
+      // The picked surface now owns the stack. Explicitly return to the
+      // painted slot while the model is still loading.
+      await page.locator('.texture-set-row').getByText(project.source.material,{exact:true}).click();
       await coat.click();
     }finally{gate.resolve();}
     await view.waitFor();await view.and(page.locator('[data-inspected-channel=color]')).waitFor();

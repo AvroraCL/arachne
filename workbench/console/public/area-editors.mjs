@@ -824,7 +824,7 @@ export function registerAreaEditors(registry,bridge){
       if(mode==='view'){
         const picked=viewport.pickedSurface();
         void project.focusSurface(name).then(ok=>{
-          if(ok&&picked&&!disposed&&mode==='view'&&project.document?.pendingTextureSet&&!viewport.pickedSurface()){
+          if(ok&&picked&&!disposed&&mode==='view'&&project.document?.source.material===name&&!viewport.pickedSurface()){
             viewport.select(name,picked.sourceLabel,picked.objectId);project.notifyView('surfacePick');
           }
         }).catch(ctx.error);

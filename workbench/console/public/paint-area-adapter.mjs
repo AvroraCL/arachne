@@ -386,10 +386,14 @@ export function setupPaintAreas(hooks){
       project.notifyView('surfacePick');
       const {activeLabel,activeId}=scene;
       void project.focusSurface(material).then(ok=>{
-        if(ok&&preferredViewport===view&&project.document?.pendingTextureSet&&view.inspectModelSurface(material,activeLabel,activeId))
+        if(ok&&preferredViewport===view&&project.document?.source.material===material&&view.inspectModelSurface(material,activeLabel,activeId))
           project.notifyView('surfacePick');
       }).catch(error=>hooks.error(error.message));
     }
+    // An unpainted slot is a temporary layer target. Restore the original
+    // stack on return so the object inspector keeps its source parameters.
+    if(next==='modeling'&&project.document?.pendingTextureSet)
+      project.selectTextureSet(project.document.primaryMaterial);
     if(surface?.objectId!=null)void view?.selectPickedObject(surface);
     if(next==='drawing')imageEditor()?.followMaterial?.(drawing);
     syncWorkspaceButtons();hooks.remember();
