@@ -144,3 +144,12 @@ test('selection guard band covers the projected mesh and falls back for near, dy
   m.position.z=-.12;m.updateMatrixWorld();
   assert.equal(outlineRegion(camera,[m],1280,720,1),null);
 });
+
+test('copy preview shares its temporary draw budget without changing normal navigation',()=>{
+  const g=new T.PlaneGeometry(1,1,500,500),p=g.attributes.position.array,i=g.index.array;
+  const bounds=new Float32Array(6);
+  const normal=viewportLod(p,i),mirror=viewportLod(p,i,bounds,2),array=viewportLod(p,i,bounds,4);
+  assert.ok(normal.length>mirror.length&&mirror.length>array.length&&array.length>0);
+  assert.deepEqual(viewportLod(p,i,bounds,1),normal);
+  assert.deepEqual([...bounds],[-.5,-.5,0,.5,.5,0]);
+});

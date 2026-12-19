@@ -79,7 +79,7 @@ pub unsafe extern "C" fn viewport_lod(
     t: *mut [u32; 3],
     n: usize,
 ) -> usize {
-    unsafe { viewport_lod_bounds(p, vertices, t, n, std::ptr::null_mut()) }
+    unsafe { viewport_lod_bounds(p, vertices, t, n, std::ptr::null_mut(), 1) }
 }
 
 /// Also return the source AABB so preview copies and their highlights never
@@ -94,6 +94,7 @@ pub unsafe extern "C" fn viewport_lod_bounds(
     t: *mut [u32; 3],
     n: usize,
     bounds: *mut [f32; 3],
+    copies: usize,
 ) -> usize {
     let points = unsafe { slice::from_raw_parts(p, vertices) };
     let tris = unsafe { slice::from_raw_parts_mut(t, n) };
@@ -118,11 +119,19 @@ pub unsafe extern "C" fn viewport_lod_bounds(
             bounds.add(1).write(hi);
         }
     }
+    // The original surface, every copy and its wire overlay are drawn in
+    // the same frame. Cap only the transient copy preview, not ordinary
+    // navigation. Bound geometric error to one cell per axis.
+    let cells = match copies {
+        0 | 1 => 160.,
+        2 => 128.,
+        _ => 112.,
+    };
     let cell: Vec<_> = points
         .iter()
         .map(|p| {
             (0..3).fold(0u32, |v, k| {
-                v * 256 + (((p[k] - lo[k]) / size * 160.).round() as u32)
+                v * 256 + (((p[k] - lo[k]) / size * cells).round() as u32)
             })
         })
         .collect();
@@ -215,6 +224,7 @@ mod tests {
                 t.as_mut_ptr(),
                 t.len(),
                 bounds.as_mut_ptr(),
+                2,
             )
         };
         assert_eq!(&t[..kept], &[[0, 3, 4], [4, 0, 3]]);

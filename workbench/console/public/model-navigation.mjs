@@ -52,7 +52,7 @@ export function createNavigation(request){
           worker.onerror=()=>{worker.terminate();worker=null;finish({});};
         }
         const positions=e.position.array.slice(),index=e.index.array.slice();
-        worker.postMessage({positions,index,wire:e.wire},[positions.buffer,index.buffer]);
+        worker.postMessage({positions,index,wire:e.wire,copies:e.copies},[positions.buffer,index.buffer]);
         return;
       }catch{busy=null;}
     }
@@ -67,7 +67,9 @@ export function createNavigation(request){
     let e=entries.get(g);
     if(e&&!current(e)){forget(e);e=null;}
     if(!e){
-      e={g,position:p,index:i,version:p.version,revision:i.version,wire:!!m.userData.meshPaintPreview};
+      const batch=m.children.find(c=>c.isMesh&&c.geometry===g&&c.userData.meshPaintPreview);
+      const copies=batch?1+(batch.isInstancedMesh?batch.count:1):1;
+      e={g,copies,position:p,index:i,version:p.version,revision:i.version,wire:!!m.userData.meshPaintPreview};
       e.dispose=()=>forget(e);
       g.addEventListener('dispose',e.dispose);
       entries.set(g,e);
@@ -77,7 +79,7 @@ export function createNavigation(request){
       if(preview&&e.wire&&i.count<=3000000){
         try{
           const bounds=new Float32Array(6).fill(NaN);
-          const faces=viewportLod(p.array,i.array,bounds);
+          const faces=viewportLod(p.array,i.array,bounds,e.copies);
           if(faces){
             if(bounds.every(Number.isFinite)){
               // A conservative sphere from the original points, never the
