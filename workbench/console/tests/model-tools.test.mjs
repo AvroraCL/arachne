@@ -105,3 +105,14 @@ test('quad strips follow the surface, stop at a missed ray and undo without muta
   assert.throws(()=>layStrip(src,[1,2],new Vector2(-100,0),p=>new Vector2(p[0]*100,p[1]*100),
     v=>[v.x/100,v.y/100,0]));
 });
+
+import {previewGeometry} from '../mesh-preview.mjs';
+test('array and mirror buffers match full triangle evaluation including affected IDs',async()=>{
+  const tris=await edit(cube(),{type:'triangulateFaces',parts:[{primitive:0,selected:Array.from({length:12},(_,i)=>i)}]});
+  for(const type of ['mirror','array']){
+    const operation={type,node:0,primitive:0,axis:'Z',mm:35.25,count:4};
+    const full=await evaluateMesh(tris.bytes,{operation,preview:true});
+    const fast=await evaluateMesh(tris.bytes,{operation,preview:true,previewEncoding:'indexed32'});
+    assert.deepEqual(fast.visibleParts[0].packed,previewGeometry(full.visibleParts[0].mesh,true));
+  }
+});

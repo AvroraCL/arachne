@@ -51,3 +51,47 @@ export function previewGeometry(mesh,indexed){
   }
   return {positions,normals,uvs,affected};
 }
+
+// Repeated triangles have invariant UVs and face order. Stream directly from
+// the double precision cage so repeated offsets round only once, as on save.
+export function repeatPreview(mesh,axis,mm,copies,mirror){
+  if(!Number.isFinite(mm)||Math.abs(mm)>1e7||Math.abs(mm)<1e-6&&!(mirror&&mm===0))return null;
+  const faces=[...mesh.faces.values()];
+  if(faces.some(f=>f.length!==3||f.sourceTriangles||f.some(c=>!c.n)))return null;
+  const count=faces.length*copies,step=mm/1000;
+  const positions=new Float32Array(count*9),normals=new Float32Array(count*9),uvs=new Float32Array(count*6);
+  const indices=new Uint32Array(count*3),affected=new Uint32Array(count-faces.length);
+  const component='xyz'[axis];
+  for(let i=0;i<faces.length;i++){
+    const f=faces[i];
+    polygonNormal(f);
+    for(let k=0;k<3;k++){
+      const {p,n,uv}=f[k],offset=i*3+k;
+      p.toArray(positions,offset*3);n.toArray(normals,offset*3);uv.toArray(uvs,offset*2);
+      indices[offset]=offset;
+    }
+  }
+  for(let j=1;j<copies;j++){
+    const base=j*faces.length;
+    if(!mirror){
+      positions.copyWithin(base*9,0,faces.length*9);
+      normals.copyWithin(base*9,0,faces.length*9);
+      uvs.copyWithin(base*6,0,faces.length*6);
+    }
+    for(let i=0;i<faces.length;i++){
+      affected[base+i-faces.length]=base+i;
+      for(let k=0;k<3;k++){
+        const c=faces[i][mirror?2-k:k],offset=(base+i)*3+k;
+        indices[offset]=offset;
+        if(mirror){
+          c.p.toArray(positions,offset*3);c.n.toArray(normals,offset*3);c.uv.toArray(uvs,offset*2);
+          normals[offset*3+axis]*=-1;
+          positions[offset*3+axis]=2*step-c.p[component];
+        }else positions[offset*3+axis]=c.p[component]+j*step;
+      }
+    }
+  }
+  const pack=v=>Buffer.from(v.buffer).toString('base64');
+  return {encoding:'indexed32',positions:pack(positions),normals:pack(normals),uvs:pack(uvs),
+    indices:pack(indices),affected:pack(affected)};
+}

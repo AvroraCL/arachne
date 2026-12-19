@@ -1,3 +1,4 @@
+import {repeatPreview} from './mesh-preview.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
@@ -672,6 +673,12 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       let faceBudget=0;
       for(let i=0;i<count;i++)faceBudget+=part(op.node,i).faces.size*copies;
       if(faceBudget>capacity.faces)throw Error('阵列或镜像结果超过 本机 '+capacity.faces+' 面预算');
+      if(request.preview&&request.previewEncoding==='indexed32'&&count===1&&changed.size===1&&
+          step===steps.length-1&&!capture&&!op.clip&&!op.uniqueMaterial&&!hidden.has(op.node)&&!frames.some(f=>f.at>step)){
+        const packed=repeatPreview(target,axis,op.mm/scale,copies,op.type==='mirror');
+        if(packed)return {steps,faceCount:faceBudget,visibleParts:[{node:op.node,primitive:0,replaceNode:true,
+          materialName:doc.materials?.[target.material]?.name,packed}]};
+      }
       for(let i=0;i<count;i++){
         const input=part(op.node,i);
         const cloneSlot=copy=>{
