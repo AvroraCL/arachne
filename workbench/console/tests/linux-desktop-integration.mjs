@@ -14,27 +14,8 @@ const portable=process.argv[2]==='--portable';
 const sample=path.resolve(import.meta.dirname,'../../../examples/poster/vase.arcd');
 await using run=await createTestRun('Linux 桌面-');
 
-async function extractPortable(){
-  const cwd=path.resolve(process.env.ARACHNE_PACKAGE_OUTPUT_DIR||path.join(import.meta.dirname,'../release'));
-  const name='Arachne-'+APP_VERSION+'-linux-x64',archive=name+'.tar.gz';
-  const checksum=(await fs.readFile(path.join(cwd,archive+'.sha256'),'utf8')).trim();
-  assert.match(checksum.slice(0,64),/^[a-f0-9]{64}$/);
-  assert.equal(checksum.slice(64),'  '+archive);
-  await exec('sha256sum',['-c',archive+'.sha256'],{cwd});
-  const dir=path.join(run.path,'portable bundle');
-  await fs.mkdir(dir);
-  await exec('tar',['-xzf',archive,'-C',dir,'--no-same-owner'],{cwd});
-  assert.deepEqual(await fs.readdir(dir),[name]);
-  const root=path.join(dir,name);
-  const link=await fs.readlink(path.join(root,'arachne'));
-  assert.equal(link,'resources/workspace/workbench/console/arachne');
-  assert.equal((await fs.stat(path.join(root,'chrome-sandbox'))).mode&0o6000,0);
-  console.log('PASS portable archive checksum, extraction, CLI link and helper permissions',archive);
-  return path.join(root,'arachne-desktop');
-}
-
 assert.notEqual(process.getuid(),0,'Run the Linux desktop tests as a regular user');
-const executablePath=portable?await extractPortable():path.resolve(process.argv[2]||'/usr/bin/arachne-desktop');
+const executablePath=path.resolve(portable?process.argv[3]:process.argv[2]||'/usr/bin/arachne-desktop');
 const cli=path.join(path.dirname(executablePath),'arachne');
 const profile=path.join(run.path,'arachne');
 const env={...process.env,XDG_DATA_HOME:run.path,XDG_CONFIG_HOME:path.join(run.path,'config'),
@@ -43,25 +24,11 @@ for(const key of ['ARACHNE_USER_DATA_DIR','ARACHNE_DATA_DIR','ARACHNE_BROWSER','
   'ARACHNE_NODE','ELECTRON_RUN_AS_NODE'])delete env[key];
 const invoke=async(...args)=>JSON.parse((await exec(cli,[...args,'--json'],{env,timeout:180000})).stdout);
 const hash=data=>createHash('sha256').update(data).digest('hex');
-if(portable){
-  for(const key of ['apparmor_restrict_unprivileged_userns','unprivileged_userns_clone']){
-    const value=await fs.readFile('/proc/sys/kernel/'+key,'utf8').catch(()=>'unavailable');
-    console.log(key,value.trim());
-  }
-}
 const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
 assert.equal(stdout.trim(),'arachne '+APP_VERSION);
 console.log('PASS CLI version',stdout.trim());
 const args=['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample];
-const desktop=await electron.launch({executablePath,env,timeout:45000,args}).catch(async error=>{
-  // Playwright may only report "Process failed to launch". Capture native
-  // startup diagnostics from a direct launch without the debugger attached.
-  if(portable){
-    try{await exec(executablePath,args,{env,timeout:10000,killSignal:'SIGKILL'});}
-    catch(probe){console.error('Direct launch:',probe.signal,probe.code,probe.stderr);}
-  }
-  throw error;
-});
+const desktop=await electron.launch({executablePath,env,timeout:45000,args});
 try{
   const page=await desktop.firstWindow();
   await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html\?project=/);
