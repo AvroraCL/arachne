@@ -93,3 +93,16 @@ test('M-01 independent viewport subdivision and sparse input cage survive save a
   await assert.rejects(evaluateMesh(bytes,{operation:{...move,row:-1}}),/顶点/);
   await assert.rejects(evaluateMesh(source,{operation:{...operation,viewportLevels:4}}),/视口细分/);
 });
+
+test('M-01 mirror and array preserve both RF_Pivot slots in resident previews',async()=>{
+  const node=unpack(source).doc.nodes.findIndex(n=>n.name==='RF_Pivot');
+  for(const type of ['array','mirror']){
+    const operation={type,node,primitive:0,axis:'X',mm:10,count:4};
+    const result=await evaluateMesh(source,{operation,preview:true,previewEncoding:'binary32',gpuInstances:true});
+    assert.equal(result.visibleParts.length,2);
+    for(const {packed} of result.visibleParts){
+      assert.equal(packed.instances.copies,type==='array'?4:2);
+      assert.ok(Math.abs(packed.stepPerMm*10-packed.instances.step)<1e-8);
+    }
+  }
+});

@@ -23,7 +23,7 @@ const {runMeshJob,stopMeshWorker}=await import(base+'/bench-entry.mjs');
 const src=read('public/paint-modeling.mjs'),preview=src.slice(src.indexOf('    previewMesh(op,parts){'),src.indexOf('\n    },',src.indexOf('    previewMesh(op,parts){')));
 if(!preview.startsWith('    previewMesh'))throw Error('Update preview harness for this revision');
 const modern=fs.existsSync(base+'/public/model-navigation.mjs');
-const imports=modern?"import {viewportEdges} from './uv-selection-geometry.mjs';":'';
+const imports=modern?"import {viewportEdges,weldModelPositions} from './uv-selection-geometry.mjs';":'';
 const arr=[];
 const server=http.createServer(async(req,res)=>{
  try{

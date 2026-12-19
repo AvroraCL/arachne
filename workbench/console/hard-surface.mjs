@@ -801,11 +801,18 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       let faceBudget=0;
       for(let i=0;i<count;i++)faceBudget+=part(op.node,i).faces.size*copies;
       if(faceBudget>capacity.faces)throw Error('阵列或镜像结果超过 本机 '+capacity.faces+' 面预算');
-      if(!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&count===1&&changed.size===1&&
+      const gpu=binary&&request.gpuInstances===true;
+      if(!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&(count===1||gpu)&&changed.size===count&&
           step===steps.length-1&&!capture&&!op.clip&&!op.uniqueMaterial&&!hidden.has(op.node)&&!frames.some(f=>f.at>step)){
-        const packed=repeatPreview(target,axis,op.mm/scale,copies,op.type==='mirror',binary,request.gpuInstances===true);
-        if(packed)return {steps,faceCount:faceBudget,visibleParts:[{node:op.node,primitive:0,replaceNode:true,
-          materialName:doc.materials?.[target.material]?.name,packed:packed.instances?{...packed,stepPerMm:1/(scale*1000)}:packed}]};
+        const visibleParts=[];
+        for(let primitive=0;primitive<count;primitive++){
+          const input=part(op.node,primitive);
+          const packed=repeatPreview(input,axis,op.mm/scale,copies,op.type==='mirror',binary,gpu);
+          if(!packed)break;
+          if(packed.instances)packed.stepPerMm=1/(scale*1000);
+          visibleParts.push({node:op.node,primitive,replaceNode:true,materialName:doc.materials?.[input.material]?.name,packed});
+        }
+        if(visibleParts.length===count)return {steps,faceCount:faceBudget,visibleParts};
       }
       for(let i=0;i<count;i++){
         const input=part(op.node,i);

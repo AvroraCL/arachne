@@ -1992,8 +1992,8 @@ export function createPaintModeling(report, project = {}) {
     },
     previewMesh(op,parts){
       const ghosts=[],hidden=new Map();
-      let adjust;
-      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,stepPerMm,encoding,materialName,replaceNode} of parts){
+      const adjustments=[];
+      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,stepPerMm,cornerRows,encoding,materialName,replaceNode} of parts){
         const sources=meshes.filter(m=>ownerOf(m)?.userData.modelingId===node);
         if(replaceNode)for(const source of sources)hidden.set(source,source.visible);
         const sameSlot=m=>m.userData.original.userData.viewportOriginalMaterials?.some(mat=>(mat.userData.sourceMaterial||mat.name)===materialName);
@@ -2025,7 +2025,10 @@ export function createPaintModeling(report, project = {}) {
           // Share positions and edge indices. Negative instance transforms are
           // unsupported in THREE, so mirror at the object level for culling.
           const {axis,step,copies,mirror}=instances;
-          const lines=new THREE.BufferGeometry(),edges=viewportEdges(index,geometry.attributes.position.count);
+          const position=geometry.attributes.position;
+          const ids=cornerRows?weldModelPositions(position):null;
+          const edges=viewportEdges(ids?index.map(i=>ids[i]):index,position.count);
+          const lines=new THREE.BufferGeometry();
           lines.setAttribute('position',geometry.attributes.position);
           lines.setIndex(new THREE.BufferAttribute(edges,1));
           const ink=new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false});
@@ -2043,11 +2046,11 @@ export function createPaintModeling(report, project = {}) {
             batch.add(wire);
           }
           ghost.add(batch);
-          if(parts.length===1&&op.node===node&&op.type===(mirror?'mirror':'array')&&
+          if(op.node===node&&op.type===(mirror?'mirror':'array')&&
              op.axis==='XYZ'[axis]&&Number.isFinite(stepPerMm)&&stepPerMm>0){
             const shape=({mm,...rest})=>JSON.stringify(rest);
             const key=shape(op);
-            adjust=next=>{
+            adjustments.push(next=>{
               if(previewSources!==hidden||shape(next)!==key)return false;
               const distance=next.mm*stepPerMm;
               if(!Number.isFinite(distance)||Math.abs(distance)>1e4||
@@ -2059,9 +2062,8 @@ export function createPaintModeling(report, project = {}) {
                 object.matrix.copy(transform);object.matrixWorldNeedsUpdate=true;
               }
               if(!mirror){batch.instanceMatrix.needsUpdate=true;batch.boundingSphere=batch.boundingBox=null;}
-              context.request();
               return true;
-            };
+            });
           }
         }else if(changed.length){
           const lines=new THREE.BufferGeometry(),edges=viewportEdges(index,geometry.attributes.position.count,changed);
@@ -2091,7 +2093,10 @@ export function createPaintModeling(report, project = {}) {
         for(const [m,v] of hidden)m.visible=v;
         context?.request();
       };
-      release.update=adjust;
+      if(adjustments.length===parts.length)release.update=next=>{
+        if(!adjustments.every(apply=>apply(next)))return false;
+        context.request();return true;
+      };
       return release;
     },
     viewportRows,viewportInfo,applyViewport,

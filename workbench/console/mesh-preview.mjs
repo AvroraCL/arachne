@@ -62,12 +62,12 @@ export function previewGeometry(mesh,indexed,binary=false){
 export function repeatPreview(mesh,axis,mm,copies,mirror,binary=false,gpu=false){
   if(!Number.isFinite(mm)||Math.abs(mm)>1e7||Math.abs(mm)<1e-6&&!(mirror&&mm===0))return null;
   const faces=[...mesh.faces.values()];
-  if(faces.some(f=>f.length!==3||f.sourceTriangles||f.some(c=>!c.n)))return null;
   const count=faces.length*copies,step=mm/1000;
   if(binary&&gpu){
     const packed=indexedPreview({...mesh,affected:null},true);
-    return {...packed,instances:{axis,step,copies,mirror}};
+    return {...packed,cornerRows:true,instances:{axis,step,copies,mirror}};
   }
+  if(faces.some(f=>f.length!==3||f.sourceTriangles||f.some(c=>!c.n)))return null;
   const positions=new Float32Array(count*9),normals=new Float32Array(count*9),uvs=new Float32Array(count*6);
   const indices=new Uint32Array(count*3),affected=new Uint32Array(count-faces.length);
   const component='xyz'[axis];
