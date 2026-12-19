@@ -44,12 +44,24 @@ for(const key of ['ARACHNE_USER_DATA_DIR','ARACHNE_DATA_DIR','ARACHNE_BROWSER','
 const invoke=async(...args)=>JSON.parse((await exec(cli,[...args,'--json'],{env,timeout:180000})).stdout);
 const hash=data=>createHash('sha256').update(data).digest('hex');
 if(portable){
-  const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
-  assert.equal(stdout.trim(),'arachne '+APP_VERSION);
-  console.log('PASS extracted CLI',stdout.trim());
+  for(const key of ['apparmor_restrict_unprivileged_userns','unprivileged_userns_clone']){
+    const value=await fs.readFile('/proc/sys/kernel/'+key,'utf8').catch(()=>'unavailable');
+    console.log(key,value.trim());
+  }
 }
-const desktop=await electron.launch({executablePath,env,timeout:45000,
-  args:['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample]});
+const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
+assert.equal(stdout.trim(),'arachne '+APP_VERSION);
+console.log('PASS CLI version',stdout.trim());
+const args=['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample];
+const desktop=await electron.launch({executablePath,env,timeout:45000,args}).catch(async error=>{
+  // Playwright may only report "Process failed to launch". Capture native
+  // startup diagnostics from a direct launch without the debugger attached.
+  if(portable){
+    try{await exec(executablePath,args,{env,timeout:10000,killSignal:'SIGKILL'});}
+    catch(probe){console.error('Direct launch:',probe.signal,probe.code,probe.stderr);}
+  }
+  throw error;
+});
 try{
   const page=await desktop.firstWindow();
   await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html\?project=/);
@@ -71,9 +83,7 @@ try{
   const health=await page.evaluate(async()=> (await fetch('/api/health')).json());
   assert.equal(health.version,APP_VERSION);
   assert.equal(health.nativeRuntime.version,APP_VERSION);
-  const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
-  assert.equal(stdout.trim(),'arachne '+APP_VERSION);
-  console.log('PASS desktop service, Rust and CLI version',APP_VERSION);
+  console.log('PASS desktop service and Rust version',APP_VERSION);
   const catalog=await invoke('project','list');
   assert.equal(catalog.dataDir,path.join(profile,'data'));
   assert.equal(catalog.projects.find(p=>p.id===id)?.name,'釉彩 青花瓷瓶');
