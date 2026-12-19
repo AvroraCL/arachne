@@ -65,3 +65,49 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     }
     Ok(json!({"weights":weights, "strips":strips, "limit":limit}))
 }
+
+// Each trimmed face contributes a directed side to the cap. Open fans
+// have one unmatched start and end. Closing only those endpoints keeps
+// the original boundary open. Reject bow ties and disjoint fans.
+pub(super) fn caps(req: &Request) -> Result<Value> {
+    use std::collections::BTreeMap;
+    let mut fans = BTreeMap::<u32, Vec<(u32, u32)>>::new();
+    if req.picked.len() % 3 != 0 {
+        return Err("顶点倒角边界无效");
+    }
+    for &[v, a, b] in req.picked.as_chunks::<3>().0 {
+        fans.entry(v).or_default().push((a, b));
+    }
+    let mut caps = vec![];
+    for sides in fans.values() {
+        if sides.len() == 1 {
+            continue;
+        }
+        let mut next = BTreeMap::new();
+        let mut incoming = BTreeSet::new();
+        for &(a, b) in sides {
+            if a == b || next.insert(a, b).is_some() || !incoming.insert(b) {
+                return Err("倒角边界分叉，请先检查面朝向和多面共用边");
+            }
+        }
+        let start = next
+            .keys()
+            .find(|v| !incoming.contains(*v))
+            .copied()
+            .unwrap_or(sides[0].0);
+        let mut ring = vec![start];
+        let mut current = start;
+        while let Some(to) = next.remove(&current) {
+            if to == start {
+                break;
+            }
+            ring.push(to);
+            current = to;
+        }
+        if !next.is_empty() || ring.len() < 3 {
+            return Err("倒角顶点连接了分离的面，请先拆分顶点");
+        }
+        caps.push(ring);
+    }
+    Ok(json!({"caps":caps}))
+}

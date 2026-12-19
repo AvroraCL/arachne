@@ -258,6 +258,7 @@ fn solve(req: Request) -> Result<Value> {
         "quadPatch" => patch::quads(&req, &edges),
         "repairSolid" => patch::repair(req, edges),
         "outside" | "inside" => Ok(json!({"reverse":winding(&req,&edges)?.reverse})),
+        "vertexCaps" => bevel::caps(&req),
         "openBevel" => bevel::plan(&req, &edges),
         "inset" => inset::plan(&req, &edges),
         "quads" => Ok(pair(&req, &edges)),

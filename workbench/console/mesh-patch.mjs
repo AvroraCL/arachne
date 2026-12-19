@@ -1,7 +1,7 @@
 import {Vector3} from 'three';
 import {blendData} from './mesh-corner-data.mjs';
 import {boundary,edgeKey,triangles,polygonNormal} from './mesh-glb.mjs';
-import {modelTools,capacity} from './public/uv-selection-geometry.mjs';
+import {modelTools,capacity,planMeshFaces} from './public/uv-selection-geometry.mjs';
 
 export function normalOffsets(faces,amount){
   const ids=new Map(),points=[],rows=[];
@@ -32,7 +32,7 @@ function cycle(sides){
 export function vertexBevel(mesh,op,chart){
   const ids=new Set(op.vertices?.map(i=>mesh.renderIds[i]));
   if(!ids.size||ids.has(undefined)||!Number.isFinite(op.mm)||op.mm<=0)throw Error('请选择顶点并输入正宽度');
-  const cuts=new Map(),ends=new Map(),created=[];
+  const cuts=new Map(),ends=new Map(),created=[],picked=[];
   function trim(a,b){
     const key=a.id+':'+b.id;
     if(!cuts.has(key))cuts.set(key,mesh.nextVertex++);
@@ -47,17 +47,37 @@ export function vertexBevel(mesh,op,chart){
       if(!ids.has(c.id)){result.push(c);continue;}
       const a=trim(c,f[(j+f.length-1)%f.length]),b=trim(c,f[(j+1)%f.length]);
       result.push(a,b);
-      if(!ends.has(c.id))ends.set(c.id,[]);
-      ends.get(c.id).push([b,a]);
+      ends.set(a.id,a);ends.set(b.id,b);
+      picked.push(c.id,b.id,a.id);
     }
     triangles(result);mesh.faces.set(id,result);
   }
-  for(const sides of ends.values()){
-    if(sides.length===1)continue;
-    const cap=cycle(sides).map(c=>({...c}));
+  const {caps}=planMeshFaces({mode:'vertexCaps',faces:[],selected:[],picked});
+  if(mesh.faces.size+caps.length>capacity.faces)throw Error('顶点倒角超过当前面数预算');
+  const merged=new Map(),outgoing=new Set();
+  for(let i=1;i<picked.length;i+=3)outgoing.add(picked[i]);
+  for(const ring of caps){
+    // The two sides of a nearly coincident slit can end at the same
+    // Float32 position after trimming. Join only new tips of this fan,
+    // without merging the original vertices or their UV corners.
+    const first=ends.get(ring[0]),last=ends.get(ring.at(-1));
+    if(ring.length>3&&!outgoing.has(last.id)&&first.p.distanceTo(last.p)<1e-5*Math.min(op.mm/1000,
+        first.p.distanceTo(ends.get(ring[1]).p)*4,last.p.distanceTo(ends.get(ring.at(-2)).p)*4)){
+      merged.set(ring.pop(),first);
+    }
+    const cap=ring.map(id=>({...ends.get(id)}));
     triangles(cap);created.push(cap);mesh.faces.set(mesh.nextFace++,cap);
   }
+  if(merged.size){
+    for(const face of mesh.faces.values())for(const c of face){
+      const tip=merged.get(c.id);
+      if(tip){c.id=tip.id;c.p=tip.p;}
+    }
+    for(const [key,id] of cuts)if(merged.has(id))cuts.set(key,merged.get(id).id);
+  }
   chart(mesh,created);
+  for(const field of ['seams','sharpEdges'])if(mesh[field])
+    mesh[field]=mesh[field].map(([a,b])=>[cuts.get(a+':'+b)??a,cuts.get(b+':'+a)??b]);
 }
 
 // Coons patch with an exact boundary and adjustable starting corner.
