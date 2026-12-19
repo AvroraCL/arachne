@@ -17,6 +17,17 @@ function remember(value){
 // retain ownership of all other right clicks.
 export function brushPalette(host,{signal,painter,bridge,mode,world=false,tools,changed}){
   let popup;
+  // A toolbar button can still own focus after switching to paint. Prefer
+  // the brush under the pointer unless text or a dialog owns the key.
+  document.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey||
+      !['[',']'].includes(event.key)||!host.matches(':hover')||!['paint','mask'].includes(mode())||
+      event.target.closest?.('input,textarea,select,[contenteditable],[role=textbox]')||
+      document.querySelector('dialog[open],:popover-open'))return;
+    if(painter.adjustRadius(event.key==='['?-1:1,!world)){
+      event.preventDefault();event.stopImmediatePropagation();
+    }
+  },{capture:true,signal});
   signal.addEventListener('abort',()=>popup?.remove(),{once:true});
   host.addEventListener('contextmenu',event=>{
     const target=mode();

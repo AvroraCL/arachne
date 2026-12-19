@@ -1,3 +1,4 @@
+import {actionHints} from './action-hints.mjs';
 import {monitorTextures} from './texture-resources.mjs';
 import {APP_VERSION} from './app-version.mjs';
 import {createContextActions,panelSummary} from './area-chrome.mjs';
@@ -23,9 +24,15 @@ const hints={
   library:[['左键','选择资源'],['滚轮','浏览']],
   console:[['左键','编辑命令'],['滚轮','浏览日志']],
 };
-function contextHints(editor,tool){
+export function contextHints(editor,tool,action){
+  if(action==='numeric')return [['拖动','调节'],['Shift','精调'],['Ctrl','吸附'],['双击','输入算式'],['右键','参数菜单'],['Esc','取消']];
+  if(['adjust','transform','modal','knife','sample','box','sculpt'].includes(action))return actionHints(action);
+  if(editor==='texturePaint'||editor==='image'&&['画笔','橡皮擦','蒙版画笔','蒙版橡皮擦'].includes(tool)){
+    if(editor==='texturePaint'&&!['paint','mask'].includes(tool))return [...actionHints(tool),...pan];
+    return [['左键',tool==='mask'?'绘制蒙版':'绘制'],['右键','快捷笔刷'],['Ctrl+右键','调节笔刷'],...pan];
+  }
   if(editor==='viewport'){
-    if(tool==='paint'||tool==='mask')return [['左键','绘制'],['中键','旋转'],['Shift+右键','旋转环境光'],['Ctrl+右键','调节笔刷']];
+    if(tool==='paint'||tool==='mask')return [['左键',tool==='mask'?'绘制蒙版':'绘制'],['右键','快捷笔刷'],['中键','旋转'],['Shift+右键','旋转环境光'],['Ctrl+右键','调节笔刷']];
     const label={object:'选择物体',edit:'选择元素',cursor:'放置游标',measure:'测量',annotate:'标注',
       translate:'移动',rotate:'旋转',scale:'缩放',fill:'填充',place:'放置贴花'};
     if(tool==='view')return [...navigation,['Shift+右键','旋转环境光']];
@@ -112,29 +119,31 @@ export function setupWorkbenchStatus(workspace,project){
   project.subscribe(stats);
   stats({kind:'project'});
 
-  let current,last,onPanel=false;
+  let current,last,onPanel=false,onNumber=false;
   function refresh(){
     const editor=current?.dataset.editor,tool=current?.dataset.statusTool;
     const large=!!current?.closest('[data-maximized]');
-    const key=[editor,tool,large,onPanel].join('/');
+    const action=onNumber?'numeric':current?.dataset.statusAction;
+    const key=[editor,tool,action,large,onPanel].join('/');
     if(key===last)return;
     last=key;
-    const items=onPanel?[['左键','展开 / 折叠'],['拖动','连续开合'],[/Mac/.test(navigator.platform)?'⌘+左键':'Ctrl+左键','单独展开'],['Shift+左键','同组展开 / 折叠']]:editor?contextHints(editor,tool):[];
+    const items=onPanel?[['左键','展开 / 折叠'],['拖动','连续开合'],[/Mac/.test(navigator.platform)?'⌘+左键':'Ctrl+左键','单独展开'],['Shift+左键','同组展开 / 折叠']]:editor?contextHints(editor,tool,action):[];
     nodes.hints.replaceChildren(...items.map(([k,v])=>hint(k,v)),hint('Ctrl+空格',large?'还原区域':'最大化区域'));
   }
   const observer=new MutationObserver(refresh);
-  function show(area,panel=false){
-    onPanel=panel;
+  function show(area,panel=false,numeric=false){
+    onPanel=panel;onNumber=numeric;
     if(area!==current){
       observer.disconnect();current=area;
-      if(area)observer.observe(area,{attributes:true,attributeFilter:['data-status-tool']});
+      if(area)observer.observe(area,{attributes:true,attributeFilter:['data-status-tool','data-status-action']});
     }
     refresh();
   }
   function follow(event){
     const area=event.target.closest('.editor-area');
     const panel=!!event.target.closest(panelSummary);
-    if(area&&(area!==current||panel!==onPanel))show(area,panel);
+    const numeric=!!event.target.closest('.workspace-range-field,.studio-scrub-label');
+    if(area&&(area!==current||panel!==onPanel||numeric!==onNumber))show(area,panel,numeric);
   }
   workspace.addEventListener('pointerover',follow,true);
   workspace.addEventListener('focusin',follow,true);

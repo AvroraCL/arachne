@@ -1,0 +1,33 @@
+// Only show actions that can be started in the current selection mode.
+export function modelAction(mode,state,box=false){
+  if(box)return 'box';
+  if(state?.modal)return state.modal.tool==='knife'?'knife':
+    ['translate','rotate','scale'].includes(state.modal.tool)?'transform':'modal';
+  if(mode==='object')return state?.selectedIds?.length?'selected':'pick';
+  if(mode==='edit')return state?.elementCount?state.element:'element';
+  return mode;
+}
+
+const accept=[['Enter','确认'],['Esc','取消']];
+const brush=[['右键','快捷笔刷'],['[ / ]','笔刷大小'],['X','交换颜色']];
+const actions={
+  box:[['拖动','框选'],['Shift','减选'],['Esc','退出']],
+  knife:[['左键','落刀'],...accept],
+  transform:[['X/Y/Z','约束轴'],['Shift','精调'],['Ctrl','吸附'],...accept],
+  modal:accept,
+  pick:[['左键','选择物体'],['A','全选'],['Shift+A','添加']],
+  selected:[['G/R/S','变换'],['Tab','编辑网格'],['F2','重命名']],
+  element:[['1/2/3','点边面'],['左键','选择元素'],['A','全选'],['Tab','物体']],
+  face:[['E','挤出'],['I','内插'],['G/R/S','变换'],['Tab','物体']],
+  edge:[['Ctrl+B','倒角'],['E','挤出'],['Ctrl+R','环切'],['Tab','物体']],
+  vertex:[['G/R/S','变换'],['1/2/3','点边面'],['Tab','物体']],
+  sample:[['左键','材质取样'],['Esc','取消']],
+  paint:brush,mask:brush,
+  adjust:[['横拖','半径'],['竖拖','硬度'],['Shift','精调'],...accept],
+  sculpt:[['拖动','雕刻'],['Shift','平滑'],['Ctrl','反向'],['Esc','取消']],
+  view:[['左键','选择材质'],['C','切通道'],['M','完整材质']],
+  place:[['左键','放置贴花'],['Esc','取消']],
+  fill:[['左键','填充蒙版'],['X','交换颜色']],
+  orbit:[['B','画笔'],['空格','平移'],['滚轮','缩放']],
+};
+export function actionHints(action){return actions[action]??[];}

@@ -22,3 +22,15 @@ test('status follows object, light and edit selection and clears on unload',()=>
   assert.equal(selectionText({...scene,mode:'edit',element:'face',elementCount:4},1,null),'面 已选 4');
   assert.equal(selectionText(null,1,null),'');
 });
+
+test('viewport shortcuts follow selection, modal edits and live brush modes',async()=>{
+  const {modelAction,actionHints}=await import('../public/action-hints.mjs');
+  const {contextHints}=await import('../public/workbench-status.mjs');
+  assert.equal(modelAction('object',{selectedIds:[]}), 'pick');
+  assert.equal(modelAction('edit',{element:'edge',elementCount:1}), 'edge');
+  assert.equal(modelAction('edit',{element:'edge',elementCount:0}), 'element');
+  assert.equal(modelAction('object',{modal:{tool:'translate'}}),'transform');
+  assert.ok(actionHints('transform').some(([key])=>key==='Esc'));
+  assert.ok(contextHints('viewport','mask').some(([key,text])=>key==='右键'&&text==='快捷笔刷'));
+  assert.ok(contextHints('texturePaint','paint').some(([key])=>key==='Ctrl+右键'));
+});

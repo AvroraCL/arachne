@@ -1,3 +1,4 @@
+import {actionHints,modelAction} from './action-hints.mjs';
 import {brushPalette} from './brush-palette.mjs';
 import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {renderDocument} from './material-focus.mjs';
@@ -124,6 +125,7 @@ export function registerAreaEditors(registry,bridge){
     const {host,project,state,onChange}=ctx,lifecycle=new AbortController(),signal=lifecycle.signal;
     let mode=state.mode||'object',disposed=false,parked=false,shown=true,loading=null,projectId=null,modelSource=null,revision=-1,activeSlot=null,frame=null,modelState=null,lastScene=null,placement=null,lastPointer=null,layerGeneration=0,modeGeneration=0;
     let restrictionSource,restrictionRevision,restrictionLists;
+    let rightGesture=null,suppressContextUntil=0;
     let picking=false,sampledBrush=null,pickerMessage='',navigating=false,wheelTimer=null,display,sidebar,textureMessage='';
     const projectViews=createViewportProjectViews(state,bridge.legacyCameraProject);
     let cameraFrame=false,returnCamera=null,renderPaused=false,projectCameraView=false,projectCameraKey='';
@@ -272,16 +274,14 @@ export function registerAreaEditors(registry,bridge){
         tool.title=inactive?'默认变换工具 · 当前为'+({select:'框选',cursor:'游标',annotate:'标注',measure:'测量'}[viewportTool]||'其他')+'工具，点击可切回变换':'变换工具 · G / R / S';
         syncSelectMenu(tool);
       }
-      if(shortcutHints){
-        const hints=modeling
-          ?(mode==='edit'
-            ?[['1/2/3','点边面'],['E','挤出'],['I','内插'],['Ctrl+B','倒角'],['Ctrl+R','环切'],['Tab','物体']]
-            :[['G/R/S','变换'],['Shift+A','添加'],['Tab','编辑']])
-          :(mode==='paint'||mode==='mask'
-            ?[['X','黑白'],['C','切通道'],['M','材质']]
-            :[['C','切通道'],['M','材质']]);
-        setShortcutHints(shortcutHints,hints);
-      }
+      syncActionHints();
+    }
+    function syncActionHints(){
+      const action=rightGesture?.kind==='brush'?'adjust':picking?'sample':
+        inModeling()?modelAction(mode,modelState,marquee.isArmed()):mode;
+      if(ctx.root.dataset.statusAction===action)return;
+      ctx.root.dataset.statusAction=action;
+      setShortcutHints(shortcutHints,actionHints(action));
     }
     function syncHandles(){
       modeler.setDisplayHelpers({overlays:toolOverlays,transform:transformHandles&&isTransformTool(viewportTool),wire:display?.mode==='wire'});
@@ -1197,6 +1197,7 @@ export function registerAreaEditors(registry,bridge){
         (mode==='object'||modelState.activeId!=null&&modelState.topologyState!=='loading');
     }
     function showModelStatus(){
+      syncActionHints();
       status.textContent=marquee.isArmed()?'拖动框选，Shift 或中键减选，Esc 取消':
         (modelState?.summary||'')+(modelState?.localActive?'　局部视图':'');
     }
@@ -1287,7 +1288,7 @@ export function registerAreaEditors(registry,bridge){
     }
     function setPicking(active){
       if(active===picking||active&&(!canPickMaterial(selectedLayer(project))||painter.isEditing()))return false;
-      picking=active;pickerMessage='';painter.setMode(active?'sample':'paint');syncPicker();
+      picking=active;pickerMessage='';painter.setMode(active?'sample':'paint');syncPicker();syncActionHints();
       if(active)view.querySelector('canvas')?.focus({preventScroll:true});
       return true;
     }
@@ -1593,12 +1594,11 @@ export function registerAreaEditors(registry,bridge){
       return items;
     });
     const gestureHud=el('div','viewport-gesture-hud');gestureHud.hidden=true;stage.append(gestureHud);
-    let rightGesture=null,suppressContextUntil=0;
     function finishRightGesture(commit){
       if(!rightGesture)return;
       const done=rightGesture;rightGesture=null;done.releaseKeys();
       if(view.hasPointerCapture(done.pointer))view.releasePointerCapture(done.pointer);
-      gestureHud.hidden=true;
+      gestureHud.hidden=true;syncActionHints();
       suppressContextUntil=performance.now()+250;
       if(commit){
         if(done.kind==='env')display.setSceneSettings({...done.startSettings,rotation:done.lastRot});
@@ -1628,7 +1628,7 @@ export function registerAreaEditors(registry,bridge){
           rightGesture={kind:'brush',pointer:event.pointerId,startX:event.clientX,startY:event.clientY,start,startRadius,startHardness,last:start,motion:relativeMotion(event),releaseKeys:adjustmentKeys(view,finishRightGesture)};
           event.preventDefault();event.stopImmediatePropagation();
           view.setPointerCapture(event.pointerId);
-          gestureHud.textContent='笔刷半径 '+startRadius.toFixed(3)+'　硬度 '+startHardness.toFixed(2);gestureHud.hidden=false;
+          syncActionHints();gestureHud.textContent='笔刷半径 '+startRadius.toFixed(3)+'　硬度 '+startHardness.toFixed(2);gestureHud.hidden=false;
           return;
         }
       }
@@ -1992,6 +1992,9 @@ export function registerAreaEditors(registry,bridge){
           void requestDeletion(null,key==='x'?at:null)?.catch(ctx.error);
         }
         return;
+      }
+      if(!mod&&!event.altKey&&!event.shiftKey&&(key==='['||key===']')&&['paint','mask'].includes(mode)&&!picking){
+        painter.adjustRadius(key==='['?-1:1);event.preventDefault();event.stopPropagation();return;
       }
       if(!mod&&!event.altKey&&!event.shiftKey&&(key==='['||key===']')&&sceneCameraEntries().length>1){
         event.preventDefault();event.stopPropagation();
@@ -2637,13 +2640,17 @@ function createImageEditor(ctx,bridge,uv){
   function uvMaterial(){return slot?{frame:slotFrame,status:slotStatus}:bridge.materialPreview();}
   const exitInspection=button('',bridge.clearMaterialInspection),retry=button('重试预览',()=>slot?slotView.retryDetail():void bridge.retryPreview().catch(ctx.error));
   exitInspection.hidden=retry.hidden=true;if(uv)footer.prepend(exitInspection,retry);
+  function syncTextureHints(){
+    if(ctx.root.dataset.statusTool!==mode)ctx.root.dataset.statusTool=mode;
+    setShortcutHints(uvShortcutHints,actionHints(mode));
+  }
   async function chooseTextureTool(next){
     if(uv||painter.isEditing()||bridge.busy())return;
     try{
       if(next!=='orbit'&&!await bridge.selectSurfaceTarget(project.layerId,next))return;
       if(disposed||next!=='orbit'&&next!==paintPlane(project,bridge))return;
       selection.stop();mode=next;painter.setMode(mode);layout();
-      ctx.root.dataset.statusTool=mode;stage.focus({preventScroll:true});
+      syncTextureHints();stage.focus({preventScroll:true});
     }catch(error){ctx.error(error);}
   }
   if(!uv){
@@ -2734,6 +2741,9 @@ function createImageEditor(ctx,bridge,uv){
     context:()=>{const doc=project.document,l=selectedLayer(project),editable=!!l&&!layerLockOwner(doc.paint.layers,l)&&!bridge.busy();return {active:true,interactive:!painter.isEditing()&&!nav,id:l?.id,projectId:doc?.id,revision:doc?.revision,canTransform:editable&&l.kind==='paint'&&!!l.strokes?.length,canClear:editable&&l.kind==='paint'&&!!l.strokes?.length,canFillMaterial:editable&&l.kind==='paint',canFillMask:editable};},
     activate:()=>{mode='select';painter.setMode('orbit');return true;},preview:op=>project.draft(op),commit:(op,owner)=>project.commands([op],{id:owner.projectId,revision:owner.revision}).then(()=>true,error=>{ctx.error(error);return false;}),fillOperation:(rect,target,value,polygon)=>painter.fillUV(rect,target,value,polygon)});}
   host.addEventListener('keydown',event=>{if(event.target.closest('input,textarea,select,.custom-select'))return;const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
+    if(!uv&&!mod&&!event.altKey&&!event.shiftKey&&(key==='['||key===']')&&painter.adjustRadius(key==='['?-1:1,true)){
+      event.preventDefault();event.stopPropagation();return;
+    }
     if(uv&&uvEditor.keydown(event)){event.preventDefault();event.stopPropagation();return;}
     if(key===' '){space=true;event.preventDefault();}else if(mod&&key==='z'){event.preventDefault();void project.travel(event.shiftKey?'redo':'undo').catch(ctx.error);}else if(key==='escape'){nav=null;painter.cancel({preserveMode:true});selection?.cancel();}else if(!uv&&key==='m')elements['uv-select-tool'].click();else if(!uv&&key==='v')selection.start();else if(!uv&&key==='enter'&&selection.isTransforming())void selection.apply();else if(!uv&&key==='b'){void chooseTextureTool('paint');}else if(!uv&&key==='h'){void chooseTextureTool('orbit');}else if(key==='x'||key==='d')bridge.colorKey(key,mode==='mask'?'mask':'paint');event.stopPropagation();},{signal});
   host.addEventListener('keyup',event=>{if(event.key===' ')space=false;},{signal});window.addEventListener('blur',()=>{space=false;nav=null;painter.cancel({preserveMode:true});},{signal});
@@ -2764,7 +2774,7 @@ function createImageEditor(ctx,bridge,uv){
       }
       const text=doc.source.material+' / '+(layer?.name||'未选择图层')+(plane==='mask'?' / 蒙版':'');
       if(targetName.textContent!==text)targetName.textContent=targetName.title=text;
-      if(ctx.root.dataset.statusTool!==mode)ctx.root.dataset.statusTool=mode;
+      syncTextureHints();
     }
     const material=uv?uvMaterial():null,current=material?material.frame:project.frame;
     if(frame&&(frame.request.id!==project.document?.id||frame.request.textureSet!==(slot||project.document?.textureSetName)||!current&&(frame.request.inspectMask||frame.request.isolatedLayer))){
