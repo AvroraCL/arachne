@@ -189,3 +189,12 @@ test('rig binding splits sparse morphs and residual weights by primitive offset'
   assert.deepEqual(meshes[1].shapes[0].indices,[1]);
   assert.deepEqual(meshes[1].weights[0],[['L',.6],[null,.4]]);
 });
+
+test('live FK overrides sample the same neighboring tracks as the full timeline',async()=>{
+  const {previewTrack}=await import('../public/animation-keys.mjs');
+  const {motionWindow}=await import('../public/paint-delivery-options.mjs');
+  const track={kind:'bone',target:upper.id,keys:Array.from({length:8200},(_,i)=>key(i*2,i/100,0,0,0,0,0))};
+  const override={kind:'bone',target:lower.id,keys:[key(27,0,0,0,0,0,30)]};
+  const source={...clip,tracks:[track,{...override,keys:[key(27,0,0,0,0,0,0)]}]};
+  assert.deepEqual(previewTrack(motionWindow(source),27,override),sampleAnimation({...source,tracks:[track,override]},27));
+});

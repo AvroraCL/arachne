@@ -3,7 +3,7 @@ import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose} from './animation-edit.mjs';
-import {blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
+import {previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
@@ -130,7 +130,7 @@ export function createSession(project,getView,error){
     if(draft&&enabled&&['bone','ik'].includes(current.kind)){
       const keys=[{frame,values:draft,interpolation:'linear'}];
       const t={...current,keys,solo:active?.solo,limits:active?.limits};
-      next=sampleAnimation({...resolved,tracks:[...clip.tracks.filter(k=>!same(k,current)),t]},frame);
+      next=previewTrack(windowAt,frame,t);
     }
     if(posePreview)next=sampleAnimation(applyPose(resolved,frame,posePreview),frame);
     const token=++generation;

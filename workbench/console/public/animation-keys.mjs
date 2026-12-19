@@ -1,3 +1,4 @@
+import {sampleAnimation} from './paint-delivery-options.mjs';
 // A time can hold several independent components. Full keys stay compatible
 // with the original project format. Always edit a copy before one history write.
 export const blankClip=()=>({start:1,end:120,fps:24,tracks:[]});
@@ -66,4 +67,13 @@ export function channelKey(clip,target,key,channels,rest){
   if(t.locked)throw Error('轨道已锁定');
   putKey(t,subset(key,channels),true);
   return next;
+}
+
+// Reuse playback's validated interpolation window, including its full-clip
+// fallback for time remapping. Replace only the live FK or IK override.
+export function previewTrack(windowAt,frame,override){
+  const clip=windowAt(frame);
+  const tracks=clip.tracks.filter(t=>t.kind!==override.kind||t.target!==override.target);
+  tracks.push(override);
+  return sampleAnimation({...clip,tracks},frame);
 }
