@@ -14,3 +14,5 @@ cp target/pkg/serial.js ../../public/serial-ocr-loader.mjs
 ```
 
 From workbench/console run `node --test tests/serial-ocr.test.mjs tests/extensions.test.mjs`. For a live check, enable wt-skin and serial-ocr, open the material workspace, scan M-01, import the model and click or drag around one line. A cropped character can be missing and similar glyphs can be confused. Check the source before making edits.
+
+Set `ARACHNE_OCR_MODEL` to the local recognition model to include inference tests. The two small `tests/serial-ocr/*.gray.gz` fixtures are gzip-compressed 8-bit grayscale line crops from the M-01 Lens test sheet. The clipped crop uses Liberation Mono Regular. The tight crop uses Liberation Sans Bold. The test also erases the surviving ink to check that a fully missing letter stays missing.

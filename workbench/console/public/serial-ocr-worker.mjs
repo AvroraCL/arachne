@@ -58,9 +58,22 @@ export function crop(gray,bounds,angle){
   }
   return {pixels,width,height};
 }
-export function recognize(w,{pixels,width,height}){
-  const ptr=upload(w,pixels),len=w.recognize(width,height);
+export function recognize(w,{pixels,width,height},margin=0){
+  const ptr=upload(w,pixels),len=w.recognize(width,height,margin);
   return new TextDecoder().decode(new Uint8Array(w.memory.buffer,ptr,len)).trim();
+}
+// Keep the first reading as evidence. The native scanner can trigger
+// another look but cannot supply the answer to the recognition engine.
+export function review(w,image,baseline){
+  const raw=recognize(w,image);
+  if(raw&&raw===baseline)return {text:raw};
+  const leading=w.inferred_leading();
+  if(leading)return {text:String.fromCharCode(leading)+raw,raw,inferred:true};
+  // If the same strokes read differently after resizing, require agreement
+  // at two distinct margins. Preserve the original when they disagree.
+  const tight=recognize(w,image,6);
+  if(tight&&tight!==raw&&tight===recognize(w,image,12))return {text:tight,raw,rechecked:true};
+  return {text:raw};
 }
 if(typeof self!=='undefined')self.onmessage=async({data})=>{
   try{
@@ -70,7 +83,7 @@ if(typeof self!=='undefined')self.onmessage=async({data})=>{
     }else{
       if(!engine)throw Error('请先载入识别模型');
       const image=crop(await texture(data),data.bounds,data.angle);
-      self.postMessage({text:recognize(engine,image)});
+      self.postMessage(review(engine,image,data.baseline));
     }
   }catch(e){self.postMessage({error:e.message});}
 };

@@ -57,10 +57,13 @@ export function mountOCR({ui,dialog,canvas,select,slots,paintMap}){
         return finish(guide);
       }
       try{ui.current();}catch(e){return finish(e.message);}
+      if(data.inferred){
+        return finish('OCR 候选　'+data.text+'　首字为残笔推断，原读数 '+data.raw+'，请复核');
+      }
       if(data.text&&baseline&&baseline!==data.text){
         return finish('基础读数　'+baseline+'　OCR 候选　'+data.text+'　读数不同，请复核');
       }
-      finish(data.text?'OCR 候选　'+data.text+'　请核对原图':'未读出编号，请重新框选');
+      finish(data.text?'OCR 候选　'+data.text+(data.rechecked?'　两次复读一致，请核对原图':'　请核对原图'):'未读出编号，请重新框选');
     };
     worker.postMessage({file:model});
   }
@@ -98,7 +101,7 @@ export function mountOCR({ui,dialog,canvas,select,slots,paintMap}){
     try{
       await ui.verify();
       if(events.signal.aborted)return;
-      worker.postMessage({id:ui.doc.id,revision:ui.doc.revision,slot:row.slot,bounds,angle:angle.valueAsNumber});
+      worker.postMessage({id:ui.doc.id,revision:ui.doc.revision,slot:row.slot,bounds,baseline,angle:angle.valueAsNumber});
     }catch(e){finish(e.message);}
   },opts);
 }
