@@ -9,7 +9,7 @@ import {Matrix3,Matrix4,Vector2,Vector3} from 'three';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
-import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,reserveOriginalUV} from './mesh-glb.mjs';
+import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,polygonNormal,reserveOriginalUV} from './mesh-glb.mjs';
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
 import {editAcrossMeshes} from './mesh-multi-edit.mjs';
@@ -69,6 +69,27 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(later.type==='shrinkwrap'&&changed.has(later.cutter))changed.add(later.node);
     if(changed.has(later.node)&&['bevel','autoBevel','decimate'].includes(later.type))unstable.add(later.node);
   }
+}
+// A parameter change may move rows without changing their identity. Only
+// replay deltas through steps that preserve that correspondence. Anything
+// remeshing or consuming the object as a cutter needs the old conflict check.
+function preservesRows(old,next,move){
+  if(!old||move||old.type!==next.type||!!old.disabled!==!!next.disabled)return false;
+  switch(old.type){
+    case 'mirror':return !old.clip&&!next.clip&&!!old.uniqueMaterial===!!next.uniqueMaterial;
+    case 'array':return old.count===next.count&&!!old.uniqueMaterial===!!next.uniqueMaterial;
+    case 'solidify':return old.rim===next.rim;
+    case 'subdivide':return old.count===next.count;
+    case 'curveDeform':case 'shrinkwrap':case 'weightedNormals':case 'setNormals':return true;
+    default:return false;
+  }
+}
+function stableTail(steps,index){
+  const node=steps[index].node;
+  return steps.slice(index+1).every(s=>{
+    if(s.cutter===node||s.nodes?.includes(node)||s.targets?.some(t=>t.node===node))return false;
+    return s.node!==node||s.type==='vertexPatch'||preservesRows(s,s,false);
+  });
 }
 function changeSteps(previous,request,nextNode,rebind){
   const steps=structuredClone(previous),{operation,index}=request;
@@ -193,7 +214,8 @@ function changeSteps(previous,request,nextNode,rebind){
     if(!Number.isInteger(index)||!old||old.type!==type||old.node!==node||old.primitive!==primitive)throw Error('操作记录已变化');
     // Inset width, loop fraction and same-direction extrusion keep face and vertex numbering.
     // A boolean remesh can break that correspondence, including when this node is its cutter.
-    const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
+    const rowEdit=preservesRows(old,{...op,disabled:operation.disabled===true},request.move)&&stableTail(steps,index);
+    const stable=rowEdit||type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...modifierParameters(operation)};
     if(type==='gridFill')steps[index].shift=op.shift;
@@ -330,7 +352,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const file=previous?.base??current,{doc}=file,baseMetadata=Buffer.from(JSON.stringify(doc));
   const baseBinLength=file.bin.length,templates=await prepareScenePrimitives(file,steps.filter(op=>op.editObject==null));
   const frames=previous?.frames??[],changed=new Map(),hidden=new Set();
-  if(request.index!=null){
+  const updating=request.index!=null&&preservesRows(previous?.steps[request.index],steps[request.index],request.move)&&stableTail(steps,request.index);
+  if(request.index!=null&&!updating){
     const old=previous?.steps[request.index];
     if(old&&(old.type==='addPrimitive'||old.type==='loft'||modifiers.includes(old.type))&&
        (bakedBytes||frames.some(f=>f.at>Math.min(request.index,request.index+(request.move??0))&&f.changes.some(c=>c.node===old.node))))
@@ -457,15 +480,30 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         delete obj.translation;delete obj.rotation;delete obj.scale;obj.matrix=edit.matrix;
       }else{
         const mesh=part(edit.node,edit.primitive),moves=new Map();
-        for(const [renderId,before,after] of edit.offsets){
-          const id=mesh.renderIds[renderId];if(id==null)throw Error('操作栈调整后无法定位已编辑顶点');
-          moves.set(id,{before,after});
+        const rebase=updating&&at>request.index&&edit.node===steps[request.index].node;
+        const baseline=new Set();
+        for(const offset of edit.offsets){
+          const id=mesh.renderIds[offset[0]];
+          if(id==null||moves.has(id))throw Error('操作栈调整后无法定位已编辑顶点');
+          moves.set(id,offset);
         }
-        for(const [id,face] of mesh.faces)mesh.faces.set(id,face.map(c=>{
-          const move=moves.get(c.id);if(!move)return c;
-          if(c.p.distanceTo(new Vector3(...move.before))>1e-5)throw Error('修改会与后续顶点变换冲突');
-          return {...c,p:new Vector3(...move.after),n:null};
-        }));
+        for(const [id,face] of mesh.faces){
+          if(!face.some(c=>moves.has(c.id)))continue;
+          const next=face.map(c=>{
+            const move=moves.get(c.id);if(!move)return c;
+            if(rebase&&!baseline.has(c.id)){
+              const delta=new Vector3(...move[2]).sub(new Vector3(...move[1]));
+              move[1]=c.p.toArray();move[2]=c.p.clone().add(delta).toArray();
+            }
+            if(c.p.distanceTo(new Vector3(...move[1]))>1e-5)throw Error('修改会与后续顶点变换冲突');
+            baseline.add(c.id);
+            return {...c,p:new Vector3(...move[2]),n:null};
+          });
+          if(face.sourceTriangles)next.sourceTriangles=face.sourceTriangles;
+          if(rebase)for(const tri of triangles(next))polygonNormal(tri.map(i=>next[i]));
+          mesh.faces.set(id,next);
+        }
+        if(baseline.size!==moves.size)throw Error('调整后有顶点丢失，已保留原操作栈');
       }
     }
   }

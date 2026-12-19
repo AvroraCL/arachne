@@ -68,3 +68,27 @@ test('bridge two separate material loops and retain both caps',async()=>{
   assert.equal(a.triangles,8);
   assert.equal(a.boundary+a.winding+a.nonManifold,0);
 });
+
+import {rows} from '../mesh-glb.mjs';
+test('rebase UV and dragged vertex through spacing changes, guard incompatible topology',async()=>{
+  const b=fixture([[0,0,0],[1,0,0],[1,1,0]],[[0,1,2]]);
+  const array={type:'array',axis:'X',mm:2000,count:2};
+  const a=await edit(b,array);
+  const uv=await edit(a.bytes,{type:'uvEdit',material:'slot0',changes:[{node:0,primitive:0,points:[[0,.3,.4]]}]});
+  const file=unpack(uv.bytes),doc=file.doc,src=doc.meshes[doc.nodes[0].mesh].primitives[0];
+  const pos=rows(file,src.attributes.POSITION,'VEC3');pos[3][1]+=.25;
+  const copy=structuredClone(src),out=writer(doc,file.bin);
+  copy.attributes.POSITION=out.attribute(pos.flat(),'VEC3',5126);
+  doc.nodes[0].mesh=doc.meshes.push({primitives:[copy]})-1;
+  const updated=await evaluateMesh(uv.bytes,{operation:{...array,node:0,mm:3000},index:0},out.finish());
+  const verify=(bytes,x)=>{
+    const f=unpack(bytes),part=f.doc.meshes[f.doc.nodes[0].mesh].primitives[0];
+    assert.deepEqual(rows(f,part.attributes.POSITION,'VEC3')[3],[x,.25,0]);
+    assert.deepEqual(rows(f,part.attributes.TEXCOORD_0,'VEC2')[0],[Math.fround(.3),Math.fround(.4)]);
+  };
+  verify(updated.bytes,3);
+  const again=await edit(updated.bytes,{...array,mm:3500},{index:0});
+  verify(again.bytes,3.5);
+  await assert.rejects(edit(again.bytes,{...array,count:3},{index:0}),/先撤销/);
+  verify(again.bytes,3.5);
+});
