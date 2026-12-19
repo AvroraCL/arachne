@@ -13,7 +13,7 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 ## Loft, subdivision and sculpting
 
 - In Object mode, use `Shift+A` and 曲线放样. Each section has a centre relative to the cursor and two radii in millimetres. Adjust twist and caps, preview and apply. F9 reopens the sections.
-- To split only the selected edges, press `2`, select edges and right-click 细分选中边. Preview 1 to 64 cuts, then confirm. Three cuts create four segments. Both sides of a seam share the new vertices but keep their own UVs. The new edge segments stay selected.
+- To split only the selected edges, press `2`, select edges and right-click 细分选中边. Preview 1 to 64 cuts, then confirm. Three cuts create four segments. Both sides of a seam share the new vertices but keep their own UVs. New edge segments and interior edges stay selected for follow-up edits such as marking seams. Select three sides of a quad to route cuts symmetrically through its two corners.
 - Press `Ctrl+Shift+B` to bevel one or more vertices, including vertices on open boundaries. Choose 1 to 32 segments. The new vertices stay selected for further editing.
 - On a closed quad mesh, make a loop cut with `Ctrl+R`, then bevel the selected loop with `Ctrl+B`. You can also bevel part of the loop. The ends are capped. A new ribbon shares UVs along its length with one cut on a closed loop. A flat loop produces a band. The new edges stay selected. Beveling a marked loop carries its seam to both sides. Extrude and inset preserve seams inside the selected region.
 - Press `F9` and choose 细分选中边 or 桥接循环边 to revise the number of cuts or bridge segments. Preview and apply. If a later operation depends on the old topology and cannot be replayed safely, undo that operation first.
@@ -75,7 +75,7 @@ Use 物体 → 设置原点 to move the origin to the bounds center, 3D cursor o
 Switching with `1 / 2 / 3` keeps complete elements. Select a quad and press `2` to select its four edges. Press `3` to select the face again. Grow or shrink the selection from 选择, or follow loops and rings through regular quads. `Shift + G` selects faces sharing a material.
 
 1. Delete one face of a cube. Press `2` and use 选择 → 选择开口边界. Check that the four edges of the hole are selected.
-2. Press `F` to cap the opening. You can also select the rim vertices and press `F`. To bridge two closed rims or two separate open chains with equal edge counts, press `Ctrl / ⌘ + E` in edge mode and choose 桥接循环边.
+2. Select the edges or vertices of one or more independent rims and press `F` to cap them together. An incomplete rim cancels the entire operation. To bridge two closed rims or two separate open chains, press `Ctrl / ⌘ + E` in edge mode and choose 桥接循环边. The new faces share one UV island, a strip for open chains or a ring for closed rims.
 3. Enable 面朝向 in the viewport overlays. Front faces appear blue and back faces red. Select faces and use `Alt + N` to flip them or `Shift + N` to recalculate outside.
 
 To extend a boundary, select one or more boundary edges and press `E`. Move the pointer to preview the new sides or use X, Y or Z to constrain the direction. Avoid moving parallel to a selected edge. Confirm to select the new outer edges, or press Esc to cancel. New sides need free UV space.
