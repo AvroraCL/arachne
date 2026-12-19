@@ -36,3 +36,20 @@ test('coating produces linked, channel-specific masks with signed relief',()=>{
   assert.equal(coatLayers({...first,rim:0,shadow:0}).length,2);
   assert.throws(()=>coatLayers({...first,width:0}));
 });
+
+import {parameterTargets,parameterOperations} from '../public/material-parameters.mjs';
+
+test('portable parameters update nested targets together and preserve unrelated controls',()=>{
+  const group={id:'g',kind:'group'};
+  const base={kind:'fill',opacity:1,parentId:'g',channels:{color:true},values:{color:'#ff00ff',roughness:.5},
+    maskEffects:[{kind:'rust',threshold:.25}],materialControls:{color:'漆色',rust:'锈蚀范围'}};
+  const layers=[group,{...base,id:'a'},{id:'sub',kind:'group',parentId:'g'},
+    {...base,id:'b',parentId:'sub'},{...base,id:'unrelated',parentId:null}];
+  const targets=parameterTargets(layers,group);
+  const ops=parameterOperations(targets,new Map(),new Map([['漆色','#00ff00'],['锈蚀范围',.75]]));
+  assert.deepEqual(ops.map(o=>o.id),['a','b']);
+  assert.deepEqual(ops[0].patch.values,{color:'#00ff00',roughness:.5});
+  assert.equal(ops[1].patch.maskEffects[0].threshold,.25);
+  assert.equal(base.values.color,'#ff00ff');
+  assert.deepEqual(parameterOperations(targets,new Map(),new Map()),[]);
+});

@@ -35,6 +35,7 @@ pub(super) const FOLDER_FIELDS: &[&str] = &[
 ];
 const EDITABLE_LAYER_FIELDS: &[&str] = &[
     "anchorPoint",
+    "materialControls",
     "layerEffects",
     "channelOpacity",
     "channelBlend",
@@ -486,6 +487,20 @@ fn validate_layer(stack: &Stack, layer: &Value, invalid_anchor: bool) -> Result<
         .is_some_and(|anchor| !matches!(kind, "paint" | "decal" | "fill") || !anchor.is_boolean())
     {
         return Err("只有绘制层、贴花层和填充层可发布涂装锚点".into());
+    }
+    // Store controls next to their targets. Copying a group or instantiating a
+    // shelf preset needs no extra layer-ID remapping. No executable expressions.
+    if let Some(controls) = layer.get("materialControls") {
+        let valid = kind != "group" && controls.as_object().is_some_and(|map| {
+            map.iter().all(|(k, name)| {
+                matches!(k.as_str(), "color" | "roughness" | "metallic" | "height" | "opacity" | "rust" | "chipping")
+                    && name.as_str().is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 40
+                        && !s.chars().any(char::is_control))
+            })
+        });
+        if !valid {
+            return Err("智能材质参数无效".into());
+        }
     }
     if let Some(id) = layer.get("instanceId") {
         if !id.as_str().is_some_and(identifier) {
