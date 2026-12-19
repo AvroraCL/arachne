@@ -1,6 +1,5 @@
 //! Compare the compositor's ordinary bottom-up output with the last verified
-//! gzip frame. AX01 is its own inverse: undo needs no second bake. Never infer
-//! coverage from a blur radius, UV chart or blend mode.
+//! gzip frame. AX01 is its own inverse: undo needs no second bake. Skip only bands proven empty on both sides of a verified UV mask edit.
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use std::io::{self, BufRead, Read, Write};
 
@@ -31,6 +30,20 @@ impl<R: Read, W: Write> Difference<R, W> {
             records: Vec::new(),
             scratch: vec![0; 4096 * STRIDE],
         })
+    }
+
+    // Consume the gzip reference even for clean bands: a bad checksum or
+    // truncated base must still fail the complete transaction.
+    fn advance(&mut self, count: usize) -> io::Result<()> {
+        if count > FRAME - self.offset || !count.is_multiple_of(STRIDE) {
+            return Err(io::Error::other("Invalid material band"));
+        }
+        for pos in (0..count).step_by(self.scratch.len()) {
+            let n = (count - pos).min(self.scratch.len());
+            self.base.read_exact(&mut self.scratch[..n])?;
+        }
+        self.offset += count;
+        Ok(())
     }
 
     fn finish(mut self, expected: usize) -> io::Result<W> {
@@ -96,7 +109,7 @@ pub fn run(mut input: impl BufRead, output: impl Write) -> Result<(), Box<dyn st
     input.read_until(b'\n', &mut config)?;
     let gzip = GzEncoder::new(output, Compression::new(3));
     let mut delta = Difference::new(GzDecoder::new(input), gzip, 4096)?;
-    arachne_paint::write_material_preview(&config[..], &mut delta)?;
+    arachne_paint::write_material_delta(&config[..], &mut delta, Difference::advance)?;
     delta.finish(FRAME)?.finish()?.flush()?;
     Ok(())
 }
@@ -124,6 +137,17 @@ mod tests {
             }
         }
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn skipped_rows_preserve_offsets_and_validate_the_base() {
+        let mut d = Difference::new(&[0; STRIDE * 3][..], Vec::new(), 4096).unwrap();
+        d.advance(STRIDE * 2).unwrap();
+        d.write_all(&[1; STRIDE]).unwrap();
+        let bytes = d.finish(STRIDE * 3).unwrap();
+        assert_eq!(&bytes[8..12], &2u32.to_le_bytes());
+        let mut short = Difference::new(io::empty(), io::sink(), 4096).unwrap();
+        assert!(short.advance(STRIDE).is_err());
     }
 
     #[test]

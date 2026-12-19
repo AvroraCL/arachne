@@ -37,7 +37,14 @@ export function createPatchHistory(){
     const shape=digest([tool,rest,{...paint,layers}]);
     const token=digest([shape,changes]);
     const previous=history.get(base);
-    history.set(token,{shape,changes,key,filtered});
+    // The same immutable UV mask must bound both revisions. Include every
+    // filter in the chain, even disabled ones, to cover visibility changes.
+    const halo=layers.reduce((sum,_,i)=>{
+      const layer=paint.layers[i];
+      return sum+[...layer.maskEffects??[],...layer.layerEffects??[]]
+        .reduce((n,e)=>n+4*(Number.isInteger(e.radius)&&e.radius>=1&&e.radius<=12?e.radius:12),0);
+    },1);
+    history.set(token,{shape,changes,key,filtered,halo});
     if(history.size>12)history.delete(history.keys().next().value);
     if(!previous||previous.shape!==shape)return {token};
     let index=-1;
@@ -49,8 +56,16 @@ export function createPatchHistory(){
     const layer=paint.layers[index];
     // A filtered layer (including a neighbour) invalidates the pointwise
     // proof. Only compare against a known full frame of this exact stack.
-    if(filtered||previous.filtered)return sparse&&previous.key&&layer.maskEnabled&&typeof layer.mask==='string'?
-      {token,patch:{xor:true,baseKey:previous.key}}:{token};
+    if(filtered||previous.filtered){
+      if(!sparse||!previous.key||!layer.maskEnabled||typeof layer.mask!=='string')return {token};
+      const patch={xor:true,baseKey:previous.key};
+      const reach=Math.max(halo,previous.halo);
+      // A neighbour with its own blur can change UV diagnostic flags when
+      // the active halo changes the tile grid, even outside this layer.
+      const isolated=paint.layers.every((l,i)=>i===index||(!l.maskEffects?.length&&!l.layerEffects?.length));
+      if(isolated&&!layer.maskStrokes?.length&&reach<side/4)patch.bandMask=[index,reach];
+      return {token,patch};
+    }
     if(sparse&&layer.maskEnabled&&typeof layer.mask==='string'&&!layer.maskStrokes?.length)
       return {token,patch:{maskIndex:index}};
     return {token,patch:windowFor(layer)};

@@ -2272,11 +2272,26 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
 
 // One upload per input band. The color output is optional and stays at source
 // resolution, while each other output is already reduced and packed for WebGL.
-export function packProxyBand(pixels,side,stride,scale,maps,first){
-  const count=side*bandRows,scaled=count/(scale*scale);
-  const size=count*stride,paged=!!pixels.copyTo;
-  if(!validMaterialStride(stride)||pixels.length!==(paged?side*side*stride:size)||![2,4,8].includes(scale))
+export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null){
+  const paged=!!pixels.copyTo;
+  if(!validMaterialStride(stride)||pixels.length!==(paged?side*side*stride:side*bandRows*stride)||![2,4,8].includes(scale))
     throw Error('材质缩放尺寸无效');
+  // Keep the Rust reduction cells aligned to the original atlas. Cropping
+  // both input and output avoids copying untouched columns across WASM.
+  let left=0,width=side;
+  if(rows&&paged){
+    let lo=side,hi=0;
+    for(let row=first*bandRows;row<(first+1)*bandRows;row++){
+      if(!rows[2*row+1])continue;
+      lo=Math.min(lo,rows[2*row]);hi=Math.max(hi,rows[2*row+1]);
+    }
+    if(!hi)return;
+    if(hi-lo<side*.8){
+      left=Math.floor(lo/scale)*scale;width=Math.ceil(hi/scale)*scale-left;
+    }
+  }
+  const count=width*bandRows,scaled=count/(scale*scale);
+  const size=count*stride;
   let length=size;
   const outputs=[maps.color,maps.scalar,maps.detail,maps.normal,maps.emission];
   const offsets=outputs.map((map,i)=>{
@@ -2284,14 +2299,26 @@ export function packProxyBand(pixels,side,stride,scale,maps,first){
     const at=length;length+=(i===0?count:scaled)*4;return at;
   });
   const bytes=materialBuffer(length),ptr=bytes.byteOffset;
-  if(paged)pixels.copyTo(bytes,first*size,(first+1)*size);
+  if(width!==side){
+    for(let y=0;y<bandRows;y++){
+      const start=((first*bandRows+y)*side+left)*stride;
+      pixels.copyTo(bytes.subarray(y*width*stride),start,start+width*stride);
+    }
+  }else if(paged)pixels.copyTo(bytes,first*size,(first+1)*size);
   else bytes.set(pixels);
-  if(!kernel.pack_proxy_band(ptr,side,bandRows,stride,scale,...offsets.map(at=>at?ptr+at:0)))
+  if(!kernel.pack_proxy_band(ptr,width,bandRows,stride,scale,...offsets.map(at=>at?ptr+at:0)))
     throw Error('材质分块失败');
   outputs.forEach((map,i)=>{
     if(!map)return;
     const offset=offsets[i],size=(i===0?count:scaled)*4;
-    map.image.data.set(bytes.subarray(offset,offset+size),first*size);
+    if(width===side)map.image.data.set(bytes.subarray(offset,offset+size),first*size);
+    else{
+      const step=i===0?1:scale,line=width/step*4;
+      for(let y=0;y<bandRows/step;y++){
+        const target=((first*bandRows/step+y)*side/step+left/step)*4;
+        map.image.data.set(bytes.subarray(offset+y*line,offset+(y+1)*line),target);
+      }
+    }
   });
 }
 

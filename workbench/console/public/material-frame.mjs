@@ -123,7 +123,7 @@ function overlay(data,bytes,start,end){
 // AX01 uses the same records as AP01 but each value is the bitwise
 // difference from the requested base. Decode into an owned response buffer,
 // consulting any earlier sparse edits before the underlying page.
-function resolveDifference(base,band,records){
+function resolveDifference(base,band,records,changed){
   const page=base.pages[band],edits=base.edits[band];
   let j=0;
   for(let i=0;i<records.length;i+=record){
@@ -131,7 +131,10 @@ function resolveDifference(base,band,records){
     while(edits&&j<edits.length&&indexAt(edits,j)<id)j+=record;
     const hit=edits&&j<edits.length&&indexAt(edits,j)===id;
     const src=hit?edits:page,offset=hit?j+4:id*pbrStride%base.pageBytes;
-    for(let k=0;k<pbrStride;k++)records[i+4+k]^=src[offset+k];
+    for(let k=0;k<pbrStride;k++){
+      changed[k]|=records[i+4+k];
+      records[i+4+k]^=src[offset+k];
+    }
   }
 }
 
@@ -142,7 +145,7 @@ export function applySparseMaterial(base,patch,side,xor=false){
      indexAt(patch,4)!==(xor?side:(patch.length-8)/record)||
      patch.length>8+(xor?2097152:1048576)*record)invalid();
   const pages=base.pages.slice(),edits=base.edits.slice();
-  const rows=new Uint16Array(side*2),bands=[];
+  const rows=new Uint16Array(side*2),bands=[],changed=xor?new Uint8Array(pbrStride):null;
   let prev=-1,begin=8;
   for(let i=8;i<patch.length;i+=record){
     const id=indexAt(patch,i);
@@ -154,7 +157,7 @@ export function applySparseMaterial(base,patch,side,xor=false){
     const band=Math.floor(row/bandRows);
     if(i+record<patch.length&&indexAt(patch,i+record)<(band+1)*side*bandRows)continue;
     const records=patch.subarray(begin,i+record);
-    if(xor)resolveDifference(base,band,records);
+    if(xor)resolveDifference(base,band,records,changed);
     const merged=mergeRecords(edits[band],records);
     bands.push(band);
     // Compact dense pages independently. Old snapshots keep their own data.
@@ -165,7 +168,13 @@ export function applySparseMaterial(base,patch,side,xor=false){
     }else edits[band]=merged;
     begin=i+record;
   }
-  return {pixels:new MaterialPages(pages,edits),window:{rows,bands}};
+  const window={rows,bands};
+  if(changed){
+    const c=changed;
+    window.channels={color:c[0]|c[1]|c[2],scalar:c[3]|c[4]|c[14],normal:c[6]|c[7]|c[8],
+      detail:c[9]|c[13],emission:c[10]|c[11]|c[12]};
+  }
+  return {pixels:new MaterialPages(pages,edits),window};
 }
 
 // Used only by the shared 4K material view. Smaller proxies, image documents

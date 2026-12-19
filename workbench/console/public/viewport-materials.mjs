@@ -279,15 +279,32 @@ export async function prepareLiveColor(pixels,side,create,current,pause=yieldToI
   }
 }
 
+// Only the last reversible change on this GPU texture set is retained.
+// Store packed rows rather than retaining a full second mipmapped texture.
+const proxyUndo=new WeakMap();
+function exchangeRows(maps,spans,buffer,swap){
+  let offset=0;
+  for(const [key,start,count] of spans){
+    const data=maps[key].image.data;
+    if(swap){
+      for(let i=0;i<count;i++){
+        const a=data[start+i];data[start+i]=buffer[offset+i];buffer[offset+i]=a;
+      }
+    }else buffer.set(data.subarray(start,start+count),offset);
+    offset+=count;
+  }
+}
+
 // Match the full Rust packer's reduction grid. Repack intersecting bands and
 // tell Three.js about only the affected rows/columns, including partial cells.
 export function patchLivePaintProxy(pixels,side,maps,window){
   const scale=side/maps.scalar.image.width;
   if(maps.color.image.width!==side||![2,4,8].includes(scale)||liveStride(pixels,side)!==15)return false;
   if(window.rows){
-    const {rows,bands}=window;
-    for(const band of bands)packProxyBand(pixels,side,15,scale,maps,band);
-    for(const map of Object.values(maps)){
+    const {rows,bands,channels}=window,spans=[];
+    let length=0;
+    for(const [key,map] of Object.entries(maps)){
+      if(channels&&!channels[key])continue;
       const size=map.image.width,step=side/size;
       for(const band of bands)for(let row=band*bandRows;row<(band+1)*bandRows;row+=step){
         let left=side,right=0;
@@ -297,11 +314,31 @@ export function patchLivePaintProxy(pixels,side,maps,window){
         }
         if(!right)continue;
         left=Math.floor(left/step);right=Math.ceil(right/step);
-        map.addUpdateRange((row/step*size+left)*4,(right-left)*4);
+        spans.push([key,(row/step*size+left)*4,(right-left)*4]);
+        length+=(right-left)*4;
       }
     }
+    const cached=proxyUndo.get(maps);
+    if(channels&&cached?.window===window){
+      if(cached.current.deref()===pixels)return true;
+      exchangeRows(maps,spans,cached.buffer,true);
+      cached.current=new WeakRef(pixels);
+    }else{
+      proxyUndo.delete(maps);
+      if(channels&&length<=12*1024*1024&&typeof WeakRef==='function'){
+        const buffer=new Uint8Array(length);
+        exchangeRows(maps,spans,buffer,false);
+        proxyUndo.set(maps,{window,buffer,current:new WeakRef(pixels)});
+      }
+      // Scalar is the required reduction target of the shared Rust packer.
+      const targets=channels?Object.fromEntries(Object.entries(maps)
+        .filter(([key])=>channels[key]||key==='scalar')):maps;
+      if(length)for(const band of bands)packProxyBand(pixels,side,15,scale,targets,band,rows);
+    }
+    for(const [key,start,count] of spans)maps[key].addUpdateRange(start,count);
     return true;
   }
+  proxyUndo.delete(maps);
   const [x,y,w,h,stride]=window;
   const changed=stride===3?{scalar:maps.scalar}:maps;
   const bytes=bandRows*side*15;

@@ -105,7 +105,7 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
           const id=patch.xor?'xor:'+pair.sort().join(':'):'patch:'+pair.join(':');
           const base=patch.xor?frames.get(patch.baseKey):undefined;
           if(!patch.xor||base||frames.has(id)||pending.has(id)){
-            const input=patch.xor?config:{...config,...(patch.maskIndex===undefined?
+            const input=patch.xor?(patch.bandMask?{...config,deltaMask:patch.bandMask}:config):{...config,...(patch.maskIndex===undefined?
               {livePatch:patch}:{liveMaskPatch:patch.maskIndex})};
             let status;
             try{

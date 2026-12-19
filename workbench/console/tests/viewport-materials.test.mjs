@@ -420,3 +420,26 @@ test('sparse GPU updates match full packing across rows, map channels and proxy 
     }
   }
 });
+
+test('reversible changes swap only affected GPU rows and leave normal and scalar mips alone',async()=>{
+  const {readMaterialPages,applySparseMaterial}=await import('../public/material-frame.mjs');
+  const side=512,raw=new Uint8Array(side*side*15);
+  const initial=await readMaterialPages(new Blob([raw]).stream(),side);
+  const patch=new Uint8Array(27);
+  patch.set(new TextEncoder().encode('AX01'));
+  const view=new DataView(patch.buffer);
+  view.setUint32(4,side,true);
+  const id=71*side+35;
+  view.setUint32(8,id,true);
+  patch[12]=203;
+  const update=applySparseMaterial(initial,patch,side,true);
+  const create=(_,w)=>new THREE.DataTexture(new Uint8Array(w*w*4),w,w);
+  const maps=await prepareLivePaintProxy(initial,side,128,['normal'],create,()=>true,{colorMode:'native'});
+  for(const target of [203,0,203]){
+    const frame=target?update.pixels:initial;
+    assert.ok(patchLivePaintProxy(frame,side,maps,update.window));
+    assert.equal(maps.color.image.data[id*4],target);
+    assert.equal(maps.scalar.updateRanges.length,0);
+    assert.equal(maps.normal.updateRanges.length,0);
+  }
+});

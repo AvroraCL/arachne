@@ -115,3 +115,19 @@ test('AX01 applies against earlier overrides, spans pages and reverses without m
   assert.throws(()=>applySparseMaterial(base,data,side));
   assert.throws(()=>applySparseMaterial(base,packet('AX01',[2,2]),side,true));
 });
+
+test('filtered AX01 skips clean bands only for isolated blur chains with an immutable mask',()=>{
+  for(const neighbour of [true,false]){
+    const describe=createPatchHistory(),a=config();
+    const l=a.paint.layers[0];
+    l.maskStrokes=[];l.mask='a'.repeat(64);l.maskEffects=[{kind:'blur',radius:11}];
+    if(neighbour)a.paint.layers[1].maskEffects=[{kind:'blur',radius:3}];
+    const {token}=describe(a,null,'rust',true,'base');
+    l.maskEffects[0].radius=2;
+    const next=describe(a,token,'rust',true,'changed');
+    assert.equal(next.patch.xor,true);
+    assert.deepEqual(next.patch.bandMask,neighbour?undefined:[0,45]);
+    l.mask='b'.repeat(64);
+    assert.equal(describe(a,token,'rust',true,'changed').patch,undefined);
+  }
+});

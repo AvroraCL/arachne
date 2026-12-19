@@ -2059,7 +2059,8 @@ impl Stack {
     // and filter halos while overlapping composition with compression. A
     // rendezvous channel limits storage to one band on either side.
     fn stream_preview<const STRIDE: usize>(
-        &self, scene: &ProjectionScene, uv_guide: bool, mut output: impl Write,
+        &self, scene: &ProjectionScene, uv_guide: bool, active: Option<&[bool]>,
+        mut consume: impl FnMut(&[u8],usize) -> std::io::Result<()>,
     ) -> Result<()> {
         let atlas = &scene.atlas;
         let side = atlas.side;
@@ -2070,23 +2071,27 @@ impl Stack {
             let producer = scope.spawn(move || -> std::result::Result<(), String> {
                 for top in (0..side).step_by(rows).rev() {
                     let end = (top + rows).min(side);
+                    if active.is_some_and(|a| !a[top..end].contains(&true)) {
+                        if tx.send((Vec::new(), (end-top)*side*STRIDE)).is_err() { break; }
+                        continue;
+                    }
                     let span = top * side..end * side;
                     let mut band = self.bake_rows::<STRIDE>(side, Some(scene), false, top..end)
                         .map_err(|e| e.to_string())?;
                     finish_live(&mut band.maps, side, end - top,
                         &atlas.protected[span.clone()], &atlas.collision[span.clone()],
                         &band.written, uv_guide.then(|| &atlas.allowed[span]));
-                    if tx.send(band.maps).is_err() {
+                    if tx.send((band.maps,0)).is_err() {
                         break;
                     }
                 }
                 Ok(())
             });
-            for maps in rx {
-                output.write_all(maps.as_flattened())?;
+            for (maps,skip) in rx {
+                consume(maps.as_flattened(),skip)?;
             }
             producer.join().map_err(|_| "材质合成线程异常退出")??;
-            Ok(output.flush()?)
+            Ok(())
         })
     }
 
@@ -2096,7 +2101,8 @@ impl Stack {
         let atlas = &scene.atlas;
         let side = atlas.side;
         if side == 4096 && gutter == 0 {
-            return self.stream_preview::<STRIDE>(scene, uv_guide, output);
+            self.stream_preview::<STRIDE>(scene, uv_guide, None, |bytes,_|output.write_all(bytes))?;
+            return Ok(output.flush()?);
         }
         let mut pixels = self.bake::<STRIDE>(side, Some(scene), false)?;
         if gutter != 0 {
@@ -2109,8 +2115,14 @@ impl Stack {
     }
 }
 
+mod delta_bands;
+pub use delta_bands::write_material_delta;
+
 pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()> {
-    let config: Value = serde_json::from_reader(input)?;
+    write_preview_config(serde_json::from_reader(input)?,output)
+}
+
+fn write_preview_config(config:Value,output:impl Write)->Result<()> {
     if config["directCoverage"] == true {
         return direct_coverage::LiveCoverage::default().render(config, None, output);
     }
