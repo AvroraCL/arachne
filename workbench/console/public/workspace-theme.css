@@ -4,6 +4,16 @@
   font-family:'Source Han Sans SC';src:url('./SourceHanSansSC-VF.ttf') format('truetype');
   font-weight:250 900;font-style:normal;font-display:swap;
 }
+/* UI-only subset; uncommon glyphs in project names fall through to the
+   complete upstream faces. Artwork and export keep their explicit fonts. */
+@font-face {
+  font-family:'Arachne UI';src:url('./fonts/sarasa-ui-sc/ArachneUI-Regular.woff2') format('woff2');
+  font-weight:400;font-style:normal;font-display:swap;
+}
+@font-face {
+  font-family:'Arachne UI';src:url('./fonts/sarasa-ui-sc/ArachneUI-SemiBold.woff2') format('woff2');
+  font-weight:600;font-style:normal;font-display:swap;
+}
 /* Sarasa UI SC 1.0.43: local full-character WOFF2, SIL OFL 1.1. */
 @font-face {
   font-family:'Sarasa UI SC';src:url('./fonts/sarasa-ui-sc/SarasaUiSC-Regular.woff2') format('woff2');
@@ -21,7 +31,7 @@
   --ui-field:#222222; --ui-line:#ffffff0f; --ui-line-soft:#ffffff08;
   --ui-text:#f2f2f2; --ui-secondary:#c9c9c9; --ui-muted:#8f8f8f;
   --line:var(--ui-line); color-scheme:dark; accent-color:#d0d0d0;
-  --ui-font:'Sarasa UI SC','Source Han Sans SC','Microsoft YaHei UI','Segoe UI',sans-serif;
+  --ui-font:'Arachne UI','Sarasa UI SC',system-ui,'Microsoft YaHei UI','Segoe UI',sans-serif;
   font-family:var(--ui-font);font-weight:400;
   font-size:13px; line-height:1.5; font-synthesis:none;
   color:var(--ui-text);background:var(--ui-shell);

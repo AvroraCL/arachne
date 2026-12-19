@@ -26,6 +26,9 @@ import {resolvePaintRenderSettings} from './render-options.mjs';
 import {renderSceneObjects,textureSetInventory} from './render-scene-objects.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
+import {gzip as compress} from 'node:zlib';
+import {promisify} from 'node:util';
+const compressThumbnail=promisify(compress);
 import path from 'node:path';
 import {openScratch,scratchRoot} from './workbench-scratch.mjs';
 import {pipeline} from 'node:stream/promises';
@@ -266,7 +269,20 @@ function file(res,p){if(p.endsWith('uv-selection-kernel.wasm')){
   res.setHeader('X-Arachne-Memory-MiB',capacity.memoryMiB);
   res.setHeader('X-Arachne-Heap-MiB',heapMiB);
   res.setHeader('X-Arachne-Capacity',process.env.ARACHNE_CAPACITY);
-}if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}
+}
+  const stat=fs.statSync(p,{throwIfNoEntry:false});
+  if(!stat?.isFile()){send(res,404,{error:'文件不存在'});return;}
+  // Keep asset revalidation cheap without caching projects or plugin responses.
+  if(p.startsWith(path.join(ROOT,'public')+path.sep)&&/\.(woff2?|ttf|mjs|css)$/.test(p)){
+    const tag='W/"'+stat.size+'-'+stat.mtimeMs+'-'+stat.ctimeMs+'"';
+    res.setHeader('ETag',tag);
+    if(res.req.headers['if-none-match']===tag){
+      res.writeHead(304,{'Cache-Control':'no-cache'});res.end();return;
+    }
+  }
+  res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
+  fs.createReadStream(p).pipe(res);
+}
 async function verifyExportPreview(res,doc,previewId){
   if(!previewId)throw Error('缺少已确认的 4K 预览');
   if(res.destroyed)return false;
@@ -947,7 +963,9 @@ const server=http.createServer(async(req,res)=>{
         try{
           if(res.destroyed)return;
           const resolution=textDraft?b.resolution:input.liveResolution;
-          const gzip=resolution===4096&&/\bgzip\b/.test(req.headers['accept-encoding']||'');
+          const acceptsGzip=/(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding']||'');
+          const gzip=resolution===4096&&acceptsGzip;
+          const thumbnail=resolution===256&&(b.rawLayer||b.inspectMask)&&!b.pickUv;
           let cache,detail;
           const options={signal:controller.signal,gzip,onCache:value=>{cache=value;}};
           if(gzip&&b.materialDelta===true){
@@ -969,16 +987,21 @@ const server=http.createServer(async(req,res)=>{
           if(res.destroyed)return;
           if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
           if(input?.materialPlan?.glassIndexPass)pixels=glassIndexPixels(pixels,resolution);
+          if(thumbnail&&acceptsGzip){
+            pixels=await compressThumbnail(pixels,{level:1});
+            if(res.destroyed)return;
+            if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+          }
           const headers={'Content-Type':'application/octet-stream','Cache-Control':'no-store',
             'X-Paint-Resolution':String(resolution),'X-Paint-Revision':String(b.revision)};
-          if(resolution===4096)headers.Vary='Accept-Encoding';
+          if(resolution===4096||thumbnail)headers.Vary='Accept-Encoding';
           if(detail?.token)headers['X-Paint-Detail-Key']=detail.token;
           if(detail?.patch)headers['X-Paint-Material-Window']=detail.patch.window.join(',');
           if(cache){
             headers['X-Paint-Cache']=cache;
             headers['X-Paint-Frame-Bytes']=String(pixels.readUInt32LE(pixels.length-4));
           }
-          if(gzip)headers['Content-Encoding']='gzip';
+          if(gzip||thumbnail&&acceptsGzip)headers['Content-Encoding']='gzip';
           res.writeHead(200,headers);res.end(pixels);return;
         }finally{res.off('close',disconnect);}
       }
