@@ -2709,7 +2709,7 @@ export function mp4Header(spec){
 export function createExposure(width,height,blur,temporal){
   requireKernel();
   const length=width*height*4;
-  const handle=kernel.exposure_new(length/4,blur,temporal);
+  const handle=kernel.exposure_new_2d(width,height,blur,temporal);
   if(!handle)throw Error('无法分配帧缓存，请降低输出分辨率');
   const pixels=()=>new Uint8Array(kernel.memory.buffer,kernel.exposure_pixels(handle),length);
   return {

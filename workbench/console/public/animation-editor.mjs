@@ -211,7 +211,10 @@ function exporter(ctx,s){
   const sound=toggle('混入音频',true);
   const blur=field(body,'运动模糊',select('运动模糊',[[1,'关闭'],[2,'2 次'],[4,'4 次'],[8,'8 次']],1,update));
   const shutter=field(body,'快门角度 °',num('快门角度',180,1,360,1,update));
-  const temporal=toggle('跨帧降噪');temporal.onchange=update;
+  const temporal=toggle('跨帧降噪');
+  let temporalEdited=false;
+  temporal.onchange=()=>{temporalEdited=true;update();};
+  temporal.parentNode.title='追踪相邻帧的局部运动，减少明暗闪烁。切换机位时清空历史。';
   const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
   guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
   oidn.onchange=alpha.onchange=update;
@@ -223,6 +226,7 @@ function exporter(ctx,s){
     alpha.parentNode.hidden=!png;
     guides.parentNode.hidden=engine.value!=='trace'||!oidn.checked||(png&&alpha.checked);
     if(!resumeEdited)resume.checked=png;
+    if(!temporalEdited)temporal.checked=!png&&engine.value==='trace'&&oidn.checked&&!resume.checked;
     resume.parentNode.hidden=temporal.checked;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
     shutter.parentNode.hidden=blur.value==='1';

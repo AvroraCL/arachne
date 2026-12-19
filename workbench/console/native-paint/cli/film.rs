@@ -27,6 +27,9 @@ pub struct Film {
     /// OIDN 降噪。oidn-detail 同步采集底色与法线，保留纹理细节
     #[arg(long,value_parser=["oidn","oidn-detail","off"],default_value="off",conflicts_with="realtime")]
     denoise: String,
+    /// 跨帧降噪。auto 用于连续 OIDN 视频，续渲或超出 4K 像素预算时关闭
+    #[arg(long, value_parser=["auto","on","off"], default_value="auto")]
+    temporal: String,
     /// 使用实时材质代替默认的路径追踪
     #[arg(long, conflicts_with = "samples")]
     realtime: bool,
@@ -69,6 +72,14 @@ impl Film {
         let mut options = json!({"trace":!self.realtime,"oidn":self.denoise!="off","samples":if self.realtime{1}else{self.samples},"bitrate":self.bitrate,"resume":self.resume});
         if self.denoise == "oidn-detail" {
             options["guides"] = json!(true);
+        }
+        let continuous = movie && !self.resume && w * h <= 8_388_608;
+        if self.temporal == "on" && !continuous {
+            return Err("跨帧降噪需要连续导出视频，不能与 --resume 同用，最多 8388608 像素".into());
+        }
+        if self.temporal == "on" || (self.temporal == "auto" && continuous && self.denoise != "off")
+        {
+            options["temporal"] = json!(0.65);
         }
         let mut shots = Vec::new();
         if movie {
@@ -181,6 +192,29 @@ mod tests {
         Cmd::try_parse_from(std::iter::once("render").chain(args.iter().copied()))?
             .render
             .plan()
+    }
+    #[test]
+    fn temporal_history_is_only_automatic_for_continuous_denoised_video() {
+        let base = [
+            "--frames",
+            "1:3",
+            "--denoise",
+            "oidn-detail",
+            "--output",
+            "a.mp4",
+        ];
+        assert_eq!(plan(&base).unwrap()["options"]["temporal"], 0.65);
+        for extra in [
+            &["--temporal", "off"][..],
+            &["--resume"],
+            &["--resolution", "7680x4320"],
+        ] {
+            assert!(
+                plan(&[base.as_slice(), extra].concat()).unwrap()["options"]["temporal"].is_null()
+            );
+        }
+        assert!(plan(&[base.as_slice(), &["--resume", "--temporal", "on"]].concat()).is_err());
+        assert!(plan(&["--frame", "1", "--temporal", "on", "--output", "x.png"]).is_err());
     }
     #[test]
     fn split_video_sampling_limits_and_formats() {

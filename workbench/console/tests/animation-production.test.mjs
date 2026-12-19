@@ -145,3 +145,13 @@ test('dense pose windows preserve Rust sampling across holds, gaps and batch bou
     assert.equal(motionWindow({...source,tracks:[track]})(50).tracks[0],track);
   }
 });
+
+test('temporal exports reset on the first frame, seeks and camera cuts between steps',async()=>{
+  const {resetExposure}=await import('../public/animation-session.mjs');
+  const cuts=[{frame:5}];
+  assert.equal(resetExposure(cuts,undefined,2,2),true);
+  assert.equal(resetExposure(cuts,2,4,2),false);
+  assert.equal(resetExposure(cuts,4,6,2),true);
+  assert.equal(resetExposure(cuts,5,7,2),false);
+  assert.equal(resetExposure(cuts,7,11,2),true);
+});

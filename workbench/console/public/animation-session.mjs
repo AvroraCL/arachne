@@ -22,6 +22,10 @@ export function keyed(clip,target,key,parent){
   return next;
 }
 
+export function resetExposure(cuts,previous,n,step){
+  return previous===undefined||n!==previous+step||cuts.some(m=>m.frame>previous&&m.frame<=n);
+}
+
 export function resolveMotion(clip,paint){
   return {...clip,markers:(clip.markers||[]).map(m=>{
     const camera=paint?.renderBookmarks?.find(b=>b.id===m.bookmark)?.camera;
@@ -284,7 +288,7 @@ export function createSession(project,getView,error){
           draw:async(n,canvas)=>{
             frame=n;sample(options.step,options.end);
             const cuts=resolved.markers.filter(m=>m.camera);
-            const reset=n!==previous+options.step||cuts.some(m=>m.frame>previous&&m.frame<=n);
+            const reset=resetExposure(cuts,previous,n,options.step);
             previous=n;
             let poses=[pose];
             if(blur>1){

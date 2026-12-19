@@ -1,7 +1,8 @@
 import {createViewport} from './viewport3d.mjs';
 import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
 import {exportFrames,download} from './animation-export.mjs';
-import {resolveMotion} from './animation-session.mjs';
+import {createExposure} from './uv-selection-geometry.mjs';
+import {resolveMotion,resetExposure} from './animation-session.mjs';
 import {animationPaintRequest,readAnimationPaint,prepareSequencePaint,sequenceResolution} from './sequence-paint.mjs';
 import {packCamera} from './animation-view.mjs';
 import {framePlan} from './animation-edit.mjs';
@@ -59,7 +60,7 @@ export async function renderFilm(job){
   const view=createViewport({host,localUI:true,onStatus(message,kind){
     if(kind==='error')loadError=message;
   }});
-  let capture;
+  let capture,exposure;
   try{
     await view.loadProject(doc);
     if(host.dataset.state!=='ready'){
@@ -72,7 +73,9 @@ export async function renderFilm(job){
     const fallback=packCamera(doc.paint.renderCamera||view.readCamera());
     const paintSize=sequenceResolution(doc,width,height);
     const dynamicSize=sequenceResolution(doc,width,height,true);
-    let paintKey,prepared=false;
+    const cuts=motion.markers.filter(m=>m.camera);
+    if(movie&&options.temporal)exposure=createExposure(width,height,false,true);
+    let previous,paintKey,prepared=false;
     let batch=[],from=-1,drawn=0,drawMs=0;
     const draw=async(n,canvas,override)=>{
       if(!Number.isInteger(n)||n<clip.start||n>clip.end)throw Error('帧号超出动画范围');
@@ -103,7 +106,14 @@ export async function renderFilm(job){
         else if(paintKey)view.setAnimationPaint(null);
         paintKey=request;
       }
+      const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
       await capture.draw(canvas);
+      if(ctx){
+        const image=ctx.getImageData(0,0,width,height);
+        exposure.finish(image.data,options.temporal,resetExposure(cuts,previous,n,step));
+        ctx.putImageData(image,0,0);
+        previous=n;
+      }
       drawn++;drawMs+=performance.now()-started;
     };
     const started=performance.now();
@@ -112,5 +122,5 @@ export async function renderFilm(job){
     const maps=capture.textureSampling();
     const textures=maps?.sources.length?{maps:maps.sources.length,atlas:maps.atlas,pages:maps.pages,uploads:maps.uploads,reduced:maps.reduced}:undefined;
     return {width,height,count,drawn,textures,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
-  }finally{capture?.close();view.dispose();host.remove();}
+  }finally{exposure?.dispose();capture?.close();view.dispose();host.remove();}
 }
