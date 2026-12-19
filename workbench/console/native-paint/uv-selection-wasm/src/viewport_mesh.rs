@@ -31,19 +31,24 @@ pub unsafe extern "C" fn viewport_edges(
     }
     // Fill buckets backwards. Their ends become starts. Sort locally so even
     // a high-valence fan never needs quadratic scans or a hash per edge.
-    let mut neighbors = vec![0u32; 3 * n];
+    // The caller reserves six output indices per face. Bucket the three
+    // end points in the back half, then stream pairs from the front.
+    // After consuming k ends we have written at most 2k entries, never
+    // beyond the next unread end at 3n + k. No second 12 MB/Mface arena.
+    let base = 3 * n;
     for t in tris {
         for (a, b) in edges(t) {
             starts[a] -= 1;
-            neighbors[starts[a]] = b;
+            dst[base + starts[a]] = b;
         }
     }
     let mut used = 0;
     for a in 0..vertices {
-        let row = &mut neighbors[starts[a]..starts[a + 1]];
-        row.sort_unstable();
+        let row = base + starts[a]..base + starts[a + 1];
+        dst[row.clone()].sort_unstable();
         let mut last = a as u32;
-        for &b in row.iter() {
+        for i in row {
+            let b = dst[i];
             if b != last {
                 dst[used] = a as u32;
                 dst[used + 1] = b;
@@ -107,17 +112,49 @@ pub unsafe extern "C" fn viewport_lod(
         for (u, v) in [(a, b), (b, c), (c, a)] {
             if cell[u as usize] == cell[v as usize] {
                 let (x, y) = (root(&mut ids, u as usize), root(&mut ids, v as usize));
-                ids[x.max(y)] = x.min(y) as u32;
+                if x != y {
+                    ids[x.max(y)] = x.min(y) as u32;
+                }
             }
         }
     }
+    // Each union links to a smaller id. One ascending pass therefore
+    // resolves every parent, independent of triangle traversal order.
+    for i in 0..vertices {
+        ids[i] = ids[ids[i] as usize];
+    }
     let mut used = 0;
     for i in 0..n {
-        let [a, b, c] = tris[i].map(|v| root(&mut ids, v as usize) as u32);
+        let [a, b, c] = tris[i].map(|v| ids[v as usize]);
         if a != b && b != c && a != c {
             tris[used] = [a, b, c];
             used += 1;
         }
     }
     used
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn in_place_bucket_expansion_never_overwrites_pending_edges() {
+        for step in [0, 1, 2, 3, 13] {
+            let tris: Vec<_> = (0..4096u32)
+                .map(|i| [i * step, i * step + 1, i * step + 2])
+                .collect();
+            let expected: Vec<_> = tris
+                .iter()
+                .flat_map(|&[a, b, c]| [[a, b], [b, c], [a, c]])
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .flatten()
+                .collect();
+            let mut out = vec![u32::MAX; tris.len() * 6];
+            let n = unsafe { viewport_edges(tris.as_ptr(), tris.len(), 65536, out.as_mut_ptr()) };
+            assert_eq!(&out[..n], expected.as_slice());
+        }
+    }
 }

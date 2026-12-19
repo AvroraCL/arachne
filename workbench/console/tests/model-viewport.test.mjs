@@ -62,3 +62,18 @@ test('navigation restores the full mesh even if rendering throws and invalidates
     assert.equal(jobs.length,1);
   }finally{nav.dispose();if(saved)globalThis.Worker=saved;else delete globalThis.Worker;}
 });
+
+test('overlay index widths reserve the WebGL restart value and keep disconnected faces',()=>{
+  const small=viewportEdges([0,1,65534],65535);
+  assert.ok(small instanceof Uint16Array);
+  const wide=viewportEdges([0,1,65535],65536);
+  assert.ok(wide instanceof Uint32Array);
+  assert.equal(wide.at(-1),65535);
+  const index=Uint32Array.from({length:3000},(_,i)=>i);
+  const out=viewportEdges(index,3000);
+  assert.equal(out.length,6000);
+  for(let i=0;i<1000;i++){
+    const j=3*i;
+    assert.deepEqual([...out.subarray(6*i,6*i+6)],[j,j+1,j,j+2,j+1,j+2]);
+  }
+});

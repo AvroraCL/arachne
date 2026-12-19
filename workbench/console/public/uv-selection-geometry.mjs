@@ -3215,7 +3215,9 @@ export function viewportEdges(index,vertices,faces=null){
   }
   const used=kernel.viewport_edges(ptr,n,vertices,out);
   if(used<0||used>6*n)throw Error('预览顶点索引无效');
-  return new Uint32Array(kernel.memory.buffer,out,used).slice();
+  const data=new Uint32Array(kernel.memory.buffer,out,used);
+  // WebGL reserves 0xffff as the 16-bit primitive restart marker.
+  return vertices<=65535?new Uint16Array(data):data.slice();
 }
 
 export function viewportLod(xyz,index){
@@ -3226,7 +3228,8 @@ export function viewportLod(xyz,index){
   new Uint32Array(kernel.memory.buffer,out,index.length).set(index);
   const n=kernel.viewport_lod(ptr,xyz.length/3,out,index.length/3);
   if(!n||n*3>=index.length*.75)return null;
-  return new Uint32Array(kernel.memory.buffer,out,3*n).slice();
+  const data=new Uint32Array(kernel.memory.buffer,out,3*n);
+  return xyz.length/3<=65535?new Uint16Array(data):data.slice();
 }
 export const pathStamps=request=>projectJSON('path_stamps',request);
 export const coatLayers=request=>projectJSON('coat_layers',request);
