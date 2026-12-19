@@ -493,3 +493,24 @@ test('M-01 线束桥接的多段侧面共用连续 UV，原有贴图坐标不变
     for(const [i,f] of before.entries())assert.deepEqual(faces[i].map(c=>c.uv),f.map(c=>c.uv));
   }
 });
+
+test('M-01 顶盖多个独立开口按 F 一次补齐，边与顶点选区都保留，缺边时整体拒绝',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  for(const selected of [[0,48],[0,48,180],[0,2,4,48,180]]){
+    const cut=await apply(node,'deleteElements',{mode:'face',...parts(selected)},bytes);
+    const open=loadPart(unpack(cut.bytes),node),edges=boundary([...open.faces.values()])
+      .flatMap(pair=>pair.map(c=>open.renderIds.indexOf(c.id)));
+    await assert.rejects(apply(node,'fillEdges',parts(edges.slice(2)),cut.bytes),/闭合/);
+    const vertices=[...new Set(edges)];
+    for(const [type,picks] of [['fillEdges',edges],['fillVertices',vertices]]){
+      const result=await apply(node,type,parts(picks),cut.bytes);
+      const info=inspectObject(result.bytes,node),mesh=loadPart(unpack(result.bytes),node);
+      assert.equal(info.boundary+info.winding+info.nonManifold+info.degenerate+info.duplicate,0);
+      const added=[...mesh.faces.keys()].slice(open.faces.size);
+      assert.equal(added.length,Math.min(selected.length,3));
+      assert.deepEqual([...new Set(result.selection.triangles.map(i=>mesh.triFaces[i]))],added);
+      assert.equal((result.selection.edges??result.selection.vertices).length,picks.length);
+      assert.equal(result.steps.length,cut.steps.length+1);
+    }
+  }
+});

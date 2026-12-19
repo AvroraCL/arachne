@@ -86,7 +86,7 @@ function closeOpening({type,node,parts,segments,twist,ease,bridgeUV},{indexSelec
     return cage===mesh?id:cage.bindings[i].local.get(id);
   }));
   if(picked.includes(undefined))throw stale();
-  const {faces,rings,open,inserted,tessellation,uv}=plan(cage,new Set(),type,picked,{segments,twist,ease,bridgeUV,nextVertex:cage.nextVertex});
+  const {faces,rings,open,inserted,caps,uv}=plan(cage,new Set(),type,picked,{segments,twist,ease,bridgeUV,nextVertex:cage.nextVertex});
   const points=new Map(),local=new Map();
   for(const face of cage.faces.values())for(const c of face)if(!points.has(c.id))points.set(c.id,c);
   const schema=c=>JSON.stringify(Object.entries(c.extra??{}).map(([k,v])=>[k,v.length]).sort());
@@ -103,7 +103,7 @@ function closeOpening({type,node,parts,segments,twist,ease,bridgeUV},{indexSelec
     return local.get(id);
   };
   const added=faces.map(ids=>ids.map(id=>({...points.get(id),id:rowId(id),n:null})));
-  if(tessellation?.length)added[0].sourceTriangles=tessellation;
+  caps.forEach((tris,i)=>{if(tris.length)added[i].sourceTriangles=tris;});
   if(mesh.faces.size+added.length>capacity.faces)throw Error('补面超过当前面数预算');
   if(cage!==mesh){
     const expected=schema(mesh.faces.values().next().value[0]);
@@ -124,7 +124,7 @@ function closeOpening({type,node,parts,segments,twist,ease,bridgeUV},{indexSelec
   const ids=new Map();
   for(const [i,id] of mesh.renderIds.entries())if(!ids.has(id))ids.set(id,i);
   for(const ring of rings)for(let j=0;j<ring.length;j++)ring[j]=rowId(ring[j]);
-  const entry=type==='fillVertices'?{vertices:rings[0].map(id=>ids.get(id))}:
+  const entry=type==='fillVertices'?{vertices:rings.flatMap(r=>r.map(id=>ids.get(id)))}:
     {edges:rings.flatMap(r=>(open?r.slice(0,-1):r).flatMap((id,j)=>[ids.get(id),ids.get(r[(j+1)%r.length])]))};
   entry.triangles=mesh.triFaces.flatMap((id,i)=>id>=mesh.nextFace-added.length?[i]:[]);
   return {selection:{node,primitive,...entry},facesAdded:faces.length};

@@ -88,24 +88,30 @@ fn rings(req: &Request, edges: &Edges) -> Result<(Vec<Vec<u32>>, bool)> {
         }
         loops.push(row);
     }
+    if req.mode != "bridgeEdges" {
+        // Check all disjoint rims in one pass, before generating any caps.
+        let owner: HashMap<_, _> = loops
+            .iter()
+            .enumerate()
+            .flat_map(|(i, ring)| ring.iter().map(move |&id| (id, i)))
+            .collect();
+        for face in &req.faces {
+            if let Some(group) = owner.get(&face[0].0) {
+                if face.iter().all(|c| owner.get(&c.0) == Some(group)) {
+                    return Err("选区已包含覆盖面，请选择未封闭的开口");
+                }
+            }
+        }
+    }
     Ok((loops, false))
 }
 
 fn cap(
-    req: &Request,
     ring: &[u32],
     positions: &HashMap<u32, Point>,
     edges: Option<&Edges>,
-    tessellation: &mut Vec<[usize; 3]>,
-) -> Result<Vec<Vec<u32>>> {
-    let ids: HashSet<_> = ring.iter().copied().collect();
-    if req
-        .faces
-        .iter()
-        .any(|f| f.iter().all(|c| ids.contains(&c.0)))
-    {
-        return Err("选区已包含覆盖面，请选择未封闭的开口");
-    }
+) -> Result<Vec<[usize; 3]>> {
+    let mut tessellation = Vec::new();
     let start = positions[&ring[0]];
     let mut normal = [0.; 3];
     let mut extent: f64 = 0.;
@@ -171,7 +177,7 @@ fn cap(
             return Err(invalid);
         }
     }
-    Ok(vec![ring.to_vec()])
+    Ok(tessellation)
 }
 
 // Keep the shorter rim on the outside. Cluster the inner rail ends
@@ -343,22 +349,24 @@ pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
     let (loops, open) = rings(req, edges)?;
     let mut inserted = vec![];
     let mut points = req.faces.iter().flatten().map(|c| (c.0, c.1)).collect();
-    let mut tessellation = Vec::new();
+    let mut caps = Vec::new();
     let mut uv = Vec::new();
     let faces = match (req.mode.as_str(), loops.as_slice()) {
         ("bridgeEdges", [a, b]) => {
             bridge(req, a, b, open, &mut points, edges, &mut inserted, &mut uv)?
         }
         ("bridgeEdges", _) => return Err("桥接需要两圈独立的开口边界"),
-        (_, [ring]) => cap(req, ring, &points, Some(edges), &mut tessellation)?,
-        _ => return Err("请选择一个开口，多个开口可分别封面"),
+        _ => {
+            for ring in &loops {
+                caps.push(cap(ring, &points, Some(edges))?);
+            }
+            loops.clone()
+        }
     };
     if req.faces.len() + faces.len() > crate::capacity::FACES {
         return Err("补面结果超过面数预算");
     }
-    Ok(
-        json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted,"tessellation":tessellation,"uv":uv}),
-    )
+    Ok(json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted,"caps":caps,"uv":uv}))
 }
 
 // Return the source corners for each wall so the host can carry custom
@@ -443,7 +451,7 @@ pub(super) fn repair(mut req: Request, edges: Edges) -> Result<Value> {
         .map(|c| (c.0, c.1))
         .collect::<HashMap<_, _>>();
     for ring in &loops {
-        cap(&req, ring, &points, None, &mut Vec::new())?;
+        cap(ring, &points, None)?;
         req.faces
             .push(ring.iter().map(|id| (*id, points[id], [0., 0.])).collect());
         req.selected.insert(req.faces.len() - 1);
