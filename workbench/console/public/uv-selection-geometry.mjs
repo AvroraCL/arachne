@@ -205,6 +205,16 @@ export function scrubRangeValue(value,delta,span,fine=false){
   return kernel.workspace_scrub_value(value,delta,span,fine);
 }
 
+export function snapRangeValue(value,min,max,base,step,coarse,fine){
+  return kernel.workspace_snap_value(value,min,max,base,step,coarse,fine);
+}
+
+export function materialPaintPlane(target,layer,hasMask){
+  const match=!!layer&&!target.multiple&&target.layerId===layer.id&&['material','mask'].includes(target.target);
+  const plane=kernel.material_paint_plane(match,target.target==='mask',layer?.kind==='paint',hasMask);
+  return plane===1?'paint':plane===2?'mask':'view';
+}
+
 export function scrubRangeStep({raw,initial,startX,lastX,min,max,step,base,span,moved},x,fine,numeric){
   const result=coordinates(2);
   const outcome=kernel.workspace_scrub_step(coordinatePointer,raw,initial,startX,lastX,x,min,max,step,base,span,moved,fine,numeric);

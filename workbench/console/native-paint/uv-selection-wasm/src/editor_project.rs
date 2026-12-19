@@ -373,3 +373,19 @@ impl EditorProject {
         }
     }
 }
+
+/// The 3D and UV painters must agree before accepting a stroke. A missing
+/// mask cannot fall through to a paint layer underneath it.
+#[no_mangle]
+pub extern "C" fn material_paint_plane(
+    single_match: bool,
+    mask_target: bool,
+    paint_layer: bool,
+    has_mask: bool,
+) -> u32 {
+    match (single_match, mask_target, paint_layer, has_mask) {
+        (true, true, _, true) => 2,
+        (true, false, true, _) => 1,
+        _ => 0,
+    }
+}

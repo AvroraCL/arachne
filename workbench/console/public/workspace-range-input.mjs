@@ -1,4 +1,4 @@
-import {scrubRangeStep,fieldExpression} from './uv-selection-geometry.mjs';
+import {scrubRangeStep,snapRangeValue,fieldExpression} from './uv-selection-geometry.mjs';
 export {scrubRangeValue} from './uv-selection-geometry.mjs';
 
 // Use the same step for dragging the caption and the value. Keep raw pointer
@@ -9,13 +9,9 @@ export function snapFieldValue(input,value,fine=false){
   const step=input.step==='any'?0:Number(input.step||1);
   const speed=Number(input.dataset.scrubSpeed)||step||.01;
   const coarse=Number(input.dataset.scrubSnap)||Math.min(speed*10,(max-min)/10);
-  let interval=coarse/(fine?10:1);
-  if(step)interval=Math.max(1,Math.round(interval/step))*step;
-  if(!(interval>0)||value<=min||value>=max)return value;
-  const base=step?Number(input.min||input.defaultValue)||0:0;
-  const offset=step&&Math.abs(base/step-Math.round(base/step))>1e-7?base:0;
-  const snapped=offset+Math.round((value-offset)/interval)*interval;
-  return Math.min(max,Math.max(min,Number(snapped.toPrecision(12))));
+  const base=Number(input.min||input.defaultValue)||0;
+  const snapped=snapRangeValue(value,min,max,base,step,coarse,fine);
+  return snapped===value?value:Math.min(max,Math.max(min,Number(snapped.toPrecision(12))));
 }
 
 export function fieldDefault(input){

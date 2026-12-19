@@ -5,7 +5,7 @@ import {bindGesture} from './ui-gesture.mjs';
 import {registerAnimation} from './animation-editor.mjs';
 import {textureUsage,updateTextureUsage} from './texture-resources.mjs';
 import {textureLayout} from './texture-layout.mjs';
-import {reduceMaterial} from './uv-selection-geometry.mjs';
+import {materialPaintPlane,reduceMaterial} from './uv-selection-geometry.mjs';
 import {createUVEditor} from './uv-editor.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {createSourceMaterialFields} from './object-property-editor.mjs';
@@ -85,6 +85,10 @@ const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className
 function visible(control,on){control.hidden=!on;(control.closest('.custom-select')||control).hidden=!on;}
 function button(text,action,title=text){const b=el('button','',text);b.type='button';b.title=title;b.onclick=action;return b;}
 function choice(label,values,value,change){const s=el('select');s.setAttribute('aria-label',label);for(const [id,name] of values)s.append(new Option(name,id));s.value=value;s.onchange=()=>change(s.value);return s;}
+function paintPlane(project,bridge){
+  const layer=selectedLayer(project);
+  return materialPaintPlane(bridge.propertyTarget(),layer,!!layer&&hasMaterialMask(layer));
+}
 function selectedLayer(project){return project.document?.paint.layers.find(l=>l.id===project.layerId);}
 function operation(graph,origin,basePatch){
   if(origin?.target)return {op:'library',library:origin.target.library,id:origin.target.id,action:'update',patch:{graph}};
@@ -657,6 +661,7 @@ export function registerAreaEditors(registry,bridge){
         project.selectLayer(added.id);if(interaction===modeGeneration)setMode('paint');
       }catch(error){ctx.error(error);}
     }
+    const openTexture=chromeButton(button('二维材质绘制',bridge.openTexturePaint,'并排绘制当前材质和蒙版'),'texturePaint');
     const createPaintLayer=button('＋ 材质绘制层',addPaintLayer);
     createPaintLayer.dataset.flow='viewport.paintLayer';
     modes.dataset.flow='viewport.mode';foreground.dataset.flow='viewport.ink';
@@ -698,7 +703,7 @@ export function registerAreaEditors(registry,bridge){
         syncRenderPreview();
       }
     });
-    toolbar.append(modes,component,viewButton,selectButton,addButton,meshButton,tool,orientation,transformPivot,snapping.root,proportional.root,cursorButton,boxSelect,foreground,materialPicker,clearSample,maskInk,createPaintLayer,
+    toolbar.append(modes,component,viewButton,selectButton,addButton,meshButton,tool,orientation,transformPivot,snapping.root,proportional.root,cursorButton,boxSelect,foreground,materialPicker,clearSample,maskInk,createPaintLayer,openTexture,
       chromeButton(button('适应',()=>{markCameraFree();viewport.fit();}),'fit'));
     if(surfaceMenu)toolbar.insertBefore(commandHeading('表面工具',surfaceMenu,()=>surfaceTools.items()),viewButton.nextSibling);
     let mirrorEdit=false,merge=false;
@@ -1713,8 +1718,8 @@ export function registerAreaEditors(registry,bridge){
     }
     function reconcilePaintTarget(){
       if(!['paint','mask','fill'].includes(mode)||painter.isEditing())return;
-      const target=bridge.propertyTarget(),layer=!target.multiple&&project.document?.paint.layers.find(item=>item.id===target.layerId);
-      const next=target.target==='mask'&&hasMaterialMask(layer)?(mode==='fill'?'fill':'mask'):layer?.kind==='paint'?'paint':'view';
+      const plane=paintPlane(project,bridge);
+      const next=plane==='mask'&&mode==='fill'?'fill':plane;
       if(next!==mode)setMode(next);
     }
     function setMode(next){
@@ -1743,7 +1748,7 @@ export function registerAreaEditors(registry,bridge){
         cut.setAttribute('aria-pressed','false');snapRetopo.setAttribute('aria-pressed','true');
         retopo=retopoTool(context,draftMesh,message=>status.textContent=message);
       }
-      createPaintLayer.hidden=inModeling()||mode==='sculpt'||mode==='retopo';
+      openTexture.hidden=createPaintLayer.hidden=inModeling()||mode==='sculpt'||mode==='retopo';
       display.refresh();syncToolUI();syncHandles();syncSceneCursor();syncRenderPreview();
     }
     if(surfaceMenu)surfaceTools=mountSurfaceTools({
@@ -2441,6 +2446,7 @@ export function registerAreaEditors(registry,bridge){
   }
   registry.register('image',ctx=>createDocumentEditor(ctx,bridge));
   registry.register('uv',ctx=>createImageEditor(ctx,bridge,true));
+  registry.register('texturePaint',ctx=>createImageEditor(ctx,bridge,false));
   function materialProperties(ctx,scopeTarget=null){
     const form=el('form','editor-properties editor-scroll');
     form.tabIndex=-1;
@@ -2561,11 +2567,12 @@ function createImageEditor(ctx,bridge,uv){
   const footer=el('div','editor-status-bar'),status=el('output','editor-message editor-status-text');
   const uvShortcutHints=el('span','editor-shortcut-hints');uvShortcutHints.setAttribute('aria-hidden','true');
   setShortcutHints(uvShortcutHints,[['空格','平移'],['滚轮','缩放'],['Home','适应']]);
-  canvas.setAttribute('aria-label',uv?'UV 画布':'图像画布');stage.tabIndex=0;stage.append(canvas);footer.append(status,uvShortcutHints);
+  canvas.setAttribute('aria-label',uv?'UV 画布':'材质贴图画布');stage.tabIndex=0;stage.append(canvas);footer.append(status,uvShortcutHints);
   host.append(toolbar,stage,footer);
   const controls=surfaceControls(controlsHost()),elements=controls.elements;elements['brush-radius'].closest('label').hidden=true;elements['uv-brush-cursor'].className='area-uv-cursor';stage.append(elements['uv-brush-cursor']);elements['live-uv']=canvas;elements['viewport']=controls.dummy;
   function controlsHost(){const dummy=el('div');return dummy;}
-  if(!uv)toolbar.append(button('适应',()=>{zoom=1;pan=[0,0];layout();}),button('100%',()=>{zoom=textureLayout(project.document,slot||project.document?.source.material).size/Math.max(1,extent());layout();}));
+  const targetName=el('span','texture-paint-target');
+  if(!uv)toolbar.append(targetName,button('适应',()=>{zoom=1;pan=[0,0];layout();}),button('100%',()=>{zoom=textureLayout(project.document,slot||project.document?.source.material).size/Math.max(1,extent());layout();}));
   const channels=choice('图像通道',paintChannels.map(k=>[k,channelSpecs[k].name]),channel,value=>{channel=value;sync();ctx.onChange();});toolbar.append(channels);
   enhanceSelectMenu(channels,uv?{optionIcon:channelMenuIcon}:{menuIcon:channelMenuIcon});
   let slot=state.textureSet||'',slotNames='',slotDocument,slotSources={},slotDraft=null,slotFrame=null,slotStatus=null;
@@ -2616,7 +2623,30 @@ function createImageEditor(ctx,bridge,uv){
   function uvMaterial(){return slot?{frame:slotFrame,status:slotStatus}:bridge.materialPreview();}
   const exitInspection=button('',bridge.clearMaterialInspection),retry=button('重试预览',()=>slot?slotView.retryDetail():void bridge.retryPreview().catch(ctx.error));
   exitInspection.hidden=retry.hidden=true;if(uv)footer.prepend(exitInspection,retry);
-  if(!uv){for(const [id,label] of [['orbit','抓手'],['paint','画笔'],['mask','蒙版']])toolbar.append(button(label,()=>{selection.stop();mode=id;painter.setMode(id);layout();}));toolbar.append(button('新建绘制层',async()=>{try{const before=new Set(project.document.paint.layers.map(l=>l.id));await project.commands([{op:'add',kind:'paint'}]);const added=project.document.paint.layers.find(l=>!before.has(l.id));if(added)project.selectLayer(added.id);mode='paint';painter.setMode('paint');}catch(error){ctx.error(error);}}));host.insertBefore(controls.bar,stage);}
+  async function chooseTextureTool(next){
+    if(uv||painter.isEditing()||bridge.busy())return;
+    try{
+      if(next!=='orbit'&&!await bridge.selectSurfaceTarget(project.layerId,next))return;
+      if(disposed||next!=='orbit'&&next!==paintPlane(project,bridge))return;
+      selection.stop();mode=next;painter.setMode(mode);layout();
+      ctx.root.dataset.statusTool=mode;stage.focus({preventScroll:true});
+    }catch(error){ctx.error(error);}
+  }
+  if(!uv){
+    for(const [id,label] of [['orbit','抓手'],['paint','画笔'],['mask','蒙版']])
+      toolbar.append(button(label,()=>chooseTextureTool(id)));
+    toolbar.append(button('新建绘制层',async()=>{
+      if(!bridge.canAddMaterialLayer()||painter.isEditing()||bridge.busy())return;
+      try{
+        const before=new Set(project.document.paint.layers.map(l=>l.id)),origin=project.origin();
+        const doc=await project.commands([bridge.materialLayerOperation('paint')],origin);
+        const added=doc.paint.layers.findLast(l=>!before.has(l.id));
+        if(!disposed&&added&&project.document.id===origin.id&&project.document.paint.layers.some(l=>l.id===added.id))
+          project.selectLayer(added.id);
+      }catch(error){ctx.error(error);}
+    }));
+    host.insertBefore(controls.bar,stage);
+  }
   let uvEditor;
   function extent(){
     if(!uv)return Math.max(1,Math.min(stage.clientWidth,stage.clientHeight)-32);
@@ -2670,17 +2700,25 @@ function createImageEditor(ctx,bridge,uv){
       event.clientX-r.left-horizontalCenter(),event.clientY-r.top-r.height/2);
     layout();
   },{passive:false,signal});
-  const painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,settingsKey:'arachne-area-brush:'+ctx.areaId,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.clip(),onIdle:()=>sync(),
-    context:()=>{const doc=project.document,l=selectedLayer(project);return {id:doc?.id,revision:doc?.revision,enabled:false,uvEnabled:!uv&&!bridge.busy(),brushColor:bridge.foreground(),maskValue:bridge.maskInk(),maskTarget:mode==='mask',layer:l?{...l,visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};},
-    preview:(op,origin)=>project.draft(op),commit:(op,origin)=>void project.commands([op],origin).catch(error=>{project.draft(null);ctx.error(error);}),sample:()=>false,place:()=>{}});
+  const painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,preserveUnavailableMode:true,settingsKey:'arachne-area-brush:'+ctx.areaId,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.clip(),onIdle:()=>sync(),
+    context:()=>{
+      const doc=project.document,l=selectedLayer(project);
+      const origin={id:doc?.id,revision:doc?.revision,layerId:l?.id,target:mode==='mask'?'mask':'material'};
+      const enabled=!uv&&!!frame&&frame.request.textureSet===doc?.textureSetName&&mode===paintPlane(project,bridge)&&
+        (!bridge.busy()||bridge.materialStrokes.saving)&&bridge.materialStrokes.accepts(ctx.areaId,origin);
+      return {...origin,enabled:false,uvEnabled:enabled,brushColor:bridge.foreground(),maskValue:bridge.maskInk(),maskTarget:mode==='mask',
+        layer:l?{...l,visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};
+    },
+    preview:(op,origin)=>op?bridge.materialStrokes.preview(ctx.areaId,op,origin):bridge.materialStrokes.release(ctx.areaId,origin),
+    commit:(op,origin)=>bridge.materialStrokes.submit(ctx.areaId,op,origin),sample:()=>false,place:()=>{}});
   const brushBinding=createBrushBinding({project,painter});
-  let selection=null;
+  let selection=null,lastTarget;
   if(!uv){selectionControls(elements,toolbar,stage);selection=bridge.createSelection({pane:stage,canvas,elements,isHandHeld:()=>space||!!nav,
     context:()=>{const doc=project.document,l=selectedLayer(project),editable=!!l&&!layerLockOwner(doc.paint.layers,l)&&!bridge.busy();return {active:true,interactive:!painter.isEditing()&&!nav,id:l?.id,projectId:doc?.id,revision:doc?.revision,canTransform:editable&&l.kind==='paint'&&!!l.strokes?.length,canClear:editable&&l.kind==='paint'&&!!l.strokes?.length,canFillMaterial:editable&&l.kind==='paint',canFillMask:editable};},
     activate:()=>{mode='select';painter.setMode('orbit');return true;},preview:op=>project.draft(op),commit:(op,owner)=>project.commands([op],{id:owner.projectId,revision:owner.revision}).then(()=>true,error=>{ctx.error(error);return false;}),fillOperation:(rect,target,value,polygon)=>painter.fillUV(rect,target,value,polygon)});}
   host.addEventListener('keydown',event=>{if(event.target.closest('input,textarea,select,.custom-select'))return;const key=event.key.toLowerCase(),mod=event.ctrlKey||event.metaKey;
     if(uv&&uvEditor.keydown(event)){event.preventDefault();event.stopPropagation();return;}
-    if(key===' '){space=true;event.preventDefault();}else if(mod&&key==='z'){event.preventDefault();void project.travel(event.shiftKey?'redo':'undo').catch(ctx.error);}else if(key==='escape'){nav=null;painter.cancel({preserveMode:true});selection?.cancel();}else if(!uv&&key==='m')elements['uv-select-tool'].click();else if(!uv&&key==='v')selection.start();else if(!uv&&key==='enter'&&selection.isTransforming())void selection.apply();else if(!uv&&key==='b'){mode='paint';selection.stop();painter.setMode('paint');}else if(key==='h'){mode='orbit';selection?.stop();painter.setMode('orbit');}else if(key==='x'||key==='d')bridge.colorKey(key,mode==='mask'?'mask':'paint');event.stopPropagation();},{signal});
+    if(key===' '){space=true;event.preventDefault();}else if(mod&&key==='z'){event.preventDefault();void project.travel(event.shiftKey?'redo':'undo').catch(ctx.error);}else if(key==='escape'){nav=null;painter.cancel({preserveMode:true});selection?.cancel();}else if(!uv&&key==='m')elements['uv-select-tool'].click();else if(!uv&&key==='v')selection.start();else if(!uv&&key==='enter'&&selection.isTransforming())void selection.apply();else if(!uv&&key==='b'){void chooseTextureTool('paint');}else if(!uv&&key==='h'){void chooseTextureTool('orbit');}else if(key==='x'||key==='d')bridge.colorKey(key,mode==='mask'?'mask':'paint');event.stopPropagation();},{signal});
   host.addEventListener('keyup',event=>{if(event.key===' ')space=false;},{signal});window.addEventListener('blur',()=>{space=false;nav=null;painter.cancel({preserveMode:true});},{signal});
   const resize=new ResizeObserver(layout);resize.observe(stage);
   function displayFrame(current,nextChannel){
@@ -2698,6 +2736,19 @@ function createImageEditor(ctx,bridge,uv){
     if(disposed||!shown)return;
     updateSlot(project.document);
     if(uv)uvEditor.sync();
+    else if(!painter.isEditing()&&project.document){
+      const doc=project.document,layer=selectedLayer(project),plane=paintPlane(project,bridge);
+      const key=JSON.stringify([doc.id,doc.source.material,layer?.id,plane]);
+      if(key!==lastTarget){
+        if(lastTarget)selection.stop(true);
+        lastTarget=key;
+        mode=plane==='view'?'orbit':plane;
+        painter.setMode(mode);layout();
+      }
+      const text=doc.source.material+' / '+(layer?.name||'未选择图层')+(plane==='mask'?' / 蒙版':'');
+      if(targetName.textContent!==text)targetName.textContent=targetName.title=text;
+      if(ctx.root.dataset.statusTool!==mode)ctx.root.dataset.statusTool=mode;
+    }
     const material=uv?uvMaterial():null,current=material?material.frame:project.frame;
     if(frame&&(frame.request.id!==project.document?.id||frame.request.textureSet!==(slot||project.document?.textureSetName)||!current&&(frame.request.inspectMask||frame.request.isolatedLayer))){
       releaseRaster();
@@ -2715,7 +2766,7 @@ function createImageEditor(ctx,bridge,uv){
     painter.render();selection?.sync();ctx.title.textContent=project.document?.name||'';}
   const unsub=project.subscribe(event=>sync(event.kind==='resource'));sync();painter.setMode(mode);layout();
   headerControls(ctx,toolbar);
-  return {kind:uv?'uv':'image',sync,wantsMainMaterial:()=>!slot,
+  return {kind:uv?'uv':'texturePaint',domain:'material',sync,wantsMainMaterial:()=>!slot,
     preferencesChanged(){if(slot)slotView.preferencesChanged();},
     previewSlotEdit(op){
       if(!slot)return;
@@ -2731,7 +2782,7 @@ function createImageEditor(ctx,bridge,uv){
       else if(slot)resetSlot();
       else releaseRaster();
     },
-    dispose(){disposed=true;unsub();if(uv)slotView.dispose();lifecycle.abort();resize.disconnect();painter.dispose();brushBinding.dispose();selection?.dispose();releaseRaster();}};
+    dispose(){disposed=true;unsub();if(uv)slotView.dispose();else bridge.materialStrokes.release(ctx.areaId);lifecycle.abort();resize.disconnect();painter.dispose();brushBinding.dispose();selection?.dispose();releaseRaster();}};
 }
 
 function createLibraryEditor(ctx,bridge,film=false){

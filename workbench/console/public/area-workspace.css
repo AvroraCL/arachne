@@ -838,3 +838,6 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .last-transform input{width:100%;text-align:right;min-height:24px}
 .last-transform output{white-space:normal;color:#f2be8e}
 .last-transform output:empty{display:none}
+
+.texture-paint-target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14em;color:var(--chrome-text,#dedede)}
+.editor-area[data-editor=texturePaint] .area-content>.editor-toolbar{flex-wrap:wrap;height:auto}

@@ -7,6 +7,7 @@ export const panelSummary='details:is(.property-section,.render-settings-section
 export const areaIcons={
   viewport:svg('<path d="m10 2.7 7.2 4.1-7.2 4.1-7.2-4.1Z" fill="currentColor"/><path d="M2.8 7v6.2l7.2 4.1 7.2-4.1V7M10 11v6.3"/>'),
   image:svg('<rect x="2.5" y="3.5" width="15" height="13" rx="1.6"/><path d="m3 14 4.4-4.8 3.2 3.1 2.4-1.9 4 3.6"/><circle cx="13.1" cy="7.3" r="1.35" fill="currentColor" stroke="none"/>'),
+  texturePaint:workspaceIcons.brush,
   uv:svg('<path d="m4.2 4.6 10.4-1 1.6 11.8-11.4 1-0.6-11.8Zm.6 11.8 9.8-12.8"/><path d="M4.2 4.6h.01m10.4-1h.01m1.6 11.8h.01m-11.4 1h.01" stroke-width="3"/>'),
   renderResult:svg('<path d="M10.7 4H4a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 4 16h12a1.5 1.5 0 0 0 1.5-1.5V9M6 12.5h8"/><path d="M14.4 2.3 15.7 5l2.7 1.3-2.7 1.3-1.3 2.7-1.3-2.7-2.7-1.3L13.1 5Z" fill="currentColor" stroke="none"/>'),
   composite:workspaceIcons.composite,
@@ -36,7 +37,7 @@ export const areaIcons={
   swap:svg('<path d="M3 6h14m-4-4 4 4-4 4M17 14H3m4-4-4 4 4 4"/>'),
   more:svg('<circle cx="4" cy="10" r=".8" fill="currentColor"/><circle cx="10" cy="10" r=".8" fill="currentColor"/><circle cx="16" cy="10" r=".8" fill="currentColor"/>')
 };
-export const areaCaptions={viewport:'三维视图',image:'图像',uv:'UV',renderResult:'渲染结果',composite:'合成预览',sequence:'视频序列',timeline:'时间轴',motion:'动画属性',shader:'节点',scene:'大纲',properties:'材质属性',layers:'材质图层',textureSets:'纹理集',imageProperties:'图像属性',imageLayers:'图像图层',library:'资源',renderSettings:'属性',console:'控制台',agent:'智能体'};
+export const areaCaptions={viewport:'三维视图',image:'图像',uv:'UV',texturePaint:'二维材质绘制',renderResult:'渲染结果',composite:'合成预览',sequence:'视频序列',timeline:'时间轴',motion:'动画属性',shader:'节点',scene:'大纲',properties:'材质属性',layers:'材质图层',textureSets:'纹理集',imageProperties:'图像属性',imageLayers:'图像图层',library:'资源',renderSettings:'属性',console:'控制台',agent:'智能体'};
 
 export function headerControls(ctx,...nodes){
   for(const node of nodes){if(!node)continue;node.classList.add('area-header-controls');ctx.tools.append(node);}

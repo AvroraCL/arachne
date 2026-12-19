@@ -13,7 +13,7 @@ const WORKSPACES: [(&str, &str); 4] = [
     ("drawing", "绘制"),
     ("animation", "动画"),
 ];
-const EDITORS: [(&str, &str); 19] = [
+const EDITORS: [(&str, &str); 20] = [
     ("composite", "合成预览"),
     ("sequence", "视频序列"),
     ("timeline", "时间轴"),
@@ -21,6 +21,7 @@ const EDITORS: [(&str, &str); 19] = [
     ("viewport", "三维视口"),
     ("image", "二维图像编辑器"),
     ("uv", "UV 编辑器"),
+    ("texturePaint", "二维材质绘制"),
     ("renderResult", "渲染结果"),
     ("shader", "材质节点编辑器"),
     ("scene", "大纲视图"),

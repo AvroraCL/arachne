@@ -74,3 +74,29 @@ pub unsafe extern "C" fn workspace_scrub_step(
         1
     }
 }
+
+/// Snap relative to the HTML step base, keeping half steps toward +infinity.
+/// Finite endpoints stay reachable even when they fall between coarse stops.
+#[no_mangle]
+pub extern "C" fn workspace_snap_value(
+    value: f64,
+    low: f64,
+    high: f64,
+    base: f64,
+    step: f64,
+    coarse: f64,
+    fine: bool,
+) -> f64 {
+    if value <= low || value >= high || !coarse.is_finite() || coarse <= 0.0 {
+        return value;
+    }
+    let mut interval = if fine { coarse / 10.0 } else { coarse };
+    let mut offset = 0.0;
+    if step > 0.0 {
+        interval = (interval / step).round().max(1.0) * step;
+        if (base / step - (base / step).round()).abs() > 1e-7 {
+            offset = base;
+        }
+    }
+    clamp(offset + ((value - offset) / interval + 0.5).floor() * interval, low, high)
+}

@@ -311,7 +311,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     const header=el('header','area-header'),select=el('select'),body=el('div','area-content');
     select.setAttribute('aria-label','编辑器类型');select.dataset.searchable='false';
     for(const [label,ids] of [
-      ['常规',['viewport','image','uv','renderResult']],
+      ['常规',['viewport','image','uv','texturePaint','renderResult']],
       ['动画',['timeline','motion','composite','sequence']],
       ['材质与图层',['shader','textureSets','layers','properties','imageLayers','imageProperties']],
       ['数据',['scene','renderSettings','library','console']],
@@ -568,7 +568,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
           const column=type==='textureSets'?split('y',pane,side,.28):split('y',side,pane,.62);
           return validateLayout(replaceNode(tree,side.id,column));
         }
-        return changeEditor(splitArea(tree,target.id,'y',.62,id),id,type);
+        return changeEditor(splitArea(tree,target.id,placement==='beside'?'x':'y',placement==='beside'?.55:.62,id),id,type);
       });
       if(changed)activate(id);
     },

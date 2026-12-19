@@ -165,8 +165,8 @@ export function setupPaintAreas(hooks){
     activePreview().refresh();
   }
   function updateMaterialDemand(){
-    materialVisible=visibleEditors.some(editor=>editor.kind==='viewport'||editor.kind==='uv'&&editor.wantsMainMaterial?.()!==false);
-    const detail=visibleEditors.some(editor=>editor.kind==='uv'&&editor.wantsMainMaterial?.()!==false||editor.kind==='viewport'&&editor.wantsLiveDetail?.()!==false);
+    materialVisible=visibleEditors.some(editor=>editor.kind==='viewport'||editor.kind==='texturePaint'||editor.kind==='uv'&&editor.wantsMainMaterial?.()!==false);
+    const detail=visibleEditors.some(editor=>editor.kind==='texturePaint'||editor.kind==='uv'&&editor.wantsMainMaterial?.()!==false||editor.kind==='viewport'&&editor.wantsLiveDetail?.()!==false);
     const changed=detail!==materialDetail;materialDetail=detail;syncPreviews(changed);
   }
   let savedColors;try{savedColors=JSON.parse(localStorage.getItem('arachne-image-colors-v1'));}catch{}
@@ -182,7 +182,7 @@ export function setupPaintAreas(hooks){
     if(documentId)project.selectImage({documentId,layerId,target:'pixels'});
     project.setEditorDomain('image');
   }
-  const bridge={openImage,film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
+  const bridge={openImage,openTexturePaint:()=>areas.openEditor('texturePaint',{placement:'beside'}),film:hooks.film,imageColors,materialStrokes,readStrokeProject:hooks.readStrokeProject,strokeSaveSettled:hooks.strokeSaveSettled,
     flushMaterialChanges,
     pickedSurface:()=>preferredViewport?.pickedSurface()||null,
     beginSourcePreview:name=>{
@@ -352,7 +352,7 @@ export function setupPaintAreas(hooks){
         preferredViewport=instance;project.setEditorDomain('material');
         if(changed)project.notifyView('surfacePick');
       }
-      if(['viewport','image','uv'].includes(instance?.kind))preferredCanvas=instance;
+      if(['viewport','image','uv','texturePaint'].includes(instance?.kind))preferredCanvas=instance;
       syncWorkspaceButtons();hooks.cameraChanged?.();
     },onWorkspace:()=>{project.setEditorDomain(areas.name==='drawing'?'image':'material');syncWorkspaceButtons();hooks.workspaceChanged?.(areas.name);hooks.remember();}
   });
@@ -479,6 +479,7 @@ export function setupPaintAreas(hooks){
         guide(name,keys,'切换至建模，选中物体后按 Tab',()=>switchWorkspace('modeling'));
       }
     }
+    guide('二维材质绘制','paint uv texture 贴图绘制','并排打开当前材质',bridge.openTexturePaint);
     return guides;
   }
   return {project,areas,guideCommands,previewPending:()=>activePreview().pendingFrame(),

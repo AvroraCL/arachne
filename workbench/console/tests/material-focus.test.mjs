@@ -131,3 +131,13 @@ test('a slow material catalogue cannot override a later manual selection',async 
   assert.equal(shared.document.source.material,'Trim');
   assert.equal(shared.pendingSurface,undefined);
 });
+
+test('both painters require a single matching target and never substitute paint for a missing mask',async()=>{
+  const {materialPaintPlane}=await import('../public/uv-selection-geometry.mjs');
+  const layer={id:'a',kind:'paint'},target={layerId:'a',target:'material'};
+  assert.equal(materialPaintPlane(target,layer,true),'paint');
+  assert.equal(materialPaintPlane({...target,multiple:true},layer,true),'view');
+  assert.equal(materialPaintPlane({...target,layerId:'b'},layer,true),'view');
+  assert.equal(materialPaintPlane({...target,target:'mask'},layer,false),'view');
+  assert.equal(materialPaintPlane({...target,target:'mask'},{...layer,kind:'fill'},true),'mask');
+});
