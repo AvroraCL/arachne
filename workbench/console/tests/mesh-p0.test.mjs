@@ -92,3 +92,22 @@ test('rebase UV and dragged vertex through spacing changes, guard incompatible t
   await assert.rejects(edit(again.bytes,{...array,count:3},{index:0}),/先撤销/);
   verify(again.bytes,3.5);
 });
+
+import {previewGeometry} from '../mesh-preview.mjs';
+test('mixed material checkpoint matches cold replay and expires on source and history changes',async()=>{
+  const b=fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2],[0,2,3]]);
+  const a=await edit(b,{type:'mirror',axis:'X',mm:-500});
+  const chain=await edit(a.bytes,{type:'weightedNormals'});
+  const session={};
+  async function check(bytes,operation,index){
+    const view=async cache=>(await evaluateMesh(bytes,{preview:true,operation:{node:0,primitive:0,...operation},index},null,cache))
+      .visibleParts.map(p=>previewGeometry(p.mesh,true));
+    assert.deepEqual(await view(session),await view());
+  }
+  for(const angle of [10,20,-5,10])await check(chain.bytes,{type:'curveDeform',axis:'X',angle});
+  assert.equal(session.prefix.parts.size,2);
+  await check(chain.bytes,{type:'weightedNormals'},1);
+  assert.equal(session.prefix.at,1);
+  await check(a.bytes,{type:'array',axis:'X',count:2,mm:12});
+  assert.equal(session.prefix.bytes,a.bytes);
+});

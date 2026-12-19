@@ -309,14 +309,27 @@ function weldMesh(mesh,op,countOnly){
   }
   return {count:targets.size,survivors:new Set(Array.from(ids,id=>targets.get(id)??id))};
 }
+// Keep one bounded checkpoint before the moving slider. The document is
+// reloaded on each request, so exclude every operation that edits its scene
+// graph, creates materials or hides operands. Keys use immutable GLB identity.
+const checkpointTypes=new Set(['inset','extrude','bevel','vertexBevel','gridFill','loop','solidify',
+  'array','mirror','curveDeform','shrinkwrap','weightedNormals','setNormals','subdivide','autoBevel','decimate','vertexPatch']);
+function copyCheckpoint(parts){
+  const next=new Map();
+  for(const [key,p] of parts)next.set(key,{...p,mesh:copyCage(p.mesh)});
+  return next;
+}
 function copyCage(mesh){
-  const faces=new Map();
+  const faces=new Map(),affected=mesh.affected&&new Set();
   for(const [id,face] of mesh.faces){
     const copy=face.map(c=>({...c,p:c.p.clone(),n:c.n?.clone(),uv:c.uv.clone()}));
     if(face.sourceTriangles)copy.sourceTriangles=face.sourceTriangles;
     faces.set(id,copy);
+    if(mesh.affected?.has(face))affected.add(copy);
   }
-  return {...mesh,faces,affected:undefined,reservedUv:undefined,reservedCells:undefined};
+  return {...mesh,faces,affected,renderIds:mesh.renderIds.slice(),triFaces:mesh.triFaces.slice(),
+    sharpEdges:mesh.sharpEdges?.map(e=>e.slice()),seams:mesh.seams?.map(e=>e.slice()),
+    reservedUv:undefined,reservedCells:undefined,extraCharts:undefined};
 }
 export async function evaluateMesh(bytes,request,bakedBytes,session){
   return replayMesh(bytes,request,bakedBytes,null,session);
@@ -424,7 +437,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const primitiveCount=node=>Math.max(doc.meshes[doc.nodes[node].mesh].primitives.length,
     ...[...changed.values()].filter(p=>p.node===node).map(p=>p.i+1));
   // Only a single, unchanged material partition may reuse other parts' UVs.
-  // Baked gestures, history changes, mixed targets and replay always start fresh.
+  // For mixed targets only cache geometry. Recompute UV occupancy for each slot.
   const last=steps.at(-1);
   const simple=!bakedBytes&&!capture&&!frames.length&&!uvEdit&&request.index==null&&insert<0&&last&&
     steps.every(s=>!s.targets&&s.node===last.node&&s.primitive===last.primitive&&
@@ -510,7 +523,20 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies;
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
+  const reusable=session&&request.preview&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
+    !rebind.size&&!request.move&&!request.useCurrentMesh&&insert<0&&requestedStep>0&&
+    steps.slice(0,requestedStep).every(s=>checkpointTypes.has(s.type)&&!s.uniqueMaterial);
+  const cached=reusable&&session.prefix?.bytes===bytes&&session.prefix.at===requestedStep;
+  if(cached){
+    for(const [k,value] of copyCheckpoint(session.prefix.parts))changed.set(k,value);
+  }else if(session)session.prefix=null;
   for(const [step,op] of steps.entries()){
+    if(cached&&step<requestedStep)continue;
+    if(reusable&&!cached&&step===requestedStep){
+      let faces=0,rows=0;
+      for(const {mesh} of changed.values()){faces+=mesh.faces.size;rows+=mesh.renderIds.length;}
+      if(faces<=50000&&rows<=200000)session.prefix={bytes,at:step,parts:copyCheckpoint(changed)};
+    }
     if(memo?.cage&&step<requestedStep)continue;
     if(memo&&step===requestedStep&&request.preview&&session&&step>0){
       const {node,primitive:i}=op;
