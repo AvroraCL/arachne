@@ -1,3 +1,4 @@
+import {layerRail} from './property-rail.mjs';
 import {brushPalette} from './brush-palette.mjs';
 import {createNativeDetail} from './image-native-detail.mjs';
 import {imageCopyPlan} from './image-layer-copy.mjs';
@@ -2186,7 +2187,13 @@ export function createDocumentEditor(ctx,bridge){
 
 export function createImagePanel(type,ctx){
   ctx.root.dataset.layerDomain='image';
-  const {host,project}=ctx,tools=el('div','editor-toolbar'),body=el('div','document-panel editor-scroll'),error=el('output','editor-message');host.append(body,error);headerControls(ctx,tools);
+  const {host,project}=ctx,tools=el('div','editor-toolbar'),body=el('div','document-panel editor-scroll'),error=el('output','editor-message');
+  headerControls(ctx,tools);
+  const rail=ctx.categoryRail?layerRail(ctx,'图像',[
+    ['layer','图层','fillLayer'],['transform','变换','drawTransform'],['mask','蒙版','mask'],
+    ['blend','混合','gradient'],['styles','图层样式','star']
+  ],body):null;
+  (rail?.main??host).append(body,error);
   const run=fn=>Promise.resolve().then(fn).catch(e=>{error.textContent=e.message;ctx.error(e);});
   let adjustmentEditing=null,curveEditor=null,curveChannel=ctx.state?.curveChannel,curveSelection=null;
   const adjustmentBankTargets=new Map(),blendIfOpen=new Map(),blendNumbersOpen=new Map();
@@ -3093,6 +3100,7 @@ export function createImagePanel(type,ctx){
   }
   function renderBlendIf(layer,disabled){
     const section=el('details','document-blend-if'),summary=el('summary','','明暗混合');
+    section.dataset.inspectorGroup='blend';
     section.open=blendIfOpen.get(layer.id)??!!layer.blendIf;
     section.ontoggle=()=>blendIfOpen.set(layer.id,section.open);
     section.append(summary);
@@ -3153,6 +3161,7 @@ export function createImagePanel(type,ctx){
   function renderShape(layer,busy){
     const shape=layer.shape,disabled=layer.locked||busy,section=el('section','document-shape-properties');
     const write=patch=>command(project,{action:'updateLayer',layerId:layer.id,patch});
+    section.dataset.inspectorGroup='transform';
     const style=(name,value)=>({shape:{...shape,[name]:value}});
     const path=shape.kind==='path';
     const kind=choice('图层形状',path?[['path','钢笔路径']]:imageShapeKinds,shape.kind,value=>void run(()=>write(style('kind',value))));
@@ -3194,6 +3203,7 @@ export function createImagePanel(type,ctx){
   const openEffects=new Set();
   function renderStyles(layer,disabled){
     const section=el('details','property-section');
+    section.dataset.inspectorGroup='styles';
     section.open=stylesOpen;
     section.ontoggle=()=>{stylesOpen=section.open;};
     const heading=el('summary','','图层样式'),controls=el('div','property-section-body');
@@ -3234,7 +3244,8 @@ export function createImagePanel(type,ctx){
       }
     }
   }
-  let key='',pickerOptionsKey='',renderedTarget='';function sync(event){
+  let key='',pickerOptionsKey='',renderedTarget='',editingMask=false;
+  function sync(event){
     if(disposed)return;
     const doc=project.document;if(!doc)return;const image=currentDocument(project),layer=currentLayer(project),c=project.imageContext;
     const reveal=type==='layers'&&layer&&event?.kind==='imageSelection'&&event.reveal;
@@ -3287,6 +3298,8 @@ export function createImagePanel(type,ctx){
       if(feedback){renderedRows=[];updateBatchFeedback();}
       bar=null;
       curveEditor?.dispose();curveEditor=null;
+      editingMask=false;
+      rail?.select('layer',new Set(['layer']));
       body.replaceChildren(el('p','document-muted',type==='layers'?'打开图像后显示图层':'选择图层后可调整属性'));
       return;
     }
@@ -3366,8 +3379,18 @@ export function createImagePanel(type,ctx){
             }
           }
         }
+        if(rail&&c.target!=='mask'){
+          const hasMask=hasImageLayerMask(layer);
+          const edit=button(hasMask?'编辑图层蒙版':'添加图层蒙版',event=>
+            selectLayerMask(layer,undefined,{reveal:!event.altKey}));
+          edit.disabled=busy||(!hasMask&&!!lockOwner);
+          edit.dataset.inspectorGroup='mask';
+          edit.dataset.inspectorOnly='';
+          body.append(edit);
+        }
         if(c.target==='mask'){
           const disabled=!!lockOwner||busy;
+          const firstMaskControl=body.childElementCount;
           addControl(body,'启用蒙版','checkbox',layer.maskEnabled,maskEnabled=>command(project,{action:'updateLayer',layerId:layer.id,patch:{maskEnabled}}),{disabled});
           addControl(body,'链接图层和蒙版','checkbox',layer.maskLinked!==false,maskLinked=>
             command(project,{action:'updateLayer',layerId:layer.id,patch:{maskLinked}}),{disabled});
@@ -3409,8 +3432,18 @@ export function createImagePanel(type,ctx){
             addControl(cleanBody,'原背景颜色','color',treatment.color,color=>update({color}),{disabled});
             addControl(cleanBody,'去杂色强度','number',treatment.amount*100,value=>update({amount:value/100}),{min:0,max:100,step:1,disabled});
           }
+          if(rail){
+            const back=button('返回图层',()=>selectImage(project,{layerId:layer.id,target:'pixels'}));
+            body.append(back);
+            for(const row of [...body.children].slice(firstMaskControl))row.dataset.inspectorGroup='mask';
+          }
         }
-        if(layer.kind==='image'&&c.target!=='mask'){for(const [name,key,min,max] of [['位置 X','x',0,1],['位置 Y','y',0,1],['缩放','scale',1/4096,4],['旋转','rotation',-360,360]])addControl(body,name,'number',layer[key],value=>command(project,{action:'updateLayer',layerId:layer.id,patch:{[key]:value}}),{min,max,step:'any'});}
+        if(layer.kind==='image'&&c.target!=='mask'){
+          for(const [name,key,min,max] of [['位置 X','x',0,1],['位置 Y','y',0,1],['缩放','scale',1/4096,4],['旋转','rotation',-360,360]]){
+            addControl(body,name,'number',layer[key],value=>command(project,{action:'updateLayer',layerId:layer.id,patch:{[key]:value}}),{min,max,step:'any'});
+            body.lastElementChild.dataset.inspectorGroup='transform';
+          }
+        }
       }
       body.append(el('strong','document-properties-heading','图像文档'));
       addControl(body,'文档名称','text',image.name,name=>command(project,{action:'update',patch:{name}}));
@@ -3444,6 +3477,9 @@ export function createImagePanel(type,ctx){
         const unlink=button('解除',()=>void run(()=>{const documentMaps={...layer.documentMaps};delete documentMaps[channel];return project.commands([{op:'update',id:layer.id,patch:{documentMaps}}]);}),'解除材质引用 '+layer.name+' · '+channelSpecs[channel].name);unlink.disabled=!!layerLockOwner(doc.paint.layers,layer);reference.append(unlink);body.append(reference);
       }if(!refs.length)body.append(el('div','document-muted','尚未绑定材质通道'));
       const assets=Object.entries(doc.paint.assets).filter(([,asset])=>!isSelectionAsset(asset));if(assets.length){const select=choice('图像层素材',[['','选择素材…'],...assets.map(([id,a])=>[id,a.name])],'',asset=>{if(!asset)return;const origin=imageSelectionOrigin(project),name=doc.paint.assets[asset].name;void run(()=>addImageAsset(project,origin,asset,name));});body.append(select);enhanceSelectMenu(select);}
+      const mask=c?.target==='mask';
+      rail?.sync(mask===editingMask?undefined:mask?'mask':'layer');
+      editingMask=mask;
     }
     if(ctx.busy?.())for(const control of body.querySelectorAll('input,select,button:not(.document-layer-select,.document-layer-mask)'))control.disabled=true;
   }
@@ -3463,6 +3499,7 @@ export function createImagePanel(type,ctx){
     activate(){project.setEditorDomain('image');},
     dispose(){
       disposed=true;
+      rail?.dispose();
       if(layoutFrame!==null)cancelAnimationFrame(layoutFrame);
       clearTimeout(feedbackTimer);cancelToneBands();
       curveEditor?.dispose();curveEditor=null;

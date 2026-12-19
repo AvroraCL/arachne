@@ -87,6 +87,12 @@ async function checkDenseUV(page){
 
 async function verify(){
   await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
+  if(process.argv.includes('--property-rails-m01')){
+    const {checkPropertyRails}=await import('./property-rails-m01.mjs');
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const id=await importProjectFile(path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'),origin);
+    return checkPropertyRails({browser,origin,api,id,evidence});
+  }
   const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'高分辨率工业外壳与防护涂层测试工程'});
   const route='/api/projects/'+project.id,paint=route+'/paint',documentId='detail-color',layerId='stripe';
   await api(paint+'/commands',{revision:project.revision,operations:[

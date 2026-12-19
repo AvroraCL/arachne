@@ -1,3 +1,4 @@
+import {propertyRail} from './property-rail.mjs';
 import {aspectPresets,duration,layout,localTime,parameters,sampleKeys,sceneSample,sceneShot,sceneTransitions,sourceRange,supportedFps,textAligns,textFonts,transitions,validateComposition} from './composition-project.mjs';
 import {activeItem,retime,writeKey,fitLayers,releaseImage,splitItem,trimItem,trimLimits,snapEdge,itemLength} from './composition-edit.mjs';
 import {createComposition} from './composition-engine.mjs';
@@ -44,7 +45,6 @@ const sheet=`<div id="sheet">
       <footer><span id="film-status" role="status"></span><i></i><span id="hint"></span></footer>
 `;
 const tabs=`<aside>
-        <div id="tabs"><button id="edit">属性</button><button id="sources">素材</button><button id="settings">合成设置</button></div>
         <section></section>
       </aside>`;
 const preview=`<div id="preview"><div id="stage"><canvas width="960" height="540" aria-label="合成预览"></canvas><svg id="overlay" aria-hidden="true"></svg><div id="hud" hidden></div></div></div>`;
@@ -287,11 +287,11 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   }
   function render(){
     selected=activeItem(p,frame,selected);
-    for(const {kind,$,root} of views){
+    for(const {kind,$,root,rail} of views){
       if(kind==='motion'){
         panel=root.querySelector('section');
         const top=panel.dataset.tab===tab?panel.scrollTop:0;panel.dataset.tab=tab;
-        for(const k of ['edit','sources','settings'])$(k).classList.toggle('active',k===tab);
+        rail.select(tab);
         panel.replaceChildren();inspector();panel.scrollTop=top;
       }else if(kind==='sequence'){
         $('frame').max=duration(p);
@@ -677,7 +677,8 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   }
   function lock(value){
     busy=value;
-    for(const {root,controls} of views){
+    for(const {root,controls,rail} of views){
+      if(rail)rail.bar.inert=value;
       if(controls)controls.inert=value;
       for(const el of root.querySelectorAll('aside,#timeline'))el.inert=value;
     }
@@ -699,7 +700,12 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
   }
   function mount(ctx,kind){
     const host=element('div',undefined,'composition-area');
-    ctx.host.append(host);
+    const switchTab=mode=>{stop();tab=mode;render();};
+    const rail=kind==='motion'?propertyRail(ctx,'剪辑',[
+      ['edit','属性','settings'],['sources','素材','image'],
+      ['settings','合成设置','composite'],['output','输出','exportFile']
+    ],guard(switchTab)):null;
+    (rail?.main??ctx.host).append(host);
     const root=host.attachShadow({mode:'open'});
     root.innerHTML='<link rel="stylesheet" href="/composition-studio.css">'+
       (kind==='sequence'?sheet:kind==='composite'?preview:tabs);
@@ -713,7 +719,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       ctx.tools.append(controls);
     }
     const $=id=>root.getElementById(id)??controls?.shadowRoot.getElementById(id);
-    const view={kind,$,ctx,root,controls};
+    const view={kind,$,ctx,root,controls,rail};
     views.add(view);
     $.zoom=Number.isFinite(ctx.state.zoom)?clamp(ctx.state.zoom,.1,64):1;
     if(kind==='sequence'){
@@ -793,8 +799,8 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       addText:()=>addLayer({name:'文字',text:'文字',color:'#ffffff',fontSize:.08,font:'sans',align:'center',shadow:true}),
       addImage:()=>choose(imageTypes,(bytes,name)=>addImage({bytes,name}))
     };
-    for(const [key,mode] of Object.entries({edit:'edit',settings:'settings',sources:'sources',sound:'settings',export:'output'}))
-      actions[key]=()=>{stop();tab=mode;render();};
+    actions.sound=()=>switchTab('settings');
+    actions.export=()=>switchTab('output');
     for(const [key,fn] of Object.entries(actions))if($(key))$(key).onclick=guard(fn);
     if($('frame'))$('frame').onchange=guard(()=>stopAt(Number($('frame').value)-1));
 
@@ -825,7 +831,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       setVisible(on){if(on&&kind==='composite')refreshTime();},
       dispose(){
         if(drag?.line===$('timeline'))finishTrim(false);
-        resize.disconnect();controls?.remove();host.remove();views.delete(view);
+        resize.disconnect();rail?.dispose();controls?.remove();host.remove();views.delete(view);
         for(const el of tools)el.remove();
         if(kind==='composite'&&!previews().length&&!busy)engine.releaseScene();
         if(![...views].some(v=>v.kind!=='motion'))stop();
@@ -848,7 +854,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     if(target.tagName==='INPUT'&&e.key==='Enter'){
       e.preventDefault();e.stopPropagation();target.blur();return;
     }
-    if(target.closest?.('input,textarea,select,[contenteditable],.area-menu,.area-editor-picker'))return;
+    if(target.closest?.('input,textarea,select,[contenteditable],.area-menu,.area-editor-picker,.inspector-tabs'))return;
     const fn=({Space:play,ArrowLeft:()=>stopAt(frame-1),ArrowRight:()=>stopAt(frame+1),Home:()=>stopAt(0),
       KeyK:split,KeyI:()=>selected&&change(()=>insert(sampleKeys(selected,local())))})[e.code];
     if(fn){e.preventDefault();e.stopPropagation();void guard(fn)();}

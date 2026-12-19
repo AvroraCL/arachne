@@ -1,3 +1,4 @@
+import {layerRail} from './property-rail.mjs';
 import {openInlineForm} from './popup-position.mjs';
 import {actionHints,modelAction} from './action-hints.mjs';
 import {brushPalette} from './brush-palette.mjs';
@@ -2529,12 +2530,34 @@ export function registerAreaEditors(registry,bridge){
     const sourceEditor=createSourceMaterialFields(fields,ctx.project,()=>{
       const target=picked();return target&&bridge.inspectSource(target);
     },ctx.error,bridge.beginSourcePreview,bridge.viewAsset);
-    ctx.host.append(form,sourcePanel);let key='',first=true;
+    // The combined properties editor already has its own category rail.
+    const rail=scopeTarget?null:layerRail(ctx,'材质',[
+      ['layer','图层','fillLayer'],['material','材质','material'],['projection','投影','grid'],
+      ['mask','蒙版','mask'],['effects','效果','adjustment'],['links','关联','chain']
+    ],form);
+    (rail?.main??ctx.host).append(form,sourcePanel);let key='',first=true;
+    const categories={
+      material:'material',uv:'projection',projection:'projection',
+      'geometry-mask':'mask',mask:'mask','mask-edit':'mask','color-filters':'effects',
+      'linked-drawings':'links','instance-links':'links','anchor-links':'links'
+    };
+    function syncRail(){
+      if(!rail)return;
+      for(const child of form.children){
+        const group=categories[child.dataset.propertySection];
+        if(group)child.dataset.inspectorGroup=group;
+        if(child.matches('.property-target,.property-lock-note'))child.dataset.inspectorCommon='';
+      }
+      rail.sync();
+    }
     const sync=()=>{
       if(!ctx.project.document)return;
-      const surface=picked();form.hidden=!!surface;sourcePanel.hidden=!surface;
+      const surface=picked();
+      if(form.hidden&&!surface)key='';
+      form.hidden=!!surface;sourcePanel.hidden=!surface;
       sourceEditor.sync();
       if(surface){
+        rail?.select('layer',new Set(['layer']));
         objectName.textContent=surface.objectName;objectName.parentElement.hidden=!surface.objectName||surface.objectName===surface.name;
         materialName.parentElement.firstChild.textContent=surface.name===surface.objectName?'物体 / 材质':'材质';
         materialName.textContent=surface.name;unavailable.hidden=!!bridge.inspectSource(surface);fields.hidden=!unavailable.hidden;
@@ -2544,12 +2567,13 @@ export function registerAreaEditors(registry,bridge){
       const next=JSON.stringify(scopeTarget?[ctx.project.document.id,ctx.project.document.revision,scope]:bridge.propertyKey());if(next===key)return;key=next;
       const scroll=first?ctx.state.scroll||0:form.scrollTop,focused=form.contains(document.activeElement);first=false;
       bridge.renderProperties(form,scopeTarget?scope:null);
+      syncRail();
       for(const input of form.querySelectorAll('input[type=number]'))input.dataset.scrubNumber='';
       form.scrollTop=scroll;
       if(focused)form.focus({preventScroll:true});
     };
     const unsub=ctx.project.subscribe(sync);sync();
-    return {sync,getState:()=>({scroll:form.scrollTop,sections:{...form.propertySections}}),dispose(){unsub();sourceEditor.dispose();}};
+    return {sync,getState:()=>({scroll:form.scrollTop,sections:{...form.propertySections}}),dispose(){unsub();rail?.dispose();sourceEditor.dispose();}};
   }
   function materialPanel(ctx,factory){
     ctx.root.dataset.layerDomain='material';const host=el('div','domain-material-pane');ctx.host.append(host);
@@ -2577,7 +2601,7 @@ export function registerAreaEditors(registry,bridge){
   registry.register('imageLayers',ctx=>createImagePanel('layers',{...ctx,busy:bridge.busy,openImageText:bridge.openImageText,
     editCanvasText:bridge.editCanvasText,commitCanvasText:bridge.commitCanvasText,
     imageAdjustment:bridge.imageAdjustment,imageSelection:bridge.imageSelection,sampleLayerSelection:bridge.sampleLayerSelection}));
-  registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
+  registry.register('imageProperties',ctx=>createImagePanel('properties',{...ctx,categoryRail:true,imageSelection:bridge.imageSelection,busy:bridge.busy,openMaterial:bridge.openMaterial,openImageText:bridge.openImageText,imageAdjustment:bridge.imageAdjustment,pickAdjustmentColor:bridge.pickAdjustmentColor}));
   registry.register('library',ctx=>{
     if(ctx.workspaceName==='animation'&&bridge.film?.active)return createLibraryEditor(ctx,bridge,true);
     return legacy('library',ctx)||createLibraryEditor(ctx,bridge);

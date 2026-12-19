@@ -292,7 +292,7 @@
 .layer-stack-owner:not([hidden]){display:flex;align-items:baseline;gap:6px;flex:none;padding:4px 8px 2px;font-size:12px}
 .layer-stack-owner>span:first-child{flex:none;color:var(--paint-muted,#aaa)}
 .layer-stack-owner>span:last-child{min-width:0;overflow-wrap:anywhere}
-.domain-material-pane>.editor-properties{flex:1;min-height:0}
+.domain-material-pane>.editor-properties,.domain-material-pane .property-editor-main>.editor-properties{flex:1;min-height:0}
 .document-panel{flex:1;padding:6px;color:#ddd;font-size:13px}
 .document-layer-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,92px);align-items:center;gap:4px 6px;flex:none;padding:6px 6px 3px;background:var(--area-bg,#242424)}
 .document-layer-filter input[type=search]{width:100%}
@@ -300,6 +300,9 @@
 @container(max-width:185px){.document-layer-filter{grid-template-columns:minmax(0,1fr)}.document-layer-filter>.custom-select{width:100%}}
 .document-layer-controls{display:grid;grid-template-columns:minmax(36px,1fr) auto 25px;gap:4px;align-items:center;margin-bottom:7px}
 .document-layer-controls>.custom-select{min-width:0}
+.property-editor-main>.document-panel>.document-property[data-inspector-group=transform]{
+  display:grid;grid-template-columns:minmax(48px,1fr) minmax(65px,1.7fr);margin-bottom:4px
+}
 .document-property{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px;font-size:13px}
 .document-property input:not([type=checkbox],[type=color]){width:54%;min-width:40px;min-height:26px;background:#303030;border:1px solid transparent;border-radius:3px;padding:3px 6px;color:#ddd}
 .document-property input[type=color]{

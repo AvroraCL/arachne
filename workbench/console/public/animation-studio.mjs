@@ -6,8 +6,7 @@ import {addJoint,moveJoint,reparent} from './character-rig.mjs';
 import {same} from './animation-session.mjs';
 
 import {toonLook} from './toon-look.mjs';
-import {workspaceIcons} from './workspace-icons.mjs';
-import {menuFocusIndex} from './uv-selection-geometry.mjs';
+import {propertyRail} from './property-rail.mjs';
 
 const sections=[
   ['keys','关键帧','keyframe'],['rig','绑定','bone'],['shapes','形态','shapeKeys'],
@@ -15,13 +14,9 @@ const sections=[
   ['toon','卡通','material'],['io','交换','drawSwapColors']
 ];
 export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,num,el}){
-  const root=el('div','property-editor'),bar=el('div','property-editor-rail motion-tabs');
-  const main=el('div','property-editor-main'),panel=el('div','motion-inspector motion-studio editor-scroll');
-  const caption=el('span','property-editor-context-name');
-  ctx.tools.prepend(caption);
-  bar.setAttribute('role','toolbar');bar.setAttribute('aria-label','动画属性类别');
-  bar.setAttribute('aria-orientation','vertical');
-  panel.hidden=true;main.append(inspector,actions,panel);root.append(bar,main);ctx.host.append(root);
+  const rail=propertyRail(ctx,'动画',sections,key=>visit(key),'motion-tabs');
+  const panel=el('div','motion-inspector motion-studio editor-scroll');
+  panel.hidden=true;rail.main.append(inspector,actions,panel);
   let selectedRig,selectedSurface;
   let tab='keys',currentBone,currentShape,currentStrip=0,currentDriver=0,brush,oldClip,oldId,oldTarget;
   let currentClip=0,currentAction=0,oldFrame,currentSound=0,currentPose=0,oldPreview;
@@ -30,13 +25,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
   const visit=key=>{
     if(s.posePreview)s.previewPose(null);
     closeBrush();tab=key;s.setBindingEdit(key==='rig');panel.scrollTop=0;
-    caption.textContent=sections.find(([id])=>id===key)[1];
-    for(const child of bar.children){
-      const active=child.dataset.tab===tab;
-      child.setAttribute('aria-pressed',active);child.tabIndex=active?0:-1;
-      if(active&&(child.offsetTop<bar.scrollTop||child.offsetTop+child.offsetHeight>bar.scrollTop+bar.clientHeight))
-        child.scrollIntoView({block:'nearest'});
-    }
+    rail.select(key);
     inspector.hidden=key!=='keys';panel.hidden=!inspector.hidden;
     if(key==='rig'&&s.clip.bones?.length&&s.current.kind!=='bone'){
       const active=s.current.kind==='object'&&s.clip.bones.find(b=>b.object===s.current.target);
@@ -44,18 +33,6 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
     }
     if(key!=='keys')show();
   };
-  for(const [key,label,icon] of sections){
-    const b=button('动画 '+label,()=>visit(key),'property-editor-tab','');
-    b.title=label;b.innerHTML=workspaceIcons[icon];b.dataset.tab=key;bar.append(b);
-  }
-  bar.addEventListener('keydown',event=>{
-    if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
-    event.preventDefault();event.stopPropagation();
-    const index=sections.findIndex(([key])=>key===tab);
-    const next=bar.children[menuFocusIndex(sections.length,index,event.key,true)];
-    if(next.dataset.tab!==tab)next.click();
-    next.focus();
-  });
   visit('keys');
   const tip=text=>panel.append(el('p','motion-tip',text));
   const heading=text=>panel.append(el('h4','',text));
