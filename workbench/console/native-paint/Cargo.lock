@@ -82,6 +82,7 @@ dependencies = [
  "arachne_project_transaction",
  "base64 0.22.1",
  "caseless",
+ "cc",
  "crc32fast",
  "encoding_rs",
  "fax",
