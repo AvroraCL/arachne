@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
 import {encodeDDS} from './chromove-dds-reference.mjs';
-import {protectionMembers,protectionPlan,saveProtection,savedProtections} from '../public/wt-protection-settings.mjs';
+import {protectionMembers,protectionPlan,saveProtection,savedProtections,validateProtections} from '../public/wt-protection-settings.mjs';
 import {readOriginalModel} from '../public/wt-original-source.mjs';
 
 test('protection follows child collections and fails closed on membership or plugin changes',t=>{
@@ -25,7 +25,12 @@ test('protection follows child collections and fails closed on membership or plu
   assert.deepEqual(protectionPlan(doc,groups,true),[{...rule,slot:'paint',name:'A'}]);
   assert.deepEqual(protectionPlan(doc,[{slot:'other'}],false),[]);
   assert.throws(()=>protectionPlan(doc,groups,false),/启用/);
+  const preset=validateProtections(savedProtections(doc.id));
+  assert.throws(()=>validateProtections([...preset,...preset]),/损坏/);
+  assert.throws(()=>validateProtections(undefined),/损坏/);
+  assert.deepEqual(protectionPlan({...doc,id:'copy'},groups,true,preset),[{...rule,slot:'paint',name:'A'}]);
   members.x='c';
+  assert.throws(()=>protectionPlan({...doc,id:'copy'},groups,true,preset),/成员/);
   assert.throws(()=>protectionPlan(doc,groups,true),/变化/);
   collections.shift();
   assert.throws(()=>protectionPlan(doc,groups,true),/删除/);

@@ -45,6 +45,7 @@ mod registered_scene;
 mod render_cli;
 mod studio;
 mod delivery_cli;
+mod delivery;
 mod scene;
 mod ui_cli;
 mod viewport_cli;
@@ -188,6 +189,9 @@ enum Command {
     Viewport(viewport_cli::Viewport),
     /// 按交付分辨率验收越界、受保护通道、色块数和文字位置
     Check(check::Check),
+    /// 交付预设：预检、四视图、战雷涂装包、可选 GLB 和验收报告
+    #[command(subcommand)]
+    Deliver(delivery::Deliver),
     /// 测量可印面、列出 UV 岛与可复用的区域坐标
     Layout(layout::Layout),
     /// UV 矢量绘制、参数化图形、文字与原位返工，支持批量
@@ -530,6 +534,7 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Studio(cmd) => return studio::run(project, configured, cmd).map_err(scene_error),
         Command::Limits(opts) => return limits::run(project, configured, opts).map_err(scene_error),
         Command::Guide => return Ok(json!({"guide":ROOT_HELP})),
+        Command::Deliver(c) => return delivery::run(project, configured, c).map_err(scene_error),
         Command::Check(c) => return check::run(project, configured, c).map_err(scene_error),
         Command::View(c) => return coatings::view(project, configured, c).map_err(scene_error),
         Command::Draw(c) => return draw::run(project, configured, c).map_err(scene_error),
@@ -891,6 +896,12 @@ fn compact_check(report: &mut Value) {
 }
 
 fn brief(mut value: Value, projected: bool) -> Value {
+    if value["delivery"] == true {
+        if value["passed"] == true {
+            trim(&mut value, &["passed","project","revision","output","preset","warnings","views","dds"]);
+        }
+        return value;
+    }
     if value["drawMs"].is_number() && value["drawn"].is_number() && value["count"].is_number() {
         return film::brief(value);
     }
@@ -1115,7 +1126,7 @@ fn main() -> ExitCode {
     }
     let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }) | Command::Limits(_));
     let plugin_command = matches!(&cli.command, Command::Plugin(_) | Command::Job(_) | Command::Aep(_));
-    let checking = matches!(&cli.command, Command::Check(_) | Command::Draw(_) | Command::Ui(_) | Command::Viewport(_));
+    let checking = matches!(&cli.command, Command::Deliver(_) | Command::Check(_) | Command::Draw(_) | Command::Ui(_) | Command::Viewport(_));
     let projected = matches!(&cli.command, Command::Material(Material::Layers{query,..}|Material::Inspect{query,..}) if !query.fields.is_empty());
     // Executable recipes and plugin protocol replies have fixed JSON shapes.
     // Ordinary commands never open the plugin catalog or start its runtime.

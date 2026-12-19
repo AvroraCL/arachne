@@ -41,7 +41,7 @@ async function render(job){
   if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(job.base))throw Error('请使用本机工作台');
   const started=performance.now();
   const browser=await chromium.launch({executablePath:runtime.browser,args:['--disable-background-networking',...hardwareRenderArgs()]});
-  const tmp=job.output+'.'+randomUUID()+'.part';
+  const tmp=job.output&&job.output+'.'+randomUUID()+'.part';
   try{
     const page=await browser.newPage({acceptDownloads:true,serviceWorkers:'block',viewport:{width:960,height:540}});
     const html=await fs.readFile(fileURLToPath(new URL('./public/paint.html',import.meta.url)),'utf8');
@@ -62,19 +62,30 @@ async function render(job){
     if(job.revision!==null&&job.revision!==revision)throw Error('工程修订已变化，当前 '+revision);
     job.revision=revision;
     if(job.compare)job.compare='data:image/png;base64,'+(await fs.readFile(job.compare)).toString('base64');
-    const cache=job.options.resume?await installCache(page,job):null;
+    const cache=job.options?.resume?await installCache(page,job):null;
     const file=new Promise(resolve=>page.once('download',resolve));
     const result=await page.evaluate(async job=>{
+      if(job.type==='wt-skin'){
+        const res=await fetch('/api/extensions',{method:'POST',headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
+          body:JSON.stringify({action:'list'})});
+        if(!res.ok)throw Error('无法读取插件列表');
+        const {plugins}=await res.json();
+        const enabled=id=>plugins.some(p=>p.id===id&&p.enabled);
+        if(!enabled('wt-skin'))throw Error('请先启用战雷涂装导出插件 (arachne aep enable wt-skin)');
+        const {deliverSkin}=await import('/chromove-skin.mjs');
+        return deliverSkin(job,enabled('wt-protect'));
+      }
       const {renderFilm}=await import('/film-render.mjs');
       return renderFilm(job);
     },job);
+    if(job.type==='wt-skin'&&!job.output)return result;
     let timer;
-    const download=await Promise.race([file,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('未收到影片')),30000);})]).finally(()=>clearTimeout(timer));
+    const download=await Promise.race([file,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('未收到导出文件')),30000);})]).finally(()=>clearTimeout(timer));
     await download.saveAs(tmp);
     await fs.link(tmp,job.output);
     if(cache)await fs.rm(cache,{recursive:true,force:true}).catch(()=>{result.cacheRetained=true;});
     return {...result,project:job.project,revision,output:job.output,elapsedMs:Math.round(performance.now()-started)};
-  }finally{await browser.close();await fs.rm(tmp,{force:true});}
+  }finally{await browser.close();if(tmp)await fs.rm(tmp,{force:true});}
 }
 
 try{

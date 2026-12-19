@@ -147,6 +147,11 @@ impl ProofViews {
             },
         )
     }
+    /// World-space U/V scale at the label centre. A missing measurement cannot certify a print.
+    pub fn surface_aspect(&self, slot: &str, point: [f64; 2]) -> Option<f64> {
+        crate::text_uv::surface_aspect(&self.mesh, *self.slots.get(slot)?, point)
+    }
+
     pub fn text_axes(doc: &Value) -> Result<Vec<[f64; 2]>> {
         let points: Vec<[f64; 2]> = serde_json::from_value(doc["points"].clone())?;
         let view = Self::open(doc)?;
@@ -295,7 +300,12 @@ impl ProofViews {
         missing
     }
     pub fn png(&self, directions: &[Point], size: usize) -> Result<Vec<u8>> {
-        Ok(self.sheet(directions, size, None)?.0)
+        Ok(self.sheet(directions, size, 3, None)?.0)
+    }
+
+    pub fn delivery_png(&self, directions: &[Point], size: usize) -> Result<Vec<u8>> {
+        let columns = if directions.len() == 4 { 2 } else { 3 };
+        Ok(self.sheet(directions, size, columns, None)?.0)
     }
 
     pub fn guided_png(
@@ -313,6 +323,7 @@ impl ProofViews {
         self.sheet(
             directions,
             size,
+            3,
             Some(Guide {
                 slot,
                 boxes,
@@ -325,13 +336,14 @@ impl ProofViews {
         &self,
         directions: &[Point],
         size: usize,
+        max_columns: usize,
         mut guide: Option<Guide>,
     ) -> Result<(Vec<u8>, Vec<Value>)> {
         let mut angles = Vec::new();
         if !(1..=6).contains(&directions.len()) || !(128..=1024).contains(&size) {
             return Err("视图数量或尺寸无效".into());
         }
-        let columns = directions.len().min(3);
+        let columns = directions.len().min(max_columns);
         let width = columns * size;
         let row_height = size * if self.comparison.is_some() { 2 } else { 1 };
         let height = directions.len().div_ceil(columns) * row_height;

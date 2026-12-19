@@ -41,19 +41,23 @@ fn stretch(uv: [[f64; 2]; 3], xyz: Triangle, sample: [f64; 2]) -> Option<f64> {
     Some(lu / lv)
 }
 
-fn axes(ratios: impl Iterator<Item = f64>) -> [f64; 2] {
+fn aspect(ratios: impl Iterator<Item = f64>) -> Option<f64> {
     let mut range = (f64::INFINITY, 0_f64);
     for r in ratios {
         if !(0.05..=20.).contains(&r) {
-            return [1.; 2];
+            return None;
         }
         range = (range.0.min(r), range.1.max(r));
     }
     // No surface, or overlapping islands with incompatible scales.
     if !range.0.is_finite() || range.1 > range.0 * 1.03 {
-        return [1.; 2];
+        return None;
     }
-    let r = (range.0 + range.1) * 0.5;
+    Some((range.0 + range.1) * 0.5)
+}
+
+fn axes(ratio: Option<f64>) -> [f64; 2] {
+    let r = ratio.unwrap_or(1.);
     if (r - 1.).abs() < 0.001 {
         return [1.; 2];
     }
@@ -61,7 +65,11 @@ fn axes(ratios: impl Iterator<Item = f64>) -> [f64; 2] {
 }
 
 pub(crate) fn at(mesh: &Surface, slot: i32, [u, top]: [f64; 2]) -> [f64; 2] {
-    axes(mesh.uv.iter().enumerate().filter_map(|(i, uv)| {
+    axes(surface_aspect(mesh, slot, [u, top]))
+}
+
+pub(crate) fn surface_aspect(mesh: &Surface, slot: i32, [u, top]: [f64; 2]) -> Option<f64> {
+    aspect(mesh.uv.iter().enumerate().filter_map(|(i, uv)| {
         if mesh.valid[i] == 0 || mesh.materials[i] != slot {
             return None;
         }
@@ -78,15 +86,17 @@ mod tests {
         for x in [0.25, -0.25] {
             let uv = [[0.5, 0.], [0.5 + x, 0.], [0.5, 0.5]];
             let r = stretch(uv, xyz, [0.5 + x / 4., 0.125]).unwrap();
-            assert_eq!(axes([r, r].into_iter()), [1. / 6., 1.]);
-            assert_eq!(axes([1. / r].into_iter()), [1., 1. / 6.]);
+            assert_eq!(axes(aspect([r, r].into_iter())), [1. / 6., 1.]);
+            assert_eq!(axes(aspect([1. / r].into_iter())), [1., 1. / 6.]);
             assert!(stretch(uv, xyz, [0.5 + x, 0.25]).is_none());
         }
     }
     #[test]
     fn unsupported_mapping_keeps_flat_layout() {
-        assert_eq!(axes([].into_iter()), [1.; 2]);
-        assert_eq!(axes([1., 2.].into_iter()), [1.; 2]);
+        assert_eq!(aspect([].into_iter()), None);
+        assert_eq!(aspect([1., 2.].into_iter()), None);
+        assert_eq!(axes(aspect([].into_iter())), [1.; 2]);
+        assert_eq!(axes(aspect([1., 2.].into_iter())), [1.; 2]);
         assert!(stretch([[0.; 2]; 3], [[1.; 3]; 3], [0.; 2]).is_none());
         assert!(stretch(
             [[0., 0.], [1., 0.], [0., 1.]],

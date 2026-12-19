@@ -3,7 +3,7 @@ import {gameArchive} from './chromove-wt-archive.mjs';
 import {checkSupplement} from './chromove-wt-plan.mjs';
 import {readMaterialBands,pbrStride} from './material-frame.mjs';
 
-async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protections=[]}){
+async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protections=[],checkOnly=false}){
   const zip=gameArchive(plan);
   for(const {file} of plan.supplements){
     checkSupplement(new Uint8Array(await file.slice(0,148).arrayBuffer()),file.size);
@@ -21,6 +21,7 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
     const rule=protections.find(r=>r.slot===slot);
     if(rule&&original.model!==rule.model)throw Error('原图保护模型不匹配');
     const region=rule&&original.prepare(encoder,slot,rule.objects,size,files.length===2);
+    if(checkOnly)continue;
     postMessage({status:'合成 '+slot+'  '+size+' px'});
     const res=await fetch('/api/projects/'+id+'/paint/live',{method:'POST',
       headers:{'Content-Type':'application/json'},
@@ -49,6 +50,7 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
   for(const {file,to} of plan.supplements){
     await zip.add(to,new Uint8Array(await file.arrayBuffer()));
   }
+  if(checkOnly)return null;
   postMessage({status:'核对 BLK 引用和压缩包'});
   return zip.finish();
 }

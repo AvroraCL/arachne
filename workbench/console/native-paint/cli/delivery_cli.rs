@@ -11,10 +11,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Args)]
 pub struct Output {
     #[arg(long)]
-    output: PathBuf,
+    pub(super) output: PathBuf,
     /// 允许覆盖已有文件
     #[arg(long)]
-    replace: bool,
+    pub(super) replace: bool,
 }
 impl Output {
     fn check(&self) -> Result<()> {

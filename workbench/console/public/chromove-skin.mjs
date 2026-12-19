@@ -5,7 +5,7 @@ import {field,element,panel} from './surface-addon.mjs';
 import {downloadTexture} from './texture-output.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {activeExtension} from './extension-center.mjs';
-import {protectionPlan} from './wt-protection-settings.mjs';
+import {protectionPlan,validateProtections} from './wt-protection-settings.mjs';
 
 function protection(doc,plan,wtSource){
   const rules=protectionPlan(doc,plan.groups,activeExtension('wt-protect'));
@@ -42,6 +42,56 @@ export async function exportSourceSkin(context,ref,size,status,doc){
   context.download(file,plan.name+'.zip');
   status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验'+(protections.length?' · 已保护 '+protections[0].name:'');
 }
+// CLI and the panel both use the production BLK planner and the same Rust/WASM worker.
+function fields(value,allowed){
+  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('涂装预设需要对象');
+  for(const key of Object.keys(value))if(!allowed.includes(key))throw Error('未知的涂装设置 '+key);
+}
+function readSkin(doc,skin,enabled){
+  fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections']);
+  const {sets,size,flip,wtSource,alpha,bc3,bundle,template}=skin;
+  if(![512,1024,2048,4096].includes(size)||![0,1,2].includes(alpha)||
+     ![flip,wtSource,bc3].every(v=>typeof v==='boolean')||!Array.isArray(sets))
+    throw Error('请核对 DDS 尺寸、法线、透明度与压缩选项');
+  const slots=new Set();
+  for(const set of sets){
+    fields(set,['name','slot','material','damage','fixed','colorFrom','normalFrom']);
+    if(!set.slot||typeof set.slot!=='string'||slots.has(set.slot)||typeof set.material!=='boolean'||
+      ![set.damage,set.fixed].every(v=>v===undefined||typeof v==='boolean'))throw Error('纹理集设置错误或重复');
+    slots.add(set.slot);
+    if(textureLayout(doc,set.slot).tiles.length)throw Error(set.slot+' 含独立 UDIM 瓦片，请先合成单张贴图');
+  }
+  const plan=buildSkinPlan(sets,{bundle,template});
+  const saved=validateProtections(skin.protections);
+  const protections=protectionPlan(doc,plan.groups,enabled,saved);
+  if(protections.length!==saved.length)throw Error('保护规则包含未导出的材质');
+  if(protections.length&&!wtSource)throw Error('保护原图时请选择「战雷原图」法线约定');
+  if(protections.length&&bc3)plan.warnings.push('DXT5 为有损压缩，精确保留请使用无损 32 位');
+  return {id:doc.id,revision:doc.revision,plan,size,flip,wtSource,alpha,bc3,protections};
+}
+
+export async function deliverSkin({project,revision,skin,output},enabled){
+  const root='/api/projects/'+encodeURIComponent(project);
+  async function read(path){
+    const res=await fetch(root+path,{cache:'no-store'});
+    if(!res.ok)throw Error('无法读取工程纹理集');
+    const data=await res.json();
+    if(data.revision!==revision)throw Error('工程修订已变化');
+    return data;
+  }
+  const request=readSkin(await read(''),skin,enabled);
+  const {plan,size,protections}=request;
+  const {textureSets}=await read('/paint/texture-sets');
+  for(const {slot} of plan.groups){
+    if(!textureSets.some(s=>s.name===slot&&s.paintable))throw Error('找不到可绘制的材质 '+slot);
+  }
+  const file=await encode({...request,checkOnly:!output},new AbortController().signal,{});
+  if(output)downloadTexture(file,'skin.zip');
+  return {dds:plan.files.length,warnings:plan.warnings,skin:{bundle:plan.name,size,files:plan.files,
+    mappings:plan.maps,protectedSlots:protections.map(r=>r.slot),normal:skin.wtSource?'wt':'chromove',
+    flip:skin.flip,alpha:skin.alpha,bc3:skin.bc3,archiveVerified:!!output}};
+}
+
 export function open(ctx){
   const ui=panel(ctx),{doc,slot,body,signal,status}=ui;
   ui.style('/chromove-skin.css');
@@ -146,6 +196,58 @@ export function open(ctx){
       submit.disabled=false;
     }catch(e){status.textContent=e.message;status.classList.add('wt-error');submit.disabled=true;}
   }
+  function recipe(){
+    const p=plan();
+    if(extras.files.length)throw Error('预设无法携带补充 DDS，请使用「导出并校验」');
+    // The resolved BLK already holds aliases, conflict choices and destination names.
+    const sets=rows.flatMap(r=>r.read()).map(({slot,name,material,damage,fixed,colorFrom,normalFrom})=>
+      ({slot,name,material,damage,fixed,colorFrom,normalFrom}));
+    const skin={sets,bundle:p.name,template:p.blk,size:Number(size.value),flip:flip.checked,
+      wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex,
+      protections:protection(doc,p,mode.selectedIndex===0)};
+    if(readSkin(doc,skin,activeExtension('wt-protect')).plan.blk!==p.blk)
+      throw Error('无法完整保留 BLK 映射，请使用「导出并校验」');
+    if(!doc.source.uvSha256)throw Error('缺少 UV 指纹');
+    return {version:1,uvSha256:doc.source.uvSha256,views:['left','right','front','top'],viewSize:512,skin};
+  }
+  ui.action('保存交付预设',async()=>{
+    const preset=recipe();
+    await ui.verify();
+    downloadTexture(new Blob([JSON.stringify(preset,null,2)],{type:'application/json'}),preset.skin.bundle+'.delivery.json');
+    status.textContent='已保存预设，含 '+preset.skin.protections.length+' 条原图保护规则';
+  });
+  const input=element(ui.actions,'input');
+  input.type='file';input.accept='.json';input.hidden=true;
+  input.onchange=()=>ui.run(async()=>{
+    const file=input.files[0];input.value='';
+    if(!file)return;
+    if(file.size>1024*1024)throw Error('交付预设不能超过 1 MiB');
+    const preset=JSON.parse(await file.text());
+    if(preset.uvSha256!==doc.source.uvSha256)throw Error('UV 与预设不一致，请复核模型和贴图位置');
+    const {plan,protections}=readSkin(doc,preset.skin,activeExtension('wt-protect'));
+    function verifyProtection(){
+      for(const rule of protection(doc,plan,preset.skin.wtSource)){
+        const copy=protections.find(r=>r.slot===rule.slot);
+        if(!copy||copy.model!==rule.model||copy.collection!==rule.collection)
+          throw Error(rule.slot+' 的原图保护与预设不一致，请重新保存预设');
+      }
+    }
+    verifyProtection();
+    await ui.verify();
+    status.classList.remove('wt-error');
+    status.textContent='正在检查并交付 '+plan.name+'，生成涂装包、视图和报告…';
+    const res=await fetch('/api/projects/'+doc.id+'/delivery',{method:'POST',signal,
+      headers:{'Content-Type':'application/json','X-Arachne-Panel':'wt-skin'},
+      body:JSON.stringify({revision:doc.revision,preset})});
+    if(!res.ok)throw Error((await res.json()).error||'预设交付失败');
+    const result=await res.blob();
+    await ui.verify();
+    verifyProtection();
+    downloadTexture(result,plan.name+'.delivery.zip');
+    status.textContent='已交付 '+plan.files.length+' 张 DDS、BLK、'+preset.views.length+' 个视角和报告'+
+      (preset.glbSize?'，含 GLB':'')+(preset.checks?.length?'':'。未配置基准区域验收');
+  });
+  ui.action('按预设交付',()=>input.click());
   ui.action('复制 BLK',async()=>{
     await navigator.clipboard.writeText(plan().blk);
     status.textContent='已复制 BLK';

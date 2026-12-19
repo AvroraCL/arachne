@@ -585,6 +585,16 @@ const server=http.createServer(async(req,res)=>{
     }
     const id=parts[2],action=parts[3],operation=parts[4];
     if(action==='agent'){await agent.handle(req,res,url,id,parts.slice(4));return;}
+    if(action==='delivery'&&parts.length===4&&req.method==='POST'){
+      if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['x-arachne-panel']!=='wt-skin'){
+        send(res,403,{error:'请在本机战雷涂装面板交付'});return;
+      }
+      if(!extensions.enabled('wt-skin'))throw Error('请先启用战雷涂装导出插件');
+      const {revision,preset}=await body(req,1024*1024);
+      if(currentProjectRevision(id)!==revision){send(res,409,{error:'工程修订已变化'});return;}
+      const {deliverFromPanel}=await import('./delivery-service.mjs');
+      await deliverFromPanel({id,data:DATA,revision,preset,res});return;
+    }
     if(action==='composition'){
       if(req.method!=='GET'&&!extensions.enabled('video'))throw Error('请先启用视频剪辑插件，原有合成仍会保留');
       const {compositionFile,saveComposition}=await import('./composition-storage.mjs');

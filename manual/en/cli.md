@@ -466,3 +466,32 @@ Enable 超界 UV 平铺 or add `--repeat-uv` only when slots without base color 
 {{modelProof}}
 
 Compare geometry and materials under fixed lighting before trying artwork with `draw --preview`. For more than four unpainted slots, `view --brief` returns a count. Use `--json` to list every name.
+
+{{development}}
+## Project checks and delivery presets
+
+With the workbench running, enable the War Thunder skin exporter. In Material → Surface Tools → War Thunder Skin Export, check the source names, materials and normal convention. Save the preset with **保存交付预设**. Choose **按预设交付** and select that JSON file to download the skin ZIP, proof sheet and report. Use the DDS and BLK inside `skin.zip` for the game. The proof sheet uses fixed lighting and 512 px previews. Unpainted slots appear gray.
+
+The preset includes resolved BLK mappings and selected original-texture protection rules. It excludes models, textures and extra DDS files. Use the regular export action when supplemental DDS files are required. Protection requires the original model and the protection extension. Review and save the preset again if collection membership or local protection changes.
+
+For the primary material without browser protection rules, replace `m01` with the game texture stem. Omit `--skin m01` for a generic delivery without the game extension. Add `--glb-size 2048` to include a GLB.
+
+{{deliveryInit}}
+
+CLI runs use only protection rules explicitly saved in the preset. Name the file `vehicle.delivery.json`. Preflight checks the UV fingerprint, material mappings, protection and configured acceptance rules without encoding DDS or writing files.
+
+{{deliveryCheck}}
+
+{{deliveryRun}}
+
+Choose a new output directory each time. Delivery checks the revision, reads encoded DDS files back and verifies BLK references and ZIP contents before publishing. The report includes byte sizes and SHA-256 hashes. Check failures return `passed=false` with exit code 6. Inspect `failedStep` and `acceptance`. Check actual appearance in the game separately.
+
+### Optional lettering, seam and protected region checks
+
+Regional acceptance is off by default. Add a top-level `checks` array to the preset. This example shows one array element. Use a separate registered baseline with the same UVs, and adjust the coordinates and tolerances to your texture.
+
+```json
+{"baseline":"BASELINE_ID","area":{"material":"Porcelain","regions":{"code":[0.35,0.35,0.65,0.65]}},"rules":{"size":"2048","text":["code=23"],"aspect":{"code":[1.3,1.8]},"seams":{"edge":{"a":[0.55,0.71,0.59,0.71],"b":[0.55,0.715,0.59,0.715],"maxDelta":10}}}}
+```
+
+Coordinates start at the top left and run from 0 to 1. Checks compare color and material channels outside permitted regions and emission everywhere. Choose `2048`, `4096` or `both` for `size`. Each `text` region requires one upright editable text layer. The `aspect` range applies to estimated width divided by height on the model, using the ink bounds and UV stretch at the label center. Unmeasurable labels fail the check. For `seams`, specify corresponding segments just inside each island in the same direction. The maximum RGB channel difference along those sample lines must stay within `maxDelta`. Other seams are not scanned.

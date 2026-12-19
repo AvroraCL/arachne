@@ -28,7 +28,8 @@ pub struct Check {
     rules: Rules,
 }
 
-#[derive(Args)]
+#[derive(Args, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Rules {
     /// 只允许指定区域变化，默认允许区域文件中的所有区域
     #[arg(long, value_delimiter = ',')]
@@ -45,6 +46,42 @@ pub struct Rules {
     /// 交付尺寸，默认 2048，both 同时检查 2K 和 4K
     #[arg(long,value_parser=["2048","4096","both"])]
     size: Option<String>,
+    #[arg(skip)]
+    aspect: BTreeMap<String, [f64; 2]>,
+    #[arg(skip)]
+    seams: BTreeMap<String, Seam>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Seam {
+    a: [f64; 4],
+    b: [f64; 4],
+    max_delta: u8,
+}
+impl Seam {
+    fn valid(&self) -> bool {
+        [self.a, self.b]
+            .iter()
+            .all(|line| line.iter().all(|x| (0.0..=1.0).contains(x)) && line[..2] != line[2..])
+    }
+    // Sample corresponding points on two user-specified paths just inside the UV islands.
+    fn delta(&self, frame: &Frame) -> u8 {
+        let n = frame.side;
+        let pixel = |[x, y, u, v]: [f64; 4], t: f64| {
+            let ix = |p: f64| ((p * n as f64) as usize).min(n - 1);
+            (ix(y + (v - y) * t) * n + ix(x + (u - x) * t)) * PACK
+        };
+        let mut worst = 0;
+        for i in 0..=n {
+            let t = i as f64 / n as f64;
+            let (a, b) = (pixel(self.a, t), pixel(self.b, t));
+            for c in 0..3 {
+                worst = worst.max(frame.packed[a + c].abs_diff(frame.packed[b + c]));
+            }
+        }
+        worst
+    }
 }
 
 fn usage(s: impl Into<String>) -> Error {
@@ -98,11 +135,21 @@ struct Frame {
     packed: Vec<u8>,
     paint: Value,
     primary: bool,
+    surface: Option<arachne_paint::ProofViews>,
 }
 impl Frame {
-    fn read(id: Option<&str>, data: Option<PathBuf>, slot: &str, side: usize) -> Result<Self> {
+    fn read(
+        id: Option<&str>,
+        data: Option<PathBuf>,
+        slot: &str,
+        side: usize,
+        measure: bool,
+    ) -> Result<Self> {
         let session = PaintSession::open(id, data, None)?;
         let mut doc = session.document()?;
+        let surface = measure
+            .then(|| arachne_paint::ProofViews::open(&doc))
+            .transpose()?;
         let mut packed = None;
         session.previews(&[slot.into()], SOURCE as u32, |_, frame| {
             if frame.len() != SOURCE * SOURCE * PACK {
@@ -121,6 +168,7 @@ impl Frame {
             packed: packed.ok_or("缺少预览")?,
             side,
             paint: doc["paint"].take(),
+            surface,
             primary: doc["source"]["material"] == slot,
         })
     }
@@ -285,7 +333,7 @@ pub fn prepare<'a>(
             side
         },
     )?;
-    let before = Frame::read(base, data, &regions.material, side)?;
+    let before = Frame::read(base, data, &regions.material, side, false)?;
     Ok(Prepared {
         before,
         same_project,
@@ -338,6 +386,23 @@ fn spec<'a>(regions: &'a Regions, args: &'a Rules, side: usize) -> Result<Spec<'
         })
         .collect::<Result<Vec<_>>>()?;
     let texts = pairs(&args.text, regions)?;
+    if args.color.is_some() == args.count.is_empty()
+        || !matches!(args.size.as_deref(), None | Some("2048" | "4096" | "both"))
+    {
+        return Err(usage("请同时指定 color 和 count，size 只支持 2048、4096 或 both").into());
+    }
+    for (name, [min, max]) in &args.aspect {
+        if !texts.contains_key(name.as_str()) || *min <= 0. || max < min {
+            return Err(usage(format!("编号比例需要对应的 text 和正数宽高比范围 {name}")).into());
+        }
+    }
+    if args
+        .seams
+        .iter()
+        .any(|(name, s)| name.trim().is_empty() || !s.valid())
+    {
+        return Err(usage("接缝两侧请指定 0–1 范围内的非零线段").into());
+    }
     Ok(Spec {
         boxes,
         allowed,
@@ -367,7 +432,13 @@ impl Prepared<'_> {
         revision: Option<u64>,
     ) -> Result<Value> {
         let mut before = self.before;
-        let mut after = Frame::read(project, data, &self.regions.material, before.side)?;
+        let mut after = Frame::read(
+            project,
+            data,
+            &self.regions.material,
+            before.side,
+            !self.rules.aspect.is_empty(),
+        )?;
         if self.same_project {
             if before.id != after.id || before.revision >= after.revision || revision.is_none() {
                 return Err(Error::new("conflict", "无法确认提交前后修订").into());
@@ -424,6 +495,17 @@ fn compare(before: &Frame, after: &Frame, regions: &Regions, rules: &Rules) -> R
                 && layer["locked"] != true;
             record["actual"] = layer["text"]["content"].clone();
             record["bounds"] = json!(bounds);
+            if let Some([min, max]) = rules.aspect.get(key) {
+                let texture = (bounds[2] - bounds[0]) as f64 / (bounds[3] - bounds[1]) as f64;
+                let actual = after.surface.as_ref().and_then(|surface| {
+                    let point = [layer["x"].as_f64()?, layer["y"].as_f64()?];
+                    surface
+                        .surface_aspect(slot, point)
+                        .map(|scale| texture * scale)
+                });
+                record["aspect"] = json!({"actual":actual,"texture":texture,"range":[min,max]});
+                ok &= actual.is_some_and(|ratio| (*min..=*max).contains(&ratio));
+            }
             if !old.is_empty() {
                 if let [(_, Some(prev))] = old.as_slice() {
                     let delta = [
@@ -443,9 +525,17 @@ fn compare(before: &Frame, after: &Frame, regions: &Regions, rules: &Rules) -> R
         passed &= record["passed"] == true;
         checks[key]["text"] = record;
     }
-    Ok(
-        json!({"passed":passed,"project":after.id,"revision":after.revision,"baseline":before.id,"baselineRevision":before.revision,"slot":slot,"size":side,"protectedPixelsChanged":changed,"maxDelta":max,"checks":checks}),
-    )
+    let mut seams = json!({});
+    for (name, seam) in &rules.seams {
+        let delta = seam.delta(after);
+        passed &= delta <= seam.max_delta;
+        seams[name] = json!({"delta":delta,"limit":seam.max_delta,"passed":delta<=seam.max_delta});
+    }
+    let mut report = json!({"passed":passed,"project":after.id,"revision":after.revision,"baseline":before.id,"baselineRevision":before.revision,"slot":slot,"size":side,"protectedPixelsChanged":changed,"maxDelta":max,"checks":checks});
+    if !rules.seams.is_empty() {
+        report["seams"] = seams;
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -460,7 +550,31 @@ mod tests {
             packed: vec![0; side * side * PACK],
             paint: Value::Null,
             primary: true,
+            surface: None,
         }
+    }
+
+    #[test]
+    fn checks_user_paired_seams_inclusive_of_edges() {
+        let mut frame = blank(4);
+        let seam = Seam {
+            a: [0., 0., 0., 1.],
+            b: [1., 0., 1., 1.],
+            max_delta: 5,
+        };
+        assert!(seam.valid());
+        assert_eq!(seam.delta(&frame), 0);
+        frame.packed[(4 * 4 - 1) * PACK + 2] = 9;
+        assert_eq!(seam.delta(&frame), 9);
+        let areas = Regions {
+            material: "Shell".into(),
+            regions: BTreeMap::from([("id".into(), [0., 0., 1., 1.])]),
+        };
+        let mut rules = Rules::default();
+        rules.aspect.insert("id".into(), [1., 2.]);
+        assert!(spec(&areas, &rules, 4).is_err());
+        rules.text.push("id=A".into());
+        assert!(spec(&areas, &rules, 4).is_ok());
     }
 
     #[test]

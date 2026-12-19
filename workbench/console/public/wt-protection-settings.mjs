@@ -14,8 +14,10 @@ export function protectionMembers(doc,collection){
 export function savedProtections(id){
   const data=localStorage.getItem(key(id));
   if(data===null)return [];
-  const settings=JSON.parse(data);
-  if(!Array.isArray(settings)||!settings.every(s=>s&&typeof s.slot==='string'&&
+  return validateProtections(JSON.parse(data));
+}
+export function validateProtections(settings){
+  if(!Array.isArray(settings)||new Set(settings.map(r=>r?.slot)).size!==settings.length||!settings.every(s=>s&&typeof s.slot==='string'&&
     typeof s.collection==='string'&&Array.isArray(s.objects)&&s.objects.every(name=>typeof name==='string')&&
     /^[a-f0-9]{64}$/.test(s.model)))
     throw Error('原图保护记录损坏');
@@ -29,8 +31,8 @@ export function saveProtection(id,slot,rule){
   window.dispatchEvent(new Event('wt-protection-change'));
 }
 
-export function protectionPlan(doc,groups,enabled){
-  return savedProtections(doc.id).filter(rule=>groups.some(g=>g.slot===rule.slot)).map(rule=>{
+export function protectionPlan(doc,groups,enabled,settings=savedProtections(doc.id)){
+  return settings.filter(rule=>groups.some(g=>g.slot===rule.slot)).map(rule=>{
     if(!enabled)throw Error('存在原图保护规则，请先启用原始贴图保护插件');
     const {objects,name}=protectionMembers(doc,rule.collection);
     if(objects.length!==rule.objects.length||objects.some((n,i)=>rule.objects[i]!==n))

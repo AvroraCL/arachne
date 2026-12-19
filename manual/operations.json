@@ -599,6 +599,30 @@
       "requires": ["Registered project ID and a new output path"],
       "verify": ["preview", "revision", "comparison"],
       "onFailure": ["Inspect the target material and confirm the output path is writable."]
+    },
+    {
+      "id": "deliveryInit",
+      "development": true,
+      "command": "arachne deliver init --project PROJECT_ID --skin m01 --output vehicle.delivery.json --brief",
+      "requires": ["Running workbench", "Registered model and a new preset filename"],
+      "verify": ["project", "revision", "preset", "warnings"],
+      "onFailure": ["For original-texture protection save the preset in the panel instead."]
+    },
+    {
+      "id": "deliveryCheck",
+      "development": true,
+      "command": "arachne deliver check --project PROJECT_ID --preset vehicle.delivery.json --json",
+      "requires": ["Running workbench and a matching preset"],
+      "verify": ["passed", "revision", "acceptance", "warnings"],
+      "onFailure": ["Inspect failedStep and the acceptance report before exporting."]
+    },
+    {
+      "id": "deliveryRun",
+      "development": true,
+      "command": "arachne deliver run --project PROJECT_ID --preset vehicle.delivery.json --if-revision REVISION --output delivery-01 --brief",
+      "requires": ["Running workbench, checked revision and a new output directory"],
+      "verify": ["passed", "revision", "output", "warnings"],
+      "onFailure": ["Stop on exit 6. Inspect failedStep and keep previous deliveries intact."]
     }
   ]
 }

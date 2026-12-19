@@ -116,6 +116,44 @@ try{
     assert.equal(new TextDecoder().decode(packed[key].subarray(84,88)),'DXT5');
     assert.equal(new DataView(packed[key].buffer,packed[key].byteOffset).getUint32(28,true),Math.log2(size)+1);
   }
+  if(size===512){
+    const saving=page.waitForEvent('download',{timeout:10000});
+    await wt.getByText('保存交付预设').click();
+    const presetPath=path.join(store.path,'m01.delivery.json');
+    await (await saving).saveAs(presetPath);
+    const preset=JSON.parse(await fs.readFile(presetPath,'utf8'));
+    assert.equal(preset.uvSha256,before.source.uvSha256);
+    assert.deepEqual(preset.skin.protections,[]);
+    const run=async(...args)=>promisify(execFile)(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
+      ['deliver',...args,'--project',project,'--data-dir',store.path,'--preset',presetPath,'--json']);
+    const report=JSON.parse((await run('check')).stdout);
+    assert.equal(report.passed,true);
+    assert.equal(report.skin.archiveVerified,false);
+    assert.equal(report.dds,2);
+    const choose=page.waitForEvent('filechooser');
+    await wt.getByText('按预设交付').click();
+    const ready=page.waitForEvent('download',{timeout:120000});
+    const response=page.waitForResponse(r=>r.url()===url+'/delivery',{timeout:120000});
+    await (await choose).setFiles(presetPath);
+    const delivered=await response;
+    if(!delivered.ok())throw Error(await delivered.text());
+    const bundle=unzipSync(await fs.readFile(await (await ready).path()));
+    assert.deepEqual(Object.keys(bundle).sort(),['report.json','skin.zip','views.png']);
+    const exported=JSON.parse(new TextDecoder().decode(bundle['report.json']));
+    assert.equal(exported.skin.archiveVerified,true);
+    assert.equal(exported.revision,before.revision);
+    assert.deepEqual(unzipSync(bundle['skin.zip']),packed);
+    const metadata=await sharp(bundle['views.png']).metadata();
+    assert.deepEqual([metadata.width,metadata.height],[1024,1024]);
+    const failed=path.join(store.path,'failed');
+    for(const [bad,step] of [[{...preset,uvSha256:'0'.repeat(64)},'uv'],
+      [{...preset,skin:{...preset.skin,protections:undefined}},'skin']]){
+      await fs.writeFile(presetPath,JSON.stringify(bad));
+      await assert.rejects(run('run','--output',failed),e=>e.code===6&&JSON.parse(e.stdout).failedStep===step);
+      await assert.rejects(fs.access(failed),{code:'ENOENT'});
+    }
+    console.log('PASS M-01 preset CLI, panel replay, pixel parity and failed deliveries');
+  }
   await wt.getByLabel('关闭').click();
   assert.equal((await read()).revision,before.revision);
   console.log('PASS M-01 DDS, BLK and material channels',size);

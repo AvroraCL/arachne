@@ -488,6 +488,21 @@ pub fn view(project: Option<&str>, data: Option<PathBuf>, args: View) -> Result<
     render_sheet(&session, args, None, false)
 }
 
+pub(super) fn view_directions(views: &[String]) -> Vec<[f64; 3]> {
+    views
+        .iter()
+        .map(|v| match v.as_str() {
+            "left" => [-1., 0., 0.],
+            "right" => [1., 0., 0.],
+            "front" => [0., 0., 1.],
+            "back" => [0., 0., -1.],
+            "top" => [0., 1., 0.],
+            "bottom" => [0., -1., 0.],
+            _ => [1., 0.47, 0.83],
+        })
+        .collect()
+}
+
 pub fn render_sheet(
     session: &registered_scene::PaintSession,
     args: View,
@@ -502,19 +517,7 @@ pub fn render_sheet(
     if args.output.try_exists()? && !replace {
         return Err(super::output_exists(&args.output).into());
     }
-    let directions: Vec<_> = args
-        .views
-        .iter()
-        .map(|v| match v.as_str() {
-            "left" => [-1., 0., 0.],
-            "right" => [1., 0., 0.],
-            "front" => [0., 0., 1.],
-            "back" => [0., 0., -1.],
-            "top" => [0., 1., 0.],
-            "bottom" => [0., -1., 0.],
-            _ => [1., 0.47, 0.83],
-        })
-        .collect();
+    let directions = view_directions(&args.views);
     let regions = args
         .regions
         .as_deref()
