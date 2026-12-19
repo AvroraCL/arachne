@@ -68,7 +68,7 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(later.targets?.some(t=>unstable.has(t.node))||
       unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
       rebind.set(i,null);
-    if(booleans.includes(later.type)&&(changed.has(later.cutter)||changed.has(later.node))){
+    if(booleans.includes(later.type)&&(changed.has(later.cutter)||later.cutters?.some(n=>changed.has(n))||changed.has(later.node))){
       changed.add(later.node);unstable.add(later.node);
     }
     if(later.type==='shrinkwrap'&&changed.has(later.cutter))changed.add(later.node);
@@ -92,7 +92,7 @@ function preservesRows(old,next,move){
 function stableTail(steps,index){
   const node=steps[index].node;
   return steps.slice(index+1).every(s=>{
-    if(s.cutter===node||s.nodes?.includes(node)||s.targets?.some(t=>t.node===node))return false;
+    if(s.cutter===node||s.cutters?.includes(node)||s.nodes?.includes(node)||s.targets?.some(t=>t.node===node))return false;
     return s.node!==node||s.type==='vertexPatch'||preservesRows(s,s,false);
   });
 }
@@ -465,7 +465,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     const k=node+':'+i;
     if(!changed.has(k)){
       const first=steps.find(op=>{
-        if(booleans.includes(op.type)&&op.cutter===node)return true;
+        if(booleans.includes(op.type)&&(op.cutter===node||op.cutters?.includes(node)))return true;
         if(assemblyTypes.has(op.type))return op.nodes.includes(node)&&!['duplicateObjects','parentObjects','unparentObjects'].includes(op.type);
         if(op.node!==node)return false;
         if(op.type==='deleteElements')return op.parts.some(p=>p.primitive===i);
@@ -763,19 +763,22 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         indexSelection(input);
       }
     }else if(booleans.includes(op.type)){
-      const cutter=doc.nodes[op.cutter];
-      if(!Number.isInteger(op.cutter)||op.cutter===op.node||!cutter||cutter.children?.length||
-        cutter.mesh==null)throw Error('请选择独立实体和叶节点切割体');
-      op.cutterName=cutter.name;
       const gather=node=>Array.from({length:primitiveCount(node)},(_,i)=>part(node,i));
-      const inputs=gather(op.node),cutters=gather(op.cutter);
-      const cutterMesh=cutters.length===1?cutters[0]:combinePrimitives(cutters);
-      const matrix=world.clone().invert().multiply(worldMatrix(doc,op.cutter));
-      if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type,op.repair);
+      const ids=op.cutters??[op.cutter],inputs=gather(op.node);
+      const [{mesh:cutterMesh,matrix},...others]=ids.map(node=>{
+        const cutter=doc.nodes[node];
+        if(!Number.isInteger(node)||node===op.node||cutter?.children?.length||cutter?.mesh==null)
+          throw Error('请选择独立实体和叶节点切割体');
+        const parts=gather(node);
+        return {mesh:parts.length===1?parts[0]:combinePrimitives(parts),
+          matrix:world.clone().invert().multiply(worldMatrix(doc,node))};
+      });
+      op.cutterName=doc.nodes[op.cutter].name;
+      if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type,op.repair,others,op.tolerant);
       else{
         const merged=combinePrimitives(inputs);
         merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;merged.reservedCells=target.reservedCells;
-        await booleanMesh(merged,cutterMesh,matrix,op.primitive,op.type,op.repair);
+        await booleanMesh(merged,cutterMesh,matrix,op.primitive,op.type,op.repair,others,op.tolerant);
         const outputs=inputs.map(m=>({...m,faces:new Map(),affected:new Set(),nextFace:merged.nextFace,nextVertex:merged.nextVertex}));
         for(const [id,face] of merged.faces){
           const slot=outputs[merged.slots.get(id)];slot.faces.set(id,face);if(merged.affected.has(face))slot.affected.add(face);
@@ -790,7 +793,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         }
         target=outputs[survivors[0]];
       }
-      hidden.add(op.cutter);
+      for(const id of ids)hidden.add(id);
     }else if(['array','mirror'].includes(op.type)){
       const axis=['X','Y','Z'].indexOf(op.axis);if(axis<0)throw Error('局部轴无效');
       const scale=new Vector3().setFromMatrixColumn(world,axis).length();
@@ -868,7 +871,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   // edit by row number must never silently address another vertex.
   for(const [i,s] of steps.entries()){
     if(!['viewport','edit'].some(k=>displayNodes([s],k).size))continue;
-    if(s.uniqueMaterial||steps.slice(i+1).some(t=>t.cutter===s.node||t.nodes?.includes(s.node)||t.targets?.some(a=>a.node===s.node)||
+    if(s.uniqueMaterial||steps.slice(i+1).some(t=>t.cutter===s.node||t.cutters?.includes(s.node)||t.nodes?.includes(s.node)||t.targets?.some(a=>a.node===s.node)||
       t.node===s.node&&(!modifiers.includes(t.type)||t.edge||t.uniqueMaterial||t.cageMoves))||
       frames.some(f=>f.at>i&&f.changes.some(c=>c.node===s.node&&!c.matrix)))
       throw Error('后续操作依赖修改器拓扑，请先统一视口、编辑和渲染显示');

@@ -37,7 +37,7 @@ function packedParts(bytes,counts,active,binary){
 
 export function surfaceGeometry(mesh,op,preview=false,partitions,binary=false){
   const voxel=op.type==='voxel',points=[],ids=new Map(),faces=[],crease=[];
-  if(voxel&&boundary([...mesh.faces.values()]).length)throw Error('体素重构需要封闭网格');
+  if(voxel&&!op.windingRepair&&boundary([...mesh.faces.values()]).length)throw Error('体素重构需要封闭网格');
   for(const face of mesh.faces.values()){
     const rows=face.map(c=>{
       if(!ids.has(c.id))ids.set(c.id,points.push(c.p.toArray())-1);
@@ -57,7 +57,7 @@ export function surfaceGeometry(mesh,op,preview=false,partitions,binary=false){
     if(ids.has(a)&&ids.has(b))marked.push([ids.get(a),ids.get(b),flag]);
   }
   const result=spawnSync(paintToolsExecutable(),['model-surface'],{
-    input:JSON.stringify({points,faces,crease,marked,preview,preview_parts:partitions?.sizes,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
+    input:JSON.stringify({points,faces,winding_repair:!!op.windingRepair,crease,marked,preview,preview_parts:partitions?.sizes,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
     windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.max(1024**2,Math.min(480*1024*1024,capacity.faces*400))
   });
   if(result.error||result.status!==0)throw Error(result.stderr?.toString().trim().slice(-180)||'网格求值失败，请降低精度');

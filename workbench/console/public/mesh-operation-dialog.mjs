@@ -181,11 +181,21 @@ export function createMeshOperationDialog({request,preview,focus}){
       const repair=document.createElement('input');repair.type='checkbox';repair.checked=!!op.repair;
       repair.title='统一朝向，补平面开口，合并相交壳体。嵌套壳体也会填实。';
       field('repair','封口并合并壳体',repair);
+      const robust=document.createElement('input');robust.type='checkbox';robust.checked=!!op.tolerant;
+      field('tolerant','失败时体素修复（近似，重建 UV）',robust);
+      if(op.cutters?.length>1){
+        const group=document.createElement('input');group.type='checkbox';group.checked=true;
+        field('collection','使用选中集合（'+op.cutters.length+' 件取并集）',group);
+      }
     }
     if(['shrinkwrap','difference','union','intersection'].includes(type)){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
       if(op.cutter!=null&&!choices.some(([id])=>id===op.cutter))choices.push([op.cutter,op.cutterName??'物体 '+op.cutter]);
-      select('cutter',type==='shrinkwrap'?'目标表面':'切割物体',choices,op.cutter);
+      const picker=select('cutter',type==='shrinkwrap'?'目标表面':'切割物体',choices,op.cutter);
+      if(fields.collection){
+        const sync=()=>picker.closest('label').hidden=fields.collection.checked;
+        fields.collection.onchange=sync;sync();
+      }
     }
   }
   function payload(){
@@ -221,6 +231,11 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.cutter){
       if(fields.cutter.value==='')throw Error('需要另一个物体作为切割体');
       op.cutter=Number(fields.cutter.value);
+      if(fields.tolerant){
+        op.tolerant=fields.tolerant.checked;
+        op.cutters=fields.collection?.checked?source.cutters:[op.cutter];
+        op.cutter=op.cutters[0];
+      }
     }
     return {operation:op,index,move:Number(fields.move?.value??0),beforeModifiers:fields.scope?.value==='source',useCurrentMesh:fields.reset?.checked===true};
   }

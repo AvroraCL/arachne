@@ -1,10 +1,10 @@
 //! Native topology tools. The preview and editable subdivision share the same stencil.
+#[path = "mesh_surface_preview.rs"]
+mod preview;
 #[path = "uv-selection-wasm/src/subdivision.rs"]
 mod subdivision;
 #[path = "uv-selection-wasm/src/surface_cache.rs"]
 mod surface_cache;
-#[path = "mesh_surface_preview.rs"]
-mod preview;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -27,6 +27,8 @@ struct Request {
     #[serde(default)]
     resolution: usize,
     #[serde(default)]
+    winding_repair: bool,
+    #[serde(default)]
     marked: Vec<(usize, usize, u8)>,
 }
 #[derive(Default, Serialize)]
@@ -38,7 +40,11 @@ struct Surface {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let faces = arachne_paint::capacity::current(2);
-    let mut req: Request = serde_json::from_reader(io::stdin().lock().take((faces as u64 * 400).max(1024 * 1024)))?;
+    let mut req: Request = serde_json::from_reader(
+        io::stdin()
+            .lock()
+            .take((faces as u64 * 400).max(1024 * 1024)),
+    )?;
     let n = req.points.len();
     if n < 3
         || n > faces * 4
@@ -152,49 +158,83 @@ fn voxel(req: &Request) -> Result<Surface, &'static str> {
         .iter()
         .map(|p| std::array::from_fn(|i| (p[i] - lo[i]) / step))
         .collect();
-    let mut lines = vec![Vec::<f64>::new(); n * n];
-    let mut budget = 40_000_000usize;
-    for f in &req.faces {
-        if f.len() != 3 {
-            return Err("体素化需要三角面");
+    let mut cells = vec![0u8; n * n * n];
+    let index = |p: [usize; 3]| (p[0] * n + p[1]) * n + p[2];
+    let mut budget = if req.winding_repair {
+        120_000_000usize
+    } else {
+        40_000_000usize
+    };
+    for axis in 0..if req.winding_repair { 3 } else { 1 } {
+        let mut lines = vec![Vec::<(f64, i32)>::new(); n * n];
+
+        for f in &req.faces {
+            if f.len() != 3 {
+                return Err("体素化需要三角面");
+            }
+            let [a, b, c] = [0, 1, 2].map(|i| {
+                let mut p = scaled[f[i].0];
+                p.rotate_left(axis);
+                p
+            });
+            let span = |i: usize| {
+                (a[i].min(b[i]).min(c[i]).floor() as usize)
+                    ..(a[i].max(b[i]).max(c[i]).ceil() as usize).min(n)
+            };
+            let det = (b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2]);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            for y in span(1) {
+                for z in span(2) {
+                    budget = budget
+                        .checked_sub(1)
+                        .ok_or("体素化计算量过大，请降低分辨率")?;
+                    let dy = y as f64 + 0.50000013 - a[1];
+                    let dz = z as f64 + 0.50000037 - a[2];
+                    let u = (dy * (c[2] - a[2]) - dz * (c[1] - a[1])) / det;
+                    let v = (dz * (b[1] - a[1]) - dy * (b[2] - a[2])) / det;
+                    if u >= 0. && v >= 0. && u + v <= 1. {
+                        lines[y * n + z].push((
+                            a[0] + u * (b[0] - a[0]) + v * (c[0] - a[0]),
+                            if det > 0. { 1 } else { -1 },
+                        ));
+                    }
+                }
+            }
         }
-        let [a, b, c] = [scaled[f[0].0], scaled[f[1].0], scaled[f[2].0]];
-        let span = |i: usize| {
-            (a[i].min(b[i]).min(c[i]).floor() as usize)
-                ..(a[i].max(b[i]).max(c[i]).ceil() as usize).min(n)
-        };
-        let det = (b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2]);
-        if det.abs() < 1e-12 {
-            continue;
-        }
-        for y in span(1) {
-            for z in span(2) {
-                budget = budget
-                    .checked_sub(1)
-                    .ok_or("体素化计算量过大，请降低分辨率")?;
-                let dy = y as f64 + 0.50000013 - a[1];
-                let dz = z as f64 + 0.50000037 - a[2];
-                let u = (dy * (c[2] - a[2]) - dz * (c[1] - a[1])) / det;
-                let v = (dz * (b[1] - a[1]) - dy * (b[2] - a[2])) / det;
-                if u >= 0. && v >= 0. && u + v <= 1. {
-                    lines[y * n + z].push(a[0] + u * (b[0] - a[0]) + v * (c[0] - a[0]));
+        for (j, line) in lines.iter_mut().enumerate() {
+            line.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if !req.winding_repair && line.len() % 2 != 0 {
+                return Err("体素重构需要闭合实体");
+            }
+            // A broken ray cannot vote. Nonzero winding fills overlapping folds
+            // without punching parity holes in the overlap.
+            if req.winding_repair && line.iter().map(|x| x.1).sum::<i32>() != 0 {
+                continue;
+            }
+            let mut winding = 0;
+            for pair in line.windows(2) {
+                winding += if req.winding_repair { pair[0].1 } else { 1 };
+                if if req.winding_repair {
+                    winding == 0
+                } else {
+                    winding % 2 == 0
+                } {
+                    continue;
+                }
+                for x in (pair[0].0.round() as usize)..(pair[1].0.round() as usize).min(n) {
+                    let mut p = [x, j / n, j % n];
+                    p.rotate_right(axis);
+                    cells[index(p)] += 1;
                 }
             }
         }
     }
-    let mut cells = vec![false; n * n * n];
-    let index = |p: [usize; 3]| (p[0] * n + p[1]) * n + p[2];
-    for (j, line) in lines.iter_mut().enumerate() {
-        line.sort_by(f64::total_cmp);
-        if line.len() % 2 != 0 {
-            return Err("体素重构需要闭合实体");
-        }
-        for pair in line.chunks_exact(2) {
-            for x in (pair[0].round() as usize)..(pair[1].round() as usize).min(n) {
-                cells[x * n * n + j] = true;
-            }
-        }
-    }
+    let cells: Vec<_> = cells
+        .into_iter()
+        .map(|v| v >= if req.winding_repair { 2 } else { 1 })
+        .collect();
     let mut ids = HashMap::new();
     let mut out = Surface::default();
     for (j, &filled) in cells.iter().enumerate() {

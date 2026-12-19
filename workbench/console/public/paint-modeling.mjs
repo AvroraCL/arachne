@@ -1960,7 +1960,9 @@ export function createPaintModeling(report, project = {}) {
       }
       if(['autoBevel','decimate','curveDeform','shrinkwrap','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'].includes(type)){
         const parts=meshes.filter(m=>ownerOf(m)===object);
-        return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
+        const cutters=['difference','union','intersection'].includes(type)?
+          [...selectedObjects].filter(m=>m!==object).map(m=>m.userData.modelingId):[];
+        return mode==='object'&&parts.length>0?{type,node,primitive:0,...cutters.length&&{cutter:cutters[0],cutters}}:null;
       }
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
       const edge=type==='bevel'||type==='loop'||type==='gridFill',vertex=type==='weld'||type==='vertexBevel';
@@ -2074,7 +2076,7 @@ export function createPaintModeling(report, project = {}) {
         ghost.matrix.copy(mesh.matrix);ghost.matrixAutoUpdate=false;mesh.parent.add(ghost);hidden.set(mesh,mesh.visible);
       }
       if(!ghosts.length)throw Error('当前视口没有可预览的物体');
-      if(!op.disabled&&['difference','union','intersection'].includes(op.type))for(const m of meshes)if(ownerOf(m)?.userData.modelingId===op.cutter)hidden.set(m,m.visible);
+      if(!op.disabled&&['difference','union','intersection'].includes(op.type))for(const m of meshes)if(ownerOf(m)?.userData.modelingId===op.cutter||op.cutters?.includes(ownerOf(m)?.userData.modelingId))hidden.set(m,m.visible);
       previewSources=hidden;
       for(const m of hidden.keys())m.visible=false;
       context.request();

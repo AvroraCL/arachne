@@ -9,7 +9,12 @@ export const surfaceModifiers=['autoBevel','shrinkwrap','decimate','curveDeform'
 
 export function modifierParameters(op){
   const {type}=op;
-  if(['difference','union','intersection'].includes(type))return {repair:op.repair===true};
+  if(['difference','union','intersection'].includes(type)){
+    const cutters=op.cutters??[op.cutter];
+    if(!Array.isArray(cutters)||!cutters.length||cutters[0]!==op.cutter||new Set(cutters).size!==cutters.length||
+       cutters.some(n=>!Number.isSafeInteger(n)||n<0||n===op.node))throw Error('请选择不重复的切割物体');
+    return {repair:op.repair===true,cutters,tolerant:op.tolerant===true};
+  }
   if(type==='subdivide'){
     const levels=op.viewportLevels??op.count;
     if(!Number.isInteger(op.count)||op.count<1||op.count>3||!Number.isInteger(levels)||levels<0||levels>3)

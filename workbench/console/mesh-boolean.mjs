@@ -1,3 +1,4 @@
+import {surfaceGeometry} from './mesh-refinement.mjs';
 import {plan} from './mesh-quad-plan.mjs';
 import Module from 'manifold-3d';
 import {spawnSync} from 'node:child_process';
@@ -75,13 +76,27 @@ function checkIntersectionsFallback(raw){
 function checkIntersections(tris){
   if(!checkIntersectionsNative(tris))checkIntersectionsFallback(tris);
 }
-export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='difference',repair=false){
+export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='difference',repair=false,others=[],tolerant=false){
   const lib=await (kernel??=Module().then(lib=>{lib.setup();return lib;}));
   const first=lib.Manifold.reserveIDs(2),owned=[];
   const area=(a,b,c)=>b.clone().sub(a).cross(c.clone().sub(a)).length()/2;
   const originalArea=new Map(),remainingArea=new Map();
   const patched=new Set();
   function operand(mesh,id,transform){
+    try{return exact(mesh,id,transform);}
+    catch(error){
+      if(!tolerant)throw error;
+      if(mesh.slots&&id===first)throw Error('多材质目标不能重建 UV，请先清理目标网格');
+      const rebuilt={...mesh};
+      surfaceGeometry(rebuilt,{type:'voxel',count:48,windingRepair:true});
+      if(id===first){
+        originalArea.clear();
+        for(const key of rebuilt.faces.keys())patched.add(key);
+      }
+      return solid(rebuilt,id,transform);
+    }
+  }
+  function exact(mesh,id,transform){
     if(!repair)return solid(mesh,id,transform);
     const {caps,reverse,shells}=plan(mesh,new Set(),'repairSolid');
     const rows=Array.from(mesh.faces);
@@ -132,7 +147,12 @@ export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='differen
     return result;
   }
   try{
-    const a=operand(target,first),b=operand(cutter,first+1,matrix),result=mode==='union'?a.add(b):mode==='intersection'?a.intersect(b):a.subtract(b);owned.push(result);
+    const a=operand(target,first),tools=[operand(cutter,first+1,matrix),
+      ...others.map(({mesh,matrix})=>operand(mesh,first+1,matrix))];
+    const b=tools.length===1?tools[0]:lib.Manifold.union(tools);
+    if(tools.length>1)owned.push(b);
+    if(b.status()!=='NoError'||b.isEmpty())throw Error('无法合并切割集合');
+    const result=mode==='union'?a.add(b):mode==='intersection'?a.intersect(b):a.subtract(b);owned.push(result);
     if(result.status()!=='NoError'||result.isEmpty())throw Error('运算结果为空或网格无效');
     if(mode==='difference'&&!(a.volume()-result.volume()>Math.max(1e-16,a.volume()*1e-12)))throw Error('切割体未穿入目标实体');
     const raw=result.getMesh(),verts=raw.vertProperties,stride=raw.numProp,canonical=new Map(),walls=[];
