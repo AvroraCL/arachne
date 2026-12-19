@@ -1,3 +1,4 @@
+import {recipeExport} from './texture-recipes.mjs';
 import {pathControls} from './material-path.mjs';
 import {textureInk,textureLabel,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -14,7 +15,7 @@ export function texturePanel(root,project,bridge){
   panel.className='texture-pages';
   panel.innerHTML=`<div class="texture-line"><label>分辨率</label><select aria-label="纹理集分辨率"></select>
     <button type="button" aria-expanded="false">UDIM</button></div>
-    <div class="texture-line"><label>通道</label><select aria-label="贴图导出通道"></select><button type="button" data-export>导出贴图</button></div>
+    <div class="texture-line"><label>通道</label><select aria-label="贴图导出通道"></select><button type="button" data-export>导出贴图</button><button type="button" data-template title="自定义导出模板">模板</button></div>
     <div class="texture-config" hidden>
       <div class="texture-grid"></div>
       <div class="texture-line"><input aria-label="UDIM 编号" type="number" min="1001" max="1999" step="1">
@@ -210,6 +211,7 @@ export function texturePanel(root,project,bridge){
       await replace(uploaded.map((file,i)=>({number:ids[i],asset:file.id})));
     });
   };
+  find('[data-template]').onclick=()=>recipeExport(read(),slot,read);
   output.onclick=()=>{
     if(abort){abort.abort();return;}
     run(async()=>{

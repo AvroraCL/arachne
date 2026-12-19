@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Flat ZIP writer with streamed verification. Game exports additionally enforce BLK references.
 import {verifyReferences} from './chromove-wt-plan.mjs';
-const url=new URL('./chromove-dds.wasm',import.meta.url);
-const binary=url.protocol==='file:'?await (await import('node:fs/promises')).readFile(url):
-  await fetch(url).then(r=>{if(!r.ok)throw Error('无法载入 DDS 编码器');return r.arrayBuffer();});
-const module=await WebAssembly.compile(binary);
-export const encoder=new WebAssembly.Instance(module).exports;
+import {encoder} from './texture-codec.mjs';
+export {encoder};
 const band=256*1024;
 
 // The DDS plane already lives in wasm. Capture its offset before allocating

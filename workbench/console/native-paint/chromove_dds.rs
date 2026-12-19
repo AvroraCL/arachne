@@ -289,3 +289,6 @@ mod tests {
 #[cfg(target_arch = "wasm32")]
 #[path = "dds-wasm/archive.rs"]
 mod archive;
+
+#[path = "dds-wasm/template.rs"]
+mod template;
