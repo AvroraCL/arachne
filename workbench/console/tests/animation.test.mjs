@@ -127,3 +127,18 @@ test('markers, preview bounds, smooth paths and individual curve handles persist
   assert.deepEqual(restoreArchivedPaint(paint).animation,clip);
   assert.throws(()=>sampleAnimation({...clip,preview:[12,2]},5));
 });
+
+test('key edits share untouched tracks but never mutate the old revision or clipboard',()=>{
+  const c=insert(insert(blankClip(),body,1,zero),target,1,[1]);
+  const updated=axisKey(c,1,0,4);
+  assert.equal(updated.tracks[1],c.tracks[1]);
+  assert.equal(c.tracks[0].keys[0].values[0],0);
+  const selection=new Set([keyId(body,1,0)]);
+  const {picked}=splitKeys(updated,selection,true);
+  picked[0].key.values[0]=7;
+  assert.equal(updated.tracks[0].keys[0].values[0],4);
+  const {next}=arrangeKeys(updated,selection,{offset:3});
+  assert.equal(next.tracks[1],c.tracks[1]);
+  assert.deepEqual(next.tracks[0].keys.map(k=>k.frame),[1,4]);
+  assert.equal(updated.tracks[0].keys.length,1);
+});

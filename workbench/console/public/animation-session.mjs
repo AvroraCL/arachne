@@ -3,7 +3,7 @@ import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose} from './animation-edit.mjs';
-import {previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
+import {editTrack,previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
@@ -15,8 +15,7 @@ const unit=[0,0,0,0,0,0,1,1,1];
 const fallback={eye:[2,1.2,2],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:2};
 export const same=(a,b)=>a.kind===b.kind&&a.target===b.target;
 export function keyed(clip,target,key,parent){
-  const next=structuredClone(clip);
-  let t=next.tracks.find(t=>same(t,target));
+  let [next,t]=editTrack(clip,target);
   if(!t){t={...target,keys:[]};next.tracks.push(t);}
   if(parent)t.parent=parent;else delete t.parent;
   t.keys=t.keys.filter(k=>k.frame!==key.frame).concat(key).sort((a,b)=>a.frame-b.frame);
@@ -244,7 +243,7 @@ export function createSession(project,getView,error){
     if(patch.remove)selection.clear();
     const n=patch.frame??frame;
     if(n!==frame&&track().keys.some(k=>k.frame===n))return error(Error('该帧已有关键帧'));
-    const next=structuredClone(clip),t=next.tracks.find(t=>same(t,current));
+    const [next,t]=editTrack(clip,current);
     t.keys=t.keys.filter(k=>k.frame!==frame);
     if(patch.remove!==true)t.keys.push({...key(),...patch});
     t.keys.sort((a,b)=>a.frame-b.frame);
@@ -485,7 +484,7 @@ export function createSession(project,getView,error){
       if(clip.end===clip.start)return error(Error('请先增加结束帧'));
       if(clip.tracks.some(t=>t.kind==='object'&&t.target==='*'&&t.locked))return error(Error('整个模型的轨道已锁定'));
       select('object','*');
-      let next=structuredClone(clip);next.tracks=next.tracks.filter(t=>!same(t,current));
+      let next={...clip,tracks:clip.tracks.filter(t=>!same(t,current))};
       for(const [n,z] of [[clip.start,0],[clip.end,360*(clip.end-clip.start)/(clip.end-clip.start+1)]]){
         const v=unit.slice();v[5]=z;next=keyed(next,current,{frame:n,values:v,interpolation:'linear'});
       }

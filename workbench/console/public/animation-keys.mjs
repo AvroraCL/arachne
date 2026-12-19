@@ -5,15 +5,24 @@ export const blankClip=()=>({start:1,end:120,fps:24,tracks:[]});
 export const indices=k=>k.channels??k.values.map((_,i)=>i);
 export const hasChannel=(k,i)=>i==null||!k.channels||k.channels.includes(i);
 export const keyId=(t,n,i)=>JSON.stringify([t.kind,t.target,n,i??null]);
-const find=(clip,t)=>clip.tracks.find(x=>x.kind===t.kind&&x.target===t.target);
+const trackId=t=>t.kind+'/'+t.target;
+export function editTrack(clip,target){
+  const tracks=clip.tracks.slice(),i=tracks.findIndex(t=>trackId(t)===trackId(target));
+  if(i!==-1)tracks[i]={...tracks[i],keys:tracks[i].keys.slice()};
+  return [{...clip,tracks},tracks[i]];
+}
 function subset(k,channels){
   const out={...k,channels:[...channels].sort((a,b)=>a-b)};
   if(out.curves)out.curves=Object.fromEntries(Object.entries(out.curves).filter(([i])=>channels.includes(+i)));
   return out;
 }
 export function putKey(t,k,overwrite=false){
-  const old=t.keys.find(o=>o.frame===k.frame);
+  const at=t.keys.findIndex(o=>o.frame===k.frame),old=t.keys[at];
   if(!old){t.keys.push(k);t.keys.sort((a,b)=>a.frame-b.frame);return;}
+  t.keys[at]=mergeKey(old,k,overwrite);
+}
+function mergeKey(source,k,overwrite){
+  const old=structuredClone(source);
   const updated=indices(k);
   if(!overwrite&&indices(old).some(i=>updated.includes(i)))throw Error('目标位置已有关键帧');
   const merged=new Set([...indices(old),...updated]);
@@ -25,44 +34,65 @@ export function putKey(t,k,overwrite=false){
     if(k.curves?.[i])(old.curves??={})[i]=k.curves[i];
     else if(k.interpolation!==old.interpolation)(old.curves??={})[i]={mode:k.interpolation==='orbit'?'smooth':k.interpolation};
   }
+  return old;
 }
+
+// Index the selection once. Unselected tracks, skin and audio belong to
+// the previous revision and stay read-only, even during a failed paste.
 export function splitKeys(clip,selection,copy=false){
-  const next=structuredClone(clip),picked=[];
-  for(const t of next.tracks){
+  const selected=new Map(),picked=[];
+  for(const id of selection){
+    const [kind,target,frame,axis]=JSON.parse(id),name=trackId({kind,target});
+    if(!selected.has(name))selected.set(name,new Map());
+    const frames=selected.get(name);
+    if(!frames.has(frame))frames.set(frame,new Set());
+    frames.get(frame).add(axis);
+  }
+  const tracks=clip.tracks.map(t=>{
+    const frames=selected.get(trackId(t));
+    if(!frames)return t;
     const keep=[];
     for(const k of t.keys){
-      const all=selection.has(keyId(t,k.frame));
-      const take=indices(k).filter(i=>all||selection.has(keyId(t,k.frame,i)));
-      if(!take.length){keep.push(k);continue;}
+      const axes=frames.get(k.frame);
+      if(!axes){if(!copy)keep.push(k);continue;}
+      const all=axes.has(null),take=all?null:indices(k).filter(i=>axes.has(i));
+      if(!all&&!take.length){if(!copy)keep.push(k);continue;}
       if(t.locked&&!copy)throw Error('轨道已锁定');
-      const rest=indices(k).filter(i=>!take.includes(i));
-      picked.push({kind:t.kind,target:t.target,key:all?k:subset(k,take)});
-      if(copy)keep.push(k);
-      else if(rest.length)keep.push(subset(k,rest));
+      const item=all?k:subset(k,take);
+      picked.push({kind:t.kind,target:t.target,key:copy?structuredClone(item):item});
+      if(!copy&&!all){
+        const rest=indices(k).filter(i=>!axes.has(i));
+        if(rest.length)keep.push(subset(k,rest));
+      }
     }
-    t.keys=keep;
-  }
-  return {next,picked};
+    return copy?t:{...t,keys:keep};
+  });
+  return {next:{...clip,tracks},picked};
 }
+
 export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,remove=false,value,index}={}){
-  const {next,picked}=clipboard?{next:structuredClone(clip),picked:clipboard}:splitKeys(clip,selection);
-  const selected=new Set();
-  if(!remove)for(const p of picked){
-    const t=find(next,p);
-    if(!t||t.locked)throw Error('目标轨道已锁定或不存在');
-    const k=structuredClone(p.key);
-    k.frame=Math.round(pivot+(k.frame-pivot)*scale+offset);
-    if(!Number.isFinite(k.frame)||k.frame<0||k.frame>100000)throw Error('关键帧超出范围');
-    if(value!=null)k.values[index]=value;
-    putKey(t,k);
-    for(const i of k.channels??[null])selected.add(keyId(t,k.frame,i));
+  const {next,picked}=clipboard?{next:{...clip,tracks:clip.tracks.slice()},picked:clipboard}:splitKeys(clip,selection);
+  const selected=new Set(),changed=new Map();
+  if(!remove&&picked.length){
+    const tracks=new Map(next.tracks.map(t=>[trackId(t),t]));
+    for(const p of picked){
+      const t=tracks.get(trackId(p));
+      if(!t||t.locked)throw Error('目标轨道已锁定或不存在');
+      if(!changed.has(t))changed.set(t,new Map(t.keys.map(k=>[k.frame,k])));
+      const keys=changed.get(t),k=structuredClone(p.key);
+      k.frame=Math.round(pivot+(k.frame-pivot)*scale+offset);
+      if(!Number.isFinite(k.frame)||k.frame<0||k.frame>100000)throw Error('关键帧超出范围');
+      if(value!=null)k.values[index]=value;
+      keys.set(k.frame,keys.has(k.frame)?mergeKey(keys.get(k.frame),k,false):k);
+      for(const i of k.channels??[null])selected.add(keyId(t,k.frame,i));
+    }
   }
-  next.tracks=next.tracks.filter(t=>t.keys.length);
+  next.tracks=next.tracks.map(t=>changed.has(t)?{...t,keys:[...changed.get(t).values()].sort((a,b)=>a.frame-b.frame)}:t)
+    .filter(t=>t.keys.length);
   return {next,selected};
 }
 export function channelKey(clip,target,key,channels,rest){
-  const next=structuredClone(clip);
-  let t=find(next,target);
+  let [next,t]=editTrack(clip,target);
   if(!t){t={kind:target.kind,target:target.target,keys:[],rest:[...rest]};next.tracks.push(t);}
   if(t.locked)throw Error('轨道已锁定');
   putKey(t,subset(key,channels),true);
