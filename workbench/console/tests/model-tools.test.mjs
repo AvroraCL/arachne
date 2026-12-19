@@ -116,3 +116,19 @@ test('array and mirror buffers match full triangle evaluation including affected
     assert.deepEqual(fast.visibleParts[0].packed,previewGeometry(full.visibleParts[0].mesh,true));
   }
 });
+
+import {gridFill} from '../mesh-patch.mjs';
+import {Vector3} from 'three';
+test('grid fill accepts a boundary split at UV seams without welding unrelated corners',()=>{
+  const mesh={faces:new Map(),nextFace:4,nextVertex:12,renderIds:Array.from({length:12},(_,i)=>i)};
+  const pts=[[0,0],[0,1],[1,1],[1,0]];
+  for(let i=0;i<4;i++){
+    const p=pts[i],q=pts[(i+1)%4];
+    mesh.faces.set(i,[p,q,[0,0,1]].map((v,j)=>({id:i*3+j,p:new Vector3(...v),uv:new Vector2(i,j)})));
+  }
+  gridFill(mesh,{edge:[0,1,3,4,6,7,9,10]},()=>{});
+  assert.equal(mesh.faces.get(4).length,4);
+  assert.equal(mesh.faces.get(0)[1].id,mesh.faces.get(1)[0].id);
+  assert.notDeepEqual(mesh.faces.get(0)[1].uv,mesh.faces.get(1)[0].uv);
+  assert.notEqual(mesh.faces.get(0)[2].id,mesh.faces.get(1)[2].id);
+});

@@ -542,13 +542,18 @@ export function registerAreaEditors(registry,bridge){
         if(!Number.isInteger(node))throw Error('请先选择一个网格物体');
         const {audit:a}=await meshHooks.request(project.origin(),{operation:{type:'inspectTopology',node},preview:true});
         if(disposed)return;
-        const dialog=el('dialog','paint-form-dialog');
-        const body=el('div','paint-form-content');
-        body.append(el('h3','','拓扑检查　'+a.triangles+' 个三角面'));
+        const dialog=el('dialog','paint-form-dialog mesh-smoothing-dialog');
+        dialog.setAttribute('aria-label','拓扑检查');
+        const form=el('form'),header=el('header'),body=el('div','paint-form-content'),footer=el('footer','paint-form-footer');
+        header.append(el('h2','','拓扑检查　'+a.triangles+' 个三角面'));
         for(const [key,title] of Object.entries({duplicate:'同位置重复面',degenerate:'退化面',nonManifold:'多面共用边',winding:'绕序冲突边',boundary:'开放边',isolated:'孤立顶点'}))
-          body.append(el('div','',title+'　'+a[key]));
-        body.append(el('p','','按重合位置合并检查材质边界。开放边可用于薄片。'),button('关闭',()=>dialog.close()));
-        dialog.append(body);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        {
+          const row=el('div','mesh-inspect-count');
+          row.append(el('span','',title),el('strong','',String(a[key])));body.append(row);
+        }
+        body.append(el('small','','按重合位置检查，薄片允许存在开放边。'));
+        footer.append(button('关闭',()=>dialog.close()));
+        form.append(header,body,footer);dialog.append(form);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog);dialog.showModal();
       }catch(e){ctx.error(e);}
     }

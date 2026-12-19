@@ -23,7 +23,7 @@ export function createMeshOperationDialog({request,preview,focus}){
   const form=dialog.querySelector('form'),content=form.querySelector('.paint-form-content'),status=form.querySelector('[role=alert]');
   let origin,source,index,objects,version=0,pending=false,clear=null,fields={};
   let countTimer,countInFlight=false,countQueued=false;
-  function resetPreview(){clearTimeout(countTimer);countQueued=false;version++;clear?.();clear=null;status.textContent='';}
+  function resetPreview(){clearTimeout(countTimer);countQueued=false;version++;clear?.();clear=null;status.title='';status.textContent='';}
   function field(name,text,input){
     const label=document.createElement('label');label.append(text,input);content.append(label);fields[name]=input;return input;
   }
@@ -200,7 +200,9 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(isPreview){
         clear=preview(body.operation,result.parts);
         const layers=result.paintLayers??[];
-        status.textContent=bevelHint(body.operation,result)+(body.operation.type==='weld'?'将合并 '+result.mergedCount+' 个顶点 · ':'')+result.faceCount+' 个面'+(layers.length?' · 请核对高亮区域的涂装：'+layers.join('、'):'');
+        status.title=layers.length?'请核对高亮区域的涂装\n'+layers.join('、'):'';
+        status.textContent=bevelHint(body.operation,result)+(body.operation.type==='weld'?'将合并 '+result.mergedCount+' 个顶点　':'')+
+          result.faceCount+' 个面'+(layers.length?'　核对 '+layers.length+' 层涂装':'');
       }
       else dialog.close();
     }catch(e){

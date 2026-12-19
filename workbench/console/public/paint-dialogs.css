@@ -269,6 +269,7 @@
 #render-batch-error{flex:1;overflow-wrap:anywhere;font-size:12px}
 #submit-render-batch{white-space:nowrap}
 .mesh-smoothing-dialog{width:min(350px,94vw)}
+.mesh-inspect-count{display:flex;justify-content:space-between;align-items:center;font-variant-numeric:tabular-nums}
 .mesh-smoothing-dialog .paint-form-content{gap:7px}
 .mesh-smoothing-dialog .paint-form-content>label:not(.mesh-smoothing-boundary){grid-template-columns:minmax(0,1fr) minmax(100px,1.3fr);align-items:center}
 .mesh-smoothing-dialog .paint-form-content input[type=number]{width:100%;min-width:0}

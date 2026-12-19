@@ -70,7 +70,26 @@ export function gridFill(mesh,op,chart){
     if(!pair)throw Error('栅格填充仅用于开放边');
     sides.push(pair);
   }
-  const loop=cycle(sides),n=loop.length;
+  // GLB imports may split a corner into several rows at a UV seam. Join
+  // only exact endpoint matches on the selected border, retaining each
+  // corner's original attributes. Never weld unrelated parts of the cage.
+  const byPosition=new Map(),aliases=new Map();
+  for(const pair of sides)for(const c of pair){
+    const key=c.p.toArray().join(',');
+    if(!byPosition.has(key))byPosition.set(key,c.id);
+    if(c.id!==byPosition.get(key))aliases.set(c.id,byPosition.get(key));
+  }
+  const join=c=>aliases.has(c.id)?{...c,id:aliases.get(c.id)}:c;
+  const loop=cycle(sides.map(pair=>pair.map(join))),n=loop.length;
+  if(aliases.size){
+    for(const [id,face] of mesh.faces)if(face.some(c=>aliases.has(c.id))){
+      const next=face.map(join);
+      if(new Set(next.map(c=>c.id)).size!==next.length)throw Error('合并边界会造成退化面');
+      if(face.sourceTriangles)next.sourceTriangles=face.sourceTriangles;
+      mesh.faces.set(id,next);
+    }
+    for(const key of ['seams','sharpEdges'])if(mesh[key])mesh[key]=mesh[key].map(pair=>pair.map(i=>aliases.get(i)??i));
+  }
   const w=op.count||Math.floor(n/4),h=n/2-w,shift=op.shift??0;
   if(n%2||!Number.isInteger(w)||w<1||h<1||!Number.isSafeInteger(shift))throw Error('需要偶数条边，跨度小于边数的一半');
   if(w*h+mesh.faces.size>capacity.faces)throw Error('填充超过当前面数预算');
@@ -94,5 +113,6 @@ export function gridFill(mesh,op,chart){
     const f=[grid[y][x],grid[y][x+1],grid[y+1][x+1],grid[y+1][x]].map(c=>({...c,n:null}));
     polygonNormal(f);triangles(f);mesh.faces.set(mesh.nextFace++,f);created.push(f);
   }
+  boundary([...mesh.faces.values()]);
   chart(mesh,created);
 }
