@@ -5,6 +5,7 @@ mod dissolve;
 mod inset;
 mod knife;
 mod patch;
+mod strip;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -260,6 +261,7 @@ fn solve(req: Request) -> Result<Value> {
         "outside" | "inside" => Ok(json!({"reverse":winding(&req,&edges)?.reverse})),
         "vertexCaps" => bevel::caps(&req),
         "openBevel" => bevel::plan(&req, &edges),
+        "loopBevel" => strip::plan(&req, &edges),
         "inset" => inset::plan(&req, &edges),
         "quads" => Ok(pair(&req, &edges)),
         "dissolveVertices" | "dissolveEdges" => dissolve::plan(&req, &edges),

@@ -405,6 +405,49 @@ function openStripJoins(mesh,selected,incident){
   return joins;
 }
 
+// Two sector points per selected vertex, one shared arc per fan. Keep every
+// original quad and its own corner attributes, including across UV seams.
+function loopBevel(mesh,edges,incident,width,segments,profile,clamp){
+  const patch=[];
+  for(const [id,face] of mesh.faces){
+    if(!face.some(c=>incident.has(c.id)))continue;
+    if(face.length!==4)return null;
+    patch.push([id,face]);
+  }
+  const plan=planMeshFaces({mode:'loopBevel',selected:[],picked:edges,
+    faces:patch.map(([,f])=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
+  if(!plan)return null;
+  const {moves,strips,limit}=plan;
+  if(mesh.faces.size+strips.length*segments>capacity.faces)throw Error('倒角结果超过本机面数预算');
+  if(width>limit&&!clamp)throw Error('倒角宽度超过边环可用空间');
+  width=Math.min(width,limit);
+  const corners=patch.map(([,face])=>face.slice()),joins=new Map(),walls=[];
+  for(const [shift,sector] of moves){
+    const id=mesh.nextVertex++,[r,i]=sector[0],origin=patch[r][1][i];
+    const p=origin.p.clone().addScaledVector(new Vector3(...shift),width);
+    joins.set(origin.id,{});
+    for(const [row,k,x,y] of sector){
+      const f=patch[row][1],a=f[k],b=f[(k+3)%4],c=f[(k+1)%4];
+      const u=x*width,v=y*width,w=1-u-v;
+      corners[row][k]={id,p,n:null,uv:a.uv.clone().multiplyScalar(w).addScaledVector(b.uv,u).addScaledVector(c.uv,v),
+        extra:blendData([a.extra,b.extra,c.extra],[w,u,v])};
+    }
+  }
+  for(const [r,[id,face]] of patch.entries()){
+    const next=corners[r];
+    if(polygonNormal(next).dot(polygonNormal(face))<=0)throw Error('倒角导致面翻转，请缩小宽度');
+    mesh.faces.set(id,next);
+  }
+  const pair=(r,i)=>[corners[r][i],corners[r][(i+1)%4]];
+  for(const [r,i,s,j,cosine] of strips){
+    const a=patch[r][1][i],b=patch[s][1][j];
+    bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,joins,
+      slot:mesh.slots?.get(patch[r][0])});
+  }
+  chartFaces(mesh,walls);
+  return width;
+}
+
 function bevel(mesh,op){
   const edges=op.edge?.map(i=>mesh.renderIds[i]);
   if(!edges?.length||edges.length%2||edges.includes(undefined))throw Error('请选择有效的边');
@@ -440,7 +483,10 @@ function bevel(mesh,op){
     const rows=[...selected.values()].flat();
     const ids=new Set(rows.map(([id])=>id)),shared=ids.size!==rows.length;
     const independent=op.angleStrip&&!shared&&rows.every(([,f])=>f.length===3);
-    const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip);
+    const loop=op.loopStrip&&selected.size===incident.size&&selected.size>=3?
+      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap):null;
+    const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip,loop);
+    if(clipped?.width!=null)return clipped.width*1000;
     if(clipped)chartFaces(mesh,clipped);
     else if(shared)width=sharedFaceBevel(mesh,selected,ids,width,segments,profile,op.clampOverlap);
     else{

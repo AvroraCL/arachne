@@ -4,7 +4,7 @@ import {edgeKey,polygonNormal,boundary} from './mesh-glb.mjs';
 
 // Clip a connected shell against a segmented bevel profile. Every face sharing a cut
 // edge gets the same vertex ID, but interpolates its own UV at material/UV seams.
-export function bevelEdges(mesh,edges,width,segments,profile=.5,allowOpen=false){
+export function bevelEdges(mesh,edges,width,segments,profile=.5,allowOpen=false,closedLoop=null){
   if(!(width>0)||!Number.isInteger(segments)||segments<1||segments>32)throw Error('倒角宽度或段数无效');
   const sides=new Map(),incident=new Map();
   for(const [id,face] of mesh.faces)face.forEach((c,i)=>{
@@ -28,6 +28,16 @@ export function bevelEdges(mesh,edges,width,segments,profile=.5,allowOpen=false)
     if(boundary([...shell].map(j=>mesh.faces.get(j))).length)throw Error('多边倒角需要封闭的壳体');
     for(const j of shell)shellByFace.set(j,shell);
     return shell;
+  }
+  // Use the same connected-shell check for both bevel strategies. Holes
+  // elsewhere in the selected shell still need the open-strip construction.
+  if(closedLoop){
+    for(let i=0;i<edges.length;i+=2){
+      const pair=sides.get(edgeKey(edges[i],edges[i+1]));
+      if(!pair||!shellFor(pair[0].id))return null;
+    }
+    const width=closedLoop();
+    if(width!=null)return {width};
   }
   const plans=[],handled=new Set(),fresh=new Set();
   for(let i=0;i<edges.length;i+=2){

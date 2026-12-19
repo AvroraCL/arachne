@@ -190,7 +190,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     op.clampOverlap=operation.clampOverlap!==false;
     // Preserve the original construction when replaying older projects.
     op.localStrip=index==null||steps[index]?.localStrip===true;
-    if(index==null)op.openStrip=true;
+    if(index==null){op.openStrip=true;op.loopStrip=true;}
   }
   if(type==='solidify'){
     if(!(Number.isFinite(mm)&&mm>0))throw Error('请输入正厚度');
@@ -787,7 +787,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
           step===steps.length-1&&!capture&&!op.clip&&!op.uniqueMaterial&&!hidden.has(op.node)&&!frames.some(f=>f.at>step)){
         const packed=repeatPreview(target,axis,op.mm/scale,copies,op.type==='mirror',binary,request.gpuInstances===true);
         if(packed)return {steps,faceCount:faceBudget,visibleParts:[{node:op.node,primitive:0,replaceNode:true,
-          materialName:doc.materials?.[target.material]?.name,packed}]};
+          materialName:doc.materials?.[target.material]?.name,packed:packed.instances?{...packed,stepPerMm:1/(scale*1000)}:packed}]};
       }
       for(let i=0;i<count;i++){
         const input=part(op.node,i);

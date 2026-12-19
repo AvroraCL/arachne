@@ -150,3 +150,26 @@ test('M-01 F9 调整细分和桥接沿用原选区，预览不追加步骤，拒
     }
   }
 });
+
+async function dorsalQuads(){
+  const node=nodeFor('Dorsal'),top=loadPart(file,node);
+  const {bytes}=await apply(node,'joinTriangles',parts(top.triFaces.map((_,i)=>i)));
+  return {node,bytes};
+}
+
+test('M-01 顶盖封闭边环倒角保持四边布线，环切新边也可倒角',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  const ring=await apply(node,'loop',{edge:[0,1],factor:.5},bytes);
+  for(const [base,edge,faces,vertices] of [
+    [bytes,[0,1,1,2,2,3,3,0],162,164],
+    [ring.bytes,ring.selection.edges,230,232]
+  ]){
+    const result=await apply(node,'bevel',{edge,mm:.1,segments:3},base);
+    const m=loadPart(unpack(result.bytes),node),audit=inspectObject(result.bytes,node);
+    assert.deepEqual([m.faces.size,new Set(m.renderIds).size],[faces,vertices]);
+    assert.ok([...m.faces.values()].every(f=>f.length===4));
+    assert.equal(audit.boundary+audit.nonManifold+audit.degenerate+audit.winding,0);
+    const next=await apply(node,'loop',{edge:[0,1],factor:.5},result.bytes);
+    assert.ok(next.selection.edges.length>2);
+  }
+});
