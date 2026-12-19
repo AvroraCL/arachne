@@ -124,3 +124,29 @@
 @container (max-width:235px){
   #workspace .area-header:has(>.library-browse-controls)>.area-caption{display:none}
 }
+
+#workspace .area-header .area-section-jump{
+  display:grid;place-items:center;padding:0;width:24px;flex:none;color:var(--area-muted)
+}
+#workspace .area-section-jump .chrome-icon{width:16px;height:16px}
+#workspace .editor-area[data-tools-hidden] .area-section-jump{display:none}
+@media(max-height:760px){
+  #workspace :is(.property-section,.render-settings-section,.motion-section)>summary{min-height:24px;padding-block:2px}
+  #workspace .render-settings-body,#workspace .property-inspector .property-section-body{padding:3px 8px 5px}
+  #workspace .render-settings-row{min-height:24px;margin-block:2px;gap:5px}
+  #workspace .render-settings-row .workspace-range-field{--paint-control-height:24px}
+  #workspace .render-settings-section,#workspace .property-inspector details.property-section{margin-block:3px}
+  #workspace .property-editor-rail{gap:2px}
+}
+@container(max-width:340px){
+  #workspace .render-settings-row{grid-template-columns:minmax(62px,.72fr) minmax(90px,1.3fr)}
+  #workspace .render-settings-body{padding-inline:7px}
+}
+@container(max-width:225px){
+  #workspace .render-settings-row{grid-template-columns:minmax(0,1fr);gap:2px}
+  #workspace .area-header:has(.area-section-jump) .area-caption{display:none}
+}
+/* Keep the reset affordance and two changed digits inside the compact layer strip. */
+#workspace .layer-inline-opacity.workspace-range-field>.property-reset:not([hidden]){width:14px;font-size:12px}
+#workspace .layer-inline-opacity.workspace-range-field>.workspace-range-value{padding-inline:2px 3px;font-size:12px}
+#workspace .layer-inline-opacity.workspace-range-field:has(>.property-reset:not([hidden]))>.workspace-range-value{padding-left:14px}

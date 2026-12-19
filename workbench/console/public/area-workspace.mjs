@@ -1,6 +1,6 @@
 import {editorNames,workspacePreset,validateLayout,leaves,findNode,replaceNode,area,split,splitArea,changeEditor,closeArea,joinAreas,areaRelations,swapAreas,migrateLayerEditors,workspaceNames,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from './workspace-state.mjs';
 import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from './uv-selection-geometry.mjs';
-import {areaIcons,areaCaptions,panelSummary,chromeMenu,openChromeMenu} from './area-chrome.mjs';
+import {areaIcons,areaCaptions,panelSummary,createContextActions,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {compositionKey} from './text-input.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
@@ -224,7 +224,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   function moveEditor(id,target){
     if(mutate(tree=>swapAreas(tree,id,target)))activate(id);
   }
-  function destroyView(view){view.stopHeader();view.instance.dispose();view.section.remove();}
+  function destroyView(view){view.jump?.dispose();view.stopHeader();view.instance.dispose();view.section.remove();}
   function disposeView(id){const view=views.get(id);if(view){views.delete(id);destroyView(view);}}
 
   // Retain at most one inactive context during quick modeling/material round trips.
@@ -347,6 +347,34 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     if(!maximized&&restoreFocused)view.summary.focus({preventScroll:true});
   }
   const agentEnabled=()=>document.documentElement.dataset.aep?.split(' ').includes('agent');
+  function sectionJump(view){
+    const trigger=el('button','area-section-jump');
+    trigger.type='button';trigger.title='定位属性分组';trigger.setAttribute('aria-label',trigger.title);
+    trigger.innerHTML=areaIcons.scene;
+    const menu=createContextActions(trigger.title,showError);
+    menu.bindTrigger(trigger);
+    view.summary.parentElement.before(trigger);
+    trigger.onclick=()=>{
+      const summaries=[...view.body.querySelectorAll(panelSummary)].filter(s=>s.getClientRects().length);
+      const items=summaries.map(summary=>({
+        label:summary.parentElement.dataset.searchTitle||summary.querySelector(':scope > span')?.textContent||summary.textContent,
+        icon:summary.parentElement.open?'snapCheck':null,
+        run(){
+          if(!summary.isConnected)return;
+          summary.parentElement.open=true;
+          summary.focus({preventScroll:true});summary.scrollIntoView({block:'start',inline:'nearest'});
+        }
+      }));
+      if(items.length>1)items.push(null,{label:'全部折叠',run(){
+        for(const summary of summaries)summary.parentElement.open=false;
+        trigger.focus({preventScroll:true});
+      }});
+      if(!items.length)items.push({label:'当前没有可定位的分组',enabled:false});
+      const rect=trigger.getBoundingClientRect();
+      menu.open({clientX:rect.left,clientY:rect.bottom},null,items,items.length>6?{search:'搜索分组'}:{});
+    };
+    return menu;
+  }
   function createView(area){
     const section=el('section','editor-area');section.dataset.areaId=area.id;section.dataset.editor=area.editor;section.setAttribute('aria-label',editorNames[area.editor]);
     const header=el('header','area-header'),select=el('select'),body=el('div','area-content');
@@ -375,6 +403,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     const context={host:body,root:section,header,tools,title,maximize:()=>maximize(area.id),areaId:area.id,workspaceName:name,state:structuredClone(area.states[area.editor]||{}),project,onChange:stateChanged,
       activate:()=>activate(area.id),error:showError};
     const instance=registry.create(area.editor,context),stopHeader=enableHeaderScrolling(tools),view={section,select,body,instance,restore,stopHeader,summary:actions.querySelector('summary'),type:area.editor};views.set(area.id,view);
+    if(['renderSettings','properties'].includes(area.editor))view.jump=sectionJump(view);
     select.onchange=()=>{
       const pickerFocused=select.parentElement.contains(document.activeElement);
       if(!mutate(tree=>changeEditor(tree,area.id,select.value))){

@@ -751,3 +751,6 @@ body:has(#mask-editor.surface-mask[open]) #viewport canvas{cursor:crosshair}
 .inline-form.paint-form-dialog label{display:flex;align-items:center;gap:12px}
 .inline-form.paint-form-dialog input{min-width:0;flex:1}
 .inline-form.paint-form-dialog output{display:block;margin-top:6px;color:#bbb}
+.inline-form.paint-form-dialog footer{height:auto;display:flex;align-items:center;justify-content:flex-end;gap:6px;background:transparent}
+.inline-form.paint-form-dialog footer button[type=submit]{background:var(--chrome-accent);color:white}
+.inline-form.paint-form-dialog footer button:disabled{opacity:.46}
