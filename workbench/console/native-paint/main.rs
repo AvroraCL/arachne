@@ -133,6 +133,9 @@ fn main() -> ExitCode {
                 .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into)),
         [command] if command == "image-preview-worker" =>
             arachne_paint::run_document_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "verify-dds" =>
+            arachne_paint::ProofViews::verify_dds(io::stdin().lock())
+                .and_then(|v|serde_json::to_writer(io::stdout().lock(),&v).map_err(Into::into)),
         [command] if command == "texture-export" =>
             arachne_paint::export_texture(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "material-preview" =>

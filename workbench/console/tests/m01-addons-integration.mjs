@@ -144,6 +144,9 @@ try{
     assert.equal(seams.length,inspection.seamEdges);
     assert.equal(seams.filter(s=>s.sampleResolution===4096).length,inspection.fineSampled);
     assert.ok(inspection.fineSampled>700);
+    assert.equal(inspection.sparseContrast,7);
+    assert.equal(inspection.issues.filter(s=>s.sparseContrast).length,7);
+    assert.ok(inspection.filteredRisk>0);
     assert.equal(inspection.sampled8k,5);
     assert.equal(inspection.notSampled,0);
     assert.deepEqual(seams.filter(s=>s.sampleResolution===8192).map(s=>s.independentPairs).sort((a,b)=>a-b),[2,2,2,2,17]);
@@ -201,6 +204,14 @@ try{
     assert.deepEqual(Object.keys(bundle).sort(),['inspection.png','report.json','skin.zip','views.png']);
     const exported=JSON.parse(new TextDecoder().decode(bundle['report.json']));
     assert.equal(exported.skin.archiveVerified,true);
+    const [color,normal]=exported.skin.mipChecks;
+    assert.equal(color.bc3Reference,true);
+    assert.equal(color.levels.length,Math.log2(size)+1);
+    assert.equal(color.levels.at(-1).size,1);
+    assert.ok(color.seams>0 && color.levels.some(m=>m.risk>0));
+    assert.equal(normal.color,false);
+    assert.equal(normal.levels.length,color.levels.length);
+    console.log('DDS',color.levels.map(l=>[l.size,l.risk,l.new]));
     assert.deepEqual(exported.inspection,inspection);
     assert.deepEqual(bundle['inspection.png'],scanFiles['inspection.png']);
     assert.equal(exported.revision,before.revision);

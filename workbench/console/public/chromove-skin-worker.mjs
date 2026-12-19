@@ -30,7 +30,11 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
     if(!res.ok)throw Error((await res.json()).error||'读取贴图失败');
     const input=encoder.begin_skin(size,files.length===2,flip,wtSource,bc3,alpha);
     if(!input)throw Error('不支持此尺寸');
+    const rgb=bc3&&!region?new Uint8Array(size*size*3):null;
     await readMaterialBands(res.body,size,pbrStride,(bytes,top)=>{
+      if(rgb)for(let i=0,j=top*size*3;i<bytes.length;i+=pbrStride){
+        rgb[j++]=bytes[i];rgb[j++]=bytes[i+1];rgb[j++]=bytes[i+2];
+      }
       new Uint8Array(encoder.memory.buffer,input,bytes.length).set(bytes);
       if(!encoder.push(top))throw Error('DDS 通道校验失败');
     });
@@ -44,6 +48,13 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
       if(!ptr)throw Error('DDS 回读失败 '+file);
       const bytes=new Uint8Array(encoder.memory.buffer,ptr,encoder.byte_len());
       checkSupplement(bytes);
+      const reference=i===0&&!!rgb;
+      const query=new URLSearchParams({slot,revision,size,bc3,color:i===0,reference});
+      const check=await fetch('/api/projects/'+id+'/delivery/dds?'+query,{method:'POST',
+        headers:{'Content-Type':'application/octet-stream','X-Arachne-Panel':'wt-skin'},
+        body:reference?new Blob([rgb,bytes]):bytes});
+      if(!check.ok)throw Error((await check.json()).error||'DDS 回读失败');
+      postMessage({inspection:{file,...await check.json()}});
       await zip.add(file,bytes);
     }
   }

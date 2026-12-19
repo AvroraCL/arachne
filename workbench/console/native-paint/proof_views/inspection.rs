@@ -1,5 +1,6 @@
 //! Model-wide inspection. Geometry and colour are separate observations:
 //! crossing a material boundary does not imply a painting error.
+mod dds_check;
 mod filter;
 mod labels;
 mod sampling;
@@ -609,5 +610,11 @@ mod tests {
         let live = labels::find(&stack, &assets, Some(&frame));
         assert_eq!(live.len(), 1);
         assert_eq!(live[0].1["content"], "00");
+    }
+}
+
+impl ProofViews {
+    pub fn verify_dds(input: impl std::io::Read) -> Result<Value> {
+        dds_check::verify(input)
     }
 }

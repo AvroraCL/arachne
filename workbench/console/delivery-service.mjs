@@ -1,11 +1,11 @@
 // The panel does not get filesystem access. Only the native runner selects files.
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFile} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {pipeline} from 'node:stream/promises';
 import {Zip,ZipPassThrough} from 'three/addons/libs/fflate.module.js';
-import {arachneCliPath} from './paint-tools.mjs';
+import {arachneCliPath,paintToolsExecutable} from './paint-tools.mjs';
 import {scratchRoot} from './workbench-scratch.mjs';
 
 async function* streamArchive(folder,names){
@@ -57,4 +57,31 @@ export async function deliverFromPanel({id,data,revision,preset,scan,res}){
     active.delete(id);
     if(root)await fs.promises.rm(root,{recursive:true,force:true});
   }
+}
+
+// Stream a single encoded surface chain to the local Rust decoder. The
+// project path is supplied by the workbench, never by the upload.
+export async function inspectDDS(req,params,doc){
+  const slot=params.get('slot'),size=Number(params.get('size'));
+  const color=params.get('color')==='true',bc3=params.get('bc3')==='true';
+  const reference=color&&bc3&&params.get('reference')==='true';
+  const length=Number(req.headers['content-length']);
+  if(![512,1024,2048,4096].includes(size)||!slot||!Number.isSafeInteger(length)||length<128||
+    length>128+size*size*(bc3?2:6)+(reference?size*size*3:0))throw Error('DDS 数据长度或参数不符');
+  const meta=Buffer.from(JSON.stringify({size,slot,color,bc3,reference,
+    source:color?doc.source:null,modeling:color?doc.modeling:null}));
+  const header=Buffer.alloc(4);header.writeUInt32LE(meta.length);
+  const child=spawn(paintToolsExecutable(),['verify-dds'],{windowsHide:true});
+  let output='',error='';
+  child.stdout.setEncoding('utf8').on('data',s=>{output+=s;});
+  child.stderr.setEncoding('utf8').on('data',s=>{if(error.length<2048)error+=s;});
+  const done=new Promise((resolve,reject)=>{
+    child.on('error',reject);
+    child.on('close',code=>code===0?resolve():reject(Error(error.trim()||'DDS 回读失败')));
+  });
+  try{
+    child.stdin.write(header);child.stdin.write(meta);
+    await Promise.all([done,pipeline(req,child.stdin)]);
+    return JSON.parse(output);
+  }finally{if(child.exitCode===null)child.kill();}
 }

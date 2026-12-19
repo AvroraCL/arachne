@@ -434,9 +434,11 @@ const server=http.createServer(async(req,res)=>{
         {slot:params.get('udimSlot'),channel:params.get('udimChannel')}:null;
       send(res,201,await receiveMaterialFiles(req,materialUpload[1],options,stroke));return;
     }
+    const ddsUpload=req.method==='POST'&&req.headers['content-type']==='application/octet-stream'&&
+      /^\/api\/projects\/[\w-]{1,100}\/delivery\/dds$/.test(url.pathname);
     const compositionUpload=req.method==='POST'&&req.headers['content-type']==='application/zip'&&
       /^\/api\/projects\/[\w-]{1,100}\/composition$/.test(url.pathname);
-    if(!compositionUpload&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
+    if(!ddsUpload&&!compositionUpload&&['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
     const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if(parts.some(p=>p==='..'||p==='.'||p.includes('/')||p.includes('\\')||p.includes('\0')))throw Error('路径无效');
     if(parts[0]!=='api'){
@@ -585,11 +587,19 @@ const server=http.createServer(async(req,res)=>{
     }
     const id=parts[2],action=parts[3],operation=parts[4];
     if(action==='agent'){await agent.handle(req,res,url,id,parts.slice(4));return;}
-    if(action==='delivery'&&parts.length===4&&req.method==='POST'){
+    if(action==='delivery'&&(parts.length===4||ddsUpload)&&req.method==='POST'){
       if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['x-arachne-panel']!=='wt-skin'){
         send(res,403,{error:'请在本机战雷涂装面板交付'});return;
       }
       if(!extensions.enabled('wt-skin'))throw Error('请先启用战雷涂装导出插件');
+      if(ddsUpload){
+        const doc=read(id);
+        if(String(doc.revision)!==url.searchParams.get('revision'))throw Error('工程已变化，请重新导出');
+        const {inspectDDS}=await import('./delivery-service.mjs');
+        const result=await inspectDDS(req,url.searchParams,doc);
+        if(currentProjectRevision(id)!==doc.revision)throw Error('工程已变化，请重新导出');
+        send(res,200,result);return;
+      }
       const {revision,preset,scan}=await body(req,1024*1024);
       if(currentProjectRevision(id)!==revision){send(res,409,{error:'工程修订已变化'});return;}
       const {deliverFromPanel}=await import('./delivery-service.mjs');

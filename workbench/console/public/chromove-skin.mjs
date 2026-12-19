@@ -16,7 +16,7 @@ function checkProtection(doc,plan,rules){
   if(JSON.stringify(rules)!==JSON.stringify(protection(doc,plan,true)))throw Error('保护规则已变化，请重新导出');
 }
 
-function encode(request,signal,status){
+function encode(request,signal,status,checks=[]){
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const worker=new Worker('/chromove-skin-worker.mjs',{type:'module'});
@@ -25,6 +25,7 @@ function encode(request,signal,status){
     function stop(){worker.terminate();signal.removeEventListener('abort',abort);}
     worker.onerror=e=>{stop();reject(Error(e.message||'DDS 编码器无法启动'));};
     worker.onmessage=({data})=>{
+      if(data.inspection){checks.push(data.inspection);return;}
       if(data.status){status.textContent=data.status;return;}
       stop();if(data.error)reject(Error(data.error));else resolve(data.file);
     };
@@ -85,9 +86,10 @@ export async function deliverSkin({project,revision,skin,output},enabled){
   for(const {slot} of plan.groups){
     if(!textureSets.some(s=>s.name===slot&&s.paintable))throw Error('找不到可绘制的材质 '+slot);
   }
-  const file=await encode({...request,checkOnly:!output},new AbortController().signal,{});
+  const mipChecks=[];
+  const file=await encode({...request,checkOnly:!output},new AbortController().signal,{},mipChecks);
   if(output)downloadTexture(file,'skin.zip');
-  return {dds:plan.files.length,warnings:plan.warnings,skin:{bundle:plan.name,size,files:plan.files,
+  return {dds:plan.files.length,warnings:plan.warnings,skin:{bundle:plan.name,size,mipChecks,files:plan.files,
     mappings:plan.maps,protectedSlots:protections.map(r=>r.slot),normal:skin.wtSource?'wt':'chromove',
     flip:skin.flip,alpha:skin.alpha,bc3:skin.bc3,archiveVerified:!!output}};
 }
@@ -348,12 +350,15 @@ export function open(ctx){
   const submit=ui.action('导出并校验',async()=>{
     const p=plan();
     const protections=protection(doc,p,mode.selectedIndex===0);
+    const checks=[];
     const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:Number(size.value),protections,flip:flip.checked,
-      wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex},signal,status);
+      wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex},signal,status,checks);
     await ui.verify();
     checkProtection(doc,p,protections);
     downloadTexture(file,p.name+'.zip');
-    status.textContent=p.files.length+' 张 DDS 已校验，BLK 引用和压缩包完整'+
+    const risks=checks.filter(c=>c.color).flatMap(c=>c.levels).filter(l=>l.risk>0);
+    status.textContent=checks.length+' 张 DDS 已回读，BLK 引用和压缩包完整'+
+      (risks.length?'。'+risks.length+' 个尺寸有接缝风险，最高 '+Math.max(...risks.map(r=>r.size))+' px':'')+
       (protections.length?' · 已保护 '+protections.length+' 个纹理集':'');
   },true);
   body.oninput=describe;describe();
