@@ -1,3 +1,4 @@
+import {blendData} from './mesh-corner-data.mjs';
 import {Vector2,Vector3} from 'three';
 import {edgeKey,polygonNormal,boundary} from './mesh-glb.mjs';
 
@@ -86,7 +87,7 @@ export function bevelEdges(mesh,edges,width,segments){
         if((d[i]>epsilon&&d[j]<-epsilon)||(d[j]>epsilon&&d[i]<-epsilon)){
           const key=edgeKey(a.id,b.id),t=d[i]/(d[i]-d[j]);
           if(!cutIds.has(key))cutIds.set(key,mesh.nextVertex++);
-          const c={id:cutIds.get(key),p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,t),n:null};
+          const c={id:cutIds.get(key),extra:a.extra&&blendData([a.extra,b.extra],[1-t,t]),p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,t),n:null};
           clipped.push(c);rim.set(c.id,c);
         }
       });
@@ -99,7 +100,7 @@ export function bevelEdges(mesh,edges,width,segments){
     const u=points[0].p.clone().sub(center).normalize(),v=normal.clone().cross(u);
     const angle=c=>Math.atan2(c.p.clone().sub(center).dot(v),c.p.clone().sub(center).dot(u));
     points.sort((a,b)=>angle(a)-angle(b));
-    const cap=points.map(c=>({id:c.id,p:c.p,uv:new Vector2(),n:null}));
+    const cap=points.map(c=>({id:c.id,extra:c.extra,p:c.p,uv:new Vector2(),n:null}));
     const id=mesh.nextFace++;mesh.faces.set(id,cap);shell.add(id);fresh.add(id);
   }
   for(const shell of new Set(shellByFace.values()))

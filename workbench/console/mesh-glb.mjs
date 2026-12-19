@@ -1,3 +1,4 @@
+import {readCornerData,writeCornerData} from './mesh-corner-data.mjs';
 import {getHeapStatistics} from 'node:v8';
 import {capacity,recommendedCapacity,editVertexIds,packEditTriangles,reserveEditUV} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
@@ -22,8 +23,8 @@ export function writer(doc,original){
     return doc.bufferViews.push({buffer:0,byteOffset,byteLength:data.length})-1;
   }
   function attribute(values,type,componentType,extras){
-    const dims={VEC3:3,VEC2:2,SCALAR:1}[type],count=values.length/dims;
-    const Type=componentType===5126?Float32Array:Uint32Array;
+    const dims={VEC4:4,VEC3:3,VEC2:2,SCALAR:1}[type],count=values.length/dims;
+    const Type=componentType===5126?Float32Array:componentType===5123?Uint16Array:Uint32Array;
     const bytes=values instanceof Type?values:new Type(values);
     const accessor={bufferView:append(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)),componentType,count,type,extras};
     if(type==='VEC3'){
@@ -50,7 +51,7 @@ export function writer(doc,original){
 // Validate the whole accessor before reading any subrange. Both in-memory
 // modeling and file-backed plugin pages share component and stride handling.
 export function accessorRange(doc,id,type,byteLength,first=0,limit=Infinity){
-  const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView],dims={SCALAR:1,VEC2:2,VEC3:3}[type];
+  const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView],dims={SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[type];
   const format={5121:[1,'readUInt8'],5123:[2,'readUInt16LE'],5125:[4,'readUInt32LE'],5126:[4,'readFloatLE']}[a?.componentType];
   if(a?.type!==type||a.sparse||!view||view.buffer!==0||!format||!Number.isSafeInteger(a.count)||a.count<1)
     throw Error('此编辑工具需要普通三角网格、顶点和 UV 属性');
@@ -116,10 +117,10 @@ export function triangles(face){
   return tris;
 }
 export const edgeKey=(a,b)=>a<b?a+','+b:b+','+a;
-export function reserveOriginalUV(file,part,cells){
-  if(part.attributes.TEXCOORD_0==null)return;
+export function reserveOriginalUV(file,part,cells,key='TEXCOORD_0'){
+  if(part.attributes[key]==null)return;
   const read=(id,type)=>accessorRange(file.doc,id,type,file.bin.length).flatValues(file.bin);
-  reserveEditUV(cells,read(part.attributes.TEXCOORD_0,'VEC2'),part.indices==null?null:read(part.indices,'SCALAR'));
+  reserveEditUV(cells,read(part.attributes[key],'VEC2'),part.indices==null?null:read(part.indices,'SCALAR'));
 }
 export function boundary(faces){
   const edges=new Map();
@@ -140,9 +141,8 @@ function ordered(edges){
 }
 export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTemplate=false){
   const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
-  if(!part||obj.skin!=null||part.targets||part.extensions||!([undefined,4].includes(part.mode))||
-    Object.keys(part.attributes).some(k=>!['POSITION','NORMAL','TEXCOORD_0'].includes(k)))
-    throw Error('请选择具有单组 UV 的静态三角网格；动画蒙皮和附加顶点属性暂不支持');
+  if(!part||part.targets||part.extensions||!([undefined,4].includes(part.mode))||part.attributes.TEXCOORD_0==null)
+    throw Error('需要带 UV 的三角网格，形态键或压缩扩展请先转换为可编辑副本');
   const count=doc.accessors[part.indices??part.attributes.POSITION]?.count;
   if(count>capacity.faces*3&&!part.extras?.arachneFaceGroups)
     throw Error('此分段有 '+count/3+' 个三角面，超过本机编辑预算 '+capacity.faces+'。请在设置 → 系统与性能中调整，或拆分网格');
@@ -159,6 +159,7 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
   const a=part.attributes,pos=flat(a.POSITION,'VEC3'),uv=flat(a.TEXCOORD_0,'VEC2');
   const normals=a.NORMAL==null?null:flat(a.NORMAL,'VEC3'),vertices=pos.length/3;
   if(uv.length!==vertices*2||normals&&normals.length!==pos.length)throw Error('网格属性数量不匹配');
+  const extra=readCornerData(doc,part,obj.skin,vertices,flat);
   const weld=doc.accessors[a.POSITION].extras?.arachneVertexGroups;
   const ids=weld||useAccessorIds?null:editVertexIds(pos),groupsById=new Map(),corners=new Array(vertices);
   for(let i=0;i<vertices;i++){
@@ -167,7 +168,7 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
       if(!groupsById.has(weld[i]))groupsById.set(weld[i],i);
       id=groupsById.get(weld[i]);
     }
-    corners[i]={p:new Vector3().fromArray(pos,3*i),id,uv:new Vector2().fromArray(uv,2*i),
+    corners[i]={...extra&&{extra:extra(i)},p:new Vector3().fromArray(pos,3*i),id,uv:new Vector2().fromArray(uv,2*i),
       n:normals?new Vector3().fromArray(normals,3*i):null};
   }
   const indices=part.indices==null?corners.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
@@ -203,7 +204,7 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
     return pair.map(i=>corners[i].id).sort((a,b)=>a-b);
   });
   const sharpEdges=markedEdges(part.extras?.arachneSharpEdges),seams=markedEdges(part.extras?.arachneSeams);
-  return {faces,triFaces,sharpEdges,seams,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
+  return {faces,triFaces,sharpEdges,seams,channelNames:extra?Object.keys(corners[0].extra):undefined,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
 }
 export function encodeMesh(mesh,out){
   let p=[],n=[],uv=[];
@@ -240,5 +241,5 @@ export function encodeMesh(mesh,out){
     });
   }
   return {attributes:{POSITION:out.attribute(p,'VEC3',5126,{arachneVertexGroups:ids}),NORMAL:out.attribute(n,'VEC3',5126),
-    TEXCOORD_0:out.attribute(uv,'VEC2',5126)},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras};
+    TEXCOORD_0:out.attribute(uv,'VEC2',5126),...writeCornerData(mesh,out)},indices:out.attribute(indices,'SCALAR',5125),material:mesh.material,extras};
 }

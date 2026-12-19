@@ -1,3 +1,4 @@
+import {refineCornerData} from './mesh-corner-data.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {spawnSync} from 'node:child_process';
@@ -49,7 +50,9 @@ export function surfaceGeometry(mesh,op,preview=false){
   if(result.error||result.status!==0)throw Error(result.stderr?.toString().trim().slice(-180)||'网格求值失败，请降低精度');
   if(preview&&result.stdout.toString('ascii',0,4)==='MSP1')return packedSurface(result.stdout);
   const out=JSON.parse(result.stdout),positions=out.points.map(p=>new Vector3(...p));
-  mesh.faces=new Map(out.faces.map((row,i)=>[i,row.map(([id,uv])=>({id,p:positions[id],uv:new Vector2(...uv)}))]));
+  const channels=!voxel&&faces.length&&Array.from(mesh.faces.values()).some(f=>f[0].extra)&&
+    refineCornerData(Array.from(mesh.faces.values(),f=>f.map(c=>c.extra)),op.count);
+  mesh.faces=new Map(out.faces.map((row,i)=>[i,row.map(([id,uv],j)=>({id,extra:channels?.[i]?.[j],p:positions[id],uv:new Vector2(...uv)}))]));
   mesh.nextVertex=positions.length;mesh.nextFace=mesh.faces.size;
   mesh.sharpEdges=[];mesh.seams=[];
   for(const [a,b,flag] of out.marked){

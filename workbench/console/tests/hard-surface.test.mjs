@@ -398,3 +398,36 @@ test('indexed subdivision preview preserves triangle order, split UVs, normals a
     assert.ok(trianglesOf(full,name,width).equals(trianglesOf(packed,name,width)),name);
   assert.equal(packed.affected,full.affected);
 });
+
+test('secondary UVs, colors and joint weights survive topology edits and reopen',async()=>{
+  const {doc,bin}=unpack(cube()),out=writer(doc,bin);
+  const a=doc.meshes[0].primitives[0].attributes;
+  const count=doc.accessors[a.POSITION].count;
+  const stream=fn=>Array.from({length:count},(_,i)=>fn(i)).flat();
+  a.TEXCOORD_1=a.TEXCOORD_0;
+  a.JOINTS_0=out.attribute(stream(()=>[0,1,0,0]),'VEC4',5123);
+  a.WEIGHTS_0=out.attribute(stream(i=>i%2?[0,1,0,0]:[1,0,0,0]),'VEC4',5126);
+  a.COLOR_0=out.attribute(stream(()=>[.25,.5,.75,1]),'VEC4',5126);
+  doc.nodes[0].skin=0;
+  const joint=doc.nodes.push({name:'root',children:[doc.nodes.length+1]},{name:'child'})-2;
+  doc.scenes[0].nodes.push(joint);
+  doc.skins=[{joints:[joint,joint+1]}];
+  const source=out.finish();
+  for(const op of [
+    {type:'extrude',mm:10,triangles:[0,1]}, {type:'mirror',axis:'X',mm:3000},
+    {type:'loop',edge:[0,2],factor:.5},{type:'bevel',edge:[0,2],mm:15,segments:3},
+    {type:'subdivide',count:2}
+  ]){
+    const result=await edit(source,op),file=unpack(result.bytes);
+    assert.deepEqual(file.doc.skins,doc.skins);
+    assert.equal(file.doc.nodes[0].skin,0);
+    const corners=[...loadPart(file,0).faces.values()].flat();
+    for(const {uv,extra} of corners){
+      assert.deepEqual(extra.TEXCOORD_1,uv.toArray());
+      assert.deepEqual(extra.COLOR_0,[.25,.5,.75,1]);
+      assert.ok(extra.JOINTS_0.every(id=>id===0||id===1));
+      near(extra.WEIGHTS_0.reduce((a,b)=>a+b,0),1);
+    }
+    if(op.type==='subdivide')assert.ok(corners.some(c=>c.extra.WEIGHTS_0[0]===.5));
+  }
+});

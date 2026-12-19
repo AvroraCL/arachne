@@ -1,3 +1,4 @@
+import {blendData} from './mesh-corner-data.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
@@ -10,12 +11,18 @@ function distance(value){
 const flat=c=>({...c,n:null});
 const addFace=(mesh,face)=>mesh.faces.set(mesh.nextFace++,face.map(flat));
 const offset=(c,delta,id)=>({...c,id,p:c.p.clone().add(delta),n:null});
-const lerp=(a,b,t,id)=>({id,p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,t),n:null});
+const lerp=(a,b,t,id)=>({id,extra:a.extra&&blendData([a.extra,b.extra],[1-t,t]),p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,t),n:null});
 
 // Reserve empty atlas cells conservatively. Existing UV islands, including their interiors, stay intact.
 export function chartFaces(mesh,faces,{flipV=false}={}){
   if(!faces.length)return;
-  const size=128,used=mesh.reservedCells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
+  chartChannel(mesh,faces,flipV);
+  for(const name of Object.keys(mesh.extraCharts??{}))chartChannel(mesh,faces,flipV,name);
+}
+function chartChannel(mesh,faces,flipV,name){
+  const {cells,footprints}=name?mesh.extraCharts[name]:{cells:mesh.reservedCells,footprints:mesh.reservedUv};
+  const point=c=>name?new Vector2(...c.extra[name]):c.uv;
+  const size=128,used=cells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
   const cell=x=>Math.max(0,Math.min(size-1,Math.floor(x*size)));
   function reserve(points){
     const ys=points.map(p=>p.y),min=Math.min(...ys),max=Math.max(...ys);
@@ -37,11 +44,11 @@ export function chartFaces(mesh,faces,{flipV=false}={}){
       used.fill(1,y*size+cell(left),y*size+cell(right)+1);
     }
   }
-  for(const footprint of mesh.reservedUv??[])reserve(footprint);
+  for(const footprint of footprints??[])reserve(footprint);
   for(const face of mesh.faces.values()){
-    if(fresh.has(face))continue;
-    if(mesh.legacyAtlas)reserve(face.map(c=>c.uv));
-    else for(const tri of triangles(face))reserve(tri.map(i=>face[i].uv));
+    if(fresh.has(face)||name&&!face[0].extra?.[name])continue;
+    if(mesh.legacyAtlas)reserve(face.map(point));
+    else for(const tri of triangles(face))reserve(tri.map(i=>point(face[i])));
   }
   const tiles=[];
   for(const width of [8,4,2,1]){
@@ -58,7 +65,10 @@ export function chartFaces(mesh,faces,{flipV=false}={}){
     const coords=face.map(({p})=>new Vector2(p.dot(u),p.dot(v)));
     const min=coords[0].clone(),max=min.clone();for(const q of coords){min.min(q);max.max(q);}
     const [x,y,w]=tiles[i],scale=(w-.25)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
-    face.forEach((c,j)=>{face[j]={...c,uv:coords[j].sub(min).multiplyScalar(scale).add(new Vector2((x+.125)/size,(y+.125)/size))};});
+    face.forEach((c,j)=>{
+      const uv=coords[j].sub(min).multiplyScalar(scale).add(new Vector2((x+.125)/size,(y+.125)/size));
+      face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};
+    });
   });
 }
 
@@ -215,7 +225,7 @@ function bevel(mesh,op){
       const weight=Math.sqrt(Math.max(0,(1-d1.dot(d2))/2));
       for(let j=1;j<segments;j++){
         const t=j/segments,u=(1-t)**2,v=2*t*(1-t)*weight,w=t*t,total=u+v+w;
-        arc.push({id:mesh.nextVertex++,p:first.p.clone().multiplyScalar(u).addScaledVector(c.p,v).addScaledVector(last.p,w).divideScalar(total),
+        arc.push({id:mesh.nextVertex++,extra:c.extra&&blendData([first.extra,c.extra,last.extra],[u/total,v/total,w/total]),p:first.p.clone().multiplyScalar(u).addScaledVector(c.p,v).addScaledVector(last.p,w).divideScalar(total),
           uv:first.uv.clone().multiplyScalar(u).addScaledVector(c.uv,v).addScaledVector(last.uv,w).divideScalar(total),n:null});
       }
       arc.push(last);arcs.set(end,arc);

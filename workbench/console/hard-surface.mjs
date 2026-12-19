@@ -4,7 +4,7 @@ import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
 import {loftMesh} from './mesh-loft.mjs';
 import {surfaceGeometry,editNormals,refineStroke,subdivideSlots} from './mesh-refinement.mjs';
 import {appendRetopology,appendGenerated} from './mesh-retopology.mjs';
-import {Matrix3,Matrix4,Vector3} from 'three';
+import {Matrix3,Matrix4,Vector2,Vector3} from 'three';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
@@ -380,8 +380,21 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const slot=simple&&last.node+':'+last.primitive;
   if(memo&&(memo.source!==bytes||memo.slot!==slot)){memo.source=bytes;memo.slot=slot;memo.cage=null;memo.cells=null;}
   function reserveAtlas(node,i,mesh){
+    const sample=mesh.faces.values().next().value?.[0];
+    const channels=Object.keys(sample?.extra??{}).filter(k=>k.startsWith('TEXCOORD_'));
+    mesh.extraCharts={};
+    for(const name of channels){
+      mesh.extraCharts[name]=reserveChannel(node,i,mesh,name);
+    }
     if(memo?.cells){mesh.reservedCells=memo.cells;mesh.reservedUv=[];return;}
+    const {cells,footprints}=reserveChannel(node,i,mesh);
+    mesh.reservedUv=footprints;
+    mesh.reservedCells=cells;
+    if(memo)memo.cells=cells;
+  }
+  function reserveChannel(node,i,mesh,name){
     const cells=new Uint8Array(128*128);
+    const point=c=>name?new Vector2(...c.extra[name]):c.uv;
     const footprints=[],visited=new Set();
     doc.nodes.forEach((obj,id)=>{
       if(obj.mesh==null||hidden.has(id))return;
@@ -391,19 +404,18 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         if(edited){
           if(edited.material!==mesh.material)continue;
           for(const face of edited.faces.values()){
-            if(mesh.legacyAtlas)footprints.push(face.map(c=>c.uv));
-            else for(const tri of triangles(face))footprints.push(tri.map(j=>face[j].uv));
+            if(name&&!face[0].extra?.[name])continue;
+            if(mesh.legacyAtlas)footprints.push(face.map(point));
+            else for(const tri of triangles(face))footprints.push(tri.map(j=>point(face[j])));
           }
         }else{
           const original=doc.meshes[obj.mesh].primitives[k];
           if(visited.has(original)||original.material!==mesh.material)continue;
-          visited.add(original);reserveOriginalUV(file,original,cells);
+          visited.add(original);reserveOriginalUV(file,original,cells,name);
         }
       }
     });
-    mesh.reservedUv=footprints;
-    mesh.reservedCells=cells;
-    if(memo)memo.cells=cells;
+    return {cells,footprints};
   }
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
@@ -524,6 +536,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       continue;
     }
     let target=part(op.node,op.primitive);
+    if(target.channelNames?.length&&[...booleans,'replaceTriangles','dynamic','voxel'].includes(op.type))
+      throw Error('该操作暂不支持转移附加顶点属性，请保留原件并使用静态副本');
     const world=worldMatrix(doc,op.node);
     op.nodeName=doc.nodes[op.node].name;
     const beforeFaces=new Set(target.faces.values());
@@ -683,6 +697,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     if(steps.some(s=>s.type==='replaceTriangles'&&s.node===node&&s.primitive===i)&&source.extras){
       delete source.extras.arachneSharpEdges;
       delete source.extras.arachneSeams;
+    }
+    for(const name of Object.keys(source.attributes??{})){
+      if(result.attributes[name]==null)throw Error('操作无法保留附加顶点属性：'+name);
     }
     Object.assign(source,result,{extras:{...source.extras,...result.extras}});
   }

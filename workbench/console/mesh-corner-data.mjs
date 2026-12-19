@@ -1,0 +1,88 @@
+// Extra glTF streams belong to face corners, never to position-welded IDs.
+// Keep them immutable, including across undo, previews and shared cage copies.
+export function readCornerData(doc,part,skin,count,read){
+  const attrs=part.attributes,streams=[];
+  const joints=attrs.JOINTS_0!=null;
+  if(joints!==(attrs.WEIGHTS_0!=null)||skin!=null&&(!joints||!doc.skins?.[skin]?.joints?.length))
+    throw Error('蒙皮缺少配对的骨骼索引、权重或骨架');
+  for(const [name,id] of Object.entries(attrs)){
+    if(['POSITION','NORMAL','TEXCOORD_0'].includes(name))continue;
+    const a=doc.accessors[id],type=a?.type;
+    const valid=/^TEXCOORD_[1-9]\d*$/.test(name)?type==='VEC2':
+      /^COLOR_\d+$/.test(name)?['VEC3','VEC4'].includes(type):
+      ['JOINTS_0','WEIGHTS_0'].includes(name)&&type==='VEC4';
+    if(!valid||a.count!==count)throw Error('该网格的顶点属性暂不支持编辑：'+name);
+    if(name==='JOINTS_0'&&(![5121,5123].includes(a.componentType)||a.normalized))
+      throw Error('蒙皮骨骼索引格式无效');
+    streams.push({name,data:read(id,type),size:Number(type[3])});
+  }
+  if(!streams.length)return null;
+  return i=>{
+    const row={};
+    for(const {name,data,size} of streams){
+      const values=Array.from(data.subarray(i*size,(i+1)*size));
+      if(!values.every(Number.isFinite))throw Error('顶点属性无效：'+name);
+      row[name]=values;
+    }
+    if(joints){
+      if(skin!=null&&row.JOINTS_0.some(j=>j>=doc.skins[skin].joints.length))throw Error('蒙皮骨骼索引越界');
+      if(row.WEIGHTS_0.some(w=>w<0)||!row.WEIGHTS_0.some(w=>w>0))throw Error('蒙皮权重无效');
+    }
+    return row;
+  };
+}
+
+export function blendData(rows,weights){
+  const first=rows[0];
+  if(!first)return;
+  const out={};
+  for(const name in first){
+    if(name==='JOINTS_0'||name==='WEIGHTS_0')continue;
+    out[name]=first[name].map((_,k)=>rows.reduce((s,row,i)=>s+row[name][k]*weights[i],0));
+  }
+  if(first.JOINTS_0){
+    const totals=new Map();
+    rows.forEach((row,i)=>row.JOINTS_0.forEach((joint,k)=>{
+      const w=row.WEIGHTS_0[k]*weights[i];
+      if(w>0)totals.set(joint,(totals.get(joint)??0)+w);
+    }));
+    const top=[...totals].sort((a,b)=>b[1]-a[1]||a[0]-b[0]).slice(0,4);
+    const total=top.reduce((s,p)=>s+p[1],0);
+    if(!total)throw Error('插值后没有有效的蒙皮权重');
+    while(top.length<4)top.push([0,0]);
+    out.JOINTS_0=top.map(p=>p[0]);out.WEIGHTS_0=top.map(p=>p[1]/total);
+  }
+  return out;
+}
+
+// Match the Rust stencil's child order. A UV seam may have two different
+// midpoints even when the position stencil shares one geometric vertex.
+export function refineCornerData(rows,levels){
+  for(let i=0;i<levels;i++){
+    const next=[];
+    for(const face of rows){
+      const n=face.length;
+      const center=blendData(face,Array(n).fill(1/n));
+      const mids=face.map((a,j)=>blendData([a,face[(j+1)%n]],[.5,.5]));
+      face.forEach((a,j)=>next.push([a,mids[j],center,mids[(j+n-1)%n]]));
+    }
+    rows=next;
+  }
+  return rows;
+}
+
+export function writeCornerData(mesh,out){
+  const sample=mesh.faces.values().next().value?.[0]?.extra;
+  if(!sample&&!mesh.channelNames)return {};
+  const names=mesh.channelNames??Object.keys(sample);
+  const buffers=names.map(()=>[]);
+  for(const face of mesh.faces.values())for(const {extra} of face){
+    if(!extra||Object.keys(extra).length!==names.length)throw Error('操作无法完整保留附加顶点属性');
+    names.forEach((name,i)=>{
+      if(!extra[name]||extra[name].length!==sample?.[name]?.length)throw Error('顶点属性不匹配：'+name);
+      buffers[i].push(...extra[name]);
+    });
+  }
+  return Object.fromEntries(names.map((name,i)=>[name,
+    out.attribute(buffers[i],'VEC'+sample[name].length,name==='JOINTS_0'?5123:5126)]));
+}

@@ -51,13 +51,13 @@ function planScene(doc,op,centers,parts){
 }
 
 function cloneFace(face,remap=id=>id){
-  const copy=face.map(c=>({id:remap(c.id),p:c.p.clone(),uv:c.uv.clone(),n:c.n?.clone()??null}));
+  const copy=face.map(c=>({id:remap(c.id),extra:c.extra,p:c.p.clone(),uv:c.uv.clone(),n:c.n?.clone()??null}));
   if(face.sourceTriangles)copy.sourceTriangles=face.sourceTriangles.map(tri=>tri.slice());
   return copy;
 }
 
 function clonePart(mesh,faces=mesh.faces){
-  return {material:mesh.material,nextFace:mesh.nextFace,nextVertex:mesh.nextVertex,
+  return {channelNames:mesh.channelNames,material:mesh.material,nextFace:mesh.nextFace,nextVertex:mesh.nextVertex,
     faces:new Map(Array.from(faces,([id,f])=>[id,cloneFace(f)])),
     sharpEdges:mesh.sharpEdges?.map(pair=>pair.slice()),seams:mesh.seams?.map(pair=>pair.slice())};
 }
