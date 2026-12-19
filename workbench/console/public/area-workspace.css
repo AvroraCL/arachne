@@ -841,3 +841,11 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 
 .texture-paint-target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14em;color:var(--chrome-text,#dedede)}
 .editor-area[data-editor=texturePaint] .area-content>.editor-toolbar{flex-wrap:wrap;height:auto}
+.brush-palette:popover-open{position:fixed;inset:auto;margin:0;display:grid;gap:7px;width:min(250px,90vw);max-height:92vh;padding:10px;background:var(--chrome-panel,#262626);color:var(--chrome-text,#eee);box-shadow:0 6px 26px #0009;border:0;border-radius:7px;outline:none;font-size:var(--paint-font-ui,12px)}
+.brush-palette>div{display:flex;align-items:center;gap:4px}
+.brush-palette>label{display:grid;grid-template-columns:64px 1fr;align-items:center}
+.brush-palette button{flex:1;height:26px;padding:0 4px;border:0;border-radius:4px;background:var(--chrome-button,#393939);color:inherit;white-space:nowrap}
+.brush-palette button:hover{background:var(--chrome-hover,#505050)}
+.brush-palette .palette-ink{height:20px}
+.brush-palette .palette-ink:hover{transform:scale(1.12)}
+.brush-palette input[type=color]{width:34px;min-width:28px;height:26px}

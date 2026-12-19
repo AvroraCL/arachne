@@ -1,3 +1,4 @@
+import {brushPalette} from './brush-palette.mjs';
 import {createNativeDetail} from './image-native-detail.mjs';
 import {imageCopyPlan} from './image-layer-copy.mjs';
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
@@ -1275,6 +1276,9 @@ export function createDocumentEditor(ctx,bridge){
     actions.append(action);
   }
   colors.append(swatches,actions);rail.append(colors);
+  brushPalette(stage,{signal,painter,bridge,mode:()=>mode,changed:syncColors,
+    tools:()=>[['画笔',()=>elements['surface-paint'].click()],['橡皮擦',()=>elements['uv-eraser-tool'].click()],
+      ...(colorTarget()==='mask'?[]:[['取样',()=>elements['surface-sample'].click()]]),['抓手',()=>elements['surface-orbit'].click()]]});
   function colorTarget(){return project.imageContext?.target==='mask'?'mask':'paint';}
   function syncColors(){
     const target=colorTarget(),pair=bridge.colorPair(target);

@@ -1,3 +1,4 @@
+import {brushPalette} from './brush-palette.mjs';
 import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {renderDocument} from './material-focus.mjs';
 import {mountSurfaceTools} from './surface-editor.mjs';
@@ -1722,6 +1723,13 @@ export function registerAreaEditors(registry,bridge){
       }catch(error){ctx.error(error);}
       modes.value=mode;syncSelectMenu(modes);
     }
+    brushPalette(view,{signal,painter,bridge,world:true,
+      mode:()=>!picking&&!rightGesture&&performance.now()>=suppressContextUntil?mode:null,
+      changed:()=>{sampledBrush=null;syncPicker();project.notifyView('paintColors');},
+      tools:()=>[
+        ...(mode==='paint'?[['材质取样',()=>setPicking(true)]]:[]),
+        ['二维绘制',bridge.openTexturePaint],['查看',()=>setMode('view')]
+      ]});
     function reconcilePaintTarget(){
       if(!['paint','mask','fill'].includes(mode)||painter.isEditing())return;
       const plane=paintPlane(project,bridge);
@@ -2718,6 +2726,9 @@ function createImageEditor(ctx,bridge,uv){
     preview:(op,origin)=>op?bridge.materialStrokes.preview(ctx.areaId,op,origin):bridge.materialStrokes.release(ctx.areaId,origin),
     commit:(op,origin)=>bridge.materialStrokes.submit(ctx.areaId,op,origin),sample:()=>false,place:()=>{}});
   const brushBinding=createBrushBinding({project,painter});
+  if(!uv)brushPalette(stage,{signal,painter,bridge,mode:()=>mode,
+    changed:()=>project.notifyView('paintColors'),
+    tools:()=>[['抓手',()=>chooseTextureTool('orbit')],['选区',()=>elements['uv-select-tool'].click()],['套索',()=>elements['uv-lasso-tool'].click()]]});
   let selection=null,lastTarget;
   if(!uv){selectionControls(elements,toolbar,stage);selection=bridge.createSelection({pane:stage,canvas,elements,isHandHeld:()=>space||!!nav,
     context:()=>{const doc=project.document,l=selectedLayer(project),editable=!!l&&!layerLockOwner(doc.paint.layers,l)&&!bridge.busy();return {active:true,interactive:!painter.isEditing()&&!nav,id:l?.id,projectId:doc?.id,revision:doc?.revision,canTransform:editable&&l.kind==='paint'&&!!l.strokes?.length,canClear:editable&&l.kind==='paint'&&!!l.strokes?.length,canFillMaterial:editable&&l.kind==='paint',canFillMask:editable};},

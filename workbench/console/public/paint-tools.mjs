@@ -1,3 +1,4 @@
+import {brushPresets as presets} from './area-paint-controls.mjs';
 import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {studio,penPressure} from './studio-runtime.mjs';
 import {recordedGesture} from './ui-gesture.mjs';
@@ -53,7 +54,6 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     else control.value=clamp(value*factor(control),Number(control.min),Number(control.max));
   };
   const initialControls=savedControls.map(readControl);
-  const presets={hard:[.14,32,1,1],soft:[.25,72,.2,.55],scuff:[.08,20,.5,.35]};
   const settingsKey=customKey||'arachne-paint-brush-v1';
   let profile=drawingBrush&&eraseControl.checked?'eraser':'paint',brushAnchor=null;
   const profileKey=()=>settingsKey+(profile==='paint'?'':':'+profile);

@@ -1,3 +1,4 @@
+export const brushPresets={hard:[.14,32,1,1],soft:[.25,72,.2,.55],scuff:[.08,20,.5,.35]};
 import {paintChannels} from './paint-channels.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function button(label,action){const b=el('button','',label);b.type='button';b.onclick=action;return b;}
