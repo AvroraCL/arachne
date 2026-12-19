@@ -1475,28 +1475,73 @@ pub(crate) enum MaterialUv<'a> {
 pub(crate) fn sample_grid_mask(
     bytes: &[u8], side: usize, uv: &[[f64; 2]],
 ) -> Option<Vec<[f64; 1]>> {
-    let edge = (side - 1) as f64;
+    let mut samples = Vec::new();
+    visit_grid_mask(bytes, side, uv, false, |_, values| {
+        if samples.is_empty() { samples.reserve_exact(uv.len()); }
+        samples.extend(values.iter().map(|&v| [v]));
+    })?;
+    Some(samples)
+}
+
+// Apply constant fills in cache-sized slices. Only skip a block if every
+// contributing byte is zero, including the neighbour at fractional V.
+// Validate all row addresses before calling a visitor that may mutate pixels.
+pub(crate) fn visit_grid_mask(
+    bytes: &[u8], side: usize, uv: &[[f64; 2]], skip_empty: bool,
+    mut visit: impl FnMut(usize, &mut [f64]),
+) -> Option<()> {
+    let edge = (side.checked_sub(1)?) as f64;
     if bytes.len() != side * side || uv.len() % side != 0
         || uv.get(..side)?.iter().enumerate().any(|(x, p)| p[0] * edge != x as f64)
     {
         return None;
     }
-    let mut samples = Vec::with_capacity(uv.len());
-    for row in uv.chunks_exact(side) {
-        let (y0, y1, t) = texture_address::<0>(row[0][1] * edge, side)?;
+    let addresses = uv.chunks_exact(side)
+        .map(|row| texture_address::<0>(row[0][1] * edge, side)).collect::<Option<Vec<_>>>()?;
+    const BLOCK: usize = 256;
+    let mut samples = [0.; BLOCK];
+    for (row, (y0, y1, t)) in addresses.into_iter().enumerate() {
         let top = &bytes[y0 * side..(y0 + 1) * side];
-        if t == 0. {
-            samples.extend(top.iter().map(|&a| [f64::from(LINEAR_BYTES[a as usize])]));
-        } else {
-            let bottom = &bytes[y1 * side..(y1 + 1) * side];
-            samples.extend(top.iter().zip(bottom).map(|(&a, &b)| {
-                let hi = f64::from(LINEAR_BYTES[a as usize]);
-                let lo = f64::from(LINEAR_BYTES[b as usize]);
-                [hi * (1. - t) + lo * t]
-            }));
+        let bottom = &bytes[y1 * side..(y1 + 1) * side];
+        for (i, a) in top.chunks(BLOCK).enumerate() {
+            let x = i * BLOCK;
+            let b = &bottom[x..x + a.len()];
+            let zero = &[0; BLOCK][..a.len()];
+            if skip_empty && a == zero && (t == 0. || b == zero) { continue; }
+            let dst = &mut samples[..a.len()];
+            if t == 0. {
+                for (v, &hi) in dst.iter_mut().zip(a) {
+                    *v = f64::from(LINEAR_BYTES[hi as usize]);
+                }
+            } else {
+                for ((v, &hi), &lo) in dst.iter_mut().zip(a).zip(b) {
+                    *v = f64::from(LINEAR_BYTES[hi as usize]) * (1. - t)
+                        + f64::from(LINEAR_BYTES[lo as usize]) * t;
+                }
+            }
+            visit(row * side + x, dst);
         }
     }
-    Some(samples)
+    Some(())
+}
+
+#[test]
+fn sparse_mask_visits_only_populated_spans_and_checks_rows_before_blending() {
+    let side = 512;
+    let mut pixels = vec![0; side * side];
+    pixels[side + 17] = 77;
+    let mut uv: Vec<_> = [0.25, 2.].into_iter()
+        .flat_map(|y| (0..side).map(move |x| [x as f64 / 511., y / 511.])).collect();
+    let mut actual = vec![[0.]; uv.len()];
+    let mut blocks = 0;
+    visit_grid_mask(&pixels, side, &uv, true, |start, values| {
+        blocks += 1;
+        for (pixel, &v) in actual[start..].iter_mut().zip(values.iter()) { pixel[0] = v; }
+    }).unwrap();
+    assert_eq!(blocks, 1);
+    assert_eq!(actual, sample_grid_mask(&pixels, side, &uv).unwrap());
+    uv[side][1] = f64::NAN;
+    assert!(visit_grid_mask(&pixels, side, &uv, true, |_, _| panic!()).is_none());
 }
 
 #[test]

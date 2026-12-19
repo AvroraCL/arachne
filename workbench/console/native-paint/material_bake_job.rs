@@ -823,6 +823,24 @@ impl Layer {
                     .expect("triplanar layer has a registered surface"),
             );
         }
+        // No spatial effect or per-pixel ink can read across these spans.
+        if tile.grid && matches!(tile.side, 4096 | 8192) && self.layout.mask.is_none()
+            && self.geometry.is_none() && self.graph.is_none() && !self.has_mask_operations()
+            && !fills.iter().any(Fill::has_map)
+        {
+            if let Some(mask) = self.mask.as_ref().filter(|m| m.atlas_mask().is_none()) {
+                let (bytes, size) = mask.bytes();
+                if size == [tile.side; 2] && crate::sampling::visit_grid_mask(
+                    bytes, tile.side, tile.uv, true, |start, weights| {
+                        let ids = &tile.ids[start..start + weights.len()];
+                        if self.opacity != 1. {
+                            for v in weights.iter_mut() { *v *= self.opacity; }
+                        }
+                        for fill in fills { fill.apply_constant(result, ids, weights); }
+                    },
+                ).is_some() { return Ok(()); }
+            }
+        }
         // A single hard rectangle on black has no contribution outside its
         // bounds. Keep the original blender, but only submit intersecting rows.
         if let Some(MaskStrokes::Rectangle(rect)) = &self.mask_strokes {
@@ -1581,10 +1599,26 @@ impl Stack {
         graph_work: &mut [WorkingPixel],
         written: &mut [u8],
     ) -> Result<()> {
-        result.fill(self.linear_base);
+        // A uniform prefix has the same backdrop and weights everywhere.
+        // Fold it through the ordinary blender, including its f32 rounding.
+        let mut base = [self.linear_base];
+        let mut remaining = self.fills.as_slice();
+        while let Some((&idx, rest)) = remaining.split_first() {
+            let Some(l) = self.layers[idx].as_ref() else { break };
+            if !l.groups.is_empty() || l.inspection || l.input_only || l.data_input_only
+                || l.anchor_channels != 0 || l.color_filters.is_some() || !l.data_filters.is_empty()
+                || l.geometry.is_some() || l.paint.is_some() || l.decal.is_some()
+                || l.mask.is_some() || l.has_mask_operations() || l.graph.is_some()
+                || l.projection.is_some() || l.channels.iter().any(Fill::has_map)
+            { break; }
+            let weight = l.opacity * f64::from(l.mask_plan.base());
+            for fill in &l.channels { fill.apply_constant(&mut base, &[0], &[weight]); }
+            remaining = rest;
+        }
+        result.fill(base[0]);
         let mut groups: Vec<GroupFrame> = Vec::new();
         let mut available: Vec<GroupFrame> = Vec::new();
-        for target in self.fills.iter().map(Some).chain(std::iter::once(None)) {
+        for target in remaining.iter().map(Some).chain(std::iter::once(None)) {
             let layer = target.and_then(|index| self.layers[*index].as_ref());
             if let Some(layer) = layer.filter(|l| l.input_only || l.data_input_only || l.color_filters.as_ref().is_some_and(|f| f.input_only)) {
                 layer.apply(result, tile, graph_work, written)?;
