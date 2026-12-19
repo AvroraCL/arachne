@@ -25,7 +25,9 @@ try{
     fs.writeFileSync(dir+'/bench-entry.mjs',entry+'\nexport {runMeshJob};\n');
     fs.writeFileSync(dir+'/mesh-edit-worker.mjs',read('mesh-edit-worker.mjs').replace('return {parts,bevelMm','return {parts,peak:process.resourceUsage().maxRSS/1024,bevelMm'));
   }
-  for(const size of [0,100000,500000,1000000])for(let round=0;round<rounds;round++){
+  const sizes=process.env.ARACHNE_BENCH_SIZE?[Number(process.env.ARACHNE_BENCH_SIZE)]:[0,100000,500000,1000000];
+  if(!sizes.every(n=>[0,100000,500000,1000000].includes(n)))throw Error('Unknown benchmark size');
+  for(const size of sizes)for(let round=0;round<rounds;round++){
     for(const ref of round%2?[...refs].reverse():refs){
       const row=execFileSync(process.execPath,['scripts/measure-model-viewport.mjs',ref,String(size)],{env:{...process.env,D},encoding:'utf8',timeout:90000});
       console.log(JSON.stringify({round,...JSON.parse(row)}));

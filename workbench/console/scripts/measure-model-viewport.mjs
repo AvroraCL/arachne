@@ -90,7 +90,7 @@ const result=await page.evaluate(async({count,modern})=>{
  }
  const nav=modern?(await import('/model-navigation.mjs')).createNavigation(()=>{}):null;
  const picking=modern?await import('/model-picking.mjs'):null,pick=picking?.modelRaycast;
- const view=mount(T,[src]),latency=[],px=new Uint8Array(4);let release,focus,dist;
+ const view=mount(T,[src]),latency=[],edits=[],px=new Uint8Array(4);let release,focus,dist;
  const draw=a=>{camera.position.copy(focus).add(new T.Vector3(Math.sin(a)*dist,.16*dist,Math.cos(a)*dist));camera.lookAt(focus);const render=()=>renderer.render(scene,camera);
    if(nav)nav.draw(scene,render);else render();
  };
@@ -102,7 +102,9 @@ const result=await page.evaluate(async({count,modern})=>{
  const stats=()=>{const {lines,triangles,calls}=renderer.info.render;return {lines,triangles,calls,buffers:buffers()};};
  let step,mesh;
  if(count){focus=new T.Vector3();dist=2.65;}
- for(let i=0;i<9;i++){
+ // Preserve the original eight samples and measure a longer continuous run
+ // separately. A readback per change includes GPU completion, not monitor scanout.
+ for(let i=0;i<33;i++){
    const op={node:count?0:40,primitive:0,type:'mirror',axis:'X',mm:i*.1};
    const start=performance.now();
    if(!release?.update?.(op)){
@@ -113,9 +115,17 @@ const result=await page.evaluate(async({count,modern})=>{
      mesh=scene.children.at(-1);
    }
    if(Math.abs(mesh.children[0].matrix.elements[12]-op.mm*step*2)>1e-7)throw Error('stale mirror');
-   draw(.15);fence();latency.push(+(performance.now()-start).toFixed(2));
+   const updated=performance.now();
+   draw(.15);const submitted=performance.now();fence();const completed=performance.now();
+   if(i<=8)latency.push(+(completed-start).toFixed(2));
+   if(i)edits.push({update:updated-start,submit:submitted-updated,wait:completed-submitted,total:completed-start,...stats()});
  }
+ await new Promise(r=>setTimeout(r,160));draw(.15);fence();
  const tick=()=>new Promise(requestAnimationFrame);
+ const idleStart=await tick();
+ let idleEnd=idleStart,idles=0;
+ while(idleEnd-idleStart<500){idleEnd=await tick();idles++;}
+ const idleFps=1000*idles/(idleEnd-idleStart);
  const ms=()=>performance.now();
  const batch=()=>{
    const samples=[];
@@ -127,6 +137,7 @@ const result=await page.evaluate(async({count,modern})=>{
    return samples.sort((a,b)=>a-b)[2];
  };
  const full=stats(),fullMs=batch();
+ if(count&&full.triangles!==count*2)throw Error('preview did not restore full resolution');
  const initialRSS=await window.rendererMiB();
  nav?.start();
  const warm=ms();let ready;
@@ -169,7 +180,7 @@ const result=await page.evaluate(async({count,modern})=>{
  const coldPick=picks.shift(),pickMs=picks.reduce((a,b)=>a+b,0)/picks.length;
  const pickingRSS=await window.rendererMiB();
  nav?.dispose();release();
- return {latency,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
+ return {latency,edits,idleFps,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
 },{count,modern});
 if(result.glError||!arr[0]?.peak)throw Error('GL or worker measurement failed');
 console.log(JSON.stringify({ver,count,...result,requests:arr.length,peak:Math.max(...arr.map(a=>a.peak))}));
