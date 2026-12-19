@@ -1161,3 +1161,24 @@ test('filtered drawing extends only the visible prefix and restores the original
   long.stroke.stamps=Array.from({length:40},(_,i)=>[i%2?.38:.52,.5]);
   assert.equal(liveStrokeWindow([long],visiblePixels,48,39),undefined);
 });
+
+test('8K blur clips every draft to the viewport but saves the whole offscreen halo',async t=>{
+  const {brushInputBuffer}=await import('../public/image-move-kernel.mjs');
+  const {view,requests,finish,configure,revise}=fixture(t,true,{rgba:true});
+  t.after(()=>view.dispose());
+  configure({documentId:'d',imageGeometry:{width:8192,height:8192},nativeCanvas:true,
+    filteredStroke:true,patchLayer:'ink',strokeBleed:768,visiblePixels:[[1770,2326],[1900,2196]]});
+  view.refresh();await finish(0,11,4096);
+  const points=[];
+  const mark=()=>({op:'image',action:'stroke',layerId:'ink',target:'pixels',
+    stroke:{radius:16/4096,stamps:points.slice(),[brushInputBuffer]:points}});
+  for(const x of [.47,.5,.53]){
+    points.push([x,.5]);view.update(mark());
+    const request=requests.at(-1),{window}=request.data;
+    assert.deepEqual(window,[1664,1664,768]);
+    request.resolve(new Response(new Uint8Array(768*768*4),{headers:{'X-Paint-Window':window.join(',')}}));
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  revise(2);view.update(null,mark());
+  assert.equal(requests.at(-1).data.window[2],2048);
+});

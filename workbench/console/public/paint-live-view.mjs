@@ -66,7 +66,14 @@ function filteredTail(state,edits,previous){
   const count=old.stamps.length;
   if(!count||count>=stroke.stamps.length||stroke.stamps[0]!==old.stamps[0]||
      stroke.stamps[count-1]!==old.stamps[count-1])return;
-  return liveStrokeWindow(edits,[[0,detailSize],[0,detailSize]],state.strokeBleed,count);
+  // A draft can clip the output to the viewport: Rust independently
+  // expands the input for every filter. A pan invalidates the old prefix,
+  // and saved receipts must still include every off-screen stamp.
+  const visible=state.visiblePixels,priorView=previous.visiblePixels;
+  if(visible||priorView){
+    if(!visible||!priorView||visible.some(([a,b],i)=>a!==priorView[i][0]||b!==priorView[i][1]))return;
+  }
+  return liveStrokeWindow(edits,visible??[[0,detailSize],[0,detailSize]],state.strokeBleed,count);
 }
 
 function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeometry,size}){
