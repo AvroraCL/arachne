@@ -12,7 +12,9 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 
 - In Object mode, use `Shift+A` and 曲线放样. Each section has a centre relative to the cursor and two radii in millimetres. Adjust twist and caps, preview and apply. F9 reopens the sections.
 - To split only the selected edges, press `2`, select edges and right-click 细分选中边. Preview 1 to 64 cuts, then confirm. Three cuts create four segments. Both sides of a seam share the new vertices but keep their own UVs. The new edge segments stay selected.
-- Press `Ctrl+Shift+B` to bevel one or more vertices, including vertices on open boundaries. The new vertices stay selected for further editing.
+- Press `Ctrl+Shift+B` to bevel one or more vertices, including vertices on open boundaries. Choose 1 to 32 segments. The new vertices stay selected for further editing.
+- On a closed quad mesh, make a loop cut with `Ctrl+R`, then bevel the selected loop with `Ctrl+B`. A flat loop produces a band. The new edges stay selected. Beveling a marked loop carries its seam to both sides. Extrude and inset preserve seams inside the selected region.
+- Press `F9` and choose 细分选中边 or 桥接循环边 to revise the number of cuts or bridge segments. Preview and apply. If a later operation depends on the old topology and cannot be replayed safely, undo that operation first.
 - 细分曲面 produces editable quads. Select edges first in Edit mode to specify crease weight. Use 面积加权法线 for area-weighted normals or 设置面角法线 for a custom local direction.
 - Sculpt brushes include Flatten, Draw and Twist. 动态拓扑 splits long edges around moved vertices after each stroke on an unmasked single-material mesh. 体素重构 creates a separate copy of a closed single-material mesh with new UVs. The original keeps its textures.
 - In Retopology mode, Shift-click an open edge to extend it. 贴面松弛 relaxes the interior against the visible surface. Use X 镜像 on a half mesh to complete the other side.
