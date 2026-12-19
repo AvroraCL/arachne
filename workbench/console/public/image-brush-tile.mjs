@@ -131,10 +131,13 @@ export function createBrushTiles(read,onReady=()=>{}){
       stamps[0]===displayed.stroke.stamps[0]&&stamps[painted.count-1]===displayed.stroke.stamps.at(-1);
     for(const clip of [false,true])for(const candidate of [tile,previous]){
       if(!candidate?.active||candidate.key!==identity)continue;
-      const progress=track?{previous:extend&&painted.tile===candidate?painted:null}:null;
+      const progress=track?{
+        previous:extend&&painted.tile===candidate?painted:null,
+        replay:clip&&extend&&painted.complete&&painted.tile!==candidate?painted:null
+      }:null;
       const patch=renderBrushTile(candidate,edits,state,images,false,clip,progress);
       if(!patch)continue;
-      const complete=!clip&&(!progress?.previous||painted.complete);
+      const complete=clip?!!progress?.coversTail:!progress?.previous||painted.complete;
       painted=progress?.next?{...progress.next,tile:candidate,key:identity,edit,complete}:null;
       return {...patch,empty:state.empty,complete,resample:state.frameBox===null};
     }

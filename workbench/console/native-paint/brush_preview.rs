@@ -71,7 +71,8 @@ impl PreviewStroke {
 
 /// Plan the sampled rectangle and the interior that can safely be displayed.
 /// Return 0 for an unavailable tile, 1 for a visible rectangle, and 2 for an
-/// empty clipped rectangle. Rasterization reuses the same strokes and points.
+/// empty clipped rectangle, and 3 if a clipped replay covers every new mark
+/// since the displayed prefix. Rasterization reuses the same strokes and points.
 ///
 /// # Safety
 /// The stroke and point buffers are aligned and contain the declared counts.
@@ -99,9 +100,15 @@ pub unsafe extern "C" fn plan_brush_tile(
     feather: f64,
     commit: bool,
     clip_to_tile: bool,
+    displayed: usize,
 ) -> u32 {
     let strokes = unsafe { from_raw_parts(strokes, stroke_count) };
     let mut points = unsafe { from_raw_parts_mut(points, point_count) };
+    // On a tile change we replay the prefix to reconstruct its coverage inside
+    // the new tile. Only the connecting segment and the suffix must fit for
+    // pixels already displayed outside it to remain authoritative.
+    let mut covers_tail = clip_to_tile && !commit && feather == 0.0
+        && stroke_count == 1 && (1..point_count).contains(&displayed);
     let raster = unsafe { from_raw_parts_mut(raster, stroke_count) };
     let edits = unsafe { from_raw_parts_mut(edits, stroke_count) };
     let variance = feather * feather / 3.0;
@@ -117,9 +124,15 @@ pub unsafe extern "C" fn plan_brush_tile(
         *raster = input.brush.raster(f64::from(grid));
         *edit = input.edit(f64::from(grid), linear, grayscale, alpha_locked);
         let reach = raster.preview_reach(input.flags & 8 != 0) + f64::from(halo);
-        for [x, y, _, _] in stamps {
+        for (i, [x, y, _, _]) in stamps.iter_mut().enumerate() {
             *x *= f64::from(grid);
             *y *= f64::from(grid);
+            if covers_tail && i + 1 >= displayed {
+                covers_tail = (*x - reach).max(0.) >= f64::from(tile_x)
+                    && (*y - reach).max(0.) >= f64::from(tile_y)
+                    && (*x + reach).min(f64::from(grid)) <= f64::from(tile_x + side)
+                    && (*y + reach).min(f64::from(grid)) <= f64::from(tile_y + side);
+            }
             l = l.min(*x - reach);
             t = t.min(*y - reach);
             r = r.max(*x + reach);
@@ -149,7 +162,7 @@ pub unsafe extern "C" fn plan_brush_tile(
         return 0;
     }
     *frame = [l, t, r - l, b - t, left - l, top - t, right - l, bottom - t];
-    1
+    if covers_tail { 3 } else { 1 }
 }
 
 #[repr(C)]

@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import {constants as zlibConstants,gunzipSync,zstdCompressSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
 import {renderBrushReference} from './brush-tile-reference.mjs';
-import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
+import {bindMoveKernel,brushInputBuffer,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
@@ -187,6 +187,40 @@ test('moving the brush between tiles preserves acknowledged ink until the native
   state.revision++; // An unrelated edit has no matching stroke receipt.
   assert.equal(tiles.render([stroke]),undefined);
   tiles.dispose();
+});
+
+test('rolling across brush tiles keeps all displayed ink including pressure, turns and overlaps',async t=>{
+  await loadBrushKernel(t);
+  const layer={id:'ink',kind:'pixel',visible:true,opacity:1,blend:'normal'};
+  const state={id:'p',doc:'d',revision:3,space:'srgb',layer,empty:true,radius:10};
+  const tiles=createBrushTiles(()=>state);
+  t.after(()=>tiles.dispose());
+  const stamps=[],images=new Map(),display=new Uint8ClampedArray(512*512*4);
+  let previous;
+  for(let i=0;i<=60;i++){
+    const stamp=[(1838+14*Math.min(i,60-i))/4096,(2025+17*Math.sin(i*.27))/4096,(i%9+1)/10];
+    tiles.prepare(stamp,true);
+    stamps.push(stamp);
+    const edit={action:'stroke',layerId:'ink',target:'pixels',stroke:{
+      stamps:stamps.slice(),[brushInputBuffer]:stamps,radius:10/4096,flow:.35,opacity:.83,
+      pressureMode:'both',hardness:.7,spacing:.18,color:'#c9283f'}};
+    const patch=tiles.render([edit],previous);
+    assert.ok(patch?.complete,'uncovered at '+i);
+    const [x,y,w,h]=patch.box;
+    for(let j=0;j<h;j++)display.set(patch.pixels.subarray(j*w*4,(j+1)*w*4),((y-1792+j)*512+x-1792)*4);
+    previous=edit;
+  }
+  const reference=renderBrushTile({x:1792,y:1792,side:512,active:new Float32Array(512*512*4)},[previous],state,images);
+  const [x,y,w,h]=reference.box;
+  const expected=new Uint8ClampedArray(display.length);
+  for(let j=0;j<h;j++)expected.set(reference.pixels.subarray(j*w*4,(j+1)*w*4),((y-1792+j)*512+x-1792)*4);
+  assert.ok(display.some(Boolean));
+  assert.ok(Buffer.from(display).equals(Buffer.from(expected)));
+  // A jump larger than a tile still needs the native compositor.
+  stamps.push([.84,.52,1]);
+  tiles.prepare(stamps.at(-1),true);
+  const jump={...previous,stroke:{...previous.stroke,stamps:stamps.slice()}};
+  assert.equal(tiles.render([jump],previous)?.complete,false);
 });
 
 test('a stroke at the edge of the previous brush tile shows its available pixels',async t=>{

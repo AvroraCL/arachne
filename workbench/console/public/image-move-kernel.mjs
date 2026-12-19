@@ -422,7 +422,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const maskEdit=edits.some(edit=>edit.target==='mask'),feather=maskEdit?state.layer.maskFeather??0:0;
     const status=plan_brush_tile(spriteAt,filterAt,specsAt,edits.length,samplesAt,pointCount,
       strokesAt,editsAt,linear,state.space?.startsWith('gray-'),Boolean(state.layer.alphaLocked),
-      tile.x,tile.y,grid,stride,feather,commit,clipToTile);
+      tile.x,tile.y,grid,stride,feather,commit,clipToTile,progress?.replay?.count??0);
     if(!status)return;
     if(status===2)return commit?true:null;
     const [x,y,w,h,left,top,right,bottom]=new Uint32Array(memory.buffer,spriteAt,8);
@@ -486,6 +486,8 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       }
       const coverage=prefix?.coverage??new Float32Array(stride*stride);
       for(let row=0;row<h;row++)coverage.set(amounts.subarray(row*w,(row+1)*w),offset+row*stride);
+      // A change to spacing's safety floor also changes earlier stamps.
+      progress.coversTail=status===3&&cursor[3]===progress.replay?.cursor[3];
       progress.next={coverage,cursor:cursor.slice(),count:stroke.stamps.length};
     }
     const packed=locations.map((at,i)=>at?new Float32Array(memory.buffer,at,area*lanes[i]):null);
