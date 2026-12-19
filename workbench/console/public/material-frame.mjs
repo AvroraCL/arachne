@@ -110,11 +110,26 @@ function overlay(data,bytes,start,end){
   }
 }
 
-export function applySparseMaterial(base,patch,side){
+// AX01 uses the same records as AP01 but each value is the bitwise
+// difference from the requested base. Decode into an owned response buffer,
+// consulting any earlier sparse edits before the underlying page.
+function resolveDifference(base,band,records){
+  const page=base.pages[band],edits=base.edits[band];
+  let j=0;
+  for(let i=0;i<records.length;i+=record){
+    const id=indexAt(records,i);
+    while(edits&&j<edits.length&&indexAt(edits,j)<id)j+=record;
+    const hit=edits&&j<edits.length&&indexAt(edits,j)===id;
+    const src=hit?edits:page,offset=hit?j+4:id*pbrStride%base.pageBytes;
+    for(let k=0;k<pbrStride;k++)records[i+4+k]^=src[offset+k];
+  }
+}
+
+export function applySparseMaterial(base,patch,side,xor=false){
   const invalid=()=>{throw Error('无效的稀疏材质更新');};
   if(!(base instanceof MaterialPages)||base.length!==side*side*pbrStride||patch.length<8||
-     indexAt(patch,0)!==0x31305041||patch.length!==8+indexAt(patch,4)*record||
-     patch.length>8+1048576*record)invalid();
+     indexAt(patch,0)!==(xor?0x31305841:0x31305041)||patch.length!==8+indexAt(patch,4)*record||
+     patch.length>8+(xor?2097152:1048576)*record)invalid();
   const pages=base.pages.slice(),edits=base.edits.slice();
   const rows=new Uint16Array(side*2),bands=[];
   let prev=-1,begin=8;
@@ -127,7 +142,9 @@ export function applySparseMaterial(base,patch,side){
     rows[row*2+1]=x+1;
     const band=Math.floor(row/bandRows);
     if(i+record<patch.length&&indexAt(patch,i+record)<(band+1)*side*bandRows)continue;
-    const merged=mergeRecords(edits[band],patch.subarray(begin,i+record));
+    const records=patch.subarray(begin,i+record);
+    if(xor)resolveDifference(base,band,records);
+    const merged=mergeRecords(edits[band],records);
     bands.push(band);
     // Compact dense pages independently. Old snapshots keep their own data.
     if(merged.length>base.pageBytes/2){

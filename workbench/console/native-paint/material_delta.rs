@@ -6,7 +6,7 @@ use std::io::{self, BufRead, Read, Write};
 
 const STRIDE: usize = 15;
 const FRAME: usize = 4096 * 4096 * STRIDE;
-const LIMIT: usize = 1_048_576;
+const LIMIT: usize = 2_097_152;
 
 struct Difference<R> {
     base: R,

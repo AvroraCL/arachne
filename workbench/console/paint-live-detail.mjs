@@ -87,12 +87,12 @@ function start(task,finish){
     pixels=null;
     if(!error&&gzipRawBytes){
       const size=length>=18?result.readUInt32LE(length-4):0;
-      const sparse=task.plan.sparseMaterial&&size>=8&&size<=8+19*1048576&&(size-8)%19===0;
+      const sparse=task.plan.sparseMaterial&&size>=8&&size<=8+19*(task.deltaBase?2097152:1048576)&&(size-8)%19===0;
       if(length<18||result.readUInt16LE(0)!==0x8b1f||(!sparse&&(task.deltaBase||size!==gzipRawBytes))){
         finish(Error(overflow));return;
       }
     }
-    if(error&&!task.error&&(task.deltaBase||task.plan.sparseMaterial||task.inputPatch))
+    if(error&&(!task.error||['EPIPE','ECONNRESET'].includes(error.code))&&(task.deltaBase||task.plan.sparseMaterial||task.inputPatch))
       error.materialFallback=true;
     finish(error,result);
   });

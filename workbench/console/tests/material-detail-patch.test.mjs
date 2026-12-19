@@ -94,3 +94,24 @@ test('sparse edits merge, compact dense bands and compose with rectangular edits
     assert.throws(()=>applySparseMaterial(first,bytes,side));
   assert.deepEqual(original.subarray(0,raw.length),raw);
 });
+
+test('AX01 applies against earlier overrides, spans pages and reverses without mutating a reader',async()=>{
+  const side=64,raw=new Uint8Array(side*side*15).fill(9);
+  const original=await readMaterialPages(new Blob([raw]).stream(),side);
+  function packet(magic,ids){
+    const bytes=new Uint8Array(8+ids.length*19),view=new DataView(bytes.buffer);
+    bytes.set(new TextEncoder().encode(magic));view.setUint32(4,ids.length,true);
+    ids.forEach((id,i)=>{view.setUint32(8+i*19,id,true);bytes.fill(3,12+i*19,27+i*19);});
+    return bytes;
+  }
+  const base=applySparseMaterial(original,packet('AP01',[2,7]),side).pixels;
+  const data=packet('AX01',[2,8,side*32]);
+  const {pixels,window}=applySparseMaterial(base,data.slice(),side,true);
+  assert.deepEqual(window.bands,[0,1]);
+  assert.equal(pixels.subarray(30,31)[0],0);
+  assert.equal(pixels.subarray(120,121)[0],10);
+  assert.equal(base.subarray(30,31)[0],3);
+  assert.deepEqual(applySparseMaterial(pixels,data.slice(),side,true).pixels.subarray(0,raw.length),base.subarray(0,raw.length));
+  assert.throws(()=>applySparseMaterial(base,data,side));
+  assert.throws(()=>applySparseMaterial(base,packet('AX01',[2,2]),side,true));
+});
