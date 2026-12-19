@@ -267,7 +267,7 @@ function ring(mesh,op){
     // Keep cut IDs continuous around the ring, but interpolate UVs on each side of seams.
     return Array.from({length:count},(_,i)=>lerp(u,v,(i+2*factor)/(count+1),cuts.get(key)+i));
   }
-  const inserted=new Map();
+  const inserted=new Map(),caps=new Set();
   function walk(reverse){
     [a,b]=reverse?[edge[1],edge[0]]:edge;
     const split=(left,right)=>reverse?cut(right,left).reverse():cut(left,right);
@@ -279,9 +279,22 @@ function ring(mesh,op){
       const f=oriented(pair?.quad??mesh.faces.get(id),a,b);
       if(!f)throw Error('无法确定环切方向，请换一条边');
       if(pair)mesh.faces.delete(pair.drop);
-      if(f.length!==4){
-        // Terminate the strip without leaving a T-junction against the neighbouring polygon.
-        mesh.faces.set(id,[f[0],...split(f[0],f[1]),...f.slice(1)]);
+      if(f.length!==4||caps.has(id)){
+        // Both walks may end on different sides of the same triangle.
+        // Its first split adds a fourth corner, not another traversable quad.
+        const end=[f[0],...split(f[0],f[1]),...f.slice(1)];
+        if(f.length===3||caps.has(id)){
+          const previous=mesh.faces.get(id),at=new Map(end.map((c,i)=>[c.id,i]));
+          end.sourceTriangles=triangles(previous).flatMap(tri=>{
+            const ids=tri.map(i=>at.get(previous[i].id)),start=ids.indexOf(0);
+            if(start<0||ids[(start+1)%3]!==count+1)return [ids];
+            // Fan only the incident triangle from its opposite corner.
+            const tip=ids[(start+2)%3];
+            return Array.from({length:count+1},(_,i)=>[i,i+1,tip]);
+          });
+          caps.add(id);
+        }
+        mesh.faces.set(id,end);
         return false;
       }
       seen.add(id);

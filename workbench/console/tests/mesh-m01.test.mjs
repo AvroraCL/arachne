@@ -331,3 +331,23 @@ test('M-01 向外内插保留顶面轮廓，F9 修改有符号深度并保护邻
     await assert.rejects(apply(node,'inset',{...op,...bad},bytes),/内插/);
   }
 });
+
+test('M-01 转角倒角的三角封口允许环切在边上终止',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  const band=await apply(node,'bevel',{edge:[0,1,1,2],mm:.1,segments:3},bytes);
+  const mesh=loadPart(unpack(band.bytes),node),adjacent=new Map();
+  for(const face of mesh.faces.values())face.forEach(({id:a},i)=>{
+    const b=face[(i+1)%face.length].id,key=[a,b].sort((x,y)=>x-y).join(':');
+    if(!adjacent.has(key))adjacent.set(key,{ids:[a,b],sizes:[]});
+    adjacent.get(key).sizes.push(face.length);
+  });
+  const ends=[...adjacent.values()].filter(({sizes})=>sizes.includes(3)&&sizes.includes(4));
+  assert.ok(ends.length>=6);
+  for(const {ids} of ends){
+    const edge=ids.map(v=>mesh.renderIds.indexOf(v));
+    const cut=await apply(node,'loop',{edge,factor:.5},band.bytes);
+    const info=inspectObject(cut.bytes,node);
+    assert.equal(info.boundary+info.nonManifold+info.winding+info.degenerate,0);
+    assert.ok(cut.selection.edges.length);
+  }
+});
