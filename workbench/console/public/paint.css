@@ -735,3 +735,12 @@ body:has(#mask-editor.surface-mask[open]) #viewport canvas{cursor:crosshair}
 .mask-compare-split::before{width:2px;height:100%;background:white;box-shadow:0 0 3px #111}
 .mask-compare-split::after{content:'‹ ›';top:calc(50% - 13px);width:26px;text-align:center;line-height:26px;border-radius:50%;background:#eee;color:#161616}
 .mask-compare-split:focus-within::after{background:#9fc6ff}
+
+.workbench-status .status-help{background:none;padding:0;width:18px;min-height:18px;color:#bbb;font-weight:600;flex:none}
+.workbench-status .status-help:is(:hover,[aria-expanded=true]){background:var(--chrome-hover,#454545);color:white}
+.shortcut-sheet{position:fixed;inset:auto auto 30px 6px;margin:0;padding:8px 12px 12px;width:min(304px,90vw);max-height:70vh;overflow:auto;background:#232323;color:#ddd;border:0;border-radius:6px;box-shadow:0 5px 24px #0009;font-size:var(--paint-font-ui,13px)}
+.shortcut-sheet strong{display:block;margin:12px 0 6px;color:#aaa}
+.shortcut-sheet strong:first-child{margin-top:2px;color:white}
+.shortcut-sheet>span{display:flex;align-items:center;gap:6px;min-height:25px}
+.shortcut-sheet kbd{font:inherit;color:#c4dafa;min-width:96px}
+.shortcut-sheet .status-mouse:first-child{margin-right:83px}

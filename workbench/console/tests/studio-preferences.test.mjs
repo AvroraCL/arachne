@@ -102,3 +102,14 @@ test('旧版 Camo 开关不阻止加载本机设置，保留其他字段并继�
   assert.throws(()=>parse('preferences',{studio:{camo:true}}));
   assert.throws(()=>parse('stored-preferences',{studio:{camo:false,extraFlag:1}}));
 });
+
+test('Rust reports all overlapping shortcuts with both ids and preserves independent scopes',async()=>{
+  const {keyConflicts}=await import('../public/studio-keymap.mjs');
+  assert.deepEqual(keyConflicts({}),[]);
+  assert.deepEqual(keyConflicts({},{brush:'Q'}),[]);
+  assert.deepEqual(keyConflicts({'global.settings':'G'}).map(x=>x.ids),
+    [['global.settings','modeling.translate'],['global.settings','animation.move']]);
+  assert.deepEqual(keyConflicts({'drawing.eraser':'B'})[0].ids,['drawing.brush','drawing.eraser']);
+  assert.equal(keyConflicts({'modeling.translate':'Ctrl+S'})[0].ids[0],'global.save');
+  assert.throws(()=>normalizePreferences({keymap:{'global.settings':'G'}}),/打开设置.*移动/);
+});

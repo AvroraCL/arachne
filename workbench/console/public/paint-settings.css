@@ -195,3 +195,8 @@
 #settings-form .storage-panel .studio-row{flex-wrap:wrap;gap:6px}
 #settings-form .storage-panel button{min-height:26px;padding:3px 9px}
 #settings-form .storage-panel [role=status]:empty{display:none}
+
+.key-conflicts:not(:empty){margin:6px 0;color:#ffbc85}
+.key-conflicts>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0}
+#settings-form .key-conflicts button,#settings-form .studio-binding button[aria-invalid=true]{background:#693f32;color:#ffdfc4}
+#settings-form .key-conflicts button:hover{background:#865039}

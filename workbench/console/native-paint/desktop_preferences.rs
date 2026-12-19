@@ -315,6 +315,7 @@ fn layout(raw: &Value) -> Result<Value> {
 pub(crate) fn normalize(operation: &str, value: &Value) -> Result<Value> {
     match operation {
         "studio-options" => Ok(studio_preferences::catalog().clone()),
+        "studio-key-conflicts" => studio_preferences::key_conflicts(value),
         "studio-keys" => Ok(studio_preferences::commands().clone()),
         "shortcut-groups" => serde_json::from_str(SHORTCUTS).map_err(|e| e.to_string()),
         "stored-preferences" | "stored-settings" => {

@@ -334,7 +334,7 @@ export function setupPaintAreas(hooks){
     if(event.kind==='selection'||event.kind==='resource')preferredViewport?.clearSurfacePick(event.force);
   });
   registerAreaEditors(registry,bridge);
-  const activateStatus=setupWorkbenchStatus(workspace,project);
+  const activateStatus=setupWorkbenchStatus(workspace,project,hooks.preferences);
   const areas=createAreaWorkspace({host:workspace,registry,project,initial:hooks.initial,restoreActive:hooks.restoreActive!==false,desktopWorkspace:hooks.desktopWorkspace,
     onSaveState:hooks.saveStateChanged,
     canChange:()=>!hooks.busy()&&!materialStrokes.size&&!document.querySelector('dialog[open]')&&!hooks.imageEditing(),

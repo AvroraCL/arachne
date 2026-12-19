@@ -95,8 +95,25 @@ pub(super) fn validate(p: &mut Value) -> Result<(), String> {
         return Err("未知偏好设置".into());
     }
     p["studio"] = Value::Object(values);
+    let conflicts = key_conflicts(p)?;
+    if let Some(first) = conflicts.as_array().and_then(|list| list.first()) {
+        return Err(format!(
+            "快捷键重复 {}（{}、{}）",
+            first["key"].as_str().unwrap(),
+            first["labels"][0],
+            first["labels"][1]
+        ));
+    }
+    Ok(())
+}
+
+// Use exactly the same rules when editing, importing or saving a profile.
+// Commands from disjoint workspaces may share a chord.
+pub(super) fn key_conflicts(p: &Value) -> Result<Value, String> {
+    let mut conflicts = Vec::new();
     let overrides = p["keymap"].as_object().ok_or("快捷键配置无效")?;
-    let mut seen = HashSet::new();
+    let mut seen: std::collections::HashMap<String, Vec<(&str, String, &Value)>> =
+        Default::default();
     let mut known = HashSet::new();
     for entry in commands().as_array().unwrap() {
         let scope = entry[0].as_str().unwrap();
@@ -111,20 +128,29 @@ pub(super) fn validate(p: &mut Value) -> Result<(), String> {
             return Err(format!("快捷键无效 {key}"));
         }
         let normalized = key.replace("Ctrl+", "Mod+");
-        if seen.contains(&("global", normalized.clone())) || !seen.insert((scope, normalized)) {
-            // Legacy drawing tools had precedence over Q in earlier profiles.
-            if !(name == "brush" || name == "hand" || name == "eraser")
-                || key != "Q"
-                || overrides.contains_key(&id)
-                || overrides.contains_key("global.favorites")
-            {
-                return Err(format!("快捷键重复 {key} ({})", entry[2]));
+        let prior = seen.entry(normalized).or_default();
+        for (other_scope, other_id, label) in prior.iter() {
+            if *other_scope != scope && *other_scope != "global" && scope != "global" {
+                continue;
             }
+            // Preserve the legacy Q binding only against the default favorites action.
+            if other_id == "global.favorites"
+                && matches!(name, "brush" | "hand" | "eraser")
+                && key == "Q"
+                && !overrides.contains_key(&id)
+                && !overrides.contains_key(other_id)
+            {
+                continue;
+            }
+            conflicts.push(serde_json::json!({
+                "key":key, "ids":[other_id,id], "labels":[label,entry[2]]
+            }));
         }
+        prior.push((scope, id.clone(), &entry[2]));
         known.insert(id);
     }
     if overrides.keys().any(|id| !known.contains(id)) {
         return Err("未知快捷键命令".into());
     }
-    Ok(())
+    Ok(Value::Array(conflicts))
 }

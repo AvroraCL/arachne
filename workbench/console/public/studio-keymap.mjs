@@ -1,3 +1,4 @@
+import {normalizeDesktopPreferences} from './uv-selection-geometry.mjs';
 import {keyCommands} from './studio-runtime.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 
@@ -46,6 +47,7 @@ export function installKeymap(read,area){
   }
   for(const type of ['keydown','keyup'])window.addEventListener(type,handle,true);
 }
+export const keyConflicts=(keymap,bindings={})=>normalizeDesktopPreferences('studio-key-conflicts',{keymap,bindings});
 const presets={
   Blender:{'drawing.brush':'D','drawing.defaults':'Shift+D','drawing.eraser':'E','drawing.hand':'H','drawing.eyedropper':'S'},
   Photoshop:{'drawing.brush':'B','drawing.eraser':'E','drawing.hand':'H','drawing.eyedropper':'I','drawing.zoom':'Z','drawing.transform':'Mod+T','drawing.marquee':'M','drawing.lasso':'L'},
@@ -59,12 +61,29 @@ export function keymapEditor(panel,onChange){
   bar.innerHTML='<select aria-label="键位预设"><option value="">应用常用键位预设…</option><option>Arachne</option><option>Blender</option><option value="Painter">Substance 3D Painter</option><option>Photoshop</option></select><select aria-label="快捷键工作区"><option value="">全部工作区</option></select>';
   panel.insertBefore(bar,ref);
   const [preset,scope]=bar.children,rows=[],sections=new Map();
+  const conflicts=document.createElement('div');
+  conflicts.className='key-conflicts';conflicts.setAttribute('aria-live','polite');bar.after(conflicts);
   let map={},bindings={},capture;
   function filter(){for(const [key,group] of sections)group.hidden=!!scope.value&&scope.value!==key;}
   scope.onchange=filter;
   function refresh(){
     capture=null;
+    const issues=keyConflicts(map,bindings),taken=new Set();
+    conflicts.replaceChildren();
+    for(const issue of issues){
+      const pair=issue.ids.map(id=>rows.find(row=>row.id===id));
+      const item=document.createElement('div');item.append(menuShortcut(issue.key)+' 重复');
+      for(const row of pair){
+        taken.add(row);
+        const link=document.createElement('button');link.type='button';
+        link.textContent=sections.get(row.entry[0]).querySelector('h3').textContent+' / '+row.title;
+        link.onclick=()=>{row.show();row.el.focus();row.el.scrollIntoView({block:'center'});};
+        item.append(link);
+      }
+      conflicts.append(item);
+    }
     for(const row of rows){
+      row.el.setAttribute('aria-invalid',String(taken.has(row)));
       const key=map[row.id]??bindings[row.entry[1]]??row.entry[4];
       row.el.textContent=menuShortcut(key);row.el.dataset.key=key;
       row.reset.disabled=!map[row.id];row.el.classList.toggle('custom',!!map[row.id]);

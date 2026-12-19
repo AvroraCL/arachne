@@ -1,5 +1,8 @@
 import {actionHints} from './action-hints.mjs';
 import {monitorTextures} from './texture-resources.mjs';
+import {keyCommands} from './studio-runtime.mjs';
+import {menuShortcut} from './menu-shortcut.mjs';
+import {editorNames} from './workspace-state.mjs';
 import {APP_VERSION} from './app-version.mjs';
 import {createContextActions,panelSummary} from './area-chrome.mjs';
 import {sameDeliveryCamera} from './paint-delivery-options.mjs';
@@ -74,7 +77,7 @@ export function selectionText(scene,extraCount,extra){
   return '物体 '+selected+' / '+count;
 }
 
-export function setupWorkbenchStatus(workspace,project){
+export function setupWorkbenchStatus(workspace,project,preferences){
   const bar=document.querySelector('.workbench-status');
   const nodes=Object.fromEntries(Object.keys(fields).map(key=>[key,bar.querySelector('[data-stat="'+key+'"]')]));
   const menu=createContextActions('状态栏',error=>bar.querySelector('#status').textContent=error.message);
@@ -120,6 +123,51 @@ export function setupWorkbenchStatus(workspace,project){
   stats({kind:'project'});
 
   let current,last,onPanel=false,onNumber=false;
+  const help=document.createElement('button'),sheet=document.createElement('div');
+  help.type='button';help.className='status-help';help.textContent='?';help.title='当前操作帮助 (F1)';
+  help.setAttribute('aria-label','当前操作帮助');help.setAttribute('aria-expanded','false');
+  sheet.className='shortcut-sheet';sheet.popover='auto';sheet.setAttribute('role','region');
+  sheet.setAttribute('aria-label','当前操作帮助');
+  bar.prepend(help);document.body.append(sheet);
+  sheet.ontoggle=()=>help.setAttribute('aria-expanded',String(sheet.matches(':popover-open')));
+  function toggleHelp(){
+    if(sheet.matches(':popover-open')){sheet.hidePopover();return;}
+    const area=document.querySelector('[data-area-mode][aria-pressed=true]'),p=preferences();
+    const editor=current?.dataset.editor,tool=current?.dataset.statusTool;
+    const title=document.createElement('strong');
+    title.textContent=[editorNames[editor]||area?.textContent,tool==='mask'?'蒙版':tool==='paint'?'画笔':''].filter(Boolean).join(' / ');
+    sheet.replaceChildren(title);
+    const add=(key,label)=>sheet.append(hint(key,label));
+    const keys=keyCommands.filter(([group])=>group===area?.dataset.areaMode||group==='global');
+    const binding=([group,id,,,key])=>menuShortcut(p.keymap?.[group+'.'+id]??p.bindings[id]??key);
+    const remap=key=>key.split('/').map(part=>{
+      const action=keys.find(entry=>entry[4]===part.trim());
+      return action?binding(action):part;
+    }).join(' / ');
+    const shown=new Set();
+    for(const [key,label] of activeHints()){
+      add(remap(key),label);shown.add(key);
+    }
+    for(const group of [area?.dataset.areaMode,'global']){
+      const section=document.createElement('strong');
+      section.textContent=group==='global'?'全局快捷键':area.textContent+'快捷键';sheet.append(section);
+      for(const entry of keys)if(entry[0]===group&&!shown.has(entry[4]))add(binding(entry),entry[2]);
+    }
+    sheet.showPopover();sheet.scrollTop=0;
+  }
+  help.popoverTargetElement=sheet;
+  help.onclick=e=>{e.preventDefault();toggleHelp();};
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='F1'||event.defaultPrevented||event.isComposing||event.repeat||event.altKey||event.ctrlKey||event.shiftKey||event.metaKey||
+      event.target.closest?.('input,textarea,select,[contenteditable=true],[role=textbox]')||document.querySelector('dialog[open],:popover-open:not(.shortcut-sheet,.paint-tooltip)'))return;
+    event.preventDefault();toggleHelp();
+  });
+  const panelHints=()=>[['左键','展开 / 折叠'],['拖动','连续开合'],[/Mac/.test(navigator.platform)?'⌘+左键':'Ctrl+左键','单独展开'],['Shift+左键','同组展开 / 折叠']];
+  function activeHints(){
+    const editor=current?.dataset.editor,tool=current?.dataset.statusTool;
+    const action=onNumber?'numeric':current?.dataset.statusAction;
+    return onPanel?panelHints():editor?contextHints(editor,tool,action):[];
+  }
   function refresh(){
     const editor=current?.dataset.editor,tool=current?.dataset.statusTool;
     const large=!!current?.closest('[data-maximized]');
@@ -127,7 +175,7 @@ export function setupWorkbenchStatus(workspace,project){
     const key=[editor,tool,action,large,onPanel].join('/');
     if(key===last)return;
     last=key;
-    const items=onPanel?[['左键','展开 / 折叠'],['拖动','连续开合'],[/Mac/.test(navigator.platform)?'⌘+左键':'Ctrl+左键','单独展开'],['Shift+左键','同组展开 / 折叠']]:editor?contextHints(editor,tool,action):[];
+    const items=activeHints();
     nodes.hints.replaceChildren(...items.map(([k,v])=>hint(k,v)),hint('Ctrl+空格',large?'还原区域':'最大化区域'));
   }
   const observer=new MutationObserver(refresh);
