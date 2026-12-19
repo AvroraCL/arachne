@@ -1,6 +1,6 @@
 import {textureInk,textureLabel} from './paint-channels.mjs';
 import {tilePng} from './texture-output.mjs';
-import {textureLayout} from './texture-layout.mjs';
+import {textureLayout,tileSize} from './texture-layout.mjs';
 
 function trace(ctx,stroke){
   const {points,ink,width}=stroke;
@@ -18,7 +18,7 @@ function trace(ctx,stroke){
 
 // Edit a small proof. Only replay the vector strokes at output size on Apply.
 export async function paintTile(doc,name,number,channel,initial,signal){
-  const size=textureLayout(doc,name).size,edge=Math.min(1024,size);
+  const size=tileSize(textureLayout(doc,name),number),edge=Math.min(1024,size);
   const blob=await tilePng(doc,name,number,channel,signal);
   signal.throwIfAborted();
   const proof=await createImageBitmap(blob,{resizeWidth:edge,resizeHeight:edge,resizeQuality:'high'});
@@ -75,15 +75,12 @@ export async function paintTile(doc,name,number,channel,initial,signal){
     signal.addEventListener('abort',cancel,{once:true});dialog.showModal();
     await closed;signal.throwIfAborted();
     if(dialog.returnValue!=='apply')return null;
-    const original=await createImageBitmap(blob);
-    try{
-      canvas.width=canvas.height=size;
-      ctx.drawImage(original,0,0);
-    }finally{original.close();}
-    for(const stroke of past)trace(ctx,stroke);
-    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-    if(!png)throw Error('无法生成瓦片');
-    return new File([png],channel+'.'+number+'.png',{type:'image/png'});
+    if(!past.length)return null;
+    const overlay=document.createElement('canvas');
+    overlay.width=overlay.height=size;
+    const target=overlay.getContext('2d');
+    for(const stroke of past)trace(target,stroke);
+    return overlay;
   }finally{
     signal.removeEventListener('abort',cancel);proof.close();canvas.width=canvas.height=1;dialog.remove();
   }

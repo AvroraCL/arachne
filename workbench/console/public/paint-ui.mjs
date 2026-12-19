@@ -1450,7 +1450,8 @@ async function importProjectMaps(files,origin,stroke=null){
         params.set('udimSlot',stroke.slot);
         params.set('udimChannel',stroke.channel);
       }
-      const response=await fetch('/api/projects/'+origin.id+'/paint/material-maps?'+params,{method:'POST',body});
+      const response=await fetch('/api/projects/'+origin.id+'/paint/material-maps?'+params,{method:'POST',body,
+        headers:stroke?.edits?{'X-UDIM-Edits':JSON.stringify(stroke.edits)}:{}});
       result=await responseJson(response);
       if(stroke)return result.document;
     }catch(error){failure=error;throw error;}

@@ -2,8 +2,8 @@ import {textureInk,textureLabel} from './paint-channels.mjs';
 import {bindGesture,recordedGesture,playingGestures} from './ui-gesture.mjs';
 import {Matrix4,Vector3,Vector4,DoubleSide,BackSide} from 'three';
 import {projectUdimStroke} from './uv-selection-geometry.mjs';
-import {tileMap,textureLayout} from './texture-layout.mjs';
-import {tilePng} from './texture-output.mjs';
+import {tileSize,textureLayout} from './texture-layout.mjs';
+import {appendStroke,pageCanvas} from './texture-layers.mjs';
 
 // Pack only faces overlapping the stroke rectangle. Keep non-target geometry
 // for occlusion and keep clip w for perspective-correct interpolation in Rust.
@@ -59,23 +59,15 @@ function projectedFaces({root,camera,visible},slot,canvas,box){
   return buffer.subarray(0,end);
 }
 
-async function renderTile(blob,size,ink,channel,{number,runs}){
-  const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=size;
-  try{
-    const ctx=canvas.getContext('2d');
-    const bitmap=await createImageBitmap(blob);
-    try{ctx.drawImage(bitmap,0,0,size,size);}finally{bitmap.close();}
+function paintOverlay(size,ink,{runs}){
+    const canvas=pageCanvas(size),ctx=canvas.getContext('2d');
     ctx.fillStyle=ink;
     for(let i=0;i<runs.byteLength;i+=7){
       const y=runs.getUint16(i,true),x=runs.getUint16(i+2,true),end=runs.getUint16(i+4,true);
       ctx.globalAlpha=runs.getUint8(i+6)/255;
       ctx.fillRect(x,y,end-x,1);
     }
-    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-    if(!png)throw Error('无法生成瓦片 '+number);
-    return new File([png],channel+'.'+number+'.png',{type:'image/png'});
-  }finally{canvas.width=canvas.height=1;}
+    return canvas;
 }
 
 export function viewportBrush({bridge,button,diameter,status,read,run}){
@@ -195,7 +187,10 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       surface.camera.projectionMatrix.elements[0]=s.scale;
     }
     const triangles=projectedFaces(surface,slot,canvas,{x,y,width,height});
-    return projectUdimStroke(layout.size,triangles,s.ctx.getImageData(x,y,width,height));
+    const mask=s.ctx.getImageData(x,y,width,height);
+    const sizes=new Set([layout.size,...layout.tiles.map(t=>t.size).filter(Boolean)]);
+    return [...sizes].flatMap(size=>projectUdimStroke(size,triangles,mask)
+      .filter(t=>tileSize(layout,t.number)===size));
   }
   async function drain(first,signal){
     let revision=first.revision;
@@ -212,19 +207,16 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
   async function finish(doc,{slot,channel,tiles,ink},signal){
     const layout=textureLayout(doc,slot);
     if(new Set([...layout.tiles,...tiles].map(t=>t.number)).size>100)throw Error('最多 100 个瓦片');
-    const files=[];
-    let shared;
+    const files=[],edits=[];
     for(const tile of tiles){
       signal.throwIfAborted();
       status.textContent='正在绘制 '+tile.number+' · '+textureLabel(channel);
-      const get=()=>tilePng(doc,slot,tile.number,channel,signal);
-      const own=tileMap(layout.tiles.find(t=>t.number===tile.number),channel);
-      const base=await (own?get():(shared??=get()));
-      files.push(await renderTile(base,layout.size,ink,channel,tile));
+      const overlay=paintOverlay(tileSize(layout,tile.number),ink,tile);
+      edits.push(await appendStroke(doc,slot,channel,tile.number,overlay,'paint',files,signal));
     }
     signal.throwIfAborted();
     if(read().slot!==slot||read().doc?.id!==doc.id)throw Error('绘制目标已切换');
-    await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel});
+    await bridge.importProjectMaps(files,{id:doc.id,revision:doc.revision},{slot,channel,edits});
     if(!signal.aborted)status.textContent='已绘制 '+textureLabel(channel)+' · '+tiles.map(t=>t.number).join('、');
   }
   bindGesture(button,'texture.brush',async(value,play,signal,issue,editor)=>{

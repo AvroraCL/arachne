@@ -42,7 +42,8 @@ import {renderPathTrace} from './path-trace-render.mjs';
 import {projectTemplates} from './public/project-templates.mjs';
 import {renderLightingDefaults,presetRenderLights,studioGroundDefaults} from './public/render-lighting.mjs';
 import {captureRenderPreset,applyCheckedTrackPatch,applyProjectRender,isProjectRenderCommand,validateProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
-import {patchTiles,textureLayout,tileFiles} from './public/texture-layout.mjs';
+import {commitTileEdits} from './tile-edits.mjs';
+import {patchTiles,textureLayout,tileFiles,tileSize} from './public/texture-layout.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
@@ -492,7 +493,7 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
     if(isProjectRenderCommand(op)){
       applyProjectRender(p,o,registered?.visibility);
       if(op==='textureLayout')for(const layout of Object.values(p.textureLayout||{})){
-        for(const t of layout.tiles)for(const map of [t,...Object.values(t.maps??{})]){
+        for(const t of layout.tiles)for(const map of [t,...Object.values(t.maps??{}),...(t.layers??[]).flatMap(l=>[l,{asset:l.source},{asset:l.mask}])]){
           if(map.asset&&!asset(next,map.asset))throw Error('UDIM 贴图不存在 · '+t.number);
         }
       }
@@ -1415,15 +1416,22 @@ export async function importPaintMaps(id,revision,files,scratch,stroke=null){
       const {slot,channel}=stroke;
       if(!slot||!paintChannels.includes(channel))
         throw Error('无效的 UDIM 绘制目标');
-      const layout=textureLayout(next,slot),numbers=tileFiles(uploaded);
+      const layout=textureLayout(next,slot);
+      if(stroke.edits){
+        const updated=commitTileEdits(layout,stroke.edits,uploaded,id=>asset(next,id));
+        applyProjectRender(next.paint,{op:'textureLayout',layout:{...next.paint.textureLayout,[slot]:updated}});
+      }else{
+      const numbers=tileFiles(uploaded);
       const patches=uploaded.map(({id},i)=>{
         const map=asset(next,id);
-        if(map?.width!==layout.size||map.height!==layout.size)throw Error('瓦片与纹理集尺寸不符');
+        const size=tileSize(layout,numbers[i]);
+        if(map?.width!==size||map.height!==size)throw Error('瓦片与纹理集尺寸不符');
         return {number:numbers[i],asset:id};
       });
       applyProjectRender(next.paint,{op:'textureLayout',layout:{
         ...next.paint.textureLayout,[slot]:patchTiles(layout,channel,patches)
       }});
+      }
     }
     publish();
     return next;

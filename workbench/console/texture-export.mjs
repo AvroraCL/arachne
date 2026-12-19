@@ -20,7 +20,10 @@ export async function exportChannel(doc,body,res,current){
   if(samples!==undefined){
     if(body.channel!=='color'||!Array.isArray(samples)||!samples.length||samples.length>16384||
       samples.some(n=>!Number.isSafeInteger(n)||n<0||n>=8192**2))throw Error('8K 采样位置无效');
-  }else if(doc.paint.textureLayout?.[body.textureSet??doc.source.material]?.size!==8192)throw Error('请先选择 8K 纹理集');
+  }else{
+    const layout=doc.paint.textureLayout?.[body.textureSet??doc.source.material];
+    if(layout?.size!==8192&&!layout?.tiles.some(t=>t.size===8192))throw Error('请先选择 8K 纹理集');
+  }
   if(doc.source.format!=='glb'||doc.source.preservedSurface)throw Error('8K 烘焙需要已登记的 GLB 模型');
   const controller=new AbortController(),{signal}=controller;
   const cancel=()=>{if(!res.writableEnded)controller.abort();};

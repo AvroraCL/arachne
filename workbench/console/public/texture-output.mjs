@@ -1,6 +1,6 @@
 import {bandRows,pbrStride,readMaterialBands} from './material-frame.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
-import {textureLayout,readTile,tileMap} from './texture-layout.mjs';
+import {textureLayout,readTile,tileMap,tileSize} from './texture-layout.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 
 function toPng(canvas){
@@ -38,7 +38,7 @@ export function downloadTexture(blob,file){
 }
 
 export async function tilePng(doc,name,number,channel,signal){
-  const {size,tiles}=textureLayout(doc,name);
+  const layout=textureLayout(doc,name),{tiles}=layout,size=tileSize(layout,number);
   const map=tileMap(tiles.find(t=>t.number===number),channel);
   if(!map&&size===8192){
     const r=await fetch('/api/projects/'+doc.id+'/paint/texture-export',{method:'POST',signal,
@@ -76,9 +76,9 @@ export async function exportTiles(doc,name,channel,signal,progress){
   }
   for(const tile of list){
     signal.throwIfAborted();
-    progress('正在导出 '+tile.number+' · '+size+' px');
+    progress('正在导出 '+tile.number+' · '+(tile.size??size)+' px');
     const get=()=>tilePng(doc,name,tile.number,channel,signal);
-    const png=await (tileMap(tile,channel)?get():(shared??=get()));
+    const png=await (tileMap(tile,channel)||tile.size?get():(shared??=get()));
     const file=base+'.'+tile.number+'.png';
     signal.throwIfAborted();
     if(!archive){downloadTexture(png,file);return;}

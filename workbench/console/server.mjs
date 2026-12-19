@@ -262,8 +262,8 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
     if(doc.revision!==revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
     const {image:images}=await stageMultipartUpload(parts,scratch,
-      req.headers['content-type'],'material',fileLimit,formatError,maxBytes,sizeError);
-    const files=planFileUpload({operation:'materialFiles',images});
+      req.headers['content-type'],'material',stroke?.edits?384:fileLimit,formatError,maxBytes,sizeError);
+    const files=planFileUpload({operation:'materialFiles',images,layered:!!stroke?.edits});
     return importPaintMaps(id,revision,files,scratch,stroke);
   },projectDir(id));
 }
@@ -455,7 +455,7 @@ const server=http.createServer(async(req,res)=>{
       flushProject(materialUpload[1]);
       const params=url.searchParams;
       const stroke=params.has('udimSlot')||params.has('udimChannel')?
-        {slot:params.get('udimSlot'),channel:params.get('udimChannel')}:null;
+        {slot:params.get('udimSlot'),channel:params.get('udimChannel'),edits:JSON.parse(req.headers['x-udim-edits']||'null')}:null;
       send(res,201,await receiveMaterialFiles(req,materialUpload[1],options,stroke));return;
     }
     const ddsUpload=req.method==='POST'&&req.headers['content-type']==='application/octet-stream'&&

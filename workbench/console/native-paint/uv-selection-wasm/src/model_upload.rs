@@ -74,6 +74,8 @@ enum Request {
         revision: Option<String>,
     },
     MaterialFiles {
+        #[serde(default)]
+        layered: bool,
         images: Vec<Option<Upload>>,
     },
     PhotoOptions {
@@ -252,9 +254,9 @@ fn material_options(content_type: Option<&str>, revision: Option<&str>) -> Value
     })
 }
 
-fn material_files(images: &[Option<Upload>]) -> Value {
+fn material_files(images: &[Option<Upload>], layered: bool) -> Value {
     if images.is_empty()
-        || images.len() > MAX_MATERIAL_IMAGES
+        || images.len() > if layered { 3 * 16 * 8 } else { MAX_MATERIAL_IMAGES }
         || images.iter().any(|image| {
             image.as_ref().is_none_or(|image| {
                 image.bytes == 0
@@ -359,7 +361,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
             content_type,
             revision,
         }) => material_options(content_type.as_deref(), revision.as_deref()),
-        Ok(Request::MaterialFiles { images }) => material_files(&images),
+        Ok(Request::MaterialFiles { images, layered }) => material_files(&images, layered),
         Ok(Request::PhotoOptions {
             open,
             input_format,

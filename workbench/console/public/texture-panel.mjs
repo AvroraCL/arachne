@@ -1,6 +1,7 @@
 import {textureInk,textureLabel,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
-import {sizeLabel,sizes,tileMap,patchTiles,textureLayout,tileFiles,assetPath} from './texture-layout.mjs';
+import {appendStroke,updateStroke} from './texture-layers.mjs';
+import {sizeLabel,sizes,resizeTile,tileMap,patchTiles,textureLayout,tileFiles,assetPath} from './texture-layout.mjs';
 import {paintTile} from './texture-paint.mjs';
 import {viewportBrush} from './texture-viewport-brush.mjs';
 import {exportTiles} from './texture-output.mjs';
@@ -23,6 +24,8 @@ export function texturePanel(root,project,bridge){
         <button type="button" data-paint>绘制瓦片</button><button type="button" data-clear>清理缓存</button></div>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
         <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径"><span>px</span></div>
+      <div class="texture-line"><label>当前瓦片</label><select aria-label="当前瓦片分辨率"><option value="">跟随纹理集</option></select></div>
+      <div data-strokes></div>
       <small>文件名示例　Shell.1001.png<br>未单独设置的通道沿用材质图层。</small>
     </div>
     <output role="status"></output>`;
@@ -32,7 +35,9 @@ export function texturePanel(root,project,bridge){
   const channel=find('[aria-label="贴图导出通道"]'),status=find('output'),output=find('[data-export]');
   for(const n of sizes)size.add(new Option(n===512?'512 px':sizeLabel(n)+' ('+n+')',n));
   for(const id of paintChannels)channel.add(new Option(textureLabel(id),id));
-  [size,channel].forEach(n=>enhanceSelectMenu(n));
+  const resolution=find('[aria-label="当前瓦片分辨率"]');
+  for(const n of sizes)resolution.add(new Option(sizeLabel(n)+' px',n));
+  [size,channel,resolution].forEach(n=>enhanceSelectMenu(n));
   for(const [key,control] of Object.entries({size,channel,expand,number,color,
       apply:find('[data-add]'),remove:find('[data-remove]'),diameter:find('[aria-label="视口画笔直径"]')}))
     control.dataset.flow='texture.'+key;
@@ -43,7 +48,36 @@ export function texturePanel(root,project,bridge){
     read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked})});
   function select(value,loadColor=true){
     number.value=value;
-    const tile=tileMap(layout().tiles.find(t=>t.number===value),channel.value);
+    const current=layout().tiles.find(t=>t.number===value);
+    resolution.value=current?.size??'';
+    resolution.querySelector('[value="8192"]').disabled=size.querySelector('[value="8192"]').disabled;
+    syncSelectMenu(resolution);
+    const rows=find('[data-strokes]');
+    rows.replaceChildren();
+    const layers=current?.layers?.filter(l=>l.channel===channel.value)??[];
+    layers.forEach((layer,index)=>{
+      const row=document.createElement('div');
+      row.className='texture-line';
+      row.innerHTML=`<label><input type="checkbox" aria-label="显示笔触"><span></span></label>
+        <input type="number" min="0" max="100" required aria-label="笔触不透明度">
+        <button type="button" data-mask></button><input type="file" hidden accept="image/png,image/jpeg,image/webp">
+        <button type="button" data-delete aria-label="删除笔触">×</button>`;
+      const [toggle,opacity,pick]=row.querySelectorAll('input'),mask=row.querySelector('[data-mask]');
+      const change=patch=>run(async()=>{
+        abort=new AbortController();
+        await updateStroke(read(),slot,channel.value,value,index,patch,bridge,abort.signal);
+      });
+      row.querySelector('span').textContent=({clone:'仿制',smear:'涂抹',paint:'笔触'})[layer.mode]+' '+(index+1);
+      for(const control of row.querySelectorAll('button,input'))control.disabled=locked;
+      toggle.checked=layer.visible;toggle.onchange=()=>change({visible:toggle.checked});
+      opacity.value=layer.opacity;opacity.onchange=()=>opacity.reportValidity()&&change({opacity:+opacity.value});
+      mask.textContent=layer.mask?'移除蒙版':'加蒙版';
+      mask.onclick=()=>layer.mask?change({mask:null}):pick.click();
+      pick.onchange=()=>pick.files[0]&&change({mask:pick.files[0]});
+      row.querySelector('[data-delete]').onclick=()=>change({remove:true});
+      rows.prepend(row);
+    });
+    const tile=tileMap(current,channel.value);
     if(loadColor&&tile?.color)color.value=tile.color;
     color.title=channelSpecs[channel.value].type==='scalar'?'灰度值 · 读取红色分量':'当前通道颜色';
     for(const btn of grid.children)btn.setAttribute('aria-pressed',+btn.dataset.number===value);
@@ -103,11 +137,17 @@ export function texturePanel(root,project,bridge){
     await project.commands([{op:'textureLayout',layout:Object.keys(layout).length?layout:null}],project.origin());
   }
   function replace(patches){
+    if(patches.some(p=>layout().tiles.find(t=>t.number===p.number)?.layers?.some(l=>l.channel===channel.value))
+      &&!confirm('替换此通道将移除对应瓦片的独立笔触，可撤销。继续吗？'))return;
     return save(patchTiles(layout(),channel.value,patches));
   }
   channel.onchange=()=>{
     color.value=({normal:'#8080ff',metallic:'#000000',alpha:'#ffffff',ao:'#ffffff',emission:'#000000'})[channel.value]||'#808080';
     status.textContent='';sync(slot);
+  };
+  resolution.onchange=()=>{
+    const n=+number.value,side=+resolution.value;
+    run(()=>save(resizeTile(layout(),n,side)));
   };
   size.onchange=()=>{const n=+size.value;run(()=>save({...layout(),size:n}));};
   expand.onclick=()=>{body.hidden=!body.hidden;if(body.hidden)brush.disarm();expand.setAttribute('aria-expanded',String(!body.hidden));sync(slot);};
@@ -132,9 +172,10 @@ export function texturePanel(root,project,bridge){
     status.textContent='';
     if(!file)return;
     abort.signal.throwIfAborted();output.disabled=true;
-    const [uploaded]=await bridge.importProjectMaps([file],origin);
+    const batch=[],key=channel.value;
+    const edit=await appendStroke(doc,target,key,n,file,'paint',batch,abort.signal);
     if(dead||target!==slot||read()?.id!==doc.id)throw Error('已切换纹理集，未绑定贴图');
-    await replace([{number:n,asset:uploaded.id}]);
+    await bridge.importProjectMaps(batch,origin,{slot:target,channel:key,edits:[edit]});
   });
   find('[data-import]').onclick=()=>files.click();
   files.onchange=()=>{

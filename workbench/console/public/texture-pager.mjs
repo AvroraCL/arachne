@@ -217,7 +217,7 @@ export function materialPager(host,request,hitAt){
     const item=tile&&tileMap(owner?.tiles.find(t=>t.number===tile.number),'color');
     const raw=!item&&tile?.number===1001?owner?.raw:null;
     if(!owner?.region||!tile||(!item?.asset&&!raw)){if(focus)reset();return;}
-    const side=raw?.side||owner.size;
+    const side=raw?.side||owner.tiles.find(t=>t.number===tile.number)?.size||owner.size;
     const edge=Math.min(side,pageSide),step=edge/2;
     const offset=v=>Math.max(0,Math.min(side-edge,Math.round((v*side-step)/step)*step));
     const x=offset(tile.u),y=offset(tile.v),key=[tile.number,x,y].join('/');

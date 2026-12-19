@@ -15,11 +15,27 @@ struct Layout {
 struct Tile {
     number: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    layers: Vec<StrokeLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     maps: BTreeMap<String, Binding>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StrokeLayer {
+    channel: String,
+    source: String,
+    asset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<String>,
+    visible: bool,
+    opacity: u8,
+    mode: String,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -65,7 +81,21 @@ pub(super) fn normalize(value: Value) -> Result<Value, String> {
             if !(1001..=1999).contains(&tile.number) || !seen.insert(tile.number) {
                 return Err("UDIM 编号须在 1001–1999 之间且不能重复".into());
             }
-            if (tile.asset.is_some() || tile.color.is_some() || tile.maps.is_empty())
+            if tile.size.is_some_and(|v| !matches!(v, 512 | 1024 | 2048 | 4096 | 8192)) {
+                return Err("无效的瓦片分辨率".into());
+            }
+            let mut bases = BTreeMap::new();
+            for layer in &tile.layers {
+                let bound = if layer.channel == "color" { tile.asset.is_some() }
+                    else { tile.maps.get(&layer.channel).is_some_and(|m|m.asset.is_some()) };
+                if !bound || layer.opacity > 100 || !matches!(layer.mode.as_str(), "paint" | "clone" | "smear")
+                    || bases.insert(&layer.channel,&layer.source).is_some_and(|old|old != &layer.source)
+                    || [&layer.source,&layer.asset].into_iter().chain(layer.mask.iter())
+                        .any(|s| !valid_map(&Some(s.clone()), &None)) {
+                    return Err("无效的瓦片笔触、底图或蒙版".into());
+                }
+            }
+            if (tile.asset.is_some() || tile.color.is_some() || (tile.maps.is_empty() && tile.size.is_none()))
                 && !valid_map(&tile.asset, &tile.color)
             {
                 return Err("UDIM 瓦片需要有效的颜色或贴图".into());

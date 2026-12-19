@@ -9,6 +9,16 @@ export function tileMap(tile,channel){
   if(channel!=='color')return tile?.maps?.[channel];
   return tile?.asset?{asset:tile.asset}:tile?.color?{color:tile.color}:undefined;
 }
+export function tileSize(layout,number){
+  return layout.tiles.find(t=>t.number===number)?.size??layout.size;
+}
+export function resizeTile(layout,number,size){
+  const rows=layout.tiles.filter(t=>t.number!==number);
+  const tile={...layout.tiles.find(t=>t.number===number),number};
+  if(size)tile.size=size;else delete tile.size;
+  if(tile.size||tile.asset||tile.color||tile.maps)rows.push(tile);
+  return {...layout,tiles:rows.sort((a,b)=>a.number-b.number)};
+}
 export function patchTiles(layout,channel,patches){
   const rows=new Map(layout.tiles.map(t=>[t.number,t]));
   for(const {number,...binding} of patches){
@@ -20,8 +30,10 @@ export function patchTiles(layout,channel,patches){
     else if(next)maps[channel]=next;
     else delete maps[channel];
     const hasMaps=Object.keys(maps).length>0;
-    if(!base&&!hasMaps)rows.delete(number);
-    else rows.set(number,{number,...base,...(hasMaps?{maps}:{})});
+    const layers=old?.layers?.filter(l=>l.channel!==channel);
+    if(!base&&!hasMaps&&!old?.size)rows.delete(number);
+    else rows.set(number,{number,...base,...(old?.size?{size:old.size}:{}),
+      ...(layers?.length?{layers}:{}),...(hasMaps?{maps}:{})});
   }
   return {...layout,tiles:[...rows.values()].sort((a,b)=>a.number-b.number)};
 }
