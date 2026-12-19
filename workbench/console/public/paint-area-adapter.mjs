@@ -451,7 +451,28 @@ export function setupPaintAreas(hooks){
     const editors=areas.editors();
     return editors.includes(preferredCanvas)&&preferredCanvas.getBrushSettings?preferredCanvas:editors.find(editor=>editor.getBrushSettings);
   }
-  return {project,areas,previewPending:()=>activePreview().pendingFrame(),
+  // Search can navigate to a tool, but must not perform an edit on a guessed selection.
+  function guideCommands(){
+    if(!project.document||hooks.busy())return [];
+    const guides=[];
+    function guide(name,keys,reason,invoke){
+      guides.push({id:'guide/'+name,name,reason,search:name+' '+keys,invoke});
+    }
+    for(const name of ['自动展开','自动打包']){
+      guide(name,name==='自动展开'?'UV unwrap':'UV pack islands','打开 UV 编辑器，再按 '+(name==='自动展开'?'U':'Ctrl P'),()=>areas.openEditor('uv'));
+    }
+    for(const [name,keys] of [['新建图像','new image'],['画笔','笔刷 brush']]){
+      guide(name,keys,'切换至绘制工作区',()=>{switchWorkspace('drawing');if(areas.name==='drawing')areas.openEditor('image');});
+    }
+    if(areas.name!=='material')guide('添加黑色蒙版','black mask','切换至材质，选择目标图层',()=>switchWorkspace('material'));
+    if(areas.name!=='modeling'){
+      for(const [name,keys] of [['挤出面区域','extrude'],['边倒角','bevel'],['环切并滑移','loop cut']]){
+        guide(name,keys,'切换至建模，选中物体后按 Tab',()=>switchWorkspace('modeling'));
+      }
+    }
+    return guides;
+  }
+  return {project,areas,guideCommands,previewPending:()=>activePreview().pendingFrame(),
     layerPlacementView:()=>(preferredLayers??visibleEditors.find(editor=>editor.kind==='layers'))?.placementView,
     editorCommand(action,focused){
       const editor=areas.editorFor(focused)??areas.active;

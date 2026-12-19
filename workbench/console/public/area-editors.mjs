@@ -1517,7 +1517,26 @@ export function registerAreaEditors(registry,bridge){
       if(disposed||view.dataset.state!=='ready'||bridge.busy()||modeler.isDragging()||painter.isEditing())return [];
       const items=[['视图',viewItems()]];
       if(inModeling()&&modelState){
-        if(!project.sceneElement)items.push([mode==='object'?'物体':'网格',meshItems()]);
+        if(!project.sceneElement){
+          const menu=meshItems();
+          items.push([mode==='object'?'物体':'网格',menu]);
+          if(mode==='object'||mode==='edit'){
+            const guides=[];
+            for(const [type,element] of [['extrude','face'],['inset','face'],['bevel','edge'],['loop','edge'],['vertexBevel','vertex'],['weld','vertex']]){
+              const label=meshLabels[type];
+              if(menu.some(item=>item?.enabled!==false&&item?.label?.replace(/…$/,'')===label))continue;
+              const selected=!!modelState.selectedIds.length;
+              const need=type==='loop'?'选择一条边':element==='face'?'选择面':element==='edge'?'选择边':'选择顶点';
+              const reason=!selected?'先在视口选择网格物体':mode==='object'?'进入编辑模式，再'+need:'编辑模式，需'+need;
+              guides.push({label,enabled:false,reason,prepare:()=>{
+                if(selected&&mode==='object')setMode('edit');
+                if(mode==='edit'&&selectedElement!==element)chooseElement(element);
+                status.textContent=label+'　'+(mode==='edit'?need:reason);
+              }});
+            }
+            items.push(['网格',guides]);
+          }
+        }
         if(mode==='object'&&!project.sceneElement&&modelState.selectedIds.length)
           items.push(['着色',shadingMenu(project,modelState.selectedIds,project.origin())]);
         if(canBoxSelect())items.push(['选择',selectionItems()]);
@@ -1528,6 +1547,10 @@ export function registerAreaEditors(registry,bridge){
         ]]);
         if(!addButton.disabled)items.push(['添加',addItems()]);
       }
+      if(!inModeling())items.push(['材质',[
+        {label:'新建材质绘制层',keys:'笔刷 画笔 paint layer',enabled:!createPaintLayer.disabled,run:addPaintLayer},
+        {label:'材质取样',keys:'吸管 sample',enabled:!materialPicker.disabled,run:()=>materialPicker.click()}
+      ]]);
       return items;
     });
     const gestureHud=el('div','viewport-gesture-hud');gestureHud.hidden=true;stage.append(gestureHud);

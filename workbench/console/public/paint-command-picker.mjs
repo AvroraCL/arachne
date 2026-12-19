@@ -37,7 +37,7 @@ const commands=[
   {target:'open-settings',name:'设置',group:'应用',keys:'偏好 preferences settings'},
 ];
 
-export function setupCommandPicker({canOpen}){
+export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
   const dialog=document.getElementById('command-picker');
   const input=document.getElementById('command-search');
   const trigger=document.getElementById('open-command-picker');
@@ -100,7 +100,7 @@ export function setupCommandPicker({canOpen}){
 
   function render(){
     const terms=searchTerms(input.value);
-    const matches=filterSearch(entries.filter(entry=>enabled(entry)&&(!quick||favorites.has(entry.id))),terms,entry=>entry.search);
+    const matches=filterSearch(entries.filter(entry=>enabled(entry)&&(!entry.reason||terms.length||quick)&&(!quick||favorites.has(entry.id))),terms,entry=>entry.search);
     if(terms.length){
       const rank=entry=>{
         const name=entry.name.replace(/…$/,'').toLocaleLowerCase();
@@ -108,15 +108,15 @@ export function setupCommandPicker({canOpen}){
         if(terms.every(word=>name.includes(word)))return name.startsWith(terms[0])?1:2;
         return 3;
       };
-      matches.sort((a,b)=>rank(a)-rank(b));
+      matches.sort((a,b)=>rank(a)-rank(b)||Number(!!a.reason)-Number(!!b.reason));
     }
     picker.setItems(matches.map(entry=>{
       const name=document.createElement('span'),group=document.createElement('span');
       const star=document.createElement('span');star.className='command-star';
       star.setAttribute('aria-hidden','true');mark(star,entry);
       name.className='picker-row-name';name.textContent=entry.name;
-      group.className='picker-row-detail';group.textContent=[entry.group,entry.shortcut].filter(Boolean).join('　');
-      return {value:String(entry.index),content:[star,name,group],label:entry.name+(favorites.has(entry.id)?'，已收藏':'')};
+      group.className='picker-row-detail';group.textContent=entry.reason||[entry.group,entry.shortcut].filter(Boolean).join('　');
+      return {value:String(entry.index),content:[star,name,group],label:entry.name+(entry.reason?'，'+entry.reason:'')+(favorites.has(entry.id)?'，已收藏':'')};
     }),quick&&!terms.length?'当前没有可用的收藏。按 F3 搜索命令，右键即可收藏。':'没有匹配的命令');
   }
 
@@ -128,8 +128,9 @@ export function setupCommandPicker({canOpen}){
     dialog.toggleAttribute('data-quick',quick);
     const menu=document.querySelector('.paint-menu[open]');
     if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
-    const local=currentEditorCommands().map((item,i)=>({...item,index:general.length+i}));
-    entries=general.concat(local);
+    const local=currentEditorCommands();
+    const guides=guideCommands().filter(item=>!local.some(command=>command.name.replace(/…$/,'')===item.name));
+    entries=general.concat([...local,...guides].map((item,i)=>({...item,index:general.length+i})));
     input.value='';render();dialog.showModal();input.focus();
     return true;
   }

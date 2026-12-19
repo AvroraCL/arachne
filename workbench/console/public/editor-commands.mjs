@@ -35,14 +35,17 @@ export function flattenCommands(groups){
   const entries=[];
   function visit(group,items){
     for(const item of items){
-      if(!item||item.enabled===false||!item.label)continue;
+      if(!item||!item.label)continue;
+      const prepare=item.enabled===false;
+      if(prepare&&(!item.reason||typeof item.prepare!=='function'||item.children))continue;
       if(Array.isArray(item.children)){
         visit(group+' › '+item.label,item.children);
-      }else if(typeof item.run==='function'){
+      }else if(prepare||typeof item.run==='function'){
         const name=item.label,path=group+' '+name;
         const keywords=terms.filter(([key])=>path.includes(key)).map(row=>row[1]);
         const shortcut=item.shortcut||'';
-        entries.push({name,group,shortcut,run:item.run,
+        entries.push({name,group,shortcut,run:prepare?item.prepare:item.run,
+          reason:prepare?item.reason:null,
           search:[name,group,group.replaceAll(' › ','')+name,item.keys,shortcut,shortcut.replaceAll(' ','+'),...keywords].join(' ')});
       }
     }

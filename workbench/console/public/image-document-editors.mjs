@@ -38,6 +38,7 @@ import {maskGray} from './paint-colors.mjs';
 import {createBrushBinding} from './paint-brush-binding.mjs';
 import {defaultBrushGraph,isBrushImage} from './paint-library.mjs';
 import {brushImageFields,brushImageMaxSize} from './material-graph.mjs';
+import {registerEditorCommands} from './editor-commands.mjs';
 import {drawingMaterialSource} from './drawing-material-source.mjs';
 import {hasAssetDrag,readAssetDrag} from './paint-asset-drag.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
@@ -348,6 +349,15 @@ export function createDocumentEditor(ctx,bridge){
   const symbol=el('span','document-start-icon');symbol.innerHTML=workspaceIcons.image;
   startActions.append(button('新建图像',()=>create.click(),'创建第一个图像文档'),button('打开图像…',()=>openInput.click(),'从图片打开图像文档'));
   empty.append(symbol,startActions,el('span','','也可从材质通道打开图像'));
+  registerEditorCommands(ctx,signal,()=>stage.focus({preventScroll:true}),()=>writing()||importing?[]:[
+    ['绘制',[
+      {label:'新建图像',keys:'new image',run:()=>create.click()},
+      {label:'打开图像…',keys:'open image',run:()=>openInput.click()},
+      {label:'画笔',keys:'笔刷 brush',shortcut:'B',enabled:!!currentDocument(project)&&!elements['surface-paint'].disabled,
+        reason:currentDocument(project)?'选择可绘制的像素层':'先新建图像',prepare:()=>currentDocument(project)?stage.focus():create.click(),
+        run:()=>elements['surface-paint'].click()}
+    ]]
+  ]);
   const sourcePreview=drawingMaterialSource({project,signal,openPhoto,run});
   function followMaterial(source){
     sourcePreview.clear();

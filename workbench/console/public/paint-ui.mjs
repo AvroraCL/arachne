@@ -1261,7 +1261,7 @@ const newProjectFromTemplate=setupProjectFiles({
     await load(project.id);
   },error)
 });
-setupCommandPicker({canOpen:canOpenProjectDialog});
+setupCommandPicker({canOpen:canOpenProjectDialog,guideCommands:()=>areaSystem?.guideCommands()??[]});
 function saveCollapsedFolders(){
   try{localStorage.setItem('arachne-paint-folders-'+doc.id,JSON.stringify([...collapsedFolders]));}catch{}
 }

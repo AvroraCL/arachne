@@ -79,3 +79,12 @@ test('材质预览优先处理编辑，取消排队请求，释放未响应的�
   pending.get('normal')('cached');assert.equal(await normal,'cached');
   assert.deepEqual(order,['first','edit','normal']);
 });
+
+test('尚未满足条件的命令只能执行准备步骤',()=>{
+  let prepared=false;
+  const actions=flattenCommands([['网格',[{label:'挤出面区域',enabled:false,reason:'选择面',
+    run(){assert.fail('不能在未选面时执行挤出');},prepare(){prepared=true;}},
+    {label:'不可用',enabled:false,run(){}}]]]);
+  assert.equal(actions.length,1);assert.equal(actions[0].reason,'选择面');
+  assert.match(actions[0].search,/extrude/);actions[0].run();assert.ok(prepared);
+});
