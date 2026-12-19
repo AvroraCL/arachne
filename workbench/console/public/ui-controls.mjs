@@ -15,6 +15,34 @@ const destinations={
   motion:['animation','motion'],image:['drawing','imageLayers'],scene:['modeling','scene'],library:['material','library']
 };
 const visible=e=>!!e?.isConnected&&!e.closest('[hidden],[inert],details:not([open]) > :not(summary)')&&e.getClientRects().length>0&&getComputedStyle(e).visibility==='visible';
+const readyViews=()=>[...document.querySelectorAll('.editor-viewport[data-state="ready"]')].filter(visible);
+
+// The workbench records the revision when it submits the draw. The browser
+// compositor can still be several frames behind, especially on software GL.
+// Fence only explicit captures, never ordinary navigation or status queries.
+export async function waitForViewportDraws(signal){
+  signal.throwIfAborted();
+  const pending=[];
+  try{
+    for(const view of readyViews()){
+      const canvas=view.querySelector('canvas[data-frames]');
+      if(!canvas)continue;
+      const gl=canvas.getContext('webgl2');
+      const sync=gl?.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      if(!sync)throw Error('无法确认视口绘制完成');
+      pending.push({gl,sync});
+      gl.flush();
+    }
+    if(pending.length)await until(()=>pending.every(({gl,sync})=>{
+      const result=gl.clientWaitSync(sync,0,0);
+      if(result===gl.WAIT_FAILED||gl.isContextLost())throw Error('视口绘制期间图形设备连接中断');
+      return result!==gl.TIMEOUT_EXPIRED;
+    }),signal);
+    return pending.length;
+  }finally{
+    for(const {gl,sync} of pending)gl.deleteSync(sync);
+  }
+}
 const surface=e=>e.closest('.custom-select')?.querySelector('.custom-select-button')??e.closest('.workspace-range-field')??e;
 const numeric=e=>e.type==='range'||e.type==='number';
 const value=e=>numeric(e)?e.valueAsNumber:e.value;
@@ -60,7 +88,7 @@ function validateValue(e,v){
 }
 export function controls({areas,read,busy,previewPending,queue,project,layerSelection},driver){
   const view=()=>{
-    const views=[...document.querySelectorAll('.editor-viewport[data-state="ready"]')].filter(visible);
+    const views=readyViews();
     return views.length===1?areas.editorFor(views[0]):null;
   };
   const snapshot=()=>({project:read()?.id,revision:read()?.revision,workspace:areas.name,
@@ -70,8 +98,8 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
   // Geometry can accept camera moves while the live material compositor is
   // still uploading the first full-resolution slot frames. Only poll this on
   // demand, never in the ordinary viewport loop or every CLI receipt.
-  const previewSettled=editor=>!busy()&&!editor?.viewport.viewMoving()&&
-    !previewPending()&&!editor?.viewport.slotPreviewPending();
+  const settled=editor=>!editor?.viewport?.viewMoving()&&!editor?.viewport?.slotPreviewPending();
+  const previewSettled=editor=>!busy()&&!previewPending()&&settled(editor);
   async function verify(path,expected,signal){
     const {id,revision}=read();
     const r=await fetch('/api/projects/'+id,{signal,cache:'no-store'});
@@ -265,7 +293,11 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
     },
     async checkpoint(point,signal){
       // Geometry-ready can precede the full-resolution material frame.
-      const ready=()=>previewSettled(view());
+      // Camera commands require a unique view. A checkpoint captures *all*
+      // visible editors, including the second side of a split.
+      const ready=()=>!busy()&&!previewPending()&&
+        ![...document.querySelectorAll('.editor-viewport[data-state="loading"]')].some(visible)&&
+        readyViews().every(el=>settled(areas.editorFor(el)));
       do{
         await until(ready,signal);
         await new Promise((resolve,reject)=>{
@@ -276,6 +308,7 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
           if(signal.aborted)stop();else signal.addEventListener('abort',stop,{once:true});
         });
         signal.throwIfAborted();
+        if(ready())await waitForViewportDraws(signal);
       }while(!ready());
       if(point.revision!==snapshot().revision)throw Error('检查点等待期间工程发生变更');
       point.camera=view()?.viewport.readCamera();

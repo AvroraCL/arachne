@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {validateFlow,readPath,until} from '../public/ui-flow.mjs';
-import {controls} from '../public/ui-controls.mjs';
+import {controls,waitForViewportDraws} from '../public/ui-controls.mjs';
 
 const flow=(...steps)=>({version:1,steps});
 
@@ -38,6 +38,38 @@ test('preview wait covers the live 4K frame and all visible slots without blocki
   moving=false;busy=true;assert.equal(ready(),false);
   busy=false;live=true;assert.equal(ready(),false);
   live=false;views=[face,face];assert.equal(ready(),false);
+});
+
+test('capture waits for both submitted draws and frees fences on success, cancellation and loss',async t=>{
+  const saved={document:globalThis.document,getComputedStyle:globalThis.getComputedStyle};
+  t.after(()=>{for(const [key,value] of Object.entries(saved)){
+    if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+  }});
+  const events=[];
+  const pane=(name,status)=>{
+    const gl={SYNC_GPU_COMMANDS_COMPLETE:1,TIMEOUT_EXPIRED:2,WAIT_FAILED:3,
+      fenceSync:()=>name,flush:()=>events.push('flush '+name),
+      clientWaitSync:()=>status(),isContextLost:()=>false,
+      deleteSync:key=>events.push('delete '+key)};
+    return {isConnected:true,closest:()=>null,getClientRects:()=>[{}],
+      querySelector:()=>({getContext:()=>gl})};
+  };
+  const signal=new AbortController(),left=pane('left',()=>1),hidden=pane('hidden',()=>3);
+  let polls=0,right=pane('right',()=>++polls===1?2:1);
+  globalThis.document={querySelectorAll:()=>[left,right,hidden]};
+  globalThis.getComputedStyle=e=>({visibility:e===hidden?'hidden':'visible'});
+  assert.equal(await waitForViewportDraws(signal.signal),2);
+  assert.equal(polls,2);
+  const complete=['flush left','flush right','delete left','delete right'];
+  assert.deepEqual(events.splice(0),complete);
+  right=pane('right',()=>3);
+  await assert.rejects(waitForViewportDraws(signal.signal),/图形设备/);
+  assert.deepEqual(events.splice(0),complete);
+  right=pane('right',()=>2);
+  const pending=waitForViewportDraws(signal.signal);
+  signal.abort();
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.deepEqual(events,complete);
 });
 
 test('reject malformed or unsafe steps before executing the first operation',()=>{

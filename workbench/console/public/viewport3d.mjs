@@ -1735,7 +1735,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(disposed||doc!==target)throw Error('场景已改变');
       showLivePaint(pixels,size,null,{revision:doc.revision});
     },
-    slotPreviewPending:()=>[...slotTextures.values()].some(entry=>entry.view.pendingFrame()),
+    slotPreviewPending:()=>!!proxyJob?.initial||!!(colorJob&&!colorJob.failed)||
+      [...slotTextures.values()].some(entry=>entry.view.pendingFrame()),
     projectorUV,projectorPoint,
     textureSources:()=>new Map(textureSources),
     paintSurface(){

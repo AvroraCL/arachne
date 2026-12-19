@@ -3,6 +3,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {textureLayout} from '../public/texture-layout.mjs';
 
+async function confirmDraws(page,expected,stage){
+  const start=Date.now();
+  const count=await page.evaluate(async()=>{
+    const {waitForViewportDraws}=await import('/ui-controls.mjs');
+    return waitForViewportDraws(AbortSignal.timeout(60000));
+  });
+  assert.equal(count,expected,stage);
+  console.log(stage,'完成绘制',count,'个视口，等待',Date.now()-start,'ms');
+}
+
 export async function verifyViewport({page,invoke,doc,folder,out}){
   await page.locator('[data-area-mode=modeling]').click();
   const editor=page.locator('.editor-area[data-editor=viewport]:visible').first();
@@ -21,6 +31,7 @@ export async function verifyViewport({page,invoke,doc,folder,out}){
   const painted='.editor-viewport[data-state=ready][data-rendered-paint-draft="false"]'+
     '[data-rendered-paint-revision="'+before.revision+'"]'+color;
   await editor.locator(painted).waitFor({timeout:40000});
+  await confirmDraws(page,1,'重开');
   const [a,b,c]=list.objects;
   assert.ok(a&&b&&c&&list.model);
   assert.equal(list.revision,before.revision);
@@ -69,11 +80,13 @@ export async function verifyViewport({page,invoke,doc,folder,out}){
   assert.ok(flow.passed,flow.error);
   assert.equal((await doc()).revision,before.revision);
   assert.deepEqual((await vp('status')).views[0].selection,[]);
+  await confirmDraws(page,1,'选择与恢复');
   await editor.locator('.area-menu>summary').click();
   await editor.getByRole('button',{name:'左右分割'}).click();
   const second=page.locator('.editor-area[data-editor=viewport]:visible').nth(1);
   await Promise.all([editor,second].map(view=>view.locator(painted).waitFor({timeout:40000})));
-  await page.screenshot({path:path.join(out,'viewport','split.png'),timeout:30000});
+  await confirmDraws(page,2,'分屏');
+  await page.screenshot({path:path.join(out,'viewport','split.png'),timeout:60000});
   console.log('已核对双视口帧和材质',await second.locator(painted).getAttribute('data-texture-color'));
   const views=(await vp('status')).views;
   assert.equal(views.length,2);
@@ -89,6 +102,7 @@ export async function verifyViewport({page,invoke,doc,folder,out}){
   // outlast the CLI reply. Wait for the cleared view and real, stable controls.
   const redraw={timeout:30000};
   await second.locator('.editor-viewport[data-state=ready][data-object-selection="[]"]:not([data-local-view])').waitFor(redraw);
+  await confirmDraws(page,2,'退出独显');
   await second.locator('.area-menu>summary').click(redraw);
   await second.getByRole('button',{name:'关闭区域'}).click(redraw);
   await second.waitFor({...redraw,state:'detached'});
