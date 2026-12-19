@@ -89,3 +89,8 @@ test('subdivision reuses connectivity without retaining old position, UV or face
   delete g.userData.arachneFaceGroups;
   assert.deepEqual(draw().position.array,b.position.array);
 });
+
+test('smooth shading keeps a three-face edge sharp, including signed zero coordinates',()=>{
+  const points=new Float32BufferAttribute([0,0,0,1,0,0,0,1,0, 1,0,0,-0,0,0,0,-1,1, 0,-0,0,1,0,0,0,0,1],3);
+  assert.deepEqual(shadeMeshCorners(points,180),shadeMeshCorners(points,-1).map(x=>x||0));
+});

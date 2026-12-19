@@ -42,13 +42,13 @@ pub unsafe extern "C" fn shade_mesh_corners(
     let mut parents: Vec<_> = (0..count).collect();
     // A third incident face makes the edge non-manifold. Keep it sharp.
     let mut aliases = vec![0; count];
-    position_aliases(points, &mut aliases);
+    compact_positions(points, &mut aliases);
     for (tri, n) in aliases.chunks_exact_mut(3).zip(&faces) {
         if *n == [0.; 3] {
             tri.fill(u32::MAX);
         }
     }
-    let links = LINKS.with(|cache| cache.borrow_mut().get(aliases, adjacency));
+    let links = LINKS.with(|cache| cache.borrow_mut().get(aliases, compact_edges));
     for &[a, b, c, d] in links.iter() {
         if dot(faces[a / 3], faces[c / 3]) < threshold {
             continue;
@@ -122,4 +122,97 @@ fn adjacency(aliases: &Vec<u32>) -> (Vec<Edge>, usize) {
         .collect();
     let bytes = aliases.capacity() * 4 + links.capacity() * std::mem::size_of::<Edge>();
     (links, bytes)
+}
+
+// Only store source indices. Compare original values after hashing, including
+// signed zeros. Bound probe cost and use the general maps for collisions.
+const MAX_PROBES: usize = 96;
+fn mixer(mut x: u64) -> usize {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58476d1ce4e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d049bb133111eb);
+    (x ^ (x >> 31)) as usize
+}
+fn compact_positions(p: &[Point], out: &mut [u32]) {
+    if p.iter().flatten().any(|x| x.is_nan()) {
+        return position_aliases(p, out);
+    }
+    let n = (p.len() + p.len() / 2 + 1).next_power_of_two();
+    let mut table = vec![u32::MAX; n];
+    for (i, q) in p.iter().enumerate() {
+        let k = q.map(|x| if x == 0. { 0 } else { x.to_bits() });
+        let mut j = mixer(k[0] ^ k[1].rotate_left(21) ^ k[2].rotate_left(42)) & (n - 1);
+        let mut steps = 0;
+        loop {
+            let v = table[j];
+            if v == u32::MAX {
+                table[j] = i as u32;
+                out[i] = i as u32;
+                break;
+            }
+            if p[v as usize] == *q {
+                out[i] = v;
+                break;
+            }
+            steps += 1;
+            if steps > MAX_PROBES {
+                return position_aliases(p, out);
+            }
+            j = (j + 1) & (n - 1);
+        }
+    }
+}
+// A slot stores either the first directed edge, or a tagged index into
+// the list of matched edges. A third face cancels the match.
+const MATCHED: u32 = 1 << 31;
+fn compact_edges(a: &Vec<u32>) -> (Vec<Edge>, usize) {
+    let n = (a.len() + a.len() / 2 + 1).next_power_of_two();
+    let mut table = vec![[u32::MAX; 2]; n];
+    let mut all = Vec::<Edge>::with_capacity(a.len() / 2);
+    for (f, keys) in a.chunks_exact(3).enumerate() {
+        if keys[0] == u32::MAX {
+            continue;
+        }
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let (x, y) = if keys[i] < keys[j] {
+                (f * 3 + i, f * 3 + j)
+            } else {
+                (f * 3 + j, f * 3 + i)
+            };
+            let mut h = mixer(((a[x] as u64) << 32) | a[y] as u64) & (n - 1);
+            let mut steps = 0;
+            loop {
+                let [u, v] = table[h];
+                if u == u32::MAX {
+                    table[h] = [x as u32, y as u32];
+                    break;
+                }
+                let (m, b) = if u >= MATCHED {
+                    let row = all[(u & !MATCHED) as usize];
+                    (row[0], row[1])
+                } else {
+                    (u as usize, v as usize)
+                };
+                if a[m] == a[x] && a[b] == a[y] {
+                    if u >= MATCHED {
+                        all[(u & !MATCHED) as usize][2] = m;
+                    } else {
+                        table[h][0] = MATCHED | all.len() as u32;
+                        all.push([m, b, x, y]);
+                    }
+                    break;
+                }
+                steps += 1;
+                if steps > MAX_PROBES {
+                    return adjacency(a);
+                }
+                h = (h + 1) & (n - 1);
+            }
+        }
+    }
+    all.retain(|r| r[0] != r[2]);
+    let bytes = a.capacity() * 4 + all.capacity() * std::mem::size_of::<Edge>();
+    (all, bytes)
 }
