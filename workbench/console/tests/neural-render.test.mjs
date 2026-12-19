@@ -8,9 +8,11 @@ import {fileURLToPath} from 'node:url';
 test('neural enhancement requires an explicit, bounded material scope',()=>{
   const scope={materials:['Hull enamel'],detail:35,stability:65,water:false};
   checkScope(scope);
+  checkScope({...scope,water:true,waves:80,relief:['Hull enamel'],reliefStrength:85});
   checkScope({...scope,materials:[],water:true});
   for(const extra of [{materials:[]},{materials:['A','A']},{materials:[' ']},{materials:Array.from({length:33},(_,i)=>String(i))},
-    {stability:101},{detail:NaN},{water:'yes'}])assert.throws(()=>checkScope({...scope,...extra}));
+    {relief:['Deck']},{relief:['Hull enamel','Hull enamel']},{relief:null},{waves:20},
+    {water:true,waves:101},{reliefStrength:-1},{stability:101},{detail:NaN},{water:'yes'}])assert.throws(()=>checkScope({...scope,...extra}));
 });
 
 test('packaged Rust kernel reconstructs selected pixels, gates ocean and clears old frames',async()=>{
@@ -44,4 +46,29 @@ test('packaged Rust kernel reconstructs selected pixels, gates ocean and clears 
   frame(.52,1,0);
   assert.equal(rgba()[4*68],Math.fround(.52));
   assert.equal(rgba()[4*88+3],0);
+});
+
+test('packaged relief independently masks solid slots and waves',async()=>{
+  const wasm=await readFile(new URL('../public/neural-render.wasm',import.meta.url));
+  const {instance:{exports:k}}=await WebAssembly.instantiate(wasm);
+  assert.ok(k.init(32,32));
+  const view=(T,i)=>new T(k.memory.buffer,k.buffer(i),4096);
+  const depth=2048*4097;
+  const bits=view(Uint32Array,1),motion=view(Float32Array,1);
+  for(let i=0;i<1024;i++){
+    const x=i%32;
+    if(x<20)bits[4*i+2]=0x4c000000+(x<10?0:31<<24)+depth;
+    else motion[4*i+2]=-depth;
+  }
+  view(Uint8Array,3).fill(16);
+  const frame=(mask,waves)=>{
+    view(Float32Array,0).fill(.02);
+    k.set_relief(mask,85,waves);
+    k.reconstruct(1,1,0,0);
+    const rgba=view(Float32Array,0);
+    return [5,15,25].map(x=>rgba[4*(512+x)+3]);
+  };
+  assert.deepEqual(frame(0,0),[0,0,0]);
+  assert.deepEqual(frame(1<<31,0),[0,1,0]);
+  assert.deepEqual(frame(1,80),[1,0,1]);
 });

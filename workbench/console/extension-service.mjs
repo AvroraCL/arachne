@@ -27,7 +27,8 @@ export async function extensionService({root,data,origin,read,body,send,notify,a
     if(command==='art-ballot.inspect')return surfaceAssets(context.doc);
     if(command==='photo-studio.inspect')return surfaceAssets(context.doc);
     if(command==='neural-render.inspect')return {engine:'oidn-detail',upscale:'native',water:true,
-      options:['--neural-material','--neural-water','--neural-detail','--neural-stability']};
+      options:['--neural-material','--neural-water','--neural-detail','--neural-stability',
+        '--neural-relief','--neural-relief-strength','--neural-waves']};
     if(command==='mmd.inspect')return {enabled:true,formats:['pmx','vmd','vpd'],fps:30};
     if(command==='video.inspect')return context.doc.composition??null;
     throw Error('未注册的宿主命令');

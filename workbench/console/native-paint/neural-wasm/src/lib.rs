@@ -2,6 +2,7 @@
 //! The captured guides are the actual path hits used by OIDN. There is no
 //! persistent learning, project mutation or access to any external data.
 mod detail;
+mod relief;
 use detail::{Fit, Model};
 use std::cell::RefCell;
 type Pixel = [f32; 4];
@@ -39,6 +40,7 @@ struct Frame {
     albedo: Vec<Guide>,
     prev: Vec<History>,
     next: Vec<History>,
+    relief: relief::Relief,
     models: [Model; WATER + 1],
 }
 impl Frame {
@@ -53,6 +55,7 @@ impl Frame {
             albedo: vec![[0; 4]; n],
             prev: vec![History::default(); n],
             next: vec![History::default(); n],
+            relief: Default::default(),
             models: [Model::default(); WATER + 1],
         }
     }
@@ -180,7 +183,13 @@ impl Frame {
             let dy = l - 0.5 * (luma(self.rgb[i - w]) + luma(self.rgb[i + w]));
             let inv = 1. / (0.04 + l.abs());
             let gain = detail * self.models[id].response(dx * inv, dy * inv);
-            self.rgb[i][3] = 1. + gain;
+            let relief = self.relief_gain(i, p, taps, l);
+            // With no reconstruction requested, use the original composited
+            // base everywhere the separate relief layer is masked out.
+            if relief == 0. && detail == 0. && stability == 0. {
+                continue;
+            }
+            self.rgb[i][3] = 1. + gain + relief;
             self.next[i] = p;
             changed += 1;
         }
@@ -206,6 +215,18 @@ pub extern "C" fn init(w: usize, h: usize) -> bool {
     }
     FRAME.with(|f| *f.borrow_mut() = Some(Frame::new(w, h)));
     true
+}
+#[no_mangle]
+pub extern "C" fn set_relief(mask: u32, strength: u32, waves: u32) {
+    FRAME.with(|f| {
+        if let Some(f) = f.borrow_mut().as_mut() {
+            f.relief = relief::Relief {
+                mask,
+                strength: strength.min(100) as f32 / 100.,
+                waves: waves.min(100) as f32 / 100.,
+            };
+        }
+    });
 }
 #[no_mangle]
 pub extern "C" fn buffer(index: u32) -> usize {
@@ -304,5 +325,73 @@ mod tests {
         fill(&mut f, marked(1), 0.52);
         f.process(true, false, 1., 1.);
         assert_eq!(f.rgb[68][0], 0.52);
+    }
+    #[test]
+    fn relief_is_selective_and_never_enters_history() {
+        let mut f = Frame::new(32, 32);
+        f.relief.mask = 1 << 31;
+        f.relief.strength = 1.;
+        let i = 16 * 32 + 16;
+        f.albedo.fill([14, 23, 32, 255]);
+        fill(&mut f, marked(1), 0.02);
+        f.process(true, false, 0., 0.);
+        assert_eq!(f.rgb[i][3], 0.);
+        fill(&mut f, marked(32), 0.02);
+        f.process(true, false, 0., 0.);
+        assert!(f.rgb[i][0] > 0.022);
+        assert_eq!(f.prev[i].rgb, [0.02; 3]);
+        for ink in [[78, 82, 70, 255], [255, 10, 10, 255], [2, 3, 4, 255]] {
+            fill(&mut f, marked(32), 0.02);
+            f.albedo[i] = ink;
+            f.process(false, false, 1., 0.);
+            for k in [i, i - 1, i + 1, i - 32, i + 32] {
+                assert_eq!(f.rgb[k], [0.02, 0.02, 0.02, 1.]);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_taps_ignore_foreign_material_and_depth_steps() {
+        let mut f = Frame::new(32, 32);
+        let i = 16 * 32 + 16;
+        f.relief.mask = 1;
+        f.relief.strength = 1.;
+        f.albedo.fill([14, 23, 32, 255]);
+        for z in [marked(2), f32::from_bits(marked(1).to_bits() + 60)] {
+            fill(&mut f, marked(1), 0.02);
+            f.motion[i + 3][2] = z;
+            f.rgb[i + 3] = [9.; 4];
+            f.process(true, false, 0., 0.);
+            let a = f.rgb[i];
+            fill(&mut f, marked(1), 0.02);
+            f.motion[i + 3][2] = z;
+            f.process(true, false, 0., 0.);
+            assert_eq!(f.rgb[i], a);
+        }
+    }
+
+    #[test]
+    fn waves_follow_foam_and_keep_chromaticity() {
+        let mut f = Frame::new(32, 32);
+        f.relief.waves = 1.;
+        let i = 16 * 32 + 16;
+        for foam in [false, true] {
+            fill(&mut f, -(D as f32), 0.04);
+            f.albedo.fill(if foam {
+                [190, 210, 225, 255]
+            } else {
+                [1, 8, 13, 255]
+            });
+            f.rgb.fill([0.02, 0.04, 0.08, 1.]);
+            f.process(true, true, 0., 0.);
+            let [r, g, b, _] = f.rgb[i];
+            assert_eq!(r * 2., g);
+            assert_eq!(g * 2., b);
+            if foam {
+                assert!(g > 0.04)
+            } else {
+                assert!(g < 0.04)
+            }
+        }
     }
 }

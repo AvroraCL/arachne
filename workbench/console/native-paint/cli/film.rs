@@ -39,6 +39,15 @@ pub struct Film {
     /// 将解析海面加入神经重建范围
     #[arg(long)]
     neural_water: bool,
+    /// 指定增强表面起伏的已选材质名，可重复传入
+    #[arg(long)]
+    neural_relief: Vec<String>,
+    /// 表面起伏强度 0..100，选中起伏材质后默认 70
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=100))]
+    neural_relief_strength: Option<u8>,
+    /// 海浪层次 0..100，需同时选择 --neural-water，默认关闭
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=100))]
+    neural_waves: Option<u8>,
     /// 材质细节强度 0..100，默认 35
     #[arg(long,value_parser=clap::value_parser!(u8).range(0..=100))]
     neural_detail: Option<u8>,
@@ -106,6 +115,18 @@ impl Film {
             options["temporal"] = json!(0.65);
             options["upscale"] = json!(self.upscale);
         }
+        if self.neural_waves.is_some() && !self.neural_water {
+            return Err("请同时使用 --neural-water 选择海面".into());
+        }
+        if self.neural_relief_strength.is_some() && self.neural_relief.is_empty() {
+            return Err("请先用 --neural-relief 指定起伏材质".into());
+        }
+        let relief: std::collections::BTreeSet<_> = self.neural_relief.iter().collect();
+        if relief.len() != self.neural_relief.len()
+            || relief.iter().any(|m| !self.neural_material.contains(m))
+        {
+            return Err("--neural-relief 必须是 --neural-material 中已选的材质名且不能重复".into());
+        }
         if self.neural_water || !self.neural_material.is_empty() {
             if self.upscale != "native"
                 || self.realtime
@@ -125,6 +146,14 @@ impl Film {
             }
             options["neural"] = json!({"materials":self.neural_material,"water":self.neural_water,
                 "detail":self.neural_detail.unwrap_or(35),"stability":self.neural_stability.unwrap_or(65)});
+            if !relief.is_empty() {
+                options["neural"]["relief"] = json!(self.neural_relief);
+                options["neural"]["reliefStrength"] =
+                    json!(self.neural_relief_strength.unwrap_or(70));
+            }
+            if let Some(waves) = self.neural_waves {
+                options["neural"]["waves"] = json!(waves);
+            }
             options["oidn"] = json!(true);
             options["guides"] = json!(true);
             options["temporal"] = json!(0.65);
@@ -283,6 +312,39 @@ mod tests {
             assert!(plan(&[base.as_slice(), extra].concat()).is_err());
         }
         assert!(plan(&["--frame", "1", "--upscale", "quality", "--output", "x.png"]).is_err());
+    }
+    #[test]
+    fn relief_is_opt_in_and_cannot_expand_the_scope() {
+        let base = [
+            "--frame",
+            "1",
+            "--output",
+            "a.png",
+            "--neural-material",
+            "Hull",
+        ];
+        let run = |opts: &[&str]| plan(&[base.as_slice(), opts].concat());
+        assert!(run(&[]).unwrap()["options"]["neural"]["relief"].is_null());
+        for args in [
+            &["--neural-relief", "Deck"][..],
+            &["--neural-relief", "Hull", "--neural-relief", "Hull"],
+            &["--neural-relief-strength", "20"],
+            &["--neural-waves", "50"],
+            &["--neural-water", "--neural-waves", "101"],
+        ] {
+            assert!(run(args).is_err());
+        }
+        let job = run(&[
+            "--neural-water",
+            "--neural-waves",
+            "80",
+            "--neural-relief",
+            "Hull",
+        ])
+        .unwrap();
+        assert_eq!(job["options"]["neural"]["relief"], json!(["Hull"]));
+        assert_eq!(job["options"]["neural"]["reliefStrength"], 70);
+        assert_eq!(job["options"]["neural"]["waves"], 80);
     }
     #[test]
     fn neural_requires_an_explicit_scope_and_compatible_export() {

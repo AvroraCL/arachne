@@ -10,7 +10,11 @@ export function checkScope(options){
   if(!Array.isArray(materials)||materials.length>32||materials.some(m=>typeof m!=='string'||!m.trim())||
     new Set(materials).size!==materials.length||typeof water!=='boolean'||(!water&&!materials.length))
     throw Error('请勾选海面或选择 1 至 32 个不同材质');
-  if(![detail,stability].every(n=>Number.isInteger(n)&&n>=0&&n<=100))throw Error('神经重建强度应在 0 至 100 之间');
+  const {relief=[],reliefStrength=70,waves=0}=options;
+  if(!Array.isArray(relief)||new Set(relief).size!==relief.length||relief.some(name=>!materials.includes(name)))
+    throw Error('表面起伏只适用于已选材质且不能重复');
+  if(waves&&!water)throw Error('请先选择海面');
+  if(![detail,stability,reliefStrength,waves].every(n=>Number.isInteger(n)&&n>=0&&n<=100))throw Error('神经重建强度应在 0 至 100 之间');
 }
 
 function attach(engine,names){
@@ -44,6 +48,9 @@ export async function createNeuralRender(engine,width,height,options){
   if(!res.ok)throw Error('请先安装并启用神经重建与材质细节插件');
   const {instance:{exports:kernel}}=await WebAssembly.instantiate(await res.arrayBuffer());
   if(!kernel.init(width,height))throw Error('神经重建尺寸超出范围');
+  const {relief=[],reliefStrength=70,waves=0}=options;
+  const mask=relief.reduce((bits,name)=>bits|(1<<options.materials.indexOf(name)),0);
+  kernel.set_relief(mask,reliefStrength,waves);
   const pixels=width*height*4;
   const floats=i=>new Float32Array(kernel.memory.buffer,kernel.buffer(i),pixels);
   const bytes=i=>new Uint8Array(kernel.memory.buffer,kernel.buffer(i),pixels);
@@ -74,7 +81,7 @@ export async function createNeuralRender(engine,width,height,options){
       const count=kernel.reconstruct(reset,options.water,options.stability,options.detail);
       if(reset)resets++;
       frames++;affected+=count;
-      if(!count||(!options.stability&&!options.detail))return base;
+      if(!count||(!options.stability&&!options.detail&&!waves&&!(mask&&reliefStrength)))return base;
       // Wasm allocations can grow memory. Never cache views across a call.
       layer.image.data=floats(0);layer.needsUpdate=true;
       uniforms.baseMap.value=base;
