@@ -1,0 +1,20 @@
+[package]
+name = "arachne-serial-ocr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+ocrs = { version = "=0.14.0", default-features = false, features = ["onnx"] }
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format"] }
+rten-imageproc = "=0.28.0"
+
+[profile.release]
+opt-level = "s"
+lto = true

@@ -268,6 +268,13 @@ export function open(ctx){
     select.onchange=show;
     if(select.selectedIndex<0)select.selectedIndex=0;
     show();
+    if(activeExtension('serial-ocr')){
+      try{
+        const {mountOCR}=await import('./serial-ocr.mjs');
+        if(signal.aborted)return;
+        if(activeExtension('serial-ocr'))mountOCR({ui,dialog,canvas,select,slots:info.slots,paintMap});
+      }catch{element(dialog,'div','OCR 插件不可用，基础检查仍可使用','wt-scan-readings');}
+    }
     const legend=element(dialog,'div','','wt-scan-legend');
     for(const [text,color] of [['UV 接缝','#42c0dc'],['材质边界','#ce87ff'],['色差待复核','#ff7926'],['弱采样色差或过滤风险','#fcc945'],['文字与编号区域','#72ff68']]){
       element(legend,'span',text).style.setProperty('--mark',color);

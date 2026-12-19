@@ -45,3 +45,10 @@
 .wt-issues label{min-width:0}
 .wt-issues select{max-width:32em}
 .wt-inspection:has(.wt-issues:not([hidden])) canvas{width:min(100%,calc(94vh - 279px))}
+.wt-ocr{justify-content:center;padding-block:5px}
+.wt-ocr a{color:#8ebeff}
+.wt-ocr output{user-select:text;overflow-wrap:anywhere}
+.wt-ocr label{flex:none}
+.wt-ocr label[hidden]{display:none}
+.surface-addon[data-addon="wt-skin"] .wt-ocr input[type=number]{width:5em;flex:none}
+.wt-inspection:has(.wt-ocr) canvas{width:min(100%,max(220px,calc(94vh - 324px)))}

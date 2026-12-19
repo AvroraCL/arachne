@@ -1,5 +1,7 @@
 # 第三方组件
 
+- 接缝比色使用 [palette](https://github.com/Ogeon/palette)，DDS 回读使用 [dds](https://github.com/image-rs/image-dds)。可选的编号 OCR 插件使用 [Ocrs](https://github.com/robertknight/ocrs) 和 [RTen](https://github.com/robertknight/rten)。以上 Rust 库采用 MIT 或 Apache-2.0 双许可。[识别模型及说明](https://huggingface.co/robertknight/ocrs)由用户另行获取，未打包分发。
+
 - 正式出图可选用 [Intel Open Image Denoise 2.5.1](https://github.com/RenderKit/oidn/releases/tag/v2.5.1)，采用 Apache-2.0 许可。安装时一并保留官方包中的许可和第三方声明，位于 `oidn/doc`。
 - 视口和动画使用 [oidn-webgpu](https://github.com/pissang/oidn-webgpu)（MIT）及其打包的 @petamoriken/float16（MIT）。[HDR 权重](https://github.com/pissang/oidn-webgpu/blob/main/weights/rt_hdr.tza) 和 [底色与法线辅助降噪权重](https://github.com/pissang/oidn-webgpu/blob/main/weights/rt_hdr_alb_nrm.tza) 以 [Apache-2.0](workbench/console/public/oidn-weights-LICENSE.txt) 分发。
 

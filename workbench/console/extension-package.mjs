@@ -11,6 +11,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const limit=32*1024**2;
 export const components={
+  'serial-ocr':['serial-ocr.mjs','serial-ocr-worker.mjs','serial-ocr-loader.mjs','serial-ocr.wasm'],
   'neural-render':['neural-render.mjs','neural-render.wasm'],
   mmd:['mmd-dialog.mjs'],
   'wt-protect':['wt-protect.mjs','wt-protect.css','wt-original-source.mjs','wt-protect-worker.mjs'],

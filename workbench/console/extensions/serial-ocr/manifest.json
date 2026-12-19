@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "serial-ocr",
+  "name": "编号 OCR",
+  "version": "1.0.0",
+  "description": "配合战雷涂装导出的全模型检查，使用 Ocrs 在本机复核贴图编号。首次使用需导入识别模型。",
+  "permissions": [
+    "texture.read"
+  ],
+  "commands": [
+    {
+      "id": "inspect",
+      "kind": "host",
+      "label": "查看可用工程素材"
+    }
+  ]
+}
