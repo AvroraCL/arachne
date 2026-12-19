@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor} from '../public/viewport-materials.mjs';
+import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,patchLivePaintProxy,prepareLiveColor} from '../public/viewport-materials.mjs';
 import {createHash} from 'node:crypto';
 import {createViewportModelLoader,workspaceViewportCache} from '../public/viewport-model-loader.mjs';
 import {reduceMaterial} from '../public/uv-selection-geometry.mjs';
@@ -369,4 +369,28 @@ test('paint atlas protects matching UV edges only when the model-space surfaces 
   assert.equal(guards.get(left).z,.5);
   assert.equal(guards.get(right).x,.5);
   assert.equal(touchingPaintBounds(root,'rivet').size,0);
+});
+
+test('unaligned patches spanning two Rust bands yield identical GPU texels at each preview scale',async()=>{
+  const side=512;
+  for(const scale of [2,4,8])for(const stride of [3,15]){
+    const pixels=new Uint8Array(side*side*15);
+    const create=(_,w)=>new THREE.DataTexture(new Uint8Array(w*w*4),w,w);
+    const prepare=()=>prepareLivePaintProxy(pixels,side,side/scale,['height','normal','emission'],create,()=>true,{colorMode:'native'});
+    const maps=await prepare();
+    for(let y=31;y<38;y++)for(let x=7;x<16;x++){
+      const at=(y*side+x)*15+(stride===3?3:0);
+      pixels.fill(119,at,at+stride);
+    }
+    assert.equal(patchLivePaintProxy(pixels,side,maps,[7,31,9,7,stride]),true);
+    const reference=await prepare();
+    for(const [key,map] of Object.entries(maps)){
+      assert.ok(Buffer.from(map.image.data).equals(reference[key].image.data),key);
+      const changed=key==='scalar'||stride===15;
+      const step=key==='color'?1:scale;
+      const rows=Math.ceil(38/step)-Math.floor(31/step);
+      assert.equal(map.updateRanges.length,changed?rows:0);
+      for(const {count} of map.updateRanges)assert.equal(count,(16/step-Math.floor(7/step))*4);
+    }
+  }
 });

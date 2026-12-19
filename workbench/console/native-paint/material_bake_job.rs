@@ -3,9 +3,9 @@ mod decal;
 mod documents;
 mod mask_brush;
 mod mask_strokes;
-mod preview_patch;
 mod mask_surface;
 mod paint_layers;
+mod preview_patch;
 mod uv_transfer;
 
 use self::decal::Decal;

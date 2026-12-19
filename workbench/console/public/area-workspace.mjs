@@ -244,7 +244,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       leaves(layouts[next]).filter(a=>a.editor==='viewport').length===1;
     const resume=takeViewport(pair?next:null);
     const candidates=[...views].filter(([,v])=>v.type==='viewport');
-    if(pair&&candidates.length===1&&candidates[0][1].instance.canPark?.()){
+    if(pair&&candidates.length===1&&candidates[0][1].instance.canPark?.(!!resume)){
       const [id,view]=candidates[0];
       views.delete(id);view.instance.park();view.section.remove();
       parked={id,view,workspace:name,documentId:project.document.id,revision:project.document.revision,

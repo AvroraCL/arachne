@@ -2,7 +2,7 @@ import {mountSurfaceTools} from './surface-editor.mjs';
 import {retopoTool} from './retopology.mjs';
 import {bindGesture} from './ui-gesture.mjs';
 import {registerAnimation} from './animation-editor.mjs';
-import {updateTextureUsage} from './texture-resources.mjs';
+import {textureUsage,updateTextureUsage} from './texture-resources.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
 import {createUVEditor} from './uv-editor.mjs';
@@ -22,7 +22,6 @@ import {paintChannels,channelSpecs} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {headerControls,libraryBrowseControls,chromeButton,chromeMenu,areaIcons,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
-import {textureUsage} from './texture-resources.mjs';
 import {studio as studioSettings} from './studio-runtime.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {workspaceViewportCache} from './viewport-model-loader.mjs';
@@ -1973,10 +1972,10 @@ export function registerAreaEditors(registry,bridge){
       getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
         ...display.getState(),...sidebar.getState(),clipRange:viewport.readViewSettings().manualClip,orbitLocked:viewport.readViewSettings().orbitLocked,showMarks:!view.hasAttribute('data-hide-annotations'),projectViews:projectViews.snapshot()};},
       isEditing:()=>!!surfaceTools?.active()||meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
-      canPark(){
+      canPark(returning){
         return shown&&!disposed&&['view','object'].includes(mode)&&display.mode!=='path-traced'&&
           !navigating&&!cameraFrame&&!bridge.materialStrokes.size&&!frame?.request.operation&&
-          view.dataset.state==='ready'&&viewport.canRetain()&&textureUsage().gpu<=studioSettings.gpuMiB*1024**2;
+          view.dataset.state==='ready'&&viewport.canRetain()&&textureUsage().gpu<=studioSettings.gpuMiB*1024**2*(returning?1:.5);
       },
       park(){
         parked=true;stageHovered=false;

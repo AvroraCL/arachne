@@ -13,6 +13,8 @@ points = set(range(0x20, 0x100))
 for row in range(0xB0, 0xD8):
     for cell in range(0xA1, 0xFF):
         points.update(map(ord, bytes([row, cell]).decode("gb2312", errors="ignore")))
+# Anatomical names are frequent in imported rigs, including names outside level one.
+points.update(map(ord, "颅颈锁骨肩胛肱肘桡尺腕掌指趾髋胯髂股膝胫腓踝跖躯干脊椎胸腰腹肋臀骶颌颊颧眉睑眸唇舌腱肢"))
 for base, patterns in [(public, ["*.css", "*.html", "*.mjs"]), (root / "native-paint", ["*.json", "uv-selection-wasm/src/**/*.rs"])]:
     for pattern in patterns:
         for path in base.glob(pattern):
