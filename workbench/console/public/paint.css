@@ -744,3 +744,10 @@ body:has(#mask-editor.surface-mask[open]) #viewport canvas{cursor:crosshair}
 .shortcut-sheet>span{display:flex;align-items:center;gap:6px;min-height:25px}
 .shortcut-sheet kbd{font:inherit;color:#c4dafa;min-width:96px}
 .shortcut-sheet .status-mouse:first-child{margin-right:83px}
+
+.inline-form[popover]{position:fixed;inset:auto;margin:0;box-sizing:border-box;min-width:0;width:min(320px,94vw);max-height:90dvh;overflow:auto;border:0;border-radius:6px;box-shadow:0 6px 24px #0008;background:var(--chrome-dialog-bg,#282828)}
+.inline-form[popover]::backdrop{background:transparent}
+.inline-form.paint-form-dialog :is(header,footer,.paint-form-content){padding:9px 12px}
+.inline-form.paint-form-dialog label{display:flex;align-items:center;gap:12px}
+.inline-form.paint-form-dialog input{min-width:0;flex:1}
+.inline-form.paint-form-dialog output{display:block;margin-top:6px;color:#bbb}

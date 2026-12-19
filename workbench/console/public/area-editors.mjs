@@ -1,3 +1,4 @@
+import {openInlineForm} from './popup-position.mjs';
 import {actionHints,modelAction} from './action-hints.mjs';
 import {brushPalette} from './brush-palette.mjs';
 import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
@@ -1502,12 +1503,12 @@ export function registerAreaEditors(registry,bridge){
     }
     function openNameSelection(){
       const doc=project.document,binding=modelState.binding;
-      const dialog=el('dialog','paint-form-dialog'),form=el('form'),header=el('header'),body=el('div','paint-form-content'),footer=el('footer');
+      const dialog=el('div','paint-form-dialog'),form=el('form'),header=el('header'),body=el('div','paint-form-content'),footer=el('footer');
       dialog.setAttribute('aria-label','按名称选择');
       header.append(el('h2','','按名称选择'));
       const label=el('label','','名称包含'),input=el('input'),count=el('output'),submit=el('button','','选择匹配物体');
       input.type='search';input.autofocus=true;submit.type='submit';
-      label.append(input);body.append(label,count);footer.append(button('取消',()=>dialog.close()),submit);
+      label.append(input);body.append(label,count);footer.append(button('取消',()=>dialog.hidePopover()),submit);
       form.append(header,body,footer);dialog.append(form);document.body.append(dialog);
       const matches=()=>{
         if(!input.value.trim()||!canBoxSelect()||mode!=='object'||project.document?.id!==doc.id||modelState.binding!==binding)return [];
@@ -1518,13 +1519,18 @@ export function registerAreaEditors(registry,bridge){
       form.onsubmit=event=>{
         event.preventDefault();const ids=matches();
         if(ids.length)modeler.setObjectSelection(ids,ids.includes(modelState.activeId)?modelState.activeId:ids[0]);
-        dialog.close();
+        dialog.hidePopover();
+        view.querySelector("canvas")?.focus({preventScroll:true});
       };
-      const close=()=>dialog.close();
-      input.onkeydown=event=>{if(event.key==='Escape'&&!compositionKey(event)){event.preventDefault();event.stopPropagation();close();}};
+      const close=()=>dialog.remove();
       signal.addEventListener('abort',close,{once:true});
-      dialog.addEventListener('close',()=>{signal.removeEventListener('abort',close);dialog.remove();view.querySelector('canvas')?.focus({preventScroll:true});},{once:true});
-      input.oninput();dialog.showModal();
+      dialog.onbeforetoggle=e=>{
+        if(e.newState==='closed'){
+          signal.removeEventListener('abort',close);
+          queueMicrotask(close);
+        }
+      };
+      input.oninput();openInlineForm(dialog,selectButton,input);
     }
     function selectionItems(){
       const edit=mode==='edit';

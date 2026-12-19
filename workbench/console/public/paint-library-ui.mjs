@@ -1,3 +1,4 @@
+import {openInlineForm} from './popup-position.mjs';
 import {bindMaterialTile,syncFillAction} from './smart-material-placement.mjs';
 import {createMaterialMapDialog} from './material-map-dialog.mjs';
 import {chromeButton} from './area-chrome.mjs';
@@ -37,7 +38,19 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
   const fromMaps=chromeButton(button('从贴图创建材质',()=>mapDialog.open()),'image');
   const capture=button('保存当前',()=>mutate('capture'));capture.title='将当前图层材质值或笔刷参数保存为独立资源';
   const duplicate=button('复制',()=>mutate('duplicate'));
-  const rename=button('重命名',()=>{const item=current();if(!item||!canEdit())return;name.value=item.name;dialog.showModal();name.select();});
+  let draft;
+  function editField(panel,anchor,input,value){
+    const t=target();if(!t)return;
+    draft={project,selectionGeneration,id:t.id,library:t.library,revision:read()?.revision};
+    input.value=value;openInlineForm(panel,anchor,input);
+  }
+  function currentDraft(panel,t){
+    if(!panel.matches(':popover-open'))return false;
+    panel.hidePopover();
+    return t&&canEdit()&&draft.project===project&&draft.selectionGeneration===selectionGeneration&&
+      draft.id===t.id&&draft.library===t.library&&draft.revision===read()?.revision;
+  }
+  const rename=button('重命名',()=>{const item=current();if(!item||!canEdit())return;editField(dialog,rename,name,item.name);});
   const remove=button('删除',()=>mutate('remove'));
   const apply=button('创建填充层',()=>{if(picked&&canEdit())applyMaterial(picked);});
   apply.dataset.libraryFill='';
@@ -54,19 +67,18 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
   });
   const classify=button('分类…',()=>{
     const t=visibleTarget();if(!t||!canEdit())return;
-    categoryName.value=t.category||'';categoryDialog.showModal();categoryName.select();
+    editField(categoryDialog,classify,categoryName,t.category||'');
   },'设置材质分类');
-  const categoryDialog=el('dialog','library-name-dialog'),categoryForm=el('form'),categoryName=el('input');
+  const categoryDialog=el('div','library-name-dialog'),categoryForm=el('form'),categoryName=el('input');
   const choices=el('datalist');choices.id='material-category-choices';
   categoryName.setAttribute('aria-label','材质分类');categoryName.setAttribute('list',choices.id);
   categoryName.maxLength=24;categoryName.placeholder='输入分类，留空取消分类';
   const categoryActions=el('div','bar'),categorySave=el('button','','保存');categorySave.type='submit';
-  categoryActions.append(button('取消',()=>categoryDialog.close()),categorySave);
+  categoryActions.append(button('取消',()=>categoryDialog.hidePopover()),categorySave);
   categoryForm.append(el('strong','','设置材质分类'),categoryName,choices,categoryActions);
-  categoryDialog.append(categoryForm);document.body.append(categoryDialog);
+  categoryDialog.setAttribute('aria-label','设置材质分类');categoryDialog.popover='auto';categoryDialog.append(categoryForm);document.body.append(categoryDialog);
   categoryForm.onsubmit=async event=>{
-    event.preventDefault();const t=visibleTarget();if(!t||!canEdit())return;
-    categoryDialog.close();
+    event.preventDefault();const t=visibleTarget();if(!currentDraft(categoryDialog,t))return;
     const value=categoryName.value.trim();
     if(category.value.startsWith('group:'))setSelectValue(category,'');
     await write([{op:'library',library:'materials',id:t.id,action:'update',patch:{category:value}}]);
@@ -115,10 +127,10 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
       }
     }
   });
-  const dialog=el('dialog','library-name-dialog'),form=el('form'),name=el('input'),heading=el('strong','','重命名资源'),actions=el('div','bar');
+  const dialog=el('div','library-name-dialog'),form=el('form'),name=el('input'),heading=el('strong','','重命名资源'),actions=el('div','bar');
   name.required=true;name.maxLength=100;name.setAttribute('aria-label','资源名称');
-  actions.append(button('取消',()=>dialog.close()));const confirm=el('button','','保存');confirm.type='submit';actions.append(confirm);form.append(heading,name,actions);dialog.append(form);document.body.append(dialog);
-  form.onsubmit=async e=>{e.preventDefault();const t=target();if(!t||!canEdit())return;dialog.close();await write([{op:'library',library:t.library,id:t.id,action:'update',patch:{name:name.value.trim()}}]);};
+  actions.append(button('取消',()=>dialog.hidePopover()));const confirm=el('button','','保存');confirm.type='submit';actions.append(confirm);form.append(heading,name,actions);dialog.setAttribute('aria-label','重命名资源');dialog.popover='auto';dialog.append(form);document.body.append(dialog);
+  form.onsubmit=async e=>{e.preventDefault();const t=target();if(!currentDraft(dialog,t))return;await write([{op:'library',library:t.library,id:t.id,action:'update',patch:{name:name.value.trim()}}]);};
   function remember(){try{localStorage.setItem('arachne-library:'+project,JSON.stringify({kind,picked,nodesOpen}));}catch{}}
   const rememberView=()=>mountedView?.();
   const getView=()=>({kind:kind==='images'?'assets':kind,scope,query:search.value.slice(0,120),personalId:personal.selectedId});
