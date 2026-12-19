@@ -1,5 +1,10 @@
 //! Render-only corner normals. Join fans across UV seams, never at a lone vertex.
-use std::collections::HashMap;
+use super::surface_cache::Plans;
+use std::{cell::RefCell, collections::HashMap};
+type Edge = [usize; 4];
+thread_local! {
+    static LINKS: RefCell<Plans<Vec<u32>, Vec<Edge>>> = const { RefCell::new(Plans::new(12<<20)) };
+}
 
 use crate::mesh_vectors::{cross, difference as sub, dot, unit, Point};
 use crate::model_weld::position_aliases;
@@ -38,9 +43,62 @@ pub unsafe extern "C" fn shade_mesh_corners(
     // A third incident face makes the edge non-manifold. Keep it sharp.
     let mut aliases = vec![0; count];
     position_aliases(points, &mut aliases);
+    for (tri, n) in aliases.chunks_exact_mut(3).zip(&faces) {
+        if *n == [0.; 3] {
+            tri.fill(u32::MAX);
+        }
+    }
+    let links = LINKS.with(|cache| cache.borrow_mut().get(aliases, adjacency));
+    for &[a, b, c, d] in links.iter() {
+        if dot(faces[a / 3], faces[c / 3]) < threshold {
+            continue;
+        }
+        for (i, j) in [(a, c), (b, d)] {
+            let x = root(&mut parents, i);
+            let y = root(&mut parents, j);
+            parents[x] = y;
+        }
+    }
+    // Corner angles prevent triangulation diagonals biasing the result.
+    // Compress fan sums to one double-precision vector per welded fan.
+    for i in 0..count {
+        parents[i] = root(&mut parents, i);
+    }
+    let mut group = vec![usize::MAX; count];
+    let mut sums = Vec::new();
+    for i in &mut parents {
+        if group[*i] == usize::MAX {
+            group[*i] = sums.len();
+            sums.push([0.; 3]);
+        }
+        *i = group[*i];
+    }
+    drop(group);
+    for (face, p) in points.chunks_exact(3).enumerate() {
+        let n = faces[face];
+        for i in 0..3 {
+            let a = sub(p[(i + 1) % 3], p[i]);
+            let b = sub(p[(i + 2) % 3], p[i]);
+            let angle = dot(cross(a, b), n).atan2(dot(a, b));
+            let sum = &mut sums[parents[face * 3 + i]];
+            for axis in 0..3 {
+                sum[axis] += n[axis] * angle;
+            }
+        }
+    }
+    for n in &mut sums {
+        *n = unit(*n);
+    }
+    for (i, out) in normals.iter_mut().enumerate() {
+        let n = sums[parents[i]];
+        *out = if n == [0.0; 3] { faces[i / 3] } else { n }.map(|x| x as f32);
+    }
+}
+
+fn adjacency(aliases: &Vec<u32>) -> (Vec<Edge>, usize) {
     let mut edges = HashMap::new();
     for (face, keys) in aliases.chunks_exact(3).enumerate() {
-        if faces[face] == [0.0; 3] {
+        if keys[0] == u32::MAX {
             continue;
         }
         for i in 0..3 {
@@ -55,33 +113,13 @@ pub unsafe extern "C" fn shade_mesh_corners(
                 .or_insert((pair, None));
         }
     }
-    for ((a, b), other) in edges.into_values() {
-        let Some((c, d)) = other else { continue };
-        if a == c || dot(faces[a / 3], faces[c / 3]) < threshold {
-            continue;
-        }
-        for (i, j) in [(a, c), (b, d)] {
-            let x = root(&mut parents, i);
-            let y = root(&mut parents, j);
-            parents[x] = y;
-        }
-    }
-    // Corner angles prevent triangulation diagonals biasing the result.
-    let mut sums = vec![[0.0; 3]; count];
-    for (face, p) in points.chunks_exact(3).enumerate() {
-        let n = faces[face];
-        for i in 0..3 {
-            let a = sub(p[(i + 1) % 3], p[i]);
-            let b = sub(p[(i + 2) % 3], p[i]);
-            let angle = dot(cross(a, b), n).atan2(dot(a, b));
-            let sum = &mut sums[root(&mut parents, face * 3 + i)];
-            for axis in 0..3 {
-                sum[axis] += n[axis] * angle;
-            }
-        }
-    }
-    for (i, out) in normals.iter_mut().enumerate() {
-        let n = unit(sums[root(&mut parents, i)]);
-        *out = if n == [0.0; 3] { faces[i / 3] } else { n }.map(|x| x as f32);
-    }
+    let links: Vec<_> = edges
+        .into_values()
+        .filter_map(|((a, b), other)| {
+            let (c, d) = other?;
+            (a != c).then_some([a, b, c, d])
+        })
+        .collect();
+    let bytes = aliases.capacity() * 4 + links.capacity() * std::mem::size_of::<Edge>();
+    (links, bytes)
 }

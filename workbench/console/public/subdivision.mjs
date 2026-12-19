@@ -22,20 +22,26 @@ export function subdividedGeometry(source,level){
   const n=index?.count??attributes.position.count;
   // Bound peak allocation even on imported scans.
   if(n*4**(level-1)>capacity.faces*2)return null;
-  const faces=new Map();
-  for(let i=0;i<n;i+=3){
-    const key=groups?.[i/3]??i/3;
-    if(!faces.has(key))faces.set(key,[]);
-    faces.get(key).push([i,i+1,i+2].map(j=>index?index.getX(j):j));
-  }
   const data=new Float64Array(n*(stride+1));
   let k=0;
-  for(const tris of faces.values())for(const f of boundary(tris))for(const i of f){
-    data[k++]=f.length;
+  function append(i,length){
+    data[k++]=length;
     for(const name of names){
       const a=attributes[name];
       for(let j=0;j<a.itemSize;j++)data[k++]=a.getComponent(i,j);
     }
+  }
+  // Imported triangle soups have no authored diagonals to dissolve.
+  if(!groups||groups.length===0){
+    for(let i=0;i<n;i++)append(index?index.getX(i):i,3);
+  }else{
+    const faces=new Map();
+    for(let i=0;i<n;i+=3){
+      const key=groups?.[i/3]??i/3;
+      if(!faces.has(key))faces.set(key,[]);
+      faces.get(key).push([i,i+1,i+2].map(j=>index?index.getX(j):j));
+    }
+    for(const tris of faces.values())for(const f of boundary(tris))for(const i of f)append(i,f.length);
   }
   const corners=k/(stride+1),count=corners*6*4**(level-1);
   if(count>capacity.faces*6||count*stride>Math.min(48000000,capacity.faces*64))return null;

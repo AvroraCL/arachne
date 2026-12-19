@@ -16,6 +16,7 @@ mod adjustment_schema;
 mod capacity;
 mod mesh_shading;
 mod subdivision;
+mod surface_cache;
 #[path = "../../marking.rs"]
 mod marking;
 

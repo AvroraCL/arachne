@@ -56,3 +56,36 @@ test('object commands apply to all selected sources, validate angles and support
   changeObjectShading(paint,{mode:'original',objects:[0,1]});
   assert.equal(paint.objectShading,undefined);
 });
+
+test('animated fans recheck angle, collapsed faces and split seams on every pose',()=>{
+  const p=new Float32BufferAttribute([0,0,0,1,0,0,0,1,0, 1,0,0,0,0,0,0,-1,1],3);
+  const read=()=>shadeMeshCorners(p,50)[1];
+  const joined=read();
+  assert.ok(joined>0);
+  p.setZ(5,3);
+  assert.equal(read(),0);
+  p.setXYZ(5,2,0,0);
+  assert.equal(read(),0);
+  p.setXYZ(5,0,-1,1);
+  assert.equal(read(),joined);
+  p.setZ(4,.01);
+  assert.equal(read(),0);
+  p.setZ(4,0);
+  assert.equal(read(),joined);
+});
+
+test('subdivision reuses connectivity without retaining old position, UV or face boundaries',async()=>{
+  const {subdividedGeometry}=await import('../public/subdivision.mjs');
+  const g=new BoxGeometry();
+  const draw=()=>subdividedGeometry(g,2).attributes;
+  const a=draw();
+  g.translate(2,0,0);
+  g.attributes.uv.setXY(g.index.getX(0),.25,.875);
+  const b=draw();
+  assert.equal(b.uv.getY(0),.875);
+  assert.ok(Math.abs(b.position.getX(0)-a.position.getX(0)-2)<1e-6);
+  g.userData.arachneFaceGroups=Array.from({length:12},(_,i)=>Math.floor(i/2));
+  assert.equal(draw().position.count,6*4*6*4);
+  delete g.userData.arachneFaceGroups;
+  assert.deepEqual(draw().position.array,b.position.array);
+});

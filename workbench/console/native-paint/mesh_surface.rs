@@ -1,6 +1,8 @@
 //! Native topology tools. The preview and editable subdivision share the same stencil.
 #[path = "uv-selection-wasm/src/subdivision.rs"]
 mod subdivision;
+#[path = "uv-selection-wasm/src/surface_cache.rs"]
+mod surface_cache;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

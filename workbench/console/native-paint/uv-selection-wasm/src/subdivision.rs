@@ -26,52 +26,82 @@ struct Fan {
     bad: bool,
     sharp: Vec<(usize, f64)>,
 }
-fn refine(p: &mut Vec<P>, faces: Vec<Vec<Corner>>, stride: usize) -> Vec<Vec<Corner>> {
-    refine_creased(p, faces, stride, &mut HashMap::new())
+use super::surface_cache::Plans;
+use std::cell::RefCell;
+
+struct Topology {
+    edges: Vec<(usize, usize, usize)>,
+    sides: Vec<usize>,
 }
-pub(crate) fn refine_creased(
+thread_local! {
+    static CAGES: RefCell<Plans<Vec<usize>,Topology>> = const { RefCell::new(Plans::new(6<<20)) };
+}
+
+fn connectivity(faces: &[Vec<Corner>]) -> std::rc::Rc<Topology> {
+    // Include face boundaries as well as exact welded vertex IDs.
+    let key = faces
+        .iter()
+        .flat_map(|f| std::iter::once(f.len()).chain(f.iter().map(|x| x.0)))
+        .collect();
+    CAGES.with(|cache| {
+        cache.borrow_mut().get(key, |key| {
+            let mut lookup = HashMap::new();
+            let mut edges = Vec::new();
+            let mut sides = Vec::with_capacity(key.len() - faces.len());
+            for f in faces {
+                for (j, &(a, _)) in f.iter().enumerate() {
+                    let (a, b) = pair(a, f[(j + 1) % f.len()].0);
+                    let k = *lookup.entry((a, b)).or_insert_with(|| {
+                        edges.push((a, b, 0));
+                        edges.len() - 1
+                    });
+                    edges[k].2 += 1;
+                    sides.push(k);
+                }
+            }
+            let bytes = (key.capacity() + sides.capacity() + edges.capacity() * 3)
+                * std::mem::size_of::<usize>();
+            (Topology { edges, sides }, bytes)
+        })
+    })
+}
+
+fn refine_points(
     p: &mut Vec<P>,
-    faces: Vec<Vec<Corner>>,
-    stride: usize,
+    faces: &[Vec<Corner>],
+    plan: &Topology,
     creases: &mut HashMap<(usize, usize), f64>,
-) -> Vec<Vec<Corner>> {
+) {
     let old = std::mem::take(creases);
     let base = p.len();
     let mut fans: Vec<Fan> = (0..base).map(|_| Fan::default()).collect();
-    let mut edges = HashMap::new();
-    let mut keys = Vec::new();
-    for f in &faces {
+    let mut centers = vec![[0.; 3]; plan.edges.len()];
+    let mut side = plan.sides.iter();
+    for f in faces {
         let c = scale(
             f.iter().fold([0.; 3], |a, x| add(a, p[x.0])),
             1. / f.len() as f64,
         );
         p.push(c);
-        for (j, &(a, _)) in f.iter().enumerate() {
-            let b = f[(j + 1) % f.len()].0;
+        for &(a, _) in f {
             fans[a].faces = add(fans[a].faces, c);
             fans[a].count += 1;
-            let k = pair(a, b);
-            let e = edges.entry(k).or_insert_with(|| {
-                keys.push(k);
-                (0, 0, [0.; 3])
-            });
-            e.1 += 1;
-            e.2 = add(e.2, c);
+            let k = *side.next().unwrap();
+            centers[k] = add(centers[k], c);
         }
     }
     // Insertion order keeps floating point sums reproducible.
-    for (a, b) in keys {
-        let e = edges.get_mut(&(a, b)).unwrap();
-        e.0 = p.len();
+    for (k, &(a, b, incidence)) in plan.edges.iter().enumerate() {
+        let index = p.len();
         let m = scale(add(p[a], p[b]), 0.5);
         let w = old.get(&(a, b)).copied().unwrap_or_default();
         if w > 0. {
-            creases.insert(pair(a, e.0), w);
-            creases.insert(pair(b, e.0), w);
+            creases.insert(pair(a, index), w);
+            creases.insert(pair(b, index), w);
         }
-        p.push(if e.1 == 2 {
+        p.push(if incidence == 2 {
             add(
-                scale(add(add(p[a], p[b]), e.2), 0.25 * (1. - w)),
+                scale(add(add(p[a], p[b]), centers[k]), 0.25 * (1. - w)),
                 scale(m, w),
             )
         } else {
@@ -79,16 +109,16 @@ pub(crate) fn refine_creased(
         });
         for (x, y) in [(a, b), (b, a)] {
             let v = &mut fans[x];
-            if !old.is_empty() && (w > 0. || e.1 == 1) {
-                v.sharp.push((y, if e.1 == 1 { 1. } else { w }));
+            if !old.is_empty() && (w > 0. || incidence == 1) {
+                v.sharp.push((y, if incidence == 1 { 1. } else { w }));
             }
             v.mids = add(v.mids, m);
             v.edges += 1;
-            if e.1 == 1 {
+            if incidence == 1 {
                 v.rim = add(v.rim, p[y]);
                 v.border += 1;
             }
-            if e.1 > 2 {
+            if incidence > 2 {
                 v.bad = true;
             }
         }
@@ -126,24 +156,83 @@ pub(crate) fn refine_creased(
             }
         }
     }
+}
+
+pub(crate) fn refine_creased(
+    p: &mut Vec<P>,
+    faces: Vec<Vec<Corner>>,
+    stride: usize,
+    creases: &mut HashMap<(usize, usize), f64>,
+) -> Vec<Vec<Corner>> {
+    let base = p.len();
+    let edge_base = base + faces.len();
+    let plan = connectivity(&faces);
+    refine_points(p, &faces, &plan, creases);
     let mut out = Vec::new();
+    let mut offset = 0;
     for (i, f) in faces.into_iter().enumerate() {
         let n = f.len();
         let c: Vec<_> = (0..stride - 3)
             .map(|j| f.iter().map(|v| v.1[j]).sum::<f64>() / n as f64)
             .collect();
         for j in 0..n {
-            let (a, ref va) = f[j];
-            let side = |k: usize| (edges[&pair(a, f[k].0)].0, mid(va, &f[k].1));
+            let (_, ref va) = f[j];
+            let side =
+                |k: usize, other: usize| (edge_base + plan.sides[offset + k], mid(va, &f[other].1));
             out.push(vec![
                 f[j].clone(),
-                side((j + 1) % n),
+                side(j, (j + 1) % n),
                 (base + i, c.clone()),
-                side((j + n - 1) % n),
+                side((j + n - 1) % n, (j + n - 1) % n),
             ]);
         }
+        offset += n;
     }
     out
+}
+
+// The last preview pass goes straight to the output buffer. Materialising
+// four separate attribute vectors per quad would dwarf the source cage.
+fn draw_surface(p: &mut Vec<P>, faces: &[Vec<Corner>], stride: usize, output: &mut [f64]) {
+    let base = p.len();
+    let edge_base = base + faces.len();
+    let plan = connectivity(faces);
+    refine_points(p, faces, &plan, &mut HashMap::new());
+    let mut offset = 0;
+    let mut center = vec![0.; stride - 3];
+    for (i, f) in faces.iter().enumerate() {
+        let n = f.len();
+        for (j, x) in center.iter_mut().enumerate() {
+            *x = f.iter().map(|v| v.1[j]).sum::<f64>() / n as f64;
+        }
+        for j in 0..n {
+            let prev = (j + n - 1) % n;
+            let next = (j + 1) % n;
+            let a = &f[j];
+            let points = [
+                a.0,
+                edge_base + plan.sides[offset + j],
+                base + i,
+                edge_base + plan.sides[offset + prev],
+            ];
+            let start = (offset + j) * 6 * stride;
+            let rows = &mut output[start..start + 6 * stride];
+            for (row, k) in rows.chunks_exact_mut(stride).zip([0, 1, 2, 0, 2, 3]) {
+                row[..3].copy_from_slice(&p[points[k]]);
+                match k {
+                    0 => row[3..].copy_from_slice(&a.1),
+                    2 => row[3..].copy_from_slice(&center),
+                    _ => {
+                        let b = &f[if k == 1 { next } else { prev }].1;
+                        for (u, (x, y)) in row[3..].iter_mut().zip(a.1.iter().zip(b)) {
+                            *u = (x + y) * 0.5;
+                        }
+                    }
+                }
+            }
+        }
+        offset += n;
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn subdivide_cage(
@@ -185,17 +274,14 @@ pub unsafe extern "C" fn subdivide_cage(
     if left != 0 {
         return 0;
     }
-    for _ in 0..levels {
-        faces = refine(&mut p, faces, stride);
+    drop(ids);
+    for _ in 1..levels {
+        faces = refine_creased(&mut p, faces, stride, &mut HashMap::new());
     }
-    let output = std::slice::from_raw_parts_mut(ptr, faces.len() * 6 * stride);
-    for (dst, f) in output.chunks_exact_mut(stride * 6).zip(&faces) {
-        for (row, k) in dst.chunks_exact_mut(stride).zip([0, 1, 2, 0, 2, 3]) {
-            row[..3].copy_from_slice(&p[f[k].0]);
-            row[3..].copy_from_slice(&f[k].1);
-        }
-    }
-    faces.len() * 6
+    let count = corners * 6 * 4usize.pow(levels as u32 - 1);
+    let output = std::slice::from_raw_parts_mut(ptr, count * stride);
+    draw_surface(&mut p, &faces, stride, output);
+    count
 }
 
 // Nearest rest-space vertex, including deterministic tie breaking.
