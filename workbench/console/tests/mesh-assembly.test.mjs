@@ -221,14 +221,14 @@ test('局部细分共用中点，保留两侧 UV 和接缝，选中新边可再�
   assert.equal(again.selection.edges.length,8);
 });
 
-test('四边面四边一起细分得到四块，选择结果对应分段后的八条边',async()=>{
+test('四边面四边一起细分得到四块，选中八条外边和四条内边',async()=>{
   const bytes=await primitiveGlb('plane',true),m=loadPart(unpack(bytes),0);
   const face=m.faces.values().next().value;
   const edges=face.flatMap((c,i)=>[c,face[(i+1)%face.length]].map(v=>m.renderIds.indexOf(v.id)));
   const result=await edit(bytes,'subdivideEdges',{parts:[{primitive:0,selected:edges}]});
   const after=loadPart(unpack(result.bytes),0);
   assert.deepEqual([...after.faces.values()].map(f=>f.length),[4,4,4,4]);
-  assert.equal(result.selection.edges.length,16);
+  assert.equal(result.selection.edges.length,24);
 });
 
 test('多次细分按四边面双线性插值，预览与确认一致，限制无效次数',async()=>{
@@ -241,7 +241,7 @@ test('多次细分按四边面双线性插值，预览与确认一致，限制�
   const after=loadPart(unpack(result.bytes),0);
   assert.equal(after.faces.size,16);
   assert.equal(new Set(after.renderIds).size,25);
-  assert.equal(result.selection.edges.length,32);
+  assert.equal(result.selection.edges.length,80);
   assert.equal(preview.faceCount,after.faces.size);
   const center=face.reduce((v,c)=>v.addScaledVector(c.uv,.25),face[0].uv.clone().setScalar(0));
   assert.ok([...after.faces.values()].flat().some(c=>c.uv.distanceTo(center)<1e-6));

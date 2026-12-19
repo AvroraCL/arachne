@@ -145,8 +145,20 @@ pub(super) fn subdivide(req: &Request, edges: &Edges) -> Result<Value> {
         values.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
     let mut chords = BTreeMap::new();
+    let endpoints: BTreeSet<_> = req.picked.iter().copied().collect();
+    let mut retained = BTreeSet::new();
     for &row in &splits.affected {
         let face = &req.faces[row];
+        // If selected edges cover every vertex of the original face, keep
+        // the untouched sides selected too, without subdividing those sides.
+        if req.subdivision_v2 && face.iter().all(|c| endpoints.contains(&c.0)) {
+            for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                let edge = key(a.0, b.0);
+                if !splits.points.contains_key(&edge) && retained.insert(edge) {
+                    selected.push(edge);
+                }
+            }
+        }
         if !convex(face) {
             continue;
         }
@@ -212,7 +224,7 @@ fn finish(
     req: &Request,
     mut splits: Splits,
     chords: BTreeMap<usize, Vec<Edge>>,
-    selected: Vec<Edge>,
+    mut selected: Vec<Edge>,
 ) -> Result<Value> {
     let mut weights = Vec::new();
     let mut size = req.faces.len();
@@ -286,6 +298,21 @@ fn finish(
         size += polygons.len() - 1;
         if size > crate::capacity::FACES {
             return Err("细分结果超过面数预算");
+        }
+        if req.subdivision_v2 && polygons.len() > 1 {
+            // Boundary chains are already selected. Every new interior edge
+            // occurs twice with opposite directions. Emit it once, without
+            // building another full adjacency map for dense grids.
+            for poly in &polygons {
+                for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                    if a.0 >= req.next_vertex && a.0 < b.0 && a.1 != b.1 {
+                        if selected.len() >= crate::capacity::FACES * 3 {
+                            return Err("细分后边数超过预算");
+                        }
+                        selected.push([a.0, b.0]);
+                    }
+                }
+            }
         }
         for polygon in &polygons {
             let corners: Vec<_> = polygon.iter().map(|(v, _, _)| positions[v]).collect();
