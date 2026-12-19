@@ -57,13 +57,16 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
     const saved=JSON.parse(localStorage.getItem(storageKey));
     if(Array.isArray(saved))for(const key of saved)if(typeof key==='string')favorites.add(key);
   }catch{}
+  function persist(){
+    try{localStorage.setItem(storageKey,JSON.stringify([...favorites]));}
+    catch{hint.textContent='偏好存储不可用，收藏仅在当前页面生效';}
+  }
   function toggleFavorite(row){
     const entry=entries[Number(row.dataset.value)];
     if(!entry)return;
     const add=!favorites.has(entry.id);
     if(add)favorites.add(entry.id);else favorites.delete(entry.id);
-    try{localStorage.setItem(storageKey,JSON.stringify([...favorites]));}
-    catch{hint.textContent='偏好存储不可用，收藏仅在当前页面生效';}
+    persist();
     if(quick)render();
     else{
       mark(row.querySelector('.command-star'),entry);
@@ -81,6 +84,17 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
     event.preventDefault();event.stopImmediatePropagation();toggleFavorite(row);
   },true);
   input.addEventListener('keydown',event=>{
+    if(quick&&event.altKey&&!event.ctrlKey&&!event.metaKey&&!compositionKey(event)&&['ArrowUp','ArrowDown'].includes(event.key)){
+      event.preventDefault();
+      const row=list.querySelector('[aria-selected=true]');
+      const other=event.key==='ArrowUp'?row?.previousElementSibling:row?.nextElementSibling;
+      if(!other)return;
+      const order=[...favorites],a=order.indexOf(entries[row.dataset.value].id),b=order.indexOf(entries[other.dataset.value].id);
+      if(a<0||b<0)return;
+      [order[a],order[b]]=[order[b],order[a]];
+      favorites.clear();for(const id of order)favorites.add(id);
+      persist();render();picker.selectValue(row.dataset.value);return;
+    }
     if(event.key!=='Enter'||!event.altKey||compositionKey(event)||event.repeat)return;
     const row=list.querySelector('[aria-selected=true]');
     if(row){event.preventDefault();toggleFavorite(row);}
@@ -101,7 +115,10 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
   function render(){
     const terms=searchTerms(input.value);
     const matches=filterSearch(entries.filter(entry=>enabled(entry)&&(!entry.reason||terms.length||quick)&&(!quick||favorites.has(entry.id))),terms,entry=>entry.search);
-    if(terms.length){
+    if(quick){
+      const order=new Map([...favorites].map((id,i)=>[id,i]));
+      matches.sort((a,b)=>order.get(a.id)-order.get(b.id));
+    }else if(terms.length){
       const rank=entry=>{
         const name=entry.name.replace(/…$/,'').toLocaleLowerCase();
         if(terms.length===1&&name===terms[0])return 0;
@@ -124,7 +141,7 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
     if(!canOpen())return false;
     quick=favoritesOnly;
     title.textContent=quick?'快速收藏':'搜索命令';
-    hint.textContent=quick?'右键或 Alt+Enter 取消收藏':pickerHint;
+    hint.textContent=quick?'Alt+↑↓ 调整顺序，右键或 Alt+Enter 取消收藏':pickerHint;
     dialog.toggleAttribute('data-quick',quick);
     const menu=document.querySelector('.paint-menu[open]');
     if(menu){menu.open=false;menu.querySelector('summary')?.focus();}

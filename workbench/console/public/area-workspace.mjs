@@ -254,6 +254,22 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     for(const id of [...views.keys()])disposeView(id);
     if(resume)views.set(...resume);
   }
+  // Presentation is local to an editor slot, independent of project data and portable layouts.
+  const presentKey='arachne-area-display-v1',display=new Map();
+  try{
+    const saved=JSON.parse(localStorage.getItem(presentKey));
+    if(Array.isArray(saved))for(const pair of saved){
+      if(Array.isArray(pair)&&typeof pair[0]==='string'&&Number.isInteger(pair[1])&&pair[1]>0&&pair[1]<8)
+        display.set(pair[0],pair[1]);
+    }
+  }catch{}
+  const displayId=view=>JSON.stringify([name,view.section.dataset.areaId,view.type]);
+  function present(view){
+    const flags=display.get(displayId(view))||0;
+    view.section.toggleAttribute('data-header-bottom',!!(flags&1));
+    view.section.toggleAttribute('data-rail-hidden',!!(flags&2));
+    view.section.toggleAttribute('data-tools-hidden',!!(flags&4));
+  }
   function menuFor(id){
     const menu=el('details','area-menu'),summary=el('summary');summary.innerHTML=areaIcons.more;summary.title='区域操作';summary.setAttribute('aria-label','区域操作');
     const content=el('div','area-menu-content');
@@ -287,6 +303,31 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
         const multiple=neighbors.some(other=>other!==neighbor&&other.direction===neighbor.direction);
         neighborItem(`与${direction}交换编辑器${multiple?'　'+type:''}`,neighbor,()=>moveEditor(id,neighbor.id),'swap',swaps);
       }
+    });
+    const adjust=flag=>{
+      const view=views.get(id),key=displayId(view);
+      const next=flag?(display.get(key)||0)^flag:0;
+      if(next)display.set(key,next);else display.delete(key);
+      present(view);
+      try{localStorage.setItem(presentKey,JSON.stringify([...display]));}
+      catch{showError(Error('无法保存显示偏好，仅在本次使用时生效'));}
+    };
+    const position=item('标题栏移到底部',()=>adjust(1),'swap');
+    const rail=item('隐藏左侧工具栏',()=>adjust(2),'hidden');
+    const tools=item('收起标题栏工具',()=>adjust(4),'hidden');
+    const reset=item('恢复区域显示',()=>adjust(0),'restore');
+    menu.addEventListener('toggle',()=>{
+      if(!menu.open)return;
+      const view=views.get(id),flags=display.get(displayId(view))||0;
+      position.lastElementChild.textContent=flags&1?'标题栏移到顶部':'标题栏移到底部';
+      rail.hidden=!view.section.querySelector('.document-tools,.model-tool-rail:not([hidden]),.uv-tool-rail');
+      tools.hidden=!view.section.querySelector('.area-header-tools>*');
+      for(const [b,flag,label] of [[rail,2,'左侧工具栏'],[tools,4,'标题栏工具']]){
+        const hidden=!!(flags&flag);
+        b.replaceChildren(el('span','',(hidden?'显示':flag===2?'隐藏':'收起')+label));
+        b.insertAdjacentHTML('afterbegin',areaIcons[hidden?'eye':'hidden']);
+      }
+      reset.hidden=!flags;
     });
     const maximizeItem=item('最大化区域',()=>maximize(id),'maximize'),shortcut=el('kbd','','Ctrl Space');shortcut.setAttribute('aria-hidden','true');maximizeItem.append(shortcut);
     const closeItem=item('关闭区域',()=>mutate(tree=>closeArea(tree,id)),'close');
@@ -462,6 +503,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     const focus=preserveFocus&&root.contains(document.activeElement)?document.activeElement:null;
     const wanted=leaves(layouts[name]);for(const [id,v] of [...views])if(!wanted.some(a=>a.id===id&&a.editor===v.type))disposeView(id);
     for(const area of wanted)if(!views.has(area.id))createView(area);
+    for(const view of views.values())present(view);
     // Move existing area elements; editor DOM and view instances survive tree edits.
     const newRoot=maximized?views.get(maximized)?.section:build(layouts[name]);
     if(maximized){

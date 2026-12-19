@@ -87,5 +87,9 @@ export function createSearchPicker({input,list,message,onSelect,onActive=()=>{}}
     onSelect(row.dataset.value);
   });
 
-  return {setItems,activeValue:()=>rows[active]?.dataset.value};
+  function selectValue(value){
+    const index=rows.findIndex(row=>row.dataset.value===value);
+    if(index>=0)select(index,{scroll:true});
+  }
+  return {setItems,selectValue,activeValue:()=>rows[active]?.dataset.value};
 }

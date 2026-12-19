@@ -24,6 +24,7 @@ export const areaIcons={
   renderSettings:svg('<path d="M3 5.3h14M3 10h14M3 14.7h14"/><path d="M7 3.6V7m6 1.3v3.4m-4 1.3v3.4" stroke-width="2.7"/>'),
   library:svg('<rect x="2.8" y="3.2" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="11.2" y="3.2" width="6" height="6" rx="1.2"/><rect x="2.8" y="11.6" width="6" height="5.2" rx="1.2"/><rect x="11.2" y="11.6" width="6" height="5.2" rx="1.2"/>'),
   console:svg('<rect x="2.5" y="4.1" width="15" height="11.8" rx="1.7"/><path d="m5.7 7.6 2.5 2.3-2.5 2.3M10.5 12.2h3.7"/>'),
+  eye:workspaceIcons.eye,hidden:workspaceIcons.hidden,
   agent:workspaceIcons.agent,
   maximize:workspaceIcons.orthographic,
   close:svg('<path d="M4.5 4.5l11 11m0-11-11 11"/>'),

@@ -849,3 +849,9 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .brush-palette .palette-ink{height:20px}
 .brush-palette .palette-ink:hover{transform:scale(1.12)}
 .brush-palette input[type=color]{width:34px;min-width:28px;height:26px}
+
+#workspace .editor-area[data-header-bottom]>.area-header{order:2}
+#workspace .editor-area[data-tools-hidden]>.area-header>:is(.area-header-tools,.area-header-page){display:none!important}
+#workspace .editor-area[data-tools-hidden]>.area-header>.area-menu{margin-left:auto}
+#workspace .editor-area[data-rail-hidden] :is(.model-tool-rail,.model-selection-options,.document-tools,.uv-tool-rail){display:none!important}
+#workspace .editor-area[data-rail-hidden]>.document-editor{grid-template-columns:0 minmax(0,1fr)}
