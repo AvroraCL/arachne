@@ -127,6 +127,7 @@ struct NodeSpec {
 }
 
 struct Node<'a> {
+    muted: bool,
     id: &'a str,
     kind: &'a str,
     params: &'a Map<String, Value>,
@@ -437,6 +438,24 @@ impl Request {
         for link in links.iter().filter(|link| link.value["muted"] == true) {
             inputs[nodes.get_index_of(link.to.node).unwrap()].shift_remove(link.to.port);
         }
+        // Inputs are already acyclic. Resolve bypasses upstream first so a
+        // chain of muted nodes never changes the stored physical wires.
+        for &i in &order {
+            let ports: Vec<_> = inputs[i].keys().copied().collect();
+            for port in ports {
+                let src=inputs[i][port];
+                let j=nodes.get_index_of(src.node).ok_or(SOCKET)?;
+                if !nodes[j].muted {continue;}
+                let kind=nodes[j].kind;
+                let ty=socket(kind,src.node,src.port,true,&types,specs);
+                let replacement=specs[kind].inputs.keys().find_map(|key|{
+                    let value=inputs[j].get(key.as_str())?;
+                    (socket(kind,src.node,key,false,&types,specs)==ty).then_some(*value)
+                });
+                if let Some(r)=replacement {inputs[i].insert(port,r);}
+                else {inputs[i].shift_remove(port);}
+            }
+        }
         if !inputs[output_index].contains_key(if brush { "brush" } else { "surface" }) {
             return Err(if brush {
                 "笔刷输出需要连接笔刷参数"
@@ -507,11 +526,11 @@ impl Request {
     ) -> Result<Node<'a>, &'static str> {
         exact(value, &["id", "type", "x", "y", "params","ui"]).ok_or(NODE)?;
         if let Some(ui)=value.get("ui"){
-            for (k,v) in exact(ui,&["group","title","label","tint","fold","expose","frame"]).ok_or(NODE)?{
+            for (k,v) in exact(ui,&["group","title","label","tint","fold","expose","frame","mute"]).ok_or(NODE)?{
                 let ok=match k.as_str(){
                     "group"=>v.as_str().is_some_and(id),
                     "tint"=>color(v),
-                    "fold"|"frame"=>v.is_boolean(),
+                    "fold"|"frame"|"mute"=>v.is_boolean(),
                     "expose"=>v.as_array().is_some_and(|a|a.len()<=48 && a.iter().all(|k|k.as_str().is_some_and(id))),
                     _=>v.as_str().is_some_and(|s|s.len()<=256),
                 };
@@ -543,7 +562,9 @@ impl Request {
         for (key, value) in params {
             self.check_param(kind, key, value, &spec.defaults)?;
         }
-        Ok(Node { id, kind, params })
+        let muted=value["ui"]["mute"]==true;
+        if muted && (kind=="output" || self.domain==Domain::Brush){return Err(NODE);}
+        Ok(Node { id, kind, params, muted })
     }
 
     fn check_param(
