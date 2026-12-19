@@ -114,6 +114,12 @@ export function createNavigation(request){
         if(!m.isMesh)return;
         const e=entry(m);
         if(!e?.surface)return;
+        // THREE computes the source sphere lazily on the first full draw.
+        // Reuse that conservative bound even when we prepared indices earlier.
+        if(!e.surface.boundingSphere&&e.g.boundingSphere){
+          e.surface.boundingSphere=e.g.boundingSphere;
+          if(e.lines)e.lines.boundingSphere=e.g.boundingSphere;
+        }
         restore.push([m,m.geometry]);m.geometry=e.surface;
         if(e.lines)for(const line of m.children)if(line.isLineSegments&&line.userData.copyWire){
           restore.push([line,line.geometry]);line.geometry=e.lines;
