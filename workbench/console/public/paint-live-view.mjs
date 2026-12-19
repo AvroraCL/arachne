@@ -58,7 +58,7 @@ function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeome
   return {id,revision,documentId,inspectMask,colorSpace,imageGeometry,size};
 }
 
-export function createLiveView({viewport,canvas,guide,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays}){
+export function createLiveView({viewport,canvas,guide,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays,readSavedSlot,loadSlot}){
   // The image editor draws CPU-generated patches. Prefer a CPU-backed canvas
   // so each putImageData doesn't queue an upload on software GPU renderers.
   const ctx=canvas.getContext('2d',{alpha:rgba,...(rgba?{colorSpace:preferredDisplaySpace(),willReadFrequently:true}:{})});
@@ -291,23 +291,33 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const resolution=request.savedWindow?workingSize:size,expectedWindow=window?.join(',');
       const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8'});
       const url='/api/projects/'+id+'/paint/'+(rgba?'image-live':'live');
-      const init={method:'POST',headers:{'Content-Type':'application/json'},signal:request.controller.signal,body};
-      const response=await transport(()=>rgba||size===detailSize?fetch(url,init):
-        requestMaterial(url,init,operation?2:request.textureSet?0:1));
-      // A superseded response can still have megabytes left to deliver. Release
-      // its HTTP connection so subsequent strokes and saves can go through.
-      if(!isCurrent()){request.controller.abort();return;}
-      if(response.status===204){
-        if(size===detailSize&&context()?.key===key)throw Error('修订已更新，正在等待同步');
-        return;
+      async function receive(signal,shared=false){
+        const init={method:'POST',headers:{'Content-Type':'application/json'},signal,body};
+        const response=await transport(()=>rgba||size===detailSize?fetch(url,init):
+          requestMaterial(url,init,operation?2:request.textureSet?0:1));
+        // A superseded response can still have megabytes left to deliver.
+        // For a split view the last subscriber owns cancellation instead.
+        if(!shared&&!isCurrent()){request.controller.abort();return;}
+        if(response.status===204){
+          if(size===detailSize&&context()?.key===key)throw Error('修订已更新，正在等待同步');
+          return;
+        }
+        if(!response.ok){
+          let message='实时预览请求失败（'+response.status+'）';
+          try{const result=await response.json();if(typeof result?.error==='string')message=result.error;}catch{}
+          throw Object.assign(Error(message),{status:response.status});
+        }
+        const reply=classifyLiveFrameReply(response.headers,resolution,revision,window,expectedWindow,
+          request.savedWindow,operation,request.nativeCanvas);
+        if(reply==='invalid')throw Error('实时贴图修订或尺寸不一致');
+        // Only small saved material slots share a body. Full-resolution
+        // textures continue to stream progressively into each editor.
+        const bytes=shared?await transport(()=>response.arrayBuffer()):undefined;
+        return {response,reply,bytes};
       }
-      if(!response.ok){
-        let message='实时预览请求失败（'+response.status+'）';try{const result=await response.json();if(typeof result?.error==='string')message=result.error;}catch{}
-        throw Object.assign(Error(message),{status:response.status});
-      }
-      const reply=classifyLiveFrameReply(response.headers,resolution,revision,window,expectedWindow,
-        request.savedWindow,operation,request.nativeCanvas);
-      if(reply==='invalid')throw Error('实时贴图修订或尺寸不一致');
+      const packet=await (loadSlot?loadSlot(request,receive):receive(request.controller.signal));
+      if(!packet)return;
+      const {response,reply,bytes}=packet;
       if(reply==='saved'){
         request.controller.abort();requestFrame(context(),null,detailSize);return;
       }
@@ -328,7 +338,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
           request.progress=percent;
           status('refining');
         },retainedSize));
-      }else next=new Uint8Array(await transport(()=>response.arrayBuffer()));
+      }else next=new Uint8Array(bytes??await transport(()=>response.arrayBuffer()));
       // Keep responding from the previous selection while its saved pixels and
       // the next drag's planes load in parallel. Superseded receipts never draw.
       if(request.movePreparation){
@@ -505,6 +515,10 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         if(intent===request&&context()?.key===request.key)send(request);
       },50);
       return;
+    }
+    if(!operation&&!baseFrame&&state.textureSet&&readSavedSlot){
+      const pixels=readSavedSlot(intent);
+      if(pixels)baseFrame={request:intent,pixels};
     }
     if(!operation&&baseFrame&&baseFrame.request.textureLimit===state.textureLimit&&baseFrame.request.size>=size&&
        (baseFrame.request.key===state.key||baseFrame.request.key===state.reuseKey)){

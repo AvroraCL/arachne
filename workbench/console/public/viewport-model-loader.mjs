@@ -48,13 +48,16 @@ function copyScene({scene,parser}){
 }
 
 export function workspaceViewportCache(){
-  let users=0,entry=null,frames=new WeakMap();
+  let users=0,entry=null,frames=new WeakMap(),slots=new WeakMap(),pending=new WeakMap();
   function connect(signal){
     users++;
     signal.addEventListener('abort',()=>{
       users--;
       // Workspace replacement mounts its new editors in the same task.
-      queueMicrotask(()=>{if(!users){entry=null;frames=new WeakMap();}});
+      queueMicrotask(()=>{
+        if(users)return;
+        entry=null;frames=new WeakMap();slots=new WeakMap();pending=new WeakMap();
+      });
     },{once:true});
   }
   async function load(loader,{projectId,modelUrl,modelSha256}){
@@ -78,7 +81,53 @@ export function workspaceViewportCache(){
     frames=new WeakMap([[frame,{size,pixels}]]);
     return pixels;
   }
-  return {connect,load,reduced};
+  // Share only the validated, saved CPU pixels. GPU objects and draft
+  // buffers are mutable and belong to one WebGL context. A closed editor
+  // must never keep a frame alive merely because its document still exists.
+  function reusable(slot,r){
+    return slot&&r.textureSet&&r.key&&r.size<=512&&!r.operation&&!r.window&&!r.savedWindow&&
+      !r.inspectMask&&!r.isolatedLayer;
+  }
+  function rememberSlot(slot,request,pixels){
+    if(!reusable(slot,request)||typeof WeakRef!=='function')return;
+    slots.set(slot,{key:request.key,size:request.size,pixels:new WeakRef(pixels)});
+  }
+  function readSlot(slot,request){
+    if(!reusable(slot,request))return;
+    const item=slots.get(slot);
+    if(item?.key===request.key&&item.size===request.size)return item.pixels.deref();
+  }
+  // Split views can request the same slot before either has displayed it.
+  // Retiring a single view must not abort another view's transfer.
+  function loadSlot(slot,request,receive){
+    const {signal}=request.controller;
+    if(signal.aborted)return Promise.reject(signal.reason);
+    if(!reusable(slot,request))return receive(signal);
+    const {key,size}=request;
+    let task=pending.get(slot);
+    if(!task||task.key!==key||task.size!==size){
+      const controller=new AbortController();
+      task={key,size,controller,readers:0,result:receive(controller.signal,true)};
+      pending.set(slot,task);
+    }
+    task.readers++;
+    return new Promise((resolve,reject)=>{
+      function finish(done,value){
+        signal.removeEventListener('abort',cancel);
+        task.readers--;
+        if(!task.readers){
+          if(pending.get(slot)===task)pending.delete(slot);
+          if(signal.aborted)task.controller.abort();
+        }
+        done(value);
+      }
+      function cancel(){finish(reject,signal.reason);}
+      signal.addEventListener('abort',cancel,{once:true});
+      task.result.then(value=>{if(!signal.aborted)finish(resolve,value);},
+        error=>{if(!signal.aborted)finish(reject,error);});
+    });
+  }
+  return {connect,load,reduced,readSlot,rememberSlot,loadSlot};
 }
 
 export function createViewportModelLoader({embeddedOnly=false}={}){

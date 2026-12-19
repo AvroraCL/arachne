@@ -6,6 +6,64 @@ import {createHash} from 'node:crypto';
 import {createViewportModelLoader,workspaceViewportCache} from '../public/viewport-model-loader.mjs';
 import {reduceMaterial} from '../public/uv-selection-geometry.mjs';
 
+test('split views share exact slot previews, never a draft or a different project revision',async()=>{
+  const cache=workspaceViewportCache(),first=new AbortController(),second=new AbortController();
+  const slot={},pixels=new Uint8Array([2,3,4]);
+  const req={key:'["p",3,"Alloy"]',textureSet:'Alloy',size:512};
+  cache.connect(first.signal);
+  cache.rememberSlot(slot,req,pixels);
+  assert.equal(cache.readSlot(slot,{...req}),pixels);
+  assert.equal(cache.readSlot({},req),undefined);
+  for(const change of [{key:'["p",4,"Alloy"]'},{key:'["other",3,"Alloy"]'},
+    {operation:{op:'shader'}},{inspectMask:'mask'},{isolatedLayer:'base'},
+    {window:[0,0,16,16]},{savedWindow:[0,0,16,16]},{size:1024},{size:256}]){
+    const other={...req,...change};
+    assert.equal(cache.readSlot(slot,other),undefined);
+    if(other.operation||other.window||other.savedWindow||other.isolatedLayer||other.inspectMask||other.size>512)
+      cache.rememberSlot(slot,other,new Uint8Array(3));
+    assert.equal(cache.readSlot(slot,req),pixels);
+  }
+  first.abort();cache.connect(second.signal);
+  await Promise.resolve();
+  assert.equal(cache.readSlot(slot,req),pixels);
+  second.abort();await Promise.resolve();
+  assert.equal(cache.readSlot(slot,req),undefined);
+});
+
+test('split material transfers survive closing one viewport, cancel on last exit and retry failures',async()=>{
+  const cache=workspaceViewportCache(),slot={},tasks=[];
+  const start=(changes={})=>{
+    const controller=new AbortController();
+    const request={controller,textureSet:'Signal',key:'revision-1',size:512,...changes};
+    const result=cache.loadSlot(slot,request,(signal,shared)=>new Promise((resolve,reject)=>{
+      tasks.push({signal,shared,resolve,reject});
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+    }));
+    return {result,close:()=>controller.abort()};
+  };
+  const left=start(),right=start();
+  assert.equal(tasks.length,1);
+  left.close();
+  await assert.rejects(left.result,{name:'AbortError'});
+  assert.equal(tasks[0].signal.aborted,false);
+  tasks[0].resolve('pixels');
+  assert.equal(await right.result,'pixels');
+  const again=start(),draft=start({operation:{op:'shader'}}),updated=start({key:'revision-2'});
+  assert.equal(tasks.length,4);
+  assert.equal(tasks[2].shared,undefined);
+  again.close();
+  await assert.rejects(again.result,{name:'AbortError'});
+  assert.equal(tasks[1].signal.aborted,true);
+  tasks[2].resolve('draft');assert.equal(await draft.result,'draft');
+  const sibling=start({key:'revision-2'});
+  assert.equal(tasks.length,4);
+  tasks[3].reject(Error('offline'));
+  await Promise.all([updated,sibling].map(r=>assert.rejects(r.result,/offline/)));
+  const retry=start({key:'revision-2'});
+  assert.equal(tasks.length,5);
+  tasks[4].resolve('restored');assert.equal(await retry.result,'restored');
+});
+
 test('workspace handoff shares decoded images but isolates transforms, edits and texture settings',async()=>{
   const cache=workspaceViewportCache(),first=new AbortController(),second=new AbortController();
   const manifest={projectId:'p',modelUrl:'scene.glb',modelSha256:'a'.repeat(64)};
