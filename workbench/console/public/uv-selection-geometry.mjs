@@ -2983,3 +2983,47 @@ export function filterPanorama(source,width,target,mode){
   return {pixels,azimuth:peak?(630-(id%target+.5)*360/target)%360:0,
     elevation:peak?(Math.floor(id/target)+.5)*180/height-90:0};
 }
+
+// A GLB view may be edited in place. Only reuse island IDs after checking
+// every input that contributes to them, including authored vertex groups.
+const islandCache=new WeakMap();
+const sameRows=(a,b)=>a===b||!!a&&!!b&&a.length===b.length&&a.every((x,i)=>x===b[i]);
+export function packedUVAtlas({parts,...options}){
+  let length=0;
+  const descriptors=parts.map(({part,positions,uv,indices,groups,selected,seams,matrix})=>{
+    if(positions.length!==uv.length/2*3||indices.length%3)throw Error('UV 与顶点索引不匹配');
+    const old=islandCache.get(part);
+    const cached=!!old&&sameRows(old.groups,groups)&&sameRows(old.positions,positions)&&
+      sameRows(old.uv,uv)&&sameRows(old.indices,indices);
+    length+=positions.length+uv.length+indices.length+(cached?old.islands.length:0);
+    return {vertices:positions.length/3,corners:indices.length,cached,groups,selected,seams,matrix};
+  });
+  const data=new Float64Array(length);
+  let cursor=0;
+  for(const [j,{part,positions,uv,indices}] of parts.entries()){
+    for(const values of [positions,uv,indices]){data.set(values,cursor);cursor+=values.length;}
+    if(descriptors[j].cached){
+      const {islands}=islandCache.get(part);
+      data.set(islands,cursor);cursor+=islands.length;
+    }
+  }
+  return projectReply('packed_uv_atlas',{parts:descriptors,...options},bytes=>{
+    if(bytes[0]===123)return readProjectJSON(bytes);
+    const n=parts.reduce((s,p)=>s+p.indices.length,0);
+    if(bytes.length!==32+16*n+n/3*4||decoder.decode(bytes.subarray(0,4))!=='UVA1')throw Error('UV 布局结果无效');
+    const v=new DataView(bytes.buffer,bytes.byteOffset,32);
+    const count=v.getUint32(4,true),fixed=v.getUint32(8,true),area=v.getFloat64(24,true);
+    const adjusted=v.getUint32(12,true)?[v.getUint32(16,true),v.getUint32(20,true)]:undefined;
+    const coords=new Float64Array(bytes.slice(32,32+16*n).buffer);
+    let k=32+16*n;
+    const result=parts.map(({part,positions,uv,indices,groups},j)=>{
+      const end=k+indices.length/3*4;
+      if(!descriptors[j].cached)islandCache.set(part,{positions:positions.slice(),uv:uv.slice(),
+        indices:indices.slice(),groups:groups?.slice(),islands:new Uint32Array(bytes.slice(k,end).buffer)});
+      const at=(k-32-16*n)/4*6;
+      k=end;
+      return coords.subarray(at,at+indices.length*2);
+    });
+    return {coords:result,count,fixed,area,adjusted};
+  },new Uint8Array(data.buffer));
+}

@@ -642,6 +642,16 @@ mod wasm {
         reply(&super::uv_mesh::process(bytes))
     }
 
+    #[cfg(target_arch = "wasm32")]
+    #[no_mangle]
+    pub unsafe extern "C" fn packed_uv_atlas(pointer: *const u8, length: usize, header: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::uv_atlas::wire::pack(bytes,header) {
+            Ok(data) => reply_bytes(data),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn uv_atlas(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };

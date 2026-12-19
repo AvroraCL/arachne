@@ -7,6 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "uv_correction.rs"]
 mod correction;
+#[cfg(target_arch = "wasm32")]
+#[path = "uv_atlas_wire.rs"]
+pub(super) mod wire;
 #[path = "uv_diagnostics.rs"]
 pub(crate) mod diagnostics;
 

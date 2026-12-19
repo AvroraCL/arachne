@@ -36,13 +36,40 @@ pub(super) fn process(bytes: &[u8]) -> Value {
     {
         return json!({"error":"UV 与顶点索引不匹配"});
     }
+    let Topology {
+        vertices,
+        rows,
+        corners,
+        islands,
+        aliases,
+    } = topology(&positions, &uv, &indices, groups.as_deref());
+    json!({"vertices":vertices,"rows":rows,"corners":corners,"islands":islands,"aliases":groups.unwrap_or_else(||aliases.into_iter().map(|i|i as usize).collect())})
+}
+
+pub(super) struct Topology {
+    vertices: Vec<[f64; 2]>,
+    rows: Vec<Option<usize>>,
+    corners: Vec<usize>,
+    pub islands: Vec<usize>,
+    aliases: Vec<u32>,
+}
+
+// Input lengths and indices have already been checked by the caller.
+pub(super) fn topology(
+    positions: &[[f64; 3]],
+    uv: &[[f64; 2]],
+    indices: &[usize],
+    groups: Option<&[usize]>,
+) -> Topology {
     let mut aliases = vec![0; positions.len()];
-    crate::model_weld::position_aliases(&positions, &mut aliases);
+    if groups.is_none() {
+        crate::model_weld::position_aliases(positions, &mut aliases);
+    }
     let mut unique = HashMap::new();
     let mut vertices = Vec::new();
     let mut rows = vec![None; uv.len()];
     let mut corners = Vec::with_capacity(indices.len());
-    for row in indices {
+    for &row in indices {
         let xy = uv[row];
         let key = (
             groups.as_ref().map_or(aliases[row] as usize, |g| g[row]),
@@ -72,7 +99,13 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         }
     }
     let islands: Vec<_> = (0..parents.len()).map(|i| root(&mut parents, i)).collect();
-    json!({"vertices":vertices,"rows":rows,"corners":corners,"islands":islands,"aliases":groups.unwrap_or_else(||aliases.into_iter().map(|i|i as usize).collect())})
+    Topology {
+        vertices,
+        rows,
+        corners,
+        islands,
+        aliases,
+    }
 }
 
 /// # Safety

@@ -354,3 +354,26 @@ test('native UV relaxation respects pins and restores the center of a distorted 
   assert.ok(after[center].every(v=>Math.abs(v-.5)<.001));
   await assert.rejects(evaluateMesh(bytes,{operation:{...operation,pins:[center]}}),/内部顶点/);
 });
+
+test('packed atlas rechecks coincident vertices, authored groups and UVs after in-place edits',async()=>{
+  const {packedUVAtlas}=await import('../public/uv-selection-geometry.mjs');
+  const positions=new Float32Array([0,0,0,1,0,0,1,1,0,0,0,0,1,1,0,0,1,0]);
+  const uv=new Float32Array([0,0,1,0,1,1,0,0,1,1,0,1]);
+  const part={part:{},positions,uv,indices:[0,1,2,3,4,5]};
+  const pack=()=>packedUVAtlas({parts:[part],margin:5,angle:null,rotate:true,normalize:false,keepSize:false,correct:false});
+  const initial=pack();
+  assert.equal(initial.count,1);
+  assert.deepEqual(pack(),initial);
+  uv[6]=.25;
+  assert.equal(pack().count,2);
+  uv[6]=0;
+  assert.deepEqual(pack(),initial);
+  positions[9]=1;
+  assert.equal(pack().count,2);
+  part.groups=[0,1,2,0,2,3];
+  assert.equal(pack().count,1);
+  part.groups[3]=4;
+  assert.equal(pack().count,2);
+  part.indices[0]=8;
+  assert.throws(pack,/索引/);
+});

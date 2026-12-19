@@ -1,8 +1,8 @@
 // The worker reads only the active material. Keep glTF's top-left convention
 // throughout the round trip. The editor converts V for display and input.
 import {validUVVertex} from './public/texture-layout.mjs';
-import {rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
-import {uvMeshTopology,uvAtlas,inspectUV} from './public/uv-selection-geometry.mjs';
+import {accessorRange,rows,writer,triangles,worldMatrix} from './mesh-glb.mjs';
+import {uvMeshTopology,packedUVAtlas,inspectUV} from './public/uv-selection-geometry.mjs';
 import {Vector3} from 'three';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -98,28 +98,37 @@ export function planUVAtlas(file,{material,set=0,method,angle,rotate,margin,sele
   if(selection!==undefined&&(!Array.isArray(selection)||selection.length!==targets.length||
     !selection.some(ids=>ids?.length)||selection.some(ids=>!Array.isArray(ids)||ids.some(i=>!Number.isSafeInteger(i)||i<0))))
     throw Error('UV 岛选区无效');
+  const flat=(id,type)=>accessorRange(file.doc,id,type,file.bin.length).flatValues(file.bin);
   const input=targets.map(({node,part},i)=>{
-    const {positions,indices,groups,uv,islands}=topology(file,part,set);
-    if(method==='unwrap'||normalize||correct)toScene(file,node,positions);
-    return {positions,indices,groups,uv,islands,selected:selection?.[i],seams:part.extras?.arachneSeams};
+    const {POSITION,[coordinate(set)]:uvId}=part.attributes;
+    const positions=flat(POSITION,'VEC3'),uv=flat(uvId,'VEC2');
+    const indices=part.indices==null?Array.from({length:positions.length/3},(_,j)=>j):rows(file,part.indices,'SCALAR',true);
+    const groups=file.doc.accessors[POSITION].extras?.arachneVertexGroups;
+    const matrix=method==='unwrap'||normalize||correct?worldMatrix(file.doc,node).elements:undefined;
+    return {part,positions,indices,groups,uv,matrix,selected:selection?.[i],seams:part.extras?.arachneSeams};
   });
-  const {coords,count,area,fixed,adjusted}=uvAtlas({parts:input,margin,rotate,angle:method==='unwrap'?angle:null,normalize,keepSize,correct});
-  if(preview)return {coords,count,area,...fixed&&{fixed},...adjusted&&{adjusted}};
+  const {coords,count,area,fixed,adjusted}=packedUVAtlas({parts:input,margin,rotate,angle:method==='unwrap'?angle:null,normalize,keepSize,correct});
+  if(preview)return {coords:coords.map(a=>Array.from({length:a.length/2},(_,i)=>[a[i*2],a[i*2+1]])),
+    count,area,...fixed&&{fixed},...adjusted&&{adjusted}};
   return targets.map(({node,primitive},i)=>{
-    const {indices,uv}=input[i],values=uv.flat(),extra=[],seams=new Map();
-    const offsets=coords[i].map(([u,v],k)=>{
-      const row=indices[k],point=[Math.fround(u),Math.fround(v)];
-      if(!point.every(n=>Number.isFinite(n)&&n>=0&&n<=1))throw Error('UV 布局超出贴图范围');
-      let copies=seams.get(row);
-      if(!copies)seams.set(row,copies=new Map());
-      const key=point.join(',');
-      if(!copies.has(key)){
-        const id=copies.size?uv.length+extra.push(row)-1:row;
-        copies.set(key,id);values[2*id]=point[0];values[2*id+1]=point[1];
+    const {indices,uv}=input[i],values=Array.from(uv),extra=[],seen=new Uint8Array(uv.length/2);
+    const splits=new Map(),offsets=new Array(indices.length),points=coords[i];
+    for(let k=0;k<indices.length;k++){
+      const row=indices[k],u=Math.fround(points[2*k]),v=Math.fround(points[2*k+1]);
+      if(!(u>=0&&u<=1&&v>=0&&v<=1))throw Error('UV 布局超出贴图范围');
+      if(!seen[row]){
+        seen[row]=1;values[2*row]=u;values[2*row+1]=v;
+      }else if(values[2*row]!==u||values[2*row+1]!==v){
+        // Only split vertices require a coordinate lookup.
+        const key=row+','+u+','+v;
+        if(!splits.has(key)){
+          splits.set(key,uv.length/2+extra.push(row)-1);
+          values.push(u,v);
+        }
+        indices[k]=splits.get(key);
       }
-      indices[k]=copies.get(key);
-      return [k,...uv[row],...point];
-    });
+      offsets[k]=[k,uv[2*row],uv[2*row+1],u,v];
+    }
     return {node,primitive,values,offsets,indices,extra,unchanged:selection?.[i].length===0};
   });
 }
