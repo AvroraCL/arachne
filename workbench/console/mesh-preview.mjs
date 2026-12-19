@@ -124,7 +124,14 @@ export function previewIndexedCopies({doc,bin},op,gpu=false){
   if(!(p instanceof Float32Array)||p.length!==n.length||uv.length*3!==p.length*2||p.length>faces*9)return;
   const ids=doc.accessors[part.indices];
   if(ids.normalized||![5121,5123,5125].includes(ids.componentType))return;
-  const source=flat(part.indices,'SCALAR');
+  // Preserve tightly packed unsigned indices through the Rust validation
+  // pass. Do not widen a million triangle indices to boxed or f64 values.
+  const range=accessorRange(doc,part.indices,'SCALAR',bin.length);
+  const offset=bin.byteOffset+range.offset;
+  const Type=ids.componentType===5125?Uint32Array:ids.componentType===5123?Uint16Array:Uint8Array;
+  const width=Type.BYTES_PER_ELEMENT;
+  const source=range.length===ids.count*width&&offset%width===0
+    ?new Type(bin.buffer,offset,ids.count):range.flatValues(bin);
   const indices=repeatTriangleIndices(p,source,gpu?1:copies,mirror);
   if(gpu){
     const packed={encoding:'binary32',positions:p,normals:n,uvs:uv,indices,affected:new Uint32Array(),

@@ -382,6 +382,33 @@ function copyCage(mesh){
     sharpEdges:mesh.sharpEdges?.map(e=>e.slice()),seams:mesh.seams?.map(e=>e.slice()),
     reservedUv:undefined,reservedCells:undefined,extraCharts:undefined};
 }
+// Only an untouched GLB with a single GPU copy operation can bypass
+// process serialization. Do not evaluate a recipe or a topology edit here.
+export function directCopyPreview(bytes,request){
+  if(!request.preview||request.previewEncoding!=='binary32'||request.gpuInstances!==true||
+     !['mirror','array'].includes(request.operation?.type)||request.index!=null||request.stack||
+     request.beforeModifiers||request.displayMode!=null||request.history||request.uvMaterial!=null||
+     bytes.length<28||bytes.readUInt32LE(12)>1024*1024)return;
+  const file=unpack(bytes),{doc}=file;
+  if(doc.asset.extras?.[key]!=null)return;
+  const [op]=changeSteps([],request,doc.nodes.length,new Map(),[],false);
+  if(op.display)return;
+  const parts=doc.meshes[doc.nodes[op.node]?.mesh]?.primitives;
+  if(parts?.length!==1)return;
+  const {attributes,indices}=parts[0];
+  // Keep large, strided and non-native representations on the isolated worker.
+  if(!(doc.accessors[indices]?.count<=3000000))return;
+  for(const id of [indices,attributes.POSITION,attributes.NORMAL,attributes.TEXCOORD_0]){
+    const a=doc.accessors[id],view=doc.bufferViews[a?.bufferView];
+    if(!view||view.byteStride||a.sparse||a.normalized||
+       (id!==indices&&a.componentType!==5126))return;
+  }
+  const result=previewIndexedCopies(file,op,true);
+  if(!result)return;
+  const {packed,...part}=result.visibleParts[0];
+  return {parts:[{...part,...packed}],faceCount:result.faceCount};
+}
+
 export async function evaluateMesh(bytes,request,bakedBytes,session){
   if(request.stack){
     if(request.operation||request.index!=null||request.preview)throw Error('请单独执行修改器操作');
