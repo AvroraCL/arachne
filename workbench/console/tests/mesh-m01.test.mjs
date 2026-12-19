@@ -245,3 +245,42 @@ test('M-01 顶盖局部边链倒角封闭两端，保留有效选区',async()=>{
     assert.ok(result.selection.edges.every(i=>Number.isInteger(m.renderIds[i])));
   }
 });
+
+async function dorsalRibbon(){
+  const {node,bytes}=await dorsalQuads();
+  const ring=await apply(node,'loop',{edge:[0,1],factor:.5},bytes);
+  const band=await apply(node,'bevel',{edge:ring.selection.edges,mm:.25,segments:3},ring.bytes);
+  const mesh=loadPart(unpack(band.bytes),node),adj=new Map();
+  for(const f of [...mesh.faces.values()].slice(-60))f.forEach((a,i)=>{
+    const b=f[(i+1)%4],pair=a.id<b.id?[a,b]:[b,a],key=pair.map(c=>c.id).join(':');
+    if(!adj.has(key))adj.set(key,[]);
+    adj.get(key).push(pair);
+  });
+  const internal=[...adj.values()].filter(e=>e.length===2);
+  return {node,band,mesh,internal};
+}
+
+test('M-01 三段倒角只在闭环开口切开 UV，两条内环均可直接融并',async()=>{
+  const {node,band,mesh,internal}=await dorsalRibbon();
+  assert.equal(internal.length,100);
+  const split=internal.filter(([a,b])=>a.some((v,i)=>v.uv.distanceTo(b[i].uv)>1e-6));
+  assert.equal(split.length,3);
+  const rails=internal.map(([pair])=>pair).filter(([a,b])=>a.p.distanceTo(b.p)>.0005);
+  const seen=new Set();
+  for(const [a] of rails){
+    if(seen.has(a.id))continue;
+    const ids=new Set([a.id]);
+    for(const id of ids)for(const [u,v] of rails){
+      if(u.id===id)ids.add(v.id);
+      if(v.id===id)ids.add(u.id);
+    }
+    for(const id of ids)seen.add(id);
+    const edge=rails.filter(([v])=>ids.has(v.id)).flatMap(pair=>pair.map(c=>mesh.renderIds.indexOf(c.id)));
+    assert.equal(edge.length,40);
+    const result=await apply(node,'dissolveEdges',parts(edge),band.bytes);
+    const info=inspectObject(result.bytes,node);
+    assert.equal(info.triangles,420);
+    assert.equal(info.boundary+info.winding+info.nonManifold+info.degenerate,0);
+  }
+  assert.equal(seen.size,40);
+});

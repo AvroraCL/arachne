@@ -17,12 +17,12 @@ const offset=(c,delta,id)=>({...c,id,p:c.p.clone().add(delta),n:null});
 const lerp=(a,b,t,id)=>({id,extra:a.extra&&blendData([a.extra,b.extra],[1-t,t]),p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,t),n:null});
 
 // Reserve empty atlas cells conservatively. Existing UV islands, including their interiors, stay intact.
-export function chartFaces(mesh,faces,{flipV=false}={}){
+export function chartFaces(mesh,faces,{flipV=false,layout=null}={}){
   if(!faces.length)return;
-  chartChannel(mesh,faces,flipV);
-  for(const name of Object.keys(mesh.extraCharts??{}))chartChannel(mesh,faces,flipV,name);
+  chartChannel(mesh,faces,flipV,layout);
+  for(const name of Object.keys(mesh.extraCharts??{}))chartChannel(mesh,faces,flipV,layout,name);
 }
-function chartChannel(mesh,faces,flipV,name){
+function chartChannel(mesh,faces,flipV,layout,name){
   const {cells,footprints}=name?mesh.extraCharts[name]:{cells:mesh.reservedCells,footprints:mesh.reservedUv};
   const point=c=>name?new Vector2(...c.extra[name]):c.uv;
   const size=128,used=cells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
@@ -55,9 +55,9 @@ function chartChannel(mesh,faces,flipV,name){
     for(const f of footprints??[])reserve(f);
     for(const f of mesh.faces.values())if(!fresh.has(f)&&(!name||f[0].extra?.[name]))reserve(f.map(point));
   }
-  const tiles=[];
+  const tiles=[],count=layout?.count??faces.length;
   for(const width of [8,4,2,1]){
-    for(let y=0;y+width<=size&&tiles.length<faces.length;y+=width)for(let x=0;x+width<=size&&tiles.length<faces.length;x+=width){
+    for(let y=0;y+width<=size&&tiles.length<count;y+=width)for(let x=0;x+width<=size&&tiles.length<count;x+=width){
       let free=true;
       for(let j=y;free&&j<y+width;j++)for(let i=x;i<x+width;i++)if(used[j*size+i]){free=false;break;}
       if(free){tiles.push([x,y,width]);for(let j=y;j<y+width;j++)used.fill(1,j*size+x,j*size+x+width);}
@@ -66,23 +66,30 @@ function chartChannel(mesh,faces,flipV,name){
   // If greedy large charts exhausted the free cells, repack only the
   // newly allocated tiles. Never reclaim occupied source UVs.
   for(const side of [4,2,1,.5,.25]){
-    if(tiles.length>=faces.length)break;
+    if(tiles.length>=count)break;
     const n=tiles.length;
-    for(let i=0;i<n&&tiles.length<faces.length;i++){
+    for(let i=0;i<n&&tiles.length<count;i++){
       const [x,y,w]=tiles[i];
       if(w!==side*2)continue;
       tiles[i]=[x,y,side];tiles.push([x+side,y,side],[x,y+side,side],[x+side,y+side,side]);
     }
   }
-  if(tiles.length<faces.length)throw Error('原 UV 图集没有足够空白放置新增面，请先整理 UV');
+  if(tiles.length<count)throw Error('原 UV 图集没有足够空白放置新增面，请先整理 UV');
   faces.forEach((face,i)=>{
-    const n=polygonNormal(face),u=face[1].p.clone().sub(face[0].p).normalize(),v=n.clone().cross(u);
-    if(flipV)v.negate();
-    const coords=face.map(({p})=>new Vector2(p.dot(u),p.dot(v)));
-    const min=coords[0].clone(),max=min.clone();for(const q of coords){min.min(q);max.max(q);}
-    const [x,y,w]=tiles[i],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
+    const mapped=layout?.faces.get(face);
+    let coords,min,max;
+    if(mapped?.coords){
+      coords=mapped.coords;
+      min=new Vector2(0,0);max=new Vector2(1,1);
+    }else{
+      const n=polygonNormal(face),u=face[1].p.clone().sub(face[0].p).normalize(),v=n.clone().cross(u);
+      if(flipV)v.negate();
+      coords=face.map(({p})=>new Vector2(p.dot(u),p.dot(v)));
+      min=coords[0].clone();max=min.clone();for(const q of coords){min.min(q);max.max(q);}
+    }
+    const [x,y,w]=tiles[mapped?.slot??i],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
     face.forEach((c,j)=>{
-      const uv=coords[j].sub(min).multiplyScalar(scale).add(new Vector2((x+gap)/size,(y+gap)/size));
+      const uv=coords[j].clone().sub(min).multiplyScalar(scale).add(new Vector2((x+gap)/size,(y+gap)/size));
       face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};
     });
   });
@@ -312,7 +319,7 @@ function localBevel(mesh,rows,width,segments,profile,walls,joins,origins){
   bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim});
 }
 
-function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot}){
+function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot,band}){
   const weight=Math.sqrt((1+cosine)/2)*(profile/(1-profile));
   function arc(start,end,corner,other){
     const join=joins?.get(corner.id);
@@ -332,10 +339,11 @@ function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot
   const wall=face=>{
     const flatFace=face.map(flat);
     if(slot!=null)mesh.slots.set(mesh.nextFace,slot);
-    mesh.faces.set(mesh.nextFace++,flatFace);walls.push(flatFace);
+    mesh.faces.set(mesh.nextFace++,flatFace);walls.push(flatFace);return flatFace;
   };
   for(let j=0;j<segments;j++){
-    wall([right[j],left[j],left[j+1],right[j+1]]);
+    const side=wall([right[j],left[j],left[j+1],right[j+1]]);
+    band?.push(side);
     if(!joins?.has(a.id))wall([left[j],a,left[j+1]]);
     if(!joins?.has(b.id))wall([b,right[j],right[j+1]]);
   }
@@ -410,6 +418,31 @@ function openStripJoins(mesh,selected,incident){
   return joins;
 }
 
+// The Rust path follows the edge chain, while bridgeCuts follows face
+// winding. Reverse both coordinates when crossing onto the opposite side.
+// One atlas reservation per ribbon, plus independent charts for end caps.
+function stripCharts(paths,bands,walls,width){
+  const faces=new Map();
+  let count=0;
+  for(const path of paths){
+    const slot=count++,length=path.reduce((sum,[,,d])=>sum+d,0);
+    const height=Math.min(1,Math.max(.125,2*width/length));
+    let x=0;
+    for(const [index,forward,d] of path){
+      const next=x+d/length,band=bands[index];
+      const [l,r]=forward?[x,next]:[next,x];
+      const y=j=>height*(forward?1-j/band.length:j/band.length);
+      for(const [j,face] of band.entries()){
+        const coords=[new Vector2(r,y(j)),new Vector2(l,y(j)),new Vector2(l,y(j+1)),new Vector2(r,y(j+1))];
+        faces.set(face,{slot,coords});
+      }
+      x=next;
+    }
+  }
+  for(const face of walls)if(!faces.has(face))faces.set(face,{slot:count++});
+  return {count,faces};
+}
+
 // Two sector points per selected vertex, one shared arc per fan. Keep every
 // original quad and its own corner attributes, including across UV seams.
 function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,pathStrip){
@@ -448,7 +481,9 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,path
   }
   const pair=(r,i)=>[corners[r][i],corners[r][(i+1)%4]];
   const trim=(c,d)=>ends.has(c.id)?width/c.p.distanceTo(d.p):0;
+  const bands=[];
   for(const [r,i,s,j,cosine] of strips){
+    const band=[];bands.push(band);
     const a=patch[r][1][i],b=patch[s][1][j];
     for(const [row,k] of [[r,i],[s,j]]){
       const f=patch[row][1],inner=corners[row];
@@ -464,10 +499,10 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,path
         addFace(mesh,first?side:side.reverse());
       }
     }
-    bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,joins,trim:ends.size?trim:null,
+    bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,joins,band,trim:ends.size?trim:null,
       slot:mesh.slots?.get(patch[r][0])});
   }
-  chartFaces(mesh,walls);
+  chartFaces(mesh,walls,{layout:pathStrip?stripCharts(plan.paths,bands,walls,width):null});
   return width;
 }
 
