@@ -412,12 +412,29 @@ test('Rust thinning preserves both ends and ordering of every long-stroke segmen
   const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
   const {instance}=await WebAssembly.instantiate(wasm);
   const {thinBrushHistory}=bindMoveKernel(instance.exports);
-  const source=Array.from({length:2048},(_,i)=>i);
+  const source=Array.from({length:2048},(_,i)=>[i/2048,0]);
   const breaks=[8,11,1025,2047];
-  const expected=source.filter(i=>i%2===0||breaks.includes(i)||breaks.includes(i+1)||i===2047);
   const result=thinBrushHistory(source,breaks);
-  assert.deepEqual(result.stamps,expected);
-  assert.deepEqual(result.breaks,breaks.map(i=>expected.indexOf(i)));
+  const kept=result.stamps.map(p=>source.indexOf(p));
+  assert.ok(kept.length<1500);
+  assert.ok(kept.every((n,i)=>!i||n>kept[i-1]));
+  assert.equal(kept[0],0);assert.equal(kept.at(-1),2047);
   for(let i=0;i<breaks.length;i++)
-    assert.deepEqual(result.stamps.slice(result.breaks[i]-1,result.breaks[i]+1),[breaks[i]-1,breaks[i]]);
+    assert.deepEqual(kept.slice(result.breaks[i]-1,result.breaks[i]+1),[breaks[i]-1,breaks[i]]);
+});
+
+test('long strokes retain early bends and pressure peaks across repeated compaction',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {thinBrushHistory}=bindMoveKernel(instance.exports);
+  let stamps=[];
+  for(let i=0;i<6144;i++){
+    if(stamps.length>=2048)stamps=thinBrushHistory(stamps,[]).stamps;
+    const wave=Math.sin(i*Math.PI/16);
+    stamps.push([i/8192,i<1024?.5+wave*12/4096:.5,i<1024?.5:.5+wave*.4]);
+  }
+  for(const [start,axis,amplitude] of [[0,1,11/4096],[1024,2,.37]]){
+    const values=stamps.filter(([u])=>u*8192>=start&&u*8192<start+256).map(p=>p[axis]);
+    assert.ok(Math.max(...values)>.5+amplitude&&Math.min(...values)<.5-amplitude);
+  }
 });

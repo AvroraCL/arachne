@@ -31,7 +31,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,move_strip_is_opaque,
-  brush_tile_origin,record_uv_brush_input,sample_material_brush_segment,record_material_brush_stamp,thin_uv_brush_history,
+  brush_tile_origin,record_uv_brush_input,sample_material_brush_segment,record_material_brush_stamp,simplify_uv_brush_history,
   plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,extend_brush_coverage,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   query_model_marquee,build_viewport_polygons,
@@ -79,10 +79,16 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return Array.from(new Float64Array(memory.buffer,outputAt,length+Number(!Number.isNaN(pressure))));
   }
   function thinBrushHistory(stamps,breaks){
-    const count=stamps.length,inputAt=spriteAt,indicesAt=inputAt+breaks.length*4,breaksAt=indicesAt+count*4;
+    const count=stamps.length,pointsAt=spriteAt,ranksAt=pointsAt+count*24;
+    const inputAt=ranksAt+count*16,indicesAt=inputAt+breaks.length*4,breaksAt=indicesAt+count*4;
     scratch(breaksAt+breaks.length*4);
     new Uint32Array(memory.buffer,inputAt,breaks.length).set(breaks);
-    const retained=thin_uv_brush_history(count,inputAt,breaks.length,indicesAt,breaksAt);
+    const points=new Float64Array(memory.buffer,pointsAt,count*3);
+    for(let i=0;i<count;i++){
+      const [u,v,pressure=1]=stamps[i];
+      points.set([u,v,pressure],3*i);
+    }
+    const retained=simplify_uv_brush_history(count,pointsAt,ranksAt,inputAt,breaks.length,indicesAt,breaksAt);
     return {
       stamps:Array.from(new Uint32Array(memory.buffer,indicesAt,retained),index=>stamps[index]),
       breaks:Array.from(new Uint32Array(memory.buffer,breaksAt,breaks.length))

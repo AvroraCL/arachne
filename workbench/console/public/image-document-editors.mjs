@@ -5,7 +5,7 @@ import {setShortcutHints} from './area-chrome.mjs';
 import {createChannelPanel} from './image-rgba.mjs';
 import {createBrushTiles} from './image-brush-tile.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
-import {documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
+import {brushGridScale,documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
 import {hasWideGamut,setWorkingSwatch} from './image-display-rgb.mjs';
 import {chooseOutputProfile,chooseExrCopy} from './image-profile-dialog.mjs';
 import {editDocumentSize} from './image-size-dialog.mjs';
@@ -695,7 +695,7 @@ export function createDocumentEditor(ctx,bridge){
     const [x,y,w,h]=documentFrame(image);
     if(w!==image.width||h!==image.height||!Number.isInteger(x)||!Number.isInteger(y))return null;
     return {id:project.document.id,revision:project.document.revision,doc:project.imageContext.documentId,
-      layer,radius:Number(elements['brush-uv-radius'].value),
+      layer,radius:Number(elements['brush-uv-radius'].value)*brushGridScale(image),
       empty:image.layers.every(l=>!l.visible||l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!l.maskStrokes?.length&&!l.maskGradient&&!l.parentId&&!Object.values(l.styles??{}).some(e=>e.enabled)),
       // A sole, unmasked pixel layer is already available in the saved native frame.
       // Its bytes are used for feedback only. The worker confirms the saved pixels.
@@ -923,7 +923,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(commit)void sample.done.then(apply);
   }
   painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,settingsKey:'arachne-document-brush:'+ctx.areaId,preserveUnavailableMode:true,stickySample:true,sampleAnyLayer:true,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.pendingSample()?null:selection?.clip(),onIdle:stroke=>{if(stroke)syncStrokeControls();else{sync();syncStrokeSave();}},
-    context:brushContext,uvBounds:()=>documentClip(currentDocument(project)),cloneTool:()=>cloneTool,
+    context:brushContext,uvPixelScale:()=>brushGridScale(currentDocument(project)),uvBounds:()=>documentClip(currentDocument(project)),cloneTool:()=>cloneTool,
     preview:(op,origin)=>imageStroke(op,origin,false),
     commit:(op,origin)=>imageStroke(op,origin,true),sample:sampleImage,place:()=>{}});
   bindGesture(stage,'image.transform',async(value,play,signal,issue)=>{

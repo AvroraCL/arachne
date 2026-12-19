@@ -15,7 +15,7 @@ const vec=v=>new Vector3(...v);
 
 export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,place,sample,isHandHeld,uvClip,swapInk,
   onIdle=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
-  cloneTool=()=>null,uvBounds=null}){
+  cloneTool=()=>null,uvBounds=null,uvPixelScale=()=>1}){
   const $=id=>elements?.[id]||document.getElementById(id);
   const gizmo=$('projector-gizmo');
   const radiusInput=$('brush-radius'),brushCursor=$('brush-cursor');
@@ -26,6 +26,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
   const flow=elements?.['brush-flow'],spacingControl=elements?.['brush-spacing'];
   const pressureSize=elements?.['brush-pressure-size'],smoothing=elements?.['brush-smoothing'];
   const drawingBrush=!!flow;
+  const uvBrushRadius=()=>Number(uvRadius.value)*uvPixelScale()/4096;
   const tipControls=drawingBrush?Object.fromEntries(Object.keys(brushTipDefaults).map(key=>[key,elements['brush-'+key]])):{};
   let tipAsset='',textureAsset='';
   const tipNotice=drawingBrush?document.createElement('output'):null;
@@ -175,7 +176,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     if(repairMode())cloneTool()?.track(point,gesture?.stroke?.clone?.offset,sampling);
     if(!point||sampling||x<bounds.left||x>bounds.right||y<bounds.top||y>bounds.bottom)
       return setUVCursorVisible(false);
-    const radius=gesture?.uv?gesture.stroke.radius:Number(uvRadius.value)/4096;
+    const radius=gesture?.uv?gesture.stroke.radius:uvBrushRadius();
     const scale=gesture?.uv&&drawingBrush&&pressureSize.checked&&penPressure!==null?Math.max(.05,penPressure):1;
     const diameter=2*radius*scale*canvasBounds.width;
     uvCursor.style.setProperty('--brush-diameter',Math.max(3,diameter)+'px');
@@ -398,7 +399,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       isDrawing,anchorKey,smoothing:isDrawing?Math.max(Number(smoothing.value),studio.stabilizer):0,
       anchor:event.shiftKey&&anchorKey&&brushAnchor?.key===anchorKey?brushAnchor.point:null,
       axisStart:uv&&event.shiftKey?[event.clientX,event.clientY]:null,
-      stroke:{radius:uv?Number(uvRadius.value)/4096:Number(radiusInput.value),hardness:amount(hardness),
+      stroke:{radius:uv?uvBrushRadius():Number(radiusInput.value),hardness:amount(hardness),
         opacity:amount(opacity),stamps:[],
         ...(isDrawing?{flow:amount(flow),spacing:amount(spacingControl),breaks:[]}:{}),
         ...(tip?{tip:{...tip,seed:tip.scatter?crypto.getRandomValues(new Uint32Array(1))[0]:0}}:{}),
@@ -419,7 +420,7 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     event.preventDefault();event.stopImmediatePropagation();
   }
   function drawTipGesture(){
-    const bounds=uvHost.getBoundingClientRect(),diameter=Math.max(3,2*amount(uvRadius)*canvasCoordinates(uvCanvas).width/4096);
+    const bounds=uvHost.getBoundingClientRect(),diameter=Math.max(3,2*uvBrushRadius()*canvasCoordinates(uvCanvas).width);
     const x=tipGesture.x-bounds.left,y=tipGesture.y-bounds.top;
     uvCursor.style.setProperty('--brush-diameter',diameter+'px');
     setTipOutline(canvasCoordinates(uvCanvas),diameter,brushTip());

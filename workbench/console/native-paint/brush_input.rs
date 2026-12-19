@@ -177,37 +177,78 @@ pub extern "C" fn record_material_brush_stamp(
     true
 }
 
-/// Thin a long stroke while retaining the first and last sample of every
-/// disconnected run. The host uses the returned source indices to keep stamps.
+// Measure deviation from the segment between the surviving neighbors in
+// grid pixels. A change in pressure matters even on a perfectly straight line.
+fn loss([a, b, c]: [[f64; 3]; 3]) -> f64 {
+    let delta = |p: [f64; 3]| {
+        [
+            (p[0] - a[0]) * 4096.,
+            (p[1] - a[1]) * 4096.,
+            (p[2] - a[2]) * 32.,
+        ]
+    };
+    let v = delta(c);
+    let w = delta(b);
+    let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let length = dot(v, v);
+    let t = (dot(v, w) / length.max(1e-12)).clamp(0., 1.);
+    let error = [w[0] - t * v[0], w[1] - t * v[1], w[2] - t * v[2]];
+    // Break ties in favor of keeping even spacing on low curvature runs.
+    dot(error, error) + length * 1e-5
+}
+
+/// Remove low-error, non-adjacent samples. The next pass recomputes errors
+/// using the new neighbors. Never join disconnected runs or drop their ends.
 ///
 /// # Safety
-/// Breaks is a sorted list of break_count interior stamp indices. Retained
-/// holds count writable indices. Adjusted holds break_count writable indices.
-/// All buffers are aligned and disjoint.
+/// Input and scratch contain count records. Retained has count slots. Breaks
+/// and adjusted have break_count slots. Buffers are aligned and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn thin_uv_brush_history(
-    count: u32,
+pub unsafe extern "C" fn simplify_uv_brush_history(
+    count: usize,
+    points: *const [f64; 3],
+    scratch: *mut [f64; 2],
     breaks: *const u32,
     break_count: usize,
     retained: *mut u32,
     adjusted: *mut u32,
 ) -> usize {
+    let points = unsafe { from_raw_parts(points, count) };
+    let ranks = unsafe { from_raw_parts_mut(scratch, count) };
     let breaks = unsafe { from_raw_parts(breaks, break_count) };
-    let retained = unsafe { from_raw_parts_mut(retained, count as usize) };
+    let keep = unsafe { from_raw_parts_mut(retained, count) };
     let adjusted = unsafe { from_raw_parts_mut(adjusted, break_count) };
-    let (mut kept, mut next_break) = (0, 0);
-    for index in 0..count {
-        let starts_run = breaks.get(next_break) == Some(&index);
-        if starts_run {
-            adjusted[next_break] = kept as u32;
-            next_break += 1;
-        }
-        if index % 2 == 0
-            || starts_run
-            || breaks.get(next_break) == Some(&(index + 1))
-            || index + 1 == count
+    keep.fill(1);
+    let mut n = 0;
+    for (i, triple) in points.windows(3).enumerate() {
+        if breaks.binary_search(&((i + 1) as u32)).is_ok()
+            || breaks.binary_search(&((i + 2) as u32)).is_ok()
         {
-            retained[kept] = index;
+            continue;
+        }
+        ranks[n] = [loss([triple[0], triple[1], triple[2]]), (i + 1) as f64];
+        n += 1;
+    }
+    ranks[..n].sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let mut removed = 0;
+    for &[_score, index] in &ranks[..n] {
+        if removed >= count / 3 {
+            break;
+        }
+        let i = index as usize;
+        if keep[i - 1] != 0 && keep[i + 1] != 0 {
+            keep[i] = 0;
+            removed += 1;
+        }
+    }
+    let (mut kept, mut next) = (0, 0);
+    for i in 0..count {
+        if breaks.get(next) == Some(&(i as u32)) {
+            adjusted[next] = kept as u32;
+            next += 1;
+        }
+        if keep[i] != 0 {
+            keep[kept] = i as u32;
             kept += 1;
         }
     }

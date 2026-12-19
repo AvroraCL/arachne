@@ -8,6 +8,10 @@ export const {validDimensions,initialFrame,validFrame}=documentGeometry;
 export function documentFrame(doc){
   return doc?.frame??initialFrame(doc?.width??editingSide,doc?.height??editingSide);
 }
+// Keep existing strokes in grid coordinates. New brush settings are in output pixels.
+export function brushGridScale(doc){
+  return doc?documentFrame(doc)[2]/doc.width:1;
+}
 export function documentClip(doc){
   return documentGeometry.clip(documentFrame(doc));
 }
