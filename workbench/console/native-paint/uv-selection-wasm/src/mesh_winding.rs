@@ -237,6 +237,7 @@ fn solve(req: Request) -> Result<Value> {
         "inset" => inset::plan(&req, &edges),
         "quads" => Ok(pair(&req, &edges)),
         "dissolveVertices" | "dissolveEdges" => dissolve::plan(&req, &edges),
+        "subdivideEdges" => knife::subdivide(&req, &edges),
         "knife" => knife::plan(&req, &edges),
         "fillEdges" | "fillVertices" | "bridgeEdges" => patch::close(&req, &edges),
         _ => Err("未知的面操作"),

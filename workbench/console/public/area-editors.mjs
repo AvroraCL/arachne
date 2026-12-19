@@ -447,7 +447,10 @@ export function registerAreaEditors(registry,bridge){
       return true;
     }
     let previewingMesh=false;
-    const meshHooks={request:(origin,body)=>bridge.editMesh(origin,body,doc=>modeler.reselectMesh(doc)),
+    const meshHooks={request:(origin,body)=>bridge.editMesh(origin,body,doc=>{
+        if(body.operation?.type==='loop'&&mode==='edit')chooseElement('edge');
+        modeler.reselectMesh(doc);
+      }),
       preview:(op,parts)=>{
         const clear=modeler.previewMesh(op,parts);
         previewingMesh=true;syncRenderPreview();

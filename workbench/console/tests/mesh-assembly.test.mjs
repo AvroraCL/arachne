@@ -204,3 +204,29 @@ test('融并共面内部顶点时重建单一边界，不留下洞',async()=>{
   assert.deepEqual(group.ring.map(([r,i])=>faces[r][i][0]),[0,1,2,3]);
   assert.throws(()=>planMeshFaces({...request,picked:[0,1,2,3,4]}),/孔洞|简单面/);
 });
+
+test('局部细分共用中点，保留两侧 UV 和接缝，选中新边可再次细分',async()=>{
+  const bytes=await primitiveGlb('cube',true);
+  const src=loadPart(unpack(bytes),0),[a,b]=src.faces.values().next().value;
+  const pair=[a,b].map(c=>src.renderIds.indexOf(c.id));
+  const marked=await edit(bytes,'markSeam',{parts:[{primitive:0,selected:pair}]});
+  const cut=await edit(marked.bytes,'subdivideEdges',{parts:[{primitive:0,selected:marked.selection.edges}]});
+  const mesh=loadPart(unpack(cut.bytes),0);
+  assert.equal(mesh.seams.length,2);
+  assert.equal(cut.selection.edges.length,4);
+  const mid=a.p.clone().lerp(b.p,.5);
+  const corners=[...mesh.faces.values()].flat().filter(c=>c.p.distanceTo(mid)<1e-6);
+  assert.ok(corners.some(c=>c.uv.distanceTo(a.uv.clone().lerp(b.uv,.5))<1e-6));
+  const again=await edit(cut.bytes,'subdivideEdges',{parts:[{primitive:0,selected:cut.selection.edges}]});
+  assert.equal(again.selection.edges.length,8);
+});
+
+test('四边面四边一起细分得到四块，选择结果对应分段后的八条边',async()=>{
+  const bytes=await primitiveGlb('plane',true),m=loadPart(unpack(bytes),0);
+  const face=m.faces.values().next().value;
+  const edges=face.flatMap((c,i)=>[c,face[(i+1)%face.length]].map(v=>m.renderIds.indexOf(v.id)));
+  const result=await edit(bytes,'subdivideEdges',{parts:[{primitive:0,selected:edges}]});
+  const after=loadPart(unpack(result.bytes),0);
+  assert.deepEqual([...after.faces.values()].map(f=>f.length),[4,4,4,4]);
+  assert.equal(result.selection.edges.length,16);
+});

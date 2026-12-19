@@ -46,6 +46,9 @@ test('内插后下挤形成凹槽，倒角和环切保持封闭',async()=>{
 test('多次环切保持封闭，滑移与数量可重算',async()=>{
   const op={type:'loop',edge:[0,2],factor:.3,count:3};
   const result=await edit(cube(),op),mesh=part(result.bytes);
+  assert.equal(result.selection.edges.length,24);
+  const marked=await edit(result.bytes,{type:'markSeam',parts:[{primitive:0,selected:result.selection.edges}]});
+  assert.equal(part(marked.bytes).seams.length,12);
   assert.equal(mesh.faces.size,18);near(volume(mesh),8);
   assert.equal(boundary([...mesh.faces.values()]).length,0);
   assert.equal(part((await edit(result.bytes,{...op,count:2},0)).bytes).faces.size,14);

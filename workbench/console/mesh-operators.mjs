@@ -216,7 +216,7 @@ function ring(mesh,op){
     // Keep cut IDs continuous around the ring, but interpolate UVs on each side of seams.
     return Array.from({length:count},(_,i)=>lerp(u,v,(i+2*factor)/(count+1),cuts.get(key)+i));
   }
-  let quadCount=0;
+  const inserted=new Map();
   function walk(reverse){
     [a,b]=reverse?[edge[1],edge[0]]:edge;
     const split=(left,right)=>reverse?cut(right,left).reverse():cut(left,right);
@@ -233,18 +233,35 @@ function ring(mesh,op){
         mesh.faces.set(id,[f[0],...split(f[0],f[1]),...f.slice(1)]);
         return false;
       }
-      seen.add(id);quadCount++;
+      seen.add(id);
       if(mesh.faces.size+count>capacity.faces)throw Error('环切结果超过 本机 '+capacity.faces+' 面预算');
       const [u,v,w,x]=f,p=[u,...split(u,v),v],q=[x,...split(x,w),w];
       mesh.faces.set(id,[u,p[1],q[1],x]);
-      for(let i=1;i<=count;i++)addFace(mesh,[p[i],p[i+1],q[i+1],q[i]]);
+      const slot=mesh.slots?.get(id)??0;
+      if(!inserted.has(slot))inserted.set(slot,[]);
+      for(let i=1;i<=count;i++){
+        inserted.get(slot).push([p[i].id,q[i].id]);
+        mesh.slots?.set(mesh.nextFace,slot);
+        addFace(mesh,[p[i],p[i+1],q[i+1],q[i]]);
+      }
       a=x.id;b=w.id;
     }while(edgeKey(a,b)!==start);
     if(a!==(reverse?edge[1]:edge[0]))throw Error('面环方向不一致');
     return true;
   }
   if(!walk(false))walk(true);
-  if(!quadCount)throw Error('选边两侧没有可环切的四边面');
+  if(!inserted.size)throw Error('选边两侧没有可环切的四边面');
+  return inserted;
+}
+
+// Index the committed render rows, including split UV corners, after topology changes.
+export function edgeRows(mesh,pairs){
+  const first=new Map();
+  mesh.renderIds.forEach((id,i)=>{if(!first.has(id))first.set(id,i);});
+  return pairs.flatMap(pair=>pair.map(id=>{
+    if(!first.has(id))throw Error('新边所在的材质分区已变化');
+    return first.get(id);
+  }));
 }
 
 // A high-valence triangle fan can meet the clipping plane again far from

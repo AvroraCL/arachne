@@ -3,7 +3,7 @@ import {studio} from './studio-runtime.mjs';
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
 export const objectEditLabels={
-  knife:'切刀',dissolveVertices:'融并顶点',dissolveEdges:'融并边',
+  knife:'切刀',subdivideEdges:'细分选中边',dissolveVertices:'融并顶点',dissolveEdges:'融并边',
   duplicateObjects:'复制物体',joinObjects:'合并物体',parentObjects:'设置父级',unparentObjects:'清除父级',
   duplicateFaces:'复制选中面',separateFaces:'按选中面分离',separateMaterial:'按材质分离',separateLoose:'按松散部件分离',
   setOrigin:'设置原点',applyTransform:'应用变换',

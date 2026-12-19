@@ -1,7 +1,7 @@
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {worldMatrix} from './mesh-glb.mjs';
-import {editMesh} from './mesh-operators.mjs';
+import {editMesh,edgeRows} from './mesh-operators.mjs';
 
 // Evaluate each owner in its own metric frame. Join coincident material borders
 // only for the operation, then put surviving polygons back into their slots.
@@ -52,7 +52,9 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
       indexSelection(input);
       const triangles=[];
       input.triFaces.forEach((id,i)=>{if(selected.delete(id))triangles.push(i);});
-      if(triangles.length||primitive===slot)output.push({node,primitive,triangles});
+      if(op.type==='loop'){
+        if(width.has(primitive))output.push({node,primitive,edges:edgeRows(input,width.get(primitive))});
+      }else if(triangles.length||primitive===slot)output.push({node,primitive,triangles});
     }
   }
   return output;

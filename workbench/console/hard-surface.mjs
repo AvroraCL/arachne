@@ -13,7 +13,7 @@ import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,reserveOriginalU
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
 import {editAcrossMeshes} from './mesh-multi-edit.mjs';
-import {editMesh} from './mesh-operators.mjs';
+import {editMesh,edgeRows} from './mesh-operators.mjs';
 import {combinePrimitives,booleanMesh} from './mesh-boolean.mjs';
 import {primitiveGlb} from './primitive-model.mjs';
 
@@ -387,7 +387,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         return op.primitive===i||modifiers.includes(op.type);
       });
       const assembly=assemblyTypes.has(first?.type);
-      changed.set(k,{node,i,mesh:loadPart(file,node,i,assembly||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
+      changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
     }
     return changed.get(k).mesh;
   }
@@ -559,6 +559,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       if(step===steps.length-1)selection={node:op.node,parts};
       continue;
     }
+    let loopEdges;
     let target=part(op.node,op.primitive);
     if(target.channelNames?.length&&[...booleans,'replaceTriangles','dynamic','voxel'].includes(op.type))
       throw Error('该操作暂不支持转移附加顶点属性，请保留原件并使用静态副本');
@@ -699,6 +700,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const edit=op.type==='extrude'&&metric.determinant()<0?{...op,mm:-op.mm}:op;
       transform(target,metric);
       const width=editMesh(target,edit);
+      if(op.type==='loop')loopEdges=width.get(0);
       if(step===requestedStep&&op.type==='bevel')bevelMm=width;
       transform(target,metric.invert());
     }
@@ -709,6 +711,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const selected=[];
       if(selectedFaces)target.triFaces.forEach((id,i)=>{if(selectedFaces.delete(id))selected.push(i);});
       selection={node:op.node,primitive:op.primitive,triangles:selected};
+      if(loopEdges)selection.edges=edgeRows(target,loopEdges);
       if(op.type==='dynamic'||modifiers.includes(op.type)&&!op.edge)
         selection.object=true;
       if(selectedVertices){

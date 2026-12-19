@@ -5,7 +5,7 @@ import {edgeKey,triangles} from './mesh-glb.mjs';
 import {planMeshFaces} from './public/uv-selection-geometry.mjs';
 import {deletionStep} from './mesh-delete.mjs';
 
-export const topologyTypes=new Set(['knife','dissolveVertices','dissolveEdges']);
+export const topologyTypes=new Set(['knife','subdivideEdges','dissolveVertices','dissolveEdges']);
 const index=value=>Number.isSafeInteger(value)&&value>=0;
 const anchor=v=>Array.isArray(v)&&v.length===3&&index(v[0])&&index(v[1])&&v[0]!==v[1]&&
   Number.isFinite(v[2])&&v[2]>=0&&v[2]<=1;
@@ -29,6 +29,11 @@ export function topologyParts(operation,count){
   });
 }
 function interpolate(face,[id,i,t],positions){
+  if(i===face.length){
+    const avg=field=>face.reduce((sum,c)=>sum.addScaledVector(c[field],1/face.length),face[0][field].clone().setScalar(0));
+    return {id,p:avg('p'),uv:avg('uv'),n:face.every(c=>c.n)?avg('n').normalize():null,
+      extra:blendData(face.map(c=>c.extra),face.map(()=>1/face.length))};
+  }
   const a=face[i],b=face[(i+1)%face.length];
   if(!t)return a;
   // Opposite half-edges can round in opposite directions (especially near
@@ -93,10 +98,10 @@ export function editTopology({node,type,parts},{part,indexSelection}){
         if(row==null)throw Error('切割面已变化');
         return [row,point(a),point(b)];
       })});
-    const touched=cuts?split(mesh,rows,plan):dissolve(mesh,rows,plan,type==='dissolveEdges');
+    const touched=plan.edits?split(mesh,rows,plan):dissolve(mesh,rows,plan,type==='dissolveEdges');
     indexSelection(mesh);
     const result={primitive,triangles:mesh.triFaces.flatMap((id,i)=>touched.has(id)?[i]:[])};
-    if(cuts){
+    if(plan.edits){
       const first=new Map();
       mesh.renderIds.forEach((id,i)=>{if(!first.has(id))first.set(id,i);});
       result.edges=plan.edges.flatMap(pair=>pair.map(id=>first.get(id)));
