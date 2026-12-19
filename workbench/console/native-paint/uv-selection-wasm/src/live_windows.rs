@@ -41,6 +41,7 @@ pub unsafe extern "C" fn plan_live_stroke_window(
     buffer: *mut f64,
     length: usize,
     bleed: f64,
+    displayed: usize,
 ) -> bool {
     let data = unsafe { std::slice::from_raw_parts_mut(buffer, length) };
     let (output, payload) = data.split_at_mut(3);
@@ -54,7 +55,25 @@ pub unsafe extern "C" fn plan_live_stroke_window(
         };
         let reach = radius * (tip + scatter) * GRID + 4. + bleed;
         let (stamps, next) = rest.split_at(*count as usize * 2);
-        for stamp in stamps.chunks_exact(2) {
+        // A filtered draft can reuse the displayed prefix only while a longer
+        // path cannot change its dab spacing (see brush::for_each_dab). Count
+        // disconnected sections conservatively, including the jump distance.
+        let first = displayed.saturating_sub(1);
+        if displayed != 0 {
+            if !next.is_empty() || displayed >= *count as usize {
+                return false;
+            }
+            let diameter = 2. * radius * GRID;
+            let budget = (128_000_000. / (diameter * diameter)).clamp(256., 16000.);
+            let mut length = 0.;
+            for pair in stamps.windows(4).step_by(2) {
+                length += (pair[2] - pair[0]).hypot(pair[3] - pair[1]) * GRID;
+                if length + 1. >= budget {
+                    return false;
+                }
+            }
+        }
+        for stamp in stamps.chunks_exact(2).skip(first) {
             for (range, position) in bounds.iter_mut().zip(stamp) {
                 let center = position * GRID;
                 range[0] = range[0].min(center - reach);

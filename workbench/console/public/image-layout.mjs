@@ -18,7 +18,11 @@ export function imageLivePatchPlan(image){
         needsStack:Boolean(layer.clipped||layer.warp||layer.maskTransform||layer.maskWarpSteps?.length||layer.edgeDecontaminate),
         adjustment:layer.kind==='adjustment'?{type:layer.adjustment?.type,radius:layer.adjustment?.radius}:undefined,
         maskFeather:layer.maskFeather,styles:layer.styles}))});
-    plan={patchable,localEdits,layers:new Map(layers.map((layer,index)=>[layer.id,{layer,bleed:bleed[index]}]))};
+    // An adjustment above the pen must be evaluated with the live pixels.
+    // The independent brush planes cannot represent that dependency.
+    const lastAdjustment=layers.findLastIndex(layer=>layer.kind==='adjustment');
+    plan={patchable,localEdits,layers:new Map(layers.map((layer,index)=>[layer.id,
+      {layer,bleed:bleed[index],...(index<lastAdjustment?{adjusted:true}:{})}]))};
     livePatchPlans.set(image,plan);
   }
   return plan;

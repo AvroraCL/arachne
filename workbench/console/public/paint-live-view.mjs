@@ -1,6 +1,7 @@
 import {bandRows,readFrameBytes,readMaterialBands,validMaterialStride} from './material-frame.mjs';
 import {requestMaterial} from './material-preview-requests.mjs';
 import {createImageOpacityPreview} from './image-opacity-preview.mjs';
+import {brushInputBuffer} from './image-move-kernel.mjs';
 import {matchesLayerPatch} from './image-layout.mjs';
 import {createMovePreview,isMoveSelection,isTransformPreview} from './image-move-preview.mjs';
 import {hasWideGamut,imageDisplaySpace,needsDisplayRGB,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
@@ -52,6 +53,20 @@ function draftWindow(edits,state,kind){
   const bounds=!state.inspectMask&&edits.length===1&&state.draftBounds?.(edits[0]);
   if(!bounds&&!state.visiblePixels)return;
   return liveBoundedWindow(bounds,documentFrame(state.imageGeometry),state.visiblePixels,state.nativeCanvas?2048:(state.fastSize??256));
+}
+
+// Derive damage from the last patch actually drawn, never a pending request.
+// The worker still receives the full stroke (pressure, spacing and overlap).
+function filteredTail(state,edits,previous){
+  if(!state.filteredStroke||!state.nativeCanvas||edits.length!==1||previous?.key!==state.key||
+     state.inspectMask||hasWideGamut(state.colorSpace))return;
+  const edit=edits[0],prior=previous.operation,stroke=edit.stroke,old=prior?.stroke;
+  if(edit.layerId!==prior?.layerId||edit.target!=='pixels'||prior?.target!=='pixels'||
+     !stroke?.[brushInputBuffer]||stroke[brushInputBuffer]!==old?.[brushInputBuffer]||stroke.clone)return;
+  const count=old.stamps.length;
+  if(!count||count>=stroke.stamps.length||stroke.stamps[0]!==old.stamps[0]||
+     stroke.stamps[count-1]!==old.stamps[count-1])return;
+  return liveStrokeWindow(edits,[[0,detailSize],[0,detailSize]],state.strokeBleed,count);
 }
 
 function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeometry,size}){
@@ -369,9 +384,11 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
           patched=localInk=moveDirty=null;detailFailure=null;
           warmMovePixels(context());onFrame({request,pixels:next,window});status();return;
         }
-        if(patched&&patched.request.key===key&&patched.window.join(',')!==window.join(',')){
+        if(patched&&patched.request.key===key&&!request.appendPatch&&
+           (patched.request.appendPatch||patched.window.join(',')!==window.join(','))){
           const [left,top,side]=patched.window;
-          ctx.putImageData(image,0,0,left-ox,top-oy,side,side);
+          if(patched.request.appendPatch)ctx.putImageData(image,0,0);
+          else ctx.putImageData(image,0,0,left-ox,top-oy,side,side);
         }
         const patch={window,request,pixels:next};
         restoreMove();
@@ -501,9 +518,11 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
     if(!continued)lanes.fast?.controller.abort();
     lanes.detail?.controller.abort();
     if(size!==detailSize)detailFailure=null;
-    const window=savedWindow??(plan.tryWindow?draftWindow(strokes,state,windowKind):undefined);
+    const tail=plan.tryWindow&&windowKind==='stroke'&&patched&&!localInk?
+      filteredTail(state,strokes,patched.request):undefined;
+    const window=savedWindow??tail??(plan.tryWindow?draftWindow(strokes,state,windowKind):undefined);
     if(plan.fullWithoutWindow&&!window)size=detailSize;
-    intent={...state,operation,target,size,window,windowKind,savedWindow,movePreparation,manualDetail:size===detailSize&&!state.detail,group:continued?intent.group:lanes.group()};
+    intent={...state,operation,target,size,window,windowKind,savedWindow,appendPatch:!!tail,movePreparation,manualDetail:size===detailSize&&!state.detail,group:continued?intent.group:lanes.group()};
     if(moveDirty&&!operation&&baseFrame?.request.key===state.key)restoreMove();
     if(operation){
       warmOpacity(state);

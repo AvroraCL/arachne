@@ -695,7 +695,8 @@ export function createDocumentEditor(ctx,bridge){
     const image=currentDocument(project),layer=currentLayer(project);
     if(disposed||!shown||!image||!layer)return null;
     const [x,y,w,h]=documentFrame(image);
-    const aligned=imageLivePatchPlan(image).patchable;
+    const {layers,patchable:aligned}=imageLivePatchPlan(image);
+    if(layers.get(layer.id)?.adjusted)return null;
     const frameBox=aligned?[x,y,w,h]:null;
     return {id:project.document.id,revision:project.document.revision,doc:project.imageContext.documentId,
       layer,frameBox,radius:Number(elements['brush-uv-radius'].value)*brushGridScale(image),
@@ -735,7 +736,7 @@ export function createDocumentEditor(ctx,bridge){
       let visiblePixels;
       const plan=imageLivePatchPlan(image),{layers}=plan,standard=!isolated(image);
       const patchable=standard&&plan.patchable,localEdits=standard&&plan.localEdits;
-      const {layer:selected,bleed:strokeBleed=0}=layers.get(c.layerId)??{};
+      const {layer:selected,bleed:strokeBleed=0,adjusted}=layers.get(c.layerId)??{};
       if(patchable&&extent()*zoom>=4096*.9)
         visiblePixels=canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect());
       return {id:doc.id,revision:doc.revision,documentId:c.documentId,inspectMask:c.inspectMask?c.layerId:null,channel:plane(),
@@ -745,7 +746,7 @@ export function createDocumentEditor(ctx,bridge){
         nativeCanvas:prefs.autoDetail,patchLayer:localEdits?selected?.id:null,maskEnabled:selected?.maskEnabled,
         imageDocument:image,opacityLayer:standard?selected?.id:null,savedBounds:patchable&&!c.inspectMask?previous=>savedLayerDamage(previous,image,doc.paint.assets):undefined,
         draftBounds:patchable?op=>layoutDamage(image.layers,doc.paint.assets,op):undefined,
-        fastSize,visiblePixels,strokeBleed,detail:prefs.autoDetail,detailDelay:prefs.detailDelay,key:JSON.stringify([doc.id,doc.revision,c.documentId,c.inspectMask?c.layerId:null])};
+        fastSize,visiblePixels,strokeBleed,filteredStroke:adjusted&&localEdits,detail:prefs.autoDetail,detailDelay:prefs.detailDelay,key:JSON.stringify([doc.id,doc.revision,c.documentId,c.inspectMask?c.layerId:null])};
     },
     onFrame:frame=>{
       stage.dataset.strokeWindow=frame.window?.join(',')??'';

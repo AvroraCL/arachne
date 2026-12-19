@@ -1134,3 +1134,30 @@ test('dirty regions accumulate filter margins above the painted layer only',()=>
   assert.equal(plan.layers.get('tone').bleed,0);
   assert.equal(imageLivePatchPlan({...image,layers:[filter('bad','gaussianBlur',-5)]}).localEdits,false);
 });
+
+test('filtered drawing extends only the visible prefix and restores the original frame on cancel',async t=>{
+  const {brushInputBuffer}=await import('../public/image-move-kernel.mjs');
+  const {liveStrokeWindow}=await import('../public/uv-selection-geometry.mjs');
+  const {view,requests,finish,configure,drawn}=fixture(t,true,{rgba:true});
+  t.after(()=>view.dispose());
+  const visiblePixels=[[0,4096],[0,4096]];
+  configure({documentId:'d',nativeCanvas:true,filteredStroke:true,patchLayer:'ink',strokeBleed:48,visiblePixels});
+  view.refresh();await finish(0,11,4096);
+  const stamps=[[.38,.5],[.5,.5]];
+  const mark=()=>({op:'image',action:'stroke',layerId:'ink',target:'pixels',
+    stroke:{radius:32/4096,stamps:stamps.slice(),[brushInputBuffer]:stamps}});
+  async function apply(index,size){
+    const {window}=requests[index].data;
+    assert.equal(window[2],size);
+    requests[index].resolve(new Response(new Uint8Array(size*size*4).fill(index+20),{headers:{'X-Paint-Window':window.join(',')}}));
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  view.update(mark());await apply(1,768);
+  stamps.push([.51,.5]);view.update(mark());await apply(2,256);
+  assert.deepEqual(drawn,[11,21,22]);
+  view.update(null);
+  assert.equal(drawn.at(-1),11);
+  const long=mark();
+  long.stroke.stamps=Array.from({length:40},(_,i)=>[i%2?.38:.52,.5]);
+  assert.equal(liveStrokeWindow([long],visiblePixels,48,39),undefined);
+});

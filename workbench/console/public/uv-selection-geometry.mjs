@@ -1228,7 +1228,7 @@ export function selectionHasShape(rect,polygon){
   return Boolean(kernel.selection_has_shape(coordinatePointer,coordinatePointer+32,count));
 }
 
-export function liveStrokeWindow(edits,visible,bleed=0){
+export function liveStrokeWindow(edits,visible,bleed=0,displayed=0){
   if(!visible)return;
   const length=7+edits.reduce((total,{stroke})=>total+4+stroke.stamps.length*2,0);
   const data=coordinates(length);
@@ -1241,7 +1241,7 @@ export function liveStrokeWindow(edits,visible,bleed=0){
     data[offset++]=stroke.stamps.length;
     offset=writePairs(data,offset,stroke.stamps);
   }
-  if(kernel.plan_live_stroke_window(coordinatePointer,length,bleed))return Array.from(data.subarray(0,3));
+  if(kernel.plan_live_stroke_window(coordinatePointer,length,bleed,displayed))return Array.from(data.subarray(0,3));
 }
 
 export function liveBoundedWindow(bounds,frame,visible,limit){
