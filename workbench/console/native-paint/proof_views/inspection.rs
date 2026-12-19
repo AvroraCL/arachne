@@ -1,5 +1,6 @@
 //! Model-wide inspection. Geometry and colour are separate observations:
 //! crossing a material boundary does not imply a painting error.
+mod filter;
 mod labels;
 mod sampling;
 use super::{document_png_info, encode_scanlines, ProofViews, Result};
@@ -219,6 +220,9 @@ impl ProofViews {
             (0usize, 0usize, 0usize, 0usize);
         let (mut extra, mut sparse) = (0usize, 0usize);
         let mut fine = 0usize;
+        let mut sparse_contrast = 0usize;
+        let mut filtered_risk = 0usize;
+        let mut issues = Vec::new();
         let mut ultra = 0usize;
         let mut recognized = 0usize;
         let mut partial = 0usize;
@@ -280,6 +284,7 @@ impl ProofViews {
             let edges = grouped.remove(&slot).unwrap_or_default();
             let start = reviews;
             let start_fine = fine;
+            let start_issues = issues.len();
             let start_ultra = ultra;
             let mut high = None;
             let lines = |[a, b]: [FaceEdge; 2]| {
@@ -393,6 +398,14 @@ impl ProofViews {
                     *skipped_reasons.entry(missing).or_insert(0usize) += 1;
                 }
                 let review = result.review;
+                let uncertain = result.independent < 3 && result.peak.is_some_and(|d| d > 48);
+                let filtered = frame
+                    .as_ref()
+                    .filter(|_| result.count > 0)
+                    .map(|f| filter::Filtered::inspect(f, [left, right]));
+                let risk = filtered.as_ref().is_some_and(|d| d.stable());
+                sparse_contrast += usize::from(uncertain);
+                filtered_risk += usize::from(risk);
                 reviews += usize::from(review);
                 tested += usize::from(result.count > 0);
                 sparse += usize::from((1..3).contains(&result.independent));
@@ -400,6 +413,8 @@ impl ProofViews {
                     let color = if review {
                         marked.extend([left, right]);
                         [255, 121, 38]
+                    } else if uncertain || risk {
+                        [252, 201, 69]
                     } else if slot != other {
                         [206, 135, 255]
                     } else {
@@ -413,10 +428,22 @@ impl ProofViews {
                 if slot > other {
                     continue;
                 }
-                if pairs.is_some() || (review && highlights.len() < 12) {
+                if pairs.is_some() || review || uncertain || risk {
                     let obj = mesh.objects[a.face];
                     let mut row = json!({"object":self.objects.get(obj as usize),"objectIndex":obj,"faces":[a.face,b.face],
                         "slots":[name,index.get(&other)],"edges":[left,right],"samples":[sa,sb],"samplePairs":result.count,"independentPairs":result.independent,"maxDelta":result.peak,"review":review});
+                    if let Some(metric) = filtered {
+                        row["filtered2k"] = metric.summary();
+                    }
+                    if review || uncertain || risk {
+                        row["sparseContrast"] = json!(uncertain);
+                        row["triangles"] = json!([mesh.positions[a.face], mesh.positions[b.face]]);
+                        row["uvFaces"] = json!([mesh.uv[a.face], mesh.uv[b.face]]
+                            .map(|tri| tri.map(|[u, v]| [u, 1. - v])));
+                        if issues.len() - start_issues < 256 {
+                            issues.push(row.clone());
+                        }
+                    }
                     if result.count == 0 {
                         row["skipped"] = json!(missing);
                     }
@@ -491,6 +518,7 @@ impl ProofViews {
         }
         let mut report = json!({"resolution":2048,"slots":rows,"objects":self.objects.len(),"triangles":mesh.positions.len(),
             "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"sampled8k":ultra,"fineSampled":fine,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
+            "sparseContrast":sparse_contrast,"filteredRisk":filtered_risk,"issues":issues,
             "recognized":recognized,"partial":partial,"readings":readings,"labels":label_count,"editable":editable,"candidates":label_count-editable,"unavailable":unavailable,
             "openEdges":skipped[0],"nonManifold":skipped[1],"invalidPairs":skipped[2]});
         if let Some(a) = &atlas {
