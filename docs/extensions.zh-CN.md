@@ -23,6 +23,10 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 把 `ID` 换成工程 ID，`N` 换成预览返回的 `revision`。`args.json` 示例为 `{"slot":"Porcelain","layers":["实际图层ID"],"color":"#3274b6"}`。请用查询结果中的同一纹理集和可编辑的底色填充层。检查 `changes` 的前后值。修订冲突时重新读取和预览。`committed` 为真表示已提交到工作台，交付文件仍需保存。
 
+## 可选 CAD 导出（开发版）
+
+[CAD Bridge 安装与圆环示例](../examples/plugins/cad-bridge/README.md)需要更新工作台和 CLI。新权限 `design.read` 向受信任的本机程序提供米制部件参数、装配变换、建模操作和未通过检查的部件。`file.output` 允许程序在本次任务目录中写入 `result.step` 或 `result.iges`，并返回对应的 `outputFormat`。预览不交付文件。工作台通过一次性下载地址交付，十分钟后失效。CLI 使用 `plugin run … --output 路径`，拒绝覆盖已有文件。
+
 ## 0.3.4 新增能力
 
 仍使用 0.3.2 安装包时，请下载[匹配的工作台工具示例](https://github.com/AvroraCL/arachne/tree/v0.3.2/examples/plugins/studio)。

@@ -23,6 +23,10 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 Use `{"slot":"Porcelain","layers":["LAYER_ID"],"color":"#3274b6"}` for `args.json`. Substitute actual IDs from the same slot, choosing editable fills with a base color and no color map. Review `changes` and repeat the preview if the revision changes. A `committed` result updates the workbench. Save your project separately.
 
+## Optional CAD export (development builds)
+
+[CAD Bridge](../examples/plugins/cad-bridge/) requires an updated host and CLI. The `design.read` permission provides a trusted local process with verified part recipes in meters, assembly transforms, supported operations and preflight issues. With `file.output`, a process can write `result.step` or `result.iges` in its job directory and return the matching lowercase `outputFormat`. Preview produces no download. The workbench uses a single-use link that expires after ten minutes. The CLI streams the file with `plugin run … --output PATH` and refuses to overwrite existing files.
+
 ## New in 0.3.4
 
 If you use the 0.3.2 binaries, use the [matching Studio sample](https://github.com/AvroraCL/arachne/tree/v0.3.2/examples/plugins/studio).

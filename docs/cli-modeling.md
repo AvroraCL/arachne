@@ -1,5 +1,7 @@
 # 用 CLI 制作部件模型
 
+开发版可用 `part resize --archive original.arcd --name Washer --radius 0.006 --output adjusted.arcd` 修改带参数圆环的内孔半径并另存。导出 STEP 实体或 IGES 曲面需要[可选 CAD Bridge 插件](../examples/plugins/cad-bridge/README.md)。
+
 先确定要操作哪一份工程。用 `part list --file design.json` 看建模源稿，用 `part list --project ID` 看已登记的工作副本，用 `part list --archive panel.zip` 看交付包。直接返工 ZIP 时，用 `--output` 指定新包。
 
 `arachne project list` 会显示实际查询的数据目录，即使目录为空。从源码仓库根目录运行 `arachne project list --data-dir workbench/console/data` 可查看本地网页版的工程。其他位置可用 `--data-dir` 或 `ARACHNE_DATA_DIR` 指定目录，显式参数优先。`--json` 的列表回执包含 `dataDir` 和 `projects`。
