@@ -45,7 +45,7 @@ export function resolveMotion(clip,paint){
 export function createSession(project,getView,error){
   let bindingEdit=false;
   let frame=1,clip=blankClip(),current={kind:'camera',target:'view'},draft=null;
-  let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,disposed=false;
+  let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,deadline=0,disposed=false;
   let exportSide=512;
   let generation=0,playback=0,controller,exporting=false,cancelled=false,writing=false,previousView,focus='',missing='';
   let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,live,rest,readyTargets;
@@ -97,7 +97,7 @@ export function createSession(project,getView,error){
     return unit;
   }
   function stop(){
-    playback++;cancelAnimationFrame(raf);audio.stop();
+    playback++;cancelAnimationFrame(raf);clearTimeout(deadline);audio.stop();
     if(playing){playing=false;tell('play');preview();}
   }
   function sample(step=1,end=clip.end){
@@ -120,7 +120,7 @@ export function createSession(project,getView,error){
     const near=track()?.keys.findLast(k=>k.frame<=frame)??track()?.keys[0];
     mode=near?.interpolation??(studio.interpolation!=='auto'?studio.interpolation:current.kind==='camera'?'orbit':'smooth');
   }
-  async function display(){
+  async function display(inTick=false){
     const view=getView(),d=doc();
     if(!view||disposed||!d)return;
     if(view!==previousView){paintKey='';previousView?.animationTools?.(null);}
@@ -143,10 +143,7 @@ export function createSession(project,getView,error){
       return readyTargets.get(kind).has(id);
     };
     for(const t of next){
-      if(t.kind==='bone'||t.kind==='shape'){
-        const binding=(t.kind==='bone'?clip.bones:clip.shapes)?.find(b=>b.id===t.target);
-        if(binding&&!available('object',binding.object))absent.push(binding.object);
-      }
+      // Binding objects are already validated in the pass over the entire rig below.
       if(!available(t.kind,t.target)){absent.push(t.target);continue;}
       for(const id of [t.parent,t.aim])if(id&&!available('object',id))absent.push(id);
       if(t.kind==='opacity')operations.push({id:t.target,opacity:t.values[0]});
@@ -169,7 +166,13 @@ export function createSession(project,getView,error){
       },
       update:(v,indices,done)=>api.edit(v,indices,done)
     });
-    if(!operations.length){paintKey='';view.setAnimationPaint(null);return;}
+    if(!operations.length){
+      paintKey='';view.setAnimationPaint(null);
+      // Present the pose inside this animation callback. Asynchronous paint
+      // still schedules its own redraw when the requested pixels arrive.
+      if(inTick&&playing)view.flushPlayback?.();
+      return;
+    }
     const size=exporting?exportSide:256;
 
     const body=animationPaintRequest(d,size,operations);
@@ -262,16 +265,34 @@ export function createSession(project,getView,error){
     let cycle=0;
     sound(base,began);
     playing=true;tell('play');
-    const tick=async now=>{
+    const tick=async stamp=>{
       if(!playing||disposed||run!==playback)return;
-      let n=base+Math.floor(Math.max(0,now-began)*clip.fps/1000);
+      // Keep the browser's stable presentation timestamp for ordinary clips.
+      // High-rate clips may also wake between refreshes, using the same clock.
+      const now=clip.fps<=60?Math.max(began,stamp):performance.now();
+      const step=Math.floor((now-began)*clip.fps/1000);
+      let n=base+step;
       if(n>to&&!loop){seek(to);stop();return;}
       const round=Math.floor((n-from)/length);
       n=from+(n-from)%length;
       if(cycle!==round){cycle=round;sound(from,began+(round*length+from-base)*1000/clip.fps);}
       if(n!==frame){
-        frame=n;sample();tell('frame');
-        try{await display();}catch(e){stop();error(e);return;}
+        frame=n;
+        try{
+          sample();
+          const pending=display(true);
+          tell('frame');
+          await pending;
+        }catch(e){stop();error(e);return;}
+      }else if(clip.fps>60&&!document.hidden&&length>1){
+        // An early refresh can leave the compositor idle for an entire refresh
+        // period. Wake only at the next actual pose, never spin on the same one.
+        deadline=setTimeout(()=>{
+          if(!playing||disposed||run!==playback)return;
+          if(document.hidden)raf=requestAnimationFrame(tick);
+          else tick();
+        },Math.ceil(began+(step+1)*1000/clip.fps-now));
+        return;
       }
       if(playing&&run===playback)raf=requestAnimationFrame(tick);
     };

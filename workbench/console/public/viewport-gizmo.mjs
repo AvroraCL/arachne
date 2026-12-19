@@ -90,15 +90,20 @@ export function createAxisGizmo({root,getCamera,frameAxis,beginOrbit,orbit,endOr
     }
   }
 
+  let lastMoving,lastRotation;
   function draw(){
     const camera=getCamera();
     if(!camera)return;
-    const projected=viewportAxisProjection(camera.matrixWorldInverse.elements,items);
+    const matrix=camera.matrixWorldInverse.elements,moving=isMoving();
+    // Projection only depends on camera orientation, never its translation.
+    if(lastRotation&&moving===lastMoving&&lastRotation.every((v,i)=>i%4===3||v===matrix[i]))return;
+    lastRotation=matrix.slice(0,11);lastMoving=moving;
+    const projected=viewportAxisProjection(matrix,items);
     for(const [i,item] of items.entries()){
       const {name,sign,group,title,line,circle,text}=item,at=i*4;
       const x=projected[at],y=projected[at+1];
       item.depth=projected[at+2];
-      const aligned=blenderAxes&&!isMoving()&&item.depth>.9999;
+      const aligned=blenderAxes&&!moving&&item.depth>.9999;
       const labelSign=aligned?-sign:sign;
       const label='沿 '+(labelSign>0?'+':'−')+name+' 轴观察';
       const viewName=blenderAxes&&viewNames[name+(labelSign>0?'+':'-')];

@@ -415,10 +415,10 @@ function timeline(ctx,s){
   range.append(output);ctx.tools.append(bar);
   function sync(reason){
     if(reason==='frame'&&s.playing){
+      sheet.sync(reason);
       now.value=s.frame;
       const disabled=!s.key()||!!s.track()?.locked;
       if(remove.disabled!==disabled)remove.disabled=disabled;
-      sheet.sync(reason);
       return;
     }
     auto.setAttribute('aria-pressed',s.auto);

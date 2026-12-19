@@ -286,7 +286,6 @@ export function mountSheet(ctx,s,groups){
   function moveCursor(here){
     const px=Math.round(x(here))+.5;
     const origin=clamp(Math.round(px-cursorWidth/2),0,w-cursorWidth);
-    cursor.style.transform='translateX('+origin+'px)';
     ink.setTransform(cursorScale,0,0,cursorScale,0,0);
     ink.clearRect(0,0,cursorWidth,h);
     ink.translate(-origin,0);
@@ -304,6 +303,7 @@ export function mountSheet(ctx,s,groups){
       ink.restore();
     }
     playhead(here,ink);
+    cursor.style.transform='translateX('+origin+'px)';
   }
   function shadeOutside(context,height,first,last,color,y=0){
     const a=clamp(x(first),left,w),b=clamp(x(last),left,w);

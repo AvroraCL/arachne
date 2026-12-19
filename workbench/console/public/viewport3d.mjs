@@ -206,11 +206,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       else if(direction.x>.9999){view='side';text='右视';}
       else if(direction.x<-.9999){view='left';text='左视';}
     }
-    host.dataset.cameraView=view;
-    host.dataset.projection=camera.isOrthographicCamera?'orthographic':'perspective';
-    label.textContent=text+' '+(camera.isOrthographicCamera?'正交':'透视')+(selected?'　'+selected:'');
-    (localUI?host:document).querySelectorAll('[data-camera]').forEach(button=>
-      button.setAttribute('aria-pressed',String(button.dataset.camera===view)));
+    if(host.dataset.cameraView!==view)host.dataset.cameraView=view;
+    const projection=camera.isOrthographicCamera?'orthographic':'perspective';
+    if(host.dataset.projection!==projection)host.dataset.projection=projection;
+    const title=text+' '+(camera.isOrthographicCamera?'正交':'透视')+(selected?'　'+selected:'');
+    if(label.textContent!==title)label.textContent=title;
+    (localUI?host:document).querySelectorAll('[data-camera]').forEach(button=>{
+      const pressed=String(button.dataset.camera===view);
+      if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);
+    });
   }
   function clearRenderedPaint(){
     delete host.dataset.renderedPaintRevision;
@@ -489,13 +493,20 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function observeMaterialFrame(receipt,update){
     observedMaterial={...receipt,update};request();
   }
+  let applyingShot=false;
   function renderFrame(now,settleBuffer=false){
     frame=null;
     if(sequenceActive||!active)return;
     const width=host.clientWidth,height=host.clientHeight;
     if(width<2||height<2)return;
     resizeViewport(width,height,settleBuffer);
-    if(axisMotion)advanceAxisMotion(now);else controls.update();
+    if(axisMotion)advanceAxisMotion(now);
+    else{
+      // A camera track updates OrbitControls inside the current draw. Its
+      // change notification must not enqueue the same pose a second time.
+      applyingShot=playingMotion&&!!priorCamera;
+      try{controls.update();}finally{applyingShot=false;}
+    }
     updateDepthRange();notifyCamera();updateTextureDemand(height);
     sceneHelpers?.prepareFrame(camera,width,height);
     const rescan=sceneChanged;sceneChanged=false;
@@ -554,6 +565,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       },90);
     }
   }
+  function flushPlayback(){
+    if(playingMotion&&frame!==null&&active&&!sequenceActive&&!disposed)drawResizedFrame();
+  }
   function drawResizedFrame(settleBuffer=false){
     if(frame!==null)cancelAnimationFrame(frame);
     renderFrame(performance.now(),settleBuffer);
@@ -566,7 +580,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     // before the browser presents the canvas at the new CSS size.
     drawResizedFrame();
   }
-  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>scheduleFrame(false));controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
+  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
   function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
       host.dataset.displayColorSpace=space;
       host.dispatchEvent(new Event('viewport-display-color'));
@@ -1800,7 +1814,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
     },item,shape,settings),
     hullObjects:()=>hullObjects(previewModel||model),
-    animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),
+    animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,flushPlayback,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),
     dispose(){
       if(disposed)return;
       pager.dispose();reportMaterialFrame('');
