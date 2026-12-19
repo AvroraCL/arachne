@@ -112,8 +112,9 @@ export function createAxisGizmo({root,getCamera,frameAxis,beginOrbit,orbit,endOr
         group.setAttribute('aria-label',description);
         title.textContent=description+(blenderAxes?'':' · Shift 点击反向');
       }
-      group.dataset.front=String(item.depth>=0);
-      circle.setAttribute('r',sign>0||aligned?'7':'5');
+      const front=String(item.depth>=0),radius=sign>0||aligned?'7':'5';
+      if(group.dataset.front!==front)group.dataset.front=front;
+      if(circle.getAttribute('r')!==radius)circle.setAttribute('r',radius);
       circle.setAttribute('cx',x);circle.setAttribute('cy',y);
       line.setAttribute('x2',x);line.setAttribute('y2',y);
       text.setAttribute('x',x);text.setAttribute('y',y);

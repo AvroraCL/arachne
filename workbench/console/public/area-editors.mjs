@@ -882,8 +882,10 @@ export function registerAreaEditors(registry,bridge){
       const ortho=view.dataset.projection==='orthographic';
       const changed=projectionButton.getAttribute('aria-pressed')!==String(ortho);
       syncNavIcon(projectionButton,ortho?'ortho':'perspective');
-      projectionButton.setAttribute('aria-pressed',String(ortho));
-      if(changed)sidebar?.refresh();
+      if(changed){
+        projectionButton.setAttribute('aria-pressed',String(ortho));
+        sidebar?.refresh();
+      }
     }
     function saveLockedCamera(){
       if(!cameraLocked||!projectCameraView)return;
@@ -2074,7 +2076,15 @@ export function registerAreaEditors(registry,bridge){
       syncRenderPreview();
     },{capture:true,passive:true,signal});
     view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();else saveLockedCamera();syncRenderPreview();},{signal});
-    view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();sidebar?.sync();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
+    view.addEventListener('viewport-camera',()=>{
+      marks.render();syncProjectionControl();modeler.syncCamera();
+      if(cameraFrame)syncViewportSceneHelpers();
+      // Orbit does not edit the active object's transforms or tool settings.
+      // Keep the view tab live and leave scene-element controls to their panel.
+      sidebar?.refreshView();
+      if(display.mode==='path-traced')syncRenderPreview();
+      bridge.cameraChanged?.();onChange();
+    },{signal});
     const subscription=project.subscribe(event=>{
       if(parked||disposed)return;
       if(event.kind==='project')surfaceTools?.sync();

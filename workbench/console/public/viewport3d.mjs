@@ -158,7 +158,18 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  function drawOutline(){if(showOverlays)objectOutline?.render(camera);}
 
  let environment=null,sceneHelpers=null,elementGizmo=null,sceneHelperArgs=null,displaySettings=sceneOptions(),cameraSignature='',pathTracer=null;
- function notifyCamera(){const data=camera.matrixWorld.elements.concat(camera.projectionMatrix.elements).map(n=>n.toPrecision(12)).join(',');if(data!==cameraSignature){cameraSignature=data;host.dataset.projection=camera.isOrthographicCamera?'orthographic':'perspective';host.dispatchEvent(new CustomEvent('viewport-camera'));}}
+ const lastView=new THREE.Matrix4(),lastProjection=new THREE.Matrix4();
+ function notifyCamera(){
+   // Slider drags and progressive samples usually reuse the entire pose.
+   if(cameraSignature&&lastView.equals(camera.matrixWorld)&&lastProjection.equals(camera.projectionMatrix))return;
+   lastView.copy(camera.matrixWorld);lastProjection.copy(camera.projectionMatrix);
+   const data=lastView.elements.concat(lastProjection.elements).map(n=>n.toPrecision(12)).join(',');
+   if(data===cameraSignature)return;
+   cameraSignature=data;
+   const projection=camera.isOrthographicCamera?'orthographic':'perspective';
+   if(host.dataset.projection!==projection)host.dataset.projection=projection;
+   host.dispatchEvent(new CustomEvent('viewport-camera'));
+ }
 
   const materialState=new WeakMap(), contactMaterials=new WeakSet(),sourceChannels=new Set();
   const glassVariants=new Map(),glassMaps=new Map();
