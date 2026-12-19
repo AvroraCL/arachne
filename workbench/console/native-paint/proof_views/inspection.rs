@@ -1,6 +1,7 @@
 //! Model-wide inspection. Geometry and colour are separate observations:
 //! crossing a material boundary does not imply a painting error.
 mod labels;
+mod sampling;
 use super::{document_png_info, encode_scanlines, ProofViews, Result};
 use crate::registration_topology::{delivery_seams, FaceEdge};
 use serde_json::{json, Value};
@@ -23,22 +24,19 @@ impl Frame {
         let i = index * PACK;
         [self.bytes[i], self.bytes[i + 1], self.bytes[i + 2]]
     }
-    fn sample(&self, [x, y, u, v]: Line, t: f64) -> Rgb {
+    fn sample(&self, [x, y, u, v]: Line, t: f64) -> usize {
         let p = |q: f64| ((q * self.n as f64) as usize).min(self.n - 1);
-        self.color(p(y + (v - y) * t) * self.n + p(x + (u - x) * t))
+        p(y + (v - y) * t) * self.n + p(x + (u - x) * t)
     }
-    fn compare(&self, a: Line, b: Line) -> (u8, bool) {
+    fn compare(&self, a: Line, b: Line) -> sampling::Comparison {
         let len = |[x, y, u, v]: Line| (x - u).hypot(y - v);
         let count = ((len(a).max(len(b)) * self.n as f64).ceil() as usize).clamp(1, 512);
-        let (mut peak, mut streak, mut review) = (0, 0, false);
+        let mut result = sampling::Comparison::default();
         for i in 0..count {
             let t = (i as f64 + 0.5) / count as f64;
-            let d = delta(self.sample(a, t), self.sample(b, t));
-            peak = peak.max(d);
-            streak = if d > 48 { streak + 1 } else { 0 };
-            review |= streak >= 3;
+            result.add(self, [self.sample(a, t), self.sample(b, t)]);
         }
-        (peak, review)
+        result
     }
 }
 
@@ -217,6 +215,7 @@ impl ProofViews {
         let mut atlas = draw.then(|| Atlas::new(slots.len()));
         let (mut measured, mut reviews, mut label_count, mut editable) =
             (0usize, 0usize, 0usize, 0usize);
+        let (mut extra, mut sparse) = (0usize, 0usize);
         let mut rows = vec![];
         let mut highlights = vec![];
         let mut unavailable = vec![];
@@ -269,6 +268,7 @@ impl ProofViews {
             };
             let edges = grouped.remove(&slot).unwrap_or_default();
             let start = reviews;
+            let (start_extra, start_sparse) = (extra, sparse);
             let mut tested = 0;
             let mut marked = vec![];
             for &[a, b] in &edges {
@@ -276,19 +276,22 @@ impl ProofViews {
                 let (left, sa) = edge_uv(mesh.uv[a.face], a.corners, n);
                 let (right, sb) = edge_uv(mesh.uv[b.face], b.corners, n);
                 let [sa, sb] = align([left, right], [sa, sb]);
-                let mut peak = None;
-                let mut review = false;
-                if slot == other && !tiled {
-                    if let (Some(f), Some(x), Some(y)) = (&frame, sa, sb) {
-                        let (max, warn) = f.compare(x, y);
-                        tested += 1;
-                        peak = Some(max);
-                        review = warn;
-                        if warn {
-                            reviews += 1;
+                let mut result = sampling::Comparison::default();
+                if let Some(f) = frame.as_ref().filter(|_| slot == other && !tiled) {
+                    if let (Some(x), Some(y)) = (sa, sb) {
+                        result = f.compare(x, y);
+                    } else {
+                        let tips = [a, b].map(|e| mesh.uv[e.face][3 - e.corners[0] - e.corners[1]]);
+                        if let Some(paired) = sampling::narrow(f, [left, right], tips) {
+                            extra += usize::from(paired.count > 0);
+                            result = paired;
                         }
                     }
                 }
+                let review = result.review;
+                reviews += usize::from(review);
+                tested += usize::from(result.count > 0);
+                sparse += usize::from((1..3).contains(&result.independent));
                 if let Some(a) = atlas.as_mut() {
                     let color = if review {
                         marked.extend([left, right]);
@@ -308,8 +311,11 @@ impl ProofViews {
                 }
                 if pairs.is_some() || (review && highlights.len() < 12) {
                     let obj = mesh.objects[a.face];
-                    let row = json!({"object":self.objects.get(obj as usize),"objectIndex":obj,"faces":[a.face,b.face],
-                        "slots":[name,index.get(&other)],"edges":[left,right],"samples":[sa,sb],"maxDelta":peak,"review":review});
+                    let mut row = json!({"object":self.objects.get(obj as usize),"objectIndex":obj,"faces":[a.face,b.face],
+                        "slots":[name,index.get(&other)],"edges":[left,right],"samples":[sa,sb],"samplePairs":result.count,"independentPairs":result.independent,"maxDelta":result.peak,"review":review});
+                    if !result.pixels.is_empty() {
+                        row["pixelPairs"] = json!(result.pixels);
+                    }
                     if let Some(w) = pairs.as_mut() {
                         if written != 0 {
                             w.write_all(b",\n")?;
@@ -358,7 +364,7 @@ impl ProofViews {
                 label["bounds"] = json!(bounds);
                 regions.push(label);
             }
-            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"review":reviews-start,"labels":regions}));
+            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
         }
         if let Some(w) = pairs {
             if written != total {
@@ -367,7 +373,7 @@ impl ProofViews {
             w.write_all(b"]\n")?;
         }
         let mut report = json!({"resolution":2048,"slots":rows,"objects":self.objects.len(),"triangles":mesh.positions.len(),
-            "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"review":reviews,"examples":highlights,
+            "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
             "labels":label_count,"editable":editable,"candidates":label_count-editable,"unavailable":unavailable,
             "openEdges":skipped[0],"nonManifold":skipped[1],"invalidPairs":skipped[2]});
         if let Some(a) = &atlas {
@@ -402,9 +408,10 @@ mod tests {
             bytes: vec![0; 64 * 64 * PACK],
         };
         frame.bytes[(63 * 64 + 46) * PACK] = 255;
-        assert_eq!(frame.compare(a, b), (255, false));
+        let c = frame.compare(a, b);
+        assert_eq!((c.peak, c.review), (Some(255), false));
         frame.bytes[63 * 64 * PACK..].fill(255);
-        assert_eq!(frame.compare(a, b), (255, true));
+        assert!(frame.compare(a, b).review);
         for tip in [[0., 1.], [0.2, 0.9999]] {
             assert!(edge_uv([[0., 1.], [0.5, 1.], tip], [0, 1], 64).1.is_none());
         }
