@@ -2082,9 +2082,8 @@ export function createPaintModeling(report, project = {}) {
       context.request();
       const adjustable=adjustments.length===parts.length;
       const interactive=adjustable&&context.prepareAdjustment?.(ghosts);
-      // Start the short interaction window on the first preview too. If a
-      // slider moves immediately, do not upload both index sets in succession.
-      interactive?.touch();
+      // Upload the full indices on first display. Otherwise the first
+      // pointer release pays for the largest GPU allocation mid-interaction.
       const release=()=>{
         interactive?.release();
         if(previewSources===hidden)previewSources=null;
