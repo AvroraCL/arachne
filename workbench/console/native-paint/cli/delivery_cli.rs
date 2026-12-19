@@ -26,7 +26,7 @@ impl Output {
     fn write(&self, bytes: &[u8]) -> Result<()> {
         self.publish(|file| Ok(file.write_all(bytes)?))
     }
-    fn publish<T>(&self, write: impl FnOnce(&mut fs::File) -> Result<T>) -> Result<T> {
+    pub(super) fn publish<T>(&self, write: impl FnOnce(&mut fs::File) -> Result<T>) -> Result<T> {
         let parent = self.output.parent().ok_or("输出路径无效")?;
         fs::create_dir_all(parent)?;
         let temp = parent.join(format!(".arachne-{}.tmp", Uuid::new_v4()));

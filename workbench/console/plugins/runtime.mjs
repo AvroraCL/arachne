@@ -19,3 +19,11 @@ export function pluginRuntime(consoleRoot=here,env=process.env,platform=process.
     (!desktop?env.ARACHNE_PLUGIN_PYTHON:undefined);
   return {desktop,root,blender,browser,python};
 }
+
+// A separately provisioned venv belongs to exactly one trusted package build.
+// Never search PATH for an interpreter on a packaged desktop.
+export function extensionPython(digest,home,platform=process.platform){
+  if(!/^[a-f0-9]{64}$/.test(digest))return;
+  const root=path.join(home,'.arachne','aep-python',digest);
+  return ordinary(path.join(root,platform==='win32'?'Scripts/python.exe':'bin/python'));
+}

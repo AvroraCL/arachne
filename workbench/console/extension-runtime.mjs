@@ -10,7 +10,8 @@ import {capacity} from './public/uv-selection-geometry.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {ensure,atomic,readJson,sha} from './update-format.mjs';
 import {nativePolicy} from './extension-package.mjs';
-import {pluginRuntime} from './plugins/runtime.mjs';
+import {homedir} from 'node:os';
+import {extensionPython,pluginRuntime} from './plugins/runtime.mjs';
 import {previewLayerChanges,runPaintCommands} from './paint.mjs';
 import {textureLayout,tileMap} from './public/texture-layout.mjs';
 import {paintChannels} from './public/paint-channels.mjs';
@@ -44,7 +45,7 @@ async function rpc(entry,pkg,method,params,signal,prepare,collect){
       for(const key of ['PATH','SystemRoot','WINDIR','LANG','TEMP','TMP','TMPDIR'])if(process.env[key])env[key]=process.env[key];
       const entry=path.join(dir,pkg.manifest.executable);
       const runtime=pluginRuntime();
-      const python=entry.endsWith('.py')&&runtime.python;
+      const python=entry.endsWith('.py')&&(extensionPython(pkg.digest,homedir())||runtime.python);
       if(runtime.desktop&&entry.endsWith('.py'))ensure(python,'当前版本缺少插件 Python 运行组件');
       if(python)ensure(path.isAbsolute(python),'请为插件指定 Python 绝对路径');
       else if(process.platform==='win32')ensure(entry.toLowerCase().endsWith('.exe'),'请提供 Windows 可执行文件或配置 ARACHNE_PLUGIN_PYTHON');
@@ -202,7 +203,7 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
     if(preview)previewToken=token;
   }
   const slots=inventory(doc,manifest.permissions);
-  let data,edits;
+  let data,edits,artifact;
   if(def.kind==='inspect')data={slots};
   else if(def.kind==='tint'){
     const slot=slots.find(s=>s.name===args.slot);
@@ -222,6 +223,14 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
         params.tiles=await materializeTiles(origin,doc,args.tiles,dir,signal);
       }
       current();
+    },async(dir,value)=>{
+      current();
+      if(manifest.permissions.includes('file.output')&&value.outputFormat!==undefined){
+        ensure(!preview&&!Object.hasOwn(value,'edits')&&!Object.hasOwn(value,'aepAction'),'预览或修改工程时不能输出文件');
+        const {publishOutput}=await import('./extension-output.mjs');
+        artifact=await publishOutput(dir,value.outputFormat);
+      }
+      return value;
     });
     ({edits,...data}=result);
     if(Object.hasOwn(result,'aepAction')){
@@ -260,6 +269,6 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
     if(previews.size>=512)previews.delete(previews.keys().next().value);
     previews.set(key,{revision:doc.revision,token:previewToken});
   }else if(!preview&&expected!=null)previews?.delete(key);
-  return {execution:randomUUID(),command,version:manifest.version,project,inputRevision:doc.revision,previewToken,
+  return {execution:randomUUID(),...(artifact?{artifact}:{}),command,version:manifest.version,project,inputRevision:doc.revision,previewToken,
     revision:result?.revision??doc.revision,committed:!!result,preview,changes,data,elapsedMs:Math.round(performance.now()-t)};
 }

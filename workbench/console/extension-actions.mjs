@@ -142,6 +142,10 @@ export async function pluginContext(doc,permissions,args,signal){
   if(permissions.includes('mesh.read')&&args.node!==undefined&&args.primitive!==undefined)
     context.mesh=await readPluginMesh(doc,
       {node:args.node,primitive:args.primitive,...(args.offset!==undefined&&args.limit!==undefined?{offset:args.offset,limit:args.limit}:{})},signal);
+  if(permissions.includes('design.read')){
+    const {readDesign}=await import('./extension-design.mjs');
+    context.design=await readDesign(doc,signal);
+  }
   if(permissions.includes('model.read'))context.model=await modelObjects(doc);
   if(permissions.includes('paint.read'))context.paint=paintTargets(doc);
   if(permissions.includes('animation.read'))context.animation=animationInfo(doc);

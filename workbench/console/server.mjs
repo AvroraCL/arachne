@@ -339,6 +339,10 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,local);
     if(url.pathname==='/api/animation/metalfx'){await metalStream(req,res);return;}
     if(url.pathname.startsWith('/api/agent/')){await agent.handle(req,res,url);return;}
+    if(req.method==='GET'&&url.pathname.startsWith('/api/extension-output/')){
+      const {takeOutput}=await import('./extension-output.mjs');
+      await takeOutput(url.pathname.slice('/api/extension-output/'.length),res);return;
+    }
     if(url.pathname==='/api/extensions'){await extensions.handle(req,res);return;}
     if(req.method==='POST'&&url.pathname==='/api/projects/mmd'){
       const enabled=()=>extensions.enabled('mmd');

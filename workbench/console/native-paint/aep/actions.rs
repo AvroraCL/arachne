@@ -23,6 +23,8 @@ pub(super) fn permission(p: &str) -> bool {
             | "model.write"
             | "paint.read"
             | "paint.write"
+            | "design.read"
+            | "file.output"
             | "file.input"
             | "animation.read"
             | "animation.write"

@@ -38,6 +38,7 @@ function sceneDigest(doc,parts){
   });
   hash.update(json);for(const chunk of parts)hash.update(chunk);return hash.digest('hex');
 }
+export {recipe as modelRecipe};
 function recipe(file,reset=false){
   const recipe=file.doc.asset.extras?.[key];
   if(recipe==null)return null;

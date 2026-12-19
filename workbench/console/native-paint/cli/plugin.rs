@@ -43,6 +43,8 @@ pub enum Plugin {
         command: String,
         #[arg(long)]
         from: Option<PathBuf>,
+        #[arg(long, conflicts_with = "preview")]
+        output: Option<PathBuf>,
         #[arg(long)]
         preview: bool,
         #[arg(long)]
@@ -57,6 +59,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -
     let Access::Desktop(owner) = access(&data)? else {
         return Err("插件操作需要启动本机工作台".into());
     };
+    let mut destination = None;
     let req = match action {
         Plugin::List => json!({"action":"list"}),
         Plugin::Inspect { id } => json!({"action":"inspect","id":id}),
@@ -79,10 +82,17 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -
         Plugin::Run {
             command,
             from,
+            output,
             preview,
             if_revision,
             if_preview,
         } => {
+            if let Some(path) = output {
+                if path.try_exists()? {
+                    return Err(super::output_exists(&path).into());
+                }
+                destination = Some(path);
+            }
             let args: Value = match from {
                 Some(file) => serde_json::from_slice(&fs::read(file)?)?,
                 None => json!({}),
@@ -90,6 +100,29 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, action: Plugin) -
             json!({"action":"run","command":command,"project":id,"args":args,"preview":preview,"revision":if_revision,"ifPreview":if_preview})
         }
     };
-    Workbench::from_url(&owner.url)?
-        .request("/api/extensions", req.as_object().unwrap().clone().into())
+    let service = Workbench::from_url(&owner.url)?;
+    let mut result = service.request("/api/extensions", req.as_object().unwrap().clone().into())?;
+    if let Some(output) = destination {
+        let id = uuid::Uuid::parse_str(
+            result["artifact"]["id"]
+                .as_str()
+                .ok_or("插件没有生成文件，请检查预检结果")?,
+        )?;
+        let bytes = result["artifact"]["bytes"].as_u64().ok_or("缺少文件长度")?;
+        let target = super::delivery_cli::Output {
+            output,
+            replace: false,
+        };
+        target.publish(|file| {
+            service.stream_file(&format!("/api/extension-output/{id}"), |input| {
+                if std::io::copy(input, file)? != bytes {
+                    return Err("插件文件下载不完整".into());
+                }
+                Ok(())
+            })
+        })?;
+        result["artifact"]["path"] = json!(target.output);
+        result["artifact"].as_object_mut().unwrap().remove("id");
+    }
+    Ok(result)
 }

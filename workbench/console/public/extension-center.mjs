@@ -144,7 +144,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'file.input':'读取手动选择的文件内容','render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'design.read':'读取参数化部件、尺寸与建模记录','file.output':'生成供下载的 CAD 文件','file.input':'读取手动选择的文件内容','render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;
@@ -314,7 +314,7 @@ async function openCommands(p,parent){
     const current=store.get(p.id);
     if(!current?.enabled||current.digest!==p.digest)d.close();
   },{signal});
-  const writes=def=>!['inspect','brush.list','mesh.get','mesh.page','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run');
+  const writes=def=>!['inspect','brush.list','mesh.get','mesh.page','model.list','paint.list','animation.list','render.info','render.status'].includes(def.kind)&&p.manifest.permissions.some(k=>k.endsWith('.write')||k==='render.run'||k==='file.output');
   const proofs=new Map();
   let choices={};
   async function run({command,args={},preview=false,revision:rev=revision}){
@@ -436,6 +436,12 @@ async function openCommands(p,parent){
         const args=Object.fromEntries(await Promise.all(inputs.map(read=>read())));
         const result=await run({command:def.id,args,preview});
         if(!box.hidden){
+          if(result.artifact){
+            const link=el('a');
+            link.href='/api/extension-output/'+encodeURIComponent(result.artifact.id);
+            link.download=result.artifact.name;
+            link.click();
+          }
           output.textContent=pluginMessage(standard?commandSummary(def,args,result):JSON.stringify(result.data??result.changes??result,null,2));
           raw.textContent=pluginMessage(JSON.stringify(result,null,2));
           details.hidden=false;details.open=false;

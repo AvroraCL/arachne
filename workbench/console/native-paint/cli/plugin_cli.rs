@@ -132,6 +132,9 @@ pub enum Plugin {
         input: Option<PathBuf>,
         #[arg(long, requires = "command")]
         from: Option<PathBuf>,
+        /// 将 AEP 输出保存至新文件，不覆盖已有文件
+        #[arg(long, requires="command", conflicts_with_all=["preview","input","key","plan"])]
+        output: Option<PathBuf>,
         #[arg(long, requires = "command")]
         preview: bool,
         #[arg(long, requires = "command")]
@@ -285,6 +288,7 @@ fn aep_action(op: &Plugin) -> Option<Aep> {
             command: Some(command),
             input: None,
             key: None,
+            output,
             from,
             preview,
             if_revision,
@@ -293,6 +297,7 @@ fn aep_action(op: &Plugin) -> Option<Aep> {
         } => Some(Aep::Run {
             command: aep_id(command),
             from: from.clone(),
+            output: output.clone(),
             preview: *preview,
             if_revision: *if_revision,
             if_preview: if_preview.clone(),
@@ -341,6 +346,7 @@ pub fn plugin(project: Option<&str>, configured: Option<PathBuf>, op: Plugin) ->
                 command: None,
                 input: None,
                 from: None,
+                output: None,
                 preview: false,
                 if_revision: None,
                 if_preview: None,

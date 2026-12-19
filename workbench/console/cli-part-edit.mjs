@@ -19,7 +19,7 @@ export async function editRegisteredParts(doc,request,onCommit){
     tool.child.stdin.end(JSON.stringify(request));
     const {stdout}=await tool.catch(e=>{throw Error(e.stderr?.trim()||e.message)});
     const receipt=JSON.parse(stdout);
-    if(request.action==='list')return {...receipt,project:doc.id,revision:doc.revision};
+    if(request.action==='list'||request.action==='design')return {...receipt,project:doc.id,revision:doc.revision};
     const saved=await updateProjectGlb(doc,doc.revision,output,scratch,(next)=>{
       for(const {source,name} of receipt.derived??[]){
         const paint=next.paint;
