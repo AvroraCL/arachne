@@ -1,6 +1,7 @@
 //! Deterministic face winding and triangle pairing. Primitive boundaries,
 //! explicit seams and authored hard edges are never joined into a new quad.
 mod dissolve;
+mod inset;
 mod knife;
 mod patch;
 
@@ -231,6 +232,7 @@ fn solve(req: Request) -> Result<Value> {
     let edges = edges(&req)?;
     match req.mode.as_str() {
         "outside" | "inside" => winding(&req, &edges),
+        "inset" => inset::plan(&req, &edges),
         "quads" => Ok(pair(&req, &edges)),
         "dissolveVertices" | "dissolveEdges" => dissolve::plan(&req, &edges),
         "knife" => knife::plan(&req, &edges),

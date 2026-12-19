@@ -153,7 +153,11 @@ function changeSteps(previous,request,nextNode,rebind){
     if(index!=null||!Number.isInteger(count)||count<8||count>128)throw Error('体素分辨率无效');
     op.output=nextNode;
   }
-  if(type==='inset')op.individual=operation.individual===true;
+  if(type==='inset'){
+    op.individual=operation.individual===true;
+    // Unversioned history used independent insets on non-planar surfaces.
+    if(index==null)op.regionInset=true;
+  }
   if(operation.targets!=null){
     const targets=operation.targets;
     if(!['bevel','extrude','inset','loop'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||

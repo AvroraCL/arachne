@@ -1,6 +1,6 @@
 import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData} from './mesh-corner-data.mjs';
-import {capacity} from './public/uv-selection-geometry.mjs';
+import {capacity,planMeshFaces} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
@@ -77,9 +77,11 @@ function region(mesh,op,pending){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
   const faces=rows.map(i=>mesh.faces.get(i)),rim=boundary(faces),amount=distance(op.mm);
+  let folded=false;
   if(op.type==='inset'&&faces.length>1){
     const first=polygonNormal(faces[0]);
-    if(op.individual||faces.some(f=>polygonNormal(f).dot(first)<.99999)){
+    folded=faces.some(f=>polygonNormal(f).dot(first)<.99999);
+    if(op.individual||folded&&!op.regionInset){
       if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('内插结果超过 本机 '+capacity.faces+' 面预算');
       const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
       for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls);
@@ -89,13 +91,18 @@ function region(mesh,op,pending){
   }
   if(!rim.length)throw Error('选区需要开放的外轮廓');
   const n=faces.reduce((sum,f)=>sum.add(polygonNormal(f)),new Vector3()).normalize();
-  if(n.lengthSq()<.5)throw Error('选区的平均法线不唯一');
+  if(!folded&&n.lengthSq()<.5)throw Error('选区的平均法线不唯一');
   const inset=op.type==='inset',deltas=new Map(),replacement=new Map();
   const selectedIds=new Set(rows),neighbors=new Set();
   if(!inset)for(const [id,face] of mesh.faces)if(!selectedIds.has(id))
     face.forEach((a,i)=>neighbors.add(edgeKey(a.id,face[(i+1)%face.length].id)));
   const isolated=!inset&&rim.every(([a,b])=>!neighbors.has(edgeKey(a.id,b.id)));
-  if(inset){
+  if(folded){
+    if(amount<=0)throw Error('内插需要正宽度');
+    const {offsets}=planMeshFaces({mode:'inset',selected:[],
+      faces:faces.map(f=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
+    for(const [id,v] of offsets)deltas.set(id,new Vector3(...v).multiplyScalar(amount));
+  }else if(inset){
     if(amount<=0||faces.some(f=>polygonNormal(f).dot(n)<.99999))throw Error('内插需要共面选区和正宽度');
     const incoming=new Map(),outgoing=new Map();
     for(const [a,b] of rim){
@@ -120,12 +127,18 @@ function region(mesh,op,pending){
       const j=(i+1)%face.length;
       return cap[j].p.clone().sub(cap[i].p).dot(face[j].p.clone().sub(a.p))<=1e-15;
     }))throw Error('内插宽度超过选区尺寸');
+    if(folded&&polygonNormal(cap).dot(polygonNormal(face))<=0)throw Error('内插宽度导致面翻转');
     if(!inset&&!isolated)cap.sourceTriangles=face.sourceTriangles;
     mesh.faces.set(id,isolated&&amount<0?cap.reverse():cap);
     if(isolated)addFace(mesh,amount>0?[...face].reverse():face);
   }
   const walls=rim.map(([a,b])=>[flat(a),flat(b),top(b),top(a)]);
-  for(const wall of walls)mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
+  const slots=folded&&mesh.slots&&new Map(rows.flatMap((id,i)=>faces[i].map((c,j)=>
+    [edgeKey(c.id,faces[i][(j+1)%faces[i].length].id),mesh.slots.get(id)])));
+  for(const wall of walls){
+    if(slots)mesh.slots.set(mesh.nextFace,slots.get(edgeKey(wall[0].id,wall[1].id)));
+    mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
+  }
   if(pending){pending.push(...walls);return;}
   chartFaces(mesh,isolated?[...walls,...rows.map(id=>mesh.faces.get(id))]:walls);
 }

@@ -279,18 +279,27 @@ test('两个物体一次挤出，各自保持封闭与选区，回改同时生�
   }
   assert.deepEqual(next.selection.parts.map(p=>p.node),[0,1]);
 });
-test('不同朝向的面逐面内插，跨材质保留接缝和材质',async()=>{
+test('折面整体内插与逐面内插可切换，跨材质保留接缝和材质',async()=>{
   const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin),m=part(bytes),faces=[...m.faces];
   file.doc.materials.push({...file.doc.materials[0],name:'侧壁'});
   file.doc.meshes[0].primitives=[faces.slice(0,3),faces.slice(3)].map((rows,i)=>
     encodeMesh({...m,faces:new Map(rows),material:i},out));
   const op={type:'inset',mm:50,targets:[0,1].map(primitive=>({node:0,primitive,triangles:[0]}))};
-  const result=await edit(out.finish(),op);
-  const pieces=[0,1].map(i=>loadPart(unpack(result.bytes),0,i));
-  assert.deepEqual(pieces.map(p=>p.material),[0,1]);
-  const merged=combinePrimitives(pieces);
-  assert.equal(merged.faces.size,14);near(volume(merged),8);
-  assert.equal(boundary([...merged.faces.values()]).length,0);
+  const input=out.finish(),region=await edit(input,op);
+  const individual=await edit(region.bytes,{...op,individual:true},0);
+  const restored=await edit(individual.bytes,op,0);
+  for(const [result,count] of [[region,12],[individual,14],[restored,12]]){
+    const pieces=[0,1].map(i=>loadPart(unpack(result.bytes),0,i));
+    assert.deepEqual(pieces.map(p=>p.material),[0,1]);
+    if(count===12)assert.deepEqual(pieces.map(p=>p.faces.size),[6,6]);
+    const merged=combinePrimitives(pieces);
+    assert.equal(merged.faces.size,count);near(volume(merged),8);
+    assert.equal(boundary([...merged.faces.values()]).length,0);
+  }
+  const old=unpack(individual.bytes),step=old.doc.asset.extras.arachneHardSurface.steps[0];
+  delete step.regionInset;step.individual=false;
+  const legacy=await edit(writer(old.doc,old.bin).finish(),{...op,mm:60},0);
+  assert.equal(legacy.faceCount,14);
 });
 
 test('原生细分保留 UV 和封闭性，指定折痕改变边界轮廓',async()=>{

@@ -92,7 +92,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     }
     if(type==='inset'){
       const individual=document.createElement('input');individual.type='checkbox';individual.checked=!!op.individual;
-      field('individual','逐面内插（非共面时自动启用）',individual);
+      field('individual',index!=null&&!op.regionInset?'逐面内插（旧版非共面时自动启用）':'逐面内插',individual);
     }
     if(type==='weld'){
       numeric('mm','合并距离（局部 mm）',op.mm??studio.weld,'any',0);
