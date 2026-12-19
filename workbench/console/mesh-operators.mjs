@@ -375,18 +375,28 @@ function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot
   function arc(start,end,corner,other){
     const join=joins?.get(corner.id);
     if(join?.arc)return join.arc[0].id===start.id?join.arc:[...join.arc].reverse();
-    const c=trim?lerp(corner,other,trim(corner,other),-1):corner;
+    let c=trim?lerp(corner,other,trim(corner,other),-1):corner;
+    if(join?.arcs){
+      // End the profile on the local edge, not the old pole. On flat
+      // patches its control point must remain between the two rails.
+      const axis=other.p.clone().sub(corner.p);
+      const mid=start.p.clone().lerp(end.p,.5).sub(corner.p);
+      const t=Math.max(0,Math.min(.49,mid.dot(axis)/axis.lengthSq()));
+      c=lerp(corner,other,t,-1);
+    }
     const row=[start];
     for(let j=1;j<segments;j++){
       const t=j/segments,l=(1-t)**2,m=2*t*(1-t)*weight,h=t*t;
       row.push(lerp(lerp(start,end,h/(l+h),-1),c,m/(l+m+h),mesh.nextVertex++));
     }
     row.push(end);
-    if(join)join.arc=row;
+    if(join&&!join.arcs)join.arc=row;
     return row;
   }
   const left=arc(cuts[0][0],cuts[1][1],a,b);
   const right=arc(cuts[0][1],cuts[1][0],b,a);
+  joins?.get(a.id)?.arcs?.push([...left].reverse());
+  joins?.get(b.id)?.arcs?.push(right);
   const wall=face=>{
     const flatFace=face.map(flat);
     if(slot!=null)mesh.slots.set(mesh.nextFace,slot);
@@ -494,22 +504,64 @@ function stripCharts(paths,bands,walls,width){
   return {count,faces};
 }
 
+// Orient the open ends of the strips into a single border. The Rust
+// template fills it with shrinking quad rings and one shared UV island.
+function closeJunction(mesh,join,segments,walls,layout){
+  const {arcs,template,slot}=join;
+  const pending=new Map(arcs.map(row=>[row[0].id,row]));
+  const border=[];
+  let row=arcs[0];
+  while(row&&pending.delete(row[0].id)){
+    border.push(...row.slice(0,-1));
+    row=pending.get(row.at(-1).id);
+  }
+  if(border.length!==arcs.length*segments||arcs.some(a=>!arcs.some(b=>a.at(-1).id===b[0].id)))
+    throw Error('倒角交汇点不连续，请检查相邻面');
+  const poles=border.filter((_,i)=>i%segments===0);
+  const center={...poles[0],p:new Vector3(),n:null};
+  for(const c of poles)center.p.addScaledVector(c.p,1/poles.length);
+  if(center.extra)center.extra=blendData(poles.map(c=>c.extra),poles.map(()=>1/poles.length));
+  const uv=(i,t,r)=>{
+    const corner=k=>new Vector2(Math.cos(k*2*Math.PI/poles.length),Math.sin(k*2*Math.PI/poles.length));
+    return corner(i).lerp(corner(i+1),t).multiplyScalar(r*.5).addScalar(.5);
+  };
+  const coords=border.map((_,j)=>uv(Math.floor(j/segments),j%segments/segments,1));
+  for(const [i,t,r] of template.points){
+    const edge=lerp(poles[i],poles[(i+1)%poles.length],t,-1);
+    border.push(lerp(center,edge,r,mesh.nextVertex++));
+    coords.push(uv(i,t,r));
+  }
+  const tile=layout.count++;
+  for(const ids of template.faces){
+    const face=ids.map(i=>flat(border[i]));
+    if(slot!=null)mesh.slots.set(mesh.nextFace,slot);
+    mesh.faces.set(mesh.nextFace++,face);walls.push(face);
+    layout.faces.set(face,{slot:tile,coords:ids.map(i=>coords[i])});
+  }
+}
+
 // Two sector points per selected vertex, one shared arc per fan. Keep every
 // original quad and its own corner attributes, including across UV seams.
-function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,pathStrip){
+function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,pathStrip,junctions){
   const patch=[];
   for(const [id,face] of mesh.faces){
     if(!face.some(c=>incident.has(c.id)))continue;
     if(face.length!==4)return null;
     patch.push([id,face]);
   }
-  const plan=planMeshFaces({mode:'loopBevel',selected:[],picked:edges,
+  const plan=planMeshFaces({mode:'loopBevel',selected:[],picked:edges,segments:junctions?segments:undefined,
     faces:patch.map(([,f])=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
   if(!plan)return null;
   const {moves,strips,limit}=plan;
-  const ends=new Set(plan.ends);
+  const ends=new Set(plan.ends),branches=new Map();
+  let capFaces=0;
+  for(const [id,sides] of Object.entries(plan.branches??{})){
+    const template=plan.templates[sides];
+    branches.set(Number(id),{arcs:[],template});
+    capFaces+=template.faces.length;
+  }
   if(!pathStrip&&ends.size)return null;
-  if(mesh.faces.size+strips.length*segments+ends.size*(segments+2)>capacity.faces)throw Error('倒角结果超过本机面数预算');
+  if(mesh.faces.size+strips.length*segments+ends.size*(segments+2)+capFaces>capacity.faces)throw Error('倒角结果超过本机面数预算');
   if(width>limit&&!clamp)throw Error('倒角宽度超过边环可用空间');
   width=Math.min(width,limit);
   const corners=patch.map(([,face])=>face.slice()),joins=new Map(),walls=[];
@@ -517,7 +569,9 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,path
     const id=mesh.nextVertex++,[r,i]=sector[0],origin=patch[r][1][i];
     const p=origin.p.clone().addScaledVector(new Vector3(...shift),width);
     origins?.set(id,origin.id);
-    if(!ends.has(origin.id))joins.set(origin.id,{});
+    const branch=branches.get(origin.id);
+    if(branch)branch.slot??=mesh.slots?.get(patch[r][0]);
+    if(!ends.has(origin.id))joins.set(origin.id,branch??{});
     for(const [row,k,x,y] of sector){
       const f=patch[row][1],a=f[k],b=f[(k+3)%4],c=f[(k+1)%4];
       const u=x*width,v=y*width,w=1-u-v;
@@ -553,7 +607,9 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins,path
     bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,joins,band,trim:ends.size?trim:null,
       slot:mesh.slots?.get(patch[r][0])});
   }
-  chartFaces(mesh,walls,{layout:pathStrip?stripCharts(plan.paths,bands,walls,width):null});
+  const layout=pathStrip?stripCharts(plan.paths,bands,walls,width):null;
+  for(const join of branches.values())closeJunction(mesh,join,segments,walls,layout);
+  chartFaces(mesh,walls,{layout});
   return width;
 }
 
@@ -595,7 +651,7 @@ function bevel(mesh,op,origins){
     // Keep the existing plane cut for isolated edges ending at a pole.
     const path=op.pathStrip&&(selected.size>1||incident.get(a)===4&&incident.get(b)===4);
     const loop=path||op.loopStrip&&selected.size===incident.size&&selected.size>=3?
-      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap,origins,op.pathStrip):null;
+      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap,origins,op.pathStrip,op.junctions):null;
     const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip,loop,origins);
     if(clipped?.width!=null)return clipped.width*1000;
     if(clipped)chartFaces(mesh,clipped);

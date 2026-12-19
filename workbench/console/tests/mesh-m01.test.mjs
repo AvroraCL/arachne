@@ -392,3 +392,28 @@ test('M-01 顶盖弯曲开口可用 F 封口，自动栅格恢复面带并保持
     }
   }
 });
+
+test('M-01 三向与四向倒角交汇沿四边面延续，奇数段只在三向中心留三角面',async()=>{
+  const {node,bytes}=await dorsalQuads(),m=loadPart(unpack(bytes),node);
+  for(const [count,tris,quads] of [[2,2,183],[4,6,225],[8,8,294],[16,12,426]]){
+    const edges=new Map();
+    for(const face of [...m.faces.values()].slice(0,count))face.forEach(({id:a},i)=>{
+      const b=face[(i+1)%4].id;
+      edges.set([a,b].sort((x,y)=>x-y).join(':'),[a,b]);
+    });
+    const edge=[...edges.values()].flat().map(id=>m.renderIds.indexOf(id));
+    const op={type:'bevel',node,primitive:0,edge,mm:.1,segments:3};
+    const result=await apply(node,'bevel',op,bytes);
+    const faces=[...loadPart(unpack(result.bytes),node).faces.values()];
+    assert.equal(faces.filter(f=>f.length===3).length,tris);
+    assert.equal(faces.filter(f=>f.length===4).length,quads);
+    assert.equal(faces.length,tris+quads);
+    const even=await evaluateMesh(result.bytes,{index:result.steps.length-1,operation:{...op,segments:4}});
+    assert.ok([...loadPart(unpack(even.bytes),node).faces.values()].every(f=>f.length===4));
+    for(const {bytes,selection} of [result,even]){
+      const info=inspectObject(bytes,node);
+      assert.equal(info.boundary+info.nonManifold+info.winding+info.degenerate+info.duplicate,0);
+      assert.ok(selection.edges.length>edge.length);
+    }
+  }
+});

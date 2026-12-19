@@ -9,6 +9,41 @@ fn key(a: u32, b: u32) -> Edge {
     [a.min(b), a.max(b)]
 }
 
+// Peel one quad ring at a time. Each step removes two samples per side.
+// Even profiles end at a common point. Odd profiles retain one central
+// triangle or quad. Indices before sides*segments belong to the strip arcs.
+fn junction(sides: usize, segments: usize) -> Value {
+    let mut faces = Vec::<Vec<usize>>::new();
+    let mut points = Vec::new();
+    let mut n = segments;
+    let mut base = 0;
+    let mut free = sides * segments;
+    while n > 1 {
+        let inner = n - 2;
+        let corner = |i: usize| base + i * n;
+        let inner_start = |i: usize| free + i * inner;
+        for i in 0..sides {
+            let start = corner(i);
+            let prev = corner((i + sides - 1) % sides) + n - 1;
+            faces.push(vec![start, start + 1, inner_start(i), prev]);
+            for j in 0..inner {
+                let next = free + (i * inner + j + 1) % (sides * inner);
+                faces.push(vec![start + j + 1, start + j + 2, next, inner_start(i) + j]);
+                points.push((i, j as f64 / inner as f64, inner as f64 / segments as f64));
+            }
+        }
+        base = free;
+        free += sides * inner;
+        n = inner;
+    }
+    if n == 0 {
+        points.push((0, 0., 0.));
+    } else {
+        faces.push((base..base + sides).collect());
+    }
+    json!({"points":points,"faces":faces})
+}
+
 pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     let fallback = || Ok(Value::Null);
     let mut selected = BTreeSet::new();
@@ -20,10 +55,19 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
             }
         }
     }
-    if selected.is_empty()
-        || degree.values().any(|&n| n > 2)
-        || req.faces.iter().any(|f| f.len() != 4)
-    {
+    let segments = req.segments.unwrap_or(0);
+    let mut branches = BTreeMap::new();
+    let mut templates = BTreeMap::new();
+    for (&id, &d) in &degree {
+        if d > 2 {
+            if d > 4 || !(1..=32).contains(&segments) {
+                return fallback();
+            }
+            branches.insert(id, d);
+            templates.entry(d).or_insert_with(|| junction(d, segments));
+        }
+    }
+    if selected.is_empty() || req.faces.iter().any(|f| f.len() != 4) {
         return fallback();
     }
     let mut outgoing = BTreeMap::new();
@@ -38,7 +82,7 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
             if outgoing.insert((v, u), (r, i)).is_some() {
                 return fallback();
             }
-            if degree[&v] == 2 {
+            if degree[&v] >= 2 {
                 remaining.insert((r, i));
             }
             let d = sub(q, p);
@@ -152,7 +196,12 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     // Strip directions follow face winding, not the order of the selection.
     let mut seen = vec![false; strips.len()];
     let mut paths = Vec::new();
-    for &start in ends.iter().chain(links.keys()) {
+    for &start in ends.iter().chain(
+        branches
+            .keys()
+            .chain(links.keys())
+            .flat_map(|v| std::iter::repeat_n(v, links[v].len())),
+    ) {
         let mut at = start;
         let mut path = Vec::new();
         while let Some(&(i, forward, to)) = links[&at].iter().find(|(i, _, _)| !seen[*i]) {
@@ -162,12 +211,15 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
             let d = sub(f[k].1, f[(k + 1) % 4].1);
             path.push((i, forward, dot(d, d).sqrt()));
             at = to;
+            if branches.contains_key(&at) {
+                break;
+            }
         }
         if !path.is_empty() {
             paths.push(path);
         }
     }
     Ok(
-        json!({"moves":moves,"strips":strips,"ends":ends,"paths":paths,"limit":0.49*limit/max_scale}),
+        json!({"moves":moves,"strips":strips,"ends":ends,"paths":paths,"branches":branches,"templates":templates,"limit":0.49*limit/max_scale}),
     )
 }
