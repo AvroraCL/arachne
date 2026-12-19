@@ -1,3 +1,4 @@
+import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
 import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
 import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
@@ -187,7 +188,8 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(flags)op.display=flags;
   }
   if(type==='quadPatch'&&!selection?.length)throw Error('请选择局部面');
-  if(type==='autoQuad')op.output=nextNode;
+  if(type==='autoQuad')Object.assign(op,{output:nextNode,targetFaces:operation.targetFaces??0,
+    curvature:operation.curvature??0,protect:operation.protect!==false,symmetry:operation.symmetry===true});
   if(type==='vertexBevel'){
     if(!Number.isInteger(segments??1)||(segments??1)<1||segments>32)throw Error('顶点倒角段数须在 1 至 32 之间');
     op.roundCorners=true;
@@ -750,7 +752,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       if(primitiveCount(op.node)!==1)throw Error('请先选择单材质网格');
       const auto=op.type==='autoQuad';
       const result=auto?copyCage(target):{...target};
-      if(auto)quadPatch(result);else surfaceGeometry(result,op);
+      if(auto)autoQuad(result,op);else surfaceGeometry(result,op);
       transform(result,world);
       let min=Infinity,max=-Infinity;
       for(const face of result.faces.values())for(const {p} of face){min=Math.min(min,p.x);max=Math.max(max,p.x);}

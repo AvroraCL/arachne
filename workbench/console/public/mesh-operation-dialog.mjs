@@ -85,7 +85,12 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(op.edge)numeric('crease','选中边折痕',op.factor??1,'any',0,1);
     }
     if(type==='autoQuad'){
-      status.textContent='配对相邻三角面，必要时分割剩余区域。在原件右侧生成独立副本。';
+      numeric('targetFaces','目标四边面（0 自动）',op.targetFaces??0,1,0);
+      numeric('curvature','曲率权重',op.curvature??3,'any',0,10);
+      for(const [key,label,value] of [['protect','保护锐边和接缝',op.protect!==false],['symmetry','沿 X 对称（以正侧为准）',!!op.symmetry]]){
+        const input=document.createElement('input');input.type='checkbox';input.checked=value;field(key,label,input);
+      }
+      status.textContent='优先保持完整边环，实际面数可能偏离目标。保留原件，在右侧生成副本。';
       form.elements.preview.hidden=true;
     }
     if(type==='quadPatch')status.textContent='配对并重划选区，衔接边缘，保留原 UV';
@@ -240,6 +245,8 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.repair)op.repair=fields.repair.checked;
     if(fields.display)op.display=Object.fromEntries(Object.entries(fields.display).map(([name,input])=>[name,input.checked]));
     if(fields.enabled)op.disabled=!fields.enabled.checked;
+    if(fields.targetFaces)Object.assign(op,{targetFaces:fields.targetFaces.valueAsNumber,
+      curvature:fields.curvature.valueAsNumber,protect:fields.protect.checked,symmetry:fields.symmetry.checked});
     if(fields.viewportLevels)op.viewportLevels=fields.viewportLevels.valueAsNumber;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';

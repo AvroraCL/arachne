@@ -77,7 +77,7 @@ export function clipMirror(mesh,axis,origin,flip){
   return onPlane;
 }
 
-function reduce(mesh,ratio){
+export function reduce(mesh,ratio,curvature=0,features=false){
   if(ratio===1)return;
   const points=[],ids=new Map(),refs=[],rows=[],locked=new Set();
   const protect=new Set([...(mesh.seams??[]),...(mesh.sharpEdges??[])].flat());
@@ -93,7 +93,18 @@ function reduce(mesh,ratio){
     });
     for(const t of triangles(f))rows.push(t.map(i=>face[i]));
   }
-  const result=modelTools({mode:'simplify',points,triangles:rows,ratio,locked:[...locked]});
+  if(features){
+    const normals=new Map();
+    for(const f of mesh.faces.values()){
+      const normal=polygonNormal(f);
+      f.forEach((c,j)=>{
+        const b=f[(j+1)%f.length],key=edgeKey(c.id,b.id),prev=normals.get(key);
+        if(prev&&prev.dot(normal)<.707107){locked.add(ids.get(c.id));locked.add(ids.get(b.id));}
+        else normals.set(key,normal);
+      });
+    }
+  }
+  const result=modelTools({mode:'simplify',points,triangles:rows,ratio,curvature,locked:[...locked]});
   if(result.faces===rows.length)return;
   const faces=new Map();
   for(const [id,f] of mesh.faces){

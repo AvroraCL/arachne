@@ -3,7 +3,7 @@ import {edgeKey,triangles} from './mesh-glb.mjs';
 import {blendData} from './mesh-corner-data.mjs';
 import {plan,quadPairs} from './mesh-quad-plan.mjs';
 
-function average(id,corners){
+export function average(id,corners){
   const p=new Vector3(),uv=new Vector2(),w=1/corners.length;
   for(const c of corners){p.addScaledVector(c.p,w);uv.addScaledVector(c.uv,w);}
   return {id,p,uv,n:null,extra:blendData(corners.map(c=>c.extra),corners.map(()=>w))};

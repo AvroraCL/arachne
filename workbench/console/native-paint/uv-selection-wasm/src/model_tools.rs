@@ -38,6 +38,12 @@ struct Input {
     #[serde(default)]
     ratio: f64,
     #[serde(default)]
+    curvature: f64,
+    #[serde(default)]
+    target: usize,
+    #[serde(default)]
+    quads: Vec<[usize; 4]>,
+    #[serde(default)]
     axis: usize,
     #[serde(default)]
     angle: f64,
@@ -130,11 +136,29 @@ fn simplify(p: &[P], input: &Input) -> Value {
                 busy.insert(b);
             }
         }
+        let mut bend = vec![0f64; p.len()];
+        if input.curvature > 0. {
+            for (i, rows) in around.iter().enumerate() {
+                let mut sum = [0.; 3];
+                for &f in rows {
+                    let n = normal(p, tris[f]);
+                    let d = dot(n, n).sqrt().max(1e-20);
+                    for j in 0..3 {
+                        sum[j] += n[j] / d;
+                    }
+                }
+                bend[i] = 1. - dot(sum, sum).sqrt() / rows.len().max(1) as f64;
+            }
+        }
         let mut order: Vec<_> = counts
             .keys()
             .map(|&(a, b)| {
                 let v = sub(p[a], p[b]);
-                (dot(v, v), a, b)
+                (
+                    dot(v, v) * (1. + input.curvature * (bend[a] + bend[b])),
+                    a,
+                    b,
+                )
             })
             .collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -199,6 +223,12 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         return json!({"error":"网格索引越界"});
     }
     match input.mode.as_str() {
+        "strips"
+            if input.quads.iter().flatten().all(|&i| i < p.len())
+                && input.target <= u32::MAX as usize =>
+        {
+            strips(&input)
+        }
         "inspect" | "inspectDetails" => inspect(p, t, input.mode == "inspectDetails"),
         "simplify" if input.ratio > 0. && input.ratio <= 1. => simplify(p, &input),
         "normals" => {
@@ -253,4 +283,85 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         }
         _ => json!({"error":"建模参数超出范围"}),
     }
+}
+
+// Grow along whole quad strips so refinement never leaves a T-junction.
+// A second perpendicular cut costs twice as many new faces as the first.
+fn strips(input: &Input) -> Value {
+    let mut links = BTreeMap::<_, Vec<_>>::new();
+    let mut normals = vec![];
+    for (i, &q) in input.quads.iter().enumerate() {
+        let [a, b, c, _] = q;
+        let mut n = normal(&input.points, [a, b, c]);
+        let len = dot(n, n).sqrt().max(1e-20);
+        for v in &mut n {
+            *v /= len
+        }
+        normals.push(n);
+        for j in 0..4 {
+            links
+                .entry(key(q[j], q[(j + 1) % 4]))
+                .or_default()
+                .push(2 * i + j % 2);
+        }
+    }
+    let mut score = vec![0.; input.quads.len() * 2];
+    let mut graph = vec![Vec::new(); score.len()];
+    for ((a, b), rows) in links {
+        let v = sub(input.points[a], input.points[b]);
+        let crease = if rows.len() == 2 {
+            1. - dot(normals[rows[0] / 2], normals[rows[1] / 2]).clamp(-1., 1.)
+        } else {
+            0.
+        };
+        for &i in &rows {
+            score[i] += dot(v, v).sqrt();
+            score[i ^ 1] += dot(v, v).sqrt() * input.curvature * crease;
+            if rows.len() == 2 {
+                graph[i].push(rows[0] + rows[1] - i);
+            }
+        }
+    }
+    let mut seen = vec![false; score.len()];
+    let mut strips = Vec::new();
+    for i in 0..score.len() {
+        if seen[i] {
+            continue;
+        }
+        let mut strip = vec![i];
+        seen[i] = true;
+        let mut k = 0;
+        while k < strip.len() {
+            for &j in &graph[strip[k]] {
+                if !seen[j] {
+                    seen[j] = true;
+                    strip.push(j);
+                }
+            }
+            k += 1;
+        }
+        let priority = strip.iter().map(|&j| score[j]).sum::<f64>() / strip.len() as f64;
+        strips.push((priority, strip));
+    }
+    strips.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut masks = vec![0u8; input.quads.len()];
+    let mut count = masks.len();
+    for (_, strip) in strips {
+        if count >= input.target {
+            break;
+        }
+        let mut cost = 0;
+        for &j in &strip {
+            cost += if masks[j / 2] == 0 { 1 } else { 2 };
+            masks[j / 2] |= 1 << (j % 2);
+        }
+        if cost >= 2 * (input.target - count) {
+            for &j in &strip {
+                masks[j / 2] &= !(1 << (j % 2));
+            }
+        } else {
+            count += cost;
+        }
+    }
+    json!({"masks":masks,"count":count})
 }

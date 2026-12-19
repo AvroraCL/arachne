@@ -56,3 +56,16 @@ test('bisect preserves volume and both cut sides, projected silhouette preserves
   }
   await assert.rejects(edit(bytes,{type:'bisect',axis:'X',mm:4000}),/未穿过/);
 });
+
+test('adaptive strips add complete rings and symmetric topology to a separate mesh',async()=>{
+  const b=cube();
+  for(const symmetry of [false,true]){
+    const result=await edit(b,{type:'autoQuad',targetFaces:100,curvature:6,symmetry,protect:true});
+    const m=read(result.bytes,1);
+    assert.ok(Math.abs(m.faces.size-100)<=20,'count '+m.faces.size);
+    assert.ok([...m.faces.values()].every(f=>f.length===4));
+    assert.equal(boundary([...m.faces.values()]).length,0);
+    assert.ok(Math.abs(volume(m)-8)<1e-5);
+    assert.equal(read(result.bytes).faces.size,read(b).faces.size);
+  }
+});
