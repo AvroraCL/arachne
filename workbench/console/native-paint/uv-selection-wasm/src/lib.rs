@@ -127,6 +127,7 @@ mod model_transform;
 mod registered_model_transform;
 mod model_normals;
 mod edit_buffers;
+mod viewport_cadence;
 mod viewport_mesh;
 mod seam_topology;
 mod skin_pose;
