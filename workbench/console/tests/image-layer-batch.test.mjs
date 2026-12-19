@@ -97,3 +97,21 @@ test('a batch copy retains old UTF-16 names and null root parents and never spli
  separate.edit('duplicateLayers',{layerIds:['p'],copyIds:['copy']});
  assert.equal(separate.layers[1].name,prefix+' 副本');
 });
+
+test('copy selection retains editable data and nests existing masks without overwriting them',async()=>{
+  const {imageCopyPlan}=await import('../public/image-layer-copy.mjs');
+  const doc=image([pixel('ink')]),region={clip:[.1,.2,.4,.6],feather:3};
+  function copy(id){
+    const plan=imageCopyPlan(doc.layers,{documentId:'doc',layerId:id},[id],region);
+    for(const {action,...change} of plan.operations)doc.edit(action,change);
+    return doc.layers.find(l=>l.id===plan.layerId);
+  }
+  const first=copy('ink');
+  assert.equal(first.kind,'pixel');
+  assert.deepEqual(first.maskStrokes[0].rect,region.clip);
+  assert.equal(first.maskStrokes[0].feather,3);
+  const second=copy(first.id);
+  assert.equal(second.kind,'group');
+  assert.deepEqual(doc.layers.find(l=>l.parentId===second.id).maskStrokes,first.maskStrokes);
+  assert.equal(doc.layers.find(l=>l.id==='ink').maskEnabled,false);
+});

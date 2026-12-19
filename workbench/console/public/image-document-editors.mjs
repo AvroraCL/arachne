@@ -1,3 +1,4 @@
+import {imageCopyPlan} from './image-layer-copy.mjs';
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {createToneBand,toneStops} from './image-blend-range.mjs';
 import {drawingToolKey} from './paint-preferences.mjs';
@@ -1814,6 +1815,22 @@ export function createDocumentEditor(ctx,bridge){
     void Promise.all([strokeQueue.flush(),pendingImageEdit??true]).then(([strokes,saved])=>strokes&&saved&&project.document?.id===id&&project.travel(direction)).catch(ctx.error);
     return true;
   }
+  function duplicateShortcut(event){
+    if(event.shiftKey||event.altKey||!(event.metaKey||event.ctrlKey)||
+       (event.code!=='KeyJ'&&event.key.toLowerCase()!=='j'))return false;
+    const origin=imageSelectionOrigin(project);
+    if(!origin.layerId)return false;
+    if(!event.repeat&&!selection.isTransforming())void run(async()=>{
+      if(!await strokeQueue.flush()||disposed||!stillOnImageSelection(project,origin))return;
+      if(writing())throw Error('请先结束当前编辑');
+      const current=imageSelectionOrigin(project),ids=current.layerIds?.length?current.layerIds:[current.layerId];
+      const copy=imageCopyPlan(currentDocument(project).layers,current,ids,selection.clip());
+      await project.commands(copy.operations,current);
+      if(!disposed&&stillOnImageSelection(project,current))
+        selectImage(project,{layerId:copy.layerId,layerIds:copy.layerIds,target:'pixels'},{reveal:true});
+    });
+    return true;
+  }
   function combineShortcut(event){
     if(!(event.metaKey||event.ctrlKey)||(event.code!=='KeyE'&&event.key.toLowerCase()!=='e')||
        event.altKey!==event.shiftKey)return false;
@@ -1880,7 +1897,7 @@ export function createDocumentEditor(ctx,bridge){
     if(drawingGesture()||selection.isDragging()&&!afterSelection||nav){
       event.preventDefault();event.stopPropagation();return true;
     }
-    if(combineShortcut(event)){
+    if(duplicateShortcut(event)||combineShortcut(event)){
       event.preventDefault();event.stopPropagation();return true;
     }
     let handled=true;
@@ -2608,13 +2625,13 @@ export function createImagePanel(type,ctx){
     const move=(label,icon,shortcut,direction)=>guarded(label,icon,shortcut,()=>imageLayerMoveStep(layers,ids,direction),async placement=>{
       await moveLayerSelection(origin,ids,placement,count);
     });
-    const duplicate=guarded(item.embedded&&!multi?'放置关联实例':'复制','copy',menuShortcut('Mod+J'),()=>checkImageLayerDuplicate(layers,ids),async plan=>{
-      const copyIds=plan.roots.map(()=>crypto.randomUUID());
-      await apply('duplicateLayers',{copyIds});
+    const region=ctx.imageSelection?.(origin);
+    const duplicate=guarded(region?'通过选区复制':item.embedded&&!multi?'放置关联实例':'复制','copy',menuShortcut('Mod+J'),()=>checkImageLayerDuplicate(layers,ids),async()=>{
+      const copy=imageCopyPlan(layers,origin,ids,ctx.imageSelection?.(origin));
+      await project.commands(copy.operations,origin);
       if(sameImage()&&project.imageContext?.layerId===origin.layerId){
         resetFilter();
-        const activeRoot=plan.roots.findIndex(layer=>layer.id===origin.layerId);
-        setRowSelection(copyIds,copyIds[activeRoot]??copyIds.at(-1));
+        setRowSelection(copy.layerIds,copy.layerId);
         noteBatch('已复制 '+count+' 项');
       }
     });
