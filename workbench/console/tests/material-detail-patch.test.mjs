@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPatchHistory} from '../paint-detail-patch.mjs';
+import {applyMaterialWindow} from '../public/material-frame.mjs';
+
+function config(){
+  const layers=['a','b'].map(id=>({id,kind:'fill',visible:true,maskEnabled:true,maskBase:0,
+    channels:{color:false,roughness:true},maskStrokes:[{uv:true,rect:[0,.25,.5,.5]}]}));
+  return {revision:1,paint:{layers}};
+}
+test('only a single pointwise fill with a proven base is eligible',()=>{
+  const describe=createPatchHistory(),a=config(),{token}=describe(a);
+  const b=config();
+  b.revision++;
+  b.paint.layers[0].visible=false;
+  assert.deepEqual(describe(b,token).patch.window,[0,1024,2048,1024,3]);
+  assert.equal(describe(b,'bad').patch,undefined);
+  assert.equal(describe(b,token,'new worker').patch,undefined);
+  b.paint.layers[1].opacity=.1;
+  assert.equal(describe(b,token).patch,undefined);
+  delete b.paint.layers[1].opacity;
+  b.paint.layers[0].maskStrokes[0].rect[1]=.1;
+  assert.equal(describe(b,token).patch,undefined);
+  b.paint.layers[0].effects=[{kind:'blur'}];
+  assert.deepEqual(describe(b,token),{});
+  assert.deepEqual(describe({...a,materialPlan:{}}),{});
+});
+test('patch application preserves unaffected channels, immutable input and rejects invalid extents',()=>{
+  const base=new Uint8Array(60).fill(9);
+  const pixels=applyMaterialWindow(base,new Uint8Array(6),[1,0,1,2,3],2);
+  assert.ok(base.every(x=>x===9));
+  assert.deepEqual(pixels,base.slice().fill(0,18,21).fill(0,48,51));
+  assert.deepEqual(applyMaterialWindow(base,new Uint8Array(15),[0,1,1,1,15],2),base.slice().fill(0,30,45));
+  for(const box of [[1,0,2,1,3],[0,0,1,1,3],[0,-1,1,2,3]])
+    assert.throws(()=>applyMaterialWindow(base,new Uint8Array(6),box,2));
+});

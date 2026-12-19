@@ -279,6 +279,23 @@ export async function prepareLiveColor(pixels,side,create,current,pause=yieldToI
   }
 }
 
+// Match the full Rust packer's reduction grid. Repack intersecting bands and
+// tell Three.js about only the affected rows/columns, including partial cells.
+export function patchLivePaintProxy(pixels,side,maps,window){
+  const [x,y,w,h,stride]=window,scale=side/maps.scalar.image.width;
+  if(maps.color.image.width!==side||![2,4,8].includes(scale)||liveStride(pixels,side)!==15)return false;
+  const changed=stride===3?{scalar:maps.scalar}:maps;
+  const bytes=bandRows*side*15;
+  for(let band=Math.floor(y/bandRows);band*bandRows<y+h;band++)
+    packProxyBand(pixels.subarray(band*bytes,(band+1)*bytes),side,15,scale,changed,band);
+  for(const map of Object.values(changed)){
+    const size=map.image.width,step=side/size,left=Math.floor(x/step),right=Math.ceil((x+w)/step);
+    for(let row=Math.floor(y/step);row<Math.ceil((y+h)/step);row++)
+      map.addUpdateRange((row*size+left)*4,(right-left)*4);
+  }
+  return true;
+}
+
 // Stage only the destination maps, leaving the currently displayed maps intact.
 // Native color and reuse both bypass sRGB reduction. In reuse mode the result
 // deliberately omits color, so cancelling never disposes the displayed map.

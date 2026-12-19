@@ -1,3 +1,4 @@
+import {createPatchHistory} from './paint-detail-patch.mjs';
 import {createHash} from 'node:crypto';
 import {fileVersion} from './file-fingerprint.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -6,6 +7,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 // 240 MiB. The digest covers the full compositor input, including file hashes,
 // geometry, material slot, inspection mode and authored revision.
 export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
+  const describe=createPatchHistory();
   const frames=new Map(),pending=new Map();
   let bytes=0;
   // A viewport owns only its subscription. Stop the compositor when the
@@ -58,6 +60,21 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
     async read(config,options,compose){
       options.signal?.throwIfAborted();
       const tool=fileVersion(paintToolsExecutable());
+      if(options.onDetail){
+        const detail=describe(config,options.detailBase,tool);
+        if(detail.patch){
+          try{
+            const bytes=await compose({...config,livePatch:detail.patch},options);
+            options.onDetail(detail);
+            options.onCache?.('patch');
+            return bytes;
+          }catch(error){
+            if(error.name==='AbortError'||error.status===503)throw error;
+            // Older workers and unsupported surfaces use the full compositor.
+          }
+        }
+        options.onDetail({token:detail.token});
+      }
       const key=createHash('sha256').update(JSON.stringify([tool,config])).digest('hex');
       const active=pending.get(key);
       const saved=active?await subscribe(key,active,options.signal):frames.get(key);

@@ -1,4 +1,4 @@
-import {bandRows,readFrameBytes,readMaterialBands,validMaterialStride} from './material-frame.mjs';
+import {applyMaterialWindow,bandRows,readFrameBytes,readMaterialBands,validMaterialStride} from './material-frame.mjs';
 import {requestMaterial} from './material-preview-requests.mjs';
 import {createImageOpacityPreview} from './image-opacity-preview.mjs';
 import {brushInputBuffer} from './image-move-kernel.mjs';
@@ -305,7 +305,9 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       const draft=operation?.textDraft?{textDraft:operation.textDraft,documentId:operation.documentId}:
         Array.isArray(operation)?{operations:operation}:{operation};
       const resolution=request.savedWindow?workingSize:size,expectedWindow=window?.join(',');
-      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8'});
+      const incremental=!rgba&&!renderCanvas&&request.materialLayers&&size===detailSize&&request.textureLimit===detailSize;
+      const prior=incremental&&baseFrame===frame&&baseFrame?.request.detailKey?baseFrame:null;
+      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8',...(incremental?{materialDelta:true,detailBase:prior?.request.detailKey}:{})});
       const url='/api/projects/'+id+'/paint/'+(rgba?'image-live':'live');
       async function receive(signal,shared=false){
         const init={method:'POST',headers:{'Content-Type':'application/json'},signal,body};
@@ -346,7 +348,16 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       }
       const length=!rgba&&size===detailSize?Number(response.headers.get('X-Paint-Frame-Bytes')):0;
       let next,retainedSize;
-      if(length&&response.body?.getReader&&validLiveFrameBytes(length,size,size,false)){
+      const box=incremental&&response.headers.get('X-Paint-Material-Window');
+      if(incremental)request.detailKey=response.headers.get('X-Paint-Detail-Key');
+      if(box){
+        if(!prior||!request.detailKey)throw Error('缺少材质更新底图');
+        const patch=new Uint8Array(await transport(()=>response.arrayBuffer()));
+        if(!isCurrent()||prior!==baseFrame)return;
+        request.materialWindow=box.split(',').map(Number);
+        request.previousDetailKey=prior.request.detailKey;
+        next=applyMaterialWindow(prior.pixels,patch,request.materialWindow,size);
+      }else if(length&&response.body?.getReader&&validLiveFrameBytes(length,size,size,false)){
         request.cached=response.headers.get('X-Paint-Cache')==='hit';
         if(!renderCanvas&&[512,1024,2048].includes(request.textureLimit))retainedSize=request.textureLimit;
         next=await transport(()=>readDetailPixels(response.body,length,percent=>{
@@ -646,6 +657,13 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
         if(box&&(!patched||patched.window.every((n,i)=>n===box[i])))return requestFrame(state,null,detailSize,box);
       }
     }
+    // A committed layer toggle is discrete. Avoid dropping a sharp frame to
+    // 256px and waiting for the continuous-brush idle timer in this case.
+    if(!rgba&&state.detail&&state.materialLayers&&before?.materialLayers&&frame===baseFrame&&
+       before.id===state.id&&before.size===detailSize&&state.textureLimit===detailSize&&
+       state.materialLayers.length===before.materialLayers.length&&
+       state.materialLayers.some((l,i)=>l.id===before.materialLayers[i].id&&l.visible!==before.materialLayers[i].visible))
+      return requestFrame(state,null,detailSize);
     requestFrame(state,null);
   }
 

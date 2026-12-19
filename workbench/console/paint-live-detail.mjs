@@ -107,6 +107,10 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
       selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
     plan=callProjectKernel('preview_detail_call',0,Buffer.from(JSON.stringify(metadata)),bytes=>JSON.parse(bytes));
     if(!plan||gzip&&!plan.gzipRawBytes)throw Error('4K 实时贴图尺寸无效');
+    if(config.livePatch){
+      const [,,width,height,stride]=config.livePatch.window;
+      plan.gzipRawBytes=width*height*stride;
+    }
     executable=paintToolsExecutable();
     if(plan.command==='image-selection'||plan.command==='prepare-image-selection'){
       const document=config.paint.imageDocuments[config.imageDocumentId];

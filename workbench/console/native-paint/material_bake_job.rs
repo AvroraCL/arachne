@@ -3,6 +3,7 @@ mod decal;
 mod documents;
 mod mask_brush;
 mod mask_strokes;
+mod preview_patch;
 mod mask_surface;
 mod paint_layers;
 mod uv_transfer;
@@ -1975,7 +1976,11 @@ pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()
     if config["directCoverage"] == true {
         return direct_coverage::LiveCoverage::default().render(config, None, output);
     }
+    let patch = config.get("livePatch").cloned().map(serde_json::from_value).transpose()?;
     let preview: MaterialPreview = serde_json::from_value(config)?;
+    if let Some(patch) = patch {
+        return preview.prepare(None)?.write_patch(patch, output);
+    }
     let mut resources = (preview.live_resolution < 4096).then(PreviewResources::new);
     preview.write(resources.as_mut(), output)
 }

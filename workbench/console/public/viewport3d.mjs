@@ -25,7 +25,7 @@ import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
 import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
 import {configureNavigation,attachOrbitInput,useOrbitPivot,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
-import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs,glassMaterial,glassIndexTexture} from './viewport-materials.mjs';
+import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures,patchLivePaintProxy,prepareLivePaintProxy,prepareLiveColor,importedMaterialInputs,glassMaterial,glassIndexTexture} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
@@ -901,6 +901,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(!current())return;
       const [raw,original,,metadata]=savedPaint;
       const channels=activePaintChannels(doc.paint);
+      const update=metadata.cacheFrame?.request;
+      if(job.initial&&update?.materialWindow&&paintFrame?.detailKey===update.previousDetailKey&&
+         livePaint?.scalar.image.width===job.size&&liveUsageKey===JSON.stringify([channels,hasProjectedFill(),true])&&
+         patchLivePaintProxy(raw,original,livePaint,update.materialWindow)){
+        publishLivePaint(raw,original,job.size,metadata,channels,false,false,true);
+        return;
+      }
       const native=job.initial||job.size<original&&nativeColorFits(original,job.size);
       const keepColor=native&&!job.initial&&livePaint.color.image.width===original;
       const colorMode=keepColor?'reuse':native?'native':'proxy';
@@ -1634,12 +1641,17 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     fillLivePaintTextures(pixels,size,livePaint,solo);
     publishLivePaint(raw,original,size,metadata,channels,changed);
   }
-  function publishLivePaint(raw,original,size,metadata,channels,changed,keepColor=false){
+  function publishLivePaint(raw,original,size,metadata,channels,changed,keepColor=false,patched=false){
     pager.source(doc.source.material,livePaint,raw,original);
     host.dataset.textureProxy=String(size);
     host.dataset.textureColor=String(livePaint.color.image.width);
-    paintFrame={revision:metadata.revision,size,draft:metadata.draft===true};
-    for(const map of Object.values(livePaint))if(!keepColor||map!==livePaint.color)map.needsUpdate=true;
+    paintFrame={revision:metadata.revision,size,draft:metadata.draft===true,detailKey:metadata.cacheFrame?.request.detailKey};
+    for(const map of Object.values(livePaint)){
+      if(keepColor&&map===livePaint.color)continue;
+      if(patched&&!map.updateRanges.length)continue;
+      if(!patched)map.clearUpdateRanges();
+      map.needsUpdate=true;
+    }
     const usage=JSON.stringify([channels,hasProjectedFill(),size!==original]);
     if(changed||usage!==liveUsageKey){liveUsageKey=usage;paintMaterials();}else request();
   }

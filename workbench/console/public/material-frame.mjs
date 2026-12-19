@@ -46,3 +46,25 @@ export function readMaterialBands(stream,side,stride,consume,progress){
     }
   },progress);
 }
+
+// Only apply a complete, validated response. A stale or aborted patch must not
+// modify the previous revision, which can still be visible in another editor.
+export function applyMaterialWindow(base,patch,box,side){
+  const [x,y,w,h,stride]=box;
+  if(box.length!==5||!box.every(Number.isSafeInteger)||x<0||y<0||w<1||h<1||x+w>side||y+h>side||
+     ![3,pbrStride].includes(stride)||base.length!==side*side*pbrStride||patch.length!==w*h*stride)
+    throw Error('无效的材质更新范围');
+  const pixels=base.slice();
+  for(let j=0,at=0;j<h;j++){
+    let out=((y+j)*side+x)*pbrStride;
+    if(stride===3){
+      for(let i=0;i<w;i++,out+=pbrStride){
+        pixels[out+3]=patch[at++];pixels[out+4]=patch[at++];pixels[out+5]=patch[at++];
+      }
+    }else{
+      pixels.set(patch.subarray(at,at+w*stride),out);
+      at+=w*stride;
+    }
+  }
+  return pixels;
+}
