@@ -56,23 +56,56 @@ export function textureUsage(){
   for(const b of buffers)ram+=b.byteLength;
   return {gpu,ram};
 }
+export function textureSize(bytes){
+  if(!Number.isFinite(bytes)||bytes<0)return '—';
+  if(!bytes)return '0 MiB';
+  if(bytes<1048576)return '<1 MiB';
+  if(bytes>=1024**3)return (bytes/1024**3).toFixed(2)+' GiB';
+  return Math.round(bytes/1048576)+' MiB';
+}
+
 export function monitorTextures(node){
-  let tick=0,cache={disk:0,ram:0},pending=false;
+  const button=document.createElement('button'),panel=document.createElement('div');
+  button.className='texture-stats';button.type='button';button.title='查看贴图与预览缓存明细';
+  panel.className='texture-stats-detail';panel.popover='auto';
+  panel.setAttribute('role','region');panel.setAttribute('aria-label','贴图资源明细');
+  button.popoverTargetElement=panel;
+  node.append(button);document.body.append(panel);
+  function row(label,detail){
+    const item=document.createElement('span'),value=document.createElement('b');
+    item.append(label,' ',value);(detail?panel:button).append(item);
+    return text=>{if(value.textContent!==text)value.textContent=text;};
+  }
+  const memory=row('贴图内存'),video=row('贴图显存'),disk=row('磁盘缓存');
+  const title=document.createElement('strong');title.textContent='贴图与预览缓存';panel.append(title);
+  const pixels=row('工作台贴图数据',true),ramCache=row('预览缓存（内存）',true),
+    gpuEstimate=row('贴图显存估算',true),files=row('预览缓存（磁盘）',true);
+  const note=document.createElement('p');panel.append(note);
+  let tick=0,cache=null,pending=false;
+  function render(){
+    const {ram,gpu}=textureUsage();
+    memory(cache?textureSize(ram+cache.ram):'—');
+    video(gpu?'≈ '+textureSize(gpu):'—');
+    disk(textureSize(cache?.disk));
+    pixels(textureSize(ram));ramCache(textureSize(cache?.ram));
+    gpuEstimate(gpu?textureSize(gpu):'暂无数据');files(textureSize(cache?.disk));
+    const help='贴图内存为前两项之和。这里只统计贴图和预览缓存。'+
+      (cache?'磁盘缓存可以清理，不影响工程。':'暂时无法读取预览缓存，稍后自动重试。');
+    if(note.textContent!==help)note.textContent=help;
+  }
   async function report(){
     if(document.hidden||node.hidden)return;
     if(!pending&&tick++%5===0){
       pending=true;
       try{
         const r=await fetch('/api/texture-cache',{cache:'no-store'});
-        if(r.ok)cache=await r.json();
-      }catch{}finally{pending=false;}
+        cache=r.ok?await r.json():null;
+      }catch{cache=null;}finally{pending=false;}
     }
-    const {ram,gpu}=textureUsage();
-    const mb=n=>Math.ceil(n/1048576);
-    const value='贴图内存 '+mb(ram+cache.ram)+'　显存 ≈'+mb(gpu)+'　磁盘 '+mb(cache.disk)+' MiB';
-    if(node.textContent!==value)node.textContent=value;
+    render();
   }
-  node.title='仅统计实时材质像素、已跟踪贴图和预览缓存。显存按贴图格式和 mip 层估算，不含场景与渲染器。实时材质预览按 '+studio.gpuMiB+' MiB 软预算调整清晰度。';
-  window.addEventListener('texture-cache-change',()=>{tick=0;report();});
-  report();setInterval(report,2000);
+  const refresh=()=>{tick=0;void report();};
+  panel.ontoggle=()=>{if(panel.matches(':popover-open'))refresh();};
+  window.addEventListener('texture-cache-change',refresh);
+  render();report();setInterval(report,2000);
 }

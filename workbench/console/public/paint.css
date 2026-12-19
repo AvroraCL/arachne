@@ -349,7 +349,15 @@ footer:empty{display:none}
 .status-stats>span:empty{display:none}
 .status-stats>span:has(~span:not(:empty):not([hidden])){border-right:1px solid #494949}
 .status-stats [data-stat=project]{max-width:22vw;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1320px){.status-stats [data-stat=resources]{display:none}}
+.workbench-status .texture-stats{display:flex;align-items:center;gap:14px;padding:0 5px;height:20px;min-height:0;background:none;color:#bbb;font:inherit}
+.workbench-status .texture-stats:is(:hover,:focus-visible){background:var(--chrome-hover,#454545)}
+.texture-stats b,.texture-stats-detail b{font-weight:500;color:#eee}
+.texture-stats-detail{position:fixed;inset:auto 10px 30px auto;margin:0;padding:14px;width:min(292px,85vw);max-height:70vh;background:#282828;color:#ddd;border:none;border-radius:6px;box-shadow:0 5px 24px #0009;font-size:var(--paint-font-ui,13px);font-variant-numeric:tabular-nums}
+.texture-stats-detail strong{display:block;margin-bottom:8px;color:white}
+.texture-stats-detail span{display:flex;justify-content:space-between;line-height:1.95}
+.texture-stats-detail p{font-size:var(--paint-font-caption,12px);color:#bbb;line-height:1.6;margin:9px 0 0}
+@media(max-width:1320px){.texture-stats span:not(:first-child){display:none}}
+@media(max-width:850px){.status-stats [data-stat=resources]{display:none}}
 .status-stats [data-stat=version]{padding-right:0;color:#aaa}
 .workbench-status #status-job{display:flex;align-items:center;gap:8px;min-width:0;flex:none;max-width:32vw;height:20px;min-height:0;padding:0 6px;font:inherit;background:#303030;border:0;border-radius:4px;color:#eee}
 .workbench-status #status-job:hover{background:var(--chrome-hover,#454545)}

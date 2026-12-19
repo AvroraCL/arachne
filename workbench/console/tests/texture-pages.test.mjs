@@ -11,7 +11,7 @@ import {applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-
 import {reduceMaterial,projectUdimStroke} from '../public/uv-selection-geometry.mjs';
 import {readDetailPixels} from '../public/paint-live-view.mjs';
 import {tileMap,patchTiles,textureLayout,udimAt,tileFiles,proxySize} from '../public/texture-layout.mjs';
-import {proxyBudget,textureUsage,updateTextureUsage} from '../public/texture-resources.mjs';
+import {proxyBudget,textureSize,textureUsage,updateTextureUsage} from '../public/texture-resources.mjs';
 
 test('texture sets keep independent output sizes and sorted, validated tiles across archive restore',()=>{
   const paint={base:{color:'#111111',metallic:0,roughness:.5},layers:[],assets:{}};
@@ -197,4 +197,12 @@ test('clone samples visible donor UVs across tiles and rejects occluded donors',
   }
   const cover=[0,...[a,b,d].flatMap(p=>p.map((v,i)=>i===2?-.1:v))];
   assert.deepEqual(run(cover),[]);
+});
+
+test('texture monitor distinguishes missing counters, zero, small and large allocations',()=>{
+  assert.equal(textureSize(undefined),'—');
+  assert.equal(textureSize(0),'0 MiB');
+  assert.equal(textureSize(1024),'<1 MiB');
+  assert.equal(textureSize(47*1024**2),'47 MiB');
+  assert.equal(textureSize(1.25*1024**3),'1.25 GiB');
 });
