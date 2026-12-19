@@ -134,21 +134,30 @@ export function withSkin(root,pose,draw){
 
 // Distribute the remaining influence without writing into locked groups.
 export function weightStroke(bones,active,edits,normalize,mirrored){
-  const next=bones.map(b=>({...b,weights:{...b.weights}}));
+  // Copy only maps actually changed by the stroke. The preview runs on every drag.
+  const next=bones.map(b=>({...b,weights:b.weights??{}})),changed=new Set();
+  function set(b,i,value){
+    const fallback=b.weight??0;
+    if((b.weights[i]??fallback)===value)return;
+    if(!changed.has(b)){b.weights={...b.weights};changed.add(b);}
+    if(value===fallback)delete b.weights[i];
+    else b.weights[i]=value;
+  }
   function apply(bone,changes){
     const target=next.find(b=>b.id===bone?.id);
     if(!target||target.weightLocked)throw Error('骨骼权重已锁定');
     const siblings=next.filter(b=>b.object===target.object&&b.id!==target.id);
     const peers=siblings.filter(b=>!b.weightLocked),locked=siblings.filter(b=>b.weightLocked);
     for(const [i,w] of Object.entries(changes)){
-      const weight=b=>b.weights[i]??b.weight;
-      if(!normalize||!siblings.length){target.weights[i]=w;continue;}
+      const weight=b=>b.weights[i]??b.weight??0;
+      if(!normalize||!siblings.length){set(target,i,w);continue;}
       const available=1-locked.reduce((sum,b)=>sum+weight(b),0);
       if(available< -1e-7)throw Error('锁定的权重总和超过 1');
       const value=Math.max(0,Math.min(w,available));
-      target.weights[i]=value;
+      set(target,i,value);
       const total=peers.reduce((sum,b)=>sum+weight(b),0);
-      for(const b of peers)b.weights[i]=Math.max(0,available-value)*(total?weight(b)/total:1/peers.length);
+      // With no other influence the remainder stays in bind pose (apply_skin_pose).
+      if(total>0)for(const b of peers)if(weight(b)>0)set(b,i,Math.max(0,available-value)*(weight(b)/total));
     }
   }
   apply(active,edits);

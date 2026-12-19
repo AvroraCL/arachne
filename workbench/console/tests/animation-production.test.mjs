@@ -159,3 +159,15 @@ test('temporal exports reset on the first frame, seeks and camera cuts between s
   assert.equal(resetExposure([],1,2,1,a,[20,...a.slice(1)]),true);
   assert.equal(resetExposure([],1,2,1,a,[...a.slice(0,11),1]),true);
 });
+
+test('reducing a sole influence leaves the rest in bind pose, including mirrored strokes',()=>{
+  const a={...upper,weight:0,weights:{0:1}},b={...lower,object:'a',weight:0,weights:{1:1}};
+  const others=Array.from({length:549},(_,i)=>({id:String(i),object:'a',weight:0,weights:{}}));
+  const result=weightStroke([a,b,...others],a,{0:.65},true,{bone:b,edits:{1:.5}});
+  assert.deepEqual(result[0].weights,{0:.65});
+  assert.deepEqual(result[1].weights,{1:.5});
+  assert.ok(result.slice(2).every((r,i)=>r.weights===others[i].weights));
+  assert.deepEqual(a.weights,{0:1});
+  const [zero]=weightStroke([upper,b],upper,{0:0},true);
+  assert.equal(zero.weights[0],0);
+});
