@@ -1136,6 +1136,7 @@ export function registerAreaEditors(registry,bridge){
       syncRenderPreview();
       if(next.binding){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
     },{signal,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
+      display:displayMode=>bridge.editMesh(project.origin(),{preview:true,displayMode}),
       refine:operation=>bridge.editMesh(project.origin(),{operation},doc=>modeler.reselectMesh(doc)),
       weld:(operation,revision)=>bridge.editMesh(project.origin(),{operation,weldStart:revision}),
       snapping:snapping.read,proportional:proportional.read,rememberRadius:proportional.remember,trackPointer:({clientX,clientY})=>{lastPointer={clientX,clientY};},

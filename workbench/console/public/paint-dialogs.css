@@ -275,6 +275,8 @@
 .mesh-smoothing-dialog .paint-form-content input[type=number]{width:100%;min-width:0}
 .mesh-smoothing-dialog .paint-form-content fieldset{display:flex;align-items:center;gap:14px;margin:2px 0 0;padding:4px 7px;border:0}
 .mesh-smoothing-dialog .paint-form-content :is(fieldset label,.mesh-smoothing-boundary){display:flex;align-items:center;gap:5px}
+.mesh-smoothing-dialog .paint-form-content fieldset.modifier-display-options{justify-content:space-between;flex-wrap:wrap;gap:6px}
+.mesh-smoothing-dialog .modifier-display-options label{cursor:pointer;white-space:nowrap}
 .mesh-smoothing-dialog .paint-form-footer{height:auto;min-height:42px;background:transparent}
 .mesh-smoothing-dialog .paint-form-footer button{flex:none}
 .mesh-smoothing-dialog .paint-form-footer [role=alert]{flex:1;font-size:12px;overflow-wrap:anywhere}

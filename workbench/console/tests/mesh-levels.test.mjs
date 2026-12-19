@@ -30,3 +30,46 @@ test('M-01 分级雕刻在切级和重开后保留高频位移，粗层笔触传
   assert.deepEqual(steps[0].levels.map(l=>l.length),[1,0,1,0]);
   await assert.rejects(edit(base,1,{vertices:[0],positions:q}),/级别/);
 });
+
+import {bindDisplay} from '../public/modifier-display.mjs';
+import {Group,Mesh} from 'three';
+import {previewGeometry} from '../mesh-preview.mjs';
+
+test('M-01 阵列视口和渲染独立，预览结束恢复可编辑笼与射线拾取',async()=>{
+  const operation={type:'array',node,primitive:0,axis:'X',count:3,mm:500,display:{render:false,edit:false,cage:false}};
+  const {bytes}=await evaluateMesh(source,{operation});
+  const before=loadPart(unpack(source),node).faces.size;
+  assert.equal(loadPart(unpack(bytes),node).faces.size,before);
+  const read=displayMode=>evaluateMesh(bytes,{preview:true,displayMode});
+  const {visibleParts}=await read('viewport');
+  assert.equal(visibleParts[0].mesh.faces.size,before*3);
+  assert.equal((await read('edit')).visibleParts.length,0);
+  assert.equal(meshHistory(bytes)[0].display.cage,false);
+  const root=new Group(),m=new Mesh(),orig=m.geometry,cast=m.raycast;
+  m.userData={modelingId:node,original:{userData:{modelingPrimitive:node+':0'}}};
+  const clear=bindDisplay(root,[m],m=>m,[{node,primitive:0,...previewGeometry(visibleParts[0].mesh,true,true)}],'viewport');
+  assert.throws(()=>root.userData.drawModifiers(()=>{assert.notEqual(m.geometry,orig);throw Error('停止');}),/停止/);
+  assert.equal(m.geometry,orig);clear();assert.equal(m.raycast,cast);
+  const swap=await evaluateMesh(bytes,{operation:{...operation,display:{viewport:false}},index:0});
+  assert.equal(loadPart(unpack(swap.bytes),node).faces.size,before*3);
+  assert.equal((await evaluateMesh(swap.bytes,{preview:true,displayMode:'viewport'})).visibleParts[0].mesh.faces.size,before);
+});
+
+import {Matrix4} from 'three';
+import {worldMatrix,writer,boundary} from '../mesh-glb.mjs';
+test('M-01 上盖用两个相交的切割体开孔，修复后保持封闭',async()=>{
+  const {doc,bin}=unpack(source);
+  const cutter=doc.nodes.length;
+  const matrix=worldMatrix(doc,node).multiply(new Matrix4().makeScale(.12,2,.15));
+  doc.nodes.push({mesh:doc.nodes[node].mesh,matrix:matrix.toArray()});
+  doc.scenes[doc.scene??0].nodes.push(cutter);
+  const inputs=writer(doc,bin).finish();
+  const op=(bytes,operation)=>evaluateMesh(bytes,{operation:{node,primitive:0,...operation}});
+  const a=await op(inputs,{node:cutter,type:'array',axis:'X',count:2,mm:30});
+  const bool={type:'difference',cutter};
+  await assert.rejects(op(a.bytes,bool),/自交/);
+  const cut=await op(a.bytes,{...bool,repair:true});
+  const m=loadPart(unpack(cut.bytes),node);
+  assert.ok(m.faces.size>loadPart(unpack(source),node).faces.size);
+  assert.equal(boundary([...m.faces.values()]).length,0);
+});

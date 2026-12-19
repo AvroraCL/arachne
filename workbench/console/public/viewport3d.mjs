@@ -402,6 +402,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function renderObserved(scanScene=true){
+    const draw=previewModel?.userData.drawModifiers;
+    return draw&&!sequenceActive?draw(()=>renderGeometry(scanScene)):renderGeometry(scanScene);
+  }
+  function renderGeometry(scanScene){
     const wire=!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe));
     const settings=vertexOverlay||wire?undefined:doc?.paint?.objectShading;
     const gpu=playingMotion&&!vertexOverlay&&!wire&&!sequenceActive&&pose?.some(p=>p.binding)
@@ -1217,7 +1221,9 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(token!==sequence){pass.dispose();gltf.scene.traverse(o=>o.geometry?.dispose());return;}
       toonPass=pass;
       manifest=next;model=gltf.scene;scene.add(model);
-      const tail=gltf.parser.json.asset?.extras?.arachneHardSurface?.steps?.at(-1);
+      const steps=gltf.parser.json.asset?.extras?.arachneHardSurface?.steps;
+      const tail=Array.isArray(steps)?steps.at(-1):null;
+      if(Array.isArray(steps))model.userData.modifierDisplay=steps.filter(s=>s?.display&&!s.disabled).map(({node,display})=>({node,display}));
       if(tail?.type==='multires'&&!tail.finished)model.userData.sculptLevel={node:tail.node,count:tail.count};
       const {nodes=[],meshes=[]}=gltf.parser.json;
       textureSources=vehicleTextureSources(gltf.parser.json);

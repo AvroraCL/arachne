@@ -1,3 +1,4 @@
+import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
 import {repeatPreview,previewIndexedCopies} from './mesh-preview.mjs';
@@ -76,7 +77,7 @@ function collectDependencies(steps,index,rebind,stable=false){
 // replay deltas through steps that preserve that correspondence. Anything
 // remeshing or consuming the object as a cutter needs the old conflict check.
 function preservesRows(old,next,move){
-  if(!old||move||old.type!==next.type||!!old.disabled!==!!next.disabled)return false;
+  if(!old||move||old.type!==next.type||!!old.disabled!==!!next.disabled||(old.display?.render===false)!==(next.display?.render===false))return false;
   switch(old.type){
     case 'mirror':return !old.clip&&!next.clip&&!!old.uniqueMaterial===!!next.uniqueMaterial;
     case 'array':return old.count===next.count&&!!old.uniqueMaterial===!!next.uniqueMaterial;
@@ -162,6 +163,10 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
   Object.assign(op,modifierParameters(operation));
+  if(modifiers.includes(type)){
+    const flags=modifierFlags(operation.display??steps[index]?.display);
+    if(flags)op.display=flags;
+  }
   if(type==='quadPatch'&&!selection?.length)throw Error('请选择局部面');
   if(type==='autoQuad')op.output=nextNode;
   if(type==='gridFill')op.shift=operation.shift??0;
@@ -233,6 +238,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(type==='inset')steps[index].individual=op.individual;
     if(modifiers.includes(type)){
       steps[index].disabled=operation.disabled===true;
+      if(op.display)steps[index].display=op.display;else delete steps[index].display;
       const move=request.move??0;
       if(move!==0){
         const other=steps[index+move];
@@ -358,8 +364,13 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   if(uvEdit&&!previous)return {bytes:writeUVLayout(target,edits,set),transfer};
   const rebind=capture??new Map();
   const lastCapture=capture&&Array.from(capture.keys()).at(-1);
-  const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
-  if(binary&&request.preview&&!previous&&!bakedBytes&&!capture&&!request.beforeModifiers&&
+  const display=request.displayMode;
+  if(display!=null&&(!request.preview||!['viewport','edit'].includes(display)||request.operation||!previous))
+    throw Error('修改器显示仅支持预览现有操作栈');
+  const steps=capture||uvEdit||display?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
+  const overrides=display&&displayNodes(steps,display);
+  const channel=display??(request.preview&&!capture?'viewport':'render');
+  if(binary&&request.preview&&!steps[0]?.display&&!previous&&!bakedBytes&&!capture&&!request.beforeModifiers&&
       steps.length===1&&['mirror','array'].includes(steps[0].type)){
     const result=previewIndexedCopies(current,steps[0],request.gpuInstances===true);
     if(result)return {...result,steps};
@@ -531,7 +542,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies;
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
-  const reusable=session&&request.preview&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
+  const reusable=!display&&session&&request.preview&&!simple&&!capture&&!frames.length&&!bakedBytes&&!uvEdit&&
     !rebind.size&&!request.move&&!request.useCurrentMesh&&insert<0&&requestedStep>0&&
     steps.slice(0,requestedStep).every(s=>checkpointTypes.has(s.type)&&!s.uniqueMaterial);
   const cached=reusable&&session.prefix?.bytes===bytes&&session.prefix.at===requestedStep;
@@ -562,7 +573,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         if(step===lastCapture)return;
       }
     }
-    if(op.disabled&&modifiers.includes(op.type)){
+    if(modifiers.includes(op.type)&&(op.disabled||op.display?.[channel]===false)){
       for(let i=0;i<primitiveCount(op.node);i++)part(op.node,i);
       if(step===steps.length-1)selection={node:op.node,object:true};
       continue;
@@ -710,7 +721,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide'){
-        const pack=request.preview&&(binary||request.previewEncoding==='indexed32')&&step===steps.length-1&&
+        const pack=!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&step===steps.length-1&&
           !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
         const result=subdivideSlots(inputs,op,pack,binary);
@@ -761,7 +772,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       let faceBudget=0;
       for(let i=0;i<count;i++)faceBudget+=part(op.node,i).faces.size*copies;
       if(faceBudget>capacity.faces)throw Error('阵列或镜像结果超过 本机 '+capacity.faces+' 面预算');
-      if(request.preview&&(binary||request.previewEncoding==='indexed32')&&count===1&&changed.size===1&&
+      if(!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&count===1&&changed.size===1&&
           step===steps.length-1&&!capture&&!op.clip&&!op.uniqueMaterial&&!hidden.has(op.node)&&!frames.some(f=>f.at>step)){
         const packed=repeatPreview(target,axis,op.mm/scale,copies,op.type==='mirror',binary,request.gpuInstances===true);
         if(packed)return {steps,faceCount:faceBudget,visibleParts:[{node:op.node,primitive:0,replaceNode:true,
@@ -813,7 +824,18 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
   const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,
     replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
+  if(display)return {faceCount,visibleParts:visibleParts.filter(p=>overrides.has(p.node)).map(p=>({...p,mesh:{...p.mesh,affected:null}}))};
   if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts};
+  // Reject ambiguous alternate topologies before writing a project. A later
+  // edit by row number must never silently address another vertex.
+  for(const [i,s] of steps.entries()){
+    if(!s.display||s.disabled)continue;
+    if(!['viewport','edit'].some(k=>(s.display[k]===false)!==(s.display.render===false)))continue;
+    if(s.uniqueMaterial||steps.slice(i+1).some(t=>t.cutter===s.node||t.nodes?.includes(s.node)||t.targets?.some(a=>a.node===s.node)||
+      t.node===s.node&&(!modifiers.includes(t.type)||t.edge||t.uniqueMaterial))||
+      frames.some(f=>f.at>i&&f.changes.some(c=>c.node===s.node&&!c.matrix)))
+      throw Error('后续操作依赖修改器拓扑，请先统一视口、编辑和渲染显示');
+  }
   const out=writer(doc,file.bin),privateNodes=new Set();
   for(const {node,i,mesh} of changed.values()){
     const object=doc.nodes[node];

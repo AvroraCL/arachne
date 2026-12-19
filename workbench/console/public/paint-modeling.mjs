@@ -3,6 +3,7 @@ import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import * as THREE from 'three';
 import {duplicatePreview} from './model-duplicate-preview.mjs';
 import {createKnife} from './model-knife.mjs';
+import {bindDisplay,displayNodes} from './modifier-display.mjs';
 import {sculptTool,symmetricEdit,seamWeld} from './character-sculpt.mjs';
 import {createDeformation,proportionalPreview,slidePreview} from './model-deformation.mjs';
 import {createGeometrySnap,snapLabels} from './model-snap-target.mjs';
@@ -358,6 +359,7 @@ export function createPaintModeling(report, project = {}) {
     if (!object || mode==='object'||mode==='sculpt') return;
     helper = new THREE.Group();
     for(const member of selectedObjects)member.traverseVisible(mesh => {
+      if(context.model.userData.modifierDisplay?.some(s=>s.node===member.userData.modelingId&&s.display.cage===false))return;
       if (!mesh.isMesh||ownerOf(mesh)!==member) return;
       const topology = meshTopology(mesh);
       const triCount = Math.floor((mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3);
@@ -1675,6 +1677,20 @@ export function createPaintModeling(report, project = {}) {
     return true;
   }
 
+  let displayVersion=0,clearDisplay;
+  function refreshDisplay(){
+    const version=++displayVersion;
+    clearDisplay?.();clearDisplay=null;
+    const steps=context.model?.userData?.modifierDisplay;
+    const channel=mode==='object'?'viewport':mode==='edit'?'edit':null;
+    if(!steps?.length||!channel||!displayNodes(steps,channel).size)return;
+    project.display(channel).then(({parts})=>{
+      if(!active||version!==displayVersion)return;
+      clearDisplay=bindDisplay(root,meshes,ownerOf,parts,channel);
+      context.request();
+    }).catch(e=>{if(active&&version===displayVersion){error=e.message;notify();}});
+  }
+
   function open(view, projectId) {
     if (!view || active) return;
     context = view;
@@ -1774,6 +1790,7 @@ export function createPaintModeling(report, project = {}) {
     if (!readDraft()) undo = recoverDraft(JSON.stringify(undo));
     if (undo.length) replay();
     else updateSelection();
+    refreshDisplay();
     if (mode==='edit'||showWire||['vertex','edge','midpoint'].includes(project.snapping?.()?.target)) void prepareTopology(projectId);
   }
 
@@ -1785,6 +1802,7 @@ export function createPaintModeling(report, project = {}) {
     rememberSelection();
     pendingElements=null;
     leaveLocalView();
+    displayVersion++;clearDisplay?.();clearDisplay=null;
     active = false;
     topologyRequest?.abort();
     topologyRequest = null;
@@ -2072,7 +2090,7 @@ export function createPaintModeling(report, project = {}) {
       if(mode==='edit'&&object&&topologyState==='ready'){
         lastEdit.set(object,{id:object.userData.modelingId,element,rows:selected.size<=64000?selected.packed():null});
       }
-      mode=next;
+      mode=next;refreshDisplay();
       selected.clear();
       if(next==='edit'){
         pendingElements=lastEdit.get(object)??pendingElements;

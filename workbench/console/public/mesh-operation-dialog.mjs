@@ -41,7 +41,7 @@ export function createMeshOperationDialog({request,preview,focus}){
   }
   function controls(op){
     source=op;fields={};
-    content.querySelectorAll('label:not([data-history]),[data-loft]').forEach(el=>el.remove());
+    content.querySelectorAll('label:not([data-history]),[data-loft],.modifier-display-options').forEach(el=>el.remove());
     const creation=op?.type==='addPrimitive';
     form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=!op;
     if(!op)return;
@@ -155,7 +155,18 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
     if(index==null&&!op.targets&&['extrude','inset','loop','bevel'].includes(type))
       select('scope','编辑范围',[['result','当前网格'],['source','原件及其镜像、阵列副本']],'result');
-    if(index!=null&&['autoBevel','decimate','curveDeform','shrinkwrap','solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
+    if(['autoBevel','decimate','curveDeform','shrinkwrap','solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
+      const group=document.createElement('fieldset');
+      group.className='modifier-display-options';group.setAttribute('aria-label','修改器显示');
+      fields.display={};
+      for(const [key,text] of [['viewport','视口'],['render','渲染'],['edit','编辑'],['cage','控制笼']]){
+        const option=document.createElement('label'),control=document.createElement('input');
+        control.type='checkbox';control.checked=op.display?.[key]!==false;
+        option.append(control,text);group.append(option);fields.display[key]=control;
+      }
+      content.append(group);
+    }
+    if(index!=null&&fields.display){
       const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=!op.disabled;
       field('enabled','启用修改器',enabled);
       select('move','顺序',[[0,'保持位置'],[-1,'上移一层'],[1,'下移一层']],0);
@@ -194,6 +205,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.factor)op.factor=fields.factor.valueAsNumber/100;
     if(fields.scale)op.scale=fields.scale.valueAsNumber;
     if(fields.repair)op.repair=fields.repair.checked;
+    if(fields.display)op.display=Object.fromEntries(Object.entries(fields.display).map(([name,input])=>[name,input.checked]));
     if(fields.enabled)op.disabled=!fields.enabled.checked;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
