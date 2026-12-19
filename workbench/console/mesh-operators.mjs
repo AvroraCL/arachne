@@ -88,7 +88,7 @@ function chartChannel(mesh,faces,flipV,name){
   });
 }
 
-function region(mesh,op,pending){
+function region(mesh,op,pending,origins){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
   const faces=rows.map(i=>mesh.faces.get(i)),rim=boundary(faces),amount=distance(op.mm);
@@ -101,7 +101,7 @@ function region(mesh,op,pending){
       const k=edgeKey(c.id,f[(i+1)%f.length].id);
       if(shared.has(k))shared.set(k,true);else shared.set(k,false);
     });
-    for(const id of rows)region(mesh,{...op,method:'region',shared,triangles:[indices.get(id)]},walls);
+    for(const id of rows)region(mesh,{...op,method:'region',shared,triangles:[indices.get(id)]},walls,origins);
     chartFaces(mesh,walls);return;
   }
   let folded=false;
@@ -111,7 +111,7 @@ function region(mesh,op,pending){
     if(op.individual||folded&&!op.regionInset){
       if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('内插结果超过 本机 '+capacity.faces+' 面预算');
       const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
-      for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls);
+      for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls,origins);
       chartFaces(mesh,walls);
       return;
     }
@@ -146,7 +146,10 @@ function region(mesh,op,pending){
   }
   const zero=new Vector3(),lift=n.clone().multiplyScalar(amount);
   function top(c){
-    if(!replacement.has(c.id))replacement.set(c.id,mesh.nextVertex++);
+    if(!replacement.has(c.id)){
+      origins?.set(mesh.nextVertex,c.id);
+      replacement.set(c.id,mesh.nextVertex++);
+    }
     return offset(c,inset?(deltas.get(c.id)??zero):(lifts?.get(c.id)??lift),replacement.get(c.id));
   }
   for(const id of rows){
@@ -274,7 +277,7 @@ export function edgeRows(mesh,pairs){
 // A high-valence triangle fan can meet the clipping plane again far from
 // the selection. End the strip inside its two faces, keeping their outside
 // edges (and all neighbouring vertex IDs and UV seams) intact.
-function localBevel(mesh,rows,width,segments,profile,walls,joins){
+function localBevel(mesh,rows,width,segments,profile,walls,joins,origins){
   const [[,[a,b]],[,[v,u]]]=rows;
   if(v.id!==b.id||u.id!==a.id)throw Error('相邻面绕序不一致');
   const cosine=polygonNormal(rows[0][1]).dot(polygonNormal(rows[1][1]));
@@ -292,6 +295,7 @@ function localBevel(mesh,rows,width,segments,profile,walls,joins){
       // current side's own UVs and skin data even when it is a seam.
       const ratio=existing?.ratio??width/inward.dot(toward.p.clone().sub(l.p));
       const point=lerp(lerp(l,h,trim(l)/(1-ratio),-1),toward,ratio,existing?.id??mesh.nextVertex++);
+      origins?.set(point.id,l.id);
       if(end&&!existing)end.cuts.set(toward.id,{id:point.id,ratio});
       return point;
     };
@@ -339,7 +343,7 @@ function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot
 
 // A face may belong to several strips. Compute every corner before
 // replacing any face, so cuts do not overwrite each other or tear seams.
-function sharedFaceBevel(mesh,selected,ids,width,segments,profile,clamp){
+function sharedFaceBevel(mesh,selected,ids,width,segments,profile,clamp,origins){
   if(mesh.faces.size+selected.size*3*segments>capacity.faces)throw Error('倒角结果超过本机面数预算');
   const keys=[...ids].sort((a,b)=>a-b),faces=keys.map(id=>mesh.faces.get(id));
   const {weights,strips,limit}=planMeshFaces({mode:'openBevel',selected:[],
@@ -352,6 +356,7 @@ function sharedFaceBevel(mesh,selected,ids,width,segments,profile,clamp){
     if(!x&&!y)return c;
     const prev=face[(i+face.length-1)%face.length],next=face[(i+1)%face.length];
     const u=x*width,v=y*width,w=1-u-v;
+    origins?.set(mesh.nextVertex,c.id);
     return {id:mesh.nextVertex++,n:null,
       p:c.p.clone().multiplyScalar(w).addScaledVector(prev.p,u).addScaledVector(next.p,v),
       uv:c.uv.clone().multiplyScalar(w).addScaledVector(prev.uv,u).addScaledVector(next.uv,v),
@@ -407,7 +412,7 @@ function openStripJoins(mesh,selected,incident){
 
 // Two sector points per selected vertex, one shared arc per fan. Keep every
 // original quad and its own corner attributes, including across UV seams.
-function loopBevel(mesh,edges,incident,width,segments,profile,clamp){
+function loopBevel(mesh,edges,incident,width,segments,profile,clamp,origins){
   const patch=[];
   for(const [id,face] of mesh.faces){
     if(!face.some(c=>incident.has(c.id)))continue;
@@ -425,6 +430,7 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp){
   for(const [shift,sector] of moves){
     const id=mesh.nextVertex++,[r,i]=sector[0],origin=patch[r][1][i];
     const p=origin.p.clone().addScaledVector(new Vector3(...shift),width);
+    origins?.set(id,origin.id);
     joins.set(origin.id,{});
     for(const [row,k,x,y] of sector){
       const f=patch[row][1],a=f[k],b=f[(k+3)%4],c=f[(k+1)%4];
@@ -448,7 +454,7 @@ function loopBevel(mesh,edges,incident,width,segments,profile,clamp){
   return width;
 }
 
-function bevel(mesh,op){
+function bevel(mesh,op,origins){
   const edges=op.edge?.map(i=>mesh.renderIds[i]);
   if(!edges?.length||edges.length%2||edges.includes(undefined))throw Error('请选择有效的边');
   let width=distance(op.mm);
@@ -484,15 +490,15 @@ function bevel(mesh,op){
     const ids=new Set(rows.map(([id])=>id)),shared=ids.size!==rows.length;
     const independent=op.angleStrip&&!shared&&rows.every(([,f])=>f.length===3);
     const loop=op.loopStrip&&selected.size===incident.size&&selected.size>=3?
-      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap):null;
-    const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip,loop);
+      ()=>loopBevel(mesh,edges,incident,width,segments,profile,op.clampOverlap,origins):null;
+    const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip,loop,origins);
     if(clipped?.width!=null)return clipped.width*1000;
     if(clipped)chartFaces(mesh,clipped);
-    else if(shared)width=sharedFaceBevel(mesh,selected,ids,width,segments,profile,op.clampOverlap);
+    else if(shared)width=sharedFaceBevel(mesh,selected,ids,width,segments,profile,op.clampOverlap,origins);
     else{
       const joins=local?null:openStripJoins(mesh,selected,incident),walls=[];
       if(op.clampOverlap)width=Math.min(width,clearance*.75);
-      for(const rows of selected.values())localBevel(mesh,rows,width,segments,profile,walls,joins);
+      for(const rows of selected.values())localBevel(mesh,rows,width,segments,profile,walls,joins,origins);
       chartFaces(mesh,walls);
     }
     return width*1000;
@@ -506,6 +512,7 @@ function bevel(mesh,op){
     function trim(c,toward){
       const d=toward.p.clone().sub(c.p),length=d.clone().cross(edge).length(),ratio=width/length;
       if(!(ratio>0&&ratio<1))throw Error('倒角宽度超过相邻面尺寸');
+      origins?.set(mesh.nextVertex,c.id);
       const point=lerp(c,toward,ratio,mesh.nextVertex++);ends.get(c.id).push([toward.id,point,ratio]);return point;
     }
     const p=trim(u,x),q=trim(v,w);mesh.faces.set(id,[p,q,...f.slice(2)]);
@@ -545,12 +552,46 @@ function bevel(mesh,op){
   return width*1000;
 }
 
+// Map marks by source endpoints, never by spatial proximity. The two rails
+// of a beveled seam inherit it, but intermediate rows of the strip do not.
+function surfaceEdit(mesh,op){
+  const cutting=op.type==='bevel',first=mesh.nextFace;
+  const fields=['seams','sharpEdges'].filter(field=>mesh[field]?.length);
+  const origins=fields.length?new Map():null;
+  const result=cutting?bevel(mesh,op,origins):region(mesh,op,null,origins);
+  for(const field of fields){
+    const source=new Set(mesh[field].map(([a,b])=>edgeKey(a,b))),marks=new Map();
+    for(const [row,face] of mesh.faces){
+      if(cutting&&row>=first)continue;
+      for(const [i,c] of face.entries()){
+        const a=c.id,b=face[(i+1)%face.length].id;
+        if(source.has(edgeKey(origins.get(a)??a,origins.get(b)??b)))marks.set(edgeKey(a,b),[a,b]);
+      }
+    }
+    mesh[field]=[...marks.values()];
+  }
+  return result;
+}
+
+// Convert only faces created by this bevel to the final render-row selection.
+export function bevelSelection(mesh,first){
+  const edges=new Map(),faces=new Set(),triangles=[];
+  for(const [id,face] of mesh.faces)if(id>=first){
+    faces.add(id);
+    face.forEach((c,i)=>{
+      const b=face[(i+1)%face.length].id;
+      edges.set(edgeKey(c.id,b),[c.id,b]);
+    });
+  }
+  mesh.triFaces.forEach((id,i)=>{if(faces.has(id))triangles.push(i);});
+  return {edges:edgeRows(mesh,[...edges.values()]),triangles};
+}
+
 export function editMesh(mesh,op,copyPart){
   if(op.type==='vertexBevel')return vertexBevel(mesh,op,chartFaces);
   if(op.type==='gridFill')return gridFill(mesh,op,chartFaces);
-  if(op.type==='extrude'||op.type==='inset')return region(mesh,op);
+  if(['extrude','inset','bevel'].includes(op.type))return surfaceEdit(mesh,op);
   if(op.type==='loop')return ring(mesh,op);
-  if(op.type==='bevel')return bevel(mesh,op);
   const axis={X:'x',Y:'y',Z:'z'}[op.axis];
   if(!axis)throw Error('请选择局部坐标轴');
   const mirror=op.type==='mirror',copies=mirror?2:op.count;

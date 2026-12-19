@@ -173,3 +173,31 @@ test('M-01 顶盖封闭边环倒角保持四边布线，环切新边也可倒角
     assert.ok(next.selection.edges.length>2);
   }
 });
+
+test('M-01 顶盖接缝跟随挤出与内插，边倒角后保留两侧标记和新选区',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  const tagged=await apply(node,'markSeam',parts([0,1]),bytes);
+  const m=loadPart(unpack(tagged.bytes),node);
+  const pair=tagged.selection.edges.map(i=>m.renderIds[i]);
+  const triangles=[...m.faces].filter(([,f])=>pair.every(id=>f.some(c=>c.id===id))).map(([id])=>m.triFaces.indexOf(id));
+  assert.equal(triangles.length,2);
+  for(const type of ['extrude','inset']){
+    const result=await apply(node,type,{triangles,mm:.1},tagged.bytes);
+    const top=loadPart(unpack(result.bytes),node);
+    assert.equal(top.seams.length,1);
+    for(const i of result.selection.triangles){
+      const cap=top.faces.get(top.triFaces[i]);
+      assert.ok(top.seams[0].every(id=>cap.some(c=>c.id===id)));
+    }
+  }
+  const ring=await apply(node,'loop',{edge:[0,1],factor:.5},bytes);
+  for(const [input,edge,n] of [[tagged.bytes,tagged.selection.edges,1],[ring.bytes,ring.selection.edges,20]]){
+    const mark=n===1?tagged:await apply(node,'markSeam',parts(edge),input);
+    const result=await apply(node,'bevel',{edge:mark.selection.edges,mm:.1,segments:3},mark.bytes);
+    const after=loadPart(unpack(result.bytes),node);
+    assert.equal(after.seams.length,n*2);
+    assert.equal(result.selection.edges.length,n===1?22:280);
+    assert.ok(result.selection.edges.every(i=>Number.isInteger(after.renderIds[i])));
+    assert.ok(result.selection.triangles.length>=n*3);
+  }
+});

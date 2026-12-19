@@ -1,7 +1,7 @@
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {worldMatrix} from './mesh-glb.mjs';
-import {editMesh,edgeRows} from './mesh-operators.mjs';
+import {editMesh,edgeRows,bevelSelection} from './mesh-operators.mjs';
 
 // Evaluate each owner in its own metric frame. Join coincident material borders
 // only for the operation, then put surviving polygons back into their slots.
@@ -34,11 +34,11 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     }
     // Remap both marker sets before cutting. A cut crossing a material
     // border must split the markers on both sides in merged vertex space.
-    if(op.type==='loop')for(const field of ['seams','sharpEdges']){
+    for(const field of ['seams','sharpEdges']){
       const marks=inputs.flatMap((input,i)=>(input[field]??[]).map(edge=>edge.map(id=>mesh.bindings[i].local.get(id))));
       if(marks.length)mesh[field]=marks;
     }
-    const before=new Set(mesh.faces.values()),metric=worldMatrix(doc,node).setPosition(0,0,0);
+    const first=mesh.nextFace,before=new Set(mesh.faces.values()),metric=worldMatrix(doc,node).setPosition(0,0,0);
     if(op.type!=='loop')reserveAtlas(node,slot,mesh);
     transform(mesh,metric);
     const width=editMesh(mesh,{...op,triangles:mesh.triFaces.map((_,i)=>i),edge:mesh.renderIds.map((_,i)=>i),
@@ -49,8 +49,7 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     for(const [i,input] of inputs.entries()){
       input.faces=new Map();input.affected=new Set();
       input.nextFace=mesh.nextFace;input.nextVertex=mesh.nextVertex;
-      for(const field of ['seams','sharpEdges'])if(input[field])
-        input[field]=op.type==='loop'?mesh[field]??[]:input[field].map(edge=>edge.map(id=>mesh.bindings[i].local.get(id)));
+      for(const field of ['seams','sharpEdges'])if(mesh[field])input[field]=mesh[field];
     }
     for(const [id,face] of mesh.faces){
       const input=inputs[mesh.slots.get(id)??slot];
@@ -61,6 +60,11 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
     for(const [primitive,input] of inputs.entries()){
       if(!input.faces.size)throw Error('此操作将移除整个材质槽');
       indexSelection(input);
+      if(op.type==='bevel'){
+        const pick=bevelSelection(input,first);
+        if(pick.edges.length)output.push({node,primitive,...pick});
+        continue;
+      }
       const triangles=[];
       input.triFaces.forEach((id,i)=>{if(selected.delete(id))triangles.push(i);});
       if(op.type==='loop'){

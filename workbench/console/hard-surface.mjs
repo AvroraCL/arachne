@@ -16,7 +16,7 @@ import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,polygonNormal,re
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
 import {editAcrossMeshes} from './mesh-multi-edit.mjs';
-import {editMesh,edgeRows} from './mesh-operators.mjs';
+import {bevelSelection,editMesh,edgeRows} from './mesh-operators.mjs';
 import {combinePrimitives,booleanMesh} from './mesh-boolean.mjs';
 import {primitiveGlb} from './primitive-model.mjs';
 
@@ -666,7 +666,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       throw Error('该操作暂不支持转移附加顶点属性，请保留原件并使用静态副本');
     const world=worldMatrix(doc,op.node);
     op.nodeName=doc.nodes[op.node].name;
-    const beforeFaces=new Set(target.faces.values());
+    const firstFace=target.nextFace,beforeFaces=new Set(target.faces.values());
     if(step===insert){
       const rows=new Map(),vertices=new Map(),renderedFaces=[],renderedVertices=[];
       target.triFaces.forEach((id,i)=>{if(!rows.has(id))rows.set(id,i);});
@@ -821,6 +821,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const selected=[];
       if(selectedFaces)target.triFaces.forEach((id,i)=>{if(selectedFaces.delete(id))selected.push(i);});
       selection={node:op.node,primitive:op.primitive,triangles:selected};
+      if(op.type==='bevel')Object.assign(selection,bevelSelection(target,firstFace));
       if(loopEdges)selection.edges=edgeRows(target,loopEdges);
       if(op.type==='dynamic'||op.type==='multires'||modifiers.includes(op.type)&&!op.edge)
         selection.object=true;
