@@ -67,6 +67,8 @@ Linux x64 目前为实验性支持。在 Ubuntu 24.04 或 26.04 上打包时，�
 
 在安装包所在目录运行 `sudo apt install ./arachne_0.3.0_amd64.deb`，更新时换成新版文件名。安装后从应用菜单或用 `arachne-desktop` 启动，也可直接打开 `.arcd` 文件。包内自带 Node、绘制引擎、CLI 和渲染浏览器。桌面程序与 `arachne project list` 共用 `$XDG_DATA_HOME/arachne/data`，默认目录为 `~/.local/share/arachne/data`。已有的源码工程保留在原位置，可通过导出、打开 `.arcd` 转入桌面版。
 
+需要免安装测试时，在 Linux x64 构建环境运行 `npm --prefix workbench/console run package:linux:portable`。在 `workbench/console/release` 下用 `sha256sum -c Arachne-*-linux-x64.tar.gz.sha256` 校验后解压。在解压目录运行 `./arachne --version` 或 `./arachne-desktop`。便携包仍依赖兼容的系统库和用户命名空间，启动器不会自动关闭沙箱。如果系统策略阻止启动，请使用 DEB 或联系管理员配置应用策略。便携包不进入签名更新渠道。
+
 开发者安装 DEB 后可在图形会话中运行 `npm --prefix workbench/console run verify:linux-desktop`。测试用独立的 XDG 目录打开瓷瓶示例，校验 PNG 和 GLB，并在退出桌面程序后离线导入工程。
 
 ## 内置智能体

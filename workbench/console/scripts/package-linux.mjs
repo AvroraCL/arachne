@@ -26,14 +26,16 @@ const electron='45.3.0';
 const pkg=await readJson(path.join(root,'package.json'));
 ensure(pkg.version===PACKAGE_VERSION,'工作台版本不一致');
 
+const portable=process.argv.includes('--portable');
 await fs.mkdir(output,{recursive:true});
-const filename='arachne_'+PACKAGE_VERSION+'_amd64.deb';
+const folderName='Arachne-'+APP_VERSION+'-linux-x64';
+const filename=portable?folderName+'.tar.gz':'arachne_'+PACKAGE_VERSION+'_amd64.deb';
 const destination=path.join(output,filename);
 const zip='electron-v'+electron+'-linux-x64.zip';
 const host=await archive(zip,'https://github.com/electron/electron/releases/download/v'+electron+'/'+zip,
   '4930ece46f988e5874df77e943d98a10655d3da9e268e66ed86c1250bdca089c');
 const staging=await fs.mkdtemp(path.join(output,'.linux-'));
-const deb=path.join(staging,'package'),bundle=path.join(deb,'opt/arachne');
+const deb=path.join(staging,'package'),bundle=portable?path.join(staging,folderName):path.join(deb,'opt/arachne');
 const resources=path.join(bundle,'resources'),app=path.join(resources,'app');
 const workspace=path.join(resources,'workspace'),target=path.join(workspace,'workbench/console');
 const gui=path.join(bundle,'arachne-desktop'),cli=path.join(target,'arachne');
@@ -111,34 +113,50 @@ try{
   await write(path.join(app,'menu-icons.json'),JSON.stringify(await windowsMenuIcons()));
   const icon=path.join(shared,'arachne-desktop.png');
   await copy(icon,path.join(app,'arachne.png'));
-  const share=path.join(deb,'usr/share'),bin=path.join(deb,'usr/bin');
-  await fs.mkdir(bin,{recursive:true});
-  for(const file of [gui,cli])await fs.symlink(path.relative(bin,file),path.join(bin,path.basename(file)));
-  await copy(icon,path.join(share,'icons/hicolor/512x512/apps/com.arachne.Workbench.png'));
-  const desktop=path.join(share,'applications/com.arachne.Workbench.desktop');
-  await copy(path.join(linux,'com.arachne.Workbench.desktop'),desktop);
-  run('desktop-file-validate',[desktop]);
-  await copy(path.join(linux,'com.arachne.Workbench.xml'),path.join(share,'mime/packages/com.arachne.Workbench.xml'));
+  const buildPortable=async()=>{
+    const electronBin=path.join(bundle,'arachne-desktop.bin');
+    await fs.rename(gui,electronBin);
+    await copy(path.join(linux,'portable-launcher.sh'),gui);
+    // Only the system-installed DEB provisions a privileged sandbox helper.
+    await fs.chmod(path.join(bundle,'chrome-sandbox'),0o755);
+    await fs.chmod(gui,0o755);
+    await fs.symlink(path.relative(bundle,cli),path.join(bundle,'arachne'));
+    run('chmod',['-R','go-w',bundle]);
+    const mtime='@'+(process.env.SOURCE_DATE_EPOCH||run('git',['log','-1','--format=%ct'],{stdio:'pipe',encoding:'utf8'}).trim());
+    run('tar',['--owner=0','--group=0','--numeric-owner','--sort=name','--mtime='+mtime,
+      '-czf',path.join(staging,filename),'-C',staging,folderName]);
+  };
+  const buildDeb=async()=>{
+    const share=path.join(deb,'usr/share'),bin=path.join(deb,'usr/bin');
+    await fs.mkdir(bin,{recursive:true});
+    for(const file of [gui,cli])await fs.symlink(path.relative(bin,file),path.join(bin,path.basename(file)));
+    await copy(icon,path.join(share,'icons/hicolor/512x512/apps/com.arachne.Workbench.png'));
+    const desktop=path.join(share,'applications/com.arachne.Workbench.desktop');
+    await copy(path.join(linux,'com.arachne.Workbench.desktop'),desktop);
+    run('desktop-file-validate',[desktop]);
+    await copy(path.join(linux,'com.arachne.Workbench.xml'),path.join(share,'mime/packages/com.arachne.Workbench.xml'));
 
-  // Use the actual ELF requirements, including the build host's glibc version.
-  await fs.mkdir(path.join(deb,'DEBIAN'));
-  await write(path.join(staging,'debian/control'),'Source: arachne\n\nPackage: arachne\nArchitecture: amd64\n');
-  const required=run('dpkg-shlibdeps',['-O','--ignore-missing-info','-l'+bundle,'-l'+path.join(target,'oidn/lib'),
-    gui,node,shell,cli,tool,path.join(target,'libarachne_paint.so'),path.join(target,'oidn/lib/libOpenImageDenoise.so')],
-    {cwd:staging,stdio:['ignore','pipe','inherit'],encoding:'utf8'}).trim().replace(/^shlibs:Depends=/,'');
-  ensure(required.includes('libc6'),'无法确定运行时依赖');
-  const size=run('du',['-sk',deb],{stdio:'pipe',encoding:'utf8'}).split('\t')[0];
-  await write(path.join(deb,'DEBIAN/control'),[
-    'Package: arachne','Version: '+PACKAGE_VERSION,'Architecture: amd64','Section: graphics','Priority: optional',
-    'Maintainer: Arachne contributors <noreply@users.noreply.github.com>',
-    'Installed-Size: '+size,
-    'Depends: '+required+', desktop-file-utils, shared-mime-info, xdg-utils, libvulkan1',
-    'Description: Arachne 3D painting workbench and command-line tools',''
-  ].join('\n'));
-  run('chmod',['-R','go-w',deb]);
-  // dpkg-deb sets root ownership inside the archive, never on the build machine.
-  await fs.chmod(path.join(bundle,'chrome-sandbox'),0o4755);
-  run('dpkg-deb',['--root-owner-group','-Zzstd','-z8','--build',deb,path.join(staging,filename)]);
+    // Use the actual ELF requirements, including the build host's glibc version.
+    await fs.mkdir(path.join(deb,'DEBIAN'));
+    await write(path.join(staging,'debian/control'),'Source: arachne\n\nPackage: arachne\nArchitecture: amd64\n');
+    const required=run('dpkg-shlibdeps',['-O','--ignore-missing-info','-l'+bundle,'-l'+path.join(target,'oidn/lib'),
+      gui,node,shell,cli,tool,path.join(target,'libarachne_paint.so'),path.join(target,'oidn/lib/libOpenImageDenoise.so')],
+      {cwd:staging,stdio:['ignore','pipe','inherit'],encoding:'utf8'}).trim().replace(/^shlibs:Depends=/,'');
+    ensure(required.includes('libc6'),'无法确定运行时依赖');
+    const size=run('du',['-sk',deb],{stdio:'pipe',encoding:'utf8'}).split('\t')[0];
+    await write(path.join(deb,'DEBIAN/control'),[
+      'Package: arachne','Version: '+PACKAGE_VERSION,'Architecture: amd64','Section: graphics','Priority: optional',
+      'Maintainer: Arachne contributors <noreply@users.noreply.github.com>',
+      'Installed-Size: '+size,
+      'Depends: '+required+', desktop-file-utils, shared-mime-info, xdg-utils, libvulkan1',
+      'Description: Arachne 3D painting workbench and command-line tools',''
+    ].join('\n'));
+    run('chmod',['-R','go-w',deb]);
+    // dpkg-deb sets root ownership inside the archive, never on the build machine.
+    await fs.chmod(path.join(bundle,'chrome-sandbox'),0o4755);
+    run('dpkg-deb',['--root-owner-group','-Zzstd','-z8','--build',deb,path.join(staging,filename)]);
+  };
+  await (portable?buildPortable():buildDeb());
   await fs.rename(path.join(staging,filename),destination);
   await write(destination+'.sha256',await digest(destination)+'  '+filename+'\n');
   if(process.env.ARACHNE_STAGE_CANDIDATE==='1'){
