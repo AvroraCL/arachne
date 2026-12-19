@@ -41,6 +41,9 @@ export function instanceTargets(doc,layer){
   return names.filter(name=>name!==doc.source.material&&!sets[name]?.layers.some(l=>linked.has(l.instanceId)));
 }
 export const projectDocument=doc=>originals.get(doc)??doc;
+// An untouched GLB surface is selectable, but still uses its original
+// shader. Keep the primary live texture bound until the first real edit.
+export const renderDocument=doc=>doc?.pendingTextureSet?projectDocument(doc):doc;
 export function materialView(input,name,slot){
   const doc=projectDocument(input);
   if(!doc||!name||name===doc.source.material)return doc;

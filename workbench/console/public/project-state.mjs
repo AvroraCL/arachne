@@ -1,5 +1,5 @@
 import {createEditorProjectKernel} from './uv-selection-geometry.mjs';
-import {projectDocument,readTextureCatalogue,registeredSlot} from './material-focus.mjs';
+import {projectDocument,renderDocument,readTextureCatalogue,registeredSlot} from './material-focus.mjs';
 import {cameraGuideMode} from './render-camera-frame.mjs';
 
 const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
@@ -26,8 +26,10 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     const {switched,clearBrush,clearNode}=plan;
     if(switched){pendingSurface=null;imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;sceneElement=null;previewStatus=null;}
     if(clearBrush)brushDraft=null;
-    if(!switched&&doc?.source?.material!==next.source?.material){
+    if(!switched&&renderDocument(doc)?.source?.material!==renderDocument(next).source?.material){
       frame=null;previewStatus=null;
+    }
+    if(!switched&&doc?.source?.material!==next.source?.material){
       if(textureSelection?.name!==next.source?.material)textureSelection=null;
     }
     const changed=doc!==next;doc=next;if(clearNode)draft(null);if(changed||clearBrush)emit('project',undefined,imageLayout?{imageLayout:true}:{});
@@ -112,7 +114,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     notifyView(source){emit('view',source);},
     subscribe(listener){listeners.add(listener);return ()=>listeners.delete(listener);},
     releasePreview(){frame=null;previewStatus=null;},
-    publishFrame(next){if(next?.request?.textureSet!==doc?.textureSetName||!project.apply({action:'frame',origin:revision(next?.request)}))return;frame=next;emit('frame');},
+    publishFrame(next){if(next?.request?.textureSet!==renderDocument(doc)?.textureSetName||!project.apply({action:'frame',origin:revision(next?.request)}))return;frame=next;emit('frame');},
     publishPreviewStatus(next){previewStatus=next;emit('preview');},
     publishScene(next){scene=next;emit('scene');},
     selectedLayer(id,source,{force=false}={}){if(!choose('layer',{next:id,force}))return;layerId=id;emit('selection',source,{force});},
