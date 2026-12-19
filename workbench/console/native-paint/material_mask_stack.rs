@@ -238,6 +238,12 @@ impl MaskPlan {
         self.effects.iter().all(|e| matches!(e.op, Op::Levels { .. } | Op::Hsl {..} | Op::GradientMap {..} | Op::ReplaceColor {..}))
     }
 
+    // Registered UV filters only need the coverage bitmap. In particular,
+    // they need neither a mesh nor the shared surface-generator cache.
+    pub(crate) fn uv_filters_only(&self) -> bool {
+        self.effects.iter().all(|effect| spatial::radius(&effect.op, 1024) != 0)
+    }
+
     pub(crate) fn active(&self) -> bool {
         !self.effects.is_empty()
     }
@@ -274,7 +280,7 @@ impl MaskPlan {
         atlas: &MaterialAtlas,
         mesh: Option<&MaterialMesh>,
         angles: &[[f32; 3]],
-        cache: &mut PreviewMasks,
+        cache: &std::sync::Mutex<PreviewMasks>,
         ids: &[isize],
         strokes: Option<&Mask<'_>>,
         tile_anchors: &HashMap<String, PaintAnchors>,
@@ -285,6 +291,11 @@ impl MaskPlan {
         if !self.active() {
             if let Some(strokes) = strokes { replay(strokes, ids, output); }
             return true;
+        }
+        if self.uv_filters_only() {
+            return evaluate_stack(self, strokes, &atlas.allowed, ids, output, |op, values, selected, _| {
+                spatial::filter(op, values, selected, atlas.allowed.len()).map(Field::Single)
+            });
         }
         let Ok(surface) = atlas.geometry() else { return false };
         let (points, wide_points) = surface.positions.view();
@@ -344,7 +355,8 @@ impl MaskPlan {
                 )
             })
             .collect();
-        stack(self, strokes, &geometry, cache, ids, &anchors, output)
+        let mut cache = cache.lock().expect("mask cache poisoned");
+        stack(self, strokes, &geometry, &mut cache, ids, &anchors, output)
     }
 }
 
@@ -748,10 +760,20 @@ fn stack<T: Coverage>(
     anchors: &[Anchor],
     output: &mut [T],
 ) -> bool {
+    let allowed = unsafe { from_raw_parts(geometry.allowed, geometry.atlas_count) };
+    let missing = Anchor { values: null(), first: 0, count: 0 };
+    evaluate_stack(plan, strokes, allowed, ids, output, |op, values, selected, i| {
+        effect_field(op, values, selected, geometry, allowed, cache, anchors.get(i).unwrap_or(&missing))
+    })
+}
+
+fn evaluate_stack<T: Coverage>(
+    plan: &MaskPlan, strokes: Option<&Mask<'_>>, allowed: &[u8], ids: &[isize], output: &mut [T],
+    mut field: impl FnMut(&Op, &[T], &[isize], usize) -> Option<Field<T>>,
+) -> bool {
     if let Some(strokes) = strokes.filter(|_| !plan.after) {
         replay(strokes, ids, output);
     }
-    let allowed = unsafe { from_raw_parts(geometry.allowed, geometry.atlas_count) };
     if !plan.effects.is_empty() {
         let mut selected = Vec::with_capacity(ids.len());
         let mut indexes = Vec::with_capacity(ids.len());
@@ -768,21 +790,13 @@ fn stack<T: Coverage>(
         }
         if !selected.is_empty() {
             let mut next: Vec<T> = Vec::with_capacity(selected.len());
-            let missing_anchor = Anchor {
-                values: null(),
-                first: 0,
-                count: 0,
-            };
             for (index, effect) in plan.effects.iter().enumerate() {
                 if let Op::Paint { brushes }=&effect.op {
-                    let samples=ink::raster(brushes,&selected,geometry.atlas_count,false);
+                    let samples=ink::raster(brushes,&selected,allowed.len(),false);
                     ink::compose(&mut coverage,samples,effect.opacity as f32,effect.blend);
                     continue;
                 }
-                let anchor = anchors.get(index).unwrap_or(&missing_anchor);
-                let Some(value) = effect_field(
-                    &effect.op, &coverage, &selected, geometry, allowed, cache, anchor,
-                ) else {
+                let Some(value) = field(&effect.op, &coverage, &selected, index) else {
                     return false;
                 };
                 let zero = [T::base(0.)];

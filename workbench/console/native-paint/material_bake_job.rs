@@ -559,7 +559,6 @@ impl Layer {
                 MaskStrokes::Authored(_) => unreachable!("stroke masks are sampled before baking"),
             });
             let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
-            let mut cache = scene.mask_cache.lock().expect("mask cache poisoned");
             let atlas = &scene.atlas;
             let mesh = scene.mesh.as_deref();
             let angles = &scene.mask_angles;
@@ -570,7 +569,7 @@ impl Layer {
                     atlas,
                     mesh,
                     angles,
-                    &mut cache,
+                    &scene.mask_cache,
                     &absolute_ids,
                     strokes.as_ref(),
                     &anchors, &tile.below.borrow(),
@@ -581,7 +580,7 @@ impl Layer {
                     atlas,
                     mesh,
                     angles,
-                    &mut cache,
+                    &scene.mask_cache,
                     &absolute_ids,
                     strokes.as_ref(),
                     &anchors, &tile.below.borrow(),
@@ -1004,7 +1003,7 @@ impl Stack {
             .layers
             .iter()
             .flatten()
-            .any(|layer| layer.mask_plan.generated() || layer.color_filters.is_some() || !layer.data_filters.is_empty());
+            .any(|layer| !layer.mask_plan.uv_filters_only() && layer.mask_plan.generated());
         let current_spatial = self.layers.iter().flatten().any(|layer| {
             matches!(&layer.mask_strokes, Some(MaskStrokes::Authored(strokes))
                 if strokes.iter().any(|stroke| stroke.needs_mesh(current_binding)))
@@ -1014,7 +1013,7 @@ impl Stack {
                     .is_some_and(|paint| paint.needs_mesh(current_binding))
         });
         let spatial_data = self.graph_needs_positions()
-            || self.layers.iter().flatten().any(|layer| layer.mask_plan.active());
+            || self.layers.iter().flatten().any(|layer| !layer.mask_plan.uv_filters_only());
         let current = self.layers.iter().flatten().filter_map(|layer| layer.decal.as_ref())
             .filter(|decal| decal.binding.is_none());
         let needs_mesh = self.layers.iter().flatten().any(|l| l.geometry.is_some()) || generated
