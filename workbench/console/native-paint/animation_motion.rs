@@ -1,4 +1,7 @@
 //! Deterministic clip layers, scalar drivers and skeleton evaluation.
+#[cfg(target_arch = "wasm32")]
+#[path = "animation_exchange.rs"]
+mod exchange;
 use super::{name, valid, Clip, Track};
 use crate::numeric_expression::Program;
 use serde::{Deserialize, Serialize};

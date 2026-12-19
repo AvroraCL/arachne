@@ -2,7 +2,7 @@ import {checkedLighting,lightingFields,retainedSky} from './lighting-state.mjs';
 import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
-import {openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
+import {bakeMotionBatch,openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
 
 const delivery=request=>processRenderOptions({operation:'delivery',request,catalog:renderOptionsCatalog});
 export const {sizes:deliverySizes,quality:deliveryQuality,bookmarkLimit:renderBookmarkLimit}=delivery({action:'catalog'});
@@ -64,6 +64,7 @@ function motionData(clip){
   return {...clip,clips:undefined,actions:undefined,audio:undefined,sounds:undefined,poses:undefined,bones:clip.bones?.map(b=>({...b,weights:undefined,bindings:undefined})),shapes:clip.shapes?.map(s=>({...s,deltas:undefined}))};
 }
 export const animationCurve=(clip,index,count,view)=>projectRender({action:'curve',clip:motionData(clip),index,count,view});
+export const motionChannels=(clip,start,count)=>bakeMotionBatch(motionData(clip),start,count);
 export const animationFrames=(clip,frame,count,step=1)=>projectRender({action:'frames',clip:motionData(clip),frame,count,step});
 export const sampleAnimation=(clip,frame)=>projectRender({action:'sample',clip:motionData(clip),frame});
 const projectRenderFields=projectRender({action:'catalog'});

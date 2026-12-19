@@ -2876,3 +2876,22 @@ export function seamTopology(faces,first,end){
   if(length<count)throw Error('接缝网格坐标无效');
   return new Uint32Array(kernel.memory.buffer,out,length).slice();
 }
+
+export function bakeMotionBatch(clip,start,count){
+  return projectReply('bake_motion',{clip,start,count},bytes=>{
+    if(bytes[0]===123)return readProjectJSON(bytes);
+    if(bytes.length<8||decoder.decode(bytes.subarray(0,4))!=='TRS1')throw Error('动画烘焙格式错误');
+    const end=8+new DataView(bytes.buffer,bytes.byteOffset,8).getUint32(4,true);
+    const names=JSON.parse(decoder.decode(bytes.subarray(8,end)));
+    const data=new Float64Array(bytes.slice(Math.ceil(end/8)*8).buffer);
+    let cursor=0;
+    const channels=names.map(([kind,id])=>{
+      const stride=kind==='shape'?1:kind==='bone'?7:10;
+      const offset=cursor;
+      cursor+=stride*count;
+      return {kind,id,stride,values:data.subarray(offset,cursor)};
+    });
+    if(cursor!==data.length)throw Error('动画烘焙长度错误');
+    return channels;
+  });
+}

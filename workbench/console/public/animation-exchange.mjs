@@ -1,7 +1,7 @@
 import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
 import {prepareRig,applyRigOffsets,addGltfMeshes} from './animation-rig-data.mjs';
-import {animationFrames} from './paint-delivery-options.mjs';
+import {motionChannels,motionWindow} from './paint-delivery-options.mjs';
 
 const RAD=Math.PI/180;
 const zUp=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
@@ -16,7 +16,8 @@ export async function writeMotion(clip,type,data){
   const shapes=new Map(clip.shapes?.map(s=>[s.id,[]]));
   const rows=new Map(),names=new Set();
   const bones=new Map(clip.bones?.map(b=>[b.id,b]));
-  const step=Math.min(32,Math.ceil(512/Math.max(1,clip.tracks.length)));
+  const windowAt=motionWindow({...clip,markers:[]});
+  const step=Math.max(1,Math.min(64,Math.floor(8192/Math.max(1,clip.tracks.length+bones.size))));
   let rig,lastYield=performance.now();
   async function bake({start:first,end}){
     const count=end-first+1;
@@ -24,36 +25,33 @@ export async function writeMotion(clip,type,data){
     for(const values of shapes.values())values.length=0;
     if(count*(rows.size-Number(rows.has('rest')))>500000)throw Error('烘焙帧数过多，请缩短帧范围');
     for(let start=first;start<=end;start+=step){
-      const batch=animationFrames({...clip,markers:[]},start,Math.min(step,end-start+1));
-      for(const pose of batch){
-        if(data)for(const [id,values] of shapes)values.push(pose.find(p=>p.kind==='shape'&&p.target===id)?.values[0]||0);
-        const matrices=new Map(pose.filter(p=>p.matrix).map(p=>[p.target,new T.Matrix4().set(...p.matrix.flat(),0,0,0,1)]));
-        for(const p of pose){
-          if(!['object','bone'].includes(p.kind))continue;
-          const b=p.kind==='bone'?bones.get(p.target):null;
-          const id=p.kind+'/'+p.target;
-          if(!rows.has(id)){
-            const name=clean(b?.name||display(p.target));
-            if(!name||names.has(name))throw Error('导出名称为空或重复，请重命名 · '+name);
-            if(count*(rows.size+1)>500000)throw Error('烘焙帧数过多，请缩短帧范围');
-            names.add(name);rows.set(id,{name,translation:[],rotation:[],scale:[]});
+      const n=Math.min(step,end-start+1);
+      const channels=motionChannels(windowAt(start,n),start,n);
+      // Muted shapes are still valid morph targets with zero influence.
+      if(data)for(const values of shapes.values())for(let i=0;i<n;i++)values.push(0);
+      for(const {kind,id:target,stride,values:v} of channels){
+        if(kind==='shape'){
+          if(data&&shapes.has(target)){
+            const dst=shapes.get(target);
+            for(let i=0;i<n;i++)dst[dst.length-n+i]=v[i];
           }
-          const row=rows.get(id),v=p.values;
-          let q;
-          if(b){
-            const local=matrices.get(b.id).clone();
-            if(b.parent)local.premultiply(matrices.get(b.parent).clone().invert());
-            const head=new T.Vector3(...b.head);
-            row.translation.push(...head.clone().applyMatrix4(local).sub(head).applyQuaternion(yUp).toArray());
-            q=new T.Quaternion().setFromRotationMatrix(local).premultiply(yUp).multiply(zUp);
-          }else{
-            row.translation.push(v[0],v[2],-v[1]);
-            q=new T.Quaternion().setFromEuler(new T.Euler(v[3]*RAD,v[5]*RAD,-v[4]*RAD,'YZX'));
-            row.scale.push(v[6],v[8],v[7]);
-          }
-          const r=row.rotation;
-          if(r.length&&q.dot(new T.Quaternion().fromArray(r,r.length-4))<0)r.push(...q.toArray().map(v=>-v));
-          else r.push(...q.toArray());
+          continue;
+        }
+        const id=kind+'/'+target;
+        if(!rows.has(id)){
+          const name=clean((kind==='bone'&&bones.get(target)?.name)||display(target));
+          if(!name||names.has(name))throw Error('导出名称为空或重复，请重命名 · '+name);
+          if(count*(rows.size+1)>500000)throw Error('烘焙帧数过多，请缩短帧范围');
+          names.add(name);rows.set(id,{name,translation:[],rotation:[],scale:[]});
+        }
+        const {translation,rotation:r,scale}=rows.get(id);
+        for(let i=0;i<v.length;i+=stride){
+          translation.push(v[i],v[i+1],v[i+2]);
+          const x=v[i+3],y=v[i+4],z=v[i+5],w=v[i+6],k=r.length;
+          // Preserve hemisphere continuity across Rust batch boundaries.
+          if(k&&x*r[k-4]+y*r[k-3]+z*r[k-2]+w*r[k-1]<0)r.push(-x,-y,-z,-w);
+          else r.push(x,y,z,w);
+          if(stride===10)scale.push(v[i+7],v[i+8],v[i+9]);
         }
       }
       if(!rows.size&&!(data&&shapes.size))throw Error('请先创建物体或骨骼动画');

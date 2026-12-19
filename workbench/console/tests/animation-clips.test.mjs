@@ -65,3 +65,30 @@ test('motion-only exports preserve Motion by default and handle 381 named ranges
   assert.equal(result.nodes.length,1);
   assert.ok(result.animations.every(a=>a.channels.length===2&&a.samplers.length===2&&a.channels[0].sampler===0));
 });
+
+test('baked local joints follow the solved pose across export batch boundaries',async t=>{
+  if(!globalThis.ProgressEvent){
+    globalThis.ProgressEvent=class extends Event {};
+    t.after(()=>delete globalThis.ProgressEvent);
+  }
+  const {animationFrames}=await import('../public/paint-delivery-options.mjs');
+  const clip={start:1,end:130,fps:30,bones:[motion.bones[0],
+    {...motion.bones[0],id:'child',name:'Child',parent:'root',head:[1,0,1],tail:[1,0,2]}],
+    tracks:['root','child'].map((target,i)=>({kind:'bone',target,keys:[
+      key(1,0,0,0,0,0,0), key(65,1,2,3,25,180,10+i*60),key(130,0,0,0,10,300,120)]}))};
+  const file=await writeMotion(clip,'gltf');
+  const {animations:[a]}=await new GLTFLoader().parseAsync(await file.arrayBuffer(),'');
+  const rotations=a.tracks.find(t=>t.name==='Child.quaternion').values;
+  const positions=a.tracks.find(t=>t.name==='Child.position').values;
+  const q=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
+  for(const frame of [1,63,64,65,66,128,129,130]){
+    const [p,c]=animationFrames(clip,frame,1)[0].map(t=>new T.Matrix4().set(...t.matrix.flat(),0,0,0,1));
+    const local=p.invert().multiply(c),head=new T.Vector3(1,0,1);
+    const expected=head.clone().applyMatrix4(local).sub(head).applyQuaternion(q.clone().invert());
+    const rot=new T.Quaternion().setFromRotationMatrix(local).premultiply(q.clone().invert()).multiply(q);
+    assert.ok(expected.distanceTo(new T.Vector3().fromArray(positions,3*(frame-1)))<1e-5);
+    const actual=new T.Quaternion().fromArray(rotations,4*(frame-1));
+    assert.ok(Math.abs(rot.dot(actual))>.999999);
+    if(frame>1)assert.ok(actual.dot(new T.Quaternion().fromArray(rotations,4*(frame-2)))>=0);
+  }
+});

@@ -1230,6 +1230,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn bake_motion(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match crate::animation::Clip::bake_motion(bytes) {
+            Ok(value) => reply_bytes(value),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_render_options(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match render_options::process(bytes) {
