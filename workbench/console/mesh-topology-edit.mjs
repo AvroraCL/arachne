@@ -65,11 +65,35 @@ function split(mesh,rows,plan){
   mesh.nextVertex=plan.nextVertex;
   return touched;
 }
+// Join consecutive pieces of an inherited seam or sharp edge without
+// extending a partial mark over the unmarked half of an edge.
+function joinMarkers(markers,collapsed){
+  if(!markers?.length)return markers;
+  const adj=new Map();
+  for(const [a,b] of markers){
+    if(!adj.has(a))adj.set(a,new Set());
+    if(!adj.has(b))adj.set(b,new Set());
+    adj.get(a).add(b);adj.get(b).add(a);
+  }
+  for(const v of collapsed){
+    const pair=adj.get(v);
+    if(!pair)continue;
+    if(pair.size!==2)throw Error('融并会截断接缝或锐边，请保留顶点');
+    const [a,b]=pair;
+    adj.get(a).delete(v);adj.get(b).delete(v);
+    adj.get(a).add(b);adj.get(b).add(a);adj.delete(v);
+  }
+  return Array.from(adj,([a,links])=>Array.from(links).filter(b=>a<b).map(b=>[a,b])).flat();
+}
 function dissolve(mesh,rows,plan,keepTriangles){
+  if(plan.collapsed?.length){
+    mesh.seams=joinMarkers(mesh.seams,plan.collapsed);
+    mesh.sharpEdges=joinMarkers(mesh.sharpEdges,plan.collapsed);
+  }
   const touched=new Set();
   for(const group of plan.groups){
     const key=rows[group.rows[0]][0],face=group.ring.map(([row,i])=>rows[row][1][i]);
-    if(keepTriangles){
+    if(keepTriangles&&!group.simplified){
       // A dissolved edge disappears from edit topology, but its original
       // tessellation preserves the authored image on a slightly curved patch.
       const positions=new Map(face.map((corner,i)=>[corner.id,i]));
@@ -84,14 +108,14 @@ function dissolve(mesh,rows,plan,keepTriangles){
   }
   return touched;
 }
-export function editTopology({node,type,parts},{part,indexSelection}){
+export function editTopology({node,type,parts,useVerts=false},{part,indexSelection}){
   const selection=[];
   for(const {primitive,cuts,selected} of parts){
     const mesh=part(node,primitive),rows=[...mesh.faces],faces=rows.map(([,face])=>face.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]));
     const id=i=>{if(mesh.renderIds[i]==null)throw Error('顶点选区已变化');return mesh.renderIds[i];};
     const point=([a,b,t])=>[id(a),id(b),t];
     const rowFor=new Map(rows.map(([key],i)=>[key,i]));
-    const plan=planMeshFaces({mode:type,faces,selected:[],picked:selected?.map(id),nextVertex:mesh.nextVertex,
+    const plan=planMeshFaces({mode:type,faces,useVerts,selected:[],picked:selected?.map(id),nextVertex:mesh.nextVertex,
       protected:[...mesh.seams??[],...mesh.sharpEdges??[]],
       cuts:cuts?.map(([triangle,a,b])=>{
         const row=rowFor.get(mesh.triFaces[triangle]);

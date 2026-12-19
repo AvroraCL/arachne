@@ -32,6 +32,7 @@ export function assemblyStep(request,count){
     Object.assign(step,{segments,twist,ease:ease===true});
   }
   if(topologyTypes.has(type))step.parts=topologyParts(operation,count);
+  if(type==='dissolveEdges')step.useVerts=operation.useVerts??step.parts.some(p=>p.selected.length>2);
   if(type==='assignMaterial')Object.assign(step,assignmentOptions(operation));
   if(type==='extrudeEdges'||type==='duplicateObjects'||type==='duplicateFaces'||type==='setOrigin'&&mode==='cursor'){
     if(!Array.isArray(offset)||offset.length!==3||!offset.every(v=>Number.isFinite(v)&&Math.abs(v)<1e10))throw Error('位置超出范围');

@@ -38,6 +38,8 @@ struct Request {
     twist: i32,
     #[serde(default)]
     ease: bool,
+    #[serde(default, rename = "useVerts")]
+    use_verts: bool,
 }
 
 fn sub(a: Point, b: Point) -> Point {

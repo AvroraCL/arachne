@@ -36,6 +36,14 @@ test('M-01 上盖单边细分在 UV 缝两侧共用一个中点，环切后可�
   const crossed=await apply(node,'loop',{edge:seam.selection.edges,factor:.4,count:3},seam.bytes);
   assert.equal(inspectObject(crossed.bytes,node).boundary,0);
   assert.equal(loadPart(unpack(crossed.bytes),node).seams.length,4);
+  const restored=await apply(node,'dissolveEdges',parts(crossed.selection.edges),crossed.bytes);
+  const hull=loadPart(unpack(restored.bytes),node);
+  assert.equal(hull.triFaces.length,300);
+  assert.equal(new Set(hull.renderIds).size,152);
+  assert.equal(hull.seams.length,1);
+  assert.equal(inspectObject(restored.bytes,node).boundary,0);
+  const retained=await apply(node,'dissolveEdges',{...parts(loop.selection.edges),useVerts:false},loop.bytes);
+  assert.equal(loadPart(unpack(retained.bytes),node).triFaces.length,340);
   const marked=await apply(node,'markSeam',parts(loop.selection.edges),loop.bytes);
   assert.equal(loadPart(unpack(marked.bytes),node).seams.length,20);
 });
