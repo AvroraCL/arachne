@@ -3228,3 +3228,4 @@ export function viewportLod(xyz,index){
   if(!n||n*3>=index.length*.75)return null;
   return new Uint32Array(kernel.memory.buffer,out,3*n).slice();
 }
+export const pathStamps=request=>projectJSON('path_stamps',request);

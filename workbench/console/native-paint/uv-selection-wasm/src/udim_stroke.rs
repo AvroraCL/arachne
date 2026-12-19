@@ -12,6 +12,8 @@ struct Request {
     offset: Option<Point>,
     #[serde(default)]
     smear: Option<f64>,
+    #[serde(default)]
+    stamp: bool,
 }
 
 const BIN: usize = 8;
@@ -251,7 +253,10 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
                     }
                 }
             }
-            let sample = if let Some([dx, dy]) = r.offset {
+            let sample = if r.stamp {
+                // Lossless screen sample shared across all brush output channels.
+                Some([sx as u16, sy as u16, 0])
+            } else if let Some([dx, dy]) = r.offset {
                 Some(source([p[0] + dx, p[1] + dy])?)
             } else if let Some(d) = r.smear {
                 let at = 4 * (sy * width + sx);

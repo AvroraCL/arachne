@@ -1,3 +1,4 @@
+import {planPath,drawPath,stampOverlay} from './material-path.mjs';
 import {textureInk,textureLabel} from './paint-channels.mjs';
 import {bindGesture,recordedGesture,playingGestures} from './ui-gesture.mjs';
 import {Matrix4,Vector3,Vector4,DoubleSide,BackSide} from 'three';
@@ -115,6 +116,16 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(last&&x===last.x&&y===last.y)return;
     if(s.path&&s.path.length<=8192)s.path.push([s.path.length?Math.round(performance.now()-s.started):0,
       x/s.canvas.width,y/s.canvas.height]);
+    if(s.pattern){
+      if(last&&Math.hypot(x-last.x,y-last.y)<1)return;
+      if(s.points.length>=8192){s.tooLong=true;return;}
+      s.points.push([x,y]);s.last={x,y};
+      if(!s.frame)s.frame=requestAnimationFrame(()=>{
+        s.frame=0;
+        if(stroke===s)try{previewPath(s);}catch(e){status.textContent=e.message;}
+      });
+      return;
+    }
     if(s.mode==='smear'){
       if(!last){s.last={x,y};return;}
       const d=Math.hypot(x-last.x,y-last.y);
@@ -128,11 +139,16 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     s.left=Math.min(s.left,Math.floor(x-radius));s.top=Math.min(s.top,Math.floor(y-radius));
     s.right=Math.max(s.right,Math.ceil(x+radius));s.bottom=Math.max(s.bottom,Math.ceil(y+radius));
   }
+  function previewPath(s){
+    const stamps=planPath(s.points,2*s.radius,s.pattern);
+    drawPath(s.ctx,stamps,2*s.radius,s.pattern,s.channel,s.ink);
+    s.stamps=stamps;
+  }
   function pointer(e,view,viewport){
     if(!active())return false;
     if(e.type==='pointerdown'){
       if(e.button!==0||e.target.tagName!=='CANVAS')return false;
-      const {mode,channels}=read();
+      const {mode,channels,pattern}=read();
       if(e.altKey){
         if(mode!=='clone')return false;
         const rect=view.getBoundingClientRect();
@@ -158,7 +174,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       canvas.className='udim-stroke-preview';view.append(canvas);
       view.setPointerCapture(e.pointerId);
       const offset=mode==='clone'?[source.x-e.clientX+rect.left,source.y-e.clientY+rect.top]:undefined;
-      stroke={view,viewport,mode,offset,channels,pointer:e.pointerId,doc,slot,channel,ink,rect,canvas,ctx,radius,
+      stroke={view,viewport,mode,offset,channels,pattern,points:[],pointer:e.pointerId,doc,slot,channel,ink:pattern?color:ink,rect,canvas,ctx,radius,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
       status.textContent=slot+' · '+textureLabel(channel)+' · Esc 取消笔触';
       if(recordedGesture){stroke.path=[];stroke.started=performance.now();}
@@ -171,6 +187,15 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(e.type==='pointerup'){
       const done=stroke;stroke=null;
       try{
+        if(done.pattern){
+          if(done.tooLong)throw Error('路径过长，请分段绘制');
+          previewPath(done);
+          for(const [x,y,,scale] of done.stamps){
+            const r=done.radius*scale*1.5+2;
+            done.left=Math.min(done.left,x-r);done.right=Math.max(done.right,x+r);
+            done.top=Math.min(done.top,y-r);done.bottom=Math.max(done.bottom,y+r);
+          }
+        }
         const tiles=projectStroke(done);
         if(!tiles.length)throw Error('请在「'+done.slot+'」的可见 UV 表面绘制');
         if(done.path)recordedGesture?.({op:'stroke',target:'texture.brush',writes:1,value:{
@@ -178,7 +203,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
           width:done.canvas.width,height:done.canvas.height,path:done.path,
           scale:done.viewport.udimSurface().camera.projectionMatrix.elements[0]
         }});
-        queue.push({tiles,slot:done.slot,channel:done.channel,mode:done.mode,channels:done.channels,ink:done.ink,canvas:done.canvas});
+        queue.push({...done,tiles});
         // Capture projection now, then composite against the previous stroke's
         // saved result. Never reproject a queued stroke after the camera moves.
         if(!pending){
@@ -210,8 +235,9 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     }
     const triangles=projectedFaces(surface,slot,canvas,{x,y,width,height});
     const mask=s.ctx.getImageData(x,y,width,height);
+    if(s.pattern)s.crop=[x,y,width,height];
     const sizes=new Set([layout.size,...layout.tiles.map(t=>t.size).filter(Boolean)]);
-    return [...sizes].flatMap(size=>projectUdimStroke(size,triangles,mask,{offset:s.offset,smear})
+    return [...sizes].flatMap(size=>projectUdimStroke(size,triangles,mask,{offset:s.offset,smear,stamp:!!s.pattern})
       .filter(t=>tileSize(layout,t.number)===size));
   }
   async function drain(first,signal){
@@ -226,16 +252,27 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       if(stroke?.doc.revision===revision-1)stroke.doc=read().doc;
     }
   }
-  async function finish(doc,{slot,channel,tiles,ink,mode='paint',channels},signal){
+  async function finish(doc,item,signal){
+    const {slot,channel,tiles,ink,mode='paint',channels,pattern}=item;
     const layout=textureLayout(doc,slot);
     if(new Set([...layout.tiles,...tiles].map(t=>t.number)).size>100)throw Error('最多 100 个瓦片');
     const files=[],edits=[];
-    for(const key of mode==='paint'?[channel]:channels)for(const tile of tiles){
+    for(const key of mode==='paint'?[channel]:channels){
+      let image;
+      if(pattern){
+        const [x,y,w,h]=item.crop;
+        const buffer=pageCanvas(w);buffer.height=h;
+        const ctx=buffer.getContext('2d');
+        drawPath(ctx,item.stamps.map(([u,v,...rest])=>[u-x,v-y,...rest]),item.radius*2,pattern,key,ink);
+        image=ctx.getImageData(0,0,w,h);buffer.width=1;
+      }
+      for(const tile of tiles){
       signal.throwIfAborted();
       status.textContent='正在绘制 '+tile.number+' · '+textureLabel(channel);
-      const overlay=mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
+      const overlay=pattern?stampOverlay(tileSize(layout,tile.number),tile,image):mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
         :await repairOverlay(doc,slot,key,tile,mode,signal);
-      edits.push(await appendStroke(doc,slot,key,tile.number,overlay,mode,files,signal));
+      edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal));
+      }
     }
     signal.throwIfAborted();
     if(read().slot!==slot||read().doc?.id!==doc.id)throw Error('绘制目标已切换');

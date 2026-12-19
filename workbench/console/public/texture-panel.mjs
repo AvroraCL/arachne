@@ -1,3 +1,4 @@
+import {pathControls} from './material-path.mjs';
 import {textureInk,textureLabel,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {appendStroke,updateStroke} from './texture-layers.mjs';
@@ -23,8 +24,9 @@ export function texturePanel(root,project,bridge){
       <div class="texture-line"><button type="button" data-import>导入 UDIM 底色</button>
         <button type="button" data-paint>绘制瓦片</button><button type="button" data-clear>清理缓存</button></div>
       <div class="texture-line"><label>三维笔刷</label><select aria-label="三维笔刷">
-        <option value="paint">绘制</option><option value="clone">仿制 (Alt 取样)</option><option value="smear">涂抹</option>
+        <option value="paint">绘制</option><option value="path">路径材质</option><option value="clone">仿制 (Alt 取样)</option><option value="smear">涂抹</option>
       </select></div>
+      <div data-path hidden></div>
       <details data-sync hidden><summary>同步修复通道</summary><div></div></details>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
         <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径"><span>px</span></div>
@@ -55,12 +57,14 @@ export function texturePanel(root,project,bridge){
     toggle.type='checkbox';toggle.value=id;label.append(toggle,textureLabel(id));
     syncChannels.querySelector('div').append(label);
   }
+  const path=find('[data-path]'),settings=pathControls(path);
   tool.onchange=()=>{
+    path.hidden=tool.value!=='path';
     syncChannels.hidden=tool.value==='paint';
     status.textContent=tool.value==='clone'?'按 Alt 单击取样，拖动仿制':'';
   };
   const brush=viewportBrush({bridge,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),status,run,
-    read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,mode:tool.value,
+    read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,mode:tool.value,pattern:tool.value==='path'?settings():null,
       channels:[...new Set([channel.value,...Array.from(syncChannels.querySelectorAll('input:checked'),n=>n.value)])]})});
   function select(value,loadColor=true){
     number.value=value;
