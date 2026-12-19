@@ -485,7 +485,7 @@ export function registerAreaEditors(registry,bridge){
     function meshActions(types){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
-        return {icon:['solidify','voxel','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
+        return {icon:type==='vertexBevel'?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
       });
     }
@@ -554,7 +554,7 @@ export function registerAreaEditors(registry,bridge){
     }
     const meshItems=()=>[
       ...objectActions.items(),null,
-      ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','loop','weld','subdivide','setNormals']),
+      ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals']),
         {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
         moveItem(),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
@@ -1565,7 +1565,7 @@ export function registerAreaEditors(registry,bridge){
         if(!modelState.elementCount)modeler.pick(event,true);
         const [element,label]=elementModes.find(([value])=>value===selectedElement);
         title=label+' · 已选 '+modelState.elementCount;
-        items.push(...objectActions.items(),null,...meshActions({vertex:['weld'],edge:['bevel','loop'],face:['extrude','inset']}[element]),
+        items.push(...objectActions.items(),null,...meshActions({vertex:['weld','vertexBevel'],edge:['bevel','gridFill','loop'],face:['extrude','inset']}[element]),
           {label:'选择关联',icon:'shader',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:()=>modeler.selectLinked()},
           {label:'聚焦所选元素',icon:'focus',enabled:!!modelState.elementCount,run:()=>navigate('focus')},null,
           deletionAction(),{label:'返回物体模式',icon:'objectMode',shortcut:'Tab',run:()=>setMode('object')});

@@ -23,7 +23,7 @@ import {copyUVSet,relaxUV,applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout,uvCo
 const key='arachneHardSurface';
 const booleans=['difference','union','intersection'];
 const modifiers=['solidify','mirror','array','subdivide','weightedNormals',...booleans];
-const types=new Set(['extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
+const types=new Set(['vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
   const json=JSON.stringify(doc,(k,v)=>{
@@ -131,6 +131,11 @@ function changeSteps(previous,request,nextNode,rebind){
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  if(type==='gridFill')op.shift=operation.shift??0;
+  if(type==='extrude'){
+    op.method=operation.method??'region';
+    if(!['region','normals','individual'].includes(op.method))throw Error('挤出方式无效');
+  }
   if(type==='bevel'){
     op.profile=operation.profile??.5;
     op.clampOverlap=operation.clampOverlap!==false;
@@ -183,9 +188,11 @@ function changeSteps(previous,request,nextNode,rebind){
     if(!Number.isInteger(index)||!old||old.type!==type||old.node!==node||old.primitive!==primitive)throw Error('操作记录已变化');
     // Inset width, loop fraction and same-direction extrusion keep face and vertex numbering.
     // A boolean remesh can break that correspondence, including when this node is its cutter.
-    const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
+    const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
+    if(type==='gridFill')steps[index].shift=op.shift;
+    if(type==='extrude')steps[index].method=op.method;
     if(type==='bevel')Object.assign(steps[index],{profile:op.profile,clampOverlap:op.clampOverlap});
     if(type==='solidify')Object.assign(steps[index],{direction:op.direction,rim:op.rim});
     if(type==='inset')steps[index].individual=op.individual;
@@ -567,7 +574,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       if((op.triangles??op.edge).includes(undefined))throw Error('请选择原件上的面或边，再同步修改副本');
     }
     target.legacyAtlas=op.uvLayout!==2;
-    if(['extrude','inset','bevel',...booleans].includes(op.type))reserveAtlas(op.node,op.primitive,target);
+    if(['vertexBevel','gridFill','extrude','inset','bevel',...booleans].includes(op.type))reserveAtlas(op.node,op.primitive,target);
     if(step===steps.length-1&&op.triangles&&op.type!=='replaceTriangles')selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
     if(op.type==='vertexPatch'){
       selectedVertices=patchVertices(target,op.moves);

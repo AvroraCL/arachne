@@ -1877,20 +1877,20 @@ export function createPaintModeling(report, project = {}) {
         return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
       }
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
-      const edge=type==='bevel'||type==='loop';
+      const edge=type==='bevel'||type==='loop'||type==='gridFill',vertex=type==='weld'||type==='vertexBevel';
       let entries=Array.from(selected.values());
       if(implicit&&type==='bevel'&&element!=='edge'){
         const rows=convertedSelection('edge');
         entries=[];
         for(let j=0;j<(rows?.length??0);j+=4)entries.push(resolveSelection(...rows.subarray(j,j+4)));
-      }else if(element!==(type==='weld'?'vertex':edge?'edge':'face'))return null;
+      }else if(element!==(vertex?'vertex':edge?'edge':'face'))return null;
       if(!entries.length||type==='loop'&&entries.length!==1)return null;
       const targets=[];
       for(const [mesh,items] of Map.groupBy(entries,item=>item.mesh)){
         const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
         const node=ownerOf(mesh).userData.modelingId;
         if(!Number.isInteger(primitive)||node<0)return null;
-        if(type==='weld')return items.length===entries.length?{type,node,primitive,vertices:items.map(e=>e.indices[0])}:null;
+        if(vertex)return items.length===entries.length?{type,node,primitive,vertices:items.map(e=>e.indices[0])}:null;
         if(edge)targets.push({node,primitive,edge:items.flatMap(e=>Array.from(e.indices))});
         else{
           const polygons=new Set(items.map(e=>e.polygon)),triangles=items.flatMap(e=>e.triangle==null?[]:[e.triangle]);
@@ -1900,7 +1900,7 @@ export function createPaintModeling(report, project = {}) {
         }
       }
       const multi=targets.length>1||meshes.some(m=>ownerOf(m)===ownerOf(entries[0].mesh)&&m!==entries[0].mesh);
-      if(type==='setNormals')return targets.length===1?{type,...targets[0]}:null;
+      if(type==='setNormals'||type==='gridFill')return targets.length===1?{type,...targets[0]}:null;
       return {type,...targets[0],...multi&&{targets}};
     },
     previewMesh(op,parts){

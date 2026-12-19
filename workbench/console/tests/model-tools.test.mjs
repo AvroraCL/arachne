@@ -17,3 +17,23 @@ test('Rust diagnostics combine split corners but count unused accessor rows',()=
     triangles:[[0,1,2],[3,1,2],[1,3,5],[0,0,1]]});
   assert.deepEqual([r.duplicate,r.nonManifold,r.isolated,r.degenerate],[1,1,1,1]);
 });
+
+test('grid fill closes a deleted face, vertex bevel keeps a closed fan',async()=>{
+  const b=cube(),gap=await edit(b,{type:'deleteElements',mode:'face',parts:[{primitive:0,selected:[0,1]}]});
+  const mesh=read(gap.bytes),edge=boundary([...mesh.faces.values()]).flatMap(s=>s.map(c=>mesh.renderIds.indexOf(c.id)));
+  const filled=await edit(gap.bytes,{type:'gridFill',edge,count:1});
+  assert.equal(boundary([...read(filled.bytes).faces.values()]).length,0);
+  const cut=read((await edit(b,{type:'vertexBevel',vertices:[0],mm:25})).bytes);
+  assert.equal(cut.faces.size,7);
+  assert.equal(boundary([...cut.faces.values()]).length,0);
+});
+test('individual walls differ from normal extrusion and are editable',async()=>{
+  const b=cube(),op={type:'extrude',method:'individual',triangles:[0,1,4,5],mm:20};
+  const individual=await edit(b,op);
+  assert.equal(read(individual.bytes).faces.size,14);
+  const full=await edit(individual.bytes,{...op,method:'normals'},0);
+  assert.equal(read(full.bytes).faces.size,12);
+  assert.equal(meshHistory(full.bytes)[0].method,'normals');
+  const closed=await edit(b,{...op,method:'normals',triangles:Array.from({length:12},(_,i)=>i)});
+  assert.equal(read(closed.bytes).faces.size,6);
+});

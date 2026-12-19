@@ -1,3 +1,4 @@
+import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData} from './mesh-corner-data.mjs';
 import {capacity,planMeshFaces,reserveEditUV} from './public/uv-selection-geometry.mjs';
@@ -79,6 +80,18 @@ function region(mesh,op,pending){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
   const faces=rows.map(i=>mesh.faces.get(i)),rim=boundary(faces),amount=distance(op.mm);
+  const along=op.type==='extrude'&&op.method==='normals';
+  if(op.type==='extrude'&&op.method==='individual'&&faces.length>1){
+    if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('挤出超出面数预算');
+    const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
+    const shared=new Map();
+    for(const f of mesh.faces.values())f.forEach((c,i)=>{
+      const k=edgeKey(c.id,f[(i+1)%f.length].id);
+      if(shared.has(k))shared.set(k,true);else shared.set(k,false);
+    });
+    for(const id of rows)region(mesh,{...op,method:'region',shared,triangles:[indices.get(id)]},walls);
+    chartFaces(mesh,walls);return;
+  }
   let folded=false;
   if(op.type==='inset'&&faces.length>1){
     const first=polygonNormal(faces[0]);
@@ -91,14 +104,15 @@ function region(mesh,op,pending){
       return;
     }
   }
-  if(!rim.length)throw Error('选区需要开放的外轮廓');
+  if(!rim.length&&!along)throw Error('选区需要开放的外轮廓');
   const n=faces.reduce((sum,f)=>sum.add(polygonNormal(f)),new Vector3()).normalize();
-  if(!folded&&n.lengthSq()<.5)throw Error('选区的平均法线不唯一');
+  if(!along&&!folded&&n.lengthSq()<.5)throw Error('选区的平均法线不唯一');
   const inset=op.type==='inset',deltas=new Map(),replacement=new Map();
   const selectedIds=new Set(rows),neighbors=new Set();
-  if(!inset)for(const [id,face] of mesh.faces)if(!selectedIds.has(id))
+  if(!inset&&!op.shared&&rim.length)for(const [id,face] of mesh.faces)if(!selectedIds.has(id))
     face.forEach((a,i)=>neighbors.add(edgeKey(a.id,face[(i+1)%face.length].id)));
-  const isolated=!inset&&rim.every(([a,b])=>!neighbors.has(edgeKey(a.id,b.id)));
+  const isolated=!inset&&rim.length&&rim.every(([a,b])=>op.shared?!op.shared.get(edgeKey(a.id,b.id)):!neighbors.has(edgeKey(a.id,b.id)));
+  const lifts=along?normalOffsets(faces,amount):null;
   if(folded){
     if(amount<=0)throw Error('内插需要正宽度');
     const {offsets}=planMeshFaces({mode:'inset',selected:[],
@@ -121,7 +135,7 @@ function region(mesh,op,pending){
   const zero=new Vector3(),lift=n.clone().multiplyScalar(amount);
   function top(c){
     if(!replacement.has(c.id))replacement.set(c.id,mesh.nextVertex++);
-    return offset(c,inset?(deltas.get(c.id)??zero):lift,replacement.get(c.id));
+    return offset(c,inset?(deltas.get(c.id)??zero):(lifts?.get(c.id)??lift),replacement.get(c.id));
   }
   for(const id of rows){
     const face=mesh.faces.get(id),cap=face.map(top);
@@ -141,7 +155,7 @@ function region(mesh,op,pending){
     if(slots)mesh.slots.set(mesh.nextFace,slots.get(edgeKey(wall[0].id,wall[1].id)));
     mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
   }
-  if(pending){pending.push(...walls);return;}
+  if(pending){pending.push(...walls);if(isolated)pending.push(...rows.map(id=>mesh.faces.get(id)));return;}
   chartFaces(mesh,isolated?[...walls,...rows.map(id=>mesh.faces.get(id))]:walls);
 }
 
@@ -399,6 +413,8 @@ function bevel(mesh,op){
 }
 
 export function editMesh(mesh,op,copyPart){
+  if(op.type==='vertexBevel')return vertexBevel(mesh,op,chartFaces);
+  if(op.type==='gridFill')return gridFill(mesh,op,chartFaces);
   if(op.type==='extrude'||op.type==='inset')return region(mesh,op);
   if(op.type==='loop')return ring(mesh,op);
   if(op.type==='bevel')return bevel(mesh,op);

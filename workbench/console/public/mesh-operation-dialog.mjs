@@ -14,7 +14,7 @@ export const objectEditLabels={
 export function bevelHint(op,result){
   return op.type==='bevel'&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
 }
-export const meshLabels={...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
+export const meshLabels={vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -90,6 +90,12 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('mm',label+'（mm）',op.mm==null?(type==='mirror'?0:10):op.mm*(axis==='Y'&&fields.axis?-1:1),'any',
         type==='bevel'||type==='inset'?0.000001:undefined);
     }
+    if(type==='extrude')select('method','挤出方式',[['region','区域'],['normals','沿各顶点法线'],['individual','逐面']],op.method??'region');
+    if(type==='vertexBevel')numeric('mm','倒角宽度（mm）',op.mm??1,'any',.000001);
+    if(type==='gridFill'){
+      numeric('count','跨度（0 自动）',op.count??0,1,0);
+      numeric('shift','偏移',op.shift??0,1);
+    }
     if(type==='inset'){
       const individual=document.createElement('input');individual.type='checkbox';individual.checked=!!op.individual;
       field('individual',index!=null&&!op.regionInset?'逐面内插（旧版非共面时自动启用）':'逐面内插',individual);
@@ -135,6 +141,8 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.mm)op.mm=fields.mm.valueAsNumber*(axis==='Y'?-1:1);
     if(op.type==='weld'&&!(op.mm>0))throw Error('合并距离必须大于零');
     if(fields.rim)Object.assign(op,{rim:fields.rim.checked,direction:fields.direction.value});
+    if(fields.method)op.method=fields.method.value;
+    if(fields.shift)op.shift=fields.shift.valueAsNumber;
     if(fields.individual)op.individual=fields.individual.checked;
     if(fields.centroid)op.centroid=fields.centroid.checked;
     if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;
