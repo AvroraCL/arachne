@@ -164,3 +164,23 @@ Enable each tool in Settings under Extensions. Open 表面工具 above the 3D vi
 Name matching objects in both models, for example `Door_low` and `Door_high`. Select the high mesh and enable 按物体名配对. To control projection origins locally, move vertices outward on a copy of the low mesh and load it as 投射外壳. Keep node, vertex and triangle order intact in the cage GLB. Check coverage at low resolution first.
 
 Select the high mesh and cage, then expand the preview and drag to inspect the blue wireframe. Disable layer creation for test bakes. Red marks misses and green marks hits. Set the radius and strength, click trouble spots and bake again to steer local rays toward the low mesh face normals. Closing the dialog or changing models clears the correction points. For widespread misses, check alignment, cage and ray distances first.
+
+## Paint along a path
+
+Expand UDIM in Texture Sets and choose Path Material (路径材质) under 3D Brush. Select a tile color, diameter and stamp. Spacing is a percentage of the diameter and angle is relative to the tangent. Turn smoothing off for sharp corners. Choose rivets, stitching, welds or warning stripes.
+
+Brush nodes connect random, wave, ramp or alternating signals to rotation, size, tint, height or roughness. For two alternating colors, connect Alternating to Tint at 100% gain and set a secondary color. Reusing the same seed and path produces the same variation. Enable additional channels before dragging in Viewport Paint. Releasing the pointer rasterizes the path into separate tile and channel layers, with a single undo step. Path controls are not editable after painting.
+
+## Add depth to a mask
+
+Right-click a layer and choose 蒙版立体边缘. Pick the mask or base color coverage. Thickness and rim affect height, negative values carve grooves and contact shadow affects ambient occlusion. Zero omits that layer. Generated layers use ordinary editable effects linked to the source anchor. Include the anchor in the same folder when saving a smart material.
+
+## Publish smart material controls
+
+Right-click a folder and choose 智能材质参数. Name child properties to expose them. Give multiple colors the same name to edit them together. Keep color and scalar names distinct. You can link independent fill constants, opacity and the distribution thresholds of rust and chipping generators. Clear a name to unbind. Apply, then save the folder to your personal library.
+
+## Custom texture output
+
+Choose 模板 in Texture Sets. Assign each RGBA lane to a component or constant, with optional inversion. ORM packs occlusion, roughness and metallic in RGB. All PNG settings are lossless. DDS offers uncompressed or lossy BC3, both with mipmaps. No game plugin is required.
+
+Names support `{project}`, `{set}`, `{name}`, `{size}` and `{udim}`. Extensions are automatic. Include the tile number for multiple tiles. Saving replaces the same local preset name. Export JSON to share, then import and save it on the other device.
