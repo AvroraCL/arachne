@@ -12,6 +12,7 @@ struct BoxPass {
     width: usize,
     edge: f32,
     divisor: f64,
+    write: std::ops::Range<usize>,
     samples: Vec<f32>,
     totals: Vec<f64>,
 }
@@ -64,7 +65,8 @@ impl BoxPass {
     }
 
     fn finish<'a>(&mut self, length: usize, lanes: usize, output: impl Iterator<Item = &'a mut [f32]>) {
-        let rows = length + 2 * self.padding;
+        let end = length.min(self.write.end);
+        let rows = end + 2 * self.padding;
         let samples = &self.samples[..rows * lanes];
         let totals = &mut self.totals[..(rows + 1) * lanes];
         // Preserve the reference's prefix order, including repeated edge
@@ -86,7 +88,7 @@ impl BoxPass {
             }
         }
 
-        for (row, out) in output.enumerate() {
+        for (row, out) in output.enumerate().take(end).skip(self.write.start) {
             let near = row * lanes;
             let far = (row + self.width + 1) * lanes;
             let after_near = &totals[near + lanes..near + 2 * lanes];
@@ -117,6 +119,7 @@ impl BoxPass {
             padding,
             width,
             edge: edge as f32,
+            write: 0..usize::MAX,
             divisor: width as f64 + 2.0 * edge,
             samples: vec![0.0; scratch_size],
             totals: vec![0.0; scratch_size + strip],
@@ -125,7 +128,7 @@ impl BoxPass {
 }
 
 pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: usize, half: usize, edge: f64) {
-    blur_occupied(pixels, height, width, channels, half, edge, [0, height, 0, width]);
+    blur_occupied(pixels, height, width, channels, half, edge, [0, height, 0, width], None);
 }
 
 // Pixels outside the occupied rectangle are zero. Expand by exactly one
@@ -134,6 +137,7 @@ pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: us
 fn blur_occupied(
     pixels: &mut [f32], height: usize, width: usize, channels: usize,
     half: usize, edge: f64, [mut top, mut bottom, mut left, mut right]: [usize; 4],
+    output: Option<[usize; 4]>,
 ) {
     let padding = half + 1;
     let box_width = 2 * half + 1;
@@ -163,10 +167,17 @@ fn blur_occupied(
         }
         return;
     }
-    for _ in 0..3 {
+    for iteration in 0..3 {
+        // Only the final pass may discard the halo. Preserve prefix sums
+        // from the original row/column origin for bit-exact edge pixels.
+        let [out_y, out_end, out_x, out_right] = output.filter(|_| iteration == 2)
+            .unwrap_or([0, height, 0, width]);
         top = top.saturating_sub(padding);
         bottom = (bottom + padding).min(height);
         let rows = bottom - top;
+        let y0 = out_y.max(top);
+        let y1 = out_end.min(bottom);
+        if y0 >= y1 { return; }
         let band = &mut pixels[top * row_length..bottom * row_length];
         let first = left * channels;
         let end = right * channels;
@@ -175,6 +186,7 @@ fn blur_occupied(
         if rows > 1 {
             if v_workers <= 1 {
                 let mut pass = BoxPass::new(padding, box_width, edge, scratch_size, strip);
+                pass.write = y0 - top..y1 - top;
                 for start in (first..end).step_by(strip) {
                     pass.lines(band, start, row_length, rows, strip.min(end - start));
                 }
@@ -192,6 +204,7 @@ fn blur_occupied(
                     for mut group in groups {
                         scope.spawn(move || {
                             let mut pass = BoxPass::new(padding, box_width, edge, (rows + 2 * padding) * strip, strip);
+                            pass.write = y0 - top..y1 - top;
                             pass.columns(&mut group, strip);
                         });
                     }
@@ -201,10 +214,15 @@ fn blur_occupied(
         left = left.saturating_sub(padding);
         right = (right + padding).min(width);
         let columns = right - left;
+        let rows = y1 - y0;
+        let band = &mut pixels[y0 * row_length..y1 * row_length];
+        let x0 = out_x.saturating_sub(left);
+        let x1 = out_right.saturating_sub(left);
         let h_workers = workers.min(rows);
         if columns > 1 {
             if h_workers <= 1 {
                 let mut pass = BoxPass::new(padding, box_width, edge, (columns + 2 * padding) * channels, channels);
+                pass.write = x0..x1;
                 for row in 0..rows {
                     pass.lines(band, row * row_length + left * channels, channels, columns, channels);
                 }
@@ -215,6 +233,7 @@ fn blur_occupied(
                         let band_rows = band.len() / row_length;
                         scope.spawn(move || {
                             let mut pass = BoxPass::new(padding, box_width, edge, (columns + 2 * padding) * channels, channels);
+                            pass.write = x0..x1;
                             for row in 0..band_rows {
                                 pass.lines(band, row * row_length + left * channels, channels, columns, channels);
                             }
@@ -414,6 +433,46 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v4(
     write_error(result.map_err(Into::into), error, capacity)
 }
 
+/// The final ordinary Gaussian can reuse the compositor's disposable
+/// canvas. Only original ink inside the requested rectangle is needed
+/// to reproduce the rounded `back + (low - back)` blend at 100% opacity.
+pub(crate) fn preview_blur(
+    canvas: &mut [[f32; 4]], width: usize, region: &SpatialRegion,
+    [y0, y1, x0, x1]: [usize; 4], [top, bottom, left, right]: [usize; 4],
+) -> std::io::Result<()> {
+    let base_y = region.top;
+    let base_x = region.left;
+    let canvas = &mut canvas[base_y * width..(base_y + region.height) * width];
+    let top = top.saturating_sub(base_y);
+    let bottom = bottom.saturating_sub(base_y).min(region.height);
+    if top >= bottom || left >= base_x + region.width || right <= base_x {
+        return Ok(());
+    }
+    let occupied = [y0, y1, x0 + base_x, x1 + base_x];
+    let start = left.max(occupied[2]);
+    let span = right.min(occupied[3]).saturating_sub(start);
+    let first = top.max(y0);
+    let rows = bottom.min(y1).saturating_sub(first);
+    let mut original = DrawingScratch::anonymous((span * rows).max(1))?;
+    let saved = original.pixels();
+    for y in 0..rows {
+        let offset = (first + y) * width + start;
+        saved[y * span..(y + 1) * span].copy_from_slice(&canvas[offset..offset + span]);
+    }
+    blur_occupied(canvas.as_flattened_mut(), region.height, width, 4, region.half, region.edge,
+        occupied, Some([top, bottom, left, right]));
+    for y in 0..rows {
+        let offset = (first + y) * width + start;
+        let old = &saved[y * span..(y + 1) * span];
+        for (low, &back) in canvas[offset..offset + span].iter_mut().zip(old) {
+            let mut value = back;
+            mix(&mut value, *low, 1.0);
+            *low = value;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_spatial_filter(
     canvas: &mut [[f32; 4]], width: usize, region: &SpatialRegion, options: &SpatialOptions,
     space: &str, mask: Option<&DrawingMask>, occupied: [usize; 4],
@@ -435,7 +494,7 @@ pub(crate) fn apply_spatial_filter(
         scratch[y * crop_width + x0..y * crop_width + x1]
             .copy_from_slice(&canvas[source + x0..source + x1]);
     }
-    blur_occupied(scratch.as_flattened_mut(), height, crop_width, 4, half, edge, occupied);
+    blur_occupied(scratch.as_flattened_mut(), height, crop_width, 4, half, edge, occupied, None);
     let Some(mask) = mask else {
         composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options, transfer.as_ref());
         return Ok(());
@@ -543,7 +602,40 @@ fn sparse_passes_match_full_lines_at_edges_and_between_strips() {
         }
         let mut local = full.clone();
         blur(&mut full, height, width, 4, half, edge);
-        blur_occupied(&mut local, height, width, 4, half, edge, area);
+        blur_occupied(&mut local, height, width, 4, half, edge, area, None);
         assert!(local == full, "sparse blur changed pixels at {area:?}");
+    }
+}
+
+#[test]
+fn terminal_blur_matches_full_mix_for_dense_sparse_and_halo_only_crops() {
+    let width = 625;
+    let height = 569;
+    let options = SpatialOptions {
+        opacity: 1.0, amount: 0.0, threshold: 0.0, mode: NORMAL, clipped: false, sharpen: false,
+    };
+    for [y0, y1, x0, x1] in [[0, height, 0, width], [313, 320, 213, 400], [0, 8, 582, width]] {
+        let mut source = vec![[0.; 4]; width * height];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                source[y * width + x] = [(x % 31) as f32 / 31., 0.3, 0.8, 1.];
+            }
+        }
+        let (region, occupied) = plan_spatial_filter(&source, width, 4096, 53.25, &options).unwrap();
+        let mut full = source.clone();
+        apply_spatial_filter(&mut full, width, &region, &options, "srgb", None, occupied).unwrap();
+        for area @ [top, bottom, left, right] in [
+            [0, 133, 9, width],
+            [280, 407, 211, 322],
+            [265, 266, 426, 540],
+            [height - 26, height, 0, 22],
+        ] {
+            let mut local = source.clone();
+            preview_blur(&mut local, width, &region, occupied, area).unwrap();
+            for y in top..bottom {
+                let row = y * width + left..y * width + right;
+                assert!(local[row.clone()] == full[row], "crop {area:?}, row {y}");
+            }
+        }
     }
 }

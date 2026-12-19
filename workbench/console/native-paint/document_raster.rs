@@ -608,7 +608,7 @@ pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: Lay
             let pick = Pick { id: (size - 1 - y) * size + x, local };
             let layers = prepare_layers(authored)?;
             let mut scratch = DrawingScratch::anonymous(size * size)?;
-            let hit = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick))?;
+            let hit = source.composite_pick(authored, &layers, scratch.pixels(), Some(pick), None)?;
             Ok(serde_json::json!({ "hit": hit }))
         }
         LayoutProbe::Bounds { layer_ids } => {
@@ -667,7 +667,12 @@ fn render_stack<'a, T>(
     };
     let mut scratch = DrawingScratch::anonymous(side * side)?;
     let pixels = scratch.pixels();
-    canvas.composite(authored, layers, pixels)?;
+    let output = window.filter(|_| !frame.resize).map(|_| {
+        let [x, y] = frame.origin;
+        let [w, h] = frame.shape;
+        [side - y - h, side - y, x, x + w]
+    });
+    canvas.composite_pick(authored, layers, pixels, None, output)?;
     finish(pixels, side, &frame, document.color_space)
 }
 
@@ -955,18 +960,25 @@ impl Canvas<'_> {
     }
 
     fn composite(&self, authored: &[Value], layers: &[Layer<'_>], pixels: &mut [Pixel]) -> Result<()> {
-        self.composite_pick(authored, layers, pixels, None)?;
+        self.composite_pick(authored, layers, pixels, None, None)?;
         Ok(())
     }
 
     fn composite_pick<'a>(&self, authored: &[Value], layers: &[Layer<'a>], pixels: &mut [Pixel],
-        pick: Option<Pick>) -> Result<Option<&'a str>>
+        pick: Option<Pick>, output: Option<[usize; 4]>) -> Result<Option<&'a str>>
     {
         let [side, resolution, ..] = self.grid;
         paint_native(
             layers, pixels, side, resolution, self.transfer,
             &|index, action, target, sample, local| {
-                self.draw(&authored[index], &layers[index], action, target, sample, local)
+                let raw = &authored[index];
+                if index + 1 == layers.len() && raw["kind"] == "adjustment"
+                    && raw["parentId"].is_null() && matches!(action, Action::Draw)
+                {
+                    self.adjust(raw, &layers[index], action, target, output)?;
+                    return Ok(0.0);
+                }
+                self.draw(raw, &layers[index], action, target, sample, local)
             },
             &|index, paint| self.with_mask(&authored[index], paint),
             pick,
@@ -1188,7 +1200,7 @@ impl Canvas<'_> {
         local: bool,
     ) -> Result<f32> {
         if raw["kind"] == "adjustment" {
-            self.adjust(raw, layer, action, target)?;
+            self.adjust(raw, layer, action, target, None)?;
             return Ok(0.0);
         }
         self.with_layer_mask(raw, layer, |mask| {
@@ -1215,6 +1227,7 @@ impl Canvas<'_> {
         layer: &Layer<'_>,
         action: Action,
         target: &mut [Pixel],
+        output: Option<[usize; 4]>,
     ) -> Result<()> {
         let adjustment = &raw["adjustment"];
         let opacity = layer.opacity as f32;
@@ -1233,7 +1246,13 @@ impl Canvas<'_> {
                 return Ok(());
             };
             return self.with_layer_mask(raw, layer, |mask| {
-                apply_spatial_filter(target, side, &region, &options, self.space, mask, occupied)?;
+                if let Some(rect) = output.filter(|_| !sharpen && layer.mode == NORMAL
+                    && opacity == 1.0 && mask.is_none() && !options.clipped && radius >= 32.0)
+                {
+                    crate::filters::preview_blur(target, side, &region, occupied, rect)?;
+                } else {
+                    apply_spatial_filter(target, side, &region, &options, self.space, mask, occupied)?;
+                }
                 Ok(())
             });
         }
