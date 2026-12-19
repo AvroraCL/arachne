@@ -1,3 +1,4 @@
+import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
 import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
 import {quadPatch} from './mesh-quad-patch.mjs';
@@ -62,7 +63,7 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(assemblyTypes.has(later.type)&&later.nodes.some(id=>unstable.has(id))&&
       !['parentObjects','unparentObjects'].includes(later.type))
       throw Error('后续物体操作使用了此网格，请先撤销相关操作');
-    if(unstable.has(later.node)&&(later.parts||later.moves||later.type==='replaceTriangles'))
+    if(unstable.has(later.node)&&(later.parts||later.moves||later.cageMoves||later.type==='replaceTriangles'))
       throw Error('第 '+(i+1)+' 步直接依赖旧网格，无法安全重放');
     if(later.targets?.some(t=>unstable.has(t.node))||
       unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
@@ -98,6 +99,10 @@ function stableTail(steps,index){
 function changeSteps(previous,request,nextNode,rebind,frames,baked){
   const steps=structuredClone(previous),{operation,index}=request;
   // Keep the full editable stack. Never silently bake or drop earlier modifiers.
+  if(operation?.type==='cageMove'){
+    if(index!=null||request.beforeModifiers)throw Error('控制笼操作顺序无效');
+    moveCage(steps,operation,frames,baked);return steps;
+  }
   const budget=capacity.steps;
   if(index==null&&steps.length>=budget)throw Error('本机建模栈已达 '+Math.ceil(budget)+' 步，请分段建模');
   if(operation?.type==='multires'){
@@ -259,7 +264,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
       const move=request.move??0;
       if(move!==0){
         const other=steps[index+move];
-        if(![-1,1].includes(move)||!modifiers.includes(other?.type)||other.node!==node)
+        if(old.cageMoves||other?.cageMoves||![-1,1].includes(move)||!modifiers.includes(other?.type)||other.node!==node)
           throw Error('只能与相邻的同物体修改器交换顺序');
         [steps[index],steps[index+move]]=[other,steps[index]];
       }
@@ -382,11 +387,12 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const rebind=capture??new Map();
   const lastCapture=capture&&Array.from(capture.keys()).at(-1);
   const display=request.displayMode;
-  if(display!=null&&(!request.preview||!['viewport','edit'].includes(display)||request.operation||!previous))
+  if(display!=null&&(!request.preview||!['viewport','edit','cage'].includes(display)||request.operation||!previous))
     throw Error('修改器显示仅支持预览现有操作栈');
   const steps=capture||uvEdit||display?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind,previous?.frames??[],!!bakedBytes);
   const overrides=display&&displayNodes(steps,display);
-  const channel=display??(request.preview&&!capture?'viewport':'render');
+  if(display==='cage'&&(!binary||steps.at(-1)?.type!=='subdivide'))throw Error('需要末级细分曲面');
+  const channel=display==='cage'?'render':display??(request.preview&&!capture?'viewport':'render');
   if(binary&&request.preview&&!steps[0]?.display&&!previous&&!bakedBytes&&!capture&&!request.beforeModifiers&&
       steps.length===1&&['mirror','array'].includes(steps[0].type)){
     const result=previewIndexedCopies(current,steps[0],request.gpuInstances===true);
@@ -590,6 +596,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         if(step===lastCapture)return;
       }
     }
+    if(op.type==='subdivide'&&!op.disabled&&(op.cageMoves||display==='cage'&&step===steps.length-1)){
+      if(primitiveCount(op.node)!==1)throw Error('控制笼拖动需要单材质网格');
+      const packed=subdivisionInput(part(op.node,0),op,display==='cage'&&step===steps.length-1);
+      if(packed)return {faceCount:packed.indices.length/3,visibleParts:[{node:op.node,primitive:0,packed}]};
+    }
     if(modifiers.includes(op.type)&&(op.disabled||op.display?.[channel]===false)){
       for(let i=0;i<primitiveCount(op.node);i++)part(op.node,i);
       if(step===steps.length-1)selection={node:op.node,object:true};
@@ -741,7 +752,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         const pack=!display&&request.preview&&(binary||request.previewEncoding==='indexed32')&&step===steps.length-1&&
           !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
-        const result=subdivideSlots(inputs,op,pack,binary);
+        const count=channel==='render'?op.count:op.viewportLevels??op.count;
+        const result=count?subdivideSlots(inputs,{...op,count},pack,binary):null;
         if(result)return {steps,faceCount:result.faceCount,visibleParts:Array.from(changed.values(),({mesh,i:primitive})=>({
           node:op.node,primitive,replaceNode:true,materialName:doc.materials?.[mesh.material]?.name,
           packed:result.packed[primitive]}))};
@@ -848,10 +860,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   // Reject ambiguous alternate topologies before writing a project. A later
   // edit by row number must never silently address another vertex.
   for(const [i,s] of steps.entries()){
-    if(!s.display||s.disabled)continue;
-    if(!['viewport','edit'].some(k=>(s.display[k]===false)!==(s.display.render===false)))continue;
+    if(!['viewport','edit'].some(k=>displayNodes([s],k).size))continue;
     if(s.uniqueMaterial||steps.slice(i+1).some(t=>t.cutter===s.node||t.nodes?.includes(s.node)||t.targets?.some(a=>a.node===s.node)||
-      t.node===s.node&&(!modifiers.includes(t.type)||t.edge||t.uniqueMaterial))||
+      t.node===s.node&&(!modifiers.includes(t.type)||t.edge||t.uniqueMaterial||t.cageMoves))||
       frames.some(f=>f.at>i&&f.changes.some(c=>c.node===s.node&&!c.matrix)))
       throw Error('后续操作依赖修改器拓扑，请先统一视口、编辑和渲染显示');
   }

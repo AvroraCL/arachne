@@ -10,6 +10,12 @@ export const surfaceModifiers=['autoBevel','shrinkwrap','decimate','curveDeform'
 export function modifierParameters(op){
   const {type}=op;
   if(['difference','union','intersection'].includes(type))return {repair:op.repair===true};
+  if(type==='subdivide'){
+    const levels=op.viewportLevels??op.count;
+    if(!Number.isInteger(op.count)||op.count<1||op.count>3||!Number.isInteger(levels)||levels<0||levels>3)
+      throw Error('视口细分应为 0 至 3 级，渲染细分应为 1 至 3 级');
+    return op.viewportLevels==null?{}:{viewportLevels:levels};
+  }
   if(type==='mirror')return {clip:op.clip===true,flip:op.flip===true};
   if(type==='autoBevel'){
     const angle=op.angle??30,profile=op.profile??.5;

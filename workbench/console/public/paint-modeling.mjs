@@ -1,3 +1,4 @@
+import {bindCage} from './model-subdivision-cage.mjs';
 import {modelRaycast} from './model-picking.mjs';
 import {transformValues} from './last-transform.mjs';
 import {studio} from './studio-runtime.mjs';
@@ -1711,13 +1712,25 @@ export function createPaintModeling(report, project = {}) {
     return true;
   }
 
-  let displayVersion=0,clearDisplay;
+  let displayVersion=0,clearDisplay,clearCage;
   function refreshDisplay(){
     root.userData.navigateSurface=mode==='object';
     const version=++displayVersion;
+    clearCage?.();clearCage=null;
     clearDisplay?.();clearDisplay=null;
     const steps=context.model?.userData?.modifierDisplay;
     const channel=mode==='object'?'viewport':mode==='edit'?'edit':null;
+    const node=context.model?.userData?.subdivisionCage;
+    if(channel==='edit'&&node!=null&&object?.userData.modelingId===node){
+      const target=meshes.filter(m=>ownerOf(m)===object);
+      if(target.length===1)project.display('cage').then(({parts})=>{
+        if(!active||version!==displayVersion||parts[0]?.node!==node)return;
+        clearCage=bindCage(context,overlaysGroup,target[0],parts[0],
+          ()=>!gesture&&!saving&&!pendingOperation&&object?.userData.modelingId===node&&isSelectable(object),
+          (op,restore)=>trackOperation(project.refine(op).catch(e=>{if(active&&version===displayVersion)restore();throw e;})));
+        context.request();
+      }).catch(e=>{if(active&&version===displayVersion){error=e.message;notify();}});
+    }
     if(!steps?.length||!channel||!displayNodes(steps,channel).size)return;
     project.display(channel).then(({parts})=>{
       if(!active||version!==displayVersion)return;
@@ -1838,7 +1851,7 @@ export function createPaintModeling(report, project = {}) {
     rememberSelection();
     pendingElements=null;
     leaveLocalView();
-    displayVersion++;clearDisplay?.();clearDisplay=null;
+    displayVersion++;clearCage?.();clearCage=null;clearDisplay?.();clearDisplay=null;
     active = false;
     topologyRequest?.abort();
     topologyRequest = null;

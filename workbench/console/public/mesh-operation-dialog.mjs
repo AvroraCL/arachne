@@ -69,7 +69,9 @@ export function createMeshOperationDialog({request,preview,focus}){
       field('cap','封闭两端',cap);
     }
     if(type==='subdivide'){
-      numeric('count','细分级别',op.count??1,1,1,3);
+      numeric('viewportLevels','视口细分',op.viewportLevels??op.count??1,1,0,3);
+      numeric('count','渲染细分',op.count??1,1,1,3);
+      status.textContent='末级单材质细分可在编辑模式下按 Alt 拖动控制笼顶点。';
       if(op.edge)numeric('crease','选中边折痕',op.factor??1,'any',0,1);
     }
     if(type==='autoQuad'){
@@ -211,6 +213,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.repair)op.repair=fields.repair.checked;
     if(fields.display)op.display=Object.fromEntries(Object.entries(fields.display).map(([name,input])=>[name,input.checked]));
     if(fields.enabled)op.disabled=!fields.enabled.checked;
+    if(fields.viewportLevels)op.viewportLevels=fields.viewportLevels.valueAsNumber;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
     if(fields.profile)Object.assign(op,{profile:fields.profile.valueAsNumber,clampOverlap:fields.clampOverlap.checked});

@@ -10,7 +10,10 @@ export function modifierFlags(input){
 }
 
 export function displayNodes(steps,mode){
-  return new Set(steps.filter(s=>!s.disabled&&s.display&&(s.display.render===false)!==(s.display[mode]===false)).map(s=>s.node));
+  return new Set(steps.filter(s=>!s.disabled&&(
+    (s.display?.render===false)!==(s.display?.[mode]===false)||
+    s.type==='subdivide'&&s.display?.render!==false&&s.viewportLevels!=null&&s.viewportLevels!==s.count
+  )).map(s=>s.node));
 }
 
 // Surface overrides exist only during the synchronous viewport draw.

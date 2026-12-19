@@ -1230,7 +1230,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       manifest=next;model=gltf.scene;scene.add(model);
       const steps=gltf.parser.json.asset?.extras?.arachneHardSurface?.steps;
       const tail=Array.isArray(steps)?steps.at(-1):null;
-      if(Array.isArray(steps))model.userData.modifierDisplay=steps.filter(s=>s?.display&&!s.disabled).map(({node,display})=>({node,display}));
+      if(Array.isArray(steps))model.userData.modifierDisplay=steps.filter(s=>s&&!s.disabled&&(s.display||s.viewportLevels!=null))
+        .map(({node,type,display={},count,viewportLevels})=>({node,type,display,count,viewportLevels}));
+      if(tail?.type==='subdivide'&&!tail.disabled&&tail.viewportLevels!=null&&
+          !['render','edit','cage'].some(k=>tail.display?.[k]===false))model.userData.subdivisionCage=tail.node;
       if(tail?.type==='multires'&&!tail.finished)model.userData.sculptLevel={node:tail.node,count:tail.count};
       const {nodes=[],meshes=[]}=gltf.parser.json;
       textureSources=vehicleTextureSources(gltf.parser.json);

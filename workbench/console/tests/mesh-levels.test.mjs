@@ -73,3 +73,23 @@ test('M-01 上盖用两个相交的切割体开孔，修复后保持封闭',asyn
   assert.ok(m.faces.size>loadPart(unpack(source),node).faces.size);
   assert.equal(boundary([...m.faces.values()]).length,0);
 });
+
+test('M-01 independent viewport subdivision and sparse input cage survive save and replay',async()=>{
+  const operation={type:'subdivide',node,primitive:0,count:2,viewportLevels:1};
+  const {bytes}=await evaluateMesh(source,{operation});
+  const read=(b,displayMode)=>evaluateMesh(b,{preview:true,displayMode,previewEncoding:'binary32'});
+  const low=(await read(bytes,'viewport')).visibleParts[0].mesh.faces.size;
+  assert.equal(loadPart(unpack(bytes),node).faces.size,4*low);
+  assert.equal((await read(bytes,'edit')).visibleParts[0].mesh.faces.size,low);
+  const cage=async b=>(await read(b,'cage')).visibleParts[0].packed;
+  const p=Array.from((await cage(bytes)).positions.slice(0,3));p[0]+=.0001;
+  const move={type:'cageMove',node,row:0,position:p};
+  const next=await evaluateMesh(bytes,{operation:move});
+  assert.deepEqual((await cage(next.bytes)).positions.slice(0,3),Float32Array.from(p));
+  assert.notDeepEqual(points(bytes),points(next.bytes));
+  const base=await evaluateMesh(next.bytes,{index:0,operation:{...operation,viewportLevels:0}});
+  assert.equal((await read(base.bytes,'viewport')).visibleParts[0].mesh.faces.size,loadPart(unpack(source),node).faces.size);
+  assert.deepEqual(points(base.bytes),points(next.bytes));
+  await assert.rejects(evaluateMesh(bytes,{operation:{...move,row:-1}}),/顶点/);
+  await assert.rejects(evaluateMesh(source,{operation:{...operation,viewportLevels:4}}),/视口细分/);
+});
