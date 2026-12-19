@@ -1,4 +1,5 @@
-// Raster candidates are regions, never guessed strings. Keep editable text authoritative.
+// Editable text is authoritative. Raster readings remain advisory.
+mod reader;
 use super::{delta, Frame, Rgb};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -104,7 +105,7 @@ fn components(frame: &Frame) -> Vec<Glyph> {
     glyphs
 }
 
-fn groups(mut glyphs: Vec<Glyph>, n: usize) -> Vec<[f64; 4]> {
+fn groups(mut glyphs: Vec<Glyph>, n: usize) -> Vec<([f64; 4], Vec<Glyph>)> {
     glyphs.sort_by_key(|g| g.rect[0]);
     let mut used = vec![false; glyphs.len()];
     let mut result = vec![];
@@ -146,12 +147,14 @@ fn groups(mut glyphs: Vec<Glyph>, n: usize) -> Vec<[f64; 4]> {
         {
             continue;
         }
+        let mut letters = vec![];
         for j in indices {
+            letters.push(glyphs[j]);
             used[j] = true;
         }
-        result.push([l, t, r, b].map(|x| x as f64 / n as f64));
+        result.push(([l, t, r, b].map(|x| x as f64 / n as f64), letters));
     }
-    result.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+    result.sort_by(|(a, _), (b, _)| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
     result
 }
 
@@ -212,9 +215,14 @@ pub(super) fn find(stack: &Value, assets: &Value, frame: Option<&Frame>) -> Vec<
     }
     if let Some(f) = frame {
         let editable = found.len();
-        for rect in groups(components(f), f.n) {
+        for (rect, letters) in groups(components(f), f.n) {
             if !found[..editable].iter().any(|(r, _)| overlap(*r, rect)) {
-                found.push((rect, json!({"source":"raster","review":true})));
+                let mut label = json!({"source":"raster","review":true});
+                if let Some((content, score)) = reader::read(f, &letters) {
+                    label["content"] = json!(content);
+                    label["similarity"] = json!(score);
+                }
+                found.push((rect, label));
             }
         }
     }
