@@ -306,6 +306,17 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         if(transparent)throw Error('透明背景请使用普通 OIDN');
         installTraceGuides(engine,renderer);
       }
+      // Only the exporter owns this engine. Reset each pixel's scrambled
+      // Sobol sequence on every frame, including the first and resumed frames.
+      // Resetting the default stratified texture alone leaves its first
+      // shuffle different and enumerates correlated 4-D bins at low spp.
+      engine.stableNoise=true;
+      const material=engine._pathTracer.material;
+      material.defines.RANDOM_TYPE=1;
+      // The renderer increments seed before each draw. Start at index zero
+      // to keep power-of-two sample counts aligned with Sobol blocks.
+      material.fragmentShader=material.fragmentShader.replace('sobolPathIndex = uint( seed );','sobolPathIndex = uint( seed - 1 );');
+      material.needsUpdate=true;
       sequence=true;
       engine.renderToCanvas=false;engine.dynamicLowRes=false;
       engine.tiles.set(1,1);engine.renderScale=1;
