@@ -1943,7 +1943,8 @@ export function createPaintModeling(report, project = {}) {
     },
     previewMesh(op,parts){
       const ghosts=[],hidden=new Map();
-      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,encoding,materialName,replaceNode} of parts){
+      let adjust;
+      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,stepPerMm,encoding,materialName,replaceNode} of parts){
         const sources=meshes.filter(m=>ownerOf(m)?.userData.modelingId===node);
         if(replaceNode)for(const source of sources)hidden.set(source,source.visible);
         const sameSlot=m=>m.userData.original.userData.viewportOriginalMaterials?.some(mat=>(mat.userData.sourceMaterial||mat.name)===materialName);
@@ -1997,6 +1998,26 @@ export function createPaintModeling(report, project = {}) {
             batch.add(wire);
           }
           ghost.add(batch);
+          if(parts.length===1&&op.node===node&&op.type===(mirror?'mirror':'array')&&
+             op.axis==='XYZ'[axis]&&Number.isFinite(stepPerMm)&&stepPerMm>0){
+            const shape=({mm,...rest})=>JSON.stringify(rest);
+            const key=shape(op);
+            adjust=next=>{
+              if(previewSources!==hidden||shape(next)!==key)return false;
+              const distance=next.mm*stepPerMm;
+              if(!Number.isFinite(distance)||Math.abs(distance)>1e4||
+                 (Math.abs(distance)<1e-9&&!(mirror&&distance===0)))return false;
+              for(let j=1;j<copies;j++){
+                transform.elements[12+axis]=distance*(mirror?2:j);
+                if(!mirror)batch.setMatrixAt(j-1,transform);
+                const object=mirror?batch:batch.children[j-1];
+                object.matrix.copy(transform);object.matrixWorldNeedsUpdate=true;
+              }
+              if(!mirror){batch.instanceMatrix.needsUpdate=true;batch.boundingSphere=batch.boundingBox=null;}
+              context.request();
+              return true;
+            };
+          }
         }else if(changed.length){
           const lines=new THREE.BufferGeometry(),edges=new Uint32Array(changed.length*6);
           changed.forEach((triangle,i)=>{
@@ -2014,7 +2035,7 @@ export function createPaintModeling(report, project = {}) {
       previewSources=hidden;
       for(const m of hidden.keys())m.visible=false;
       context.request();
-      return ()=>{
+      const release=()=>{
         if(previewSources===hidden)previewSources=null;
         for(const ghost of ghosts){
           ghost.removeFromParent();
@@ -2029,6 +2050,8 @@ export function createPaintModeling(report, project = {}) {
         for(const [m,v] of hidden)m.visible=v;
         context?.request();
       };
+      release.update=adjust;
+      return release;
     },
     viewportRows,viewportInfo,applyViewport,
     syncDocument(){if(active&&!gesture&&!saving&&readDraft()){error='已同步工程建模修改';replay();}},

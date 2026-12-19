@@ -260,7 +260,13 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(countQueued){countQueued=false;void updateCount();}
     }
   }
-  function scheduleCount(){
+  function scheduleCount(event){
+    // Only the calibrated distance is local. A topology or stack change
+    // invalidates the preview, and Apply always goes through the worker.
+    if(clear?.update&&event.target===fields.mm){
+      if(!form.checkValidity())return;
+      if(clear.update(payload().operation))return;
+    }
     resetPreview();
     if(source?.type!=='weld'||!form.checkValidity())return;
     status.textContent='正在计算合并数量…';

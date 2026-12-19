@@ -455,7 +455,7 @@ export function registerAreaEditors(registry,bridge){
       preview:(op,parts)=>{
         const clear=modeler.previewMesh(op,parts);
         previewingMesh=true;syncRenderPreview();
-        return ()=>{clear();previewingMesh=false;syncRenderPreview();};
+        return Object.assign(()=>{clear();previewingMesh=false;syncRenderPreview();},{update:clear.update});
       },
       focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})};
     const meshDialog=createMeshOperationDialog(meshHooks);

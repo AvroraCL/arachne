@@ -128,7 +128,7 @@ export function previewIndexedCopies({doc,bin},op,gpu=false){
   const indices=repeatTriangleIndices(p,source,gpu?1:copies,mirror);
   if(gpu){
     const packed={encoding:'binary32',positions:p,normals:n,uvs:uv,indices,affected:new Uint32Array(),
-      instances:{axis:dim,step,copies,mirror}};
+      stepPerMm:1/(scale*1000),instances:{axis:dim,step,copies,mirror}};
     return {faceCount:faces*copies,visibleParts:[{node,primitive,replaceNode:true,materialName:doc.materials?.[part.material]?.name,packed}]};
   }
   const positions=new Float32Array(p.length*copies),normals=new Float32Array(n.length*copies);

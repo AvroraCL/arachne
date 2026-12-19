@@ -36,6 +36,7 @@ test('binary preview preserves indexed GLB seams, normals, selection and triangl
     const gpu=await edit(b,op,{preview:true,previewEncoding:'binary32',gpuInstances:true});
     const compact=gpu.visibleParts[0].packed;
     assert.equal(gpu.faceCount,raw.indices.length/3);
+    assert.equal(compact.stepPerMm,.001);
     assert.deepEqual(compact.instances,{axis:0,step:.123,copies:type==='mirror'?2:3,mirror:type==='mirror'});
     assert.deepEqual([...compact.indices],[0,1,2,0,2,3]);
     assert.equal(compact.positions.length,12);
