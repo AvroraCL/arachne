@@ -15,6 +15,12 @@ Open Window → Texture Sets and choose 512, 1K, 2K, 4K or 8K per material. Exis
 
 Zoom out for a smaller viewport texture. Zoom in and pause to load base color detail near the pointer. The status bar reports tracked texture memory, estimated GPU texture memory and disk cache usage. Compressed previews use up to 48 MiB of RAM and 1 GiB of disk space. Clear Cache preserves projects and originals. 8K exports use additional temporary disk space for channel data and surface coordinates, released when the job ends.
 
+### Repair individual tiles
+
+- Set 当前瓦片 to override the texture set resolution for painting and export. Original layer images are kept. Select 跟随纹理集 to inherit the set size again.
+- A viewport stroke or an Apply action in Paint Tile creates a layer per affected tile and channel. The first stroke captures the current background. Toggle visibility, adjust opacity or add a grayscale mask. Black hides the stroke and white reveals it. Use Restore or Remove to return to the shared material.
+- Choose 仿制 (Clone) under 三维笔刷, enable viewport painting and Alt-click a source. Keep the view fixed and drag over the destination. 涂抹 (Smear) blends nearby pixels along the drag. Expand 同步修复通道 to include other channels. Sampling stays within the current texture set. Pick a new source after moving the camera. Each save accepts up to 128 MiB of images.
+
 ## Edit a fill layer
 
 Open Material (材质), select a texture set on the right and clear the layer search. Click the fill layer’s swatch. Toggle its eye to see which surfaces it affects.
@@ -28,6 +34,8 @@ Press `C` to cycle channels and `M` for the full material. Hold `Shift` and drag
 1. Add a mask to a fill layer and select the mask thumbnail. Under 蒙版效果 add 边缘磨损.
 2. Choose convex edges, adjust width and softness, and `Alt`-click the mask to inspect it in grayscale.
 3. Add 表面噪声 with 相减 (subtract) to break up uniform wear. Effects run from bottom to top. For final brush corrections set 手绘修正 to 在效果后.
+
+The smart masks 浮雕磨损 and 凹槽积灰 combine mesh edges with underlying relief. To isolate surface detail, paint rivets with height or normal detail on a lower layer. Add 微表面曲率 (Micro curvature) to the upper mask. Use convex edges for worn paint and concave edges for dust. Radius controls sample spacing. The two weights control the contribution of height and normals. The mask follows edits to the layers below.
 
 ## Control reflections with nodes
 
@@ -154,3 +162,5 @@ Enable each tool in Settings under Extensions. Open 表面工具 above the 3D vi
 ## Isolate neighboring parts in normal baking
 
 Name matching objects in both models, for example `Door_low` and `Door_high`. Select the high mesh and enable 按物体名配对. To control projection origins locally, move vertices outward on a copy of the low mesh and load it as 投射外壳. Keep node, vertex and triangle order intact in the cage GLB. Check coverage at low resolution first.
+
+Select the high mesh and cage, then expand the preview and drag to inspect the blue wireframe. Disable layer creation for test bakes. Red marks misses and green marks hits. Set the radius and strength, click trouble spots and bake again to steer local rays toward the low mesh face normals. Closing the dialog or changing models clears the correction points. For widespread misses, check alignment, cage and ray distances first.

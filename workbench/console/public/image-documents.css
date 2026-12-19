@@ -887,3 +887,8 @@
 .drawing-material-source button{flex-shrink:0}
 .document-empty:has(.drawing-material-source:not([hidden])){padding:22px}
 .document-empty:has(.drawing-material-source:not([hidden]))>:is(.document-start-icon,span){display:none}
+.texture-pages [data-sync]>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:2px 6px}
+.texture-pages [data-sync] label,.texture-pages [data-strokes] label{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.texture-pages [data-strokes]:not(:empty){display:grid;gap:3px;max-height:175px;overflow:auto}
+.texture-pages [data-strokes]:empty{display:none}
+.texture-pages [data-strokes] input[type=number]{min-width:40px;text-align:right}

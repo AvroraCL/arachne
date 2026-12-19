@@ -35,7 +35,7 @@ export async function repairOverlay(doc,slot,channel,{number,runs},mode,signal){
         const u=(word(i+6)*n>>>16)-x0,v=(word(i+8)*n>>>16)-y0;
         const a=(v*crop.width+u)*4,b=((word(i)-top)*image.width+word(i+2)-left)*4;
         out[b]=pixels[a];out[b+1]=pixels[a+1];out[b+2]=pixels[a+2];
-        out[b+3]=runs.getUint8(i+10)*pixels[a+3]/255*(mode==='smear'?.58:1);
+        out[b+3]=runs.getUint8(i+10)*pixels[a+3]/255*(mode==='smear' ? .58 : 1);
       }
     }finally{src.close();crop.width=1;}
   }

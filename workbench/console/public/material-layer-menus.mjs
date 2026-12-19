@@ -23,6 +23,14 @@ export function setupMaterialLayerMenus(ctx,{
       id:kind,label:maskEffectLabels[kind],title:'可调整分布、细节和随机种子',
       build:()=>[{...newMaskEffect(kind),id:crypto.randomUUID(),blend:'replace'}]
     })),
+    ...[['convex','浮雕磨损'],['concave','凹槽积灰']].map(([edge,label])=>({
+      id:'relief-'+edge,label,title:'合并网格折角与下层高度、法线细节',
+      build:()=>[
+        {...newMaskEffect('edgeWear'),id:crypto.randomUUID(),edge,blend:'replace'},
+        {...newMaskEffect('microRelief'),id:crypto.randomUUID(),edge,blend:'max'},
+        {...newMaskEffect('surfaceNoise'),id:crypto.randomUUID(),scale:42,opacity:.45,blend:'multiply'}
+      ]
+    })),
     {id:'edgeChipping',label:'边缘掉漆',title:'凸边磨损 + 色阶锐化',build:()=>[
       {...newMaskEffect('edgeWear'),id:crypto.randomUUID(),edge:'convex',angle:22,width:2.5,softness:.45,blend:'replace'},
       {...newMaskEffect('levels'),id:crypto.randomUUID(),black:.2,white:.78,gamma:1}

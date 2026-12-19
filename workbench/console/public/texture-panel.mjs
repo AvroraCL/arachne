@@ -40,7 +40,7 @@ export function texturePanel(root,project,bridge){
   for(const n of sizes)size.add(new Option(n===512?'512 px':sizeLabel(n)+' ('+n+')',n));
   for(const id of paintChannels)channel.add(new Option(textureLabel(id),id));
   const resolution=find('[aria-label="当前瓦片分辨率"]');
-  for(const n of sizes)resolution.add(new Option(sizeLabel(n)+' px',n));
+  for(const n of sizes)resolution.add(new Option(n===512?'512 px':sizeLabel(n)+' ('+n+')',n));
   [size,channel,resolution].forEach(n=>enhanceSelectMenu(n));
   for(const [key,control] of Object.entries({size,channel,expand,number,color,
       apply:find('[data-add]'),remove:find('[data-remove]'),diameter:find('[aria-label="视口画笔直径"]')}))
@@ -184,12 +184,12 @@ export function texturePanel(root,project,bridge){
     const doc=read(),target=slot,origin=project.origin();
     abort=new AbortController();output.disabled=false;output.textContent='取消';
     status.textContent='正在准备 '+n+'，'+textureLabel(channel.value);
-    const file=await paintTile(doc,target,n,channel.value,color.value,abort.signal);
+    const overlay=await paintTile(doc,target,n,channel.value,color.value,abort.signal);
     status.textContent='';
-    if(!file)return;
+    if(!overlay)return;
     abort.signal.throwIfAborted();output.disabled=true;
     const batch=[],key=channel.value;
-    const edit=await appendStroke(doc,target,key,n,file,'paint',batch,abort.signal);
+    const edit=await appendStroke(doc,target,key,n,overlay,'paint',batch,abort.signal);
     if(dead||target!==slot||read()?.id!==doc.id)throw Error('已切换纹理集，未绑定贴图');
     await bridge.importProjectMaps(batch,origin,{slot:target,channel:key,edits:[edit]});
   });
