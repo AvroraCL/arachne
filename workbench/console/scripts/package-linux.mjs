@@ -116,26 +116,9 @@ try{
   const buildPortable=async()=>{
     const electronBin=path.join(bundle,'arachne-desktop.bin');
     await fs.rename(gui,electronBin);
-    await write(gui,[
-      '#!/bin/sh',
-      'set -eu',
-      'SELF=$(readlink -f "$0")',
-      'DIR=$(dirname "$SELF")',
-      'SANDBOX="$DIR/chrome-sandbox"',
-      'RESTRICTED=0',
-      'if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then',
-      '  [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ] && RESTRICTED=1',
-      'fi',
-      'if [ -r /proc/sys/kernel/unprivileged_userns_clone ]; then',
-      '  [ "$(cat /proc/sys/kernel/unprivileged_userns_clone)" = "0" ] && RESTRICTED=1',
-      'fi',
-      'if [ "$RESTRICTED" = "1" ] && { [ ! -u "$SANDBOX" ] || [ "$(stat -c %u "$SANDBOX" 2>/dev/null || echo 1)" != "0" ]; }; then',
-      '  echo "arachne-desktop: unprivileged user namespaces are restricted and chrome-sandbox is not root-owned setuid; launching with --no-sandbox. For full sandboxing, install the .deb package or run: sudo chown root:root \\"$SANDBOX\\" && sudo chmod 4755 \\"$SANDBOX\\"" >&2',
-      '  exec "$DIR/arachne-desktop.bin" --no-sandbox "$@"',
-      'fi',
-      'exec "$DIR/arachne-desktop.bin" "$@"',
-      ''
-    ].join('\n'));
+    await copy(path.join(linux,'portable-launcher.sh'),gui);
+    // Only the system-installed DEB provisions a privileged sandbox helper.
+    await fs.chmod(path.join(bundle,'chrome-sandbox'),0o755);
     await fs.chmod(gui,0o755);
     await fs.symlink(path.relative(bundle,cli),path.join(bundle,'arachne'));
     run('chmod',['-R','go-w',bundle]);
@@ -177,7 +160,7 @@ try{
   await fs.rename(path.join(staging,filename),destination);
   await write(destination+'.sha256',await digest(destination)+'  '+filename+'\n');
   if(process.env.ARACHNE_STAGE_CANDIDATE==='1'){
-    const candidateDir=path.join(output,folderName);
+    const candidateDir=path.join(output,'arachne-'+APP_VERSION+'-linux-x64');
     await fs.rename(bundle,candidateDir);
   }
   console.log(destination);
