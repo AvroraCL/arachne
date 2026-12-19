@@ -975,3 +975,23 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace .model-snapping:not([hidden]){display:inline-flex;align-items:center;gap:1px;flex:none}
 #workspace .model-snapping .area-icon-button{padding-inline:3px}
 #workspace .model-snapping button:last-child{width:16px;--menu-trigger-padding:0;--menu-chevron-position:center}
+
+/* Shared action feedback. Do not cover the artwork with a full-screen wash. */
+#workspace [data-asset-drop]>.asset-drop-hint{
+  position:absolute;inset:auto auto 14px 50%;translate:-50% 0;z-index:24;pointer-events:none;
+  background:var(--chrome-accent);color:#fff;border-radius:5px;padding:6px 12px;
+  max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:0 3px 12px #0005
+}
+#workspace [data-asset-drop=blocked]>.asset-drop-hint{color:#ffe0c3;background:#654030}
+#workspace :is(.texture-set-entry[data-material-drop],.editor-scene-list [data-outline-drop],.layer-row[data-layer-drop=inside]){
+  background-color:var(--chrome-accent-soft)!important;box-shadow:inset 3px 0 var(--chrome-accent)!important
+}
+#workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header,.area-menu-content) button:disabled{
+  opacity:.46;cursor:default
+}
+#workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header) button:enabled:not([aria-pressed=true],[aria-expanded=true]):is(:hover,:focus-visible){
+  background-color:var(--chrome-hover);color:#fff
+}
+#workspace :is(.model-tool-rail,.uv-tool-rail,.document-tools,.area-header) button:enabled:active{background-color:var(--chrome-accent)}
+#workspace button[draggable=true]:enabled{cursor:grab}
+#workspace button[draggable=true]:enabled:active{cursor:grabbing}

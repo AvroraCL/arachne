@@ -67,7 +67,7 @@ import {collectionSwitches,outlineSelectionReady,outlineAncestors,outlineBranche
 import {createSceneContextMenu} from './scene-context-menu.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
-import {startAssetDrag,endAssetDrag,hasAssetDrag,readAssetDrag} from './paint-asset-drag.mjs';
+import {startAssetDrag,endAssetDrag,hasAssetDrag,readAssetDrag,assetDropHint,currentAssetDrag} from './paint-asset-drag.mjs';
 import {createShaderTargets} from './shader-targets.mjs';
 import {compositionKey} from './text-input.mjs';
 import {canvasDragPan,canvasWheelFactor,zoomCanvasPose} from './uv-selection-geometry.mjs';
@@ -178,22 +178,31 @@ export function registerAreaEditors(registry,bridge){
       }
     },{signal});
     view.addEventListener('pointerleave',()=>{lastPointer=null;viewport.hoverSceneHelper(null);},{signal});
-    view.addEventListener('dragover',event=>{if(hasAssetDrag(event.dataTransfer)){event.preventDefault();event.dataTransfer.dropEffect='copy';}},{signal});
+    assetDropHint(view,signal,event=>{
+      if(!hasAssetDrag(event.dataTransfer))return;
+      const drag=currentAssetDrag(),doc=project.document;
+      if(!doc||drag&&(doc.id!==drag.projectId||doc.revision!==drag.revision))
+        return {valid:false,message:'工程已变化，请重新拖动'};
+      if(modeler.isDragging()||painter.isEditing()||bridge.busy())return {valid:false,message:'请先结束当前操作'};
+      const hit=viewport.pickTargetUV(event.clientX,event.clientY,true);
+      if(!hit)return {valid:false,message:'请移到模型表面'};
+      const slot=blockedSlot(doc,hit);
+      return slot?{valid:false,message:'请先选择纹理集 '+slot}:{valid:true,message:'松开以放置贴花'};
+    });
+    function blockedSlot(doc,hit){
+      if(!hit.sourceMaterial)return doc.pendingTextureSet?doc.primaryMaterial:null;
+      const original=doc.pendingTextureSet&&hit.sourceMaterial===doc.source.material;
+      return (doc.textureSetName&&!original)||Object.hasOwn(doc.paint.textureSets??{},hit.sourceMaterial)?hit.sourceMaterial:null;
+    }
     view.addEventListener('drop',event=>{
       if(!hasAssetDrag(event.dataTransfer))return;event.preventDefault();
       const dragged=readAssetDrag(event.dataTransfer,project.document);if(!dragged){ctx.error(Error('素材所属工程或修订已变化，请重新拖动'));return;}
-      if(modeler.isDragging()||painter.isEditing()){ctx.error(Error('请先结束当前操作'));return;}
+      if(modeler.isDragging()||painter.isEditing()||bridge.busy()){ctx.error(Error('请先结束当前操作'));return;}
       const hit=viewport.pickTargetUV(event.clientX,event.clientY,true);if(!hit){ctx.error(Error('请把贴花放在目标材质的可见表面'));return;}
+      const slot=blockedSlot(project.document,hit);
+      if(slot){ctx.error(Error('请先在纹理集中选择「'+slot+'」'));return;}
       const origin=project.origin(),selected=project.layerId,name=project.document.paint.assets[dragged.id].name,projector=painter.projectorAt(hit);setMode('view');
-      // Selecting an untouched GLB slot does not turn source marks into decals.
-      if(project.document.pendingTextureSet&&!hit.sourceMaterial){
-        ctx.error(Error('请先在纹理集中选择「'+project.document.primaryMaterial+'」'));return;
-      }
       if(hit.sourceMaterial){
-        const selectedSource=project.document.pendingTextureSet&&hit.sourceMaterial===project.document.source.material;
-        if((project.document.textureSetName&&!selectedSource)||Object.hasOwn(project.document.paint.textureSets??{},hit.sourceMaterial)){
-          ctx.error(Error('请先在纹理集中选择「'+hit.sourceMaterial+'」'));return;
-        }
         void bridge.placeSourceMark(origin,hit.sourceMaterial,dragged.id,projector).catch(ctx.error);return;
       }
       void bridge.validateSurface(hit,origin).then(()=>project.commands([{op:'add',kind:'decal',patch:{image:dragged.id,name,projector}}],origin)).then(doc=>{

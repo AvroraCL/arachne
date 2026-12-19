@@ -41,7 +41,7 @@ import {defaultBrushGraph,isBrushImage} from './paint-library.mjs';
 import {brushImageFields,brushImageMaxSize} from './material-graph.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {drawingMaterialSource} from './drawing-material-source.mjs';
-import {hasAssetDrag,readAssetDrag} from './paint-asset-drag.mjs';
+import {hasAssetDrag,readAssetDrag,assetDropHint} from './paint-asset-drag.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
 import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails.mjs';
 import {createImageGradientTool} from './image-gradient-tool.mjs';
@@ -1825,7 +1825,12 @@ export function createDocumentEditor(ctx,bridge){
     if(layer.maskLinked===false)operations.push({...base,action:'updateLayer',patch:{maskLinked:false}});
     await project.commands(operations,origin);
   },onError:ctx.error,onChange:()=>{sync();ctx.onChange();}});
-  stage.addEventListener('dragover',event=>{const transfer=event.dataTransfer;if(!hasAssetDrag(transfer)&&!transfer?.types.includes('Files'))return;event.preventDefault();transfer.dropEffect=currentDocument(project)?(dropPosition(event)?'copy':'none'):(transfer.types.includes('Files')?'copy':'none');},{signal});
+  assetDropHint(stage,signal,event=>{
+    const transfer=event.dataTransfer,files=transfer?.types.includes('Files');
+    if(!hasAssetDrag(transfer)&&!files)return;
+    if(!currentDocument(project))return {valid:files,message:files?'松开以新建图像':'请先新建或打开图像'};
+    return dropPosition(event)?{valid:true,message:'松开以置入图像图层'}:{valid:false,message:'请移到画布内'};
+  });
   stage.addEventListener('drop',event=>{
     const transfer=event.dataTransfer;if(!hasAssetDrag(transfer)&&!transfer?.types.includes('Files'))return;
     event.preventDefault();event.stopPropagation();
