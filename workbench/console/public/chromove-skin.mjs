@@ -124,7 +124,7 @@ export function open(ctx){
   }
   const scan=element(toolbar,'button','检查全模型');
   scan.type='button';
-  scan.title='扫描全部材质的 UV 接缝和编号区域，无需预设';
+  scan.title='扫描全部材质的 UV 接缝，识别贴图编号，无需预设';
   scan.onclick=()=>ui.run(async()=>{
     status.classList.remove('wt-error');
     status.textContent='正在检查全模型的 UV 接缝和编号区域…';
@@ -136,8 +136,9 @@ export function open(ctx){
     const {inspection:info}=JSON.parse(new TextDecoder().decode(data['report.json']));
     const bitmap=await createImageBitmap(new Blob([data['inspection.png']],{type:'image/png'}));
     if(signal.aborted){bitmap.close();return;}
-    const summary=info.objects+' 个物体，'+info.seamEdges+' 段接缝，'+info.review+' 段待复核，'+
-      info.editable+' 处文字，'+info.candidates+' 处编号候选';
+    const coverage=info.seamEdges?(100*info.sampled/info.seamEdges).toFixed(1)+'%':'无接缝';
+    const summary='比色覆盖 '+coverage+'，'+info.review+' 段待复核，'+info.editable+' 处可编辑文字，贴图识别 '+
+      (info.recognized??0)+' / '+info.candidates+' 处';
     status.textContent=summary;
     const dialog=element(ui.box,'dialog','','extension-dialog wt-inspection');
     dialog.setAttribute('aria-label','全模型检查');
@@ -158,13 +159,21 @@ export function open(ctx){
     const {tileSize,columns}=info.atlas;
     canvas.width=canvas.height=tileSize;
     const ctx2d=canvas.getContext('2d');
+    const readings=element(dialog,'div','','wt-scan-readings');
+    readings.title='贴图识别结果仅供复核，指向绿框可查看零件和字形相似度';
     let defaultCounts;
     function show(){
       const row=info.slots[select.selectedIndex];
       const col=row.tile%columns,line=Math.floor(row.tile/columns);
       ctx2d.drawImage(bitmap,col*tileSize,line*tileSize,tileSize,tileSize,0,0,tileSize,tileSize);
+      const codes=new Map();
+      for(const {source,content} of row.labels){
+        if(source==='raster'&&content)codes.set(content,(codes.get(content)||0)+1);
+      }
+      readings.hidden=!codes.size;
+      readings.textContent='贴图读数　'+Array.from(codes,([text,n])=>n>1?text+' × '+n:text).join('　');
       counts.textContent=info.unavailable.includes(row.slot)?'无可用贴图，仅检查网格':
-        (row.baseOnly?'仅基础贴图，':'')+row.sampled+' / '+row.seamEdges+' 段已采样，'+row.review+' 段待复核，'+row.labels.length+' 处文字或候选';
+        (row.baseOnly?'仅基础贴图，':'')+row.sampled+' / '+row.seamEdges+' 段比色，其中 '+(row.sparse??0)+' 段采样少，'+row.review+' 段待复核';
       defaultCounts=counts.textContent;
       canvas.setAttribute('aria-label',row.slot+' UV 检查图');
     }
@@ -172,7 +181,8 @@ export function open(ctx){
       const rect=canvas.getBoundingClientRect(),x=(event.clientX-rect.left)/rect.width,y=(event.clientY-rect.top)/rect.height;
       const hit=info.slots[select.selectedIndex].labels.find(({bounds:[l,t,r,b]})=>
         x>=l-5/tileSize&&x<=r+5/tileSize&&y>=t-5/tileSize&&y<=b+5/tileSize);
-      const detail=hit?[hit.objects.join(' / ')||'未匹配零件',hit.content||'编号候选',
+      const detail=hit?[hit.objects.join(' / ')||'未匹配零件',hit.content||'未能辨认',
+        hit.similarity?'字形相似度 '+hit.similarity+'%':'',
         hit.boxAspect?'表面框宽高比约 '+hit.boxAspect.toFixed(2):''].filter(Boolean).join('，'):defaultCounts;
       if(counts.textContent!==detail)counts.textContent=detail;
     };
@@ -181,7 +191,7 @@ export function open(ctx){
     if(select.selectedIndex<0)select.selectedIndex=0;
     show();
     const legend=element(dialog,'div','','wt-scan-legend');
-    for(const [text,color] of [['UV 接缝','#42c0dc'],['材质边界','#ce87ff'],['色差待复核','#ff7926'],['文字或编号候选','#72ff68']]){
+    for(const [text,color] of [['UV 接缝','#42c0dc'],['材质边界','#ce87ff'],['色差待复核','#ff7926'],['文字与编号区域','#72ff68']]){
       element(legend,'span',text).style.setProperty('--mark',color);
     }
     const footer=element(dialog,'footer');
