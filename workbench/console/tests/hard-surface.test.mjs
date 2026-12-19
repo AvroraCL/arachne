@@ -431,3 +431,18 @@ test('secondary UVs, colors and joint weights survive topology edits and reopen'
     if(op.type==='subdivide')assert.ok(corners.some(c=>c.extra.WEIGHTS_0[0]===.5));
   }
 });
+
+test('loop cuts recover only the traversed quad strip in triangulated sources',async()=>{
+  const source=await edit(cube(),{type:'triangulateFaces',parts:[{primitive:0,selected:Array.from({length:12},(_,i)=>i)}]});
+  const before=part(source.bytes);
+  assert.equal(before.faces.size,12);
+  const [a,b]=before.faces.values();
+  const diagonal=a.flatMap((c,i)=>b.some(d=>d.id===c.id)?[i]:[]);
+  const side=[diagonal[0],[0,1,2].find(i=>!diagonal.includes(i))];
+  const loop=edge=>edit(source.bytes,{type:'loop',edge,factor:.5,count:1});
+  await assert.rejects(loop(diagonal),/对角线/);
+  const after=part((await loop(side)).bytes);
+  assert.equal([...after.faces.values()].filter(f=>f.length===4).length,8);
+  assert.equal([...after.faces.values()].filter(f=>f.length===3).length,4);
+  assert.equal(boundary([...after.faces.values()]).length,0);
+});

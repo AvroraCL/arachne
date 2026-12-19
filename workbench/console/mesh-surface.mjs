@@ -3,7 +3,7 @@ import {capacity} from './public/uv-selection-geometry.mjs';
 // The Rust planner decides orientation per shell and pairs adjacent triangles.
 import {edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
 import {chartFaces} from './mesh-operators.mjs';
-import {planMeshFaces} from './public/uv-selection-geometry.mjs';
+import {plan,quadPairs} from './mesh-quad-plan.mjs';
 
 export const seamTypes=new Set(['markSeam','clearSeam']);
 export const edgeSurfaceTypes=new Set([...seamTypes,'fillEdges','bridgeEdges']);
@@ -30,15 +30,6 @@ function mark(mesh,picked,marking){
   }
   mesh.seams=[...marks.values()];
   return [...edges.values()];
-}
-function plan(mesh,ids,mode,picked){
-  const rows=[...mesh.faces],selected=[];
-  const faces=rows.map(([id,face],i)=>{
-    if(ids.has(id))selected.push(i);
-    return face.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]);
-  });
-  const protectedEdges=[...mesh.sharpEdges??[],...mesh.seams??[]];
-  return planMeshFaces({mode,faces,selected,protected:protectedEdges,picked});
 }
 function normals(type,mesh,ids){
   const rows=[...mesh.faces.keys()];
@@ -73,11 +64,8 @@ function triangulate(mesh,ids){
   return changed;
 }
 function quads(mesh,ids){
-  const {pairs}=plan(mesh,ids,'quads'),rows=[...mesh.faces];
-  for(const [a,i,b,j] of pairs){
-    const [id,f]=rows[a],[drop,g]=rows[b];
-    const quad=[f[(i+1)%3],f[(i+2)%3],f[i],g[(j+2)%3]];
-    quad.sourceTriangles=[[2,0,1],[0,2,3]];
+  const pairs=quadPairs(mesh,ids);
+  for(const {id,drop,quad} of pairs){
     mesh.faces.set(id,quad);mesh.faces.delete(drop);ids.delete(drop);
   }
   return pairs.length;

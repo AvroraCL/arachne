@@ -1,3 +1,4 @@
+import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData} from './mesh-corner-data.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
@@ -147,6 +148,17 @@ function ring(mesh,op){
     const key=c.id+','+f[(i+1)%f.length].id;
     if(sides.has(key))throw Error('环切需要流形网格');sides.set(key,id);
   });
+  // Infer virtual quads only when neither adjacent face is already a quad.
+  // Eliminate a diagonal only if the cut actually crosses that pair.
+  const inferred=new Map();
+  const adjacent=[sides.get(edge.join(',')),sides.get(edge[1]+','+edge[0])];
+  if(adjacent.some(id=>mesh.faces.get(id)?.length===3)&&!adjacent.some(id=>mesh.faces.get(id)?.length===4)){
+    for(const pair of quadPairs(mesh,new Set(mesh.faces.keys()))){
+      inferred.set(pair.id,pair);inferred.set(pair.drop,pair);
+    }
+    if(inferred.has(adjacent[0])&&inferred.get(adjacent[0])===inferred.get(adjacent[1]))
+      throw Error('此边是四边面的对角线，请移到外侧边环切');
+  }
   let [a,b]=edge;
   const start=edgeKey(a,b),seen=new Set(),cuts=new Map();
   function cut(u,v){
@@ -163,11 +175,13 @@ function ring(mesh,op){
     [a,b]=reverse?[edge[1],edge[0]]:edge;
     const split=(left,right)=>reverse?cut(right,left).reverse():cut(left,right);
     do{
-      const id=sides.get(a+','+b);
-      if(id==null)return false;
-      const face=mesh.faces.get(id);
+      const row=sides.get(a+','+b);
+      if(row==null)return false;
+      const pair=inferred.get(row),id=pair?.id??row;
       if(seen.has(id))throw Error('面带存在分叉或重复面');
-      const f=oriented(face,a,b);
+      const f=oriented(pair?.quad??mesh.faces.get(id),a,b);
+      if(!f)throw Error('无法确定环切方向，请换一条边');
+      if(pair)mesh.faces.delete(pair.drop);
       if(f.length!==4){
         // Terminate the strip without leaving a T-junction against the neighbouring polygon.
         mesh.faces.set(id,[f[0],...split(f[0],f[1]),...f.slice(1)]);

@@ -32,7 +32,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
         loop||bevel?'滚轮调节':'',hover?'Enter 居中切割':'单击确认','Esc 取消',message].filter(Boolean).join('　');
     }
     function operation(){
-      if(!seed)throw Error('请指向可环切的四边面');
+      if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
       const n=digits?Number(digits):value;
       if(!Number.isFinite(n)||(loop?n<=0||n>=100:type==='extrude'?n===0:n<=0))throw Error('请输入有效数值');
       return loop?{...seed,count,factor:n/100}:{...seed,mm:n,...bevel&&{segments:count}};
