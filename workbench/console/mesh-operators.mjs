@@ -155,7 +155,10 @@ function region(mesh,op,pending,origins){
     face.forEach((a,i)=>neighbors.add(edgeKey(a.id,face[(i+1)%face.length].id)));
   const isolated=!inset&&rim.length&&rim.every(([a,b])=>op.shared?!op.shared.get(edgeKey(a.id,b.id)):!neighbors.has(edgeKey(a.id,b.id)));
   const lifts=along?normalOffsets(faces,amount):null;
-  const depth=inset&&op.depth?normalOffsets(faces,op.depth/1000):null;
+  // A single warped quad must translate rigidly. Per-triangle normals
+  // would otherwise distort the cap along its hidden diagonal.
+  const depth=inset&&op.depth?op.depth/1000:0;
+  const depthOffsets=depth&&faces.length>1?normalOffsets(faces,depth):null;
   let outer=flat;
   if(inset&&op.outset){
     if(amount<=0)throw Error('内插需要正宽度');
@@ -186,7 +189,7 @@ function region(mesh,op,pending,origins){
       replacement.set(c.id,mesh.nextVertex++);
     }
     let delta=inset?(deltas.get(c.id)??zero):(lifts?.get(c.id)??lift);
-    if(depth)delta=delta.clone().add(depth.get(c.id));
+    if(depth)delta=depthOffsets?delta.clone().add(depthOffsets.get(c.id)):delta.clone().addScaledVector(n,depth);
     return offset(c,delta,replacement.get(c.id));
   }
   for(const id of rows){

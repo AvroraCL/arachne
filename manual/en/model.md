@@ -4,7 +4,9 @@ Arrange objects in Object mode and switch to Edit mode for mesh editing. These e
 
 ## Viewport modeling
 
-Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Noncoplanar faces inset individually. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing.
+Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Connected faces inset as a region by default. Enable 逐面内插 for individual faces. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing.
+
+In the Inset Faces dialog or `F9`, use 深度 for signed normal depth. 向外内插 takes width from adjacent faces while retaining the selected outline. Turn off individual insets first. Avoid partial open borders and reduce width if a neighbour would flip. Example CLI operation in millimetres is `{"type":"inset","node":2,"triangles":[0],"mm":0.1,"outset":true,"depth":-0.1}`.
 
 Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover over a quad strip. Scroll to set the number of cuts, click to slide and click again to confirm. The new edges stay selected for sliding or beveling. Scroll during `Ctrl+B` to set bevel segments. Hold Shift for fine adjustment. Use F9 to edit primitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection.
 
@@ -13,7 +15,7 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 - In Object mode, use `Shift+A` and 曲线放样. Each section has a centre relative to the cursor and two radii in millimetres. Adjust twist and caps, preview and apply. F9 reopens the sections.
 - To split only the selected edges, press `2`, select edges and right-click 细分选中边. Preview 1 to 64 cuts, then confirm. Three cuts create four segments. Both sides of a seam share the new vertices but keep their own UVs. The new edge segments stay selected.
 - Press `Ctrl+Shift+B` to bevel one or more vertices, including vertices on open boundaries. Choose 1 to 32 segments. The new vertices stay selected for further editing.
-- On a closed quad mesh, make a loop cut with `Ctrl+R`, then bevel the selected loop with `Ctrl+B`. A flat loop produces a band. The new edges stay selected. Beveling a marked loop carries its seam to both sides. Extrude and inset preserve seams inside the selected region.
+- On a closed quad mesh, make a loop cut with `Ctrl+R`, then bevel the selected loop with `Ctrl+B`. You can also bevel part of the loop. The ends are capped. A new ribbon shares UVs along its length with one cut on a closed loop. A flat loop produces a band. The new edges stay selected. Beveling a marked loop carries its seam to both sides. Extrude and inset preserve seams inside the selected region.
 - Press `F9` and choose 细分选中边 or 桥接循环边 to revise the number of cuts or bridge segments. Preview and apply. If a later operation depends on the old topology and cannot be replayed safely, undo that operation first.
 - 细分曲面 produces editable quads. Select edges first in Edit mode to specify crease weight. Use 面积加权法线 for area-weighted normals or 设置面角法线 for a custom local direction.
 - Sculpt brushes include Flatten, Draw and Twist. 动态拓扑 splits long edges around moved vertices after each stroke on an unmasked single-material mesh. 体素重构 creates a separate copy of a closed single-material mesh with new UVs. The original keeps its textures.
@@ -82,11 +84,13 @@ The rim of a cap must be nearly planar. Caps and bridges need free texture space
 
 > To find an action, hover over the viewport and press F3. Search in Chinese or English. The list adapts to the current mode and selection.
 
+Mirror, Array and Solidify carry seam and sharp edge flags onto matching copies.
+
 ## Knife and dissolve
 
 1. Select an object and press `Tab` for Edit mode. Press `K`, click a visible edge, then click another edge. Hold `Shift` to pick an exact midpoint.
 2. Click another edge to continue. `Backspace` removes the last point, `Enter` commits the cut, and `Esc` or right-click cancels. By default the knife follows the visible surface between edges.
-3. The new edges become selected. Press `Ctrl / ⌘ + X` to dissolve them while keeping the surface. You can also dissolve vertices in vertex mode. Check the warning if a seam, a sharp edge or a UV discontinuity prevents a merge. Loop cuts carry seam and sharp flags onto the split segments. Dissolving a loop removes redundant collinear vertices and reconnects those markings.
+3. The new edges become selected. Press `Ctrl / ⌘ + X` to dissolve them while keeping the surface. You can also dissolve vertices in vertex mode. Discontinuous UVs stop the merge by default. To accept a texture change, choose 重新插值断开的 UV and preview. Only merged faces with discontinuous UVs receive new charts. The CLI setting for `dissolveEdges` is `"uvMode":"interpolate"`. Explicit seams and sharp edges remain protected. Loop cuts carry seam and sharp flags onto the split segments. Dissolving a loop removes redundant collinear vertices and reconnects those markings.
 
 ![Cutting the white top cover of M-01. Orange marks the placed segment and green shows the next target.](assets/manual-knife.jpg)
 

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {editTopology} from '../mesh-topology-edit.mjs';
 import {evaluateMesh} from '../hard-surface.mjs';
-import {unpack,loadPart,boundary} from '../mesh-glb.mjs';
+import {unpack,loadPart,boundary,polygonNormal,worldMatrix} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {createModelEditSelection} from '../public/uv-selection-geometry.mjs';
 
@@ -303,4 +303,31 @@ test('M-01 融并默认保护 UV，显式插值只重建断开的面且不跨标
   const sharp=loadPart(unpack(bytes),node);
   sharp.sharpEdges=[sharp.renderIds.slice(0,2)];
   assert.throws(()=>editTopology({node,type:'dissolveEdges',...op},{part:()=>sharp}),/接缝或锐边/);
+});
+
+test('M-01 向外内插保留顶面轮廓，F9 修改有符号深度并保护邻面',async()=>{
+  const {node,bytes}=await dorsalQuads(),src=unpack(bytes);
+  const world=worldMatrix(src.doc,node),m=loadPart(src,node);
+  const points=f=>f.map(c=>({p:c.p.clone().applyMatrix4(world)}));
+  const orig=points(m.faces.get(m.triFaces[0])),normal=polygonNormal(orig);
+  const op={node,primitive:0,type:'inset',mm:.1,triangles:[0],outset:true,depth:.1};
+  const raised=await evaluateMesh(bytes,{operation:op});
+  const lowered=await evaluateMesh(raised.bytes,{index:raised.steps.length-1,operation:{...op,depth:-.1}});
+  assert.equal(raised.steps.length,lowered.steps.length);
+  for(const [result,depth] of [[raised,.1],[lowered,-.1]]){
+    const mesh=loadPart(unpack(result.bytes),node);
+    const cap=points(mesh.faces.get(mesh.triFaces[result.selection.triangles[0]]));
+    const info=inspectObject(result.bytes,node);
+    assert.equal(info.boundary+info.nonManifold+info.winding+info.degenerate,0);
+    assert.equal(mesh.faces.size,m.faces.size+orig.length);
+    for(const c of orig){
+      const target=c.p.clone().addScaledVector(normal,depth/1000);
+      assert.ok(cap.some(v=>target.distanceTo(v.p)<1e-7));
+    }
+  }
+  const folded=await apply(node,'inset',{...op,triangles:[0,2]},bytes);
+  assert.equal(loadPart(unpack(folded.bytes),node).faces.size,m.faces.size+6);
+  for(const bad of [{mm:500},{depth:Infinity},{outset:1},{individual:true}]){
+    await assert.rejects(apply(node,'inset',{...op,...bad},bytes),/内插/);
+  }
 });
