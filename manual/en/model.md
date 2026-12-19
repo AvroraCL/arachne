@@ -11,7 +11,8 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 ## Loft, subdivision and sculpting
 
 - In Object mode, use `Shift+A` and 曲线放样. Each section has a centre relative to the cursor and two radii in millimetres. Adjust twist and caps, preview and apply. F9 reopens the sections.
-- To split only the selected edges, press `2`, select edges and right-click 细分选中边. This cuts each edge once at its midpoint and keeps UVs separate across seams. Repeat to split the selected segments again.
+- To split only the selected edges, press `2`, select edges and right-click 细分选中边. Preview 1 to 64 cuts, then confirm. Three cuts create four segments. Both sides of a seam share the new vertices but keep their own UVs. The new edge segments stay selected.
+- Press `Ctrl+Shift+B` to bevel one or more vertices, including vertices on open boundaries. The new vertices stay selected for further editing.
 - 细分曲面 produces editable quads. Select edges first in Edit mode to specify crease weight. Use 面积加权法线 for area-weighted normals or 设置面角法线 for a custom local direction.
 - Sculpt brushes include Flatten, Draw and Twist. 动态拓扑 splits long edges around moved vertices after each stroke on an unmasked single-material mesh. 体素重构 creates a separate copy of a closed single-material mesh with new UVs. The original keeps its textures.
 - In Retopology mode, Shift-click an open edge to extend it. 贴面松弛 relaxes the interior against the visible surface. Use X 镜像 on a half mesh to complete the other side.
@@ -83,7 +84,7 @@ The rim of a cap must be nearly planar. Caps and bridges need free texture space
 
 1. Select an object and press `Tab` for Edit mode. Press `K`, click a visible edge, then click another edge. Hold `Shift` to pick an exact midpoint.
 2. Click another edge to continue. `Backspace` removes the last point, `Enter` commits the cut, and `Esc` or right-click cancels. By default the knife follows the visible surface between edges.
-3. The new edges become selected. Press `Ctrl / ⌘ + X` to dissolve them while keeping the surface. You can also dissolve vertices in vertex mode. Check the warning if a seam, a sharp edge or a UV discontinuity prevents a merge.
+3. The new edges become selected. Press `Ctrl / ⌘ + X` to dissolve them while keeping the surface. You can also dissolve vertices in vertex mode. Check the warning if a seam, a sharp edge or a UV discontinuity prevents a merge. Loop cuts carry seam and sharp flags onto the split segments. Dissolving a loop removes redundant collinear vertices and reconnects those markings.
 
 ![Cutting the white top cover of M-01. Orange marks the placed segment and green shows the next target.](assets/manual-knife.jpg)
 

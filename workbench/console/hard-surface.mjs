@@ -797,9 +797,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const metric=world.clone().setPosition(0,0,0);
       const edit=op.type==='extrude'&&metric.determinant()<0?{...op,mm:-op.mm}:op;
       transform(target,metric);
-      const width=editMesh(target,edit);
-      if(op.type==='loop')loopEdges=width.get(0);
-      if(step===requestedStep&&op.type==='bevel')bevelMm=width;
+      const result=editMesh(target,edit);
+      if(op.type==='loop')loopEdges=result.get(0);
+      if(op.type==='vertexBevel'&&step===steps.length-1)selectedVertices=result;
+      if(step===requestedStep&&op.type==='bevel')bevelMm=result;
       transform(target,metric.invert());
     }
     if(target.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');

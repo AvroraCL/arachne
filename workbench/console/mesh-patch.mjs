@@ -78,6 +78,7 @@ export function vertexBevel(mesh,op,chart){
   chart(mesh,created);
   for(const field of ['seams','sharpEdges'])if(mesh[field])
     mesh[field]=mesh[field].map(([a,b])=>[cuts.get(a+':'+b)??a,cuts.get(b+':'+a)??b]);
+  return new Set(cuts.values());
 }
 
 // Coons patch with an exact boundary and adjustable starting corner.

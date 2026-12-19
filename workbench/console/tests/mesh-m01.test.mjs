@@ -101,10 +101,14 @@ test('M-01 上盖局部重划不留裂缝，自动四边面副本保留原件',a
 test('M-01 线束开放扇面可分别或连续顶点倒角，不留下退化面',async()=>{
   const node=nodeFor('LF_Harness'),before=loadPart(file,node);
   for(const vertices of [[7],[6],[5],[7,6,5]]){
-    const {bytes}=await apply(node,'vertexBevel',{vertices,mm:.1});
+    const {bytes,selection}=await apply(node,'vertexBevel',{vertices,mm:.1});
+    const after=loadPart(unpack(bytes),node);
+    const ids=selection.vertices.map(i=>after.renderIds[i]);
+    assert.ok(ids.every(Number.isInteger));
+    assert.equal(new Set(ids).size,new Set(after.renderIds).size-new Set(before.renderIds).size+vertices.length);
     const {winding,degenerate,nonManifold,duplicate}=inspectObject(bytes,node);
     assert.equal(winding+degenerate+nonManifold+duplicate,0);
-    assert.equal(loadPart(unpack(bytes),node).faces.size,before.faces.size+vertices.length);
+    assert.equal(after.faces.size,before.faces.size+vertices.length);
   }
 });
 
