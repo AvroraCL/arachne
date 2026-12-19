@@ -1419,6 +1419,10 @@ async function verifyRenderedSurfacePicking(id){
     await view.and(page.locator('[data-shading=path-traced][data-render-phase=ready]:not([data-inspected-channel])')).waitFor({timeout:90000});
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
     await until(async()=>JSON.stringify((await api('/api/projects/'+id)).paint)===JSON.stringify(flags.paint));
+    // The server commits undo before the workbench receives the restored
+    // visibility and the newly visible foreground has been rendered.
+    await page.locator('[data-area-mode=material]:enabled').waitFor();
+    await view.and(page.locator('[data-shading=path-traced][data-render-phase=ready]')).waitFor();
     await pickFront();
     await page.locator('.editor-area[data-editor=properties] .editor-properties:visible').waitFor();
     console.log('PASS rendered picks follow the visible surface in object and material modes, preserve accumulated samples, and follow undo');
