@@ -4,6 +4,7 @@ import {createUVLookup} from './chromove-linked-paint.mjs';
 import {decalMembers} from './chromove-decal-group.mjs';
 import {transformDecals} from './surface-transform.mjs';
 import {surfacePen} from './surface-pen.mjs';
+import {showSeam} from './seam-inspection.mjs';
 import {qualityPanel} from './surface-quality.mjs';
 
 const ns='http://www.w3.org/2000/svg';
@@ -47,11 +48,15 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
             const plugin=await load();
             if(signal.aborted||!activeExtension(id)||project.document?.id!==doc.id||!canStart())return;
             return plugin.open({id,label,project,bridge,signal,
+              locateSeam(issue,slotInfo){
+                if(project.selectTextureSet(issue.slots[0],null,'content',slotInfo)===false)throw Error('请先完成当前操作');
+                start('seam',issue);
+              },
               sources:id==='wt-skin'||id==='wt-protect'?viewport.textureSources():undefined});
           }
         })));
   }
-  function start(id){
+  function start(id,issue){
     if(session||!canStart())throw Error('请先结束当前操作，等待模型载入');
     const doc=project.document,origin=project.origin(),ids=bridge.layerSelection();
     const slot=doc.textureSetName;
@@ -144,9 +149,9 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
     try{
       const env={doc,ids,members,model,uv,panes,viewport,surface,hint,button,input,
         panel,toUV,hit,getLookup,render,update,signal:events.signal,svg,el};
-      el(bar,'strong','',actions.find(a=>a[0]===id)[1]);
-      tool=({transform:transformDecals,pen:surfacePen,inspect:qualityPanel})[id](env);
-      button(id==='inspect'?'关闭':'取消',()=>{if(!saving)close();});
+      el(bar,'strong','',issue?'接缝定位':actions.find(a=>a[0]===id)[1]);
+      tool=issue?showSeam(env,issue):({transform:transformDecals,pen:surfacePen,inspect:qualityPanel})[id](env);
+      button(id==='inspect'||issue?'关闭':'取消',()=>{if(!saving)close();});
       if(tool.operations)button('应用',save).className='primary';
       for(const f of panes){
         observer.observe(f.host);
@@ -171,6 +176,14 @@ export function mountSurfaceTools({ctx,bridge,stage,view,viewport,frame,draw,sig
       }
       let zoom=1,pan=[0,0],nav;
       const layout=()=>{canvas.style.transform='translate('+pan[0]+'px,'+pan[1]+'px) scale('+zoom+')';render();};
+      if(issue){
+        const points=issue.edges.flatMap(([x,y,u,v])=>[[x,y],[u,v]]);
+        const span=k=>{const a=points.map(p=>p[k]);return [Math.min(...a),Math.max(...a)];};
+        const [[l,r],[t,b]]=[span(0),span(1)];
+        zoom=Math.min(20,.8/Math.max(r-l,b-t));
+        pan=[(.5-(l+r)/2)*canvas.clientWidth*zoom,(.5-(t+b)/2)*canvas.clientHeight*zoom];
+        layout();
+      }
       pane.addEventListener('wheel',e=>{
         if(panel.contains(e.target))return;
         e.preventDefault();e.stopPropagation();

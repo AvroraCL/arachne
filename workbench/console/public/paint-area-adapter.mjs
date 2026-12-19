@@ -264,9 +264,9 @@ export function setupPaintAreas(hooks){
       if(project.document?.id===origin.id)project.publish(result.document);
       return result;
     },
-    async placeCandidate(file,origin){
+    async placeCandidate(file,origin,scale=.25){
       const result=await write(()=>hooks.api('/api/projects/'+origin.id+'/paint/assets',{
-        revision:origin.revision,textureSet:origin.textureSet,name:file.name,data:file,placement:{x:.5,y:.5}
+        revision:origin.revision,textureSet:origin.textureSet,name:file.name,data:file,placement:{x:.5,y:.5,scale}
       }));
       if(project.document?.id===origin.id)project.publish(result.document);
     },

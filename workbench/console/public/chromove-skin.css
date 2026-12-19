@@ -40,3 +40,8 @@
 .wt-scan-controls span{max-width:75%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .wt-toolbar{flex-wrap:wrap}
 .wt-scan-readings{padding:6px 12px 0;text-align:center;color:#ddd;font-size:12px;overflow-wrap:anywhere;max-height:4em;overflow:auto;user-select:text}
+.wt-issues[hidden]{display:none}
+.wt-issues button{padding:4px 9px}
+.wt-issues label{min-width:0}
+.wt-issues select{max-width:32em}
+.wt-inspection:has(.wt-issues:not([hidden])) canvas{width:min(100%,calc(94vh - 279px))}

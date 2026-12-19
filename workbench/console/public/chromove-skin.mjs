@@ -5,7 +5,7 @@ import {field,element,panel} from './surface-addon.mjs';
 import {downloadTexture} from './texture-output.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {activeExtension} from './extension-center.mjs';
-import {protectionPlan,validateProtections} from './wt-protection-settings.mjs';
+import {savedProtections,protectionPlan,validateProtections} from './wt-protection-settings.mjs';
 
 function protection(doc,plan,wtSource){
   const rules=protectionPlan(doc,plan.groups,activeExtension('wt-protect'));
@@ -141,7 +141,7 @@ export function open(ctx){
     const percent=info.seamEdges?100*info.sampled/info.seamEdges:0;
     const coverage=!info.seamEdges?'无接缝':info.sampled===info.seamEdges?'100%':
       percent>=99.995?'>99.99%':percent.toFixed(percent>99?2:1)+'%';
-    const summary='比色覆盖 '+coverage+'，'+info.review+' 段待复核，'+info.editable+' 处可编辑文字，贴图识别 '+
+    const summary='比色覆盖 '+coverage+'，'+info.review+' 段待复核，'+(info.filteredRisk??0)+' 段过滤风险，'+info.editable+' 处可编辑文字，贴图识别 '+
       (info.recognized??0)+' / '+info.candidates+' 处'+(info.partial?'，另有 '+info.partial+' 处缺字':'');
     status.textContent=summary;
     const dialog=element(ui.box,'dialog','','extension-dialog wt-inspection');
@@ -168,11 +168,76 @@ export function open(ctx){
     const skipped=element(dialog,'div','','wt-scan-readings');
     const reasons={noCoverage8k:'8K 面内无可用颜色',unavailable8k:'8K 补采不可用',noInteriorPair:'面内无可配对像素',unaligned:'两侧无法对齐',invalidOrOutside:'UV 退化或超界',
       materialBoundary:'材质边界',udim:'独立瓦片',unavailable:'无可用贴图'};
-    let defaultCounts;
-    function show(){
+    const tools=element(dialog,'div','','wt-scan-controls wt-issues');
+    const list=field(tools,'接缝','',[]);
+    const locate=element(tools,'button','定位双面');
+    const fix=element(tools,'button','生成修复层');
+    const note=element(dialog,'div','','wt-scan-readings');
+    let items=[];
+    function highlight(){
+      const issue=items[list.selectedIndex];
+      note.hidden=!issue;
+      if(!issue)return;
+      ctx2d.save();
+      for(const [x,y,u,v] of issue.edges){
+        ctx2d.beginPath();
+        ctx2d.arc((x+u)*tileSize/2,(y+v)*tileSize/2,8,0,Math.PI*2);
+        ctx2d.lineWidth=2;ctx2d.strokeStyle='#fff';ctx2d.stroke();
+      }
+      ctx2d.restore();
+      const m=issue.filtered2k,patch=issue.repair;
+      note.textContent='独立采样 '+issue.independentPairs+' 对　过滤后 ΔE 平均 '+m.mean.toFixed(1)+' / 最大 '+m.max.toFixed(1)+
+        (patch?'　拟修复 '+patch.pixels.length+' 像素，生成后请重新检查':'　仅定位复核');
+      const protectedSlot=savedProtections(doc.id).some(r=>r.slot===issue.slots[0]);
+      fix.disabled=!patch||!!protectedSlot;
+      fix.title=fix.disabled?'此接缝仅供人工复核':'添加独立颜色图层，可撤销。请先核对是否为有意分色';
+    }
+    function paintMap(){
       const row=info.slots[select.selectedIndex];
       const col=row.tile%columns,line=Math.floor(row.tile/columns);
       ctx2d.drawImage(bitmap,col*tileSize,line*tileSize,tileSize,tileSize,0,0,tileSize,tileSize);
+      highlight();
+    }
+    list.onchange=paintMap;
+    const runIssue=fn=>ui.run(async()=>{
+      try{await fn();}catch(error){note.textContent=error.message;}
+    });
+    locate.onclick=()=>runIssue(async()=>{
+      const issue=items[list.selectedIndex];
+      const response=await fetch('/api/projects/'+doc.id+'/paint/texture-sets',{signal});
+      const inventory=await response.json();
+      if(!response.ok||inventory.revision!==doc.revision)throw Error('工程已变化，请重新检查');
+      const material=inventory.textureSets.find(t=>t.name===issue.slots[0]);
+      await ui.verify();
+      dialog.close();ui.dispose();
+      ctx.locateSeam(issue,material);
+    });
+    fix.onclick=()=>runIssue(async()=>{
+      const issue=items[list.selectedIndex],patch=issue.repair;
+      if(!patch||fix.disabled)return;
+      if(savedProtections(doc.id).some(r=>r.slot===issue.slots[0]))throw Error('材质已保护');
+      const layer=document.createElement('canvas');
+      layer.width=layer.height=patch.side;
+      const g=layer.getContext('2d'),pixels=g.createImageData(patch.side,patch.side);
+      for(const [i,rgb] of patch.pixels)pixels.data.set([...rgb,255],4*i);
+      g.putImageData(pixels,0,0);
+      const blob=await new Promise(resolve=>layer.toBlob(resolve));
+      if(!blob)throw Error('无法生成修复层');
+      await ui.verify();
+      const file=new File([blob],'接缝修复 '+issue.faces.join('-')+'.png',{type:'image/png'});
+      await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:issue.slots[0]},1);
+      dialog.close();ui.dispose();
+    });
+    let defaultCounts;
+    function show(){
+      const row=info.slots[select.selectedIndex];
+      items=(info.issues??[]).filter(s=>s.slots[0]===row.slot)
+        .sort((a,b)=>Number(b.review)-Number(a.review)||Number(b.sparseContrast)-Number(a.sparseContrast));
+      tools.hidden=!items.length;
+      list.replaceChildren(...items.map((s,i)=>new Option(
+        (s.review?'色差':s.sparseContrast?'采样少':'过滤风险')+'　'+s.object+'　'+s.faces.join(' / '),String(i))));
+      list.title=row.issueCount>items.length?'显示前 '+items.length+' / '+row.issueCount+' 段，完整记录见 seams.json':'';
+      paintMap();
       const codes=new Map();
       for(const {source,content,partial} of row.labels){
         if(source==='raster'&&partial)codes.set(partial,(codes.get(partial)||0)+1);
@@ -204,7 +269,7 @@ export function open(ctx){
     if(select.selectedIndex<0)select.selectedIndex=0;
     show();
     const legend=element(dialog,'div','','wt-scan-legend');
-    for(const [text,color] of [['UV 接缝','#42c0dc'],['材质边界','#ce87ff'],['色差待复核','#ff7926'],['文字与编号区域','#72ff68']]){
+    for(const [text,color] of [['UV 接缝','#42c0dc'],['材质边界','#ce87ff'],['色差待复核','#ff7926'],['弱采样色差或过滤风险','#fcc945'],['文字与编号区域','#72ff68']]){
       element(legend,'span',text).style.setProperty('--mark',color);
     }
     const footer=element(dialog,'footer');

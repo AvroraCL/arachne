@@ -120,6 +120,7 @@ try{
     await wt.getByText('检查全模型',{exact:true}).click();
     const scan=wt.locator('dialog.wt-inspection');
     await scan.waitFor({timeout:60000});
+    assert.equal(await scan.getByText('生成修复层',{exact:true}).isEnabled(),true);
     await snap('inspection');
     const map=scan.locator('canvas');
     const rect=await map.boundingBox();
@@ -127,10 +128,10 @@ try{
     await scan.getByText(/Flank_R，M-01，字形相似度/).waitFor({timeout:4000});
     await scan.getByText(/贴图读数.*M-01 × 3/).waitFor();
     await snap('inspection-reading');
-    await scan.locator('select').selectOption('Graphite');
+    await scan.getByLabel('材质',{exact:true}).selectOption('Graphite');
     await scan.getByText(/8K 补采 5 段/).waitFor();
     await snap('inspection-graphite');
-    await scan.locator('select').selectOption('Signal');
+    await scan.getByLabel('材质',{exact:true}).selectOption('Signal');
     await scan.getByLabel('Signal UV 检查图').waitFor();
     const inspecting=page.waitForEvent('download');
     await scan.getByText('保存检查结果').click();
@@ -145,6 +146,14 @@ try{
     assert.equal(seams.filter(s=>s.sampleResolution===4096).length,inspection.fineSampled);
     assert.ok(inspection.fineSampled>700);
     assert.equal(inspection.sparseContrast,7);
+    const repairs=inspection.issues.filter(i=>i.repair);
+    assert.ok(repairs.length>0);
+    for(const issue of repairs){
+      assert.ok(issue.review&&!issue.sparseContrast&&issue.independentPairs>=3);
+      assert.equal(issue.triangles.length,2);
+      assert.equal(issue.uvFaces.length,2);
+      assert.ok(issue.repair.pixels.length>0);
+    }
     assert.equal(inspection.issues.filter(s=>s.sparseContrast).length,7);
     assert.ok(inspection.filteredRisk>0);
     assert.equal(inspection.sampled8k,5);

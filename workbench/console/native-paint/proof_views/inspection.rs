@@ -3,6 +3,7 @@
 mod dds_check;
 mod filter;
 mod labels;
+mod repair;
 mod sampling;
 use super::{document_png_info, encode_scanlines, ProofViews, Result};
 use crate::registration_topology::{delivery_seams, FaceEdge};
@@ -31,9 +32,12 @@ impl Frame {
         let p = |q: f64| ((q * self.n as f64) as usize).min(self.n - 1);
         p(y + (v - y) * t) * self.n + p(x + (u - x) * t)
     }
-    fn compare(&self, a: Line, b: Line) -> sampling::Comparison {
+    fn steps(&self, a: Line, b: Line) -> usize {
         let len = |[x, y, u, v]: Line| (x - u).hypot(y - v);
-        let count = ((len(a).max(len(b)) * self.n as f64).ceil() as usize).clamp(1, 512);
+        ((len(a).max(len(b)) * self.n as f64).ceil() as usize).clamp(1, 512)
+    }
+    fn compare(&self, a: Line, b: Line) -> sampling::Comparison {
+        let count = self.steps(a, b);
         let mut result = sampling::Comparison::default();
         for i in 0..count {
             let t = (i as f64 + 0.5) / count as f64;
@@ -179,6 +183,10 @@ impl Atlas {
 }
 
 impl ProofViews {
+    pub fn verify_dds(input: impl std::io::Read) -> Result<Value> {
+        dds_check::verify(input)
+    }
+
     pub fn inspect_delivery(
         &mut self,
         doc: &Value,
@@ -249,7 +257,7 @@ impl ProofViews {
                 .is_some_and(|a| !a.is_empty());
             let n = 2048;
             let bytes = load(name, n as u32)?;
-            let frame = if let Some(bytes) = bytes {
+            let mut frame = if let Some(bytes) = bytes {
                 if bytes.len() != n * n * PACK {
                     return Err(format!("纹理集 {name} 预览不完整").into());
                 }
@@ -286,6 +294,8 @@ impl ProofViews {
             let start = reviews;
             let start_fine = fine;
             let start_issues = issues.len();
+            let mut secondary = Vec::new();
+            let mut issue_count = 0;
             let start_ultra = ultra;
             let mut high = None;
             let lines = |[a, b]: [FaceEdge; 2]| {
@@ -441,8 +451,12 @@ impl ProofViews {
                         row["triangles"] = json!([mesh.positions[a.face], mesh.positions[b.face]]);
                         row["uvFaces"] = json!([mesh.uv[a.face], mesh.uv[b.face]]
                             .map(|tri| tri.map(|[u, v]| [u, 1. - v])));
-                        if issues.len() - start_issues < 256 {
+                        issue_count += 1;
+                        // Keep repairs and strong warnings ahead of filtering-only rows.
+                        if review && issues.len() - start_issues < 256 {
                             issues.push(row.clone());
+                        } else if !review && secondary.len() < 256 {
+                            secondary.push(row.clone());
                         }
                     }
                     if result.count == 0 {
@@ -491,6 +505,23 @@ impl ProofViews {
                 &mut found,
                 faces.get(&slot).map_or(&[], Vec::as_slice),
             );
+            issues.extend(
+                secondary
+                    .into_iter()
+                    .take(256 - (issues.len() - start_issues)),
+            );
+            if let Some(f) = frame.as_mut() {
+                let slot_faces = faces.get(&slot).map_or(&[][..], Vec::as_slice);
+                for issue in issues[start_issues..]
+                    .iter_mut()
+                    .filter(|r| r["review"] == true && r["sparseContrast"] != true)
+                    .take(32)
+                {
+                    if let Some(patch) = repair::propose(f, issue, &found, slot_faces, &mesh.uv) {
+                        issue["repair"] = patch;
+                    }
+                }
+            }
             for (bounds, mut label) in found {
                 if let Some(a) = atlas.as_mut() {
                     a.rect(i, bounds);
@@ -509,7 +540,7 @@ impl ProofViews {
                 label["bounds"] = json!(bounds);
                 regions.push(label);
             }
-            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"sampled8k":ultra-start_ultra,"fineSampled":fine-start_fine,"skipped":skipped_reasons,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
+            rows.push(json!({"slot":name,"tile":i,"issueCount":issue_count,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"sampled8k":ultra-start_ultra,"fineSampled":fine-start_fine,"skipped":skipped_reasons,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
         }
         if let Some(w) = pairs {
             if written != total {
@@ -610,11 +641,5 @@ mod tests {
         let live = labels::find(&stack, &assets, Some(&frame));
         assert_eq!(live.len(), 1);
         assert_eq!(live[0].1["content"], "00");
-    }
-}
-
-impl ProofViews {
-    pub fn verify_dds(input: impl std::io::Read) -> Result<Value> {
-        dds_check::verify(input)
     }
 }
