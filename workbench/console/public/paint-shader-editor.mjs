@@ -26,11 +26,11 @@ const menus={
 const wireStroke=kind=>['cut','mute','reroute-cut'].includes(kind);
 const nodeMenuGroups=[
   ['输入',['color','uv','coordinates','geometryNormal','fresnel','value','paint','brush']],['输出',['output']],['着色器',['principled','pbr','glass','emission','transparent','mixSurface','addSurface']],
-  ['颜色',['ramp','mix','blend','curves','invert','combineColor','separateColor']],['纹理',['image','noise','noise3d','wave','checker','brick','voronoi','whiteNoise','gradient']],
+  ['颜色',['ramp','mix','blend','curves','invert','combineColor','separateColor']],['纹理',['image','noise','noise3d','ridgedNoise','turbulence','warpedNoise','wave','checker','brick','voronoi','whiteNoise','gradient']],
   ['实用工具',[['数学',['math','mapRange','clamp']],['矢量',['mapping','mapping3','vectorMath','combineXYZ','separateXYZ','inspectUV']],['法线',['normalMap','normalBlend','bump']]]],['布局',['reroute']]
 ];
 const nodeIcons={reroute:'chain',paint:'fillLayer',color:'colorRange',value:'adjustment',uv:'grid',mapping:'transform',
-  wave:'smooth',noise:'rendered',noise3d:'rendered',image:'image',separateColor:'colorRange',combineColor:'colorRange',
+  wave:'smooth',noise:'rendered',noise3d:'rendered',ridgedNoise:'rendered',turbulence:'rendered',warpedNoise:'rendered',image:'image',separateColor:'colorRange',combineColor:'colorRange',
   mix:'adjustment',math:'plus',ramp:'gradient',pbr:'material',glass:'material',brush:'brush',output:'exportFile'};
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 // The world exposes the renderer's existing environment, whose connection is fixed.
@@ -470,7 +470,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
             if(Number.isFinite(spec.defaults?.[param]))input.dataset.scrubDefault=String(spec.defaults[param]);
             input.dataset.scrubSpeed=['filmThickness','uvRadius','smoothing','tipAngle','roundness','scatter','grain'].includes(param)?'1':param==='rotation'?'.5':'.01';
             const limits=node.type==='brush'?brushParamRanges[param]:node.type==='glass'?({ior:[0,1000],roughness:[0,1],anisotropy:[-1,1],anisotropyRotation:[0,1],filmThickness:[0,100000],filmIor:[1,1000]})[param]:
-              ['noise','noise3d'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','coat','coatRoughness','sheen','sheenRoughness','transmission','subsurface','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
+              ['noise','noise3d','ridgedNoise','turbulence','warpedNoise'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','coat','coatRoughness','sheen','sheenRoughness','transmission','subsurface','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
             if(limits)[input.min,input.max]=limits.map(String);
             if(param==='ior'&&node.type==='glass')input.title='折射率 · 可连接图像的数值输出或数学节点';
             if(param==='anisotropy')input.title='拉伸高光，负值将方向旋转 90°';
