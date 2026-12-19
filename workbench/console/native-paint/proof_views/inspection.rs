@@ -340,6 +340,19 @@ impl ProofViews {
                 Ok(map)
             };
             let mut detail = None;
+            let mut load_detail = || -> Result<Option<Frame>> {
+                let Some(bytes) = load(name, 4096)? else {
+                    return Ok(None);
+                };
+                if bytes.len() != 4096 * 4096 * 6 {
+                    return Err(format!("纹理集 {name} 4K 预览不完整").into());
+                }
+                Ok(Some(Frame {
+                    n: 4096,
+                    bytes,
+                    stride: 6,
+                }))
+            };
             let mut skipped_reasons = std::collections::BTreeMap::new();
             let (start_extra, start_sparse) = (extra, sparse);
             let mut tested = 0;
@@ -382,21 +395,10 @@ impl ProofViews {
                                     f
                                 } else {
                                     if detail.is_none() {
-                                        let bytes =
-                                            load(name, side as u32)?.ok_or("缺少 4K 材质预览")?;
-                                        if bytes.len() != side * side * 6 {
-                                            return Err(
-                                                format!("纹理集 {name} 4K 预览不完整").into()
-                                            );
-                                        }
-                                        detail = Some(Frame {
-                                            n: side,
-                                            bytes,
-                                            stride: 6,
-                                        });
+                                        detail = load_detail()?;
                                     }
                                     fine += 1;
-                                    detail.as_ref().unwrap()
+                                    detail.as_ref().ok_or("缺少 4K 材质预览")?
                                 };
                                 result = sites.compare(source);
                                 extra += 1;
@@ -512,12 +514,25 @@ impl ProofViews {
             );
             if let Some(f) = frame.as_mut() {
                 let slot_faces = faces.get(&slot).map_or(&[][..], Vec::as_slice);
-                for issue in issues[start_issues..]
+                let candidates = issues[start_issues..]
                     .iter_mut()
-                    .filter(|r| r["review"] == true && r["sparseContrast"] != true)
-                    .take(32)
-                {
-                    if let Some(patch) = repair::propose(f, issue, &found, slot_faces, &mesh.uv) {
+                    .filter(|r| {
+                        r["review"] == true
+                            && r["sparseContrast"] != true
+                            && r["samples"][0].is_array()
+                            && r["samples"][1].is_array()
+                    })
+                    .take(32);
+                // Narrow triangles may already have loaded this slot at 4K.
+                let mut requested = detail.is_some();
+                for issue in candidates {
+                    if !requested {
+                        detail = load_detail()?;
+                        requested = true;
+                    }
+                    if let Some(patch) =
+                        repair::suggest(f, detail.as_mut(), issue, &found, slot_faces, &mesh.uv)
+                    {
                         issue["repair"] = patch;
                     }
                 }

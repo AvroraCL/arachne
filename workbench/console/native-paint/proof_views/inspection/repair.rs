@@ -1,6 +1,7 @@
 // A local, regularized fit on pairs of texels interior to the two faces.
 // Keep untouched pixels as constraints. Never write a gutter, another
 // island, shared texel or a known lettering region.
+mod flat;
 use super::{delta, filter::Filtered, Frame, Line, Rgb};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -22,6 +23,30 @@ fn inside(tri: Face, p: [f64; 2]) -> bool {
     cross.iter().all(|&d| d > 0.) || cross.iter().all(|&d| d < 0.)
 }
 
+fn point(i: usize, n: usize) -> [f64; 2] {
+    [(i % n) as f64, (i / n) as f64].map(|a| (a + 0.5) / n as f64)
+}
+fn protected(i: usize, n: usize, labels: &[([f64; 4], Value)]) -> bool {
+    let [x, y] = point(i, n);
+    let d = 2. / n as f64;
+    labels
+        .iter()
+        .any(|&([l, t, r, b], _)| x >= l - d && x <= r + d && y >= t - d && y <= b + d)
+}
+fn owners(n: usize, faces: &[usize], uv: &[Face], candidates: &mut BTreeMap<usize, u8>) {
+    // Use a sorted sparse range instead of a full atlas of face IDs.
+    for &face in faces {
+        let corners = uv[face].map(|[u, v]| [u, 1. - v]);
+        let ys = corners.map(|[_, y]| (y * n as f64).clamp(0., n as f64) as usize);
+        let lo = *ys.iter().min().unwrap() * n;
+        let hi = (*ys.iter().max().unwrap() + 1) * n;
+        for (&i, owners) in candidates.range_mut(lo..hi) {
+            if inside(corners, point(i, n)) {
+                *owners = owners.saturating_add(1);
+            }
+        }
+    }
+}
 fn solve(f: &Frame, pairs: &[[usize; 2]]) -> BTreeMap<usize, Rgb> {
     // Jacobi iterations for sum |a-b|² + lambda * |x-original|².
     // Multiple matches on one side share the same unknown.
@@ -89,7 +114,21 @@ fn isolated(
     values
 }
 
-pub(super) fn propose(
+pub(super) fn suggest(
+    low: &mut Frame,
+    high: Option<&mut Frame>,
+    row: &mut Value,
+    labels: &[([f64; 4], Value)],
+    faces: &[usize],
+    uv: &[Face],
+) -> Option<Value> {
+    match high {
+        Some(high) => flat::propose(low, high, row, labels, faces, uv),
+        None => fit(low, row, labels, faces, uv),
+    }
+}
+
+fn fit(
     f: &mut Frame,
     row: &Value,
     labels: &[([f64; 4], Value)],
@@ -101,7 +140,7 @@ pub(super) fn propose(
     let edges: [Line; 2] = serde_json::from_value(row["edges"].clone()).ok()?;
     let n = f.n;
     let count = f.steps(lines[0], lines[1]);
-    let point = |i: usize| [(i % n) as f64, (i / n) as f64].map(|a| (a + 0.5) / n as f64);
+    let point = |i: usize| point(i, n);
     let mut pairs = Vec::new();
     let mut candidates = BTreeMap::new();
     for k in 0..count {
@@ -113,12 +152,7 @@ pub(super) fn propose(
             continue;
         }
         for i in pair {
-            let [x, y] = point(i);
-            let d = 2. / n as f64;
-            if labels
-                .iter()
-                .any(|&([l, t, r, b], _)| x >= l - d && x <= r + d && y >= t - d && y <= b + d)
-            {
+            if protected(i, n, labels) {
                 return None;
             }
             candidates.insert(i, 0u8);
@@ -128,18 +162,7 @@ pub(super) fn propose(
     if pairs.len() < 3 {
         return None;
     }
-    // Use a sorted sparse range instead of a full atlas of face IDs.
-    for &face in faces {
-        let corners = uv[face].map(|[u, v]| [u, 1. - v]);
-        let ys = corners.map(|[_, y]| (y * n as f64).clamp(0., n as f64) as usize);
-        let lo = *ys.iter().min()? * n;
-        let hi = (*ys.iter().max()? + 1) * n;
-        for (&i, owners) in candidates.range_mut(lo..hi) {
-            if inside(corners, point(i)) {
-                *owners = owners.saturating_add(1);
-            }
-        }
-    }
+    owners(n, faces, uv, &mut candidates);
     pairs.retain(|pair| pair.iter().all(|p| candidates[p] == 1));
     if pairs.len() < 3 {
         return None;
