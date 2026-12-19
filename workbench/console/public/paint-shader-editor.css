@@ -164,3 +164,14 @@
 .shader-node:is([data-type=normalMap],[data-type=normalBlend],[data-type=bump],[data-type=coordinates],[data-type=mapping3],[data-type=vectorMath],[data-type=geometryNormal]){--node-title:#7555a1}
 .shader-node:is([data-type=curves],[data-type=blend],[data-type=invert]){--node-title:#8b6c22}
 .shader-port[data-type=point]{--socket:#8680d2}
+.shader-group{pointer-events:none;position:absolute;background:#9fb9de14;border-radius:6px}
+.shader-group-title{padding:5px 12px;color:#c6d7ec;font-weight:600;pointer-events:auto;cursor:grab;background:#374557;border-radius:6px 6px 0 0}
+.shader-group-title:active{cursor:grabbing}
+.shader-node.shader-muted{opacity:.55}
+.shader-node.shader-muted .shader-node-name{text-decoration:line-through}
+.shader-node .shader-fold-row{height:10px;min-height:10px;margin:0}
+.shader-fold-row>:not(.shader-port){display:none}
+.shader-preview-exit{position:absolute;right:12px;top:10px;z-index:5;background:#385c85;color:white;padding:4px 10px}
+.shader-style-dialog{background:#252525;color:#ddd;border:0;border-radius:6px;padding:14px;box-shadow:0 6px 22px #0009}
+.shader-style-dialog form{display:grid;gap:8px;width:220px}
+.shader-style-dialog input{width:100%;box-sizing:border-box}

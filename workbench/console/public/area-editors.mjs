@@ -2316,6 +2316,12 @@ export function registerAreaEditors(registry,bridge){
     }
     const editor=createShaderEditor({host:canvas,read:()=>project.document,readTarget:resource,busy:()=>bridge.busy(),viewKey:ctx.areaId,initialView:state.view,onViewChange:ctx.onChange,onIdle:()=>sync(),
       mountEnvironment,
+      saveWorld:async(world,doc)=>{
+        const origin=project.origin();
+        if(shaderType!=='world'||doc.id!==origin.id||doc.revision!==origin.revision)throw Error('工程已变化，请重新编辑环境');
+        const lighting=checkRenderLighting({...doc.paint.renderLighting||renderLightingDefaults,world});
+        await project.commands([{op:'renderLighting',lighting}],origin);
+      },
       mountSource:(fields,name)=>createSourceMaterialFields(fields,project,()=>{
         const current=resource();
         return current?.name===name&&current.source?{...current.source,locked:bridge.busy()}:null;

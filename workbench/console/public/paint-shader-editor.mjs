@@ -1,3 +1,5 @@
+import {worldGraph,worldTypes,mountWorldNode} from './shader-world.mjs';
+import {previewOutput,layoutGraph,editAppearance} from './shader-workflow.mjs';
 import {materialRampEditor} from './material-ramp-editor.mjs';
 import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
@@ -32,15 +34,7 @@ const nodeIcons={reroute:'chain',paint:'fillLayer',color:'colorRange',value:'adj
   mix:'adjustment',math:'plus',ramp:'gradient',pbr:'material',glass:'material',brush:'brush',output:'exportFile'};
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 // The world exposes the renderer's existing environment, whose connection is fixed.
-const worldTypes={
-  environment:{name:'环境光',inputs:{},outputs:{surface:'surface'}},
-  worldOutput:{name:'世界输出',inputs:{surface:'surface'},outputs:{}}
-};
-const worldGraph={
-  nodes:[{id:'environment',type:'environment',x:40,y:55},{id:'world-output',type:'worldOutput',x:360,y:55}],
-  links:[{from:{node:'environment',port:'surface'},to:{node:'world-output',port:'surface'}}]
-};
-export function createShaderEditor({host,read,save,draft:onDraft,busy,importImage,viewAsset,mountSource,mountEnvironment,readTarget=()=>null,onIdle=()=>{},viewKey='',initialView=null,onViewChange=()=>{}}){
+export function createShaderEditor({host,read,save,draft:onDraft,busy,importImage,viewAsset,mountSource,mountEnvironment,saveWorld,readTarget=()=>null,onIdle=()=>{},viewKey='',initialView=null,onViewChange=()=>{}}){
   const lifecycle=new AbortController(),signal=lifecycle.signal;let disposed=false;host.classList.add('shader-editor');
   let target=null,nodeTypes=materialNodeTypes,socketSpecs=new Map();
   const nodeWidth=node=>node.type==='reroute'?20:224;
@@ -154,7 +148,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     return path;
   }
   function lines(extra){
-    wires.replaceChildren();wireCubics=[];if(!graph)return;
+    positionGroups();wires.replaceChildren();wireCubics=[];if(!graph)return;
     const detached=new Set((gesture?.drag?.detached||[]).map(materialLinkKey));
     for(const link of graph.links){
       const key=materialLinkKey(link);if(detached.has(key)&&gesture?.moved)continue;
@@ -177,9 +171,106 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   }
   async function commit(next,expected=origin,basePatch){
     if(!allowed())return false;
+    cancelAnimationFrame(queuedFrame);exitSolo();
     try{if(!originCurrent(expected))throw Error('工程修订或编辑目标已变化，请重新编辑');compileMaterialGraph(next,read().paint.assets);writing=true;controls();showError('');const ok=await save(next,expected,basePatch);if(ok===false)throw Error(error.textContent||'节点材质未保存');writing=false;key='';sync();showError('');return true;}
     catch(e){showError(e);writing=false;key='';sync();draft(null,expected);return false;}
     finally{writing=false;controls();onIdle();}
+  }
+  let solo=null,queuedFrame=0;
+  function exitSolo(){
+    if(!solo)return;
+    solo.button.remove();solo=null;draft(null);
+  }
+  function preview(id){
+    if(!allowed()||target?.source||target?.library)return;
+    try{
+      const next=previewOutput(graph,id,solo?.id===id?solo.index+1:0);
+      if(!next)throw Error('此节点没有可预览的输出');
+      compileMaterialGraph(next.graph,read().paint.assets);
+      const button=solo?.button??el('button','shader-preview-exit');
+      button.type='button';button.onclick=()=>{exitSolo();stage.focus();};
+      button.textContent='预览 '+(portNames[next.port]||next.port)+'　退出 Esc';
+      solo={button,index:next.index,id};stage.append(button);
+      draft(next.graph,origin);showError('');
+    }catch(e){showError(e);}
+  }
+  function editUI(action,value){
+    if(!allowed()||!selection.size||target?.library)return;
+    void commit(editAppearance(graph,selection,action,value));
+  }
+  function rename(){
+    const n=graph.nodes.find(n=>n.id===selected);
+    if(!n)return;
+    const dialog=el('dialog','shader-style-dialog'),form=el('form');
+    const input=el('input'),tint=el('input'),group=el('input'),expected=origin;
+    input.placeholder=nodeTypes[n.type].name;input.value=n.ui?.label||'';
+    tint.type='color';tint.value=n.ui?.tint||'#425974';let tinted=false;
+    tint.oninput=()=>{tinted=true;};
+    group.value=n.ui?.title||'';input.maxLength=group.maxLength=60;
+    const reset=el('button','','恢复默认颜色');reset.type='button';
+    reset.onclick=()=>{tinted=true;tint.disabled=true;};
+    form.append('节点标签',input,'标题颜色',tint,reset);
+    if(n.ui?.group)form.append('分组名称',group);
+    form.append(el('button','','应用'));dialog.append(form);host.append(dialog);
+    dialog.onclose=()=>{dialog.remove();stage.focus();};
+    form.onsubmit=e=>{
+      e.preventDefault();dialog.close();
+      if(!originCurrent(expected))return;
+      let next=editAppearance(graph,selection,'label',input.value.trim());
+      if(tinted)for(const node of next.nodes)if(selection.has(node.id)){
+        if(tint.disabled)delete node.ui.tint;else node.ui.tint=tint.value;
+      }
+      if(n.ui?.group&&group.value.trim())next=editAppearance(next,new Set([n.id]),'renameGroup',group.value.trim());
+      void commit(next,expected);
+    };
+    dialog.showModal();input.select();
+  }
+  async function arrange(){
+    try{if(await commit(layoutGraph(graph,sizes())))frameNodes();}
+    catch(e){showError(e);}
+  }
+  function workflowItems(n){
+    const items=[];
+    if(!target?.source&&Object.keys(socketSpecs.get(n.id).outputs).length)
+      items.push({label:'预览输出',shortcut:'Ctrl Shift 左键',run:()=>preview(n.id)});
+    items.push({label:n.ui?.fold?'展开节点':'折叠节点',shortcut:'H',run:()=>editUI('fold')},
+      {label:n.ui?.mute?'启用节点':'屏蔽节点',enabled:n.type!=='output',shortcut:'M',run:()=>editUI('mute')},
+      {label:'标签与颜色',shortcut:'F2',run:rename},
+      {label:'创建节点组',shortcut:'Ctrl G',run:()=>editUI('group','节点组')},
+      {label:'加入框架',shortcut:'Ctrl J',run:()=>editUI('frame','框架')});
+    if(n.ui?.group){
+      const children=Object.keys(n.params).filter(k=>!['asset','stops'].includes(k)&&
+        !graph.links.some(l=>!l.muted&&l.to.node===n.id&&l.to.port===k)).map(k=>({
+        label:(n.ui.expose?.includes(k)?'✓ ':'')+(labels[k]||k),run:()=>editUI('expose',k)
+      }));
+      if(!n.ui.frame&&children.length&&selection.size===1)items.push({label:'公开参数',children});
+      items.push({label:n.ui.fold?'展开组':'折叠组',shortcut:'Tab',run:()=>editUI('toggleGroup')},
+        {label:'解除分组',shortcut:'Alt G',run:()=>editUI('ungroup')});
+    }
+    return items;
+  }
+  function drawGroups(){
+    const groups=new Map();
+    for(const node of graph?.nodes??[])if(node.ui?.group){
+      if(!groups.has(node.ui.group))groups.set(node.ui.group,[]);
+      groups.get(node.ui.group).push(node);
+    }
+    for(const nodes of groups.values()){
+      const {ui,id}=nodes[0],frame=el('div','shader-group');
+      const title=el('div','shader-group-title',ui.title||(ui.frame?'框架':'节点组'));
+      title.dataset.move=id;title.dataset.group=ui.group;
+      title.title='拖动整组，按 Tab 展开或折叠';frame.append(title);world.prepend(frame);
+      frame.members=nodes.map(n=>({n,box:world.querySelector('[data-node="'+n.id+'"]')}));
+    }
+    positionGroups();
+  }
+  function positionGroups(){
+    for(const frame of world.querySelectorAll('.shader-group')){
+      const rects=frame.members.map(({n,box})=>[n.x,n.y,n.x+box.offsetWidth,n.y+box.offsetHeight]);
+      const x=Math.min(...rects.map(r=>r[0]))-14,y=Math.min(...rects.map(r=>r[1]))-38;
+      Object.assign(frame.style,{left:x+'px',top:y+'px',width:Math.max(...rects.map(r=>r[2]))-x+14+'px',
+        height:Math.max(...rects.map(r=>r[3]))-y+14+'px'});
+    }
   }
   function canRemove(){return selection.size>0&&!graph?.nodes.some(node=>selection.has(node.id)&&node.type==='output');}
   function controls(){
@@ -268,7 +359,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   }
   function draw(){
     sourceFields?.dispose?.();sourceFields=undefined;
-    for(const node of world.querySelectorAll('.shader-node'))node.remove();
+    for(const node of world.querySelectorAll('.shader-node,.shader-group'))node.remove();
     host.classList.toggle('shader-empty',!graph);stage.hidden=!graph||collapsed;empty.hidden=!!graph||collapsed;hint.hidden=!graph||collapsed;host.classList.toggle('shader-collapsed',collapsed);
     toggle.textContent=collapsed?'▸':'▾';toggle.setAttribute('aria-expanded',String(!collapsed));toggle.setAttribute('aria-label',collapsed?'展开着色器编辑器':'折叠着色器编辑器');
     toggle.title=toggle.getAttribute('aria-label');
@@ -279,7 +370,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         box.classList.add('shader-reroute');box.dataset.move=node.id;box.title='重定向 · 拖动移动，单输入可分支输出';
         box.append(socket(node,'input','in',spec.inputs.input,graph.links.some(l=>l.to.node===node.id)),socket(node,'output','out',spec.outputs.output));world.append(box);continue;
       }
-      const header=el('div','shader-node-title'),symbol=el('span','shader-node-icon'),name=el('span','shader-node-name',spec.name),grip=el('span','shader-node-grip');
+      const header=el('div','shader-node-title'),symbol=el('span','shader-node-icon'),name=el('span','shader-node-name',node.ui?.label||spec.name),grip=el('span','shader-node-grip');
+      if(node.ui?.mute)box.classList.add('shader-muted');
+      if(node.ui?.tint)header.style.background=node.ui.tint;
       symbol.innerHTML=workspaceIcons[{paint:'fillLayer',image:'image',uv:'grid',mapping:'transform',output:'return',pbr:'material',glass:'material',color:'rendered',value:'settings',math:'settings',mix:'material',ramp:'rendered',brush:'brush',environment:'world',worldOutput:'return'}[node.type]]||workspaceIcons.settings;
       symbol.setAttribute('aria-hidden','true');grip.setAttribute('aria-hidden','true');header.dataset.move=node.id;header.append(symbol,name,grip);box.append(header);
       const values={...spec.defaults,...node.params},inlineOutputs=new Set(Object.keys(spec.outputs).filter(port=>Object.hasOwn(values,port)&&!Object.hasOwn(spec.inputs,port)));
@@ -289,8 +382,15 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       }
       if(outputs.children.length)box.append(outputs);
       const params=el('div','shader-params'),incoming=new Map(graph.links.filter(link=>link.to.node===node.id&&!link.muted).map(link=>[link.to.port,link.from]));
-      if(node.type==='environment'){
-        params.classList.add('shader-environment-fields');sourceFields=mountEnvironment(params);
+      if(target?.world&&node.type!=='worldOutput'){
+        params.classList.add('shader-environment-fields');
+        if(spec.inputs.surface){
+          const row=el('div','shader-input-row');
+          row.append(socket(node,'surface','in','surface',true),el('span','','环境'));
+          params.append(row);
+        }
+        mountWorldNode(node.type,params,{doc:read(),save:saveWorld,busy,el,showError});
+        if(node.type==='environment')sourceFields=mountEnvironment(params);
         box.append(params);world.append(box);continue;
       }
       if(node.type==='pbr'&&target?.source){
@@ -380,7 +480,19 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         input.value=value;if(input.type==='checkbox')input.checked=value;input.setAttribute('aria-label',`${spec.name} ${labels[param]}`);input.dataset.param=param;row.append(caption,input);
         if(Object.hasOwn(spec.inputs,param))row.append(socket(node,param,'in',spec.inputs[param]));
         if(inlineOutputs.has(param)){row.classList.add('out');row.append(socket(node,param,'out',spec.outputs[param]));}
-        input.oninput=()=>{try{if(!input.isConnected||!originCurrent(inputOrigin))throw Error('工程已在其他客户端更新，请重新编辑当前修订');const next=structuredClone(graph),n=next.nodes.find(n=>n.id===node.id);if(!n)throw Error('节点已变化，请重新编辑');n.params[param]=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;compileMaterialGraph(next,read().paint.assets);draft(JSON.stringify(next)===JSON.stringify(graph)?null:next,inputOrigin);showError('');}catch(e){showError(e);}};
+        input.oninput=()=>{
+          cancelAnimationFrame(queuedFrame);
+          queuedFrame=requestAnimationFrame(()=>{
+            if(!input.isConnected||!originCurrent(inputOrigin)||writing)return;
+            try{
+              const value=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;
+              const next={...graph,nodes:graph.nodes.map(n=>n===node?{...n,params:{...n.params,[param]:value}}:n)};
+              const changed=solo?previewOutput(next,solo.id,solo.index).graph:next;
+              compileMaterialGraph(changed,read().paint.assets);
+              draft(!solo&&value===node.params[param]?null:changed,inputOrigin);showError('');
+            }catch(e){showError(e);}
+          });
+        };
         input.onchange=()=>{
           if(!input.isConnected||!originCurrent(inputOrigin))return;
           const next=structuredClone(graph),n=next.nodes.find(n=>n.id===node.id);
@@ -405,15 +517,28 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         const open=el('button','shader-image-open',asset?'替换图像…':'打开图像…');open.type='button';open.disabled=!importImage;
         open.onclick=()=>{if(!allowed())return;imageTarget={node:node.id,origin:{...origin}};imageFile.click();};params.append(open);
       }
+      if(node.ui?.fold){
+        const exposed=new Set(node.ui.expose??[]);
+        for(const row of [...params.children]){
+          if(row.matches('details'))for(const field of row.querySelectorAll('[data-param]')){
+            if(exposed.has(field.dataset.param))params.append(field.closest('.shader-parameter-row'));
+          }
+          if(!exposed.has(row.querySelector('[data-param]')?.dataset.param)){
+            if(row.querySelector('.shader-port'))row.classList.add('shader-fold-row');
+            else row.remove();
+          }
+        }
+      }
       if(params.children.length)box.append(params);world.append(box);
     }
-    syncPose();requestAnimationFrame(()=>lines());controls();
+    drawGroups();syncPose();requestAnimationFrame(()=>lines());controls();
   }
   function sync(){
     if(disposed)return;
     const doc=read(),resource=readTarget(),next=JSON.stringify([doc?.id,doc?.revision,resource||doc?.paint.materialGraph,doc?.paint.assets]);
     if(next===key||gesture||writing){controls();return;}
     contextMenu.close();addMenu.close();if(armedWire)armWire(null);
+    cancelAnimationFrame(queuedFrame);exitSolo();
     const previousOrigin=origin;
     key=next;target=resource;nodeTypes=target?.world?worldTypes:target?.library?libraryNodeTypes(target.library):materialNodeTypes;
     const original=doc?.source?.material;
@@ -615,7 +740,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       if(!e.ctrlKey)cancelGesture();
       suppressContextUntil=performance.now()+500;
     }
-    if(performance.now()<suppressContextUntil||gesture){
+    if((solo&&e.ctrlKey&&e.shiftKey)||performance.now()<suppressContextUntil||gesture){
       e.preventDefault();e.stopPropagation();return;
     }
     if(!graph||e.target.closest('input,textarea,select,[contenteditable],.custom-select,.workspace-range-field'))return;
@@ -626,6 +751,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       if(allowed())items.push(
         {label:'复制所选节点',shortcut:'Shift D',enabled:!actions.options[1].disabled,run:cloneSelection},
         {label:'删除所选节点',shortcut:'Delete',enabled:canRemove(),run:removeSelection},null);
+      if(allowed()&&!target?.library)items.push(...workflowItems(graph.nodes.find(n=>n.id===node.dataset.node)),null);
       items.push({label:'聚焦所选节点',icon:'focus',run:()=>frameNodes(selection)});
     }else if(allowed()){
       items.push({label:'添加',icon:'plus',shortcut:'Shift A',children:addItems(at),search:'搜索可添加的节点'},
@@ -637,6 +763,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         {label:'切断连接',icon:'cut',shortcut:'Ctrl 拖动右键',run:()=>armWire('cut')},
         {label:'屏蔽连接',icon:'chain',shortcut:'Ctrl Alt 拖动右键',run:()=>armWire('mute')});
     }
+    if(allowed())items.push({label:'自动排列节点',run:arrange});
     items.push({label:'全部显示',icon:'fit',shortcut:'Home',run:()=>frameNodes()});
     contextMenu.open(e,node?(selection.size>1?'已选 '+selection.size+' 个节点':node.getAttribute('aria-label')):'节点',items);
   });
@@ -655,11 +782,17 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   },true);
   stage.addEventListener('auxclick',e=>{if(e.button===1){e.preventDefault();e.stopPropagation();}},true);
   stage.addEventListener('pointerdown',e=>{
-    if(!graph||gesture||e.defaultPrevented||e.target.closest('input,select,summary,.custom-select,.workspace-range-field,.shader-image-open,.shader-image-preview,.shader-ramp-editor'))return;
+    if(!graph||gesture||e.defaultPrevented||e.target.closest('.shader-preview-exit,input,select,summary,.custom-select,.workspace-range-field,.shader-image-open,.shader-image-preview,.shader-ramp-editor'))return;
     if(e.button===0&&space){startPan(e);return;}
     if(e.button!==0||!allowed())return;
     cursor=point(e);
-    const node=e.target.closest('.shader-node'),port=e.target.closest('.shader-port'),move=e.target.closest('[data-move]');
+    const group=e.target.closest('[data-group]')?.dataset.group;
+    const node=group?world.querySelector('[data-node="'+e.target.closest('[data-group]').dataset.move+'"]'):e.target.closest('.shader-node'),port=e.target.closest('.shader-port'),move=e.target.closest('[data-move]');
+    if(group)select(graph.nodes.filter(n=>n.ui?.group===group).map(n=>n.id));
+    if(node&&!group&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&!target?.library){
+      suppressContextUntil=performance.now()+500;
+      e.preventDefault();stage.focus();preview(node.dataset.node);return;
+    }
     if(port){
       select([node.dataset.node]);
       try{
@@ -737,6 +870,21 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(compositionKey(e)||e.target.closest('input,textarea,select,[contenteditable],.custom-select,.workspace-range-field,.shader-image-open,.shader-image-preview,.shader-ramp-editor'))return;
     const k=e.key.toLowerCase(),modifier=e.metaKey||e.ctrlKey;
     if(gesture&&k!=='escape'){if(modifier&&k==='z'){cancelGesture();return;}e.preventDefault();e.stopPropagation();return;}
+    if(allowed()&&selection.size&&!target?.library){
+      const group=graph.nodes.find(n=>n.id===selected)?.ui?.group;
+      if(modifier&&k==='g')editUI('group','节点组');
+      else if(modifier&&k==='j')editUI('frame','框架');
+      else if(e.altKey&&k==='g'&&group)editUI('ungroup');
+      else if(k==='tab'&&group)editUI('toggleGroup');
+      else if(!modifier&&k==='h')editUI('fold');
+      else if(!modifier&&k==='m')editUI('mute');
+      else if(k==='f2')rename();
+      else return normalKeys(e,k,modifier);
+      e.preventDefault();e.stopPropagation();return;
+    }
+    normalKeys(e,k,modifier);
+  };
+  function normalKeys(e,k,modifier){
     if(k===' '){space=true;e.preventDefault();}
     if(k==='escape'){if(armedWire)armWire(null);cancelGesture();key='';sync();draft(null);e.preventDefault();}
     if(k==='delete'||k==='backspace'){removeSelection();e.preventDefault();}
@@ -754,6 +902,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   stage.addEventListener('blur',()=>{if(armedWire)armWire(null);});
   window.addEventListener('blur',()=>{space=false;if(armedWire)armWire(null);cancelGesture();},{signal});
   window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&solo){
+      e.preventDefault();e.stopImmediatePropagation();exitSolo();stage.focus();return;
+    }
     if(e.key==='Escape'&&gesture?.kind==='pan'){e.preventDefault();e.stopPropagation();cancelGesture();}
   },{capture:true,signal});
   let resize=null;
@@ -779,5 +930,5 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     lines();
   });
   observer.observe(stage);
-  return {sync,editCommand,frameAll:()=>frameNodes(),getViewState:()=>({pose:{...pose},collapsed}),dispose(){contextMenu.dispose();addMenu.dispose();rememberPose();cancelGesture();cancelResize();sourceFields?.dispose?.();disposed=true;lifecycle.abort();clearTimeout(poseTimer);observer.disconnect();host.replaceChildren();},isEditing:()=>!!gesture||writing};
+  return {sync,editCommand,frameAll:()=>frameNodes(),getViewState:()=>({pose:{...pose},collapsed}),dispose(){cancelAnimationFrame(queuedFrame);exitSolo();contextMenu.dispose();addMenu.dispose();rememberPose();cancelGesture();cancelResize();sourceFields?.dispose?.();disposed=true;lifecycle.abort();clearTimeout(poseTimer);observer.disconnect();host.replaceChildren();},isEditing:()=>!!gesture||writing};
 }
