@@ -14,7 +14,8 @@ export function pathControls(root){
   const shape=root.querySelector('select'),[smooth,spacing,angle]=root.querySelectorAll('input');
   shape.onchange=()=>spacing.value=({rivet:135,stitch:118,weld:26,stripe:90})[shape.value];
   enhanceSelectMenu(shape);
-  return ()=>({shape:shape.value,smooth:smooth.checked,spacing:+spacing.value,angle:+angle.value});
+  const graph=nodeEditor(root);
+  return ()=>({...graph(),shape:shape.value,smooth:smooth.checked,spacing:+spacing.value,angle:+angle.value});
 }
 
 export function planPath(points,diameter,options){
@@ -27,11 +28,11 @@ export function planPath(points,diameter,options){
 
 export function drawPath(ctx,stamps,diameter,config,channel,ink){
   ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
-  for(const [x,y,angle,scale] of stamps){
+  for(const [x,y,angle,scale,mix,rough,height] of stamps){
     const size=scale*diameter;
     ctx.save();
     ctx.translate(x,y);ctx.rotate(angle);ctx.scale(size,size);
-    ctx.fillStyle=textureInk(channel,ink);
+    ctx.fillStyle=stampInk(channel,ink,config,mix,rough,height);
     if(config.shape==='rivet'){
       ctx.beginPath();ctx.arc(0,0,.48,0,Math.PI*2);ctx.fill();
     }else if(config.shape==='stitch'){
@@ -65,4 +66,46 @@ export function stampOverlay(side,{runs},image){
   }
   ctx.putImageData(out,x0,y0);
   return canvas;
+}
+
+// Each row is a link from a signal node to a stamp property. The Rust planner
+// evaluates links in display order and shares the result with the live preview.
+function nodeEditor(root){
+  const editor=document.createElement('details');
+  editor.innerHTML=`<summary>笔刷节点</summary>
+    <div class="texture-line"><label>种子</label><input type="number" min="0" max="4294967295" value="42" required aria-label="笔刷种子">
+    <label>副色</label><input type="color" aria-label="印章副色" value="#ff8b29">
+    <button type="button">添加节点</button></div>
+    <div data-nodes></div><small>粗糙度和高度需在同步通道中勾选。</small>`;
+  root.append(editor);
+  const list=editor.querySelector('[data-nodes]'),[seed,tint]=editor.querySelectorAll('input');
+  editor.querySelector('button').onclick=()=>{
+    if(list.childElementCount>=16)return;
+    const node=document.createElement('div');
+    node.innerHTML=`<div class="texture-line">
+      <select aria-label="信号节点"><option value="random">随机</option><option value="wave">波形</option>
+      <option value="ramp">渐变</option><option value="alternating">交替</option></select>→
+      <select aria-label="印章输出"><option value="size">大小</option><option value="angle">旋转</option>
+      <option value="tint">颜色</option><option value="height">高度</option><option value="roughness">粗糙度</option></select>
+      <button type="button" aria-label="移除笔刷节点">×</button></div>
+      <div class="texture-line"><label>幅度 %</label><input type="number" aria-label="节点幅度" min="-100" max="100" required value="30">
+      <label hidden>周期</label><input hidden type="number" min="1" max="4096" aria-label="节点周期" required value="8"></div>`;
+    list.append(node);
+    const [source,target]=node.querySelectorAll('select'),[gain,period]=node.querySelectorAll('input');
+    source.onchange=()=>period.hidden=period.previousElementSibling.hidden=source.value!=='wave';
+    node.querySelector('button').onclick=()=>node.remove();
+    node.read=()=>({source:source.value,target:target.value,gain:+gain.value/100,period:+period.value});
+    enhanceSelectMenu(source);enhanceSelectMenu(target);
+  };
+  return ()=>({seed:+seed.value,tint:tint.value,nodes:Array.from(list.children,n=>n.read())});
+}
+
+function stampInk(key,ink,{tint},amount,rough,height){
+  if(key==='height'||key==='roughness'){
+    const byte=Math.round(255*(key==='height'?height:rough));
+    return 'rgb('+[byte,byte,byte]+')';
+  }
+  if(amount===0)return textureInk(key,ink);
+  const rgb=[1,3,5].map(i=>Math.round(parseInt(ink.slice(i,i+2),16)*(1-amount)+parseInt(tint.slice(i,i+2),16)*amount));
+  return 'rgb('+(key==='color'||key==='emission'?rgb:[rgb[0],rgb[0],rgb[0]])+')';
 }

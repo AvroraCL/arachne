@@ -10,3 +10,15 @@ test('path spacing follows distance through corners and skips duplicate inputs',
   assert.equal(planPath([[1,2]],4,cfg).length,1);
   assert.throws(()=>planPath([[0,0],[20000,0]],1,cfg));
 });
+
+test('node evaluation is repeatable, seed dependent and independent of event density',()=>{
+  const targets=['size','angle','tint','height','roughness'];
+  const cfg={seed:42,angle:0,spacing:100,nodes:targets.map(target=>({target,source:'random',gain:1,period:4}))};
+  const a=planPath([[0,0],[16,0]],4,cfg);
+  assert.deepEqual(a,planPath([[0,0],[1,0],[5,0],[16,0]],4,cfg));
+  assert.notDeepEqual(a,planPath([[0,0],[16,0]],4,{...cfg,seed:43}));
+  for(let k=2;k<7;k++)assert.ok(new Set(a.map(v=>v[k])).size>1);
+  const b=planPath([[0,0],[16,0]],4,{...cfg,nodes:[{target:'tint',source:'alternating',gain:1,period:2}]});
+  assert.deepEqual(b.map(d=>d[4]),[0,1,0,1,0]);
+  assert.throws(()=>planPath([[0,0]],1,{...cfg,nodes:Array(17).fill(cfg.nodes[0])}));
+});

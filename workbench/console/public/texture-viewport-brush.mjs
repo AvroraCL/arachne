@@ -149,6 +149,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(e.type==='pointerdown'){
       if(e.button!==0||e.target.tagName!=='CANVAS')return false;
       const {mode,channels,pattern}=read();
+      if(pattern&&Array.from(button.closest('.texture-pages').querySelectorAll('[data-path] input')).some(n=>!n.reportValidity()))return true;
       if(e.altKey){
         if(mode!=='clone')return false;
         const rect=view.getBoundingClientRect();
@@ -267,11 +268,11 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
         image=ctx.getImageData(0,0,w,h);buffer.width=1;
       }
       for(const tile of tiles){
-      signal.throwIfAborted();
-      status.textContent='正在绘制 '+tile.number+' · '+textureLabel(channel);
-      const overlay=pattern?stampOverlay(tileSize(layout,tile.number),tile,image):mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
-        :await repairOverlay(doc,slot,key,tile,mode,signal);
-      edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal));
+        signal.throwIfAborted();
+        status.textContent='正在绘制 '+tile.number+' · '+textureLabel(channel);
+        const overlay=pattern?stampOverlay(tileSize(layout,tile.number),tile,image):mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
+          :await repairOverlay(doc,slot,key,tile,mode,signal);
+        edits.push(await appendStroke(doc,slot,key,tile.number,overlay,pattern?'paint':mode,files,signal));
       }
     }
     signal.throwIfAborted();
