@@ -394,3 +394,29 @@ test('unaligned patches spanning two Rust bands yield identical GPU texels at ea
     }
   }
 });
+
+test('sparse GPU updates match full packing across rows, map channels and proxy scales',async()=>{
+  const {readMaterialPages,applySparseMaterial}=await import('../public/material-frame.mjs');
+  const side=512,raw=new Uint8Array(side*side*15);
+  const initial=await readMaterialPages(new Blob([raw]).stream(),side);
+  const ids=[0,31*side+4,32*side+9,32*side+18,side*side-1];
+  const patch=new Uint8Array(8+ids.length*19),view=new DataView(patch.buffer);
+  patch.set(new TextEncoder().encode('AP01'));
+  view.setUint32(4,ids.length,true);
+  ids.forEach((id,i)=>{
+    view.setUint32(8+i*19,id,true);
+    raw.fill(100+i,id*15,id*15+15);
+    patch.fill(100+i,12+i*19,27+i*19);
+  });
+  const {pixels,window}=applySparseMaterial(initial,patch,side);
+  for(const scale of [2,4,8]){
+    const create=(_,w)=>new THREE.DataTexture(new Uint8Array(w*w*4),w,w);
+    const prepare=data=>prepareLivePaintProxy(data,side,side/scale,['height','normal','emission'],create,()=>true,{colorMode:'native'});
+    const maps=await prepare(initial),reference=await prepare(raw);
+    assert.equal(patchLivePaintProxy(pixels,side,maps,window),true);
+    for(const [key,map] of Object.entries(maps)){
+      assert.ok(Buffer.from(map.image.data).equals(reference[key].image.data),key);
+      assert.equal(map.updateRanges.length,4);
+    }
+  }
+});

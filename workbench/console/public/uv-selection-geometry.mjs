@@ -2257,7 +2257,8 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
   const locations=slots.map(slot=>slot<0?0:base+slot);
   for(let first=0;first<count;first+=capacity){
     const length=Math.min(capacity,count-first),input=first*stride,output=first*4,limit=output+length*4;
-    bytes.set(pixels.subarray(input,input+length*stride));
+    if(pixels.copyTo)pixels.copyTo(bytes,input,input+length*stride);
+    else bytes.set(pixels.subarray(input,input+length*stride));
     if(detail)bytes.set(detail.subarray(output,limit),slots[2]);
     if(solo)bytes.set(solo.subarray(output,limit),soloAt);
     kernel.pack_live_textures(base,length,stride,...locations,solo?base+soloAt:0);
@@ -2271,16 +2272,18 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
 // resolution, while each other output is already reduced and packed for WebGL.
 export function packProxyBand(pixels,side,stride,scale,maps,first){
   const count=side*bandRows,scaled=count/(scale*scale);
-  if(!validMaterialStride(stride)||pixels.length!==count*stride||![2,4,8].includes(scale))
+  const size=count*stride,paged=!!pixels.copyTo;
+  if(!validMaterialStride(stride)||pixels.length!==(paged?side*side*stride:size)||![2,4,8].includes(scale))
     throw Error('材质缩放尺寸无效');
-  let length=pixels.length;
+  let length=size;
   const outputs=[maps.color,maps.scalar,maps.detail,maps.normal,maps.emission];
   const offsets=outputs.map((map,i)=>{
     if(!map)return 0;
     const at=length;length+=(i===0?count:scaled)*4;return at;
   });
   const bytes=materialBuffer(length),ptr=bytes.byteOffset;
-  bytes.set(pixels);
+  if(paged)pixels.copyTo(bytes,first*size,(first+1)*size);
+  else bytes.set(pixels);
   if(!kernel.pack_proxy_band(ptr,side,bandRows,stride,scale,...offsets.map(at=>at?ptr+at:0)))
     throw Error('材质分块失败');
   outputs.forEach((map,i)=>{
@@ -2308,7 +2311,8 @@ export function rasterLiveChannel(target,pixels,stride,start,count,offset,compon
     const length=Math.min(capacity,start+count-first);
     const left=width?Math.max(0,(Math.floor(first/width)-1)*width):first;
     const right=width?Math.min(total,(Math.ceil((first+length)/width)+1)*width):first+length;
-    bytes.set(pixels.subarray(left*stride,right*stride));
+    if(pixels.copyTo)pixels.copyTo(bytes,left*stride,right*stride);
+    else bytes.set(pixels.subarray(left*stride,right*stride));
     kernel.raster_live_channel(base,right-left,length,stride,first-left,offset,components,fill,width,ink,base+outputAt);
     target.set(bytes.subarray(outputAt,outputAt+length*4),(first-start)*4);
   }

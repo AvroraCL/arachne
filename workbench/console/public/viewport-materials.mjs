@@ -282,8 +282,27 @@ export async function prepareLiveColor(pixels,side,create,current,pause=yieldToI
 // Match the full Rust packer's reduction grid. Repack intersecting bands and
 // tell Three.js about only the affected rows/columns, including partial cells.
 export function patchLivePaintProxy(pixels,side,maps,window){
-  const [x,y,w,h,stride]=window,scale=side/maps.scalar.image.width;
+  const scale=side/maps.scalar.image.width;
   if(maps.color.image.width!==side||![2,4,8].includes(scale)||liveStride(pixels,side)!==15)return false;
+  if(window.rows){
+    const {rows,bands}=window;
+    for(const band of bands)packProxyBand(pixels,side,15,scale,maps,band);
+    for(const map of Object.values(maps)){
+      const size=map.image.width,step=side/size;
+      for(const band of bands)for(let row=band*bandRows;row<(band+1)*bandRows;row+=step){
+        let left=side,right=0;
+        for(let i=row;i<row+step;i++){
+          if(!rows[2*i+1])continue;
+          left=Math.min(left,rows[2*i]);right=Math.max(right,rows[2*i+1]);
+        }
+        if(!right)continue;
+        left=Math.floor(left/step);right=Math.ceil(right/step);
+        map.addUpdateRange((row/step*size+left)*4,(right-left)*4);
+      }
+    }
+    return true;
+  }
+  const [x,y,w,h,stride]=window;
   const changed=stride===3?{scalar:maps.scalar}:maps;
   const bytes=bandRows*side*15;
   for(let band=Math.floor(y/bandRows);band*bandRows<y+h;band++)
@@ -317,7 +336,7 @@ export async function prepareLivePaintProxy(pixels,side,size,channels,create,cur
         if(!current())return null;
         start=performance.now();
       }
-      const source=pixels.subarray(i,i+inputBytes);
+      const source=colorMode!=='proxy'&&pixels.copyTo?pixels:pixels.subarray(i,i+inputBytes);
       if(colorMode!=='proxy'){
         packProxyBand(source,side,stride,side/size,maps,i/inputBytes);
         continue;

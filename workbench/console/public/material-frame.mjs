@@ -50,26 +50,94 @@ export function readMaterialBands(stream,side,stride,consume,progress){
 // Each 32-row block owns its storage. Revisions can share unmodified blocks
 // without retaining the old frame or exposing writes to pending GPU jobs.
 class MaterialPages {
-  constructor(pages){
+  constructor(pages,edits=[]){
+    this.edits=edits;
     this.pages=pages;
     this.pageBytes=pages[0].length;
     this.length=this.pageBytes*pages.length;
   }
   subarray(start,end){
     const i=Math.floor(start/this.pageBytes),at=start%this.pageBytes;
-    if(end-start<=this.pageBytes-at)return this.pages[i].subarray(at,at+end-start);
+    if(!this.edits[i]&&end-start<=this.pageBytes-at)return this.pages[i].subarray(at,at+end-start);
     const bytes=new Uint8Array(end-start);
     this.copyTo(bytes,start,end);
     return bytes;
   }
   copyTo(bytes,start,end){
     for(let pos=start;pos<end;){
-      const page=this.pages[Math.floor(pos/this.pageBytes)],at=pos%this.pageBytes;
+      const index=Math.floor(pos/this.pageBytes),page=this.pages[index],at=pos%this.pageBytes;
       const count=Math.min(end-pos,this.pageBytes-at);
       bytes.set(page.subarray(at,at+count),pos-start);
+      if(this.edits[index])overlay(this.edits[index],bytes.subarray(pos-start),pos,pos+count);
       pos+=count;
     }
   }
+}
+
+// AP01 is a sorted list of little-endian u32 texel indices and complete PBR8
+// values. Keep at most one override per texel, even after many undo/redo cycles.
+const record=4+pbrStride;
+const indexAt=(data,i)=>data[i]|data[i+1]<<8|data[i+2]<<16|data[i+3]<<24;
+
+function mergeRecords(old,fresh){
+  if(!old)return fresh.slice();
+  const out=new Uint8Array(old.length+fresh.length);
+  let i=0,j=0,n=0;
+  while(i<old.length&&j<fresh.length){
+    const a=indexAt(old,i),b=indexAt(fresh,j);
+    const from=a<b?old:fresh,at=a<b?i:j;
+    for(let k=0;k<record;k++)out[n++]=from[at+k];
+    if(a<=b)i+=record;
+    if(b<=a)j+=record;
+  }
+  out.set(old.subarray(i),n);n+=old.length-i;
+  out.set(fresh.subarray(j),n);n+=fresh.length-j;
+  return n===out.length?out:out.slice(0,n);
+}
+
+function overlay(data,bytes,start,end){
+  let lo=0,hi=data.length/record;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if((indexAt(data,mid*record)+1)*pbrStride<=start)lo=mid+1;
+    else hi=mid;
+  }
+  for(let i=lo*record;i<data.length;i+=record){
+    const at=indexAt(data,i)*pbrStride;
+    if(at>=end)break;
+    const stop=Math.min(pbrStride,end-at);
+    for(let k=Math.max(0,start-at);k<stop;k++)bytes[at-start+k]=data[i+4+k];
+  }
+}
+
+export function applySparseMaterial(base,patch,side){
+  const invalid=()=>{throw Error('无效的稀疏材质更新');};
+  if(!(base instanceof MaterialPages)||base.length!==side*side*pbrStride||patch.length<8||
+     indexAt(patch,0)!==0x31305041||patch.length!==8+indexAt(patch,4)*record||
+     patch.length>8+1048576*record)invalid();
+  const pages=base.pages.slice(),edits=base.edits.slice();
+  const rows=new Uint16Array(side*2),bands=[];
+  let prev=-1,begin=8;
+  for(let i=8;i<patch.length;i+=record){
+    const id=indexAt(patch,i);
+    if(id<=prev||id>=side*side)invalid();
+    prev=id;
+    const row=Math.floor(id/side),x=id%side;
+    if(!rows[row*2+1])rows[row*2]=x;
+    rows[row*2+1]=x+1;
+    const band=Math.floor(row/bandRows);
+    if(i+record<patch.length&&indexAt(patch,i+record)<(band+1)*side*bandRows)continue;
+    const merged=mergeRecords(edits[band],patch.subarray(begin,i+record));
+    bands.push(band);
+    // Compact dense pages independently. Old snapshots keep their own data.
+    if(merged.length>base.pageBytes/2){
+      pages[band]=pages[band].slice();
+      overlay(merged,pages[band],band*base.pageBytes,(band+1)*base.pageBytes);
+      edits[band]=null;
+    }else edits[band]=merged;
+    begin=i+record;
+  }
+  return {pixels:new MaterialPages(pages,edits),window:{rows,bands}};
 }
 
 // Used only by the shared 4K material view. Smaller proxies, image documents
@@ -98,10 +166,15 @@ export function applyMaterialWindow(base,patch,box,side){
     throw Error('无效的材质更新范围');
   const paged=base instanceof MaterialPages;
   const pages=paged?base.pages.slice():[base.slice()];
+  const edits=paged?base.edits.slice():null;
   const rows=paged?bandRows:side;
   for(let j=0,at=0;j<h;j++){
     const index=Math.floor((y+j)/rows);
-    if(paged&&pages[index]===base.pages[index])pages[index]=pages[index].slice();
+    if(paged&&pages[index]===base.pages[index]){
+      pages[index]=new Uint8Array(base.pageBytes);
+      base.copyTo(pages[index],index*base.pageBytes,(index+1)*base.pageBytes);
+      edits[index]=null;
+    }
     const pixels=pages[index];
     let out=(((y+j)%rows)*side+x)*pbrStride;
     if(stride===3){
@@ -113,5 +186,5 @@ export function applyMaterialWindow(base,patch,box,side){
       at+=w*stride;
     }
   }
-  return paged?new MaterialPages(pages):pages[0];
+  return paged?new MaterialPages(pages,edits):pages[0];
 }

@@ -1,4 +1,4 @@
-import {applyMaterialWindow,bandRows,readFrameBytes,readMaterialBands,readMaterialPages,pbrStride,validMaterialStride} from './material-frame.mjs';
+import {applyMaterialWindow,applySparseMaterial,bandRows,readFrameBytes,readMaterialBands,readMaterialPages,pbrStride,validMaterialStride} from './material-frame.mjs';
 import {requestMaterial} from './material-preview-requests.mjs';
 import {createImageOpacityPreview} from './image-opacity-preview.mjs';
 import {brushInputBuffer} from './image-move-kernel.mjs';
@@ -314,7 +314,7 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       const resolution=request.savedWindow?workingSize:size,expectedWindow=window?.join(',');
       const incremental=!rgba&&!renderCanvas&&request.materialLayers&&size===detailSize&&request.textureLimit===detailSize;
       const prior=incremental&&baseFrame===frame&&baseFrame?.request.detailKey?baseFrame:null;
-      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8',...(incremental?{materialDelta:true,detailBase:prior?.request.detailKey}:{})});
+      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8',...(incremental?{materialDelta:true,sparseMaterial:!!prior?.pixels.pages,detailBase:prior?.request.detailKey}:{})});
       const url='/api/projects/'+id+'/paint/'+(rgba?'image-live':'live');
       async function receive(signal,shared=false){
         const init={method:'POST',headers:{'Content-Type':'application/json'},signal,body};
@@ -361,9 +361,15 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
         if(!prior||!request.detailKey)throw Error('缺少材质更新底图');
         const patch=new Uint8Array(await transport(()=>response.arrayBuffer()));
         if(!isCurrent()||prior!==baseFrame)return;
-        request.materialWindow=box.split(',').map(Number);
         request.previousDetailKey=prior.request.detailKey;
-        next=applyMaterialWindow(prior.pixels,patch,request.materialWindow,size);
+        if(box==='AP01'){
+          const update=applySparseMaterial(prior.pixels,patch,size);
+          request.materialWindow=update.window;
+          next=update.pixels;
+        }else{
+          request.materialWindow=box.split(',').map(Number);
+          next=applyMaterialWindow(prior.pixels,patch,request.materialWindow,size);
+        }
       }else if(length&&response.body?.getReader&&validLiveFrameBytes(length,size,size,false)){
         request.cached=response.headers.get('X-Paint-Cache')==='hit';
         if(!renderCanvas&&[512,1024,2048].includes(request.textureLimit))retainedSize=request.textureLimit;
