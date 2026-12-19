@@ -24,7 +24,7 @@ const off={phase:'off',text:'',retry:false};
 
 export function createViewportPathTracer({renderer,host,request,accumulate=request,onStatus}){
   let options={enabled:false},status=off,engine=null,loading=false,failed=false,disposed=false;
-  let world,textureAtlas,motion,resolve,phase=0;
+  let world,textureAtlas,motion,resolve,neural,phase=0;
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
@@ -54,6 +54,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
 
   const tiled=traceTileCache();
   function release(){
+    neural?.dispose();neural=null;
     motion?.dispose();motion=null;resolve?.dispose();resolve=null;phase=0;
     world?.dispose();world=null;
     textureAtlas?.dispose();textureAtlas=null;
@@ -298,6 +299,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   }
 
   return {
+    neuralReport(){return neural?.report();},
     textureSampling(){return textureAtlas?.report();},
     // Offline batches use the same scene synchronizer but no draft tiles,
     // overlay draws or viewport denoise jobs. Keep one engine per export.
@@ -314,7 +316,11 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
           motion=installMotion(engine,guides?3:1);
           const size=renderer.getDrawingBufferSize(new THREE.Vector2());
           const create=config.upscale==='metalfx'?(await import('./trace-metalfx.mjs')).createMetalResolve:createTemporalResolve;
-          resolve=create(size.x,size.y);
+          if(config.neural){
+            const plugin=await import('./neural-render.mjs').catch(()=>{throw Error('请在插件中心启用「神经重建与材质细节」');});
+            neural=await plugin.createNeuralRender(engine,size.x,size.y,config.neural);
+          }
+          resolve=create(size.x,size.y,!!neural);
           // History alpha holds log depth, while sequence presentation is opaque.
           const display=engine._quad.material;
           display.fragmentShader=display.fragmentShader.replace('return linearToOutputTexel( res );','res.a=1.; return linearToOutputTexel( res );');
@@ -361,6 +367,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     async sequenceRender({samples,oidn,guides,temporal},cancelled,reset){
       if(reset)phase=0;
       const offset=engine.renderScale<1?jitter(phase):new THREE.Vector2();
+      neural?.sync();
       if(motion)reset=motion.begin(reset,offset);
       const gl=renderer.getContext();
       let last=performance.now();
@@ -386,7 +393,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         }
       }
       const target=completedPathTraceTarget(engine),{width,height}=target;
-      let filtered;
+      let filtered,inputs;
       if(oidn){
         try{
           if(!staging||width!==staging.width||height!==staging.height){
@@ -394,7 +401,8 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
             denoisedTexture?.dispose();denoisedTexture=null;
           }
           offlineFilter??=await loadFilter(guides);
-          const inputs=await staging.read(target);
+          if(neural)[inputs]=await Promise.all([staging.read(target),neural.read(renderer,target)]);
+          else inputs=await staging.read(target);
           const {output}=await offlineFilter.denoise(inputs,{});
           restoreTraceAlpha(output.data,inputs.color.data,true);
           denoisedTexture??=new THREE.DataTexture(output.data,width,height,THREE.RGBAFormat,THREE.FloatType);
@@ -406,6 +414,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       if(motion){
         if(target.textures.length!==(guides?4:2))throw Error('跨帧降噪需要不透明路径追踪画面');
         filtered=await resolve.render(renderer,target,filtered,offset,reset,temporal);
+        if(neural)filtered=neural.render(renderer,filtered,inputs,denoisedTexture.image.data,reset);
         motion.save();
         phase++;
       }

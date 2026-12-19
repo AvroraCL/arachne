@@ -1,0 +1,6 @@
+{
+  "api":1,"id":"neural-render","name":"神经重建与材质细节","version":"1.0.0",
+  "description":"动画导出时按材质或海面选择。使用本地 OIDN、运动与深度重建光照，从当前镜头学习细节。默认不处理任何材质，原工程保持不变。",
+  "permissions":["material.read"],
+  "commands":[{"id":"inspect","kind":"host","label":"查看神经重建选项"}]
+}

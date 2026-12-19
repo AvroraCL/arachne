@@ -301,6 +301,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   // Only enter and leave the export drawing buffer once, even on cancel.
   function beginAnimationExport(width,height,options,cancelled){
     if(!model||host.dataset.state!=='ready'||sequenceActive)throw Error('请等待模型载入');
+    if(options.neural){
+      if(!options.trace||!options.oidn||!options.guides||!options.temporal||options.transparent||options.resume||
+          (options.blur??1)!==1||(options.upscale||'native')!=='native')throw Error('神经重建需要连续、不透明的原生路径追踪和 OIDN 细节通道');
+      if(options.neural.water&&!doc.paint.renderLighting?.world?.ocean)throw Error('工程未启用海面，请取消海面重建');
+      const unknown=options.neural.materials.find(name=>!materials.has(name));
+      if(unknown)throw Error('未找到材质「'+unknown+'」，可选材质 '+Array.from(materials.keys()).slice(0,32).join('、'));
+    }
     const original=renderer.getSize(new THREE.Vector2()),ratio=renderer.getPixelRatio();
     const overlays=showOverlays,root=previewModel||model,background=scene.background;
     const tracer=options.trace?createViewportPathTracer({renderer,host:document.createElement('div'),request(){},onStatus(){}}):null;
@@ -323,7 +330,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       for(const o of scene.children)if(o.userData.modelingDecorations||o.userData.isSceneHelper)hide(o);
       root.traverseVisible(o=>{if(!includedInRender(o))hide(o);});
     }catch(e){close();throw e;}
-    return {close,textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false){
+    return {close,neuralReport:()=>tracer?.neuralReport(),textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence(options);ready=true;}
       syncProjection(width,height);

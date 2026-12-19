@@ -11,6 +11,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const limit=32*1024**2;
 export const components={
+  'neural-render':['neural-render.mjs','neural-render.wasm'],
   mmd:['mmd-dialog.mjs'],
   'wt-protect':['wt-protect.mjs','wt-protect.css','wt-original-source.mjs','wt-protect-worker.mjs'],
   video:['composition-studio.mjs','composition-engine.mjs','composition-scene.mjs','composition-viewport.mjs',

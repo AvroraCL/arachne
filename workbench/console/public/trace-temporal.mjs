@@ -62,13 +62,16 @@ export function jitter(i){
   return new T.Vector2(radical(i%16+1,2),radical(i%16+1,3));
 }
 
-export function createTemporalResolve(width,height){
+export function createTemporalResolve(width,height,tagged=false){
   const make=()=>new T.WebGLRenderTarget(width,height,{depthBuffer:false,type:T.HalfFloatType,
     minFilter:T.NearestFilter,magFilter:T.NearestFilter});
   const history=[make(),make()];
   const uniforms={frame:{value:null},velocity:{value:null},history:{value:null},
     offset:{value:null},strength:{value:0},reset:{value:true}};
-  const quad=new FullScreenQuad(new T.ShaderMaterial({uniforms,fragmentShader,
+  const quad=new FullScreenQuad(new T.ShaderMaterial({uniforms,
+    fragmentShader:tagged?fragmentShader.replace('float z=mod(',`
+      if(motion.z>=33554432.)motion.z=float(floatBitsToUint(motion.z)&0xffffffu);
+      float z=mod(`):fragmentShader,
     vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
     depthTest:false,depthWrite:false,blending:T.NoBlending,toneMapped:false}));
   return {

@@ -110,7 +110,7 @@ export async function renderFilm(job){
       const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
       const camera=pose.find(t=>t.kind==='camera')?.values;
       const reset=resetExposure(cuts,previous,n,step,previousCamera,camera);
-      await capture.draw(canvas,options.samples,reset);
+      await capture.draw(canvas,options.samples,!movie||reset);
       previousCamera=camera;
       previous=n;
       if(ctx){
@@ -127,6 +127,6 @@ export async function renderFilm(job){
     const textures=maps?.sources.length?{maps:maps.sources.length,atlas:maps.atlas,pages:maps.pages,uploads:maps.uploads,reduced:maps.reduced}:undefined;
     const scale=traceScale(options);
     const reconstruction=scale<1?{mode:options.upscale,source:[Math.floor(width*scale),Math.floor(height*scale)]}:undefined;
-    return {width,height,count,drawn,textures,reconstruction,reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
+    return {width,height,count,drawn,textures,reconstruction,neural:capture.neuralReport(),reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
   }finally{exposure?.dispose();capture?.close();view.dispose();host.remove();}
 }
