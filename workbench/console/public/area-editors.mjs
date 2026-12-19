@@ -536,6 +536,22 @@ export function registerAreaEditors(registry,bridge){
       return true;
     }
     const moveItem=()=>({label:'移至集合',icon:'collection',shortcut:'M',enabled:canMoveToCollection(),run:moveToCollection});
+    async function checkTopology(){
+      try{
+        const node=modelState?.selectedIds?.[0];
+        if(!Number.isInteger(node))throw Error('请先选择一个网格物体');
+        const {audit:a}=await meshHooks.request(project.origin(),{operation:{type:'inspectTopology',node},preview:true});
+        if(disposed)return;
+        const dialog=el('dialog','paint-form-dialog');
+        const body=el('div','paint-form-content');
+        body.append(el('h3','','拓扑检查　'+a.triangles+' 个三角面'));
+        for(const [key,title] of Object.entries({duplicate:'同位置重复面',degenerate:'退化面',nonManifold:'多面共用边',winding:'绕序冲突边',boundary:'开放边',isolated:'孤立顶点'}))
+          body.append(el('div','',title+'　'+a[key]));
+        body.append(el('p','','按重合位置合并检查材质边界。开放边可用于薄片。'),button('关闭',()=>dialog.close()));
+        dialog.append(body);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        document.body.append(dialog);dialog.showModal();
+      }catch(e){ctx.error(e);}
+    }
     const meshItems=()=>[
       ...objectActions.items(),null,
       ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','loop','weld','subdivide','setNormals']),
@@ -545,7 +561,8 @@ export function registerAreaEditors(registry,bridge){
         {label:'隐藏未选物体',icon:'hidden',shortcut:'Shift H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideUnselected()},
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
         ...meshActions(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'])
-      ]),null,deletionAction(),null,{label:'建模操作栈…',shortcut:'F9',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
+      ]),null,{label:'拓扑检查…',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
+      deletionAction(),null,{label:'建模操作栈…',shortcut:'F9',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ];
     const meshButton=commandHeading('物体',meshMenu,meshItems);
     const selectButton=button('选择',openSelectionMenu,'建模选择');

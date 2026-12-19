@@ -1,3 +1,4 @@
+import {inspectObject} from './mesh-inspection.mjs';
 import fs from 'node:fs/promises';
 import readline from 'node:readline';
 import {evaluateMesh,meshHistory} from './hard-surface.mjs';
@@ -27,6 +28,8 @@ async function handleJob({file,request,output,baked}){
   }
   if(request.history)return meshHistory(bytes);
   const bakedBytes=baked?await fs.readFile(baked):null;
+  if(request.preview&&request.operation?.type==='inspectTopology')
+    return {parts:[],audit:inspectObject(bakedBytes??bytes,request.operation.node)};
   if(lastInput!==bytes){
     lastInput=bytes;session={};
   }

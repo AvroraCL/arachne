@@ -1,0 +1,241 @@
+//! Read-only topology diagnostics and geometry plans. All IDs refer to the
+//! supplied cage. The host owns corner attributes, history and material slots.
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+type P = [f64; 3];
+type Tri = [usize; 3];
+fn sub(a: P, b: P) -> P {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: P, b: P) -> f64 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+fn normal(p: &[P], [a, b, c]: Tri) -> P {
+    let (x, y) = (sub(p[b], p[a]), sub(p[c], p[a]));
+    [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ]
+}
+fn edges([a, b, c]: Tri) -> [(usize, usize); 3] {
+    [(a, b), (b, c), (c, a)]
+}
+fn key(a: usize, b: usize) -> (usize, usize) {
+    (a.min(b), a.max(b))
+}
+
+#[derive(Deserialize)]
+struct Input {
+    mode: String,
+    points: Vec<P>,
+    #[serde(default)]
+    triangles: Vec<Tri>,
+    #[serde(default)]
+    locked: Vec<usize>,
+    #[serde(default)]
+    ratio: f64,
+    #[serde(default)]
+    axis: usize,
+    #[serde(default)]
+    angle: f64,
+}
+fn inspect(p: &[P], t: &[Tri]) -> Value {
+    let mut pos = BTreeMap::new();
+    let ids: Vec<_> = p
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            *pos.entry(v.map(|c| if c == 0. { 0 } else { c.to_bits() }))
+                .or_insert(i)
+        })
+        .collect();
+    let mut used = vec![false; p.len()];
+    let mut faces = BTreeSet::new();
+    let mut sides = BTreeMap::new();
+    let (mut duplicate, mut degenerate) = (0, 0);
+    for &tri in t {
+        for i in tri {
+            used[i] = true;
+        }
+        let f = tri.map(|i| ids[i]);
+        let n = normal(p, f);
+        if dot(n, n) < 1e-26 {
+            degenerate += 1;
+            continue;
+        }
+        let mut sorted = f;
+        sorted.sort_unstable();
+        if !faces.insert(sorted) {
+            duplicate += 1;
+        }
+        for (a, b) in edges(f) {
+            let counts = sides.entry(key(a, b)).or_insert([0usize; 2]);
+            counts[usize::from(a > b)] += 1;
+        }
+    }
+    let (mut boundary, mut nonmanifold, mut winding) = (0, 0, 0);
+    for [a, b] in sides.into_values() {
+        match a + b {
+            1 => boundary += 1,
+            2 if a != b => winding += 1,
+            2 => {}
+            _ => nonmanifold += 1,
+        }
+    }
+    json!({"triangles":t.len(),"duplicate":duplicate,"degenerate":degenerate,"nonManifold":nonmanifold,
+      "winding":winding,"boundary":boundary,"isolated":used.iter().filter(|v|!**v).count()})
+}
+
+// Independent one-ring collapses. Keep one original endpoint, so retained
+// vertices have exact source UVs, colors and skin weights. Never cross seams.
+fn simplify(p: &[P], input: &Input) -> Value {
+    let mut tris = input.triangles.clone();
+    let target = ((tris.len() as f64 * input.ratio).ceil() as usize).max(1);
+    let mut parent: Vec<_> = (0..p.len()).collect();
+    let fixed: BTreeSet<_> = input.locked.iter().copied().collect();
+    while tris.len() >= target + 2 {
+        let mut around = vec![Vec::new(); p.len()];
+        let mut adj = vec![BTreeSet::new(); p.len()];
+        let mut counts = BTreeMap::new();
+        for (i, &f) in tris.iter().enumerate() {
+            for (a, b) in edges(f) {
+                around[a].push(i);
+                adj[a].insert(b);
+                adj[b].insert(a);
+                *counts.entry(key(a, b)).or_insert(0usize) += 1;
+            }
+        }
+        let mut busy = fixed.clone();
+        for (&(a, b), &n) in &counts {
+            if n != 2 {
+                busy.insert(a);
+                busy.insert(b);
+            }
+        }
+        let mut order: Vec<_> = counts
+            .keys()
+            .map(|&(a, b)| {
+                let v = sub(p[a], p[b]);
+                (dot(v, v), a, b)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut count = 0;
+        for (_, a, b) in order {
+            if tris.len() - count < target + 2 {
+                break;
+            }
+            if busy.contains(&a) || busy.contains(&b) || adj[a].intersection(&adj[b]).count() != 2 {
+                continue;
+            }
+            let mut seen = BTreeSet::new();
+            let mut lost = 0;
+            let mut valid = true;
+            for &i in around[a].iter().chain(&around[b]) {
+                let f = tris[i];
+                if f.contains(&a) && f.contains(&b) {
+                    lost += 1;
+                    continue;
+                }
+                let g = f.map(|v| if v == b { a } else { v });
+                let mut k = g;
+                k.sort_unstable();
+                let (x, y) = (normal(p, f), normal(p, g));
+                if !seen.insert(k)
+                    || dot(y, y) < 1e-26
+                    || dot(x, y) <= 0.1 * (dot(x, x) * dot(y, y)).sqrt()
+                {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid || lost != 4 {
+                continue;
+            }
+            parent[b] = a;
+            busy.extend(&adj[a]);
+            busy.extend(&adj[b]);
+            count += 2;
+        }
+        if count == 0 {
+            break;
+        }
+        for f in &mut tris {
+            *f = f.map(|i| parent[i]);
+        }
+        tris.retain(|f| f[0] != f[1] && f[1] != f[2] && f[0] != f[2]);
+    }
+    for v in 0..parent.len() {
+        while parent[v] != parent[parent[v]] {
+            parent[v] = parent[parent[v]];
+        }
+    }
+    json!({"parent":parent,"faces":tris.len()})
+}
+pub(super) fn process(bytes: &[u8]) -> Value {
+    let Ok(input) = serde_json::from_slice::<Input>(bytes) else {
+        return json!({"error":"网格参数无效"});
+    };
+    let (p, t) = (&input.points, &input.triangles);
+    if p.is_empty() || t.iter().flatten().any(|&i| i >= p.len()) {
+        return json!({"error":"网格索引越界"});
+    }
+    match input.mode.as_str() {
+        "inspect" => inspect(p, t),
+        "simplify" if input.ratio > 0. && input.ratio <= 1. => simplify(p, &input),
+        "normals" => {
+            let mut sums = vec![[0.; 3]; p.len()];
+            for &tri in t {
+                let n = normal(p, tri);
+                for i in tri {
+                    for (x, y) in sums[i].iter_mut().zip(n) {
+                        *x += y;
+                    }
+                }
+            }
+            for v in &mut sums {
+                let l = dot(*v, *v).sqrt();
+                if l < 1e-13 {
+                    return json!({"error":"选区包含退化或相互抵消的法线"});
+                }
+                for x in v {
+                    *x /= l;
+                }
+            }
+            json!(sums)
+        }
+        "bend" if input.axis < 3 && input.angle.abs() <= 360. => {
+            let a = input.axis;
+            let b = (a + 1) % 3;
+            let (lo, hi) = p
+                .iter()
+                .map(|q| q[a])
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
+                    (l.min(v), h.max(v))
+                });
+            if hi - lo < 1e-12 {
+                return json!({"error":"变形轴上没有跨度"});
+            }
+            if input.angle.abs() < 1e-7 {
+                return json!(p);
+            }
+            let r = (hi - lo) / input.angle.to_radians();
+            let m = (hi + lo) * 0.5;
+            let points: Vec<_> = p
+                .iter()
+                .map(|&q| {
+                    let mut v = q;
+                    let (s, c) = ((q[a] - m) / r).sin_cos();
+                    v[a] = m + (r - q[b]) * s;
+                    v[b] = r - (r - q[b]) * c;
+                    v
+                })
+                .collect();
+            json!(points)
+        }
+        _ => json!({"error":"建模参数超出范围"}),
+    }
+}
