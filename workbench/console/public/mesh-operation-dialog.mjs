@@ -284,7 +284,8 @@ export function createMeshOperationDialog({request,preview,focus}){
           const selector=select('step','操作',steps.map((s,i)=>[i,(i+1)+'  '+(s.disabled?'[停用] ':'')+meshLabels[s.type]+'  '+(items.find(o=>o.id===s.node)?.label??s.nodeName??'物体 '+s.node)]),steps.length-1);
           selector.closest('label').dataset.history='';
           const choose=()=>{
-            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=['multires','autoQuad','quadPatch','dynamic','voxel','retopology'].includes(step.type)||Object.hasOwn(objectEditLabels,step.type)||['deleteObjects','deleteElements'].includes(step.type);
+            resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=['multires','autoQuad','quadPatch','dynamic','voxel','retopology'].includes(step.type)||
+              (Object.hasOwn(objectEditLabels,step.type)&&!['subdivideEdges','bridgeEdges'].includes(step.type))||['deleteObjects','deleteElements'].includes(step.type);
             controls(fixed?null:step);
             form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=fixed;
             if(fixed&&!added)status.textContent=meshLabels[step.type]+' · 可通过工程历史撤销';

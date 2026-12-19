@@ -111,7 +111,18 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     return steps;
   }
   if(assemblyTypes.has(operation?.type)){
-    steps.push(assemblyStep(request,nextNode));
+    if(index==null)steps.push(assemblyStep(request,nextNode));
+    else{
+      const old=steps[index];
+      if(!Number.isInteger(index)||!['subdivideEdges','bridgeEdges'].includes(operation.type)||
+          old?.type!==operation.type||old.node!==operation.node)throw Error('操作记录已变化');
+      // Only parameters are editable. Reuse the original selection and indexing
+      // convention, even when opening an older stack with split UV corners.
+      const next=assemblyStep({...request,index:null,operation:{...old,...operation,parts:old.parts}},nextNode);
+      collectDependencies(steps,index,rebind);
+      if(old.type==='subdivideEdges')old.count=next.count;
+      else Object.assign(old,{segments:next.segments,twist:next.twist,ease:next.ease});
+    }
     return steps;
   }
   if(['deleteObjects','deleteElements'].includes(operation?.type)){

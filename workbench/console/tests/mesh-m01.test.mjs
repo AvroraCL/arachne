@@ -128,3 +128,25 @@ test('M-01 上盖三次切割共用缝上的顶点，全选三角形边时生成
   const check=inspectObject(grid.bytes,node);
   assert.deepEqual([check.triangles,check.degenerate,check.boundary,check.nonManifold],[314,0,0,0]);
 });
+
+test('M-01 F9 调整细分和桥接沿用原选区，预览不追加步骤，拒绝不安全的重放',async()=>{
+  for(const [name,type,selected,params] of [
+    ['Dorsal','subdivideEdges',[75,74],{count:4}],
+    ['LF_Harness','bridgeEdges',[7,6,6,5,196,197,197,198],{segments:4,ease:true}]
+  ]){
+    const node=nodeFor(name),op={type,node,...parts(selected)};
+    const a=await evaluateMesh(source,{operation:op});
+    const request={index:0,operation:{type,node,...params}};
+    const preview=await evaluateMesh(a.bytes,{...request,preview:true});
+    const b=await evaluateMesh(a.bytes,request);
+    const direct=await evaluateMesh(source,{operation:{...op,...params}});
+    assert.deepEqual(b.steps,direct.steps);
+    assert.equal(preview.faceCount,b.faceCount);
+    assert.deepEqual(b.selection,direct.selection);
+    assert.ok(b.faceCount>a.faceCount||b.selection.edges.length>a.selection.edges.length);
+    if(type==='subdivideEdges'){
+      const mark=await apply(node,'markSeam',parts(a.selection.edges),a.bytes);
+      await assert.rejects(evaluateMesh(mark.bytes,request),/后续/);
+    }
+  }
+});
