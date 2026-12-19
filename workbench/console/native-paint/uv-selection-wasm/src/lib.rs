@@ -617,6 +617,15 @@ mod wasm {
         reply(&super::uv_link::process(bytes))
     }
 
+    /// Caller reserves the input followed by the padded encoded length.
+    #[no_mangle]
+    pub unsafe extern "C" fn encode_base64(pointer: *mut u8, length: usize, capacity: usize) -> usize {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let bytes = unsafe { std::slice::from_raw_parts_mut(pointer, capacity) };
+        let Some((src, dst)) = bytes.split_at_mut_checked(length) else { return 0; };
+        STANDARD.encode_slice(src, dst).unwrap_or(0)
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn skin_weights(pointer: *const f64, length: usize, action: u32, count: usize, bones: usize) -> u64 {
         let data = unsafe { std::slice::from_raw_parts(pointer, length) };

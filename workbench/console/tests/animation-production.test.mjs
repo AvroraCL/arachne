@@ -171,3 +171,21 @@ test('reducing a sole influence leaves the rest in bind pose, including mirrored
   const [zero]=weightStroke([upper,b],upper,{0:0},true);
   assert.equal(zero.weights[0],0);
 });
+
+test('binary delivery carries base64 triples over views and bounded blocks',async()=>{
+  const {base64Blocks}=await import('../public/base64-blocks.mjs');
+  const bytes=Uint8Array.from({length:600001},(_,i)=>i*7);
+  const out=base64Blocks();
+  for(let i=0;i<bytes.length;i+=5131)out.append(bytes.subarray(i,i+5131));
+  assert.equal(out.finish().join(''),Buffer.from(bytes).toString('base64'));
+});
+
+test('rig binding splits sparse morphs and residual weights by primitive offset',()=>{
+  const root=new T.Group();root.name='a';root.userData.modelingObject=0;
+  for(let i=0;i<2;i++)root.add(new T.Mesh(new T.PlaneGeometry()));
+  const {meshes}=bindData(root,{bones:[{...upper,weights:{4:.6},weightLocked:true}],
+    shapes:[{id:'s',object:'a',deltas:{5:[1,2,3]}}]});
+  assert.deepEqual(meshes[0].shapes[0].indices,[]);
+  assert.deepEqual(meshes[1].shapes[0].indices,[1]);
+  assert.deepEqual(meshes[1].weights[0],[['L',.6],[null,.4]]);
+});

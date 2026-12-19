@@ -1,3 +1,4 @@
+import {sparseWeights} from './uv-selection-geometry.mjs';
 import * as T from 'three';
 import {owner} from './animation-skin.mjs';
 
@@ -20,22 +21,33 @@ export function bindData(root,clip){
     const g=m.geometry,a=g.attributes.position,offset=offsets.get(name)||0;
     const bones=(clip.bones||[]).flatMap(b=>b.object===name?[b]:Object.hasOwn(b.bindings??{},name)?[{id:b.id,...b.bindings[name]}]:[]);
     const shapes=(clip.shapes||[]).filter(b=>b.object===name);
-    const item={name,positions:[],indices:g.index?Array.from(g.index.array):Array.from({length:a.count},(_,i)=>i),
-      uv:[],normal:[],weights:[],shapes:shapes.map(b=>({name:b.name,id:b.id,delta:[]}))};
+    const item={name,positions:new Float64Array(3*a.count),indices:g.index?new Uint32Array(g.index.array):Uint32Array.from({length:a.count},(_,i)=>i),
+      uv:new Float64Array(g.attributes.uv?2*a.count:0),normal:new Float64Array(g.attributes.normal?3*a.count:0),
+      weights:[],shapes:[]};
     const normal=new T.Matrix3().getNormalMatrix(m.matrixWorld),linear=new T.Matrix3().setFromMatrix4(m.matrixWorld);
     const p=new T.Vector3();
     for(let i=0;i<a.count;i++){
-      const j=i+offset;
-      item.positions.push(...p.fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld).toArray());
-      if(g.attributes.uv)item.uv.push(g.attributes.uv.getX(i),g.attributes.uv.getY(i));
-      if(g.attributes.normal)item.normal.push(...p.fromBufferAttribute(g.attributes.normal,i).applyNormalMatrix(normal).toArray());
-      shapes.forEach((b,k)=>item.shapes[k].delta.push(...p.fromArray(b.deltas?.[j]||[0,0,0]).applyMatrix3(linear).toArray()));
-      if(bones.length){
-        const pairs=bones.map(b=>[b.id,b.weights?.[j]??b.weight]).filter(([,w])=>w>0);
-        const sum=pairs.reduce((s,[,w])=>s+w,0);
-        if(sum<1-1e-8)pairs.push([null,1-sum]);
-        item.weights.push(pairs.map(([id,w])=>[id,w/Math.max(1,sum)]));
+      p.fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld).toArray(item.positions,3*i);
+      if(g.attributes.uv){item.uv[2*i]=g.attributes.uv.getX(i);item.uv[2*i+1]=g.attributes.uv.getY(i);}
+      if(g.attributes.normal)p.fromBufferAttribute(g.attributes.normal,i).applyNormalMatrix(normal).toArray(item.normal,3*i);
+    }
+    // Store only authored deltas. FBX consumes these directly, glTF expands
+    // one target at a time for readers without sparse accessor support.
+    for(const shape of shapes){
+      const indices=[],delta=[];
+      for(const key of Object.keys(shape.deltas??{})){
+        const i=Number(key)-offset;
+        if(i<0||i>=a.count)continue;
+        p.fromArray(shape.deltas[key]).applyMatrix3(linear);
+        if(p.x||p.y||p.z){indices.push(i);delta.push(p.x,p.y,p.z);}
       }
+      item.shapes.push({name:shape.name,id:shape.id,indices,delta});
+    }
+    if(bones.length){
+      item.weights=Array.from({length:a.count},()=>[]);
+      sparseWeights(bones.map(skin=>({skin})),a.count,{action:'bind',offset},(i,id,w)=>{
+        item.weights[i].push([id===bones.length?null:bones[id].id,w]);
+      });
     }
     if(m.matrixWorld.determinant()<0)for(let i=0;i<item.indices.length;i+=3)
       [item.indices[i],item.indices[i+1]]=[item.indices[i+1],item.indices[i]];
@@ -113,15 +125,19 @@ export function addGltfMeshes(json,rows,rig,add){
     const primitive={attributes:attrs,indices:add(m.indices,'SCALAR',5125)};
     const mesh={name:m.name,primitives:[primitive]};meshes.push(mesh);
     if(m.weights.length){
-      const ids=[...new Set(m.weights.flatMap(row=>row.map(([id])=>id)))];
+      const palette=new Map();
+      for(const row of m.weights)for(const [id] of row)if(!palette.has(id))palette.set(id,palette.size);
+      const ids=[...palette.keys()];
       const joints=ids.map(id=>rig.joints.get(id));
       const inverse=joints.flatMap(r=>new T.Matrix4().makeTranslation(...r.bind.map(v=>-v)).toArray());
       node.skin=skins.push({joints:joints.map(j=>rows.indexOf(j)),inverseBindMatrices:add(inverse,'MAT4')})-1;
       const count=m.weights.reduce((n,v)=>Math.max(n,v.length),0);
       for(let j=0;j<count;j+=4){
-        const idx=[],weights=[];
+        const idx=new Uint16Array(m.weights.length*4),weights=new Float32Array(idx.length);
+        let cursor=0;
         for(const pairs of m.weights)for(let k=j;k<j+4;k++){
-          idx.push(pairs[k]?ids.indexOf(pairs[k][0]):0);weights.push(pairs[k]?.[1]||0);
+          if(pairs[k]){idx[cursor]=palette.get(pairs[k][0]);weights[cursor]=pairs[k][1];}
+          cursor++;
         }
         attrs['JOINTS_'+j/4]=add(idx,'VEC4',5123);
         attrs['WEIGHTS_'+j/4]=add(weights,'VEC4');
@@ -129,7 +145,15 @@ export function addGltfMeshes(json,rows,rig,add){
     }else link(i,m.parent);
     if(m.weights.length)link(i,null);
     if(m.shapes.length){
-      primitive.targets=m.shapes.map(s=>({POSITION:add(s.delta,'VEC3',5126,true)}));
+      const dense=new Float32Array(m.positions.length);
+      primitive.targets=m.shapes.map(({indices,delta})=>{
+        dense.fill(0);
+        for(let k=0;k<indices.length;k++){
+          const at=indices[k]*3;
+          dense[at]=delta[k*3];dense[at+1]=delta[k*3+1];dense[at+2]=delta[k*3+2];
+        }
+        return {POSITION:add(dense,'VEC3',5126,true)};
+      });
       mesh.extras={targetNames:m.shapes.map(s=>s.name)};
       mesh.weights=m.shapes.map(()=>0);
       morphs.set(i,m.shapes);

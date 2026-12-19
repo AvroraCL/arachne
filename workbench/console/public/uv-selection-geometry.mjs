@@ -2950,3 +2950,13 @@ export function sparseWeights(records,count,{action,threshold=0,limit=0,offset=0
     for(let i=0;i<v.byteLength;i+=16)emit(v.getUint32(i,true),v.getUint32(i+4,true),v.getFloat64(i+8,true));
   });
 }
+
+// Avoid btoa(String.fromCharCode(...)) on engines without native toBase64.
+export function encodeBase64Block(bytes){
+  const n=bytes.length,len=Math.ceil(n/3)*4;
+  const data=coordinates(Math.ceil((n+len)/8)),ptr=data.byteOffset;
+  const buffer=new Uint8Array(data.buffer,ptr,n+len);
+  buffer.set(bytes);
+  if(kernel.encode_base64(ptr,n,n+len)!==len)throw Error('数据编码失败');
+  return decoder.decode(buffer.subarray(n));
+}

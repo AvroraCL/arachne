@@ -1,3 +1,4 @@
+import {base64Blocks} from './base64-blocks.mjs';
 import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
 import {prepareRig,applyRigOffsets,addGltfMeshes} from './animation-rig-data.mjs';
@@ -75,18 +76,22 @@ export async function writeMotion(clip,type,data){
 }
 
 async function gltf(rows,rig,ranges,firstTimes,bake){
-  const parts=[],bufferViews=[],accessors=[];
+  const payload=base64Blocks(),bufferViews=[],accessors=[];
   let size=0;
   function add(data,type,componentType=5126,limits=false){
     const ArrayType=componentType===5126?Float32Array:componentType===5125?Uint32Array:Uint16Array;
-    const bytes=new Uint8Array(ArrayType.from(data).buffer);
+    const typed=data instanceof ArrayType?data:ArrayType.from(data);
+    const bytes=new Uint8Array(typed.buffer,typed.byteOffset,typed.byteLength);
     const bufferView=bufferViews.push({buffer:0,byteLength:bytes.length,byteOffset:size})-1;
-    parts.push(bytes);size+=bytes.length;
+    payload.append(bytes);size+=bytes.length;
     const stride={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16}[type];
     const acc={bufferView,componentType,count:data.length/stride,type};
     if(limits){
       acc.min=Array(stride).fill(Infinity);acc.max=Array(stride).fill(-Infinity);
-      data.forEach((n,i)=>{const j=i%stride;acc.min[j]=Math.min(acc.min[j],Math.fround(n));acc.max[j]=Math.max(acc.max[j],Math.fround(n));});
+      for(let i=0;i<typed.length;i++){
+        const j=i%stride,n=typed[i];
+        acc.min[j]=Math.min(acc.min[j],n);acc.max[j]=Math.max(acc.max[j],n);
+      }
     }
     return accessors.push(acc)-1;
   }
@@ -118,12 +123,10 @@ async function gltf(rows,rig,ranges,firstTimes,bake){
     }
     json.animations.push({name:range.name,channels,samplers});
   }
-  const bytes=new Uint8Array(size);
-  let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}
-  let base64='';
-  for(let i=0;i<bytes.length;i+=24576)base64+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));
-  json.buffers=[{uri:'data:application/octet-stream;base64,'+base64,byteLength:bytes.length}];
-  return new Blob([JSON.stringify(json)],{type:'model/gltf+json'});
+  // Only metadata goes through JSON.stringify. Avoid a second complete
+  // binary buffer, a giant UTF-16 data URI and a copy of the final JSON.
+  return new Blob([JSON.stringify(json).slice(0,-1),',"buffers":[{"uri":"data:application/octet-stream;base64,',
+    ...payload.finish(),'","byteLength":'+size+'}]}'],{type:'model/gltf+json'});
 }
 // Binary FBX 7.4. Offsets are absolute, node headers are patched once all
 // children have been emitted. Store translations in FBX's default centimetres.
@@ -269,10 +272,7 @@ function fbx(rows,times,rig){
       if(m.shapes.length){
         const morph=object('Deformer',label,'BlendShape',()=>node('Version',[u32(100)]));link(morph,geom);
         for(const s of m.shapes){
-          const name=clean(s.name),indices=[],delta=[];
-          for(let i=0;i<s.delta.length;i+=3)if(s.delta[i]||s.delta[i+1]||s.delta[i+2]){
-            indices.push(i/3);delta.push(...s.delta.slice(i,i+3).map(cm));
-          }
+          const name=clean(s.name),indices=s.indices,delta=s.delta.map(cm);
           const shape=object('Geometry',name,'Shape',()=>{
             node('Version',[u32(100)]);node('Indexes',[Int32Array.from(indices)]);node('Vertices',[doubles(delta)]);
           });
