@@ -6,11 +6,12 @@ Arrange objects in Object mode and switch to Edit mode for mesh editing. These e
 
 Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Noncoplanar faces inset individually. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing.
 
-Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover over a quad strip. Scroll to set the number of cuts, click to slide and click again to confirm. Scroll during `Ctrl+B` to set bevel segments. Hold Shift for fine adjustment. Use F9 to edit primitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection.
+Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover over a quad strip. Scroll to set the number of cuts, click to slide and click again to confirm. The new edges stay selected for sliding or beveling. Scroll during `Ctrl+B` to set bevel segments. Hold Shift for fine adjustment. Use F9 to edit primitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection.
 
 ## Loft, subdivision and sculpting
 
 - In Object mode, use `Shift+A` and 曲线放样. Each section has a centre relative to the cursor and two radii in millimetres. Adjust twist and caps, preview and apply. F9 reopens the sections.
+- To split only the selected edges, press `2`, select edges and right-click 细分选中边. This cuts each edge once at its midpoint and keeps UVs separate across seams. Repeat to split the selected segments again.
 - 细分曲面 produces editable quads. Select edges first in Edit mode to specify crease weight. Use 面积加权法线 for area-weighted normals or 设置面角法线 for a custom local direction.
 - Sculpt brushes include Flatten, Draw and Twist. 动态拓扑 splits long edges around moved vertices after each stroke on an unmasked single-material mesh. 体素重构 creates a separate copy of a closed single-material mesh with new UVs. The original keeps its textures.
 - In Retopology mode, Shift-click an open edge to extend it. 贴面松弛 relaxes the interior against the visible surface. Use X 镜像 on a half mesh to complete the other side.
@@ -69,8 +70,10 @@ Use 物体 → 设置原点 to move the origin to the bounds center, 3D cursor o
 Switching with `1 / 2 / 3` keeps complete elements. Select a quad and press `2` to select its four edges. Press `3` to select the face again. Grow or shrink the selection from 选择, or follow loops and rings through regular quads. `Shift + G` selects faces sharing a material.
 
 1. Delete one face of a cube. Press `2` and use 选择 → 选择开口边界. Check that the four edges of the hole are selected.
-2. Press `F` to cap the opening. You can also select the rim vertices and press `F`. To connect two open loops with the same number of vertices, press `Ctrl / ⌘ + E` in edge mode and choose 桥接循环边.
+2. Press `F` to cap the opening. You can also select the rim vertices and press `F`. To bridge two closed rims or two separate open chains with equal edge counts, press `Ctrl / ⌘ + E` in edge mode and choose 桥接循环边.
 3. Enable 面朝向 in the viewport overlays. Front faces appear blue and back faces red. Select faces and use `Alt + N` to flip them or `Shift + N` to recalculate outside.
+
+To extend a boundary, select one or more boundary edges and press `E`. Move the pointer to preview the new sides or use X, Y or Z to constrain the direction. Avoid moving parallel to a selected edge. Confirm to select the new outer edges, or press Esc to cancel. New sides need free UV space.
 
 The rim of a cap must be nearly planar. Caps and bridges work within one mesh primitive and need free texture space. `Ctrl / ⌘ + T` triangulates selected faces. `Alt + J` joins compatible coplanar triangle pairs while preserving seams, sharp edges and discontinuous UVs.
 
@@ -105,7 +108,7 @@ Select a static mesh and choose 实体化. Enter the thickness in local millimet
 
 ## Inspect and reshape a mesh
 
-- Select one object and choose 物体 → 拓扑检查. Duplicate detection compares all three corner positions. Open edges are common on sheets. Inspection leaves the geometry untouched.
+- Select one object and choose 物体 → 拓扑检查. Duplicate detection compares all three corner positions. Open edges are common on sheets. Click 定位 next to a count to enter Edit mode, select the affected elements and frame them. Inspection and selection leave geometry untouched.
 - In 物体 → 形变与简化, bevel by angle, simplify, shrinkwrap to a second mesh or bend along an arc or spline. Protected borders, sharp edges and UV seams can prevent simplification from reaching the target ratio. In Mirror, 裁切与合并 keeps one side and joins the centerline. Press `F9` to edit or disable a modifier.
 - Select faces and press `Alt + E` to extrude a region, follow vertex normals or extrude individual faces. Select vertices and press `Ctrl / ⌘ + Shift + B` to bevel them. For an open loop with an even number of edges in one material slot, right-click and choose 栅格填充 to adjust span and offset.
 - With Knife active, press `C` for 45° increments and `Z` to cut through. Start outside the mesh and cross entire faces. One operation can cut several visible material slots on the same object.

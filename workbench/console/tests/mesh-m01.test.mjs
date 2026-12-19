@@ -1,0 +1,64 @@
+// The reference robot exercises imported triangle strips, split UV corners,
+// two open wire ends and nonmanifold rails, all in a single real project.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {evaluateMesh} from '../hard-surface.mjs';
+import {unpack,loadPart,boundary} from '../mesh-glb.mjs';
+import {inspectObject} from '../mesh-inspection.mjs';
+import {createModelEditSelection} from '../public/uv-selection-geometry.mjs';
+
+const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
+const model='registration/model.glb';
+const source=Buffer.from(unzipSync(archive,{filter:f=>f.name===model})[model]);
+const file=unpack(source);
+const nodeFor=name=>file.doc.nodes.findIndex(n=>n.name===name);
+const parts=selected=>({parts:[{primitive:0,selected}]});
+const apply=(node,type,params,bytes=source)=>evaluateMesh(bytes,{operation:{node,primitive:0,type,...params}});
+
+test('M-01 上盖单边细分在 UV 缝两侧共用一个中点，环切后可直接标缝',async()=>{
+  const node=nodeFor('Dorsal'),top=loadPart(file,node);
+  const cut=await apply(node,'subdivideEdges',parts([75,74]));
+  const m=loadPart(unpack(cut.bytes),node);
+  assert.equal(m.triFaces.length,top.triFaces.length+2);
+  assert.equal(new Set(m.renderIds).size,new Set(top.renderIds).size+1);
+  assert.equal(boundary([...m.faces.values()]).length,0);
+  const joined=await apply(node,'joinTriangles',parts(top.triFaces.map((_,i)=>i)));
+  const loop=await apply(node,'loop',{edge:[0,1],factor:.5},joined.bytes);
+  assert.equal(loop.selection.edges.length,10);
+  const marked=await apply(node,'markSeam',parts(loop.selection.edges),loop.bytes);
+  assert.equal(loadPart(unpack(marked.bytes),node).seams.length,5);
+});
+
+test('M-01 前腿线束可沿两条边挤出或桥接两段边界',async()=>{
+  const node=nodeFor('LF_Harness'),chain=[7,6,6,5];
+  const extend=await apply(node,'extrudeEdges',{...parts(chain),offset:[0,-.001,0]});
+  const bridge=await apply(node,'bridgeEdges',parts([...chain,196,197,197,198]));
+  for(const {bytes} of [extend,bridge]){
+    const mesh=loadPart(unpack(bytes),node);
+    assert.equal(mesh.faces.size,loadPart(file,node).faces.size+2);
+    const a=inspectObject(bytes,node);
+    assert.equal(a.winding+a.degenerate+a.nonManifold,0);
+  }
+  assert.equal(extend.selection.edges.length,4);
+  assert.equal(bridge.selection.edges.length,8);
+});
+
+test('M-01 两侧搬运扶手的检查结果可直接送入工作台选区',()=>{
+  for(const name of ['Rail_L','Rail_R']){
+    const node=nodeFor(name),audit=inspectObject(source,node,'nonManifold');
+    const selection=createModelEditSelection((...item)=>item);
+    try{
+      for(const {primitive,selected} of audit.parts){
+        const mesh=loadPart(file,node,primitive);
+        selection.addRows(primitive,node,audit.mode,selected,null,mesh.renderIds);
+        for(let i=0;i<selected.length;i+=2){
+          const ids=selected.slice(i,i+2).map(row=>mesh.renderIds[row]);
+          assert.ok([...mesh.faces.values()].filter(f=>ids.every(id=>f.some(c=>c.id===id))).length>2);
+        }
+      }
+      assert.equal(selection.size,4);
+    }finally{selection.dispose();}
+  }
+});

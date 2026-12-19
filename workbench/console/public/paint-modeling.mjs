@@ -164,8 +164,15 @@ export function createPaintModeling(report, project = {}) {
     linkedSelection=null;
   }
 
-  async function prepareTopology(projectId) {
-    if (topologyState!=='idle') return;
+  // Inspection, snapping and Edit mode can request the same topology.
+  // A locate action must wait for an in-flight request before selecting rows.
+  let topologyReady;
+  function prepareTopology(projectId) {
+    if(topologyState==='idle')topologyReady=prepareTopologyOnce(projectId);
+    return topologyReady;
+  }
+
+  async function prepareTopologyOnce(projectId) {
     const request = new AbortController();
     topologyRequest = request;
     topologyState = 'loading';
@@ -1771,6 +1778,7 @@ export function createPaintModeling(report, project = {}) {
     active = false;
     topologyRequest?.abort();
     topologyRequest = null;
+    topologyReady = null;
     topologyState = 'idle';
     topologyMeta = null;
     clearLinkedSelection();

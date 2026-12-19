@@ -556,15 +556,22 @@ export function registerAreaEditors(registry,bridge){
         {
           const row=el('div','mesh-inspect-count');
           row.append(el('span','',title),el('strong','',String(a[key])));
-          if(a[key])row.append(button('定位',async()=>{
+          if(a[key])row.append(button('定位',async event=>{
+            const control=event.currentTarget;
+            if(control.disabled)return;
+            control.disabled=true;
             try{
               const {audit}=await meshHooks.request(origin,{operation:{type:'inspectTopology',node,issue:key},preview:true});
+              if(disposed||!dialog.open)return;
               await modeler.prepareEditTopology();
-              if(disposed||project.origin().id!==origin.id||project.origin().revision!==origin.revision)throw Error('工程已变化，请重新检查');
-              dialog.close();setMode('edit');
+              if(disposed||!dialog.open)return;
+              if(project.origin()?.id!==origin.id||project.origin()?.revision!==origin.revision)throw Error('工程已变化，请重新检查');
+              if(!audit?.parts?.length)throw Error('没有可定位的元素，请重新检查');
+              if(mode!=='edit')setMode('edit');
               if(!modeler.selectComponents(audit))throw Error('当前网格无法定位，请检查可见性与拓扑');
-              selectedElement=audit.mode;onChange();modeler.frameSelection();
+              dialog.close();selectedElement=audit.mode;onChange();modeler.frameSelection();meshHooks.focus();
             }catch(e){ctx.error(e);}
+            finally{control.disabled=false;}
           },'选择并聚焦'+title));
           body.append(row);
         }
