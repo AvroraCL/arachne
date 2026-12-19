@@ -1,3 +1,4 @@
+import {adjustmentKeys} from './adjustment-gesture.mjs';
 import {snapFieldValue} from './workspace-range-input.mjs';
 
 // Commit one undoable command after a numeric label drag.
@@ -11,7 +12,7 @@ export function scrubNumber(label,input,{key='',speed=key==='opacity'?.005:key.s
     const current=drag;
     if(!current)return;
     drag=null;
-    current.events.abort();
+    current.events.abort();current.releaseKeys();
     label.classList.remove('scrubbing');
     if(label.hasPointerCapture(current.pointerId))label.releasePointerCapture(current.pointerId);
     if(!commit||Math.abs(current.value-current.initial)<.000005){
@@ -30,12 +31,7 @@ export function scrubNumber(label,input,{key='',speed=key==='opacity'?.005:key.s
     drag={pointerId:event.pointerId,x:event.clientX,original:input.value,initial,value:initial,events};
     label.setPointerCapture(event.pointerId);
     label.classList.add('scrubbing');
-    document.addEventListener('keydown',key=>{
-      if(key.key!=='Escape')return;
-      key.preventDefault();
-      key.stopPropagation();
-      finish(false);
-    },{capture:true,signal});
+    drag.releaseKeys=adjustmentKeys(label,finish,{rightCancel:true});
     document.addEventListener('lostpointercapture',lost=>{
       if(lost.pointerId===event.pointerId)finish(false);
     },{capture:true,signal});
@@ -47,7 +43,7 @@ export function scrubNumber(label,input,{key='',speed=key==='opacity'?.005:key.s
     const min=input.min===''?-Infinity:Number(input.min),max=input.max===''?Infinity:Number(input.max);
     drag.x=event.clientX;
     drag.value=Math.max(min,Math.min(max,drag.value+delta));
-    const value=event.ctrlKey?snapFieldValue(input,drag.value,event.shiftKey):drag.value;
+    const value=(event.ctrlKey||event.metaKey)?snapFieldValue(input,drag.value,event.shiftKey):drag.value;
     input.value=String(Number(value.toFixed(5)));
     onDraft(input.value);
   });

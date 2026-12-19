@@ -1,3 +1,4 @@
+import {adjustmentKeys} from './adjustment-gesture.mjs';
 import {scrubRangeStep,snapRangeValue,fieldExpression} from './uv-selection-geometry.mjs';
 export {scrubRangeValue} from './uv-selection-geometry.mjs';
 
@@ -38,7 +39,7 @@ export function setupRangeInput(root=document){
   }
   function finishGesture(commit){
     const state=gesture;if(!state)return;
-    gesture=null;delete state.field.dataset.dragging;
+    gesture=null;state.releaseKeys();delete state.field.dataset.dragging;
     if(state.field.hasPointerCapture(state.pointer))state.field.releasePointerCapture(state.pointer);
     if(!state.input.isConnected)return;
     if(!commit)assign(state.input,state.original);
@@ -105,6 +106,7 @@ export function setupRangeInput(root=document){
       step:input.type==='number'&&input.step!=='any'?Number(input.step||1):0,
       base:Number(input.min||input.defaultValue)||0,
       span:input.type==='range'?Math.max(0,Number(input.max||100)-Number(input.min||0)):240*(Number(input.dataset.scrubSpeed)||(Number(input.step)>0?Number(input.step):.01))};
+    gesture.releaseKeys=adjustmentKeys(input,finishGesture,{rightCancel:true});
     gesture.field.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopPropagation();
   },true);
@@ -118,7 +120,7 @@ export function setupRangeInput(root=document){
     state.raw=next.raw;state.lastX=event.clientX;
     const value=next.unchanged?state.original:
       numeric&&next.value!==state.min&&next.value!==state.max?Number(next.value.toPrecision(15)):next.value;
-    assign(state.input,event.ctrlKey&&!next.unchanged?snapFieldValue(state.input,value,event.shiftKey):value);
+    assign(state.input,(event.ctrlKey||event.metaKey)&&!next.unchanged?snapFieldValue(state.input,value,event.shiftKey):value);
     event.preventDefault();event.stopPropagation();
   },true);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])root.addEventListener(type,event=>{
@@ -138,6 +140,9 @@ export function setupRangeInput(root=document){
     event.preventDefault();event.stopPropagation();startEditor(input);
   },true);
   root.addEventListener('keydown',event=>{
+    if(gesture&&event.key==='Enter'&&!event.isComposing){
+      event.preventDefault();event.stopImmediatePropagation();finishGesture(true);return;
+    }
     if(event.key==='Backspace'&&!event.isComposing&&!event.altKey&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!editing){
       const input=rangeFor(root.querySelector('.workspace-range-field:hover'));
       if(!input||event.target.closest?.('textarea,[contenteditable],[role=textbox],select,input')&&

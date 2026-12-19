@@ -69,3 +69,11 @@ test('Ctrl snapping respects bounds, fine steps and declared defaults',()=>{
   assert.equal(fieldDefault({...axis,min:'1'}),null);
   assert.equal(snapFieldValue({...input,min:'1',max:'12'},11.9),12);
 });
+
+test('pressing Shift during a pointer adjustment affects only subsequent motion',async()=>{
+  const {relativeMotion}=await import('../public/adjustment-gesture.mjs');
+  const move=relativeMotion({clientX:10,clientY:30});
+  assert.deepEqual(move({clientX:60,clientY:20}),{dx:50,dy:-10});
+  assert.deepEqual(move({clientX:70,clientY:40,shiftKey:true}),{dx:51,dy:-8});
+  assert.deepEqual(move({clientX:70,clientY:40}),{dx:51,dy:-8});
+});

@@ -1,3 +1,4 @@
+import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {studio,penPressure} from './studio-runtime.mjs';
 import {recordedGesture} from './ui-gesture.mjs';
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
@@ -29,7 +30,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   const uvBrushRadius=()=>Number(uvRadius.value)*uvPixelScale()/4096;
   const tipControls=drawingBrush?Object.fromEntries(Object.keys(brushTipDefaults).map(key=>[key,elements['brush-'+key]])):{};
   let tipAsset='',textureAsset='';
-  const tipNotice=drawingBrush?document.createElement('output'):null;
+  const tipNotice=drawingBrush||uvHost.classList.contains('editor-image-stage')?document.createElement('output'):null;
   if(tipNotice){
     tipNotice.className='document-brush-tip-readout';tipNotice.hidden=true;
     tipNotice.setAttribute('aria-label','笔尖调节');
@@ -442,6 +443,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   }
   function startTipGesture(event){
     tipGesture={pointer:event.pointerId,x:event.clientX,y:event.clientY,radius:amount(uvRadius),hardness:amount(hardness)};
+    tipGesture.motion=relativeMotion(event);
+    tipGesture.releaseKeys=adjustmentKeys(uvHost,commit=>{finishTipGesture(commit);onIdle();});
     uvHover=null;
     event.target.focus({preventScroll:true});
     uvHost.setPointerCapture(event.pointerId);
@@ -449,8 +452,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     event.preventDefault();event.stopImmediatePropagation();
   }
   function moveTipGesture(event){
-    const precision=event.shiftKey ? .25 : 1;
-    const dx=(event.clientX-tipGesture.x)*precision,dy=(event.clientY-tipGesture.y)*precision;
+    const {dx,dy}=tipGesture.motion(event);
     writeControl(uvRadius,Math.round(tipGesture.radius*Math.exp(dx/105)));
     writeControl(hardness,Math.round((tipGesture.hardness-dy/160)*100)/100);
     uvRadius.oninput();
@@ -459,7 +461,7 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   function finishTipGesture(commit){
     const current=tipGesture;
     if(!current)return false;
-    tipGesture=null;
+    tipGesture=null;current.releaseKeys();
     if(uvHost.hasPointerCapture(current.pointer))uvHost.releasePointerCapture(current.pointer);
     uvCursor.removeAttribute('data-tip-adjust');
     tipNotice.hidden=true;
@@ -474,8 +476,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
     if(!state.uvEnabled)return;
     const uv=uvPoint(event.clientX,event.clientY);
     if(!uv)return;
-    if(drawingBrush&&brushMode()&&state.layer?.visible&&!state.layer.locked&&event.altKey&&
-       (event.button===2||event.button===0&&event.ctrlKey)){
+    const adjust=event.button===2&&(event.ctrlKey||event.metaKey||event.altKey)||event.button===0&&event.ctrlKey&&event.altKey;
+    if(tipNotice&&brushMode()&&state.layer?.visible&&!state.layer.locked&&adjust){
       startTipGesture(event);
       return;
     }
@@ -649,8 +651,8 @@ export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,previ
   uvHost.addEventListener('pointerenter',event=>trackUVCursor(event));
   uvHost.addEventListener('pointermove',event=>{if(!gesture?.uv)trackUVCursor(event);},true);
   uvHost.addEventListener('pointerleave',clearUVCursor);
-  if(drawingBrush)uvHost.addEventListener('contextmenu',event=>{
-    if(brushMode()&&(event.altKey||tipGesture))event.preventDefault();
+  if(tipNotice)uvHost.addEventListener('contextmenu',event=>{
+    if(brushMode()&&(event.ctrlKey||event.metaKey||event.altKey||tipGesture))event.preventDefault();
   });
   for(const name of ['pointerup','pointercancel','lostpointercapture'])uvHost.addEventListener(name,finish,true);
   const observer=new ResizeObserver(render);observer.observe(host);

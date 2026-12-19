@@ -1,3 +1,4 @@
+import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 import {renderDocument} from './material-focus.mjs';
 import {mountSurfaceTools} from './surface-editor.mjs';
 import {retopoTool} from './retopology.mjs';
@@ -1592,12 +1593,28 @@ export function registerAreaEditors(registry,bridge){
     });
     const gestureHud=el('div','viewport-gesture-hud');gestureHud.hidden=true;stage.append(gestureHud);
     let rightGesture=null,suppressContextUntil=0;
+    function finishRightGesture(commit){
+      if(!rightGesture)return;
+      const done=rightGesture;rightGesture=null;done.releaseKeys();
+      if(view.hasPointerCapture(done.pointer))view.releasePointerCapture(done.pointer);
+      gestureHud.hidden=true;
+      suppressContextUntil=performance.now()+250;
+      if(commit){
+        if(done.kind==='env')display.setSceneSettings({...done.startSettings,rotation:done.lastRot});
+        else if(done.kind==='brush'){painter.setSettings(done.last,{persist:true});onChange();}
+      }else if(done.kind==='env'){
+        display.previewSceneSettings(done.startSettings);
+      }else if(done.kind==='brush'){
+        painter.setSettings(done.start,{persist:false});
+      }
+    }
+    signal.addEventListener('abort',()=>finishRightGesture(false),{once:true});
     view.addEventListener('pointerdown',event=>{
       if(!inModeling()&&event.button===2&&event.target.matches('canvas')&&view.dataset.state==='ready'&&!painter.isEditing()){
         if(event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
           const startSettings=display.getSceneSettings();
           const startRot=startSettings.rotation??0;
-          rightGesture={kind:'env',pointer:event.pointerId,startX:event.clientX,startSettings,startRot,lastRot:startRot};
+          rightGesture={kind:'env',pointer:event.pointerId,startX:event.clientX,startSettings,startRot,lastRot:startRot,releaseKeys:adjustmentKeys(view,finishRightGesture)};
           event.preventDefault();event.stopImmediatePropagation();
           view.setPointerCapture(event.pointerId);
           gestureHud.textContent='环境光旋转 '+Math.round(startRot)+'°';gestureHud.hidden=false;
@@ -1607,7 +1624,7 @@ export function registerAreaEditors(registry,bridge){
           const start=painter.getSettings();
           const startRadius=Number.isFinite(start.worldRadius)?start.worldRadius:.14;
           const startHardness=Number.isFinite(start.hardness)?start.hardness:1;
-          rightGesture={kind:'brush',pointer:event.pointerId,startX:event.clientX,startY:event.clientY,start,startRadius,startHardness,last:start};
+          rightGesture={kind:'brush',pointer:event.pointerId,startX:event.clientX,startY:event.clientY,start,startRadius,startHardness,last:start,motion:relativeMotion(event),releaseKeys:adjustmentKeys(view,finishRightGesture)};
           event.preventDefault();event.stopImmediatePropagation();
           view.setPointerCapture(event.pointerId);
           gestureHud.textContent='笔刷半径 '+startRadius.toFixed(3)+'　硬度 '+startHardness.toFixed(2);gestureHud.hidden=false;
@@ -1631,28 +1648,17 @@ export function registerAreaEditors(registry,bridge){
         display.previewSceneSettings({...rightGesture.startSettings,rotation:rounded});
         gestureHud.textContent='环境光旋转 '+rounded+'°';
       }else if(rightGesture.kind==='brush'){
-        const dx=event.clientX-rightGesture.startX,dy=event.clientY-rightGesture.startY;
-        const worldRadius=Number(Math.max(0.005,Math.min(1.5,rightGesture.startRadius*Math.exp(dx*0.008))).toFixed(3));
+        const {dx,dy}=rightGesture.motion(event);
+        const worldRadius=Number(Math.max(.02,Math.min(.65,rightGesture.startRadius*Math.exp(dx*0.008))).toFixed(3));
         const hardness=Number(Math.max(0,Math.min(1,rightGesture.startHardness-dy*0.004)).toFixed(2));
         rightGesture.last={...rightGesture.start,worldRadius,hardness};
         painter.setSettings(rightGesture.last,{persist:false});
         gestureHud.textContent='笔刷半径 '+worldRadius.toFixed(3)+'　硬度 '+hardness.toFixed(2);
       }
     },{capture:true,signal});
-    for(const type of ['pointerup','pointercancel'])view.addEventListener(type,event=>{
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])view.addEventListener(type,event=>{
       if(rightGesture&&event.pointerId===rightGesture.pointer){
-        const done=rightGesture;rightGesture=null;
-        if(view.hasPointerCapture(done.pointer))view.releasePointerCapture(done.pointer);
-        gestureHud.hidden=true;
-        suppressContextUntil=performance.now()+250;
-        if(type==='pointerup'){
-          if(done.kind==='env')display.setSceneSettings({...done.startSettings,rotation:done.lastRot});
-          else if(done.kind==='brush'){painter.setSettings(done.last,{persist:true});onChange();}
-        }else if(done.kind==='env'){
-          display.previewSceneSettings(done.startSettings);
-        }else if(done.kind==='brush'){
-          painter.setSettings(done.start,{persist:false});
-        }
+        finishRightGesture(type==='pointerup');
         event.stopImmediatePropagation();
         return;
       }
