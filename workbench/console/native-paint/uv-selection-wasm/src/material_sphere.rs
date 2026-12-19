@@ -35,7 +35,14 @@ pub extern "C" fn render_material_sphere(
     out: &mut [[u8; 4]; SIDE * SIDE],
 ) {
     let [r, g, b, metal, rough, dx, dy, angle, bits] = *settings;
-    let flags = bits as u8;
+    let flags = bits as u8 & 15;
+    // Analytic lighting presets. Keep the original library lighting untouched.
+    let (direct, fill, ambient_gain, lobe, exposure) = match (bits as u8) >> 4 {
+        1 => ([1., 0.96, 0.91], [0.69, 0.84, 1.], 2.4, 0.5, 0.86),
+        2 => ([1., 0.54, 0.24], [0.48, 0.68, 1.], 0.85, 2.4, 1.2),
+        3 => ([0.68, 0.85, 1.], [0.44, 0.56, 0.82], 0.35, 3.5, 0.85),
+        _ => ([1.; 3], [1.; 3], 1., 1., 1.),
+    };
     let light = norm([dx, dy, 0.78]);
     let half = norm([light[0], light[1], light[2] + 1.]);
     let base = [r, g, b].map(decode);
@@ -80,7 +87,7 @@ pub extern "C" fn render_material_sphere(
         }
         let r = roughness.clamp(0.04, 1.);
         let diffuse = dot(n, light).max(0.);
-        let spec = dot(n, half).max(0.).powf(2. / (0.014 + r.powi(4)));
+        let spec = dot(n, half).max(0.).powf(2. * lobe / (0.014 + r.powi(4)));
         let rim = dot(n, [-0.72, 0.45, -0.18]).max(0.).powf(2.);
         let grazing = (1. - n[2].max(0.)).powi(5);
         for k in 0..3 {
@@ -88,9 +95,12 @@ pub extern "C" fn render_material_sphere(
             let fresnel = f0 + (1. - f0) * grazing;
             let ambient = 0.095 + 0.13 * n[1].abs();
             let sky = 0.12 + 0.56 * (n[1] * 0.5 + 0.5).powi(2) + rim;
-            let value = color[k] * (1. - m) * (ambient + 0.93 * diffuse)
-                + fresnel * (sky + spec * 3.4 / (0.28 + r * r))
-                + 0.24 * rim;
+            let value = color[k]
+                * (1. - m)
+                * (ambient * ambient_gain * fill[k] + 0.93 * diffuse * direct[k])
+                + fresnel * (sky * fill[k] + spec * direct[k] * 3.4 / (0.28 + r * r))
+                + 0.24 * rim * fill[k];
+            let value = value * exposure;
             pixel[k] = encode(value / (1. + 0.35 * value));
         }
         pixel[3] = ((1. - radius) * 31.5).min(1.).mul_add(255., 0.).round() as u8;

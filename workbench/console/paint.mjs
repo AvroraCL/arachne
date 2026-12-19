@@ -1,3 +1,4 @@
+import {replacementPlan} from './public/material-dependencies.mjs';
 import {checkMaster} from './public/chromove-master.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
@@ -1393,6 +1394,19 @@ async function runAssetIntake(args,input,{signal}={}){
   return JSON.parse(result.value.stdout);
 }
 
+function relinkPaintMaps(doc,ids,uploaded){
+  const {updates,direct}=replacementPlan(doc,ids,uploaded);
+  for(const {owner,field,next} of direct)owner[field]=next;
+  for(const [name,edits] of updates){
+    const view=name===doc.source.material?doc:scopedTextureSet(doc,name);
+    const operations=[...edits.values()];
+    for(let i=0;i<operations.length;i+=128)
+      applyOperations(view,operations.slice(i,i+128),undefined,{root:doc});
+    writeSlot(doc,view);
+  }
+  validate(doc);
+}
+
 export async function importPaintMaps(id,revision,files,scratch,stroke=null){
   const before=read(id);
   if(before.revision!==revision)throw revisionError(before);
@@ -1412,7 +1426,9 @@ export async function importPaintMaps(id,revision,files,scratch,stroke=null){
   const saved=commit(id,revision,next=>{
     for(const entry of entries)next.paint.assets[entry.id]=entry;
     // Install every affected tile in one revision, including reused asset IDs.
-    if(stroke){
+    if(stroke?.relinks){
+      relinkPaintMaps(next,stroke.relinks,uploaded);
+    }else if(stroke){
       const {slot,channel}=stroke;
       if(!slot||!paintChannels.includes(channel))
         throw Error('无效的 UDIM 绘制目标');
@@ -1435,7 +1451,7 @@ export async function importPaintMaps(id,revision,files,scratch,stroke=null){
     }
     publish();
     return next;
-  },stroke?'三维绘制 UDIM':'导入材质贴图');
+  },stroke?.relinks?'批量替换材质贴图':stroke?'三维绘制 UDIM':'导入材质贴图');
   return {document:saved,uploaded};
 }
 function withUploadedPhoto(doc,options,data,profileData,consume){

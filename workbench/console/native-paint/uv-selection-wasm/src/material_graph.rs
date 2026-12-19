@@ -628,7 +628,7 @@ impl Request {
                 let [min, max] = SCHEMA.brush_ranges[key];
                 (in_range(value, min, max), "笔刷参数超出范围")
             }
-            ("noise" | "noise3d", "detail") => (in_range(value, 0.0, 15.0), "噪声细节须在 0 到 15 之间"),
+            ("noise" | "noise3d" | "ridgedNoise" | "turbulence" | "warpedNoise", "detail") => (in_range(value, 0.0, 15.0), "噪声细节须在 0 到 15 之间"),
             (_, key) if defaults[key].is_boolean() => (value.is_boolean(), "笔刷开关无效"),
             (_, key) if defaults[key].is_string() => (color(value), "节点颜色无效"),
             (

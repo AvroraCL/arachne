@@ -92,6 +92,7 @@ enum Node {
     Extra(Box<effects::Compute>),
     Map(Source, [f64; 4]),
     Wave(Source, Source, Source, u8, u8),
+    Pattern(Source, Source, f64, f64, crate::material_noise::Pattern),
     Noise(Source, Source, f64, f64),
     Noise3d(Option<Source>,Source, f64, f64),
     Image(Source, usize, bool),
@@ -192,7 +193,7 @@ impl Plan {
             inputs,
         } in input.nodes
         {
-            if matches!(kind.as_str(), "voronoi" | "checker" | "whiteNoise" | "brick" | "gradient" | "noise" | "noise3d") {
+            if matches!(kind.as_str(), "voronoi" | "checker" | "whiteNoise" | "brick" | "gradient" | "noise" | "noise3d" | "ridgedNoise" | "turbulence" | "warpedNoise") {
                 let mut deps: Vec<_> = inputs.iter().map(|(port, src)| {
                     (port.clone(), src.node.clone(), src.port.clone())
                 }).collect();
@@ -376,7 +377,7 @@ impl Plan {
                     ));
                     fields(&[("value", slot(Kind::Scalar)), ("color", slot(Kind::Color))])
                 }
-                "noise" | "noise3d" => {
+                "noise" | "noise3d" | "ridgedNoise" | "turbulence" | "warpedNoise" => {
                     let detail = number("detail")?;
                     let roughness = number("roughness")?;
                     if !(0.0..=15.0).contains(&detail) || !(0.0..=1.0).contains(&roughness) {
@@ -386,6 +387,8 @@ impl Plan {
                     let node = if kind == "noise3d" {
                         let point=if inputs.contains_key("point"){Some(get("point",Source::Point([0.;3]))?)}else{plan.needs_positions=true;None};
                         Node::Noise3d(point,scale, detail, roughness)
+                    } else if let Some(pattern) = crate::material_noise::Pattern::parse(&kind) {
+                        Node::Pattern(get("uv", Source::Uv)?, scale, detail, roughness, pattern)
                     } else {
                         Node::Noise(get("uv", Source::Uv)?, scale, detail, roughness)
                     };
@@ -991,6 +994,12 @@ impl Tile<'_> {
                     let mut rgb = sampled;
                     rgb.data.channel_stride = 0;
                     self.slots.extend([sampled, rgb]);
+                }
+                Node::Pattern(source, scale, detail, roughness, pattern) => {
+                    let uv = self.vector32(*source);
+                    let scale = self.get(*scale).f32_values(self.count);
+                    let result = pattern.evaluate(&uv, &scale, *detail, *roughness);
+                    self.slots.push(self.arena.floats(result, 1));
                 }
                 Node::Noise(source, scale, detail, roughness) => {
                     let uv = self.vector32(*source);

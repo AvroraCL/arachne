@@ -23,6 +23,7 @@ mod marking;
 
 mod brush_library_preview;
 mod material_sphere;
+mod material_audit;
 mod brush_binding;
 #[path = "../../brush_tile_wire.rs"]
 mod brush_tile_wire;

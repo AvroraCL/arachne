@@ -190,3 +190,46 @@ fn fbm_slice<const N: usize, O: Send>(
         }
     });
 }
+
+#[derive(Clone, Copy, Debug)]
+pub enum Pattern { Ridge, Turbulence, Warp }
+
+impl Pattern {
+    pub fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "ridgedNoise" => Some(Self::Ridge),
+            "turbulence" => Some(Self::Turbulence),
+            "warpedNoise" => Some(Self::Warp),
+            _ => None,
+        }
+    }
+
+    pub fn evaluate(self, uv: &[[f32; 2]], scale: &[f32], detail: f64, roughness: f64) -> Vec<f32> {
+        // Shape each octave before summing. fbm_slice maps signed values to [0, 1].
+        let sample = |p: [f32; 2]| match self {
+            Self::Ridge => 2. * (1. - perlin(p).abs()).max(0.).powi(2) - 1.,
+            Self::Turbulence => 2. * perlin(p).abs() - 1.,
+            Self::Warp => {
+                let [x, y] = p;
+                perlin([x + perlin([x * 0.6, y * 0.6]), y + perlin([x * 0.6 + 5.1, y * 0.6 - 7.3])])
+            }
+        };
+        let mut out = vec![0.; uv.len()];
+        fbm_slice(uv, scale, detail, roughness, sample, &mut out, |s, v| *s = v.clamp(0., 1.));
+        out
+    }
+}
+
+#[test]
+fn fractal_patterns_share_scale_and_fractional_octave_semantics() {
+    let uv: Vec<_> = (0..100).map(|i| [i as f32 * 0.013, 0.45]).collect();
+    let values = [Pattern::Ridge, Pattern::Turbulence, Pattern::Warp].map(|p| {
+        let a = p.evaluate(&uv, &[6.], 2.25, 0.6);
+        assert_eq!(a, p.evaluate(&uv, &[6.; 100], 2.25, 0.6));
+        assert_ne!(a, p.evaluate(&uv, &[6.], 2., 0.6));
+        assert!(a.iter().all(|v| (0.0..=1.).contains(v)));
+        a
+    });
+    assert_ne!(values[0], values[1]);
+    assert_ne!(values[1], values[2]);
+}

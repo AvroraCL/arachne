@@ -145,8 +145,20 @@ pub(super) fn subdivide(req: &Request, edges: &Edges) -> Result<Value> {
         values.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
     let mut chords = BTreeMap::new();
+    let endpoints: BTreeSet<_> = req.picked.iter().copied().collect();
+    let mut retained = BTreeSet::new();
     for &row in &splits.affected {
         let face = &req.faces[row];
+        // If selected edges cover every vertex of the original face, keep
+        // the untouched sides selected too, without subdividing those sides.
+        if req.subdivision_v2 && face.iter().all(|c| endpoints.contains(&c.0)) {
+            for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                let edge = key(a.0, b.0);
+                if !splits.points.contains_key(&edge) && retained.insert(edge) {
+                    selected.push(edge);
+                }
+            }
+        }
         if !convex(face) {
             continue;
         }
@@ -163,7 +175,29 @@ pub(super) fn subdivide(req: &Request, edges: &Edges) -> Result<Value> {
                 )
             })
             .collect();
-        if chains.len() == 2 {
+        if req.subdivision_v2 && face.len() == 4 && chains.len() == 3 {
+            // Orient the three cut sides left -> top -> right. Route the two
+            // corners symmetrically and carry the rest across the face.
+            let gap = (0..4)
+                .find(|&i| {
+                    !splits
+                        .points
+                        .contains_key(&key(face[i].0, face[(i + 1) % 4].0))
+                })
+                .ok_or(CHANGED)?;
+            let mut rails = chains;
+            rails.rotate_left(gap % 3);
+            let (left, top, right) = (&rails[0], &rails[1], &rails[2]);
+            let mut links = Vec::with_capacity(2 * count);
+            for j in 0..count.div_ceil(2) {
+                links.push([left[count - 1 - j], top[j]]);
+                links.push([top[count - 1 - j], right[j]]);
+            }
+            for j in 0..=count / 2 {
+                links.push([left[j], right[count - 1 - j]]);
+            }
+            chords.insert(row, links);
+        } else if chains.len() == 2 {
             let links = chains[0]
                 .iter()
                 .zip(chains[1].iter().rev())
@@ -190,7 +224,7 @@ fn finish(
     req: &Request,
     mut splits: Splits,
     chords: BTreeMap<usize, Vec<Edge>>,
-    selected: Vec<Edge>,
+    mut selected: Vec<Edge>,
 ) -> Result<Value> {
     let mut weights = Vec::new();
     let mut size = req.faces.len();
@@ -200,6 +234,7 @@ fn finish(
         }
     }
     let mut edits = Vec::new();
+    let mut fans = Vec::new();
     for &row in &splits.affected {
         let source = &req.faces[row];
         let mut face = Vec::new();
@@ -247,9 +282,37 @@ fn finish(
         for &[a, b] in chords.get(&row).into_iter().flatten() {
             bisect(&mut polygons, a, b)?;
         }
+        if req.subdivision_v2 && polygons.len() == 1 && source.len() >= 3 && convex(source) {
+            // A neighbouring face with just one refined side has a chain of
+            // exactly collinear points. Ear clipping the rounded positions
+            // can emit zero-area ears. Start the fan opposite the chain.
+            let border = &polygons[0];
+            if let Some(first) = border.iter().position(|p| p.2 > 0.) {
+                let side = border[first].1;
+                if border.iter().all(|p| p.2 == 0. || p.1 == side) {
+                    let pivot = (first + border.len() - 2) % border.len();
+                    fans.push((row, pivot));
+                }
+            }
+        }
         size += polygons.len() - 1;
         if size > crate::capacity::FACES {
             return Err("细分结果超过面数预算");
+        }
+        if req.subdivision_v2 && polygons.len() > 1 {
+            // Boundary chains are already selected. Every new interior edge
+            // occurs twice with opposite directions. Emit it once, without
+            // building another full adjacency map for dense grids.
+            for poly in &polygons {
+                for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                    if a.0 >= req.next_vertex && a.0 < b.0 && a.1 != b.1 {
+                        if selected.len() >= crate::capacity::FACES * 3 {
+                            return Err("细分后边数超过预算");
+                        }
+                        selected.push([a.0, b.0]);
+                    }
+                }
+            }
         }
         for polygon in &polygons {
             let corners: Vec<_> = polygon.iter().map(|(v, _, _)| positions[v]).collect();
@@ -270,7 +333,7 @@ fn finish(
         })
         .collect();
     Ok(
-        json!({"edits":edits,"nextVertex":splits.next,"edges":selected,"chains":marks,"weights":weights}),
+        json!({"fans":fans,"edits":edits,"nextVertex":splits.next,"edges":selected,"chains":marks,"weights":weights}),
     )
 }
 

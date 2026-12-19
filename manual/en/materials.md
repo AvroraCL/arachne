@@ -198,3 +198,17 @@ Right-click a folder and choose 智能材质参数. Name child properties to exp
 Choose 模板 in Texture Sets. Assign each RGBA lane to a component or constant, with optional inversion. ORM packs occlusion, roughness and metallic in RGB. All PNG settings are lossless. DDS offers uncompressed or lossy BC3, both with mipmaps. No game plugin is required.
 
 Names support `{project}`, `{set}`, `{name}`, `{size}` and `{udim}`. Extensions are automatic. Include the tile number for multiple tiles. Saving replaces the same local preset name. Export JSON to share, then import and save it on the other device.
+
+## Rain, splashes and drips
+
+Expand UDIM in Texture Sets, choose the path material brush, and pick rain, mud or liquid from the particle stamps. Start with an 18 px diameter, activate viewport painting and drag across a visible surface. Spread controls scattering. Gravity controls fall distance. At 0° particles fall down the screen. Reuse the same brush node seed and path for repeatable marks. These are projected marks stored on the tile. They do not continue to flow after the stroke.
+
+In the shader editor, open Textures and try ridged noise for rocky edges, turbulence for mottled dirt or warped noise for irregular swirls. Connect Value to roughness, or use a color ramp before base color.
+
+## Review materials and replace maps
+
+Select a material in Texture Sets.
+
+- **Material sphere** uses the stack's base color, metalness, roughness and normal maps. Drag horizontally to rotate all four lighting previews together. The lighting is approximate and leaves scene lights untouched.
+- **PBR check** counts visible, nontransparent texels inside UV coverage. Start at 512 and verify at 4K. Toggle rules and hover for UV coordinates. A display cell can contain multiple warnings. Counts refer to source texels. Intermediate metalness can indicate a valid blend. Checks never change the material.
+- **Map manager** lists references under each filename. Choose replacements individually or match by name. Confirm up to 16 PNG, JPEG, WebP or TGA files in one undoable edit. Original files are retained. Resolve duplicate filenames manually. Locked layers and painted tile composites are protected. Keep UDIM dimensions unchanged.

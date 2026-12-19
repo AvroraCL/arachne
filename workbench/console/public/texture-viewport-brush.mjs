@@ -149,7 +149,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(e.type==='pointerdown'){
       if(e.button!==0||e.target.tagName!=='CANVAS')return false;
       const {mode,channels,pattern}=read();
-      if(pattern&&Array.from(button.closest('.texture-pages').querySelectorAll('[data-path] input')).some(n=>!n.reportValidity()))return true;
+      if(pattern&&Array.from(button.closest('.texture-pages').querySelectorAll('[data-path] input')).some(n=>!n.closest('[hidden]')&&!n.reportValidity()))return true;
       if(e.altKey){
         if(mode!=='clone')return false;
         const rect=view.getBoundingClientRect();
