@@ -50,6 +50,7 @@ import {createImageCloneTool} from './image-clone-tool.mjs';
 import {isMoveSelection,moveSource} from './image-move-preview.mjs';
 import {canvasDragPan,canvasWheelFactor,fitCanvasScale,fitOrientedCanvasRegion,mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel,selectionBrushMask,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
+import {updateTextureUsage} from './texture-resources.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
 import {createImageStrokeQueue} from './image-stroke-queue.mjs';
@@ -792,6 +793,8 @@ export function createDocumentEditor(ctx,bridge){
       const suffix=phase==='refining'&&size>0&&size!==editingSide?'正在更新图像…':phase==='retrying'?'预览暂不可用，正在重试…':phase==='error'?`${failedSize===4096?'全尺寸更新失败':'预览更新失败'} · 点击重试`:'';
       const target=detail.displaySpace==='display-p3'?'Display P3':detail.displaySpace==='srgb'?'sRGB':'';
       previewCaption=[actual,target&&target+' 预览',suffix].filter(Boolean).join('　');status.tabIndex=phase==='error'?0:-1;if(phase==='error')status.setAttribute('role','button');else status.removeAttribute('role');updateViewStatus();}});
+  updateTextureUsage(live,{get sources(){return live.pixelBuffers();},textures:[]});
+  signal.addEventListener('abort',()=>updateTextureUsage(live,null),{once:true});
   let brushPreview=[],brushPreviewRevision=null;
   function syncStrokePreview(){
     if(disposed||!shown)return;
@@ -1572,6 +1575,7 @@ export function createDocumentEditor(ctx,bridge){
       transforms:[{...moveRun.operation.transforms[0],offset:moveRun.offset}]});
     return moveRun.dragging;
   },commit:commitMove,onError:ctx.error,onChange:ctx.onChange});
+  stripResize.observe(parameters.querySelector('.document-layout-options'));
   warpTool=createImageWarpTool({stage,canvas,parameters,signal,context:()=>{
     const layer=editableImageLayer(project),origin=imageSelectionOrigin(project),layerIds=project.imageContext?.layerIds;
     const reason=writing()?'请等待当前编辑完成':origin.target==='mask'?'请先选择图层内容':

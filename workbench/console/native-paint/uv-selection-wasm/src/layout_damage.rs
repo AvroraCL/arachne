@@ -1,7 +1,7 @@
 //! Determine the canvas region affected by draft and saved layer moves.
 
 use super::{
-    layout::{bounds_union, transform_image_layout_bounds, Bounds},
+    layout::{bounds_union, transform_image_layout_bounds, Bounds, LayoutScale},
     placement::Placement,
     Point,
 };
@@ -45,7 +45,7 @@ struct Transform {
     layer_ids: Vec<String>,
     pivot: Point,
     offset: Point,
-    scale: f64,
+    scale: LayoutScale,
     angle: f64,
 }
 
@@ -125,7 +125,8 @@ impl Request {
                             py,
                             dx,
                             dy,
-                            transform.scale,
+                            transform.scale.axes()[0],
+                            transform.scale.axes()[1],
                             transform.angle,
                         );
                         let bounds = bounds_union(old, new);

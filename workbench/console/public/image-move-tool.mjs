@@ -1,12 +1,12 @@
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
-import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,mapLayoutPoints} from './uv-selection-geometry.mjs';
+import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,layoutAxes,layoutScale,mapLayoutPoints} from './uv-selection-geometry.mjs';
 import {documentFrame,editingSide} from './image-document-size.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {checkImageLayerDuplicate} from './image-layer-batch.mjs';
-import {createContextActions} from './area-chrome.mjs';
+import {chromeButton,createContextActions} from './area-chrome.mjs';
 
 const alignments=[
   ['startX','左对齐'],['centerX','水平居中对齐'],['endX','右对齐'],
@@ -24,7 +24,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const options=element('div','editor-toolbar document-move-options');
   const overlay=svg('svg','document-layout-overlay'),guides=svg('g','document-layout-guides');
   const box=svg('g','document-layout-handles'),outline=svg('polygon','document-layout-outline');
-  const arm=svg('line','document-layout-arm'),handleNames=['nw','ne','se','sw','rotate'];
+  const arm=svg('line','document-layout-arm'),handleNames=['nw','ne','se','sw','n','e','s','w','rotate'];
   const handles=handleNames.map(name=>{
     const handle=svg('circle','document-layout-handle');
     handle.dataset.layoutHandle=name;handle.setAttribute('r',name==='rotate'?'5':'4');return handle;
@@ -41,21 +41,41 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   const count=element('span','document-move-status');
   const transformOptions=element('div','editor-toolbar document-layout-options');
   const values={};
-  for(const [key,label,step,suffix] of [['x','水平位移',1,' px'],['y','垂直位移',1,' px'],['scale','等比缩放',.1,'%'],['angle','旋转',.1,'°']]){
+  const link=button('锁定宽高比',()=>setLinked(!linked));
+  let linked=true;
+  function setLinked(value){
+    linked=value;
+    chromeButton(link,linked?'chain':'chainOff','锁定宽高比');
+    link.setAttribute('aria-pressed',String(linked));
+    link.title=(linked?'已锁定当前宽高比，点击解除':'宽高独立，点击锁定当前比例')+'。拖动时按 Shift 临时切换，Alt 从中心缩放';
+  }
+  setLinked(true);
+  for(const [key,label,step,suffix] of [['x','水平位移',1,' px'],['y','垂直位移',1,' px'],['width','宽度缩放',.1,'%'],['height','高度缩放',.1,'%'],['angle','旋转',.1,'°']]){
     const field=element('label'),input=element('input');
-    field.textContent=label;input.type='number';input.step=step;input.setAttribute('aria-label',label);
+    const axis=key==='width'?0:key==='height'?1:-1;
+    if(axis===1)transformOptions.append(link);
+    field.textContent=({x:'X',y:'Y',width:'宽',height:'高'})[key]??label;field.title=label;input.type='number';input.step=step;input.setAttribute('aria-label',label);
     input.dataset.scrubNumber='';input.dataset.scrubSuffix=suffix;
-    if(key==='scale'){input.min=5;input.max=800;}
+    if(axis>=0){input.min=5;input.max=800;}
     if(key==='angle'){input.min=-360;input.max=360;}
     input.onchange=()=>{
       if(!draft)return;
       const n=input.valueAsNumber;
-      if(!Number.isFinite(n)){syncFields();return;}
+      if(!Number.isFinite(n)){syncFields(true);return;}
       const next={...draft.transform,offset:[...draft.transform.offset]};
-      if(key==='scale')next.scale=n/100;
+      if(axis>=0){
+        const pair=[...layoutAxes(next.scale)],i=1-axis;
+        const value=Math.min(8,Math.max(.05,n/100));
+        if(linked){
+          const ratio=Math.min(8/pair[i],Math.max(.05/pair[i],value/pair[axis]));
+          pair[i]=Math.min(8,Math.max(.05,pair[i]*ratio));
+          pair[axis]=Math.min(8,Math.max(.05,pair[axis]*ratio));
+        }else pair[axis]=value;
+        next.scale=layoutScale(...pair);
+      }
       else if(key==='angle')next.angle=n;
       else next.offset[key==='x'?0:1]=n/4096;
-      update(next);
+      update(next);syncFields(true);
     };
     values[key]=input;field.append(input);transformOptions.append(field);
   }
@@ -109,7 +129,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(state.mask){
       const {pivot,offset,scale,angle}=transforms[0];
       return {op:'image',action:'transformMask',documentId:state.origin.documentId,layerId:state.mask.id,
-        transform:{pivot,offset,scale:[scale,scale],angle}};
+        transform:{pivot,offset,scale:layoutAxes(scale),angle}};
     }
     return {op:'image',action:'layoutLayers',documentId:state.origin.documentId,transforms,...(copy&&{copyIds:copy.copyIds})};
   };
@@ -156,12 +176,13 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     line.setAttribute('x1',a[0]);line.setAttribute('y1',a[1]);
     line.setAttribute('x2',b[0]);line.setAttribute('y2',b[1]);host.append(line);
   }
-  function syncFields(){
+  function syncFields(force=false){
     if(!draft)return;
     const {offset,scale,angle}=draft.transform;
-    for(const [key,value] of Object.entries({x:offset[0]*4096,y:offset[1]*4096,scale:scale*100,angle})){
+    const [sx,sy]=layoutAxes(scale);
+    for(const [key,value] of Object.entries({x:offset[0]*4096,y:offset[1]*4096,width:sx*100,height:sy*100,angle})){
       const field=values[key],number=Number(value.toFixed(2));
-      if(document.activeElement!==field&&field.valueAsNumber!==number)field.value=number;
+      if((force||document.activeElement!==field)&&field.valueAsNumber!==number)field.value=number;
     }
   }
   function layout(){
@@ -220,7 +241,15 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const top=corners[0].map((v,i)=>(v+corners[1][i])/2),edge=corners[1].map((v,i)=>v-corners[0][i]);
     const length=Math.hypot(...edge)||1;
     const rotation=[top[0]+edge[1]/length*22,top[1]-edge[0]/length*22];
-    for(const [i,[x,y]] of [...corners,rotation].entries()){
+    const sides=corners.map((p,i)=>p.map((n,j)=>(n+corners[(i+1)%4][j])/2));
+    const cursors=['ew','nwse','ns','nesw'];
+    const center=sides[0].map((n,j)=>(n+sides[2][j])/2);
+    for(const [i,[x,y]] of [...corners,...sides,rotation].entries()){
+      if(i<8){
+        const direction=Math.round(Math.atan2(y-center[1],x-center[0])*4/Math.PI);
+        handles[i].style.cursor=cursors[(direction+4)%4]+'-resize';
+        handles[i].toggleAttribute('hidden',i>=4&&Math.hypot(...corners[i-4].map((n,j)=>n-sides[i-4][j]))<10);
+      }
       handles[i].setAttribute('cx',x);handles[i].setAttribute('cy',y);
     }
     arm.setAttribute('x1',top[0]);arm.setAttribute('y1',top[1]);arm.setAttribute('x2',rotation[0]);arm.setAttribute('y2',rotation[1]);
@@ -280,11 +309,20 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function update(transform,view,render=true){
     if(!draft)return;
-    if(transform.scale<.05||transform.scale>8||Math.abs(transform.angle)>360||transform.offset.some(value=>Math.abs(value)>8))return;
-    if(draft.targets.some(layer=>layer.scale!==undefined&&(layer.scale*transform.scale<1/4096||layer.scale*transform.scale>4)))return;
+    const [sx,sy]=layoutAxes(transform.scale);
+    if(![sx,sy].every(n=>n>=.05&&n<=8)||Math.abs(transform.angle)>360||transform.offset.some(value=>Math.abs(value)>8))return;
+    if(draft.targets.some(layer=>{
+      if(layer.scale===undefined)return false;
+      if(sx===sy)return layer.scale*sx<1/4096||layer.scale*sx>4;
+      const s=Math.sin(layer.rotation*Math.PI/180)**2;
+      return (layer.stretch??[1,1]).some((v,i)=>{
+        const factor=i?sy+(sx-sy)*s:sx+(sy-sx)*s;
+        return Math.abs(v*factor)<.05||Math.abs(v*factor)>8;
+      });
+    }))return;
     if(recordedGesture){
-      const {pivot,offset,scale,angle}=transform;
-      traceTransform(draft,[...pivot,0,0,1,0],[...pivot,...offset,scale,angle]);
+      const {pivot,offset,angle}=transform;
+      traceTransform(draft,[...pivot,0,0,1,0,1],[...pivot,...offset,sx,angle,sy]);
     }
     if(!render){draft.transform=transform;return;}
     // The first update opens the transform controls. During the gesture their
@@ -293,7 +331,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     draft.transform=transform;
     // Pointer-up usually repeats the last move. It must commit the edit, but
     // does not need another composite of exactly the same pixels.
-    if(!draft.presented||previous.angle!==transform.angle||previous.scale!==transform.scale||
+    if(!draft.presented||previous.angle!==transform.angle||layoutAxes(previous.scale).some((n,i)=>n!==(i?sy:sx))||
        previous.offset.some((v,i)=>v!==transform.offset[i])||previous.pivot.some((v,i)=>v!==transform.pivot[i])){
       draft.presented=true;
       preview(isChanged(transform)?command(draft.state,[transform],draft.copy):null);
@@ -418,7 +456,11 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft&&outside&&!insideSelected&&(extend||!state.ids.length&&!clicks.length))return;
     event.preventDefault();event.stopImmediatePropagation();stage.focus({preventScroll:true});
     pick?.abort();pick=null;
-    if(draft){capture(event,handle==='rotate'?'rotate':handle?'scale':'move',draft,'transform');return;}
+    if(draft){
+      const kind=!handle?'move':handle==='rotate'?'rotate':handle.length===2?'corner':
+        handle==='e'||handle==='w'?'width':'height';
+      capture(event,kind,draft,'transform');return;
+    }
     capture(event,'move',null,extend?'extend':'replace');
     // In an existing selection, preserve the whole set for a drag (including off-canvas bounds).
     // Outside it, resolve the hit on pointer-down so an unselected layer can be dragged.
@@ -451,7 +493,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function updatePointer(g,event,at,view){
     if(g.kind==='move'){movePointer(g,event,at,view);return;}
-    update(imageLayoutGesture(g.base,g.kind,g.start,at,event.shiftKey).transform,view);
+    const resize=g.kind!=='rotate';
+    const constrained=resize?linked!==event.shiftKey:event.shiftKey;
+    const options=resize?{bounds:draft.bounds,center:event.altKey}:undefined;
+    update(imageLayoutGesture(g.base,g.kind,g.start,at,constrained,options).transform,view);
   }
   function startDraggedLayer(g,hit){
     if(!hit||!active||g.sequence!==inputSequence||!current(g.state))return false;
@@ -622,8 +667,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       plan(state);
       const duplicate=copy&&!mask?copyTarget({...state,ids}):null;
       function frame(i){
-        const [,x,y,dx,dy,scale,angle]=path[i];
-        return {pivot:[x,y],offset:[dx,dy],scale,angle,layerIds:ids};
+        const [,x,y,dx,dy,sx,angle,sy=sx]=path[i];
+        return {pivot:[x,y],offset:[dx,dy],scale:layoutScale(sx,sy),angle,layerIds:ids};
       }
       let saved=false;
       try{

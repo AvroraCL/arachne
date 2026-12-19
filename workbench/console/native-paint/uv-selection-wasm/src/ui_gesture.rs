@@ -213,8 +213,12 @@ pub fn plan(input: &[u8]) -> Result<Vec<(usize, u32)>> {
             if !v["mask"].is_boolean() || v["mask"] == true && ids.len() != 1 {
                 return Err(BAD);
             }
-            let times = path(&v["path"], 6)?;
+            let axes = v["path"][0].as_array().is_some_and(|r| r.len() == 8);
+            let times = path(&v["path"], if axes { 7 } else { 6 })?;
             for row in v["path"].as_array().ok_or(BAD)? {
+                if axes {
+                    number(&row[7], 0.05, 8.)?;
+                }
                 for i in 1..=4 {
                     number(&row[i], -8., 8.)?;
                 }

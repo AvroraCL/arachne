@@ -343,7 +343,7 @@ export function imageDocumentOperation(paint,o){
       layers=duplicateImageLayerBatch(layers,transforms[0].layerIds,o.copyIds);
       transforms=[{...transforms[0],layerIds:o.copyIds}];
     }
-    const edits=drawingLayerPlan('layoutTransforms',layers,undefined,{transforms});
+    const edits=drawingLayerPlan('layoutTransforms',layers,undefined,{transforms},paint.assets);
     for(const {index,patch,stroke} of edits){
       const layer=layers[index];
       Object.assign(layer,patch);

@@ -1182,3 +1182,15 @@ test('8K blur clips every draft to the viewport but saves the whole offscreen ha
   revise(2);view.update(null,mark());
   assert.equal(requests.at(-1).data.window[2],2048);
 });
+
+test('rotated resize handles keep the opposite edge fixed or scale from the center',()=>{
+  const base={pivot:[.5,.5],offset:[0,0],scale:1,angle:90};
+  const resize=(linked,center)=>imageLayoutGesture(base,'width',[.5,1],[.5,1.5],linked,
+    {bounds:[0,0,1,1],center}).transform;
+  const edge=resize(false,false);
+  assert.deepEqual(edge.scale,[1.5,1]);
+  assert.ok(Math.abs(edge.offset[0])<1e-9);
+  assert.equal(edge.offset[1],.25);
+  assert.deepEqual(resize(true,false).scale,1.5);
+  assert.deepEqual(resize(false,true),{...base,scale:[2,1]});
+});

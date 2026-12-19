@@ -215,6 +215,8 @@
 .document-reference-line{stroke:#9c9c9c;stroke-width:1;opacity:.85}
 .document-snap-line{stroke:#e08dc5;stroke-width:1}
 .document-layout-options label>input[type=number]{width:64px}
+.document-layout-options .area-icon-button[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:#fff}
+.document-layout-handles[data-transforming] .document-layout-handle[hidden]{display:none}
 .document-image-stage[data-image-move] .area-selection-overlay{pointer-events:none}
 .document-image-stage:is([data-gradient-tool],[data-fill-tool],[data-shape-tool])>canvas{cursor:crosshair}
 .document-image-stage[data-gradient-dragging]{cursor:grabbing}

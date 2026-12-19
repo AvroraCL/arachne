@@ -1234,7 +1234,7 @@ image.save(sys.stdout.buffer,format='PNG')
   await boundsContinued;
   await transformOptions.waitFor();
   await page.unroute(probeUrl,blockProbe);
-  const angle=transformOptions.locator('input[aria-label="旋转"]'),scale=transformOptions.locator('input[aria-label="等比缩放"]');
+  const angle=transformOptions.locator('input[aria-label="旋转"]'),scale=transformOptions.locator('input[aria-label="宽度缩放"]');
   for(const [control,value] of [[angle,'30'],[scale,'125']]){
     const field=control.locator('..');
     await field.dblclick();

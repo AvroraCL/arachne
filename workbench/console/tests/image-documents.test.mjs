@@ -17,7 +17,7 @@ import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defau
 import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,imageAdjustmentRamp,validImageAdjustmentField} from '../public/image-adjustments.mjs';
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
-import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
+import {alignImageBounds,imageLayoutTargets,layoutBounds,placedImageBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {createCanvasTextDraft,createCurveSession,createGradientDraft,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
@@ -105,6 +105,26 @@ test('joint layout resolves group masks and rejects overlapping transform target
  assert.deepEqual(fill.gradientTransform,[1,0,0,1,.375,0]);
  assert.deepEqual(ink.strokes,[{transformUV:{rect:[0,0,1,1],pivot:[0,0],offset:[.125,0],
    scale:[1,1],angle:0,interpolation:'linear'}}]);
+});
+
+test('independent layout axes transform ink, masks, gradients and rotated artwork in canvas space',()=>{
+ const group={kind:'group',id:'group',maskEnabled:true};
+ const shape={kind:'shape',id:'art',parentId:'group',shape:{width:256,height:128},
+   x:.5,y:.5,rotation:30,scale:.25,stretch:[1,1]};
+ const ink={kind:'pixel',id:'ink',parentId:'group'};
+ const gradient={kind:'gradient',id:'bg',parentId:'group'};
+ const layers=[group,shape,ink,gradient],before=placedImageBounds(shape,{});
+ const resize=scale=>edit({imageDocuments:{doc:{layers}}},'layoutLayers',{transforms:[
+   {layerIds:['group'],pivot:[.5,.5],offset:[0,0],scale,angle:0}
+ ]});
+ for(const invalid of [[1,0],[9,1],[1],[1,2,3]])assert.throws(()=>resize(invalid),/图层变换参数无效/);
+ resize([1.5,.75]);
+ assert.deepEqual(ink.strokes[0].transformUV.scale,[1.5,.75]);
+ assert.deepEqual(group.maskTransform,[1.5,0,0,.75,-.25,.125]);
+ assert.deepEqual(gradient.gradientTransform,group.maskTransform);
+ const after=placedImageBounds(shape,{});
+ for(const [i,x] of before.entries())assert.ok(Math.abs((x-.5)*(i%2?.75:1.5)+.5-after[i])<1e-9);
+ assert.ok(shape.warp);
 });
 
 test('odd document dimensions preserve anchored pixels and cropped content through a resize',()=>{

@@ -78,7 +78,7 @@ export function monitorTextures(node){
   }
   const memory=row('贴图内存'),video=row('贴图显存'),disk=row('磁盘缓存');
   const title=document.createElement('strong');title.textContent='贴图与预览缓存';panel.append(title);
-  const pixels=row('工作台贴图数据',true),ramCache=row('预览缓存（内存）',true),
+  const pixels=row('贴图和画布数据',true),ramCache=row('预览缓存（内存）',true),
     gpuEstimate=row('贴图显存估算',true),files=row('预览缓存（磁盘）',true);
   const note=document.createElement('p');panel.append(note);
   let tick=0,cache=null,pending=false;

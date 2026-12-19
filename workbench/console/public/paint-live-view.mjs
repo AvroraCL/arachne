@@ -747,6 +747,9 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
     else view.refresh();
   }
   const view={getFrame:()=>visibleFrame(frame),
+    // Read by the status monitor on demand. Several views can share the
+    // same backing buffer, including ImageData and the saved frame.
+    pixelBuffers:()=>[baseFrame?.pixels,frame?.pixels,drawn?.pixels,image?.data,patched?.pixels,reverse?.pixels],
     pendingFrame:()=>visible&&!!(lanes.pending||lanes.fast||lanes.detail||detailTimer!==null||retryTimer!==null),
     setVisible(next){
       if(visible===next)return;

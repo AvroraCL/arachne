@@ -1,4 +1,4 @@
-// node tests/workspace-appearance-integration.mjs --material-copy-m01
+// node tests/workspace-appearance-integration.mjs --material-copy-m01 --transform
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -63,7 +63,7 @@ export async function checkMaterialCopy({browser,origin,api,id,evidence}){
     const box=await canvas.boundingBox();
     await page.mouse.move(box.x+box.width*.45,box.y+box.height*.5);
     await page.mouse.down();
-    await page.mouse.move(box.x+box.width*.55,box.y+box.height*.5,{steps:6});
+    await page.mouse.move(box.x+box.width*.55,box.y+box.height*.6,{steps:6});
     await page.mouse.up();
     await page.waitForFunction(async ({route,revision})=>(await (await fetch(route)).json()).revision>revision,
       {route,revision:saved.revision},{polling:300});
@@ -73,6 +73,7 @@ export async function checkMaterialCopy({browser,origin,api,id,evidence}){
     assert.notDeepEqual(painted.paint.imageDocuments[active].layers[1],copy.layers[1]);
     assert.deepEqual(painted.paint.assets[mask.mask],asset);
     console.log('PASS independent brush stroke');
+    if(process.argv.includes('--transform'))await checkTransform({page,drawing,canvas,api,route,evidence,active,painted});
     const mapped=original.paint.layers.find(l=>l.name==='贴图与蒙版');
     for(const [item,where,expected] of [[mapped,'.layer-thumb-btn',color],[mapped,'.layer-mask',mask.mask],[linked,'.layer-select',null]]){
       await show('material');
@@ -95,4 +96,79 @@ export async function checkMaterialCopy({browser,origin,api,id,evidence}){
     await page.screenshot({path:path.join(evidence,'copyFailure.png')});
     throw error;
   }
+}
+
+async function checkTransform({page,drawing,canvas,api,route,evidence,active,painted}){
+  const stats=page.locator('.texture-stats');
+  // A 4K RGBA canvas alone retains 64 MiB even with an empty disk cache.
+  await page.waitForFunction(()=>{
+    const label=document.querySelector('.texture-stats span')?.textContent;
+    const match=label?.match(/(\d+(?:\.\d+)?) (MiB|GiB)/);
+    return match&&(match[2]==='GiB'||Number(match[1])>=64);
+  });
+  await stats.click();
+  const panel=page.getByRole('region',{name:'贴图资源明细'});
+  await panel.waitFor();
+  assert.match(await stats.innerText(),/贴图内存.*(?:MiB|GiB)/);
+  assert.match(await stats.innerText(),/磁盘缓存.*(?:MiB|GiB)/);
+  const {width,height}=page.viewportSize();
+  await page.screenshot({clip:{x:width-620,y:height-330,width:620,height:330},path:path.join(evidence,'resourceStats.png')});
+  await page.keyboard.press('Escape');
+  await drawing.getByRole('button',{name:'移动图层',exact:true}).click();
+  const start=drawing.getByRole('button',{name:'联合变换',exact:true});
+  await start.click();
+  const toolbar=drawing.locator('.document-layout-options');
+  const link=toolbar.getByRole('button',{name:'锁定宽高比'});
+  const axis=name=>toolbar.locator('input[aria-label="'+name+'度缩放"]');
+  async function enter(name,n){
+    const field=axis(name).locator('..');
+    await field.dblclick();
+    const edit=field.getByLabel('输入数值',{exact:true});
+    await edit.fill(String(n));await edit.press('Enter');
+  }
+  async function scales(){
+    return Promise.all(['宽','高'].map(async k=>Number(await axis(k).inputValue())));
+  }
+  await enter('宽',120);
+  assert.deepEqual(await scales(),[120,120]);
+  await link.click();await enter('高',80);
+  assert.deepEqual(await scales(),[120,80]);
+  await link.click();await enter('宽',150);
+  assert.deepEqual(await scales(),[150,100]);
+  await link.click();await enter('高',75);
+  await toolbar.screenshot({path:path.join(evidence,'transformBar.png')});
+  await toolbar.getByRole('button',{name:'应用',exact:true}).click();
+  const waitRevision=revision=>page.waitForFunction(async ({route,revision})=>(await (await fetch(route)).json()).revision>revision,
+    {route,revision},{polling:300});
+  await waitRevision(painted.revision);
+  const saved=await api(route);
+  const layer=doc=>doc.paint.imageDocuments[active].layers[1];
+  assert.deepEqual(layer(saved).strokes.at(-1).transformUV.scale,[1.5,.75]);
+  const measure=async doc=>{
+    const id=layer(doc).id;
+    const {bounds}=await api(route+'/paint/image-layout-probe',{revision:doc.revision,documentId:active,layerIds:[id]});
+    const [x,y,r,b]=bounds[id];
+    return [r-x,b-y];
+  };
+  const after=await measure(saved);
+  console.log('PASS linked and independent W/H, relock, commit');
+  await start.click();
+  const edge=drawing.locator('[data-layout-handle=e]');
+  await edge.waitFor();
+  const box=await edge.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();await page.mouse.move(box.x+24,box.y+box.height/2,{steps:5});await page.mouse.up();
+  const [sx,sy]=await scales();
+  assert.ok(sx>100);assert.equal(sy,100);
+  await toolbar.getByRole('button',{name:'取消',exact:true}).click();
+  await canvas.focus();
+  await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+z');
+  await waitRevision(saved.revision);
+  const restored=await api(route);
+  assert.deepEqual(layer(restored),layer(painted));
+  const before=await measure(restored);
+  const ratios=after.map((size,i)=>size/before[i]);
+  console.log('Rendered stroke width and height ratios',ratios);
+  assert.ok(Math.abs(ratios[0]-1.5)<.02&&Math.abs(ratios[1]-.75)<.02);
+  console.log('PASS edge resize, cancel and undo',sx,sy);
 }

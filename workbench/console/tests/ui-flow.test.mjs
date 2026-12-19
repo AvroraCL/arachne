@@ -119,6 +119,16 @@ test('Rust preserves gesture endpoints, pressure and pen lifts while limiting pr
   assert.throws(()=>validateFlow(flow(step)),/轨迹/);
 });
 
+test('drawing transforms accept legacy scale and validate both recorded axes',()=>{
+  const step={op:'drag',target:'image.transform',writes:1,value:{kind:'layout',document:'doc',ids:['a'],
+    mask:false,path:[[0,.5,.5,0,0,1,0],[80,.5,.5,0,0,1.5,0]]}};
+  assert.equal(validateFlow(flow(step)).steps[0],step);
+  step.value.path[0].push(1);step.value.path[1].push(.75);
+  assert.equal(validateFlow(flow(step)).steps[0],step);
+  step.value.path[1][7]=-1;
+  assert.throws(()=>validateFlow(flow(step)));
+});
+
 test('invalid canvas geometry, wrong controls and unsafe transforms fail preflight',()=>{
   const stroke={op:'stroke',target:'texture.brush',writes:1,value:{ink:'#bb33cc',channel:'color',
     slot:'Porcelain',width:800,height:600,scale:1,diameter:16,path:[[0,.4,.45],[90,.5,.55]]}};

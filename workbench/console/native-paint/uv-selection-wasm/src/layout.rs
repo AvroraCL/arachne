@@ -29,15 +29,31 @@ fn center(bounds: Bounds, axis: usize) -> f64 {
     (bounds[axis] + bounds[axis + 2]) / 2.0
 }
 
+// Uniform scripts keep their scalar. New edits can carry both axes.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub(super) enum LayoutScale {
+    Uniform(f64),
+    Axes(Point),
+}
+impl LayoutScale {
+    pub(super) fn axes(self) -> Point {
+        match self {
+            Self::Uniform(n) => [n; 2],
+            Self::Axes(pair) => pair,
+        }
+    }
+}
+
 pub(super) struct Transform {
     pivot: Point,
     origin: Point,
-    scale: f64,
+    scale: Point,
     trig: Point,
 }
 
 impl Transform {
-    pub(super) fn new(pivot: Point, offset: Point, scale: f64, degrees: f64) -> Self {
+    pub(super) fn new(pivot: Point, offset: Point, scale: Point, degrees: f64) -> Self {
         let angle = degrees * PI / 180.0;
         let origin = [pivot[0] + offset[0], pivot[1] + offset[1]];
         Self {
@@ -49,12 +65,12 @@ impl Transform {
     }
 
     fn apply(&self, [x, y]: Point) -> Point {
-        let dx = x - self.pivot[0];
-        let dy = y - self.pivot[1];
+        let dx = (x - self.pivot[0]) * self.scale[0];
+        let dy = (y - self.pivot[1]) * self.scale[1];
         let [c, s] = self.trig;
         [
-            self.origin[0] + self.scale * (dx * c - dy * s),
-            self.origin[1] + self.scale * (dx * s + dy * c),
+            self.origin[0] + (dx * c - dy * s),
+            self.origin[1] + (dx * s + dy * c),
         ]
     }
 
@@ -69,7 +85,13 @@ impl Transform {
     pub(super) fn layer_pose(&self, [x, y, size, rotation]: [f64; 4], angle: f64) -> [f64; 4] {
         let [x, y] = self.apply([x, y]);
         let rotation = (((rotation + angle + 180.0) % 360.0 + 360.0) % 360.0) - 180.0;
-        [x, y, size * self.scale, rotation]
+        // Independent axes are stored in stretch, not applied twice.
+        let uniform = if self.scale[0] == self.scale[1] {
+            self.scale[0]
+        } else {
+            1.
+        };
+        [x, y, size * uniform, rotation]
     }
 }
 
@@ -110,10 +132,11 @@ pub unsafe extern "C" fn transform_image_layout_points(
     py: f64,
     dx: f64,
     dy: f64,
-    scale: f64,
+    sx: f64,
+    sy: f64,
     angle: f64,
 ) {
-    let transform = Transform::new([px, py], [dx, dy], scale, angle);
+    let transform = Transform::new([px, py], [dx, dy], [sx, sy], angle);
     for point in unsafe { from_raw_parts_mut(data, count) } {
         *point = transform.apply(*point);
     }
@@ -126,10 +149,11 @@ pub extern "C" fn transform_image_layout_bounds(
     py: f64,
     dx: f64,
     dy: f64,
-    scale: f64,
+    sx: f64,
+    sy: f64,
     angle: f64,
 ) {
-    let transform = Transform::new([px, py], [dx, dy], scale, angle);
+    let transform = Transform::new([px, py], [dx, dy], [sx, sy], angle);
     *bounds = transform.bounds(*bounds);
 }
 
@@ -296,6 +320,7 @@ pub struct LayoutGesture {
     bounds: Bounds,
     tolerance: Point,
     snapped: Point,
+    scale_y: f64,
 }
 
 /// # Safety
@@ -307,6 +332,7 @@ pub unsafe extern "C" fn update_image_layout_gesture(
     mode: usize,
     shift: bool,
     snapping: bool,
+    from_center: bool,
     source: *const f64,
     x_count: usize,
     y_count: usize,
@@ -322,9 +348,13 @@ pub unsafe extern "C" fn update_image_layout_gesture(
             }
         }
         if snapping {
-            let bounds =
-                Transform::new(gesture.pivot, gesture.offset, gesture.scale, gesture.angle)
-                    .bounds(gesture.bounds);
+            let bounds = Transform::new(
+                gesture.pivot,
+                gesture.offset,
+                [gesture.scale, gesture.scale_y],
+                gesture.angle,
+            )
+            .bounds(gesture.bounds);
             let guides = unsafe { from_raw_parts(source, x_count + y_count) };
             let guides = guides.split_at(x_count);
             let nearby = unsafe {
@@ -356,9 +386,52 @@ pub unsafe extern "C" fn update_image_layout_gesture(
     let center: Point = std::array::from_fn(|i| gesture.pivot[i] + gesture.offset[i]);
     let [fx, fy] = std::array::from_fn(|i| gesture.start[i] - center[i]);
     let [tx, ty] = std::array::from_fn(|i| gesture.pointer[i] - center[i]);
-    if mode == 1 {
-        let factor = tx.hypot(ty) / fx.hypot(fy).max(1e-6);
-        gesture.scale = (gesture.scale * factor).clamp(0.05, 8.0);
+    if mode == 1 || mode >= 4 {
+        // Handles use the rotated box axes. Keep the opposite corner or
+        // side fixed unless Alt requests a resize about the center.
+        let (s, c) = gesture.angle.to_radians().sin_cos();
+        let local = |x: f64, y: f64| [c * x + s * y, c * y - s * x];
+        let start = local(fx, fy);
+        let end = local(tx, ty);
+        let old = [gesture.scale, gesture.scale_y];
+        let mut next = old;
+        let center_resize = mode == 1 || from_center;
+        let mut arm = [0.; 2];
+        for i in 0..2 {
+            // 4 = corner, 5 = horizontal side, 6 = vertical side.
+            if mode == 5 + i || mode == 4 || mode == 1 {
+                let half = (gesture.bounds[i + 2] - gesture.bounds[i]) * old[i] * 0.5;
+                arm[i] = if mode == 1 {
+                    start[i]
+                } else {
+                    half.copysign(start[i])
+                };
+            }
+        }
+        let delta: Point =
+            std::array::from_fn(|i| (end[i] - start[i]) * if center_resize { 1. } else { 0.5 });
+        if mode == 1 || shift {
+            let factor = if mode == 1 {
+                tx.hypot(ty) / fx.hypot(fy).max(1e-6)
+            } else {
+                1. + (arm[0] * delta[0] + arm[1] * delta[1])
+                    / (arm[0] * arm[0] + arm[1] * arm[1]).max(1e-16)
+            };
+            let factor = factor.clamp(0.05 / old[0].min(old[1]), 8. / old[0].max(old[1]));
+            next = old.map(|v| (v * factor).clamp(0.05, 8.));
+        } else {
+            for i in 0..2 {
+                if arm[i].abs() > 1e-10 {
+                    next[i] = (old[i] * (1. + delta[i] / arm[i])).clamp(0.05, 8.);
+                }
+            }
+        }
+        if !center_resize {
+            let [x, y] = std::array::from_fn(|i| arm[i] * (next[i] / old[i] - 1.));
+            gesture.offset[0] += c * x - s * y;
+            gesture.offset[1] += s * x + c * y;
+        }
+        [gesture.scale, gesture.scale_y] = next;
     } else {
         let mut angle = gesture.angle + (ty.atan2(tx) - fy.atan2(fx)) * 180.0 / PI;
         if shift {

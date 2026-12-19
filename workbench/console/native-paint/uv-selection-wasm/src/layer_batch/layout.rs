@@ -1,7 +1,7 @@
 //! Resolve a drawing transform against the layer tree before applying it.
 
 use super::{ids, locked, Batch, Error, Request, Tree, INVALID_SELECTION};
-use crate::layout::Transform;
+use crate::layout::{LayoutScale, Transform};
 use crate::placement::{transform_image_space, IDENTITY_IMAGE_SPACE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,8 +58,53 @@ pub(super) fn targets(tree: &Tree<'_>, batch: Batch) -> Result<Selection, Error>
 #[serde(rename_all = "camelCase")]
 pub(super) struct Geometry {
     position: Option<[f64; 4]>,
+    stretch: Option<[f64; 2]>,
+    dimensions: Option<[f64; 2]>,
+    warp: Option<Value>,
     mask_transform: Option<[f64; 6]>,
     gradient_transform: Option<[f64; 6]>,
+}
+
+impl Geometry {
+    // Canvas-axis scaling in a rotated layer's local frame is R^-1 S R.
+    // Keep its diagonal in the editable stretch. When the axes are oblique
+    // the remaining shear belongs in the existing warp, without rasterizing.
+    fn stretch_patch(&self, patch: &mut Value, angle: f64, sx: f64, sy: f64) -> Result<(), Error> {
+        let [u, v] = self.stretch.unwrap_or([1.; 2]);
+        let (s, c) = angle.to_radians().sin_cos();
+        let a = sx * c * c + sy * s * s;
+        let b = sx * s * s + sy * c * c;
+        let cross = (sy - sx) * s * c;
+        let stretch = [u * a, v * b];
+        if !stretch.iter().all(|n| (0.05..=8.).contains(&n.abs())) {
+            return Err("图层拉伸超出范围，请减小变换幅度".into());
+        }
+        patch["stretch"] = json!(stretch);
+        if cross.abs() < 1e-12 {
+            return Ok(());
+        }
+        let [w, h] = self
+            .dimensions
+            .filter(|[w, h]| *w > 0. && *h > 0.)
+            .ok_or("缺少图层尺寸")?;
+        let ratio = (h * v) / (w * u);
+        let mut warp = self
+            .warp
+            .clone()
+            .unwrap_or_else(|| json!({"mode":"distort","points":[[0,0],[1,0],[1,1],[0,1]]}));
+        for point in warp["points"].as_array_mut().ok_or("图层变形参数无效")? {
+            let [x, y] = crate::drawing_validation::vector::<2>(point).ok_or("图层变形参数无效")?;
+            *point = json!([
+                x + (y - 0.5) * cross * ratio / a,
+                y + (x - 0.5) * cross / (ratio * b)
+            ]);
+        }
+        if !crate::warp::valid_saved_warp(&warp) {
+            return Err("图层变形超出范围，请减小变换幅度".into());
+        }
+        patch["warp"] = warp;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -69,7 +114,7 @@ struct LayoutEdit {
     layer_ids: Value,
     pivot: [f64; 2],
     offset: [f64; 2],
-    scale: f64,
+    scale: LayoutScale,
     angle: f64,
 }
 
@@ -79,7 +124,7 @@ impl LayoutEdit {
             .iter()
             .chain(&self.offset)
             .all(|n| n.abs() <= 8.0)
-            && (0.05..=8.0).contains(&self.scale)
+            && self.scale.axes().iter().all(|n| (0.05..=8.0).contains(n))
             && self.angle.abs() <= 360.0
     }
 
@@ -87,7 +132,16 @@ impl LayoutEdit {
         let mut space = space.unwrap_or(IDENTITY_IMAGE_SPACE);
         let [x, y] = self.pivot;
         let [dx, dy] = self.offset;
-        transform_image_space(&mut space, x, y, dx, dy, self.scale, self.scale, self.angle);
+        transform_image_space(
+            &mut space,
+            x,
+            y,
+            dx,
+            dy,
+            self.scale.axes()[0],
+            self.scale.axes()[1],
+            self.angle,
+        );
         space
     }
 
@@ -97,7 +151,7 @@ impl LayoutEdit {
         selection: Selection,
         edits: &mut Vec<Value>,
     ) -> Result<(), Error> {
-        let transform = Transform::new(self.pivot, self.offset, self.scale, self.angle);
+        let transform = Transform::new(self.pivot, self.offset, self.scale.axes(), self.angle);
         for index in selection.masks {
             let geometry = tree.layers[index].layout.as_ref();
             let space = self.transform_space(geometry.and_then(|value| value.mask_transform));
@@ -108,7 +162,7 @@ impl LayoutEdit {
             let geometry = layer.layout.as_ref();
             let edit = match layer.kind.as_str() {
                 "pixel" => json!({"index":index,"stroke":{"transformUV":{
-                    "rect":[0,0,1,1],"pivot":self.pivot,"offset":self.offset,"scale":[self.scale,self.scale],
+                    "rect":[0,0,1,1],"pivot":self.pivot,"offset":self.offset,"scale":self.scale.axes(),
                     "angle":self.angle,"interpolation":"linear"
                 }}}),
                 "gradient" => {
@@ -117,11 +171,15 @@ impl LayoutEdit {
                     json!({"index":index,"patch":{"gradientTransform":space}})
                 }
                 _ => {
-                    let position = geometry
-                        .and_then(|value| value.position)
-                        .ok_or("图层变换参数无效")?;
+                    let geometry = geometry.ok_or("图层变换参数无效")?;
+                    let position = geometry.position.ok_or("图层变换参数无效")?;
                     let [x, y, scale, rotation] = transform.layer_pose(position, self.angle);
-                    json!({"index":index,"patch":{"x":x,"y":y,"scale":scale,"rotation":rotation}})
+                    let mut patch = json!({"x":x,"y":y,"scale":scale,"rotation":rotation});
+                    let [sx, sy] = self.scale.axes();
+                    if sx != sy {
+                        geometry.stretch_patch(&mut patch, position[3], sx, sy)?;
+                    }
+                    json!({"index":index,"patch":patch})
                 }
             };
             edits.push(edit);

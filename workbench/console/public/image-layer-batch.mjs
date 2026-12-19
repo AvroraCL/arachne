@@ -1,9 +1,12 @@
 import {drawingLayerLimit,planLayerStack} from './uv-selection-geometry.mjs';
+import {imagePlacementDimensions} from './image-warp.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 
 export const imageLayerLimit=drawingLayerLimit();
 
-export function drawingLayerPlan(operation,layers,ids,fields){
+export function drawingLayerPlan(operation,layers,ids,fields,assets){
+  const stretch=operation==='layoutTransforms'&&Array.isArray(fields?.transforms)&&
+    fields.transforms.some(t=>Array.isArray(t?.scale));
   // Do not serialize checkpoints, masks, brushes or image contents to Wasm.
   const copy=operation==='duplicate'||operation==='copyOne';
   const metadata=layers.map(layer=>{
@@ -35,6 +38,14 @@ export function drawingLayerPlan(operation,layers,ids,fields){
       position:['image','shape'].includes(kind)?[layer.x,layer.y,layer.scale,layer.rotation]:undefined,
       maskTransform:layer.maskTransform,gradientTransform:layer.gradientTransform
     };
+    if(stretch&&item.layout.position){
+      item.layout.stretch=layer.stretch;
+      if(layer.rotation%90){
+        const size=imagePlacementDimensions(layer,assets??{});
+        if(size)item.layout.dimensions=[size.width,size.height];
+        item.layout.warp=layer.warp;
+      }
+    }
     return item;
   });
   return planLayerStack({operation,layers:metadata,ids,...fields});

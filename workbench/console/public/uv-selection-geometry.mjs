@@ -1528,18 +1528,21 @@ export function layoutBoundsCenter(bounds){
   return [data[0],data[1]];
 }
 
+export const layoutAxes=scale=>Array.isArray(scale)?scale:[scale,scale];
+export const layoutScale=(x,y)=>x===y?x:[x,y];
+
 export function mapLayoutPoints(points,{pivot,offset,scale,angle}){
   if(!points.length)return [];
   const data=coordinates(2*points.length);
   writePairs(data,0,points);
-  kernel.transform_image_layout_points(coordinatePointer,points.length,...pivot,...offset,scale,angle);
+  kernel.transform_image_layout_points(coordinatePointer,points.length,...pivot,...offset,...layoutAxes(scale),angle);
   return readPairs(data,0,points.length);
 }
 
 export function mapLayoutBounds(bounds,{pivot,offset,scale,angle}){
   const data=coordinates(4);
   data.set(bounds);
-  kernel.transform_image_layout_bounds(coordinatePointer,...pivot,...offset,scale,angle);
+  kernel.transform_image_layout_bounds(coordinatePointer,...pivot,...offset,...layoutAxes(scale),angle);
   return Array.from(data);
 }
 
@@ -1558,21 +1561,25 @@ export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
   return Number.isNaN(data[0])?null:[data[0],data[1]];
 }
 
-const layoutGestureMode={move:0,scale:1,rotate:2,movePixels:3};
+const layoutGestureMode={move:0,scale:1,rotate:2,movePixels:3,corner:4,width:5,height:6};
 export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
   const x=snap?.guides?.x??[],y=snap?.guides?.y??[],nearby=snap?.nearby??[];
   // The fixed header matches LayoutGesture, followed by the two guide lists and rectangles.
-  const header=18,guideLength=x.length+y.length;
+  const header=19,guideLength=x.length+y.length;
   const data=coordinates(header+guideLength+4*nearby.length);
-  data.set([...base.offset,base.scale,base.angle,...base.pivot,...start,...pointer]);
-  if(snap){
+  const [sx,sy]=layoutAxes(base.scale);
+  data.set([...base.offset,sx,base.angle,...base.pivot,...start,...pointer]);
+  data[18]=sy;
+  const resizing=layoutGestureMode[kind]>=4;
+  if(resizing)data.set(snap.bounds,10);
+  else if(snap){
     data.set(snap.bounds,10);data.set(snap.tolerance,14);
     data.set(x,header);data.set(y,header+x.length);
     for(let i=0;i<nearby.length;i++)data.set(nearby[i],header+guideLength+4*i);
   }
-  kernel.update_image_layout_gesture(coordinatePointer,layoutGestureMode[kind],shift,!!snap,
+  kernel.update_image_layout_gesture(coordinatePointer,layoutGestureMode[kind],shift,!resizing&&!!snap,resizing&&!!snap.center,
     coordinatePointer+header*8,x.length,y.length,nearby.length);
-  return {transform:{...base,offset:[data[0],data[1]],scale:data[2],angle:data[3]},
+  return {transform:{...base,offset:[data[0],data[1]],scale:layoutScale(data[2],data[18]),angle:data[3]},
     snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};
 }
 
