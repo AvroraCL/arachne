@@ -109,6 +109,11 @@ try{
   await wt.getByLabel('颜色 Alpha').selectOption('纯黑');
   await wt.getByText('一图多映射').first().click();
   await wt.getByLabel('额外颜色源名').first().fill('m01_alias');
+  // Cold codec loading must not lose the initial message to the new worker.
+  if(size===512)await page.route('**/chromove-dds.wasm',async route=>{
+    await delay(300);
+    await route.continue();
+  },{times:1});
   const packedDownload=page.waitForEvent('download',{timeout:150000});
   await wt.getByText('导出并校验').click();
   const packed=unzipSync(await fs.readFile(await (await packedDownload).path()));

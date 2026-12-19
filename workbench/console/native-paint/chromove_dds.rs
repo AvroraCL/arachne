@@ -285,3 +285,7 @@ mod tests {
         assert!(finish(true).is_null());
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+#[path = "dds-wasm/archive.rs"]
+mod archive;

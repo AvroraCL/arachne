@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSkinPlan,parseBLK,templateConflicts} from '../public/chromove-wt-plan.mjs';
-import {gameArchive,verifyArchive} from '../public/chromove-wt-archive.mjs';
+import {gameArchive,verifyArchive,checkedArchive,crc} from '../public/chromove-wt-archive.mjs';
 import {encodeDDS,checkSupplement} from './chromove-dds-reference.mjs';
 
 test('preserve template order despite reverse slot order and reject zero length supplements early',()=>{
@@ -98,4 +98,29 @@ test('partial BLK can override one channel while retaining the automatic binding
   assert.deepEqual(plan.files,['paint.dds','front_n.dds']);
   assert.equal(plan.maps[1].from,'surface_n*');
   assert.throws(()=>buildSkinPlan([{...set,normalFrom:'other_n'}],{template}),/找不到源名/);
+});
+
+test('ZIP checksums cover multiple bands, empty files and unaligned byte views',async()=>{
+  const storage=new Uint8Array(800003);
+  let state=123;
+  for(let i=0;i<storage.length;i++){
+    state^=state<<13;state^=state>>>17;state^=state<<5;
+    storage[i]=state&255;
+  }
+  const input=storage.subarray(1,-1);
+  const {crc32}=await import('node:zlib');
+  assert.equal(crc(input),crc32(input));
+  const zip=checkedArchive(['a','b']);
+  await zip.add('a',input);
+  await zip.add('b',new Uint8Array());
+  const file=await zip.finish();
+  const {unzipSync:unpack}=await import('fflate');
+  const entries=unpack(new Uint8Array(await file.arrayBuffer()));
+  assert.deepEqual(entries.a,input);
+  assert.equal(entries.b.length,0);
+  // Match both headers to a forged size, leaving only the streaming check.
+  const bytes=new Uint8Array(await file.arrayBuffer()),v=new DataView(bytes.buffer);
+  const central=v.getUint32(bytes.length-6,true);
+  for(const pos of [22,central+24])v.setUint32(pos,3,true);
+  await assert.rejects(verifyArchive(new Blob([bytes]),['a','b']),/ZIP/);
 });

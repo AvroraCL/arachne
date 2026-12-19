@@ -1,16 +1,15 @@
 // War Thunder material packing adapted from HAREKAZE-467/Chromove, GPL-3.0-only.
-import {gameArchive} from './chromove-wt-archive.mjs';
 import {checkSupplement} from './chromove-wt-plan.mjs';
 import {readMaterialBands,pbrStride} from './material-frame.mjs';
 
 async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protections=[],checkOnly=false}){
+  // Register onmessage synchronously. The archive module awaits WASM
+  // compilation, so load it only after receiving the first export request.
+  const {gameArchive,encoder}=await import('./chromove-wt-archive.mjs');
   const zip=gameArchive(plan);
   for(const {file} of plan.supplements){
     checkSupplement(new Uint8Array(await file.slice(0,148).arrayBuffer()),file.size);
   }
-  const binary=await fetch('/chromove-dds.wasm');
-  if(!binary.ok)throw Error('无法载入 DDS 编码器');
-  const {instance:{exports:encoder}}=await WebAssembly.instantiate(await binary.arrayBuffer());
   let original;
   if(protections.length){
     postMessage({status:'核对原始模型和保护范围'});
@@ -52,7 +51,7 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
       const query=new URLSearchParams({slot,revision,size,bc3,color:i===0,reference});
       const check=await fetch('/api/projects/'+id+'/delivery/dds?'+query,{method:'POST',
         headers:{'Content-Type':'application/octet-stream','X-Arachne-Panel':'wt-skin'},
-        body:reference?new Blob([rgb,bytes]):bytes});
+        body:new Blob(reference?[rgb,bytes]:[bytes])});
       if(!check.ok)throw Error((await check.json()).error||'DDS 回读失败');
       postMessage({inspection:{file,...await check.json()}});
       await zip.add(file,bytes);
