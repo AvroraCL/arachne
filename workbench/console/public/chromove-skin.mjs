@@ -140,7 +140,7 @@ export function open(ctx){
     const coverage=!info.seamEdges?'无接缝':info.sampled===info.seamEdges?'100%':
       percent>=99.995?'>99.99%':percent.toFixed(percent>99?2:1)+'%';
     const summary='比色覆盖 '+coverage+'，'+info.review+' 段待复核，'+info.editable+' 处可编辑文字，贴图识别 '+
-      (info.recognized??0)+' / '+info.candidates+' 处';
+      (info.recognized??0)+' / '+info.candidates+' 处'+(info.partial?'，另有 '+info.partial+' 处缺字':'');
     status.textContent=summary;
     const dialog=element(ui.box,'dialog','','extension-dialog wt-inspection');
     dialog.setAttribute('aria-label','全模型检查');
@@ -172,11 +172,13 @@ export function open(ctx){
       const col=row.tile%columns,line=Math.floor(row.tile/columns);
       ctx2d.drawImage(bitmap,col*tileSize,line*tileSize,tileSize,tileSize,0,0,tileSize,tileSize);
       const codes=new Map();
-      for(const {source,content} of row.labels){
+      for(const {source,content,partial} of row.labels){
+        if(source==='raster'&&partial)codes.set(partial,(codes.get(partial)||0)+1);
         if(source==='raster'&&content)codes.set(content,(codes.get(content)||0)+1);
       }
       readings.hidden=!codes.size;
-      readings.textContent='贴图读数　'+Array.from(codes,([text,n])=>n>1?text+' × '+n:text).join('　');
+      readings.textContent='贴图读数　'+Array.from(codes,([text,n])=>n>1?text+' × '+n:text).join('　')+
+        (row.labels.some(l=>l.partial)?'　□ 表示未辨认的字符':'');
       const omitted=Object.entries(row.skipped??{}).map(([key,n])=>n+' 段'+(reasons[key]??key));
       skipped.hidden=!omitted.length;
       skipped.textContent='未比色　'+omitted.join('，');
@@ -190,7 +192,7 @@ export function open(ctx){
       const rect=canvas.getBoundingClientRect(),x=(event.clientX-rect.left)/rect.width,y=(event.clientY-rect.top)/rect.height;
       const hit=info.slots[select.selectedIndex].labels.find(({bounds:[l,t,r,b]})=>
         x>=l-5/tileSize&&x<=r+5/tileSize&&y>=t-5/tileSize&&y<=b+5/tileSize);
-      const detail=hit?[hit.objects.join(' / ')||'未匹配零件',hit.content||'未能辨认',
+      const detail=hit?[hit.objects.join(' / ')||'未匹配零件',hit.content||hit.partial||'未能辨认',
         hit.similarity?'字形相似度 '+hit.similarity+'%':'',
         hit.rotation?'顺时针约 '+hit.rotation+'°':hit.boxAspect?'表面框宽高比约 '+hit.boxAspect.toFixed(2):''].filter(Boolean).join('，'):defaultCounts;
       if(counts.textContent!==detail)counts.textContent=counts.title=detail;

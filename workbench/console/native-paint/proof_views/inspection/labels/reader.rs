@@ -208,7 +208,11 @@ pub(super) fn read(frame: &Frame, letters: &[Glyph]) -> Option<(String, u32)> {
 }
 
 pub(super) fn recognize(shapes: &[Option<Shape>]) -> Option<(String, u32)> {
-    let (raw, score) = templates()
+    match_fonts(shapes, templates())
+}
+
+fn match_fonts(shapes: &[Option<Shape>], fonts: &[Vec<Shape>]) -> Option<(String, u32)> {
+    let (raw, score) = fonts
         .iter()
         .filter_map(|alphabet| {
             let mut result = String::new();
@@ -228,7 +232,82 @@ pub(super) fn recognize(shapes: &[Option<Shape>]) -> Option<(String, u32)> {
     resolve(&raw).map(|s| (s, score))
 }
 
+// A clipped baseline affects every glyph in the same way. Trim the reference
+// alphabet together, keeping the original aspect-independent normalization.
+fn cut_templates() -> &'static [Vec<Shape>] {
+    static CUT: OnceLock<Vec<Vec<Shape>>> = OnceLock::new();
+    CUT.get_or_init(|| {
+        let mut out = Vec::new();
+        for (top, bottom) in [(0, 2), (0, 3), (2, 0), (3, 0)] {
+            for family in templates() {
+                out.push(
+                    family
+                        .iter()
+                        .map(|mask| {
+                            let rows = &mask[top..21 - bottom];
+                            let bits = rows.iter().fold(0u16, |acc, r| acc | r);
+                            let x = bits.trailing_zeros() as usize;
+                            if bits == 0 {
+                                return [0; 21];
+                            }
+                            normalize(
+                                16 - bits.leading_zeros() as usize - x,
+                                rows.len(),
+                                |i, j| rows[j] & (1 << (i + x)) != 0,
+                            )
+                        })
+                        .collect(),
+                );
+            }
+        }
+        out
+    })
+}
+
+pub(super) fn recover(shapes: &[Option<Shape>]) -> Option<(String, u32)> {
+    if shapes.iter().flatten().count() < 3 || shapes.len() > 12 {
+        return None;
+    }
+    if let Some(read) = match_fonts(shapes, cut_templates()).filter(|v| v.1 >= 82) {
+        return Some(read);
+    }
+    // Never complete a missing character from a dictionary. Require at
+    // least two legible neighbours in the same style, with only one gap.
+    let matches = templates()
+        .iter()
+        .filter_map(|font| {
+            let mut raw = String::new();
+            let mut score = 100;
+            for part in shapes {
+                let Some(shape) = part else {
+                    raw.push('-');
+                    continue;
+                };
+                if let Some((ch, s)) = classify(*shape, font) {
+                    score = score.min(s);
+                    raw.push(ch);
+                } else if !raw.contains('□') {
+                    raw.push('□');
+                } else {
+                    return None;
+                }
+            }
+            if !raw.contains('□') {
+                return None;
+            }
+            resolve(&raw).map(|s| (s, score))
+        })
+        .collect::<Vec<_>>();
+    let best = matches.iter().max_by_key(|v| v.1)?;
+    // A weak partial needs agreement across several reference faces.
+    let votes = matches.iter().filter(|m| m.0 == best.0).count();
+    (best.1 >= 85 || (votes >= 3 && votes * 2 > matches.len())).then(|| best.clone())
+}
+
 fn resolve(result: &str) -> Option<String> {
+    if result.chars().all(|ch| matches!(ch, 'I' | '-')) {
+        return None;
+    }
     if result.chars().all(|c| matches!(c, '0' | 'O' | '?' | '-')) && result.contains('O') {
         return None;
     }
@@ -264,8 +343,8 @@ mod tests {
     use crate::proof_views::inspection::{labels::find, PACK};
     use serde_json::Value;
 
-    // Offline regeneration only. FONTS points to the regular and bold TTFs
-    // distributed by LibreOffice (Liberation and Noto, SIL OFL).
+    // Offline regeneration only. FONTS points to the families and styles
+    // distributed by LibreOffice (Liberation, Noto, Caladea and Carlito).
     #[test]
     #[ignore = "regenerates the bundled recognition grids"]
     fn regenerate_type_samples() {
@@ -296,6 +375,34 @@ mod tests {
                 include_bytes!("../../../../public/SourceHanSansSC-VF.ttf"),
                 &[weight],
             );
+        }
+        for family in [
+            "LiberationSansNarrow",
+            "Caladea",
+            "Carlito",
+            "NotoSans",
+            "LiberationSans",
+            "LiberationSerif",
+            "LiberationMono",
+            "NotoSerif",
+        ] {
+            for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
+                if [
+                    "LiberationSans",
+                    "LiberationSerif",
+                    "LiberationMono",
+                    "NotoSerif",
+                ]
+                .contains(&family)
+                    && !style.ends_with("Italic")
+                {
+                    continue;
+                }
+                append(
+                    &std::fs::read(root.join(format!("{family}-{style}.ttf"))).unwrap(),
+                    &[],
+                );
+            }
         }
         std::fs::write("proof_views/inspection/labels/type-samples.bin", bytes).unwrap();
     }
@@ -364,11 +471,61 @@ mod tests {
 
     #[test]
     fn serif_and_sans_grids_keep_the_leading_zero() {
-        assert_eq!(templates().len(), 13);
+        assert_eq!(templates().len(), 37);
         for family in &templates()[3..] {
             let example = [Some(family[0]), Some(family[7]), Some(family[3])];
             assert_eq!(recognize(&example).unwrap().0, "073");
         }
+    }
+
+    #[test]
+    fn connected_ink_and_top_crop_survive_region_detection() {
+        for (text, crop, bridge) in [("RF", 0, true), ("H37", 3, false)] {
+            let mut f = Frame {
+                n: 384,
+                stride: 3,
+                bytes: vec![0; 384 * 384 * 3],
+            };
+            for (k, ch) in text.bytes().enumerate() {
+                let idx = ALPHABET.iter().position(|&c| c == ch).unwrap();
+                let mask = templates()[4][idx];
+                for (y, row) in mask.iter().enumerate().skip(crop) {
+                    for x in 0..15 {
+                        if row & (1 << x) == 0 {
+                            continue;
+                        }
+                        for i in 0..3 {
+                            for j in 0..3 {
+                                let p = (y * 3 + 12 + j) * 384 + 10 + k * 53 + x * 3 + i;
+                                f.bytes[p * 3..p * 3 + 3].fill(255);
+                            }
+                        }
+                    }
+                }
+            }
+            if bridge {
+                for x in 12..68 {
+                    f.bytes[(42 * 384 + x) * 3..(42 * 384 + x + 1) * 3].fill(255);
+                }
+            }
+            let hits = find(&Value::Null, &Value::Null, Some(&f));
+            assert_eq!(hits.len(), 1, "{text} {hits:?}");
+            assert_eq!(hits[0].1["content"], text, "{hits:?}");
+        }
+    }
+
+    #[test]
+    fn partial_readings_require_context_and_keep_missing_glyphs() {
+        let mask = &templates()[0];
+        let missing = Some([0; 21]);
+        assert_eq!(
+            recover(&[missing, None, Some(mask[0]), Some(mask[5])])
+                .unwrap()
+                .0,
+            "□-05"
+        );
+        assert!(recover(&[missing, None, Some(mask[1]), missing]).is_none());
+        assert!(resolve("II").is_none());
     }
 
     #[test]

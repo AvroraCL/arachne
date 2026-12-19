@@ -496,10 +496,11 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 - 青色为同一物体内 UV 断开的边，紫色为材质边界。只配对有两个有效相邻面的边。接缝数按网格边段计算，开放边和非流形边单列。
 - 橙色表示连续至少三对采样的 RGB 通道差值超过 48。短边和窄面会尝试在两侧三角形内部配对像素中心，按接缝方向对齐。材质边界、超界 UV 和独立 UDIM 瓦片不比色。
-- 用 `sampled / seamEdges` 查看比色覆盖率。`supplemental` 为补采段数，`sparse` 为两侧都换到新像素的采样不足三对的边段，两项均计入已比色，可能重叠。采样少时，即使没有橙色提示也值得放大核对。先用 2K，配对失败后按需读取受影响材质的原生 4K 预览。`fineSampled` 是其中靠 4K 补回的段数。
-- 补采记录用 `pixelPairs` 代替线段，索引从左上角按行计数，从 0 开始。每行像素数取该段的 `sampleResolution`，旧报告回退到 `inspection.resolution`。未比色原因见 `skipped`，例如面内没有合适像素（`noInteriorPair`）或两侧无法对齐（`unaligned`）。
+- 用 `sampled / seamEdges` 查看比色覆盖率。`supplemental` 为补采段数，`sparse` 为两侧都换到新像素的采样不足三对的边段，两项均计入已比色，可能重叠。采样少时，即使没有橙色提示也值得放大核对。先用 2K，配对失败后按需读取受影响材质的原生 4K 预览。`fineSampled` 是其中靠 4K 补回的段数。已登记的 GLB 如仍有可配对的窄面，会按需烘焙原生 8K 像素所在的行，补回的段数记为 `sampled8k`。原工程分辨率不变。
+- 补采记录用 `pixelPairs` 代替线段，索引从左上角按行计数，从 0 开始。每行像素数取该段的 `sampleResolution`，旧报告回退到 `inspection.resolution`。未比色原因见 `skipped`，例如面内没有合适像素（`noInteriorPair`）、两侧无法对齐（`unaligned`）、8K 面内无可用颜色（`noCoverage8k`）或 8K 烘焙不可用（`unavailable8k`）。
 - 绿框表示可编辑文字或 2K 基础贴图上的成组字形。鼠标指向绿框可查看读数、零件和表面宽高比。零件与框比例依据中心点估算，文字层的框可能含透明边距。
-- 贴图识别支持旋转的大写英文字母、数字和连字符。内置点阵、IBM Plex Mono、思源黑体、Liberation Sans、Serif、Mono 和 Noto Serif 样本。无需联网或安装字体。`rotation` 表示相对贴图水平向右的顺时针估算角度，外框始终与贴图坐标轴对齐。`recognized` 是读出的区域数，`readings` 最多列出 12 个不同读数。完整结果见 `slots[].labels[]`。`source: raster` 的 `content` 仅供复核，`similarity` 为最弱字形的模板相似度，不能当作正确率。无法辨认时只保留区域。小字、连笔、裁切、其他字体和形近字符可能漏读或误读。
+- 贴图识别支持旋转的大写英文字母、数字和连字符。内置点阵、IBM Plex Mono、思源黑体、Liberation Sans、Sans Narrow、Serif、Mono、Noto Sans、Noto Serif、Caladea 和 Carlito 样本，涵盖常规、粗体和部分斜体。无需联网或安装字体。`rotation` 表示相对贴图水平向右的顺时针估算角度，外框始终与贴图坐标轴对齐。`recognized` 是读出的区域数，`readings` 最多列出 12 个不同读数。完整结果见 `slots[].labels[]`。`source: raster` 的 `content` 仅供复核，`similarity` 为最弱字形的模板相似度，不能当作正确率。
+- 对轻微裁切、细笔画相连和紧排的印刷编号会尝试补读。缺一个字时，标签的 `partial` 用 □ 标出缺字，例如 □-05。报告的 `inspection.partial` 单独计数，缺字读数不计入 `recognized` 或 `readings`。小字、大面积裁切、手写连笔和形近字符仍可能漏读或误读。
 
 自动扫描用于复核，不会因有意分色或候选文字阻止交付。需要强制验收时，用 `labels[].bounds` 设定区域，或选取 `seams.json` 中同材质且有采样的 `samples` 作为两侧线段，复核后填写下面的规则。
 

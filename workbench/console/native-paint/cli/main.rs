@@ -899,7 +899,7 @@ fn brief(mut value: Value, projected: bool) -> Value {
     if value["delivery"] == true {
         if value["passed"] == true {
             if let Some(scan) = value.get_mut("inspection") {
-                trim(scan, &["objects","seamEdges","materialBoundaries","sampled","sampled8k","fineSampled","supplemental","sparse","notSampled","review","labels","editable","candidates","recognized","readings","unavailable"]);
+                trim(scan, &["objects","seamEdges","materialBoundaries","sampled","sampled8k","fineSampled","supplemental","sparse","notSampled","review","labels","editable","candidates","recognized","partial","readings","unavailable"]);
             }
             trim(&mut value, &["passed","project","revision","output","preset","warnings","views","dds","inspection"]);
         }

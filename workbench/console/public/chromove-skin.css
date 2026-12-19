@@ -37,6 +37,6 @@
 .wt-scan-legend{justify-content:center}
 .wt-scan-legend span::before{content:"";display:inline-block;background:var(--mark);width:10px;height:3px;vertical-align:middle;margin-right:5px}
 .wt-inspection footer span{margin-right:auto;font-size:12px;color:#c8c8c8}
-.wt-scan-controls span{max-width:65%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wt-scan-controls span{max-width:75%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .wt-toolbar{flex-wrap:wrap}
 .wt-scan-readings{padding:6px 12px 0;text-align:center;color:#ddd;font-size:12px;overflow-wrap:anywhere;max-height:4em;overflow:auto;user-select:text}

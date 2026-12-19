@@ -221,6 +221,7 @@ impl ProofViews {
         let mut fine = 0usize;
         let mut ultra = 0usize;
         let mut recognized = 0usize;
+        let mut partial = 0usize;
         let mut readings = std::collections::BTreeSet::new();
         let mut rows = vec![];
         let mut highlights = vec![];
@@ -469,6 +470,7 @@ impl ProofViews {
                 label_count += 1;
                 editable += usize::from(label["source"] == "text");
                 if label["source"] == "raster" {
+                    partial += usize::from(label["partial"].is_string());
                     if let Some(content) = label["content"].as_str() {
                         recognized += 1;
                         if readings.len() < 12 {
@@ -489,7 +491,7 @@ impl ProofViews {
         }
         let mut report = json!({"resolution":2048,"slots":rows,"objects":self.objects.len(),"triangles":mesh.positions.len(),
             "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"sampled8k":ultra,"fineSampled":fine,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
-            "recognized":recognized,"readings":readings,"labels":label_count,"editable":editable,"candidates":label_count-editable,"unavailable":unavailable,
+            "recognized":recognized,"partial":partial,"readings":readings,"labels":label_count,"editable":editable,"candidates":label_count-editable,"unavailable":unavailable,
             "openEdges":skipped[0],"nonManifold":skipped[1],"invalidPairs":skipped[2]});
         if let Some(a) = &atlas {
             report["atlas"] = json!({"columns":a.cols,"tileSize":a.tile});

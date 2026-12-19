@@ -76,7 +76,7 @@ fn components(frame: &Frame, seeds: &mut Vec<Glyph>) -> Vec<Glyph> {
             seeds.push(Glyph {
                 rect: [left, top, right, bottom],
                 ink,
-                complex: false,
+                complex: runs > h + h / 6 && area * 10 < w * h * 9,
             });
         }
         // Reject dust, underlines, solid bars and thin diagonal hazard stripes.
