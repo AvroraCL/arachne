@@ -390,7 +390,8 @@ const server=http.createServer(async(req,res)=>{
       const signal=AbortSignal.any([client.signal,meshMapShutdown.signal]);
       try{
         const bake=(input,cage)=>meshMapQueue.submit(()=>meshMapOperation(read(doc.id),request,'mesh-normal',signal,input,
-          {pairNames:params.get('pairNames')==='true',cage}),signal);
+          {pairNames:params.get('pairNames')==='true',cage,
+            corrections:JSON.parse(req.headers['x-projection-corrections']||'[]')}),signal);
         const limit=modelUploadLimit(),sizeError='高模与外壳超出本机导入预算';
         const result=multipart?await withFileImport(req,limit,sizeError,async(scratch,parts)=>{
           const files=await stageMultipartUpload(parts,scratch,req.headers['content-type'],'projection',1,'请选择有效的 GLB 高模和外壳',limit,sizeError);

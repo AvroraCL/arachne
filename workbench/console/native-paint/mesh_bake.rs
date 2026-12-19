@@ -8,7 +8,10 @@ use crate::material_mask::{bake_mesh_atlases, crease_angles};
 use crate::mesh_ids::{object_id_palette, vertex_id_palette};
 use crate::mesh_map_request::{IdSource, Plan};
 use crate::model_transform::Step;
-use crate::normal_projection::{bake_normal_atlas, HighMesh, LowMesh};
+#[cfg(test)]
+use crate::normal_projection::bake_normal_atlas;
+use crate::normal_projection::{HighMesh, LowMesh};
+mod projection_mask;
 use crate::projector::bake_ao_atlas;
 use crate::registered_glb::{with_authored_tangents, with_projection_geometry, RegisteredGlb, TangentScene};
 use crate::registration_cache::CacheReader;
@@ -40,6 +43,8 @@ struct NormalConfig {
     #[serde(default)]
     pair_names:bool,
     cage:Option<PathBuf>,
+    #[serde(default)]
+    corrections: Vec<[f64; 4]>,
     source: Source,
     resolution: usize,
     high_model: PathBuf,
@@ -267,7 +272,7 @@ fn high_mesh(file: &Path) -> Result<HighMesh> {
 
 fn bake_normal(
     folder: &Path,
-    NormalConfig { source, resolution, high_model, front, rear, steps,pair_names,cage }: NormalConfig,
+    NormalConfig { source, resolution, high_model, front, rear, steps,pair_names,cage,corrections }: NormalConfig,
 ) -> Result<()> {
     if !matches!(resolution, 512 | 1024 | 2048 | 4096) || front < 0.0 || rear < 0.0 ||
         !(front + rear).is_finite() || front + rear == 0.0 {
@@ -287,11 +292,11 @@ fn bake_normal(
             &geometry.nodes, &geometry.polygons)?
     } else { None };
     let low = LowMesh { triangles: &geometry.receivers, shading, uv, tangents };
-    let (pixels,hits)=if groups.is_empty()&&cage_faces.is_none(){
-        bake_normal_atlas(&high[0],&low,&atlas,front,rear)
-    }else{
-        crate::normal_projection::bake_paired_atlas(&high,&groups,cage_faces.as_deref(),&low,&atlas,front,rear)
-    };
+    let weights = projection_mask::raster(resolution, &corrections)?;
+    let (pixels,hits,report)=crate::normal_projection::project_atlas(
+        &high,&groups,cage_faces.as_deref(),&low,&atlas,front,rear,&weights);
+    fs::write(folder.join("projection.png"), encode(png_info(resolution, png::ColorType::Grayscale), false,
+        |row| &report[row * resolution..(row + 1) * resolution])?)?;
     if hits == 0 { return Err("没有命中高模，请检查两个模型的坐标与投射距离".into()); }
     fs::write(folder.join("normal.png"), encode(png_info(resolution, png::ColorType::Rgb), false,
         |row| pixels[row * resolution..(row + 1) * resolution].as_flattened())?)?;
@@ -309,6 +314,8 @@ struct WorkbenchRequest {
     #[serde(default)]
     pair_names:bool,
     cage:Option<PathBuf>,
+    #[serde(default)]
+    corrections: Vec<[f64; 4]>,
     image_file: Option<PathBuf>,
     steps: Option<Vec<Step>>,
 }
@@ -324,7 +331,7 @@ pub fn prepare_mesh_operation(folder: &Path, mut output: impl Write) -> Result<(
     let WorkbenchRequest {
         plan,
         source,
-        high_model,pair_names,cage,
+        high_model,pair_names,cage,corrections,
         steps,
         image_file,
     } = serde_json::from_slice(&fs::read(folder.join("input.json"))?)?;
@@ -372,7 +379,7 @@ pub fn prepare_mesh_operation(folder: &Path, mut output: impl Write) -> Result<(
                 NormalConfig {
                     source,
                     resolution,
-                    high_model,pair_names,cage,
+                    high_model,pair_names,cage,corrections,
                     front,
                     rear,
                     steps: steps.unwrap_or_default(),

@@ -1,3 +1,4 @@
+import {installProjectionInspector} from './projection-inspector.mjs';
 import {newMaskEffect} from './paint-mask-effects.mjs';
 import {previewMeshIds} from './uv-selection-geometry.mjs';
 import {setSelectValue,syncSelectMenu} from './paint-select.mjs';
@@ -175,6 +176,7 @@ export function createMeshMapDialog({read,api,refresh,assetUrl}){
 
 export function bindNormalBakeDialog({read,refresh,assetUrl}){
   const dialog=document.getElementById('normal-bake-dialog'),form=dialog.querySelector('form');
+  const projection=installProjectionInspector(dialog,form);
   const {high,cage,pairNames,resolution,front,rear,createLayer}=form.elements;
   const status=form.querySelector('output'),preview=form.querySelector('img'),submit=form.querySelector('[type=submit]');
   const close=form.querySelector('[data-close]');
@@ -183,7 +185,7 @@ export function bindNormalBakeDialog({read,refresh,assetUrl}){
     const doc=read();
     if(!doc)return;
     projectId=doc.id;revision=doc.revision;
-    form.reset();syncSelectMenu(resolution);
+    form.reset();projection.reset();syncSelectMenu(resolution);
     form.querySelector('[data-low]').textContent='低模 · '+doc.name+' / '+doc.source.material;
     status.textContent='高模和低模须使用相同的坐标和比例。';
     preview.hidden=true;preview.removeAttribute('src');
@@ -210,12 +212,13 @@ export function bindNormalBakeDialog({read,refresh,assetUrl}){
     preview.hidden=true;
     try{
       const response=await fetch('/api/projects/'+projectId+'/paint/mesh-normal?'+params,{method:'POST',
-        headers:body===file?{'Content-Type':'model/gltf-binary'}:{},body,signal:controller.signal});
+        headers:{...(body===file?{'Content-Type':'model/gltf-binary'}:{}),'X-Projection-Corrections':JSON.stringify(projection.spots)},body,signal:controller.signal});
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'法线烘焙失败');
       await refresh();
       if(read()?.id!==projectId||read().revision!==result.revision){status.textContent='工程已变化，请重新打开烘焙窗口';return;}
       revision=result.revision;
+      await projection.show(result.projectionMap);
       preview.src=assetUrl(result.maps.normal);preview.hidden=false;
       const {hits,valid}=result.coverage;
       status.textContent='命中 '+hits+' / '+valid+' 像素（'+(100*hits/valid).toFixed(1)+'%）· '+(createLayer.checked?'已添加法线填充层':'已保存到工程素材');

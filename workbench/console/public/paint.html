@@ -763,9 +763,20 @@
       <label>贴图尺寸<select name="resolution"><option>512</option><option selected>1024</option><option>2048</option><option>4096</option></select></label>
       <label><input name="pairNames" type="checkbox">按物体名配对（忽略 _low 和 _high）</label>
       <label>投射外壳（可选）<input type="file" name="cage" accept=".glb" title="与低模节点和三角形顺序一致的 GLB，替代向外距离"></label>
+      <details data-shell hidden><summary>预览高模和投射外壳（蓝色线框）</summary>
+        <div style="height:210px;background:#191919" data-scene></div>
+      </details>
       <label>向外距离（模型单位）<input name="front" type="number" value="0.05" min="0" step="any" required></label>
       <label>向内距离（模型单位）<input name="rear" type="number" value="0.05" min="0" step="any" required></label>
       <label><input name="createLayer" type="checkbox" checked>为低模材质新建法线填充层</label>
+      <section data-diagnostics hidden>
+        <p>绿色命中，红色漏投。点击图中区域，将投射方向拉向面法线，重新烘焙生效。</p>
+        <canvas width="320" height="320" style="display:block;width:min(100%,320px);cursor:crosshair;margin:auto" aria-label="投射命中图"></canvas>
+        <label>修正半径 (%)<input name="spotRadius" type="number" min="1" max="25" value="5"></label>
+        <label>强度 (%)<input name="spotGain" type="number" min="1" max="100" value="80"></label>
+        <button type="button" data-back>撤回修正</button>
+        <button type="button" data-clear>清空修正</button>
+      </section>
       <img data-preview alt="烘焙的切线空间法线" hidden>
     </div>
     <footer class="paint-form-footer"><output role="status"></output><button class="primary" type="submit">烘焙</button></footer>

@@ -1342,6 +1342,8 @@ async function runMeshMap(doc,request,operation,signal,highModel,write,projectio
       throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||error.message);
     }
     const {assets,coverage}=prepared;
+    const projectionMap=coverage&&projection?.corrections
+      ?'data:image/png;base64,'+(await fsp.readFile(path.join(scratch,'projection.png'))).toString('base64'):null;
     const pictures=Object.fromEntries(Object.entries(assets).map(([key,map])=>[key,describePaintAsset(doc,map,map.name)]));
     const unique=[...new Map(Object.values(pictures).map(png=>[png.entry.id,png])).values()];
     signal?.throwIfAborted();
@@ -1372,7 +1374,7 @@ async function runMeshMap(doc,request,operation,signal,highModel,write,projectio
         throw Error('无法安装网格贴图');
       return next;
     },plan.kind==='mesh-normal'?'烘焙高模切线法线':target?'从网格贴图提取蒙版':'烘焙网格贴图');
-    return {revision:updated.revision,...(coverage?{coverage}:{}),maps:Object.fromEntries(Object.entries(pictures).map(([key,png])=>[key,png.entry.id]))};
+    return {revision:updated.revision,...(coverage?{coverage}:{}),...(projectionMap?{projectionMap}:{}),maps:Object.fromEntries(Object.entries(pictures).map(([key,png])=>[key,png.entry.id]))};
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 

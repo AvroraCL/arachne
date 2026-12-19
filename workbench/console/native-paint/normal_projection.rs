@@ -272,10 +272,11 @@ impl LowFace {
         Self { origin, e1, e2, plane, area, shading, tangent }
     }
 
+    #[cfg(test)]
     fn bake(&self, xyz: Point, mesh: &Surface<'_>, front: f64, distance: f64) -> Option<[u8; 3]> {
-        self.project_from(xyz,mesh,front,distance,None)
+        self.project_from(xyz,mesh,front,distance,None,0.)
     }
-    fn project_from(&self,xyz:Point,mesh:&Surface<'_>,front:f64,distance:f64,cage:Option<&Triangle>)->Option<[u8;3]> {
+    fn project_from(&self,xyz:Point,mesh:&Surface<'_>,front:f64,distance:f64,cage:Option<&Triangle>, correction:f64)->Option<[u8;3]> {
         let delta = difference(xyz, self.origin);
         let u = dot(cross(delta, self.e2), self.plane) / self.area;
         let v = dot(cross(self.e1, delta), self.plane) / self.area;
@@ -289,6 +290,14 @@ impl LowFace {
         }else{
             (std::array::from_fn(|i| xyz[i] + normal[i] * front),normal.map(|v|-v),distance)
         };
+        // Rotate around the receiver, leaving the tangent frame and both ray lengths intact.
+        let (origin,direction) = if correction > 0. {
+            let face = unit(self.plane);
+            let w = correction * sign(dot(face, direction));
+            let ray = unit(std::array::from_fn(|i| direction[i]*(1.-correction) + face[i]*w));
+            let offset = range - (distance - front);
+            (std::array::from_fn(|i| xyz[i]-ray[i]*offset), ray)
+        } else { (origin, direction) };
         let detail = mesh.project(origin, direction, range)?;
         let orthogonalize = |tangent: Point| {
             let projection = dot(normal, tangent);
@@ -320,6 +329,7 @@ fn uv_basis<T: Copy + Into<f64> + Sub<Output = T> + Mul<Output = T>>(
     ([du1.into(), dv1.into()], [du2.into(), dv2.into()], direction)
 }
 
+#[cfg(test)]
 /// Bake the valid texels into a tangent-space normal map in PNG row order.
 pub(crate) fn bake_normal_atlas(
     high: &HighMesh, low: &LowMesh<'_>, atlas: &crate::mesh_bake::BakeUv, front: f64, rear: f64,
@@ -327,10 +337,20 @@ pub(crate) fn bake_normal_atlas(
     bake_paired_atlas(std::slice::from_ref(high), &[], None, low,atlas,front,rear)
 }
 
+#[cfg(test)]
 pub(crate) fn bake_paired_atlas(
     meshes:&[HighMesh], groups:&[usize], cage:Option<&[Triangle]>, low:&LowMesh<'_>,
     atlas:&crate::mesh_bake::BakeUv, front:f64,rear:f64,
 )->(Vec<[u8;3]>,usize){
+    let (pixels,hits,_) = project_atlas(meshes,groups,cage,low,atlas,front,rear,&[]);
+    (pixels,hits)
+}
+
+pub(crate) fn project_atlas(
+    meshes:&[HighMesh], groups:&[usize], cage:Option<&[Triangle]>, low:&LowMesh<'_>,
+    atlas:&crate::mesh_bake::BakeUv, front:f64,rear:f64, corrections:&[u8],
+)->(Vec<[u8;3]>,usize,Vec<u8>){
+    let mut report = vec![0; atlas.side * atlas.side];
     let sources:Vec<_>=meshes.iter().map(HighMesh::surface).collect();
     let mut output = vec![[128, 128, 255]; atlas.side * atlas.side];
     let mut previous_face = usize::MAX;
@@ -349,16 +369,16 @@ pub(crate) fn bake_paired_atlas(
         let xyz = atlas.points[id].map(f64::from);
         let high=&sources[groups.get(face).copied().unwrap_or(0)];
         let receiver=prepared.as_ref().unwrap();
-        let pixel=match cage {
-            Some(c)=>receiver.project_from(xyz,high,front,front+rear,Some(&c[face])),
-            None=>receiver.bake(xyz,high,front,front+rear)
-        };
+        let png = atlas.png_index(id);
+        let amount = f64::from(corrections.get(png).copied().unwrap_or_default()) / 255.;
+        let pixel=receiver.project_from(xyz,high,front,front+rear,cage.map(|c| &c[face]),amount);
+        report[png] = if pixel.is_some() {255} else {80};
         if let Some(pixel) = pixel {
             output[atlas.png_index(id)] = pixel;
             hits += 1;
         }
     }
-    (output, hits)
+    (output, hits, report)
 }
 
 #[cfg(test)]

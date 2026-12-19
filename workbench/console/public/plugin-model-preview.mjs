@@ -3,7 +3,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 // A detached render, without borrowing the editable viewport's scene or controls.
-export async function previewModel(element,url,signal){
+export async function previewModel(element,url,signal,wireframe=null){
   const res=await fetch(url,{signal,cache:'no-store'});
   if(!res.ok)throw Error('无法读取模型预览');
   const manager=new T.LoadingManager();
@@ -34,6 +34,19 @@ export async function previewModel(element,url,signal){
   };
   try{
     signal.throwIfAborted();
+    if(wireframe){
+      const shell=(await new GLTFLoader(manager).parseAsync(await wireframe.arrayBuffer(),'')).scene;
+      const wire=new T.MeshBasicMaterial({color:0x67d4ff,wireframe:true,transparent:true,opacity:.68});
+      materials.add(wire);
+      shell.traverse(o=>{
+        if(o.geometry)geometries.add(o.geometry);
+        if(o.material)for(const m of [o.material].flat())materials.add(m);
+        if(o.isMesh)o.material=wire;
+        else if(o.isLight)o.visible=false;
+      });
+      scene.add(shell);
+      signal.throwIfAborted();
+    }
     const sphere=new T.Box3().setFromObject(scene).getBoundingSphere(new T.Sphere());
     if(!(sphere.radius>0)||!Number.isFinite(sphere.radius))throw Error('无有效几何数据');
     const camera=new T.PerspectiveCamera(34,1,sphere.radius/100,sphere.radius*100);
