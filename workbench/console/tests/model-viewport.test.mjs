@@ -86,10 +86,17 @@ test('slider interaction shares navigation buffers and never changes the source 
   line.userData.copyWire=true;
   mirror.add(line);src.add(mirror);scene.add(src,other);
   const wire=line.geometry;
+  wire.setAttribute("position",geometry.attributes.position);
   let frames=0;
   const nav=createNavigation(()=>frames++);
   try{
     const live=nav.prepare([src]);
+    assert.ok(geometry.boundingBox);
+    assert.ok(geometry.boundingSphere);
+    assert.equal(wire.boundingSphere,geometry.boundingSphere);
+    const expected=new T.Box3().setFromBufferAttribute(geometry.attributes.position);
+    assert.ok(geometry.boundingBox.equals(expected));
+    assert.ok(geometry.boundingSphere.containsPoint(expected.min));
     nav.draw(scene,()=>assert.equal(src.geometry,geometry));
     let compact;
     live.touch();
