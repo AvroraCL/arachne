@@ -46,6 +46,20 @@ Switch an area to 材质节点编辑器. From 添加 create a noise texture (噪
 
 Color and highlights now follow the same pattern. Edit the source map or node for a driven parameter.
 
+### Inspect and reuse nodes
+
+- In an initialized project material, **Ctrl + Shift + left click** previews an output in the viewport. Repeat to cycle outputs. **Esc** restores the material without changing links or saving a revision.
+- **M** bypasses a node through a compatible input, **H** collapses its controls, and **F2** edits the label and header color. Right-click the canvas to arrange nodes.
+- **Ctrl + G** groups selected nodes. Select one member and right-click 公开参数 to keep its controls visible when collapsing the group with **Tab**. Click the group header, copy and paste into another material for an independent copy. **Alt + G** ungroups. **Ctrl + J** creates a frame.
+
+### Add grain to the M-01 shell
+
+In Porcelain, feed the Voronoi value to both Map Range and Bump height. Remap to 0.14–0.56 for roughness. Route the original layered normal through Bump, then connect it to the shader. Try a scale of 32 and a bump strength of 0.001. The Principled BSDF optical controls include coat, sheen and transmission.
+
+Switch to 世界环境 to import an HDR or EXR panorama. The fixed environment chain controls rotation, physical sky mix and background exposure. The viewport and path tracer share this environment. Base color textures exclude lighting and background.
+
+**Bake limits**　Subsurface scattering uses neighboring texels. Fresnel uses a supplied incidence cosine. Shader mixing combines material channels. With textured factors, coat, sheen and transmission still use material-wide weights. Check that external GLB viewers support the corresponding material extensions.
+
 ## Reuse a material
 
 Right-click a layer folder and choose 保存为智能材质. Double-click it in the personal library to apply a copy. Wear and surface noise adapt to the target model. Check UV placement for 2D graphics.
