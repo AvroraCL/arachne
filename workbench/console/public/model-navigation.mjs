@@ -151,7 +151,7 @@ export function createNavigation(request){
       return render();
     }finally{for(const [m,g] of restore)m.geometry=g;}
   }
-  return {draw,prepare,start(){clearTimeout(settle);active=true;},
+  return {draw,prepare,interacting:()=>active||!!adjusting,start(){clearTimeout(settle);active=true;},
     end(){clearTimeout(settle);settle=setTimeout(()=>{active=false;request();},100);},
     dispose(){
       stopAdjusting();clearTimeout(settle);clearTimeout(shutdown);active=false;

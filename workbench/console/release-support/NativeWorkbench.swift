@@ -2,6 +2,53 @@ import AppKit
 import Darwin
 import Foundation
 import WebKit
+import QuartzCore
+
+// One outstanding request for all visible 3D areas. WebKit may deliver rAF
+// at half display cadence. The display link only runs during interaction.
+@available(macOS 14.0, *)
+private final class ViewportClock: NSObject {
+    private var link: CADisplayLink?
+    private var pending: ((Any?, String?) -> Void)?
+    private var idle = 0
+    private var display: NSScreen?
+
+    func request(_ view: WKWebView, reply: @escaping (Any?, String?) -> Void) {
+        guard pending == nil, let window = view.window, window.occlusionState.contains(.visible),
+              let screen = window.screen, screen.maximumFramesPerSecond > 60,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { reply(0,nil); return }
+        if display !== screen || link == nil {
+            stop()
+            let next = view.displayLink(target: self, selector: #selector(pulse))
+            let hz = Float(screen.maximumFramesPerSecond)
+            next.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: hz, preferred: hz)
+            next.add(to: .main, forMode: .common)
+            display = screen
+            link = next
+        }
+        idle = 0
+        pending = reply
+    }
+
+    @objc private func pulse(_ sender: CADisplayLink) {
+        guard let reply = pending else {
+            idle += 1
+            if idle >= 4 { stop() }
+            return
+        }
+        pending = nil
+        reply(display?.maximumFramesPerSecond ?? 0, nil)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        display = nil
+        let reply = pending
+        pending = nil
+        reply?(0, nil)
+    }
+}
 
 let projectTemplateCommands = [
     ("常规", "newProject:general"), ("建模", "newProject:modeling"),
@@ -72,6 +119,14 @@ struct NativeDownloadTarget {
 final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     let window: NSWindow
     private let webView: WKWebView
+    private var viewportClock: NSObject?
+    private func stopViewportClock() {
+        if #available(macOS 14.0, *) { (viewportClock as? ViewportClock)?.stop() }
+    }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if !window.occlusionState.contains(.visible) { stopViewportClock() }
+    }
+    func windowDidChangeScreen(_ notification: Notification) { stopViewportClock() }
     private let origin: URL
     private var recoveryURL: URL
     private var rendererStopped = false
@@ -96,6 +151,10 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                           backing: .buffered, defer: false)
         super.init()
         configuration.userContentController.add(self, name: "arachne")
+        if #available(macOS 14.0, *) {
+            viewportClock = ViewportClock()
+            configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "arachneViewportFrame")
+        }
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "arachneImageClipboard")
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "arachneNodeClipboard")
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "arachneChoosePath")
@@ -151,6 +210,7 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView else { return }
+        stopViewportClock()
         rendererStopped = true
         offerRendererRecovery()
     }
@@ -176,7 +236,7 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     // Closing a window hides it, as on macOS; it does not discard an edit or
     // terminate the service. Cmd-Q is checked separately before shutdown.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender === window { sender.orderOut(nil); return false }
+        if sender === window { stopViewportClock(); sender.orderOut(nil); return false }
         return true
     }
 
@@ -236,6 +296,12 @@ final class NativeWorkbench: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "arachneViewportFrame" {
+            guard #available(macOS 14.0, *), trusted(message.frameInfo), message.webView === webView,
+                  let clock = viewportClock as? ViewportClock else { replyHandler(0, nil); return }
+            clock.request(webView, reply: replyHandler)
+            return
+        }
         if message.name == "arachneChoosePath" {
             guard trusted(message.frameInfo), window.isKeyWindow, window.attachedSheet == nil,
                   let key = message.body as? String,

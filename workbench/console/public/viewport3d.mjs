@@ -21,6 +21,7 @@ import {channelSpecs,activePaintChannels} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {applyModelState} from './paint-model-state.mjs';
 import {createNavigation} from './model-navigation.mjs';
+import {viewportClock} from './viewport-clock.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
 import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
@@ -504,7 +505,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function scheduleFrame(scanScene){
     sceneChanged||=scanScene;
     if(sequenceActive||!renderer||frame!==null||!active)return;
-    frame=requestAnimationFrame(renderFrame);
+    const interactive=(navigation.interacting()||!!axisMotion)&&!playingMotion&&!pathTracer?.enabled();
+    frame=viewportClock.request(renderFrame,interactive);
   }
   let observedMaterial=null;
   function reportMaterialFrame(text){
@@ -589,7 +591,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     if(playingMotion&&frame!==null&&active&&!sequenceActive&&!disposed)drawResizedFrame();
   }
   function drawResizedFrame(settleBuffer=false){
-    if(frame!==null)cancelAnimationFrame(frame);
+    if(frame!==null)viewportClock.cancel(frame);
     renderFrame(performance.now(),settleBuffer);
   }
   function onResize(){
@@ -1892,7 +1894,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       if(disposed)return;
       pager.dispose();reportMaterialFrame('');
       disposed=true;sequence++;textureSequence++;active=false;
-      if(frame!==null)cancelAnimationFrame(frame);
+      if(frame!==null)viewportClock.cancel(frame);
       clearTimeout(bufferResize);resizeObserver?.disconnect();stopWatchingScale?.();
       colorWatcher?.dispose();controls?.dispose();tools3D?.dispose();
       pathTracer?.dispose();disposeModel();objectOutline?.dispose();
