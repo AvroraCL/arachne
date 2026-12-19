@@ -2128,9 +2128,12 @@ export function createPaintModeling(report, project = {}) {
       refine(step,radius,restore){
         const target=step.targets[0],mesh=meshes[target.mesh],node=ownerOf(mesh).userData.modelingId;
         const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
-        const operation={type:'dynamic',node,primitive,vertices:target.vertices,positions:target.positions,mm:radius*250};
+        let operation={type:'dynamic',node,primitive,vertices:target.vertices,positions:target.positions,mm:radius*250};
         const levels=context.model.userData.sculptLevel;
-        if(levels?.node===node)Object.assign(operation,{type:'multires',count:levels.count});
+        if(levels?.node===node)operation={type:'multires',node,count:levels.count,
+          targets:step.targets.map(({mesh,vertices,positions})=>({
+            primitive:Number(meshes[mesh].userData.original.userData.modelingPrimitive?.split(':')[1]),vertices,positions
+          }))};
         trackOperation(project.refine(operation).catch(e=>{if(active){restore();context.request();}throw e;}));
       },
         report:e=>{error=e.message;notify();}});

@@ -106,3 +106,26 @@ test('M-01 mirror and array preserve both RF_Pivot slots in resident previews',a
     }
   }
 });
+
+test('M-01 RF_Pivot 分级雕刻跨材质，切级、清空上层和当前级保留材质与 UV',async()=>{
+  const node=unpack(source).doc.nodes.findIndex(n=>n.name==='RF_Pivot');
+  const slots=bytes=>{
+    const f=unpack(bytes);
+    return f.doc.meshes[f.doc.nodes[node].mesh].primitives.map(p=>({
+      material:p.material,uv:rows(f,p.attributes.TEXCOORD_0,'VEC2'),points:rows(f,p.attributes.POSITION,'VEC3')
+    }));
+  };
+  const high=await edit(source,1,{node}),before=slots(high);
+  assert.equal(before.length,2);
+  const targets=before.map(({points:[[x,y,z]]},primitive)=>({primitive,vertices:[0],positions:[x,y,z+.001]}));
+  const detail=await edit(high,1,{node,targets}),after=slots(detail);
+  for(const i of [0,1]){
+    assert.equal(before[i].material,after[i].material);
+    assert.deepEqual(before[i].uv,after[i].uv);
+    assert.ok(Math.abs(after[i].points[0][2]-targets[i].positions[2])<1e-6);
+  }
+  const coarse=await edit(detail,0,{node});
+  assert.deepEqual(slots(await edit(coarse,1,{node})),after);
+  assert.deepEqual(slots(await edit(detail,1,{node,clearLevel:true})),before);
+  assert.deepEqual(slots(await edit(await edit(coarse,0,{node,deleteHigher:true}),1,{node})),before);
+});

@@ -740,8 +740,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       }
       if(!target.faces.size)throw Error('合并后没有剩余面，请缩小距离');
     }else if(op.type==='multires'){
-      if(primitiveCount(op.node)!==1)throw Error('分级雕刻需要单材质网格');
-      applyLevels(target,op,indexSelection);
+      const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+      applyLevels(inputs,op,indexSelection);
+      for(const m of inputs)if(m!==target)indexSelection(m);
     }else if(op.type==='dynamic'){
       refineStroke(target,op);
     }else if(op.type==='quadPatch'){

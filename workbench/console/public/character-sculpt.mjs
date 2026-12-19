@@ -39,15 +39,24 @@ function capture(parts,object,edit,mask){
   function write(data,finish=false){
     const targets=[];
     for(const {mesh,g,a,start,back} of objects){
-      const vertices=[],positions=[];
+      const vertices=[],positions=[];let first=a.count,last=-1;
       for(let i=0;i<a.count;i++){
         const j=(i+start)*7;
-        if(data!==before&&data[j]===before[j]&&data[j+1]===before[j+1]&&data[j+2]===before[j+2]&&!dirty.has(j))continue;
-        dirty.add(j);p.fromArray(data,j).applyMatrix4(back);a.setXYZ(i,p.x,p.y,p.z);
+        if(data[j]===before[j]&&data[j+1]===before[j+1]&&data[j+2]===before[j+2]&&!dirty.has(j))continue;
+        dirty.add(j);first=Math.min(first,i);last=i;p.fromArray(data,j).applyMatrix4(back);a.setXYZ(i,p.x,p.y,p.z);
         if(finish){vertices.push(i);positions.push(Math.fround(p.x),Math.fround(p.y),Math.fround(p.z));}
       }
-      if(!dirty.size)continue;
-      a.needsUpdate=true;rebuildModelGeometry(g,{normals:true});
+      if(last<0)continue;
+      const attr=a.isInterleavedBufferAttribute?a.data:a,stride=attr.stride??a.itemSize;
+      attr.addUpdateRange(first*stride,(last-first+1)*stride);
+      attr.needsUpdate=true;
+      if(finish||data===before)rebuildModelGeometry(g,{normals:true});
+      else{
+        // Keep ray tests conservative while the exact bounds are deferred.
+        for(let i=first;i<=last;i++)if(dirty.has((start+i)*7)){
+          p.fromBufferAttribute(a,i);g.boundingBox?.expandByPoint(p);g.boundingSphere?.expandByPoint(p);
+        }
+      }
       if(vertices.length)targets.push({mesh:mesh.userData.modelingMesh,vertices,positions});
     }
     return targets;
@@ -136,7 +145,7 @@ export function sculptTool({context,hitAt,partsFor,edit,save,refine,busy,report}
         const {parts,object,multires}=partsFor(hit.object);if(!parts.length)return;
         if(multires&&settings.dynamic)throw Error('分级雕刻期间请关闭动态拓扑');
         const dynamic=(settings.dynamic||multires)&&settings.tool!==5;
-        if(dynamic&&(parts.length!==1||mask.size))throw Error('动态拓扑需要单材质网格，请先清除遮罩');
+        if(dynamic&&!multires&&(parts.length!==1||mask.size))throw Error('动态拓扑需要单材质网格，请先清除遮罩');
         const space=object.matrixWorld.clone().invert();
         const center=hit.point.clone().applyMatrix4(space);
         const edge=hit.point.clone().project(camera),depth=edge.z;

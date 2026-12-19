@@ -756,12 +756,15 @@ export function registerAreaEditors(registry,bridge){
       const op=modeler.meshOperation('voxel');
       if(op)void openMesh(op);else status.textContent='请先选中封闭网格';
     }));
-    const sculptLevelSelect=choice('雕刻级别',[['','分级雕刻'],...[0,1,2,3].map(n=>[String(n),'级别 '+n]),['finish','结束分级']],'',async value=>{
+    const sculptLevelSelect=choice('雕刻级别',[['','分级雕刻'],...[0,1,2,3].map(n=>[String(n),'级别 '+n]),['finish','结束分级'],['clear','清空当前级笔触'],['higher','清空更高级笔触']],'',async value=>{
       const node=modelState?.activeId;
       try{
         if(value==='')return;
         if(node==null||node<0||bridge.busy())throw Error('请先选中可雕刻的网格');
-        await meshHooks.request(project.origin(),{operation:{type:'multires',node,count:Number(value),finish:value==='finish'}});
+        const clearLevel=value==='clear',deleteHigher=value==='higher';
+        if((clearLevel||deleteHigher)&&!confirm(clearLevel?'清空当前级别的雕刻笔触？':'清空所有更高级别的雕刻笔触？'))return;
+        const count=/^[0-3]$/.test(value)?Number(value):modelState.sculptLevel;
+        await meshHooks.request(project.origin(),{operation:{type:'multires',node,count,clearLevel,deleteHigher,finish:value==='finish'}});
         sculptOptions.dynamic=false;dynamic.setAttribute('aria-pressed','false');sculptUpdate();
       }catch(error){ctx.error(error);}
       finally{sculptLevelSelect.value=String(modelState?.sculptLevel??'');syncSelectMenu(sculptLevelSelect);}
@@ -1139,7 +1142,8 @@ export function registerAreaEditors(registry,bridge){
     cameraFrameObserver.observe(stage);
     const modeler=createPaintModeling(next=>{
       if(next.modal&&modelState?.modal){modelState=next;status.textContent=next.summary;return;}
-      sculptLevelSelect.options[5].disabled=next.sculptLevel==null;
+      for(const option of [...sculptLevelSelect.options].slice(5))option.disabled=next.sculptLevel==null||
+        option.value==='higher'&&next.sculptLevel===3;
       if(mode==='sculpt'&&sculptLevelSelect.value!==String(next.sculptLevel??'')){
         sculptLevelSelect.value=String(next.sculptLevel??'');syncSelectMenu(sculptLevelSelect);
       }
