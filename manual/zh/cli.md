@@ -407,6 +407,12 @@ arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.
 
 在插件中心或用 `arachne aep enable neural-render` 启用「神经重建与材质细节」。在 `animation render` 后加 `--neural-material "Flight deck" --neural-water` 可处理指定材质和海面。材质名按工程实际名称填写，区分大小写，可重复指定最多 32 个不同材质。只处理海面时省略材质参数。用 `--neural-detail 35 --neural-stability 65` 调整强度（默认值，范围 0 到 100）。自动使用底色与法线辅助的 OIDN。要求原生不透明路径追踪，尺寸限制与时序重建一致，不能续渲。PNG 机位表的每一格独立处理。回执中 `neural.affectedPixels` 表示进入处理范围的累计像素数，`resets` 包括首帧。
 
+要让船板和浪花更明显，可追加以下参数，替换为自己的材质名。起伏只作用于已选材质，允许多次传入 `--neural-relief`。两项强度范围都是 0 到 100。勾选起伏后默认强度为 70，海浪层次默认关闭。旧命令保留原效果。
+
+```sh
+--neural-material "Hull enamel" --neural-relief "Hull enamel" --neural-relief-strength 85 --neural-water --neural-waves 80
+```
+
 动画导出与单张出图共用硬件加速设置，在 Mac 上优先使用 Metal。比较耗时请看 `--json` 回执。单位均为毫秒，`drawMs` 是累计绘制时间，`elapsedMs` 计到文件写完，`totalMs` 还计入启动命令和关闭渲染组件的时间。三者有重叠，不能相加。使用 `--brief` 时，只有额外等待达到一秒才会显示 `totalMs`。
 
 先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。CLI 视频为无声画面。

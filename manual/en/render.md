@@ -57,7 +57,10 @@ For a path-traced animation, enable OIDN 降噪 and 保留材质细节 to guide 
 1. Enable 神经重建与材质细节 (Neural reconstruction and material detail) under Settings → Plugins and tools. It is off by default.
 2. Open Animation → Export animation, choose GPU path tracing at native resolution, turn off motion blur and transparency, then check 神经重建.
 3. Select only the materials to process. Select 海面 for the procedural ocean. Other materials keep the standard guided OIDN and temporal result. Assign separate materials to lettering or characters if they share a slot with a surface you want to enhance.
-4. Preview a still first, then a few seconds of motion. Reduce 材质细节 for halos or 时序稳定 for trails. Set both to zero to see the baseline.
+4. Check 起伏 next to a dark metal material and adjust 表面起伏 to reveal seams and weathering. With the ocean selected, increase 海浪层次 for stronger reflections and foam separation. Both effects are opt-in and independent of the detail slider.
+5. Preview a still first, then a few seconds of motion. Reduce 材质细节 for halos or 时序稳定 for trails. Disable the plugin effect and keep the same denoising settings to view the baseline.
+
+Relief adjusts existing brightness and masks bright, near-black and strongly saturated regions. It cannot identify every marking baked into a texture. For exact protection, leave relief off on any material sharing that artwork.
 
 The plugin reuses OIDN with color, albedo and normal inputs. A Rust kernel matches motion, depth and materials across frames. A small local network learns texture detail from the selected surfaces within the shot. Camera cuts reset history. Water uses less history to retain moving reflections. The model is discarded after export. The project stays unchanged. No DLSS 5 weights, new geometry or generated textures are involved.
 

@@ -107,7 +107,20 @@ export function controls({el,num,field,body,session,update}){
     const row=el('label'),box=el('input');
     box.type='checkbox';box.onchange=update;
     row.append(box,el('span','',label));
-    list.append(row);options.push({label,water,box});
+    const line=el('div','motion-neural-slot');
+    line.append(row);
+    let relief;
+    if(!water){
+      const extra=el('label');
+      relief=el('input');relief.type='checkbox';
+      relief.setAttribute('aria-label',label+' 表面起伏');
+      relief.onchange=()=>{if(relief.checked)box.checked=true;update();};
+      box.onchange=()=>{if(!box.checked)relief.checked=false;update();};
+      extra.append(relief,el('span','','起伏'));
+      extra.title='在这个材质上增强明暗和纹理，适合暗色金属。与角色或标识共用贴图时请谨慎开启。';
+      line.append(extra);
+    }
+    list.append(line);options.push({label,water,box,relief});
   }
   if(session.document.paint.renderLighting?.world?.ocean)add('海面',true);
   let timer,ready=false;
@@ -128,12 +141,18 @@ export function controls({el,num,field,body,session,update}){
   readSlots();
   const detail=field(panel,'材质细节 %',num('材质细节',35,0,100,1,update));
   const stability=field(panel,'时序稳定 %',num('时序稳定',65,0,100,1,update));
-  panel.append(summary,list,el('small','motion-tip','自动开启 OIDN 细节降噪。未勾选的材质沿用原生结果。'));
+  panel.append(summary,list);
+  const strength=field(panel,'表面起伏 %',num('表面起伏',70,0,100,1,update));
+  const waves=field(panel,'海浪层次 %',num('海浪层次',0,0,100,1,update));
+  waves.title='增强浪峰、泡沫和反光对比，0 为关闭';
+  panel.append(el('small','motion-tip','未选材质保留原效果。起伏适合暗色金属，建议先试渲染检查涂装。'));
   enable.onchange=update;
   root.append(panel);body.insertBefore(root,body.querySelector('output'));
   return {
     sync(available){
       root.hidden=!available;panel.hidden=!enable.checked;
+      strength.parentNode.hidden=!options.some(o=>o.relief?.checked);
+      waves.parentNode.hidden=!options.some(o=>o.water&&o.box.checked);
       summary.textContent='处理范围　'+options.filter(o=>o.box.checked).length+' / '+options.length;
       return available&&enable.checked;
     },
@@ -142,6 +161,9 @@ export function controls({el,num,field,body,session,update}){
       const selected=options.filter(o=>o.box.checked);
       const cfg={materials:selected.filter(o=>!o.water).map(o=>o.label),water:selected.some(o=>o.water),
         detail:Number(detail.value),stability:Number(stability.value)};
+      const relief=selected.filter(o=>o.relief?.checked).map(o=>o.label);
+      if(relief.length)Object.assign(cfg,{relief,reliefStrength:Number(strength.value)});
+      if(cfg.water)cfg.waves=Number(waves.value);
       checkScope(cfg);
       return cfg;
     },

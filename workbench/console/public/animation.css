@@ -157,6 +157,9 @@ dialog.motion-export{color:var(--chrome-text,#e2e2e2);background:var(--chrome-di
 .motion-inspector[hidden],.motion-wave[hidden],.motion-sound[hidden]{display:none}
 
 .motion-neural-list{max-height:124px;overflow:auto;background:var(--chrome-input,#202020);border-radius:var(--chrome-radius,4px);margin:5px 0;padding:3px}
+.motion-neural-slot{display:flex;align-items:center}
+.motion-neural-slot label:first-child{flex:1;min-width:0}
+.motion-neural-slot label+label{color:var(--chrome-muted,#bdbdbd);flex:none}
 .motion-neural-list label{display:flex;align-items:center;gap:7px;min-height:23px;padding:0 5px;cursor:pointer}
 .motion-neural-list label:hover{background:var(--chrome-hover,#454545)}
 .motion-neural-list label span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

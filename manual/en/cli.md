@@ -407,6 +407,12 @@ For faster previews, add `--upscale quality` (75% of output width and height) or
 
 Enable the optional neural plugin with `arachne aep enable neural-render` or in the plugin center. Add `--neural-material "Flight deck" --neural-water` to `animation render` to process the named material and ocean. Use up to 32 distinct case-sensitive material names by repeating the material option, or specify water alone. Adjust `--neural-detail 35 --neural-stability 65` (defaults shown, range 0 to 100). This activates guided OIDN and requires native opaque path tracing within the same size limits as temporal reconstruction, without resume. Each PNG sheet cell starts a new history. The receipt counts eligible pixels across frames under `neural.affectedPixels`. The first frame counts as a reset.
 
+To bring out panel seams and breaking waves, add the options below using your own material name. Repeat `--neural-relief` only for materials already selected. Both strengths accept 0 to 100. Relief defaults to 70 on opted-in materials. Wave contrast defaults to zero. Existing commands keep their previous appearance.
+
+```sh
+--neural-material "Hull enamel" --neural-relief "Hull enamel" --neural-relief-strength 85 --neural-water --neural-waves 80
+```
+
 Animation and still renders share the same hardware acceleration settings, with Metal preferred on macOS. Use `--json` to compare times in milliseconds. `drawMs` measures cumulative frame drawing, `elapsedMs` runs through file creation, and `totalMs` includes command setup and renderer shutdown. These times overlap. With `--brief`, `totalMs` appears only when the extra wait reaches one second.
 
 Render a test sheet before starting a movie. The renderer uses the workbench graphics runtime. Select `--realtime` for rasterization. CLI videos are silent.
