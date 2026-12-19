@@ -1,3 +1,4 @@
+import {activeExtension} from './extension-center.mjs';
 import {animationFrames} from './paint-delivery-options.mjs';
 import {framePlan,simplifyChannel} from './animation-edit.mjs';
 import {mountStudio} from './animation-studio.mjs';
@@ -221,48 +222,79 @@ function exporter(ctx,s){
   const oidn=toggle('OIDN 降噪'),guides=toggle('保留材质细节'),alpha=toggle('透明背景'),resume=toggle('断点续渲',format.value==='png');
   guides.parentNode.title='采集底色和法线，减少降噪时纹理丢失。仅支持不透明画面，会增加显存占用。';
   oidn.onchange=alpha.onchange=update;
-  let resumeEdited=false;
+  let resumeEdited=false,addon,neural;
+  function unload(){
+    addon?.dispose();addon=null;neural=null;
+  }
+  function refresh(){
+    unload();
+    if(activeExtension('neural-render')){
+      import('./neural-render.mjs').then(({controls})=>{
+        if(!dialog.open||!activeExtension('neural-render')||addon||s.exporting)return;
+        addon=controls({el,field,num,body,session:s,update});update();
+      }).catch(e=>{info.textContent=e.message;});
+    }
+    update();
+  }
+  dialog.addEventListener('close',unload);
+  function changed(){if(dialog.open&&!s.exporting)refresh();}
+  window.addEventListener('arachne-extensions',changed);
   resume.onchange=()=>{resumeEdited=true;};
   function update(){
-    for(const n of [count,oidn])n.parentNode.hidden=engine.value!=='trace';
+    neural=null;
     const png=format.value==='png';
     alpha.parentNode.hidden=!png;
-    guides.parentNode.hidden=engine.value!=='trace'||!oidn.checked||(png&&alpha.checked);
+    const useAddon=addon?.sync(engine.value==='trace'&&blur.value==='1'&&(png?!alpha.checked:upscale.value==='native'));
+    count.parentNode.hidden=engine.value!=='trace';
+    oidn.parentNode.hidden=engine.value!=='trace'||useAddon;
+    guides.parentNode.hidden=oidn.parentNode.hidden||!oidn.checked||(png&&alpha.checked);
+    temporal.parentNode.hidden=!!useAddon;
     if(!resumeEdited)resume.checked=png;
     const allow=engine.value==='trace'&&!png&&blur.value==='1';
     upscale.closest('label').hidden=!allow;
     const reconstruct=allow&&upscale.value!=='native';
     temporal.disabled=reconstruct;
     temporal.checked=reconstruct||(temporalPreference??(!png&&engine.value==='trace'&&oidn.checked&&!resume.checked));
-    resume.parentNode.hidden=temporal.checked;
+    resume.parentNode.hidden=temporal.checked||useAddon;
     sound.parentNode.hidden=png||!(s.clip.sounds?.length||s.clip.audio);
     shutter.parentNode.hidden=blur.value==='1';
     try{
+      if(useAddon)neural=addon.value();
       const plan=framePlan(s.clip,range());
-      info.textContent=dimensions().join(' × ')+'　'+plan.count+' 帧　'+Number(plan.fps.toFixed(3))+' fps'+(png?'　保留原帧号':'')+(temporal.checked?'　跨帧降噪需要连续渲染':'');
+      info.textContent=dimensions().join(' × ')+'　'+plan.count+' 帧　'+Number(plan.fps.toFixed(3))+' fps'+(png?'　保留原帧号':'')+(neural?'　神经重建':temporal.checked?'　跨帧降噪需要连续渲染':'');
       go.disabled=false;
     }catch(e){info.textContent=e.message;go.disabled=true;}
   }
   const cancel=button('取消',()=>s.exporting?s.cancel():dialog.close());
   const go=button('开始导出',async()=>{
     const [w,h]=dimensions();
-    const busy=b=>{for(const n of [go,format,size,scale,start,end,step,...presets.children,engine,count,oidn,guides,alpha,resume,sound,blur,shutter,temporal,upscale])n.disabled=b;[size,scale,format,engine,blur,upscale].forEach(n=>syncSelectMenu(n));};
+    const busy=b=>{
+      addon?.busy(b);
+      const selects=[size,scale,format,engine,blur,upscale];
+      for(const n of [go,...selects,start,end,step,...presets.children,count,oidn,guides,alpha,resume,sound,shutter,temporal])n.disabled=b;
+      selects.forEach(n=>syncSelectMenu(n));
+    };
+    if(s.exporting)return;
+    update();
+    if(go.disabled)return;
+    if(neural&&!activeExtension('neural-render')){refresh();return;}
     busy(true);info.textContent='准备渲染…';
     const trace=engine.value==='trace',png=format.value==='png';
     const options={...range(),trace,samples:trace?samples:1,oidn:trace&&oidn.checked,
       guides:trace&&oidn.checked&&guides.checked&&!(png&&alpha.checked),transparent:png&&alpha.checked,resume:!temporal.checked&&resume.checked,
       upscale:trace&&!png&&blur.value==='1'?upscale.value:'native',
       sound:!png&&sound.checked,blur:+blur.value,shutter:+shutter.value/360,temporal:temporal.checked ? .65 : 0};
+    if(neural)Object.assign(options,{neural,oidn:true,guides:true,temporal:.65,resume:false});
     try{await s.output(format.value,w,h,(n,count,status)=>info.textContent=(status||'正在导出')+' '+n+' / '+count,options);dialog.close();}
-    catch(e){info.textContent=e.message;}
-    finally{busy(false);update();}
+    catch(e){busy(false);update();info.textContent=e.message;return;}
+    busy(false);update();
   },'motion-primary');
   dialog.oncancel=e=>{if(s.exporting){e.preventDefault();s.cancel();}};
   body.append(info);foot.append(cancel,go);dialog.append(header,body,foot);document.body.append(dialog);
   [size,scale,format,engine,blur,upscale].forEach(n=>enhanceSelectMenu(n));
   return {open(){
-    s.stop();applyRange([s.clip.start,s.clip.end]);dialog.showModal();
-  },dispose(){s.cancel();dialog.remove();}};
+    s.stop();applyRange([s.clip.start,s.clip.end]);dialog.showModal();refresh();
+  },dispose(){window.removeEventListener('arachne-extensions',changed);unload();s.cancel();dialog.remove();}};
 }
 
 const motionIcons={

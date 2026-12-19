@@ -33,6 +33,18 @@ pub struct Film {
     /// 时序重建。quality 使用 75% 边长，balanced 与 Mac MetalFX 使用 2/3
     #[arg(long,value_parser=["native","quality","balanced","metalfx"],default_value="native")]
     upscale: String,
+    /// 神经重建插件。只处理指定的材质名，可重复传入
+    #[arg(long)]
+    neural_material: Vec<String>,
+    /// 将解析海面加入神经重建范围
+    #[arg(long)]
+    neural_water: bool,
+    /// 材质细节强度 0..100，默认 35
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=100))]
+    neural_detail: Option<u8>,
+    /// 时序稳定强度 0..100，默认 65
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=100))]
+    neural_stability: Option<u8>,
     /// 使用实时材质代替默认的路径追踪
     #[arg(long, conflicts_with = "samples")]
     realtime: bool,
@@ -93,6 +105,31 @@ impl Film {
             }
             options["temporal"] = json!(0.65);
             options["upscale"] = json!(self.upscale);
+        }
+        if self.neural_water || !self.neural_material.is_empty() {
+            if self.upscale != "native"
+                || self.realtime
+                || self.resume
+                || self.temporal == "off"
+                || w * h > 8_388_608
+                || w.min(h) < 16
+            {
+                return Err("神经重建需要原生路径追踪，边长至少 16，最多 8388608 像素，不能关闭跨帧处理或续渲".into());
+            }
+            let names: std::collections::BTreeSet<_> = self.neural_material.iter().collect();
+            if names.len() != self.neural_material.len()
+                || names.len() > 32
+                || names.iter().any(|s| s.trim().is_empty())
+            {
+                return Err("请指定不重复的材质名称，最多 32 个".into());
+            }
+            options["neural"] = json!({"materials":self.neural_material,"water":self.neural_water,
+                "detail":self.neural_detail.unwrap_or(35),"stability":self.neural_stability.unwrap_or(65)});
+            options["oidn"] = json!(true);
+            options["guides"] = json!(true);
+            options["temporal"] = json!(0.65);
+        } else if self.neural_detail.is_some() || self.neural_stability.is_some() {
+            return Err("请先用 --neural-material 或 --neural-water 选择处理范围".into());
         }
         let mut shots = Vec::new();
         if movie {
@@ -246,6 +283,34 @@ mod tests {
             assert!(plan(&[base.as_slice(), extra].concat()).is_err());
         }
         assert!(plan(&["--frame", "1", "--upscale", "quality", "--output", "x.png"]).is_err());
+    }
+    #[test]
+    fn neural_requires_an_explicit_scope_and_compatible_export() {
+        let base = ["--frames", "1:5", "--output", "x.mp4"];
+        let scoped = [
+            base.as_slice(),
+            &["--neural-material", "Flight deck", "--neural-water"],
+        ]
+        .concat();
+        let job = plan(&scoped).unwrap();
+        assert_eq!(
+            job["options"]["neural"]["materials"],
+            json!(["Flight deck"])
+        );
+        assert_eq!(job["options"]["guides"], true);
+        assert_eq!(job["options"]["neural"]["water"], true);
+        for args in [
+            &["--upscale", "quality"][..],
+            &["--realtime"],
+            &["--resume"],
+            &["--neural-detail", "101"],
+            &["--neural-material", "Flight deck"],
+        ] {
+            assert!(plan(&[scoped.as_slice(), args].concat()).is_err());
+        }
+        assert!(plan(&[base.as_slice(), &["--neural-detail", "60"]].concat()).is_err());
+        assert!(plan(&["--frame", "1", "--neural-water", "--output", "test.png"]).is_ok());
+        assert!(plan(&base).unwrap()["options"]["neural"].is_null());
     }
     #[test]
     fn split_video_sampling_limits_and_formats() {

@@ -405,6 +405,8 @@ arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.
 
 要缩短试片时间，在上述视频命令中加入 `--upscale quality`（按输出宽高的 75% 渲染）或 `--upscale balanced`（按 2/3 渲染，例如从 720p 重建到 1080p）。支持 MetalFX 的统一内存 Mac 可选 `--upscale metalfx`（macOS 13 及以上，同为 2/3）。这三档会开启跨帧处理，要求边长至少 16 像素、总计不超过 8,388,608 像素，不能搭配续渲、多次运动模糊或 `--temporal off`。细线和文字可能变软，交付前建议用 `--upscale native` 对照。
 
+在插件中心或用 `arachne aep enable neural-render` 启用「神经重建与材质细节」。在 `animation render` 后加 `--neural-material "Flight deck" --neural-water` 可处理指定材质和海面。材质名按工程实际名称填写，区分大小写，可重复指定最多 32 个不同材质。只处理海面时省略材质参数。用 `--neural-detail 35 --neural-stability 65` 调整强度（默认值，范围 0 到 100）。自动使用底色与法线辅助的 OIDN。要求原生不透明路径追踪，尺寸限制与时序重建一致，不能续渲。PNG 机位表的每一格独立处理。回执中 `neural.affectedPixels` 表示进入处理范围的累计像素数，`resets` 包括首帧。
+
 动画导出与单张出图共用硬件加速设置，在 Mac 上优先使用 Metal。比较耗时请看 `--json` 回执。单位均为毫秒，`drawMs` 是累计绘制时间，`elapsedMs` 计到文件写完，`totalMs` 还计入启动命令和关闭渲染组件的时间。三者有重叠，不能相加。使用 `--brief` 时，只有额外等待达到一秒才会显示 `totalMs`。
 
 先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。CLI 视频为无声画面。
