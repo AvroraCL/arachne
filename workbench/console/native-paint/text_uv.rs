@@ -32,7 +32,10 @@ pub(crate) fn basis(
 }
 
 fn stretch(uv: [[f64; 2]; 3], xyz: Triangle, sample: [f64; 2]) -> Option<f64> {
-    let [tu, tv] = basis(uv, xyz, Some(sample))?;
+    axis_ratio(basis(uv, xyz, Some(sample))?)
+}
+
+pub(crate) fn axis_ratio([tu, tv]: [Point; 2]) -> Option<f64> {
     let (lu, lv) = (dot(tu, tu).sqrt(), dot(tv, tv).sqrt());
     // Two scale factors cannot undo severe shear.
     if lu == 0. || lv == 0. || dot(tu, tv).abs() > 0.15 * lu * lv {
@@ -41,7 +44,7 @@ fn stretch(uv: [[f64; 2]; 3], xyz: Triangle, sample: [f64; 2]) -> Option<f64> {
     Some(lu / lv)
 }
 
-fn aspect(ratios: impl Iterator<Item = f64>) -> Option<f64> {
+pub(crate) fn aspect(ratios: impl Iterator<Item = f64>) -> Option<f64> {
     let mut range = (f64::INFINITY, 0_f64);
     for r in ratios {
         if !(0.05..=20.).contains(&r) {

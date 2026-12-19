@@ -3,7 +3,7 @@ use super::{
     check, coatings,
     delivery_cli::{self, Export, Output},
     regions::Regions,
-    registered_scene::{console_command, desktop_workbench, piped, PaintSession},
+    registered_scene::{console_command, desktop_workbench, piped},
 };
 use clap::Subcommand;
 use serde::Deserialize;
@@ -21,6 +21,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Subcommand)]
 pub enum Deliver {
+    /// 全模型自动扫描 UV 接缝与编号区域。指定新目录可得到检查图、完整接缝坐标和报告
+    Scan {
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        if_revision: Option<u64>,
+    },
     /// 创建四视图预设。--skin 使用主材质且不含浏览器保护规则，需要保护时请在战雷插件内保存预设
     Init {
         #[arg(long)]
@@ -189,49 +196,64 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
                 json!({"delivery":true,"passed":true,"project":id,"revision":revision,"preset":output,"warnings":warnings}),
             );
         }
+        Deliver::Scan {
+            output,
+            if_revision,
+        } => (
+            None,
+            output.map(std::path::absolute).transpose()?,
+            if_revision,
+        ),
         Deliver::Check {
             preset,
             if_revision,
-        } => (preset, None, if_revision),
+        } => (Some(preset), None, if_revision),
         Deliver::Run {
             preset,
             output,
             if_revision,
-        } => (preset, Some(std::path::absolute(output)?), if_revision),
+        } => (
+            Some(preset),
+            Some(std::path::absolute(output)?),
+            if_revision,
+        ),
     };
     let mut report = json!({"delivery":true,"version":1,"project":id,"revision":revision,"uvSha256":uv,
-        "mode":if output.is_some(){"run"}else{"check"},"passed":false,"warnings":[],"acceptance":[]});
+        "mode":if preset.is_none(){"scan"}else if output.is_some(){"run"}else{"check"},"passed":false,"warnings":[],"acceptance":[]});
     let mut step = "preset";
     let result = (|| -> Result<()> {
         if let Some(path) = &output {
             unused(path)?;
         }
-        if fs::metadata(&preset)?.len() > 1024 * 1024 {
-            return Err("交付预设不能超过 1 MiB".into());
-        }
-        let bytes = fs::read(preset)?;
-        let plan = Preset::parse(&bytes)?;
-        report["presetSha256"] =
-            json!(arachne_paint::file_hash::digest_hex(Sha256::digest(&bytes)));
         step = "revision";
         if expected.is_some_and(|n| n != revision) {
             return Err("工程修订已变化".into());
         }
-        step = "uv";
-        if plan.uv_sha256 != uv {
-            return Err("UV 与预设不一致，请复核模型和贴图位置".into());
-        }
-        if output.is_none() {
-            // Validate the actual registered geometry, including its UV digest.
-            arachne_paint::ProofViews::open(&doc)?;
-        }
-        report["views"] = json!(plan.views);
-        report["viewSize"] = json!(plan.view_size);
-        if plan.checks.is_empty() {
-            report["warnings"] = json!(["未配置基准工程和区域验收"]);
-        }
+        step = "preset";
+        let scan_only = preset.is_none();
+        let plan = if let Some(preset) = preset {
+            if fs::metadata(&preset)?.len() > 1024 * 1024 {
+                return Err("交付预设不能超过 1 MiB".into());
+            }
+            let bytes = fs::read(preset)?;
+            let plan = Preset::parse(&bytes)?;
+            report["presetSha256"] =
+                json!(arachne_paint::file_hash::digest_hex(Sha256::digest(&bytes)));
+            step = "uv";
+            if plan.uv_sha256 != uv {
+                return Err("UV 与预设不一致，请复核模型和贴图位置".into());
+            }
+            report["views"] = json!(plan.views);
+            report["viewSize"] = json!(plan.view_size);
+            if plan.checks.is_empty() {
+                report["warnings"] = json!(["未配置基准工程和区域验收"]);
+            }
+            Some(plan)
+        } else {
+            None
+        };
         step = "acceptance";
-        for test in &plan.checks {
+        for test in plan.iter().flat_map(|p| &p.checks) {
             if test.baseline == id
                 || service.request(&format!("/api/projects/{}", test.baseline), None)?["source"]
                     ["uvSha256"]
@@ -255,7 +277,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
         }
         step = "stage";
         let stage = output.as_deref().map(Stage::new).transpose()?;
-        if let Some(skin) = plan.skin {
+        if let Some(skin) = plan.as_ref().and_then(|p| p.skin.as_ref()) {
             step = "skin";
             let job = json!({"type":"wt-skin","project":id,"revision":revision,"base":service.base,
                 "output":stage.as_ref().map(|s|s.0.join("skin.zip")),"skin":skin});
@@ -274,10 +296,58 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
                     .extend(warnings.iter().cloned());
             }
         }
-        if let Some(s) = &stage {
+        step = "inspection";
+        let mut sheet = arachne_paint::ProofViews::open(&doc)?;
+        let inventory = service.request(&format!("{root}/paint/texture-sets"), None)?;
+        if inventory["revision"] != revision {
+            return Err("扫描期间工程已变化".into());
+        }
+        let names: BTreeSet<_> = inventory["textureSets"]
+            .as_array()
+            .ok_or("缺少纹理集列表")?
+            .iter()
+            .filter(|t| t["paintable"] == true)
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        let mut pairs = stage
+            .as_ref()
+            .filter(|_| scan_only)
+            .map(|s| fs::File::create_new(s.0.join("seams.json")).map(io::BufWriter::new))
+            .transpose()?;
+        let (inspection, png) = sheet.inspect_delivery(
+            &doc, stage.is_some(), pairs.as_mut().map(|p|p as &mut dyn Write),
+            |slot,n| {
+                if !names.contains(slot) {return Ok(None);}
+                let body=json!({"textureSet":slot,"revision":revision,"format":"pbr8","resolution":n,"tileBase":true});
+                service.post_preview(&id,&body).map(Some)
+            },
+        )?;
+        if let Some(mut file) = pairs {
+            file.flush()?;
+        }
+        if let (Some(dir), Some(png)) = (&stage, png) {
+            fs::write(dir.0.join("inspection.png"), png)?;
+        }
+        if inspection["slots"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["baseOnly"] == true))
+        {
+            report["warnings"].as_array_mut().unwrap().push(json!(
+                "独立 UDIM 瓦片只检查网格与基础贴图，不验收跨瓦片色差"
+            ));
+        }
+        if inspection["unavailable"]
+            .as_array()
+            .is_some_and(|slots| !slots.is_empty())
+        {
+            report["warnings"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("部分材质没有可用贴图，仅检查网格与文字层"));
+        }
+        report["inspection"] = inspection;
+        if let (Some(s), Some(plan)) = (&stage, plan) {
             step = "views";
-            let session = PaintSession::open(Some(&id), Some(data.clone()), Some(revision))?;
-            let sheet = session.proof_sheet(None, false)?;
             report["unpaintedSlots"] = json!(sheet.missing());
             let directions = coatings::view_directions(&plan.views);
             fs::write(

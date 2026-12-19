@@ -898,7 +898,10 @@ fn compact_check(report: &mut Value) {
 fn brief(mut value: Value, projected: bool) -> Value {
     if value["delivery"] == true {
         if value["passed"] == true {
-            trim(&mut value, &["passed","project","revision","output","preset","warnings","views","dds"]);
+            if let Some(scan) = value.get_mut("inspection") {
+                trim(scan, &["objects","seamEdges","materialBoundaries","sampled","review","labels","editable","candidates","unavailable"]);
+            }
+            trim(&mut value, &["passed","project","revision","output","preset","warnings","views","dds","inspection"]);
         }
         return value;
     }

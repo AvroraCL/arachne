@@ -11,9 +11,9 @@ type Texcoords = [[f64; 2]; 3];
 type WeldedCorner = [i64; 3];
 
 #[derive(Clone, Copy)]
-struct FaceEdge {
-    face: usize,
-    corners: [usize; 2],
+pub(crate) struct FaceEdge {
+    pub(crate) face: usize,
+    pub(crate) corners: [usize; 2],
 }
 
 enum EdgePair {
@@ -67,6 +67,31 @@ fn uv_seam(a: FaceEdge, b: FaceEdge, uv: &[Texcoords]) -> bool {
         uv[a.face][left].into_iter().zip(uv[b.face][right])
             .any(|(a, b)| !((a - b).abs() <= 1e-5 + 1e-5 * b.abs()))
     })
+}
+
+/// Use the same welded, object-scoped edge keys as UV editing. Both sides
+/// have the same world-space orientation, including mirrored islands.
+/// Unlike projection propagation, inspection must keep sharp folds.
+pub(crate) fn delivery_seams(
+    points: &[Triangle], objects: &[i32], uv: &[Texcoords], materials: &[i32], valid: &[u8],
+    mut visit: impl FnMut([FaceEdge; 2]),
+) -> [usize; 3] {
+    let mut skipped = [0; 3];
+    for edge in ordered_edges(points, objects) {
+        match edge {
+            EdgePair::One(_) => skipped[0] += 1,
+            EdgePair::NonManifold => skipped[1] += 1,
+            EdgePair::Two(a, b) => {
+                let (i, j) = (a.face, b.face);
+                if i == j || valid[i] == 0 || valid[j] == 0 {
+                    skipped[2] += 1;
+                } else if materials[i] != materials[j] || uv_seam(a, b, uv) {
+                    visit([a, b]);
+                }
+            }
+        }
+    }
+    skipped
 }
 
 pub(crate) fn adjacent<'a>(

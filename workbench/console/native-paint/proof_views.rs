@@ -1,6 +1,7 @@
 //! Orthographic contact sheets for checking UV placement without a render service.
 //! The default previews base colour. An optional second row compares material highlights.
 mod comparison;
+mod inspection;
 use comparison::{Comparison, Light};
 use crate::{
     document_png::{document_png_info, encode_scanlines},
