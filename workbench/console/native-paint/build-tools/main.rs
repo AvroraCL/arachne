@@ -209,7 +209,12 @@ struct Kernel {
     filename: &'static str,
 }
 
-const KERNELS: [Kernel; 6] = [
+const KERNELS: [Kernel; 7] = [
+    Kernel {
+        name: "neural-render",
+        package: Some("arachne_neural_render"),
+        filename: "neural-render.wasm",
+    },
     Kernel {
         name: "update-policy",
         package: Some("arachne_update_policy"),
@@ -242,7 +247,7 @@ const KERNELS: [Kernel; 6] = [
     },
 ];
 
-const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|chromove-dds|update-policy> [输出目录]";
+const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools windows-x64 <输出目录>\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection|neural-render|chromove-dds|update-policy> [输出目录]";
 
 fn execute(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     let action = args.next();
