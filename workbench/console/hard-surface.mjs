@@ -603,13 +603,12 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide'){
         const pack=request.preview&&request.previewEncoding==='indexed32'&&step===steps.length-1&&
-          !capture&&inputs.length===1&&changed.size===1&&!hidden.has(op.node)&&
+          !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
-        if(pack){
-          const result=surfaceGeometry(target,op,true);
-          if(result)return {steps,faceCount:result.faceCount,visibleParts:[{node:op.node,primitive:0,
-            replaceNode:true,materialName:doc.materials?.[target.material]?.name,packed:result.packed}]};
-        }else subdivideSlots(inputs,op);
+        const result=subdivideSlots(inputs,op,pack);
+        if(result)return {steps,faceCount:result.faceCount,visibleParts:Array.from(changed.values(),({mesh,i:primitive})=>({
+          node:op.node,primitive,replaceNode:true,materialName:doc.materials?.[mesh.material]?.name,
+          packed:result.packed[primitive]}))};
       }
       for(const input of inputs){
         if(op.type!=='subdivide')editNormals(input,op);

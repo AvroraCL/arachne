@@ -49,11 +49,9 @@ fn order(p: [Point; 4], normal: Point) -> Option<[usize; 6]> {
     Some(indices)
 }
 
-pub(super) fn pack(mesh: &Surface) -> Option<Vec<u8>> {
+pub(super) fn pack(mesh: &Surface, parts: &[usize]) -> Option<Vec<u8>> {
     let mut normals = vec![[0.; 3]; mesh.points.len()];
-    let mut indices = Vec::with_capacity(mesh.faces.len() * 6);
-    let mut rows = Vec::new();
-    let mut lookup = HashMap::new();
+    let mut orders = Vec::with_capacity(mesh.faces.len());
     for face in &mesh.faces {
         let p = std::array::from_fn(|i| mesh.points[face[i].0]);
         let [a, b, c, d] = p;
@@ -61,10 +59,44 @@ pub(super) fn pack(mesh: &Surface) -> Option<Vec<u8>> {
         if dot(n, n) < 1e-26 {
             return None;
         }
-        let order = order(p, direction(n))?;
+        orders.push(order(p, direction(n))?.map(|i| i as u8));
+        for (id, _) in face {
+            normals[*id] = add(normals[*id], n);
+        }
+    }
+    // Smooth normals across material boundaries, but give each primitive
+    // its own compact index space. Reuse the single-part MSP1 payload.
+    let mut out = Vec::new();
+    let lengths = [mesh.faces.len()];
+    let parts = if parts.is_empty() {
+        &lengths[..]
+    } else {
+        out.extend(b"MSP2");
+        parts
+    };
+    let mut start = 0usize;
+    for &len in parts {
+        let end = start.checked_add(len)?;
+        append_part(&mut out, mesh, &normals, &orders, start..end)?;
+        start = end;
+    }
+    (start == mesh.faces.len()).then_some(out)
+}
+
+fn append_part(
+    out: &mut Vec<u8>,
+    mesh: &Surface,
+    normals: &[Point],
+    orders: &[[u8; 6]],
+    range: std::ops::Range<usize>,
+) -> Option<()> {
+    let faces = mesh.faces.get(range.clone())?;
+    let mut indices = Vec::with_capacity(faces.len() * 6);
+    let mut rows = Vec::new();
+    let mut lookup = HashMap::new();
+    for (face, order) in faces.iter().zip(&orders[range]) {
         let mut corners = [0; 4];
         for (i, (id, uv)) in face.iter().enumerate() {
-            normals[*id] = add(normals[*id], n);
             let uv = [uv[0] as f32, uv[1] as f32];
             let next = u32::try_from(rows.len()).ok()?;
             corners[i] = *lookup
@@ -74,12 +106,12 @@ pub(super) fn pack(mesh: &Surface) -> Option<Vec<u8>> {
                     next
                 });
         }
-        indices.extend(order.map(|i| corners[i]));
+        indices.extend(order.map(|i| corners[i as usize]));
     }
     drop(lookup);
-    let mut out = Vec::with_capacity(12 + rows.len() * 32 + indices.len() * 4);
+    out.reserve(12 + rows.len() * 32 + indices.len() * 4);
     out.extend(b"MSP1");
-    out.extend(u32::try_from(mesh.faces.len()).ok()?.to_le_bytes());
+    out.extend(u32::try_from(faces.len()).ok()?.to_le_bytes());
     out.extend(u32::try_from(rows.len()).ok()?.to_le_bytes());
     for &(id, _) in &rows {
         for x in mesh.points[id] {
@@ -103,5 +135,5 @@ pub(super) fn pack(mesh: &Surface) -> Option<Vec<u8>> {
     for i in indices {
         out.extend(i.to_le_bytes());
     }
-    Some(out)
+    Some(())
 }

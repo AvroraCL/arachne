@@ -325,7 +325,15 @@ test('多材质网格整壳细分并继承缝合边',async()=>{
   file.doc.materials.push({...file.doc.materials[0],name:'侧面'});
   file.doc.meshes[0].primitives=[faces.slice(0,3),faces.slice(3)].map((rows,i)=>
     encodeMesh({...m,faces:new Map(rows),material:i,seams:[rows[0][1].slice(0,2).map(c=>c.id)]},out));
-  const result=await edit(out.finish(),{type:'subdivide',count:2});
+  const input=out.finish(),operation={node:0,type:'subdivide',count:2};
+  const result=await edit(input,operation);
+  const full=await evaluateMesh(input,{operation,preview:true});
+  const fast=await evaluateMesh(input,{operation,preview:true,previewEncoding:'indexed32'});
+  assert.equal(fast.faceCount,96);
+  assert.deepEqual(fast.visibleParts.map(p=>[p.primitive,p.materialName,p.replaceNode]),
+    full.visibleParts.map(p=>[p.primitive,p.materialName,p.replaceNode]));
+  for(const [i,p] of fast.visibleParts.entries())
+    comparePacked(previewGeometry(full.visibleParts[i].mesh,true),p.packed);
   const pieces=[0,1].map(i=>loadPart(unpack(result.bytes),0,i));
   assert.deepEqual(pieces.map(p=>p.faces.size),[48,48]);
   assert.ok(pieces.every(p=>p.seams.length>=4));
@@ -384,6 +392,10 @@ test('indexed subdivision preview preserves triangle order, split UVs, normals a
   const preview=previewEncoding=>evaluateMesh(bytes,{operation,preview:true,previewEncoding});
   const full=previewGeometry((await preview()).visibleParts[0].mesh,true);
   const packed=(await preview('indexed32')).visibleParts[0].packed;
+  comparePacked(full,packed);
+});
+
+function comparePacked(full,packed){
   assert.ok(packed.positions.length<full.positions.length);
   function trianglesOf(view,field,width){
     const indices=Buffer.from(view.indices,'base64'),values=Buffer.from(view[field],'base64');
@@ -397,7 +409,7 @@ test('indexed subdivision preview preserves triangle order, split UVs, normals a
   for(const [name,width] of [['positions',3],['uvs',2],['normals',3]])
     assert.ok(trianglesOf(full,name,width).equals(trianglesOf(packed,name,width)),name);
   assert.equal(packed.affected,full.affected);
-});
+}
 
 test('secondary UVs, colors and joint weights survive topology edits and reopen',async()=>{
   const {doc,bin}=unpack(cube()),out=writer(doc,bin);

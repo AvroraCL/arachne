@@ -21,6 +21,8 @@ struct Request {
     #[serde(default)]
     preview: bool,
     #[serde(default)]
+    preview_parts: Vec<usize>,
+    #[serde(default)]
     crease: Vec<(usize, usize, f64)>,
     #[serde(default)]
     resolution: usize,
@@ -48,6 +50,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .any(|f| f.len() < 3 || f.iter().any(|(i, uv)| *i >= n || uv.len() != 2))
     {
         return Err("网格输入无效".into());
+    }
+    // Every input corner produces a quad, then each quad produces four.
+    // Partitions remain contiguous because refinement preserves parent order.
+    if !req.preview_parts.is_empty() {
+        if req.resolution != 0 || !(1..=3).contains(&req.levels) {
+            return Err("细分预览参数无效".into());
+        }
+        let mut rest = req.faces.as_slice();
+        for len in &mut req.preview_parts {
+            if *len == 0 || *len > rest.len() {
+                return Err("细分预览材质范围无效".into());
+            }
+            let (part, tail) = rest.split_at(*len);
+            *len = part.iter().map(Vec::len).sum::<usize>() * 4usize.pow(req.levels as u32 - 1);
+            rest = tail;
+        }
+        if !rest.is_empty() {
+            return Err("细分预览材质不完整".into());
+        }
     }
     let result = if req.resolution > 0 {
         voxel(&req)?
@@ -96,8 +117,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             faces: req.faces,
         }
     };
-    if req.preview && req.resolution == 0 {
-        if let Some(bytes) = preview::pack(&result) {
+    if (req.preview || !req.preview_parts.is_empty()) && req.resolution == 0 {
+        if let Some(bytes) = preview::pack(&result, &req.preview_parts) {
             use std::io::Write;
             io::stdout().lock().write_all(&bytes)?;
             return Ok(());
