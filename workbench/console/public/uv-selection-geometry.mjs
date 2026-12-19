@@ -2801,3 +2801,40 @@ export function weightNeighbors(source,target){
   const result=new Float64Array(kernel.memory.buffer,coordinatePointer+source.length*8,target.length);
   return Uint32Array.from({length:target.length/3},(_,i)=>result[3*i]);
 }
+
+// Scratch is shared with other geometry commands. Copy only the results out,
+// and reacquire the memory buffer after any call which can grow the heap.
+export function editVertexIds(xyz){
+  if(!xyz.length||xyz.length%3)throw Error("网格坐标数量无效");
+  const count=xyz.length/3;
+  const data=coordinates(xyz.length+Math.ceil(count/2)),ptr=data.byteOffset,ids=ptr+8*xyz.length;
+  data.set(xyz);
+  if(!kernel.edit_vertex_ids(ptr,ids,count))throw Error('网格坐标无效');
+  return new Uint32Array(kernel.memory.buffer,ids,count).slice();
+}
+
+export function packEditTriangles(faces){
+  const total=faces.size*3,chunk=Math.min(2048,faces.size);
+  const data=coordinates(chunk*39),ptr=data.byteOffset,out=ptr+chunk*27*8;
+  const positions=new Float32Array(total*3),normals=new Float32Array(total*3),uv=new Float32Array(total*2);
+  let offset=0,k=0;
+  for(const face of faces.values()){
+    for(let i=0;i<3;i++){
+      const c=face[i],n=c.n;
+      data[k++]=c.p.x;data[k++]=c.p.y;data[k++]=c.p.z;
+      data[k++]=n?.x??0;data[k++]=n?.y??0;data[k++]=n?.z??0;
+      data[k++]=c.uv.x;data[k++]=c.uv.y;data[k++]=n?1:0;
+    }
+    if(k===chunk*27||offset+k/9===total){
+      const count=k/9;
+      const status=kernel.edit_triangles(ptr,out,count/3);
+      if(status)throw Error(status===1?'选区包含退化面':'网格坐标无效');
+      const values=new Float32Array(data.buffer,out,count*8);
+      positions.set(values.subarray(0,count*3),offset*3);
+      normals.set(values.subarray(count*3,count*6),offset*3);
+      uv.set(values.subarray(count*6),offset*2);
+      offset+=count;k=0;
+    }
+  }
+  return [positions,normals,uv];
+}

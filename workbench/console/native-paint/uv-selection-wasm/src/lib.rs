@@ -120,6 +120,7 @@ mod model_transform;
 #[path = "../../model_transform.rs"]
 mod registered_model_transform;
 mod model_normals;
+mod edit_buffers;
 mod model_position_read;
 mod model_selection;
 mod model_edit_selection;

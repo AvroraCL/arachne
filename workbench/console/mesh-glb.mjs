@@ -1,5 +1,5 @@
 import {getHeapStatistics} from 'node:v8';
-import {capacity,recommendedCapacity} from './public/uv-selection-geometry.mjs';
+import {capacity,recommendedCapacity,editVertexIds,packEditTriangles} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
 
 export function unpack(bytes){
@@ -23,12 +23,15 @@ export function writer(doc,original){
   }
   function attribute(values,type,componentType,extras){
     const dims={VEC3:3,VEC2:2,SCALAR:1}[type],count=values.length/dims;
-    const bytes=componentType===5126?new Float32Array(values):new Uint32Array(values);
-    const accessor={bufferView:append(Buffer.from(bytes.buffer)),componentType,count,type,extras};
+    const Type=componentType===5126?Float32Array:Uint32Array;
+    const bytes=values instanceof Type?values:new Type(values);
+    const accessor={bufferView:append(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)),componentType,count,type,extras};
     if(type==='VEC3'){
       accessor.min=[Infinity,Infinity,Infinity];accessor.max=[-Infinity,-Infinity,-Infinity];
-      bytes.forEach((v,i)=>{if(!Number.isFinite(v))throw Error('网格坐标无效');
-        const k=i%3;accessor.min[k]=Math.min(accessor.min[k],v);accessor.max[k]=Math.max(accessor.max[k],v);});
+      for(let i=0;i<bytes.length;i++){
+        const v=bytes[i];if(!Number.isFinite(v))throw Error('网格坐标无效');
+        const k=i%3;accessor.min[k]=Math.min(accessor.min[k],v);accessor.max[k]=Math.max(accessor.max[k],v);
+      }
     }
     return doc.accessors.push(accessor)-1;
   }
@@ -58,7 +61,17 @@ export function accessorRange(doc,id,type,byteLength,first=0,limit=Infinity){
   const divisor=a.normalized?2**(8*size)-1:1;
   const count=Math.min(limit,Math.max(0,a.count-first));
   if(!Number.isSafeInteger(count)||count<0)throw Error('网格行数无效');
-  return {offset:start+first*stride,length:count?(count-1)*stride+dims*size:0,
+  // Flat views never escape loadPart. Interleaved or unaligned input is
+  // unpacked once without constructing a temporary array for every vertex.
+  const offset=start+first*stride;
+  return {offset,length:count?(count-1)*stride+dims*size:0,
+    flatValues(bin){
+      if(a.componentType===5126&&divisor===1&&stride===dims*4&&(bin.byteOffset+offset)%4===0)
+        return new Float32Array(bin.buffer,bin.byteOffset+offset,count*dims);
+      const out=new Float64Array(count*dims);
+      for(let i=0;i<count;i++)for(let k=0;k<dims;k++)out[i*dims+k]=bin[read](offset+i*stride+k*size)/divisor;
+      return out;
+    },
     decode(bin,base=0,flat=false){
       if(flat&&dims===1){
         const indices=new Array(count);
@@ -148,14 +161,21 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
     if(process.env.ARACHNE_RAISED_MESH!=='1'&&capacity.faces<=recommendedCapacity.faces&&estimated>Math.min(free,process.availableMemory?.()||Infinity)*.7)
       throw Error('网格展开预计超过可用内存的 70%，可在设置中提高单网格编辑面数或拆分模型');
   }
-  const a=part.attributes,pos=rows(file,a.POSITION,'VEC3'),uv=rows(file,a.TEXCOORD_0,'VEC2'),
-    normals=a.NORMAL==null?null:rows(file,a.NORMAL,'VEC3');
-  const weld=doc.accessors[a.POSITION].extras?.arachneVertexGroups,ids=new Map();
-  const corners=pos.map((p,i)=>{
-    const key=weld?weld[i]:useAccessorIds?i:p.join(',');
-    if(!ids.has(key))ids.set(key,i);
-    return {p:new Vector3(...p),id:ids.get(key),uv:new Vector2(...uv[i]),n:normals?new Vector3(...normals[i]):null};
-  });
+  const flat=(id,type)=>accessorRange(doc,id,type,file.bin.length).flatValues(file.bin);
+  const a=part.attributes,pos=flat(a.POSITION,'VEC3'),uv=flat(a.TEXCOORD_0,'VEC2');
+  const normals=a.NORMAL==null?null:flat(a.NORMAL,'VEC3'),vertices=pos.length/3;
+  if(uv.length!==vertices*2||normals&&normals.length!==pos.length)throw Error('网格属性数量不匹配');
+  const weld=doc.accessors[a.POSITION].extras?.arachneVertexGroups;
+  const ids=weld||useAccessorIds?null:editVertexIds(pos),groupsById=new Map(),corners=new Array(vertices);
+  for(let i=0;i<vertices;i++){
+    let id=ids?ids[i]:i;
+    if(weld){
+      if(!groupsById.has(weld[i]))groupsById.set(weld[i],i);
+      id=groupsById.get(weld[i]);
+    }
+    corners[i]={p:new Vector3().fromArray(pos,3*i),id,uv:new Vector2().fromArray(uv,2*i),
+      n:normals?new Vector3().fromArray(normals,3*i):null};
+  }
   const indices=part.indices==null?corners.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
   const authored=part.extras?.arachneFaceGroups,groups=new Map(),triFaces=[];
   // Ordinary glTF has one face per triangle. Skip the intermediate grouping map.
@@ -192,8 +212,20 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
   return {faces,triFaces,sharpEdges,seams,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
 }
 export function encodeMesh(mesh,out){
-  const p=[],n=[],uv=[],ids=[],groups=[],first=new Map(),indices=[];
-  for(const [id,face] of mesh.faces){
+  let p=[],n=[],uv=[];
+  const ids=[],groups=[],first=new Map(),indices=[];
+  const fast=mesh.faces.size>0&&mesh.faces.size*3<=capacity.faces*4&&
+    mesh.faces.values().every(face=>face.length===3&&!face.sourceTriangles);
+  if(fast){
+    [p,n,uv]=packEditTriangles(mesh.faces);
+    for(const face of mesh.faces.values()){
+      groups.push(groups.length);
+      for(const c of face){
+        if(!first.has(c.id))first.set(c.id,ids.length);
+        ids.push(first.get(c.id));indices.push(indices.length);
+      }
+    }
+  }else for(const [id,face] of mesh.faces){
     const normal=polygonNormal(face),base=p.length/3;
     for(const c of face){
       if(!first.has(c.id))first.set(c.id,p.length/3);
