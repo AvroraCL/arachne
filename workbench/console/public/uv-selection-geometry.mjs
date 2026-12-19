@@ -3034,3 +3034,43 @@ export function packedUVAtlas({parts,...options}){
     return {coords:result,count,fixed,area,adjusted};
   },new Uint8Array(data.buffer));
 }
+
+// Rust retains the validated motion window. A reply contains just the numeric
+// channels and 3x4 matrices unless a cut or draft changes the row layout.
+export function openMotionSampler(clip){
+  requireKernel();
+  let layout,state=withKernelBytes(encoder.encode(JSON.stringify(clip)),(p,n)=>kernel.open_motion(p,n));
+  if(!state)return null;
+  function decode(bytes){
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const end=view.getUint32(0,true);
+    if(end<bytes.length)layout=readProjectJSON(bytes.subarray(end));
+    let at=4;
+    function numbers(n){
+      const data=new Array(n);
+      for(let i=0;i<n;i++,at+=8)data[i]=view.getFloat64(at,true);
+      return data;
+    }
+    const result=layout.map(meta=>{
+      const row={...meta,values:numbers(meta.values)};
+      if(meta.matrix)row.matrix=[numbers(4),numbers(4),numbers(4)];
+      return row;
+    });
+    if(at!==end)throw Error('动画采样长度无效');
+    return result;
+  }
+  return {
+    sample(frame,draft){
+      if(!state)throw Error('动画采样已关闭');
+      const read=(p,n)=>{
+        const reply=kernel.sample_motion(state,frame,p,n);
+        return reply?kernelReply(reply,decode):null;
+      };
+      return draft?withKernelBytes(encoder.encode(JSON.stringify(draft)),read):read(0,0);
+    },
+    close(){
+      if(state)kernel.close_motion(state);
+      state=0;layout=null;
+    }
+  };
+}

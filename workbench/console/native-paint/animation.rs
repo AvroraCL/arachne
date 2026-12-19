@@ -1,4 +1,7 @@
 //! The clip is project data. Preview, output and the CLI share frame evaluation.
+#[cfg(target_arch = "wasm32")]
+#[path = "animation_preview.rs"]
+pub(crate) mod preview;
 #[path = "animation_motion.rs"]
 mod motion;
 #[path = "animation_toon.rs"]
@@ -313,7 +316,10 @@ impl Clip {
     }
 
     pub fn read(value: Value) -> Result<Self, String> {
-        let mut clip: Self = serde_json::from_value(value).map_err(|_| "动画数据格式无效")?;
+        Self::prepare(serde_json::from_value(value).map_err(|_| "动画数据格式无效")?)
+    }
+
+    fn prepare(mut clip: Self) -> Result<Self, String> {
         if clip.toon.as_ref().is_some_and(|look| !look.valid()) {
             return Err("卡通渲染参数超出范围".into());
         }

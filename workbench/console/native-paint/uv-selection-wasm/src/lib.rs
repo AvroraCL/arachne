@@ -1052,6 +1052,27 @@ mod wasm {
         drop(unsafe { Box::from_raw(state) });
     }
 
+    use super::animation::preview::Preview;
+
+    #[no_mangle]
+    pub unsafe extern "C" fn open_motion(pointer: *const u8, length: usize) -> *mut Preview {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        Preview::open(bytes).map_or(std::ptr::null_mut(), |state| Box::into_raw(Box::new(state)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn sample_motion(
+        state: &mut Preview, frame: f64, pointer: *const u8, length: usize,
+    ) -> u64 {
+        let bytes = if length == 0 { &[] } else { unsafe { std::slice::from_raw_parts(pointer, length) } };
+        state.sample(frame, bytes).map_or(0, reply_bytes)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn close_motion(state: *mut Preview) {
+        if !state.is_null() { drop(unsafe { Box::from_raw(state) }); }
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn new_render_preferences(
         pointer: *const u8, length: usize,

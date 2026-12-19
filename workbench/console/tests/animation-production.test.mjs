@@ -198,3 +198,20 @@ test('live FK overrides sample the same neighboring tracks as the full timeline'
   const source={...clip,tracks:[track,{...override,keys:[key(27,0,0,0,0,0,0)]}]};
   assert.deepEqual(previewTrack(motionWindow(source),27,override),sampleAnimation({...source,tracks:[track,override]},27));
 });
+
+test('resident poses match the stateless sampler through seeks, FK drafts and layout changes',async()=>{
+  const {liveMotion}=await import('../public/paint-delivery-options.mjs');
+  const track={kind:'bone',target:upper.id,keys:Array.from({length:8200},(_,i)=>key(i+1,i/100,0,0,0,0,0))};
+  const other={kind:'bone',target:lower.id,keys:[key(1,1,0,0,0,0,0)]};
+  const source={...clip,end:8200,tracks:[track,other]};
+  const live=liveMotion(source);
+  for(const frame of [5,6,7,88,12]){
+    const pose=sampleAnimation(source,frame);
+    const override={...track,keys:[key(frame,1,0,0,0,30,0)]};
+    assert.deepEqual(live.sample(frame,null,true),pose);
+    assert.deepEqual(live.sample(frame,override),sampleAnimation({...source,tracks:[other,override]},frame));
+    assert.deepEqual(live.sample(frame),pose);
+  }
+  live.close();live.close();
+  assert.throws(()=>live.sample(1),/已关闭/);
+});

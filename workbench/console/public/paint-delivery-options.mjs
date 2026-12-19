@@ -2,7 +2,7 @@ import {checkedLighting,lightingFields,retainedSky} from './lighting-state.mjs';
 import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
-import {bakeMotionBatch,openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
+import {bakeMotionBatch,openMotionSampler,openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
 
 const delivery=request=>processRenderOptions({operation:'delivery',request,catalog:renderOptionsCatalog});
 export const {sizes:deliverySizes,quality:deliveryQuality,bookmarkLimit:renderBookmarkLimit}=delivery({action:'catalog'});
@@ -202,5 +202,28 @@ export function motionWindow(clip){
       const keys=t.keys;
       return {...t,keys:keys.slice(Math.max(0,upper(keys,first)-1),upper(keys,last)+1)};
     })};
+  };
+}
+
+
+// Keep one bounded window per live editor. A revision, seek outside the
+// window or editor teardown releases the old Rust allocation.
+export function liveMotion(clip,windowAt=motionWindow(clip)){
+  let state,first,last,closed=false;
+  const span=Math.min(32,Math.ceil(4096/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
+  return {
+    sample(frame,draft,playing=false){
+      if(closed)throw Error('动画采样已关闭');
+      if(!state||frame<first||frame>last){
+        state?.close();state=null;
+        const count=playing?span:1;
+        const window=windowAt(frame,count);
+        state=openMotionSampler(motionData(window));
+        first=window===clip?-Infinity:frame;
+        last=window===clip?Infinity:frame+count-1;
+      }
+      return state?.sample(frame,draft)??null;
+    },
+    close(){state?.close();state=null;closed=true;}
   };
 }

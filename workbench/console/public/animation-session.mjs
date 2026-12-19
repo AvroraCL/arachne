@@ -4,7 +4,7 @@ import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './seq
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose} from './animation-edit.mjs';
 import {animationCommand,editTrack,previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
-import {animationFrames,sampleAnimation,motionWindow} from './paint-delivery-options.mjs';
+import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
 
@@ -48,7 +48,7 @@ export function createSession(project,getView,error){
   let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,disposed=false;
   let exportSide=512;
   let generation=0,playback=0,controller,exporting=false,cancelled=false,writing=false,previousView,focus='',missing='';
-  let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,rest,readyTargets;
+  let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,live,rest,readyTargets;
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
   let inactiveCache,filter='';
@@ -102,15 +102,16 @@ export function createSession(project,getView,error){
   }
   function sample(step=1,end=clip.end){
     draft=null;rest=null;posePreview=null;
-    if(!resolved){resolved=resolveMotion(clip,doc()?.paint);windowAt=motionWindow(resolved);}
+    if(!resolved){resolved=resolveMotion(clip,doc()?.paint);windowAt=motionWindow(resolved);live=liveMotion(resolved,windowAt);}
     if(!clip.tracks.length&&!clip.markers?.length&&!clip.bones?.length)pose=[];
+    else if(!exporting)pose=live.sample(frame,null,playing)??sampleAnimation(windowAt(frame),frame);
     else if(batch&&frame>=batch.start&&(frame-batch.start)%batch.step===0&&(frame-batch.start)/batch.step<batch.data.length)
       pose=batch.data[(frame-batch.start)/batch.step];
-    else if(playing||exporting){
+    else{
       const count=Math.min(32,1+Math.floor((end-frame)/step),Math.ceil(4096/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
       batch={start:frame,step,data:animationFrames(windowAt(frame,count,step),frame,count,step)};
       pose=batch.data[0];
-    }else pose=sampleAnimation(windowAt(frame),frame);
+    }
     if(!clip.tracks.some(t=>t.kind==='camera'||t.solo)&&resolved.markers.some(m=>m.camera)){
       preCut??=packCamera(doc()?.paint.renderCamera||camera());
       if(!pose.some(t=>t.kind==='camera'))pose=[...pose,{kind:'camera',target:'view',values:preCut}];
@@ -129,7 +130,7 @@ export function createSession(project,getView,error){
     if(draft&&enabled&&['bone','ik'].includes(current.kind)){
       const keys=[{frame,values:draft,interpolation:'linear'}];
       const t={...current,keys,solo:active?.solo,limits:active?.limits};
-      next=previewTrack(windowAt,frame,t);
+      next=live.sample(frame,t)??previewTrack(windowAt,frame,t);
     }
     if(posePreview)next=sampleAnimation(applyPose(resolved,frame,posePreview),frame);
     const token=++generation;
@@ -199,7 +200,7 @@ export function createSession(project,getView,error){
     if(id!==d.id||revision!==d.revision){
       if(exporting)cancelled=true;
       stop();
-      clip=d.paint.animation??blankClip();batch=resolved=readyTargets=null;
+      live?.close();clip=d.paint.animation??blankClip();batch=resolved=readyTargets=null;
       if(!writing)selection.clear();
       if(id!==d.id){
         frame=clip.start;current=clip.tracks.length?{kind:clip.tracks[0].kind,target:clip.tracks[0].target}:{kind:'camera',target:'view'};
@@ -492,7 +493,7 @@ export function createSession(project,getView,error){
     },
     cancel(){cancelled=true;controller?.abort();},
     attach(fn){listeners.add(fn);return ()=>{listeners.delete(fn);if(!listeners.size){
-      disposed=true;stop();audio.dispose();unsubscribe();api.cancel();window.removeEventListener('keydown',keys,true);
+      disposed=true;stop();live?.close();audio.dispose();unsubscribe();api.cancel();window.removeEventListener('keydown',keys,true);
       previousView?.animationTools?.(null);previousView?.setAnimationPaint(null);previousView?.animationFrame(null);
     }};},
     get disposed(){return disposed;}
