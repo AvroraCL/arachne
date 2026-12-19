@@ -76,8 +76,18 @@ export function createNavigation(request){
       // the first slider input. Larger jobs stay off the UI thread.
       if(preview&&e.wire&&i.count<=3000000){
         try{
-          const faces=viewportLod(p.array,i.array);
-          if(faces)install(e,faces,viewportEdges(faces,p.count));
+          const bounds=new Float32Array(6).fill(NaN);
+          const faces=viewportLod(p.array,i.array,bounds);
+          if(faces){
+            if(bounds.every(Number.isFinite)){
+              // A conservative sphere from the original points, never the
+              // decimated surface. The copies share the same local space.
+              const box=new THREE.Box3(new THREE.Vector3().fromArray(bounds),new THREE.Vector3().fromArray(bounds,3));
+              g.boundingBox??=box;
+              g.boundingSphere??=box.getBoundingSphere(new THREE.Sphere());
+            }
+            install(e,faces,viewportEdges(faces,p.count));
+          }
         }catch{
           // A failed optional proxy must not abort the full preview.
           forget(e);return;
@@ -94,8 +104,17 @@ export function createNavigation(request){
     // their preview nodes, never simplify unrelated objects on slider input.
     const candidates=[];
     for(const ghost of ghosts){
-      if(!ghost.userData.meshPaintPreview||!entry(ghost,true))continue;
-      candidates.push(ghost,...ghost.children.filter(m=>m.isMesh&&m.geometry===ghost.geometry));
+      if(!ghost.userData.meshPaintPreview)continue;
+      const e=entry(ghost,true);
+      if(!e)continue;
+      candidates.push(ghost);
+      for(const copy of ghost.children)if(copy.isMesh&&copy.geometry===ghost.geometry){
+        candidates.push(copy);
+        if(e.g.boundingSphere)for(const wire of copy.children){
+          if(wire.isLineSegments&&wire.userData.copyWire&&wire.geometry.attributes.position===e.position)
+            wire.geometry.boundingSphere??=e.g.boundingSphere;
+        }
+      }
     }
     if(!candidates.length)return;
     return {

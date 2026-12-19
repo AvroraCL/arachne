@@ -79,6 +79,22 @@ pub unsafe extern "C" fn viewport_lod(
     t: *mut [u32; 3],
     n: usize,
 ) -> usize {
+    unsafe { viewport_lod_bounds(p, vertices, t, n, std::ptr::null_mut()) }
+}
+
+/// Also return the source AABB so preview copies and their highlights never
+/// need another pass over the same positions to initialize frustum culling.
+/// # Safety
+/// Same inputs as viewport_lod. If non-null, bounds is a disjoint output
+/// buffer for two triples. Bounds are valid only for a nonempty result.
+#[no_mangle]
+pub unsafe extern "C" fn viewport_lod_bounds(
+    p: *const [f32; 3],
+    vertices: usize,
+    t: *mut [u32; 3],
+    n: usize,
+    bounds: *mut [f32; 3],
+) -> usize {
     let points = unsafe { slice::from_raw_parts(p, vertices) };
     let tris = unsafe { slice::from_raw_parts_mut(t, n) };
     let mut lo = [f32::INFINITY; 3];
@@ -96,6 +112,12 @@ pub unsafe extern "C" fn viewport_lod(
     if !size.is_finite() || size <= 0. {
         return 0;
     }
+    if !bounds.is_null() {
+        unsafe {
+            bounds.write(lo);
+            bounds.add(1).write(hi);
+        }
+    }
     let cell: Vec<_> = points
         .iter()
         .map(|p| {
@@ -105,33 +127,49 @@ pub unsafe extern "C" fn viewport_lod(
         })
         .collect();
     let mut ids: Vec<_> = (0..vertices as u32).collect();
-    for &[a, b, c] in tris.iter() {
-        if a.max(b).max(c) as usize >= vertices {
+    // Any triangle with two corners in the same cell necessarily
+    // collapses. Union only the matching edges, then discard that face
+    // immediately. When all three match, two unions suffice.
+    let mut kept = 0;
+    for i in 0..n {
+        let [a, b, c] = tris[i].map(|v| v as usize);
+        if a.max(b).max(c) >= vertices {
             return 0;
         }
-        for (u, v) in [(a, b), (b, c), (c, a)] {
-            if cell[u as usize] == cell[v as usize] {
-                let (x, y) = (root(&mut ids, u as usize), root(&mut ids, v as usize));
-                if x != y {
-                    ids[x.max(y)] = x.min(y) as u32;
-                }
+        let mut join = |u, v| {
+            let (x, y) = (root(&mut ids, u), root(&mut ids, v));
+            if x != y {
+                ids[x.max(y)] = x.min(y) as u32;
             }
+        };
+        if cell[a] == cell[b] {
+            join(a, b);
+            if cell[a] == cell[c] {
+                join(a, c);
+            }
+        } else if cell[b] == cell[c] {
+            join(b, c);
+        } else if cell[c] == cell[a] {
+            join(c, a);
+        } else {
+            tris[kept] = tris[i];
+            kept += 1;
         }
+    }
+    if kept == 0 {
+        return 0;
     }
     // Each union links to a smaller id. One ascending pass therefore
     // resolves every parent, independent of triangle traversal order.
     for i in 0..vertices {
         ids[i] = ids[ids[i] as usize];
     }
-    let mut used = 0;
-    for i in 0..n {
-        let [a, b, c] = tris[i].map(|v| ids[v as usize]);
-        if a != b && b != c && a != c {
-            tris[used] = [a, b, c];
-            used += 1;
-        }
+    // Different cells can never share a root. All remaining faces
+    // survive, including faces referencing vertices merged in later rows.
+    for tri in &mut tris[..kept] {
+        *tri = tri.map(|v| ids[v as usize]);
     }
-    used
+    kept
 }
 
 #[cfg(test)]
@@ -156,5 +194,30 @@ mod tests {
             let n = unsafe { viewport_edges(tris.as_ptr(), tris.len(), 65536, out.as_mut_ptr()) };
             assert_eq!(&out[..n], expected.as_slice());
         }
+    }
+
+    #[test]
+    fn retained_faces_follow_late_unions_and_source_bounds() {
+        let p = [
+            [0., 0., 0.],
+            [0.001, 0., 0.],
+            [0.002, 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [-1., 0., 0.],
+        ];
+        let mut t = [[2, 3, 4], [0, 1, 2], [3, 1, 0], [4, 1, 3], [1, 3, 2]];
+        let mut bounds = [[0.; 3]; 2];
+        let kept = unsafe {
+            viewport_lod_bounds(
+                p.as_ptr(),
+                p.len(),
+                t.as_mut_ptr(),
+                t.len(),
+                bounds.as_mut_ptr(),
+            )
+        };
+        assert_eq!(&t[..kept], &[[0, 3, 4], [4, 0, 3]]);
+        assert_eq!(bounds, [[-1., 0., 0.], [1., 1., 0.]]);
     }
 }
