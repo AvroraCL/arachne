@@ -42,6 +42,7 @@ import {createViewportDisplayControls} from './viewport-display-controls.mjs';
 import {createModelViewportSidebar} from './model-viewport-sidebar.mjs';
 import {createViewportSidebar} from './viewport-sidebar.mjs';
 import {bindViewportViewPie} from './viewport-view-pie.mjs';
+import {transformPanel} from './last-transform.mjs';
 import {paintObstruction} from './paint-obstruction.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
 import {createShaderEditor} from './paint-shader-editor.mjs';
@@ -481,6 +482,12 @@ export function registerAreaEditors(registry,bridge){
     const weld=createWeldPanel(stage,{origin:project.origin,preview:(op,parts)=>modeler.previewMesh(op,parts),
       request:(origin,body,ack)=>bridge.editMesh(origin,body,doc=>{ack(doc);modeler.reselectMesh(doc);}),
       undo:direction=>project.travel(direction).catch(ctx.error)});
+    const lastPanel=transformPanel(stage,signal,()=>meshHooks.focus());
+    function adjustLast(){
+      const operation=!project.sceneElement&&modeler.editableTransform();
+      if(operation)lastPanel.open(operation);
+      else void openMesh(null);
+    }
     const openMesh=async op=>{
       await weld.finish();
       if(op?.type==='weld')weld.open(op);
@@ -601,7 +608,8 @@ export function registerAreaEditors(registry,bridge){
         {label:'形变与简化',icon:'smooth',children:meshActions(['autoBevel','decimate','curveDeform','shrinkwrap'])},
         ...meshActions(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
       ]),null,{label:'拓扑检查…',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
-      deletionAction(),null,{label:'建模操作栈…',shortcut:'F9',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
+      deletionAction(),null,{label:'调整上次操作…',shortcut:'F9',enabled:!!modeler.editableTransform(),run:adjustLast},
+      {label:'建模操作栈…',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ];
     const meshButton=commandHeading('物体',meshMenu,meshItems);
     const selectButton=button('选择',openSelectionMenu,'建模选择');
@@ -1690,7 +1698,7 @@ export function registerAreaEditors(registry,bridge){
       if(next!==mode&&mode==='view'&&viewport.pickedSurface()){viewport.select(null);project.notifyView('surfacePick');}
       if(modeler.isDragging()||painter.isEditing()){modes.value=mode;syncSelectMenu(modes);return;}
       marks.cancel();marquee.cancel();viewportMenu.close();snapping.close();proportional.close();cursorMenu.close();selectionMenu.close();viewMenu.close();addMenu.close();meshMenu.close();
-      if(mode!==next){weld.close();moveMenu?.close();}
+      if(mode!==next){lastPanel.close();weld.close();moveMenu?.close();}
       modeGeneration++;mode=next;modes.value=next;picking=false;pickerMessage='';syncSelectMenu(modes);painter.setMode(['paint','mask','fill','place'].includes(mode)?mode:'orbit');
       if(view.dataset.state==='ready'){
         if(['object','edit','sculpt','retopo'].includes(mode)){modeler.open(viewport.modelingContext(),project.document.id);modeler.setMode(mode==='retopo'?'sculpt':mode);modeler.setElement(selectedElement);modeler.setTool(tool.value);modeler.setOrientation(orientation.value);modeler.setPivot(transformPivot.value);}
@@ -1846,7 +1854,7 @@ export function registerAreaEditors(registry,bridge){
       if(event.defaultPrevented||event.isComposing||event.target.closest('input,select,.custom-select,textarea,[contenteditable]'))return;
       const key=event.key.toLowerCase(),mod=event.metaKey||event.ctrlKey;
       if(key==='f9'&&inModeling()&&!mod&&!modeler.isDragging()){
-        event.preventDefault();event.stopPropagation();if(!event.repeat)void openMesh(null);return;
+        event.preventDefault();event.stopPropagation();if(!event.repeat)adjustLast();return;
       }
       if(mode==='edit'&&event.target.matches('canvas')&&!modeler.isDragging()){
         const opType=mod&&event.shiftKey&&!event.altKey&&event.code==='KeyB'?'vertexBevel':

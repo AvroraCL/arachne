@@ -1,4 +1,5 @@
 import {modelRaycast} from './model-picking.mjs';
+import {transformValues} from './last-transform.mjs';
 import {studio} from './studio-runtime.mjs';
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import * as THREE from 'three';
@@ -28,6 +29,7 @@ const identity = new THREE.Matrix4();
 export function createPaintModeling(report, project = {}) {
   let context, root, decorations, gizmo, pivot, origins, overlaysGroup, gizmoGroup, active = false;
   let showOverlays=true,showGizmo=true,showWire=false;
+  let lastTransform;
   let currentProject, storageKey, storageSnapshot, undo = [], redo = [], gesture = null, saving = false, error = '';
   let pendingOperation=null,queuedHistory=[];
   let mode = 'object', element = 'vertex', tool = 'translate', orientation = 'global', pivotMode = 'median', object = null;
@@ -1315,7 +1317,7 @@ export function createPaintModeling(report, project = {}) {
     gizmo.setRotationSnap(snap?.enabled?THREE.MathUtils.degToRad(snap.rotate):null);
     gizmo.setScaleSnap(snap?.enabled?snap.scale:null);
     gesture = {targets:selectionTargets(),inverse:pivot.matrixWorld.clone().invert(),delta:identity.clone(),
-      start:pivot.position.clone(),snap};
+      start:pivot.position.clone(),axes:modelOrientation(object,orientation),snap};
     try{gesture.captured=captureEdit(gesture.targets,true);}
     catch(e){gesture=null;error=e.message;notify();return false;}
     if(gesture.captured.proportional?.wheel){
@@ -1366,6 +1368,8 @@ export function createPaintModeling(report, project = {}) {
     if(gesture.slide){finishSlide(false);return;}
     if(gesture.keyboard&&!cancel)updateKeyboardTransform();
     const {targets,captured,delta,keyboard,events,guides=[],duplicate,recording} = gesture;
+    const space=keyboard?.describe().orientation??orientation;
+    const frame={kind:tool,center:gesture.center??gesture.start,space,basis:space==='local'?gesture.axes:worldAxes};
     if(gesture.frame!=null)cancelAnimationFrame(gesture.frame);
     gesture.snapper?.dispose();
     gesture.wheel?.abort();
@@ -1395,7 +1399,7 @@ export function createPaintModeling(report, project = {}) {
       if(recording)recordedGesture?.({op:'drag',target:'viewport.transform',writes:1,value:{
         kind:'objects',ids:targets.map(t=>t.id),model:context.modelSha256,path:recording.path
       }});
-      recordTransform(targets,delta,captured);
+      recordTransform(targets,delta,captured,frame);
     }
     else if (readDraft()) {
       error = '已同步另一个标签页的建模草稿';
@@ -1551,7 +1555,30 @@ export function createPaintModeling(report, project = {}) {
     updateKeyboardTransform();return true;
   }
 
-  function recordTransform(targets, delta,captured) {
+  function rememberTransform(frame,step){
+    lastTransform={...frame,step,selectionVersion,mode,key:storageKey,revision:project.read?.()?.revision};
+  }
+  function editableTransform(){
+    const previous=lastTransform,doc=project.read?.();
+    if(!previous||!active||saving||pendingOperation||gesture||mode!==previous.mode||
+      previous.key!==storageKey||previous.step!==undo.at(-1)||previous.revision!==doc?.revision||
+      previous.selectionVersion!==selectionVersion)return null;
+    const {kind,space,center,basis,step}=previous;
+    const values=transformValues(new THREE.Matrix4().fromArray(step.matrix),previous);
+    if(!values)return null;
+    return {kind,space,values,unit:['glb','gltf'].includes(doc?.source?.format)?' m':'',
+      async replace(next){
+        if(lastTransform!==previous||!editableTransform())throw Error('选择或工程已变化，请重新操作');
+        if(next.every((v,i)=>Math.abs(v-values[i])<1e-8))return;
+        const matrix=numericModelDelta(kind,next,center,basis).toArray();
+        const replacement={...step,matrix};
+        const task=saveDraft([...undo.slice(0,-1),replacement],[],true);
+        trackOperation(task);
+        if(!await task)throw Error(error||'变换未保存');
+        rememberTransform(previous,replacement);
+      }};
+  }
+  function recordTransform(targets, delta,captured,frame) {
     const shared=[],steps=[];
     for(const [i,target] of targets.entries()){
       const entry=captured?.entries[i];
@@ -1563,7 +1590,12 @@ export function createPaintModeling(report, project = {}) {
     }
     if(shared.length)steps.push({targets:shared,matrix:delta.toArray()});
     if(!steps.length)return Promise.resolve(true);
-    const task=saveDraft([...undo,...steps],[],false);trackOperation(task);return task;
+    const task=saveDraft([...undo,...steps],[],false);
+    trackOperation(task);
+    if(frame&&steps.length===1&&shared.length)void task.then(ok=>{
+      if(ok&&undo.at(-1)===steps[0])rememberTransform(frame,steps[0]);
+    });
+    return task;
   }
 
   function inspectItem(id,order){
@@ -1660,13 +1692,14 @@ export function createPaintModeling(report, project = {}) {
 
   function applyNumeric(values) {
     if (!active || gesture || saving || !object || (mode==='edit'&&!selected.size)) return false;
-    const delta = numericModelDelta(tool,values,selectionCenter(),modelOrientation(object,orientation));
+    const frame={kind:tool,center:selectionCenter(),space:orientation,basis:modelOrientation(object,orientation)};
+    const delta = numericModelDelta(tool,values,frame.center,frame.basis);
     if (!delta.elements.some((value,i)=>Math.abs(value-identity.elements[i])>1e-7)) return false;
     const targets = selectionTargets();
     const captured=captureEdit(targets,false);
     apply(captured,delta,true);
     if(captured.proportional)commitProportional(captured,true);
-    else recordTransform(targets,delta,captured);
+    else recordTransform(targets,delta,captured,frame);
     updateSelection();
     return true;
   }
@@ -1699,7 +1732,7 @@ export function createPaintModeling(report, project = {}) {
     currentProject = projectId;
     const key = 'arachne-model-draft-v1:'+projectId+':'+view.binding;
     if (key !== storageKey) {
-      storageKey = key;
+      storageKey = key;lastTransform=null;
       storageSnapshot = undefined;
       undo = [];
       redo = [];
@@ -1863,7 +1896,7 @@ export function createPaintModeling(report, project = {}) {
 
   return {
     reselectMesh(doc){restoreSelection={...doc.meshSelection,projectId:doc.id,revision:doc.revision};},
-    beginDuplicate,beginKnife,beginSlide,
+    editableTransform,beginDuplicate,beginKnife,beginSlide,
     objectLayout,
     hideUnselected,
     readComponents(){

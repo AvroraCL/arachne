@@ -172,3 +172,15 @@ test('persistent step is relative and Ctrl temporarily inverts the chosen settin
   move(m,653,473,{shiftKey:true});near(atOrigin(m),[.05,.025,0]);
   key(m,'x');key(m,'1');key(m,'c');key(m,'m');near(atOrigin(m),[.01,0,0]);
 });
+
+import {transformValues} from '../public/last-transform.mjs';
+test('F9 recovers the signed transform in its original basis around an offset pivot',()=>{
+  const center=new THREE.Vector3(2,-.4,6);
+  for(const basis of [worldAxes,new THREE.Quaternion().setFromEuler(new THREE.Euler(.1,.3,.7))]){
+    for(const [kind,values] of [['translate',[.01,0,-2]],['scale',[-2,3,.2]],['rotate',[30,-20,5]]]){
+      const delta=numericModelDelta(kind,values,center,basis);
+      const result=transformValues(delta,{kind,center,basis});
+      assert.ok(result.every((v,i)=>Math.abs(v-values[i])<1e-8));
+    }
+  }
+});

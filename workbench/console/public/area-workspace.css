@@ -832,3 +832,9 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .paint-obstruction{position:absolute;z-index:12;display:flex;align-items:center;gap:8px;max-width:calc(100% - 12px);padding:6px 9px;background:#202020f5;color:#eee;border-radius:5px;box-shadow:0 3px 12px #0006;overflow-wrap:anywhere}
 .paint-obstruction[hidden]{display:none}
 .paint-obstruction button{background:#416993;color:white;padding:3px 7px;flex-shrink:0;max-width:55%;white-space:normal}
+
+.last-transform{position:absolute;z-index:12;left:12px;bottom:12px;display:grid;grid-template-columns:1fr auto;gap:5px;align-items:center;width:216px;max-width:calc(100% - 24px);padding:10px;background:#242424f7;color:#eee;box-shadow:0 3px 16px #0007;border-radius:5px}
+.last-transform .workspace-axis-field,.last-transform output,.last-transform .primary{grid-column:1/-1}
+.last-transform input{width:100%;text-align:right;min-height:24px}
+.last-transform output{white-space:normal;color:#f2be8e}
+.last-transform output:empty{display:none}
