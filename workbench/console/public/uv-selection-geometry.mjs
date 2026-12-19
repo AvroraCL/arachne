@@ -3170,3 +3170,34 @@ export function repeatTriangleIndices(xyz,source,copies,mirror){
   if(status)throw Error(status===1?'选区包含退化面':'网格索引或坐标无效');
   return rows.slice();
 }
+
+// Returns detached copies. Allocating inside the Rust kernel may grow memory
+// and invalidate all views created before the call.
+export function viewportEdges(index,vertices,faces=null){
+  const n=faces?faces.length:index.length/3;
+  if(!n)return new Uint32Array();
+  if(!Number.isInteger(n)||!Number.isInteger(vertices)||vertices<1||vertices>0xffffffff||n*36>0xffffffff)
+    throw Error('预览线框数据无效');
+  const ptr=coordinates(Math.ceil(n*9/2)).byteOffset,out=ptr+12*n;
+  const src=new Uint32Array(kernel.memory.buffer,ptr,n*3);
+  if(!faces)src.set(index);
+  else for(let j=0;j<n;j++){
+    const i=faces[j]*3;
+    if(i+2>=(index?.length??vertices))throw Error('预览面索引无效');
+    for(let k=0;k<3;k++)src[3*j+k]=index?index[i+k]:i+k;
+  }
+  const used=kernel.viewport_edges(ptr,n,vertices,out);
+  if(used<0||used>6*n)throw Error('预览顶点索引无效');
+  return new Uint32Array(kernel.memory.buffer,out,used).slice();
+}
+
+export function viewportLod(xyz,index){
+  if(!xyz.length||!index.length||xyz.length%3||index.length%3)return null;
+  const ptr=coordinates(Math.ceil((xyz.length+index.length)/2)).byteOffset;
+  new Float32Array(kernel.memory.buffer,ptr,xyz.length).set(xyz);
+  const out=ptr+4*xyz.length;
+  new Uint32Array(kernel.memory.buffer,out,index.length).set(index);
+  const n=kernel.viewport_lod(ptr,xyz.length/3,out,index.length/3);
+  if(!n||n*3>=index.length*.75)return null;
+  return new Uint32Array(kernel.memory.buffer,out,3*n).slice();
+}

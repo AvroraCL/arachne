@@ -19,7 +19,7 @@ import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './pain
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {captureModelHistory,replayModelVertices} from './paint-model-state.mjs';
-import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
+import {viewportEdges,createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -1976,11 +1976,7 @@ export function createPaintModeling(report, project = {}) {
           // Share positions and edge indices. Negative instance transforms are
           // unsupported in THREE, so mirror at the object level for culling.
           const {axis,step,copies,mirror}=instances;
-          const lines=new THREE.BufferGeometry(),edges=new Uint32Array(index.length*2);
-          for(let i=0;i<index.length;i+=3){
-            const a=index[i],b=index[i+1],c=index[i+2],j=i*2;
-            edges[j]=a;edges[j+1]=b;edges[j+2]=b;edges[j+3]=c;edges[j+4]=c;edges[j+5]=a;
-          }
+          const lines=new THREE.BufferGeometry(),edges=viewportEdges(index,geometry.attributes.position.count);
           lines.setAttribute('position',geometry.attributes.position);
           lines.setIndex(new THREE.BufferAttribute(edges,1));
           const ink=new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false});
@@ -2019,11 +2015,7 @@ export function createPaintModeling(report, project = {}) {
             };
           }
         }else if(changed.length){
-          const lines=new THREE.BufferGeometry(),edges=new Uint32Array(changed.length*6);
-          changed.forEach((triangle,i)=>{
-            const t=triangle*3,a=index?.[t]??t,b=index?.[t+1]??t+1,c=index?.[t+2]??t+2;
-            edges.set([a,b,b,c,c,a],i*6);
-          });
+          const lines=new THREE.BufferGeometry(),edges=viewportEdges(index,geometry.attributes.position.count,changed);
           lines.setAttribute('position',geometry.attributes.position);
           lines.setIndex(new THREE.BufferAttribute(edges,1));
           ghost.add(new THREE.LineSegments(lines,new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false})));
