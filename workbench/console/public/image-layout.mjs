@@ -15,7 +15,9 @@ export function imageLivePatchPlan(image){
     const [width,height]=previewDimensions(image,editingSide);
     const {patchable,localEdits,bleed}=planImageLivePatch({width,height,frame,
       layers:layers.map(layer=>({id:layer.id,kind:layer.kind,parentId:layer.parentId,
-        needsStack:Boolean(layer.clipped||layer.warp||layer.maskTransform||layer.maskWarpSteps?.length||layer.edgeDecontaminate),
+        needsStack:Boolean(layer.clipped||layer.edgeDecontaminate||layer.warp&&!layer.maskWarpSteps?.length||
+          layer.maskWarpSteps?.some(step=>!step.space||!step.placement)||
+          (layer.maskTransform||layer.maskWarpSteps?.length)&&layer.maskGradient?.clip),
         adjustment:layer.kind==='adjustment'?{type:layer.adjustment?.type,radius:layer.adjustment?.radius}:undefined,
         maskFeather:layer.maskFeather,styles:layer.styles}))});
     // An adjustment above the pen must be evaluated with the live pixels.

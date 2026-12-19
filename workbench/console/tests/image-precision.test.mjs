@@ -89,3 +89,38 @@ test('stacked spatial filters on both sides of a tile boundary match full densit
   assert.equal(native[0],78);
   assert.ok(native.subarray(1).equals(crop),'8K filtered detail at an odd origin');
 });
+
+test('transformed masks sample the original ink across displaced and warped window edges',async()=>{
+  const {imageLivePatchPlan}=await import('../public/image-layout.mjs');
+  const paint={layers:[],assets:{}};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:4096,height:512}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  const image=paint.imageDocuments.art,layer=image.layers[0];
+  layer.strokes=[{uv:true,rect:[.31,.4,.7,.6],color:'#ee7711',opacity:1,erase:false}];
+  const identity=[1,0,0,1,0,0];
+  const space=[.89,.38,-.24,1.02,.228,-.20];
+  const placement=[.35,0,0,.31,.325,.345];
+  const to={mode:'smooth',u:[0,.5,1],v:[0,.5,1],points:[
+    [0,0],[.5,0],[1,0],[0,.5],[.38,.61],[1,.5],[0,1],[.5,1],[1,1]]};
+  Object.assign(layer,{maskEnabled:true,maskBase:0,maskDensity:.83,maskTransform:space,maskFeather:3.6,
+    maskStrokes:[{uv:true,rect:[.41,.48,.51,.55],value:1,opacity:.85},
+      {uv:true,stamps:[[.48,.5],[.5,.52]],radius:.016,hardness:.9,spacing:.12,flow:.8,value:0,opacity:.5}]});
+  const invoke=(cmd,input)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(input),maxBuffer:16*1024*1024});
+  for(const warped of [false,true]){
+    if(warped){
+      layer.maskWarpSteps=[{space:identity,placement,to}];
+      layer.maskStrokes.push({uv:true,rect:[.493,.48,.51,.51],maskWarpIndex:1,maskSpace:space,value:.16,opacity:.6});
+    }
+    assert.equal(imageLivePatchPlan({...image}).localEdits,true);
+    const config=await imageExportInput({paint,revision:1},{revision:1,documentId:'art'},{});
+    const png=invoke('image-export',config);
+    for(const left of [1792,2048]){
+      const expected=await sharp(png).extract({left,top:128,width:256,height:256}).ensureAlpha().raw().toBuffer();
+      assert.ok(expected.some(Boolean));
+      const window=invoke('image-preview',{...config,liveResolution:256,imageWindow:[left,1920,256],imageWindowOnly:true});
+      assert.equal(window[0],87);
+      assert.ok(window.subarray(1).equals(expected),'window mismatch at '+left+', warped='+warped);
+    }
+  }
+});

@@ -478,6 +478,51 @@ pub(crate) struct AuthoredMask {
 }
 
 impl AuthoredMask {
+    fn packed_steps(&self) -> Vec<MaskWarpStep> {
+        self.warps.iter().map(|step| {
+            MaskWarpStep::packed(step.space, step.placement, &step.inverse, &step.forward)
+        }).collect()
+    }
+
+    /// Restrict replay to the source texels read by this destination window.
+    /// Direct edits use local IDs. Older edits need the full inverse history
+    /// between the current mask and their own authoring space.
+    pub(crate) fn source_grid(&self, space: [f64; 6], step: usize) -> [usize; 4] {
+        let [side, raster, ..] = self.grid;
+        if side == raster || (step == self.warps.len() && self.current == space) {
+            return self.grid;
+        }
+        if step == self.warps.len() && translation_only(self.current) && translation_only(space) {
+            return translated_source_grid(self.grid, mask_shift(self.current), mask_shift(space));
+        }
+        let steps = self.packed_steps();
+        // The packed arrays borrow self and stay alive for the entire scan.
+        let mut projection = unsafe {
+            MaskProjection::new(self.grid, self.current, space, &steps[step..])
+        };
+        let mut low = [raster; 2];
+        let mut high = [0; 2];
+        let mut include = |_: usize, (u, v): (f64, f64)| {
+            for (axis, pos) in [u, 1.0 - v].into_iter().enumerate() {
+                // Leave both bilinear neighbours, including rounding at texel edges.
+                let center = ((pos * raster as f64) as usize).min(raster);
+                low[axis] = low[axis].min(center.saturating_sub(1));
+                high[axis] = high[axis].max((center + 2).min(raster));
+            }
+        };
+        let n = side as isize;
+        if step == steps.len() {
+            // The extrema of an affine map occur at corners.
+            projection.coordinates([0, n - 1, n * (n - 1), n * n - 1].into_iter(), include);
+        } else {
+            // Mesh/perspective mappings can fold back or overshoot internally.
+            // Visit the actual output samples rather than guessing a margin.
+            projection.coordinates(0..n * n, &mut include);
+        }
+        let size = (high[0] - low[0]).max(high[1] - low[1]);
+        [size, raster, low[0].min(raster - size), low[1].min(raster - size)]
+    }
+
     pub(crate) fn translated_rectangle(
         &self,
         rect: [f64; 4],
@@ -538,13 +583,7 @@ impl AuthoredMask {
         if self.gradient.is_none() && self.base == 1.0 && sources.is_empty() {
             return use_mask(None);
         }
-        let steps: Vec<_> = self
-            .warps
-            .iter()
-            .map(|step| {
-                MaskWarpStep::packed(step.space, step.placement, &step.inverse, &step.forward)
-            })
-            .collect();
+        let steps = self.packed_steps();
         let clip = self
             .gradient
             .as_ref()

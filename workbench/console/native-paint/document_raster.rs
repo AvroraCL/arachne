@@ -18,7 +18,7 @@ use crate::document_png::document_raster_plane;
 use crate::document_stack::{paint_native, Action, Layer, Pick};
 use crate::drawing_scratch::{DrawingScratch, Pixel};
 use crate::feather_mask::{
-    mask_shift, translated_source_grid, translation_only, AuthoredGradient, AuthoredMask,
+    AuthoredGradient, AuthoredMask,
     AuthoredMaskSource, AuthoredMaskWarp, DrawingMask, DEFAULT_MASK_SPACE,
 };
 use crate::filters::{alpha_bounds_over, apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
@@ -81,18 +81,14 @@ fn padded_window_at(
     let mut moved = Vec::new();
     for (index, entry) in authored.iter().enumerate() {
         padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
-        if has_mask_warps(entry) || !entry["gradientTransform"].is_null() {
+        if !entry["gradientTransform"].is_null() {
             return None;
         }
-        if let Some(transform) = entry["maskTransform"].as_array() {
-            if !entry["maskGradient"].is_null()
-                || transform[..4]
-                    .iter()
-                    .zip(DEFAULT_MASK_SPACE)
-                    .any(|(value, identity)| value.as_f64() != Some(identity))
-            {
-                return None;
-            }
+        // A mapped gradient clip is still evaluated in the original raster.
+        if (has_mask_warps(entry) || !entry["maskTransform"].is_null())
+            && !entry["maskGradient"]["clip"].is_null()
+        {
+            return None;
         }
         if [&entry["gradient"], &entry["maskGradient"]]
             .iter()
@@ -106,10 +102,7 @@ fn padded_window_at(
         }
         if let Some(strokes) = entry["maskStrokes"].as_array() {
             let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
-            if strokes.iter().any(|stroke| {
-                stroke.geometry.selection.feather > 0.0
-                    || entry.get("maskTransform").is_some() && !translation_only(stroke.space())
-            }) {
+            if strokes.iter().any(|stroke| stroke.geometry.selection.feather > 0.0) {
                 return None;
             }
         }
@@ -1085,11 +1078,7 @@ impl Canvas<'_> {
             if step > mask.warps.len() {
                 return Err("蒙版变形起点无效".into());
             }
-            let grid = if mask.current != space {
-                translated_source_grid(self.grid, mask_shift(mask.current), mask_shift(space))
-            } else {
-                self.grid
-            };
+            let grid = mask.source_grid(space, step);
             let pixels = replay_mask_group(group, grid, &mut sources)?;
             replay.push(AuthoredMaskSource {
                 pixels,
