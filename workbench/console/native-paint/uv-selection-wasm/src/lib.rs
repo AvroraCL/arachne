@@ -121,6 +121,7 @@ mod model_transform;
 mod registered_model_transform;
 mod model_normals;
 mod edit_buffers;
+mod skin_pose;
 mod model_position_read;
 mod model_selection;
 mod model_edit_selection;

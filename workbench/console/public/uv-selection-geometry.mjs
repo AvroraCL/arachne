@@ -2838,3 +2838,24 @@ export function packEditTriangles(faces){
   }
   return [positions,normals,uv];
 }
+
+// The input pose is per primitive. Consume the result before bounds/normals
+// reuse the coordinate arena. Keep normalized and interleaved accessors intact.
+export function applySkinPose(position,out,{matrices,weights,values,deltas}){
+  const n=position.count;
+  if(!n)return;
+  const size=7*n+matrices.length+weights.length+values.length+deltas.length;
+  const data=coordinates(size);
+  const packed=a=>a.itemSize===3&&!a.isInterleavedBufferAttribute&&!a.isFloat16BufferAttribute&&!a.normalized;
+  if(packed(position))data.set(position.array);
+  else for(let i=0;i<n;i++){
+    data[i*3]=position.getX(i);data[i*3+1]=position.getY(i);data[i*3+2]=position.getZ(i);
+  }
+  let cursor=n*7;
+  for(const rows of [matrices,weights,values,deltas]){data.set(rows,cursor);cursor+=rows.length;}
+  if(!kernel.apply_skin_pose(data.byteOffset,size,n,matrices.length/18,weights.length/2,values.length,deltas.length/5))
+    throw Error('蒙皮权重或形态键顶点索引无效');
+  if(packed(out))out.array.set(data.subarray(0,n*3));
+  else for(let i=0;i<n;i++)out.setXYZ(i,data[i*3],data[i*3+1],data[i*3+2]);
+  out.needsUpdate=true;
+}

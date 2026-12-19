@@ -169,3 +169,23 @@ test('settings edits retain only validated HDR pixels and round-trip a tiny patc
   before.world.hdr='x'.repeat(hdr.length);
   assert.throws(()=>checkRenderLighting(before));
 });
+
+test('morphs run before skinning and zero overrides survive pose changes',async()=>{
+  const {Mesh,BoxGeometry}=await import('three');
+  const {withSkin}=await import('../public/animation-skin.mjs');
+  const mesh=new Mesh(new BoxGeometry());
+  mesh.userData.modelingId=0;mesh.name='body';
+  const rest=mesh.geometry.attributes.position;
+  const bone={kind:'bone',binding:{object:'body',weight:1,weights:{1:0}},
+    matrix:[[2,0,0,1],[0,1,0,0],[0,0,1,0]]};
+  const shape={kind:'shape',binding:{object:'body',deltas:{0:[2,0,0],1:[1,0,0]}},values:[0]};
+  for(const value of [0,0.5,1,0]){
+    shape.values[0]=value;
+    withSkin(mesh,[bone,shape],()=>{
+      const {position}=mesh.geometry.attributes;
+      assert.equal(position.getX(0),(rest.getX(0)+2*value)*2+1);
+      assert.equal(position.getX(1),rest.getX(1)+value);
+    });
+    assert.equal(mesh.geometry.attributes.position,rest);
+  }
+});

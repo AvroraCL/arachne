@@ -1,4 +1,6 @@
 import * as T from 'three';
+import {applySkinPose} from './uv-selection-geometry.mjs';
+import {rebuildModelGeometry} from './model-edit-steps.mjs';
 import {editSkin,skinOf} from './skin-weights.mjs';
 import {brushRing} from './character-sculpt.mjs';
 
@@ -44,27 +46,32 @@ function localTransform(matrix,world){
   const mat=new T.Matrix4().set(...matrix.flat(),0,0,0,1);
   return world.clone().invert().multiply(inverse).multiply(mat).multiply(axes).multiply(world);
 }
-// Baked skeletons have many bones, but only a few affect any one vertex.
-// Keep influence order for exact accumulation. Nonzero fallback weights require
-// the dense algorithm, as do unusually dense painted bindings.
-function influences(slot,bones,offset,count){
-  if(bones.length<8||bones.some(([b])=>b.weight))return null;
-  const old=slot.influences;
-  if(old&&old.offset===offset&&old.count===count&&old.refs.length===bones.length&&
-      bones.every(([b],i)=>old.refs[i]===b.weights))return old.rows;
-  const entry=slot.influences={refs:bones.map(([b])=>b.weights),offset,count,rows:null};
-  const rows=new Array(count);
-  let size=0;
-  for(let j=0;j<bones.length;j++){
-    const weights=bones[j][0].weights;
-    for(const k in weights){
-      const i=Number(k)-offset;
-      if(i<0||i>=count||!weights[k]||!Object.hasOwn(weights,k))continue;
-      if(++size>count*16)return null;
-      (rows[i]??=[]).push(j,weights[k]);
+// Build a compact table once per binding. Preserve the order of both bone
+// and shape tracks, including explicit zeroes on bones with a default weight.
+function compileSkin(items,offset,count){
+  const bones=[],shapes=[],weights=[],deltas=[];
+  for(const [index,{kind,binding:b,matrix}] of items.entries()){
+    if(kind==='bone'&&matrix){
+      const start=weights.length;
+      for(const k in b.weights){
+        const i=Number(k)-offset,w=b.weights[k];
+        if(i<0||i>=count||!Number.isInteger(i)||!Object.hasOwn(b.weights,k)||w==null||(!w&&!b.weight))continue;
+        weights.push(i,w);
+      }
+      if(weights.length>start||b.weight)bones.push({index,end:weights.length/2});
+    }else if(kind==='shape'){
+      const start=deltas.length;
+      for(const k in b.deltas){
+        const i=Number(k)-offset,d=b.deltas[k];
+        if(i<0||i>=count||!Number.isInteger(i)||!Object.hasOwn(b.deltas,k)||!d)continue;
+        deltas.push(i,shapes.length,d[0],d[1],d[2]);
+      }
+      if(deltas.length>start)shapes.push(index);
     }
   }
-  return entry.rows=rows;
+  return {offset,count,bones,shapes,refs:items.map(p=>p.binding),active:items.map(p=>!!p.matrix),
+    matrices:new Float64Array(bones.length*18),weights:Float64Array.from(weights),
+    values:new Float64Array(shapes.length),deltas:Float64Array.from(deltas)};
 }
 function deform(mesh,offset,items){
   const base=mesh.geometry,position=base.attributes.position;
@@ -76,37 +83,26 @@ function deform(mesh,offset,items){
     base.addEventListener('dispose',()=>geometry.dispose());
   }
   const {geometry}=slot;
-  const bones=items.filter(p=>p.kind==='bone'&&p.matrix).map(p=>[p.binding,localTransform(p.matrix,mesh.matrixWorld)]);
-  const shapes=items.filter(p=>p.kind==='shape'&&p.values[0]);
-  const key=JSON.stringify([offset,mesh.matrixWorld.elements,items.map(p=>p.matrix||p.values)]);
-  if(slot.key===key&&items.every((p,i)=>p.binding===slot.refs[i]))return geometry;
-  slot.key=key;slot.refs=items.map(p=>p.binding);
-  const sparse=influences(slot,bones,offset,position.count);
-  const out=geometry.attributes.position,a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),d=new T.Vector3();
-  for(let i=0;i<position.count;i++){
-    a.fromBufferAttribute(position,i);
-    for(const p of shapes){
-      const delta=p.binding.deltas?.[i+offset];
-      if(delta)a.addScaledVector(d.fromArray(delta),p.values[0]);
-    }
-    b.set(0,0,0);
-    let weight=0;
-    if(sparse){
-      const row=sparse[i];
-      if(row)for(let j=0;j<row.length;j+=2){
-        const w=row[j+1];
-        b.addScaledVector(c.copy(a).applyMatrix4(bones[row[j]][1]),w);
-        weight+=w;
-      }
-    }else for(const [bone,mat] of bones){
-      const w=bone.weights?.[i+offset]??bone.weight;
-      if(w){b.addScaledVector(c.copy(a).applyMatrix4(mat),w);weight+=w;}
-    }
-    if(weight>1)b.multiplyScalar(1/weight);else b.addScaledVector(a,1-weight);
-    out.setXYZ(i,b.x,b.y,b.z);
+  let skin=slot.skin;
+  if(!skin||skin.offset!==offset||skin.count!==position.count||skin.refs.length!==items.length||
+      items.some((p,i)=>p.binding!==skin.refs[i]||!!p.matrix!==skin.active[i])){
+    skin=slot.skin=compileSkin(items,offset,position.count);
   }
-  out.needsUpdate=true;
-  geometry.computeVertexNormals();geometry.computeBoundingSphere();geometry.computeBoundingBox();
+  // A rig can bind hundreds of bones to the character while only a few
+  // influence this primitive. Skip unrelated matrices and unchanged frames.
+  const key=JSON.stringify([mesh.matrixWorld.elements,skin.bones.map(b=>items[b.index].matrix),
+    skin.shapes.map(i=>items[i].values[0])]);
+  if(skin.key===key)return geometry;
+  for(const [j,{index,end}] of skin.bones.entries()){
+    const p=items[index];
+    localTransform(p.matrix,mesh.matrixWorld).toArray(skin.matrices,j*18);
+    skin.matrices[j*18+16]=p.binding.weight??0;
+    skin.matrices[j*18+17]=end;
+  }
+  for(let j=0;j<skin.shapes.length;j++)skin.values[j]=items[skin.shapes[j]].values[0];
+  applySkinPose(position,geometry.attributes.position,skin);
+  rebuildModelGeometry(geometry,{normals:true});
+  skin.key=key;
   return geometry;
 }
 export function withSkin(root,pose,draw){
