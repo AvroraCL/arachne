@@ -1,7 +1,7 @@
 // Adapted from Chromove by HAREKAZE-467 (38580bf), GPL-3.0-only. See THIRD_PARTY.md.
 // SPDX-License-Identifier: GPL-3.0-only
 // Flat ZIP writer with streamed verification. Game exports additionally enforce BLK references.
-import {parseBLK} from './chromove-wt-plan.mjs';
+import {verifyReferences} from './chromove-wt-plan.mjs';
 const table=Uint32Array.from({length:256},(_,n)=>{
   for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0);
   return n;
@@ -14,10 +14,7 @@ export function crc(bytes){
 export function gameArchive(plan){
   const zip=checkedArchive([...plan.files,plan.name+'.blk']);
   return {add:zip.add,async finish(){
-    const refs=[...new Set(parseBLK(plan.blk).map(e=>e.to))];
-    const files=new Set(plan.files);
-    if(refs.length!==plan.files.length||refs.some(v=>!files.has(v)||!v.endsWith('.dds')))
-      throw Error('贴图文件与 BLK 引用不一致');
+    verifyReferences(plan);
     await zip.add(plan.name+'.blk',new TextEncoder().encode(plan.blk));
     return zip.finish();
   }};

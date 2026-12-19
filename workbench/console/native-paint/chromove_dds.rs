@@ -3,6 +3,9 @@
 // Consume unassociated PBR bytes. No canvas premultiplication, including alpha=0.
 use std::cell::RefCell;
 mod wt_protection;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "dds-wasm/native.rs"]
+pub mod native;
 
 const HEADER: usize = 128;
 const STRIDE: usize = 15;
@@ -170,11 +173,11 @@ struct Encoder {
     output_len: usize,
 }
 thread_local! {static ENCODER:RefCell<Encoder>=RefCell::default();}
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn begin(side: usize, material: bool, flip: bool) -> *mut u8 {
     begin_skin(side, material, flip, false, false, 0)
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn begin_skin(
     side: usize,
     material: bool,
@@ -212,7 +215,7 @@ pub extern "C" fn begin_skin(
         e.input.as_mut_ptr()
     })
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn push(top: usize) -> bool {
     ENCODER.with_borrow_mut(|e| {
         if e.row != top || top >= e.side {
@@ -230,7 +233,7 @@ pub extern "C" fn push(top: usize) -> bool {
         true
     })
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn finish(material: bool) -> *const u8 {
     ENCODER.with_borrow_mut(|e| {
         let bytes = if material {
@@ -248,7 +251,7 @@ pub extern "C" fn finish(material: bool) -> *const u8 {
         bytes.as_ptr()
     })
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn byte_len() -> usize {
     ENCODER.with_borrow(|e| e.output_len)
 }

@@ -133,7 +133,7 @@ Arachne's material commands, shared viewports and editable image layers.
 
 Optional AEP tools also credit HAREKAZE-467 (same revision and license).
 The War Thunder exporter adapts chromove-wt-plan, chromove-wt-archive and
-their tests. chromove_dds.rs ports the uncompressed BGRA, material channel
+their tests. The host shares wt-delivery-plan.mjs with the panel. The native CLI and WebAssembly worker share chromove_dds.rs, which ports the uncompressed BGRA, material channel
 packing and mip filters from chromove-dds and chromove-wt-maps. The original
 JavaScript encoder is retained as a test reference.
 

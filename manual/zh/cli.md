@@ -478,6 +478,8 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 {{deliveryInit}}
 
+命令行预检和交付需要运行本机工作台。导出战雷涂装时，启用「战雷涂装导出」后，CLI 会分批读取贴图并在本机编码 DDS、打包和校验，无需启动浏览器。
+
 命令行只读取预设中明确保存的保护规则。将预设命名为 `vehicle.delivery.json`。预检核对 UV、材质映射、保护范围和已配置的区域规则，不生成 DDS 或文件。
 
 {{deliveryCheck}}

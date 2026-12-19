@@ -587,11 +587,20 @@ const server=http.createServer(async(req,res)=>{
     }
     const id=parts[2],action=parts[3],operation=parts[4];
     if(action==='agent'){await agent.handle(req,res,url,id,parts.slice(4));return;}
-    if(action==='delivery'&&(parts.length===4||ddsUpload)&&req.method==='POST'){
+    if(action==='delivery'&&(parts.length===4||ddsUpload||(parts.length===5&&operation==='plan'))&&req.method==='POST'){
       if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['x-arachne-panel']!=='wt-skin'){
         send(res,403,{error:'请在本机战雷涂装面板交付'});return;
       }
       if(!extensions.enabled('wt-skin'))throw Error('请先启用战雷涂装导出插件');
+      if(operation==='plan'){
+        const {revision,skin}=await body(req,1024*1024);
+        const doc=read(id);
+        if(doc.revision!==revision)throw Error('工程修订已变化');
+        const {planSkin}=await import('./delivery-service.mjs');
+        const plan=await planSkin(doc,skin,extensions.enabled('wt-protect'),await textureSetInventory(doc));
+        if(currentProjectRevision(id)!==revision)throw Error('工程修订已变化');
+        send(res,200,plan);return;
+      }
       if(ddsUpload){
         const doc=read(id);
         if(String(doc.revision)!==url.searchParams.get('revision'))throw Error('工程已变化，请重新导出');

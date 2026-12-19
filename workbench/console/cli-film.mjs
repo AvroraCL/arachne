@@ -65,20 +65,9 @@ async function render(job){
     const cache=job.options?.resume?await installCache(page,job):null;
     const file=new Promise(resolve=>page.once('download',resolve));
     const result=await page.evaluate(async job=>{
-      if(job.type==='wt-skin'){
-        const res=await fetch('/api/extensions',{method:'POST',headers:{'Content-Type':'application/json','X-Arachne-Panel':'extensions'},
-          body:JSON.stringify({action:'list'})});
-        if(!res.ok)throw Error('无法读取插件列表');
-        const {plugins}=await res.json();
-        const enabled=id=>plugins.some(p=>p.id===id&&p.enabled);
-        if(!enabled('wt-skin'))throw Error('请先启用战雷涂装导出插件 (arachne aep enable wt-skin)');
-        const {deliverSkin}=await import('/chromove-skin.mjs');
-        return deliverSkin(job,enabled('wt-protect'));
-      }
       const {renderFilm}=await import('/film-render.mjs');
       return renderFilm(job);
     },job);
-    if(job.type==='wt-skin'&&!job.output)return result;
     let timer;
     const download=await Promise.race([file,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('未收到导出文件')),30000);})]).finally(()=>clearTimeout(timer));
     await download.saveAs(tmp);

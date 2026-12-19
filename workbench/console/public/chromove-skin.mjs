@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Based on HAREKAZE-467/Chromove's War Thunder export workflow.
-import {buildSkinPlan,templateConflicts} from './chromove-wt-plan.mjs';
+import {buildSkinPlan,templateConflicts,readSkin} from './chromove-wt-plan.mjs';
 import {field,element,panel} from './surface-addon.mjs';
 import {downloadTexture} from './texture-output.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {activeExtension} from './extension-center.mjs';
-import {savedProtections,protectionPlan,validateProtections} from './wt-protection-settings.mjs';
+import {savedProtections,protectionPlan} from './wt-protection-settings.mjs';
 
 // Leave transparent padding for the filter. A square decal spanning
 // (size - 1) / side maps its endpoint samples to the original texel centers.
@@ -64,56 +64,6 @@ export async function exportSourceSkin(context,ref,size,status,doc){
   checkProtection(doc,plan,protections);
   context.download(file,plan.name+'.zip');
   status.textContent=plan.files.length+' 张 DDS 和 BLK 已校验'+(protections.length?' · 已保护 '+protections[0].name:'');
-}
-// CLI and the panel both use the production BLK planner and the same Rust/WASM worker.
-function fields(value,allowed){
-  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('涂装预设需要对象');
-  for(const key of Object.keys(value))if(!allowed.includes(key))throw Error('未知的涂装设置 '+key);
-}
-function readSkin(doc,skin,enabled){
-  fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections']);
-  const {sets,size,flip,wtSource,alpha,bc3,bundle,template}=skin;
-  if(![512,1024,2048,4096].includes(size)||![0,1,2].includes(alpha)||
-     ![flip,wtSource,bc3].every(v=>typeof v==='boolean')||!Array.isArray(sets))
-    throw Error('请核对 DDS 尺寸、法线、透明度与压缩选项');
-  const slots=new Set();
-  for(const set of sets){
-    fields(set,['name','slot','material','damage','fixed','colorFrom','normalFrom']);
-    if(!set.slot||typeof set.slot!=='string'||slots.has(set.slot)||typeof set.material!=='boolean'||
-      ![set.damage,set.fixed].every(v=>v===undefined||typeof v==='boolean'))throw Error('纹理集设置错误或重复');
-    slots.add(set.slot);
-    if(textureLayout(doc,set.slot).tiles.length)throw Error(set.slot+' 含独立 UDIM 瓦片，请先合成单张贴图');
-  }
-  const plan=buildSkinPlan(sets,{bundle,template});
-  const saved=validateProtections(skin.protections);
-  const protections=protectionPlan(doc,plan.groups,enabled,saved);
-  if(protections.length!==saved.length)throw Error('保护规则包含未导出的材质');
-  if(protections.length&&!wtSource)throw Error('保护原图时请选择「战雷原图」法线约定');
-  if(protections.length&&bc3)plan.warnings.push('DXT5 为有损压缩，精确保留请使用无损 32 位');
-  return {id:doc.id,revision:doc.revision,plan,size,flip,wtSource,alpha,bc3,protections};
-}
-
-export async function deliverSkin({project,revision,skin,output},enabled){
-  const root='/api/projects/'+encodeURIComponent(project);
-  async function read(path){
-    const res=await fetch(root+path,{cache:'no-store'});
-    if(!res.ok)throw Error('无法读取工程纹理集');
-    const data=await res.json();
-    if(data.revision!==revision)throw Error('工程修订已变化');
-    return data;
-  }
-  const request=readSkin(await read(''),skin,enabled);
-  const {plan,size,protections}=request;
-  const {textureSets}=await read('/paint/texture-sets');
-  for(const {slot} of plan.groups){
-    if(!textureSets.some(s=>s.name===slot&&s.paintable))throw Error('找不到可绘制的材质 '+slot);
-  }
-  const mipChecks=[];
-  const file=await encode({...request,checkOnly:!output},new AbortController().signal,{},mipChecks);
-  if(output)downloadTexture(file,'skin.zip');
-  return {dds:plan.files.length,warnings:plan.warnings,skin:{bundle:plan.name,size,mipChecks,files:plan.files,
-    mappings:plan.maps,protectedSlots:protections.map(r=>r.slot),normal:skin.wtSource?'wt':'chromove',
-    flip:skin.flip,alpha:skin.alpha,bc3:skin.bc3,archiveVerified:!!output}};
 }
 
 export function open(ctx){

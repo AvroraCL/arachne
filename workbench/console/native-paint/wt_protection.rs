@@ -12,7 +12,7 @@ struct Protection {
 }
 thread_local! {static STATE:RefCell<Protection>=RefCell::default();}
 
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn protection_reset(size: usize) -> *const u8 {
     if !(32..=4096).contains(&size) || !size.is_power_of_two() {
         return std::ptr::null();
@@ -26,7 +26,7 @@ pub extern "C" fn protection_reset(size: usize) -> *const u8 {
     })
 }
 
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn protection_buffer(bytes: usize) -> *mut u8 {
     if bytes == 0 || bytes > 96 * 1024 * 1024 {
         return std::ptr::null_mut();
@@ -183,13 +183,38 @@ impl Protection {
     }
 }
 
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn protection_mesh(uv_bytes: usize, protected: bool) -> bool {
     STATE.with_borrow_mut(|s| s.mesh(uv_bytes, protected).is_some())
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn protection_restore(plane: u32) -> bool {
     STATE.with_borrow(|s| s.restore(plane).is_some())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn covered() -> bool {
+    STATE.with_borrow(|s| s.mask.iter().any(|b| b & 1 != 0))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn load(parts: &[&[u8]]) -> bool {
+    let size = parts.iter().map(|bytes| bytes.len()).sum();
+    if protection_buffer(size).is_null() {
+        return false;
+    }
+    STATE.with_borrow_mut(|s| {
+        s.input.clear();
+        for part in parts {
+            s.input.extend_from_slice(part);
+        }
+    });
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn clear() {
+    STATE.with_borrow_mut(|s| *s = Protection::default());
 }
 
 #[cfg(test)]

@@ -207,7 +207,8 @@ try{
     assert.equal(preset.uvSha256,before.source.uvSha256);
     assert.deepEqual(preset.skin.protections,[]);
     const run=async(...args)=>promisify(execFile)(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
-      ['deliver',...args,'--project',project,'--data-dir',store.path,'--preset',presetPath,'--json']);
+      ['deliver',...args,'--project',project,'--data-dir',store.path,'--preset',presetPath,'--json'],
+      {env:{...process.env,ARACHNE_BROWSER:path.join(store.path,'no-browser')}});
     const report=JSON.parse((await run('check')).stdout);
     assert.equal(report.passed,true);
     assert.equal(report.skin.archiveVerified,false);

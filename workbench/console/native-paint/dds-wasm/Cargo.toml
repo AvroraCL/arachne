@@ -7,7 +7,7 @@ publish = false
 
 [lib]
 path = "../chromove_dds.rs"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 png = "=0.18.1"

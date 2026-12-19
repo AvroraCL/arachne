@@ -74,6 +74,7 @@ dependencies = [
  "arachne_paint",
  "arachne_project_transaction",
  "base64 0.22.1",
+ "chromove_dds",
  "clap",
  "libc",
  "serde",
@@ -82,6 +83,7 @@ dependencies = [
  "time",
  "ureq",
  "uuid",
+ "zip",
 ]
 
 [[package]]

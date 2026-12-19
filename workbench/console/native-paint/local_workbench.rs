@@ -40,7 +40,9 @@ impl Workbench {
         let url = format!("{}{route}", self.base);
         let mut response = if let Some(data) = data {
             let request = self.client.post(&url);
-            let request = if route == "/api/plugins/agent" || route == "/api/desktop-settings" ||
+            let request = if route.ends_with("/delivery/plan") {
+                request.header("Origin", self.base.as_str()).header("X-Arachne-Panel", "wt-skin")
+            } else if route == "/api/plugins/agent" || route == "/api/desktop-settings" ||
                 (route.ends_with("/paint/export-glb") && data.get("confirmed") == Some(&Value::Bool(true))) {
                 request.header("Origin", self.base.as_str())
             } else { request };
@@ -83,14 +85,10 @@ impl Workbench {
         Ok(res.body_mut().with_config().limit(256*1024*1024).read_to_vec()?)
     }
 
-    pub(crate) fn post_preview(&self, id: &str, body: &Value) -> Result<Vec<u8>> {
-        // An older desktop must reject this request instead of returning
-        // the unmodified texture as if it were a draft.
-        let route = if body.get("operations").is_some() {
-            "draw-preview"
-        } else {
-            "live"
-        };
+    pub(crate) fn stream_material<T>(
+        &self, id: &str, route: &str, body: &Value,
+        consume: impl FnOnce(&mut dyn std::io::Read) -> Result<T>,
+    ) -> Result<T> {
         let mut res = self
             .client
             .post(format!("{}/api/projects/{id}/paint/{route}", self.base))
@@ -104,18 +102,31 @@ impl Workbench {
             )
             .into());
         }
+        consume(&mut res.body_mut().as_reader())
+    }
+
+    pub(crate) fn post_preview(&self, id: &str, body: &Value) -> Result<Vec<u8>> {
+        // An older desktop must reject this request instead of returning
+        // the unmodified texture as if it were a draft.
+        let route = if body.get("operations").is_some() {
+            "draw-preview"
+        } else {
+            "live"
+        };
         let side = match body["resolution"].as_u64() {
             Some(n @ (256 | 512 | 2048 | 4096)) => n,
             None if route == "draw-preview" => 512,
             _ => return Err("预览分辨率无效".into()),
         };
-        Ok(res
-            .body_mut()
-            .with_config()
-            // The chunked response needs one extra read to observe EOF in ureq 3.3.
-            // The PNG encoder checks the exact packed pixel length.
-            .limit(side * side * 15 + 1)
-            .read_to_vec()?)
+        self.stream_material(id, route, body, |stream| {
+            use std::io::Read;
+            let mut bytes = Vec::with_capacity((side * side * 15 + 1) as usize);
+            stream.take(side * side * 15 + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > side * side * 15 {
+                return Err("贴图数据超长".into());
+            }
+            Ok(bytes)
+        })
     }
 
     pub(crate) fn upload_png(&self, id: &str, file: File, options: &Value) -> Result<Value> {

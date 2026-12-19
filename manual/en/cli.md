@@ -478,6 +478,8 @@ For the primary material without browser protection rules, replace `m01` with th
 
 {{deliveryInit}}
 
+Keep the local workbench running for preflight and delivery. For War Thunder skins, enable War Thunder Skin Export. The CLI streams texture rows, encodes DDS files and verifies the ZIP locally without launching a browser.
+
 CLI runs use only protection rules explicitly saved in the preset. Name the file `vehicle.delivery.json`. Preflight checks the UV fingerprint, material mappings, protection and configured acceptance rules without encoding DDS or writing files.
 
 {{deliveryCheck}}

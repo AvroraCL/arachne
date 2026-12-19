@@ -10,6 +10,8 @@ name = "arachne"
 path = "main.rs"
 
 [dependencies]
+chromove_dds = { path = "../dds-wasm" }
+zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 base64.workspace = true
 arachne_paint = { path = ".." }
 arachne_project_transaction = { path = "../transaction-wasm" }

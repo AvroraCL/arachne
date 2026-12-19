@@ -1,9 +1,10 @@
 //! Non-executable delivery recipes. Only the caller chooses output paths.
+mod skin;
 use super::{
     check, coatings,
     delivery_cli::{self, Export, Output},
     regions::Regions,
-    registered_scene::{console_command, desktop_workbench, piped},
+    registered_scene::desktop_workbench,
 };
 use clap::Subcommand;
 use serde::Deserialize;
@@ -279,9 +280,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
         let stage = output.as_deref().map(Stage::new).transpose()?;
         if let Some(skin) = plan.as_ref().and_then(|p| p.skin.as_ref()) {
             step = "skin";
-            let job = json!({"type":"wt-skin","project":id,"revision":revision,"base":service.base,
-                "output":stage.as_ref().map(|s|s.0.join("skin.zip")),"skin":skin});
-            let receipt = piped(console_command(&data, "cli-film.mjs")?, &job)?;
+            let receipt = skin::deliver(&service, &id, revision, &doc, skin, stage.as_ref().map(|s| s.0.as_path()))?;
             if receipt["dds"].as_u64().unwrap_or(0) == 0
                 || receipt["skin"]["archiveVerified"] != stage.is_some()
             {

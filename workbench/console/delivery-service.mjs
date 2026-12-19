@@ -85,3 +85,34 @@ export async function inspectDDS(req,params,doc){
     return JSON.parse(output);
   }finally{if(child.exitCode===null)child.kill();}
 }
+
+// Only host-owned modules run here. The native CLI never evaluates extension JS.
+// Return byte ranges into the fingerprinted model, never paths or base64 images.
+export async function planSkin(doc,skin,enabled,{textureSets}){
+  const {readSkin,verifyReferences}=await import('./public/wt-delivery-plan.mjs');
+  const request=readSkin(doc,skin,enabled);
+  const {plan,protections}=request;
+  verifyReferences(plan);
+  for(const {slot} of plan.groups){
+    if(!textureSets.some(s=>s.name===slot&&s.paintable))throw Error('找不到可绘制的材质 '+slot);
+  }
+  if(!protections.length)return request;
+  const {viewportManifest,viewportFile}=await import('./viewport.mjs');
+  const {originalRegions}=await import('./public/wt-glb-source.mjs');
+  const {createHash}=await import('node:crypto');
+  const {key,modelSha256:sha}=await viewportManifest(doc);
+  if(!sha||protections.some(rule=>rule.model!==sha))throw Error('模型已更换，请重新设置原图保护');
+  const bytes=await fs.promises.readFile(await viewportFile(doc,'model.glb',key));
+  if(createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('原图模型指纹不符');
+  const regions=originalRegions(bytes.byteOffset||bytes.length!==bytes.buffer.byteLength
+    ?bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length):bytes.buffer);
+  const range=view=>[view.byteOffset,view.byteLength];
+  for(const group of plan.groups){
+    const rule=protections.find(r=>r.slot===group.slot);
+    if(!rule)continue;
+    const {images,meshes}=regions(group.slot,rule.objects,group.files.length===2);
+    group.original={images:images.map(range),meshes:meshes.map(({uv,indices,protect})=>[range(uv),range(indices),protect])};
+  }
+  request.original={key,sha,length:bytes.length};
+  return request;
+}

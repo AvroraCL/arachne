@@ -1,0 +1,187 @@
+//! Safe streaming adapter for the same Chromove codec used by the Web worker.
+use super::{begin_skin, finish, push, wt_protection as protect, Encoder, ENCODER, ROWS, STRIDE};
+use std::io::Read;
+
+pub struct Settings {
+    pub size: usize,
+    pub material: bool,
+    pub flip: bool,
+    pub wt_source: bool,
+    pub bc3: bool,
+    pub alpha: u32,
+}
+#[derive(Default)]
+pub struct Original<'a> {
+    pub meshes: Vec<(&'a [u8], &'a [u8], bool)>,
+    pub images: Vec<&'a [u8]>,
+}
+
+pub struct Encoded {
+    pub color: Vec<u8>,
+    pub material: Vec<u8>,
+    pub reference: Vec<u8>,
+}
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+// The Web ABI owns thread-local buffers. Never retain the largest material
+// through subsequent inspection, or leak a partial band into a later job.
+struct Reset;
+impl Drop for Reset {
+    fn drop(&mut self) {
+        ENCODER.with_borrow_mut(|e| *e = Encoder::default());
+        protect::clear();
+    }
+}
+
+impl Settings {
+    pub fn encode(
+        &self,
+        input: Option<&mut dyn Read>,
+        original: Option<&Original<'_>>,
+    ) -> Result<Option<Encoded>> {
+        let _reset = Reset;
+        let side = self.size;
+        if !matches!(side, 512 | 1024 | 2048 | 4096) || self.alpha > 2 {
+            return Err("DDS 设置无效".into());
+        }
+        if let Some(src) = original {
+            if !self.wt_source
+                || src.images.len() != if self.material { 3 } else { 1 }
+                || protect::protection_reset(side).is_null()
+            {
+                return Err("原图保护数据无效".into());
+            }
+            for &(uv, indices, selected) in &src.meshes {
+                if !protect::load(&[uv, indices]) || !protect::protection_mesh(uv.len(), selected) {
+                    return Err("保护网格或 UV 无效".into());
+                }
+            }
+            if !protect::covered() {
+                return Err("当前尺寸下没有可保护的 UV 像素".into());
+            }
+        }
+        let Some(input) = input else { return Ok(None) };
+        if begin_skin(
+            side,
+            self.material,
+            self.flip,
+            self.wt_source,
+            self.bc3,
+            self.alpha,
+        )
+        .is_null()
+        {
+            return Err("无法初始化 DDS 编码器".into());
+        }
+        let compare = self.bc3 && original.is_none();
+        let mut reference = Vec::with_capacity(if compare { side * side * 3 } else { 0 });
+        for top in (0..side).step_by(ROWS) {
+            ENCODER.with_borrow_mut(|e| -> std::io::Result<()> {
+                input.read_exact(&mut e.input)?;
+                if compare {
+                    for pixel in e.input.chunks_exact(STRIDE) {
+                        reference.extend_from_slice(&pixel[..3]);
+                    }
+                }
+                Ok(())
+            })?;
+            if !push(top) {
+                return Err("DDS 通道校验失败".into());
+            }
+        }
+        if input.read(&mut [0])? != 0 {
+            return Err("材质像素长度错误".into());
+        }
+        if let Some(src) = original {
+            for (plane, bytes) in src.images.iter().enumerate() {
+                if !protect::load(&[bytes]) || !protect::protection_restore(plane as u32) {
+                    return Err("无法恢复原图通道".into());
+                }
+            }
+        }
+        if finish(false).is_null() || self.material && finish(true).is_null() {
+            return Err("DDS 回读失败".into());
+        }
+        let Encoder {
+            color, material, ..
+        } = ENCODER.take();
+        Ok(Some(Encoded {
+            color,
+            material,
+            reference,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checks_exact_stream_size_and_reset_after_failure() {
+        let config = Settings {
+            size: 512,
+            material: true,
+            flip: false,
+            wt_source: false,
+            alpha: 0,
+            bc3: false,
+        };
+        let data = vec![100; 512 * 512 * 15 + 1];
+        for n in [0, data.len() - 2, data.len()] {
+            assert!(config.encode(Some(&mut &data[..n]), None).is_err());
+        }
+        let ok = config
+            .encode(Some(&mut &data[..data.len() - 1]), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(&ok.color[..4], b"DDS ");
+        assert_eq!(ok.material.len(), ok.color.len());
+        assert!(ok.reference.is_empty());
+    }
+
+    #[test]
+    fn protected_pixels_restore_rgb_and_normal_before_mips() {
+        let config = Settings {
+            size: 512,
+            material: true,
+            flip: true,
+            wt_source: true,
+            alpha: 2,
+            bc3: false,
+        };
+        let uv: Vec<u8> = [0f32, 0., 1., 0., 0., 1.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let idx: Vec<u8> = [0u32, 1, 2]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let images = [[11, 22, 33, 0], [45, 67, 89, 255], [0, 12, 34, 255]].map(|rgba| {
+            let mut buf = Vec::new();
+            let mut png = png::Encoder::new(&mut buf, 1, 1);
+            png.set_color(png::ColorType::Rgba);
+            png.write_header().unwrap().write_image_data(&rgba).unwrap();
+            buf
+        });
+        let mut src = Original {
+            meshes: vec![(&uv, &idx, false)],
+            images: images.iter().map(Vec::as_slice).collect(),
+        };
+        assert!(config.encode(None, Some(&src)).is_err());
+        src.meshes[0].2 = true;
+        config.encode(None, Some(&src)).unwrap();
+        let data = vec![17; 512 * 512 * 15];
+        let out = config
+            .encode(Some(&mut data.as_slice()), Some(&src))
+            .unwrap()
+            .unwrap();
+        let first = super::super::HEADER;
+        assert_eq!(&out.color[first..first + 4], &[33, 22, 11, 0]);
+        assert_eq!(&out.material[first..first + 4], &[34, 188, 243, 45]);
+        let last = first + 512 * 512 * 4;
+        assert_eq!(&out.color[last - 4..last], &[17, 17, 17, 255]);
+        assert_eq!(&out.color[last..last + 4], &[33, 22, 11, 0]);
+    }
+}
