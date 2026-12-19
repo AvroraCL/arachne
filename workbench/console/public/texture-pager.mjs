@@ -235,8 +235,9 @@ export function materialPager(host,request,hitAt){
       focus.key=key;
       const data=detail.value.image.data,stride=raw.pixels.length/(side*side);
       for(let j=0,d=0;j<edge;j++){
-        for(let i=0,k=((y+j)*side+x)*stride;i<edge;i++,k+=stride){
-          data[d++]=raw.pixels[k];data[d++]=raw.pixels[k+1];data[d++]=raw.pixels[k+2];data[d++]=255;
+        const start=((y+j)*side+x)*stride,row=raw.pixels.subarray(start,start+edge*stride);
+        for(let i=0,k=0;i<edge;i++,k+=stride){
+          data[d++]=row[k];data[d++]=row[k+1];data[d++]=row[k+2];data[d++]=255;
         }
       }
       detail.value.needsUpdate=true;

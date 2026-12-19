@@ -1,4 +1,4 @@
-import {applyMaterialWindow,bandRows,readFrameBytes,readMaterialBands,validMaterialStride} from './material-frame.mjs';
+import {applyMaterialWindow,bandRows,readFrameBytes,readMaterialBands,readMaterialPages,pbrStride,validMaterialStride} from './material-frame.mjs';
 import {requestMaterial} from './material-preview-requests.mjs';
 import {createImageOpacityPreview} from './image-opacity-preview.mjs';
 import {brushInputBuffer} from './image-move-kernel.mjs';
@@ -367,11 +367,13 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       }else if(length&&response.body?.getReader&&validLiveFrameBytes(length,size,size,false)){
         request.cached=response.headers.get('X-Paint-Cache')==='hit';
         if(!renderCanvas&&[512,1024,2048].includes(request.textureLimit))retainedSize=request.textureLimit;
-        next=await transport(()=>readDetailPixels(response.body,length,percent=>{
+        const progress=percent=>{
           if(!isCurrent())return;
           request.progress=percent;
           status('refining');
-        },retainedSize));
+        };
+        next=await transport(()=>incremental&&length===size*size*pbrStride?
+          readMaterialPages(response.body,size,progress):readDetailPixels(response.body,length,progress,retainedSize));
       }else next=new Uint8Array(bytes??await transport(()=>response.arrayBuffer()));
       // Keep responding from the previous selection while its saved pixels and
       // the next drag's planes load in parallel. Superseded receipts never draw.

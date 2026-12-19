@@ -37,7 +37,10 @@ export function textureUsage(){
   let decoded=0;
   for(const {sources,textures,images=0} of views.values()){
     decoded+=images;
-    for(const source of sources)if(source?.buffer)buffers.add(source.buffer);
+    for(const source of sources){
+      if(source?.pages)for(const page of source.pages)buffers.add(page.buffer);
+      else if(source?.buffer)buffers.add(source.buffer);
+    }
     for(const texture of textures)if(texture?.image)maps.add(texture);
   }
   let gpu=0,ram=decoded;

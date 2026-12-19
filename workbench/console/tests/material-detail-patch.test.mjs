@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPatchHistory} from '../paint-detail-patch.mjs';
-import {applyMaterialWindow} from '../public/material-frame.mjs';
+import {applyMaterialWindow,readMaterialPages} from '../public/material-frame.mjs';
 
 function config(){
   const layers=['a','b'].map(id=>({id,kind:'fill',visible:true,maskEnabled:true,maskBase:0,
@@ -33,4 +33,20 @@ test('patch application preserves unaffected channels, immutable input and rejec
   assert.deepEqual(applyMaterialWindow(base,new Uint8Array(15),[0,1,1,1,15],2),base.slice().fill(0,30,45));
   for(const box of [[1,0,2,1,3],[0,0,1,1,3],[0,-1,1,2,3]])
     assert.throws(()=>applyMaterialWindow(base,new Uint8Array(6),box,2));
+});
+
+test('material revisions share untouched pages and preserve old readers across a page boundary',async()=>{
+  const side=128,bytes=Uint8Array.from({length:side**2*15},(_,i)=>i%251);
+  const stream=new ReadableStream({start(c){c.enqueue(bytes.subarray(0,7));c.enqueue(bytes.subarray(7));c.close();}});
+  const original=await readMaterialPages(stream,side);
+  for(const stride of [3,15]){
+    const box=[15,60,7,10,stride],patch=new Uint8Array(70*stride).fill(254);
+    const next=applyMaterialWindow(original,patch,box,side);
+    assert.equal(next.pages[0],original.pages[0]);
+    assert.equal(next.pages[3],original.pages[3]);
+    assert.notEqual(next.pages[1],original.pages[1]);
+    assert.notEqual(next.pages[2],original.pages[2]);
+    assert.deepEqual(next.subarray(0,bytes.length),applyMaterialWindow(bytes,patch,box,side));
+    assert.deepEqual(original.subarray(0,bytes.length),bytes);
+  }
 });
