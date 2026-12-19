@@ -57,3 +57,35 @@ test('high resolution drawing regions match export at odd origins and across til
     assert.deepEqual(bytes.subarray(1),expected);
   }
 });
+
+test('stacked spatial filters on both sides of a tile boundary match full density output',async()=>{
+  const paint={layers:[],assets:{}};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:4096,height:256}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,stamps:[[.493,.5],[.501,.504]],radius:13/4096,
+    opacity:.82,hardness:1,flow:1,spacing:.18,color:'#fe5b33',erase:false}});
+  for(const adjustment of [{type:'gaussianBlur',radius:12.3},{type:'unsharpMask',radius:4.7,amount:135,threshold:1}])
+    edit({action:'addLayer',kind:'adjustment',layerId:adjustment.type,patch:{adjustment}});
+  const doc={paint,revision:1},origin={documentId:'art',revision:1};
+  const config=await imageExportInput(doc,origin,{});
+  const invoke=(command,data)=>execFileSync(paintToolsExecutable(),[command],{input:JSON.stringify(data),maxBuffer:4*1024*1024});
+  const png=invoke('image-export',config);
+  for(const left of [1792,2048]){
+    const expected=await sharp(png).extract({left,top:0,width:256,height:256}).ensureAlpha().raw().toBuffer();
+    assert.ok(expected.some(b=>b>0));
+    const tile=invoke('image-preview',{...config,liveResolution:256,imageWindow:[left,1920,256],imageWindowOnly:true});
+    assert.equal(tile[0],87);
+    assert.ok(tile.subarray(1).equals(expected),'filtered window at '+left);
+  }
+  assert.equal(invoke('image-preview',{...config,liveResolution:256,imageWindow:[1024,1024,2048],imageWindowOnly:true}).length,0);
+  const image=paint.imageDocuments.art;
+  image.width=8192;image.height=512;
+  const high=await imageExportInput(doc,origin,{});
+  const highPNG=invoke('image-export',high);
+  const crop=await sharp(highPNG).extract({left:4095,top:159,width:96,height:192}).ensureAlpha().raw().toBuffer();
+  const native=invoke('image-preview',imageNativeRegionInput(doc,{...origin,nativeRegion:[4095,159,96,192]}));
+  assert.ok(crop.some(b=>b>0));
+  assert.equal(native[0],78);
+  assert.ok(native.subarray(1).equals(crop),'8K filtered detail at an odd origin');
+});

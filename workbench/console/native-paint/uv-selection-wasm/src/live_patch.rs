@@ -50,6 +50,8 @@ struct Layer {
     parent_id: Option<String>,
     needs_stack: bool,
     #[serde(default)]
+    adjustment: Value,
+    #[serde(default)]
     mask_feather: f64,
     #[serde(default)]
     styles: HashMap<String, Effect>,
@@ -69,7 +71,8 @@ impl Layer {
     fn supports_local_edits(&self) -> bool {
         self.parent_id.as_ref().is_none_or(String::is_empty)
             && !self.needs_stack
-            && !matches!(self.kind.as_str(), "group" | "adjustment")
+            && self.kind != "group"
+            && (self.kind != "adjustment" || self.adjustment["type"].is_string())
             && !self.styles.values().any(|effect| effect.enabled)
     }
 }
@@ -91,7 +94,7 @@ pub(super) fn plan(bytes: &[u8]) -> Value {
     let patchable = width == request.width
         && height == request.height
         && request.frame.into_iter().all(|value| value.fract() == 0.0);
-    let local_edits = patchable && request.layers.iter().all(Layer::supports_local_edits);
+    let mut local_edits = patchable && request.layers.iter().all(Layer::supports_local_edits);
     let mut bleed = vec![0.0; request.layers.len()];
     if patchable {
         let layers: HashMap<_, _> = request
@@ -99,7 +102,15 @@ pub(super) fn plan(bytes: &[u8]) -> Value {
             .iter()
             .map(|layer| (layer.id.as_str(), (layer, layer.padding())))
             .collect();
-        for (index, layer) in request.layers.iter().enumerate() {
+        // A change can propagate through every spatial adjustment above it.
+        // The renderer separately expands its input around this output region.
+        let mut reach = 0;
+        for (index, layer) in request.layers.iter().enumerate().rev() {
+            bleed[index] = reach as f64;
+            match crate::filter_footprint::filter_margin(&layer.adjustment, 1) {
+                Some(margin) => reach += margin,
+                None => local_edits = false,
+            }
             let mut cursor = layers.get(layer.id.as_str());
             while let Some((layer, padding)) = cursor {
                 bleed[index] += padding;

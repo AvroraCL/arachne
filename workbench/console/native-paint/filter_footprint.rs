@@ -1,0 +1,30 @@
+//! Shared by the compositor and the browser's dirty-region planner.
+use serde_json::Value;
+
+pub(crate) fn gaussian_box(radius: f64) -> (usize, f64) {
+    let variance = radius * radius / 3.0;
+    let half = (((1.0 + 12.0 * variance).sqrt() - 1.0) / 2.0).floor();
+    let inner_variance = half * (half + 1.0) / 3.0;
+    let edge = (2.0 * half + 1.0) * (variance - inner_variance)
+        / (2.0 * ((half + 1.0) * (half + 1.0) - variance));
+    (half as usize, edge.clamp(0.0, 1.0))
+}
+
+/// A fractional box samples one extra pixel on either side, three times.
+/// Stack these margins in layer order, including for sharpen's low-pass copy.
+pub(crate) fn filter_margin(adjustment: &Value, density: usize) -> Option<usize> {
+    match adjustment["type"].as_str() {
+        Some("gaussianBlur" | "unsharpMask") => {
+            let radius = adjustment["radius"].as_f64()?;
+            if !(0.0..=256.0).contains(&radius) {
+                return None;
+            }
+            if radius == 0.0 {
+                return Some(0);
+            }
+            let reach = 3 * (gaussian_box(radius * density as f64).0 + 1);
+            Some(reach.div_ceil(density))
+        }
+        _ => Some(0),
+    }
+}

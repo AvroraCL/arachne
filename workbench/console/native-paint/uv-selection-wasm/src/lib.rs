@@ -83,6 +83,8 @@ mod layout;
 mod layout_damage;
 #[path = "../../live_textures.rs"]
 mod live_textures;
+#[path = "../../filter_footprint.rs"]
+mod filter_footprint;
 mod live_patch;
 #[cfg(target_arch = "wasm32")]
 mod live_transport;

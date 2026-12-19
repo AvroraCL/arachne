@@ -1121,3 +1121,16 @@ test('successive confirmed strokes share one complete window when a new gesture 
   assert.equal(revision,3);
   assert.ok(window[0]<.45*4096&&window[0]+window[2]>.53*4096);
 });
+
+test('dirty regions accumulate filter margins above the painted layer only',()=>{
+  const filter=(id,type,radius)=>({id,kind:'adjustment',adjustment:{type,radius}});
+  const image={width:4096,height:4096,layers:[
+    {id:'ink',kind:'pixel'},filter('blur','gaussianBlur',12),
+    {id:'line',kind:'pixel'},filter('sharp','unsharpMask',4),filter('tone','invert')]};
+  const plan=imageLivePatchPlan(image);
+  assert.equal(plan.localEdits,true);
+  assert.equal(plan.layers.get('ink').bleed,48);
+  assert.equal(plan.layers.get('line').bleed,12);
+  assert.equal(plan.layers.get('tone').bleed,0);
+  assert.equal(imageLivePatchPlan({...image,layers:[filter('bad','gaussianBlur',-5)]}).localEdits,false);
+});

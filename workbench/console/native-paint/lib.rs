@@ -166,6 +166,7 @@ mod source_planes;
 mod edge;
 mod feather_mask;
 mod warp_setup;
+mod filter_footprint;
 mod filters;
 mod stroke_blocks;
 mod stroke_inflate;

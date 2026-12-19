@@ -82,14 +82,7 @@ impl BoxPass {
     }
 }
 
-pub(crate) fn gaussian_box(radius: f64) -> (usize, f64) {
-    let variance = radius * radius / 3.0;
-    let half = (((1.0 + 12.0 * variance).sqrt() - 1.0) / 2.0).floor();
-    let inner_variance = half * (half + 1.0) / 3.0;
-    let edge = (2.0 * half + 1.0) * (variance - inner_variance)
-        / (2.0 * ((half + 1.0) * (half + 1.0) - variance));
-    (half as usize, edge.clamp(0.0, 1.0))
-}
+pub(crate) use crate::filter_footprint::gaussian_box;
 
 #[no_mangle]
 pub extern "C" fn arachne_gaussian_box_v1(radius: f64, edge: &mut f64) -> usize {
@@ -340,16 +333,17 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v2(
     radius: f64, options: &SpatialOptions, region: &mut SpatialRegion,
 ) -> bool {
     let canvas = unsafe { from_raw_parts(canvas, width * height) };
-    let Some(planned) = plan_spatial_filter(canvas, width, radius, options) else { return false };
+    let Some(planned) = plan_spatial_filter(canvas, width, width, radius, options) else { return false };
     *region = planned;
     true
 }
 
 pub(crate) fn plan_spatial_filter(
-    canvas: &[[f32; 4]], width: usize, radius: f64, options: &SpatialOptions,
+    canvas: &[[f32; 4]], width: usize, grid: usize, radius: f64, options: &SpatialOptions,
 ) -> Option<SpatialRegion> {
     let height = canvas.len() / width;
-    let radius = radius * width as f64 / 4096.0;
+    // A tile's stride is independent of the authored image's sample density.
+    let radius = radius * grid as f64 / 4096.0;
     if radius <= 0.0 || options.sharpen && (options.amount == 0.0 || options.threshold == 1.0) {
         return None;
     }

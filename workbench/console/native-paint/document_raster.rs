@@ -68,13 +68,20 @@ fn padded_window(
     authored: &[Value],
     layers: &[Layer<'_>],
 ) -> Option<[usize; 3]> {
+    padded_window_at([left, top, side], authored, layers, 1)
+}
+
+fn padded_window_at(
+    [left, top, side]: [usize; 3],
+    authored: &[Value],
+    layers: &[Layer<'_>],
+    density: usize,
+) -> Option<[usize; 3]> {
     let mut padding = 0;
     let mut moved = Vec::new();
     for (index, entry) in authored.iter().enumerate() {
-        if has_mask_warps(entry)
-            || !entry["gradientTransform"].is_null()
-            || spatial_adjustment(&entry["adjustment"]).is_some()
-        {
+        padding += crate::filter_footprint::filter_margin(&entry["adjustment"], density)?;
+        if has_mask_warps(entry) || !entry["gradientTransform"].is_null() {
             return None;
         }
         if let Some(transform) = entry["maskTransform"].as_array() {
@@ -1219,7 +1226,7 @@ impl Canvas<'_> {
                 sharpen,
             };
             let side = self.grid[0];
-            let Some(region) = plan_spatial_filter(target, side, radius, &options) else {
+            let Some(region) = plan_spatial_filter(target, side, self.grid[1], radius, &options) else {
                 return Ok(());
             };
             return self.with_layer_mask(raw, layer, |mask| {

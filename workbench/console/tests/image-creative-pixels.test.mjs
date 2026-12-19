@@ -3371,7 +3371,7 @@ for bounds in ([1950,1600,200,700],[1511.5,1348.75,238.5,1130.5]):
         dict(config,liveResolution=512,imageViewSize=[108,512]),
         dict(config,liveResolution=512,imageViewSize=[108,512],imageInspectMask='view'),
         *(dict(config,paint={'imageDocuments':{'art':{**doc,'layers':[ink,blur]}}},
-               liveResolution=256,imageViewSize=[54,256],imageWindow=[1770,1600,256],imageWindowOnly=only)
+               liveResolution=256,imageViewSize=[54,256],imageWindow=[1500,1100,2048],imageWindowOnly=only)
           for only in (False,True)),
     ):
         native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(expected).encode())

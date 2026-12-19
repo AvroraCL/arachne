@@ -49,7 +49,7 @@ pub(crate) fn render_native_region(
         (top / 2).min(EDITING_SIDE - span),
         span,
     ];
-    let Some([gx, gy, n]) = padded_window(tile, authored, &layers) else {
+    let Some([gx, gy, n]) = padded_window_at(tile, authored, &layers, 2) else {
         return Ok(());
     };
     let [px, py, side] = [gx * 2, gy * 2, n * 2];

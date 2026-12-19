@@ -16,6 +16,7 @@ export function imageLivePatchPlan(image){
     const {patchable,localEdits,bleed}=planImageLivePatch({width,height,frame,
       layers:layers.map(layer=>({id:layer.id,kind:layer.kind,parentId:layer.parentId,
         needsStack:Boolean(layer.clipped||layer.warp||layer.maskTransform||layer.maskWarpSteps?.length||layer.edgeDecontaminate),
+        adjustment:layer.kind==='adjustment'?{type:layer.adjustment?.type,radius:layer.adjustment?.radius}:undefined,
         maskFeather:layer.maskFeather,styles:layer.styles}))});
     plan={patchable,localEdits,layers:new Map(layers.map((layer,index)=>[layer.id,{layer,bleed:bleed[index]}]))};
     livePatchPlans.set(image,plan);
