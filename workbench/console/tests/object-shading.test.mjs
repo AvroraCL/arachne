@@ -106,3 +106,20 @@ test('partial fan updates match a full rebuild on animated welds, collapses and 
     assert.deepEqual(shadeMeshCorners(pos,180),shadeMeshCorners(pos,179.99999));
   }
 });
+
+test('fused surface matches staged f32 shading at seams and across subdivision levels',async()=>{
+  const {subdividedGeometry}=await import('../public/subdivision.mjs');
+  for(const groups of [undefined,Array.from({length:12},(_,i)=>i>>1)]){
+    const g=new BoxGeometry(1.7,2.9,3.1);
+    g.userData.arachneFaceGroups=groups;
+    for(const level of [1,2,3]){
+      const ref=subdividedGeometry(g,level).attributes.position;
+      for(const degrees of [-1,50,180]){
+        const state={degrees};
+        const result=subdividedGeometry(g,level,state).attributes.position;
+        assert.deepEqual(result.array,ref.array);
+        assert.deepEqual(state.normals,shadeMeshCorners(ref,degrees));
+      }
+    }
+  }
+});

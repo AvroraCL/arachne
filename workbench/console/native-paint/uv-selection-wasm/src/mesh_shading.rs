@@ -30,6 +30,16 @@ pub unsafe extern "C" fn shade_mesh_corners(
 ) {
     let points = std::slice::from_raw_parts(input, count);
     let normals = std::slice::from_raw_parts_mut(output, count);
+    shade(points, normals, degrees, None);
+}
+
+pub(super) fn shade(
+    points: &[Point],
+    normals: &mut [[f32; 3]],
+    degrees: f64,
+    welded: Option<Vec<u32>>,
+) {
+    let count = points.len();
     let faces: Vec<_> = points
         .chunks_exact(3)
         .map(|p| unit(cross(sub(p[1], p[0]), sub(p[2], p[0]))))
@@ -43,8 +53,11 @@ pub unsafe extern "C" fn shade_mesh_corners(
     let threshold = degrees.to_radians().cos() - 1e-10;
 
     // A third incident face makes the edge non-manifold. Keep it sharp.
-    let mut aliases = vec![0; count];
-    compact_positions(points, &mut aliases);
+    let mut aliases = welded.unwrap_or_else(|| {
+        let mut ids = vec![0; count];
+        compact_positions(points, &mut ids);
+        ids
+    });
     for (tri, n) in aliases.chunks_exact_mut(3).zip(&faces) {
         if *n == [0.; 3] {
             tri.fill(u32::MAX);
@@ -145,7 +158,7 @@ fn mixer(mut x: u64) -> usize {
     x = x.wrapping_mul(0x94d049bb133111eb);
     (x ^ (x >> 31)) as usize
 }
-fn compact_positions(p: &[Point], out: &mut [u32]) {
+pub(super) fn compact_positions(p: &[Point], out: &mut [u32]) {
     if p.iter().flatten().any(|x| x.is_nan()) {
         return position_aliases(p, out);
     }

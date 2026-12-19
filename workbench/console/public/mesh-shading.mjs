@@ -12,10 +12,11 @@ function owner(mesh){
 // Only the render copy needs split corners. Keep indices and vertex IDs on
 // editable geometry intact for picking, UV painting and undo.
 function shadedGeometry(source,degrees,level){
-  const surface=level&&subdividedGeometry(source,level);
+  const shading={degrees};
+  const surface=level&&subdividedGeometry(source,level,shading);
   const geometry=surface||(source.index?source.toNonIndexed():source.clone());
   if(level&&!surface)console.warn('网格超出细分预算，保留控制网格');
-  const normals=shadeMeshCorners(geometry.attributes.position,degrees);
+  const normals=shading.normals??shadeMeshCorners(geometry.attributes.position,degrees);
   geometry.setAttribute('normal',new BufferAttribute(normals,3));
   geometry.deleteAttribute('tangent');
   if(!surface)geometry.setDrawRange(source.drawRange.start,source.drawRange.count);

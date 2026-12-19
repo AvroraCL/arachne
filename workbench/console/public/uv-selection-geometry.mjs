@@ -2783,11 +2783,18 @@ export function nearestSegmentWeights(points,bones,radius){
   return new Float64Array(kernel.memory.buffer,at+offset*8,n*8).slice();
 }
 
-export function subdivideCage(data,corners,stride,levels){
+export function subdivideCage(data,corners,stride,levels,shading){
   const count=corners*6*4**(levels-1);
   if(!Number.isInteger(levels)||levels<1||levels>3||stride<3||stride>32||
     data.length!==corners*(stride+1)||count>capacity.faces*6||count*stride>Math.min(48000000,capacity.faces*64))throw Error('细分超出预览预算，请降低级别');
   coordinates(count*stride).set(data);
+  if(shading){
+    const n=kernel.subdivide_shaded(coordinatePointer,corners,stride,levels,shading.degrees);
+    if(n!==count)throw Error('细分网格无效');
+    const values=new Float32Array(kernel.memory.buffer,coordinatePointer,n*(stride+3));
+    shading.normals=values.slice(n*stride);
+    return values.slice(0,n*stride);
+  }
   const n=kernel.subdivide_cage(coordinatePointer,corners,stride,levels);
   if(!n)throw Error('细分网格无效');
   return new Float32Array(new Float64Array(kernel.memory.buffer,coordinatePointer,n*stride));

@@ -15,7 +15,7 @@ function boundary(tris){
   while(ring.has(a)){face.push(a);const b=ring.get(a);ring.delete(a);a=b;}
   return !ring.size&&a===face[0]?[face]:tris;
 }
-export function subdividedGeometry(source,level){
+export function subdividedGeometry(source,level,shading){
   const {attributes,index,userData}=source,groups=userData.arachneFaceGroups;
   const names=['position',...Object.keys(attributes).filter(n=>/^uv\d*$|^color$/.test(n))];
   const stride=names.reduce((k,n)=>k+attributes[n].itemSize,0);
@@ -45,7 +45,7 @@ export function subdividedGeometry(source,level){
   }
   const corners=k/(stride+1),count=corners*6*4**(level-1);
   if(count>capacity.faces*6||count*stride>Math.min(48000000,capacity.faces*64))return null;
-  const values=subdivideCage(data.subarray(0,k),corners,stride,level);
+  const values=subdivideCage(data.subarray(0,k),corners,stride,level,shading);
   const g=new BufferGeometry(),buf=new InterleavedBuffer(values,stride);
   let offset=0;
   for(const name of names){

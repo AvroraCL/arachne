@@ -37,11 +37,33 @@ thread_local! {
     static CAGES: RefCell<Plans<Vec<usize>,Topology>> = const { RefCell::new(Plans::new(6<<20)) };
 }
 
-fn connectivity(faces: &[Vec<Corner>]) -> std::rc::Rc<Topology> {
+// The editable path owns per-corner channels. One-step triangle previews
+// can keep channels packed in the source buffer and share the same stencil.
+trait CageFace {
+    fn size(&self) -> usize;
+    fn vertex(&self, i: usize) -> usize;
+}
+impl CageFace for Vec<Corner> {
+    fn size(&self) -> usize {
+        self.len()
+    }
+    fn vertex(&self, i: usize) -> usize {
+        self[i].0
+    }
+}
+impl CageFace for [usize; 3] {
+    fn size(&self) -> usize {
+        3
+    }
+    fn vertex(&self, i: usize) -> usize {
+        self[i]
+    }
+}
+fn connectivity(faces: &[impl CageFace]) -> std::rc::Rc<Topology> {
     // Include face boundaries as well as exact welded vertex IDs.
     let key = faces
         .iter()
-        .flat_map(|f| std::iter::once(f.len()).chain(f.iter().map(|x| x.0)))
+        .flat_map(|f| std::iter::once(f.size()).chain((0..f.size()).map(|i| f.vertex(i))))
         .collect();
     CAGES.with(|cache| {
         cache.borrow_mut().get(key, |key| {
@@ -49,8 +71,8 @@ fn connectivity(faces: &[Vec<Corner>]) -> std::rc::Rc<Topology> {
             let mut edges = Vec::new();
             let mut sides = Vec::with_capacity(key.len() - faces.len());
             for f in faces {
-                for (j, &(a, _)) in f.iter().enumerate() {
-                    let (a, b) = pair(a, f[(j + 1) % f.len()].0);
+                for j in 0..f.size() {
+                    let (a, b) = pair(f.vertex(j), f.vertex((j + 1) % f.size()));
                     let k = *lookup.entry((a, b)).or_insert_with(|| {
                         edges.push((a, b, 0));
                         edges.len() - 1
@@ -68,7 +90,7 @@ fn connectivity(faces: &[Vec<Corner>]) -> std::rc::Rc<Topology> {
 
 fn refine_points(
     p: &mut Vec<P>,
-    faces: &[Vec<Corner>],
+    faces: &[impl CageFace],
     plan: &Topology,
     creases: &mut HashMap<(usize, usize), f64>,
 ) {
@@ -79,11 +101,12 @@ fn refine_points(
     let mut side = plan.sides.iter();
     for f in faces {
         let c = scale(
-            f.iter().fold([0.; 3], |a, x| add(a, p[x.0])),
-            1. / f.len() as f64,
+            (0..f.size()).fold([0.; 3], |a, j| add(a, p[f.vertex(j)])),
+            1. / f.size() as f64,
         );
         p.push(c);
-        for &(a, _) in f {
+        for j in 0..f.size() {
+            let a = f.vertex(j);
             fans[a].faces = add(fans[a].faces, c);
             fans[a].count += 1;
             let k = *side.next().unwrap();
@@ -323,3 +346,7 @@ pub unsafe extern "C" fn weight_neighbors(ptr: *mut f64, n: usize, m: usize) {
         q[0] = best.1 as f64;
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+#[path = "subdivision_preview.rs"]
+mod preview;
