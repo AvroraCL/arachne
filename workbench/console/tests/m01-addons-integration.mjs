@@ -147,7 +147,10 @@ try{
     assert.ok(inspection.fineSampled>700);
     assert.equal(inspection.sparseContrast,7);
     const repairs=inspection.issues.filter(i=>i.repair);
-    assert.ok(repairs.length>0);
+    // The isolated speck on the right flank must not tint its clean neighbours.
+    const speck=repairs.find(i=>i.object==='Flank_R'&&i.faces.join('/')==='12376/12501');
+    assert.equal(speck?.repair.pixels.length,1);
+    assert.equal(speck.repair.side,2048);
     for(const issue of repairs){
       assert.ok(issue.review&&!issue.sparseContrast&&issue.independentPairs>=3);
       assert.equal(issue.triangles.length,2);

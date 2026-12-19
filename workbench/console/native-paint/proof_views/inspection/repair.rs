@@ -49,6 +49,46 @@ fn solve(f: &Frame, pairs: &[[usize; 2]]) -> BTreeMap<usize, Rgb> {
     values
 }
 
+// A low-density texel can face several high-density samples. If both
+// flanking texels and the entire opposite run already agree, keep that
+// surface intact instead of spreading a single outlier across both islands.
+fn isolated(
+    f: &Frame,
+    pairs: &[[usize; 2]],
+    mut values: BTreeMap<usize, Rgb>,
+    same_face: impl Fn(usize, usize) -> bool,
+) -> BTreeMap<usize, Rgb> {
+    let mut links: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &[a, b] in pairs {
+        links.entry(a).or_default().push(b);
+        links.entry(b).or_default().push(a);
+    }
+    for (&center, opposite) in &links {
+        if opposite.len() < 3 || opposite.iter().any(|i| links[i].len() != 1) {
+            continue;
+        }
+        let first = f.color(opposite[0]);
+        if opposite.iter().any(|&i| delta(f.color(i), first) > 2) {
+            continue;
+        }
+        let x = center % f.n;
+        let y = center / f.n;
+        let flanked = |d| {
+            [center - d, center + d]
+                .iter()
+                .all(|&p| same_face(center, p) && delta(first, f.color(p)) <= 2)
+        };
+        if !(x > 0 && x + 1 < f.n && flanked(1) || y > 0 && y + 1 < f.n && flanked(f.n)) {
+            continue;
+        }
+        for i in opposite {
+            values.remove(i);
+        }
+        values.insert(center, first);
+    }
+    values
+}
+
 pub(super) fn propose(
     f: &mut Frame,
     row: &Value,
@@ -104,13 +144,18 @@ pub(super) fn propose(
     if pairs.len() < 3 {
         return None;
     }
-    let values = solve(f, &pairs);
+    let values = isolated(f, &pairs, solve(f, &pairs), |center, p| {
+        tri.iter()
+            .any(|&face| inside(face, point(center)) && inside(face, point(p)))
+    });
     let before = Filtered::inspect(f, edges);
     // Recheck the complete segment. A shared texel may improve a selected
     // pair but make a previously quiet neighbour worse.
     let measure = |frame: &Frame| {
         let mut peak = 0;
         let mut error = 0u32;
+        // Probe between the original sample centers as well.
+        let count = count * 5;
         for k in 0..count {
             let [a, b] =
                 lines.map(|line| frame.color(frame.sample(line, (k as f64 + 0.5) / count as f64)));
@@ -158,6 +203,24 @@ mod tests {
                 assert!((v * (n - 1) as f64 - (n - 1 - i) as f64).abs() < 1e-9);
             }
         }
+    }
+    #[test]
+    fn isolated_outlier_does_not_tint_an_already_uniform_opposite_run() {
+        let mut f = Frame {
+            stride: 3,
+            n: 4,
+            bytes: vec![230; 48],
+        };
+        f.bytes[15..18].fill(150);
+        let pairs = [[5, 8], [5, 9], [5, 10]];
+        let correct = |f: &Frame| isolated(f, &pairs, solve(f, &pairs), |_, _| true);
+        assert_eq!(
+            isolated(&f, &pairs, solve(&f, &pairs), |_, _| false),
+            solve(&f, &pairs)
+        );
+        assert_eq!(correct(&f), BTreeMap::from([(5, [230; 3])]));
+        f.bytes[30..33].fill(180);
+        assert_eq!(correct(&f), solve(&f, &pairs));
     }
     #[test]
     fn shared_texel_fit_reduces_discontinuity_without_touching_input() {
