@@ -110,28 +110,89 @@ impl Comparison {
     }
 }
 
-pub(super) fn narrow(frame: &Frame, edges: [Line; 2], tips: [[f64; 2]; 2]) -> Option<Comparison> {
-    let a = Side::new(edges[0], tips[0], frame.n)?;
-    let b = Side::new(edges[1], tips[1], frame.n)?;
-    let length = a.length.max(b.length);
-    let steps = (length.ceil() as usize).clamp(1, 512);
-    let mut result = Comparison::default();
-    for i in 0..steps {
-        let t = (i as f64 + 0.5) / steps as f64;
-        if let (Some((x, l)), Some((y, r))) = (a.nearest(t, frame.n), b.nearest(t, frame.n)) {
-            if (l - r).abs() * length <= 0.8 {
-                if result.last.is_none_or(|p| p[0] != x && p[1] != y) {
-                    result.add(frame, [x, y]);
-                    result.pixels.push([x, y]);
-                } else if delta(frame.color(x), frame.color(y)) <= 48 {
-                    result.streak = 0;
-                }
-                continue;
+// Locate pairs before requesting any high-resolution pixels. A failed probe
+// breaks a run: sparse islands must not combine into a single warning.
+pub(super) struct Sites {
+    pairs: Vec<([usize; 2], bool)>,
+    missing: &'static str,
+}
+impl Sites {
+    fn empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+    pub fn compare(self, frame: &Frame) -> Comparison {
+        let mut result = Comparison::default();
+        for ([x, y], gap) in self.pairs {
+            if gap {
+                result.streak = 0;
+            }
+            if result.last.is_none_or(|p| p[0] != x && p[1] != y) {
+                result.add(frame, [x, y]);
+                result.pixels.push([x, y]);
+            } else if delta(frame.color(x), frame.color(y)) <= 48 {
+                result.streak = 0;
             }
         }
-        result.streak = 0;
+        result
     }
-    Some(result)
+}
+
+// Request real 4K pixels only when geometry proves that a pair exists.
+pub(super) fn plan(
+    n: usize,
+    edges: [Line; 2],
+    tips: [[f64; 2]; 2],
+) -> Result<(usize, Sites), &'static str> {
+    let mut reason = "noInteriorPair";
+    for side in [n, 4096] {
+        let sites = sites(side, edges, tips).ok_or("invalidOrOutside")?;
+        if !sites.empty() {
+            return Ok((side, sites));
+        }
+        if sites.missing == "unaligned" {
+            reason = sites.missing;
+        }
+    }
+    Err(reason)
+}
+
+fn sites(n: usize, edges: [Line; 2], tips: [[f64; 2]; 2]) -> Option<Sites> {
+    let a = Side::new(edges[0], tips[0], n)?;
+    let b = Side::new(edges[1], tips[1], n)?;
+    let length = a.length.max(b.length);
+    let steps = (length.ceil() as usize).clamp(1, 512);
+    let mut pairs = Vec::new();
+    let (mut left, mut right) = (false, false);
+    // Retain the original probes when possible. For unmatched seams also
+    // search fractional positions, keeping the same 0.8 texel tolerance.
+    for count in [steps, (steps * 4).clamp(8, 2048)] {
+        let mut gap = false;
+        for i in 0..count {
+            let t = (i as f64 + 0.5) / count as f64;
+            let (x, y) = (a.nearest(t, n), b.nearest(t, n));
+            left |= x.is_some();
+            right |= y.is_some();
+            if let (Some((x, l)), Some((y, r))) = (x, y) {
+                if (l - r).abs() * length <= 0.8 {
+                    pairs.push(([x, y], gap));
+                    gap = false;
+                    continue;
+                }
+            }
+            gap = true;
+        }
+        if !pairs.is_empty() {
+            break;
+        }
+    }
+    Some(Sites {
+        pairs,
+        missing: if left && right {
+            "unaligned"
+        } else {
+            "noInteriorPair"
+        },
+    })
 }
 
 #[cfg(test)]
@@ -140,6 +201,7 @@ mod tests {
     #[test]
     fn dense_side_differences_are_not_dropped_or_double_counted() {
         let mut f = Frame {
+            stride: super::super::PACK,
             n: 4,
             bytes: vec![0; 16 * super::super::PACK],
         };
@@ -158,18 +220,26 @@ mod tests {
     #[test]
     fn thin_strips_only_compare_supported_interior_pixels() {
         let mut f = Frame {
+            stride: super::super::PACK,
             n: 16,
             bytes: vec![0; 16 * 16 * super::super::PACK],
         };
         f.bytes[8 * 16 * super::super::PACK..].fill(255);
         let edges = [[0., 0., 0.5, 0.], [0., 1., 0.5, 1.]];
-        let test = |h: f64| narrow(&f, edges, [[0., 1. - h], [0., h]]).unwrap();
+        let test = |h: f64| {
+            sites(f.n, edges, [[0., 1. - h], [0., h]])
+                .unwrap()
+                .compare(&f)
+        };
         assert!(test(0.075).review);
         assert_eq!(test(0.01).peak, None);
+        let thin = [[0., 0.98], [0., 0.02]];
+        assert!(sites(16, edges, thin).unwrap().empty());
+        assert!(!sites(32, edges, thin).unwrap().empty());
         let one = test(0.036);
         assert_eq!(one.peak, Some(255));
         assert!(!one.review);
-        assert!(narrow(&f, edges, [[0., 1.], [0., 0.]]).is_none());
-        assert!(narrow(&f, [[0., 0., 1.1, 0.]; 2], [[0., 0.]; 2]).is_none());
+        assert!(sites(f.n, edges, [[0., 1.], [0., 0.]]).is_none());
+        assert!(sites(f.n, [[0., 0., 1.1, 0.]; 2], [[0., 0.]; 2]).is_none());
     }
 }

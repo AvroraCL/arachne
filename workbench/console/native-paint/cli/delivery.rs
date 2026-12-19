@@ -318,7 +318,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
             &doc, stage.is_some(), pairs.as_mut().map(|p|p as &mut dyn Write),
             |slot,n| {
                 if !names.contains(slot) {return Ok(None);}
-                let body=json!({"textureSet":slot,"revision":revision,"format":"pbr8","resolution":n,"tileBase":true});
+                let body=json!({"textureSet":slot,"revision":revision,"format":if n==4096 {"legacy"} else {"pbr8"},"resolution":n,"tileBase":true});
                 service.post_preview(&id,&body).map(Some)
             },
         )?;

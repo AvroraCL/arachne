@@ -224,6 +224,7 @@ mod tests {
         let run = font.layout(text).unwrap();
         let image = font.bitmap(&lib, &run, false, 0, [0., 0.]).unwrap();
         let mut f = Frame {
+            stride: PACK,
             n: 256,
             bytes: vec![if light { 0 } else { 255 }; 256 * 256 * PACK],
         };
@@ -263,6 +264,7 @@ mod tests {
         assert!(classify([0; 21]).is_none());
         assert!(classify([0x7fff; 21]).is_none());
         let mut f = Frame {
+            stride: PACK,
             n: 64,
             bytes: vec![0; 64 * 64 * PACK],
         };

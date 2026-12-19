@@ -11,6 +11,7 @@ type Rgb = [u8; 3];
 type Line = [f64; 4];
 const PACK: usize = 15;
 struct Frame {
+    stride: usize,
     n: usize,
     bytes: Vec<u8>,
 }
@@ -21,7 +22,7 @@ fn delta(a: Rgb, b: Rgb) -> u8 {
 }
 impl Frame {
     fn color(&self, index: usize) -> Rgb {
-        let i = index * PACK;
+        let i = index * self.stride;
         [self.bytes[i], self.bytes[i + 1], self.bytes[i + 2]]
     }
     fn sample(&self, [x, y, u, v]: Line, t: f64) -> usize {
@@ -216,6 +217,7 @@ impl ProofViews {
         let (mut measured, mut reviews, mut label_count, mut editable) =
             (0usize, 0usize, 0usize, 0usize);
         let (mut extra, mut sparse) = (0usize, 0usize);
+        let mut fine = 0usize;
         let mut recognized = 0usize;
         let mut readings = std::collections::BTreeSet::new();
         let mut rows = vec![];
@@ -243,7 +245,11 @@ impl ProofViews {
                 if bytes.len() != n * n * PACK {
                     return Err(format!("纹理集 {name} 预览不完整").into());
                 }
-                let f = Frame { n, bytes };
+                let f = Frame {
+                    n,
+                    bytes,
+                    stride: PACK,
+                };
                 if let Some(a) = atlas.as_mut() {
                     a.background(i, &f);
                     let rgb = (0..512 * 512)
@@ -270,6 +276,9 @@ impl ProofViews {
             };
             let edges = grouped.remove(&slot).unwrap_or_default();
             let start = reviews;
+            let start_fine = fine;
+            let mut detail = None;
+            let mut skipped_reasons = std::collections::BTreeMap::new();
             let (start_extra, start_sparse) = (extra, sparse);
             let mut tested = 0;
             let mut marked = vec![];
@@ -279,16 +288,52 @@ impl ProofViews {
                 let (right, sb) = edge_uv(mesh.uv[b.face], b.corners, n);
                 let [sa, sb] = align([left, right], [sa, sb]);
                 let mut result = sampling::Comparison::default();
+                let mut resolution = n;
+                let mut missing = if slot != other {
+                    "materialBoundary"
+                } else if tiled {
+                    "udim"
+                } else {
+                    "unavailable"
+                };
                 if let Some(f) = frame.as_ref().filter(|_| slot == other && !tiled) {
                     if let (Some(x), Some(y)) = (sa, sb) {
                         result = f.compare(x, y);
                     } else {
                         let tips = [a, b].map(|e| mesh.uv[e.face][3 - e.corners[0] - e.corners[1]]);
-                        if let Some(paired) = sampling::narrow(f, [left, right], tips) {
-                            extra += usize::from(paired.count > 0);
-                            result = paired;
+                        let edges = [left, right];
+                        match sampling::plan(n, edges, tips) {
+                            Ok((side, sites)) => {
+                                resolution = side;
+                                let source = if side == n {
+                                    f
+                                } else {
+                                    if detail.is_none() {
+                                        let bytes =
+                                            load(name, side as u32)?.ok_or("缺少 4K 材质预览")?;
+                                        if bytes.len() != side * side * 6 {
+                                            return Err(
+                                                format!("纹理集 {name} 4K 预览不完整").into()
+                                            );
+                                        }
+                                        detail = Some(Frame {
+                                            n: side,
+                                            bytes,
+                                            stride: 6,
+                                        });
+                                    }
+                                    fine += 1;
+                                    detail.as_ref().unwrap()
+                                };
+                                result = sites.compare(source);
+                                extra += 1;
+                            }
+                            Err(reason) => missing = reason,
                         }
                     }
+                }
+                if result.count == 0 {
+                    *skipped_reasons.entry(missing).or_insert(0usize) += 1;
                 }
                 let review = result.review;
                 reviews += usize::from(review);
@@ -315,7 +360,11 @@ impl ProofViews {
                     let obj = mesh.objects[a.face];
                     let mut row = json!({"object":self.objects.get(obj as usize),"objectIndex":obj,"faces":[a.face,b.face],
                         "slots":[name,index.get(&other)],"edges":[left,right],"samples":[sa,sb],"samplePairs":result.count,"independentPairs":result.independent,"maxDelta":result.peak,"review":review});
+                    if result.count == 0 {
+                        row["skipped"] = json!(missing);
+                    }
                     if !result.pixels.is_empty() {
+                        row["sampleResolution"] = json!(resolution);
                         row["pixelPairs"] = json!(result.pixels);
                     }
                     if let Some(w) = pairs.as_mut() {
@@ -374,7 +423,7 @@ impl ProofViews {
                 label["bounds"] = json!(bounds);
                 regions.push(label);
             }
-            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
+            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"fineSampled":fine-start_fine,"skipped":skipped_reasons,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
         }
         if let Some(w) = pairs {
             if written != total {
@@ -383,7 +432,7 @@ impl ProofViews {
             w.write_all(b"]\n")?;
         }
         let mut report = json!({"resolution":2048,"slots":rows,"objects":self.objects.len(),"triangles":mesh.positions.len(),
-            "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
+            "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"fineSampled":fine,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
             "recognized":recognized,"readings":readings,"labels":label_count,"editable":editable,"candidates":label_count-editable,"unavailable":unavailable,
             "openEdges":skipped[0],"nonManifold":skipped[1],"invalidPairs":skipped[2]});
         if let Some(a) = &atlas {
@@ -414,6 +463,7 @@ mod tests {
         let (a, b) = (a.unwrap(), b.unwrap());
         assert!(a[1] > 0. && b[1] < 1.);
         let mut frame = Frame {
+            stride: PACK,
             n: 64,
             bytes: vec![0; 64 * 64 * PACK],
         };
@@ -448,6 +498,7 @@ mod tests {
     #[test]
     fn aligned_ink_is_a_candidate_but_stripes_are_not_and_hidden_text_is_ignored() {
         let mut frame = Frame {
+            stride: PACK,
             n: 64,
             bytes: vec![0; 64 * 64 * PACK],
         };
