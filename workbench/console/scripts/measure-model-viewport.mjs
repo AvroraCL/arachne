@@ -40,7 +40,7 @@ const server=http.createServer(async(req,res)=>{
  if(req.url==='/op'){
  const request={preview:true,gpuInstances:true,previewEncoding:'binary32',operation:{node:count?0:40,primitive:0,type:'mirror',axis:'X',mm:arr.length*.1}};
  const t=performance.now(),result=await runMeshJob({file,request});
- arr.push({ms:Math.round((performance.now()-t)*10)/10,peak:result.peak});
+ arr.push({ms:Math.round((performance.now()-t)*10)/10,peak:result.peak??0,servicePeak:process.resourceUsage().maxRSS/1024});
  sendMeshPreview(res,result);return;
  }
  res.setHeader('Content-Type','application/javascript');
@@ -214,6 +214,6 @@ const result=await page.evaluate(async({count,modern})=>{
  nav?.dispose();release();
  return {firstPreview,restoreMs,latency,edits,idleFps,dragFps,dragP95,drag,gpu,full,fullMs,moving,motionMs,fps,p95,stutters,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
 },{count,modern});
-if(result.glError||!arr[0]?.peak)throw Error('GL or worker measurement failed');
-console.log(JSON.stringify({ver,count,...result,requests:arr.length,peak:Math.max(...arr.map(a=>a.peak))}));
+if(result.glError||!arr[0]?.servicePeak)throw Error('GL or worker measurement failed');
+console.log(JSON.stringify({ver,count,...result,requests:arr.length,servicePeak:Math.max(...arr.map(a=>a.servicePeak)),peak:Math.max(...arr.map(a=>a.peak))}));
 }finally{stopMeshWorker();await b.close();server.close()}

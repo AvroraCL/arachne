@@ -118,3 +118,25 @@ test('mixed material checkpoint matches cold replay and expires on source and hi
   await check(a.bytes,{type:'array',axis:'X',count:2,mm:12});
   assert.equal(session.prefix.bytes,a.bytes);
 });
+
+import {directCopyPreview} from '../hard-surface.mjs';
+test('cold GPU copy preview preserves worker validation, ordering and stack boundaries',async()=>{
+  const points=[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],faces=[0,1,2,0,2,3];
+  const bytes=fixture(points,[faces]),saved=Buffer.from(bytes);
+  for(const type of ['mirror','array']){
+    const operation={node:0,type,axis:'X',mm:5,count:3};
+    const request={preview:true,previewEncoding:'binary32',gpuInstances:true,operation};
+    const cold=directCopyPreview(bytes,request),worker=await evaluateMesh(bytes,request);
+    const {packed,...fields}=worker.visibleParts[0];
+    assert.deepEqual(cold,{parts:[{...fields,...packed}],faceCount:worker.faceCount});
+    for(const flags of [{preview:false},{previewEncoding:'indexed32'},{index:0},{gpuInstances:false},
+      {beforeModifiers:true},{displayMode:'edit'},{history:true},{operation:{...operation,uniqueMaterial:true}}])
+      assert.equal(directCopyPreview(bytes,{...request,...flags}),undefined);
+    assert.equal(directCopyPreview(fixture(points,[faces,faces]),request),undefined);
+    const applied=await evaluateMesh(bytes,{operation});
+    assert.equal(directCopyPreview(applied.bytes,request),undefined);
+    assert.throws(()=>directCopyPreview(fixture(points,[[0,1,9,0,2,3]]),request),/索引/);
+    assert.throws(()=>directCopyPreview(fixture(points,[[0,1,1,0,2,3]]),request),/退化/);
+  }
+  assert.deepEqual(bytes,saved);
+});

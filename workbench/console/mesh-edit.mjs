@@ -89,7 +89,21 @@ process.once('beforeExit',stopMeshWorker);
 process.once('exit',stopMeshWorker);
 
 function runMeshJob(job){
-  const task=queue.then(()=>startMeshWorker().run(job));
+  const task=queue.then(async()=>{
+    const {file,request,baked,output}=job;
+    if(!worker&&!baked&&!output&&request.preview&&request.gpuInstances===true&&
+       request.previewEncoding==='binary32'&&['mirror','array'].includes(request.operation?.type)){
+      // The service already owns the Rust kernel. Avoid booting another one
+      // and cloning all GLB buffers over IPC for the first simple preview.
+      const limit=32*1024*1024;
+      if((await fs.stat(file)).size<=limit){
+        const [bytes,{directCopyPreview}]=await Promise.all([fs.readFile(file),import('./hard-surface.mjs')]);
+        const preview=bytes.length<=limit&&directCopyPreview(bytes,request);
+        if(preview)return preview;
+      }
+    }
+    return startMeshWorker().run(job);
+  });
   queue=task.catch(()=>{});
   return task;
 }
