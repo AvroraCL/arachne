@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import sharp from 'sharp';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
-import {imageExportInput} from '../paint.mjs';
+import {imageExportInput,imageNativeRegionInput} from '../paint.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
-import {documentFrame,previewDimensions} from '../public/image-document-size.mjs';
+import {brushGridScale,documentFrame,previewDimensions} from '../public/image-document-size.mjs';
 
 test('8K gradient survives document reload with 8192 distinct samples across tile edges',async()=>{
   const paint={layers:[],assets:{}};
@@ -26,4 +26,34 @@ test('8K gradient survives document reload with 8192 distinct samples across til
   for(let i=0;i<8192;i++)assert.equal(samples[i*4],Math.round((i+.5)*65535/8192));
   assert.throws(()=>edit({action:'create',documentId:'big',patch:{width:8193,height:4}}));
   assert.throws(()=>edit({action:'create',documentId:'bad',patch:{bitDepth:15}}));
+});
+
+test('high resolution drawing regions match export at odd origins and across tile edges',async()=>{
+  const {detailRegions}=await import('../public/image-native-detail.mjs');
+  const paint={layers:[],assets:{}};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:4097,height:32}});
+  edit({action:'addLayer',kind:'pixel',layerId:'ink'});
+  const image=paint.imageDocuments.art,[x,y]=documentFrame(image);
+  assert.equal(brushGridScale(image),.5);
+  assert.equal(brushGridScale({width:4096,height:32}),1);
+  const boxes=detailRegions(image,[[x,x+2049],[y,y+16]]);
+  assert.deepEqual(boxes,[[0,0,1280,32],[1280,0,1280,32],[2560,0,1280,32],[3840,0,257,32]]);
+  assert.deepEqual(detailRegions(image,[[0,1],[0,1]]),[]);
+  edit({action:'stroke',target:'pixels',layerId:'ink',stroke:{uv:true,stamps:[[.5,.5]],radius:8/8192,
+    opacity:1,hardness:1,flow:1,spacing:.18,color:'#ff0000',erase:false}});
+  const doc={paint,revision:1},origin={documentId:'art',revision:1};
+  const config=await imageExportInput(doc,origin,{});
+  const png=execFileSync(paintToolsExecutable(),['image-export'],{input:JSON.stringify(config)});
+  const region=nativeRegion=>imageNativeRegionInput(doc,{...origin,nativeRegion});
+  for(const invalid of [[4096,0,2,1],[0,0,1537,1],[0,-1,4,1],[0,0,1.5,1],[0,0,1]])
+    assert.throws(()=>region(invalid),/原生预览范围/);
+  for(const box of [[2029,1,35,29],[2048,1,17,29],[4066,10,31,22]]){
+    const [left,top,width,height]=box;
+    const expected=await sharp(png).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
+    if(left===2029)assert.ok(expected.some(byte=>byte>0));
+    const bytes=execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(region(box))});
+    assert.equal(bytes[0],78);
+    assert.deepEqual(bytes.subarray(1),expected);
+  }
 });

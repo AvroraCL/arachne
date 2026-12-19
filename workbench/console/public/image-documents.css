@@ -876,3 +876,5 @@
 .udim-paint [data-apply]{background:#426ca6}
 .udim-paint button:disabled{opacity:.4}
 .udim-paint button:enabled:hover{filter:brightness(1.2)}
+.document-native-detail{position:absolute;left:50%;top:50%;pointer-events:none;transform-origin:center}
+.document-image-stage .document-native-detail canvas{box-shadow:none;pointer-events:none}

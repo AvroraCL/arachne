@@ -1,3 +1,4 @@
+import {createNativeDetail} from './image-native-detail.mjs';
 import {imageCopyPlan} from './image-layer-copy.mjs';
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {createToneBand,toneStops} from './image-blend-range.mjs';
@@ -521,7 +522,7 @@ export function createDocumentEditor(ctx,bridge){
     if(previewCaption){
       const pending=strokeQueue?.failure||strokeQueue?.size>1?`　${strokeQueue.failure?'待恢复':'保存中'} ${strokeQueue.size} 笔`:'';
       const doc=currentDocument(project);
-      const label=`${(fitScale()*zoom*100).toFixed(1)}%　文档 ${doc?.width??4096} × ${doc?.height??4096} ${doc?.bitDepth??8} 位　${project.imageContext?.inspectMask?'蒙版　':''}${previewCaption}${gamutWarning&&canWarnGamut()?'　sRGB 色域警告':''}${pending}`;
+      const label=`${(fitScale()*zoom*100).toFixed(1)}%　文档 ${doc?.width??4096} × ${doc?.height??4096} ${doc?.bitDepth??8} 位　${project.imageContext?.inspectMask?'蒙版　':''}${stage.dataset.nativeDetail?'可见区域原生像素':previewCaption}${gamutWarning&&canWarnGamut()?'　sRGB 色域警告':''}${pending}`;
       if(status.textContent!==label)status.textContent=label;
     }
   }
@@ -722,7 +723,8 @@ export function createDocumentEditor(ctx,bridge){
     }
     return moveSelection.source;
   }
-  const live=createLiveView({opacityPreview:true,localBrush:(edits,displayed)=>usesBrushTiles()?brushTiles.render(edits,displayed):null,rgba:true,viewport:{showLivePaint(){}},canvas,guide:el('canvas'),
+  const nativeDetail=createNativeDetail(canvas,stage,updateViewStatus);
+  const live=createLiveView({nativeDetail,opacityPreview:true,localBrush:(edits,displayed)=>usesBrushTiles()?brushTiles.render(edits,displayed):null,rgba:true,viewport:{showLivePaint(){}},canvas,guide:el('canvas'),
     context:()=>{
       const doc=project.document,c=project.imageContext;
       const image=currentDocument(project);
@@ -893,7 +895,8 @@ export function createDocumentEditor(ctx,bridge){
     const frame=sampleFrame(origin);
     if(!frame){showSampleNotice('等待当前图像预览',true);return false;}
     const {pixels,request:{size,imageGeometry}}=frame;
-    const color=sampleImagePixel(pixels,previewDimensions(imageGeometry,size),documentClip(imageGeometry),hit.u,hit.v);
+    const detail=nativeDetail.sample(hit.u,hit.v);
+    const color=detail===undefined?sampleImagePixel(pixels,previewDimensions(imageGeometry,size),documentClip(imageGeometry),hit.u,hit.v):detail;
     if(!color){showSampleNotice('此处没有可取样的颜色');return false;}
     showSampleNotice();bridge.setForeground(color);syncColors();
     return true;

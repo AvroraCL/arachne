@@ -487,6 +487,35 @@ assert 10<patch.max()<200
   await stage.focus();await page.keyboard.press(mod+'+Shift+z');await saved('重做细节仿制');
   await stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:65000});
   assert.deepEqual(errors,[]);
+  const large=await api('/api/projects',{workflowType:'pbr_paint',name:'8K 原生笔触与选区复制',modelTemplate:'plane'},201);
+  const endpoint='/api/projects/'+large.id;
+  const initial=await api(endpoint+'/paint/commands',{revision:large.revision,operations:[
+    op('create',{patch:{width:8192,height:1024}}),op('addLayer',{layerId:'ink',kind:'pixel'})]});
+  const high=await browser.newPage({viewport:{width:1440,height:880}});
+  high.on('pageerror',error=>errors.push(error.message));
+  await high.goto(origin+'/paint.html?project='+large.id);
+  await high.locator('[data-area-mode=drawing]').click();
+  const area=high.locator('[data-editor=image]').first(),surface=area.locator('.document-image-stage');
+  await surface.locator('xpath=self::*[@data-preview-size="4096"]').waitFor({timeout:65000});
+  await surface.focus();await high.keyboard.press(mod+'+1');await high.keyboard.press('b');
+  const detailReady=rev=>surface.locator('xpath=self::*[@data-native-detail="'+rev+'"]').waitFor();
+  await detailReady(initial.revision);
+  const box=await surface.boundingBox(),cx=box.x+box.width/2,cy=box.y+box.height/2;
+  await high.mouse.click(cx,cy);
+  await detailReady(initial.revision+1);
+  const painted=await api(endpoint);
+  assert.equal(painted.paint.imageDocuments.design.layers[0].strokes[0].radius,32/8192);
+  await high.keyboard.press('m');await high.mouse.move(cx-15,cy-15);await high.mouse.down();
+  await high.mouse.move(cx+15,cy+15,{steps:4});await high.mouse.up();await high.keyboard.press(mod+'+j');
+  const at=rev=>until(async()=>{const d=await api(endpoint);return d.revision===rev&&d;},'复制与撤销');
+  const copy=await at(painted.revision+1);
+  assert.ok(copy.paint.imageDocuments.design.layers[1].maskStrokes[0].rect);
+  await high.keyboard.press(mod+'+z');
+  assert.deepEqual((await at(copy.revision+1)).paint.imageDocuments.design.layers,painted.paint.imageDocuments.design.layers);
+  await high.keyboard.press(mod+'+0');
+  await surface.locator('.document-native-detail').waitFor({state:'detached'});
+  await high.close();
+  assert.deepEqual(errors,[]);
   console.log('PASS oriented canvas, independent pressure, native brush/eraser/clone pixels, custom tips, presets, and reopen');
 }finally{
   try{await browser?.close();}finally{

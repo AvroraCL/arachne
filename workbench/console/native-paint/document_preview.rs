@@ -44,6 +44,7 @@ struct Request {
     image_edge_view: Option<EdgeViewOptions>,
     #[serde(default)]
     image_thumbnail: bool,
+    image_native_region: Option<[usize; 4]>,
     image_window: Option<ImageWindow>,
     #[serde(default)]
     image_window_only: bool,
@@ -220,6 +221,11 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
         });
     let drawing = &mut request.document;
     drawing.merge_documents();
+    if let Some(region) = request.image_native_region {
+        return crate::document_raster::render_native_region(
+            drawing, region, request.image_inspect_mask.as_deref(), output,
+        );
+    }
     match request.image_window {
         Some(ImageWindow::Square(window)) => {
             if render_document_window(drawing, window, request.image_inspect_mask.as_deref(), &mut output)?

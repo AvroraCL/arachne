@@ -17,7 +17,7 @@ import {capacity,modelUploadLimit,planFileUpload} from './public/uv-selection-ge
 import {stageMultipartUpload,stageRawUpload} from './file-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {installedUpdates} from './update-center.mjs';
-import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,glassIndexPixels,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
+import {savePosterDocument,inspectPaint,runPaintCommands,previewDrawing,withSlotAssets,textureSetDocument,tileBasePreview,placeSourceMark,PAINT,createPaint,initializeTemplate,savePaintCopy,importPaint,importBinaryPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,glassIndexPixels,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageNativeRegionInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb,measurePanels} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint,tryCoveragePreview,textureCacheStats,applyDiskBudget} from './paint-live.mjs';
 import {startMaintenance} from './storage-maintenance.mjs';
 import {assetPreview} from './asset-preview.mjs';
@@ -889,7 +889,7 @@ const server=http.createServer(async(req,res)=>{
         return;
       }
       if(operation==='image-live'){
-        const inputFor=b.moveTiles===undefined?imageDocumentInput:imageMoveTilesInput;
+        const inputFor=b.nativeRegion!==undefined?imageNativeRegionInput:b.moveTiles===undefined?imageDocumentInput:imageMoveTilesInput;
         if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
         const textDraft=b.textDraft!==undefined;
         const input=textDraft?null:inputFor(doc,b);
@@ -900,6 +900,15 @@ const server=http.createServer(async(req,res)=>{
           await livePaint(input,{signal,outputChunks:input.liveResolution===4096&&!input.imageWindow});
         if(res.destroyed)return;
         if(!paintRevisionMatches(doc,version)){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+        if(input?.imageNativeRegion){
+          const [,,width,height]=input.imageNativeRegion;
+          if(pixels[0]!==78||pixels.length!==1+width*height*4){
+            res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;
+          }
+          res.writeHead(200,{'Content-Type':'application/octet-stream','Cache-Control':'no-store',
+            'X-Paint-Revision':String(b.revision),'X-Paint-Native-Region':input.imageNativeRegion.join(',')});
+          res.end(pixels.subarray(1));return;
+        }
         const extent=input?.imageWindow;
         const window=extent&&pixels.length===extent[2]*(extent[3]??extent[2])*4+1&&pixels[0]===87?extent:null;
         const {chunks}=pixels;

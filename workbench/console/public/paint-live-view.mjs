@@ -58,7 +58,7 @@ function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeome
   return {id,revision,documentId,inspectMask,colorSpace,imageGeometry,size};
 }
 
-export function createLiveView({viewport,canvas,guide,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays,readSavedSlot,loadSlot}){
+export function createLiveView({viewport,canvas,guide,nativeDetail,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays,readSavedSlot,loadSlot}){
   // The image editor draws CPU-generated patches. Prefer a CPU-backed canvas
   // so each putImageData doesn't queue an upload on software GPU renderers.
   const ctx=canvas.getContext('2d',{alpha:rgba,...(rgba?{colorSpace:preferredDisplaySpace(),willReadFrequently:true}:{})});
@@ -164,6 +164,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     const detail=lanes.detail;
     const refining=detail?.key===state.key&&detail.group===intent?.group&&!detail.controller.signal.aborted;
     phase??=size===detailSize&&request?.key===state.key?'ready':refining?'refining':'fast';
+    if(nativeDetail)nativeDetail.update(phase==='ready'&&!intent?.operation&&!request?.operation?state:null);
     const transfer=phase==='refining'&&refining?detail:request;
     const progress=transfer?.progress==null?{}:{progress:transfer.progress,cached:transfer.cached};
     onStatus(failed?message:request?'实时材质 · r'+revision:'正在准备实时预览…',failed,{size:frame?.retainedSize??size,revision,phase,message,...progress,...(rgba&&hasWideGamut(request?.colorSpace)&&!request.inspectMask?{displaySpace:imageSpace}:{}),...(failedSize?{failedSize}:{})});
@@ -484,6 +485,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   }
 
   function requestFrame(state,operation,size,savedWindow,movePreparation){
+    nativeDetail?.clear();
     clearTimeout(brushConfirmation);brushConfirmation=null;
     cancelRetry();fastFailure=null;
     // Consecutive moves in one gesture can display intermediate frames. A
@@ -643,7 +645,14 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     },opening?0:state.detailDelay??900);
   }
 
+  function syncDetail(){
+    if(!nativeDetail)return;
+    const state=context();
+    nativeDetail.update(state&&baseFrame?.request.key===state.key&&frame===baseFrame&&
+      frame?.request.size===detailSize&&!intent?.operation?state:null);
+  }
   function suspend(){
+    nativeDetail?.clear();
     cancelPending();opacity?.clear();
     if(frame&&!frame.request.operation)intent=frame.request;
   }
@@ -665,6 +674,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(intent?.key!==state.key)requestSaved(state);
       else if(brushConfirmation===null&&retryTimer===null&&fastFailure?.request!==intent&&detailFailure?.key!==state.key&&frame?.request!==intent&&patched?.request!==intent&&!intent?.localOpacity&&!lanes.pending&&!lanes.fast&&!lanes.detail&&!moveDirty)requestFrame(state,intent.operation);
       draw();
+      syncDetail();
       if(!lanes.fast&&!lanes.pending){
         if(retryTimer!==null&&retrying?.request===intent)status('retrying',retrying.message,intent.size);
         else if(fastFailure?.request===intent)status('error',fastFailure.message,intent.size,true);
@@ -674,6 +684,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       scheduleDetail();
     },
     displayChanged(){
+      syncDetail();
       const state=context();
       if(!rgba||!hasWideGamut(drawn?.colorSpace)||!image||!state||drawn.channel!=='color')return;
       bindImagePixels(drawn.pixels,image.width,image.height,drawn.colorSpace,state.gamutWarning,imageSpace);
@@ -681,6 +692,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(patched?.pixels)drawPatch(patched,state.gamutWarning);
     },
     interactionResolutionChanged(){
+      syncDetail();
       const state=context();
       if(!state||intent?.key!==state.key)return;
       if(intent.localOpacity){opacity?.render(state,intent.operation,true);return;}
@@ -693,6 +705,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(moved||intent.size<fastSize(state))requestFrame(state,intent.operation);
     },
     preferencesChanged(){
+      syncDetail();
       detailFailure=null;
       clearTimeout(detailTimer);detailTimer=null;
       const detail=lanes.detail;
@@ -827,6 +840,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(operation)requestFrame(state,operation);else requestSaved(state);
     },
     clear(){
+      nativeDetail?.clear();
       savedInk=scaledInk=null;moveDirty=null;moves&&moves.clear();opacity?.clear();
       cancelPending();baseFrame=null;frame=null;drawn=null;patched=null;localInk=null;
       if(imageUsesPixels){image=null;imageSpace=null;imageUsesPixels=false;}

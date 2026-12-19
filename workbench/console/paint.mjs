@@ -1083,6 +1083,18 @@ function assembleImageInput(doc,documentId,image,{layers,assets,resolution,editi
     revision:doc.revision,imageDocumentId:documentId,liveResolution:resolution,liveFormat:'rgba'
   };
 }
+// Only saved documents may request an output-pixel crop. Keep drafts,
+// layout tiles and global preview cache keys independent of magnification.
+export function imageNativeRegionInput(doc,{revision,documentId,nativeRegion,inspectMask}){
+  const image=imageSourceDocument(doc,documentId);
+  if(!Array.isArray(nativeRegion)||nativeRegion.length!==4||!nativeRegion.every(Number.isSafeInteger))
+    throw Error('原生预览范围无效');
+  const [x,y,w,h]=nativeRegion;
+  if(x<0||y<0||w<1||h<1||w>1536||h>1536||x+w>image.width||y+h>image.height)
+    throw Error('原生预览范围无效');
+  return {...imageDocumentInput(doc,{revision,documentId,resolution:256,inspectMask}),imageNativeRegion:nativeRegion};
+}
+
 export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){
   if(doc.revision!==revision)throw revisionError(doc);
   const edits=liveDraftOperations(doc,operation,operations,documentId);
