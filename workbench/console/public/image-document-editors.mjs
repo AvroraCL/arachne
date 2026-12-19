@@ -41,7 +41,6 @@ import {createBrushBinding} from './paint-brush-binding.mjs';
 import {defaultBrushGraph,isBrushImage} from './paint-library.mjs';
 import {brushImageFields,brushImageMaxSize} from './material-graph.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
-import {drawingMaterialSource} from './drawing-material-source.mjs';
 import {hasAssetDrag,readAssetDrag,assetDropHint} from './paint-asset-drag.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
 import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails.mjs';
@@ -360,25 +359,17 @@ export function createDocumentEditor(ctx,bridge){
         run:()=>elements['surface-paint'].click()}
     ]]
   ]);
-  const sourcePreview=drawingMaterialSource({project,signal,openPhoto,run});
   function followMaterial(source){
-    sourcePreview.clear();
-    if(!source||writing()||importing)return;
+    if(source.kind!=='document'||writing()||importing)return;
     imageView.activate();
     channel.value=paintChannels.includes(source.channel)?source.channel:'color';
     syncSelectMenu(channel);
-    if(source.kind==='document'){
-      if(source.id!==project.imageContext?.documentId){
-        const layer=project.document.paint.imageDocuments[source.id].layers.at(-1);
-        selectImage(project,{documentId:source.id,layerId:layer?.id??null,target:'pixels'},{reveal:true});
-      }
-    }else{
-      const compact=!!currentDocument(project);
-      if(compact)stage.append(sourcePreview.panel);else empty.prepend(sourcePreview.panel);
-      void sourcePreview.show({...source,channel:channel.value},compact);
+    if(source.id!==project.imageContext?.documentId){
+      const layer=project.document.paint.imageDocuments[source.id].layers.at(-1);
+      selectImage(project,{documentId:source.id,layerId:layer?.id??null,target:'pixels'},{reveal:true});
     }
     syncDestination(true);
-    if(source.kind!=='mask'){destinationChoice=source.layerId;syncDestination();}
+    destinationChoice=source.layerId;syncDestination();
   }
   const controls=surfaceControls(el('div'),{drawing:true}),elements=controls.elements;
   elements['brush-erase'].checked=state.eraser===true;
@@ -2118,7 +2109,6 @@ export function createDocumentEditor(ctx,bridge){
     // Undoing the last open image hides its focused canvas. Keep shortcuts in
     // this editor so Redo can restore the image even after the empty state paints.
     if((!image&&document.activeElement===canvas)||(image&&empty.contains(document.activeElement)))stage.focus({preventScroll:true});
-    sourcePreview.sync();
     empty.hidden=!!image;canvas.hidden=!image;
     const geometry=image?[image.width,image.height,...documentFrame(image)].join(','):'';
     if(geometry!==geometryKey){geometryKey=geometry;layout();}
@@ -2176,7 +2166,6 @@ export function createDocumentEditor(ctx,bridge){
     },
     setVisible(visible){
       if(shown===visible)return;
-      if(!visible)sourcePreview.clear();
       shown=visible;live.setVisible(visible);
       uvGuide.sync();
       if(!visible){stopAdjustmentPick();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}

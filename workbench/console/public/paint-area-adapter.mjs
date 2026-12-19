@@ -11,7 +11,8 @@ import {createProjectState} from './project-state.mjs';
 import {createEditorRegistry} from './editor-registry.mjs';
 import {createAreaWorkspace} from './area-workspace.mjs';
 import {registerAreaEditors} from './area-editors.mjs';
-import {materialImageSources} from './image-documents.mjs';
+import {materialImageSources,imageDocumentLimit} from './image-documents.mjs';
+import {drawingCopyPlan,drawingCopySource} from './drawing-material-source.mjs';
 import {createLiveView} from './paint-live-view.mjs';
 import {createUVSelection} from './paint-uv-selection.mjs';
 import {createMaterialStrokeSave} from './material-stroke-save.mjs';
@@ -396,7 +397,7 @@ export function setupPaintAreas(hooks){
     if(next==='modeling'&&project.document?.pendingTextureSet)
       project.selectTextureSet(project.document.primaryMaterial);
     if(surface?.objectId!=null)void view?.selectPickedObject(surface);
-    if(next==='drawing')imageEditor()?.followMaterial?.(drawing);
+    if(drawing?.kind==='document')imageEditor()?.followMaterial?.(drawing);
     syncWorkspaceButtons();hooks.remember();
   }
   const buttons=[...document.querySelectorAll('[data-area-mode]')];
@@ -510,6 +511,23 @@ export function setupPaintAreas(hooks){
     maskTarget({openViewport=true,mode='mask'}={}){if(openViewport&&!materialViewport())areas.openEditor('viewport');materialViewport()?.setPaintMode(mode);project.setEditorDomain('material');},
     reproject(layerId){const target=targetViewport();if(!target)throw Error('请先打开三维视口');target.reproject(layerId);},
     openImage,
+    drawingCopyAction(layer,target){
+      const source=drawingCopySource(project,layer,target,$('layer-channel').value);
+      const full=Object.keys(project.document.paint.imageDocuments??{}).length>=imageDocumentLimit;
+      return {
+        enabled:!!source&&!full,
+        title:!source?'当前图层没有可复制的原图':full?'图像文档已达上限':
+          (source.kind==='mask'?'复制蒙版原图':source.kind==='document'?'复制关联图像文档':'复制通道原图')+'，保留原材质',
+        async run(){
+          const doc=project.document;
+          if(doc.source.material!==source.material)throw Error('材质已切换，请重新打开图层菜单');
+          const {documentId,layerId,operations}=drawingCopyPlan(doc.paint,source);
+          await project.commands(operations,project.origin());
+          if(project.document?.id===doc.id&&project.document.paint.imageDocuments?.[documentId])
+            openImage(documentId,layerId);
+        }
+      };
+    },
     async followCli(target,current,automatic){
       if(!current()||!areas.switchWorkspace(target.area))return false;
       if(target.area==='animation'){

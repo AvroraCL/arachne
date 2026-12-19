@@ -328,10 +328,11 @@ export function setupMaterialLayerMenus(ctx,{
     if(!session.doc||session.busy||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming()||event.target.closest('input,select'))return;
     const item=id&&session.doc.paint.layers.find(layer=>layer.id===id);
     if(id&&!item)return;
+    const target=event.target.closest('.layer-mask')?'mask':event.target.closest('.layer-thumb-btn')?'material':undefined;
     event.preventDefault();event.stopPropagation();
     if(item&&!session.selection.has(id)){setSelection([id]);render(true);session.areaSystem?.materialSelectionChanged();}
     const title=!item?'新建材质图层':session.selection.size===1?item.name:session.selection.size+' 个图层';
-    materialLayerMenu.open(event,title,materialLayerActions(item,rename,view));
+    materialLayerMenu.open(event,title,materialLayerActions(item,rename,view,target));
   }
   function materialLayerCommands(rename,view){
     if(!session.doc||session.busy||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return [];
@@ -344,7 +345,7 @@ export function setupMaterialLayerMenus(ctx,{
     }
     return [['材质图层',materialLayerActions(null,rename,view)],['所选图层',selection]];
   }
-  function materialLayerActions(item,rename=startLayerRename,view=layerPlacementView){
+  function materialLayerActions(item,rename=startLayerRename,view=layerPlacementView,paintTarget=session.paintTarget){
     const origin={id:session.doc.id,revision:session.doc.revision};
     const guard=action=>()=>{if(session.doc?.id!==origin.id||session.doc.revision!==origin.revision||session.busy)throw Error('工程已更新，请重新打开图层菜单');return action();};
     const edit=(label,icon,action,enabled=true,shortcut='')=>({label,icon,enabled,shortcut,run:guard(()=>run(action))});
@@ -372,8 +373,11 @@ export function setupMaterialLayerMenus(ctx,{
     const editable=!!single&&!lockOwner(single),canGroup=items.every(layer=>!lockOwner(layer)&&layerParent(layer)===layerParent(item));
     const canCopy=items.every(layer=>{const owner=lockOwner(layer);return !owner||owner===layer;});
     const canDelete=items.every(layer=>!lockOwner(layer));
+    const copy=single&&session.areaSystem?.drawingCopyAction(single,paintTarget);
     const actions=[name('重命名…','text',()=>rename(single.id),editable,'F2'),
       edit(items.length>1?'复制所选图层':'复制图层','copy',()=>addAndSelect(...ids.map(id=>({op:'duplicate',id}))),canCopy,menuShortcut('Mod+D')),
+      ...(copy?[{...name('在绘制工作区编辑副本','image',copy.run,copy.enabled),
+        title:copy.title,reason:copy.enabled?undefined:copy.title}]:[]),
       edit('收进新文件夹','collection',()=>addAndSelect({op:'group',ids}),canGroup,menuShortcut('Mod+G')),null,
       edit('隐藏所选图层','hidden',()=>command(ids.map(id=>({op:'update',id,patch:{visible:false}}))),items.some(layer=>layer.visible)),
       edit('显示所选图层','eye',()=>command(ids.map(id=>({op:'update',id,patch:{visible:true}}))),items.some(layer=>!layer.visible))];
