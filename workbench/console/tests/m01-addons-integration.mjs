@@ -153,6 +153,7 @@ try{
       assert.equal(issue.triangles.length,2);
       assert.equal(issue.uvFaces.length,2);
       assert.ok(issue.repair.pixels.length>0);
+      assert.equal(issue.repair.scale*issue.repair.side,issue.repair.side-1);
     }
     assert.equal(inspection.issues.filter(s=>s.sparseContrast).length,7);
     assert.ok(inspection.filteredRisk>0);

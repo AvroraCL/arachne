@@ -225,7 +225,7 @@ export function open(ctx){
       if(!blob)throw Error('无法生成修复层');
       await ui.verify();
       const file=new File([blob],'接缝修复 '+issue.faces.join('-')+'.png',{type:'image/png'});
-      await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:issue.slots[0]},1);
+      await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:issue.slots[0]},patch.scale??(patch.side-1)/patch.side);
       dialog.close();ui.dispose();
     });
     let defaultCounts;

@@ -6,6 +6,13 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 type Face = [[f64; 2]; 3];
 
+// The atlas addresses cell centers (i + 0.5) / n, while the decal sampler
+// interpolates between endpoint texels i / (n - 1). Match their centers
+// exactly for this layer only, including on islands far from the UV center.
+fn texel_scale(n: usize) -> f64 {
+    (n - 1) as f64 / n as f64
+}
+
 fn inside(tri: Face, p: [f64; 2]) -> bool {
     let cross = [0, 1, 2].map(|i| {
         let [x, y] = tri[i];
@@ -99,14 +106,21 @@ pub(super) fn propose(
     }
     let values = solve(f, &pairs);
     let before = Filtered::inspect(f, edges);
-    let peak = |f: &Frame| {
-        pairs
-            .iter()
-            .map(|&[x, y]| delta(f.color(x), f.color(y)))
-            .max()
-            .unwrap_or(0)
+    // Recheck the complete segment. A shared texel may improve a selected
+    // pair but make a previously quiet neighbour worse.
+    let measure = |frame: &Frame| {
+        let mut peak = 0;
+        let mut error = 0u32;
+        for k in 0..count {
+            let [a, b] =
+                lines.map(|line| frame.color(frame.sample(line, (k as f64 + 0.5) / count as f64)));
+            let d = delta(a, b);
+            peak = peak.max(d);
+            error += u32::from(d).pow(2);
+        }
+        (peak, error)
     };
-    let raw = peak(f);
+    let (peak, error) = measure(f);
     let mut saved = vec![];
     let mut patch = vec![];
     for (i, color) in values {
@@ -115,19 +129,36 @@ pub(super) fn propose(
         patch.push((i, color));
     }
     let after = Filtered::inspect(f, edges);
-    let predicted = peak(f);
+    let (new_peak, new_error) = measure(f);
     for (i, color) in saved {
         f.bytes[i * f.stride..i * f.stride + 3].copy_from_slice(&color);
     }
-    if predicted >= raw || after.mean > before.mean + 1.0 || after.peak > before.peak + 3.0 {
+    if new_peak > peak
+        || new_error >= error
+        || after.mean > before.mean + 0.05
+        || after.peak > before.peak + 0.25
+    {
         return None;
     }
-    Some(json!({"side":n,"pixels":patch}))
+    Some(json!({"side":n,"scale":texel_scale(n),"pixels":patch}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn correction_lands_on_texel_centers_across_the_atlas() {
+        use crate::material_surface::DecalMap;
+        for n in [512, 2048, 4096, 8192] {
+            let map = DecalMap::prepare([0.5; 2], [1.; 2], texel_scale(n), 0., n, [n; 2], true);
+            for i in 0..n {
+                let uv = (i as f64 + 0.5) / n as f64;
+                let [u, v] = map.at([uv, 1. - uv]).unwrap();
+                assert!((u * (n - 1) as f64 - i as f64).abs() < 1e-9);
+                assert!((v * (n - 1) as f64 - (n - 1 - i) as f64).abs() < 1e-9);
+            }
+        }
+    }
     #[test]
     fn shared_texel_fit_reduces_discontinuity_without_touching_input() {
         let f = Frame {
