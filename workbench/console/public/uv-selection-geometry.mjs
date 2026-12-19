@@ -2859,3 +2859,20 @@ export function applySkinPose(position,out,{matrices,weights,values,deltas}){
   else for(let i=0;i<n;i++)out.setXYZ(i,data[i*3],data[i*3+1],data[i*3+2]);
   out.needsUpdate=true;
 }
+
+// The output contains one representative per face, then oriented pairs.
+// Hash table growth can detach the input view, so re-open memory afterwards.
+export function seamTopology(faces,first,end){
+  const count=end-first;
+  const data=coordinates(count*17),ptr=data.byteOffset,out=ptr+count*15*8;
+  let k=0;
+  for(let i=first;i<end;i++){
+    const {position:p,a,b,c,u,v,x,y,r,s}=faces[i];
+    data[k++]=p.getX(a);data[k++]=p.getY(a);data[k++]=p.getZ(a);data[k++]=u;data[k++]=v;
+    data[k++]=p.getX(b);data[k++]=p.getY(b);data[k++]=p.getZ(b);data[k++]=u+x;data[k++]=v+y;
+    data[k++]=p.getX(c);data[k++]=p.getY(c);data[k++]=p.getZ(c);data[k++]=u+r;data[k++]=v+s;
+  }
+  const length=kernel.seam_topology(ptr,out,count);
+  if(length<count)throw Error('接缝网格坐标无效');
+  return new Uint32Array(kernel.memory.buffer,out,length).slice();
+}

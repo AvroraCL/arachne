@@ -109,3 +109,15 @@ test('a cyclic strip can cross its own cut instead of wrapping around the entire
   near(paths[0].anchors.at(-1).point,[.05,.5]);near(paths[1].anchors[0].point,[.95,.5]);
   assert.equal(route(stroke(point(.3,.5),point(.41,.5)),18).paths.length,1);
 });
+
+test('three faces sharing a physical edge invalidate a previously paired seam',()=>{
+  const route=fixture(left,right,[1,3,rect(.43,.57)]);
+  assert.throws(()=>route(line,1),/共边/);
+});
+test('seams keep coincident geometry from separate meshes disconnected',()=>{
+  const position={count:3,getX:i=>i===2?1:0,getY:i=>i===1?1:0,getZ:()=>0};
+  const face={position,a:0,b:1,c:2,v:0,x:0,y:1,s:0};
+  const tris=[{...face,mesh:{},u:.35,r:-.3},{...face,mesh:{},u:.65,r:.3}];
+  const route=createSeamRouter(tris,()=>tris);
+  assert.throws(()=>route(stroke(point(.25,.3),point(.75,.3)),2),/共边/);
+});

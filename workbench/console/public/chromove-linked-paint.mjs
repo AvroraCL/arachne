@@ -24,7 +24,7 @@ export function createUVLookup(root,target,include=()=>true){
         if(!Number.isFinite(det)||Math.abs(det)<1e-14)continue;
         const left=cell(u+Math.min(0,x,r)),right=cell(u+Math.max(0,x,r));
         const low=cell(v+Math.min(0,y,s)),high=cell(v+Math.max(0,y,s));
-        const tri={mesh,position,a,b,c,u,v,x,y,r,s,det};
+        const tri={mesh,position,a,b,c,u,v,x,y,r,s,det,chart:null};
         triangles.push(tri);
         if((high-low+1)*(right-left+1)>100){broad.push(tri);continue;}
         for(let row=low;row<=high;row++)for(let col=left;col<=right;col++)bins[row*side+col].push(tri);

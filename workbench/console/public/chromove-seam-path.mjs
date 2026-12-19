@@ -1,6 +1,7 @@
 // Adapted from Chromove by HAREKAZE-467 (38580bf), GPL-3.0-only. See THIRD_PARTY.md.
 // SPDX-License-Identifier: GPL-3.0-only
 // All calculations use the same top-left UV coordinates as the drawing document.
+import {seamTopology} from './uv-selection-geometry.mjs';
 const eps=1e-7;
 const add=(p,q)=>[p[0]+q[0],p[1]+q[1]];
 const sub=(p,q)=>[p[0]-q[0],p[1]-q[1]];
@@ -48,40 +49,6 @@ function edge(tri,i,reverse){
 // Use position only to pair duplicate vertices within one mesh. UV continuity
 // decides which paired edges belong to the same chart.
 function charts(triangles){
-  const root=t=>{
-    while(t.chart!==t){t.chart=t.chart.chart;t=t.chart;}
-    return t;
-  };
-  const seams=[];
-  let mesh,ids,points,edges;
-  for(const tri of triangles){
-    tri.chart=tri;
-    if(tri.mesh!==mesh){
-      mesh=tri.mesh;ids=new Uint32Array(tri.position.count);
-      points=new Map();edges=new Map();
-    }
-    const corners=[tri.a,tri.b,tri.c].map(j=>{
-      if(ids[j])return ids[j];
-      const p=tri.position,key=p.getX(j)+','+p.getY(j)+','+p.getZ(j);
-      if(!points.has(key))points.set(key,points.size+1);
-      return ids[j]=points.get(key);
-    });
-    for(let i=0;i<3;i++){
-      const a=corners[i],b=corners[(i+1)%3];
-      if(a===b)continue;
-      const rev=a>b,key=Math.min(a,b)*(ids.length+1)+Math.max(a,b);
-      const old=edges.get(key);
-      if(!old){edges.set(key,{tri,i,rev});continue;}
-      if(old.pair){old.pair.invalid=true;continue;}
-      const l=edge(old.tri,old.i,old.rev),r=edge(tri,i,rev);
-      if(norm(sub(l.p,r.p))<=eps&&norm(sub(l.q,r.q))<=eps){
-        root(l.tri).chart=root(tri);old.pair={};
-      }else{
-        old.pair={l,r};seams.push(old.pair);
-      }
-    }
-  }
-  for(const t of triangles)t.chart=root(t);
   const links=new Map();
   function link(a,b){
     if(!links.has(a.tri.chart))links.set(a.tri.chart,new Map());
@@ -89,7 +56,18 @@ function charts(triangles){
     if(!byTarget.has(b.tri.chart))byTarget.set(b.tri.chart,[]);
     byTarget.get(b.tri.chart).push([a,b]);
   }
-  for(const {l,r,invalid} of seams)if(!invalid){link(l,r);link(r,l);}
+  for(let first=0;first<triangles.length;){
+    let end=first+1;
+    while(end<triangles.length&&triangles[end].mesh===triangles[first].mesh)end++;
+    const result=seamTopology(triangles,first,end),count=end-first;
+    for(let i=0;i<count;i++)triangles[first+i].chart=triangles[first+result[i]];
+    const unpack=id=>edge(triangles[first+Math.floor(id/6)],(id>>1)%3,id&1);
+    for(let i=count;i<result.length;i+=2){
+      const l=unpack(result[i]),r=unpack(result[i+1]);
+      link(l,r);link(r,l);
+    }
+    first=end;
+  }
   return links;
 }
 // Unfold the destination across the seam. Corresponding physical endpoints
