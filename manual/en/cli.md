@@ -39,7 +39,7 @@ The [operation reference](operations.json) lists arguments, preconditions, comma
 
 ## Offline drawing and inspection
 
-Use the 0.3.2 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
+Use the 0.3.4 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
 
 {{summary}}
 
@@ -306,13 +306,13 @@ Start the local workbench and open a project. Use `arachne plugin list --json` t
 2. Run `arachne plugin run tint.layers --project ID --json`. Put the actual slot and layer IDs into `args.json`, for example `{"slot":"Porcelain","layers":["LAYER_ID"],"color":"#3274b6"}`.
 3. Run `arachne plugin run tint.apply --project ID --from args.json --preview --json`. Check the proposed changes and replace `--preview` with `--if-revision N` using the returned revision. Undo restores the entire batch.
 
-**Development builds** support `plugin pack` and `plugin validate` for ZIP and AEP packages. Check `host.capabilities` in `plugin capabilities --json`. When the preview returns a `previewToken`, include `--if-preview TOKEN` with the revision to verify the plugin version, inputs and proposed edits. These features are not in the 0.3.2 release.
+**0.3.4** supports `plugin pack` and `plugin validate` for ZIP and AEP packages. Check `host.capabilities` in `plugin capabilities --json`. When the preview returns a `previewToken`, include `--if-preview TOKEN` with the revision to verify the plugin version, inputs and proposed edits.
 
 [Sample code and packaging instructions](https://github.com/AvroraCL/arachne/blob/main/docs/extensions.en.md)
 
 ## Painting and revising multiple material slots
 
-Version 0.3.2 supports trials, decals and editable text on secondary slots of registered GLB projects. Replace `Latch` with your slot name and prefix each command with `arachne --project PROJECT_ID`.
+Version 0.3.4 supports trials, decals and editable text on secondary slots of registered GLB projects. Replace `Latch` with your slot name and prefix each command with `arachne --project PROJECT_ID`.
 
 - Try `draw --slot Latch --from layers.json --preview draft.png`. Replace `--preview draft.png` with `--confirm TOKEN` to commit shapes and text in one undo step.
 - Add a decal with `asset import --slot Latch --file logo.png --placement-json place.json`. A minimal placement file contains `{"x":0.5,"y":0.3}`.
@@ -322,7 +322,7 @@ Version 0.3.2 supports trials, decals and editable text on secondary slots of re
 - For older projects, make a backup and run `material layer --slot Latch --layer-id ID --restore-maps` on the secondary source layer. This undoable operation recovers missing normal, ambient occlusion and emission maps from the original GLB. It skips configured channels.
 - Export existing texture sets with `material preview --all-slots --channel all --size original --output maps`. Each slot uses its first mapped fill, preferring base color, with a 4096-pixel long edge limit. Missing dimensions fall back to 512×512 and set `sizeFallback` in the receipt. Explicit sizes include `1024`, `2048` and `2048x1024`.
 
-Version 0.3.2 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
+Version 0.3.4 allows 128 to 1,024 layers per material slot depending on memory. Check `remainingLayers` with `material slots`. Keep a copy before exceeding 64 layers if you need to reopen the project in 0.2.5.
 
 ## Assembly and shape checks
 
@@ -357,8 +357,6 @@ arachne view --project ID --views front,hero --compare-materials --output pair.p
 The quick proof uses base color, metallic and roughness. Unpainted slots use GLB material factors. Check glass transmission, normal detail and scene lighting in a path-traced render.
 
 For a GLB assembled outside the workbench, run `arachne part check-materials --glb room.glb --json` before import. Broken references return a nonzero exit code and list zero-based node, mesh, primitive and slot indices in `details.issues`. The report lists slots unused by any mesh primitive in `unusedSlots` and counts primitives using the default material in `defaultMaterialPrimitives`. Both are informational. The check never removes slots or rewrites indices.
-
-{{development}}
 
 ## Local animation edits and rendering
 

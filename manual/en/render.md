@@ -29,8 +29,6 @@ Texture output offers separate channels, Unreal ORM or Unity HDRP. Unreal uses D
 
 To deliver a GLB without opening the editor, use [the GLB command](cli.html#s13). Start at 1024 for a preview. Increase the size if fine lettering looks soft. A uniform color can be stored directly in the material. A stripe covering only part of a surface still needs a map. Reopen the exported file to check both sides of the model.
 
-{{development}}
-
 ## Sky, ocean and characters
 
 In 渲染属性, open 场景布光 and enable 调整场景布光. Choose 物理天空 under 世界环境 to adjust sun angles and haze. 默认 clears the world. To keep the panorama for lighting while hiding it from the camera, turn off 显示天空.

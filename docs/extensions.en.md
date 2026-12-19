@@ -23,11 +23,11 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 Use `{"slot":"Porcelain","layers":["LAYER_ID"],"color":"#3274b6"}` for `args.json`. Substitute actual IDs from the same slot, choosing editable fills with a base color and no color map. Review `changes` and repeat the preview if the revision changes. A `committed` result updates the workbench. Save your project separately.
 
-## Development builds
+## New in 0.3.4
 
 If you use the 0.3.2 binaries, use the [matching Studio sample](https://github.com/AvroraCL/arachne/tree/v0.3.2/examples/plugins/studio).
 
-These additions are on main. The published 0.3.2 binaries do not include them. Check `host.capabilities` in `plugin capabilities --json` to distinguish builds with the same version number.
+These features require 0.3.4 or later. Check `host.capabilities` in `plugin capabilities --json` to distinguish builds with the same version number.
 
 ### Packaging and invocation
 
@@ -188,13 +188,13 @@ Return up to 128 `result.edits` entries such as `{"slot":"Porcelain","id":"LAYER
 
 Optionally append the path to an Ed25519 private key to the pack command. Keep the key outside the package. The UTF-8 JSON envelope contains a `payload` string encoding `manifest` and `files` (flat filenames to Base64), and `digest`, the SHA-256 of that exact UTF-8 string. Signed packages include a PEM public `key` and a Base64 `signature` over the same bytes. Maximum package size is 32 MiB.
 
-The 0.3.2 AEP catalog includes video editing, the opt-in agent, War Thunder skin export, original texture protection, blind comparisons and photo studio tools. `ARACHNE_LEAN=1` omits the packages. Restoring an official component requires a signed payload matching the build catalog digest. The core retains 3D animation, encoding and project storage. Saving a copy preserves the composition when the editing UI and compositor are absent.
+The 0.3.4 AEP catalog includes MMD import, neural reconstruction, video editing, the opt-in agent, War Thunder skin export, original texture protection, blind comparisons and photo studio tools. `ARACHNE_LEAN=1` omits the packages. Restoring an official component requires a signed payload matching the build catalog digest. The core retains 3D animation, encoding and project storage. Saving a copy preserves the composition when the editing UI and compositor are absent.
 
 The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands under `aep.` for preview. AEP retains grants, commits and rollback. Camo registers through a separate build profile. See the [adapter](../examples/camo-translator/README.md).
 
 Run `node --test tests/extensions.test.mjs` and `npm run verify:extensions`. With the Camo Python environment configured, run `npm run verify:extensions-camo` to check handoff. Full DDS and BLK conversion requires the external converter and `node tests/camo-live-integration.mjs`.
 
-## File arguments and animation batches (development builds)
+## File arguments and animation batches
 
 Native RPC commands require `process` and `file.input`. Declare `"parameters":{"pose":"file"}` to receive e.g. `{"pose":{"name":"pose.vpd","data":"YWJj"}}` after selection. A file contains a basename and standard Base64, up to 4 MiB decoded. This limits host input only. Trusted executables still have OS access. The bundled MMD importer streams large uploads separately.
 

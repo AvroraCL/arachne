@@ -65,7 +65,7 @@
       "id": "summary",
       "command": "arachne --project PROJECT_ID material slots --brief",
       "requires": [
-        "M-01 working copy, 0.3.2 CLI"
+        "M-01 working copy, 0.3.4 CLI"
       ],
       "verify": [
         "slots[].primary",
@@ -77,7 +77,7 @@
       "id": "uvDraw",
       "command": "arachne --project PROJECT_ID draw --slot Porcelain --from shapes.json --json",
       "requires": [
-        "M-01 working copy, 0.3.2 CLI",
+        "M-01 working copy, 0.3.4 CLI",
         "shapes.json from the CLI guide"
       ],
       "verify": [
@@ -90,7 +90,7 @@
       "id": "fitText",
       "command": "arachne --project PROJECT_ID text set --text A12 --fit 0.65,0.28,0.72,0.30 --font plexMono --color \"#ffffff\" --json",
       "requires": [
-        "M-01 working copy, 0.3.2 CLI"
+        "M-01 working copy, 0.3.4 CLI"
       ],
       "verify": [
         "layerId",
@@ -101,7 +101,7 @@
       "id": "crop",
       "command": "arachne --project PROJECT_ID material preview --slot Porcelain --crop 0.625,0.25,0.75,0.375 --size 4096 --output crop.png --json",
       "requires": [
-        "M-01 working copy, 0.3.2 CLI",
+        "M-01 working copy, 0.3.4 CLI",
         "New PNG output path"
       ],
       "verify": [
@@ -114,7 +114,7 @@
       "id": "proof",
       "command": "arachne --project PROJECT_ID view --views left,right,hero --output views.png --json",
       "requires": [
-        "M-01 working copy, 0.3.2 CLI",
+        "M-01 working copy, 0.3.4 CLI",
         "New PNG output path"
       ],
       "verify": [
@@ -292,7 +292,7 @@
       "id": "uiGuide",
       "command": "arachne ui guide --json",
       "requires": [
-        "Matching 0.3.2 CLI. No live workbench required."
+        "Matching 0.3.4 CLI. No live workbench required."
       ],
       "verify": [
         "guide",
@@ -556,7 +556,6 @@
     },
     {
       "id": "animationImport",
-      "development": true,
       "command": "arachne animation --project PROJECT_ID --from clip.json --if-revision REVISION --json",
       "requires": [
         "Running workbench, permission to replace the animation and a complete clip",
@@ -573,7 +572,6 @@
     },
     {
       "id": "animationFrames",
-      "development": true,
       "command": "arachne animation --project PROJECT_ID --frames 1:240:2 --json",
       "requires": [
         "Running workbench"
@@ -590,7 +588,6 @@
     },
     {
       "id": "openModel",
-      "development": true,
       "command": "arachne project open car.obj --brief",
       "requires": ["Explicitly selected model and companion files"],
       "verify": ["project", "revision", "import.material", "import.generatedUV"],
@@ -598,7 +595,6 @@
     },
     {
       "id": "modelProof",
-      "development": true,
       "command": "arachne view --project PROJECT_ID --views left,right,hero --compare-materials --output vehicle.png --brief",
       "requires": ["Registered project ID and a new output path"],
       "verify": ["preview", "revision", "comparison"],

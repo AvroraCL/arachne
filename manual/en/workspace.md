@@ -117,8 +117,6 @@ Use dense accessors, rigid joint transforms and position morphs with weights fro
 
 In a rigged project, move to the desired start frame and choose 动作重定向. Check automatic matches and pair differently named joints manually. Optionally use the first frame as the reference pose. Scrub the preview to check orientation. 应用到当前帧 replaces entire matched bone tracks and leaves skipped tracks intact. Cancel to exit the preview without applying it.
 
-{{development}}
-
 ## Import MMD motion
 
 1. Enable MMD 动作与模型 under 设置 → 插件与工具. Choose 文件 → 导入模型 → MMD (PMX). Select the PMX and its textures (PNG, JPEG, BMP or TGA), including custom toon ramps and SPH/SPA sphere maps. Only selected files are read. The report flags missing or ambiguous textures.
@@ -138,7 +136,7 @@ arachne mmd --model model.pmx --texture eye.bmp --motion dance.vmd --camera came
 
 ## Toon rendering for animation
 
-Use Material Preview and open 动画属性 → 卡通. PMX imports enable it automatically. For other models turn it on manually. Export through 导出动画 → 实时材质. GPU path tracing uses the original materials. Keep a separate copy for older versions and reopen projects with toon settings in the development build.
+Use Material Preview and open 动画属性 → 卡通. PMX imports enable it automatically. For other models turn it on manually. Export through 导出动画 → 实时材质. GPU path tracing uses the original materials. Keep a separate copy for older versions and reopen projects with toon settings in 0.3.4 or later.
 
 - Choose 2–6 lighting bands, the key light angle and shadow strength. External toon ramps override the default shading ramp. SPH multiplies the base color and SPA adds to it.
 - Outline width in output pixels is scaled by the material multiplier, vertex edge weight and distance fade. Set the multiplier to zero to disable a material’s outline.

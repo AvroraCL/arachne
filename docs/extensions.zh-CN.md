@@ -23,11 +23,11 @@ arachne plugin run tint.apply --project ID --from args.json --if-revision N --js
 
 把 `ID` 换成工程 ID，`N` 换成预览返回的 `revision`。`args.json` 示例为 `{"slot":"Porcelain","layers":["实际图层ID"],"color":"#3274b6"}`。请用查询结果中的同一纹理集和可编辑的底色填充层。检查 `changes` 的前后值。修订冲突时重新读取和预览。`committed` 为真表示已提交到工作台，交付文件仍需保存。
 
-## 开发版新增能力
+## 0.3.4 新增能力
 
 仍使用 0.3.2 安装包时，请下载[匹配的工作台工具示例](https://github.com/AvroraCL/arachne/tree/v0.3.2/examples/plugins/studio)。
 
-以下内容适用于当前 main。0.3.2 正式安装包尚未包含这些功能。请用 `plugin capabilities --json` 检查 `host.capabilities`，单看版本号无法区分同版本的开发构建。
+以下功能需要 0.3.4 或更高版本。请用 `plugin capabilities --json` 检查 `host.capabilities`，单看版本号无法区分同版本的开发构建。
 
 ### 打包、检查和执行
 
@@ -184,13 +184,13 @@ arachne plugin run clay.render --project ID --from size.json --if-revision N --j
 
 打包命令最后可追加 Ed25519 私钥文件路径。输出为 UTF-8 JSON，`payload` 为包含 `manifest` 和 `files` 的 JSON 字符串，文件名为单层，内容为 Base64。`digest` 是该字符串原始 UTF-8 字节的 SHA-256。签名包另有 PEM 公钥 `key` 和对同一字节序列的 Base64 `signature`。单包上限 32 MiB。私钥放在包目录外。
 
-0.3.2 的 AEP 目录包含视频剪辑、智能体、战雷涂装导出、原始贴图保护、AI 候选盲选和摄影棚与海报。设置 `ARACHNE_LEAN=1` 构建精简包，只保留目录清单。独立补装官方组件需要与当前构建摘要一致的签名包。剪辑移出的是编辑界面和合成模块，三维动画、编码与工程数据读写仍在核心。缺少剪辑时可以保留合成、另存工程。
+0.3.4 的 AEP 目录包含 MMD 导入、神经重建与材质细节、视频剪辑、智能体、战雷涂装导出、原始贴图保护、AI 候选盲选和摄影棚与海报。设置 `ARACHNE_LEAN=1` 构建精简包，只保留目录清单。独立补装官方组件需要与当前构建摘要一致的签名包。剪辑移出的是编辑界面和合成模块，三维动画、编码与工程数据读写仍在核心。缺少剪辑时可以保留合成、另存工程。
 
 在[社区插件目录](community-plugins.zh-CN.md)中，AEP 命令以 `aep.` 开头，统一计划只预览。原生提交、授权与回滚仍在 AEP 中完成。Camo 由独立的发行配置注册，详见[适配器说明](../examples/camo-translator/README.md)。
 
 运行 `node --test tests/extensions.test.mjs`、`npm run verify:extensions`。设置好 Camo Python 后运行 `npm run verify:extensions-camo` 验证交接。完整 DDS 和 BLK 导出需配置实际转换器并运行 `node tests/camo-live-integration.mjs`。
 
-## 文件参数和批量动画（开发版）
+## 文件参数和批量动画
 
 本机 RPC 命令需 `process` 和 `file.input` 权限。声明 `"parameters":{"pose":"file"}`，用户选择后收到 `{"pose":{"name":"pose.vpd","data":"YWJj"}}`。文件名不带路径，内容为标准 Base64，单文件最多 4 MiB。该接口限制宿主提供的文件，不能限制已信任的本机程序自行读取磁盘。内置 MMD 单独使用流式上传。
 

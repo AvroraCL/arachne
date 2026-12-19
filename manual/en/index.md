@@ -21,7 +21,7 @@ Geometry forms the loom. Images supply the thread. Teach the machine to weave.
 
 {{version}}
 
-## Working with 0.3.2
+## Working with 0.3.4
 
 - [Assemble parts and compare clay and shaded views](cli.html#s18)
 - [Align decals and draw across UV seams](materials.html#s14)

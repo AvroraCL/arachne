@@ -3,7 +3,7 @@ use pulldown_cmark::{html, Event, Options, Parser};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
-const STABLE: &str = "0.3.2";
+const STABLE: &str = "0.3.4";
 const CHAPTERS: &[(&str, &str, &str, &str)] = &[
     ("index", "book", "手册首页", "Overview"),
     ("install", "download", "安装与首次启动", "Installation"),
@@ -202,7 +202,7 @@ fn build(out: &Path, next: bool, en: bool) {
         let note = if next {
             t("本页跟随 main 分支更新，部分功能可能尚未发布。", "This guide follows main and may include unreleased changes.")
         } else {
-            t("本手册对应桌面版 0.3.2。使用 main 分支时，可在顶部切换到开发版。", "This manual covers desktop 0.3.2. Switch to the development manual for changes on main.")
+            t("本手册对应桌面版 0.3.4。使用 main 分支时，可在顶部切换到开发版。", "This manual covers desktop 0.3.4. Switch to the development manual for changes on main.")
         };
         let uv_scope = t("选中部分 UV 后，预览会按完整岛计数。勾选「只处理选中的 … 个岛」可固定其余岛。清空选区或取消勾选可处理整个纹理集。",
               "With a partial selection, the preview counts whole islands. Leave 只处理选中的 … 个岛 on to keep the rest fixed. Deselect all or clear the option to process the full texture set.");

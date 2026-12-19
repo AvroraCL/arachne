@@ -48,8 +48,6 @@ Selecting a file displays a read-only summary and, where available, a model thum
 - For newer formats or unsupported fields, only readable metadata is available. Use the corresponding application.
 - Switching versions does not undo edits. Compatible builds share the local project library. Retaining an older build does not back up your projects.
 
-{{development}}
-
 ## Updating on slow networks
 
 Update Center shows transfer speed, estimated time remaining and retries. Downloads continue while data is arriving. If the connection drops, the updater retries automatically and prefers an available alternative source. Choose Pause to stop a transfer or a retry.

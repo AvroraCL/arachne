@@ -1,6 +1,6 @@
 # AI teaching mode
 
-An agent guide for live demonstrations, video production and reproduction of UI actions. Use the matching 0.3.2 workbench and CLI. Release 0.1.0 lacks these commands. [Markdown](https://avroracl.github.io/arachne/en/teaching.md) · [Agent JSON](https://avroracl.github.io/arachne/en/teaching.json)
+An agent guide for live demonstrations, video production and reproduction of UI actions. Use the matching 0.3.4 workbench and CLI. Release 0.1.0 lacks these commands. [Markdown](https://avroracl.github.io/arachne/en/teaching.md) · [Agent JSON](https://avroracl.github.io/arachne/en/teaching.json)
 
 ## Choose an execution mode
 
@@ -44,9 +44,9 @@ Require `passed:true`, seven steps in `trace`, brush in `checkpoints[0].name` an
 
 ## Plan shots and actions
 
-The demo works with 0.3.2. Wait for `viewportReady` when you only need to move the camera. On the main development branch, use `{"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000}` for step two before brush controls or screenshots. This waits until the view stops moving and the visible material and individual texture slots finish their preview requests. Path tracing may still be sampling.
+The demo works with 0.3.4. Wait for `viewportReady` when you only need to move the camera. Use `{"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000}` for step two before brush controls or screenshots. This waits until the view stops moving and the visible material and individual texture slots finish their preview requests. Path tracing may still be sampling.
 
-For split views on the development branch, use `{"op":"checkpoint","name":"split","timeout":60000}`. Capture waits for the current frame in each visible viewport. Camera controls and `viewport.previewReady` still require a single ready viewport.
+For split views, use `{"op":"checkpoint","name":"split","timeout":60000}`. Capture waits for the current frame in each visible viewport. Camera controls and `viewport.previewReady` still require a single ready viewport.
 
 Choose one observable result per shot and the shortest sequence that shows it. Use `caption` on the relevant step. Skip narration of routine clicks. Teaching speed accepts `--speed` from 0.1 to 8 and defaults to 1. Omit `--teach` to run identical actions and assertions without the presentation.
 

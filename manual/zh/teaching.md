@@ -1,6 +1,6 @@
 # AI 教学模式
 
-供智能体执行工作台演示、制作视频和复现操作。请配套使用 0.3.2 工作台和 CLI。0.1.0 不支持这组命令。[Markdown](https://avroracl.github.io/arachne/teaching.md) · [给 AI 的 JSON](https://avroracl.github.io/arachne/teaching.json)
+供智能体执行工作台演示、制作视频和复现操作。请配套使用 0.3.4 工作台和 CLI。0.1.0 不支持这组命令。[Markdown](https://avroracl.github.io/arachne/teaching.md) · [给 AI 的 JSON](https://avroracl.github.io/arachne/teaching.json)
 
 ## 先选执行方式
 
@@ -44,9 +44,9 @@ arachne ui run --project PROJECT_ID --from demo.json --if-revision REVISION --te
 
 ## 编写镜头与操作
 
-上面的示例兼容 0.3.2。仅移动相机时，等待 `viewportReady` 即可。使用 main 开发版操作画笔或截图时，建议将第二步改为 `{"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000}`。它会等当前视口停止移动、可见材质和各材质槽的预览任务结束。路径追踪可能仍在采样。
+上面的示例兼容 0.3.4。仅移动相机时，等待 `viewportReady` 即可。操作画笔或截图时，建议将第二步改为 `{"op":"wait","path":"viewport.previewReady","equals":true,"timeout":40000}`。它会等当前视口停止移动、可见材质和各材质槽的预览任务结束。路径追踪可能仍在采样。
 
-开发版分屏时可直接用 `{"op":"checkpoint","name":"分屏","timeout":60000}`。截图前会等每个可见视口完成当前帧。相机操作和 `viewport.previewReady` 仍要求只有一个就绪的视口。
+分屏时可直接用 `{"op":"checkpoint","name":"分屏","timeout":60000}`。截图前会等每个可见视口完成当前帧。相机操作和 `viewport.previewReady` 仍要求只有一个就绪的视口。
 
 每个镜头先说明一个可观察的结果，再列出实现它的最少操作。字幕写在对应步骤的 `caption`，不要逐个解释按钮。教学速度 `--speed` 为 0.1 到 8，默认 1。省略 `--teach` 时跳过指针和字幕，沿用相同操作及断言。
 
