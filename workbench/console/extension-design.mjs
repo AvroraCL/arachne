@@ -1,4 +1,5 @@
 // Opt-in exact geometry. Never infer bores or fillets from a tessellation.
+import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {scratchRoot} from './workbench-scratch.mjs';
@@ -12,7 +13,7 @@ export function designOperations(design,history,current){
     if(!Number.isSafeInteger(node))throw Error('操作缺少部件编号');
     if(!issues.has(node))issues.set(node,{node,name:current.nodes[node]?.name??parts.get(node)?.name??String(node),reason});
   };
-  const operations=[];
+  const operations=[],added=new Set();
   for(const frame of history.frames){
     for(const edit of frame.changes){
       if(!edit.uv)reject(edit.node,edit.matrix?'操作栈中另有变换':'操作栈中存在顶点修改');
@@ -20,7 +21,16 @@ export function designOperations(design,history,current){
   }
   for(const op of history.steps){
     if(op.disabled||op.display?.render===false||op.type==='weightedNormals')continue;
-    if(booleans.has(op.type)&&op.repair!==true){
+    if(op.type==='addPrimitive'&&!op.editObject&&['cube','cylinder'].includes(op.shape)
+        &&!parts.has(op.node)&&current.nodes[op.node]?.mesh!=null){
+      // Use the saved primitive recipe, including the workbench Z-up conversion.
+      const [x,y,z]=op.position,scale=op.scale??1,d=op.shape==='cube'?2:1.6;
+      if(![x,y,z,scale].every(Number.isFinite)||scale<=0)throw Error('无效的基本体参数');
+      const id=createHash('sha256').update('addPrimitive:'+op.node).digest('hex');
+      const p={id,node:op.node,name:current.nodes[op.node].name,parent:null,shape:op.shape,
+        size:[d*scale,2*scale,d*scale],placement:[[1,0,0,x],[0,1,0,z],[0,0,1,-y],[0,0,0,1]]};
+      parts.set(op.node,p);added.add(op.node);design.parts.push(p);
+    }else if(booleans.has(op.type)&&op.repair!==true){
       operations.push({type:op.type,node:op.node,cutter:op.cutter});
     }else{
       // Unknown multi-object operations must not leave a stale exact solid.
@@ -30,15 +40,22 @@ export function designOperations(design,history,current){
   }
   for(const [node,p] of parts){
     const now=current.nodes[node];
-    if(now?.mesh==null||now.extras?.arachnePart?.id!==p.id)reject(node,'部件已移除或对应关系已改变');
+    if(now?.mesh==null||(!added.has(node)&&now.extras?.arachnePart?.id!==p.id))reject(node,'部件已移除或对应关系已改变');
   }
   current.nodes.forEach((node,i)=>{
     if(node.mesh!=null&&!parts.has(i))reject(i,'没有可核验的参数源稿');
   });
   const cutters=new Set(operations.map(o=>o.cutter));
+  const dependents=new Map();
   for(const op of operations){
-    if(!parts.has(op.cutter)||issues.has(op.cutter))reject(op.node,'切割体缺少有效参数');
+    if(!dependents.has(op.cutter))dependents.set(op.cutter,[]);
+    dependents.get(op.cutter).push(op.node);
+    if(!parts.has(op.cutter))reject(op.node,'切割体缺少有效参数');
     if(!parts.has(op.node)||issues.has(op.node))reject(op.node,'布尔目标缺少有效参数');
+  }
+  // Map iterators visit new entries, so a rejected cutter taints all dependents.
+  for(const node of issues.keys()){
+    for(const target of dependents.get(node)??[])reject(target,'切割体缺少有效参数');
   }
   design.parts=design.parts.filter(p=>!issues.has(p.node));
   design.operations=operations.filter(o=>!issues.has(o.node)&&!issues.has(o.cutter));
@@ -55,13 +72,25 @@ export async function readDesign(doc,signal){
   const inspect=source=>editRegisteredParts({...doc,source},{action:'design'});
   const {modelRecipe}=await import('./hard-surface.mjs');
   const history=modelRecipe(file);
-  if(!history)return inspect(doc.source);
-  if(!file.doc.asset.extras.arachneHardSurface.digest)throw Error('旧版操作栈缺少核验信息，请重新保存源稿');
+  const pending=doc.modeling?.steps?.length;
+  if(!history&&!pending)return inspect(doc.source);
+  if(history&&!file.doc.asset.extras.arachneHardSurface.digest)throw Error('旧版操作栈缺少核验信息，请重新保存源稿');
   const dir=await fs.mkdtemp(path.join(scratchRoot(),'arachne-extension-'));
   try{
+    if(!history){
+      const {writeModelGlb}=await import('./paint.mjs');
+      const reviewSource=await writeModelGlb(doc,{revision:doc.revision},dir,signal??new AbortController().signal);
+      return await inspect({...doc.source,reviewSource});
+    }
     const reviewSource=path.join(dir,'base.glb');
     await fs.writeFile(reviewSource,writer(history.base.doc,history.base.bin).finish(),{signal});
     const design=await inspect({...doc.source,reviewSource});
-    return designOperations(design,history,file.doc);
+    const result=designOperations(design,history,file.doc);
+    if(pending){
+      // Pending edits can move a parent or a boolean tool, affecting other solids.
+      for(const {node,name} of result.parts)result.issues.push({node,name,reason:'建模操作栈后还有未合并的编辑，请先应用或撤销'});
+      result.parts=[];result.operations=[];
+    }
+    return result;
   }finally{await fs.rm(dir,{force:true,recursive:true});}
 }

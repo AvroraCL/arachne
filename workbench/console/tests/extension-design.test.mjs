@@ -35,3 +35,15 @@ test('AEP companion Python must match the installed package digest',async()=>{
     assert.equal(extensionPython('../'+id,dir,'darwin'),undefined);
   }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+test('CAD follows invalidated cutters through a chain of earlier dependencies',()=>{
+  const d=plan([{type:'difference',node:0,cutter:1},{type:'union',node:1,cutter:2},{type:'dynamic',node:2}]);
+  assert.equal(d.parts.length,0);
+  assert.equal(d.issues.length,3);
+});
+test('saved workbench primitives keep scale and Z-up insertion position',()=>{
+  const steps=[{type:'addPrimitive',node:0,shape:'cylinder',position:[1,2,3],scale:.25}];
+  const d=designOperations({parts:[],issues:[]},{steps,frames:[]},{nodes:[{mesh:0,name:'Piston'}]});
+  assert.deepEqual(d.parts[0].size,[.4,.5,.4]);
+  assert.deepEqual(d.parts[0].placement.map(r=>r[3]),[1,3,-2,1]);
+  assert.deepEqual(d.issues,[]);
+});

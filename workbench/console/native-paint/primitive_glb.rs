@@ -298,7 +298,20 @@ fn write_template(
         "icosphere" => shapes::icosphere(),
         _ => return Err("不支持的模型模板".into()),
     };
-    write_mesh(mesh, name, scale, kind == "plane", output)
+    let extras = match kind {
+        "cube" | "cylinder" if metric && segments == SEGMENTS && scale == 1. => {
+            let diameter = if kind == "cube" { 2. } else { 1.6 };
+            Some(crate::part_scene::source_extras(
+                name,
+                kind,
+                [diameter, 2., diameter],
+                None,
+                None,
+            ))
+        }
+        _ => None,
+    };
+    write_mesh(mesh, name, scale, kind == "plane", extras, output)
 }
 
 pub(crate) fn write_profile(
@@ -315,13 +328,14 @@ pub(crate) fn write_profile(
         "knob" => bevel::knob(size, radius),
         _ => return Err("不支持的参数化轮廓".into()),
     };
-    write_mesh(mesh, kind, 1., false, output)
+    write_mesh(mesh, kind, 1., false, None, output)
 }
 fn write_mesh(
     mut mesh: Mesh,
     name: &str,
     scale: f32,
     double_sided: bool,
+    extras: Option<Value>,
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for p in &mut mesh.positions {
@@ -391,7 +405,11 @@ fn write_mesh(
         },
         scene: 0,
         scenes: [json!({"nodes":[0]})],
-        nodes: [Node { name, mesh: 0 }],
+        nodes: [Node {
+            name,
+            mesh: 0,
+            extras,
+        }],
         meshes: [NamedMesh {
             name,
             primitives: [Primitive {
@@ -453,6 +471,8 @@ struct Asset {
 
 #[derive(Serialize)]
 struct Node<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extras: Option<Value>,
     name: &'a str,
     mesh: usize,
 }

@@ -1,12 +1,12 @@
 //! Compile named, editable primitive parts to the workbench's native GLB input.
 mod slots;
-pub use slots::check_materials;
 use crate::{
     glb_binary::{split_glb, write_glb_stream},
     primitive_glb::write_primitive_glb,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+pub use slots::check_materials;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -183,7 +183,11 @@ pub fn validate(parts: &[Part]) -> Result<(), Box<dyn Error>> {
         }
         if let Some((prior, owner)) = materials.insert(&m.name, (m, &p.name)) {
             if prior != m {
-                return Err(format!("同名材质参数冲突：{}（部件 {} 和 {}）", m.name, owner, p.name).into());
+                return Err(format!(
+                    "同名材质参数冲突：{}（部件 {} 和 {}）",
+                    m.name, owner, p.name
+                )
+                .into());
             }
         }
     }
@@ -233,6 +237,21 @@ pub fn dimensions(parts: &[Part], measured: bool) -> Result<Vec<[f64; 3]>, Box<d
     }
     Ok(result)
 }
+// Names are unique draft keys in v2. Persist the id separately so later GLB
+// node renames and changes of dimensions don't change the part's identity.
+pub(crate) fn source_extras(
+    name: &str,
+    shape: &str,
+    size: [f64; 3],
+    radius: Option<f64>,
+    bevel: Option<f64>,
+) -> Value {
+    use sha2::{Digest, Sha256};
+    let id = crate::file_hash::digest_hex(Sha256::digest(name.as_bytes()));
+    json!({"arachnePart":{"version":1,"id":id,"units":"m","shape":shape,"size":size,
+        "radius":radius,"bevel":bevel}})
+}
+
 pub fn write(parts: &[Part], out: &mut impl Write) -> Result<(), Box<dyn Error>> {
     write_sized(parts, out, false)
 }
@@ -310,15 +329,13 @@ pub fn write_sized(
         }
         nodes.push(json!({"name":p.name,"mesh":meshes.len(),"translation":p.position,"rotation":rotation(p.rotation),"scale":scale}));
         if measured {
-            // Project-scoped identity survives node renames and changes of dimensions.
-            // Draft names are unique and are the stable keys in the v2 source format.
-            use sha2::{Digest, Sha256};
-            let id = crate::file_hash::digest_hex(Sha256::digest(p.name.as_bytes()));
-            let radius = if p.shape == Shape::Ring { p.profile_radius() } else { p.radius };
-            nodes.last_mut().unwrap()["extras"] = json!({"arachnePart":{
-                "version":1,"id":id,"units":"m","shape":p.shape,"size":p.size,
-                "radius":radius,"bevel":p.bevel
-            }});
+            let radius = if p.shape == Shape::Ring {
+                p.profile_radius()
+            } else {
+                p.radius
+            };
+            nodes.last_mut().unwrap()["extras"] =
+                source_extras(&p.name, p.shape.name(), p.size, radius, p.bevel);
         }
         meshes.push(json!({"name":p.name,"primitives":[prim]}));
     }

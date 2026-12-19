@@ -102,6 +102,30 @@ fn recipe(g: &Geometry, n: usize, mut pose: Matrix) -> Result<(Part, Value, [f64
             row[c] /= scale[c];
         }
     }
+    // Normalize ordinary object scaling, but never silently turn a cylinder
+    // into an ellipse or a circular fillet into a varying-radius blend.
+    let mut factors = [1.; 3];
+    for c in 0..3 {
+        let k = pose[0][c].hypot(pose[1][c]).hypot(pose[2][c]);
+        if !k.is_finite() || k < 1e-12 {
+            return Err("无效的缩放".into());
+        }
+        for row in &mut pose {
+            row[c] /= k;
+        }
+        if (k - 1.).abs() > 1e-7 {
+            factors[c] = k;
+        }
+    }
+    let same = |x: f64, y: f64| (x - y).abs() <= 1e-7 * x.max(y);
+    if (part.shape != Shape::Cube || part.bevel.is_some()) && !same(factors[0], factors[2])
+        || part.bevel.is_some() && !same(factors[0], factors[1])
+    {
+        return Err("非等比缩放改变了圆形轮廓".into());
+    }
+    if part.shape != Shape::Cube {
+        factors[2] = factors[0];
+    }
     for a in 0..3 {
         for b in a..3 {
             let dot = (0..3).map(|r| pose[r][a] * pose[r][b]).sum::<f64>();
@@ -114,6 +138,16 @@ fn recipe(g: &Geometry, n: usize, mut pose: Matrix) -> Result<(Part, Value, [f64
     checked["id"] = spec["id"].clone();
     checked["node"] = json!(n);
     checked["name"] = json!(part.name);
+    if factors != [1.; 3] {
+        let size: [f64; 3] = std::array::from_fn(|i| part.size[i] * factors[i]);
+        checked["size"] = json!(size);
+        for key in ["radius", "bevel"] {
+            if let Some(r) = checked[key].as_f64() {
+                checked[key] = json!(r * factors[0]);
+            }
+        }
+        checked["objectScale"] = json!(factors);
+    }
     checked["placement"] = json!(pose);
     Ok((part, checked, scale))
 }
@@ -172,6 +206,9 @@ pub(super) fn resize(
     let bytes = fs::read(input)?;
     let g = Geometry::new(&doc, &bytes)?;
     let (mut part, before, scale) = recipe(&g, id, worlds(plan)[&id])?;
+    if !before["objectScale"].is_null() {
+        return Err("请先还原物体缩放，再修改源尺寸".into());
+    }
     if size.is_none() && radius.is_none() && bevel.is_none() {
         return Err("请指定尺寸、内孔半径或圆角".into());
     }
@@ -263,6 +300,20 @@ pub(super) fn resize(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn editor_templates_have_verified_dimensions() {
+        for shape in ["cube", "cylinder"] {
+            let mut bytes = Vec::new();
+            crate::write_editor_primitive_glb(shape, shape, &mut bytes).unwrap();
+            let doc: Value = serde_json::from_slice(split_glb(&bytes).unwrap().0).unwrap();
+            let geometry = Geometry::new(&doc, &bytes).unwrap();
+            let mut scale = super::super::IDENTITY;
+            scale[1][1] = 2.;
+            let (_, part, _) = recipe(&geometry, 0, scale).unwrap();
+            assert_eq!(part["size"][1], 4.);
+            assert_eq!(part["shape"], shape);
+        }
+    }
     fn fixture() -> (Value, Vec<u8>, PathBuf) {
         let part:Part=serde_json::from_value(json!({"name":"Ring","shape":"ring","size":[0.03,0.004,0.03],"radius":0.005,"rotation":[23,37,69],"position":[0.023,0.034,-0.018]})).unwrap();
         let mut other = part.clone();

@@ -11,6 +11,7 @@ const execute=promisify(execFile);
 // this server-owned staging directory. Requests contain names and PBR values.
 export async function editRegisteredParts(doc,request,onCommit){
   if(!doc.source?.reviewSource||doc.source.format!=='glb')throw Error('请选择已登记的 GLB 工程');
+  if(request.action==='resize'&&doc.modeling?.steps?.length)throw Error('请先应用或撤销待处理的建模编辑');
   const scratch=await fs.mkdtemp(path.join(DATA,'.edit-parts-'));
   try{
     const output=path.join(scratch,'edited.glb');
