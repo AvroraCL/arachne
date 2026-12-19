@@ -67,6 +67,12 @@ Linux x64 is experimental. To build on Ubuntu 24.04 or 26.04, use the official N
 
 From the package directory, run `sudo apt install ./arachne_0.3.0_amd64.deb`. Install updates the same way using the new filename. Open Arachne from the applications menu, run `arachne-desktop` or open an `.arcd` file. The package includes Node, the paint engine, the CLI and the render browser. The desktop and `arachne project list` share `$XDG_DATA_HOME/arachne/data`, which defaults to `~/.local/share/arachne/data`. To copy an existing project from the source workbench, export it as an `.arcd` file and open it in the desktop app.
 
+**Portable Linux archive.** Build with `npm --prefix workbench/console run package:linux:portable`. In `workbench/console/release`, run `sha256sum -c Arachne-*-linux-x64.tar.gz.sha256` and extract the archive. Run **`./arachne-desktop`** from the extracted directory, optionally passing a path to an `.arcd` project. Use `./arachne` for the CLI. Compatible system libraries are required. The archive stays outside the signed update channel.
+
+The launcher prefers Electron. On systems that restrict user namespaces, it can use an existing Chromium sandbox helper with verified permissions. Without that helper, it automatically opens the local workbench in system Chrome, Firefox or Chromium. The browser uses a separate profile and its own file dialogs and downloads. The CLI shares the same project directory. Closing the window releases the service started for that session. Use the DEB for native desktop integration or if no supported browser is available. Run `./arachne-desktop --print-launch-mode` to check which host will open.
+
+Linux CI builds and tests the archive before installing the DEB on Ubuntu 24.04 and 26.04. Run `npm --prefix workbench/console run verify:linux-portable` as a regular user in a graphical session, or prefix it with `xvfb-run -a -s '-screen 0 1640x1040x24'`. The test verifies the checksum, extraction into a path with spaces, launch mode, renderer sandbox, vase viewport, PNG and GLB exports, and offline CLI after shutdown. Automation supports Electron and system Chrome/Chromium and leaves AppArmor and kernel policies unchanged.
+
 Developers can test the installed DEB in a graphical session with `npm --prefix workbench/console run verify:linux-desktop`. The test uses an isolated XDG directory to open the vase sample, verify PNG and GLB exports, and import a project offline after closing the desktop app.
 
 ## Built-in agent

@@ -1,11 +1,13 @@
 // Run the installed or extracted desktop and CLI as an ordinary user with an isolated XDG profile.
 import assert from 'node:assert/strict';
-import {execFile} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {_electron as electron} from 'playwright-core';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium,_electron as electron} from 'playwright-core';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 
@@ -28,25 +30,57 @@ const {stdout}=await exec(cli,['--version'],{env,timeout:30000});
 assert.equal(stdout.trim(),'arachne '+APP_VERSION);
 console.log('PASS CLI version',stdout.trim());
 const args=['--use-angle=swiftshader','--enable-unsafe-swiftshader',sample];
-const desktop=await electron.launch({executablePath,env,timeout:45000,args});
+const mode=portable?(await exec(executablePath,['--print-launch-mode'],{env})).stdout.trim():'electron';
+const native=mode==='electron';
+console.log('Linux desktop host:',mode);
+let desktop,child,closed,browser,session;
 try{
-  const page=await desktop.firstWindow();
-  await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html\?project=/);
-  if(portable){
+  let page,renderer;
+  if(native){
+    desktop=await electron.launch({executablePath,env,timeout:45000,args});
+    page=await desktop.firstWindow();
+    await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html\?project=/);
+    assert.equal(await desktop.evaluate(({app})=>app.getPath('userData')),path.join(profile,'desktop'));
     const state=await desktop.evaluate(({app,BrowserWindow})=>({
       executable:app.getPath('exe'),
-      disabled:app.commandLine.hasSwitch('no-sandbox'),
+      disabled:['no-sandbox','disable-setuid-sandbox','disable-seccomp-filter-sandbox'].filter(flag=>app.commandLine.hasSwitch(flag)),
       renderer:BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/paint.html?project=')).webContents.getOSProcessId()
     }));
-    assert.equal(state.executable,executablePath+'.bin');
-    assert.equal(state.disabled,false);
-    const status=await fs.readFile('/proc/'+state.renderer+'/status','utf8');
-    assert.match(status,/^Seccomp:\s+2$/m,'Expected a filtered renderer');
-    assert.match(status,/^NoNewPrivs:\s+1$/m,'Expected an unprivileged renderer');
-    console.log('PASS extracted Electron binary, renderer seccomp and no-new-privileges');
+    if(portable)assert.equal(state.executable,executablePath+'.bin');
+    assert.deepEqual(state.disabled,[]);
+    renderer=state.renderer;
+  }else{
+    // Run the actual launcher under the machine's normal policy, then attach to its window.
+    assert.match(mode,/^\/usr\/bin\/(google-chrome(-stable)?|chromium(-browser)?)$/);
+    child=spawn(executablePath,['--remote-debugging-port=0',...args],{env,stdio:'inherit'});
+    closed=once(child,'close');
+    const portFile=path.join(profile,'chromium-profile','DevToolsActivePort');
+    let port;
+    for(let i=0;i<450&&!port;i++){
+      assert.equal(child.exitCode,null,'System browser closed during startup');
+      port=parseInt(await fs.readFile(portFile,'utf8').catch(()=>''),10);
+      if(!port)await delay(100);
+    }
+    assert.ok(port,'Missing browser debugging port');
+    browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+    const context=browser.contexts()[0];
+    page=context.pages()[0]??await context.waitForEvent('page');
+    await page.waitForURL(/127\.0\.0\.1:\d+\/paint\.html\?project=/);
+    session=await browser.newBrowserCDPSession();
+    const {processInfo}=await session.send('SystemInfo.getProcessInfo');
+    renderer=processInfo.find(p=>p.type==='renderer')?.id;
+    const browserPid=processInfo.find(p=>p.type==='browser')?.id;
+    assert.ok(browserPid);
+    const argv=await fs.readFile('/proc/'+browserPid+'/cmdline','utf8');
+    assert.doesNotMatch(argv,/--(no-sandbox|disable-setuid-sandbox|disable-seccomp-filter-sandbox)/);
+    assert.ok(argv.includes('--app='+page.url()));
   }
+  assert.ok(renderer);
+  const status=await fs.readFile('/proc/'+renderer+'/status','utf8');
+  assert.match(status,/^Seccomp:\s+2$/m,'Expected a filtered renderer');
+  assert.match(status,/^NoNewPrivs:\s+1$/m,'Expected an unprivileged renderer');
+  console.log('PASS sandboxed renderer, seccomp and no-new-privileges');
   const id=new URL(page.url()).searchParams.get('project');
-  assert.equal(await desktop.evaluate(({app})=>app.getPath('userData')),path.join(profile,'desktop'));
   const health=await page.evaluate(async()=> (await fetch('/api/health')).json());
   assert.equal(health.version,APP_VERSION);
   assert.equal(health.nativeRuntime.version,APP_VERSION);
@@ -59,7 +93,7 @@ try{
   await setup.or(viewport).first().waitFor();
   if(await setup.isVisible())await setup.click();
   await viewport.waitFor();
-  assert.equal(await page.evaluate(()=>typeof window.arachneDesktop?.choosePath),'function');
+  assert.equal(await page.evaluate(()=>typeof window.arachneDesktop?.choosePath),native?'function':'undefined');
   console.log('PASS .arcd, viewport and CLI use the same XDG profile');
   if(process.env.ARACHNE_DESKTOP_SCREENSHOTS)
     await page.screenshot({path:path.join(process.env.ARACHNE_DESKTOP_SCREENSHOTS,portable?'linux-portable.png':'linux-desktop.png')});
@@ -75,7 +109,15 @@ try{
   assert.equal(hash(bytes),model.sha256);
   console.log('PASS packaged renderer, PNG and GLB checksums');
 }finally{
-  await desktop.close();
+  await desktop?.close();
+  if(child){
+    if(session)await session.send('Browser.close').catch(()=>child.kill());
+    else child.kill();
+    await browser?.close();
+    const timer=setTimeout(()=>child.kill(),15000);
+    try{assert.equal((await closed)[0],0,'Portable browser or service failed to exit');}
+    finally{clearTimeout(timer);}
+  }
 }
 const offline=await invoke('project','open',sample);
 assert.equal(offline.name,'釉彩 青花瓷瓶');

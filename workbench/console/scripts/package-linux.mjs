@@ -117,8 +117,10 @@ try{
     const electronBin=path.join(bundle,'arachne-desktop.bin');
     await fs.rename(gui,electronBin);
     await copy(path.join(linux,'portable-launcher.sh'),gui);
-    // Only the system-installed DEB provisions a privileged sandbox helper.
-    await fs.chmod(path.join(bundle,'chrome-sandbox'),0o755);
+    await copy(path.join(linux,'portable-browser.mjs'),path.join(app,'portable-browser.mjs'));
+    // Chromium checks this path before the system helper. An unprivileged
+    // tar extraction can never provision a working setuid helper here.
+    await fs.unlink(path.join(bundle,'chrome-sandbox'));
     await fs.chmod(gui,0o755);
     await fs.symlink(path.relative(bundle,cli),path.join(bundle,'arachne'));
     run('chmod',['-R','go-w',bundle]);

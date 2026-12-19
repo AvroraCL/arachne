@@ -47,7 +47,7 @@ jobs:
       - name: Install build and display dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential dpkg-dev curl unzip xz-utils apparmor \
+          sudo apt-get install -y --no-install-recommends build-essential dpkg-dev curl unzip xz-utils \
             desktop-file-utils shared-mime-info xdg-utils libglib2.0-bin xvfb xauth fonts-liberation \
             libgbm1 libgtk-3-0t64 libasound2t64 libnss3 libcups2t64 libvulkan1
           rustup toolchain install stable --profile minimal
@@ -64,7 +64,7 @@ jobs:
         run: |
           export ARACHNE_DESKTOP_SCREENSHOTS="$RUNNER_TEMP/screenshots"
           mkdir -p "$ARACHNE_DESKTOP_SCREENSHOTS"
-          xvfb-run -a -s '-screen 0 1640x1040x24' npm run verify:linux-portable -- --compare-apparmor
+          xvfb-run -a -s '-screen 0 1640x1040x24' npm run verify:linux-portable
       - name: Build and test native components
         working-directory: workbench/console/native-paint
         run: |

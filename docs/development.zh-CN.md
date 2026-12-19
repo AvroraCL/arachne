@@ -67,11 +67,11 @@ Linux x64 目前为实验性支持。在 Ubuntu 24.04 或 26.04 上打包时，�
 
 在安装包所在目录运行 `sudo apt install ./arachne_0.3.0_amd64.deb`，更新时换成新版文件名。安装后从应用菜单或用 `arachne-desktop` 启动，也可直接打开 `.arcd` 文件。包内自带 Node、绘制引擎、CLI 和渲染浏览器。桌面程序与 `arachne project list` 共用 `$XDG_DATA_HOME/arachne/data`，默认目录为 `~/.local/share/arachne/data`。已有的源码工程保留在原位置，可通过导出、打开 `.arcd` 转入桌面版。
 
-需要免安装测试时，在 Linux x64 构建环境运行 `npm --prefix workbench/console run package:linux:portable`。在 `workbench/console/release` 下用 `sha256sum -c Arachne-*-linux-x64.tar.gz.sha256` 校验后解压。在解压目录运行 `./arachne --version` 或 `./arachne-desktop`。便携包仍依赖兼容的系统库和用户命名空间，启动器不会自动关闭沙箱。如果系统策略阻止启动，请使用 DEB 或联系管理员配置应用策略。便携包不进入签名更新渠道。
+**Linux 便携包**。在 Linux x64 上运行 `npm --prefix workbench/console run package:linux:portable`。在 `workbench/console/release` 下用 `sha256sum -c Arachne-*-linux-x64.tar.gz.sha256` 校验后解压。在解压目录运行 **`./arachne-desktop`**，也可用 `./arachne-desktop "/路径/工程.arcd"` 打开工程。命令行入口为 `./arachne`。便携包需要兼容的系统库，不进入签名更新渠道。
 
-构建便携包后，在图形会话中运行 `npm --prefix workbench/console run verify:linux-portable`。无显示器时可用 `xvfb-run -a -s '-screen 0 1640x1040x24' npm --prefix workbench/console run verify:linux-portable`。测试会校验压缩包，解压到含空格的临时目录，以普通用户启动包内程序，检查渲染进程的沙箱、瓷瓶工程、PNG 渲染、GLB 导出和退出后的离线 CLI。测试结束后删除临时副本。
+启动器优先使用 Electron。系统限制用户命名空间时，可复用系统中权限合规的 Chromium 沙箱助手。缺少可用助手时，启动器会自动用系统 Chrome、Firefox 或 Chromium 打开本机工作台。浏览器使用单独的配置目录，工程和 CLI 共用原有数据目录，关闭窗口后释放本次启动的服务。此模式使用浏览器的文件选择和下载功能。需要原生桌面集成或没有可用浏览器时，请使用 DEB。用 `./arachne-desktop --print-launch-mode` 可查看启动方式。
 
-Linux CI 在 Ubuntu 24.04 和 26.04 上分别构建并验证，先测便携包，再安装 DEB。默认启动受沙箱策略拦截时，GitHub 托管运行器会记录警告，并仅为此次解压的 `arachne-desktop.bin` 加载临时 [AppArmor 用户命名空间规则](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions) 后重试，结束后卸载规则。请查看任务摘要区分默认启动和应用级规则下的结果。后者通过仍表示原环境下无法直接启动。常规本地测试和启动器均不会修改系统策略。
+Linux CI 在 Ubuntu 24.04 和 26.04 上分别构建，先测便携包，再安装 DEB。以普通用户在图形会话中运行 `npm --prefix workbench/console run verify:linux-portable`，无显示器时可加前缀 `xvfb-run -a -s '-screen 0 1640x1040x24'`。测试会校验压缩包，解压到含空格的临时目录，检查实际启动方式、渲染进程沙箱、瓷瓶工程、PNG 渲染、GLB 导出和关闭后的离线 CLI。自动化检查支持 Electron 和系统 Chrome/Chromium。测试不修改 AppArmor 或内核策略。
 
 开发者安装 DEB 后可在图形会话中运行 `npm --prefix workbench/console run verify:linux-desktop`。测试用独立的 XDG 目录打开瓷瓶示例，校验 PNG 和 GLB，并在退出桌面程序后离线导入工程。
 
