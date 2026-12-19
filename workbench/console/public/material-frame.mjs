@@ -138,7 +138,8 @@ function resolveDifference(base,band,records){
 export function applySparseMaterial(base,patch,side,xor=false){
   const invalid=()=>{throw Error('无效的稀疏材质更新');};
   if(!(base instanceof MaterialPages)||base.length!==side*side*pbrStride||patch.length<8||
-     indexAt(patch,0)!==(xor?0x31305841:0x31305041)||patch.length!==8+indexAt(patch,4)*record||
+     indexAt(patch,0)!==(xor?0x31305841:0x31305041)||(patch.length-8)%record||
+     indexAt(patch,4)!==(xor?side:(patch.length-8)/record)||
      patch.length>8+(xor?2097152:1048576)*record)invalid();
   const pages=base.pages.slice(),edits=base.edits.slice();
   const rows=new Uint16Array(side*2),bands=[];

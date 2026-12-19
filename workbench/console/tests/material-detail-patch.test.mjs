@@ -100,7 +100,7 @@ test('AX01 applies against earlier overrides, spans pages and reverses without m
   const original=await readMaterialPages(new Blob([raw]).stream(),side);
   function packet(magic,ids){
     const bytes=new Uint8Array(8+ids.length*19),view=new DataView(bytes.buffer);
-    bytes.set(new TextEncoder().encode(magic));view.setUint32(4,ids.length,true);
+    bytes.set(new TextEncoder().encode(magic));view.setUint32(4,magic==='AX01'?side:ids.length,true);
     ids.forEach((id,i)=>{view.setUint32(8+i*19,id,true);bytes.fill(3,12+i*19,27+i*19);});
     return bytes;
   }
