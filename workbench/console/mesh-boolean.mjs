@@ -1,3 +1,4 @@
+import {plan} from './mesh-quad-plan.mjs';
 import Module from 'manifold-3d';
 import {spawnSync} from 'node:child_process';
 import {Box3,Vector2,Vector3} from 'three';
@@ -74,11 +75,36 @@ function checkIntersectionsFallback(raw){
 function checkIntersections(tris){
   if(!checkIntersectionsNative(tris))checkIntersectionsFallback(tris);
 }
-export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='difference'){
+export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='difference',repair=false){
   const lib=await (kernel??=Module().then(lib=>{lib.setup();return lib;}));
   const first=lib.Manifold.reserveIDs(2),owned=[];
   const area=(a,b,c)=>b.clone().sub(a).cross(c.clone().sub(a)).length()/2;
   const originalArea=new Map(),remainingArea=new Map();
+  const patched=new Set();
+  function operand(mesh,id,transform){
+    if(!repair)return solid(mesh,id,transform);
+    const {caps,reverse,shells}=plan(mesh,new Set(),'repairSolid');
+    const rows=Array.from(mesh.faces);
+    if(caps.length){
+      const points=new Map();
+      for(const [,face] of rows)for(const c of face)points.set(c.id,c);
+      let next=mesh.nextFace;
+      for(const ring of caps){
+        if(id===first)patched.add(next);
+        rows.push([next++,ring.map(i=>({...points.get(i),n:null}))]);
+      }
+    }
+    for(const index of reverse){
+      const face=rows[index][1];
+      rows[index][1]=face.slice().reverse().map(c=>({...c,n:null}));
+    }
+    // Keep the original face IDs on every operand for material lookup.
+    const parts=shells.map(shell=>solid({faces:shell.map(i=>rows[i])},id,transform));
+    if(parts.length===1)return parts[0];
+    const union=lib.Manifold.union(parts);owned.push(union);
+    if(union.status()!=='NoError'||union.isEmpty())throw Error('独立壳体无法合并');
+    return union;
+  }
   function solid(mesh,id,transform){
     const props=[],indices=[],from=[],to=[],vertices=new Map(),faceIDs=[],collision=[];
     for(const [faceID,face] of mesh.faces){
@@ -106,7 +132,7 @@ export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='differen
     return result;
   }
   try{
-    const a=solid(target,first),b=solid(cutter,first+1,matrix),result=mode==='union'?a.add(b):mode==='intersection'?a.intersect(b):a.subtract(b);owned.push(result);
+    const a=operand(target,first),b=operand(cutter,first+1,matrix),result=mode==='union'?a.add(b):mode==='intersection'?a.intersect(b):a.subtract(b);owned.push(result);
     if(result.status()!=='NoError'||result.isEmpty())throw Error('运算结果为空或网格无效');
     if(mode==='difference'&&!(a.volume()-result.volume()>Math.max(1e-16,a.volume()*1e-12)))throw Error('切割体未穿入目标实体');
     const raw=result.getMesh(),verts=raw.vertProperties,stride=raw.numProp,canonical=new Map(),walls=[];
@@ -115,7 +141,7 @@ export async function booleanMesh(target,cutter,matrix,wallSlot=0,mode='differen
     target.faces.clear();target.nextFace=0;target.nextVertex=verts.length/stride;
     for(let run=0;run<raw.runOriginalID.length;run++){
       for(let i=raw.runIndex[run];i<raw.runIndex[run+1];i+=3){
-        const cut=raw.runOriginalID[run]===first+1,face=Array.from(raw.triVerts.subarray(i,i+3),index=>{
+        const cut=raw.runOriginalID[run]===first+1||patched.has(raw.faceID[i/3]),face=Array.from(raw.triVerts.subarray(i,i+3),index=>{
           const j=index*stride;return {id:canonical.get(index)??index,p:new Vector3(...verts.subarray(j,j+3)),
             uv:new Vector2(verts[j+3],verts[j+4]),n:cut?null:new Vector3(...verts.subarray(j+5,j+8)).normalize()};
         });

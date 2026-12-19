@@ -715,11 +715,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const inputs=gather(op.node),cutters=gather(op.cutter);
       const cutterMesh=cutters.length===1?cutters[0]:combinePrimitives(cutters);
       const matrix=world.clone().invert().multiply(worldMatrix(doc,op.cutter));
-      if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type);
+      if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type,op.repair);
       else{
         const merged=combinePrimitives(inputs);
         merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;merged.reservedCells=target.reservedCells;
-        await booleanMesh(merged,cutterMesh,matrix,op.primitive,op.type);
+        await booleanMesh(merged,cutterMesh,matrix,op.primitive,op.type,op.repair);
         const outputs=inputs.map(m=>({...m,faces:new Map(),affected:new Set(),nextFace:merged.nextFace,nextVertex:merged.nextVertex}));
         for(const [id,face] of merged.faces){
           const slot=outputs[merged.slots.get(id)];slot.faces.set(id,face);if(merged.affected.has(face))slot.affected.add(face);

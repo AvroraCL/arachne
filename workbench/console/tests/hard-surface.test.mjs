@@ -553,3 +553,20 @@ test('open bent sheet bevel shares arc vertices across a two-edge strip and repl
   }
   await assert.rejects(edit(input,{...op,edge:[0,1]}),/两个面共享/);
 });
+
+test('布尔修复只在启用时封口、合并相交切割壳体，重放保留参数',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes.push({mesh:0,scale:[.3,1.5,.3]});doc.scenes[0].nodes.push(1);
+  const source=writer(doc,bin).finish();
+  const cutter={type:'difference',cutter:1};
+  const array=await edit(source,{node:1,type:'array',axis:'X',count:2,mm:400});
+  await assert.rejects(edit(array.bytes,cutter));
+  const joined=await edit(array.bytes,{...cutter,repair:true});
+  assert.equal(meshHistory(joined.bytes)[1].repair,true);
+  near(volume(part(joined.bytes)),8-2*.6*1);
+  const opened=await edit(source,{type:'deleteElements',mode:'face',parts:[{primitive:0,selected:[0,1]}]});
+  await assert.rejects(edit(opened.bytes,cutter));
+  const sealed=await edit(opened.bytes,{...cutter,repair:true});
+  near(volume(part(sealed.bytes)),8-2*.6*.6);
+  assert.equal(boundary([...part(sealed.bytes).faces.values()]).length,0);
+});

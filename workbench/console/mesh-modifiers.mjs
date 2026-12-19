@@ -9,6 +9,7 @@ export const surfaceModifiers=['autoBevel','shrinkwrap','decimate','curveDeform'
 
 export function modifierParameters(op){
   const {type}=op;
+  if(['difference','union','intersection'].includes(type))return {repair:op.repair===true};
   if(type==='mirror')return {clip:op.clip===true,flip:op.flip===true};
   if(type==='autoBevel'){
     const angle=op.angle??30,profile=op.profile??.5;

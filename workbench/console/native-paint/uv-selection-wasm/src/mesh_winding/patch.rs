@@ -279,3 +279,54 @@ pub(super) fn extrude(req: &Request, edges: &Edges) -> Result<Value> {
     }
     Ok(json!({"walls":walls,"nextVertex":next}))
 }
+
+// First orient the open surface so boundary half-edges form loops, then
+// orient the closed shells by signed volume. Never patch a branched edge.
+pub(super) fn repair(mut req: Request, edges: Edges) -> Result<Value> {
+    if edges.values().any(|uses| uses.len() > 2) {
+        return Err("非流形分叉不能自动封闭");
+    }
+    req.selected = (0..req.faces.len()).collect();
+    req.picked = edges
+        .iter()
+        .filter(|(_, v)| v.len() == 1)
+        .flat_map(|(e, _)| *e)
+        .collect();
+    if req.picked.is_empty() {
+        let result = super::winding(&req, &edges)?;
+        return Ok(json!({"reverse":result.reverse,"shells":result.shells,"caps":[]}));
+    }
+    let mut flipped = HashSet::new();
+    let initial = super::winding(&req, &edges)?;
+    for i in initial.reverse {
+        flipped.insert(i);
+        req.faces[i].reverse();
+    }
+    drop(edges);
+    let (loops, _) = rings(&req, &super::edges(&req)?)?;
+    let points = req
+        .faces
+        .iter()
+        .flatten()
+        .map(|c| (c.0, c.1))
+        .collect::<HashMap<_, _>>();
+    for ring in &loops {
+        cap(&req, ring, &points)?;
+        req.faces
+            .push(ring.iter().map(|id| (*id, points[id], [0., 0.])).collect());
+        req.selected.insert(req.faces.len() - 1);
+    }
+    let closed = super::edges(&req)?;
+    if closed.values().any(|v| v.len() != 2) {
+        return Err("无法安全封闭网格");
+    }
+    let result = super::winding(&req, &closed)?;
+    for i in result.reverse {
+        if !flipped.remove(&i) {
+            flipped.insert(i);
+        }
+    }
+    let mut ids = flipped.into_iter().collect::<Vec<_>>();
+    ids.sort_unstable();
+    Ok(json!({"reverse":ids,"shells":result.shells,"caps":loops}))
+}

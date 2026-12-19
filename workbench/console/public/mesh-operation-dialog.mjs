@@ -155,6 +155,11 @@ export function createMeshOperationDialog({request,preview,focus}){
       field('enabled','启用修改器',enabled);
       select('move','顺序',[[0,'保持位置'],[-1,'上移一层'],[1,'下移一层']],0);
     }
+    if(['difference','union','intersection'].includes(type)){
+      const repair=document.createElement('input');repair.type='checkbox';repair.checked=!!op.repair;
+      repair.title='统一朝向，补平面开口，合并相交壳体。嵌套壳体也会填实。';
+      field('repair','封口并合并壳体',repair);
+    }
     if(['shrinkwrap','difference','union','intersection'].includes(type)){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
       if(op.cutter!=null&&!choices.some(([id])=>id===op.cutter))choices.push([op.cutter,op.cutterName??'物体 '+op.cutter]);
@@ -183,6 +188,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.nx)op.axis=[fields.nx.valueAsNumber,fields.nz.valueAsNumber,-fields.ny.valueAsNumber];
     if(fields.factor)op.factor=fields.factor.valueAsNumber/100;
     if(fields.scale)op.scale=fields.scale.valueAsNumber;
+    if(fields.repair)op.repair=fields.repair.checked;
     if(fields.enabled)op.disabled=!fields.enabled.checked;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';

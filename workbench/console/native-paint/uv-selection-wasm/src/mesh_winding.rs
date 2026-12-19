@@ -28,7 +28,7 @@ struct Request {
     picked: Vec<u32>,
     #[serde(default)]
     delta: Point,
-    #[serde(default, rename="nextVertex")]
+    #[serde(default, rename = "nextVertex")]
     next_vertex: u32,
     #[serde(default)]
     cuts: Vec<knife::Segment>,
@@ -73,7 +73,9 @@ fn normal(face: &[Corner]) -> Point {
     n
 }
 fn edges(req: &Request) -> Result<Edges> {
-    if req.faces.len() > crate::capacity::FACES || req.selected.iter().any(|&i| i >= req.faces.len()) {
+    if req.faces.len() > crate::capacity::FACES
+        || req.selected.iter().any(|&i| i >= req.faces.len())
+    {
         return Err("面选区无效或超过 200 万个面");
     }
     let mut edges = Edges::new();
@@ -99,7 +101,11 @@ fn edges(req: &Request) -> Result<Edges> {
 // XOR relation across components before choosing a global sign per shell.
 // A signed volume only has an exterior interpretation for closed shells.
 // On an open patch prefer unselected neighbours, then the larger area.
-fn winding(req: &Request, edges: &Edges) -> Result<Value> {
+struct Orientation {
+    reverse: Vec<usize>,
+    shells: Vec<Vec<usize>>,
+}
+fn winding(req: &Request, edges: &Edges) -> Result<Orientation> {
     let n = req.faces.len();
     let mut adjacency = vec![Vec::new(); n];
     let mut boundary = vec![false; n];
@@ -115,6 +121,7 @@ fn winding(req: &Request, edges: &Edges) -> Result<Value> {
         }
     }
     let mut flip = vec![None; n];
+    let mut components = Vec::new();
     let mut reverse = Vec::new();
     for root in 0..n {
         if !req.selected.contains(&root) || flip[root].is_some() {
@@ -161,14 +168,20 @@ fn winding(req: &Request, edges: &Edges) -> Result<Value> {
             votes
         };
         let invert = (sign < 0.) ^ (req.mode == "inside");
-        for f in component {
+        for &f in &component {
             if req.selected.contains(&f) && flip[f].unwrap() != invert {
                 reverse.push(f);
             }
         }
+        if req.mode == "repairSolid" {
+            components.push(component);
+        }
     }
     reverse.sort_unstable();
-    Ok(json!({"reverse":reverse}))
+    Ok(Orientation {
+        reverse,
+        shells: components,
+    })
 }
 
 fn pair(req: &Request, edges: &Edges) -> Value {
@@ -240,7 +253,8 @@ fn pair(req: &Request, edges: &Edges) -> Value {
 fn solve(req: Request) -> Result<Value> {
     let edges = edges(&req)?;
     match req.mode.as_str() {
-        "outside" | "inside" => winding(&req, &edges),
+        "repairSolid" => patch::repair(req, edges),
+        "outside" | "inside" => Ok(json!({"reverse":winding(&req,&edges)?.reverse})),
         "openBevel" => bevel::plan(&req, &edges),
         "inset" => inset::plan(&req, &edges),
         "quads" => Ok(pair(&req, &edges)),
