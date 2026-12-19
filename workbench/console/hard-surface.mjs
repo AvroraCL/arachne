@@ -181,6 +181,10 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   }
   if(type==='quadPatch'&&!selection?.length)throw Error('请选择局部面');
   if(type==='autoQuad')op.output=nextNode;
+  if(type==='vertexBevel'){
+    if(!Number.isInteger(segments??1)||(segments??1)<1||segments>32)throw Error('顶点倒角段数须在 1 至 32 之间');
+    op.roundCorners=true;
+  }
   if(type==='gridFill')op.shift=operation.shift??0;
   if(type==='extrude'){
     op.method=operation.method??'region';
@@ -243,6 +247,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     const stable=rowEdit||type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...modifierParameters(operation)};
+    if(type==='vertexBevel')steps[index].roundCorners=true;
     if(type==='gridFill')steps[index].shift=op.shift;
     if(type==='extrude')steps[index].method=op.method;
     if(type==='bevel')Object.assign(steps[index],{profile:op.profile,clampOverlap:op.clampOverlap});

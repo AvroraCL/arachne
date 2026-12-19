@@ -201,3 +201,20 @@ test('M-01 顶盖接缝跟随挤出与内插，边倒角后保留两侧标记和
     assert.ok(result.selection.triangles.length>=n*3);
   }
 });
+
+test('M-01 顶点倒角支持分段、F9 和窄三角面，保留新顶点与原开口',async()=>{
+  const node=nodeFor('LF_Harness'),vertices=[7,6,5],type='vertexBevel',mm=.1;
+  const one=await apply(node,type,{vertices,mm});
+  const four=await evaluateMesh(one.bytes,{index:0,operation:{node,primitive:0,type,vertices,mm,segments:4}});
+  assert.equal(four.steps.length,1);
+  assert.ok(four.selection.vertices.length>one.selection.vertices.length);
+  assert.equal(inspectObject(four.bytes,node).boundary,inspectObject(one.bytes,node).boundary);
+  for(const [target,selection] of [[node,vertices],[nodeFor('Dorsal'),[75]]]){
+    const many=await apply(target,type,{vertices:selection,mm,segments:32});
+    const info=inspectObject(many.bytes,target);
+    assert.equal(info.degenerate+info.nonManifold+info.winding+info.duplicate,0);
+    assert.ok(many.selection.vertices.length>32);
+    assert.doesNotThrow(()=>loadPart(unpack(many.bytes),target));
+  }
+  for(const segments of [0,1.2,33])await assert.rejects(apply(node,type,{vertices,mm,segments}),/段数/);
+});

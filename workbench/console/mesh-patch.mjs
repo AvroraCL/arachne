@@ -29,10 +29,73 @@ function cycle(sides){
   throw Error('需要单个封闭边环');
 }
 
+// A round cap shares its boundary samples with the adjacent faces. Interior
+// rings taper towards the pole. Keep the original side UVs on the outside.
+function roundCap(mesh,ring,arcs,ends,segments,create){
+  const border=[];
+  for(const id of ring){
+    border.push(ends.get(id));
+    const arc=arcs.get(id);
+    if(arc)border.push(...arc.points);
+  }
+  const tip=arcs.get(ring[0]).tip;
+  const average=border.reduce((sum,c)=>sum.add(c.p),new Vector3()).divideScalar(border.length);
+  const pole={...tip,id:mesh.nextVertex++,n:null,p:average.clone().lerp(tip.p,.35)};
+  // Narrow wedges in triangulated imports leave less room at the pole.
+  // Reduce interior rings only, retaining every requested perimeter sample.
+  let layers=Math.ceil(Math.sqrt(segments));
+  for(const [i,a] of border.entries()){
+    const b=border[(i+1)%border.length];
+    const area=b.p.clone().sub(a.p).cross(pole.p.clone().sub(a.p)).length();
+    layers=Math.min(layers,Math.max(1,Math.floor(Math.sqrt(area/5e-13))));
+  }
+  if(mesh.faces.size+layers*border.length>capacity.faces)throw Error('顶点倒角超过当前面数预算');
+  let outer=border;
+  for(let k=1;k<layers;k++){
+    const t=k/layers;
+    const inner=border.map(c=>({...c,id:mesh.nextVertex++,
+      p:c.p.clone().lerp(pole.p,t).addScaledVector(tip.p.clone().sub(average),.35*t*(1-t)),
+      extra:blendData([c.extra,tip.extra],[1-t,t])}));
+    for(const [i,a] of outer.entries()){
+      const j=(i+1)%outer.length;
+      create([a,outer[j],inner[j],inner[i]]);
+    }
+    outer=inner;
+  }
+  for(const [i,a] of outer.entries())create([a,outer[(i+1)%outer.length],pole]);
+}
+
+// Ear clipping along a tightly sampled arc can produce microscopic slivers.
+// Split the triangle backing each chord from its opposite vertex instead.
+function roundFace(row,inserts){
+  const result=[],offsets=[];
+  for(const c of row){
+    offsets.push(result.length);result.push(c);
+    if(inserts.has(c))result.push(...inserts.get(c));
+  }
+  const tris=triangles(row).map(tri=>tri.map(i=>offsets[i]));
+  for(const [i,c] of row.entries()){
+    if(!inserts.has(c))continue;
+    const a=offsets[i],b=offsets[(i+1)%row.length];
+    const index=tris.findIndex(tri=>tri.includes(a)&&tri.includes(b));
+    if(index<0)return result;
+    const pivot=tris[index].find(k=>k!==a&&k!==b);
+    const fan=inserts.get(c).map((_,j)=>[pivot,a+j,a+j+1]);
+    fan.push([pivot,a+fan.length,b]);
+    tris.splice(index,1,...fan);
+  }
+  const n=polygonNormal(row);
+  if(tris.every(([a,b,c])=>result[b].p.clone().sub(result[a].p)
+    .cross(result[c].p.clone().sub(result[a].p)).dot(n)>1e-13))result.sourceTriangles=tris;
+  return result;
+}
+
 export function vertexBevel(mesh,op,chart){
   const ids=new Set(op.vertices?.map(i=>mesh.renderIds[i]));
   if(!ids.size||ids.has(undefined)||!Number.isFinite(op.mm)||op.mm<=0)throw Error('请选择顶点并输入正宽度');
   const cuts=new Map(),ends=new Map(),created=[],picked=[];
+  const segments=op.roundCorners?op.segments??1:1;
+  const curves=[],arcs=new Map(),changed=new Map(),start=mesh.nextVertex;
   function trim(a,b){
     const key=a.id+':'+b.id;
     if(!cuts.has(key))cuts.set(key,mesh.nextVertex++);
@@ -46,16 +109,36 @@ export function vertexBevel(mesh,op,chart){
     for(const [j,c] of f.entries()){
       if(!ids.has(c.id)){result.push(c);continue;}
       const a=trim(c,f[(j+f.length-1)%f.length]),b=trim(c,f[(j+1)%f.length]);
+      if(segments>1)curves.push([a,c,b]);
       result.push(a,b);
       ends.set(a.id,a);ends.set(b.id,b);
       picked.push(c.id,b.id,a.id);
     }
+    changed.set(id,result);
+  }
+  const {caps,profiles}=planMeshFaces({mode:'vertexCaps',segments,selected:[],picked,
+    faces:curves.map(f=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
+  const inserts=new Map();
+  for(const [i,row] of curves.entries()){
+    const [a,tip,b]=row;
+    const points=profiles[i].map(weights=>{
+      const avg=field=>row.reduce((sum,c,j)=>sum.addScaledVector(c[field],weights[j]),a[field].clone().setScalar(0));
+      return {id:mesh.nextVertex++,n:null,p:avg('p'),uv:avg('uv'),extra:blendData(row.map(c=>c.extra),weights)};
+    });
+    inserts.set(a,points);
+    arcs.set(b.id,{tip,points:points.slice().reverse()});
+  }
+  for(const [id,row] of changed){
+    const result=segments===1?row:roundFace(row,inserts);
     triangles(result);mesh.faces.set(id,result);
   }
-  const {caps}=planMeshFaces({mode:'vertexCaps',faces:[],selected:[],picked});
   if(mesh.faces.size+caps.length>capacity.faces)throw Error('顶点倒角超过当前面数预算');
   const merged=new Map(),outgoing=new Set();
   for(let i=1;i<picked.length;i+=3)outgoing.add(picked[i]);
+  const create=row=>{
+    const cap=row.map(c=>({...c}));
+    triangles(cap);created.push(cap);mesh.faces.set(mesh.nextFace++,cap);
+  };
   for(const ring of caps){
     // The two sides of a nearly coincident slit can end at the same
     // Float32 position after trimming. Join only new tips of this fan,
@@ -65,8 +148,8 @@ export function vertexBevel(mesh,op,chart){
         first.p.distanceTo(ends.get(ring[1]).p)*4,last.p.distanceTo(ends.get(ring.at(-2)).p)*4)){
       merged.set(ring.pop(),first);
     }
-    const cap=ring.map(id=>({...ends.get(id)}));
-    triangles(cap);created.push(cap);mesh.faces.set(mesh.nextFace++,cap);
+    if(segments===1)create(ring.map(id=>ends.get(id)));
+    else roundCap(mesh,ring,arcs,ends,segments,create);
   }
   if(merged.size){
     for(const face of mesh.faces.values())for(const c of face){
@@ -78,7 +161,9 @@ export function vertexBevel(mesh,op,chart){
   chart(mesh,created);
   for(const field of ['seams','sharpEdges'])if(mesh[field])
     mesh[field]=mesh[field].map(([a,b])=>[cuts.get(a+':'+b)??a,cuts.get(b+':'+a)??b]);
-  return new Set(cuts.values());
+  const selection=new Set();
+  for(let i=start;i<mesh.nextVertex;i++)if(!merged.has(i))selection.add(i);
+  return selection;
 }
 
 // Coons patch with an exact boundary and adjustable starting corner.

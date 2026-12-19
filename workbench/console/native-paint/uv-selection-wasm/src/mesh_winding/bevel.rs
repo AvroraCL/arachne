@@ -109,5 +109,40 @@ pub(super) fn caps(req: &Request) -> Result<Value> {
         }
         caps.push(ring);
     }
+    if let Some(n @ 2..) = req.segments {
+        return Ok(json!({"caps":caps,"profiles":profiles(req,n)?}));
+    }
     Ok(json!({"caps":caps}))
+}
+
+// Rational quadratic fillets. The original corner is the intersection of
+// both tangents. Compute the weights once for position and all UV channels.
+fn profiles(req: &Request, segments: usize) -> Result<Vec<Vec<[f64; 3]>>> {
+    if !(2..=32).contains(&segments)
+        || req.faces.len() != req.picked.len() / 3
+        || req.faces.len() > crate::capacity::FACES / segments
+    {
+        return Err("顶点倒角段数或面数超出范围");
+    }
+    let mut curves = Vec::with_capacity(req.faces.len());
+    for face in &req.faces {
+        let [a, p, b] = face.as_slice() else {
+            return Err("倒角端点无效");
+        };
+        let u = unit(sub(a.1, p.1));
+        let v = unit(sub(b.1, p.1));
+        let weight = ((1. - dot(u, v)).clamp(0., 2.) * 0.5).sqrt();
+        if weight <= 1e-8 {
+            return Err("倒角边重叠，请检查顶点");
+        }
+        let mut curve = Vec::with_capacity(segments - 1);
+        for i in 1..segments {
+            let t = i as f64 / segments as f64;
+            let w = [(1. - t) * (1. - t), 2. * weight * t * (1. - t), t * t];
+            let sum = w.iter().sum::<f64>();
+            curve.push(w.map(|x| x / sum));
+        }
+        curves.push(curve);
+    }
+    Ok(curves)
 }

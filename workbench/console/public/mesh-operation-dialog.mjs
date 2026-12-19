@@ -123,7 +123,10 @@ export function createMeshOperationDialog({request,preview,focus}){
         type==='bevel'||type==='inset'?0.000001:undefined);
     }
     if(type==='extrude')select('method','挤出方式',[['region','区域'],['normals','沿各顶点法线'],['individual','逐面']],op.method??'region');
-    if(type==='vertexBevel')numeric('mm','倒角宽度（mm）',op.mm??1,'any',.000001);
+    if(type==='vertexBevel'){
+      numeric('mm','倒角宽度（mm）',op.mm??1,'any',.000001);
+      numeric('segments','段数',op.roundCorners?op.segments??1:1,1,1,32);
+    }
     if(type==='gridFill'){
       numeric('count','跨度（0 自动）',op.count??0,1,0);
       numeric('shift','偏移',op.shift??0,1);
