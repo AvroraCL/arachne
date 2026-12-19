@@ -153,3 +153,11 @@ node tests/mmd-integration.mjs /path/to/samples /path/to/wavefile_v2.vmd /path/t
 ```
 
 Omit `--full` for a 150-frame check. This checks numeric tracks, mesh binding, physics on/off, pose and reopened project data. It does not compare rendered pixels. The second PMX sample in the same folder exercises SPH and SPA import. Run `node tests/toon-browser.mjs http://127.0.0.1:8767` against a running workbench for WebGL pixel comparisons on a sphere.
+
+## Paint across the model and its texture
+
+In the Material workspace, select a model part and a paint layer. Choose 2D texture painting (二维材质绘制) in the viewport toolbar or search for it with F3. The texture opens beside the model. Both views share the active material, layer and mask target. Click a mask thumbnail to paint the mask in either view. Click the layer thumbnail to return to color. Undo removes one stroke at a time.
+
+- Right-click in brush mode for presets and recent colors. Use `[` and `]` to resize the brush. Hold Ctrl and drag with the right mouse button horizontally for size or vertically for hardness.
+- Hold Shift for fine control while dragging a number or adjusting the brush. Enter confirms and Esc cancels. The status bar shows shortcuts for the current tool.
+- Right-click a numeric field to copy, paste or favorite it. Paste checks the allowed range and step. The favorites submenu jumps to fields available in the current layout. Favorites are stored locally. A reset arrow appears when a field with a defined default changes.
