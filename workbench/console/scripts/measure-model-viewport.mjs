@@ -179,8 +179,26 @@ const result=await page.evaluate(async({count,modern})=>{
  }
  const coldPick=picks.shift(),pickMs=picks.reduce((a,b)=>a+b,0)/picks.length;
  const pickingRSS=await window.rendererMiB();
+ // Drive actual local parameter changes on frame callbacks as well. This is
+ // distinct from latency measured using a synchronous readback on each edit.
+ let dragFps=null,dragP95=null,drag=null;
+ if(release?.update){
+   const frames=[],start=await tick();
+   let t=start;
+   while(t-start<1200){
+     const mm=1.6+1.5*Math.sin((t-start)*.01);
+     const op={node:count?0:40,primitive:0,type:'mirror',axis:'X',mm};
+     if(!release.update(op)||Math.abs(mesh.children[0].matrix.elements[12]-mm*step*2)>1e-7)
+       throw Error('continuous edit was not applied');
+     draw(.15);const next=await tick();frames.push(next-t);t=next;
+   }
+   fence();drag=stats();dragFps=frames.length*1000/(t-start);
+   dragP95=frames.sort((a,b)=>a-b)[Math.ceil(.95*frames.length)-1];
+   await new Promise(r=>setTimeout(r,160));draw(.15);fence();
+   if(full.lines!==stats().lines||full.triangles!==stats().triangles)throw Error('incomplete adjustment restore');
+ }
  nav?.dispose();release();
- return {latency,edits,idleFps,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
+ return {latency,edits,idleFps,dragFps,dragP95,drag,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
 },{count,modern});
 if(result.glError||!arr[0]?.peak)throw Error('GL or worker measurement failed');
 console.log(JSON.stringify({ver,count,...result,requests:arr.length,peak:Math.max(...arr.map(a=>a.peak))}));
