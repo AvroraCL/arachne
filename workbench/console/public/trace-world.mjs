@@ -90,6 +90,9 @@ const segment=`
     #ifdef ARACHNE_GUIDES
     firstFeature(waterAlbedo,normal);
     #endif
+    #ifdef ARACHNE_MOTION
+    recordMotion(hit,hit,true);
+    #endif
     gl_FragColor.rgb+=state.throughputColor*sea;
     state.throughputColor*=reflection;
     ray.direction=reflect(ray.direction,normal);

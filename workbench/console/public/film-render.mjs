@@ -1,3 +1,4 @@
+import {useTraceHistory} from './trace-temporal.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
 import {exportFrames,download} from './animation-export.mjs';
@@ -74,7 +75,7 @@ export async function renderFilm(job){
     const paintSize=sequenceResolution(doc,width,height);
     const dynamicSize=sequenceResolution(doc,width,height,true);
     const cuts=motion.markers.filter(m=>m.camera);
-    if(movie&&options.temporal)exposure=createExposure(width,height,false,true);
+    if(movie&&options.temporal&&!useTraceHistory(options))exposure=createExposure(width,height,false,true);
     let previous,previousCamera,paintKey,prepared=false;
     let batch=[],from=-1,drawn=0,drawMs=0;
     const draw=async(n,canvas,override)=>{
@@ -107,14 +108,15 @@ export async function renderFilm(job){
         paintKey=request;
       }
       const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
-      await capture.draw(canvas);
+      const camera=pose.find(t=>t.kind==='camera')?.values;
+      const reset=resetExposure(cuts,previous,n,step,previousCamera,camera);
+      await capture.draw(canvas,options.samples,reset);
+      previousCamera=camera;
+      previous=n;
       if(ctx){
         const image=ctx.getImageData(0,0,width,height);
-        const camera=pose.find(t=>t.kind==='camera')?.values;
-        exposure.finish(image.data,options.temporal,resetExposure(cuts,previous,n,step,previousCamera,camera));
-        previousCamera=camera;
+        exposure.finish(image.data,options.temporal,reset);
         ctx.putImageData(image,0,0);
-        previous=n;
       }
       drawn++;drawMs+=performance.now()-started;
     };

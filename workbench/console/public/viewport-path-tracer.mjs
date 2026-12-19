@@ -1,3 +1,5 @@
+import {installMotion} from './trace-motion.mjs';
+import {createTemporalResolve,jitter,useTraceHistory} from './trace-temporal.mjs';
 import {lightingFields,sameTraceProject} from './lighting-state.mjs';
 import {captureSamples,installTraceGuides} from './trace-guides.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
@@ -22,7 +24,7 @@ const off={phase:'off',text:'',retry:false};
 
 export function createViewportPathTracer({renderer,host,request,accumulate=request,onStatus}){
   let options={enabled:false},status=off,engine=null,loading=false,failed=false,disposed=false;
-  let world,textureAtlas;
+  let world,textureAtlas,motion,resolve,phase=0;
   let scene=null,sceneRoot=null,library=null,environment=null,environmentKey='',ground=null,lights=[],meshSignature='',materialSignature='',lightingSignature='',renderAppearance=null;
   let previousCamera=null,lensCamera=null,lensKey='',previousLensKey='',presented=null;
   let denoiseMaterial=null,denoiseStart=Infinity,adaptiveSampler=null,holdoutMaterial=null;
@@ -52,6 +54,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
 
   const tiled=traceTileCache();
   function release(){
+    motion?.dispose();motion=null;resolve?.dispose();resolve=null;phase=0;
     world?.dispose();world=null;
     textureAtlas?.dispose();textureAtlas=null;
     tiled.prune(true);
@@ -298,13 +301,23 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     textureSampling(){return textureAtlas?.report();},
     // Offline batches use the same scene synchronizer but no draft tiles,
     // overlay draws or viewport denoise jobs. Keep one engine per export.
-    async prepareSequence({guides,transparent}={}){
+    async prepareSequence(config={}){
+      const {guides,transparent}=config;
       options={enabled:true};
       await prepare();
       if(!engine)throw Error(status.text||'无法启动路径追踪');
-      if(guides){
+      const history=useTraceHistory(config);
+      if(guides||history){
         if(transparent)throw Error('透明背景请使用普通 OIDN');
-        installTraceGuides(engine,renderer);
+        installTraceGuides(engine,renderer,!!guides,history);
+        if(history){
+          motion=installMotion(engine,guides?3:1);
+          const size=renderer.getDrawingBufferSize(new THREE.Vector2());
+          resolve=createTemporalResolve(size.x,size.y);
+          // History alpha holds log depth, while sequence presentation is opaque.
+          const display=engine._quad.material;
+          display.fragmentShader=display.fragmentShader.replace('return linearToOutputTexel( res );','res.a=1.; return linearToOutputTexel( res );');
+        }
       }
       // Only the exporter owns this engine. Reset each pixel's scrambled
       // Sobol sequence on every frame, including the first and resumed frames.
@@ -319,7 +332,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       material.needsUpdate=true;
       sequence=true;
       engine.renderToCanvas=false;engine.dynamicLowRes=false;
-      engine.tiles.set(1,1);engine.renderScale=1;
+      engine.tiles.set(1,1);engine.renderScale=history?(config.inputScale??1):1;
     },
     sequenceScene(root,camera,bounds,settings,project,restrictions){
       options={enabled:true,project,restrictions};
@@ -344,7 +357,10 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       syncCamera(camera);
       engine.reset();
     },
-    async sequenceRender({samples,oidn,guides},cancelled){
+    async sequenceRender({samples,oidn,guides,temporal},cancelled,reset){
+      if(reset)phase=0;
+      const offset=engine.renderScale<1?jitter(phase):new THREE.Vector2();
+      if(motion)reset=motion.begin(reset,offset);
       const gl=renderer.getContext();
       let last=performance.now();
       while(engine.samples<samples){
@@ -385,6 +401,12 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
           denoisedTexture.needsUpdate=true;
           filtered=denoisedTexture;
         }catch(e){throw Error('OIDN 降噪不可用，请检查 WebGPU 或关闭降噪，'+e.message);}
+      }
+      if(motion){
+        if(target.textures.length!==(guides?4:2))throw Error('跨帧降噪需要不透明路径追踪画面');
+        filtered=resolve.render(renderer,filtered||target.texture,target.textures.at(-1),offset,reset,temporal);
+        motion.save();
+        phase++;
       }
       const {toneMapping,toneMappingExposure}=renderer,quad=engine._quad;
       try{

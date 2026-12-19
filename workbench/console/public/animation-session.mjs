@@ -1,3 +1,4 @@
+import {useTraceHistory} from './trace-temporal.mjs';
 import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
@@ -293,7 +294,7 @@ export function createSession(project,getView,error){
       const {blur=1,shutter=.5,temporal=0}=options;
       let last='',previous,previousCamera,exposure;
       try{
-        if(blur>1||temporal)exposure=createExposure(width,height,blur>1,!!temporal);
+        if(blur>1||(temporal&&!useTraceHistory(options)))exposure=createExposure(width,height,blur>1,!!temporal);
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,
           draw:async(n,canvas)=>{
             frame=n;sample(options.step,options.end);
@@ -327,7 +328,7 @@ export function createSession(project,getView,error){
               await display();
               if(stopped()||view!==getView())throw Error('已停止导出');
               const quota=j=>Math.floor(j*options.samples/poses.length);
-              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)));
+              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset);
               if(ctx){
                 image=ctx.getImageData(0,0,width,height);
                 if(blur>1)exposure.add(image.data,1/poses.length);

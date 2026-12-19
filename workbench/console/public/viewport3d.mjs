@@ -323,7 +323,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       for(const o of scene.children)if(o.userData.modelingDecorations||o.userData.isSceneHelper)hide(o);
       root.traverseVisible(o=>{if(!includedInRender(o))hide(o);});
     }catch(e){close();throw e;}
-    return {close,textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples){
+    return {close,textureSampling:()=>tracer?.textureSampling(),async draw(canvas,samples=options.samples,reset=false){
       if(disposed||root!==(previewModel||model)||cancelled())throw Error('已停止导出');
       if(tracer&&!ready){await tracer.prepareSequence(options);ready=true;}
       syncProjection(width,height);
@@ -350,7 +350,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
         sceneKey=nextKey;
       }
       lightKey=lights;
-      if(tracer)await tracer.sequenceRender({...options,samples},cancelled);
+      if(tracer)await tracer.sequenceRender({...options,samples},cancelled,reset);
       checkRenderedFrame(renderer);
       const ctx=canvas.getContext('2d'),settings=environment.get();
       ctx.clearRect(0,0,width,height);

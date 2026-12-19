@@ -17,20 +17,23 @@ const outputs=`
   }
 `;
 
-export function installTraceGuides(engine,renderer){
+export function installTraceGuides(engine,renderer,guides=true,motion=false){
+  const count=1+(guides?2:0)+(motion?1:0);
   const path=engine._pathTracer,old=path._primaryTarget,material=path.material;
   const source=material.fragmentShader;
   if(!source.includes(main)||!source.includes(surface))throw Error('路径追踪材质辅助通道接口不兼容');
-  if(!renderer.extensions.has('EXT_float_blend')||renderer.getContext().getParameter(renderer.getContext().MAX_DRAW_BUFFERS)<3)
+  if(!renderer.extensions.has('EXT_float_blend')||renderer.getContext().getParameter(renderer.getContext().MAX_DRAW_BUFFERS)<count)
     throw Error('设备不支持多通道浮点混合，请改用普通 OIDN');
   const target=new T.WebGLRenderTarget(old.width,old.height,{
-    count:3,depthBuffer:false,
+    count,depthBuffer:false,
     format:T.RGBAFormat,type:T.UnsignedByteType,
     magFilter:T.NearestFilter,minFilter:T.NearestFilter
   });
   target.texture.type=T.FloatType;
+  if(motion)target.textures.at(-1).type=T.FloatType;
   old.dispose();
   path._primaryTarget=target;
+  if(!guides)return;
   material.defines.ARACHNE_GUIDES=1;
   material.fragmentShader=source.replace(main,outputs+main+`
     paintAlbedo=vec4(0.,0.,0.,opacity);
@@ -50,7 +53,7 @@ export function captureSamples(renderer,{width,height},guided){
     inputs.normal=new ImageData(width,height);
   }
   return {width,height,async read(target){
-    if(guided&&target.textures.length!==3)throw Error('保留细节需要不透明输出，请改用普通 OIDN');
+    if(guided&&target.textures.length<3)throw Error('保留细节需要不透明输出，请改用普通 OIDN');
     const read=(pixels,index)=>renderer.readRenderTargetPixelsAsync(target,0,0,width,height,pixels,undefined,index);
     const pending=[read(color.data,0)];
     if(guided){
