@@ -1,4 +1,8 @@
 // From workbench/console: ARACHNE_BROWSER=/path/to/chrome node scripts/bench-model-viewport.mjs 7d942c99 HEAD 3 > results.jsonl
+// ARACHNE_BENCH_MODE=mac builds each revision's native window. Default browser
+// uses Chromium scheduling. uncapped is a throughput probe, never display FPS.
+// fps measures orbit draw submissions. motionMs uses a separate fenced batch.
+// settledRSS is renderer RSS in MiB, buffers counts WebGL geometry only.
 // Use trusted revisions only. Extract temporary snapshots, never touch projects.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,6 +11,9 @@ import {execFileSync} from 'node:child_process';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 const [a,b,r='3']=process.argv.slice(2),rounds=Number(r);
 if(!a||!b||!Number.isInteger(rounds)||rounds<1)throw Error('Specify baseline, candidate, and rounds');
+const mode=process.env.ARACHNE_BENCH_MODE||'browser';
+if(!['browser','mac','uncapped'].includes(mode)||mode==='mac'&&process.platform!=='darwin')
+  throw Error('Expected browser, uncapped or mac (on macOS)');
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 const D=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-viewport-'));
 try{
@@ -19,6 +26,8 @@ try{
     fs.mkdirSync(dir);
     execFileSync('git',['archive','--output='+D+'/src.tar',ref,'.']);
     execFileSync('tar',['-xf',D+'/src.tar','-C',dir]);
+    if(mode==='mac')execFileSync('swiftc',['-swift-version','5','-O','-module-cache-path',process.env.CLANG_MODULE_CACHE_PATH||D+'/modules',
+      dir+'/release-support/NativeWorkbench.swift','scripts/bench-model-window.swift','-o',dir+'/bench-window']);
     const read=f=>fs.readFileSync(dir+'/'+f,'utf8');
     // Isolate the actual worker transport without booting the application.
     const entry=read('mesh-edit.mjs').replace(/^import .*from .*\/(?:workbench-scratch|viewport|paint|model-registration)\.mjs';$/gm,'');

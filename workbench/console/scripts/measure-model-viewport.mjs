@@ -1,8 +1,10 @@
 process.env.ARACHNE_CAPACITY=JSON.stringify({limitFaces:2100000});
 import fs from 'node:fs';
+import {createInterface} from 'node:readline';
 import http from 'node:http';
 import {sendWorkerBVH} from '../vendor-bvh.mjs';
-import {execFileSync} from 'node:child_process';
+import {viewportCadence} from '../public/uv-selection-geometry.mjs';
+import {spawn,execFileSync} from 'node:child_process';
 import {chromium} from 'playwright-core';
 const {D,ARACHNE_BROWSER}=process.env,ver=process.argv[2],count=Number(process.argv[3]),base=D+'/'+ver;
 const {writer,rows,worldMatrix,unpack}=await import(base+'/mesh-glb.mjs');
@@ -24,10 +26,29 @@ const src=read('public/paint-modeling.mjs'),preview=src.slice(src.indexOf('    p
 if(!preview.startsWith('    previewMesh'))throw Error('Update preview harness for this revision');
 const modern=fs.existsSync(base+'/public/model-navigation.mjs');
 const imports=modern?"import {viewportEdges,weldModelPositions} from './uv-selection-geometry.mjs';":'';
+const mode=process.env.ARACHNE_BENCH_MODE||'browser',mac=mode==='mac';
+const inputs={count,modern,clock:fs.existsSync(base+'/public/viewport-clock.mjs')};
 const arr=[];
+let complete,fail,contentPID;
+const report=new Promise((resolve,reject)=>{complete=resolve;fail=reject;});
 const server=http.createServer(async(req,res)=>{
  try{
- if(req.url==='/'){res.setHeader('content-type','text/html');res.end('<script type="importmap">{"imports":{"three":"/three.module.js","three-mesh-bvh":"/bvh.js"}}</script><canvas></canvas>');return}
+ if(mac&&req.url==='/rss'){
+   res.end(JSON.stringify(contentPID?rendererRSS(contentPID)||null:null));return;
+ }
+ if(mac&&req.url==='/result'&&req.method==='POST'){
+   let payload='';
+   for await(const chunk of req){payload+=chunk;if(payload.length>2000000)throw Error('Oversized result');}
+   const result=JSON.parse(payload);
+   res.end();
+   if(result.error)fail(Error(result.error));else complete(result);
+   return;
+ }
+ if(req.url==='/'){res.setHeader('content-type','text/html');res.end('<script type="importmap">{"imports":{"three":"/three.module.js","three-mesh-bvh":"/bvh.js"}}</script><canvas></canvas>'+(mac?`<script type="module">
+   window.rendererMiB=async()=>(await fetch('/rss',{cache:'no-store'})).json();
+   const send=data=>fetch('/result',{method:'POST',body:JSON.stringify(data)});
+   (${measure})(${JSON.stringify(inputs)}).then(send,error=>send({error:String(error)+' '+error.stack}));
+ </script>`:''));return}
  if(req.url==='/scene'&&!count){
  const glb=unpack(fs.readFileSync(file)),{doc}=glb,scene=[];
  doc.nodes.forEach((n,i)=>{
@@ -56,23 +77,42 @@ const server=http.createServer(async(req,res)=>{
 });
 const sendMeshPreview=(await import(base+'/mesh-wire.mjs')).sendMeshPreview;
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const b=await chromium.launch({executablePath:ARACHNE_BROWSER,args:['--enable-precise-memory-info','--enable-gpu','--ignore-gpu-blocklist']});
-try{
-const page=await b.newPage();page.on('pageerror',console.error);
-const cdp=await b.newBrowserCDPSession();
-await page.exposeFunction('rendererMiB',async()=>{
-  if(process.platform==='win32')return null;
-  const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
-  const rss=processInfo.filter(p=>p.type==='renderer').map(p=>{
-    try{return Number(execFileSync('ps',['-o','rss=','-p',String(p.id)],{encoding:'utf8'}))/1024;}catch{return 0;}
-  });
-  return Math.max(0,...rss)||null;
-});
-await page.goto('http://127.0.0.1:'+server.address().port);
-const result=await page.evaluate(async({count,modern})=>{
+const url='http://127.0.0.1:'+server.address().port;
+let child,b,screenHz=0;
+function rendererRSS(pid){
+ try{return Number(execFileSync('ps',['-o','rss=','-p',String(pid)],{encoding:'utf8'}))/1024;}catch{return 0;}
+}
+async function run(){
+ if(mac){
+   child=spawn(base+'/bench-window',[url],{stdio:['ignore','pipe','inherit']});
+   createInterface({input:child.stdout}).on('line',line=>{
+     if(/^content [0-9]+$/.test(line))contentPID=Number(line.slice(8));
+     else if(/^\d+$/.test(line))screenHz=Number(line);
+   });
+   child.once('error',fail);
+   child.once('exit',code=>fail(Error('WebKit quit before reporting: '+code)));
+   return report;
+ }
+ const flags=['--enable-precise-memory-info','--enable-gpu','--ignore-gpu-blocklist'];
+ if(mode==='uncapped')flags.push('--disable-frame-rate-limit');
+ b=await chromium.launch({executablePath:ARACHNE_BROWSER,args:flags});
+ const page=await b.newPage();page.on('pageerror',console.error);
+ const cdp=await b.newBrowserCDPSession();
+ await page.exposeFunction('rendererMiB',async()=>{
+   if(process.platform==='win32')return null;
+   const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
+   const rss=processInfo.filter(p=>p.type==='renderer').map(p=>rendererRSS(p.id));
+   return Math.max(0,...rss)||null;
+ });
+ await page.goto(url);
+ return page.evaluate(measure,inputs);
+}
+
+async function measure({count,modern,clock}){
+ const scheduler=clock?(await import('/viewport-clock.mjs')).viewportClock:null;
  const T=await import('/three.module.js'),{mount}=await import('/preview'),decode=(await import('/mesh-wire.mjs')).decodeMesh;
  const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2'),renderer=new T.WebGLRenderer({canvas,context:gl});renderer.setSize(1280,720);
- const gpu=gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+ const gpu=gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??gl.RENDERER);
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(42,1280/720,.001,100),src=new T.Mesh(new T.BufferGeometry(),new T.MeshNormalMaterial({side:T.DoubleSide}));
  src.userData={modelingId:count?0:40,original:{userData:{modelingPrimitive:'0:0'}}};scene.add(src);
  const bound=new Map(),sizes=new Map();
@@ -134,11 +174,14 @@ const result=await page.evaluate(async({count,modern})=>{
  const restoreStart=performance.now();
  draw(.15);fence();
  const restoreMs=performance.now()-restoreStart;
- const tick=()=>new Promise(requestAnimationFrame);
- const idleStart=await tick();
- let idleEnd=idleStart,idles=0;
- while(idleEnd-idleStart<500){idleEnd=await tick();idles++;}
- const idleFps=1000*idles/(idleEnd-idleStart);
+ const tick=()=>new Promise(resolve=>scheduler?scheduler.request(resolve,true):requestAnimationFrame(resolve));
+ const passive=()=>new Promise(requestAnimationFrame);
+ const idleStart=await passive(),idleIntervals=[];
+ let idleEnd=idleStart;
+ while(idleEnd-idleStart<500){
+   const next=await passive();idleIntervals.push(next-idleEnd);idleEnd=next;
+ }
+ const idleFps=1000*idleIntervals.length/(idleEnd-idleStart);
  const ms=()=>performance.now();
  const batch=()=>{
    const samples=[];
@@ -195,9 +238,9 @@ const result=await page.evaluate(async({count,modern})=>{
  const pickingRSS=await window.rendererMiB();
  // Drive actual local parameter changes on frame callbacks as well. This is
  // distinct from latency measured using a synchronous readback on each edit.
- let dragFps=null,dragP95=null,drag=null;
+ let dragFps=null,dragP95=null,drag=null,dragIntervals=[];
  if(release?.update){
-   const frames=[],start=await tick();
+   const frames=dragIntervals,start=await tick();
    let t=start;
    while(t-start<1200){
      const mm=1.6+1.5*Math.sin((t-start)*.01);
@@ -212,8 +255,12 @@ const result=await page.evaluate(async({count,modern})=>{
    if(full.lines!==stats().lines||full.triangles!==stats().triangles)throw Error('incomplete adjustment restore');
  }
  nav?.dispose();release();
- return {firstPreview,restoreMs,latency,edits,idleFps,dragFps,dragP95,drag,gpu,full,fullMs,moving,motionMs,fps,p95,stutters,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
-},{count,modern});
-if(result.glError||!arr[0]?.servicePeak)throw Error('GL or worker measurement failed');
-console.log(JSON.stringify({ver,count,...result,requests:arr.length,servicePeak:Math.max(...arr.map(a=>a.servicePeak)),peak:Math.max(...arr.map(a=>a.peak))}));
-}finally{stopMeshWorker();await b.close();server.close()}
+ return {intervals,idleIntervals,dragIntervals,firstPreview,restoreMs,latency,edits,idleFps,dragFps,dragP95,drag,gpu,full,fullMs,moving,motionMs,fps,p95,stutters,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
+}
+try{
+ const {intervals,idleIntervals,dragIntervals,...result}=await run();
+ const cadence={idle:viewportCadence(idleIntervals,screenHz),orbit:viewportCadence(intervals,screenHz),
+   drag:dragIntervals.length?viewportCadence(dragIntervals,screenHz):null};
+ if(result.glError||!arr[0]?.servicePeak)throw Error('GL or worker measurement failed');
+ console.log(JSON.stringify({ver,count,mode,screenHz,cadence,...result,requests:arr.length,servicePeak:Math.max(...arr.map(a=>a.servicePeak)),peak:Math.max(...arr.map(a=>a.peak))}));
+}finally{stopMeshWorker();child?.kill();await b?.close();server.close()}
