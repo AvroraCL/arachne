@@ -1,3 +1,4 @@
+import {renderDocument} from './material-focus.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {reduceMaterial} from './uv-selection-geometry.mjs';
@@ -102,14 +103,14 @@ export function setupPaintAreas(hooks){
   let renderEdit=null;
   function sizedFrame(frame,owner){
     updateTextureUsage(owner,frame?.pixels?{sources:[frame.pixels],textures:[]}:null);
-    const doc=project.document;
+    const doc=renderDocument(project.document);
     if(!doc||frame?.request.size!==4096)return frame;
     const size=textureLayout(doc,doc.source.material).size;
     if(size>=4096)return frame;
     return {...frame,pixels:reduceMaterial(frame.pixels,4096,size),request:{...frame.request,size}};
   }
   function previewContext(target=null){
-    const doc=project.document;if(!doc||doc.pendingTextureSet)return null;
+    const doc=renderDocument(project.document);if(!doc)return null;
     const prefs=hooks.preferences(),inspectMask=target?.kind==='mask'?target.id:undefined,isolatedLayer=target?.kind==='layer'?target.id:undefined;
     return {id:doc.id,revision:doc.revision,textureSet:doc.textureSetName,inspectMask,isolatedLayer,modeling:!!doc.modeling?.steps?.length,
       textureLimit:textureLayout(doc,doc.source.material).size,
@@ -555,7 +556,18 @@ export function setupPaintAreas(hooks){
     },
     openMaterialPainting(){areas.openEditor('viewport');materialViewport()?.setPaintMode('paint');project.setEditorDomain('material');},
     async addImageAsset(asset){const origin=imageSelectionOrigin(project),item=project.document?.paint.assets?.[asset];if(!project.document?.paint.imageDocuments?.[origin.documentId])throw Error('请先新建或打开图像文档');if(!item)throw Error('图片素材不存在');await addImageAssetToDocument(project,origin,asset,item.name);},
-    sync(){const doc=hooks.read();if(!doc)return;const opening=lastProject!==doc.id;if(opening||doc.source.material!==project.document?.source.material){lastProject=doc.id;sharedPreview.clear();inspectionFrame=null;inspectionPreview.clear();mainDraft=false;}project.publish(doc);if(opening&&(areas.active?.kind==='image'||areas.name==='drawing'))project.setEditorDomain('image');project.selectedLayer(hooks.layerId());const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null);syncPreviews();areas.sync();},
+    sync(){
+      const doc=hooks.read();if(!doc)return;
+      const opening=lastProject!==doc.id;
+      if(opening||renderDocument(doc).source.material!==renderDocument(project.document)?.source.material){
+        lastProject=doc.id;sharedPreview.clear();inspectionFrame=null;inspectionPreview.clear();mainDraft=false;
+      }
+      project.publish(doc);
+      if(opening&&(areas.active?.kind==='image'||areas.name==='drawing'))project.setEditorDomain('image');
+      project.selectedLayer(hooks.layerId());
+      const t=hooks.resource();project.selectedResource(t?{library:t.library,id:t.id}:null);
+      syncPreviews();areas.sync();
+    },
     syncImageLayout(doc){
       project.publishImageLayout(doc);
       syncPreviews();

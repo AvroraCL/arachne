@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {instancePeers,instanceTargets,materialView,projectDocument,targetMaterialEdit} from '../public/material-focus.mjs';
+import {instancePeers,instanceTargets,materialView,projectDocument,renderDocument,targetMaterialEdit} from '../public/material-focus.mjs';
 import {materialHistogram,processTextureSets} from '../public/uv-selection-geometry.mjs';
 
 const doc={id:'id',revision:3,source:{material:'Main'},paint:{
@@ -21,6 +21,13 @@ test('Switching slots keeps the primary graph, resources and project revision in
   assert.equal(empty.revision,doc.revision);
   assert.deepEqual(empty.paint.layers,[]);
   assert.equal(projectDocument(empty),doc);
+  assert.equal(renderDocument(empty),doc);
+  assert.equal(renderDocument(view),view);
+  const add={op:'add',kind:'paint'};
+  assert.deepEqual(targetMaterialEdit(route+'commands',{operations:[add]},empty).operations,
+    [{op:'textureSet',name:'Bare',edit:add}]);
+  const edited=materialView({...doc,paint:{...doc.paint,textureSets:{Bare:{base:empty.paint.base,layers:[{id:'first'}]}}}},'Bare');
+  assert.equal(renderDocument(edited),edited);
   assert.deepEqual(doc,original);
 });
 test('All layer edits route to one stack, with no double wrapping or rerouting of document edits',()=>{

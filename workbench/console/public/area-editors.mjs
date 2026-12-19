@@ -1,3 +1,4 @@
+import {renderDocument} from './material-focus.mjs';
 import {mountSurfaceTools} from './surface-editor.mjs';
 import {retopoTool} from './retopology.mjs';
 import {bindGesture} from './ui-gesture.mjs';
@@ -174,8 +175,13 @@ export function registerAreaEditors(registry,bridge){
       if(modeler.isDragging()||painter.isEditing()){ctx.error(Error('请先结束当前操作'));return;}
       const hit=viewport.pickTargetUV(event.clientX,event.clientY,true);if(!hit){ctx.error(Error('请把贴花放在目标材质的可见表面'));return;}
       const origin=project.origin(),selected=project.layerId,name=project.document.paint.assets[dragged.id].name,projector=painter.projectorAt(hit);setMode('view');
+      // Selecting an untouched GLB slot does not turn source marks into decals.
+      if(project.document.pendingTextureSet&&!hit.sourceMaterial){
+        ctx.error(Error('请先在纹理集中选择「'+project.document.primaryMaterial+'」'));return;
+      }
       if(hit.sourceMaterial){
-        if(project.document.textureSetName||Object.hasOwn(project.document.paint.textureSets??{},hit.sourceMaterial)){
+        const selectedSource=project.document.pendingTextureSet&&hit.sourceMaterial===project.document.source.material;
+        if((project.document.textureSetName&&!selectedSource)||Object.hasOwn(project.document.paint.textureSets??{},hit.sourceMaterial)){
           ctx.error(Error('请先在纹理集中选择「'+hit.sourceMaterial+'」'));return;
         }
         void bridge.placeSourceMark(origin,hit.sourceMaterial,dragged.id,projector).catch(ctx.error);return;
@@ -1388,7 +1394,7 @@ export function registerAreaEditors(registry,bridge){
       openRenderSettings:()=>bridge.renderSettings?.openSettings(),renderPlayback:pauseRender,
       onMode:displayModeChanged,
       change:({mode,channel,xray,wireCreases,overlays,faceOrientation,axis:showAxis,transform})=>{
-        const next=(frame&&!frame.request.inspectMask||project.document?.pendingTextureSet)?channel:'';
+        const next=frame&&!frame.request.inspectMask?channel:'';
         if(next!==displayedChannel||next&&channelFrame!==frame){
           displayedChannel=viewport.showChannelPreview(next?frame:null,next)?next:'';
           channelFrame=displayedChannel?frame:null;
@@ -1748,7 +1754,7 @@ export function registerAreaEditors(registry,bridge){
         if(frame?.request.inspectMask||frame?.request.isolatedLayer)releaseFrame();
         return;
       }
-      if(current.request.id!==projectId||current.request.textureSet!==project.document.textureSetName)return;
+      if(current.request.id!==projectId||current.request.textureSet!==renderDocument(project.document).textureSetName)return;
       const shadeChanged=!!frame?.request.inspectMask!==!!current.request.inspectMask;
       const samePixels=current.pixels===frame?.pixels;
       viewport.showLivePaint(current.pixels,current.request.size,null,{revision:current.request.revision,draft:!!current.request.operation,samePixels,cacheFrame:current.request.operation?null:current});
@@ -1783,7 +1789,7 @@ export function registerAreaEditors(registry,bridge){
         marquee.cancel();regionGesture.cancel();focusGesture.cancel();placement=null;
         projectId=doc.id;lastScene=null;frame=null;revision=-1;navigating=false;delete view.dataset.materialInspection;
         displayedChannel='';channelFrame=null;delete view.dataset.inspectedChannel;retopo?.dispose();retopo=null;modeler.close();
-        const task=loading=viewport.loadProject(doc);
+        const task=loading=viewport.loadProject(renderDocument(doc));
         syncRenderPreview();
         try{
           await task;
@@ -1812,16 +1818,20 @@ export function registerAreaEditors(registry,bridge){
       if(view.dataset.state!=='ready')return;
       reconcilePaintTarget();
       viewport.setTextureView(ctx.workspaceName==='material'?project.textureView:null);
-      display.setChannels(viewport.inspectionChannels(doc.paint));
+      const renderDoc=renderDocument(doc);
+      display.setChannels(viewport.inspectionChannels(renderDoc.paint));
       syncSceneCursor();
       {
         const {excluded,unselectable}=sceneRestrictions(doc);
         viewport.setExcludedObjects(excluded);
         modeler.setSceneRestrictions({excluded,unselectable});
       }
-      if((doc.revision!==revision||activeSlot!==doc.source.material)&&!modeler.isDragging()&&!painter.isEditing()){
-        if(activeSlot!==doc.source.material){releaseFrame();activeSlot=doc.source.material;sampledBrush=null;view.dataset.activeMaterial=activeSlot;}
-        marquee.cancel();revision=doc.revision;viewport.syncDocument(doc);modeler.syncDocument();
+      if(view.dataset.activeMaterial!==doc.source.material){
+        sampledBrush=null;view.dataset.activeMaterial=doc.source.material;
+      }
+      if((doc.revision!==revision||activeSlot!==renderDoc.source.material)&&!modeler.isDragging()&&!painter.isEditing()){
+        if(activeSlot!==renderDoc.source.material){releaseFrame();activeSlot=renderDoc.source.material;}
+        marquee.cancel();revision=doc.revision;viewport.syncDocument(renderDoc);modeler.syncDocument();
       }
       syncViewportSceneHelpers();
       brushBinding.sync(reselect);
@@ -2666,6 +2676,7 @@ function createImageEditor(ctx,bridge,uv){
   const resize=new ResizeObserver(layout);resize.observe(stage);
   function displayFrame(current,nextChannel){
     if(!current||current.request.id!==project.document?.id||current===frame&&nextChannel===drawnChannel)return;
+    if(!slot&&current.request.textureSet!==project.document.textureSetName)return;
     const legacyUV=uv&&(project.document.source.format!=='glb'||project.document.source.preservedSurface);
     drawPreviewChannel(canvas,current,nextChannel,legacyUV&&!current.request.inspectMask);
     frame=current;drawnChannel=nextChannel;
