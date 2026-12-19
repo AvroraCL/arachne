@@ -2792,6 +2792,11 @@ export function subdivideCage(data,corners,stride,levels,shading){
     const n=kernel.subdivide_shaded(coordinatePointer,corners,stride,levels,shading.degrees);
     if(n!==count)throw Error('细分网格无效');
     const values=new Float32Array(kernel.memory.buffer,coordinatePointer,n*(stride+3));
+    if(shading.values?.length===n*stride&&shading.normals?.length===n*3){
+      shading.values.set(values.subarray(0,n*stride));
+      shading.normals.set(values.subarray(n*stride));
+      return shading.values;
+    }
     shading.normals=values.slice(n*stride);
     return values.slice(0,n*stride);
   }

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {markSkinned,hasShading} from './mesh-shading.mjs';
 import {applySkinPose} from './uv-selection-geometry.mjs';
 import {rebuildModelGeometry} from './model-edit-steps.mjs';
 import {editSkin,skinOf} from './skin-weights.mjs';
@@ -73,14 +74,21 @@ function compileSkin(items,offset,count){
     matrices:new Float64Array(bones.length*18),weights:Float64Array.from(weights),
     values:new Float64Array(shapes.length),deltas:Float64Array.from(deltas)};
 }
-function deform(mesh,offset,items){
+function deform(mesh,offset,items,needNormals){
   const base=mesh.geometry,position=base.attributes.position;
   let slot=cached.get(mesh);
-  if(slot?.base!==base){
+  const attributes=Object.values(base.attributes);
+  if(slot?.base!==base||slot.index!==base.index||slot.indexVersion!==base.index?.version||
+      slot.attributes.length!==attributes.length||attributes.some((a,i)=>a!==slot.attributes[i]||
+        (a.data?.version??a.version)!==slot.versions[i])){
+    if(slot)slot.base.removeEventListener('dispose',slot.dispose);
     slot?.geometry.dispose();
     const geometry=base.clone();
-    slot={base,geometry};cached.set(mesh,slot);
-    base.addEventListener('dispose',()=>geometry.dispose());
+    markSkinned(geometry);
+    slot={base,geometry,attributes,index:base.index,indexVersion:base.index?.version,
+      versions:attributes.map(a=>a.data?.version??a.version),dispose:()=>geometry.dispose()};
+    cached.set(mesh,slot);
+    base.addEventListener('dispose',slot.dispose);
   }
   const {geometry}=slot;
   let skin=slot.skin;
@@ -92,7 +100,13 @@ function deform(mesh,offset,items){
   // influence this primitive. Skip unrelated matrices and unchanged frames.
   const key=JSON.stringify([mesh.matrixWorld.elements,skin.bones.map(b=>items[b.index].matrix),
     skin.shapes.map(i=>items[i].values[0])]);
-  if(skin.key===key)return geometry;
+  if(skin.key===key){
+    if(needNormals&&!skin.hasNormals){
+      rebuildModelGeometry(geometry,{normals:true,bounds:false});
+      skin.hasNormals=true;
+    }
+    return geometry;
+  }
   for(const [j,{index,end}] of skin.bones.entries()){
     const p=items[index];
     localTransform(p.matrix,mesh.matrixWorld).toArray(skin.matrices,j*18);
@@ -101,11 +115,12 @@ function deform(mesh,offset,items){
   }
   for(let j=0;j<skin.shapes.length;j++)skin.values[j]=items[skin.shapes[j]].values[0];
   applySkinPose(position,geometry.attributes.position,skin);
-  rebuildModelGeometry(geometry,{normals:true});
+  rebuildModelGeometry(geometry,{normals:needNormals});
+  skin.hasNormals=needNormals;
   skin.key=key;
   return geometry;
 }
-export function withSkin(root,pose,draw){
+export function withSkin(root,pose,draw,shading){
   if(!root||!pose?.some(p=>p.binding))return draw();
   const byName=new Map(),offsets=new Map(),saved=[];
   for(const p of pose)if(p.binding){
@@ -126,7 +141,7 @@ export function withSkin(root,pose,draw){
       const offset=offsets.get(name)||0;
       offsets.set(name,offset+mesh.geometry.attributes.position.count);
       if(!items.some(p=>p.kind==='shape'?p.values[0]:p.matrix?.some((r,j)=>r.some((v,i)=>Math.abs(v-Number(i===j))>1e-9))))return;
-      saved.push([mesh,mesh.geometry]);mesh.geometry=deform(mesh,offset,items);
+      saved.push([mesh,mesh.geometry]);mesh.geometry=deform(mesh,offset,items,!hasShading(mesh,shading));
     });
     return draw();
   }finally{for(const [mesh,original] of saved)mesh.geometry=original;}

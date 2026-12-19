@@ -123,3 +123,28 @@ test('fused surface matches staged f32 shading at seams and across subdivision l
     }
   }
 });
+
+test('skinning reuses animated output, refreshes bounds and restores base normals for other views',async()=>{
+  const {withSkin}=await import('../public/animation-skin.mjs');
+  const mesh=new Mesh(new BoxGeometry());
+  mesh.userData.modelingId=0;mesh.name='body';
+  const source=mesh.geometry,shade=createMeshShading(),settings={0:{mode:'smooth',subdivision:1}};
+  const bone={kind:'bone',binding:{object:'body',weight:1},matrix:[[1,0,0,1],[0,1,0,0],[0,0,1,0]]};
+  const draw=()=>withSkin(mesh,[bone],()=>shade.draw(mesh,settings,()=>mesh.geometry),settings);
+  const a=draw(),n=a.attributes.normal,position=a.attributes.position;
+  a.computeBoundingSphere();
+  const x=position.getX(0);
+  bone.matrix[0][3]=2;
+  const b=draw();
+  assert.equal(a,b);assert.equal(b.attributes.normal,n);
+  assert.equal(b.boundingSphere,null);
+  assert.ok(Math.abs(position.getX(0)-x-1)<1e-6);
+  assert.ok(position.data.version>0&&n.version>0);
+  const check=()=>withSkin(mesh,[bone],()=>mesh.geometry.attributes.normal.version);
+  assert.equal(check(),1);assert.equal(check(),1);
+  source.attributes.uv.setXY(0,.3,.7);source.attributes.uv.needsUpdate=true;
+  const c=draw();
+  assert.notEqual(c,b);assert.ok(Math.abs(c.attributes.uv.getX(0)-.3)<1e-6);
+  assert.equal(mesh.geometry,source);
+  shade.clear();
+});

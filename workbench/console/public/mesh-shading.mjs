@@ -9,15 +9,25 @@ function owner(mesh){
   }
 }
 
+// Reuse buffers only on ephemeral pose copies, never editable geometry.
+const skinned=new WeakSet();
+export function markSkinned(geometry){skinned.add(geometry);}
+export function hasShading(mesh,settings){
+  if(!settings||mesh.userData.meshPaintPreview)return false;
+  const id=owner(mesh);
+  return id!==undefined&&Object.hasOwn(settings,id);
+}
+
 // Only the render copy needs split corners. Keep indices and vertex IDs on
 // editable geometry intact for picking, UV painting and undo.
-function shadedGeometry(source,degrees,level){
-  const shading={degrees};
+function shadedGeometry(source,shading,level){
+  const {degrees}=shading;
   const surface=level&&subdividedGeometry(source,level,shading);
   const geometry=surface||(source.index?source.toNonIndexed():source.clone());
   if(level&&!surface)console.warn('网格超出细分预算，保留控制网格');
   const normals=shading.normals??shadeMeshCorners(geometry.attributes.position,degrees);
-  geometry.setAttribute('normal',new BufferAttribute(normals,3));
+  if(geometry.attributes.normal?.array===normals)geometry.attributes.normal.needsUpdate=true;
+  else geometry.setAttribute('normal',new BufferAttribute(normals,3));
   geometry.deleteAttribute('tangent');
   if(!surface)geometry.setDrawRange(source.drawRange.start,source.drawRange.count);
   return geometry;
@@ -51,18 +61,25 @@ export function createMeshShading(){
     const saved=[],used=new Set();
     try{
       root.traverseVisible(mesh=>{
-        if(!mesh.isMesh||mesh.userData.meshPaintPreview||!mesh.geometry.attributes.position)return;
-        const id=owner(mesh);
-        if(id===undefined||!Object.hasOwn(settings,id))return;
-        const {mode,angle,subdivision:level=0}=settings[id],degrees=mode==='flat'?-1:mode==='smooth'||mode==='original'?180:angle;
+        if(!mesh.isMesh||!mesh.geometry.attributes.position||!hasShading(mesh,settings))return;
+        const {mode,angle,subdivision:level=0}=settings[owner(mesh)];
+        const degrees=mode==='flat'?-1:mode==='smooth'||mode==='original'?180:angle;
         const {geometry:source,material}=mesh,position=source.attributes.position;
         const version=position.data?.version??position.version,indexVersion=source.index?.version;
+        const uv=source.attributes.uv,uvVersion=uv?.data?.version??uv?.version;
         let entry=cache.get(mesh);
-        if(!entry||entry.source!==source||entry.position!==position||entry.version!==version||
-          entry.indexVersion!==indexVersion||entry.level!==level||entry.uvVersion!==(source.attributes.uv?.version??source.attributes.uv?.data?.version)||entry.degrees!==degrees){
-          if(entry)dispose(entry);
-          entry={source,position,version,indexVersion,degrees,level,uvVersion:source.attributes.uv?.version??source.attributes.uv?.data?.version,geometry:shadedGeometry(source,degrees,level),copies:new Map()};
-          cache.set(mesh,entry);
+        const same=entry&&entry.source===source&&entry.position===position&&entry.index===source.index&&
+          entry.indexVersion===indexVersion&&entry.level===level&&entry.uv===uv&&entry.uvVersion===uvVersion&&entry.degrees===degrees;
+        if(!same||entry.version!==version){
+          const reuse=same&&level&&skinned.has(source)&&entry.geometry.attributes.position.isInterleavedBufferAttribute;
+          const shading={degrees,previous:reuse?entry.geometry:null};
+          const geometry=shadedGeometry(source,shading,level);
+          if(entry&&entry.geometry===geometry)entry.version=version;
+          else{
+            if(entry)dispose(entry);
+            entry={source,position,version,index:source.index,indexVersion,degrees,level,uv,uvVersion,geometry,copies:new Map()};
+            cache.set(mesh,entry);
+          }
         }
         used.add(mesh);
         saved.push([mesh,source,material]);

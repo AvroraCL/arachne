@@ -388,15 +388,15 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function renderObserved(scanScene=true){
+    const wire=!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe));
+    const settings=vertexOverlay||wire?undefined:doc?.paint?.objectShading;
     return drawPose(previewModel||model,materials,modelBounds,pose,()=>{
       const depth=poseDepth();
       if(depth)updateDepthRange(depth);
-      return vertexOverlay?renderOverlay():renderWithMotion(scanScene);
-    });
-  }
-  function renderWithMotion(scanScene){
-    if(!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe)))return renderShadedScene(scanScene);
-    return shading.draw(previewModel||model,doc?.paint?.objectShading,()=>renderShadedScene(scanScene));
+      if(vertexOverlay)return renderOverlay();
+      if(wire)return renderShadedScene(scanScene);
+      return shading.draw(previewModel||model,settings,()=>renderShadedScene(scanScene));
+    },settings);
   }
   function renderShadedScene(scanScene){
     if(!pathTracer?.enabled()||playingMotion){renderScene();drawOutline();return;}

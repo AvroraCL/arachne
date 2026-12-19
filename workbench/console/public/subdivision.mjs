@@ -22,6 +22,7 @@ export function subdividedGeometry(source,level,shading){
   const n=index?.count??attributes.position.count;
   // Bound peak allocation even on imported scans.
   if(n*4**(level-1)>capacity.faces*2)return null;
+  const previous=shading?.previous;
   const data=new Float64Array(n*(stride+1));
   let k=0;
   function append(i,length){
@@ -33,7 +34,16 @@ export function subdividedGeometry(source,level,shading){
   }
   // Imported triangle soups have no authored diagonals to dissolve.
   if(!groups||groups.length===0){
-    for(let i=0;i<n;i++)append(index?index.getX(i):i,3);
+    const p=attributes.position,uv=attributes.uv;
+    if(names.length===2&&p.itemSize===3&&uv?.itemSize===2&&
+        [p,uv].every(a=>!a.normalized&&!a.isInterleavedBufferAttribute&&a.array instanceof Float32Array)){
+      for(let j=0;j<n;j++){
+        const i=index?index.getX(j):j;
+        data[k++]=3;
+        data[k++]=p.array[3*i];data[k++]=p.array[3*i+1];data[k++]=p.array[3*i+2];
+        data[k++]=uv.array[2*i];data[k++]=uv.array[2*i+1];
+      }
+    }else for(let i=0;i<n;i++)append(index?index.getX(i):i,3);
   }else{
     const faces=new Map();
     for(let i=0;i<n;i+=3){
@@ -45,7 +55,16 @@ export function subdividedGeometry(source,level,shading){
   }
   const corners=k/(stride+1),count=corners*6*4**(level-1);
   if(count>capacity.faces*6||count*stride>Math.min(48000000,capacity.faces*64))return null;
+  if(previous?.attributes.position.count===count&&previous.attributes.position.data.stride===stride){
+    shading.values=previous.attributes.position.array;
+    shading.normals=previous.attributes.normal.array;
+  }
   const values=subdivideCage(data.subarray(0,k),corners,stride,level,shading);
+  if(previous&&values===previous.attributes.position.array){
+    previous.attributes.position.data.needsUpdate=true;
+    previous.boundingBox=previous.boundingSphere=null;
+    return previous;
+  }
   const g=new BufferGeometry(),buf=new InterleavedBuffer(values,stride);
   let offset=0;
   for(const name of names){
