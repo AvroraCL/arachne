@@ -7,7 +7,7 @@ const tools=[
   ['annotate','视口标注','pen'],['measure','测量距离','ruler'],
 ];
 const editMeshTools=[
-  ['extrude','挤出区域 · E','extrude','点击切换到面选择，选中面后即可挤出'],
+  ['extrude','挤出 · E','extrude','选择开放边或面后挤出'],
   ['inset','内插面 · I','inset','点击切换到面选择，选中面后即可内插'],
   ['bevel','边倒角 · Ctrl+B','bevel','选择面、边或相连的顶点后倒角，滚轮调整段数'],
   ['loop','环切并滑移 · Ctrl+R','loop','悬停预览，滚轮调整切割次数，单击后滑移'],

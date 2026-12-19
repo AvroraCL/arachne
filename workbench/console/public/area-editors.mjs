@@ -215,6 +215,7 @@ export function registerAreaEditors(registry,bridge){
       boxOperation=operation;syncToolUI();view.querySelector('canvas')?.focus({preventScroll:true});onChange();
     },type=>{
       if(!inModeling()||mode!=='edit'||bridge.busy()||modeler.isDragging())return;
+      if(type==='extrude'&&selectedElement==='edge'){void startMesh(type).catch(ctx.error);return;}
       const op=modeler.meshOperation(type);
       if(type==='loop'||type==='bevel'||op&&type!=='weld'){void startMesh(type);return;}
       if(op){void openMesh(op).catch(ctx.error);return;}
@@ -246,7 +247,7 @@ export function registerAreaEditors(registry,bridge){
       }
       modelTools.sync(viewportTool,boxOperation,ready&&!modelState?.dragging,{
         visible:modeling&&mode==='edit',
-        available:type=>!bridge.busy()&&(type==='loop'?modelState?.topologyState==='ready':!!modeler?.meshOperation?.(type))
+        available:type=>!bridge.busy()&&(type==='extrude'&&selectedElement==='edge'?!!modelState?.elementCount:type==='loop'?modelState?.topologyState==='ready':!!modeler?.meshOperation?.(type))
       });
       sidebar?.refresh();
       const toolWrap=tool?.closest('.custom-select');
@@ -462,6 +463,7 @@ export function registerAreaEditors(registry,bridge){
     async function startMesh(type){
       await weld.finish();
       if(disposed||bridge.busy()||mode!=='edit')return;
+      if(type==='extrude'&&selectedElement==='edge')return objectActions.extrudeEdge().run();
       const op=modeler.meshOperation(type,true);
       if(type!=='loop'&&!op){
         status.textContent=type==='bevel'?'请先选择边、面或相连的顶点':'请先选择要编辑的面';
@@ -582,7 +584,7 @@ export function registerAreaEditors(registry,bridge){
     }
     const meshItems=()=>[
       ...objectActions.items(),null,
-      ...(mode==='edit'?[...meshActions(['extrude','inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals']),
+      ...(mode==='edit'?[...meshActions([...(selectedElement==='edge'?[]:['extrude']),'inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals']),
         {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
         moveItem(),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},

@@ -26,6 +26,8 @@ struct Request {
     protected: Vec<Edge>,
     #[serde(default)]
     picked: Vec<u32>,
+    #[serde(default)]
+    delta: Point,
     #[serde(default, rename="nextVertex")]
     next_vertex: u32,
     #[serde(default)]
@@ -239,6 +241,7 @@ fn solve(req: Request) -> Result<Value> {
         "dissolveVertices" | "dissolveEdges" => dissolve::plan(&req, &edges),
         "subdivideEdges" => knife::subdivide(&req, &edges),
         "knife" => knife::plan(&req, &edges),
+        "extrudeEdges" => patch::extrude(&req, &edges),
         "fillEdges" | "fillVertices" | "bridgeEdges" => patch::close(&req, &edges),
         _ => Err("未知的面操作"),
     }

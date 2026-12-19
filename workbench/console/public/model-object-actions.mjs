@@ -10,7 +10,7 @@ const originChoices=[['bounds','原点到几何边界中心'],['cursor','原点�
 const parents=[['parentObjects','设置父级 · 保持变换','Ctrl P'],['unparentObjects','清除父级 · 保持变换','Alt P']];
 const parts=[['separateFaces','选中面'],['separateMaterial','按材质'],['separateLoose','按松散部件']];
 const faceCommands=new Set([faces,'separateFaces','flipNormals','normalsOutside','normalsInside','triangulateFaces','joinTriangles']);
-const edgeCommands=new Set(['subdivideEdges','markSeam','clearSeam','fillEdges','bridgeEdges','dissolveEdges']);
+const edgeCommands=new Set(['extrudeEdges','subdivideEdges','markSeam','clearSeam','fillEdges','bridgeEdges','dissolveEdges']);
 
 export function createObjectActions({read,project,bridge,view,menu,setMode,focus,onError,signal}){
   function available(){
@@ -64,8 +64,9 @@ export function createObjectActions({read,project,bridge,view,menu,setMode,focus
         const current=[...new Set(inputs.flatMap(info=>info?.materials.map(m=>m.name)??[]))];
         return showAssignMaterial({doc:project.document,current,objects:nodes.length,faces:needs?s.elementCount:0,
           slot:option,focus,signal,action:options=>{Object.assign(operation,options);return save();}});
-      }else if(type===copy||type===faces){
-        if(studio.inPlace)return save([0,0,0]);
+      }else if(type===copy||type===faces||type==='extrudeEdges'){
+        if(type==='extrudeEdges')operation.nodes=[node];
+        else if(studio.inPlace)return save([0,0,0]);
         const started=modeler.beginDuplicate(operation,read().lastPointer,offset=>void save(offset).catch(onError));
         if(!started)throw Error('请在可见的三维视口中复制所选网格');
       }else await save();
@@ -89,7 +90,8 @@ export function createObjectActions({read,project,bridge,view,menu,setMode,focus
   }
   const dissolve=()=>read().selectedElement==='face'?null:
     elementAction(read().selectedElement==='vertex'?'dissolveVertices':'dissolveEdges','Ctrl X');
-  const edgeItems=()=>[elementAction('subdivideEdges'),fill(),elementAction('bridgeEdges'),null,elementAction('markSeam'),elementAction('clearSeam')];
+  const extrudeEdge=()=>elementAction('extrudeEdges','E');
+  const edgeItems=()=>[extrudeEdge(),elementAction('subdivideEdges'),fill(),elementAction('bridgeEdges'),null,elementAction('markSeam'),elementAction('clearSeam')];
   const copyItem=()=>action(read().mode==='edit'?faces:copy,read().mode==='edit'?'复制选中面':'复制物体','copy','Shift D');
   const joinItem=()=>action('joinObjects','合并到活动物体','meshObject','Ctrl J');
   const assignItem=slot=>action('assignMaterial','指定材质…','material','',slot);
@@ -156,5 +158,5 @@ export function createObjectActions({read,project,bridge,view,menu,setMode,focus
     if(!ids.every(id=>read().modelState.selectedIds.includes(id)))throw Error('选择中包含隐藏或不可选的物体');
     return action(type,objectEditLabels[type]).run();
   }
-  return {items,shortcut,fromOutline,available,assignItem,dissolve};
+  return {items,extrudeEdge,shortcut,fromOutline,available,assignItem,dissolve};
 }

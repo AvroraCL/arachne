@@ -25,7 +25,7 @@ export function assemblyStep(request,count){
   const step={type,node,nodes};
   if(topologyTypes.has(type))step.parts=topologyParts(operation,count);
   if(type==='assignMaterial')Object.assign(step,assignmentOptions(operation));
-  if(type==='duplicateObjects'||type==='duplicateFaces'||type==='setOrigin'&&mode==='cursor'){
+  if(type==='extrudeEdges'||type==='duplicateObjects'||type==='duplicateFaces'||type==='setOrigin'&&mode==='cursor'){
     if(!Array.isArray(offset)||offset.length!==3||!offset.every(v=>Number.isFinite(v)&&Math.abs(v)<1e10))throw Error('位置超出范围');
     step.offset=offset;
   }
@@ -115,7 +115,7 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
   }
   if(type==='assignMaterial')return assignMaterial(file,op,{changed,primitiveCount});
   if(topologyTypes.has(type))return editTopology(op,{part,indexSelection});
-  if(surfaceTypes.has(type))return editSurface(op,{indexSelection,part,reserveAtlas});
+  if(surfaceTypes.has(type))return editSurface(op,{doc,indexSelection,part,reserveAtlas});
   const source=id=>doc.meshes[doc.nodes[id].mesh];
   const partsOf=id=>Array.from({length:primitiveCount(id)},(_,i)=>part(id,i));
   function put(id,i,mesh){

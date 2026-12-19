@@ -1,12 +1,14 @@
 import {capacity} from './public/uv-selection-geometry.mjs';
 // Face loops remain the source of truth for UVs, split normals and selections.
 // The Rust planner decides orientation per shell and pairs adjacent triangles.
-import {edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
-import {chartFaces} from './mesh-operators.mjs';
+import {Vector3} from 'three';
+import {edgeKey,polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
+import {planMeshFaces} from './public/uv-selection-geometry.mjs';
+import {chartFaces,edgeRows} from './mesh-operators.mjs';
 import {plan,quadPairs} from './mesh-quad-plan.mjs';
 
 export const seamTypes=new Set(['markSeam','clearSeam']);
-export const edgeSurfaceTypes=new Set([...seamTypes,'fillEdges','bridgeEdges']);
+export const edgeSurfaceTypes=new Set([...seamTypes,'fillEdges','bridgeEdges','extrudeEdges']);
 export const surfaceTypes=new Set([...edgeSurfaceTypes,'fillVertices','flipNormals','normalsOutside','normalsInside','triangulateFaces','joinTriangles']);
 const stale=()=>Error('网格选区已改变，请重新选择');
 
@@ -76,7 +78,7 @@ function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
   const [{primitive,selected}]=parts,mesh=part(node,primitive);
   const picked=selected.map(i=>mesh.renderIds[i]);
   if(picked.includes(undefined))throw stale();
-  const {faces,rings}=plan(mesh,new Set(),type,picked);
+  const {faces,rings,open}=plan(mesh,new Set(),type,picked);
   const points=new Map();
   for(const face of mesh.faces.values())for(const c of face)points.set(c.id,c);
   const added=faces.map(ids=>ids.map(id=>({...points.get(id),n:null})));
@@ -90,11 +92,37 @@ function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
   const ids=new Map();
   for(const [i,id] of mesh.renderIds.entries())if(!ids.has(id))ids.set(id,i);
   const entry=type==='fillVertices'?{vertices:rings[0].map(id=>ids.get(id))}:
-    {edges:rings.flatMap(r=>r.flatMap((id,j)=>[ids.get(id),ids.get(r[(j+1)%r.length])]))};
+    {edges:rings.flatMap(r=>(open?r.slice(0,-1):r).flatMap((id,j)=>[ids.get(id),ids.get(r[(j+1)%r.length])]))};
   return {selection:{node,primitive,...entry},facesAdded:faces.length};
 }
 
+function extrudeEdges({node,parts,offset:[x,y,z]},{doc,indexSelection,part,reserveAtlas}){
+  // The transform gesture supplies a world-space translation in Z-up metres.
+  const delta=new Vector3(x,z,-y).applyMatrix4(worldMatrix(doc,node).setPosition(0,0,0).invert());
+  const output=[];
+  for(const {primitive,selected} of parts){
+    const mesh=part(node,primitive),rows=[...mesh.faces.values()];
+    const picked=selected.map(i=>mesh.renderIds[i]);
+    if(picked.includes(undefined))throw stale();
+    const {walls,nextVertex}=planMeshFaces({mode:'extrudeEdges',selected:[],picked,delta:delta.toArray(),
+      nextVertex:mesh.nextVertex,faces:rows.map(f=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
+    const moved=(c,id)=>({...c,id,p:c.p.clone().add(delta),n:null});
+    const added=walls.map(([row,i,na,nb])=>{
+      const f=rows[row],a=f[i],b=f[(i+1)%f.length];
+      return [{...b,n:null},{...a,n:null},moved(a,na),moved(b,nb)];
+    });
+    reserveAtlas(node,primitive,mesh);
+    chartFaces(mesh,added,{flipV:true});
+    for(const face of added)mesh.faces.set(mesh.nextFace++,face);
+    mesh.nextVertex=nextVertex;
+    indexSelection(mesh);
+    output.push({primitive,edges:edgeRows(mesh,walls.map(([, ,a,b])=>[a,b]))});
+  }
+  return {selection:{node,parts:output,...output[0]}};
+}
+
 export function editSurface(op,context){
+  if(op.type==='extrudeEdges')return extrudeEdges(op,context);
   const {indexSelection,part}=context;
   const {node,type}=op,parts=[];
   if(['fillEdges','fillVertices','bridgeEdges'].includes(type))return closeOpening(op,context);

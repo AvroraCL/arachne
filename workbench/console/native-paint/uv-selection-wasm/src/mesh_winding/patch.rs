@@ -1,4 +1,4 @@
-//! Cap a single open loop or bridge two equal-length loops. Work only on
+//! Cap, bridge or extend boundary chains. Work only on
 //! boundary half-edges and retain the surface's original winding.
 use super::{cross, dot, sub, Edges, Point, Request, Result};
 use serde_json::{json, Value};
@@ -8,7 +8,7 @@ fn key(a: u32, b: u32) -> [u32; 2] {
     [a.min(b), a.max(b)]
 }
 
-fn rings(req: &Request, edges: &Edges) -> Result<Vec<Vec<u32>>> {
+fn rings(req: &Request, edges: &Edges) -> Result<(Vec<Vec<u32>>, bool)> {
     let mut picked = HashSet::new();
     if req.mode == "fillVertices" {
         let selected: HashSet<_> = req.picked.iter().copied().collect();
@@ -26,6 +26,8 @@ fn rings(req: &Request, edges: &Edges) -> Result<Vec<Vec<u32>>> {
             let uses = edges.get(&e).ok_or("边界已变化，请重新选择")?;
             if uses.len() == 1 {
                 picked.insert(e);
+            } else if req.mode == "bridgeEdges" {
+                return Err("桥接只能选择开放边");
             }
         }
     }
@@ -44,6 +46,33 @@ fn rings(req: &Request, edges: &Edges) -> Result<Vec<Vec<u32>>> {
         return Err("没有选中开口，请先选择边界环");
     }
     let mut loops = vec![];
+    // A chain starts where no selected half-edge ends. Preserve its
+    // endpoints instead of trying cyclic offsets or closing the strip.
+    let starts: Vec<_> = next
+        .keys()
+        .filter(|v| !incoming.contains(*v))
+        .copied()
+        .collect();
+    if !starts.is_empty() {
+        if req.mode != "bridgeEdges" {
+            return Err("开口边没有闭合，请选择一整圈边界");
+        }
+        if starts.len() != 2 {
+            return Err("桥接需要两段独立开放边或两圈边界");
+        }
+        for mut id in starts {
+            let mut chain = vec![id];
+            while let Some(other) = next.remove(&id) {
+                chain.push(other);
+                id = other;
+            }
+            loops.push(chain);
+        }
+        if !next.is_empty() {
+            return Err("不能同时桥接开放边段和闭合边界");
+        }
+        return Ok((loops, true));
+    }
     while let Some((&start, _)) = next.first_key_value() {
         let mut row = vec![];
         let mut id = start;
@@ -59,7 +88,7 @@ fn rings(req: &Request, edges: &Edges) -> Result<Vec<Vec<u32>>> {
         }
         loops.push(row);
     }
-    Ok(loops)
+    Ok((loops, false))
 }
 
 fn cap(req: &Request, ring: &[u32], positions: &HashMap<u32, Point>) -> Result<Vec<Vec<u32>>> {
@@ -99,18 +128,19 @@ fn cap(req: &Request, ring: &[u32], positions: &HashMap<u32, Point>) -> Result<V
 fn bridge(
     a: &[u32],
     b: &[u32],
+    open: bool,
     positions: &HashMap<u32, Point>,
     edges: &Edges,
 ) -> Result<Vec<Vec<u32>>> {
     let n = a.len();
     if b.len() != n {
-        return Err("两个边界环的顶点数量需要一致");
+        return Err("两段边界的顶点数量需要一致");
     }
     // Since winding is fixed by the two rims, only the starting vertex
     // varies. Minimise the sum of squared bridge lengths with a stable tie.
     let at = |offset: usize, i: usize| b[(n + offset - i) % n];
     let mut best = None;
-    for offset in 0..n {
+    for offset in (if open { n - 1 } else { 0 })..n {
         let mut score = 0.;
         for (i, id) in a.iter().enumerate() {
             let d = sub(positions[id], positions[&at(offset, i)]);
@@ -126,6 +156,12 @@ fn bridge(
     let (offset, _) = best.ok_or("无法匹配两圈边界")?;
     let mut faces = vec![];
     for i in 0..n {
+        if open && i + 1 == n {
+            if edges.contains_key(&key(a[i], at(offset, i))) {
+                return Err("两个开口之间已经有连接边");
+            }
+            break;
+        }
         let j = (i + 1) % n;
         let row = [a[i], a[j], at(offset, j), at(offset, i)];
         if edges.contains_key(&key(row[0], row[3])) {
@@ -143,13 +179,67 @@ fn bridge(
 }
 
 pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
-    let loops = rings(req, edges)?;
+    let (loops, open) = rings(req, edges)?;
     let points = req.faces.iter().flatten().map(|c| (c.0, c.1)).collect();
     let faces = match (req.mode.as_str(), loops.as_slice()) {
-        ("bridgeEdges", [a, b]) => bridge(a, b, &points, edges)?,
+        ("bridgeEdges", [a, b]) => bridge(a, b, open, &points, edges)?,
         ("bridgeEdges", _) => return Err("桥接需要两圈独立的开口边界"),
         (_, [ring]) => cap(req, ring, &points)?,
         _ => return Err("请选择一个开口，多个开口可分别封面"),
     };
-    Ok(json!({"faces":faces,"rings":loops}))
+    if req.faces.len() + faces.len() > crate::capacity::FACES {
+        return Err("补面结果超过面数预算");
+    }
+    Ok(json!({"faces":faces,"rings":loops,"open":open}))
+}
+
+// Return the source corners for each wall so the host can carry custom
+// vertex channels across UV splits. Adjacent walls share one outer vertex.
+pub(super) fn extrude(req: &Request, edges: &Edges) -> Result<Value> {
+    if req.picked.is_empty()
+        || req.picked.len() % 2 != 0
+        || req.faces.iter().flatten().any(|c| c.0 >= req.next_vertex)
+    {
+        return Err("请重新选择开放边");
+    }
+    let mut next = req.next_vertex;
+    let mut copies = HashMap::new();
+    let mut vertex = |id| -> Result<u32> {
+        if let Some(&value) = copies.get(&id) {
+            return Ok(value);
+        }
+        let value = next;
+        next = next.checked_add(1).ok_or("顶点数量过多")?;
+        copies.insert(id, value);
+        Ok(value)
+    };
+    let mut walls = vec![];
+    let mut seen = HashSet::new();
+    let mut outgoing = HashSet::new();
+    let mut incoming = HashSet::new();
+    for &[a, b] in req.picked.as_chunks::<2>().0 {
+        let edge = key(a, b);
+        if !seen.insert(edge) {
+            continue;
+        }
+        let [(row, i)] = edges.get(&edge).ok_or("选边已变化")?.as_slice() else {
+            return Err("挤出边仅支持开放边，请选择网格边界");
+        };
+        let f = &req.faces[*row];
+        let (a, p, _) = f[*i];
+        let (b, q, _) = f[(*i + 1) % f.len()];
+        if !outgoing.insert(a) || !incoming.insert(b) {
+            return Err("边界分叉或法线方向不一致");
+        }
+        let side = sub(q, p);
+        let n = cross(side, req.delta);
+        if dot(n, n) <= 1e-16 * dot(side, side) * dot(req.delta, req.delta) {
+            return Err("请沿不同于选边的方向挤出非零距离");
+        }
+        walls.push((*row, *i, vertex(a)?, vertex(b)?));
+    }
+    if req.faces.len() + walls.len() > crate::capacity::FACES {
+        return Err("挤出结果超过面数预算");
+    }
+    Ok(json!({"walls":walls,"nextVertex":next}))
 }
