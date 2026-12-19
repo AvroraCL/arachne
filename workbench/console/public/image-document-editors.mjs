@@ -694,16 +694,17 @@ export function createDocumentEditor(ctx,bridge){
     const image=currentDocument(project),layer=currentLayer(project);
     if(disposed||!shown||!image||!layer)return null;
     const [x,y,w,h]=documentFrame(image);
-    if(w!==image.width||h!==image.height||!Number.isInteger(x)||!Number.isInteger(y))return null;
+    const aligned=imageLivePatchPlan(image).patchable;
+    const frameBox=aligned?[x,y,w,h]:null;
     return {id:project.document.id,revision:project.document.revision,doc:project.imageContext.documentId,
-      layer,radius:Number(elements['brush-uv-radius'].value)*brushGridScale(image),
+      layer,frameBox,radius:Number(elements['brush-uv-radius'].value)*brushGridScale(image),
       empty:image.layers.every(l=>!l.visible||l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!l.maskStrokes?.length&&!l.maskGradient&&!l.parentId&&!Object.values(l.styles??{}).some(e=>e.enabled)),
       // A sole, unmasked pixel layer is already available in the saved native frame.
       // Its bytes are used for feedback only. The worker confirms the saved pixels.
       flatFrame:layer.kind==='pixel'&&layer.opacity===1&&layer.blend==='normal'&&!layer.maskEnabled&&
         !layer.parentId&&!layer.clipped&&!layer.blendIf&&!layer.edgeDecontaminate&&!layer.warp&&
         !Object.values(layer.styles??{}).some(effect=>effect.enabled)&&image.layers.every(l=>l===layer||!l.visible||!l.opacity)&&
-        !project.imageContext.inspectMask&&x===0&&y===0&&w===editingSide&&h===editingSide?live.getFrame():undefined,
+        !project.imageContext.inspectMask&&aligned?live.getFrame():undefined,
       tip:imageControls.tipAsset.select.value,texture:imageControls.textureAsset.select.value,space:imageCompositionSpace(image),inspect:!!project.imageContext.inspectMask,center:[(x+w/2)/4096,(y+h/2)/4096]};
   },()=>live.brushTileReady());
   function preparePointerTile(event){
@@ -776,7 +777,7 @@ export function createDocumentEditor(ctx,bridge){
     const operation=operations.length>1?operations:operations[0]||null;
     const confirmed=strokeQueue.confirmedOperation(origin.revision);
     brushTiles.advance(confirmed);
-    live.update(operation,operations.length?null:confirmed);
+    live.update(operation,confirmed);
     project.draft(operation);
   }
   const recovery=el('div','document-save-recovery'),saveMessage=el('output');

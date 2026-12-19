@@ -1,5 +1,5 @@
 import {drawingLayerPlan} from './image-layer-batch.mjs';
-import {documentFrame} from './image-document-size.mjs';
+import {documentFrame,previewDimensions,editingSide} from './image-document-size.mjs';
 import {layerTreeOrder} from './paint-layer-tree.mjs';
 import {identityImageSpace,imagePlacement,imagePlacementDimensions,quadPoints} from './image-warp.mjs';
 import {findSavedLayoutChange,imageLayoutProperties,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageAlignment,planImageLayoutDamage,planImageLivePatch,
@@ -10,8 +10,10 @@ const livePatchPlans=new WeakMap();
 export function imageLivePatchPlan(image){
   let plan=livePatchPlans.get(image);
   if(!plan){
-    const {width,height,layers}=image;
-    const {patchable,localEdits,bleed}=planImageLivePatch({width,height,frame:documentFrame(image),
+    const {layers}=image,frame=documentFrame(image);
+    // Dirty rectangles index the saved preview bytes, not the export pixels.
+    const [width,height]=previewDimensions(image,editingSide);
+    const {patchable,localEdits,bleed}=planImageLivePatch({width,height,frame,
       layers:layers.map(layer=>({id:layer.id,kind:layer.kind,parentId:layer.parentId,
         needsStack:Boolean(layer.clipped||layer.warp||layer.maskTransform||layer.maskWarpSteps?.length||layer.edgeDecontaminate),
         maskFeather:layer.maskFeather,styles:layer.styles}))});

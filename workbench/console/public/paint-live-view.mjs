@@ -71,7 +71,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   const lanes=createLivePreviewTransport();
   let intent=null,baseFrame=null,frame=null,drawn=null;
   let image=null,imageSpace=null,imageUsesPixels=false,guideFrame=null,detailTimer=null,retryTimer=null,retrying=null;
-  let localInk=null,moveDirty=null,brushConfirmation=null;
+  let savedInk=null,localInk=null,moveDirty=null,brushConfirmation=null,scaledInk=null;
   const moves=rgba&&createMovePreview(()=>{
     const state=context();
     warmMovePixels(state);
@@ -463,7 +463,21 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       const space=state.inspectMask?null:state.colorSpace,displaySpace=imageDisplaySpace(space,canvasSpace);
       const dirty=new ImageData(patch.pixels,w,h,{colorSpace:displaySpace});
       if(space&&space!=='srgb'&&space!=='linear')writeDisplayRGB(dirty.data,patch.pixels,space,state.gamutWarning,displaySpace);
-      ctx.putImageData(dirty,x-ox,y-oy);
+      if(patch.resample){
+        // Odd-sized crops and resized images can straddle grid pixels. Keep
+        // this draft separate from saved bytes until native confirmation.
+        const [,,fw,fh]=documentFrame(state.imageGeometry);
+        scaledInk??=page.createElement('canvas');
+        if(scaledInk.width<w)scaledInk.width=w;
+        if(scaledInk.height<h)scaledInk.height=h;
+        scaledInk.getContext('2d',{colorSpace:canvasSpace}).putImageData(dirty,0,0);
+        const dx=(x-ox)*width/fw,dy=(y-oy)*height/fh,dw=w*width/fw,dh=h*height/fh;
+        ctx.save();
+        ctx.beginPath();ctx.rect(Math.round(dx),Math.round(dy),Math.round(dx+dw)-Math.round(dx),Math.round(dy+dh)-Math.round(dy));
+        ctx.clip();ctx.globalCompositeOperation='copy';
+        ctx.drawImage(scaledInk,0,0,w,h,dx,dy,dw,dh);
+        ctx.restore();
+      }else ctx.putImageData(dirty,x-ox,y-oy);
       localInk={request:intent,complete:patch.complete===true};
       return patch.complete===true;
     }
@@ -767,14 +781,25 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(!state)return;
       // Keep exact pixels through their own save. Later edits must show their
       // fast frame even when a previous patch is still waiting for detail.
-      const strokeBase=!operation&&state.nativeCanvas&&image&&baseFrame&&drawn?.pixels===baseFrame.pixels?baseFrame.request:null;
+      const strokeBase=state.nativeCanvas&&image&&baseFrame&&drawn?.pixels===baseFrame.pixels?baseFrame.request:null;
+      // A new gesture can start before the preceding save is visible. Only
+      // combine receipts that form an unbroken chain from the displayed bytes.
+      if(savedInk&&(savedInk.base!==strokeBase||savedInk.layer!==state.patchLayer||
+         savedInk.last.revision+(committedStroke?1:0)!==state.revision))savedInk=null;
       if(committedStroke&&(localInk||patched||strokeBase)){
         const {stroke,layerId,target}=committedStroke;
         const receipt=planImageFrameHandoff({action:'stroke',current:frameIdentity(state),
           ink:localInk?frameIdentity(localInk.request):undefined,patch:patched?frameIdentity(patched.request):undefined,
-          base:strokeBase?frameIdentity(strokeBase):undefined,
+          base:savedInk?.last??(strokeBase?frameIdentity(strokeBase):undefined),
           window:strokeBase?{layerId,patchLayer:state.patchLayer,hasStamps:!!stroke?.stamps,clone:!!stroke?.clone,
             mask:target==='mask',maskEnabled:!!intent?.maskEnabled}:undefined});
+        if(receipt.window&&strokeBase){
+          savedInk??={base:strokeBase,layer:state.patchLayer,edits:[]};
+          savedInk.edits.push(committedStroke);
+          savedInk.last=frameIdentity({...state,size:detailSize});
+          if(savedInk.edits.length>32)savedInk=null;
+        }else savedInk=null;
+        if(operation){requestFrame(state,operation);return;}
         if(receipt.checkInk||receipt.checkPatch){
           const saved=JSON.stringify(committedStroke);
           // A clipped tile, or ink drawn over an older revision, still needs
@@ -783,9 +808,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
              JSON.stringify(localInk.request.operation)===saved)localInk.holdKey=state.key;
           if(receipt.checkPatch&&JSON.stringify(patched.request.operation)===saved)patched.holdKey=state.key;
         }
-        if(receipt.window){
+        if(savedInk){
           // Use the whole stroke, including off-screen stamps and mask feather.
-          const box=liveStrokeWindow([committedStroke],[[0,detailSize],[0,detailSize]],state.strokeBleed);
+          const box=liveStrokeWindow(savedInk.edits,[[0,detailSize],[0,detailSize]],state.strokeBleed);
           if(box){requestFrame(state,null,detailSize,box);return;}
         }
       }
@@ -802,7 +827,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(operation)requestFrame(state,operation);else requestSaved(state);
     },
     clear(){
-      moveDirty=null;moves&&moves.clear();opacity?.clear();
+      savedInk=scaledInk=null;moveDirty=null;moves&&moves.clear();opacity?.clear();
       cancelPending();baseFrame=null;frame=null;drawn=null;patched=null;localInk=null;
       if(imageUsesPixels){image=null;imageSpace=null;imageUsesPixels=false;}
       onStatus('',false,{size:0,phase:'hidden'});

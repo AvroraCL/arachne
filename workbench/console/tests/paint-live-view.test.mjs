@@ -1097,3 +1097,27 @@ test('only the matching saved layer stack adopts a full native opacity draft',as
   assert.equal(requests[3].data.resolution,4096);
   await finish(3,31,4096);assert.equal(drawn.at(-1),31);
 });
+
+test('8K live strokes patch aligned preview bytes without assuming 8K row strides',()=>{
+  const layers=[{id:'ink',kind:'pixel'}];
+  for(const [width,height] of [[8192,8192],[8192,1024],[5120,2880]]){
+    const plan=imageLivePatchPlan({width,height,layers});
+    assert.ok(plan.patchable&&plan.localEdits);
+  }
+  assert.equal(imageLivePatchPlan({width:4097,height:1024,layers}).patchable,false);
+});
+
+test('successive confirmed strokes share one complete window when a new gesture overtakes a save',async t=>{
+  const localBrush=()=>({box:[10,10,1,1],pixels:new Uint8ClampedArray([21,21,21,255]),complete:true});
+  const {view,requests,finish,configure,revise}=fixture(t,true,{rgba:true,localBrush});
+  t.after(()=>view.dispose());
+  configure({nativeCanvas:true,documentId:'ink',patchLayer:'color',detailDelay:60_000});
+  view.refresh();await finish(0,11,4096);
+  const mark=u=>({op:'image',action:'stroke',layerId:'color',target:'pixels',stroke:{radius:.001,stamps:[[u,.5]]}});
+  revise(2);view.update(mark(.53),mark(.45));
+  revise(3);view.update(null,mark(.53));
+  assert.equal(requests.length,2);
+  const {window,revision}=requests[1].data;
+  assert.equal(revision,3);
+  assert.ok(window[0]<.45*4096&&window[0]+window[2]>.53*4096);
+});

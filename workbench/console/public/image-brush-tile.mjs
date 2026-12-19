@@ -72,8 +72,10 @@ export function createBrushTiles(read,onReady=()=>{}){
       }
       return;
     }
-    if(flat?.revision===state.revision){
-      const active=decodeBrushTile(flat.frame.pixels,grid,x,y,side,side,workingColorCurve(state.space));
+    const [ox,oy,width,height]=state.frameBox??[0,0,grid,grid];
+    if(flat?.revision===state.revision&&x>=ox&&y>=oy&&x+side<=ox+width&&y+side<=oy+height&&
+       flat.frame.pixels.length===width*height*4){
+      const active=decodeBrushTile(flat.frame.pixels,width,x-ox,y-oy,side,side,workingColorCurve(state.space));
       const candidate={key,x,y,side,active};
       if(active&&flat.edits.every(edit=>renderBrushTile(candidate,[edit],state,images,true,true))){
         previous=tile?.key===identity?tile:null;tile=candidate;return;
@@ -134,7 +136,7 @@ export function createBrushTiles(read,onReady=()=>{}){
       if(!patch)continue;
       const complete=!clip&&(!progress?.previous||painted.complete);
       painted=progress?.next?{...progress.next,tile:candidate,key:identity,edit,complete}:null;
-      return {...patch,empty:state.empty,complete};
+      return {...patch,empty:state.empty,complete,resample:state.frameBox===null};
     }
   },dispose(){disposed=true;loading?.abort();images.clear();tile=null;previous=null;flat=null;painted=null;}};
 }
