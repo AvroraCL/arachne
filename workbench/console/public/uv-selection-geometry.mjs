@@ -3079,3 +3079,38 @@ export function openMotionSampler(clip){
     }
   };
 }
+
+// Static playback tables. Positions and UVs are read once, even when
+// interleaved. Only the small bone/shape palette changes during playback.
+export function gpuSurfacePlan(geometry,skin,mode){
+  const {position,uv}=geometry.attributes,{index}=geometry;
+  const n=position.count,count=index?.count??n,{matrices,weights,deltas}=skin;
+  if(!kernel?.gpu_surface_plan||!n||!count||count%3||position.itemSize!==3||
+      (uv&&(uv.itemSize!==2||uv.count!==n))||matrices.length%18||weights.length%2||deltas.length%5)return null;
+  if(mode===2&&(count>capacity.faces||count*6*(uv?5:3)>Math.min(48000000,capacity.faces*64)))return null;
+  const length=n*5+count+matrices.length+weights.length+deltas.length;
+  // Bound transient allocations during plan construction, including fan keys.
+  if(length>4000000||count*(mode===2?6:1)>1800000)return null;
+  const data=coordinates(length);
+  let k=0;
+  for(let i=0;i<n;i++){
+    data[k++]=position.getX(i);data[k++]=position.getY(i);data[k++]=position.getZ(i);
+    data[k++]=uv?.getX(i)??0;data[k++]=uv?.getY(i)??0;
+  }
+  for(let i=0;i<count;i++)data[k++]=index?index.getX(i):i;
+  for(const values of [matrices,weights,deltas]){data.set(values,k);k+=values.length;}
+  const packed=kernel.gpu_surface_plan(data.byteOffset,length,n,count,matrices.length/18,weights.length/2,mode);
+  return packed?kernelReply(packed,bytes=>{
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+    let offset=0;
+    function take(Type=Float32Array){
+      const size=view.getUint32(offset,true)*4;
+      offset+=4;
+      const values=new Type(bytes.slice(offset,offset+size).buffer);
+      offset+=size;
+      return values;
+    }
+    return {source:take(),influence:take(),range:take(),weights:take(),vertex:take(),
+      adjacent:take(),uv:take(),index:take(Uint32Array)};
+  }):null;
+}

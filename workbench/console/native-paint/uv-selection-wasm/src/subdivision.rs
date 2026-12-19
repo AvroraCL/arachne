@@ -350,3 +350,7 @@ pub unsafe extern "C" fn weight_neighbors(ptr: *mut f64, n: usize, m: usize) {
 #[cfg(target_arch = "wasm32")]
 #[path = "subdivision_preview.rs"]
 mod preview;
+
+#[cfg(target_arch = "wasm32")]
+#[path = "gpu_surface.rs"]
+pub(crate) mod gpu_surface;

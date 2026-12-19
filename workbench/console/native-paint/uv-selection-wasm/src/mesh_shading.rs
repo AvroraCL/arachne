@@ -1,6 +1,6 @@
 //! Render-only corner normals. Join fans across UV seams, never at a lone vertex.
 #[path = "smooth_fans.rs"]
-mod smooth_fans;
+pub(crate) mod smooth_fans;
 use super::surface_cache::Plans;
 use std::{cell::RefCell, collections::HashMap};
 type Edge = [usize; 4];

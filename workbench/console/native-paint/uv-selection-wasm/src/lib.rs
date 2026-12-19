@@ -1055,6 +1055,16 @@ mod wasm {
     use super::animation::preview::Preview;
 
     #[no_mangle]
+    pub unsafe extern "C" fn gpu_surface_plan(
+        ptr: *const f64, length: usize, vertices: usize, corners: usize,
+        bones: usize, edits: usize, mode: u32,
+    ) -> u64 {
+        let data = unsafe { std::slice::from_raw_parts(ptr, length) };
+        super::subdivision::gpu_surface::build(data, vertices, corners, bones, edits, mode)
+            .map_or(0, reply_bytes)
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn open_motion(pointer: *const u8, length: usize) -> *mut Preview {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         Preview::open(bytes).map_or(std::ptr::null_mut(), |state| Box::into_raw(Box::new(state)))

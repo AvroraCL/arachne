@@ -15,7 +15,7 @@ fn bytes(n: usize) -> usize {
     n * (4 + std::mem::size_of::<usize>())
 }
 
-pub(super) fn with_roots<T>(aliases: Vec<u32>, read: impl FnOnce(&[usize]) -> T) -> T {
+pub(crate) fn with_roots<T>(aliases: Vec<u32>, read: impl FnOnce(&[usize]) -> T) -> T {
     let n = aliases.len();
     // Matching by length only selects a candidate. Every triangle is checked.
     let prev = RECENT.with(|slots| {
