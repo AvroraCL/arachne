@@ -107,3 +107,37 @@ export function previewTrack(windowAt,frame,override){
   tracks.push(override);
   return sampleAnimation({...clip,tracks},frame);
 }
+
+// Only patch unchanged track identities. Track creation, rig changes and
+// deleting a last key require the full clip validator and a full reply.
+function sameExcept(a,b,skip){
+  return Object.keys(a).every(k=>k===skip||a[k]===b[k])&&Object.keys(b).every(k=>k===skip||a[k]===b[k]);
+}
+export function animationCommand(clip,next){
+  const full={op:'animation',clip:next};
+  if(!clip||clip.tracks.length!==next.tracks.length||!sameExcept(clip,next,'tracks'))return full;
+  const patch=[];
+  for(const [i,t] of next.tracks.entries()){
+    const old=clip.tracks[i];
+    if(t===old)continue;
+    if(!t.keys.length||!sameExcept(t,old,'keys')||patch.length>=128)return full;
+    const prior=new Map(old.keys.map(k=>[k.frame,k])),keys=[];
+    for(const k of t.keys){
+      const previous=prior.get(k.frame);
+      prior.delete(k.frame);
+      if(!previous){keys.push(k);continue;}
+      if(previous===k)continue;
+      // Nested curves merge recursively on the wire. A replacement could
+      // silently retain old handles, so use the full path in that case.
+      if(previous.curves&&previous.curves!==k.curves)return full;
+      const change={frame:k.frame};
+      for(const field of new Set([...Object.keys(previous),...Object.keys(k)])){
+        if(k[field]!==previous[field])change[field]=k[field]??null;
+      }
+      if(Object.keys(change).length>1)keys.push(change);
+    }
+    if(keys.length||prior.size)patch.push({kind:t.kind,target:t.target,...keys.length&&{keys},
+      ...prior.size&&{remove:[...prior.keys()]}});
+  }
+  return patch.length?{op:'animationPatch',patch}:full;
+}

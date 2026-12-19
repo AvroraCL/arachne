@@ -41,7 +41,7 @@ import {renderSceneObjects} from './render-scene-objects.mjs';
 import {renderPathTrace} from './path-trace-render.mjs';
 import {projectTemplates} from './public/project-templates.mjs';
 import {renderLightingDefaults,presetRenderLights,studioGroundDefaults} from './public/render-lighting.mjs';
-import {captureRenderPreset,applyProjectRender,isProjectRenderCommand,validateProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
+import {captureRenderPreset,applyCheckedTrackPatch,applyProjectRender,isProjectRenderCommand,validateProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
 import {patchTiles,textureLayout,tileFiles} from './public/texture-layout.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
@@ -942,7 +942,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     ['environmentPatch','animationPatch'].includes(operations[0]?.op);
   return commitCurrent(doc,revision,(next,checked)=>{
     if(scenePatch){
-      applyProjectRender(next.paint,operations[0]);
+      if(!checked||!applyCheckedTrackPatch(next.paint,operations[0]))applyProjectRender(next.paint,operations[0]);
       if(!checked)validate(next,{checkPending:false,checkedPatch:operations[0].op});
       return next;
     }

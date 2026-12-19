@@ -209,6 +209,8 @@ fn edit(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub(super) enum Request {
+    #[cfg(target_arch = "wasm32")]
+    TrackPatch { tracks: Vec<Value>, patch: Value, retained: usize },
     Catalog,
     Curve { clip: Value, index: usize, count: u32, view: Option<[f64; 2]> },
     Sample { clip: Value, frame: f64 },
@@ -264,6 +266,15 @@ pub(super) fn normalize_archive(state: Object, catalog: &Catalog) -> Result<Obje
 impl Request {
     pub(super) fn apply(self, catalog: &Catalog) -> Result<Value> {
         match self {
+            #[cfg(target_arch = "wasm32")]
+            Self::TrackPatch { tracks, patch, retained } => {
+                let n = tracks.len();
+                let mut edited = scene_patch::animation(json!({"tracks":tracks}), patch)?;
+                if edited["tracks"].as_array().map(Vec::len) != Some(n) {
+                    return Err("新增轨道需要校验完整动画".into());
+                }
+                crate::animation::checked_tracks(edited["tracks"].take(), retained)
+            }
             Self::Curve { clip, index, count, view } => crate::animation::Clip::read(clip)?.curve(index,count,view),
             Self::Frames { clip, frame, step, count } => {
                 let c=crate::animation::Clip::read(clip)?;

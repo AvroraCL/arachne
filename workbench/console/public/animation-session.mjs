@@ -3,7 +3,7 @@ import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose} from './animation-edit.mjs';
-import {editTrack,previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
+import {animationCommand,editTrack,previewTrack,blankClip,channelKey,arrangeKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
@@ -214,7 +214,7 @@ export function createSession(project,getView,error){
     stop();writing=true;
     if(next.preview&&(next.preview[0]<next.start||next.preview[1]>next.end))next={...next,preview:undefined};
     try{
-      const result=await project.commands([{op:'animation',clip:next}],project.origin());
+      const result=await project.commands([animationCommand(doc()?.paint.animation,next)],project.origin());
       if(!disposed&&result?.id===id){sync();seek(at,'all');return true;}
     }catch(e){error(e);seek(frame,'all');}finally{writing=false;}
   }

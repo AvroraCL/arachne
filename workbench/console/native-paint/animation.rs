@@ -208,6 +208,95 @@ fn valid(kind: &str, v: &[f64]) -> bool {
         _ => false,
     }
 }
+// Existing-track patches cannot change targets, hierarchy, rigs or strip
+// references. Their key budget still includes all untouched main tracks.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn checked_tracks(value: Value, retained: usize) -> Result<Value, String> {
+    let mut tracks: Vec<Track> = serde_json::from_value(value).map_err(|_| "动画数据格式无效")?;
+    let mut remaining = crate::capacity::KEYS.checked_sub(retained).ok_or("动画关键帧超限")?;
+    for t in &mut tracks {
+        remaining = remaining.checked_sub(t.keys.len()).ok_or("动画关键帧超限")?;
+        prepare_track(t)?;
+    }
+    Ok(json!(tracks))
+}
+
+fn prepare_track(t: &mut Track) -> Result<(), String> {
+    if t.keys.is_empty() {
+        return Err("动画轨道为空".into());
+    }
+    let size = t.keys[0].values.len();
+    if t.modifiers.iter().any(|(&i, m)| {
+        i >= size
+            || t.kind == "camera" && i >= 6
+            || !(0.0..=10000.).contains(&m.noise)
+            || !(1.0..=100000.).contains(&m.period)
+    }) {
+        return Err("曲线修改器无效".into());
+    }
+    if size > 12
+        || t.rest.as_ref().is_some_and(|v| !valid(&t.kind, v))
+        || (t.path && !matches!(t.kind.as_str(), "camera" | "object"))
+        || t.aim
+            .as_ref()
+            .is_some_and(|s| !name(s) || t.kind != "camera")
+        || t.limits.is_some_and(|l| {
+            !matches!(t.kind.as_str(), "object" | "bone")
+                || l.iter()
+                    .any(|[lo, hi]| lo > hi || lo.abs() > 1e6 || hi.abs() > 1e6)
+        })
+    {
+        return Err("动画约束或初始值无效".into());
+    }
+    t.packed_only = !t.path
+        && t.route.is_none()
+        && t.limits.is_none()
+        && t.keys
+            .iter()
+            .all(|k| k.channels.is_none() && k.curves.is_empty());
+    t.lanes = vec![Vec::new(); size];
+    let mut prev = None;
+    for (n, k) in t.keys.iter().enumerate() {
+        if k.channels.as_ref().is_some_and(|ch| {
+            ch.is_empty()
+                || ch.iter().any(|i| *i >= size)
+                || ch.windows(2).any(|v| v[0] >= v[1])
+        }) || k.curves.iter().any(|(i, c)| {
+            *i >= size
+                || !matches!(
+                    c.mode.as_str(),
+                    "auto" | "bezier" | "linear" | "step" | "smooth" | "in" | "out"
+                )
+                || [c.left, c.right]
+                    .into_iter()
+                    .flatten()
+                    .any(|[x, y]| !(0.001..=0.5).contains(&x) || y.abs() > 1e6)
+        }) {
+            return Err("动画分量或曲线手柄无效".into());
+        }
+        for (i, lane) in t.lanes.iter_mut().enumerate() {
+            if k.channels.as_ref().is_none_or(|v| v.contains(&i)) {
+                lane.push(n);
+            }
+        }
+        if k.frame > 100000
+            || prev.is_some_and(|p| p >= k.frame)
+            || !valid(&t.kind, &k.values)
+            || !matches!(
+                k.interpolation.as_str(),
+                "step" | "linear" | "smooth" | "in" | "out" | "bezier" | "orbit"
+            )
+            || k.interpolation == "orbit" && t.kind != "camera"
+            || k.ease
+                .is_some_and(|e| e.iter().any(|v| !(0.0..=1.).contains(v)))
+        {
+            return Err("动画关键帧需按帧号递增，且数值和插值方式有效".into());
+        }
+        prev = Some(k.frame);
+    }
+    Ok(())
+}
+
 impl Clip {
     /// Resolve a zero-based frame in a named export range on the source timeline.
     #[cfg(not(target_arch = "wasm32"))]
@@ -274,6 +363,7 @@ impl Clip {
             .chain(clip.actions.iter_mut().map(|a| &mut a.track))
             .enumerate()
         {
+            prepare_track(t)?;
             if !name(&t.target)
                 || idx < main_count && !seen.insert((&t.kind, &t.target))
                 || (t.kind == "camera" && t.target != "view")
@@ -292,75 +382,6 @@ impl Clip {
                     return Err("仅物体和摄像机可使用路径".into());
                 }
                 route.prepare()?;
-            }
-            let size = t.keys[0].values.len();
-            if t.modifiers.iter().any(|(&i, m)| {
-                i >= size
-                    || t.kind == "camera" && i >= 6
-                    || !(0.0..=10000.).contains(&m.noise)
-                    || !(1.0..=100000.).contains(&m.period)
-            }) {
-                return Err("曲线修改器无效".into());
-            }
-            if size > 12
-                || t.rest.as_ref().is_some_and(|v| !valid(&t.kind, v))
-                || (t.path && !matches!(t.kind.as_str(), "camera" | "object"))
-                || t.aim
-                    .as_ref()
-                    .is_some_and(|s| !name(s) || t.kind != "camera")
-                || t.limits.is_some_and(|l| {
-                    !matches!(t.kind.as_str(), "object" | "bone")
-                        || l.iter()
-                            .any(|[lo, hi]| lo > hi || lo.abs() > 1e6 || hi.abs() > 1e6)
-                })
-            {
-                return Err("动画约束或初始值无效".into());
-            }
-            t.packed_only = !t.path
-                && t.route.is_none()
-                && t.limits.is_none()
-                && t.keys
-                    .iter()
-                    .all(|k| k.channels.is_none() && k.curves.is_empty());
-            t.lanes = vec![Vec::new(); size];
-            let mut prev = None;
-            for (n, k) in t.keys.iter().enumerate() {
-                if k.channels.as_ref().is_some_and(|ch| {
-                    ch.is_empty()
-                        || ch.iter().any(|i| *i >= size)
-                        || ch.windows(2).any(|v| v[0] >= v[1])
-                }) || k.curves.iter().any(|(i, c)| {
-                    *i >= size
-                        || !matches!(
-                            c.mode.as_str(),
-                            "auto" | "bezier" | "linear" | "step" | "smooth" | "in" | "out"
-                        )
-                        || [c.left, c.right]
-                            .into_iter()
-                            .flatten()
-                            .any(|[x, y]| !(0.001..=0.5).contains(&x) || y.abs() > 1e6)
-                }) {
-                    return Err("动画分量或曲线手柄无效".into());
-                }
-                for (i, lane) in t.lanes.iter_mut().enumerate() {
-                    if k.channels.as_ref().is_none_or(|v| v.contains(&i)) {
-                        lane.push(n);
-                    }
-                }
-                if k.frame > 100000
-                    || prev.is_some_and(|p| p >= k.frame)
-                    || !valid(&t.kind, &k.values)
-                    || !matches!(
-                        k.interpolation.as_str(),
-                        "step" | "linear" | "smooth" | "in" | "out" | "bezier" | "orbit"
-                    )
-                    || k.interpolation == "orbit" && t.kind != "camera"
-                    || k.ease
-                        .is_some_and(|e| e.iter().any(|v| !(0.0..=1.).contains(v)))
-                {
-                    return Err("动画关键帧需按帧号递增，且数值和插值方式有效".into());
-                }
-                prev = Some(k.frame);
             }
         }
         for target in parents.keys() {

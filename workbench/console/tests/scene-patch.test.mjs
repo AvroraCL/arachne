@@ -189,3 +189,34 @@ test('morphs run before skinning and zero overrides survive pose changes',async(
     assert.equal(mesh.geometry.attributes.position,rest);
   }
 });
+
+test('checked key updates enforce track validity and can round-trip a narrow receipt',async()=>{
+  const {animationCommand}=await import('../public/animation-keys.mjs');
+  const {applyCheckedTrackPatch}=await import('../public/paint-delivery-options.mjs');
+  const {trackReceipt,mergeTrackReceipt}=await import('../public/animation-receipt.mjs');
+  const camera={kind:'camera',target:'view',keys:[key(1),key(2)]};
+  const other={kind:'opacity',target:'ink',keys:[{frame:1,values:[.8],interpolation:'linear'}]};
+  const clip={start:1,end:2,fps:24,tracks:[camera,other]};
+  const before={id:'x',revision:2,paint:{animation:clip}};
+  const after={...before,revision:3,updated:'now',paint:{...before.paint}};
+  const updated={...camera,keys:[{...key(1),values:key(1).values.with(9,47)}]};
+  const cmd=animationCommand(clip,{...clip,tracks:[updated,other]});
+  assert.equal(cmd.op,'animationPatch');
+  assert.equal(applyCheckedTrackPatch(after.paint,cmd),true);
+  assert.equal(after.paint.animation.tracks[1],other);
+  const full={...before.paint};applyProjectRender(full,cmd);
+  assert.deepEqual(full,after.paint);
+  const reply=trackReceipt(before,after);
+  assert.deepEqual(mergeTrackReceipt(before,reply),after);
+  assert.equal(camera.keys[0].values[9],40);
+  assert.equal(trackReceipt(before,{...after,paint:full}),undefined);
+  assert.throws(()=>mergeTrackReceipt(before,{...reply,animationTracks:[[1,camera]]}),/轨道/);
+  for(const row of [{keys:[{frame:1,values:[0]}]},{remove:[1]},{keys:[key(2),key(2)]}]){
+    assert.throws(()=>applyCheckedTrackPatch(after.paint,{op:'animationPatch',patch:[{kind:'camera',target:'view',...row}]}));
+    assert.deepEqual(after.paint,full);
+  }
+  assert.equal(animationCommand(clip,{...clip,fps:30}).op,'animation');
+  assert.equal(animationCommand(clip,{...clip,tracks:[other]}).op,'animation');
+  assert.equal(applyCheckedTrackPatch(after.paint,{...cmd,extra:true}),false);
+  assert.equal(applyCheckedTrackPatch(after.paint,{...cmd,patch:[{kind:'bone',target:'unknown',keys:[key(1)]}]}),false);
+});

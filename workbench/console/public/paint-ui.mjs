@@ -1,3 +1,4 @@
+import {mergeTrackReceipt} from './animation-receipt.mjs';
 import {applyStudio,studio} from './studio-runtime.mjs';
 import {setupLanguage} from './studio-language.mjs';
 import {installKeymap} from './studio-keymap.mjs';
@@ -302,7 +303,7 @@ function renderProjectState(){
   $('update-project-model').hidden=doc?.source.format!=='glb';
   syncModelExportControl();
 }
-const renderOnlyOps=new Set(['environmentPatch','animation','renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility','sceneCollections']);
+const renderOnlyOps=new Set(['environmentPatch','animationPatch','animation','renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility','sceneCollections']);
 let slowProjectWrite=false,slowWriteTimer=null;
 function syncSlowWriteIndicator(){
   const active=(projectWrites.get(doc?.id)||0)>0;
@@ -354,9 +355,10 @@ async function api(url,data,signal){
   if(id&&savingImageStroke&&!data.strokeRequestId)throw Error('正在保存笔触，请稍后再试');
   if(id){projectWrites.set(id,(projectWrites.get(id)||0)+1);syncSlowWriteIndicator();}
   try{
-    const keep=id&&id===doc?.id&&url.endsWith('/paint/commands')&&data?.revision===doc.revision&&
-      data.operations?.length===1&&data.operations[0]?.op==='environmentPatch'&&
-      doc.paint.renderLighting?.world?.hdr?projectDocument(doc):null;
+    const op=data?.operations?.length===1?data.operations[0]?.op:null;
+    const receipt=op==='environmentPatch'&&doc?.paint.renderLighting?.world?.hdr?'environment':
+      op==='animationPatch'&&doc?.paint.animation?'animation':null;
+    const keep=receipt&&id&&id===doc?.id&&url.endsWith('/paint/commands')&&data.revision===doc.revision?projectDocument(doc):null;
     let response;
     if(url.endsWith('/paint/assets')&&data?.data instanceof Blob){
       const {data:png,...options}=data;
@@ -365,15 +367,18 @@ async function api(url,data,signal){
         method:'POST',headers:{'Content-Type':'image/png'},body:png,signal
       });
     }else{
-      response=await fetch(keep?url+'?receipt=environment':url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
+      response=await fetch(keep?url+'?receipt='+receipt:url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
         ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
     }
     let reply=await responseJson(response);
-    if(keep&&reply.retainedPanorama){
+    if(keep&&(reply.retainedPanorama||reply.animationTracks)){
       if(reply.id!==id||reply.revision!==keep.revision+1||doc?.id!==id||doc.revision!==keep.revision)
         throw Object.assign(Error('工程修订已变化'),{status:409});
-      reply.lighting.world.hdr=keep.paint.renderLighting.world.hdr;
-      reply={...keep,revision:reply.revision,updated:reply.updated,paint:{...keep.paint,renderLighting:reply.lighting}};
+      if(reply.animationTracks)reply=mergeTrackReceipt(keep,reply);
+      else{
+        reply.lighting.world.hdr=keep.paint.renderLighting.world.hdr;
+        reply={...keep,revision:reply.revision,updated:reply.updated,paint:{...keep.paint,renderLighting:reply.lighting}};
+      }
     }
     const result=activeStack(reply);
     if(result?.document?.paint)result.document=activeStack(result.document);

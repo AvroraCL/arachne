@@ -1,3 +1,4 @@
+import {trackReceipt} from './public/animation-receipt.mjs';
 import {lightingFields} from './public/lighting-state.mjs';
 import {sceneSummary,sceneState} from './scene-summary.mjs';
 import {syncCapacity,atomic} from './store.mjs';
@@ -813,6 +814,11 @@ const server=http.createServer(async(req,res)=>{
       if(operation==='commands'){
         const result=await runPaintCommands(doc,b,{deferred:true,receipt:url.searchParams.get('receipt')==='1',readOnlyScene:scenePatch});
         notifyCli(req,id,'commands',b,result,doc.source.material);
+        if(scenePatch&&b.operations[0].op==='animationPatch'&&b.strokeRequestId===undefined&&
+            url.searchParams.get('receipt')==='animation'){
+          const receipt=trackReceipt(doc,result);
+          if(receipt){send(res,200,receipt);return;}
+        }
         if(scenePatch&&b.operations[0].op==='environmentPatch'&&b.strokeRequestId===undefined&&
             url.searchParams.get('receipt')==='environment'&&result.revision===doc.revision+1&&
             typeof doc.paint.renderLighting?.world?.hdr==='string'&&

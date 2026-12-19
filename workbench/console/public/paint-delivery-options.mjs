@@ -126,6 +126,24 @@ function editState(paint,op,field){
   return !key||paint[key]===undefined?{}:{[key]:encodeRenderField(key,paint[key])};
 }
 
+// Only the store's previously validated, revision-matched scene snapshot
+// qualifies. Never take a proof flag from a wire command or a saved project.
+export function applyCheckedTrackPatch(paint,command){
+  const {op,patch}=command,clip=paint.animation;
+  if(op!=='animationPatch'||!clip||Object.keys(command).length!==2||
+    !Array.isArray(patch)||!patch.length||patch.length>128)return false;
+  const positions=new Map(clip.tracks.map((t,i)=>[t.kind+'/'+t.target,i]));
+  const indices=patch.map(row=>positions.get(row?.kind+'/'+row?.target));
+  if(indices.includes(undefined)||new Set(indices).size!==indices.length)return false;
+  const tracks=indices.map(i=>clip.tracks[i]);
+  const retained=clip.tracks.reduce((n,t)=>n+t.keys.length,0)-tracks.reduce((n,t)=>n+t.keys.length,0);
+  const updated=projectRender({action:'trackPatch',tracks,retained,patch});
+  const next=clip.tracks.slice();
+  indices.forEach((i,j)=>{next[i]=updated[j];});
+  paint.animation={...clip,tracks:next};
+  return true;
+}
+
 export function applyProjectRender(paint,command,visibility){
   const {field,payload}=projectRenderCommands.get(command.op);
   const wire=Object.fromEntries(Object.entries(command).map(([key,value])=>
