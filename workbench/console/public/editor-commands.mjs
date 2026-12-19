@@ -2,6 +2,8 @@
 // Only the hovered (or last focused) area contributes to the search dialog.
 const providers=new WeakMap();
 const terms=[
+  ['顶点倒角','bevel vertices vertex chamfer'],['栅格填充','grid fill 网格填充'],['拓扑检查','mesh diagnostics non-manifold 非流形'],
+  ['倒角修改器','bevel modifier'],['缩裹','shrinkwrap 贴合'],['简化','decimate 减面'],['曲线变形','curve bend'],
   ['指定材质','assign material 分配材质 赋予材质 新建材质 独立副本'],
   ['复制','duplicate copy'],['分离','separate split'],['合并','join merge'],['三角化','triangulate'],['转四边','tris to quads'],
   ['法线','normals flip recalculate'],['缝合边','seam'],['原点','origin'],['应用变换','apply transforms'],['底面贴地','ground floor'],

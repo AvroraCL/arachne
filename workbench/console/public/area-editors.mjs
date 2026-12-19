@@ -486,7 +486,7 @@ export function registerAreaEditors(registry,bridge){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
         return {icon:['curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
-          shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
+          shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
       });
     }
     function deletionAction(ids){
@@ -1757,6 +1757,18 @@ export function registerAreaEditors(registry,bridge){
       const key=event.key.toLowerCase(),mod=event.metaKey||event.ctrlKey;
       if(key==='f9'&&inModeling()&&!mod&&!modeler.isDragging()){
         event.preventDefault();event.stopPropagation();if(!event.repeat)void openMesh(null);return;
+      }
+      if(mode==='edit'&&event.target.matches('canvas')&&!modeler.isDragging()){
+        const opType=mod&&event.shiftKey&&!event.altKey&&event.code==='KeyB'?'vertexBevel':
+          !mod&&!event.shiftKey&&event.altKey&&event.code==='KeyE'?'extrude':null;
+        if(opType){
+          event.preventDefault();event.stopPropagation();
+          if(event.repeat)return;
+          const op=modeler.meshOperation(opType);
+          if(op)void openMesh(op).catch(ctx.error);
+          else status.textContent=opType==='vertexBevel'?'请在顶点模式选择顶点':'请在面模式选择要挤出的面';
+          return;
+        }
       }
       if(mode==='edit'&&event.target.matches('canvas')&&!event.shiftKey&&!event.altKey&&!modeler.isDragging()){
         const type=(mod?{b:'bevel',r:'loop'}:{e:'extrude',i:'inset'})[key];

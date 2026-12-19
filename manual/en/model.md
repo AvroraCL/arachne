@@ -79,7 +79,7 @@ The rim of a cap must be nearly planar. Caps and bridges work within one mesh pr
 ## Knife and dissolve
 
 1. Select an object and press `Tab` for Edit mode. Press `K`, click a visible edge, then click another edge. Hold `Shift` to pick an exact midpoint.
-2. Click another edge to continue. `Backspace` removes the last point, `Enter` commits the cut, and `Esc` or right-click cancels. Cuts run from edge to edge across the visible surface of one mesh primitive.
+2. Click another edge to continue. `Backspace` removes the last point, `Enter` commits the cut, and `Esc` or right-click cancels. By default the knife follows the visible surface between edges.
 3. The new edges become selected. Press `Ctrl / ⌘ + X` to dissolve them while keeping the surface. You can also dissolve vertices in vertex mode. Check the warning if a seam, a sharp edge or a UV discontinuity prevents a merge.
 
 ![Cutting the white top cover of M-01. Orange marks the placed segment and green shows the next target.](assets/manual-knife.jpg)
@@ -100,3 +100,13 @@ Update a GLB from the File menu. If the UVs, triangle indices or vertex count ch
 ## Add thickness to a sheet
 
 Select a static mesh and choose 实体化. Enter the thickness in local millimeters and choose inward, outward or both. Enable 封边 to connect open edges. Use F9 for the last operation or edit the existing modifier. Check tight bends for intersecting inner walls.
+
+{{development}}
+
+## Inspect and reshape a mesh
+
+- Select one object and choose 物体 → 拓扑检查. Duplicate detection compares all three corner positions. Open edges are common on sheets. Inspection leaves the geometry untouched.
+- In 物体 → 形变与简化, bevel by angle, simplify, shrinkwrap to a second mesh or bend along an arc or spline. Protected borders, sharp edges and UV seams can prevent simplification from reaching the target ratio. In Mirror, 裁切与合并 keeps one side and joins the centerline. Press `F9` to edit or disable a modifier.
+- Select faces and press `Alt + E` to extrude a region, follow vertex normals or extrude individual faces. Select vertices and press `Ctrl / ⌘ + Shift + B` to bevel them. For an open loop with an even number of edges in one material slot, right-click and choose 栅格填充 to adjust span and offset.
+- With Knife active, press `C` for 45° increments and `Z` to cut through. Start outside the mesh and cross entire faces. One operation can cut several visible material slots on the same object.
+- In Retopology mode, use 顶点吸附 for vertex snapping. Shift-drag outward from a boundary to lay a strip of quads. Undo removes the strip in one step. Use 自动贴合 to project the draft onto the visible surface.
