@@ -250,6 +250,8 @@ struct TileCoordinates<'a> {
     texels: &'a [i64],
     surface: Option<&'a ProjectionScene>,
     start: usize,
+    // Only independent UV masks need the neighboring rows in this view.
+    mask_band: Option<&'a TileCoordinates<'a>>,
     mask_coordinates: RefCell<mask_strokes::TileCoordinates>,
     anchors: RefCell<HashMap<String, PaintAnchors>>,
     below: RefCell<Vec<WorkingPixel>>,
@@ -505,6 +507,16 @@ impl Layer {
     fn authored_coverage(
         &self, tile: &TileCoordinates<'_>, ids: &[isize], local_uv: Option<MaterialUv<'_>>,
     ) -> Result<MaskCoverage> {
+        if let Some(band) = tile.mask_band.filter(|_| self.mask_plan.active()) {
+            debug_assert!(local_uv.is_none() && ids.len() == tile.ids.len());
+            let from = tile.start - band.start;
+            let core = from..from + ids.len();
+            return Ok(match self.authored_coverage(band, band.ids, None)? {
+                MaskCoverage::Wide(v) => MaskCoverage::Wide(v[core].to_vec()),
+                MaskCoverage::Narrow(v) => MaskCoverage::Narrow(v[core].to_vec()),
+                value => value,
+            });
+        }
         let base = self.mask_plan.base();
         if let Some(MaskStrokes::Rectangle(rect)) = &self.mask_strokes {
             let scene = tile.surface.expect("stroke masks have a registered atlas");
@@ -1601,6 +1613,17 @@ impl Stack {
         (margin, tile_size)
     }
 
+    // If every neighborhood read is local to a UV mask, only that mask
+    // needs the halo. Projected and painted layers may pass subsets of IDs,
+    // while layer filters and anchors can depend on the surrounding stack.
+    fn independent_masks(&self) -> bool {
+        self.layers.iter().flatten().all(|l| {
+            l.color_filters.is_none() && l.data_filters.is_empty()
+                && (!l.mask_plan.active() || (l.mask_plan.uv_filters_only()
+                    && l.projection.is_none() && l.paint.is_none() && l.decal.is_none()))
+        })
+    }
+
     // Retain absolute texel IDs and gather filter halos outside the output band.
     fn bake_rows<const STRIDE: usize>(
         &self, side: usize, surface: Option<&ProjectionScene>, capture_graph: bool,
@@ -1618,6 +1641,7 @@ impl Stack {
                     texels: &[],
                     surface: None,
                     start: 0,
+                    mask_band: None,
                     mask_coordinates: RefCell::default(),
                     anchors: RefCell::default(), below: RefCell::default(),
                 },
@@ -1634,8 +1658,11 @@ impl Stack {
             });
         }
         let total = side * side;
-        let (margin, tile_size) = self.bake_layout(side);
+        let (halo, tile_size) = self.bake_layout(side);
+        let separate = halo > 0 && surface.is_some() && self.independent_masks();
+        let margin = if separate { 0 } else { halo };
         let capacity = total.min(tile_size + 2 * margin);
+        let input_size = total.min(tile_size + 2 * halo);
         let requested = std::env::var("ARACHNE_BAKE_THREADS").ok()
             .and_then(|value| value.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(8);
         let worker_limit = (1_048_576 / capacity).clamp(1, 8).min(requested);
@@ -1662,9 +1689,9 @@ impl Stack {
          -> Result<()> {
             let mut working = vec![[0.0; 14]; capacity];
             let mut graph_work = vec![[0.0; 14]; if needs_graph { capacity } else { 0 }];
-            let ids: Vec<_> = (0..capacity as isize).collect();
+            let ids: Vec<_> = (0..input_size as isize).collect();
             let mut texels = Vec::with_capacity(if needs_graph { capacity } else { 0 });
-            let mut uv = Vec::with_capacity(capacity);
+            let mut uv = Vec::with_capacity(input_size);
             let mut marks = vec![0u8; if margin > 0 && written_band.is_some() { capacity } else { 0 }];
             for (local_tile, out) in out_band.chunks_mut(tile_size).enumerate() {
                 let local_start = local_tile * tile_size;
@@ -1672,8 +1699,10 @@ impl Stack {
                 let start = first.saturating_sub(margin);
                 let count = total.min(first + out.len() + margin) - start;
                 let core = first - start..first - start + out.len();
+                let input_start = first.saturating_sub(halo);
+                let input_end = total.min(first + out.len() + halo);
                 uv.clear();
-                uv.extend((start..start + count).map(|index| {
+                uv.extend((input_start..input_end).map(|index| {
                     [
                         (index % side) as f64 / edge,
                         1.0 - (index / side) as f64 / edge,
@@ -1693,10 +1722,17 @@ impl Stack {
                     marks[..count].fill(0);
                     &mut marks[..count]
                 };
+                let mask_band = separate.then(|| TileCoordinates {
+                    side, uv: &uv, ids: &ids[..uv.len()], texels: &[], surface,
+                    start: input_start, mask_band: None, mask_coordinates: RefCell::default(),
+                    anchors: RefCell::default(), below: RefCell::default(),
+                });
+                let skip = start - input_start;
                 self.tile(
                     &TileCoordinates {
                         side,
-                        uv: &uv,
+                        uv: &uv[skip..skip + count],
+                        mask_band: mask_band.as_ref(),
                         ids: &ids[..count],
                         texels: &texels,
                         surface,
