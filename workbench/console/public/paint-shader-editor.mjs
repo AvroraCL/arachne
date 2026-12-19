@@ -12,14 +12,20 @@ import {workspaceIcons,optionIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {readNodeClipboard,writeNodeClipboard} from './node-clipboard.mjs';
 
-const labels={anisotropy:'各向异性',anisotropyRotation:'旋转（圈）',filmThickness:'厚度 (nm)',filmIor:'薄膜折射率',ior:'折射率',...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
-const operations={add:'加',subtract:'减',multiply:'乘',divide:'除',minimum:'最小值',maximum:'最大值'};
+const labels={...materialPortNames,anisotropy:'各向异性',anisotropyRotation:'旋转（圈）',filmThickness:'厚度 (nm)',filmIor:'薄膜折射率',ior:'折射率',...Object.fromEntries(Object.entries(channelSpecs).map(([k,s])=>[k,s.name])),color:'颜色',value:'数值',a:'A',b:'B',factor:'系数',low:'起点颜色',high:'终点颜色',metallic:'金属度',roughness:'粗糙度',x:'偏移 X',y:'偏移 Y',scale:'缩放',rotation:'旋转',detail:'细节',phase:'相位（弧度）',pattern:'图案',profile:'波形',operation:'运算',asset:'图像',colorSpace:'颜色空间',worldRadius:'三维半径',uvRadius:'二维半径（px）',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度',tipAsset:'图片笔尖',textureAsset:'笔刷纹理',pressure:'压感不透明度',pressureSize:'压感大小',mirror:'镜像 X',red:'红色',green:'绿色',blue:'蓝色'};
+const operations={add:'加',subtract:'减',multiply:'乘',divide:'除',minimum:'最小值',maximum:'最大值',power:'乘方',abs:'绝对值',sqrt:'平方根',sin:'正弦',cos:'余弦',floor:'向下取整',ceil:'向上取整',fract:'小数部分',less:'小于',greater:'大于',modulo:'取余'};
+const menus={
+  operation:operations,pattern:wavePatterns,profile:waveProfiles,
+  vectorOp:{add:'相加',subtract:'相减',multiply:'相乘',divide:'相除',normalize:'归一化',cross:'叉乘',dot:'点乘',length:'长度'},
+  mode:{multiply:'正片叠底',screen:'滤色',overlay:'叠加',add:'相加',subtract:'相减',difference:'差值',darken:'变暗',lighten:'变亮',softLight:'柔光'},
+  direction:{linear:'线性',radial:'径向',sphere:'球形',diagonal:'对角线'},projection:{xy:'XY',xz:'XZ',yz:'YZ'}
+};
 // Blender 5.1 node_add_menu_shader.py, restricted to nodes this graph can create.
 const wireStroke=kind=>['cut','mute','reroute-cut'].includes(kind);
 const nodeMenuGroups=[
-  ['输入',['color','uv','value','paint','brush']],['输出',['output']],['着色器',['glass','pbr']],
-  ['颜色',['ramp','mix','combineColor','separateColor']],['纹理',['image','noise','noise3d','wave']],
-  ['实用工具',[['数学',['math']],['矢量',['mapping']]]],['布局',['reroute']]
+  ['输入',['color','uv','coordinates','geometryNormal','fresnel','value','paint','brush']],['输出',['output']],['着色器',['principled','pbr','glass','emission','transparent','mixSurface','addSurface']],
+  ['颜色',['ramp','mix','blend','curves','invert','combineColor','separateColor']],['纹理',['image','noise','noise3d','wave','checker','brick','voronoi','whiteNoise','gradient']],
+  ['实用工具',[['数学',['math','mapRange','clamp']],['矢量',['mapping','mapping3','vectorMath','combineXYZ','separateXYZ','inspectUV']],['法线',['normalMap','normalBlend','bump']]]],['布局',['reroute']]
 ];
 const nodeIcons={reroute:'chain',paint:'fillLayer',color:'colorRange',value:'adjustment',uv:'grid',mapping:'transform',
   wave:'smooth',noise:'rendered',noise3d:'rendered',image:'image',separateColor:'colorRange',combineColor:'colorRange',
@@ -38,7 +44,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   const lifecycle=new AbortController(),signal=lifecycle.signal;let disposed=false;host.classList.add('shader-editor');
   let target=null,nodeTypes=materialNodeTypes,socketSpecs=new Map();
   const nodeWidth=node=>node.type==='reroute'?20:224;
-  const portNames={...materialPortNames,brush:'笔刷',worldRadius:'三维半径',uvRadius:'二维半径',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度'};
+  const portNames={...materialPortNames,x:'X',y:'Y',brush:'笔刷',worldRadius:'三维半径',uvRadius:'二维半径',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度'};
   // Uninitialized GLB slots have no image assets to preview until the first
   // transaction extracts their maps. Never send a draft to the primary slot.
   const draft=(graph,at=origin)=>{if(!graph||!target?.source)onDraft(graph,at);};
@@ -279,7 +285,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       const values={...spec.defaults,...node.params},inlineOutputs=new Set(Object.keys(spec.outputs).filter(port=>Object.hasOwn(values,port)&&!Object.hasOwn(spec.inputs,port)));
       const outputs=el('div','shader-outputs');
       for(const [port,type] of Object.entries(spec.outputs))if(!inlineOutputs.has(port)){
-        const row=el('div','shader-port-row out');row.append(el('span','',node.type==='glass'?'BSDF':portNames[port]),socket(node,port,'out',type));outputs.append(row);
+        const row=el('div','shader-port-row out');row.append(el('span','',node.type==='glass'?'BSDF':node.type==='coordinates'&&port!=='uv'?(port==='point'?'相对原点':'场景坐标'):portNames[port]),socket(node,port,'out',type));outputs.append(row);
       }
       if(outputs.children.length)box.append(outputs);
       const params=el('div','shader-params'),incoming=new Map(graph.links.filter(link=>link.to.node===node.id&&!link.muted).map(link=>[link.to.port,link.from]));
@@ -303,7 +309,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
           row.replaceWith(wrapper);wrapper.append(row,socket(node,port,'in',spec.inputs[port],incoming.has(port)));
         }
       }
-      const menuParams=['pattern','profile','operation','asset','colorSpace','tipAsset','textureAsset'];
+      const menuParams=[...Object.keys(menus),'asset','colorSpace','tipAsset','textureAsset'];
       for(const param of menuParams)if(Object.hasOwn(values,param))params.append(parameterRow(param,values[param]));
       for(const [port,type] of Object.entries(spec.inputs)){
         if(node.type==='pbr'&&target?.source&&sourceFields.rows[port])continue;
@@ -316,7 +322,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         }else row.append(el('span','shader-unlinked',node.type==='glass'&&port==='normal'?'默认法线':'未连接'));
         params.append(row);
       }
-      if(node.type==='ramp'){
+      if(node.type==='principled'){
+        const extra=el('details','shader-film');extra.open=openFilms.has(node.id);
+        extra.append(el('summary','','表面光学'));
+        for(const param of ['coat','coatRoughness','sheen','sheenRoughness','transmission','ior','subsurface'])extra.append(parameterRow(param,values[param]));
+        extra.ontoggle=()=>{if(!extra.isConnected)return;if(extra.open)openFilms.add(node.id);else openFilms.delete(node.id);lines();};
+        params.append(extra);
+      }else if(node.type==='ramp'){
         const expected=structuredClone(origin);
         params.append(materialRampEditor(values,(patch,saveNow)=>{
           if(!allowed()||!box.isConnected||!originCurrent(expected))return;
@@ -348,7 +360,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
           }
           else if(param==='colorSpace')input.append(...textureColorSpaces.map(([id,label])=>new Option(label,id)));
           else{
-            const options=param==='pattern'?wavePatterns:param==='profile'?waveProfiles:operations;
+            const options=menus[param];
             for(const [id,text] of Object.entries(options))input.append(new Option(text,id));
           }
         }else{
@@ -358,9 +370,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
             if(Number.isFinite(spec.defaults?.[param]))input.dataset.scrubDefault=String(spec.defaults[param]);
             input.dataset.scrubSpeed=['filmThickness','uvRadius','smoothing','tipAngle','roundness','scatter','grain'].includes(param)?'1':param==='rotation'?'.5':'.01';
             const limits=node.type==='brush'?brushParamRanges[param]:node.type==='glass'?({ior:[0,1000],roughness:[0,1],anisotropy:[-1,1],anisotropyRotation:[0,1],filmThickness:[0,100000],filmIor:[1,1000]})[param]:
-              ['noise','noise3d'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
+              ['noise','noise3d'].includes(node.type)&&param==='detail'?[0,15]:['factor','metallic','roughness','coat','coatRoughness','sheen','sheenRoughness','transmission','subsurface','height','alpha','ao','red','green','blue'].includes(param)?[0,1]:null;
             if(limits)[input.min,input.max]=limits.map(String);
-            if(param==='ior')input.title='折射率 · 可连接图像的数值输出或数学节点';
+            if(param==='ior'&&node.type==='glass')input.title='折射率 · 可连接图像的数值输出或数学节点';
             if(param==='anisotropy')input.title='拉伸高光，负值将方向旋转 90°';
             if(param==='filmThickness')input.title='厚度为 0 时关闭薄膜干涉';
           }
@@ -442,7 +454,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         }
         if(!nodeTypes[entry])return [];
         if(entry==='output')return [{label:nodeTypes.output.name,icon:nodeIcons.output,enabled:false,title:'此节点树已有唯一的输出节点'}];
-        return [{label:nodeTypes[entry].name,icon:nodeIcons[entry],keywords:entry==='glass'?'glass bsdf 折射 透射':entry,run:()=>addNode(entry,at)}];
+        return [{label:nodeTypes[entry].name,icon:nodeIcons[entry]||'settings',keywords:entry==='glass'?'glass bsdf 折射 透射':entry,run:()=>addNode(entry,at)}];
       });
     }
     return items(nodeMenuGroups);

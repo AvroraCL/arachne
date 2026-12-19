@@ -27,6 +27,10 @@ export function installGlassOptics(shader){
     if(!source.includes(before))throw Error('路径追踪玻璃接口已变化 '+before);
     source=source.replace(before,after);
   }
+  // Upstream computes the clearcoat Fresnel term at eta=1.5. GLSL pow
+  // with a negative base is undefined even with exponent 2 on SwiftShader.
+  replace('return pow( ( 1.0 - eta ) / ( 1.0 + eta ), 2.0 );',
+    'float ratio = ( 1.0 - eta ) / ( 1.0 + eta ); return ratio * ratio;');
   replace('struct Material {','struct Material { float opticalCode;');
   replace('m.thinFilm = bool( s11.b );','m.thinFilm = bool( s11.b ); m.opticalCode = s11.w;');
   replace('struct SurfaceRecord {','struct SurfaceRecord { float stretch;');

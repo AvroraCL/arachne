@@ -71,6 +71,18 @@ export function glassMaterial(source,surface,material=new THREE.MeshPhysicalMate
     material.side=source.side;material.userData={...source.userData};
   }
   material.defines={STANDARD:'',PHYSICAL:''};
+  material.clearcoat=surface.coat??0;material.clearcoatRoughness=surface.coatRoughness??0;
+  material.sheen=surface.sheen??0;material.sheenColor.setRGB(1,1,1);material.sheenRoughness=surface.sheenRoughness??1;
+  if(surface.principled){
+    material.transmission=surface.transmission;
+    material.ior=ior;
+    material.thickness=surface.transmission>0?source.thickness||.01:0;
+    material.anisotropy=material.iridescence=0;
+    material.onBeforeCompile=THREE.Material.prototype.onBeforeCompile;
+    delete material.userData.arachneGlass;
+    material.needsUpdate=true;
+    return material;
+  }
   material.metalness=0;material.metalnessMap=indexMap;
   material.emissive.set(0);material.emissiveMap=null;
   material.alphaTest=0;material.alphaHash=false;material.alphaMap=null;

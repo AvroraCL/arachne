@@ -33,6 +33,18 @@ const REFERENCE: &str = "GLB 内嵌贴图引用无效";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GlassSurface {
+    #[serde(default)]
+    principled: bool,
+    #[serde(default)]
+    coat: f64,
+    #[serde(default)]
+    coat_roughness: f64,
+    #[serde(default)]
+    sheen: f64,
+    #[serde(default)]
+    sheen_roughness: f64,
+    #[serde(default)]
+    transmission: f64,
     ior: f64,
     ior_map: bool,
     anisotropy: f64,
@@ -949,7 +961,20 @@ fn apply_glass_surfaces(
         }
         let mut ext: Object = field(material, "extensions")?.unwrap_or_default();
         ext.shift_remove("KHR_materials_unlit");
-        set(&mut ext, "KHR_materials_transmission", json!({"transmissionFactor":1.0}))?;
+        let transmission = if glass.principled { glass.transmission } else { 1. };
+        set(&mut ext, "KHR_materials_transmission", json!({"transmissionFactor":transmission}))?;
+        if glass.principled {
+            for (key, enabled, value) in [
+                ("KHR_materials_clearcoat",glass.coat>0.,json!({"clearcoatFactor":glass.coat,"clearcoatRoughnessFactor":glass.coat_roughness})),
+                ("KHR_materials_sheen",glass.sheen>0.,json!({"sheenColorFactor":[glass.sheen,glass.sheen,glass.sheen],"sheenRoughnessFactor":glass.sheen_roughness}))
+            ] {
+                ext.shift_remove(key);
+                if enabled {
+                    set(&mut ext,key,value)?;
+                    if !used.iter().any(|s|s==key) {used.push(key.to_owned());}
+                }
+            }
+        }
         set(&mut ext, "KHR_materials_ior", json!({"ior":ior}))?;
         let anisotropy = "KHR_materials_anisotropy";
         let film = "KHR_materials_iridescence";
@@ -972,6 +997,7 @@ fn apply_glass_surfaces(
             if !used.iter().any(|s| s == film) { used.push(film.into()); }
         }
         set(material, "extensions", ext)?;
+        if glass.principled {continue;}
         set(material, "alphaMode", "OPAQUE")?;
         material.shift_remove("alphaCutoff");
         material.shift_remove("emissiveTexture");

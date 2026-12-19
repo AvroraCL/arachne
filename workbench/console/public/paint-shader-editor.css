@@ -158,3 +158,9 @@
 .custom-select-menu.shader-type-menu{--select-menu-width:136px}
 .shader-type-menu .custom-select-group{display:grid;gap:2px}
 .shader-type-menu .custom-select-group-title{padding:4px 8px;color:var(--ui-muted,#aaa);font-size:11px}
+
+.shader-node:is([data-type=principled],[data-type=mixSurface],[data-type=addSurface],[data-type=transparent],[data-type=emission]){--node-title:var(--shader-pbr-title)}
+.shader-node:is([data-type=checker],[data-type=brick],[data-type=voronoi],[data-type=gradient],[data-type=whiteNoise]){--node-title:#a45825}
+.shader-node:is([data-type=normalMap],[data-type=normalBlend],[data-type=bump],[data-type=coordinates],[data-type=mapping3],[data-type=vectorMath],[data-type=geometryNormal]){--node-title:#7555a1}
+.shader-node:is([data-type=curves],[data-type=blend],[data-type=invert]){--node-title:#8b6c22}
+.shader-port[data-type=point]{--socket:#8680d2}
