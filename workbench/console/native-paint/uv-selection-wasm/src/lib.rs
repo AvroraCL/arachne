@@ -123,6 +123,7 @@ mod model_normals;
 mod edit_buffers;
 mod seam_topology;
 mod skin_pose;
+mod skin_weights;
 mod model_position_read;
 mod model_selection;
 mod model_edit_selection;
@@ -614,6 +615,15 @@ mod wasm {
     pub unsafe extern "C" fn uv_selection_link(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::uv_link::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn skin_weights(pointer: *const f64, length: usize, action: u32, count: usize, bones: usize) -> u64 {
+        let data = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::skin_weights::process(data, action, count, bones) {
+            Ok(bytes) => reply_bytes(bytes),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
     }
 
     #[no_mangle]

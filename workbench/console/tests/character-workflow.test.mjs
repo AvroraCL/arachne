@@ -121,3 +121,18 @@ test('重拓扑沿 X 补全并焊接中线，贴面松弛保留开放边界',asy
   assert.deepEqual(next.points[1],draft.points[1]);
   assert.deepEqual(relaxDraft(draft,()=>[0,0,20]),draft);
 });
+
+test('sparse smoothing shares split vertices within a primitive and invalidates changed geometry',()=>{
+  const a=mesh('a',[0,0,0,1,0,0,0,1,0,0,0,0,2,0,0,0,2,0]);
+  const b=mesh('a',[0,0,0,1,0,0,0,1,0]);
+  const bones=[{object:'a',weight:1,weights:{4:0}},{object:'a',weight:0,weights:{4:1}}];
+  const run=()=>manageWeights(bones,'a',[a,b],{action:'smooth'})[1].weights;
+  assert.equal(run()[0],.125);
+  assert.equal(run()[6],undefined);
+  const p=a.geometry.attributes.position;
+  p.setX(3,3);p.needsUpdate=true;
+  assert.equal(run()[0],undefined);
+  assert.equal(run()[3],.25);
+  const locked={object:'a',weight:.7,weightLocked:true};
+  assert.throws(()=>manageWeights([...bones,locked,locked],'a',[a],{action:'limit'}),/锁定/);
+});

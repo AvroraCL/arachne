@@ -2895,3 +2895,58 @@ export function bakeMotionBatch(clip,start,count){
     return channels;
   });
 }
+
+// SKW1 contains either a packed adjacency table or (vertex, bone, weight)
+// records. Read before releasing the reply, never retain a WASM view.
+function skinReply(data,action,count,bones,read){
+  return kernelReply(kernel.skin_weights(data.byteOffset,data.length,action,count,bones),bytes=>{
+    if(bytes[0]===123)return readProjectJSON(bytes);
+    if(decoder.decode(bytes.subarray(0,4))!=='SKW1')throw Error('蒙皮权重数据无效');
+    return read(bytes.subarray(4));
+  });
+}
+const skinLinks=new WeakMap();
+function skinAdjacency(g){
+  const a=g.attributes.position,index=g.index,n=a.count,len=index?.count??n;
+  const key=[a,a.data??a,(a.data??a).version,n,index,index?.version,len];
+  const prior=skinLinks.get(g);
+  if(prior&&key.every((v,i)=>v===prior.key[i]))return prior.table;
+  const data=coordinates(3*n+len);
+  for(let i=0;i<n;i++){
+    data[3*i]=a.getX(i);data[3*i+1]=a.getY(i);data[3*i+2]=a.getZ(i);
+  }
+  for(let i=0;i<len;i++)data[3*n+i]=index?index.getX(i):i;
+  const table=skinReply(data,0,n,0,bytes=>new Uint32Array(bytes.slice().buffer));
+  skinLinks.set(g,{key,table});
+  return table;
+}
+
+export function sparseWeights(records,count,{action,threshold=0,limit=0,offset=0,meshes,map},emit){
+  const code={clean:1,limit:2,smooth:3,transfer:4,bind:5}[action];
+  const links=code===3?meshes.map(m=>skinAdjacency(m.geometry)):[];
+  const keys=records.map(({skin})=>Object.keys(skin?.weights??{}));
+  const data=coordinates(4+records.length*3+keys.reduce((n,k)=>n+2*k.length,0)+
+    (map?.length??0)+links.reduce((n,t)=>n+t.length,0));
+  data.set([threshold,limit,code===5?0xffffffff:capacity.weights,offset]);
+  let k=4;
+  for(const [j,{skin,locked}] of records.entries()){
+    data[k++]=locked?1:0;data[k++]=skin?.weight??0;data[k++]=keys[j].length;
+    for(const i of keys[j]){data[k++]=Number(i);data[k++]=skin.weights[i];}
+  }
+  if(map)data.set(map,k);
+  // One offset per vertex. Coincident vertices refer to the same list.
+  let base=0,start=0;
+  for(const [j,table] of links.entries()){
+    const n=meshes[j].geometry.attributes.position.count;
+    for(let i=0;i<n;i++)data[k+base+i]=start+table[i];
+    for(let i=n;i<table.length;){
+      const length=table[i++];data[k+count+start++]=length;
+      for(let q=0;q<length;q++)data[k+count+start++]=base+table[i++];
+    }
+    base+=n;
+  }
+  skinReply(data,code,count,records.length,bytes=>{
+    const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+    for(let i=0;i<v.byteLength;i+=16)emit(v.getUint32(i,true),v.getUint32(i+4,true),v.getFloat64(i+8,true));
+  });
+}
