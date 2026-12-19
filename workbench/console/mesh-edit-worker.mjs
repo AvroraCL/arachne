@@ -6,6 +6,8 @@ import {readUVLayout,analyzeUVLayout} from './mesh-uv.mjs';
 import {unpack} from './mesh-glb.mjs';
 
 const fileCache=new Map();
+// Only immutable input buffers owned by this worker can reuse a checkpoint.
+let lastInput,session;
 async function readCachedFile(file){
   const stat=await fs.stat(file);
   const key=`${stat.size}:${stat.mtimeMs}`;
@@ -25,7 +27,10 @@ async function handleJob({file,request,output,baked}){
   }
   if(request.history)return meshHistory(bytes);
   const bakedBytes=baked?await fs.readFile(baked):null;
-  const result=await evaluateMesh(bytes,request,bakedBytes);
+  if(lastInput!==bytes){
+    lastInput=bytes;session={};
+  }
+  const result=await evaluateMesh(bytes,request,bakedBytes,session);
   if(request.preview&&request.operation?.type==='uvAtlas')return result;
   if(request.preview){
     const parts=result.visibleParts.map(({node,primitive,mesh,materialName,replaceNode})=>({

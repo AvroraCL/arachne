@@ -1,5 +1,5 @@
 import {getHeapStatistics} from 'node:v8';
-import {capacity,recommendedCapacity,editVertexIds,packEditTriangles} from './public/uv-selection-geometry.mjs';
+import {capacity,recommendedCapacity,editVertexIds,packEditTriangles,reserveEditUV} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
 
 export function unpack(bytes){
@@ -116,16 +116,10 @@ export function triangles(face){
   return tris;
 }
 export const edgeKey=(a,b)=>a<b?a+','+b:b+','+a;
-export function occupiedUv(file,part){
-  if(part.attributes.TEXCOORD_0==null)return [];
-  const uv=rows(file,part.attributes.TEXCOORD_0,'VEC2');
-  const indices=part.indices==null?uv.map((_,i)=>i):rows(file,part.indices,'SCALAR',true);
-  const footprints=[];
-  for(let i=0;i<indices.length;i+=3){
-    const tri=indices.slice(i,i+3).map(j=>uv[j]);
-    footprints.push(tri.map(([u,v])=>new Vector2(u,v)));
-  }
-  return footprints;
+export function reserveOriginalUV(file,part,cells){
+  if(part.attributes.TEXCOORD_0==null)return;
+  const read=(id,type)=>accessorRange(file.doc,id,type,file.bin.length).flatValues(file.bin);
+  reserveEditUV(cells,read(part.attributes.TEXCOORD_0,'VEC2'),part.indices==null?null:read(part.indices,'SCALAR'));
 }
 export function boundary(faces){
   const edges=new Map();

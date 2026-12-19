@@ -364,3 +364,17 @@ test('solidify replays thickness from source, switches direction and rim',async(
   assert.equal(boundary([...part(b.bytes).faces.values()]).length,8);
   assert.equal(meshHistory(b.bytes).length,1);
 });
+
+test('dragging after a face edit reuses an immutable cage without changing later previews',async()=>{
+  const base=await edit(cube(),{type:'extrude',triangles:[0],mm:2});
+  const cache={};
+  for(const mm of [1,4,2,1]){
+    const request={preview:true,operation:{type:'extrude',node:0,triangles:[0],mm}};
+    const view=async session=>{
+      const {visibleParts:[{mesh}]}=await evaluateMesh(base.bytes,request,null,session);
+      return previewGeometry(mesh,true);
+    };
+    assert.deepEqual(await view(cache),await view());
+  }
+  assert.ok(cache.cage);
+});

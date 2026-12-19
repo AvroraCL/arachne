@@ -15,6 +15,7 @@ mod adjustment_schema;
 #[path = "../../capacity.rs"]
 mod capacity;
 mod mesh_shading;
+mod edit_atlas;
 mod subdivision;
 mod surface_cache;
 #[path = "../../marking.rs"]

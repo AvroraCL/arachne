@@ -15,7 +15,7 @@ const lerp=(a,b,t,id)=>({id,p:a.p.clone().lerp(b.p,t),uv:a.uv.clone().lerp(b.uv,
 // Reserve empty atlas cells conservatively. Existing UV islands, including their interiors, stay intact.
 export function chartFaces(mesh,faces,{flipV=false}={}){
   if(!faces.length)return;
-  const size=128,used=new Uint8Array(size*size),fresh=new Set(faces);
+  const size=128,used=mesh.reservedCells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
   const cell=x=>Math.max(0,Math.min(size-1,Math.floor(x*size)));
   function reserve(points){
     const ys=points.map(p=>p.y),min=Math.min(...ys),max=Math.max(...ys);

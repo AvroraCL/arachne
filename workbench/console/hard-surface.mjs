@@ -8,7 +8,7 @@ import {Matrix3,Matrix4,Vector3} from 'three';
 import {spawnSync} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {createHash} from 'node:crypto';
-import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,occupiedUv} from './mesh-glb.mjs';
+import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,reserveOriginalUV} from './mesh-glb.mjs';
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
 import {editAcrossMeshes} from './mesh-multi-edit.mjs';
@@ -263,10 +263,19 @@ function weldMesh(mesh,op,countOnly){
   }
   return {count:targets.size,survivors:new Set(Array.from(ids,id=>targets.get(id)??id))};
 }
-export async function evaluateMesh(bytes,request,bakedBytes){
-  return replayMesh(bytes,request,bakedBytes);
+function copyCage(mesh){
+  const faces=new Map();
+  for(const [id,face] of mesh.faces){
+    const copy=face.map(c=>({...c,p:c.p.clone(),n:c.n?.clone(),uv:c.uv.clone()}));
+    if(face.sourceTriangles)copy.sourceTriangles=face.sourceTriangles;
+    faces.set(id,copy);
+  }
+  return {...mesh,faces,affected:undefined,reservedUv:undefined,reservedCells:undefined};
 }
-async function replayMesh(bytes,request,bakedBytes,capture){
+export async function evaluateMesh(bytes,request,bakedBytes,session){
+  return replayMesh(bytes,request,bakedBytes,null,session);
+}
+async function replayMesh(bytes,request,bakedBytes,capture,session){
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
   if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
   const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
@@ -361,7 +370,18 @@ async function replayMesh(bytes,request,bakedBytes,capture){
   }
   const primitiveCount=node=>Math.max(doc.meshes[doc.nodes[node].mesh].primitives.length,
     ...[...changed.values()].filter(p=>p.node===node).map(p=>p.i+1));
+  // Only a single, unchanged material partition may reuse other parts' UVs.
+  // Baked gestures, history changes, mixed targets and replay always start fresh.
+  const last=steps.at(-1);
+  const simple=!bakedBytes&&!capture&&!frames.length&&!uvEdit&&request.index==null&&insert<0&&last&&
+    steps.every(s=>!s.targets&&s.node===last.node&&s.primitive===last.primitive&&
+      ['extrude','inset','bevel','loop'].includes(s.type));
+  const memo=simple&&(request.preview&&session?session:{});
+  const slot=simple&&last.node+':'+last.primitive;
+  if(memo&&(memo.source!==bytes||memo.slot!==slot)){memo.source=bytes;memo.slot=slot;memo.cage=null;memo.cells=null;}
   function reserveAtlas(node,i,mesh){
+    if(memo?.cells){mesh.reservedCells=memo.cells;mesh.reservedUv=[];return;}
+    const cells=new Uint8Array(128*128);
     const footprints=[],visited=new Set();
     doc.nodes.forEach((obj,id)=>{
       if(obj.mesh==null||hidden.has(id))return;
@@ -377,11 +397,13 @@ async function replayMesh(bytes,request,bakedBytes,capture){
         }else{
           const original=doc.meshes[obj.mesh].primitives[k];
           if(visited.has(original)||original.material!==mesh.material)continue;
-          visited.add(original);for(const tri of occupiedUv(file,original))footprints.push(tri);
+          visited.add(original);reserveOriginalUV(file,original,cells);
         }
       }
     });
     mesh.reservedUv=footprints;
+    mesh.reservedCells=cells;
+    if(memo)memo.cells=cells;
   }
   function applyFrames(at){
     for(const frame of frames.filter(f=>f.at===at))for(const edit of frame.changes){
@@ -409,6 +431,15 @@ async function replayMesh(bytes,request,bakedBytes,capture){
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
+    if(memo?.cage&&step<requestedStep)continue;
+    if(memo&&step===requestedStep&&request.preview&&session&&step>0){
+      const {node,primitive:i}=op;
+      if(memo.cage)changed.set(slot,{node,i,mesh:copyCage(memo.cage)});
+      else {
+        const mesh=part(node,i);
+        if(mesh.faces.size<=50000&&mesh.renderIds.length<=200000)memo.cage=copyCage(mesh);
+      }
+    }
     applyFrames(step);
     if(rebind.has(step)){
       const anchors=rebindStep(op,step,part,rebind.get(step),!!capture);
@@ -565,7 +596,7 @@ async function replayMesh(bytes,request,bakedBytes,capture){
       if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type);
       else{
         const merged=combinePrimitives(inputs);
-        merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;
+        merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;merged.reservedCells=target.reservedCells;
         await booleanMesh(merged,cutterMesh,matrix,op.primitive,op.type);
         const outputs=inputs.map(m=>({...m,faces:new Map(),affected:new Set(),nextFace:merged.nextFace,nextVertex:merged.nextVertex}));
         for(const [id,face] of merged.faces){
