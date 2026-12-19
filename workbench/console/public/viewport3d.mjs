@@ -12,6 +12,7 @@ import {hullObjects} from './ocean.mjs';
 import {createToonPass} from './toon-pass.mjs';
 import {motionTools,aimPoint} from './animation-tools.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
+import {createGpuPlayback} from './animation-gpu.mjs';
 import {animatedLights,drawPose,unpackCamera} from './animation-view.mjs';
 import {materialImageSources} from './image-documents.mjs';
 import {prepareMoveKernel} from './image-move-kernel.mjs';
@@ -264,6 +265,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     environment?.setWorldTime(worldSeconds);
     animationLook=clip?.toon;
     next=attachBindings(next,clip);
+    // Keep fast pause/resume, but return GPU memory after playback stops.
+    if(playingMotion!==playing){
+      clearTimeout(releaseTimer);
+      if(!playing&&gpuPlayback)releaseTimer=setTimeout(releasePlayback,8000);
+    }
     playingMotion=playing;
     pose=next;
     if(disposed||!renderer||!camera)return;
@@ -369,7 +375,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       ctx.drawImage(renderer.domElement,0,0);
     }};
   }
-  let vertexOverlay;
+  let vertexOverlay,gpuPlayback,releaseTimer;
+  function releasePlayback(){
+    clearTimeout(releaseTimer);
+    gpuPlayback?.dispose();gpuPlayback=null;
+  }
   function overlay(next){vertexOverlay=next;request();}
   function renderOverlay(){
     const saved=[];
@@ -390,13 +400,17 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function renderObserved(scanScene=true){
     const wire=!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe));
     const settings=vertexOverlay||wire?undefined:doc?.paint?.objectShading;
+    const gpu=playingMotion&&!vertexOverlay&&!wire&&!sequenceActive&&pose?.some(p=>p.binding)
+      ?gpuPlayback??=createGpuPlayback(renderer):undefined;
     return drawPose(previewModel||model,materials,modelBounds,pose,()=>{
+      const count=String(gpu?.count??0);
+      if(host.dataset.gpuMeshes!==count)host.dataset.gpuMeshes=count;
       const depth=poseDepth();
       if(depth)updateDepthRange(depth);
       if(vertexOverlay)return renderOverlay();
       if(wire)return renderShadedScene(scanScene);
       return shading.draw(previewModel||model,settings,()=>renderShadedScene(scanScene));
-    },settings);
+    },settings,gpu);
   }
   function renderShadedScene(scanScene){
     if(!pathTracer?.enabled()||playingMotion){renderScene();drawOutline();return;}
@@ -733,6 +747,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    releasePlayback();
     toonPass?.dispose();toonPass=null;
     for(const variant of glassVariants.values())variant.dispose();
     for(const name of glassMaps.keys())releaseGlassMap(name);

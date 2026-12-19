@@ -16,9 +16,9 @@ export function animatedLights(lighting,pose){
 
 // Construct world-space deltas about the unanimated pivots. No transform
 // is ever written back to a modeling command, GLB, or the selection history.
-export function drawPose(root,materials,bounds,pose,draw,shading){
+export function drawPose(root,materials,bounds,pose,draw,shading,gpu){
   if(!root||!pose?.length)return draw();
-  return withSkin(root,pose,()=>drawObjects(root,materials,bounds,pose,draw),shading);
+  return withSkin(root,pose,()=>drawObjects(root,materials,bounds,pose,draw),shading,gpu);
 }
 function objectMap(root){
   const objects=new Map();

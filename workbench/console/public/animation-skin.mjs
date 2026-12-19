@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {markSkinned,hasShading} from './mesh-shading.mjs';
+import {markSkinned,poseShading} from './mesh-shading.mjs';
 import {applySkinPose} from './uv-selection-geometry.mjs';
 import {rebuildModelGeometry} from './model-edit-steps.mjs';
 import {editSkin,skinOf} from './skin-weights.mjs';
@@ -43,9 +43,33 @@ export function attachBindings(pose,clip){
     return Object.defineProperty({...p},'binding',{value:binding});
   });
 }
-function localTransform(matrix,world){
-  const mat=new T.Matrix4().set(...matrix.flat(),0,0,0,1);
-  return world.clone().invert().multiply(inverse).multiply(mat).multiply(axes).multiply(world);
+// Compare the actual numbers instead of serializing every bone each redraw.
+// CPU and GPU keep independent output revisions (pause may follow a GPU pose).
+function updatePalette(skin,items,world){
+  const {basis,local,transform,previous,matrices,values}=skin;
+  const moved=!skin.revision||!basis.equals(world);
+  let changed=moved;
+  if(moved)basis.copy(world);
+  for(let j=0;j<skin.bones.length;j++){
+    const {index,end}=skin.bones[j],p=items[index],weight=p.binding.weight??0;
+    let dirty=moved||weight!==matrices[18*j+16];
+    for(let k=0;k<12;k++){
+      const value=p.matrix[k>>2][k%4];
+      if(previous[12*j+k]!==value){previous[12*j+k]=value;dirty=true;}
+    }
+    if(!dirty)continue;
+    const [a,b,c]=p.matrix;
+    transform.set(a[0],a[1],a[2],a[3],b[0],b[1],b[2],b[3],c[0],c[1],c[2],c[3],0,0,0,1);
+    local.copy(world).invert().multiply(inverse).multiply(transform).multiply(axes).multiply(world).toArray(matrices,j*18);
+    matrices[j*18+16]=weight;
+    matrices[j*18+17]=end;
+    changed=true;
+  }
+  for(let j=0;j<skin.shapes.length;j++){
+    const value=items[skin.shapes[j]].values[0];
+    if(values[j]!==value){values[j]=value;changed=true;}
+  }
+  if(changed)skin.revision++;
 }
 // Build a compact table once per binding. Preserve the order of both bone
 // and shape tracks, including explicit zeroes on bones with a default weight.
@@ -71,10 +95,12 @@ function compileSkin(items,offset,count){
     }
   }
   return {offset,count,bones,shapes,refs:items.map(p=>p.binding),active:items.map(p=>!!p.matrix),
+    revision:0,basis:new T.Matrix4(),local:new T.Matrix4(),transform:new T.Matrix4(),previous:new Float64Array(bones.length*12),
     matrices:new Float64Array(bones.length*18),weights:Float64Array.from(weights),
     values:new Float64Array(shapes.length),deltas:Float64Array.from(deltas)};
 }
-function deform(mesh,offset,items,needNormals){
+function deform(mesh,offset,items,settings,gpu){
+  const needNormals=!settings;
   const base=mesh.geometry,position=base.attributes.position;
   let slot=cached.get(mesh);
   const attributes=Object.values(base.attributes);
@@ -96,32 +122,24 @@ function deform(mesh,offset,items,needNormals){
       items.some((p,i)=>p.binding!==skin.refs[i]||!!p.matrix!==skin.active[i])){
     skin=slot.skin=compileSkin(items,offset,position.count);
   }
-  // A rig can bind hundreds of bones to the character while only a few
-  // influence this primitive. Skip unrelated matrices and unchanged frames.
-  const key=JSON.stringify([mesh.matrixWorld.elements,skin.bones.map(b=>items[b.index].matrix),
-    skin.shapes.map(i=>items[i].values[0])]);
-  if(skin.key===key){
+  updatePalette(skin,items,mesh.matrixWorld);
+  const preview=gpu?.deform(mesh,skin,settings);
+  if(preview)return preview;
+  if(skin.cpuRevision===skin.revision){
     if(needNormals&&!skin.hasNormals){
       rebuildModelGeometry(geometry,{normals:true,bounds:false});
       skin.hasNormals=true;
     }
     return geometry;
   }
-  for(const [j,{index,end}] of skin.bones.entries()){
-    const p=items[index];
-    localTransform(p.matrix,mesh.matrixWorld).toArray(skin.matrices,j*18);
-    skin.matrices[j*18+16]=p.binding.weight??0;
-    skin.matrices[j*18+17]=end;
-  }
-  for(let j=0;j<skin.shapes.length;j++)skin.values[j]=items[skin.shapes[j]].values[0];
   applySkinPose(position,geometry.attributes.position,skin);
   rebuildModelGeometry(geometry,{normals:needNormals});
   skin.hasNormals=needNormals;
-  skin.key=key;
+  skin.cpuRevision=skin.revision;
   return geometry;
 }
-export function withSkin(root,pose,draw,shading){
-  if(!root||!pose?.some(p=>p.binding))return draw();
+export function withSkin(root,pose,draw,shading,gpu){
+  if(!root||!pose?.some(p=>p.binding)){gpu?.finish();return draw();}
   const byName=new Map(),offsets=new Map(),saved=[];
   for(const p of pose)if(p.binding){
     const name=p.binding.object;
@@ -141,10 +159,15 @@ export function withSkin(root,pose,draw,shading){
       const offset=offsets.get(name)||0;
       offsets.set(name,offset+mesh.geometry.attributes.position.count);
       if(!items.some(p=>p.kind==='shape'?p.values[0]:p.matrix?.some((r,j)=>r.some((v,i)=>Math.abs(v-Number(i===j))>1e-9))))return;
-      saved.push([mesh,mesh.geometry]);mesh.geometry=deform(mesh,offset,items,!hasShading(mesh,shading));
+      saved.push([mesh,mesh.geometry]);mesh.geometry=deform(mesh,offset,items,poseShading(mesh,shading),gpu);
     });
+    gpu?.finish();
+    gpu=null;
     return draw();
-  }finally{for(const [mesh,original] of saved)mesh.geometry=original;}
+  }finally{
+    for(const [mesh,original] of saved)mesh.geometry=original;
+    gpu?.finish();
+  }
 }
 
 // Distribute the remaining influence without writing into locked groups.

@@ -12,6 +12,9 @@ function owner(mesh){
 // Reuse buffers only on ephemeral pose copies, never editable geometry.
 const skinned=new WeakSet();
 export function markSkinned(geometry){skinned.add(geometry);}
+export function poseShading(mesh,settings){
+  if(hasShading(mesh,settings))return settings[owner(mesh)];
+}
 export function hasShading(mesh,settings){
   if(!settings||mesh.userData.meshPaintPreview)return false;
   const id=owner(mesh);
@@ -61,7 +64,7 @@ export function createMeshShading(){
     const saved=[],used=new Set();
     try{
       root.traverseVisible(mesh=>{
-        if(!mesh.isMesh||!mesh.geometry.attributes.position||!hasShading(mesh,settings))return;
+        if(!mesh.isMesh||!mesh.geometry.attributes.position||mesh.geometry.attributes.position.isGLBufferAttribute||!hasShading(mesh,settings))return;
         const {mode,angle,subdivision:level=0}=settings[owner(mesh)];
         const degrees=mode==='flat'?-1:mode==='smooth'||mode==='original'?180:angle;
         const {geometry:source,material}=mesh,position=source.attributes.position;
