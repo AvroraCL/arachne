@@ -570,6 +570,18 @@ impl Layer {
                 MaskStrokes::Rectangle(_) => unreachable!("rectangle masks are evaluated above"),
                 MaskStrokes::Authored(_) => unreachable!("stroke masks are sampled before baking"),
             });
+            if strokes.is_none() && self.mask_plan.row_blurs()
+                && !ids.is_empty() && tile.start % tile.side == 0 && ids.len() % tile.side == 0
+                && std::ptr::eq(ids, tile.ids)
+            {
+                let allowed = &scene.atlas.allowed[tile.start..tile.start + ids.len()];
+                match &mut coverage {
+                    MaskCoverage::Narrow(v) => self.mask_plan.blur_rows(v, allowed, tile.side),
+                    MaskCoverage::Wide(v) => self.mask_plan.blur_rows(v.as_flattened_mut(), allowed, tile.side),
+                    MaskCoverage::Constant(_) => unreachable!("active filters have per-texel coverage"),
+                }
+                return Ok(coverage);
+            }
             let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
             let atlas = &scene.atlas;
             let mesh = scene.mesh.as_deref();

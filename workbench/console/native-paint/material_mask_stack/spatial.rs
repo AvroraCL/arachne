@@ -101,6 +101,10 @@ pub(super) fn filter<T: Coverage>(
     for (&id, &value) in ids.iter().zip(values) {
         source[id as usize - first] = value.into() as f32;
     }
+    if matches!(op, Op::Blur { .. }) {
+        super::blur::plane(&mut source, side, r);
+        return Some(ids.iter().map(|&id| source[id as usize - first]).collect());
+    }
     if let Op::DirectionalBlur { angle, .. } = *op {
         let (dy, dx) = angle.to_radians().sin_cos();
         let offsets: Vec<_> = (1..=r)
@@ -175,6 +179,25 @@ pub(super) fn filter<T: Coverage>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn blocked_blur_matches_sliding_mean_across_gaps_and_partial_strips() {
+        for (w,h,r) in [(1,1,4),(15,3,1),(16,20,3),(39,81,12),(128,63,44)] {
+            let src: Vec<f32> = (0..w*h).map(|i| {
+                if (i%w==7 && i/w<28) || i%113==0 {f32::NAN}
+                else if i%9 < 5 {0.} else { ((i*163)%997) as f32/997. }
+            }).collect();
+            let mut mid=vec![f32::NAN;src.len()];
+            let mut expected=mid.clone();
+            pass(&src,&mut mid,w,r,Pass::Mean,false);
+            pass(&mid,&mut expected,w,r,Pass::Mean,true);
+            let mut actual=src;
+            super::super::blur::plane(&mut actual,w,r);
+            for (i,(a,b)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(a.to_bits(),b.to_bits(),"width={w}, index={i}");
+            }
+        }
+    }
+
     #[test]
     fn filters_use_area_and_do_not_cross_empty_uvs() {
         let ids: Vec<_> = (0..25).collect();

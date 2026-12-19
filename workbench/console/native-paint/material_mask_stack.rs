@@ -1,6 +1,7 @@
 //! Replay the authored material mask stack over one tile of registered UVs.
 
 mod spatial;
+mod blur;
 mod adjust;
 mod inputs;
 mod ink;
