@@ -490,7 +490,7 @@ export function registerAreaEditors(registry,bridge){
     function meshActions(types){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
-        return {icon:['curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
+        return {icon:['curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','autoQuad','quadPatch','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
       });
     }
@@ -591,14 +591,14 @@ export function registerAreaEditors(registry,bridge){
     }
     const meshItems=()=>[
       ...objectActions.items(),null,
-      ...(mode==='edit'?[...meshActions([...(selectedElement==='edge'?[]:['extrude']),'inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals']),
+      ...(mode==='edit'?[...meshActions([...(selectedElement==='edge'?[]:['extrude']),'inset','bevel','vertexBevel','gridFill','loop','weld','subdivide','setNormals','quadPatch']),
         {label:'平滑顶点…',icon:'smooth',enabled:modeler.canSmooth(),run:()=>smoothing.open()}]:[
         moveItem(),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
         {label:'隐藏未选物体',icon:'hidden',shortcut:'Shift H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideUnselected()},
         {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
         {label:'形变与简化',icon:'smooth',children:meshActions(['autoBevel','decimate','curveDeform','shrinkwrap'])},
-        ...meshActions(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'])
+        ...meshActions(['solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
       ]),null,{label:'拓扑检查…',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
       deletionAction(),null,{label:'建模操作栈…',shortcut:'F9',icon:'layers',enabled:project.document?.source.format==='glb',run:()=>openMesh(null)}
     ];

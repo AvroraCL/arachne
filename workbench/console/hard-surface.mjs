@@ -1,3 +1,4 @@
+import {quadPatch} from './mesh-quad-patch.mjs';
 import {repeatPreview,previewIndexedCopies} from './mesh-preview.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
@@ -25,7 +26,7 @@ const key='arachneHardSurface';
 const booleans=['difference','union','intersection'];
 import {surfaceModifiers,applySurfaceModifier,clipMirror,modifierParameters} from './mesh-modifiers.mjs';
 const modifiers=[...surfaceModifiers,'solidify','mirror','array','subdivide','weightedNormals',...booleans];
-const types=new Set(['vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
+const types=new Set(['quadPatch','autoQuad','vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
   const json=JSON.stringify(doc,(k,v)=>{
@@ -156,6 +157,8 @@ function changeSteps(previous,request,nextNode,rebind){
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
   Object.assign(op,modifierParameters(operation));
+  if(type==='quadPatch'&&!selection?.length)throw Error('请选择局部面');
+  if(type==='autoQuad')op.output=nextNode;
   if(type==='gridFill')op.shift=operation.shift??0;
   if(type==='extrude'){
     op.method=operation.method??'region';
@@ -671,16 +674,21 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       if(!target.faces.size)throw Error('合并后没有剩余面，请缩小距离');
     }else if(op.type==='dynamic'){
       refineStroke(target,op);
-    }else if(op.type==='voxel'){
-      const result={...target};
-      if(primitiveCount(op.node)!==1)throw Error('体素重构请先选择单材质网格');
-      surfaceGeometry(result,op);
+    }else if(op.type==='quadPatch'){
+      if(primitiveCount(op.node)!==1)throw Error('局部重划需要单材质网格，以免材质边界出现裂缝');
+      const ids=new Set(op.triangles.map(i=>target.triFaces[i]));
+      quadPatch(target,ids);selectedFaces=ids;
+    }else if(op.type==='voxel'||op.type==='autoQuad'){
+      if(primitiveCount(op.node)!==1)throw Error('请先选择单材质网格');
+      const auto=op.type==='autoQuad';
+      const result=auto?copyCage(target):{...target};
+      if(auto)quadPatch(result);else surfaceGeometry(result,op);
       transform(result,world);
       let min=Infinity,max=-Infinity;
       for(const face of result.faces.values())for(const {p} of face){min=Math.min(min,p.x);max=Math.max(max,p.x);}
       transform(result,new Matrix4().makeTranslation((max-min)*1.15,0,0));
       indexSelection(result);
-      appendGenerated(doc,op.output,changed,'体素重构 '+op.output,result);
+      appendGenerated(doc,op.output,changed,(auto?'自动四边面 ':'体素重构 ')+op.output,result);
       if(step===steps.length-1)selection={node:op.output,object:true};
       continue;
     }else if(surfaceModifiers.includes(op.type)){

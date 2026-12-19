@@ -253,6 +253,7 @@ fn pair(req: &Request, edges: &Edges) -> Value {
 fn solve(req: Request) -> Result<Value> {
     let edges = edges(&req)?;
     match req.mode.as_str() {
+        "quadPatch" => patch::quads(&req, &edges),
         "repairSolid" => patch::repair(req, edges),
         "outside" | "inside" => Ok(json!({"reverse":winding(&req,&edges)?.reverse})),
         "openBevel" => bevel::plan(&req, &edges),

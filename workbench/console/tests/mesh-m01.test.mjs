@@ -75,3 +75,17 @@ test('M-01 两侧搬运扶手的检查结果可直接送入工作台选区',()=>
     }finally{selection.dispose();}
   }
 });
+
+test('M-01 上盖局部重划不留裂缝，自动四边面副本保留原件',async()=>{
+  const node=nodeFor('Dorsal');
+  const local=await apply(node,'quadPatch',{triangles:[0]});
+  const mesh=loadPart(unpack(local.bytes),node);
+  assert.equal(boundary([...mesh.faces.values()]).length,0);
+  assert.equal(local.selection.triangles.length,3);
+  const auto=await apply(node,'autoQuad',{});
+  const out=unpack(auto.bytes);
+  assert.deepEqual(loadPart(out,node).triFaces,loadPart(file,node).triFaces);
+  const copy=loadPart(out,auto.selection.node);
+  assert.ok([...copy.faces.values()].every(f=>f.length===4));
+  assert.equal(boundary([...copy.faces.values()]).length,0);
+});

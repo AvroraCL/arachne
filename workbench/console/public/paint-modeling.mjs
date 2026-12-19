@@ -1890,7 +1890,7 @@ export function createPaintModeling(report, project = {}) {
         const op=this.meshOperation('bevel');
         return op&&(op.targets?.length??1)===1?{type,node:op.node,primitive:op.primitive,edge:op.edge}:null;
       }
-      if(['autoBevel','decimate','curveDeform','shrinkwrap','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel'].includes(type)){
+      if(['autoBevel','decimate','curveDeform','shrinkwrap','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'].includes(type)){
         const parts=meshes.filter(m=>ownerOf(m)===object);
         return mode==='object'&&parts.length>0?{type,node,primitive:0}:null;
       }
@@ -1919,7 +1919,7 @@ export function createPaintModeling(report, project = {}) {
       }
       const multi=targets.length>1||meshes.some(m=>ownerOf(m)===ownerOf(entries[0].mesh)&&m!==entries[0].mesh);
       if(type==='gridFill'&&targets.some(t=>t.node!==targets[0].node))return null;
-      if(type==='setNormals'||type==='gridFill'&&targets.length===1)return targets.length===1?{type,...targets[0]}:null;
+      if(type==='setNormals'||type==='quadPatch'||type==='gridFill'&&targets.length===1)return targets.length===1?{type,...targets[0]}:null;
       return {type,...targets[0],...multi&&{targets}};
     },
     previewMesh(op,parts){

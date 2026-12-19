@@ -330,3 +330,50 @@ pub(super) fn repair(mut req: Request, edges: Edges) -> Result<Value> {
     ids.sort_unstable();
     Ok(json!({"reverse":ids,"shells":result.shells,"caps":loops}))
 }
+
+// Linear quad remeshing. Stencils refer to *local* corners so UVs and skin
+// weights on opposite sides of a seam can differ at the same vertex.
+pub(super) fn quads(req: &Request, edges: &Edges) -> Result<Value> {
+    if req.selected.is_empty() || req.faces.iter().flatten().any(|c| c.0 >= req.next_vertex) {
+        return Err("请重新选择要重划的面");
+    }
+    let total = req.faces.len() - req.selected.len()
+        + req
+            .selected
+            .iter()
+            .map(|&i| req.faces[i].len())
+            .sum::<usize>();
+    if total > crate::capacity::FACES {
+        return Err("局部重划超出面数预算");
+    }
+    let mut next = req.next_vertex;
+    let mut mids = BTreeMap::new();
+    let mut splits = Vec::new();
+    for (&[a, b], links) in edges {
+        if links.iter().any(|(i, _)| req.selected.contains(i)) {
+            if links.len() > 2 {
+                return Err("请先处理非流形边");
+            }
+            mids.insert([a, b], next);
+            splits.push([a, b, next]);
+            next = next.checked_add(1).ok_or("重划顶点溢出")?;
+        }
+    }
+    let mut patches = Vec::new();
+    for (i, f) in req.faces.iter().enumerate() {
+        let n = f.len();
+        let half: Vec<_> = (0..n)
+            .map(|j| mids.get(&key(f[j].0, f[(j + 1) % n].0)).copied())
+            .collect();
+        if req.selected.contains(&i) {
+            if n > 4 {
+                return Err("请将多边面三角化后再重划");
+            }
+            patches.push((i, Some(next), half));
+            next = next.checked_add(1).ok_or("重划顶点溢出")?;
+        } else if half.iter().any(Option::is_some) {
+            patches.push((i, None, half));
+        }
+    }
+    Ok(json!({"patches":patches,"splits":splits,"next":next}))
+}
