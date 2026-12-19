@@ -1,4 +1,6 @@
 //! Render-only corner normals. Join fans across UV seams, never at a lone vertex.
+#[path = "smooth_fans.rs"]
+mod smooth_fans;
 use super::surface_cache::Plans;
 use std::{cell::RefCell, collections::HashMap};
 type Edge = [usize; 4];
@@ -39,7 +41,7 @@ pub unsafe extern "C" fn shade_mesh_corners(
         return;
     }
     let threshold = degrees.to_radians().cos() - 1e-10;
-    let mut parents: Vec<_> = (0..count).collect();
+
     // A third incident face makes the edge non-manifold. Keep it sharp.
     let mut aliases = vec![0; count];
     compact_positions(points, &mut aliases);
@@ -48,6 +50,11 @@ pub unsafe extern "C" fn shade_mesh_corners(
             tri.fill(u32::MAX);
         }
     }
+    if degrees == 180.0 {
+        smooth_fans::with_roots(aliases, |roots| accumulate(points, normals, &faces, roots));
+        return;
+    }
+    let mut parents: Vec<_> = (0..count).collect();
     let links = LINKS.with(|cache| cache.borrow_mut().get(aliases, compact_edges));
     for &[a, b, c, d] in links.iter() {
         if dot(faces[a / 3], faces[c / 3]) < threshold {
@@ -64,14 +71,18 @@ pub unsafe extern "C" fn shade_mesh_corners(
     for i in 0..count {
         parents[i] = root(&mut parents, i);
     }
-    let mut group = vec![usize::MAX; count];
+    accumulate(points, normals, &faces, &parents);
+}
+fn accumulate(points: &[Point], normals: &mut [[f32; 3]], faces: &[Point], roots: &[usize]) {
+    let mut parents = Vec::with_capacity(roots.len());
+    let mut group = vec![usize::MAX; roots.len()];
     let mut sums = Vec::new();
-    for i in &mut parents {
+    for i in roots {
         if group[*i] == usize::MAX {
             group[*i] = sums.len();
             sums.push([0.; 3]);
         }
-        *i = group[*i];
+        parents.push(group[*i]);
     }
     drop(group);
     for (face, p) in points.chunks_exact(3).enumerate() {
@@ -89,7 +100,7 @@ pub unsafe extern "C" fn shade_mesh_corners(
     for n in &mut sums {
         *n = unit(*n);
     }
-    for (i, out) in normals.iter_mut().enumerate() {
+    for (i, out) in normals.chunks_exact_mut(3).flatten().enumerate() {
         let n = sums[parents[i]];
         *out = if n == [0.0; 3] { faces[i / 3] } else { n }.map(|x| x as f32);
     }

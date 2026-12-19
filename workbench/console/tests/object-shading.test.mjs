@@ -94,3 +94,15 @@ test('smooth shading keeps a three-face edge sharp, including signed zero coordi
   const points=new Float32BufferAttribute([0,0,0,1,0,0,0,1,0, 1,0,0,-0,0,0,0,-1,1, 0,-0,0,1,0,0,0,0,1],3);
   assert.deepEqual(shadeMeshCorners(points,180),shadeMeshCorners(points,-1).map(x=>x||0));
 });
+
+test('partial fan updates match a full rebuild on animated welds, collapses and equal-size meshes',()=>{
+  const p=new BoxGeometry(1,1,1,3,3,3).toNonIndexed().attributes.position;
+  const other=new BoxGeometry(2,2,2,3,3,3).toNonIndexed().attributes.position;
+  for(let i=0;i<16;i++){
+    const pos=i===8?other:p;
+    pos.setX(1,i%2?pos.getX(0):.51+i/32);
+    pos.setXYZ(2,...(i%3?[.1,.2,.3]:[pos.getX(0),pos.getY(0),pos.getZ(0)]));
+    // At this angle the ordinary angle-tested path joins the same edges.
+    assert.deepEqual(shadeMeshCorners(pos,180),shadeMeshCorners(pos,179.99999));
+  }
+});
