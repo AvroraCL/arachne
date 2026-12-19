@@ -470,3 +470,37 @@ test('open raw models directly, preserve tiled UVs and generate an atlas only fo
   await fs.writeFile(model,body+'f 1/1 2/2 3/3\n');
   assert.match(runCli(['--data-dir',data,'project','open',model,'--repeat-uv','--json'],{ARACHNE_NODE:process.execPath}).stderr,/编号超出范围/);
 });
+
+test('M-01 open harness bevel is a single offline history entry across undo, redo and reopen',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-open-bevel-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const env={ARACHNE_DATA_DIR:path.join(dir,'data'),ARACHNE_USER_DATA_DIR:path.join(dir,'home'),
+    ARACHNE_NODE:process.execPath,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
+  const run=(...args)=>{
+    const r=runCli([...args,'--json'],env);
+    assert.equal(r.status,0,r.stderr||r.stdout);
+    return JSON.parse(r.stdout);
+  };
+  const source=path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd');
+  const original=run('project','open',source),file=path.join(dir,'mesh.json');
+  async function mesh(project,revision,params){
+    await fs.writeFile(file,JSON.stringify({revision,...params}));
+    return run('mesh','--project',project,'--request',file);
+  }
+  // LF_Harness, triangle 556. Both edges must be processed together.
+  const operation={type:'bevel',node:50,primitive:0,edge:[438,417,417,418],mm:.1,segments:3};
+  const {project,revision}=original;
+  const edit=await mesh(project,revision,{operation});
+  assert.equal(edit.revision,revision+1);
+  const history=await mesh(project,edit.revision,{history:true});
+  assert.equal(history.length,1);
+  assert.deepEqual(history[0].edge,operation.edge);
+  const undo=run('project','undo','--project',project,'--if-revision',String(edit.revision));
+  assert.deepEqual(await mesh(project,undo.revision,{history:true}),[]);
+  const redo=run('project','redo','--project',project,'--if-revision',String(undo.revision));
+  assert.deepEqual(await mesh(project,redo.revision,{history:true}),history);
+  const output=path.join(dir,'harness.arcd');
+  run('project','save','--project',project,'--output',output);
+  const copy=run('project','open',output);
+  assert.deepEqual(await mesh(copy.project,copy.revision,{history:true}),history);
+});

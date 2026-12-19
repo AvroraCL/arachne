@@ -106,7 +106,11 @@ pub(super) fn offline(data: &Path, input: &Value) -> Result<Value> {
 
 fn offline_edit(data: &Path, id: &str, input: &Value) -> Result<Value> {
     let mut result = offline(data, input)?;
-    result["follow"] = super::offline_status(id);
+    // Mesh history is a bare list, including [] after undo. Preserve its
+    // wire format instead of indexing an array with an object key.
+    if let Some(receipt) = result.as_object_mut() {
+        receipt.insert("follow".into(), super::offline_status(id));
+    }
     Ok(result)
 }
 
