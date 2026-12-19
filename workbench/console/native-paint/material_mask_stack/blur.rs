@@ -2,53 +2,63 @@
 //! connected run keeps its own boundary divisor and running sum.
 use super::{combine, produce, spatial, Blend, Coverage, MaskPlan, Op};
 
-fn line(src: &[f32], dst: &mut [f32], radius: usize) {
+// All components use the same UV chart and divisor. Sliding one vector at
+// a time keeps the original f64 summation order for every component.
+fn line<const N: usize>(src: &[[f32; N]], dst: &mut [[f32; N]], radius: usize) {
     let mut end = 0;
     while end < src.len() {
-        if src[end].is_nan() {
-            dst[end] = f32::NAN;
+        if src[end][0].is_nan() {
+            dst[end] = [f32::NAN; N];
             end += 1;
             continue;
         }
         let first = end;
         let mut nonzero = false;
-        while end < src.len() && !src[end].is_nan() {
-            nonzero |= src[end] != 0.;
+        while end < src.len() && !src[end][0].is_nan() {
+            nonzero |= src[end] != [0.; N];
             end += 1;
         }
         if !nonzero {
-            dst[first..end].fill(0.);
+            dst[first..end].fill([0.; N]);
             continue;
         }
-        let mut sum = 0f64;
+        let mut sum = [0f64; N];
         let mut left = first;
         let mut right = first;
         for (i, out) in dst.iter_mut().enumerate().take(end).skip(first) {
             // Keep the reference order: subtract the departing sample before
             // adding the next one. A difference of prefix sums can round differently.
             if left + radius < i {
-                sum -= f64::from(src[left]);
+                for (v, x) in sum.iter_mut().zip(src[left]) {
+                    *v -= f64::from(x);
+                }
                 left += 1;
             }
             while right < end && right <= i + radius {
-                sum += f64::from(src[right]);
+                for (v, x) in sum.iter_mut().zip(src[right]) {
+                    *v += f64::from(x);
+                }
                 right += 1;
             }
-            *out = (sum / (right - left) as f64) as f32;
+            *out = sum.map(|v| (v / (right - left) as f64) as f32);
         }
     }
 }
 
 pub(super) fn plane(values: &mut [f32], width: usize, r: usize) {
+    blur_grid(values.as_chunks_mut::<1>().0, width, r);
+}
+
+fn blur_grid<const N: usize>(values: &mut [[f32; N]], width: usize, r: usize) {
     let height = values.len() / width;
-    let mut scratch = vec![0.; height.max(width)];
+    let mut scratch = vec![[0.; N]; height.max(width)];
     for row in values.chunks_exact_mut(width) {
         line(row, &mut scratch[..width], r);
         row.copy_from_slice(&scratch[..width]);
     }
     // Gather adjacent columns together to avoid a page-stride scan per column.
     const BLOCK: usize = 16;
-    let mut strip = vec![0.; height * BLOCK];
+    let mut strip = vec![[0.; N]; height * BLOCK];
     for x in (0..width).step_by(BLOCK) {
         let n = BLOCK.min(width - x);
         for (y, row) in values.chunks_exact(width).enumerate() {
@@ -75,6 +85,11 @@ impl MaskPlan {
 
     pub(crate) fn blur_rows<T: Coverage>(&self, values: &mut [T], allowed: &[u8], side: usize) {
         debug_assert_eq!(values.len(), allowed.len());
+        // The caller has already included the entire filter halo. Every
+        // supported blend of zero with zero leaves an empty band empty.
+        if values.iter().all(|&v| v.into() == 0.) {
+            return;
+        }
         let mut grid = Vec::with_capacity(values.len());
         for effect in &self.effects {
             grid.clear();
@@ -121,20 +136,20 @@ impl MaskPlan {
     pub(crate) fn blur_rgba_rows(&self, pixels: &mut [[f32; 4]], allowed: &[u8], side: usize) {
         let mut field = Vec::with_capacity(pixels.len());
         for effect in &self.effects {
-            for k in 0..4 {
-                field.clear();
-                field.extend(pixels.iter().zip(allowed).map(
-                    |(p, &a)| {
-                        if a != 0 {
-                            p[k]
-                        } else {
-                            f32::NAN
-                        }
-                    },
-                ));
-                plane(&mut field, side, spatial::radius(&effect.op, side));
-                for (p, &value) in pixels.iter_mut().zip(&field) {
-                    p[k] += (value - p[k]) * effect.opacity as f32;
+            field.clear();
+            field.extend(pixels.iter().zip(allowed).map(
+                |(&p, &a)| {
+                    if a != 0 {
+                        p
+                    } else {
+                        [f32::NAN; 4]
+                    }
+                },
+            ));
+            blur_grid(&mut field, side, spatial::radius(&effect.op, side));
+            for (pixel, value) in pixels.iter_mut().zip(&field) {
+                for (dst, &src) in pixel.iter_mut().zip(value) {
+                    *dst += (src - *dst) * effect.opacity as f32;
                 }
             }
             for [r, g, b, a] in pixels.iter_mut() {

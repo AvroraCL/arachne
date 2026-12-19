@@ -88,6 +88,7 @@ impl Layer {
         let first = tile.start - band.start;
         let core = first..first + result.len();
         let weights = self.weights(band, band.ids)?;
+        if weights.iter().all(|&w| w == 0.) { return Ok(()); }
         let mut rgba = Vec::with_capacity(weights.len());
         for fill in &self.channels {
             if fill.index != 0 {
@@ -116,7 +117,7 @@ impl Layer {
         let mut colors = Vec::with_capacity(result.len());
         let mut amounts = Vec::with_capacity(result.len());
         for (i, &[r, g, b, a]) in rgba[core].iter().enumerate() {
-            if region[first + i] == 0 { continue; }
+            if region[first + i] == 0 || a == 0. { continue; }
             written[i] |= u8::from(a > 0.);
             ids.push(i as isize);
             colors.push(if a > 0. { [r/a, g/a, b/a] } else { [0.; 3] });
