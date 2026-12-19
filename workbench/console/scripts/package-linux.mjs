@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import {archive,installLinuxBrowser} from './linux-runtime.mjs';
 import {oidnRelease} from './oidn-release.mjs';
 import path from 'node:path';
+import {bundleWorkbench} from './bundle-workbench.mjs';
 import {stagePackages} from '../extension-package.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
 import {digest,ensure,readJson} from '../update-format.mjs';
@@ -93,6 +94,7 @@ try{
     run('tar',['-xf',oidnArchive,'-C',oidnStage,'--strip-components','1']);
     await stageOidn(oidnStage,path.join(target,'oidn'));
   }
+  await bundleWorkbench(root,target);
   await stagePackages(root,target);
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',target]);
   run(tool,['check-runtime',path.join(target,'libarachne_paint.so'),shell,node]);

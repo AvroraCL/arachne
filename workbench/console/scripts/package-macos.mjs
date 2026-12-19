@@ -1,5 +1,6 @@
 // Reproducible public alpha bundle. Only explicitly selected code, runtimes and bound inputs.
 import fs from 'node:fs/promises';
+import {bundleWorkbench} from './bundle-workbench.mjs';
 import {stagePackages} from '../extension-package.mjs';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
@@ -38,6 +39,7 @@ try{
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt','Rust-CLI-LICENSES.txt','Rust-MMD-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
+  await bundleWorkbench(root,consoleOut);
   await stagePackages(root,consoleOut,{lean:process.env.ARACHNE_LEAN==='1',platform:'macos-arm64'});
   if(await fs.stat(path.join(root,'oidn/lib/libOpenImageDenoise.dylib')).catch(()=>null)){
     // Materialize the versioned dylib aliases so the release manifest can hash each file.
