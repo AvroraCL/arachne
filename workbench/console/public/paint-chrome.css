@@ -86,7 +86,6 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 #workspace :is(.area-header,.editor-toolbar,#surface-tools,#drawing-layer-actions,.view-status) button:not(.custom-select-button,.custom-select-option,.context-menu-trigger):hover:not(:disabled){background:var(--chrome-hover)}
 #workspace :is(.area-header,.editor-toolbar,#surface-tools) button:is([aria-pressed=true],[aria-selected=true]):not(.custom-select-option){background:var(--chrome-selected);color:#eee}
 #workspace .area-header :is(button,.custom-select-button){min-height:var(--chrome-control);font-size:13px;font-weight:400}
-#workspace .area-header .library-tabs button[aria-selected=true]{border-color:transparent;background:var(--chrome-selected)}
 #workspace .editor-list button[aria-pressed=true]{border-color:transparent;background:var(--chrome-selected)}
 
 #workspace .mesh-element-modes:not([hidden]){display:inline-flex;align-items:center;flex:none;gap:1px;border-radius:var(--chrome-radius);background:var(--chrome-button)}

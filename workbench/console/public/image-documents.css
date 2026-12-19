@@ -606,7 +606,7 @@
 .editor-area .domain-material-pane>.texture-slot-properties{max-height:50%}
 .texture-slot-properties[hidden],.texture-set-parameters[hidden]{display:none}
 .texture-set-body [data-target]{margin:0;font-weight:600}
-.texture-set-editor [hidden],.texture-set-list .texture-set-row[hidden]{display:none}
+.texture-set-editor [hidden],.texture-pages [hidden]{display:none!important}
 .texture-set-body{display:grid;align-content:start;gap:5px;min-height:0;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain;padding:6px}
 .texture-set-body label{
   display:grid;grid-template-columns:minmax(4em,35%) minmax(0,1fr);gap:6px;align-items:center;
@@ -859,7 +859,19 @@
 #workspace[data-texture-brush] .editor-viewport>canvas{cursor:crosshair;touch-action:none}
 .editor-viewport>.udim-stroke-preview{position:absolute;inset:0;pointer-events:none;opacity:.75;z-index:2}
 .texture-pages input[type=color]{width:30px;padding:2px}
-.texture-config{display:grid;gap:6px}
+.texture-config,.texture-tile-tools,.texture-plugin-actions{display:grid;min-width:0;gap:6px}
+.texture-plugin-actions:empty{display:none}
+.texture-pages{grid-template-columns:minmax(0,1fr);container-type:inline-size}
+.texture-actions{flex-wrap:wrap}
+.texture-actions>button{flex:1 0 auto}
+.texture-channel-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:4px}
+.texture-channel-list button{min-width:0;padding:4px;border:0;border-radius:3px;background:var(--chrome-button,#39393a);color:inherit}
+.texture-channel-list button[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:white}
+@container(max-width:240px){
+  .texture-pages .texture-line{flex-wrap:wrap}
+  .texture-pages .texture-line>button{white-space:normal}
+  .texture-line>.custom-select,.texture-line input[type=number]{min-width:66px}
+}
 .texture-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;max-height:165px;overflow:auto}
 #workspace .texture-grid button{display:grid;grid-template-rows:32px 16px;align-items:center;gap:2px;height:58px;padding:4px;font:11px system-ui}
 #workspace .texture-grid button[aria-pressed=true]{background:var(--chrome-item-selected,#395579);color:white}

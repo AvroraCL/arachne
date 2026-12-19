@@ -10,15 +10,18 @@ import {exportTiles} from './texture-output.mjs';
 import {projectDocument} from './material-focus.mjs';
 import {mountTexturePlugins} from './texture-plugins.mjs';
 
-export function texturePanel(root,project,bridge){
+export function texturePanel(root,project,bridge,visit){
   const panel=document.createElement('div');
   panel.className='texture-pages';
-  panel.innerHTML=`<div class="texture-line"><label>分辨率</label><select aria-label="纹理集分辨率"></select>
+  panel.innerHTML=`<div class="texture-line" data-pages="slots resolution udim output"><label>分辨率</label><select aria-label="纹理集分辨率"></select>
     <button type="button" aria-expanded="false">UDIM</button></div>
-    <div class="texture-line"><label>通道</label><select aria-label="贴图导出通道"></select><button type="button" data-export>导出贴图</button><button type="button" data-template title="自定义导出模板">模板</button></div>
-    <div class="texture-line"><button type="button" data-sphere>材质球</button><button type="button" data-audit>PBR 检查</button><button type="button" data-manage>贴图管理</button></div>
+    <div class="texture-line" data-pages="slots udim output"><label>通道</label><select aria-label="贴图导出通道"></select></div>
+    <div class="texture-line texture-actions" data-pages="output"><button type="button" data-export>导出贴图</button><button type="button" data-template title="自定义导出模板">模板</button></div>
+    <div class="texture-channel-list" data-pages="channels" hidden></div>
+    <div class="texture-line texture-actions" data-pages="slots"><button type="button" data-sphere>材质球</button><button type="button" data-audit>PBR 检查</button><button type="button" data-manage>贴图管理</button></div>
     <div class="texture-config" hidden>
       <div class="texture-grid"></div>
+      <div class="texture-tile-tools">
       <div class="texture-line"><input aria-label="UDIM 编号" type="number" min="1001" max="1999" step="1">
         <input aria-label="瓦片底色" type="color" value="#808080">
         <button type="button" data-add>设置底色</button><button type="button" data-remove>移除</button></div>
@@ -32,17 +35,30 @@ export function texturePanel(root,project,bridge){
       <details data-sync hidden><summary>同步修复通道</summary><div></div></details>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
         <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径"><span>px</span></div>
-      <div class="texture-line"><label>当前瓦片</label><select aria-label="当前瓦片分辨率"><option value="">跟随纹理集</option></select></div>
       <div data-strokes></div>
       <small>文件名示例　Shell.1001.png<br>未单独设置的通道沿用材质图层。</small>
+      </div>
+      <div class="texture-line"><label data-tile-label>当前瓦片</label><select aria-label="当前瓦片分辨率"><option value="">跟随纹理集</option></select></div>
     </div>
+    <div class="texture-plugin-actions" data-pages="udim output" hidden></div>
     <output role="status"></output>`;
   root.prepend(panel);
   const find=q=>panel.querySelector(q),size=find('select'),expand=find('[aria-expanded]'),body=find('.texture-config');
   const grid=find('.texture-grid'),number=find('[type=number]'),color=find('[type=color]'),files=find('[type=file]');
   const channel=find('[aria-label="贴图导出通道"]'),status=find('output'),output=find('[data-export]');
   for(const n of sizes)size.add(new Option(n===512?'512 px':sizeLabel(n)+' ('+n+')',n));
-  for(const id of paintChannels)channel.add(new Option(textureLabel(id),id));
+  let page='slots';
+  const tools=find('.texture-tile-tools'),channelList=find('.texture-channel-list');
+  for(const id of paintChannels){
+    channel.add(new Option(textureLabel(id),id));
+    const b=document.createElement('button');
+    b.type='button';b.textContent=textureLabel(id);b.dataset.channel=id;
+    b.onclick=()=>{
+      if(channel.value===id)return;
+      channel.value=id;channel.dispatchEvent(new Event('change'));
+    };
+    channelList.append(b);
+  }
   const resolution=find('[aria-label="当前瓦片分辨率"]');
   for(const n of sizes)resolution.add(new Option(n===512?'512 px':sizeLabel(n)+' ('+n+')',n));
   [size,channel,resolution].forEach(n=>enhanceSelectMenu(n));
@@ -78,6 +94,7 @@ export function texturePanel(root,project,bridge){
       channels:[...new Set([channel.value,...Array.from(syncChannels.querySelectorAll('input:checked'),n=>n.value)])]})});
   function select(value,loadColor=true){
     number.value=value;
+    find('[data-tile-label]').textContent='瓦片 '+value;
     const current=layout().tiles.find(t=>t.number===value);
     resolution.value=current?.size??'';
     resolution.querySelector('[value="8192"]').disabled=size.querySelector('[value="8192"]').disabled;
@@ -124,16 +141,18 @@ export function texturePanel(root,project,bridge){
       abort?.abort();identity=doc.id;slot=name;number.value='1001';status.textContent='';renderKey='';
     }
     const {size:side,tiles}=layout();
-    const key=JSON.stringify([slot,side,tiles,locked,body.hidden,channel.value]);
+    const key=JSON.stringify([slot,side,tiles,locked,page,channel.value]);
     if(key===renderKey)return;renderKey=key;
     size.value=side;
     size.querySelector('option[value="8192"]').disabled=doc.source.format!=='glb'||!!doc.source.preservedSurface;
     size.title=side===8192?'原生 8K 导出，实时预览最高 4K':'纹理集分辨率';
     for(const n of panel.querySelectorAll('button,select,input'))n.disabled=locked;
+    output.parentElement.hidden=page!=='output'&&!abort;
     if(abort)output.disabled=false;
     syncSelectMenu(size);syncSelectMenu(channel);
     const items=tiles.some(t=>t.number===1001)?tiles:[{number:1001},...tiles];
-    expand.textContent='UDIM '+items.length+(body.hidden?' ▸':' ▾');
+    expand.textContent='UDIM '+items.length+(page==='udim'?' ▾':' ▸');
+    for(const b of channelList.children)b.setAttribute('aria-pressed',String(b.dataset.channel===channel.value));
     find('[data-import]').textContent='导入 UDIM '+textureLabel(channel.value);
     find('[data-add]').textContent=channel.value==='color'?'设置底色':'设置值';
     find('[data-remove]').title='清除本瓦片当前通道的覆盖';
@@ -180,7 +199,22 @@ export function texturePanel(root,project,bridge){
     run(()=>save(resizeTile(layout(),n,side)));
   };
   size.onchange=()=>{const n=+size.value;run(()=>save({...layout(),size:n}));};
-  expand.onclick=()=>{body.hidden=!body.hidden;if(body.hidden)brush.disarm();expand.setAttribute('aria-expanded',String(!body.hidden));sync(slot);};
+  // Keep one set of live inputs across pages. In particular, the current
+  // channel and tile must also be the ones used for painting and export.
+  function show(key){
+    if(locked)return false;
+    if(page==='udim'&&key!=='udim')brush.disarm();
+    page=key;
+    for(const group of panel.querySelectorAll('[data-pages]'))group.hidden=!group.dataset.pages.split(' ').includes(key);
+    body.hidden=key!=='udim'&&key!=='resolution';
+    tools.hidden=key!=='udim';
+    expand.hidden=key!=='slots'&&key!=='udim';
+    expand.setAttribute('aria-expanded',String(key==='udim'));
+    if(slot)sync(slot);
+    return true;
+  }
+  expand.onclick=()=> (visit??show)(page==='udim'?'slots':'udim');
+  show(page);
   number.onchange=()=>select(+number.value);
   find('[data-add]').onclick=()=>run(()=>{
     const n=+number.value;
@@ -196,7 +230,7 @@ export function texturePanel(root,project,bridge){
     if(!number.value||!number.validity.valid)throw Error('请输入 1001 到 1999 的整数');
     if(layout().tiles.length>=100&&!layout().tiles.some(t=>t.number===n))throw Error('最多 100 个瓦片');
     const doc=read(),target=slot,origin=project.origin();
-    abort=new AbortController();output.disabled=false;output.textContent='取消';
+    abort=new AbortController();output.parentElement.hidden=false;output.disabled=false;output.textContent='取消';
     status.textContent='正在准备 '+n+'，'+textureLabel(channel.value);
     const overlay=await paintTile(doc,target,n,channel.value,color.value,abort.signal);
     status.textContent='';
@@ -229,7 +263,7 @@ export function texturePanel(root,project,bridge){
       status.textContent='导出完成';window.dispatchEvent(new Event('texture-cache-change'));
     });
   };
-  const plugins=mountTexturePlugins(body,{read:()=>dead?null:read(),slot:()=>slot,run,
+  const plugins=mountTexturePlugins(find('.texture-plugin-actions'),{read:()=>dead?null:read(),slot:()=>slot,run,
     busy:()=>locked||bridge.busy()||dead,flush:brush.flush,notice:message=>status.textContent=message});
   find('[data-clear]').onclick=()=>run(async()=>{
     const r=await fetch('/api/texture-cache',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
@@ -238,6 +272,6 @@ export function texturePanel(root,project,bridge){
     window.dispatchEvent(new Event('texture-cache-change'));
     status.textContent='已清理预览缓存';
   });
-  return {sync,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value)brush.disarm();},
+  return {sync,show,isEditing:brush.isEditing,flush:brush.flush,setVisible(value){if(!value)brush.disarm();},
     dispose(){dead=true;plugins.dispose();brush.disarm();abort?.abort();}};
 }

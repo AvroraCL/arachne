@@ -1,4 +1,4 @@
-import {layerRail} from './property-rail.mjs';
+import {layerRail,libraryRail} from './property-rail.mjs';
 import {openInlineForm} from './popup-position.mjs';
 import {actionHints,modelAction} from './action-hints.mjs';
 import {brushPalette} from './brush-palette.mjs';
@@ -2490,7 +2490,7 @@ export function registerAreaEditors(registry,bridge){
   const leased=new Set();
   function legacy(type,ctx){
     if(leased.has(type)||!bridge.legacy[type])return null;
-    leased.add(type);const mount=bridge.legacy[type](ctx);ctx.host.append(...mount.nodes);
+    leased.add(type);const mount=bridge.legacy[type](ctx);(mount.container??ctx.host).append(...mount.nodes);
     return {...mount,legacy:true,sync(){mount.sync?.();},dispose(){mount.dispose?.();for(const node of mount.nodes)bridge.parking.append(node);leased.delete(type);}};
   }
   registry.register('image',ctx=>createDocumentEditor(ctx,bridge));
@@ -2868,7 +2868,11 @@ function createImageEditor(ctx,bridge,uv){
 }
 
 function createLibraryEditor(ctx,bridge,film=false){
-  const {host,project,state}=ctx,toolbar=el('div','editor-toolbar'),body=el('div','editor-scroll'),status=el('output','editor-message');host.append(toolbar,body,status);
+  const rail=libraryRail(ctx,(key,nextScope)=>{
+    if(nextScope){scope=nextScope;scopeSelect.value=scope;syncSelectMenu(scopeSelect);}
+    kind=key;viewGeneration++;sync();ctx.onChange();
+  },film);
+  const host=rail.main,{project,state}=ctx,toolbar=el('div','editor-toolbar'),body=el('div','editor-scroll'),status=el('output','editor-message');host.append(toolbar,body,status);
   let key='',kind=film&&!state.scope?'plates':state.kind||'materials',query=state.query||'',scope=state.scope==='personal'?'personal':'project',pickedAsset=null,personal,scopeSelect,createResource,savePersonal,selectionGeneration=0,viewGeneration=0,disposed=false;
   enableResourceGridKeys(body);
   const search=el('input','editor-search-field');search.type='search';search.placeholder='搜索资源';search.setAttribute('aria-label','搜索资源');search.value=query;search.oninput=()=>{query=search.value;key='';sync();ctx.onChange();};toolbar.append(search);
@@ -2898,7 +2902,7 @@ function createLibraryEditor(ctx,bridge,film=false){
       if(result.resource.kind==='smartMaterials'){packet.showSmart(result.resource.id);return true;}
       query=search.value=projectQuery;
       scope='project';scopeSelect.value=scope;syncSelectMenu(scopeSelect);
-      kind=result.resource.kind==='images'?'assets':result.resource.kind;tabs.value=kind;syncSelectMenu(tabs);
+      kind=result.resource.kind==='images'?'assets':result.resource.kind;
       if(kind==='assets')pickedAsset=result.resource.id;else project.selectResource({library:kind,id:result.resource.id});
       key='';sync();ctx.onChange();
       revealSelectedResource(body,focus);
@@ -2912,8 +2916,7 @@ function createLibraryEditor(ctx,bridge,film=false){
     viewGeneration++;key='';sync();ctx.onChange();
   });toolbar.prepend(scopeSelect);enhanceSelectMenu(scopeSelect,{menuIcon:optionIcons({project:'folder',personal:'star'})});
   if(scope==='project'&&['smartMaterials','smartMasks'].includes(kind))kind='materials';
-  const tabs=choice('资源类型',[...(film?[['plates','合成素材']]:[]),['materials','材质'],['brushes','笔刷'],['assets','图片'],['smartMaterials','智能材质'],['smartMasks','智能蒙版']],kind,value=>{kind=value;viewGeneration++;key='';sync();ctx.onChange();});toolbar.prepend(tabs);
-  enhanceSelectMenu(tabs,{menuIcon:optionIcons({plates:'image',materials:'material',brushes:'brush',assets:'image',smartMaterials:'fillLayer',smartMasks:'mask'})});
+  if(kind==='plates'&&(!film||scope!=='project'))kind='assets';
   createResource=button('＋ 新建',async()=>{
     if(kind==='assets'){file.click();return;}
     const id=crypto.randomUUID(),library=kind,origin=project.origin(),selection=selectionGeneration,view=viewGeneration;
@@ -2972,11 +2975,7 @@ function createLibraryEditor(ctx,bridge,film=false){
     const doc=project.document;if(!doc)return;
     if(pickedAsset&&!doc.paint.assets[pickedAsset])pickedAsset=null;
     const projectScope=scope==='project',image=kind==='assets',plates=kind==='plates';
-    if(film)tabs.querySelector('option[value=plates]').hidden=!projectScope;
-    const smartOption=tabs.querySelector('option[value=smartMaterials]');
-    if(smartOption.hidden!==projectScope||tabs.value!==kind){
-      smartOption.hidden=projectScope;tabs.querySelector('option[value=smartMasks]').hidden=projectScope;tabs.value=kind;syncSelectMenu(tabs);
-    }
+    rail.select(kind);
     personal.set({kind:image?'images':kind,query,active:!projectScope});
     body.hidden=!projectScope;
     createResource.hidden=savePersonal.hidden=!projectScope||plates;
@@ -3034,7 +3033,7 @@ function createLibraryEditor(ctx,bridge,film=false){
     }
     for(const tile of body.querySelectorAll('.library-tile'))tile.setAttribute('aria-pressed',String(tile.dataset.resourceId===selected));
   }
-  const unsub=project.subscribe(event=>{if(event.kind==='resource')selectionGeneration++;sync();});sync();headerControls(ctx,toolbar);return {sync,getState:()=>({query,kind,scope,personalId:personal.selectedId,scroll:body.scrollTop}),dispose(){disposed=true;unsub();browse.remove();mapDialog.dispose();personal.dispose();}};
+  const unsub=project.subscribe(event=>{if(event.kind==='resource')selectionGeneration++;sync();});sync();headerControls(ctx,toolbar);return {sync,getState:()=>({query,kind,scope,personalId:personal.selectedId,scroll:body.scrollTop}),dispose(){disposed=true;unsub();browse.remove();mapDialog.dispose();personal.dispose();rail.dispose();}};
 }
 function createSceneEditor(ctx,animation){
   const foldedRigs=new Set();

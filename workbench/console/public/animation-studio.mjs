@@ -537,5 +537,5 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       if(oldTarget.kind==='shape')currentShape=oldTarget.target;
       if(tab!=='keys')show();
     }
-  },dispose(){window.removeEventListener('keydown',extrudeKey,true);closeBrush();s.setBindingEdit(false);}};
+  },dispose(){window.removeEventListener('keydown',extrudeKey,true);closeBrush();s.setBindingEdit(false);rail.dispose();}};
 }

@@ -1,3 +1,4 @@
+import {libraryRail} from './property-rail.mjs';
 import {openInlineForm} from './popup-position.mjs';
 import {bindMaterialTile,syncFillAction} from './smart-material-placement.mjs';
 import {createMaterialMapDialog} from './material-map-dialog.mjs';
@@ -14,14 +15,17 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
   let kind='materials',picked=null,project=null,brushKey='',gridKey='',nodesOpen=true,selectionGeneration=0,mountedView=null;
   let initialScope='project';try{initialScope=localStorage.getItem('arachne-library-scope')==='personal'?'personal':'project';}catch{}
   let scope=initialScope;
-  const bar=el('div','library-bar'),tabs=el('div','library-tabs'),tools=el('div','library-actions'),grid=el('div','library-grid');
+  let rail;
+  const bar=el('div','library-bar'),tools=el('div','library-actions'),grid=el('div','library-grid');
   enableResourceGridKeys(grid);
-  tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','资源库');
   const search=el('input','editor-search-field');search.type='search';search.placeholder='搜索资源';search.setAttribute('aria-label','搜索资源');
   enableResourceSearchKeys(search);
   function button(text,action,label){const b=el('button','',text);b.type='button';b.onclick=action;if(label)b.setAttribute('aria-label',label);return b;}
-  for(const [id,name] of [['materials','材质'],['brushes','笔刷'],['images','图片'],['smartMaterials','智能材质'],['smartMasks','智能蒙版']]){
-    const b=button(name,()=>{if(!canEdit())return;selectionGeneration++;kind=id;picked=null;gridKey='';remember();sync();changed();rememberView();});b.dataset.library=id;b.setAttribute('role','tab');tabs.append(b);
+  function chooseKind(key,nextScope){
+    if(!canEdit())return;
+    if(nextScope){scope=nextScope;setSelectValue(scopeSelect,scope);}
+    kind=key==='assets'?'images':key;
+    selectionGeneration++;picked=null;gridKey='';remember();sync();changed();rememberView();
   }
   const create=button('＋ 新建',()=>mutate('create'));
   const mapDialog=createMaterialMapDialog({
@@ -98,7 +102,7 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     setSelectValue(category,[...category.options].some(o=>o.value===value)?value:'');
   }
   const resourceActions=[favorite,classify,create,fromMaps,capture,duplicate,rename,remove,apply,nodes,output,savePersonal];
-  tools.append(...resourceActions);bar.append(tabs,scopeSelect,category,search,tools);host.append(bar,grid);
+  tools.append(...resourceActions);bar.append(scopeSelect,category,search,tools);host.append(bar,grid);
   enhanceSelectMenu(category);
   const categoryBox=category.closest('.custom-select');categoryBox.classList.add('library-category');
   category.onchange=()=>{sync();changed();};
@@ -134,8 +138,10 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
   function remember(){try{localStorage.setItem('arachne-library:'+project,JSON.stringify({kind,picked,nodesOpen}));}catch{}}
   const rememberView=()=>mountedView?.();
   const getView=()=>({kind:kind==='images'?'assets':kind,scope,query:search.value.slice(0,120),personalId:personal.selectedId});
-  function mountView(state,fallback,onChange){
-    mountedView=onChange;
+  function mountView(ctx,fallback){
+    const {state,onChange}=ctx;
+    const view=libraryRail(ctx,chooseKind);
+    rail=view;mountedView=onChange;
     const type=state.kind||fallback;
     const next=type==='assets'?'images':type;
     const nextScope=['project','personal'].includes(state.scope)?state.scope:initialScope;
@@ -147,7 +153,10 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     setSelectValue(scopeSelect,scope);
     search.value=typeof state.query==='string'?state.query.slice(0,120):'';
     selectionGeneration++;gridKey='';sync();changed();
-    return ()=>{if(mountedView===onChange){mountedView=null;selectionGeneration++;}};
+    return {container:view.main,dispose(){
+      if(rail===view){rail=null;mountedView=null;selectionGeneration++;}
+      view.dispose();
+    }};
   }
   const current=()=>{const entries=read()?.paint[kind];return entries&&Object.hasOwn(entries,picked)?entries[picked]:null;};
   function target(){const item=current();return scope==='project'&&item?{library:kind,id:picked,...item}:null;}
@@ -193,10 +202,7 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     grid.hidden=images||isPersonal;
     document.getElementById('shader-editor').toggleAttribute('data-library-open',!isPersonal&&!!item&&nodesOpen);
     personal.set({kind,query:search.value,active:isPersonal});
-    for(const b of tabs.children){
-      b.setAttribute('aria-selected',String(b.dataset.library===kind));
-      b.hidden=['smartMaterials','smartMasks'].includes(b.dataset.library)&&!isPersonal;
-    }
+    rail?.select(images?'assets':kind);
     for(const b of resourceActions)b.disabled=!canEdit();
     syncCategories(doc);
     categoryBox.hidden=kind!=='materials'||isPersonal;

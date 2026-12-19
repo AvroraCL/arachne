@@ -1,3 +1,4 @@
+import {propertyRail} from './property-rail.mjs';
 import {texturePanel} from './texture-panel.mjs';
 import {projectDocument,registerTextureSlots,textureModelKey,readTextureCatalogue} from './material-focus.mjs';
 import {materialDragType,libraryFill} from './smart-material-placement.mjs';
@@ -8,12 +9,28 @@ import {enhanceSelectMenu} from './paint-select.mjs';
 import {copyMaskPixels} from './uv-selection-geometry.mjs';
 
 export function mountTextureSets(ctx,bridge){
-  const {host,project}=ctx,root=document.createElement('section');
+  const {project}=ctx,root=document.createElement('section');
+  const sections=[
+    ['slots','材质槽','material'],['resolution','分辨率','fit'],['udim','UDIM','grid'],
+    ['channels','通道','fillLayer'],['output','导出','exportFile']
+  ];
+  const rail=propertyRail(ctx,'纹理集',sections,key=>visit(key),'texture-rail');
+  for(const b of rail.bar.children)b.dataset.flow='texture.tab.'+b.dataset.tab;
   root.className='texture-set-editor';
   root.innerHTML='<div class="texture-set-list" role="group" aria-label="纹理集材质槽"></div><p class="texture-set-empty" role="status"></p>';
-  host.append(root);
+  rail.main.append(root);
   const list=root.firstElementChild,empty=root.lastElementChild;
-  const pages=texturePanel(root,project,bridge);
+  const pages=texturePanel(root,project,bridge,visit);
+  let page=sections.some(([id])=>id===ctx.state.page)?ctx.state.page:'slots';
+  function visit(key){
+    if(!pages.show(key))return;
+    page=key;rail.select(page);sync();
+    list.hidden=page!=='slots';
+    root.scrollTop=0;
+    if(!list.hidden)list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+    ctx.onChange();
+  }
+  rail.select(page);list.hidden=page!=='slots';pages.show(page);
   const rows=new Map(),currentLayer=new Map();
   let slot,projectId,modelKey,available,slotRequest,restore,loadError='';
   async function readSlots(doc){
@@ -109,12 +126,13 @@ export function mountTextureSets(ctx,bridge){
       entry.classList.toggle('slot-muted',!visible);
     }
     empty.textContent=loadError||(!available?'正在读取材质槽…':!rows.size?'模型没有可绘制的材质槽':'');
-    empty.hidden=!empty.textContent;ctx.title.textContent=available?rows.size+' 个纹理集':'';
+    empty.hidden=!empty.textContent;
+    ctx.title.textContent=available?(page==='slots'?rows.size+' 个纹理集':slot||''):'';
   }
   const unsub=project.subscribe(({kind})=>{if(kind==='project'||kind==='textureSelection'||kind==='textureView'||kind==='selection')sync();});sync();
   return {domain:'material',sync,isEditing:pages.isEditing,setVisible:pages.setVisible,flushUdim:pages.flush,
-    getState:()=>({projectId,slot,layerId:currentLayer.get(slot)?.id,target:currentLayer.get(slot)?.target}),
-    dispose(){pages.dispose();slotRequest?.abort();unsub();root.remove();}};
+    getState:()=>({page,projectId,slot,layerId:currentLayer.get(slot)?.id,target:currentLayer.get(slot)?.target}),
+    dispose(){pages.dispose();slotRequest?.abort();unsub();rail.dispose();}};
 }
 
 export function mountTextureLayerProperties(ctx,bridge){

@@ -2,13 +2,13 @@ import {workspaceIcons} from './workspace-icons.mjs';
 import {menuFocusIndex} from './uv-selection-geometry.mjs';
 
 // Area chrome stays outside the scrolling fields, including shadow-DOM editors.
-export function propertyRail(ctx,domain,sections,visit,extraClass=''){
+export function propertyRail(ctx,domain,sections,visit,extraClass='',asTabs=false){
   const root=document.createElement('div'),bar=document.createElement('div');
   const main=document.createElement('div'),caption=document.createElement('span');
   root.className='property-editor';
   main.className='property-editor-main';
   bar.className=('property-editor-rail inspector-tabs '+extraClass).trim();
-  bar.setAttribute('role','toolbar');
+  bar.setAttribute('role',asTabs?'tablist':'toolbar');
   bar.setAttribute('aria-label',domain+'属性类别');
   bar.setAttribute('aria-orientation','vertical');
   caption.className='property-editor-context-name';
@@ -17,7 +17,8 @@ export function propertyRail(ctx,domain,sections,visit,extraClass=''){
   const buttons=sections.map(([key,label,icon])=>{
     const b=document.createElement('button');
     b.type='button';b.className='property-editor-tab';b.dataset.tab=key;
-    b.title=label;b.setAttribute('aria-label',domain===label?label:domain+' '+label);
+    if(asTabs)b.setAttribute('role','tab');
+    b.title=label;b.setAttribute('aria-label',asTabs||domain===label?label:domain+' '+label);
     b.innerHTML=workspaceIcons[icon];b.onclick=()=>visit(key);bar.append(b);
     return b;
   });
@@ -31,21 +32,44 @@ export function propertyRail(ctx,domain,sections,visit,extraClass=''){
     next.focus();
   });
   let selected;
+  function reveal(){
+    if(!selected||!bar.clientHeight)return;
+    const top=selected.offsetTop,bottom=top+selected.offsetHeight;
+    if(top<bar.scrollTop)bar.scrollTop=top;
+    else if(bottom>bar.scrollTop+bar.clientHeight)bar.scrollTop=bottom-bar.clientHeight;
+  }
+  const resize=new ResizeObserver(reveal);
+  resize.observe(bar);
   function select(key,available){
     bar.hidden=caption.hidden=!!available&&available.size<2;
     buttons.forEach((b,i)=>{
       const active=b.dataset.tab===key;
       b.disabled=!!available&&!available.has(b.dataset.tab);
-      b.setAttribute('aria-pressed',active);b.tabIndex=active?0:-1;
-      if(active){
-        if(selected===key)return;
-        selected=key;caption.textContent=sections[i][1];
-        if(!bar.hidden&&(b.offsetTop<bar.scrollTop||b.offsetTop+b.offsetHeight>bar.scrollTop+bar.clientHeight))
-          b.scrollIntoView({block:'nearest'});
+      b.setAttribute(asTabs?'aria-selected':'aria-pressed',active);b.tabIndex=active?0:-1;
+      if(active&&selected!==b){
+        selected=b;caption.textContent=sections[i][1];reveal();
       }
     });
   }
-  return {main,bar,select,dispose(){caption.remove();root.remove();}};
+  return {main,bar,select,dispose(){resize.disconnect();caption.remove();root.remove();}};
+}
+
+// Both the primary shelf and split/film shelves use the same area state keys.
+export function libraryRail(ctx,choose,film=false){
+  const sections=[
+    ['materials','材质','material'],['brushes','笔刷','brush'],['assets','图片','image'],
+    ['smartMaterials','智能材质','fillLayer'],['smartMasks','智能蒙版','mask']
+  ];
+  if(film)sections.unshift(['plates','合成素材','composite']);
+  const rail=propertyRail(ctx,'资源库',sections,key=>{
+    const scope=key==='plates'?'project':['smartMaterials','smartMasks'].includes(key)?'personal':null;
+    choose(key,scope);
+  },'library-rail',true);
+  for(const b of rail.bar.children){
+    b.dataset.library=b.dataset.tab==='assets'?'images':b.dataset.tab;
+    b.dataset.flow='library.tab.'+b.dataset.tab;
+  }
+  return rail;
 }
 
 // Keep the layer overview intact for existing workflows. Focused views reuse

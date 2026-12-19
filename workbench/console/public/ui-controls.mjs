@@ -163,8 +163,12 @@ export function controls({areas,read,busy,previewPending,queue,project,layerSele
         areas.openEditor(editor,{placement:'sidebar'});await idle(signal);
       }
     }
-    if(!find(id)&&/^texture\.(number|color|diameter|apply|remove|brush)$/.test(id)&&find('texture.expand')?.e.getAttribute('aria-expanded')==='false')
-      await reveal('texture.expand');
+    if(id.startsWith('texture.')&&!find(id)){
+      if(/^texture\.(number|color|diameter|apply|remove|brush)$/.test(id)){
+        if(find('texture.tab.udim'))await reveal('texture.tab.udim');
+        else if(find('texture.expand')?.e.getAttribute('aria-expanded')==='false')await reveal('texture.expand');
+      }else if(/^texture\.(slot\.|size$|channel$|expand$)/.test(id)&&find('texture.tab.slots'))await reveal('texture.tab.slots');
+    }
     if(!find(id)&&id==='material.search')await reveal('material.filter');
     if(id.startsWith('history.')&&!document.getElementById('undo').closest('details').open){
       const summary=document.getElementById('undo').closest('details').querySelector('summary');

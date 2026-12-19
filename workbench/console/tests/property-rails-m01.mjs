@@ -1,6 +1,7 @@
 // Run via node tests/workspace-appearance-integration.mjs --property-rails-m01
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {readFile} from 'node:fs/promises';
 
 export async function checkPropertyRails({browser,origin,api,id,evidence}){
   const route='/api/projects/'+id,doc=await api(route);
@@ -28,16 +29,59 @@ export async function checkPropertyRails({browser,origin,api,id,evidence}){
       const bar=node.getBoundingClientRect(),main=node.nextElementSibling.getBoundingClientRect();
       return bar.width>0&&bar.right<=main.left+.5;
     }));
-    assert.equal(await rail.locator('button[tabindex="0"][aria-pressed=true]').count(),1);
+    const state=await rail.getAttribute('role')==='tablist'?'aria-selected':'aria-pressed';
+    assert.equal(await rail.locator('button[tabindex="0"]['+state+'=true]').count(),1);
     await rail.locator('button[tabindex="0"]').press('End');
     const last=rail.locator('button:enabled').last();
-    assert.equal(await last.getAttribute('aria-pressed'),'true');
+    assert.equal(await last.getAttribute(state),'true');
     await last.press('Home');
-    assert.equal(await rail.locator('button').first().getAttribute('aria-pressed'),'true');
+    assert.equal(await rail.locator('button').first().getAttribute(state),'true');
   }
   await show('material');
   await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor({timeout:30000});
   await page.locator('[data-layer-id="'+fill.id+'"] .layer-select').first().click();
+  const shelf=area('library'),textures=area('textureSets');
+  const before=(await api(route)).revision;
+  await shot(shelf,'shelfRail');
+  await check(shelf,5);
+  for(const key of ['brushes','assets','smartMaterials','smartMasks']){
+    await button(shelf,key).click();
+    assert.equal(await button(shelf,key).getAttribute('aria-selected'),'true');
+  }
+  assert.equal(await shelf.locator('select[aria-label=资源库范围]').inputValue(),'personal');
+  await shelf.locator('select[aria-label=资源库范围]').selectOption('project',{force:true});
+  await button(shelf,'assets').click();
+  await shelf.locator('#image-library').waitFor();
+  await shot(shelf,'assetRail');
+  await textures.locator('.texture-set-row[aria-pressed=true]').waitFor();
+  await shot(textures,'textureRail');
+  await check(textures,5);
+  await button(textures,'channels').click();
+  await textures.locator('[data-channel=roughness]').click();
+  await button(textures,'resolution').click();
+  await textures.getByRole('button',{name:'当前瓦片分辨率'}).waitFor();
+  await shot(textures,'resolutionRail');
+  await button(textures,'slots').click();
+  await textures.locator('[data-flow="texture.expand"]').click();
+  assert.equal(await button(textures,'udim').getAttribute('aria-pressed'),'true');
+  await textures.locator('[data-surface]').click();
+  await page.locator('#workspace[data-texture-brush]').waitFor();
+  await button(textures,'output').click();
+  assert.equal(await page.locator('#workspace[data-texture-brush]').count(),0);
+  await textures.locator('[data-export]').waitFor();
+  assert.equal(await textures.locator('select[aria-label=贴图导出通道]').inputValue(),'roughness');
+  await shot(textures,'textureOutput');
+  const downloading=page.waitForEvent('download',{timeout:60000});
+  await textures.locator('[data-export]').click();
+  const file=await downloading;
+  assert.equal(file.suggestedFilename(),doc.source.material+'_roughness.1001.png');
+  const png=await readFile(await file.path());
+  assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a');
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[4096,4096]);
+  console.log('PASS',file.suggestedFilename(),png.length,'bytes');
+  assert.equal((await api(route)).revision,before);
+  await button(textures,'slots').click();
+  console.log('PASS M-01 library and texture sets');
   const material=area('properties');
   await check(material,6);
   for(const key of ['projection','mask','effects','links','material']){
@@ -50,11 +94,19 @@ export async function checkPropertyRails({browser,origin,api,id,evidence}){
   await shot(material,'materialRail');
   await page.setViewportSize({width:900,height:630});
   await check(material,6);
+  await button(textures,'udim').click();
+  await shot(textures,'udimNarrow');
+  await shot(shelf,'shelfNarrow');
+  assert.ok(await button(shelf,'assets').evaluate(b=>{
+    const rail=b.parentNode.getBoundingClientRect(),icon=b.getBoundingClientRect();
+    return icon.top>=rail.top-.5&&icon.bottom<=rail.bottom+.5;
+  }));
   await button(material,'material').click();
   await shot(material,'materialNarrow');
   await page.setViewportSize({width:1440,height:940});
   console.log('PASS M-01 material');
   await show('drawing');
+  await shelf.getByRole('tab',{name:'图片',selected:true}).waitFor();
   await page.locator('.document-layer-select:visible').first().click();
   const image=area('imageProperties');
   await check(image,5);
@@ -88,6 +140,8 @@ export async function checkPropertyRails({browser,origin,api,id,evidence}){
   await page.locator('#addScene').click();
   await film.getByText('三维场景',{exact:true}).waitFor();
   await check(film,4);
+  await check(shelf,6);
+  await shot(shelf,'filmShelf');
   for(const [key,text] of [['sources','替换素材'],['settings','合成名称'],['output','开始导出']]){
     await button(film,key).click();
     await film.getByText(text,{exact:true}).waitFor();

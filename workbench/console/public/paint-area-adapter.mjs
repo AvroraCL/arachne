@@ -325,8 +325,8 @@ export function setupPaintAreas(hooks){
       },
       library:ctx=>{
         const restore=leaseLibraryHeader(ctx,panels.assets);
-        const release=hooks.mountLibraryView(ctx.state,ctx.workspaceName==='drawing'?'assets':'materials',ctx.onChange);
-        return {nodes:[panels.assets],kind:'library',getState:hooks.libraryView,dispose(){release();restore();}};
+        const view=hooks.mountLibraryView(ctx,ctx.workspaceName==='drawing'?'assets':'materials');
+        return {nodes:[panels.assets],container:view.container,kind:'library',getState:hooks.libraryView,dispose(){view.dispose();restore();}};
       }
     }
   };

@@ -1,7 +1,4 @@
 .library-bar{display:flex;align-items:center;gap:12px;padding:5px 8px;border-bottom:1px solid #343434;flex-wrap:wrap}
-.library-tabs{display:flex;gap:2px;border-bottom:1px solid #3a3a3a}
-.library-tabs button{background:transparent;border:0;border-radius:0;min-height:30px;padding:4px 14px;color:#aaa;font-size:13px}
-.library-tabs button[aria-selected=true]{color:#eee;border-bottom:2px solid #777;background:#303030}
 .library-bar input{max-width:160px;min-height:28px;font-size:12px}
 .library-actions{display:flex;align-items:center;gap:5px;margin-left:auto;flex-wrap:wrap}
 .library-actions button{min-height:28px;font-size:12px;padding:3px 9px}
