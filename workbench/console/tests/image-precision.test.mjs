@@ -168,3 +168,28 @@ test('maximum blur keeps the full halo on a wide draft and odd-origin native det
     }
   }
 });
+
+test('sparse blur tracks all ink layers and leaves masked or translucent stacks exact',async()=>{
+  const paint={layers:[],assets:{}};
+  const edit=operation=>imageDocumentOperation(paint,{op:'image',documentId:'art',...operation});
+  edit({action:'create',patch:{width:4096,height:512}});
+  for(const [layerId,v] of [['upper',.535],['lower',.465]]){
+    edit({action:'addLayer',kind:'pixel',layerId});
+    edit({action:'stroke',target:'pixels',layerId,stroke:{uv:true,stamps:[[.49,v],[.51,v]],radius:45/4096,
+      opacity:.82,hardness:1,flow:1,spacing:.18,color:'#fe5b33',erase:false}});
+  }
+  edit({action:'addLayer',kind:'adjustment',layerId:'blur',patch:{adjustment:{type:'gaussianBlur',radius:80.5}}});
+  const filter=paint.imageDocuments.art.layers.at(-1);
+  const invoke=(cmd,input)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(input),maxBuffer:16*1024*1024});
+  for(const patch of [{},{opacity:.6,maskEnabled:true,maskBase:.4}]){
+    Object.assign(filter,patch);
+    const input=await imageExportInput({paint,revision:1},{documentId:'art',revision:1},{});
+    const png=invoke('image-export',input);
+    for(const top of [0,256]){
+      const expected=await sharp(png).extract({left:1920,top,width:256,height:256}).ensureAlpha().raw().toBuffer();
+      const tile=invoke('image-preview',{...input,liveResolution:256,imageWindow:[1920,1792+top,256],imageWindowOnly:true});
+      assert.equal(tile[0],87);
+      assert.ok(expected.some(Boolean)&&tile.subarray(1).equals(expected));
+    }
+  }
+});

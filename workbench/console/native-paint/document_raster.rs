@@ -8,6 +8,7 @@ mod pixels;
 mod retouch;
 mod strokes;
 
+use std::cell::Cell;
 use crate::adjustments::PreparedAdjustment;
 use crate::bicubic_resize::PreviewFrame;
 use crate::composite::{draw_channel, draw_source, drawing_blend_mode, TileBlend, ToneGates, NORMAL};
@@ -805,6 +806,7 @@ struct LayerPaint<'a> {
     channel: Option<(usize, WorkingTransfer)>,
     target: &'a mut [Pixel],
     measure: Option<&'a mut LayoutBounds>,
+    touched: Option<&'a Cell<[usize; 2]>>,
     options: TileBlend,
     mask: Option<&'a DrawingMask>,
     store: bool,
@@ -833,6 +835,14 @@ impl LayerPaint<'_> {
         if let Some(bounds) = &mut self.measure {
             bounds.extend(pixels);
             return;
+        }
+        if let Some(touched) = self.touched {
+            // These are final replay IDs, after erasing, selection and transforms.
+            // A mask may remove ink, so keep the exact alpha check in the planner.
+            let extent = pixels.clone().fold(touched.get(), |[lo, hi], (id, _)| {
+                [lo.min(id), hi.max(id + 1)]
+            });
+            touched.set(extent);
         }
         let coverage = if let Some((channel, transfer)) = self.channel {
             let sample = self.local_pixel();
@@ -938,6 +948,7 @@ impl Canvas<'_> {
                 channel: None,
                 target: &mut [],
                 measure: Some(&mut bounds),
+                touched: None,
                 options: TileBlend::drawing(1.0, NORMAL, false, None),
                 mask: None,
                 store: false,
@@ -952,7 +963,7 @@ impl Canvas<'_> {
         } else {
             let mut scratch = DrawingScratch::anonymous(size * size)?;
             let pixels = scratch.pixels();
-            self.draw(layer, prepared, Action::Draw, pixels, -1, false)?;
+            self.draw(layer, prepared, Action::Draw, pixels, -1, false, None)?;
             let rows = pixels.chunks_exact(size).rev().map(|row| &row.as_flattened()[3..]);
             alpha_bounds_over(rows, size, size, 4, LAYOUT_ALPHA)
         };
@@ -968,6 +979,19 @@ impl Canvas<'_> {
         pick: Option<Pick>, output: Option<[usize; 4]>) -> Result<Option<&'a str>>
     {
         let [side, resolution, ..] = self.grid;
+        // For a plain ink stack, the replay itself tells us which pages of
+        // the fresh zeroed canvas can contain alpha. Never infer this from
+        // stamp positions or from the current gesture alone.
+        let touched = output.and_then(|_| {
+            let (last, sources) = authored.split_last()?;
+            (spatial_adjustment(&last["adjustment"]).is_some()
+                && last["adjustment"]["radius"].as_f64()? >= 32.0
+                && sources.iter().zip(layers).all(|(raw, layer)| {
+                    raw["kind"] == "pixel" && raw["parentId"].is_null()
+                        && raw["clipped"] != true && raw["raster"].is_null()
+                        && layer.styles.is_none()
+                })).then(|| Cell::new([pixels.len(), 0]))
+        });
         paint_native(
             layers, pixels, side, resolution, self.transfer,
             &|index, action, target, sample, local| {
@@ -975,10 +999,14 @@ impl Canvas<'_> {
                 if index + 1 == layers.len() && raw["kind"] == "adjustment"
                     && raw["parentId"].is_null() && matches!(action, Action::Draw)
                 {
-                    self.adjust(raw, &layers[index], action, target, output)?;
+                    let scan = touched.as_ref().map(|ids| {
+                        let [lo, hi] = ids.get();
+                        lo.min(hi) / side..hi.div_ceil(side)
+                    });
+                    self.adjust(raw, &layers[index], action, target, output, scan)?;
                     return Ok(0.0);
                 }
-                self.draw(raw, &layers[index], action, target, sample, local)
+                self.draw(raw, &layers[index], action, target, sample, local, touched.as_ref())
             },
             &|index, paint| self.with_mask(&authored[index], paint),
             pick,
@@ -1125,6 +1153,7 @@ impl Canvas<'_> {
         mask: Option<&DrawingMask>,
         sample: isize,
         local: bool,
+        touched: Option<&Cell<[usize; 2]>>,
     ) -> Result<f32> {
         let base = matches!(action, Action::ClipStack);
         let opacity = if base { 1.0 } else { layer.opacity as f32 };
@@ -1148,6 +1177,7 @@ impl Canvas<'_> {
                     channel: None,
                     target: source,
                     measure: None,
+                    touched: None,
                     options: TileBlend::drawing(1.0, NORMAL, false, edge.as_ref()),
                     mask,
                     store: true,
@@ -1183,7 +1213,7 @@ impl Canvas<'_> {
             channel: raw.get("writeChannel").and_then(Value::as_str)
                 .and_then(|key| ["r", "g", "b", "a"].iter().position(|&name| name == key))
                 .map(|index| (index, self.transfer)),
-            target, measure: None, options, mask, store: false, local, picked: 0.0,
+            target, measure: None, touched, options, mask, store: false, local, picked: 0.0,
             gates: tone.map(|tone| ToneGates::new(tone, self.transfer)),
         };
         self.draw_content(raw, &mut paint)?;
@@ -1198,13 +1228,14 @@ impl Canvas<'_> {
         target: &mut [Pixel],
         sample: isize,
         local: bool,
+        touched: Option<&Cell<[usize; 2]>>,
     ) -> Result<f32> {
         if raw["kind"] == "adjustment" {
-            self.adjust(raw, layer, action, target, None)?;
+            self.adjust(raw, layer, action, target, None, None)?;
             return Ok(0.0);
         }
         self.with_layer_mask(raw, layer, |mask| {
-            self.draw_masked(raw, layer, action, target, mask, sample, local)
+            self.draw_masked(raw, layer, action, target, mask, sample, local, touched)
         })
     }
 
@@ -1228,6 +1259,7 @@ impl Canvas<'_> {
         action: Action,
         target: &mut [Pixel],
         output: Option<[usize; 4]>,
+        scan: Option<std::ops::Range<usize>>,
     ) -> Result<()> {
         let adjustment = &raw["adjustment"];
         let opacity = layer.opacity as f32;
@@ -1242,7 +1274,7 @@ impl Canvas<'_> {
                 sharpen,
             };
             let side = self.grid[0];
-            let Some((region, occupied)) = plan_spatial_filter(target, side, self.grid[1], radius, &options) else {
+            let Some((region, occupied)) = plan_spatial_filter(target, side, self.grid[1], radius, &options, scan.unwrap_or(0..side)) else {
                 return Ok(());
             };
             return self.with_layer_mask(raw, layer, |mask| {

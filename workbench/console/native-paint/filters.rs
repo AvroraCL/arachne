@@ -381,13 +381,14 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v2(
     radius: f64, options: &SpatialOptions, region: &mut SpatialRegion,
 ) -> bool {
     let canvas = unsafe { from_raw_parts(canvas, width * height) };
-    let Some((planned, _)) = plan_spatial_filter(canvas, width, width, radius, options) else { return false };
+    let Some((planned, _)) = plan_spatial_filter(canvas, width, width, radius, options, 0..height) else { return false };
     *region = planned;
     true
 }
 
 pub(crate) fn plan_spatial_filter(
     canvas: &[[f32; 4]], width: usize, grid: usize, radius: f64, options: &SpatialOptions,
+    scan: std::ops::Range<usize>,
 ) -> Option<(SpatialRegion, [usize; 4])> {
     let height = canvas.len() / width;
     // A tile's stride is independent of the authored image's sample density.
@@ -395,11 +396,13 @@ pub(crate) fn plan_spatial_filter(
     if radius <= 0.0 || options.sharpen && (options.amount == 0.0 || options.threshold == 1.0) {
         return None;
     }
-    let rows = canvas.chunks_exact(width).map(|row| &row.as_flattened()[3..]);
-    let [top, bottom, left, right] = alpha_bounds_from_rows(rows, width, height, 4);
+    let rows = canvas[scan.start * width..scan.end * width]
+        .chunks_exact(width).map(|row| &row.as_flattened()[3..]);
+    let [top, bottom, left, right] = alpha_bounds_from_rows(rows, width, scan.len(), 4);
     if bottom == 0 {
         return None;
     }
+    let (top, bottom) = (top + scan.start, bottom + scan.start);
     let (half, edge) = gaussian_box(radius);
     let padding = 3 * (half + 1);
     let y = top.saturating_sub(padding);
@@ -621,7 +624,7 @@ fn terminal_blur_matches_full_mix_for_dense_sparse_and_halo_only_crops() {
                 source[y * width + x] = [(x % 31) as f32 / 31., 0.3, 0.8, 1.];
             }
         }
-        let (region, occupied) = plan_spatial_filter(&source, width, 4096, 53.25, &options).unwrap();
+        let (region, occupied) = plan_spatial_filter(&source, width, 4096, 53.25, &options, 0..height).unwrap();
         let mut full = source.clone();
         apply_spatial_filter(&mut full, width, &region, &options, "srgb", None, occupied).unwrap();
         for area @ [top, bottom, left, right] in [
