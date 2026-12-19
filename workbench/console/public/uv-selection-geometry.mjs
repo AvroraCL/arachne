@@ -3229,3 +3229,4 @@ export function viewportLod(xyz,index){
   return new Uint32Array(kernel.memory.buffer,out,3*n).slice();
 }
 export const pathStamps=request=>projectJSON('path_stamps',request);
+export const coatLayers=request=>projectJSON('coat_layers',request);

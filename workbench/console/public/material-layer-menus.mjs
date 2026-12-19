@@ -1,3 +1,4 @@
+import {coatDialog} from './material-recipe-dialog.mjs';
 import {instanceTargets} from './material-focus.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {compositionKey} from './text-input.mjs';
@@ -384,6 +385,9 @@ export function setupMaterialLayerMenus(ctx,{
       actions.push(edit(single.locked?'解锁图层':'锁定图层',single.locked?'unlock':'lock',
         ()=>command([{op:'update',id:single.id,patch:{locked:!single.locked}}]),!inheritedLock));
     }
+    const applyRecipe=ops=>guard(()=>run(()=>command(ops)))();
+    if(single&&['fill','paint','decal'].includes(single.kind))
+      actions.push(name('蒙版立体边缘…','mask',()=>coatDialog(single,applyRecipe),editable&&canAddLayer()));
     if(single?.kind==='group')actions.push(null,name('保存为智能材质','material',()=>{
       session.areaSystem?.areas.openEditor('library');
       return session.libraryUI.saveSmart(single.id);

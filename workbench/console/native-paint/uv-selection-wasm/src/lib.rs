@@ -197,6 +197,7 @@ mod numeric_expression;
 mod render_project;
 mod render_texture_atlas;
 mod texture_pages;
+mod coat_profile;
 mod path_brush;
 mod udim_stroke;
 mod surface_quality;
@@ -1960,6 +1961,17 @@ mod wasm {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match crate::ui_gesture::plan(bytes) {
             Ok(frames) => reply(&frames),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
+    }
+
+    /// # Safety
+    /// The caller provides a valid JSON buffer.
+    #[no_mangle]
+    pub unsafe extern "C" fn coat_layers(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match crate::coat_profile::plan(bytes) {
+            Ok(stamps) => reply(&stamps),
             Err(error) => reply(&serde_json::json!({"error":error})),
         }
     }

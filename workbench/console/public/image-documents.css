@@ -892,3 +892,16 @@
 .texture-pages [data-strokes]:not(:empty){display:grid;gap:3px;max-height:175px;overflow:auto}
 .texture-pages [data-strokes]:empty{display:none}
 .texture-pages [data-strokes] input[type=number]{min-width:40px;text-align:right}
+
+.paint-form-dialog.material-recipe{width:min(414px,94vw);border:0;background:var(--chrome-panel,#272728);font:12px system-ui}
+.material-recipe :is(header,footer){display:flex;align-items:center;gap:6px;padding:10px 12px}
+.material-recipe footer{justify-content:flex-end}
+.material-recipe .paint-form-content label{grid-template-columns:minmax(90px,1fr) minmax(0,1.4fr);align-items:center}
+.material-recipe :is(button,select,input){color:inherit;background:#39393a;border:0;border-radius:4px;min-width:0;padding:4px 7px;min-height:26px}
+.material-recipe button:hover{background:#484849}
+.material-recipe .primary{background:var(--chrome-accent,#456caa);color:white}
+.material-recipe output{display:block;padding:0 12px;white-space:normal;overflow-wrap:anywhere}
+.material-recipe small,.material-recipe output{color:#ccc;line-height:1.5}
+.material-recipe input[type=color]{width:100%;padding:2px}
+.material-recipe .paint-form-content{max-height:68vh;overflow:auto}
+.texture-config [data-path] :is(.texture-line,summary,small){margin:4px 0}

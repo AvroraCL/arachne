@@ -22,3 +22,17 @@ test('node evaluation is repeatable, seed dependent and independent of event den
   assert.deepEqual(b.map(d=>d[4]),[0,1,0,1,0]);
   assert.throws(()=>planPath([[0,0]],1,{...cfg,nodes:Array(17).fill(cfg.nodes[0])}));
 });
+
+import {coatLayers} from '../public/uv-selection-geometry.mjs';
+
+test('coating produces linked, channel-specific masks with signed relief',()=>{
+  const first={source:'s',channel:'mask',width:3,depth:22,rim:-40,shadow:30};
+  const [publish,shadow,rim,base]=coatLayers(first);
+  assert.equal(publish.patch.anchorPoint,true);
+  assert.equal(shadow.patch.values.ao,.7);
+  assert.equal(rim.patch.values.height,.3);
+  assert.equal(base.patch.values.height,.61);
+  assert.equal(rim.patch.maskEffects[0].source,'s');
+  assert.equal(coatLayers({...first,rim:0,shadow:0}).length,2);
+  assert.throws(()=>coatLayers({...first,width:0}));
+});
