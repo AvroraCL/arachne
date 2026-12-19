@@ -366,6 +366,24 @@ mod tests {
         result
     }
     #[test]
+    fn equal_patterns_share_storage_only_for_equal_parameters_and_wiring() {
+        let count = |scale, inputs| {
+            let graph = json!({"nodes":[
+                {"id":"uv","type":"uv","params":{},"inputs":{}},
+                {"id":"a","type":"checker","params":{"scale":2},"inputs":{}},
+                {"id":"b","type":"checker","params":{"scale":scale},"inputs":inputs},
+                {"id":"o","type":"output","params":{},"inputs":{}}
+            ]});
+            let plan = Plan::compile(serde_json::from_value(graph).unwrap(), true, true).unwrap();
+            plan.slots
+        };
+        let one = count(2, json!({}));
+        assert!(one > 0);
+        assert_eq!(count(3, json!({})), 2 * one);
+        assert_eq!(count(2, json!({"uv":{"node":"uv","port":"uv"}})), 2 * one);
+    }
+
+    #[test]
     fn ranges_patterns_and_tangent_data() {
         let node = |kind: &str, p: Value| json!({"id":"n","type":kind,"params":p,"inputs":{}});
         let a = sample(
