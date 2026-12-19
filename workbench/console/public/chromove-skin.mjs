@@ -164,7 +164,7 @@ export function open(ctx){
     const readings=element(dialog,'div','','wt-scan-readings');
     readings.title='贴图识别结果仅供复核，指向绿框可查看零件和字形相似度';
     const skipped=element(dialog,'div','','wt-scan-readings');
-    const reasons={noInteriorPair:'面内无可配对像素',unaligned:'两侧无法对齐',invalidOrOutside:'UV 退化或超界',
+    const reasons={noCoverage8k:'8K 面内无可用颜色',unavailable8k:'8K 补采不可用',noInteriorPair:'面内无可配对像素',unaligned:'两侧无法对齐',invalidOrOutside:'UV 退化或超界',
       materialBoundary:'材质边界',udim:'独立瓦片',unavailable:'无可用贴图'};
     let defaultCounts;
     function show(){
@@ -182,7 +182,7 @@ export function open(ctx){
       skipped.textContent='未比色　'+omitted.join('，');
       counts.textContent=info.unavailable.includes(row.slot)?'无可用贴图，仅检查网格':
         (row.baseOnly?'仅基础贴图，':'')+row.sampled+' / '+row.seamEdges+' 段比色，'+(row.fineSampled?'4K 补采 '+row.fineSampled+' 段，':'')+
-        (row.sparse??0)+' 段采样少，'+row.review+' 段待复核';
+        (row.sampled8k?'8K 补采 '+row.sampled8k+' 段，':'')+(row.sparse??0)+' 段采样少，'+row.review+' 段待复核';
       defaultCounts=counts.title=counts.textContent;
       canvas.setAttribute('aria-label',row.slot+' UV 检查图');
     }

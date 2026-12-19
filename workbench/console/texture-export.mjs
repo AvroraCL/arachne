@@ -16,7 +16,11 @@ export async function exportChannel(doc,body,res,current){
   if(body.revision!==doc.revision)throw Error('工程已更新，请重新导出');
   if(!paintChannels.includes(body.channel))
     throw Error('无效的贴图通道');
-  if(doc.paint.textureLayout?.[body.textureSet??doc.source.material]?.size!==8192)throw Error('请先选择 8K 纹理集');
+  const samples=body.inspectionPixels;
+  if(samples!==undefined){
+    if(body.channel!=='color'||!Array.isArray(samples)||!samples.length||samples.length>16384||
+      samples.some(n=>!Number.isSafeInteger(n)||n<0||n>=8192**2))throw Error('8K 采样位置无效');
+  }else if(doc.paint.textureLayout?.[body.textureSet??doc.source.material]?.size!==8192)throw Error('请先选择 8K 纹理集');
   if(doc.source.format!=='glb'||doc.source.preservedSurface)throw Error('8K 烘焙需要已登记的 GLB 模型');
   const controller=new AbortController(),{signal}=controller;
   const cancel=()=>{if(!res.writableEnded)controller.abort();};
@@ -31,7 +35,7 @@ export async function exportChannel(doc,body,res,current){
     const {source,surfaceSources}=await preparePaintGeometry(scoped,{signal});
     signal.throwIfAborted();
     const json=JSON.stringify({...input,source,surfaceSources,modeling:doc.modeling,
-      registration:doc.source,channel:body.channel});
+      registration:doc.source,channel:body.channel,inspectionPixels:samples});
     dir=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-tex-'));
     const file=path.join(dir,'channel.png');
     child=spawn(paintToolsExecutable(),['texture-export'],{stdio:['pipe','pipe','pipe'],windowsHide:true,signal});
@@ -45,7 +49,7 @@ export async function exportChannel(doc,body,res,current){
     await Promise.all([done,pipeline(child.stdout,fs.createWriteStream(file,{flags:'wx'}),{signal})]);
     if(!current())throw Error('工程已更新，请重新导出');
     const {size}=await fs.promises.stat(file);
-    res.writeHead(200,{'Content-Type':'image/png','Content-Length':size,'Cache-Control':'no-store'});
+    res.writeHead(200,{'Content-Type':samples?'application/json':'image/png','Content-Length':size,'Cache-Control':'no-store'});
     await pipeline(fs.createReadStream(file),res,{signal});
   }finally{
     running=false;

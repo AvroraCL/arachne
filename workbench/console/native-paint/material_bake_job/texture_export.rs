@@ -68,8 +68,11 @@ fn write_channel<const N: usize>(
     encoded.rewind()?;
     let mut reader = png::Decoder::new(BufReader::new(&mut encoded)).read_info()?;
     let meta = reader.info();
-    if meta.color_type != color || meta.width != side as u32 || meta.height != side as u32
-        || meta.bit_depth != png::BitDepth::Eight {
+    if meta.color_type != color
+        || meta.width != side as u32
+        || meta.height != side as u32
+        || meta.bit_depth != png::BitDepth::Eight
+    {
         return Err("8K 贴图回读尺寸或通道不符".into());
     }
     for (y, row) in pages.rchunks_exact(side * N).enumerate() {
@@ -84,6 +87,30 @@ fn write_channel<const N: usize>(
     Ok(())
 }
 
+// The workbench indexes pixels from the top left. Baking uses bottom-up
+// rows. Never substitute gutter pixels or a scaled preview for real coverage.
+fn sample_rows(
+    pixels: &[usize],
+    allowed: &[u8],
+    mut bake: impl FnMut(usize) -> Result<Vec<[u8; LIVE_STRIDE]>>,
+) -> Result<Vec<Option<[u8; 3]>>> {
+    let mut samples = vec![None; pixels.len()];
+    let mut order: Vec<_> = pixels.iter().copied().enumerate().collect();
+    order.sort_unstable_by_key(|&(_, p)| p);
+    for group in order.chunk_by(|a, b| a.1 / SIDE == b.1 / SIDE) {
+        let y = SIDE - 1 - group[0].1 / SIDE;
+        let row = bake(y)?;
+        for &(index, p) in group {
+            let x = p % SIDE;
+            if allowed[y * SIDE + x] != 0 {
+                let [r, g, b, ..] = row[x];
+                samples[index] = Some([r, g, b]);
+            }
+        }
+    }
+    Ok(samples)
+}
+
 pub fn export_texture(input: impl Read, output: impl Write) -> Result<()> {
     export_texture_value(serde_json::from_reader(input)?, output)
 }
@@ -91,6 +118,19 @@ pub fn export_texture(input: impl Read, output: impl Write) -> Result<()> {
 pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Result<()> {
     let map =
         ChannelPng::new(config["channel"].as_str().unwrap_or_default()).ok_or("贴图通道无效")?;
+    let samples = config
+        .get("inspectionPixels")
+        .map(|v| serde_json::from_value::<Vec<usize>>(v.clone()))
+        .transpose()?;
+    if let Some(points) = &samples {
+        if config["channel"] != "color"
+            || points.is_empty()
+            || points.len() > 16384
+            || points.iter().any(|&p| p >= SIDE * SIDE)
+        {
+            return Err("8K 采样位置无效".into());
+        }
+    }
     LiveFiles::default().verify(&config)?;
     let raw = &config["registration"];
     let path = Path::new(raw["reviewSource"].as_str().ok_or("缺少 GLB 原始模型")?);
@@ -169,9 +209,49 @@ pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Res
         None,
         Some(Arc::new(atlas)),
     )?;
+    if let Some(pixels) = samples {
+        let rgb = sample_rows(&pixels, &scene.atlas.allowed, |y| {
+            Ok(stack
+                .bake_rows::<LIVE_STRIDE>(SIDE, Some(&scene), false, y..y + 1)?
+                .maps)
+        })?;
+        serde_json::to_writer(output, &rgb)?;
+        return Ok(());
+    }
     match map.format.samples() {
         1 => write_channel::<1>(&stack, &scene, &map, gutter, output),
         3 => write_channel::<3>(&stack, &scene, &map, gutter, output),
         _ => write_channel::<4>(&stack, &scene, &map, gutter, output),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inspection_flips_rows_groups_requests_and_excludes_unowned_pixels() {
+        let mut allowed = vec![1; SIDE * 2];
+        allowed[SIDE + 3] = 0;
+        let last = SIDE * (SIDE - 1);
+        let mut rows = vec![];
+        let colors = sample_rows(
+            &[last + 6, last - SIDE + 3, last + 4, last - SIDE + 2],
+            &allowed,
+            |y| {
+                rows.push(y);
+                let mut row = vec![[0; LIVE_STRIDE]; SIDE];
+                for (x, p) in row.iter_mut().enumerate() {
+                    p[0] = x as u8;
+                    p[1] = y as u8;
+                }
+                Ok(row)
+            },
+        )
+        .unwrap();
+        assert_eq!(rows, [1, 0]);
+        assert_eq!(
+            colors,
+            [Some([6, 0, 0]), None, Some([4, 0, 0]), Some([2, 1, 0])]
+        );
     }
 }

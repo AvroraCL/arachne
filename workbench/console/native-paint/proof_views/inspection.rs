@@ -183,6 +183,7 @@ impl ProofViews {
         draw: bool,
         mut pairs: Option<&mut dyn Write>,
         mut load: impl FnMut(&str, u32) -> Result<Option<Vec<u8>>>,
+        mut sample_8k: impl FnMut(&str, &[usize]) -> Result<Vec<Option<Rgb>>>,
     ) -> Result<(Value, Option<Vec<u8>>)> {
         let mesh = &self.mesh;
         let mut slots: Vec<_> = self.slots.iter().map(|(k, v)| (*v, k.as_str())).collect();
@@ -218,6 +219,7 @@ impl ProofViews {
             (0usize, 0usize, 0usize, 0usize);
         let (mut extra, mut sparse) = (0usize, 0usize);
         let mut fine = 0usize;
+        let mut ultra = 0usize;
         let mut recognized = 0usize;
         let mut readings = std::collections::BTreeSet::new();
         let mut rows = vec![];
@@ -277,6 +279,49 @@ impl ProofViews {
             let edges = grouped.remove(&slot).unwrap_or_default();
             let start = reviews;
             let start_fine = fine;
+            let start_ultra = ultra;
+            let mut high = None;
+            let lines = |[a, b]: [FaceEdge; 2]| {
+                let (left, sa) = edge_uv(mesh.uv[a.face], a.corners, n);
+                let (right, sb) = edge_uv(mesh.uv[b.face], b.corners, n);
+                ([left, right], align([left, right], [sa, sb]))
+            };
+            let tips = |pair: [FaceEdge; 2]| {
+                pair.map(|e| mesh.uv[e.face][3 - e.corners[0] - e.corners[1]])
+            };
+            // The first unresolved pair triggers a single sparse plan per
+            // material. Avoid retaining sample vectors for the whole mesh.
+            let mut load_high = || -> Result<HashMap<usize, Rgb>> {
+                let mut ids = std::collections::BTreeSet::new();
+                for &pair in &edges {
+                    if mesh.materials[pair[1].face] != slot {
+                        continue;
+                    }
+                    let (uv, [a, b]) = lines(pair);
+                    if a.is_some() && b.is_some() {
+                        continue;
+                    }
+                    if let Ok((8192, sites)) = sampling::plan(n, uv, tips(pair)) {
+                        ids.extend(sites.pixels());
+                    }
+                }
+                let ids: Vec<_> = ids.into_iter().collect();
+                let mut map = HashMap::new();
+                for chunk in ids.chunks(16384) {
+                    let colors = sample_8k(name, chunk)?;
+                    if colors.len() != chunk.len() {
+                        return Err("8K 补采返回像素数不符".into());
+                    }
+                    map.extend(
+                        chunk
+                            .iter()
+                            .copied()
+                            .zip(colors)
+                            .filter_map(|(i, c)| Some((i, c?))),
+                    );
+                }
+                Ok(map)
+            };
             let mut detail = None;
             let mut skipped_reasons = std::collections::BTreeMap::new();
             let (start_extra, start_sparse) = (extra, sparse);
@@ -284,9 +329,7 @@ impl ProofViews {
             let mut marked = vec![];
             for &[a, b] in &edges {
                 let other = mesh.materials[b.face];
-                let (left, sa) = edge_uv(mesh.uv[a.face], a.corners, n);
-                let (right, sb) = edge_uv(mesh.uv[b.face], b.corners, n);
-                let [sa, sb] = align([left, right], [sa, sb]);
+                let ([left, right], [sa, sb]) = lines([a, b]);
                 let mut result = sampling::Comparison::default();
                 let mut resolution = n;
                 let mut missing = if slot != other {
@@ -300,9 +343,22 @@ impl ProofViews {
                     if let (Some(x), Some(y)) = (sa, sb) {
                         result = f.compare(x, y);
                     } else {
-                        let tips = [a, b].map(|e| mesh.uv[e.face][3 - e.corners[0] - e.corners[1]]);
-                        let edges = [left, right];
-                        match sampling::plan(n, edges, tips) {
+                        match sampling::plan(n, [left, right], tips([a, b])) {
+                            Ok((8192, sites)) => {
+                                let samples = high.get_or_insert_with(|| load_high().ok());
+                                if let Some(colors) = samples {
+                                    resolution = 8192;
+                                    result = sites.compare_with(|i| colors.get(&i).copied());
+                                    if result.count == 0 {
+                                        missing = "noCoverage8k";
+                                    } else {
+                                        ultra += 1;
+                                        extra += 1;
+                                    }
+                                } else {
+                                    missing = "unavailable8k";
+                                }
+                            }
                             Ok((side, sites)) => {
                                 resolution = side;
                                 let source = if side == n {
@@ -423,7 +479,7 @@ impl ProofViews {
                 label["bounds"] = json!(bounds);
                 regions.push(label);
             }
-            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"fineSampled":fine-start_fine,"skipped":skipped_reasons,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
+            rows.push(json!({"slot":name,"tile":i,"baseOnly":tiled,"seamEdges":edges.len(),"sampled":tested,"sampled8k":ultra-start_ultra,"fineSampled":fine-start_fine,"skipped":skipped_reasons,"supplemental":extra-start_extra,"sparse":sparse-start_sparse,"review":reviews-start,"labels":regions}));
         }
         if let Some(w) = pairs {
             if written != total {
@@ -432,7 +488,7 @@ impl ProofViews {
             w.write_all(b"]\n")?;
         }
         let mut report = json!({"resolution":2048,"slots":rows,"objects":self.objects.len(),"triangles":mesh.positions.len(),
-            "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"fineSampled":fine,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
+            "seamEdges":total,"notSampled":total-measured-boundary,"materialBoundaries":boundary,"sampled":measured,"sampled8k":ultra,"fineSampled":fine,"supplemental":extra,"sparse":sparse,"review":reviews,"examples":highlights,
             "recognized":recognized,"readings":readings,"labels":label_count,"editable":editable,"candidates":label_count-editable,"unavailable":unavailable,
             "openEdges":skipped[0],"nonManifold":skipped[1],"invalidPairs":skipped[2]});
         if let Some(a) = &atlas {

@@ -314,6 +314,7 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
             .filter(|_| scan_only)
             .map(|s| fs::File::create_new(s.0.join("seams.json")).map(io::BufWriter::new))
             .transpose()?;
+        let mut sampling_warnings=Vec::new();
         let (inspection, png) = sheet.inspect_delivery(
             &doc, stage.is_some(), pairs.as_mut().map(|p|p as &mut dyn Write),
             |slot,n| {
@@ -321,7 +322,17 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, cmd: Deliver) -> 
                 let body=json!({"textureSet":slot,"revision":revision,"format":if n==4096 {"legacy"} else {"pbr8"},"resolution":n,"tileBase":true});
                 service.post_preview(&id,&body).map(Some)
             },
+            |slot,ids|{
+                let body=json!({"revision":revision,"channel":"color","textureSet":slot,"inspectionPixels":ids});
+                let value=service.request(&format!("{root}/paint/texture-export"),body.as_object().cloned());
+                let colors=value.and_then(|v|Ok(serde_json::from_value::<Vec<Option<[u8;3]>>>(v)?));
+                if let Err(error)=&colors {
+                    sampling_warnings.push(json!(format!("{slot} 无法补采 8K，已保留低分辨率结果。{error}")));
+                }
+                colors
+            },
         )?;
+        report["warnings"].as_array_mut().unwrap().extend(sampling_warnings);
         if let Some(mut file) = pairs {
             file.flush()?;
         }

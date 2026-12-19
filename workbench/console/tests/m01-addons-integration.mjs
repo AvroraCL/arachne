@@ -128,7 +128,7 @@ try{
     await scan.getByText(/贴图读数.*M-01 × 3/).waitFor();
     await snap('inspection-reading');
     await scan.locator('select').selectOption('Graphite');
-    await scan.getByText(/未比色.*面内无可配对像素/).waitFor();
+    await scan.getByText(/8K 补采 5 段/).waitFor();
     await snap('inspection-graphite');
     await scan.locator('select').selectOption('Signal');
     await scan.getByLabel('Signal UV 检查图').waitFor();
@@ -144,9 +144,12 @@ try{
     assert.equal(seams.length,inspection.seamEdges);
     assert.equal(seams.filter(s=>s.sampleResolution===4096).length,inspection.fineSampled);
     assert.ok(inspection.fineSampled>700);
+    assert.equal(inspection.sampled8k,5);
+    assert.equal(inspection.notSampled,0);
+    assert.deepEqual(seams.filter(s=>s.sampleResolution===8192).map(s=>s.independentPairs).sort((a,b)=>a-b),[2,2,2,2,17]);
     assert.ok(seams.every(s=>s.maxDelta!=null||s.skipped));
     for(const {pixelPairs,sampleResolution} of seams.filter(s=>s.pixelPairs)){
-      assert.ok([2048,4096].includes(sampleResolution));
+      assert.ok([2048,4096,8192].includes(sampleResolution));
       assert.ok(pixelPairs.flat().every(p=>p>=0&&p<sampleResolution**2));
     }
     assert.equal(seams.filter(s=>s.maxDelta!=null).length,inspection.sampled);

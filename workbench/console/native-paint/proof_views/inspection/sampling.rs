@@ -84,9 +84,12 @@ pub(super) struct Comparison {
 }
 impl Comparison {
     pub fn add(&mut self, frame: &Frame, pair: [usize; 2]) {
+        self.add_delta(pair, delta(frame.color(pair[0]), frame.color(pair[1])));
+    }
+    fn add_delta(&mut self, pair: [usize; 2], d: u8) {
         // Keep the high-density side's colour changes even when the opposite
         // side maps several consecutive samples to a single texel.
-        let d = delta(frame.color(pair[0]), frame.color(pair[1]));
+
         if d <= 48 {
             self.streak = 0;
         }
@@ -120,16 +123,27 @@ impl Sites {
     fn empty(&self) -> bool {
         self.pairs.is_empty()
     }
+    pub fn pixels(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pairs.iter().flat_map(|(p, _)| *p)
+    }
     pub fn compare(self, frame: &Frame) -> Comparison {
+        self.compare_with(|i| Some(frame.color(i)))
+    }
+    pub fn compare_with(self, color: impl Fn(usize) -> Option<super::Rgb>) -> Comparison {
         let mut result = Comparison::default();
         for ([x, y], gap) in self.pairs {
+            let (Some(a), Some(b)) = (color(x), color(y)) else {
+                result.streak = 0;
+                continue;
+            };
+            let diff = delta(a, b);
             if gap {
                 result.streak = 0;
             }
             if result.last.is_none_or(|p| p[0] != x && p[1] != y) {
-                result.add(frame, [x, y]);
+                result.add_delta([x, y], diff);
                 result.pixels.push([x, y]);
-            } else if delta(frame.color(x), frame.color(y)) <= 48 {
+            } else if diff <= 48 {
                 result.streak = 0;
             }
         }
@@ -137,14 +151,14 @@ impl Sites {
     }
 }
 
-// Request real 4K pixels only when geometry proves that a pair exists.
+// Request real 4K or 8K pixels only when geometry proves that a pair exists.
 pub(super) fn plan(
     n: usize,
     edges: [Line; 2],
     tips: [[f64; 2]; 2],
 ) -> Result<(usize, Sites), &'static str> {
     let mut reason = "noInteriorPair";
-    for side in [n, 4096] {
+    for side in [n, 4096, 8192] {
         let sites = sites(side, edges, tips).ok_or("invalidOrOutside")?;
         if !sites.empty() {
             return Ok((side, sites));
@@ -216,6 +230,19 @@ mod tests {
         c.add(&f, [0, 3]);
         assert!(c.review);
         assert_eq!(c.independent, 1);
+    }
+    #[test]
+    fn native_pairing_drops_incomplete_or_unowned_samples() {
+        let sites = Sites {
+            pairs: vec![([1, 2], false), ([3, 4], false), ([5, 6], false)],
+            missing: "",
+        };
+        let comparison =
+            sites.compare_with(|i| (i != 4).then_some([if i % 2 == 0 { 255 } else { 0 }; 3]));
+        assert_eq!(comparison.count, 2);
+        assert_eq!(comparison.peak, Some(255));
+        assert!(!comparison.review);
+        assert_eq!(comparison.pixels, [[1, 2], [5, 6]]);
     }
     #[test]
     fn thin_strips_only_compare_supported_interior_pixels() {
