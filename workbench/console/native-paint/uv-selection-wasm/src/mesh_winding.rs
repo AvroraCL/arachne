@@ -7,6 +7,7 @@ mod inset;
 mod knife;
 mod patch;
 mod strip;
+mod walls;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -257,6 +258,9 @@ fn pair(req: &Request, edges: &Edges) -> Value {
 }
 
 fn solve(req: Request) -> Result<Value> {
+    if req.mode == "wallLayout" {
+        return walls::layout(&req);
+    }
     let edges = edges(&req)?;
     match req.mode.as_str() {
         "gridLayout" => grid::layout(&req),
