@@ -3,7 +3,7 @@ import {combinePrimitives} from './mesh-boolean.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 // Face loops remain the source of truth for UVs, split normals and selections.
 // The Rust planner decides orientation per shell and pairs adjacent triangles.
-import {Vector3} from 'three';
+import {Vector2,Vector3} from 'three';
 import {edgeKey,polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
 import {planMeshFaces} from './public/uv-selection-geometry.mjs';
 import {chartFaces,chartWalls,edgeRows} from './mesh-operators.mjs';
@@ -75,7 +75,7 @@ function quads(mesh,ids){
   return pairs.length;
 }
 
-function closeOpening({type,node,parts,segments,twist,ease},{indexSelection,part,reserveAtlas}){
+function closeOpening({type,node,parts,segments,twist,ease,bridgeUV},{indexSelection,part,reserveAtlas}){
   const [{primitive}]=parts,mesh=part(node,primitive);
   // Only weld endpoint IDs for the Rust boundary planner. Existing corners,
   // materials and markings must stay in their original slots.
@@ -86,7 +86,7 @@ function closeOpening({type,node,parts,segments,twist,ease},{indexSelection,part
     return cage===mesh?id:cage.bindings[i].local.get(id);
   }));
   if(picked.includes(undefined))throw stale();
-  const {faces,rings,open,inserted,tessellation}=plan(cage,new Set(),type,picked,{segments,twist,ease,nextVertex:cage.nextVertex});
+  const {faces,rings,open,inserted,tessellation,uv}=plan(cage,new Set(),type,picked,{segments,twist,ease,bridgeUV,nextVertex:cage.nextVertex});
   const points=new Map(),local=new Map();
   for(const face of cage.faces.values())for(const c of face)if(!points.has(c.id))points.set(c.id,c);
   const schema=c=>JSON.stringify(Object.entries(c.extra??{}).map(([k,v])=>[k,v.length]).sort());
@@ -110,7 +110,12 @@ function closeOpening({type,node,parts,segments,twist,ease},{indexSelection,part
     if(added.some(f=>f.some(c=>schema(c)!==expected)))throw Error('边界顶点属性不同，请统一 UV 和颜色通道后重试');
   }
   reserveAtlas(node,primitive,mesh);
-  chartFaces(mesh,added,{flipV:true});
+  if(bridgeUV){
+    const points=new Map(uv);
+    const charts=new Map(added.map((face,i)=>[face,{slot:0,
+      coords:faces[i].map(id=>new Vector2(...points.get(id)))}]));
+    chartFaces(mesh,added,{layout:{count:1,faces:charts}});
+  }else chartFaces(mesh,added,{flipV:true});
   for(const face of added){
     triangles(face);
     mesh.faces.set(mesh.nextFace++,face);

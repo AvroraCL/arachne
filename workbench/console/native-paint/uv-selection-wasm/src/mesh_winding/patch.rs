@@ -174,6 +174,39 @@ fn cap(
     Ok(vec![ring.to_vec()])
 }
 
+// Keep the shorter rim on the outside. Cluster the inner rail ends
+// around their matching outer corner, then interpolate along straight
+// rails so intermediate bands cannot fan back across a collapsed edge.
+fn ring_rails(na: usize, nb: usize, aspect: f64) -> Vec<([f64; 2], [f64; 2])> {
+    use std::f64::consts::TAU;
+    let n = na.max(nb);
+    let m = na.min(nb);
+    let step = TAU / m as f64;
+    let sign = if na <= nb { -1. } else { 1. };
+    let mut ratio = 1. / (1. + TAU * aspect.min(1.));
+    if n != m {
+        // A rail deviates at most 1/8 of a sector from its outer corner.
+        // Leave both outer endpoints beyond each inner edge's support line.
+        ratio = ratio.min(0.95 * (0.625 * step).cos());
+    }
+    let point = |angle: f64, r: f64| {
+        let (s, c) = (sign * angle).sin_cos();
+        [0.5 + 0.5 * r * c, 0.5 + 0.5 * r * s]
+    };
+    (0..n)
+        .map(|i| {
+            let outer = ((i * m + n / 2) / n) as f64 * step;
+            let inner = outer + 0.25 * (TAU * i as f64 / n as f64 - outer);
+            let pair = (point(outer, 1.), point(inner, ratio));
+            if na <= nb {
+                pair
+            } else {
+                (pair.1, pair.0)
+            }
+        })
+        .collect()
+}
+
 // Sample the longer rim at every edge. Where the shorter rim repeats a
 // vertex, only its end band needs a triangle. All inner bands stay quads.
 fn bridge(
@@ -184,6 +217,7 @@ fn bridge(
     positions: &mut HashMap<u32, Point>,
     edges: &Edges,
     inserted: &mut Vec<(u32, u32, u32, f64)>,
+    uv: &mut Vec<(u32, [f64; 2])>,
 ) -> Result<Vec<Vec<u32>>> {
     if open && req.twist != 0 {
         return Err("扭转仅适用于闭合环");
@@ -201,7 +235,7 @@ fn bridge(
     let width = n + usize::from(open);
     let pair = |i: usize, offset: usize| {
         (
-            a[(i * na + n / 2) / n],
+            a[((i * na + n / 2) / n) % a.len()],
             b[(b.len() + offset - (i * nb + n / 2) / n) % b.len()],
         )
     };
@@ -225,7 +259,49 @@ fn bridge(
     if rails.iter().any(|&(u, v)| edges.contains_key(&key(u, v))) {
         return Err("两个开口之间已经有连接边");
     }
+    // A single strip for open chains or a concentric island for closed
+    // rings. Duplicate rail ends on a shorter rim share one UV, even where
+    // an end quad collapses into a triangle.
+    let dist = |a: &u32, b: &u32| {
+        let d = sub(positions[a], positions[b]);
+        dot(d, d).sqrt()
+    };
+    let aspect = if req.bridge_uv {
+        let length = |rim: &[u32]| {
+            rim.iter()
+                .zip(rim.iter().cycle().skip(1))
+                .take(rim.len() - usize::from(open))
+                .map(|(a, b)| dist(a, b))
+                .sum::<f64>()
+        };
+        let depth = rails.iter().map(|(a, b)| dist(a, b)).sum::<f64>() / width as f64;
+        (2. * depth / (length(a) + length(b)).max(1e-15)).clamp(0.05, 20.)
+    } else {
+        1.
+    };
+    let ring = if req.bridge_uv && !open {
+        ring_rails(na, nb, aspect)
+    } else {
+        Vec::new()
+    };
+    let mut chart = |row: &[u32], t: f64| {
+        if !req.bridge_uv {
+            return;
+        }
+        for (i, &id) in row.iter().enumerate() {
+            let coord = if open {
+                let parameter = |m| ((i * m + n / 2) / n) as f64 / m as f64;
+                let u = (1. - t) * parameter(na) + t * parameter(nb);
+                [u / aspect.max(1.), (1. - t) * aspect.min(1.)]
+            } else {
+                let (a, b) = ring[i];
+                std::array::from_fn(|j| a[j] + t * (b[j] - a[j]))
+            };
+            uv.push((id, coord));
+        }
+    };
     let mut prev: Vec<_> = rails.iter().map(|r| r.0).collect();
+    chart(&prev, 0.);
     let mut faces = Vec::with_capacity(n * bands);
     let mut next = req.next_vertex;
     for k in 1..=bands {
@@ -257,6 +333,7 @@ fn bridge(
             }
             faces.push(f);
         }
+        chart(&row, t);
         prev = row;
     }
     Ok(faces)
@@ -267,8 +344,11 @@ pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
     let mut inserted = vec![];
     let mut points = req.faces.iter().flatten().map(|c| (c.0, c.1)).collect();
     let mut tessellation = Vec::new();
+    let mut uv = Vec::new();
     let faces = match (req.mode.as_str(), loops.as_slice()) {
-        ("bridgeEdges", [a, b]) => bridge(req, a, b, open, &mut points, edges, &mut inserted)?,
+        ("bridgeEdges", [a, b]) => {
+            bridge(req, a, b, open, &mut points, edges, &mut inserted, &mut uv)?
+        }
         ("bridgeEdges", _) => return Err("桥接需要两圈独立的开口边界"),
         (_, [ring]) => cap(req, ring, &points, Some(edges), &mut tessellation)?,
         _ => return Err("请选择一个开口，多个开口可分别封面"),
@@ -277,7 +357,7 @@ pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
         return Err("补面结果超过面数预算");
     }
     Ok(
-        json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted,"tessellation":tessellation}),
+        json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted,"tessellation":tessellation,"uv":uv}),
     )
 }
 
