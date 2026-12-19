@@ -136,7 +136,9 @@ export function open(ctx){
     const {inspection:info}=JSON.parse(new TextDecoder().decode(data['report.json']));
     const bitmap=await createImageBitmap(new Blob([data['inspection.png']],{type:'image/png'}));
     if(signal.aborted){bitmap.close();return;}
-    const coverage=info.seamEdges?(100*info.sampled/info.seamEdges).toFixed(1)+'%':'无接缝';
+    const percent=info.seamEdges?100*info.sampled/info.seamEdges:0;
+    const coverage=!info.seamEdges?'无接缝':info.sampled===info.seamEdges?'100%':
+      percent>=99.995?'>99.99%':percent.toFixed(percent>99?2:1)+'%';
     const summary='比色覆盖 '+coverage+'，'+info.review+' 段待复核，'+info.editable+' 处可编辑文字，贴图识别 '+
       (info.recognized??0)+' / '+info.candidates+' 处';
     status.textContent=summary;
@@ -161,6 +163,9 @@ export function open(ctx){
     const ctx2d=canvas.getContext('2d');
     const readings=element(dialog,'div','','wt-scan-readings');
     readings.title='贴图识别结果仅供复核，指向绿框可查看零件和字形相似度';
+    const skipped=element(dialog,'div','','wt-scan-readings');
+    const reasons={noInteriorPair:'面内无可配对像素',unaligned:'两侧无法对齐',invalidOrOutside:'UV 退化或超界',
+      materialBoundary:'材质边界',udim:'独立瓦片',unavailable:'无可用贴图'};
     let defaultCounts;
     function show(){
       const row=info.slots[select.selectedIndex];
@@ -172,9 +177,13 @@ export function open(ctx){
       }
       readings.hidden=!codes.size;
       readings.textContent='贴图读数　'+Array.from(codes,([text,n])=>n>1?text+' × '+n:text).join('　');
+      const omitted=Object.entries(row.skipped??{}).map(([key,n])=>n+' 段'+(reasons[key]??key));
+      skipped.hidden=!omitted.length;
+      skipped.textContent='未比色　'+omitted.join('，');
       counts.textContent=info.unavailable.includes(row.slot)?'无可用贴图，仅检查网格':
-        (row.baseOnly?'仅基础贴图，':'')+row.sampled+' / '+row.seamEdges+' 段比色，其中 '+(row.sparse??0)+' 段采样少，'+row.review+' 段待复核';
-      defaultCounts=counts.textContent;
+        (row.baseOnly?'仅基础贴图，':'')+row.sampled+' / '+row.seamEdges+' 段比色，'+(row.fineSampled?'4K 补采 '+row.fineSampled+' 段，':'')+
+        (row.sparse??0)+' 段采样少，'+row.review+' 段待复核';
+      defaultCounts=counts.title=counts.textContent;
       canvas.setAttribute('aria-label',row.slot+' UV 检查图');
     }
     canvas.onpointermove=event=>{
@@ -183,10 +192,10 @@ export function open(ctx){
         x>=l-5/tileSize&&x<=r+5/tileSize&&y>=t-5/tileSize&&y<=b+5/tileSize);
       const detail=hit?[hit.objects.join(' / ')||'未匹配零件',hit.content||'未能辨认',
         hit.similarity?'字形相似度 '+hit.similarity+'%':'',
-        hit.boxAspect?'表面框宽高比约 '+hit.boxAspect.toFixed(2):''].filter(Boolean).join('，'):defaultCounts;
-      if(counts.textContent!==detail)counts.textContent=detail;
+        hit.rotation?'顺时针约 '+hit.rotation+'°':hit.boxAspect?'表面框宽高比约 '+hit.boxAspect.toFixed(2):''].filter(Boolean).join('，'):defaultCounts;
+      if(counts.textContent!==detail)counts.textContent=counts.title=detail;
     };
-    canvas.onpointerleave=()=>{counts.textContent=defaultCounts;};
+    canvas.onpointerleave=()=>{counts.textContent=counts.title=defaultCounts;};
     select.onchange=show;
     if(select.selectedIndex<0)select.selectedIndex=0;
     show();

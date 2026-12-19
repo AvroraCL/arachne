@@ -127,6 +127,9 @@ try{
     await scan.getByText(/Flank_R，M-01，字形相似度/).waitFor({timeout:4000});
     await scan.getByText(/贴图读数.*M-01 × 3/).waitFor();
     await snap('inspection-reading');
+    await scan.locator('select').selectOption('Graphite');
+    await scan.getByText(/未比色.*面内无可配对像素/).waitFor();
+    await snap('inspection-graphite');
     await scan.locator('select').selectOption('Signal');
     await scan.getByLabel('Signal UV 检查图').waitFor();
     const inspecting=page.waitForEvent('download');
@@ -136,9 +139,16 @@ try{
     assert.equal(inspection.slots.length,8);
     assert.deepEqual(inspection.unavailable,[]);
     const seams=JSON.parse(new TextDecoder().decode(scanFiles['seams.json']));
-    assert.ok(inspection.seamEdges>1000&&inspection.sampled/inspection.seamEdges>0.95);
+    assert.ok(inspection.seamEdges>1000&&inspection.sampled/inspection.seamEdges>0.999);
     assert.equal(inspection.notSampled+inspection.sampled+inspection.materialBoundaries,inspection.seamEdges);
     assert.equal(seams.length,inspection.seamEdges);
+    assert.equal(seams.filter(s=>s.sampleResolution===4096).length,inspection.fineSampled);
+    assert.ok(inspection.fineSampled>700);
+    assert.ok(seams.every(s=>s.maxDelta!=null||s.skipped));
+    for(const {pixelPairs,sampleResolution} of seams.filter(s=>s.pixelPairs)){
+      assert.ok([2048,4096].includes(sampleResolution));
+      assert.ok(pixelPairs.flat().every(p=>p>=0&&p<sampleResolution**2));
+    }
     assert.equal(seams.filter(s=>s.maxDelta!=null).length,inspection.sampled);
     assert.equal(seams.filter(s=>s.pixelPairs?.length>0).length,inspection.supplemental);
     assert.equal(seams.filter(s=>s.independentPairs>0&&s.independentPairs<3).length,inspection.sparse);
