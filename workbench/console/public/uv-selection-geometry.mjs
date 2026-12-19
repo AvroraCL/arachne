@@ -2221,12 +2221,12 @@ export function selectionBrushMask(rgba){
   return visible;
 }
 
-export function writeMaterialSphere(target,settings,maps){
+export function writeMaterialSphere(target,settings,maps,environment=0){
   const length=128*128*4;
   if(target.length!==length||settings.length!==8||maps.length!==4||maps.some(m=>m&&m.length!==length))
     throw Error('材质球预览参数无效');
   const flags=maps.reduce((mask,map,i)=>map?mask|(1<<i):mask,0);
-  coordinates(9).set([...settings,flags]);
+  coordinates(9).set([...settings,flags|(environment<<4)]);
   const data=materialBuffer(length*5),base=data.byteOffset;
   maps.forEach((pixels,i)=>{if(pixels)data.set(pixels,length*i);});
   kernel.render_material_sphere(coordinatePointer,base,base+4*length);
@@ -3243,3 +3243,14 @@ export function viewportLod(xyz,index){
 }
 export const pathStamps=request=>projectJSON('path_stamps',request);
 export const coatLayers=request=>projectJSON('coat_layers',request);
+
+// Each cell stores the first covered RGB and the union of all subpixel warnings.
+export function auditMaterialBand(band,side,target,counts){
+  if(![512,4096].includes(side)||band.length!==side*bandRows*pbrStride||target.length!==512*bandRows*4/(side/512))
+    throw Error('PBR 检查分块尺寸无效');
+  const pixels=band.length+target.length,bytes=materialBuffer(pixels+16),base=bytes.byteOffset;
+  bytes.set(band);
+  kernel.audit_material_band(base,side,base+band.length,base+pixels);
+  target.set(bytes.subarray(band.length,pixels));
+  new Uint32Array(bytes.buffer,base+pixels,4).forEach((n,i)=>counts[i]+=n);
+}
