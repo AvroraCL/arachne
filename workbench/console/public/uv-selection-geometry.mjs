@@ -2960,3 +2960,26 @@ export function encodeBase64Block(bytes){
   if(kernel.encode_base64(ptr,n,n+len)!==len)throw Error('数据编码失败');
   return decoder.decode(buffer.subarray(n));
 }
+
+// Radiance RLE uses at most two bytes per component plus the scanline header.
+export function filterPanorama(source,width,target,mode){
+  const height=target/2,pixels=new Uint8Array(target*height*4);
+  const rowBytes=mode===2?width*16:mode===1?width*8+4:width*4;
+  const band=width<target?height:Math.max(1,Math.floor(1048576/(rowBytes*Math.ceil(width/target))));
+  let offset=0,peak=0,id=Infinity;
+  for(let start=0;start<height;start+=band){
+    const rows=Math.min(band,height-start),length=rows*target*4;
+    const input=source.subarray(offset,offset+rowBytes*Math.ceil(rows*width/target));
+    const size=16+length+input.length,ptr=coordinates(Math.ceil(size/8)).byteOffset;
+    new Uint8Array(kernel.memory.buffer,ptr+16+length,input.length).set(input);
+    if(!kernel.panorama_band(ptr,size,width,target,start,rows,mode))throw Error('全景图像素无效或数据不完整');
+    const info=new DataView(kernel.memory.buffer,ptr,16),value=info.getFloat64(0,true),at=info.getUint32(8,true);
+    if(value>peak||value===peak&&at<id){peak=value;id=at;}
+    offset+=info.getUint32(12,true);
+    const block=new Uint8Array(kernel.memory.buffer,ptr+16,length);
+    if(mode===2)pixels.set(block,start*target*4);
+    else for(let i=0;i<rows;i++)pixels.set(block.subarray(i*target*4,(i+1)*target*4),(height-1-start-i)*target*4);
+  }
+  return {pixels,azimuth:peak?(630-(id%target+.5)*360/target)%360:0,
+    elevation:peak?(Math.floor(id/target)+.5)*180/height-90:0};
+}

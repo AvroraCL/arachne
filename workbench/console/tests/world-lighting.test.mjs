@@ -345,3 +345,22 @@ test('water film composes with paged PBR channels and releases a removed mesh',a
     assert.equal(paint.customProgramCacheKey(),'3');
   }finally{ocean.dispose();mesh.geometry.dispose();paint.dispose();glass.dispose();}
 });
+
+test('Radiance scanline runs match flat data and reject truncated or overlong runs',async()=>{
+  const header='#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 8\n';
+  const file=bytes=>new File([header,Uint8Array.from(bytes)],'rle.hdr');
+  const flat=[],runs=[];
+  for(let y=0;y<4;y++){
+    const p=[128,64,y*32,129+y];
+    flat.push(...Array(8).fill(p).flat());
+    runs.push(2,2,0,8,...p.flatMap(v=>[136,v]));
+  }
+  const patch=await importPanorama(file(runs));
+  assert.deepEqual(patch,await importPanorama(file(flat)));
+  const sky=worldTexture(patch),turned=worldTexture({...patch,rotation:90});
+  assert.notEqual(sky.image.data,turned.image.data);
+  sky.dispose();turned.dispose();
+  await assert.rejects(importPanorama(file(runs.slice(0,-1))),/数据不完整/);
+  runs[4]=137;
+  await assert.rejects(importPanorama(file(runs)),/数据不完整/);
+});

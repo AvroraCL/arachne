@@ -1,7 +1,8 @@
 // A bounded linear RGBE panorama travels with the project, including its history.
 // Store rows south to north so both renderers sample the same equirectangular UV.
 import * as T from 'three';
-import {processRenderLighting} from './uv-selection-geometry.mjs';
+import {base64Blocks} from './base64-blocks.mjs';
+import {filterPanorama,processRenderLighting} from './uv-selection-geometry.mjs';
 
 export const oceanOptics={swell:1,detail:1,wetness:0,waterColor:'#124459'};
 export const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
@@ -18,8 +19,9 @@ export function panoramaWidth(hdr){
 function dimensions(buffer,exr){
   const bytes=new Uint8Array(buffer),header=new TextDecoder('latin1').decode(bytes.subarray(0,65536));
   if(!exr){
-    const match=header.match(/\n-Y\s+(\d+)\s+\+X\s+(\d+)\s*\n/);
-    if(match)return [+match[2],+match[1]];
+    const match=header.match(/\n-Y\s+(\d+)\s+\+X\s+(\d+)[ \t\r]*\n/);
+    if(match&&/^#\?\S+/.test(header)&&/^FORMAT=32-bit_rle_rgbe\s*$/m.test(header.slice(0,match.index)))
+      return [+match[2],+match[1],match.index+match[0].length];
   }else{
     const v=new DataView(buffer);
     // Reject tiled, deep and multipart streams before allocating a scanline image.
@@ -44,41 +46,23 @@ export async function importPanorama(file,maxWidth=2048){
   if(!widths.includes(maxWidth))throw Error('不支持的全景导入分辨率');
   if(!/\.(hdr|exr)$/i.test(file.name)||file.size>128*1024*1024)throw Error('请选择 128 MiB 以内的 HDR 或 EXR 全景图');
   const exr=/\.exr$/i.test(file.name),buffer=await file.arrayBuffer();
-  const [w,h]=dimensions(buffer,exr);
+  const [w,h,offset]=dimensions(buffer,exr);
   if(w<2||h<1||w!==2*h||w>8192)throw Error('需要 2:1 的等距柱状全景图，最大 8192 × 4096');
-  const Loader=exr?(await import('three/addons/loaders/EXRLoader.js')).EXRLoader:
-    (await import('three/addons/loaders/HDRLoader.js')).HDRLoader;
-  const {data,width,height}=new Loader().setDataType(T.FloatType).parse(buffer);
-  if(w!==width||h!==height||data.length!==w*h*4)throw Error('全景图数据无效');
-  const W=widths.filter(n=>n<=Math.min(w,maxWidth)).at(-1)||512,H=W/2;
-  const out=new Uint8Array(W*H*4);
-  let peak=0,azimuth=0,elevation=0;
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-    const x0=Math.floor(x*w/W),x1=Math.max(x0+1,Math.floor((x+1)*w/W));
-    const y0=Math.floor(y*h/H),y1=Math.max(y0+1,Math.floor((y+1)*h/H));
-    let r=0,g=0,b=0;
-    for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
-      const k=4*((exr?j:h-j-1)*w+i);
-      r+=Math.max(0,data[k]);g+=Math.max(0,data[k+1]);b+=Math.max(0,data[k+2]);
-    }
-    const count=(x1-x0)*(y1-y0),m=Math.max(r,g,b)/count;
-    if(!Number.isFinite(m))throw Error('全景图含无效亮度');
-    if(m===0)continue;
-    if(y>=H/2&&m>peak){
-      peak=m;azimuth=(630-(x+.5)*360/W)%360;elevation=(y+.5)*180/H-90;
-    }
-    const e=Math.max(-127,Math.min(15,Math.floor(Math.log2(m))+1)),s=256*2**(-e)/count;
-    const at=(y*W+x)*4;
-    out[at]=Math.min(255,r*s);out[at+1]=Math.min(255,g*s);out[at+2]=Math.min(255,b*s);out[at+3]=e+128;
+  const W=widths.filter(n=>n<=Math.min(w,maxWidth)).at(-1)||512;
+  let bytes,mode;
+  if(exr){
+    const {EXRLoader}=await import('three/addons/loaders/EXRLoader.js');
+    const {data,width,height}=new EXRLoader().setDataType(T.FloatType).parse(buffer);
+    if(w!==width||h!==height||data.length!==w*h*4)throw Error('全景图数据无效');
+    bytes=new Uint8Array(data.buffer,data.byteOffset,data.byteLength);mode=2;
+  }else{
+    bytes=new Uint8Array(buffer,offset);
+    mode=w>=8&&bytes[0]===2&&bytes[1]===2&&!(bytes[2]&128)?1:0;
   }
-  // Avoid materializing a second image-sized binary string in the workbench.
-  let hdr;
-  if(out.toBase64)hdr=out.toBase64();
-  else{
-    const blocks=[];
-    for(let i=0;i<out.length;i+=12288)blocks.push(btoa(String.fromCharCode(...out.subarray(i,i+12288))));
-    hdr=blocks.join('');
-  }
+  const {pixels,azimuth,elevation}=filterPanorama(bytes,w,W,mode);
+  const payload=base64Blocks();payload.append(pixels);
+  const hdr=payload.finish().join('');
+  remember(hdr,pixels);
   return {sky:'hdr',hdr,azimuth,elevation};
 }
 
@@ -89,16 +73,25 @@ export function daylight({azimuth,elevation,haze,sky,rotation=0},pixels=false){
 
 const exponents=Float32Array.from({length:256},(_,i)=>2**(i-136));
 
+// One weak entry for rotations and import → preview. Never share a mutable
+// Three.js texture or pin a closed project's sky in the workbench.
+let recent;
+function remember(source,raw){
+  if(typeof WeakRef!=='undefined')recent=new WeakRef({source,raw});
+}
 export function worldTexture(world){
   const source=world.sky==='hdr'?world.hdr:daylight(world,true).pixels;
   const W=panoramaWidth(source),H=W/2;
+  const prior=world.sky==='hdr'?recent?.deref():null;
   let raw;
-  if(Uint8Array.fromBase64)raw=Uint8Array.fromBase64(source);
+  if(prior?.source===source)raw=prior.raw;
+  else if(Uint8Array.fromBase64)raw=Uint8Array.fromBase64(source);
   else{
     const bytes=atob(source);
     raw=new Uint8Array(bytes.length);
     for(let i=0;i<bytes.length;i++)raw[i]=bytes.charCodeAt(i);
   }
+  if(world.sky==='hdr'&&prior?.raw!==raw)remember(source,raw);
   const pixels=new Float32Array(W*H*4);
   const shift=world.sky==='hdr'?Math.round((world.rotation||0)*W/360):0;
   for(let i=0;i<pixels.length;i+=4){

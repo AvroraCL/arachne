@@ -158,6 +158,7 @@ mod render_camera_math;
 mod render_light_rig;
 mod render_lighting;
 mod world;
+mod panorama;
 #[path = "../../render_region.rs"]
 mod render_region;
 #[path = "../../render_readback.rs"]
