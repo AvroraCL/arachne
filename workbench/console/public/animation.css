@@ -43,6 +43,7 @@
 .motion-track[data-kind=material] svg{color:#e28b95}
 .motion-none{padding:12px;font-size:12px;color:#aaa}
 .motion-plot{position:relative;min-width:0;flex:1}
+.motion-playhead{position:absolute;top:0;left:0;pointer-events:none;will-change:transform}
 .motion-sheet{display:block;width:100%;height:100%;position:absolute;inset:0;outline:none;touch-action:none;cursor:crosshair}
 .motion-bar [hidden]{display:none}
 .motion-foot{padding:0 8px 0 10px;min-height:24px;color:#b9b9b9;background:#292929;font:12px var(--ui-font);flex:none;gap:14px;border-top:1px solid var(--chrome-line,#151515)}

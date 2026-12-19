@@ -165,16 +165,21 @@ function inspector(ctx,s){
     }
     if(!insert||reason==='selection')return;
     const v=s.values();
-    const k=s.key(),locked=!!s.track()?.locked;
+    const k=s.key(),track=s.track(),locked=!!track?.locked;
     for(const [n,i,dot] of inputs){
-      if(n!==document.activeElement)n.value=Number(v[i].toFixed(5));
+      const value=String(Number(v[i].toFixed(5)));
+      if(n!==document.activeElement&&n.value!==value)n.value=value;
       const on=!!k&&hasChannel(k,i);
-      dot.textContent=on?'◆':'◇';dot.dataset.on=on;n.disabled=dot.disabled=locked||!!s.track()?.route&&i<3;
+      if(dot.dataset.on!==String(on)){dot.textContent=on?'◆':'◇';dot.dataset.on=on;}
+      const disabled=locked||!!track?.route&&i<3;
+      if(n.disabled!==disabled)n.disabled=dot.disabled=disabled;
     }
-    for(const b of body.querySelectorAll('[data-transform]'))b.setAttribute('aria-pressed',s.tool===b.dataset.transform);
-    insert.disabled=locked;
-    insert.textContent=(s.dirty?'● ':'')+(s.key()?'更新关键帧':'插入关键帧');
-    remove.disabled=locked||!s.key();mode.value=s.mode;syncSelectMenu(mode);
+    if(reason!=='frame')for(const b of body.querySelectorAll('[data-transform]'))b.setAttribute('aria-pressed',s.tool===b.dataset.transform);
+    if(insert.disabled!==locked)insert.disabled=locked;
+    const label=(s.dirty?'● ':'')+(k?'更新关键帧':'插入关键帧');
+    if(insert.textContent!==label)insert.textContent=label;
+    if(remove.disabled!==(locked||!k))remove.disabled=locked||!k;
+    if(mode.value!==s.mode){mode.value=s.mode;syncSelectMenu(mode);}
   }
   const unregister=registerEditorCommands(ctx,null,null,()=>[
     ['动画',insert&&!body.hidden?[
@@ -409,6 +414,13 @@ function timeline(ctx,s){
   output.innerHTML=workspaceIcons.download;output.append(el('span','','导出动画'));
   range.append(output);ctx.tools.append(bar);
   function sync(reason){
+    if(reason==='frame'&&s.playing){
+      now.value=s.frame;
+      const disabled=!s.key()||!!s.track()?.locked;
+      if(remove.disabled!==disabled)remove.disabled=disabled;
+      sheet.sync(reason);
+      return;
+    }
     auto.setAttribute('aria-pressed',s.auto);
     trail.setAttribute('aria-pressed',s.trail);
     now.value=s.frame;

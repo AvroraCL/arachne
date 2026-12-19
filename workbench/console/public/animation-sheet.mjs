@@ -49,6 +49,12 @@ export function mountSheet(ctx,s,groups){
   const canvas=el('canvas','motion-sheet'),g=canvas.getContext('2d');
   canvas.tabIndex=0;canvas.setAttribute('aria-label','关键帧时间轴');
   const plot=el('div','motion-plot');plot.append(canvas,wave);body.append(side,plot);
+  // During playback only a narrow strip moves over the cached dope sheet.
+  // Leave pointer events and the hit-test list on the original canvas.
+  const cursor=el('canvas','motion-playhead'),ink=cursor.getContext('2d');
+  cursor.hidden=true;cursor.setAttribute('aria-hidden','true');plot.append(cursor);
+  const labelsAt=[],keysAt=new Map();
+  let cursorWidth=0,cursorScale=0;
   const footer=el('div','motion-foot'),clock=el('span','motion-clock'),help=el('span','motion-help');
   const zoom=el('div','motion-zoom'),reset=action('显示全部帧 · Home',fit,workspaceIcons.fit);
   const percent=action('恢复 100% 缩放',fit);
@@ -132,7 +138,8 @@ export function mountSheet(ctx,s,groups){
   filter.oninput=()=>{s.filterTracks(filter.value.trim().toLowerCase());draw('filter');};list.onscroll=()=>draw();
   function status(){
     const {start,end,fps}=s.clip;
-    clock.textContent=s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s';
+    const time=s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s';
+    if(clock.textContent!==time)clock.textContent=time;
     clock.classList.toggle('missing',!!s.missing);
     const hint=valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
     if(help.dataset.hint!==hint){
@@ -144,16 +151,18 @@ export function mountSheet(ctx,s,groups){
     }
     const full=fitWindow(s.clip);
     const zoom=100*(full.end-full.start)/(range.end-range.start);
-    percent.textContent=zoom<.01?'<0.01%':Number(zoom.toFixed(zoom<1?2:zoom<10?1:0))+'%';
+    const label=zoom<.01?'<0.01%':Number(zoom.toFixed(zoom<1?2:zoom<10?1:0))+'%';
+    if(percent.textContent!==label)percent.textContent=label;
   }
   function rect(x,y,w,h,color){g.fillStyle=color;g.fillRect(x,y,w,h);}
   function line(x1,y1,x2,y2,color,width=1){
     g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.lineWidth=width;g.strokeStyle=color;g.stroke();
   }
   function text(value,x,y,color='#c6c7cb'){g.fillStyle=color;g.fillText(value,x,y);}
-  function diamond(px,py,active){
-    g.save();g.translate(px,py);g.rotate(Math.PI/4);
-    rect(-5,-5,10,10,'#191919');rect(-4,-4,8,8,active?'#ffcc72':'#d3d5d9');g.restore();
+  function diamond(px,py,active,ctx=g){
+    ctx.save();ctx.translate(px,py);ctx.rotate(Math.PI/4);
+    ctx.fillStyle='#191919';ctx.fillRect(-5,-5,10,10);
+    ctx.fillStyle=active?'#ffcc72':'#d3d5d9';ctx.fillRect(-4,-4,8,8);ctx.restore();
   }
   function curve(t){
     const keys=t.keys;
@@ -247,7 +256,7 @@ export function mountSheet(ctx,s,groups){
     const step=unit*[1,2,5,10].find(i=>i*unit*span>=68);
     const minor=step%5===0?step/5:step%2===0?step/2:step;
     const mark=n=>Math.round(x(n))+.5;
-    const play=visible(here)?mark(here):null;
+    const play=here!=null&&visible(here)?mark(here):null;
     rect(0,0,w,top,'#303031');
     shadeOutside(g,top,s.clip.start,s.clip.end,'#0004');
     for(let i=Math.ceil(start/minor)*minor;i<=end;i+=minor){
@@ -256,19 +265,45 @@ export function mountSheet(ctx,s,groups){
       line(px,top,px,h,major?'#ffffff13':'#ffffff05');
       if(major){
         const width=g.measureText(i).width;
-        if(px>=left+width/2&&px<=w-width/2&&(play===null||Math.abs(px-play)>width/2+22))text(i,px-width/2,16,'#bfc0c4');
+        if(px>=left+width/2&&px<=w-width/2&&(play===null||Math.abs(px-play)>width/2+22)){
+          text(i,px-width/2,16,'#bfc0c4');
+          if(here==null)labelsAt.push({px,width});
+        }
       }
     }
     line(0,top-.5,w,top-.5,'#171718');
   }
-  function playhead(here){
+  function playhead(here,ctx=g){
     if(!visible(here))return;
+    const px=Math.round(x(here))+.5,width=ctx.measureText(here).width;
+    const box=Math.max(26,width+14),bx=clamp(px-box/2,0,w-box);
+    ctx.beginPath();ctx.moveTo(px,top-4);ctx.lineTo(px,h);
+    ctx.lineWidth=1.5;ctx.strokeStyle='#69a6ed';ctx.stroke();
+    ctx.fillStyle='#477abd';ctx.beginPath();ctx.roundRect(bx,2,box,21,4);ctx.fill();
+    ctx.beginPath();ctx.moveTo(px-5,22);ctx.lineTo(px,28);ctx.lineTo(px+5,22);ctx.fill();
+    ctx.fillStyle='#fff';ctx.fillText(here,bx+(box-width)/2,17);
+  }
+  function moveCursor(here){
     const px=Math.round(x(here))+.5;
-    const box=Math.max(26,g.measureText(here).width+14),bx=clamp(px-box/2,0,w-box);
-    line(px,top-4,px,h,'#69a6ed',1.5);
-    g.fillStyle='#477abd';g.beginPath();g.roundRect(bx,2,box,21,4);g.fill();
-    g.beginPath();g.moveTo(px-5,22);g.lineTo(px,28);g.lineTo(px+5,22);g.fill();
-    text(here,bx+(box-g.measureText(here).width)/2,17,'#fff');
+    const origin=clamp(Math.round(px-cursorWidth/2),0,w-cursorWidth);
+    cursor.style.transform='translateX('+origin+'px)';
+    ink.setTransform(cursorScale,0,0,cursorScale,0,0);
+    ink.clearRect(0,0,cursorWidth,h);
+    ink.translate(-origin,0);
+    // Mask the labels the moving frame number would overlap.
+    for(const label of labelsAt)if(Math.abs(px-label.px)<=label.width/2+22){
+      ink.save();ink.beginPath();ink.rect(label.px-label.width/2-1,0,label.width+2,20);ink.clip();
+      ink.fillStyle='#303031';ink.fillRect(0,0,w,20);
+      shadeOutside(ink,20,s.clip.start,s.clip.end,'#0004');
+      ink.restore();
+    }
+    const active=keysAt.get(here);
+    if(active){
+      ink.save();ink.beginPath();ink.rect(0,top,w,h-top);ink.clip();
+      for(const py of active)diamond(x(here),py,true,ink);
+      ink.restore();
+    }
+    playhead(here,ink);
   }
   function shadeOutside(context,height,first,last,color,y=0){
     const a=clamp(x(first),left,w),b=clamp(x(last),left,w);
@@ -305,6 +340,12 @@ export function mountSheet(ctx,s,groups){
   }
   wave.onpointerdown=e=>{if(e.button===0)s.seek(inverse(e.offsetX));};
   function draw(reason){
+    const layered=s.playing&&!graph&&!drag;
+    if(layered&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
+      moveCursor(s.frame);status();return;
+    }
+    cursor.hidden=true;
+    labelsAt.length=0;keysAt.clear();
     w=canvas.clientWidth;h=canvas.clientHeight;if(w<5||h<5)return;
     const ratio=devicePixelRatio||1;
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
@@ -326,7 +367,7 @@ export function mountSheet(ctx,s,groups){
       rect(0,y,w,row-1,same(t,s.current)?'#2b3645':i%2?'#282829':'#262627');
     });
     g.restore();
-    ruler(here);
+    ruler(layered?null:here);
     shadeOutside(g,h,s.clip.start,s.clip.end,'#0005',top);
     for(const edge of [s.clip.start,s.clip.end])if(visible(edge)){
       const px=Math.floor(x(edge))+.5;
@@ -358,11 +399,15 @@ export function mountSheet(ctx,s,groups){
       for(const k of t.keys){
         if(!visible(k.frame))continue;
         const px=x(k.frame);points.push({px,py,n:k.frame,t,axis:t.axis});
+        if(layered&&active){
+          if(!keysAt.has(k.frame))keysAt.set(k.frame,[]);
+          keysAt.get(k.frame).push(py);
+        }
         const marked=selected(t,k.frame);
         if(marked&&drag?.n!=null&&drag.next!==drag.n){
           g.globalAlpha=.32;diamond(px,py,false);g.globalAlpha=1;
           diamond(x(k.frame+drag.next-drag.n),py,true);
-        }else diamond(px,py,marked||active&&k.frame===s.frame);
+        }else diamond(px,py,marked||!layered&&active&&k.frame===s.frame);
       }
     });
     if(hover!=null&&!drag&&!s.playing&&visible(hover)&&hover!==s.frame){
@@ -379,7 +424,13 @@ export function mountSheet(ctx,s,groups){
       const [x0,y0,x1,y1]=drag.box;rect(x0,y0,x1-x0,y1-y0,'#679fe451');
       g.strokeStyle='#98bcf4';g.strokeRect(x0,y0,x1-x0,y1-y0);
     }
-    playhead(here);status();
+    if(layered&&visible(here)){
+      cursorScale=ratio;cursorWidth=Math.min(w,176);
+      cursor.width=Math.round(cursorWidth*ratio);cursor.height=canvas.height;
+      cursor.style.width=cursorWidth+'px';cursor.style.height=h+'px';
+      ink.font=g.font;cursor.hidden=false;moveCursor(here);
+    }else playhead(here);
+    status();
   }
   plot.onwheel=e=>{
     e.preventDefault();
@@ -487,13 +538,13 @@ export function mountSheet(ctx,s,groups){
       if(drag.path)drag.path[0][1]=s.frame;
     }
   };
-  canvas.onpointerleave=()=>{hover=null;draw();};
+  canvas.onpointerleave=()=>{hover=null;if(!s.playing)draw();};
   canvas.onpointermove=e=>{
     if(!range)return;
     if(!drag){
       const n=inverse(e.offsetX);
       canvas.style.cursor=points.some(p=>hit(p,e.offsetX,e.offsetY))?'grab':handles.some(p=>hit(p,e.offsetX,e.offsetY))?'ns-resize':'crosshair';
-      if(hover!==n){hover=n;draw();}
+      if(hover!==n){hover=n;if(!s.playing)draw();}
       return;
     }
     if(drag.strip){
