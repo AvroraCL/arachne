@@ -3258,3 +3258,14 @@ export function auditMaterialBand(band,side,target,counts){
   target.set(bytes.subarray(band.length,pixels));
   new Uint32Array(bytes.buffer,base+pixels,4).forEach((n,i)=>counts[i]+=n);
 }
+
+// Collect only when profiling. One WASM call per completed sample window,
+// never an allocation or a sort on each rendered frame.
+export function viewportCadence(intervals,hz=0){
+  if(!intervals.length||intervals.length>1000000)throw Error('无效的视口采样数量');
+  const scratch=coordinates(intervals.length+8);
+  scratch.set(intervals);
+  if(!kernel.viewport_cadence(scratch.byteOffset,intervals.length,hz))throw Error('无效的视口采样间隔');
+  const [fps,mean,p50,p95,p99,max,late,zero]=scratch.subarray(intervals.length);
+  return {samples:intervals.length,fps,mean,p50,p95,p99,max,late:late<0?null:late,zero};
+}
