@@ -501,6 +501,10 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 - 绿框表示可编辑文字或 2K 基础贴图上的成组字形。鼠标指向绿框可查看读数、零件和表面宽高比。零件与框比例依据中心点估算，文字层的框可能含透明边距。
 - 贴图识别支持旋转的大写英文字母、数字和连字符。内置点阵、IBM Plex Mono、思源黑体、Liberation Sans、Sans Narrow、Serif、Mono、Noto Sans、Noto Serif、Caladea 和 Carlito 样本，涵盖常规、粗体和部分斜体。无需联网或安装字体。`rotation` 表示相对贴图水平向右的顺时针估算角度，外框始终与贴图坐标轴对齐。`recognized` 是读出的区域数，`readings` 最多列出 12 个不同读数。完整结果见 `slots[].labels[]`。`source: raster` 的 `content` 仅供复核，`similarity` 为最弱字形的模板相似度，不能当作正确率。
 - 对轻微裁切、细笔画相连和紧排的印刷编号会尝试补读。缺一个字时，标签的 `partial` 用 □ 标出缺字，例如 □-05。报告的 `inspection.partial` 单独计数，缺字读数不计入 `recognized` 或 `readings`。小字、大面积裁切、手写连笔和形近字符仍可能漏读或误读。
+- 黄色标记两类风险。`sparseContrast` 指色差超过 48 但独立采样不足三对的边。`filteredRisk` 指沿同一边双线性过滤后，CIEDE2000 色差平均至少 6 且峰值至少 10 的边。`filtered2k` 固定用 2K 线性光采样。两类风险与橙色计数可能重叠，请勿相加。
+- 选择接缝后点「定位双面」，在模型与 UV 中对照橙、蓝两面。每个材质最多展示 256 段，优先列出橙色项。前 32 段强色差候选会尝试计算修复层。请先排除有意分色，再点「生成修复层」。它新增一层 2K 颜色贴花，可隐藏、撤销。补采不足、编号附近、归属不清或受保护的区域可能只提供定位。修复后重新扫描，以实际合成结果为准。
+- 实际导出时，`skin.mipChecks` 记录生成的 DDS 各级尺寸。GLB 颜色图的 `risk` 是该级风险段数，`new` 与上一级比较。未保护的 DXT5 颜色图还会与压缩前原图比较。缺少基准时首级为 `null`。法线图只核验文件和缩小层结构，未参与感知比色。
+- 可选「编号 OCR」默认关闭。在插件中心同时启用它和「战雷涂装导出」，重新检查全模型。点「下载模型」获取 [Ocrs 识别模型](https://ocrs-models.s3-accelerate.amazonaws.com/text-recognition.onnx)，再点「导入 OCR 模型」。点击绿框自动校正方向，或设置顺时针角度后拖框选一行。仅本机处理，本页关闭后需重新导入。读数冲突时请核对原图。OCR 不会改写工程或命令行扫描结果。
 
 自动扫描用于复核，不会因有意分色或候选文字阻止交付。需要强制验收时，用 `labels[].bounds` 设定区域，或选取 `seams.json` 中同材质且有采样的 `samples` 作为两侧线段，复核后填写下面的规则。
 
