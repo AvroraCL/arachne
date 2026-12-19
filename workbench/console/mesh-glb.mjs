@@ -139,6 +139,28 @@ function ordered(edges){
   if(next.size||vertex!==result[0].id)throw Error('多边形具有多个边界环');
   return result;
 }
+// Collapse an interior fan only when retriangulating its rim preserves
+// the surface and its interpolated channels (e.g. built-in cylinder caps).
+function planarFan(face,tris,indices,part){
+  if(tris.length!==face.length||part.extras.arachneSharpEdges?.length||part.extras.arachneSeams?.length)return false;
+  const center=tris[0].find(c=>!indices.has(c.id));
+  if(!center||!tris.every(t=>t.some(c=>c.id===center.id)))return false;
+  const normal=polygonNormal(face),a=face[0],u=a.p.clone().sub(center.p),r=u.length();
+  if(!r)return false;
+  u.normalize();
+  const v=normal.clone().cross(u);
+  const y=c=>v.dot(c.p.clone().sub(center.p));
+  const b=face.reduce((best,c)=>Math.abs(y(c))>Math.abs(y(best))?c:best);
+  if(Math.abs(y(b))<r*1e-6)return false;
+  const du=a.uv.clone().sub(center.uv).divideScalar(r);
+  const dv=b.uv.clone().sub(center.uv).addScaledVector(du,-u.dot(b.p.clone().sub(center.p))).divideScalar(y(b));
+  return tris.every(t=>polygonNormal(t).dot(normal)>.999999&&t.every(c=>{
+    if(c.extra||c.n&&c.n.distanceToSquared(center.n)>1e-12)return false;
+    const d=c.p.clone().sub(center.p);
+    return Math.abs(normal.dot(d))<=r*1e-6&&center.uv.clone().addScaledVector(du,u.dot(d))
+      .addScaledVector(dv,v.dot(d)).distanceToSquared(c.uv)<1e-12;
+  }));
+}
 export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTemplate=false){
   const {doc}=file,obj=doc.nodes[node],part=doc.meshes[obj?.mesh]?.primitives[primitive];
   if(!part||part.targets||part.extensions||!([undefined,4].includes(part.mode))||part.attributes.TEXCOORD_0==null)
@@ -194,7 +216,7 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
       const source=tris.map(tri=>tri.map(c=>indices.get(c.id)));
       if(source.some(tri=>tri.includes(undefined))){
         // The native cylinder caps have an interior fan vertex and planar UVs.
-        if(!planarTemplate)throw Error('多边形有内部顶点，当前工具无法无损重建');
+        if(!planarTemplate&&!planarFan(face,tris,indices,part))throw Error('多边形有内部顶点，当前工具无法无损重建');
       }else face.sourceTriangles=source;
     }
     return [id,face];

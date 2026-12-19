@@ -486,3 +486,36 @@ test('local bevel preserves a triangulated shell and rejects coplanar diagonals'
   const preview=await evaluateMesh(bytes,{operation:{node:0,...op,mm:5000,targets:[{node:0,primitive:0,edge}]},preview:true});
   assert.ok(preview.bevelMm>0&&preview.bevelMm<5000);
 });
+
+test('direct cylinder caps accept planar fans, but reject a displaced interior UV',async()=>{
+  const bytes=execFileSync(paintToolsExecutable(),['primitive-glb','cylinder','圆柱体','--metric-uv']);
+  const m=part(bytes),side=[...m.faces.values()][0];
+  const i=side.findIndex((c,i)=>Math.abs(c.p.y-side[(i+1)%4].p.y)>1);
+  const edge=[side[i].id,side[(i+1)%4].id];
+  for(const op of [{type:'loop',edge,factor:.5},{type:'bevel',edge,mm:10,segments:3},
+    {type:'subdivide',count:1},{type:'extrude',triangles:[0],mm:10}]){
+    const after=part((await edit(bytes,op)).bytes);
+    assert.ok(after.faces.size>m.faces.size);
+    assert.equal(boundary([...after.faces.values()]).length,0);
+  }
+  const {doc,bin}=unpack(bytes),p=doc.meshes[0].primitives[0];
+  const index=m.renderIds.findIndex(id=>![...m.faces.values()].some(f=>f.some(c=>c.id===id)));
+  assert.ok(index>=0);
+  const a=doc.accessors[p.attributes.TEXCOORD_0];
+  bin.writeFloatLE(.01,(doc.bufferViews[a.bufferView].byteOffset??0)+(a.byteOffset??0)+8*index);
+  assert.throws(()=>part(writer(doc,bin).finish()),/内部顶点/);
+});
+
+test('loop cut tolerates unrelated defects but refuses an ambiguous crossing',async()=>{
+  const bytes=cube(),file=unpack(bytes),out=writer(file.doc,file.bin),m=part(bytes);
+  const base=[...m.faces.values()][0];
+  const duplicate=base.map(c=>({...c,id:c.id+100,p:c.p.clone().addScalar(5)}));
+  m.faces.set(100,duplicate);m.faces.set(101,duplicate);
+  file.doc.meshes[0].primitives=[encodeMesh(m,out)];
+  const input=out.finish(),source=part(input);
+  const edge=f=>f.slice(0,2).map(c=>source.renderIds.indexOf(c.id));
+  const rows=[...source.faces.values()];
+  const cut={type:'loop',factor:.5,edge:edge(rows[0])};
+  assert.equal(part((await edit(input,cut)).bytes).faces.size,12);
+  await assert.rejects(edit(input,{...cut,edge:edge(rows.at(-1))}),/非流形/);
+});

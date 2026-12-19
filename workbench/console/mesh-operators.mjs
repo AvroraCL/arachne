@@ -146,12 +146,18 @@ function ring(mesh,op){
   const sides=new Map();
   for(const [id,f] of mesh.faces)f.forEach((c,i)=>{
     const key=c.id+','+f[(i+1)%f.length].id;
-    if(sides.has(key))throw Error('环切需要流形网格');sides.set(key,id);
+    // Only the two sides of edges crossed by this strip must be unique.
+    sides.set(key,sides.has(key)?null:id);
   });
+  function side(a,b){
+    const row=sides.get(a+','+b);
+    if(row===null||sides.get(b+','+a)===null)throw Error('环切路径遇到非流形边，请换边或先修复此处');
+    return row;
+  }
   // Infer virtual quads only when neither adjacent face is already a quad.
   // Eliminate a diagonal only if the cut actually crosses that pair.
   const inferred=new Map();
-  const adjacent=[sides.get(edge.join(',')),sides.get(edge[1]+','+edge[0])];
+  const adjacent=[side(...edge),side(edge[1],edge[0])];
   if(adjacent.some(id=>mesh.faces.get(id)?.length===3)&&!adjacent.some(id=>mesh.faces.get(id)?.length===4)){
     for(const pair of quadPairs(mesh,new Set(mesh.faces.keys()))){
       inferred.set(pair.id,pair);inferred.set(pair.drop,pair);
@@ -175,7 +181,7 @@ function ring(mesh,op){
     [a,b]=reverse?[edge[1],edge[0]]:edge;
     const split=(left,right)=>reverse?cut(right,left).reverse():cut(left,right);
     do{
-      const row=sides.get(a+','+b);
+      const row=side(a,b);
       if(row==null)return false;
       const pair=inferred.get(row),id=pair?.id??row;
       if(seen.has(id))throw Error('面带存在分叉或重复面');
