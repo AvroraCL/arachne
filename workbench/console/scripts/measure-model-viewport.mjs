@@ -78,7 +78,13 @@ const result=await page.evaluate(async({count,modern})=>{
  const bound=new Map(),sizes=new Map();
  const bind=gl.bindBuffer.bind(gl),alloc=gl.bufferData.bind(gl),del=gl.deleteBuffer.bind(gl);
  gl.bindBuffer=(t,b)=>{bound.set(t,b);return bind(t,b)};
- gl.bufferData=(t,...params)=>{alloc(t,...params);sizes.set(bound.get(t),gl.getBufferParameter(t,gl.BUFFER_SIZE))};
+ // Avoid forcing a GPU round-trip on each allocation in the cold path.
+ gl.bufferData=(t,...params)=>{
+   alloc(t,...params);
+   const [data,,offset=0,length=0]=params;
+   const stride=data?.BYTES_PER_ELEMENT??1;
+   sizes.set(bound.get(t),typeof data==='number'?data:length?length*stride:data.byteLength-offset*stride);
+ };
  gl.deleteBuffer=b=>{sizes.delete(b);return del(b)};
  if(!count){
  for(const item of await (await fetch('/scene')).json()){
@@ -100,7 +106,8 @@ const result=await page.evaluate(async({count,modern})=>{
  const fence=()=>gl.readPixels(640,360,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
  const buffers=()=>+[...sizes.values()].reduce((s,n)=>s+n/1048576,0).toFixed(2);
  const stats=()=>{const {lines,triangles,calls}=renderer.info.render;return {lines,triangles,calls,buffers:buffers()};};
- let step,mesh;
+ let step,mesh,received;
+ const firstPreview={};
  if(count){focus=new T.Vector3();dist=2.65;}
  // Preserve the original eight samples and measure a longer continuous run
  // separately. A readback per change includes GPU completion, not monitor scanout.
@@ -109,7 +116,9 @@ const result=await page.evaluate(async({count,modern})=>{
    const start=performance.now();
    if(!release?.update?.(op)){
      const r=await fetch('/op');if(!r.ok)throw Error(await r.text());
-     const parts=decode(await r.arrayBuffer()).parts;
+     const data=await r.arrayBuffer();
+     received=performance.now();
+     const parts=decode(data).parts;
      step=parts[0].stepPerMm??(i?parts[0].instances.step/op.mm:0);
      release?.();release=view.previewMesh(op,parts);
      mesh=scene.children.at(-1);
@@ -117,10 +126,14 @@ const result=await page.evaluate(async({count,modern})=>{
    if(Math.abs(mesh.children[0].matrix.elements[12]-op.mm*step*2)>1e-7)throw Error('stale mirror');
    const updated=performance.now();
    draw(.15);const submitted=performance.now();fence();const completed=performance.now();
+   if(i===0)Object.assign(firstPreview,{...stats(),request:received-start,prepare:updated-received,submit:submitted-updated,wait:completed-submitted});
    if(i<=8)latency.push(+(completed-start).toFixed(2));
    if(i)edits.push({update:updated-start,submit:submitted-updated,wait:completed-submitted,total:completed-start,...stats()});
  }
- await new Promise(r=>setTimeout(r,160));draw(.15);fence();
+ await new Promise(r=>setTimeout(r,160));
+ const restoreStart=performance.now();
+ draw(.15);fence();
+ const restoreMs=performance.now()-restoreStart;
  const tick=()=>new Promise(requestAnimationFrame);
  const idleStart=await tick();
  let idleEnd=idleStart,idles=0;
@@ -153,6 +166,7 @@ const result=await page.evaluate(async({count,modern})=>{
  fence();
  const moving=stats(),motionMs=batch(),fps=+(intervals.length*1000/(t-start)).toFixed(2);
  intervals.sort((a,b)=>a-b);
+ const stutters=intervals.filter(i=>i>33.34).length;
  const p95=intervals[Math.ceil(.95*intervals.length)-1];
  nav?.end();await new Promise(r=>setTimeout(r,150));draw(.15);fence();
  const settled=stats();
@@ -198,7 +212,7 @@ const result=await page.evaluate(async({count,modern})=>{
    if(full.lines!==stats().lines||full.triangles!==stats().triangles)throw Error('incomplete adjustment restore');
  }
  nav?.dispose();release();
- return {latency,edits,idleFps,dragFps,dragP95,drag,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
+ return {firstPreview,restoreMs,latency,edits,idleFps,dragFps,dragP95,drag,gpu,full,fullMs,moving,motionMs,fps,p95,stutters,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,buildMs,pickMs,hits:hits.length,glError:gl.getError()};
 },{count,modern});
 if(result.glError||!arr[0]?.peak)throw Error('GL or worker measurement failed');
 console.log(JSON.stringify({ver,count,...result,requests:arr.length,peak:Math.max(...arr.map(a=>a.peak))}));
