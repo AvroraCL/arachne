@@ -281,11 +281,15 @@ function localBevel(mesh,rows,width,segments,profile,walls,joins){
     }
     return [p,q];
   });
+  bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim});
+}
+
+function bridgeCuts(mesh,{a,b,cuts,cosine,segments,profile,walls,joins,trim,slot}){
   const weight=Math.sqrt((1+cosine)/2)*(profile/(1-profile));
   function arc(start,end,corner,other){
     const join=joins?.get(corner.id);
     if(join?.arc)return join.arc[0].id===start.id?join.arc:[...join.arc].reverse();
-    const c=lerp(corner,other,trim(corner),-1);
+    const c=trim?lerp(corner,other,trim(corner),-1):corner;
     const row=[start];
     for(let j=1;j<segments;j++){
       const t=j/segments,l=(1-t)**2,m=2*t*(1-t)*weight,h=t*t;
@@ -299,25 +303,69 @@ function localBevel(mesh,rows,width,segments,profile,walls,joins){
   const right=arc(cuts[0][1],cuts[1][0],b,a);
   const wall=face=>{
     const flatFace=face.map(flat);
+    if(slot!=null)mesh.slots.set(mesh.nextFace,slot);
     mesh.faces.set(mesh.nextFace++,flatFace);walls.push(flatFace);
   };
   for(let j=0;j<segments;j++){
     wall([right[j],left[j],left[j+1],right[j+1]]);
-    if(trim(a))wall([left[j],a,left[j+1]]);
-    if(trim(b))wall([b,right[j],right[j+1]]);
+    if(!joins?.has(a.id))wall([left[j],a,left[j+1]]);
+    if(!joins?.has(b.id))wall([b,right[j],right[j+1]]);
   }
+}
+
+// A face may belong to several strips. Compute every corner before
+// replacing any face, so cuts do not overwrite each other or tear seams.
+function sharedFaceBevel(mesh,selected,ids,width,segments,profile,clamp){
+  if(mesh.faces.size+selected.size*3*segments>capacity.faces)throw Error('倒角结果超过本机面数预算');
+  const keys=[...ids].sort((a,b)=>a-b),faces=keys.map(id=>mesh.faces.get(id));
+  const {weights,strips,limit}=planMeshFaces({mode:'openBevel',selected:[],
+    picked:Array.from(selected.values()).flatMap(([[,f]])=>[f[0].id,f[1].id]),
+    faces:faces.map(f=>f.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]))});
+  if(width>limit&&!clamp)throw Error('倒角宽度超过共用面可用空间，请缩小宽度或开启限制重叠');
+  width=Math.min(width,limit);
+  const walls=[],corners=faces.map((face,row)=>face.map((c,i)=>{
+    const [x,y]=weights[row][i];
+    if(!x&&!y)return c;
+    const prev=face[(i+face.length-1)%face.length],next=face[(i+1)%face.length];
+    const u=x*width,v=y*width,w=1-u-v;
+    return {id:mesh.nextVertex++,n:null,
+      p:c.p.clone().multiplyScalar(w).addScaledVector(prev.p,u).addScaledVector(next.p,v),
+      uv:c.uv.clone().multiplyScalar(w).addScaledVector(prev.uv,u).addScaledVector(next.uv,v),
+      extra:blendData([c.extra,prev.extra,next.extra],[w,u,v])};
+  }));
+  for(const [row,face] of faces.entries()){
+    const id=keys[row],inner=corners[row];
+    if(polygonNormal(inner).dot(polygonNormal(face))<=0)throw Error('倒角翻转了共用面，请缩小宽度');
+    mesh.faces.set(id,inner);
+    // Keep unselected edges in place, including open boundaries. A single
+    // skirt covers the interval even when both ends of this edge moved.
+    for(const [i,c] of face.entries()){
+      const j=(i+1)%face.length,d=face[j];
+      if(selected.has(edgeKey(c.id,d.id)))continue;
+      const side=[c,d];
+      if(inner[j]!==d)side.push(inner[j]);
+      if(inner[i]!==c)side.push(inner[i]);
+      if(side.length===2)continue;
+      if(mesh.slots)mesh.slots.set(mesh.nextFace,mesh.slots.get(id));
+      addFace(mesh,side);
+    }
+  }
+  const pair=(r,i)=>[corners[r][i],corners[r][(i+1)%corners[r].length]];
+  for(const [r,i,s,j,cosine] of strips){
+    const a=faces[r][i],b=faces[s][j];
+    bridgeCuts(mesh,{a,b,cuts:[pair(r,i),pair(s,j)],cosine,segments,profile,walls,
+      slot:mesh.slots?.get(keys[r])});
+  }
+  chartFaces(mesh,walls);
+  return width;
 }
 
 // Open sheets have no closed volume to clip. At a free end let the arc
 // reach the boundary. Consecutive strips share the same cross section.
 // At irregular fans taper the strip locally without altering other faces.
 function openStripJoins(mesh,selected,incident){
-  const ends=new Map(),used=new Set();
+  const ends=new Map();
   for(const rows of selected.values()){
-    for(const [id] of rows){
-      if(used.has(id))throw Error('开放网格的倒角边共享同一面，请分次倒角');
-      used.add(id);
-    }
     const [[,f],[,g]]=rows;
     for(const [c,p,q] of [[f[0],f.at(-1),g[2]],[f[1],f[2],g.at(-1)]]){
       if(!ends.has(c.id))ends.set(c.id,[]);
@@ -366,9 +414,11 @@ function bevel(mesh,op){
   }
   if(complex){
     const rows=[...selected.values()].flat();
-    const independent=op.angleStrip&&rows.every(([,f])=>f.length===3)&&new Set(rows.map(([id])=>id)).size===rows.length;
+    const ids=new Set(rows.map(([id])=>id)),shared=ids.size!==rows.length;
+    const independent=op.angleStrip&&!shared&&rows.every(([,f])=>f.length===3);
     const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip);
     if(clipped)chartFaces(mesh,clipped);
+    else if(shared)width=sharedFaceBevel(mesh,selected,ids,width,segments,profile,op.clampOverlap);
     else{
       const joins=local?null:openStripJoins(mesh,selected,incident),walls=[];
       if(op.clampOverlap)width=Math.min(width,clearance*.75);
