@@ -1,7 +1,7 @@
 // Run with the release paint worker built, from workbench/console.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {applyMaterialWindow} from '../public/material-frame.mjs';
+import {applyMaterialWindow,applySparseMaterial,readMaterialPages} from '../public/material-frame.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -38,23 +38,41 @@ try{
   assert.equal(plain.headers.has('content-encoding'),false);
   assert.deepEqual(new Uint8Array(await compressed.arrayBuffer()),new Uint8Array(await plain.arrayBuffer()));
   const original=await frame({materialDelta:true});
-  const detailBase=original.headers.get('x-paint-detail-key');
+  let detailBase=original.headers.get('x-paint-detail-key');
   assert.ok(detailBase);
-  const pixels=new Uint8Array(await original.arrayBuffer());
-  await (await send('commands',{operations:[{op:'update',id:knee.id,patch:{visible:false}}]})).json();
-  const delta=await frame({detailBase,materialDelta:true});
-  assert.equal(delta.headers.get('x-paint-cache'),'patch');
-  const box=delta.headers.get('x-paint-material-window').split(',').map(Number);
-  const bytes=new Uint8Array(await delta.arrayBuffer());
-  const changed=applyMaterialWindow(pixels,bytes,box,4096);
-  const reference=await frame({});
-  assert.equal(reference.headers.has('x-paint-material-window'),false);
-  const hash=createHash('sha256');
-  for await(const part of reference.body)hash.update(part);
-  const expected=hash.digest('hex');
-  assert.equal(createHash('sha256').update(changed).digest('hex'),expected);
-  assert.notEqual(createHash('sha256').update(pixels).digest('hex'),expected);
-  console.log({original:pixels.length,patch:bytes.length,expected});
+  const digest=pixels=>{
+    const hash=createHash('sha256');
+    for(let i=0;i<pixels.length;i+=pixels.pageBytes)hash.update(pixels.subarray(i,i+pixels.pageBytes));
+    return hash.digest('hex');
+  };
+  const first=await readMaterialPages(original.body,4096);
+  let pixels=first;
+  const layers=(await read()).paint.layers;
+  const initialHash=digest(first);
+  for(const layer of [knee,...['丝印与腿号','安全橙斜纹','砂砾划痕','风沙积尘'].map(name=>layers.find(l=>l.name.includes(name)))]){
+    assert.ok(layer);
+    for(const visible of [false,true]){
+      await (await send('commands',{operations:[{op:'update',id:layer.id,patch:{visible}}]})).json();
+      const delta=await frame({detailBase,materialDelta:true,sparseMaterial:true});
+      assert.equal(delta.headers.get('x-paint-cache'),'patch');
+      detailBase=delta.headers.get('x-paint-detail-key');
+      assert.ok(detailBase);
+      const box=delta.headers.get('x-paint-material-window');
+      assert.equal(box==='AP01',layer!==knee);
+      const bytes=new Uint8Array(await delta.arrayBuffer());
+      pixels=box==='AP01'?applySparseMaterial(pixels,bytes,4096).pixels:
+        applyMaterialWindow(pixels,bytes,box.split(',').map(Number),4096);
+      const reference=await frame({});
+      assert.equal(reference.headers.has('x-paint-material-window'),false);
+      const hash=createHash('sha256');
+      for await(const part of reference.body)hash.update(part);
+      const expected=hash.digest('hex');
+      assert.equal(digest(pixels),expected,layer.name);
+      assert.equal(expected===initialHash,visible,layer.name);
+      console.log(layer.name,visible,bytes.length,expected);
+    }
+  }
+  assert.equal(digest(first),initialHash);
 }finally{
   server.stdin.end();
   await stopped;

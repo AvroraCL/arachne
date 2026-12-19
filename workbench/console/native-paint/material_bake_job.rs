@@ -1581,6 +1581,27 @@ impl Stack {
         self.bake_rows(side, surface, capture_graph, 0..side)
     }
 
+    fn bake_layout(&self, side: usize) -> (usize, usize) {
+        // Overlap adjacent tiles by the longest active chain of neighborhood
+        // filters, including filters inherited through lower-layer anchors.
+        let mut depths = HashMap::new();
+        let mut halo = 0;
+        for layer in self.layers.iter().flatten() {
+            let prior = if layer.mask_plan.needs_below() || layer.color_filters.as_ref().is_some_and(|f|f.pass)
+                || layer.data_filters.iter().any(|f|f.pass) {halo} else {0};
+            let data = layer.data_filters.iter().map(|f|f.plan.halo(side,&depths)).max().unwrap_or(0);
+            let rows = prior + layer.mask_plan.halo(side, &depths)
+                + data.max(layer.color_filters.as_ref().map_or(0, |f| f.plan.halo(side, &depths)));
+            depths.insert(layer.id.as_str(), rows.min(side));
+            halo = halo.max(rows).min(side);
+        }
+        let margin = side * halo;
+        let tile_size = if halo == 0 { 32768 } else {
+            side * 32768usize.div_ceil(side).max((2 * halo).min(64))
+        };
+        (margin, tile_size)
+    }
+
     // Retain absolute texel IDs and gather filter halos outside the output band.
     fn bake_rows<const STRIDE: usize>(
         &self, side: usize, surface: Option<&ProjectionScene>, capture_graph: bool,
@@ -1613,24 +1634,8 @@ impl Stack {
                 written: vec![0; if surface.is_some() { length } else { 0 }],
             });
         }
-        // Overlap adjacent tiles by the longest active chain of neighborhood
-        // filters, including filters inherited through lower-layer anchors.
-        let mut depths = HashMap::new();
-        let mut halo = 0;
-        for layer in self.layers.iter().flatten() {
-            let prior = if layer.mask_plan.needs_below() || layer.color_filters.as_ref().is_some_and(|f|f.pass)
-                || layer.data_filters.iter().any(|f|f.pass) {halo} else {0};
-            let data = layer.data_filters.iter().map(|f|f.plan.halo(side,&depths)).max().unwrap_or(0);
-            let rows = prior + layer.mask_plan.halo(side, &depths)
-                + data.max(layer.color_filters.as_ref().map_or(0, |f| f.plan.halo(side, &depths)));
-            depths.insert(layer.id.as_str(), rows.min(side));
-            halo = halo.max(rows).min(side);
-        }
         let total = side * side;
-        let margin = side * halo;
-        let tile_size = if halo == 0 { 32768 } else {
-            side * 32768usize.div_ceil(side).max((2 * halo).min(64))
-        };
+        let (margin, tile_size) = self.bake_layout(side);
         let capacity = total.min(tile_size + 2 * margin);
         let requested = std::env::var("ARACHNE_BAKE_THREADS").ok()
             .and_then(|value| value.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(8);
@@ -1956,11 +1961,49 @@ impl PreparedPreview {
 }
 
 impl Stack {
+    // The wire format is bottom-up. Preserve the full bake's tile boundaries
+    // and filter halos while overlapping composition with compression. A
+    // rendezvous channel limits storage to one band on either side.
+    fn stream_preview<const STRIDE: usize>(
+        &self, scene: &ProjectionScene, uv_guide: bool, mut output: impl Write,
+    ) -> Result<()> {
+        let atlas = &scene.atlas;
+        let side = atlas.side;
+        let tile_rows = self.bake_layout(side).1 / side;
+        let rows = 512usize.div_ceil(tile_rows) * tile_rows;
+        std::thread::scope(|scope| -> Result<()> {
+            let (tx, rx) = std::sync::mpsc::sync_channel(0);
+            let producer = scope.spawn(move || -> std::result::Result<(), String> {
+                for top in (0..side).step_by(rows).rev() {
+                    let end = (top + rows).min(side);
+                    let span = top * side..end * side;
+                    let mut band = self.bake_rows::<STRIDE>(side, Some(scene), false, top..end)
+                        .map_err(|e| e.to_string())?;
+                    finish_live(&mut band.maps, side, end - top,
+                        &atlas.protected[span.clone()], &atlas.collision[span.clone()],
+                        &band.written, uv_guide.then(|| &atlas.allowed[span]));
+                    if tx.send(band.maps).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            for maps in rx {
+                output.write_all(maps.as_flattened())?;
+            }
+            producer.join().map_err(|_| "材质合成线程异常退出")??;
+            Ok(output.flush()?)
+        })
+    }
+
     fn write_preview<const STRIDE: usize>(
         &self, scene: &ProjectionScene, gutter: usize, uv_guide: bool, mut output: impl Write,
     ) -> Result<()> {
         let atlas = &scene.atlas;
         let side = atlas.side;
+        if side == 4096 && gutter == 0 {
+            return self.stream_preview::<STRIDE>(scene, uv_guide, output);
+        }
         let mut pixels = self.bake::<STRIDE>(side, Some(scene), false)?;
         if gutter != 0 {
             extend_bake_gutter(atlas, &mut pixels.maps, None, gutter);
