@@ -543,7 +543,8 @@ export function registerAreaEditors(registry,bridge){
       try{
         const node=modelState?.selectedIds?.[0];
         if(!Number.isInteger(node))throw Error('请先选择一个网格物体');
-        const {audit:a}=await meshHooks.request(project.origin(),{operation:{type:'inspectTopology',node},preview:true});
+        const origin=project.origin();
+        const {audit:a}=await meshHooks.request(origin,{operation:{type:'inspectTopology',node},preview:true});
         if(disposed)return;
         const dialog=el('dialog','paint-form-dialog mesh-smoothing-dialog');
         dialog.setAttribute('aria-label','拓扑检查');
@@ -552,9 +553,28 @@ export function registerAreaEditors(registry,bridge){
         for(const [key,title] of Object.entries({duplicate:'同位置重复面',degenerate:'退化面',nonManifold:'多面共用边',winding:'绕序冲突边',boundary:'开放边',isolated:'孤立顶点'}))
         {
           const row=el('div','mesh-inspect-count');
-          row.append(el('span','',title),el('strong','',String(a[key])));body.append(row);
+          row.append(el('span','',title),el('strong','',String(a[key])));
+          if(a[key])row.append(button('定位',async()=>{
+            try{
+              const {audit}=await meshHooks.request(origin,{operation:{type:'inspectTopology',node,issue:key},preview:true});
+              await modeler.prepareEditTopology();
+              if(disposed||project.origin().id!==origin.id||project.origin().revision!==origin.revision)throw Error('工程已变化，请重新检查');
+              dialog.close();setMode('edit');
+              if(!modeler.selectComponents(audit))throw Error('当前网格无法定位，请检查可见性与拓扑');
+              selectedElement=audit.mode;onChange();modeler.frameSelection();
+            }catch(e){ctx.error(e);}
+          },'选择并聚焦'+title));
+          body.append(row);
         }
         body.append(el('small','','按重合位置检查，薄片允许存在开放边。'));
+        if(a.duplicate||a.degenerate||a.isolated){
+          body.append(el('small','','清理同材质、同向且属性一致的重复三角面、退化三角面与孤立顶点。保留开口和材质边界，可撤销。'));
+          footer.append(button('批量清理',async()=>{
+            dialog.close();
+            try{await meshHooks.request(origin,{operation:{type:'cleanTopology',node}});}
+            catch(e){ctx.error(e);}
+          }));
+        }
         footer.append(button('关闭',()=>dialog.close()));
         form.append(header,body,footer);dialog.append(form);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog);dialog.showModal();

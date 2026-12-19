@@ -2008,6 +2008,7 @@ export function createPaintModeling(report, project = {}) {
     },
     syncCamera(){ if (active) gizmo.camera = context.getCamera(); },
     syncPivot(){if(active&&pivotMode==='cursor'&&!gesture&&!saving)updateSelection();},
+    prepareEditTopology:()=>prepareTopology(currentProject),
     prepareSnap(){if(active)void prepareTopology(currentProject);},
     selectionOrigin(){
       if(!active||!object||mode==='edit'&&!selected.size)return null;

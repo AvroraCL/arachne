@@ -42,7 +42,7 @@ struct Input {
     #[serde(default)]
     angle: f64,
 }
-fn inspect(p: &[P], t: &[Tri]) -> Value {
+fn inspect(p: &[P], t: &[Tri], detail: bool) -> Value {
     let mut pos = BTreeMap::new();
     let ids: Vec<_> = p
         .iter()
@@ -53,40 +53,55 @@ fn inspect(p: &[P], t: &[Tri]) -> Value {
         })
         .collect();
     let mut used = vec![false; p.len()];
-    let mut faces = BTreeSet::new();
+    let mut faces = BTreeMap::new();
     let mut sides = BTreeMap::new();
-    let (mut duplicate, mut degenerate) = (0, 0);
-    for &tri in t {
+    let mut duplicates = Vec::new();
+    let mut degenerate = Vec::new();
+    for (row, &tri) in t.iter().enumerate() {
         for i in tri {
             used[i] = true;
         }
         let f = tri.map(|i| ids[i]);
         let n = normal(p, f);
         if dot(n, n) < 1e-26 {
-            degenerate += 1;
+            degenerate.push(row);
             continue;
         }
         let mut sorted = f;
         sorted.sort_unstable();
-        if !faces.insert(sorted) {
-            duplicate += 1;
+        let first = *faces.entry(sorted).or_insert(row);
+        if first != row {
+            duplicates.push([first, row]);
         }
-        for (a, b) in edges(f) {
-            let counts = sides.entry(key(a, b)).or_insert([0usize; 2]);
+        for i in 0..3 {
+            let (a, b) = (f[i], f[(i + 1) % 3]);
+            // Store an actual render edge for selection, not the welded IDs.
+            let (counts, _) = sides
+                .entry(key(a, b))
+                .or_insert(([0usize; 2], [tri[i], tri[(i + 1) % 3]]));
             counts[usize::from(a > b)] += 1;
         }
     }
-    let (mut boundary, mut nonmanifold, mut winding) = (0, 0, 0);
-    for [a, b] in sides.into_values() {
+    let (mut boundary, mut nonmanifold, mut winding) = (Vec::new(), Vec::new(), Vec::new());
+    for ([a, b], edge) in sides.into_values() {
         match a + b {
-            1 => boundary += 1,
-            2 if a != b => winding += 1,
+            1 => boundary.push(edge),
+            2 if a != b => winding.push(edge),
             2 => {}
-            _ => nonmanifold += 1,
+            _ => nonmanifold.push(edge),
         }
     }
-    json!({"triangles":t.len(),"duplicate":duplicate,"degenerate":degenerate,"nonManifold":nonmanifold,
-      "winding":winding,"boundary":boundary,"isolated":used.iter().filter(|v|!**v).count()})
+    let isolated: Vec<_> = used
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &u)| (!u).then_some(i))
+        .collect();
+    let mut out = json!({"triangles":t.len(),"duplicate":duplicates.len(),"degenerate":degenerate.len(),"nonManifold":nonmanifold.len(),
+      "winding":winding.len(),"boundary":boundary.len(),"isolated":isolated.len()});
+    if detail {
+        out["elements"] = json!({"duplicate":duplicates,"degenerate":degenerate,"nonManifold":nonmanifold,"winding":winding,"boundary":boundary,"isolated":isolated});
+    }
+    out
 }
 
 // Independent one-ring collapses. Keep one original endpoint, so retained
@@ -184,7 +199,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         return json!({"error":"网格索引越界"});
     }
     match input.mode.as_str() {
-        "inspect" => inspect(p, t),
+        "inspect" | "inspectDetails" => inspect(p, t, input.mode == "inspectDetails"),
         "simplify" if input.ratio > 0. && input.ratio <= 1. => simplify(p, &input),
         "normals" => {
             let mut sums = vec![[0.; 3]; p.len()];

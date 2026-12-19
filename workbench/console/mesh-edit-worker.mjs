@@ -29,7 +29,7 @@ async function handleJob({file,request,output,baked}){
   if(request.history)return meshHistory(bytes);
   const bakedBytes=baked?await fs.readFile(baked):null;
   if(request.preview&&request.operation?.type==='inspectTopology')
-    return {parts:[],audit:inspectObject(bakedBytes??bytes,request.operation.node)};
+    return {parts:[],audit:inspectObject(bakedBytes??bytes,request.operation.node,request.operation.issue)};
   if(lastInput!==bytes){
     lastInput=bytes;session={};
   }

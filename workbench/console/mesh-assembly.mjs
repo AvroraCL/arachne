@@ -4,20 +4,21 @@ import {capacity} from './public/uv-selection-geometry.mjs';
 import {spawnSync} from 'node:child_process';
 import {Box3,Matrix4,Vector3} from 'three';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {cleanTopology} from './mesh-inspection.mjs';
 import {deletionStep} from './mesh-delete.mjs';
 import {editTopology,topologyTypes,topologyParts} from './mesh-topology-edit.mjs';
 import {editSurface,edgeSurfaceTypes,surfaceTypes} from './mesh-surface.mjs';
 import {assignmentOptions,assignMaterial} from './mesh-material.mjs';
 
 const partitions=new Set(['duplicateFaces','separateFaces','separateMaterial','separateLoose']);
-export const assemblyTypes=new Set([...partitions,...surfaceTypes,...topologyTypes,'duplicateObjects','joinObjects','parentObjects',
+export const assemblyTypes=new Set(['cleanTopology',...partitions,...surfaceTypes,...topologyTypes,'duplicateObjects','joinObjects','parentObjects',
   'unparentObjects','applyTransform','setOrigin','assignMaterial']);
 
 export function assemblyStep(request,count){
   const {operation,index,preview,beforeModifiers}=request;
   if(index!=null||preview||beforeModifiers)throw Error('请直接在当前网格上操作');
   const {type,node,mode,offset=[0,0,0]}=operation;
-  const nodes=partitions.has(type)||surfaceTypes.has(type)||topologyTypes.has(type)||type==='assignMaterial'&&operation.parts?[node]:operation.nodes;
+  const nodes=type==='cleanTopology'||partitions.has(type)||surfaceTypes.has(type)||topologyTypes.has(type)||type==='assignMaterial'&&operation.parts?[node]:operation.nodes;
   if(!Array.isArray(nodes)||!nodes.length||nodes.length>count||!nodes.includes(node)||
      nodes.some(i=>!Number.isSafeInteger(i)||i<0||i>=count)||new Set(nodes).size!==nodes.length)
     throw Error('请重新选择要处理的网格');
@@ -108,6 +109,10 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
       throw Error('请选择可编辑的静态网格物体');
   }
   op.nodeName=doc.nodes[node].name;
+  if(type==='cleanTopology'){
+    for(let i=0;i<primitiveCount(node);i++)cleanTopology(part(node,i),indexSelection);
+    return {selection:{node,object:true}};
+  }
   if(type==='assignMaterial')return assignMaterial(file,op,{changed,primitiveCount});
   if(topologyTypes.has(type))return editTopology(op,{part,indexSelection});
   if(surfaceTypes.has(type))return editSurface(op,{indexSelection,part,reserveAtlas});
