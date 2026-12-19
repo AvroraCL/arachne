@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {textureLayout} from '../public/texture-layout.mjs';
 
-export async function verifyViewport({page,invoke,doc,folder}){
+export async function verifyViewport({page,invoke,doc,folder,out}){
   await page.locator('[data-area-mode=modeling]').click();
   const editor=page.locator('.editor-area[data-editor=viewport]:visible').first();
   const canvas=editor.locator('.editor-viewport[data-state=ready]');
@@ -13,6 +14,13 @@ export async function verifyViewport({page,invoke,doc,folder}){
     return r;
   };
   const before=await doc(),list=await vp('list','--limit','3');
+  // "ready" refers to geometry. Wait for the saved material on the actual
+  // canvas before queuing view changes on slower software renderers.
+  const layout=textureLayout(before,before.source.material);
+  const color=layout.tiles.length?'':'[data-texture-color="'+Math.min(4096,layout.size)+'"]';
+  const painted='.editor-viewport[data-state=ready][data-rendered-paint-draft="false"]'+
+    '[data-rendered-paint-revision="'+before.revision+'"]'+color;
+  await editor.locator(painted).waitFor({timeout:40000});
   const [a,b,c]=list.objects;
   assert.ok(a&&b&&c&&list.model);
   assert.equal(list.revision,before.revision);
@@ -64,7 +72,9 @@ export async function verifyViewport({page,invoke,doc,folder}){
   await editor.locator('.area-menu>summary').click();
   await editor.getByRole('button',{name:'左右分割'}).click();
   const second=page.locator('.editor-area[data-editor=viewport]:visible').nth(1);
-  await second.locator('.editor-viewport[data-state=ready]').waitFor({timeout:30000});
+  await Promise.all([editor,second].map(view=>view.locator(painted).waitFor({timeout:40000})));
+  await page.screenshot({path:path.join(out,'viewport','split.png'),timeout:30000});
+  console.log('已核对双视口帧和材质',await second.locator(painted).getAttribute('data-texture-color'));
   const views=(await vp('status')).views;
   assert.equal(views.length,2);
   assert.match((await invoke('viewport','isolate','--ids',arg)).error,/--area/);

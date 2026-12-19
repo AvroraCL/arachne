@@ -82,6 +82,9 @@ async function setup(){
   const project=await response.json();
   if(!response.ok||!project.id)throw Error('工程恢复失败 '+(project.error||response.status));
   id=project.id;
+  return openWorkbench();
+}
+async function openWorkbench(){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   page=await browser.newPage({viewport:{width:1600,height:960},deviceScaleFactor:1,reducedMotion:'reduce'});
   page.setDefaultTimeout(8000);
@@ -113,6 +116,15 @@ async function setup(){
   if(options.verify&&query.workspace==='modeling'&&await page.locator('.editor-viewport:visible').count())
     await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor({timeout:30000});
   return query.revision;
+}
+async function disconnect(){
+  if(!(await invoke('disconnect')).disconnected)throw Error('未断开协作');
+  await page.locator('.agent-status').waitFor({state:'detached'});
+  if(!options.verify)return;
+  const key=new URL(invite.url).hash.slice('#agent='.length);
+  const reuse=await fetch(base+'/api/projects/'+id+'/ui/connect?ticket='+key);
+  await reuse.body.cancel();
+  if(reuse.status!==403)throw Error('已用链接未失效');
 }
 async function verify(){
   const assert=(await import('node:assert/strict')).default;
@@ -156,16 +168,20 @@ try{
   if(movie){await movie();movie=null;}
   if(!report.passed)throw Error('第 '+report.step+' 步 '+report.error);
   if((await doc()).revision!==report.final.revision)throw Error('工程回读失败');
-  if(options.verify)await verify();
-  if(options.verify)await (await import('../tests/viewport-cli-integration.mjs')).verifyViewport({page,invoke,doc,folder:run.path});
-  if(options.gestures)report.gestures=await (await import('../tests/ui-gesture-integration.mjs')).verifyGestures({page,invoke,doc,out});
-  if(!(await invoke('disconnect')).disconnected)throw Error('未断开协作');
-  await page.locator('.agent-status').waitFor({state:'detached'});
   if(options.verify){
-    const key=new URL(invite.url).hash.slice('#agent='.length);
-    const reuse=await fetch(base+'/api/projects/'+id+'/ui/connect?ticket='+key);
-    await reuse.body.cancel();
-    if(reuse.status!==403)throw Error('已用链接未失效');
+    await verify();
+    // Reopen the same saved revision in a clean software renderer. A split
+    // shouldn't inherit outstanding GPU work from the recording and replay.
+    await disconnect();
+    await browser.close();
+    page=null;
+    if(await openWorkbench()!==report.final.revision)throw Error('重开后的工程修订不一致');
+    console.log('已在新的工作台重开同一工程，修订',report.final.revision);
+    await (await import('../tests/viewport-cli-integration.mjs')).verifyViewport({page,invoke,doc,folder:run.path,out});
+  }
+  if(options.gestures)report.gestures=await (await import('../tests/ui-gesture-integration.mjs')).verifyGestures({page,invoke,doc,out});
+  await disconnect();
+  if(options.verify){
     await page.reload({waitUntil:'domcontentloaded'});
     await page.locator('[data-area-mode="material"]:enabled').waitFor({timeout:30000});
     if(await page.locator('.agent-status,#open-ui-flow,.flow-dock').count())throw Error('普通页面不应接入协作');
