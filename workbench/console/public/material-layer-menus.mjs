@@ -325,7 +325,13 @@ export function setupMaterialLayerMenus(ctx,{
   function materialLayerCommands(rename,view){
     if(!session.doc||session.busy||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return [];
     const item=session.doc.paint.layers.find(row=>session.selection.has(row.id));
-    return [['材质图层',materialLayerActions(null,rename,view)],['所选图层',item?materialLayerActions(item,rename,view):[]]];
+    const selection=item?materialLayerActions(item,rename,view):[];
+    if(session.selection.size===1&&item&&hasLayerMask(item)){
+      for(const label of ['添加黑色蒙版','添加白色蒙版']){
+        selection.push({label,enabled:false,reason:'已有蒙版，转到现有蒙版',prepare:()=>selectMaskTarget(item)});
+      }
+    }
+    return [['材质图层',materialLayerActions(null,rename,view)],['所选图层',selection]];
   }
   function materialLayerActions(item,rename=startLayerRename,view=layerPlacementView){
     const origin={id:session.doc.id,revision:session.doc.revision};

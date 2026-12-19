@@ -939,9 +939,9 @@ async function verifyObjectMaterialNavigation(id){
     await sourceRough.waitFor();
     assert.equal(await sourceRough.inputValue(),'0.6');
     const owner=page.locator('.editor-area[data-editor=layers]:visible .layer-stack-owner');
-    assert.equal(await owner.innerText(),'当前材质\n'+before.source.material);
-    const addToPrimary=page.getByRole('button',{name:'＋ 当前材质绘制层',exact:true});
-    assert.ok((await addToPrimary.getAttribute('title')).includes(before.source.material));
+    await until(async()=>await owner.innerText()==='当前材质\n表面材料',5000);
+    const addToSurface=page.getByRole('button',{name:'＋ 材质绘制层',exact:true});
+    assert.ok((await addToSurface.getAttribute('title')).includes('表面材料'));
     assert.ok((await original.innerText()).includes('表面材料'));
     assert.equal(await properties.locator('.editor-properties').isVisible(),false);
     // Hold the response after the real commit to inspect the value while saving.
@@ -1002,12 +1002,14 @@ async function verifyObjectMaterialNavigation(id){
     await until(async()=>JSON.stringify((await api('/api/projects/'+id)).paint)===JSON.stringify(before.paint));
     await pickSurface(.5,.74);await sourceRough.waitFor();
     await until(async()=>await sourceRough.inputValue()==='0.6',5000);
-    await addToPrimary.click();
-    await until(async()=>(await api('/api/projects/'+id)).paint.layers.length===before.paint.layers.length+1);
+    await addToSurface.click();
+    await until(async()=>(await api('/api/projects/'+id)).paint.textureSets?.['表面材料']?.layers.at(-1)?.kind==='paint',8000);
+    assert.deepEqual((await api('/api/projects/'+id)).paint.layers,before.paint.layers);
     assert.deepEqual((await api('/api/projects/'+id)).paint.sourceMaterials,before.paint.sourceMaterials);
     await properties.locator('.editor-properties').waitFor();
     await page.locator('.paint-menu summary').getByText('编辑',{exact:true}).click();await page.locator('#undo').click();
     await until(async()=>JSON.stringify((await api('/api/projects/'+id)).paint)===JSON.stringify(before.paint));
+    await page.locator('.texture-set-row').getByText(before.source.material,{exact:true}).click();
     await page.getByRole('button',{name:'选择图层内容 · '+coat.name,exact:true}).click();
     await properties.locator('.editor-properties').waitFor();
     assert.equal(await original.isVisible(),false);

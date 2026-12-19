@@ -1471,12 +1471,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function pickedSurface(){
     if(!selected||!pickedObject||!doc)return null;
     return {projectId:doc.id,binding:doc.source.files?.[doc.source.reviewSource],name:selected,
-      objectId:pickedObject.id,meshName:meshName(pickedObject.id),sourceLabel:pickedObject.label,objectName:doc.paint?.objectNames?.[pickedObject.label]||pickedObject.label,painted:selected===doc.source.material};
+      objectId:pickedObject.id,meshName:meshName(pickedObject.id),sourceLabel:pickedObject.label,objectName:doc.paint?.objectNames?.[pickedObject.label]||pickedObject.label,painted:selected===doc.source.material&&!doc.pendingTextureSet};
   }
   function sourceMaterial(target){
     if(!manifest||target.projectId!==doc.id||target.binding!==manifest.modelSha256)return null;
     for(const material of materials.get(target.name)||[]){
-      const base=inspectMaterial(material,target.shader===true);
+      const base=inspectMaterial(material,true);
       if(base&&!base.painted)return {...base,projectId:doc.id,binding:target.binding,
         ...(target.shader?{shaderInputs:shaderInputs.get(target.name)}:{})};
     }

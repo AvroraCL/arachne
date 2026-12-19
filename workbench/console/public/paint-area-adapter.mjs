@@ -384,7 +384,11 @@ export function setupPaintAreas(hooks){
       view.setPaintMode('view');
       view.inspectModelSurface(material,scene.activeLabel,scene.activeId);
       project.notifyView('surfacePick');
-      void project.focusSurface(material).catch(error=>hooks.error(error.message));
+      const {activeLabel,activeId}=scene;
+      void project.focusSurface(material).then(ok=>{
+        if(ok&&preferredViewport===view&&project.document?.pendingTextureSet&&view.inspectModelSurface(material,activeLabel,activeId))
+          project.notifyView('surfacePick');
+      }).catch(error=>hooks.error(error.message));
     }
     if(surface?.objectId!=null)void view?.selectPickedObject(surface);
     if(next==='drawing')imageEditor()?.followMaterial?.(drawing);

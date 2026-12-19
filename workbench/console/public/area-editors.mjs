@@ -821,7 +821,14 @@ export function registerAreaEditors(registry,bridge){
       else if(!inModeling()&&!placement)status.textContent=frame?'实时材质':text;
     },onSelect:name=>{
       project.notifyView('surfacePick');onChange();
-      if(mode==='view')void project.focusSurface(name).catch(ctx.error);
+      if(mode==='view'){
+        const picked=viewport.pickedSurface();
+        void project.focusSurface(name).then(ok=>{
+          if(ok&&picked&&!disposed&&mode==='view'&&project.document?.pendingTextureSet&&!viewport.pickedSurface()){
+            viewport.select(name,picked.sourceLabel,picked.objectId);project.notifyView('surfacePick');
+          }
+        }).catch(ctx.error);
+      }
     },
     onModelingPick:event=>{
       if(pickSceneOrModel(event))return true;
@@ -1556,7 +1563,9 @@ export function registerAreaEditors(registry,bridge){
         if(!addButton.disabled)items.push(['添加',addItems()]);
       }
       if(!inModeling())items.push(['材质',[
-        {label:'新建材质绘制层',keys:'笔刷 画笔 paint layer',enabled:!createPaintLayer.disabled,run:addPaintLayer},
+        {label:'材质画笔',keys:'笔刷 paint brush',enabled:selectedLayer(project)?.kind==='paint',
+          run:()=>chooseMode('paint'),reason:'先选择绘制层或新建材质绘制层',
+          prepare:()=>{status.textContent='请在材质图层中选择绘制层，或点击上方的 ＋ 材质绘制层';}},
         {label:'材质取样',keys:'吸管 sample',enabled:!materialPicker.disabled,run:()=>materialPicker.click()}
       ]]);
       return items;
