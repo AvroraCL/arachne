@@ -56,6 +56,15 @@ jobs:
           python -m pip install -r requirements.txt
           npm run install:chromium:linux
           npm run install:oidn
+      # Exercise the extracted bundle before any system Arachne is installed.
+      - name: Build portable Linux archive
+        run: npm run package:linux:portable
+      - name: Verify extracted portable desktop, sandbox, PNG, GLB and offline CLI
+        timeout-minutes: 5
+        run: |
+          export ARACHNE_DESKTOP_SCREENSHOTS="$RUNNER_TEMP/screenshots"
+          mkdir -p "$ARACHNE_DESKTOP_SCREENSHOTS"
+          xvfb-run -a -s '-screen 0 1640x1040x24' npm run verify:linux-portable
       - name: Build and test native components
         working-directory: workbench/console/native-paint
         run: |
