@@ -193,7 +193,7 @@ impl Plan {
             inputs,
         } in input.nodes
         {
-            if matches!(kind.as_str(), "voronoi" | "checker" | "whiteNoise" | "brick" | "gradient" | "noise" | "noise3d") {
+            if matches!(kind.as_str(), "voronoi" | "checker" | "whiteNoise" | "brick" | "gradient" | "noise" | "noise3d" | "ridgedNoise" | "turbulence" | "warpedNoise") {
                 let mut deps: Vec<_> = inputs.iter().map(|(port, src)| {
                     (port.clone(), src.node.clone(), src.port.clone())
                 }).collect();
