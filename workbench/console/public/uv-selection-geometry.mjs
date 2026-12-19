@@ -3230,14 +3230,18 @@ export function viewportEdges(index,vertices,faces=null){
   return vertices<=65535?new Uint16Array(data):data.slice();
 }
 
-export function viewportLod(xyz,index){
+export function viewportLod(xyz,index,bounds=null){
   if(!xyz.length||!index.length||xyz.length%3||index.length%3)return null;
-  const ptr=coordinates(Math.ceil((xyz.length+index.length)/2)).byteOffset;
+  const withBounds=bounds?.length===6&&kernel.viewport_lod_bounds;
+  const ptr=coordinates(Math.ceil((xyz.length+index.length)/2)+(withBounds?3:0)).byteOffset;
   new Float32Array(kernel.memory.buffer,ptr,xyz.length).set(xyz);
   const out=ptr+4*xyz.length;
   new Uint32Array(kernel.memory.buffer,out,index.length).set(index);
-  const n=kernel.viewport_lod(ptr,xyz.length/3,out,index.length/3);
+  const box=out+4*index.length;
+  const n=withBounds?kernel.viewport_lod_bounds(ptr,xyz.length/3,out,index.length/3,box)
+    :kernel.viewport_lod(ptr,xyz.length/3,out,index.length/3);
   if(!n||n*3>=index.length*.75)return null;
+  if(withBounds)bounds.set(new Float32Array(kernel.memory.buffer,box,6));
   const data=new Uint32Array(kernel.memory.buffer,out,3*n);
   return xyz.length/3<=65535?new Uint16Array(data):data.slice();
 }
