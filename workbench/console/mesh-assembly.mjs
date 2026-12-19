@@ -37,6 +37,7 @@ export function assemblyStep(request,count){
     const cuts=operation.count??operation.cuts??1;
     if(!Number.isInteger(cuts)||cuts<1||cuts>64)throw Error('切割次数应为 1 到 64');
     step.count=cuts;
+    step.subdivisionV2=true;
   }
   if(type==='dissolveEdges'){
     const uvMode=operation.uvMode??'preserve';

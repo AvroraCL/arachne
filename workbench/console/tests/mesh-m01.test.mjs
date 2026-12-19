@@ -434,3 +434,29 @@ test('M-01 顶盖内插和挤出侧壁、线束开放边挤出保留相连的侧
   const result=await apply(wire,'extrudeEdges',{...parts([7,6,6,5]),offset:[0,-.001,0]});
   assert.deepEqual(internalUV([...loadPart(unpack(result.bytes),wire).faces.values()].slice(-2)),{shared:1,split:0});
 });
+
+function patchEdges(mesh,faces){
+  const pairs=new Map();
+  for(const face of faces)face.forEach(({id:a},i)=>{
+    const b=face[(i+1)%face.length].id;
+    pairs.set([Math.min(a,b),Math.max(a,b)].join(':'),[a,b].map(id=>mesh.renderIds.indexOf(id)));
+  });
+  return [...pairs.values()];
+}
+
+test('M-01 顶盖局部细分保留共线切点，三边细分在不同朝向按奇偶段收口',async()=>{
+  const {node,bytes}=await dorsalQuads(),mesh=loadPart(unpack(bytes),node);
+  const faces=[...mesh.faces.values()],edges=patchEdges(mesh,[faces[0]]);
+  for(const count of [2,3,4,5,8,16]){
+    for(let gap=0;gap<4;gap++){
+      const result=await apply(node,'subdivideEdges',{count,...parts(edges.filter((_,i)=>i!==gap).flat())},bytes);
+      const out=loadPart(unpack(result.bytes),node);
+      const patch=[...new Set(result.selection.triangles.map(i=>out.triFaces[i]))].map(id=>out.faces.get(id));
+      assert.ok(patch.every(f=>[3,4].includes(f.length)));
+      assert.equal(patch.filter(f=>f.length===3).length,2+count%2);
+      assert.equal(patch.length,2*Math.ceil(count/2)+Math.floor(count/2)+2);
+      const scan=inspectObject(result.bytes,node);
+      assert.equal(scan.winding+scan.boundary+scan.nonManifold+scan.degenerate,0);
+    }
+  }
+});
