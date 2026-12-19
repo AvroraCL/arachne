@@ -90,6 +90,15 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
       if(options.onDetail){
         const detail=describe(config,options.detailBase,tool,options.sparseMaterial,key);
         const {token,patch}=detail;
+        // The browser may retain one bounded undo frame. It can only reuse
+        // it after the complete content digest and disk inputs are confirmed.
+        if(patch?.xor&&options.xorMaterial&&token===options.retainedDetail){
+          await options.verifyInputs?.(options.signal);
+          options.signal?.throwIfAborted();
+          options.onDetail({token,reuse:true});
+          options.onCache?.('hit');
+          return null;
+        }
         if(patch&&(!patch.xor||options.xorMaterial)){
           const pair=[options.detailBase,token];
           // XOR is symmetric, AP01 and rectangular patches are directional.

@@ -30,14 +30,14 @@ export function createPatchHistory(){
        Object.keys(config.fillMaterialPlans??{}).length||!paint.layers?.length||
        paint.layers.length>1024||paint.layers.some(l=>l.kind!=='fill'||Object.keys(l).some(k=>!plain.has(k)&&
          !(filtered&&['layerEffects','maskEffects'].includes(k)&&Array.isArray(l[k])&&l[k].every(e=>e.kind==='blur')))))return {};
-    const changes=[],layers=paint.layers.map(({visible,opacity,values,...fixed})=>{
-      changes.push(digest([visible,opacity,values]));
+    const changes=[],layers=paint.layers.map(({visible,opacity,values,maskEffects,layerEffects,...fixed})=>{
+      changes.push(digest([visible,opacity,values,maskEffects,layerEffects]));
       return fixed;
     });
     const shape=digest([tool,rest,{...paint,layers}]);
     const token=digest([shape,changes]);
     const previous=history.get(base);
-    history.set(token,{shape,changes,key});
+    history.set(token,{shape,changes,key,filtered});
     if(history.size>12)history.delete(history.keys().next().value);
     if(!previous||previous.shape!==shape)return {token};
     let index=-1;
@@ -49,7 +49,7 @@ export function createPatchHistory(){
     const layer=paint.layers[index];
     // A filtered layer (including a neighbour) invalidates the pointwise
     // proof. Only compare against a known full frame of this exact stack.
-    if(filtered)return sparse&&previous.key&&layer.maskEnabled&&typeof layer.mask==='string'?
+    if(filtered||previous.filtered)return sparse&&previous.key&&layer.maskEnabled&&typeof layer.mask==='string'?
       {token,patch:{xor:true,baseKey:previous.key}}:{token};
     if(sparse&&layer.maskEnabled&&typeof layer.mask==='string'&&!layer.maskStrokes?.length)
       return {token,patch:{maskIndex:index}};

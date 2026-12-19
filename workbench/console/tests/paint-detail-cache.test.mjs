@@ -117,3 +117,20 @@ test('a verified blur difference works in both directions and legacy clients rec
   assert.equal(renders,2);
   await assert.rejects(read(6,true,{verifyInputs:async()=>{throw Error('stale');}}),/stale/);
 });
+
+test('a retained frame is eligible only after matching content and verifying inputs',native,async()=>{
+  const cache=createDetailCache();
+  let detail,checks=0;
+  const layer={kind:'fill',mask:'stamp',maskEnabled:true};
+  const read=(radius,retainedDetail,extra={})=>cache.read({paint:{layers:[{...layer,
+    maskEffects:[{kind:'blur',radius}]}]}},{detailBase:detail?.token,sparseMaterial:true,xorMaterial:true,
+      retainedDetail,onDetail:d=>{detail=d;},verifyInputs:async()=>{checks++;},...extra},
+    async(_,options)=>Buffer.from(options.deltaBase?'diff':'full'));
+  await read(1);
+  const saved=detail.token;
+  assert.equal(String(await read(3,saved)),'diff');
+  await assert.rejects(read(1,saved,{verifyInputs:async()=>{throw Error('changed');}}),/changed/);
+  assert.equal(await read(1,saved),null);
+  assert.deepEqual(detail,{token:saved,reuse:true});
+  assert.equal(checks,1);
+});

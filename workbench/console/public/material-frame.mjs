@@ -56,6 +56,16 @@ class MaterialPages {
     this.pageBytes=pages[0].length;
     this.length=this.pageBytes*pages.length;
   }
+  // Limit the extra storage pinned by one reversible transition. Shared
+  // pages belong to the current frame and are counted only once.
+  retainedBytes(next){
+    let bytes=0;
+    for(let i=0;i<this.pages.length;i++){
+      if(this.pages[i]!==next.pages[i])bytes+=this.pageBytes;
+      if(this.edits[i]!==next.edits[i])bytes+=this.edits[i]?.length??0;
+    }
+    return bytes;
+  }
   subarray(start,end){
     const i=Math.floor(start/this.pageBytes),at=start%this.pageBytes;
     if(!this.edits[i]&&end-start<=this.pageBytes-at)return this.pages[i].subarray(at,at+end-start);

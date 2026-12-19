@@ -80,7 +80,7 @@ function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeome
   return {id,revision,documentId,inspectMask,colorSpace,imageGeometry,size};
 }
 
-export function createLiveView({viewport,canvas,guide,nativeDetail,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays,readSavedSlot,loadSlot}){
+export function createLiveView({viewport,canvas,guide,nativeDetail,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},onInterim,renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays,readSavedSlot,loadSlot}){
   // The image editor draws CPU-generated patches. Prefer a CPU-backed canvas
   // so each putImageData doesn't queue an upload on software GPU renderers.
   const ctx=canvas.getContext('2d',{alpha:rgba,...(rgba?{colorSpace:preferredDisplaySpace(),willReadFrequently:true}:{})});
@@ -91,7 +91,7 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
   const visibleFrame=f=>f?.retainedSize?{...f,request:{...f.request,size:f.retainedSize}}:f;
   const page=canvas.ownerDocument;
   const lanes=createLivePreviewTransport();
-  let intent=null,baseFrame=null,frame=null,drawn=null;
+  let intent=null,baseFrame=null,frame=null,drawn=null,reverse=null;
   let image=null,imageSpace=null,imageUsesPixels=false,guideFrame=null,detailTimer=null,retryTimer=null,retrying=null;
   let savedInk=null,localInk=null,moveDirty=null,brushConfirmation=null,scaledInk=null;
   const moves=rgba&&createMovePreview(()=>{
@@ -295,7 +295,29 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
     if(detail)void load(request,id);else flush();
   }
 
+  // An interim result belongs only to this viewport request. Never publish
+  // it as a saved frame, a sampling source, or a base for the next edit.
+  function interimPreview(url,request,isCurrent){
+    const controller=new AbortController(),signal=controller.signal;
+    const {revision,textureSet}=request;
+    let restore;
+    const timer=setTimeout(async()=>{
+      if(!isCurrent())return;
+      try{
+        const response=await requestMaterial(url,{method:'POST',signal,headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({revision,textureSet,uvGuide:true,resolution:512,format:'pbr8'})});
+        if(!response.ok||response.status===204||
+           classifyLiveFrameReply(response.headers,512,revision)!=='full')return;
+        const pixels=new Uint8Array(await response.arrayBuffer());
+        if(!signal.aborted&&isCurrent()&&pixels.length===512*512*pbrStride)
+          restore=onInterim(pixels,revision);
+      }catch{/* The authoritative request owns error reporting. */}
+    },45);
+    return ()=>{clearTimeout(timer);controller.abort();restore?.();};
+  }
+
   async function load(request,taskId){
+    let stopInterim;
     request.controller=new AbortController();
     delete request.progress;
     delete request.cached;
@@ -314,8 +336,12 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       const resolution=request.savedWindow?workingSize:size,expectedWindow=window?.join(',');
       const incremental=!rgba&&!renderCanvas&&request.materialLayers&&size===detailSize&&request.textureLimit===detailSize;
       const prior=incremental&&baseFrame===frame&&baseFrame?.request.detailKey?baseFrame:null;
-      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8',...(incremental?{materialDelta:true,xorMaterial:true,sparseMaterial:!!prior?.pixels.pages,detailBase:prior?.request.detailKey}:{})});
+      const retained=prior&&reverse?.from===prior.request.detailKey?reverse:null;
+      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8',...(incremental?{materialDelta:true,xorMaterial:true,retainedDetail:retained?.token,sparseMaterial:!!prior?.pixels.pages,detailBase:prior?.request.detailKey}:{})});
       const url='/api/projects/'+id+'/paint/'+(rgba?'image-live':'live');
+      if(prior&&onInterim&&request.eagerViewportDetail&&!operation&&
+         request.materialLayers.some(l=>l.maskEffects?.some(e=>e.kind==='blur')||l.layerEffects?.some(e=>e.kind==='blur')))
+        stopInterim=interimPreview(url,request,isCurrent);
       async function receive(signal,shared=false){
         const init={method:'POST',headers:{'Content-Type':'application/json'},signal,body};
         const response=await transport(()=>rgba||size===detailSize?fetch(url,init):
@@ -359,10 +385,15 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       if(incremental)request.detailKey=response.headers.get('X-Paint-Detail-Key');
       if(box){
         if(!prior||!request.detailKey)throw Error('缺少材质更新底图');
-        const patch=new Uint8Array(await transport(()=>response.arrayBuffer()));
+        const patch=box==='reuse'?null:new Uint8Array(await transport(()=>response.arrayBuffer()));
         if(!isCurrent()||prior!==baseFrame)return;
         request.previousDetailKey=prior.request.detailKey;
-        if(box==='AP01'||box==='AX01'){
+        request.cached=response.headers.get('X-Paint-Cache')==='hit';
+        if(box==='reuse'){
+          if(!retained||retained.token!==request.detailKey)throw Error('材质缓存版本不一致');
+          request.materialWindow=retained.window;
+          next=retained.pixels;
+        }else if(box==='AP01'||box==='AX01'){
           const update=applySparseMaterial(prior.pixels,patch,size,box==='AX01');
           request.materialWindow=update.window;
           next=update.pixels;
@@ -433,6 +464,8 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       frame=candidate;
       try{draw();}catch(error){frame=previousFrame;drawn=previousDrawn;throw error;}
       if(!operation){
+        reverse=(box==='AX01'||box==='reuse')&&prior.pixels.retainedBytes(next)<=32*1024*1024?
+          {from:request.detailKey,token:prior.request.detailKey,pixels:prior.pixels,window:request.materialWindow}:null;
         baseFrame=candidate;
         warmMovePixels(context());
         warmOpacity(context());
@@ -450,6 +483,7 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
         status('error',error.message,size);
       }else if(error.status!==409){fastFailure={key,request,message:error.message};status('error',error.message,size,true);}
     }finally{
+      stopInterim?.();
       if(!disposed){
         lanes.finish(taskId);flush();scheduleDetail();
       }
@@ -894,7 +928,7 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
     clear(){
       nativeDetail?.clear();
       savedInk=scaledInk=null;moveDirty=null;moves&&moves.clear();opacity?.clear();
-      cancelPending();baseFrame=null;frame=null;drawn=null;patched=null;localInk=null;
+      cancelPending();reverse=null;baseFrame=null;frame=null;drawn=null;patched=null;localInk=null;
       if(imageUsesPixels){image=null;imageSpace=null;imageUsesPixels=false;}
       onStatus('',false,{size:0,phase:'hidden'});
       guideFrame=null;

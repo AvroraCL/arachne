@@ -972,6 +972,7 @@ const server=http.createServer(async(req,res)=>{
             options.detailBase=b.detailBase;
             options.sparseMaterial=b.sparseMaterial===true;
             options.xorMaterial=b.xorMaterial===true;
+            options.retainedDetail=b.retainedDetail;
             options.onDetail=value=>{detail=value;};
           }
           let pixels=await tryCoveragePreview(scoped,input,options);
@@ -998,6 +999,11 @@ const server=http.createServer(async(req,res)=>{
             'X-Paint-Resolution':String(resolution),'X-Paint-Revision':String(b.revision)};
           if(resolution===4096||thumbnail)headers.Vary='Accept-Encoding';
           if(detail?.token)headers['X-Paint-Detail-Key']=detail.token;
+          if(detail?.reuse){
+            headers['X-Paint-Material-Window']='reuse';
+            headers['X-Paint-Cache']='hit';
+            res.writeHead(200,headers);res.end();return;
+          }
           if(detail?.patch)headers['X-Paint-Material-Window']=detail.patch.xor?'AX01':detail.patch.window?.join(',')??'AP01';
           if(cache){
             headers['X-Paint-Cache']=cache;

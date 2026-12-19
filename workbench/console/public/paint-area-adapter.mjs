@@ -120,6 +120,12 @@ export function setupPaintAreas(hooks){
   }
   const offscreen=()=>({viewport:{showLivePaint(){}},canvas:document.createElement('canvas'),guide:document.createElement('canvas'),renderCanvas:false});
   const sharedPreview=createLiveView({...offscreen(),context:previewContext,
+    onInterim(pixels,revision){
+      if(inspection||project.document?.revision!==revision)return;
+      const restore=visibleEditors.filter(e=>e.kind==='viewport'&&e.isReady())
+        .map(e=>e.viewport.showInterimPaint(pixels,revision));
+      return ()=>{for(const reset of restore)reset?.();};
+    },
     onFrame:frame=>project.publishFrame(sizedFrame(frame,sharedPreview)),onStatus:(text,error,detail)=>{if(detail?.phase==='hidden')updateTextureUsage(sharedPreview,null);if(detail)workspace.dataset.previewResolution=String(detail.size||0);project.publishPreviewStatus({...detail,error:!!error,message:detail?.message||text});}
   });
   const inspectionPreview=createLiveView({...offscreen(),context:()=>inspection&&previewContext(inspection),
