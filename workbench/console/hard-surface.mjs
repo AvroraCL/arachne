@@ -17,7 +17,7 @@ import {unpack,writer,loadPart,encodeMesh,worldMatrix,triangles,polygonNormal,re
 import {deletionStep,deleteMeshParts} from './mesh-delete.mjs';
 import {assemblyTypes,assemblyStep,assembleMesh} from './mesh-assembly.mjs';
 import {editAcrossMeshes} from './mesh-multi-edit.mjs';
-import {bevelSelection,editMesh,edgeRows} from './mesh-operators.mjs';
+import {bevelSelection,editMesh,edgeRows,markerCopies} from './mesh-operators.mjs';
 import {combinePrimitives,booleanMesh} from './mesh-boolean.mjs';
 import {primitiveGlb} from './primitive-model.mjs';
 
@@ -930,6 +930,7 @@ function solidify(inputs,op){
     entries[f].inside=inside;entries[f].outer=outer;
     mesh.faces.set(id,outer);mesh.faces.set(mesh.nextFace++,[...inside].reverse());
   });
+  for(const [mesh,ids] of sides)markerCopies(mesh)(ids);
   if(op.rim)for(const [f,i] of rims){
     const {mesh,inside,outer}=entries[f],j=(i+1)%outer.length;
     mesh.faces.set(mesh.nextFace++,[outer[j],outer[i],inside[i],inside[j]].map((c,k)=>

@@ -218,3 +218,17 @@ test('M-01 顶点倒角支持分段、F9 和窄三角面，保留新顶点与原
   }
   for(const segments of [0,1.2,33])await assert.rejects(apply(node,type,{vertices,mm,segments}),/段数/);
 });
+
+test('M-01 顶盖镜像、阵列和实体化的每一层都继承接缝',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  const marked=await apply(node,'markSeam',parts([0,1]),bytes);
+  for(const [type,params,count] of [
+    ['mirror',{axis:'X',mm:500},2],['array',{axis:'X',count:3,mm:500},3],
+    ['solidify',{mm:.25},2],['array',{axis:'X',mm:500,count:3,uniqueMaterial:true},3]
+  ]){
+    const result=await apply(node,type,params,marked.bytes),out=unpack(result.bytes);
+    const slots=out.doc.meshes[out.doc.nodes[node].mesh].primitives;
+    const marks=slots.map((_,i)=>loadPart(out,node,i).seams?.length??0);
+    assert.deepEqual(marks,params.uniqueMaterial?[1,1,1]:[count]);
+  }
+});

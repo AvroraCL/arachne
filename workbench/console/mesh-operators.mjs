@@ -587,6 +587,21 @@ export function bevelSelection(mesh,first){
   return {edges:edgeRows(mesh,[...edges.values()]),triangles};
 }
 
+// Snapshot the authored edges once: the source can also be the destination.
+export function markerCopies(mesh){
+  const fields=['seams','sharpEdges'].filter(k=>mesh[k]?.length).map(k=>[k,mesh[k].slice()]);
+  return (ids,output=mesh)=>{
+    for(const [field,marks] of fields){
+      const target=output[field]??=[];
+      for(const [a,b] of marks){
+        const x=ids.get(a),y=ids.get(b);
+        if(x==null||y==null||x===y||output===mesh&&x===a&&y===b)continue;
+        target.push([x,y]);
+      }
+    }
+  };
+}
+
 export function editMesh(mesh,op,copyPart){
   if(op.type==='vertexBevel')return vertexBevel(mesh,op,chartFaces);
   if(op.type==='gridFill')return gridFill(mesh,op,chartFaces);
@@ -598,7 +613,7 @@ export function editMesh(mesh,op,copyPart){
   if(!mirror&&op.type!=='array')throw Error('未知的网格操作');
   const step=mirror?(op.mm===0?0:distance(op.mm)):distance(op.mm);
   if(!Number.isInteger(copies)||copies<2||copies>128||mesh.faces.size*copies>capacity.faces)throw Error('阵列数量或结果规模超出限制');
-  const source=[...mesh.faces.values()];
+  const source=[...mesh.faces.values()],copyMarkers=markerCopies(mesh);
   for(let i=1;i<copies;i++){
     const ids=new Map(),output=copyPart?.(i)??mesh;
     for(const face of source){
@@ -610,5 +625,6 @@ export function editMesh(mesh,op,copyPart){
       });
       output.faces.set(output.nextFace++,mirror?copy.reverse():copy);
     }
+    copyMarkers(ids,output);
   }
 }

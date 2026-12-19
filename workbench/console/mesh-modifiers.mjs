@@ -60,6 +60,15 @@ export function clipMirror(mesh,axis,origin,flip){
     triangles(out);mesh.faces.set(id,out);
   }
   if(!mesh.faces.size)throw Error('裁切会清空材质分区，请翻转方向或调整平面');
+  for(const field of ['seams','sharpEdges'])if(mesh[field]?.length){
+    const live=new Set();
+    for(const face of mesh.faces.values())for(const c of face)live.add(c.id);
+    mesh[field]=mesh[field].flatMap(([a,b])=>{
+      if(live.has(a)&&live.has(b))return [[a,b]];
+      const cut=intersections.get(edgeKey(a,b));
+      return cut?[[live.has(a)?a:b,cut.id]]:[];
+    });
+  }
   return onPlane;
 }
 
