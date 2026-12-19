@@ -106,7 +106,7 @@ fn convex(face: &[super::Corner]) -> bool {
     })
 }
 
-// Split every incident half-edge at the same geometric midpoint. UVs and
+// Split all incident half-edges at the same geometric points. UVs and
 // custom normals are still interpolated independently on each side.
 pub(super) fn subdivide(req: &Request, edges: &Edges) -> Result<Value> {
     if req.picked.is_empty()
@@ -119,6 +119,10 @@ pub(super) fn subdivide(req: &Request, edges: &Edges) -> Result<Value> {
         next: req.next_vertex,
         ..Default::default()
     };
+    let count = req.segments.unwrap_or(1);
+    if !(1..=64).contains(&count) {
+        return Err("切割次数应为 1 到 64");
+    }
     let mut selected = Vec::new();
     for &[a, b] in req.picked.as_chunks::<2>().0 {
         let edge = key(a, b);
@@ -126,36 +130,60 @@ pub(super) fn subdivide(req: &Request, edges: &Edges) -> Result<Value> {
             continue;
         }
         let links = edges.get(&edge).ok_or(CHANGED)?;
-        let mid = splits.anchor(edges, links[0].0, (a, b, 0.5))?;
-        selected.extend([[a, mid], [mid, b]]);
+        if selected.len() + count + 1 > crate::capacity::FACES * 3 {
+            return Err("细分后边数超过预算");
+        }
+        let mut prev = a;
+        for j in 1..=count {
+            let mid = splits.anchor(edges, links[0].0, (a, b, j as f64 / (count + 1) as f64))?;
+            selected.push([prev, mid]);
+            prev = mid;
+        }
+        selected.push([prev, b]);
+    }
+    for values in splits.points.values_mut() {
+        values.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
     let mut chords = BTreeMap::new();
     for &row in &splits.affected {
         let face = &req.faces[row];
-        // A previous split can leave collinear sides. Joining those
-        // midpoints would cut off a zero-area polygon.
         if !convex(face) {
             continue;
         }
-        let mids: Vec<_> = face
+        let chains: Vec<_> = face
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                splits
-                    .points
-                    .get(&key(c.0, face[(i + 1) % face.len()].0))
-                    .map(|p| p[0].1)
+                let (a, b) = (c.0, face[(i + 1) % face.len()].0);
+                let points = splits.points.get(&key(a, b))?;
+                Some(
+                    (0..count)
+                        .map(|j| points[if a < b { j } else { count - 1 - j }].1)
+                        .collect::<Vec<_>>(),
+                )
             })
             .collect();
-        if mids.len() == 2 {
-            chords.insert(row, vec![[mids[0], mids[1]]]);
-        } else if mids.len() >= 3 && !(mids.len() == 4 && face.len() == 4) {
-            let mut links: Vec<_> = mids.windows(2).map(|w| [w[0], w[1]]).collect();
-            links.push([*mids.last().unwrap(), mids[0]]);
+        if chains.len() == 2 {
+            let links = chains[0]
+                .iter()
+                .zip(chains[1].iter().rev())
+                .map(|(&a, &b)| [a, b])
+                .collect();
+            chords.insert(row, links);
+        } else if chains.len() >= 3 && !(chains.len() == face.len() && use_grid(face.len(), count))
+        {
+            let links = (0..chains.len())
+                .map(|i| [chains[i][count - 1], chains[(i + 1) % chains.len()][0]])
+                .collect();
             chords.insert(row, links);
         }
     }
     finish(req, splits, chords, selected)
+}
+
+// Keep the original one-cut polygon order for stored selection indices.
+fn use_grid(sides: usize, cuts: usize) -> bool {
+    sides == 4 || (sides == 3 && cuts > 1)
 }
 
 fn finish(
@@ -164,9 +192,12 @@ fn finish(
     chords: BTreeMap<usize, Vec<Edge>>,
     selected: Vec<Edge>,
 ) -> Result<Value> {
+    let mut weights = Vec::new();
     let mut size = req.faces.len();
-    for values in splits.points.values_mut() {
-        values.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if req.mode != "subdivideEdges" {
+        for values in splits.points.values_mut() {
+            values.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
     }
     let mut edits = Vec::new();
     for &row in &splits.affected {
@@ -189,26 +220,27 @@ fn finish(
             }
         }
         let n = normal(source);
+        let nside = if req.mode == "subdivideEdges" {
+            req.segments.unwrap_or(1) + 1
+        } else {
+            1
+        };
         let mut polygons = if req.mode == "subdivideEdges"
-            && source.len() == 4
-            && face.len() == 8
+            && use_grid(source.len(), nside - 1)
+            && face.len() == source.len() * nside
             && convex(source)
         {
-            let id = splits.next;
-            splits.next = id.checked_add(1).ok_or(CHANGED)?;
-            let center = std::array::from_fn(|k| source.iter().map(|c| c.1[k] * 0.25).sum());
-            positions.insert(id, (id, center, [0.; 2]));
-            // A corner index past the end denotes the face average.
-            (0..4)
-                .map(|i| {
-                    vec![
-                        face[2 * i],
-                        face[2 * i + 1],
-                        (id, 4, 0.),
-                        face[(2 * i + 7) % 8],
-                    ]
-                })
-                .collect()
+            if size + nside * nside - 1 > crate::capacity::FACES {
+                return Err("细分结果超过面数预算");
+            }
+            grid(
+                source,
+                &face,
+                nside,
+                &mut splits.next,
+                &mut positions,
+                &mut weights,
+            )?
         } else {
             vec![face]
         };
@@ -237,5 +269,81 @@ fn finish(
             chain
         })
         .collect();
-    Ok(json!({"edits":edits,"nextVertex":splits.next,"edges":selected,"chains":marks}))
+    Ok(
+        json!({"edits":edits,"nextVertex":splits.next,"edges":selected,"chains":marks,"weights":weights}),
+    )
+}
+
+// A fully selected triangle or quad receives a regular grid. Boundary entries
+// come from the shared edge chains, interiors refer to local corner weights.
+fn grid(
+    source: &[super::Corner],
+    border: &[PointRef],
+    n: usize,
+    next: &mut u32,
+    positions: &mut HashMap<u32, super::Corner>,
+    weights: &mut Vec<Vec<f64>>,
+) -> Result<Vec<Vec<PointRef>>> {
+    let tri = source.len() == 3;
+    let mut rows = Vec::with_capacity(n + 1);
+    for y in 0..=n {
+        let end = if tri { n - y } else { n };
+        let mut row = Vec::with_capacity(end + 1);
+        for x in 0..=end {
+            let point = if y == 0 {
+                border[x]
+            } else if x == end {
+                border[n + y]
+            } else if y == n {
+                border[3 * n - x]
+            } else if x == 0 {
+                border[source.len() * n - y]
+            } else {
+                let u = x as f64 / n as f64;
+                let v = y as f64 / n as f64;
+                let w = if tri {
+                    vec![1. - u - v, u, v]
+                } else {
+                    vec![(1. - u) * (1. - v), u * (1. - v), u * v, (1. - u) * v]
+                };
+                let id = *next;
+                *next = next.checked_add(1).ok_or(CHANGED)?;
+                let p =
+                    std::array::from_fn(|k| source.iter().zip(&w).map(|(c, t)| c.1[k] * t).sum());
+                positions.insert(id, (id, p, [0.; 2]));
+                weights.push(w);
+                (id, source.len() + weights.len() - 1, 0.)
+            };
+            row.push(point);
+        }
+        rows.push(row);
+    }
+    if !tri && n == 2 {
+        let center = rows[1][1];
+        return Ok((0..4)
+            .map(|i| {
+                vec![
+                    border[2 * i],
+                    border[2 * i + 1],
+                    center,
+                    border[(2 * i + 7) % 8],
+                ]
+            })
+            .collect());
+    }
+    let mut result = Vec::with_capacity(n * n);
+    for pair in rows.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        for x in 0..a.len() - 1 {
+            if tri {
+                result.push(vec![a[x], a[x + 1], b[x]]);
+                if x + 1 < b.len() {
+                    result.push(vec![a[x + 1], b[x + 1], b[x]]);
+                }
+            } else {
+                result.push(vec![a[x], a[x + 1], b[x + 1], b[x]]);
+            }
+        }
+    }
+    Ok(result)
 }

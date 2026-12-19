@@ -54,6 +54,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     const {type}=op;
     // UI axes follow Blender's Z-up frame. The project file uses glTF Y-up.
     const axis={X:'X',Y:'Z',Z:'Y'}[op.axis]??'X';
+    if(type==='subdivideEdges')numeric('count','切割次数',op.count??1,1,1,64);
     if(type==='bridgeEdges'){
       numeric('segments','桥接段数',op.segments??1,1,1,64);
       numeric('twist','环偏移（顶点）',op.twist??0,1,-4096,4096);

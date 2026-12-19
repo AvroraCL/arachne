@@ -28,11 +28,12 @@ export function topologyParts(operation,count){
     return {primitive,cuts};
   });
 }
-function interpolate(face,[id,i,t],positions){
-  if(i===face.length){
-    const avg=field=>face.reduce((sum,c)=>sum.addScaledVector(c[field],1/face.length),face[0][field].clone().setScalar(0));
+function interpolate(face,[id,i,t],positions,weights){
+  if(i>=face.length){
+    const w=weights[i-face.length];
+    const avg=field=>face.reduce((sum,c,k)=>sum.addScaledVector(c[field],w[k]),face[0][field].clone().setScalar(0));
     return {id,p:avg('p'),uv:avg('uv'),n:face.every(c=>c.n)?avg('n').normalize():null,
-      extra:blendData(face.map(c=>c.extra),face.map(()=>1/face.length))};
+      extra:blendData(face.map(c=>c.extra),w)};
   }
   const a=face[i],b=face[(i+1)%face.length];
   if(!t)return a;
@@ -55,7 +56,7 @@ function split(mesh,rows,plan){
   for(const [row,polygons] of plan.edits){
     const [id,old]=rows[row];
     for(const [j,poly] of polygons.entries()){
-      const face=poly.map(ref=>interpolate(old,ref,positions)),key=j?mesh.nextFace++:id;
+      const face=poly.map(ref=>interpolate(old,ref,positions,plan.weights)),key=j?mesh.nextFace++:id;
       triangles(face);mesh.faces.set(key,face);
       if(polygons.length>1)touched.add(key);
     }
@@ -108,14 +109,14 @@ function dissolve(mesh,rows,plan,keepTriangles){
   }
   return touched;
 }
-export function editTopology({node,type,parts,useVerts=false},{part,indexSelection}){
+export function editTopology({node,type,parts,useVerts=false,count=1},{part,indexSelection}){
   const selection=[];
   for(const {primitive,cuts,selected} of parts){
     const mesh=part(node,primitive),rows=[...mesh.faces],faces=rows.map(([,face])=>face.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]));
     const id=i=>{if(mesh.renderIds[i]==null)throw Error('顶点选区已变化');return mesh.renderIds[i];};
     const point=([a,b,t])=>[id(a),id(b),t];
     const rowFor=new Map(rows.map(([key],i)=>[key,i]));
-    const plan=planMeshFaces({mode:type,faces,useVerts,selected:[],picked:selected?.map(id),nextVertex:mesh.nextVertex,
+    const plan=planMeshFaces({mode:type,faces,useVerts,segments:count,selected:[],picked:selected?.map(id),nextVertex:mesh.nextVertex,
       protected:[...mesh.seams??[],...mesh.sharpEdges??[]],
       cuts:cuts?.map(([triangle,a,b])=>{
         const row=rowFor.get(mesh.triFaces[triangle]);

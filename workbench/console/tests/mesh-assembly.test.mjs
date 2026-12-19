@@ -230,3 +230,20 @@ test('四边面四边一起细分得到四块，选择结果对应分段后的�
   assert.deepEqual([...after.faces.values()].map(f=>f.length),[4,4,4,4]);
   assert.equal(result.selection.edges.length,16);
 });
+
+test('多次细分按四边面双线性插值，预览与确认一致，限制无效次数',async()=>{
+  const bytes=await primitiveGlb('plane',true),m=loadPart(unpack(bytes),0);
+  const face=m.faces.values().next().value;
+  const edges=face.flatMap((c,i)=>[c,face[(i+1)%face.length]].map(v=>m.renderIds.indexOf(v.id)));
+  const operation={type:'subdivideEdges',node:0,count:3,parts:[{primitive:0,selected:edges}]};
+  const preview=await evaluateMesh(bytes,{operation,preview:true});
+  const result=await evaluateMesh(bytes,{operation});
+  const after=loadPart(unpack(result.bytes),0);
+  assert.equal(after.faces.size,16);
+  assert.equal(new Set(after.renderIds).size,25);
+  assert.equal(result.selection.edges.length,32);
+  assert.equal(preview.faceCount,after.faces.size);
+  const center=face.reduce((v,c)=>v.addScaledVector(c.uv,.25),face[0].uv.clone().setScalar(0));
+  assert.ok([...after.faces.values()].flat().some(c=>c.uv.distanceTo(center)<1e-6));
+  for(const count of [0,1.5,65])await assert.rejects(evaluateMesh(bytes,{operation:{...operation,count}}),/切割次数/);
+});

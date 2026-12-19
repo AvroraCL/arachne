@@ -54,7 +54,7 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
           modeler.reselectMesh(doc);focus();
         });
       }
-      if(type==='bridgeEdges'&&openMesh)return openMesh(operation);
+      if(['bridgeEdges','subdivideEdges'].includes(type)&&openMesh)return openMesh(operation);
       if(type==='knife'){
         const started=modeler.beginKnife(read().lastPointer,part=>{
           operation.parts=Array.isArray(part)?part:[part];void save().catch(onError);

@@ -16,7 +16,7 @@ export const assemblyTypes=new Set(['cleanTopology',...partitions,...surfaceType
 
 export function assemblyStep(request,count){
   const {operation,index,preview,beforeModifiers}=request;
-  if(index!=null||preview&&operation.type!=='bridgeEdges'||beforeModifiers)throw Error('请直接在当前网格上操作');
+  if(index!=null||preview&&!['bridgeEdges','subdivideEdges'].includes(operation.type)||beforeModifiers)throw Error('请直接在当前网格上操作');
   const {type,node,mode,offset=[0,0,0]}=operation;
   const nodes=type==='cleanTopology'||partitions.has(type)||surfaceTypes.has(type)||topologyTypes.has(type)||type==='assignMaterial'&&operation.parts?[node]:operation.nodes;
   if(!Array.isArray(nodes)||!nodes.length||nodes.length>count||!nodes.includes(node)||
@@ -32,7 +32,15 @@ export function assemblyStep(request,count){
     Object.assign(step,{segments,twist,ease:ease===true});
   }
   if(topologyTypes.has(type))step.parts=topologyParts(operation,count);
-  if(type==='dissolveEdges')step.useVerts=operation.useVerts??step.parts.some(p=>p.selected.length>2);
+  if(type==='subdivideEdges'){
+    const cuts=operation.count??operation.cuts??1;
+    if(!Number.isInteger(cuts)||cuts<1||cuts>64)throw Error('切割次数应为 1 到 64');
+    step.count=cuts;
+  }
+  if(type==='dissolveEdges'){
+    if(operation.useVerts!=null&&typeof operation.useVerts!=='boolean')throw Error('清理顶点参数无效');
+    step.useVerts=operation.useVerts??step.parts.some(p=>p.selected.length>2);
+  }
   if(type==='assignMaterial')Object.assign(step,assignmentOptions(operation));
   if(type==='extrudeEdges'||type==='duplicateObjects'||type==='duplicateFaces'||type==='setOrigin'&&mode==='cursor'){
     if(!Array.isArray(offset)||offset.length!==3||!offset.every(v=>Number.isFinite(v)&&Math.abs(v)<1e10))throw Error('位置超出范围');

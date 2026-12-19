@@ -107,3 +107,20 @@ test('M-01 线束开放扇面可分别或连续顶点倒角，不留下退化面
     assert.equal(loadPart(unpack(bytes),node).faces.size,before.faces.size+vertices.length);
   }
 });
+
+test('M-01 上盖三次切割共用缝上的顶点，全选三角形边时生成规则三角网格',async()=>{
+  const node=nodeFor('Dorsal'),tagged=await apply(node,'markSeam',parts([75,74]));
+  const split=await apply(node,'subdivideEdges',{...parts(tagged.selection.edges),count:3},tagged.bytes);
+  const m=loadPart(unpack(split.bytes),node);
+  assert.equal(m.seams.length,4);
+  assert.equal(split.selection.edges.length,8);
+  assert.equal(new Set(m.renderIds).size,155);
+  const audit=inspectObject(split.bytes,node);
+  assert.deepEqual([audit.triangles,audit.degenerate,audit.boundary,audit.nonManifold],[306,0,0,0]);
+  const top=loadPart(file,node);
+  const face=top.faces.values().next().value;
+  const selected=face.flatMap((c,i)=>[c,face[(i+1)%face.length]].map(v=>top.renderIds.indexOf(v.id)));
+  const grid=await apply(node,'subdivideEdges',{...parts(selected),count:2});
+  const check=inspectObject(grid.bytes,node);
+  assert.deepEqual([check.triangles,check.degenerate,check.boundary,check.nonManifold],[314,0,0,0]);
+});
