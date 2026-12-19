@@ -181,3 +181,20 @@ test('perspective stroke leaves gaps between disconnected UV islands and clips o
     assert.equal(runs.getUint8(j+6),130);
   }
 });
+
+test('clone samples visible donor UVs across tiles and rejects occluded donors',()=>{
+  const a=[0,0,0,1,.75,.25],b=[8,0,0,1,1.25,.25],c=[8,8,0,1,1.25,.75],d=[0,8,0,1,.75,.75];
+  const mask={width:8,height:8,data:new Uint8Array(8*8*4)};
+  mask.data[4*(3*8+5)+3]=255;
+  const faces=[1,...a,...b,...c,1,...a,...c,...d];
+  const run=extra=>projectUdimStroke(512,new Float32Array([...faces,...extra]),mask,{offset:[-4,0]});
+  const [{number,runs}]=run([]);
+  assert.equal(number,1002);
+  assert.equal(runs.byteLength,32*32*11);
+  for(let i=0;i<runs.byteLength;i+=11){
+    assert.equal(runs.getUint16(i+4,true),1001);
+    assert.equal(runs.getUint16(i+6,true)>>>7,runs.getUint16(i+2,true)+384);
+  }
+  const cover=[0,...[a,b,d].flatMap(p=>p.map((v,i)=>i===2?-.1:v))];
+  assert.deepEqual(run(cover),[]);
+});

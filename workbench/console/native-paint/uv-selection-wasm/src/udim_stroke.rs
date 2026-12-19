@@ -8,6 +8,10 @@ struct Request {
     width: usize,
     height: usize,
     size: usize,
+    #[serde(default)]
+    offset: Option<Point>,
+    #[serde(default)]
+    smear: Option<f64>,
 }
 
 const BIN: usize = 8;
@@ -110,6 +114,7 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
         width,
         height,
         size,
+        ..
     } = r;
     if !(1..=8192).contains(&width)
         || !(1..=8192).contains(&height)
@@ -117,6 +122,9 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
         || width * height * 4 != mask.len()
         || triangles.len() % (19 * 4) != 0
     {
+        return Err(INVALID);
+    }
+    if r.smear.is_some_and(|d| !(0.0..=512.).contains(&d)) {
         return Err(INVALID);
     }
     let stride = width.div_ceil(BIN);
@@ -165,6 +173,39 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
             });
         }
     }
+    // Pick the nearest surface first, including occluders. Screen-space
+    // barycentrics require division by clip W before interpolating UVs.
+    let source = |p: Point| -> Option<[u16; 3]> {
+        if !(0.0..width as f64).contains(&p[0]) || !(0.0..height as f64).contains(&p[1]) {
+            return None;
+        }
+        let bin = &bins[(p[1] as usize / BIN) * stride + p[0] as usize / BIN];
+        let (_, f, w) = bin
+            .iter()
+            .filter_map(|&i| {
+                let f = &faces[i];
+                let w = f.screen.weights(p)?;
+                Some((mix(w, f.depth), f, w))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        if !f.target {
+            return None;
+        }
+        let w: [f64; 3] = std::array::from_fn(|i| w[i] / f.vertices[i][3]);
+        let sum = w.iter().sum::<f64>();
+        let uv = |k| mix(w, f.vertices.map(|v| v[k])) / sum;
+        let (u, v) = (uv(4), uv(5));
+        let col = u.floor();
+        let row = (1. - v).floor();
+        if !(0.0..10.).contains(&col) || row < 0. || row * 10. + col > 998. {
+            return None;
+        }
+        Some([
+            (1001. + row * 10. + col) as u16,
+            ((u - col) * 65536.) as u16,
+            ((v + row) * 65536.) as u16,
+        ])
+    };
     // Store horizontal runs instead of allocating a full image for every tile.
     let mut tiles = BTreeMap::<u16, Vec<u8>>::new();
     let side = size as i32;
@@ -184,7 +225,7 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
         if work > 260_000_000 {
             return Err(LARGE);
         }
-        let coverage = |x: i32, y: i32| -> Option<u8> {
+        let coverage = |x: i32, y: i32| -> Option<(u8, Option<[u16; 3]>)> {
             let w = basis.weights([x as f64 + 0.5, y as f64 + 0.5])?;
             let project = |k: usize| mix(w, [v[0][k], v[1][k], v[2][k]]);
             let inv = 1. / project(3);
@@ -210,14 +251,23 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
                     }
                 }
             }
-            Some(alpha)
+            let sample = if let Some([dx, dy]) = r.offset {
+                Some(source([p[0] + dx, p[1] + dy])?)
+            } else if let Some(d) = r.smear {
+                let at = 4 * (sy * width + sx);
+                let shift = |i: usize| (mask[at + i] as f64 - 128.) * d / 127.;
+                Some(source([p[0] + shift(0), p[1] + shift(1)])?)
+            } else {
+                None
+            };
+            Some((alpha, sample))
         };
         for y in ys {
             let row = -y.div_euclid(side);
             let mut last = None;
             for x in xs.clone() {
                 let tile = (1001 + x / side + 10 * row) as u16;
-                let Some(alpha) = coverage(x, y) else {
+                let Some((alpha, sample)) = coverage(x, y) else {
                     last = None;
                     continue;
                 };
@@ -226,7 +276,19 @@ pub fn project(header: &[u8], triangles: &[u8], mask: &[u8]) -> Result<Vec<u8>, 
                 }
                 let data = tiles.entry(tile).or_default();
                 let end = (x % side + 1) as u16;
-                if last == Some((tile, alpha)) {
+                if let Some(coords) = sample {
+                    runs += 1;
+                    if runs > 4_000_000 {
+                        return Err(LARGE);
+                    }
+                    for value in [y.rem_euclid(side) as u16, (x % side) as u16]
+                        .into_iter()
+                        .chain(coords)
+                    {
+                        data.extend(value.to_le_bytes());
+                    }
+                    data.push(alpha);
+                } else if last == Some((tile, alpha)) {
                     let n = data.len();
                     data[n - 3..n - 1].copy_from_slice(&end.to_le_bytes());
                 } else {

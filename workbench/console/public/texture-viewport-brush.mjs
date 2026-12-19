@@ -3,6 +3,7 @@ import {bindGesture,recordedGesture,playingGestures} from './ui-gesture.mjs';
 import {Matrix4,Vector3,Vector4,DoubleSide,BackSide} from 'three';
 import {projectUdimStroke} from './uv-selection-geometry.mjs';
 import {tileSize,textureLayout} from './texture-layout.mjs';
+import {repairOverlay} from './texture-repair.mjs';
 import {appendStroke,pageCanvas} from './texture-layers.mjs';
 
 // Pack only faces overlapping the stroke rectangle. Keep non-target geometry
@@ -72,6 +73,7 @@ function paintOverlay(size,ink,{runs}){
 
 export function viewportBrush({bridge,button,diameter,status,read,run}){
   let stroke,pending,controller,workspace;
+  let source;
   const queue=[];
   const brush={pointer,disarm};
   const active=()=>bridge.textureSetBrush===brush;
@@ -87,7 +89,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(stroke)cancel();else disarm(false);
   }
   function disarm(abort=true){
-    cancel();if(abort)controller?.abort();
+    source=null;cancel();if(abort)controller?.abort();
     if(!active())return;
     bridge.textureSetBrush=null;button.setAttribute('aria-pressed','false');
     workspace?.removeAttribute('data-texture-brush');workspace=null;
@@ -103,7 +105,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     workspace=button.closest('#workspace');workspace?.setAttribute('data-texture-brush','');
     window.addEventListener('keydown',escape,true);
     window.addEventListener('blur',cancel);
-    status.textContent='在三维视口拖动绘制 · Esc 退出';
+    status.textContent=read().mode==='clone'?'Alt 单击取样，拖动仿制':'在三维视口拖动绘制，Esc 退出';
   };
   function append(s,e){
     appendPoint(s,e.clientX-s.rect.left,e.clientY-s.rect.top);
@@ -113,6 +115,12 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     if(last&&x===last.x&&y===last.y)return;
     if(s.path&&s.path.length<=8192)s.path.push([s.path.length?Math.round(performance.now()-s.started):0,
       x/s.canvas.width,y/s.canvas.height]);
+    if(s.mode==='smear'){
+      if(!last){s.last={x,y};return;}
+      const d=Math.hypot(x-last.x,y-last.y);
+      // Store the local drag direction in red/green for curved strokes.
+      ctx.strokeStyle='rgb('+Math.round(128+127*(last.x-x)/d)+','+Math.round(128+127*(last.y-y)/d)+',128)';
+    }
     ctx.beginPath();
     if(!last){ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();}
     else{ctx.moveTo(last.x,last.y);ctx.lineTo(x,y);ctx.stroke();}
@@ -123,7 +131,17 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
   function pointer(e,view,viewport){
     if(!active())return false;
     if(e.type==='pointerdown'){
-      if(e.button!==0||e.altKey||e.target.tagName!=='CANVAS')return false;
+      if(e.button!==0||e.target.tagName!=='CANVAS')return false;
+      const {mode,channels}=read();
+      if(e.altKey){
+        if(mode!=='clone')return false;
+        const rect=view.getBoundingClientRect();
+        source={view,x:e.clientX-rect.left,y:e.clientY-rect.top};
+        status.textContent='已设定仿制起点，保持视角并拖动绘制';
+        return true;
+      }
+      if(mode==='clone'&&source?.view!==view){status.textContent='请先按 Alt 单击取样';return true;}
+      if(mode!=='paint'&&recordedGesture){status.textContent='录制期间仅支持绘制笔刷';return true;}
       // Pointer capture prevents the browser's normal focus transfer. Leave
       // numeric controls before painting so undo targets the project.
       if(!view.hasAttribute('tabindex'))view.tabIndex=-1;
@@ -139,7 +157,8 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineWidth=2*radius;ctx.lineCap='round';
       canvas.className='udim-stroke-preview';view.append(canvas);
       view.setPointerCapture(e.pointerId);
-      stroke={view,viewport,pointer:e.pointerId,doc,slot,channel,ink,rect,canvas,ctx,radius,
+      const offset=mode==='clone'?[source.x-e.clientX+rect.left,source.y-e.clientY+rect.top]:undefined;
+      stroke={view,viewport,mode,offset,channels,pointer:e.pointerId,doc,slot,channel,ink,rect,canvas,ctx,radius,
         left:canvas.width,top:canvas.height,right:0,bottom:0};
       status.textContent=slot+' · '+textureLabel(channel)+' · Esc 取消笔触';
       if(recordedGesture){stroke.path=[];stroke.started=performance.now();}
@@ -159,7 +178,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
           width:done.canvas.width,height:done.canvas.height,path:done.path,
           scale:done.viewport.udimSurface().camera.projectionMatrix.elements[0]
         }});
-        queue.push({tiles,slot:done.slot,channel:done.channel,ink:done.ink,canvas:done.canvas});
+        queue.push({tiles,slot:done.slot,channel:done.channel,mode:done.mode,channels:done.channels,ink:done.ink,canvas:done.canvas});
         // Capture projection now, then composite against the previous stroke's
         // saved result. Never reproject a queued stroke after the camera moves.
         if(!pending){
@@ -175,8 +194,11 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
   }
   function projectStroke(s){
     const {doc,slot,canvas}=s;
-    const x=Math.max(0,s.left),y=Math.max(0,s.top);
-    const width=Math.min(canvas.width,s.right)-x,height=Math.min(canvas.height,s.bottom)-y;
+    const smear=s.mode==='smear'?s.radius*.75:undefined;
+    const [dx,dy]=s.offset??[0,0],pad=smear??0;
+    const x=Math.max(0,Math.floor(s.left+Math.min(dx,0)-pad)),y=Math.max(0,Math.floor(s.top+Math.min(dy,0)-pad));
+    const width=Math.min(canvas.width,Math.ceil(s.right+Math.max(dx,0)+pad))-x;
+    const height=Math.min(canvas.height,Math.ceil(s.bottom+Math.max(dy,0)+pad))-y;
     if(width<=0||height<=0)return [];
     const layout=textureLayout(doc,slot);
     const surface=s.viewport.udimSurface();
@@ -189,7 +211,7 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
     const triangles=projectedFaces(surface,slot,canvas,{x,y,width,height});
     const mask=s.ctx.getImageData(x,y,width,height);
     const sizes=new Set([layout.size,...layout.tiles.map(t=>t.size).filter(Boolean)]);
-    return [...sizes].flatMap(size=>projectUdimStroke(size,triangles,mask)
+    return [...sizes].flatMap(size=>projectUdimStroke(size,triangles,mask,{offset:s.offset,smear})
       .filter(t=>tileSize(layout,t.number)===size));
   }
   async function drain(first,signal){
@@ -204,15 +226,16 @@ export function viewportBrush({bridge,button,diameter,status,read,run}){
       if(stroke?.doc.revision===revision-1)stroke.doc=read().doc;
     }
   }
-  async function finish(doc,{slot,channel,tiles,ink},signal){
+  async function finish(doc,{slot,channel,tiles,ink,mode='paint',channels},signal){
     const layout=textureLayout(doc,slot);
     if(new Set([...layout.tiles,...tiles].map(t=>t.number)).size>100)throw Error('最多 100 个瓦片');
     const files=[],edits=[];
-    for(const tile of tiles){
+    for(const key of mode==='paint'?[channel]:channels)for(const tile of tiles){
       signal.throwIfAborted();
       status.textContent='正在绘制 '+tile.number+' · '+textureLabel(channel);
-      const overlay=paintOverlay(tileSize(layout,tile.number),ink,tile);
-      edits.push(await appendStroke(doc,slot,channel,tile.number,overlay,'paint',files,signal));
+      const overlay=mode==='paint'?paintOverlay(tileSize(layout,tile.number),ink,tile)
+        :await repairOverlay(doc,slot,key,tile,mode,signal);
+      edits.push(await appendStroke(doc,slot,key,tile.number,overlay,mode,files,signal));
     }
     signal.throwIfAborted();
     if(read().slot!==slot||read().doc?.id!==doc.id)throw Error('绘制目标已切换');

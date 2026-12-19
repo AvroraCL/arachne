@@ -2749,9 +2749,9 @@ export function reduceMaterial(pixels,side,target,rows=side){
 
 // Packed screen triangles and a cropped RGBA brush image. Copy only the
 // covered row runs out of WASM so a stroke never pins its scratch buffer.
-export function projectUdimStroke(size,triangles,{width,height,data}){
+export function projectUdimStroke(size,triangles,{width,height,data},sampling={}){
   const faces=new Uint8Array(triangles.buffer,triangles.byteOffset,triangles.byteLength);
-  return projectReply('project_udim_stroke',{width,height,size},bytes=>{
+  return projectReply('project_udim_stroke',{width,height,size,...sampling},bytes=>{
     if(bytes[0]!==0)return readProjectJSON(bytes);
     const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),tiles=[];
     for(let at=1;at<bytes.length;){

@@ -22,6 +22,10 @@ export function texturePanel(root,project,bridge){
       <input type="file" accept="image/png,image/jpeg,image/webp,.tga" hidden multiple aria-label="导入 UDIM 通道贴图">
       <div class="texture-line"><button type="button" data-import>导入 UDIM 底色</button>
         <button type="button" data-paint>绘制瓦片</button><button type="button" data-clear>清理缓存</button></div>
+      <div class="texture-line"><label>三维笔刷</label><select aria-label="三维笔刷">
+        <option value="paint">绘制</option><option value="clone">仿制 (Alt 取样)</option><option value="smear">涂抹</option>
+      </select></div>
+      <details data-sync hidden><summary>同步修复通道</summary><div></div></details>
       <div class="texture-line"><button type="button" data-surface aria-pressed="false" title="拖动笔刷跨瓦片绘制，松开保存，Esc 退出">视口绘制</button>
         <label>直径</label><input type="number" min="1" max="512" required value="24" aria-label="视口画笔直径"><span>px</span></div>
       <div class="texture-line"><label>当前瓦片</label><select aria-label="当前瓦片分辨率"><option value="">跟随纹理集</option></select></div>
@@ -44,8 +48,20 @@ export function texturePanel(root,project,bridge){
   let slot,identity,renderKey,locked=false,abort,dead=false;
   const read=()=>projectDocument(project.document);
   const layout=()=>textureLayout(read(),slot);
+  const tool=find('[aria-label="三维笔刷"]'),syncChannels=find('[data-sync]');
+  enhanceSelectMenu(tool);
+  for(const id of paintChannels){
+    const label=document.createElement('label'),toggle=document.createElement('input');
+    toggle.type='checkbox';toggle.value=id;label.append(toggle,textureLabel(id));
+    syncChannels.querySelector('div').append(label);
+  }
+  tool.onchange=()=>{
+    syncChannels.hidden=tool.value==='paint';
+    status.textContent=tool.value==='clone'?'按 Alt 单击取样，拖动仿制':'';
+  };
   const brush=viewportBrush({bridge,button:find('[data-surface]'),diameter:find('[aria-label="视口画笔直径"]'),status,run,
-    read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked})});
+    read:()=>({doc:read(),slot,channel:channel.value,color:color.value,locked,mode:tool.value,
+      channels:[...new Set([channel.value,...Array.from(syncChannels.querySelectorAll('input:checked'),n=>n.value)])]})});
   function select(value,loadColor=true){
     number.value=value;
     const current=layout().tiles.find(t=>t.number===value);
