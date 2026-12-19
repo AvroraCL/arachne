@@ -1,4 +1,4 @@
-//! Offline, bounded template matching for horizontal serials. Shape only:
+//! Offline, bounded template matching for printed serials. Shape only:
 //! the reader has no access to project, layer, object or material names.
 use super::{delta, Frame, Glyph};
 use crate::text_glyphs::GlyphFont;
@@ -45,8 +45,8 @@ const STENCIL: [[u8; 7]; 36] = [
     [31, 1, 2, 4, 8, 16, 31],
 ];
 
-type Shape = [u16; 21];
-fn normalize(w: usize, h: usize, pixel: impl Fn(usize, usize) -> bool) -> Shape {
+pub(super) type Shape = [u16; 21];
+pub(super) fn normalize(w: usize, h: usize, pixel: impl Fn(usize, usize) -> bool) -> Shape {
     let mut rows = [0; 21];
     for (y, row) in rows.iter_mut().enumerate() {
         for x in 0..15 {
@@ -58,9 +58,9 @@ fn normalize(w: usize, h: usize, pixel: impl Fn(usize, usize) -> bool) -> Shape 
     rows
 }
 
-fn font_shapes(data: &[u8]) -> Option<Vec<Shape>> {
+fn font_shapes(data: &[u8], axes: &[f64]) -> Option<Vec<Shape>> {
     let lib = freetype::Library::init().ok()?;
-    let font = GlyphFont::new(&lib, data.to_vec(), 64, &[]).ok()?;
+    let font = GlyphFont::new(&lib, data.to_vec(), 64, axes).ok()?;
     ALPHABET
         .iter()
         .map(|&letter| {
@@ -97,48 +97,65 @@ fn templates() -> &'static [Vec<Shape>] {
             &include_bytes!("../../../../public/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf")[..],
             &include_bytes!("../../../../public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf")[..],
         ] {
-            if let Some(shapes) = font_shapes(bytes) {
+            if let Some(shapes) = font_shapes(bytes, &[]) {
                 fonts.push(shapes);
             }
+        }
+        // Only comparison grids are needed at runtime, not full font files.
+        let grids = include_bytes!("type-samples.bin");
+        for alphabet in grids.chunks_exact(ALPHABET.len() * 42) {
+            fonts.push(
+                alphabet
+                    .chunks_exact(42)
+                    .map(|glyph| {
+                        std::array::from_fn(|y| {
+                            u16::from_le_bytes([glyph[2 * y], glyph[2 * y + 1]])
+                        })
+                    })
+                    .collect(),
+            );
         }
         fonts
     })
 }
 
-fn classify(shape: Shape) -> Option<(char, u32)> {
+// Match a whole serial to a single font. Picking a different face per
+// character too easily promotes geometric noise to text.
+fn classify(shape: Shape, alphabet: &[Shape]) -> Option<(char, u32)> {
+    let ink: u32 = shape.iter().map(|a| a.count_ones()).sum();
+    if !(20..=292).contains(&ink) {
+        return None;
+    }
     let mut best = (0, '?');
-    let mut runner_up = 0;
-    for (i, &letter) in ALPHABET.iter().enumerate() {
-        let mut score = 0;
-        let mut code = letter as char;
-        for (family, alphabet) in templates().iter().enumerate() {
-            if family == 0 && letter == b'O' {
-                continue;
-            }
-            let mut common = 0;
-            let mut ink = 0;
-            for (&a, &b) in shape.iter().zip(&alphabet[i]) {
-                common += (a & b).count_ones();
-                ink += a.count_ones() + b.count_ones();
-            }
-            let similarity = 200 * common / ink;
-            if similarity > score {
-                score = similarity;
-                code = if family == 0 && letter == b'0' {
-                    '?'
-                } else {
-                    letter as char
-                };
-            }
+    let mut runner_up = (0, '?');
+    for (&letter, mask) in ALPHABET.iter().zip(alphabet) {
+        let mut common = 0;
+        let mut total = ink;
+        for (&a, &b) in shape.iter().zip(mask) {
+            common += (a & b).count_ones();
+            total += b.count_ones();
         }
-        if score > best.0 {
-            runner_up = best.0;
-            best = (score, code);
-        } else {
-            runner_up = runner_up.max(score);
+        let candidate = (200 * common / total, letter as char);
+        if candidate.0 > best.0 {
+            runner_up = best;
+            best = candidate;
+        } else if candidate.0 > runner_up.0 {
+            runner_up = candidate;
         }
     }
-    (best.0 >= 81 && best.0 >= runner_up + 4).then_some((best.1, best.0))
+    if best.0 < 80 {
+        return None;
+    }
+    if matches!((best.1, runner_up.1), ('0', 'O') | ('O', '0')) && best.0 < runner_up.0 + 12 {
+        return Some(('?', best.0));
+    }
+    if best.0 < runner_up.0 + 4 {
+        if matches!((best.1, runner_up.1), ('5', 'S') | ('S', '5')) {
+            return Some(('~', best.0));
+        }
+        return None;
+    }
+    Some((best.1, best.0))
 }
 
 // The component filter excludes solid bars. Only accept a separator when
@@ -174,28 +191,52 @@ pub(super) fn read(frame: &Frame, letters: &[Glyph]) -> Option<(String, u32)> {
     if !(2..=48).contains(&letters.len()) {
         return None;
     }
-    let mut result = String::new();
-    let mut score = 100;
+    let mut shapes = Vec::new();
     for (i, glyph) in letters.iter().enumerate() {
         let [l, t, r, b] = glyph.rect;
         if r - l < 5 || b - t < 7 {
             return None;
         }
         if i > 0 && separator(frame, &letters[i - 1], glyph)? {
-            result.push('-');
+            shapes.push(None);
         }
-        let shape = normalize(r - l, b - t, |x, y| {
+        shapes.push(Some(normalize(r - l, b - t, |x, y| {
             delta(frame.color((t + y) * frame.n + l + x), glyph.ink) <= 60
-        });
-        let (ch, similarity) = classify(shape)?;
-        result.push(ch);
-        score = score.min(similarity);
+        })));
+    }
+    recognize(&shapes)
+}
+
+pub(super) fn recognize(shapes: &[Option<Shape>]) -> Option<(String, u32)> {
+    let (raw, score) = templates()
+        .iter()
+        .filter_map(|alphabet| {
+            let mut result = String::new();
+            let mut score = 100;
+            for s in shapes {
+                let Some(shape) = s else {
+                    result.push('-');
+                    continue;
+                };
+                let (ch, similarity) = classify(*shape, alphabet)?;
+                result.push(ch);
+                score = score.min(similarity);
+            }
+            Some((result, score))
+        })
+        .max_by_key(|r| r.1)?;
+    resolve(&raw).map(|s| (s, score))
+}
+
+fn resolve(result: &str) -> Option<String> {
+    if result.chars().all(|c| matches!(c, '0' | 'O' | '?' | '-')) && result.contains('O') {
+        return None;
     }
     // Resolve a round glyph only where neighbouring symbols provide context.
     // In particular, preserve leading zeros without parsing a number.
     let mut content = String::new();
     for (i, c) in result.char_indices() {
-        if c != '?' {
+        if c != '?' && c != '~' {
             content.push(c);
             continue;
         }
@@ -207,9 +248,14 @@ pub(super) fn read(frame: &Frame, letters: &[Glyph]) -> Option<(String, u32)> {
         if !digits && !letters {
             return None;
         }
-        content.push(if digits { '0' } else { 'O' });
+        content.push(match (c, digits) {
+            ('~', true) => '5',
+            ('~', false) => 'S',
+            (_, true) => '0',
+            _ => 'O',
+        });
     }
-    Some((content, score))
+    Some(content)
 }
 
 #[cfg(test)]
@@ -218,7 +264,42 @@ mod tests {
     use crate::proof_views::inspection::{labels::find, PACK};
     use serde_json::Value;
 
-    fn raster(data: &[u8], text: &str, light: bool) -> Vec<Value> {
+    // Offline regeneration only. FONTS points to the regular and bold TTFs
+    // distributed by LibreOffice (Liberation and Noto, SIL OFL).
+    #[test]
+    #[ignore = "regenerates the bundled recognition grids"]
+    fn regenerate_type_samples() {
+        let root = std::path::PathBuf::from(std::env::var_os("FONTS").unwrap());
+        let mut bytes = Vec::new();
+        let mut append = |font: &[u8], axes: &[f64]| {
+            for grid in font_shapes(font, axes).unwrap() {
+                for row in grid {
+                    bytes.extend(row.to_le_bytes());
+                }
+            }
+        };
+        for family in [
+            "LiberationSans",
+            "LiberationSerif",
+            "LiberationMono",
+            "NotoSerif",
+        ] {
+            for style in ["Regular", "Bold"] {
+                append(
+                    &std::fs::read(root.join(format!("{family}-{style}.ttf"))).unwrap(),
+                    &[],
+                );
+            }
+        }
+        for weight in [400., 700.] {
+            append(
+                include_bytes!("../../../../public/SourceHanSansSC-VF.ttf"),
+                &[weight],
+            );
+        }
+        std::fs::write("proof_views/inspection/labels/type-samples.bin", bytes).unwrap();
+    }
+    fn raster(data: &[u8], text: &str, light: bool, angle: f64) -> Vec<Value> {
         let lib = freetype::Library::init().unwrap();
         let font = GlyphFont::new(&lib, data.to_vec(), 49, &[]).unwrap();
         let run = font.layout(text).unwrap();
@@ -228,9 +309,20 @@ mod tests {
             n: 256,
             bytes: vec![if light { 0 } else { 255 }; 256 * 256 * PACK],
         };
-        for (i, &v) in image.pixels.iter().enumerate() {
-            let offset = ((20 + i / image.size[0]) * f.n + 10 + i % image.size[0]) * PACK;
-            f.bytes[offset..offset + 3].fill(if light { v } else { 255 - v });
+        let (s, c) = angle.to_radians().sin_cos();
+        let [w, h] = image.size;
+        for y in 0..f.n {
+            for x in 0..f.n {
+                let dx = x as f64 + 0.5 - f.n as f64 / 2.;
+                let dy = y as f64 + 0.5 - f.n as f64 / 2.;
+                let u = (dx * c + dy * s + w as f64 * 0.5).floor() as isize;
+                let v = (dy * c - dx * s + h as f64 * 0.5).floor() as isize;
+                if (0..w as isize).contains(&u) && (0..h as isize).contains(&v) {
+                    let val = image.pixels[v as usize * w + u as usize];
+                    let offset = (y * f.n + x) * PACK;
+                    f.bytes[offset..offset + 3].fill(if light { val } else { 255 - val });
+                }
+            }
         }
         find(&Value::Null, &Value::Null, Some(&f))
             .into_iter()
@@ -252,7 +344,7 @@ mod tests {
                 true,
             ),
         ] {
-            let labels = raster(bytes, text, light);
+            let labels = raster(bytes, text, light, 0.);
             assert_eq!(labels.len(), 1, "{labels:?}");
             assert_eq!(labels[0]["content"], text, "{labels:?}");
             assert_eq!(labels[0]["review"], true);
@@ -260,9 +352,29 @@ mod tests {
     }
 
     #[test]
+    fn read_rotated_serials_from_ink_only() {
+        let bytes = include_bytes!("../../../../public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf");
+        for angle in [30, 90, 180, 270, 325] {
+            let labels = raster(bytes, "T-12", true, angle as f64);
+            assert_eq!(labels.len(), 1, "{angle} {labels:?}");
+            assert_eq!(labels[0]["content"], "T-12", "{angle} {labels:?}");
+            assert!(labels[0]["rotation"].as_u64().unwrap().abs_diff(angle) <= 3);
+        }
+    }
+
+    #[test]
+    fn serif_and_sans_grids_keep_the_leading_zero() {
+        assert_eq!(templates().len(), 13);
+        for family in &templates()[3..] {
+            let example = [Some(family[0]), Some(family[7]), Some(family[3])];
+            assert_eq!(recognize(&example).unwrap().0, "073");
+        }
+    }
+
+    #[test]
     fn reject_unknown_ink_and_repeated_shapes_without_context() {
-        assert!(classify([0; 21]).is_none());
-        assert!(classify([0x7fff; 21]).is_none());
+        assert!(recognize(&[Some([0; 21])]).is_none());
+        assert!(recognize(&[Some([0x7fff; 21])]).is_none());
         let mut f = Frame {
             stride: PACK,
             n: 64,

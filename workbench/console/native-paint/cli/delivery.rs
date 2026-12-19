@@ -21,7 +21,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Subcommand)]
 pub enum Deliver {
-    /// 全模型 UV 接缝比色，识别贴图上的横排字母和编号。指定新目录可得到检查图、完整接缝坐标和报告
+    /// 全模型 UV 接缝比色，离线识别贴图上的旋转字母和编号。指定新目录可得到检查图、完整接缝坐标和报告
     Scan {
         #[arg(long)]
         output: Option<PathBuf>,

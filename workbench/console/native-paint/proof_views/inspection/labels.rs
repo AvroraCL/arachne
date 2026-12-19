@@ -1,4 +1,5 @@
 // Editable text is authoritative. Raster readings remain advisory.
+mod oriented;
 mod reader;
 use super::{delta, Frame, Rgb};
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ struct Glyph {
 
 // Flood equal-ink runs, not individual pixels. Memory is proportional to
 // image area and the current frontier, even for large flat paint layers.
-fn components(frame: &Frame) -> Vec<Glyph> {
+fn components(frame: &Frame, seeds: &mut Vec<Glyph>) -> Vec<Glyph> {
     let n = frame.n;
     let mut seen = vec![false; n * n];
     let mut todo = Vec::new();
@@ -65,6 +66,19 @@ fn components(frame: &Frame) -> Vec<Glyph> {
             }
         }
         let (w, h) = (right - left, bottom - top);
+        // Rotated strokes may not pass the upright run and contrast tests.
+        if w.max(h) >= 10
+            && w.max(h) <= n / 3
+            && w.min(h) >= 3
+            && area >= 28
+            && area * 100 >= w * h * 9
+        {
+            seeds.push(Glyph {
+                rect: [left, top, right, bottom],
+                ink,
+                complex: false,
+            });
+        }
         // Reject dust, underlines, solid bars and thin diagonal hazard stripes.
         if w < 3
             || h < 7
@@ -215,16 +229,19 @@ pub(super) fn find(stack: &Value, assets: &Value, frame: Option<&Frame>) -> Vec<
     }
     if let Some(f) = frame {
         let editable = found.len();
-        for (rect, letters) in groups(components(f), f.n) {
+        let mut seeds = vec![];
+        for (rect, letters) in groups(components(f, &mut seeds), f.n) {
             if !found[..editable].iter().any(|(r, _)| overlap(*r, rect)) {
                 let mut label = json!({"source":"raster","review":true});
                 if let Some((content, score)) = reader::read(f, &letters) {
                     label["content"] = json!(content);
                     label["similarity"] = json!(score);
+                    label["rotation"] = json!(0);
                 }
                 found.push((rect, label));
             }
         }
+        oriented::detect(f, seeds, &mut found);
     }
     found
 }
