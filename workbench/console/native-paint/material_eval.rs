@@ -181,6 +181,9 @@ impl Plan {
         };
         let table = &*SRGB_BYTES;
         let mut published: HashMap<String, Vec<(&str, Port)>> = HashMap::new();
+        // Identical procedural branches can share a read-only tile slot.
+        // Keep this local to a plan: no texels or references survive an edit.
+        let mut patterns = HashMap::new();
         let mut complete = false;
         for InputNode {
             id,
@@ -189,6 +192,21 @@ impl Plan {
             inputs,
         } in input.nodes
         {
+            if matches!(kind.as_str(), "voronoi" | "checker" | "whiteNoise" | "brick" | "gradient" | "noise" | "noise3d") {
+                let mut deps: Vec<_> = inputs.iter().map(|(port, src)| {
+                    (port.clone(), src.node.clone(), src.port.clone())
+                }).collect();
+                deps.sort_unstable();
+                let key = (kind.clone(), p.to_string(), deps);
+                if let Some(first) = patterns.get(&key) {
+                    let ports = published.get(first).ok_or(INVALID)?.clone();
+                    if published.insert(id, ports).is_some() {
+                        return Err(INVALID);
+                    }
+                    continue;
+                }
+                patterns.insert(key, id.clone());
+            }
             let linked = |key: &str| -> Result<Option<Port>> {
                 inputs
                     .get(key)

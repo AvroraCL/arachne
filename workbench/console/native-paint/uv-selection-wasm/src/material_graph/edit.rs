@@ -501,8 +501,13 @@ fn paste_nodes(
         None => (32.0, 32.0),
     };
     let graph_nodes = graph["nodes"].as_array_mut().ok_or(GRAPH)?;
+    let mut groups = std::collections::HashMap::new();
     for original in nodes {
         let mut node = original.clone();
+        if let Some(group)=original["ui"]["group"].as_str() {
+            let new_id=groups.entry(group).or_insert(&mapping[node_id(original)]);
+            node["ui"]["group"]=json!(new_id);
+        }
         node["id"] = json!(mapping[node_id(original)]);
         node["x"] = json!(coordinate(original, "x")? + dx);
         node["y"] = json!(coordinate(original, "y")? + dy);

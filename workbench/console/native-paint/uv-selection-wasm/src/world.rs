@@ -18,6 +18,8 @@ struct World<'a> {
     background_ev: f64,
     #[serde(default)]
     rotation: f64,
+    #[serde(default)]
+    sky_mix: f64,
     strength: f64,
     azimuth: f64,
     elevation: f64,
@@ -72,6 +74,7 @@ pub fn check(v: &Value, retained_panorama: bool) -> Result<(), &'static str> {
         || !(0.0..=20.0).contains(&w.strength)
         || !(-10.0..=10.0).contains(&w.background_ev)
         || !(0.0..=360.0).contains(&w.rotation)
+        || !(0.0..=1.0).contains(&w.sky_mix)
         || !(0.0..=1.0).contains(&w.haze)
         || !(0.0..=2.0).contains(&w.fog)
     {

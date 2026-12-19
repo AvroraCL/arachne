@@ -45,6 +45,7 @@ export function assemblyStep(request,count){
     if(operation.useVerts!=null&&typeof operation.useVerts!=='boolean')throw Error('清理顶点参数无效');
     step.useVerts=operation.useVerts??step.parts.some(p=>p.selected.length>2);
   }
+  if(type==='extrudeEdges')step.wallUV=true;
   if(type==='assignMaterial')Object.assign(step,assignmentOptions(operation));
   if(type==='extrudeEdges'||type==='duplicateObjects'||type==='duplicateFaces'||type==='setOrigin'&&mode==='cursor'){
     if(!Array.isArray(offset)||offset.length!==3||!offset.every(v=>Number.isFinite(v)&&Math.abs(v)<1e10))throw Error('位置超出范围');

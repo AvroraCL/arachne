@@ -2080,7 +2080,10 @@ export function createPaintModeling(report, project = {}) {
       previewSources=hidden;
       for(const m of hidden.keys())m.visible=false;
       context.request();
+      const adjustable=adjustments.length===parts.length;
+      const interactive=adjustable&&context.prepareAdjustment?.(ghosts);
       const release=()=>{
+        interactive?.release();
         if(previewSources===hidden)previewSources=null;
         for(const ghost of ghosts){
           ghost.removeFromParent();
@@ -2095,8 +2098,9 @@ export function createPaintModeling(report, project = {}) {
         for(const [m,v] of hidden)m.visible=v;
         context?.request();
       };
-      if(adjustments.length===parts.length)release.update=next=>{
+      if(adjustable)release.update=next=>{
         if(!adjustments.every(apply=>apply(next)))return false;
+        interactive?.touch();
         context.request();return true;
       };
       return release;

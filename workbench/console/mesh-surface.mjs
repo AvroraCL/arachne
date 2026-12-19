@@ -6,7 +6,7 @@ import {capacity} from './public/uv-selection-geometry.mjs';
 import {Vector3} from 'three';
 import {edgeKey,polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
 import {planMeshFaces} from './public/uv-selection-geometry.mjs';
-import {chartFaces,edgeRows} from './mesh-operators.mjs';
+import {chartFaces,chartWalls,edgeRows} from './mesh-operators.mjs';
 import {plan,quadPairs} from './mesh-quad-plan.mjs';
 
 export const seamTypes=new Set(['markSeam','clearSeam']);
@@ -125,7 +125,7 @@ function closeOpening({type,node,parts,segments,twist,ease},{indexSelection,part
   return {selection:{node,primitive,...entry},facesAdded:faces.length};
 }
 
-function extrudeEdges({node,parts,offset:[x,y,z]},{doc,indexSelection,part,reserveAtlas}){
+function extrudeEdges({node,parts,wallUV,offset:[x,y,z]},{doc,indexSelection,part,reserveAtlas}){
   // The transform gesture supplies a world-space translation in Z-up metres.
   const delta=new Vector3(x,z,-y).applyMatrix4(worldMatrix(doc,node).setPosition(0,0,0).invert());
   const output=[];
@@ -141,7 +141,7 @@ function extrudeEdges({node,parts,offset:[x,y,z]},{doc,indexSelection,part,reser
       return [{...b,n:null},{...a,n:null},moved(a,na),moved(b,nb)];
     });
     reserveAtlas(node,primitive,mesh);
-    chartFaces(mesh,added,{flipV:true});
+    chartWalls(mesh,added,wallUV,[],true);
     for(const face of added)mesh.faces.set(mesh.nextFace++,face);
     mesh.nextVertex=nextVertex;
     indexSelection(mesh);

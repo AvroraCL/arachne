@@ -736,6 +736,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     return {
       modelSha256:manifest.modelSha256,model, scene, canvas: renderer.domElement, binding: manifest.key, pickVisible,
       setObjectOutline,
+      prepareAdjustment:navigation.prepare,
       getCamera: () => camera, overlay, request, updateModelBounds, showModelingPreview, inspectMaterial,
       frameBounds: bounds => fit(camera.position.clone().sub(controls.target),bounds,camera.up.clone()),
       readCamera: () => ({camera:cameraState(),frameMode:host.dataset.frameMode}),

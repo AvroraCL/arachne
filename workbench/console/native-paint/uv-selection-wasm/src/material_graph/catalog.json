@@ -105,7 +105,7 @@
     "textureAsset"
   ],
   "brushImageMaxSize": 1024,
-  "portNames": {"fromMin":"源最小","fromMax":"源最大","toMin":"目标最小","toMax":"目标最大","clamp":"钳制","lower":"下限","upper":"上限","black":"黑场","shadows":"暗部","mid":"中间调","lights":"亮部","white":"白场","mode":"混合模式","strength":"强度","flipY":"翻转绿通道","detailNormal":"细节法线","invert":"反转","mortar":"砖缝宽度","randomness":"随机性","direction":"方向","point":"坐标","vector":"矢量","offsetX":"原点 X","offsetY":"原点 Y","offsetZ":"原点 Z","scaleX":"缩放 X","scaleY":"缩放 Y","scaleZ":"缩放 Z","projection":"投影","vectorOp":"运算","cosine":"视角余弦","first":"着色器 A","second":"着色器 B","coat":"清漆","coatRoughness":"清漆粗糙度","sheen":"绒毛","sheenRoughness":"绒毛粗糙度","transmission":"透射","subsurface":"次表面近似","z":"Z",
+  "portNames": {"x":"X","y":"Y","fromMin":"源最小","fromMax":"源最大","toMin":"目标最小","toMax":"目标最大","clamp":"钳制","lower":"下限","upper":"上限","black":"黑场","shadows":"暗部","mid":"中间调","lights":"亮部","white":"白场","mode":"混合模式","strength":"强度","flipY":"翻转绿通道","detailNormal":"细节法线","invert":"反转","mortar":"砖缝宽度","randomness":"随机性","direction":"方向","point":"坐标","vector":"矢量","offsetX":"原点 X","offsetY":"原点 Y","offsetZ":"原点 Z","scaleX":"缩放 X","scaleY":"缩放 Y","scaleZ":"缩放 Z","projection":"投影","vectorOp":"运算","cosine":"视角余弦","first":"着色器 A","second":"着色器 B","coat":"清漆","coatRoughness":"清漆粗糙度","sheen":"绒毛","sheenRoughness":"绒毛粗糙度","transmission":"透射","subsurface":"次表面近似","z":"Z",
     "input": "输入",
     "output": "输出",
     "alpha": "透明度",

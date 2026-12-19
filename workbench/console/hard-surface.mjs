@@ -199,6 +199,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     op.shift=operation.shift??0;
     if(index==null)op.fitGrid=true;
   }
+  if(index==null&&(type==='extrude'||type==='inset'))op.wallUV=true;
   if(type==='extrude'){
     op.method=operation.method??'region';
     if(!['region','normals','individual'].includes(op.method))throw Error('挤出方式无效');

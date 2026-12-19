@@ -80,7 +80,9 @@ Switching with `1 / 2 / 3` keeps complete elements. Select a quad and press `2` 
 
 To extend a boundary, select one or more boundary edges and press `E`. Move the pointer to preview the new sides or use X, Y or Z to constrain the direction. Avoid moving parallel to a selected edge. Confirm to select the new outer edges, or press Esc to cancel. New sides need free UV space.
 
-The rim of a cap must be nearly planar. Caps and bridges need free texture space. `Ctrl / ⌘ + T` triangulates selected faces. `Alt + J` joins compatible coplanar triangle pairs while preserving seams, sharp edges and discontinuous UVs.
+Press `F` to cap a simple opening even if its rim curves slightly. Split self-intersecting or folded rims into smaller openings first. With automatic span, Grid Fill fits the grid to the opening and keeps the new faces and edges selected. Caps and bridges need free texture space. `Ctrl / ⌘ + T` triangulates selected faces. `Alt + J` joins compatible coplanar triangle pairs while preserving seams, sharp edges and discontinuous UVs.
+
+Inset and Extrude unwrap connected new side walls together. On closed quad meshes, bevels continue the quad flow through three-way and four-way junctions. An odd segment count leaves a central triangle at a three-way junction.
 
 > To find an action, hover over the viewport and press F3. Search in Chinese or English. The list adapts to the current mode and selection.
 

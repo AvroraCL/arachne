@@ -364,3 +364,18 @@ test('Radiance scanline runs match flat data and reject truncated or overlong ru
   runs[4]=137;
   await assert.rejects(importPanorama(file(runs)),/数据不完整/);
 });
+
+test('HDR and physical sky mix in linear space and invalidate the viewport cache',async()=>{
+  const {worldKey}=await import('../public/world-texture.mjs');
+  const patch={sky:'hdr',hdr:Buffer.alloc(512*512*2).toString('base64')};
+  const a=lighting(patch).world,b=lighting({...patch,skyMix:.5}).world;
+  assert.throws(()=>lighting({...patch,skyMix:1.01}));
+  const key=worldKey(b);
+  assert.notEqual(worldKey(a,key),key);
+  assert.equal(worldKey({...b,backgroundEv:1},key),key);
+  assert.notEqual(worldKey({...b,haze:.8},key),key);
+  const half=worldTexture(b),full=projectEnvironment(null,lighting({...patch,skyMix:1}));
+  assert.ok(full.image.data[0]>0);
+  for(let i=0;i<half.image.data.length;i+=100)assert.equal(half.image.data[i],full.image.data[i]/2);
+  half.dispose();full.dispose();
+});

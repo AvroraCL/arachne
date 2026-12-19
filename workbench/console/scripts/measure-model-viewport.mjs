@@ -50,7 +50,7 @@ const server=http.createServer(async(req,res)=>{
    sendWorkerBVH(res,D+'/node_modules/three-mesh-bvh/build/index.module.js');return;
  }
  if(req.url==='/bvh.js'){res.end(fs.readFileSync(D+'/node_modules/three-mesh-bvh/build/index.module.js'));return}
- if(req.url==='/preview'){res.end(imports+'export function mount(THREE,meshes){let previewSources;const ownerOf=m=>m,context={request(){}};return {'+preview+'\n}}}');return}
+ if(req.url==='/preview'){res.end(imports+'export function mount(THREE,meshes,nav){let previewSources;const ownerOf=m=>m,context={request(){},prepareAdjustment:nav?.prepare};return {'+preview+'\n}}}');return}
  res.end(fs.readFileSync(D+'/node_modules/three/build/'+(req.url.endsWith('/three.core.js')?'three.core.js':'three.module.js')));
  }catch(e){console.error(e);res.writeHead(500);res.end(String(e))}
 });
@@ -90,7 +90,7 @@ const result=await page.evaluate(async({count,modern})=>{
  }
  const nav=modern?(await import('/model-navigation.mjs')).createNavigation(()=>{}):null;
  const picking=modern?await import('/model-picking.mjs'):null,pick=picking?.modelRaycast;
- const view=mount(T,[src]),latency=[],edits=[],px=new Uint8Array(4);let release,focus,dist;
+ const view=mount(T,[src],nav),latency=[],edits=[],px=new Uint8Array(4);let release,focus,dist;
  const draw=a=>{camera.position.copy(focus).add(new T.Vector3(Math.sin(a)*dist,.16*dist,Math.cos(a)*dist));camera.lookAt(focus);const render=()=>renderer.render(scene,camera);
    if(nav)nav.draw(scene,render);else render();
  };

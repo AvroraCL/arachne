@@ -118,6 +118,23 @@ function outsetBoundary(mesh,selected,faces,rim,amount){
   return outer;
 }
 
+// Atlas allocation stays in one place. Rust groups only the new side
+// faces, so authored UVs, isolated caps and unrelated islands stay separate.
+export function chartWalls(mesh,walls,continuous,caps=[],flipV=false){
+  const all=caps.length?[...walls,...caps]:walls;
+  if(!continuous||!walls.length)return chartFaces(mesh,all,{flipV});
+  const charts=planMeshFaces({mode:'wallLayout',selected:[],
+    faces:walls.map(f=>f.map(c=>[c.id,c.p.toArray(),[0,0]]))});
+  const faces=new Map();
+  for(const [slot,[path,quads]] of charts.entries()){
+    path.forEach((i,j)=>faces.set(walls[i],{slot,
+      coords:quads[j].map(([u,v])=>new Vector2(u,flipV?1-v:v))}));
+  }
+  let count=charts.length;
+  for(const face of caps)faces.set(face,{slot:count++});
+  chartFaces(mesh,all,{layout:{count,faces}});
+}
+
 function region(mesh,op,pending,origins){
   const rows=[...new Set(op.triangles?.map(i=>mesh.triFaces[i])??[])];
   if(!rows.length||rows.includes(undefined))throw Error('请先选择有效的面');
@@ -125,14 +142,14 @@ function region(mesh,op,pending,origins){
   const along=op.type==='extrude'&&op.method==='normals';
   if(op.type==='extrude'&&op.method==='individual'&&faces.length>1){
     if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('挤出超出面数预算');
-    const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
+    const batch={walls:[],caps:[]},indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
     const shared=new Map();
     for(const f of mesh.faces.values())f.forEach((c,i)=>{
       const k=edgeKey(c.id,f[(i+1)%f.length].id);
       if(shared.has(k))shared.set(k,true);else shared.set(k,false);
     });
-    for(const id of rows)region(mesh,{...op,method:'region',shared,triangles:[indices.get(id)]},walls,origins);
-    chartFaces(mesh,walls);return;
+    for(const id of rows)region(mesh,{...op,method:'region',shared,triangles:[indices.get(id)]},batch,origins);
+    chartWalls(mesh,batch.walls,op.wallUV,batch.caps);return;
   }
   let folded=false;
   if(op.type==='inset'&&faces.length>1){
@@ -140,9 +157,9 @@ function region(mesh,op,pending,origins){
     folded=faces.some(f=>polygonNormal(f).dot(first)<.99999);
     if(op.individual||folded&&!op.regionInset&&!op.outset){
       if(mesh.faces.size+faces.reduce((n,f)=>n+f.length,0)>capacity.faces)throw Error('内插结果超过 本机 '+capacity.faces+' 面预算');
-      const walls=[],indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
-      for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},walls,origins);
-      chartFaces(mesh,walls);
+      const batch={walls:[],caps:[]},indices=new Map(mesh.triFaces.map((id,i)=>[id,i]));
+      for(const id of rows)region(mesh,{...op,triangles:[indices.get(id)]},batch,origins);
+      chartWalls(mesh,batch.walls,op.wallUV);
       return;
     }
   }
@@ -215,8 +232,13 @@ function region(mesh,op,pending,origins){
     if(slots)mesh.slots.set(mesh.nextFace,slots.get(edgeKey(wall[0].id,wall[1].id)));
     mesh.faces.set(mesh.nextFace++,isolated&&amount<0?wall.reverse():wall);
   }
-  if(pending){pending.push(...walls);if(isolated)pending.push(...rows.map(id=>mesh.faces.get(id)));return;}
-  chartFaces(mesh,isolated?[...walls,...rows.map(id=>mesh.faces.get(id))]:walls);
+  const caps=isolated?rows.map(id=>mesh.faces.get(id)):[];
+  if(pending){
+    pending.walls.push(...walls);
+    (op.wallUV?pending.caps:pending.walls).push(...caps);
+    return;
+  }
+  chartWalls(mesh,walls,op.wallUV,caps);
 }
 
 function selectedEdge(mesh,op){

@@ -417,3 +417,20 @@ test('M-01 三向与四向倒角交汇沿四边面延续，奇数段只在三向
     }
   }
 });
+
+test('M-01 顶盖内插和挤出侧壁、线束开放边挤出保留相连的侧面 UV',async()=>{
+  const {node,bytes}=await dorsalQuads();
+  for(const type of ['inset','extrude'])for(const n of [1,4]){
+    const triangles=Array.from({length:n},(_,i)=>2*i);
+    const result=await apply(node,type,{mm:.1,triangles},bytes);
+    const mesh=loadPart(unpack(result.bytes),node),walls=[...mesh.faces.values()].slice(150);
+    assert.deepEqual(internalUV(walls),{shared:2*n+2,split:0});
+    for(const f of walls){
+      const area=f.reduce((a,c,i)=>a+c.uv.cross(f[(i+1)%f.length].uv),0);
+      assert.ok(Math.abs(area)>1e-12);
+    }
+  }
+  const wire=nodeFor('LF_Harness');
+  const result=await apply(wire,'extrudeEdges',{...parts([7,6,6,5]),offset:[0,-.001,0]});
+  assert.deepEqual(internalUV([...loadPart(unpack(result.bytes),wire).faces.values()].slice(-2)),{shared:1,split:0});
+});

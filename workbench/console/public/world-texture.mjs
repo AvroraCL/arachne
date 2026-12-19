@@ -100,6 +100,19 @@ export function worldTexture(world){
     pixels[i]=raw[j]*f;pixels[i+1]=raw[j+1]*f;pixels[i+2]=raw[j+2]*f;
     pixels[i+3]=1;
   }
+  if(world.sky==='hdr'&&world.skyMix>0){
+    // Combine radiances before lighting and tone mapping in both renderers.
+    const sky=worldTexture({...world,sky:'daylight',azimuth:(world.azimuth+(world.rotation||0))%360});
+    const {width,data}=sky.image,t=world.skyMix,scale=width/W;
+    for(let y=0;y<H;y++){
+      const row=Math.floor((y+.5)*scale)*width;
+      for(let x=0;x<W;x++){
+        const src=(row+Math.floor((x+.5)*scale))*4,dst=(y*W+x)*4;
+        for(let k=0;k<3;k++)pixels[dst+k]+=(data[src+k]-pixels[dst+k])*t;
+      }
+    }
+    sky.dispose();
+  }
   const tex=new T.DataTexture(pixels,W,H,T.RGBAFormat,T.FloatType);
   tex.wrapS=T.RepeatWrapping;
   tex.mapping=T.EquirectangularReflectionMapping;
@@ -112,7 +125,8 @@ export function worldTexture(world){
 export function worldKey(w,previous){
   if(w.sky!=='hdr')return [w.azimuth,w.elevation,w.haze].join('/');
   const rotation=w.rotation||0;
-  return previous?.rotation===rotation&&previous.hdr===w.hdr?previous:{rotation,hdr:w.hdr};
+  const mix=w.skyMix?[w.skyMix,w.azimuth,w.elevation,w.haze].join('/'):'';
+  return previous?.rotation===rotation&&previous.hdr===w.hdr&&previous.mix===mix?previous:{rotation,hdr:w.hdr,mix};
 }
 
 export function worldSun(world,center,radius){
