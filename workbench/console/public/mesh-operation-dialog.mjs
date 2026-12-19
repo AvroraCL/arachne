@@ -11,6 +11,9 @@ export const objectEditLabels={
   flipNormals:'翻转法线',normalsOutside:'重新计算外侧',normalsInside:'重新计算内侧',
   triangulateFaces:'面三角化',joinTriangles:'三角面转四边面',markSeam:'标记缝合边',clearSeam:'清除缝合边'
 };
+export function bevelHint(op,result){
+  return op.type==='bevel'&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
+}
 export const meshLabels={...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
@@ -104,7 +107,13 @@ export function createMeshOperationDialog({request,preview,focus}){
       sharp.title='在焊缝两侧的自定义法线不连续时保留分离法线，并标记锐边';
       field('sharpEdges','锐边',sharp);
     }
-    if(type==='bevel')numeric('segments','段数',op.segments??1,1,1,32);
+    if(type==='bevel'){
+      numeric('segments','段数',op.segments??1,1,1,32);
+      numeric('profile','轮廓（两段及以上）',op.profile??.5,'any',.01,.99);
+      const clamp=document.createElement('input');clamp.type='checkbox';
+      clamp.checked=op.clampOverlap??(index==null);
+      field('clampOverlap','限制重叠',clamp);
+    }
     if(type==='loop')numeric('count','切割次数',op.count??1,1,1,64);
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
     if(index==null&&!op.targets&&['extrude','inset','loop','bevel'].includes(type))
@@ -138,6 +147,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.enabled)op.disabled=!fields.enabled.checked;
     if(fields.count)op.count=fields.count.valueAsNumber;
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
+    if(fields.profile)Object.assign(op,{profile:fields.profile.valueAsNumber,clampOverlap:fields.clampOverlap.checked});
     if(fields.segments)op.segments=fields.segments.valueAsNumber;
     if(fields.cutter){
       if(fields.cutter.value==='')throw Error('需要另一个物体作为切割体');
@@ -158,7 +168,7 @@ export function createMeshOperationDialog({request,preview,focus}){
       if(isPreview){
         clear=preview(body.operation,result.parts);
         const layers=result.paintLayers??[];
-        status.textContent=(body.operation.type==='weld'?'将合并 '+result.mergedCount+' 个顶点 · ':'')+result.faceCount+' 个面'+(layers.length?' · 请核对高亮区域的涂装：'+layers.join('、'):'');
+        status.textContent=bevelHint(body.operation,result)+(body.operation.type==='weld'?'将合并 '+result.mergedCount+' 个顶点 · ':'')+result.faceCount+' 个面'+(layers.length?' · 请核对高亮区域的涂装：'+layers.join('、'):'');
       }
       else dialog.close();
     }catch(e){

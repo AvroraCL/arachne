@@ -446,3 +446,31 @@ test('loop cuts recover only the traversed quad strip in triangulated sources',a
   assert.equal([...after.faces.values()].filter(f=>f.length===3).length,4);
   assert.equal(boundary([...after.faces.values()]).length,0);
 });
+
+test('bevel clamps only when enabled, reports width and replays profile changes',async()=>{
+  const bytes=cube(),op={type:'bevel',edge:[0,2],mm:3000,segments:4,profile:.25};
+  const preview=await evaluateMesh(bytes,{operation:{...op,node:0},preview:true});
+  assert.ok(preview.bevelMm>0&&preview.bevelMm<op.mm);
+  await assert.rejects(edit(bytes,{...op,clampOverlap:false}),/宽度/);
+  await assert.rejects(edit(bytes,{...op,profile:1}),/轮廓/);
+  const first=await edit(bytes,op);
+  const second=await edit(first.bytes,{...op,profile:.75},0);
+  assert.equal(meshHistory(second.bytes)[0].profile,.75);
+  for(const r of [first,second])assert.equal(boundary([...part(r.bytes).faces.values()]).length,0);
+  assert.ok(volume(part(second.bytes))>volume(part(first.bytes)));
+});
+
+test('local bevel preserves a triangulated shell and rejects coplanar diagonals',async()=>{
+  const {bytes}=await edit(cube(),{type:'triangulateFaces',parts:[{primitive:0,selected:Array.from({length:12},(_,i)=>i)}]});
+  const original=part(bytes),[a,b]=original.faces.values();
+  const diagonal=a.flatMap((c,i)=>b.some(d=>d.id===c.id)?[i]:[]);
+  const edge=[diagonal[0],[0,1,2].find(i=>!diagonal.includes(i))];
+  const op={type:'bevel',edge,mm:30,segments:3};
+  await assert.rejects(edit(bytes,{...op,edge:diagonal}),/夹角|凸角/);
+  const result=await edit(bytes,op),mesh=part(result.bytes);
+  assert.equal(mesh.faces.size,12+4+9);
+  assert.equal(boundary([...mesh.faces.values()]).length,0);
+  assert.ok(volume(mesh)<8&&volume(mesh)>7.9);
+  const preview=await evaluateMesh(bytes,{operation:{node:0,...op,mm:5000,targets:[{node:0,primitive:0,edge}]},preview:true});
+  assert.ok(preview.bevelMm>0&&preview.bevelMm<5000);
+});

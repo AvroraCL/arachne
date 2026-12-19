@@ -131,6 +131,12 @@ function changeSteps(previous,request,nextNode,rebind){
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  if(type==='bevel'){
+    op.profile=operation.profile??.5;
+    op.clampOverlap=operation.clampOverlap!==false;
+    // Preserve the original construction when replaying older projects.
+    op.localStrip=index==null||steps[index]?.localStrip===true;
+  }
   if(type==='solidify'){
     if(!(Number.isFinite(mm)&&mm>0))throw Error('请输入正厚度');
     op.direction=operation.direction??'in';
@@ -175,6 +181,7 @@ function changeSteps(previous,request,nextNode,rebind){
     const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
     steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
+    if(type==='bevel')Object.assign(steps[index],{profile:op.profile,clampOverlap:op.clampOverlap});
     if(type==='solidify')Object.assign(steps[index],{direction:op.direction,rim:op.rim});
     if(type==='inset')steps[index].individual=op.individual;
     if(modifiers.includes(type)){
@@ -439,7 +446,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       }
     }
   }
-  let selectedFaces,selectedVertices,selection,mergedCount,copies,materialCopies;
+  let selectedFaces,selectedVertices,selection,mergedCount,bevelMm,copies,materialCopies;
   const editableTemplates=new Map();
   const requestedStep=request.index??steps.length-1;
   for(const [step,op] of steps.entries()){
@@ -531,7 +538,8 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       continue;
     }
     if(op.targets){
-      const parts=editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection});
+      const parts=editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,
+        onWidth:mm=>{if(step===requestedStep)bevelMm=Math.min(bevelMm??Infinity,mm);}});
       if(step===steps.length-1)selection={node:op.node,parts};
       continue;
     }
@@ -662,7 +670,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     }else{
       const metric=world.clone().setPosition(0,0,0);
       const edit=op.type==='extrude'&&metric.determinant()<0?{...op,mm:-op.mm}:op;
-      transform(target,metric);editMesh(target,edit);transform(target,metric.invert());
+      transform(target,metric);
+      const width=editMesh(target,edit);
+      if(step===requestedStep&&op.type==='bevel')bevelMm=width;
+      transform(target,metric.invert());
     }
     if(target.faces.size>capacity.faces)throw Error('结果超过 本机 '+capacity.faces+' 面预算');
     if(!booleans.includes(op.type))target.affected=new Set([...target.faces.values()].filter(face=>!beforeFaces.has(face)));
@@ -685,7 +696,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   for(const {node} of changed.values())completeNodes.set(node,(completeNodes.get(node)??0)+1);
   const visibleParts=[...changed.values()].filter(p=>!hidden.has(p.node)).map(p=>({node:p.node,primitive:p.i,mesh:p.mesh,
     replaceNode:completeNodes.get(p.node)===primitiveCount(p.node),materialName:doc.materials?.[p.mesh.material]?.name}));
-  if(request.preview)return {faceCount,mergedCount,steps,selection,visibleParts};
+  if(request.preview)return {faceCount,mergedCount,bevelMm,steps,selection,visibleParts};
   const out=writer(doc,file.bin),privateNodes=new Set();
   for(const {node,i,mesh} of changed.values()){
     const object=doc.nodes[node];

@@ -1,4 +1,4 @@
-import {meshLabels} from './mesh-operation-dialog.mjs';
+import {meshLabels,bevelHint} from './mesh-operation-dialog.mjs';
 
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
 
@@ -35,7 +35,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
       if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
       const n=digits?Number(digits):value;
       if(!Number.isFinite(n)||(loop?n<=0||n>=100:type==='extrude'?n===0:n<=0))throw Error('请输入有效数值');
-      return loop?{...seed,count,factor:n/100}:{...seed,mm:n,...bevel&&{segments:count}};
+      return loop?{...seed,count,factor:n/100}:{...seed,mm:n,...bevel&&{segments:count,clampOverlap:true}};
     }
     async function render(){
       timer=null;
@@ -47,7 +47,7 @@ export function createMeshInteraction({stage,view,request,preview,hoverEdge,orig
         if(!valid())return finish();
         if(source===seed&&!saving){
           drop();clear=preview(op,result.parts);
-          if(token===version){message=result.faceCount+' 个面';draw();}
+          if(token===version){message=bevelHint(op,result)+result.faceCount+' 个面';draw();}
         }
       }catch(error){
         if(token===version&&valid()&&!saving){drop();message=error.message;draw();}

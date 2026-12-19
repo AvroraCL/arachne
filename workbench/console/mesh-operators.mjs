@@ -201,17 +201,87 @@ function ring(mesh,op){
   if(!quadCount)throw Error('选边两侧没有可环切的四边面');
 }
 
+// A high-valence triangle fan can meet the clipping plane again far from
+// the selection. End the strip inside its two faces, keeping their outside
+// edges (and all neighbouring vertex IDs and UV seams) intact.
+function triangleBevel(mesh,rows,width,segments,profile){
+  const [[,[a,b]],[,[v,u]]]=rows;
+  if(v.id!==b.id||u.id!==a.id)throw Error('相邻三角面绕序不一致');
+  const cosine=polygonNormal(rows[0][1]).dot(polygonNormal(rows[1][1]));
+  if(Math.abs(cosine)>1-1e-10)throw Error('所选边两侧没有有效的夹角');
+  const inset=Math.min(.12,width/a.p.distanceTo(b.p));
+  const cuts=rows.map(([id,[x,y,z],room])=>{
+    const r=width/room;
+    if(r+2*inset>=1)throw Error('倒角宽度超过相邻面尺寸');
+    const cut=(l,h)=>lerp(lerp(l,h,inset/(1-r),-1),z,r,mesh.nextVertex++);
+    const p=cut(x,y),q=cut(y,x);
+    mesh.faces.set(id,[p,q,z]);
+    for(const face of [[x,p,z],[q,y,z]]){
+      if(mesh.slots)mesh.slots.set(mesh.nextFace,mesh.slots.get(id));
+      addFace(mesh,face);
+    }
+    return [p,q];
+  });
+  const weight=Math.sqrt((1+cosine)/2)*(profile/(1-profile));
+  function arc(start,end,c){
+    const row=[start];
+    for(let j=1;j<segments;j++){
+      const t=j/segments,l=(1-t)**2,m=2*t*(1-t)*weight,h=t*t;
+      row.push(lerp(lerp(start,end,h/(l+h),-1),c,m/(l+m+h),mesh.nextVertex++));
+    }
+    return [...row,end];
+  }
+  const left=arc(cuts[0][0],cuts[1][1],lerp(a,b,inset,-1));
+  const right=arc(cuts[0][1],cuts[1][0],lerp(b,a,inset,-1));
+  const walls=[];
+  for(let j=0;j<segments;j++){
+    for(const face of [[right[j],left[j],left[j+1],right[j+1]],
+      [left[j],a,left[j+1]],[b,right[j],right[j+1]]]){
+      const wall=face.map(flat);
+      mesh.faces.set(mesh.nextFace++,wall);walls.push(wall);
+    }
+  }
+  chartFaces(mesh,walls);
+}
+
 function bevel(mesh,op){
   const edges=op.edge?.map(i=>mesh.renderIds[i]);
   if(!edges?.length||edges.length%2||edges.includes(undefined))throw Error('请选择有效的边');
-  const incident=id=>[...mesh.faces.values()].filter(f=>f.some(c=>c.id===id)).length;
-  if(edges.length>2||edges.some(id=>incident(id)!==3)){
-    const walls=bevelEdges(mesh,edges,distance(op.mm),op.segments??1);chartFaces(mesh,walls);return;
-  }
-  const [a,b]=selectedEdge(mesh,op),width=distance(op.mm);
+  let width=distance(op.mm);
   if(width<=0)throw Error('倒角宽度必须为正');
-  const segments=op.segments??1;
+  const segments=op.segments??1,profile=op.profile??.5;
   if(!Number.isInteger(segments)||segments<1||segments>32)throw Error('倒角段数须在 1 至 32 之间');
+  if(!Number.isFinite(profile)||profile<.01||profile>.99)throw Error('倒角轮廓须在 0.01 至 0.99 之间');
+  const [a,b]=edges,selected=new Map(),incident=new Map();
+  let clearance=Infinity;
+  for(let i=0;i<edges.length;i+=2)selected.set(edgeKey(edges[i],edges[i+1]),[]);
+  for(const [id,face] of mesh.faces)for(const [i,c] of face.entries()){
+    if(c.id===a||c.id===b)incident.set(c.id,(incident.get(c.id)??0)+1);
+    const next=face[(i+1)%face.length],rows=selected.get(edgeKey(c.id,next.id));
+    if(!rows)continue;
+    const f=[...face.slice(i),...face.slice(0,i)];
+    const dir=polygonNormal(f).cross(next.p.clone().sub(c.p)).normalize();
+    const room=Math.min(dir.dot(f.at(-1).p.clone().sub(c.p)),dir.dot(f[2].p.clone().sub(next.p)));
+    rows.push([id,f,room]);
+    if(room>0)clearance=Math.min(clearance,room);
+  }
+  for(const rows of selected.values())if(rows.length!==2)throw Error('倒角边须由两个面共享');
+  const pair=selected.values().next().value;
+  const complex=edges.length>2||incident.get(a)!==3||incident.get(b)!==3;
+  const local=complex&&op.localStrip&&edges.length===2&&pair.every(([,f])=>f.length===3);
+  // Reserve up to 12% at each strip end. For multiple edges both sides
+  // may advance into the same face, so each gets less than half.
+  if(op.clampOverlap){
+    const fraction=selected.size>1 ? .49 : local ? .75 : .999;
+    width=Math.min(width,clearance*fraction);
+  }
+  if(complex){
+    if(local){
+      triangleBevel(mesh,pair,width,segments,profile);
+    }else chartFaces(mesh,bevelEdges(mesh,edges,width,segments,profile));
+    return width*1000;
+  }
+  selectedEdge(mesh,op);
   const ends=new Map([[a,[]],[b,[]]]),strip=[];
   for(const [id,face] of mesh.faces){
     const f=oriented(face,a,b)??oriented(face,b,a);
@@ -236,7 +306,7 @@ function bevel(mesh,op){
         if(!entry)throw Error('当前倒角支持两端各连接三条边的边');return lerp(c,v,entry[2],entry[1].id);}
       const first=match(prev),last=match(next),arc=[first];
       const d1=first.p.clone().sub(c.p).normalize(),d2=last.p.clone().sub(c.p).normalize();
-      const weight=Math.sqrt(Math.max(0,(1-d1.dot(d2))/2));
+      const weight=Math.sqrt(Math.max(0,(1-d1.dot(d2))/2))*(profile/(1-profile));
       for(let j=1;j<segments;j++){
         const t=j/segments,u=(1-t)**2,v=2*t*(1-t)*weight,w=t*t,total=u+v+w;
         arc.push({id:mesh.nextVertex++,extra:c.extra&&blendData([first.extra,c.extra,last.extra],[u/total,v/total,w/total]),p:first.p.clone().multiplyScalar(u).addScaledVector(c.p,v).addScaledVector(last.p,w).divideScalar(total),
@@ -256,6 +326,7 @@ function bevel(mesh,op){
     const face=[left[j],right[j],right[j+1],left[j+1]].map(flat);walls.push(face);mesh.faces.set(mesh.nextFace++,face);
   }
   chartFaces(mesh,walls);
+  return width*1000;
 }
 
 export function editMesh(mesh,op,copyPart){

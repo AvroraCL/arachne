@@ -4,7 +4,7 @@ import {edgeKey,polygonNormal,boundary} from './mesh-glb.mjs';
 
 // Clip a connected shell against a segmented bevel profile. Every face sharing a cut
 // edge gets the same vertex ID, but interpolates its own UV at material/UV seams.
-export function bevelEdges(mesh,edges,width,segments){
+export function bevelEdges(mesh,edges,width,segments,profile=.5){
   if(!(width>0)||!Number.isInteger(segments)||segments<1||segments>32)throw Error('倒角宽度或段数无效');
   const sides=new Map(),incident=new Map();
   for(const [id,face] of mesh.faces)face.forEach((c,i)=>{
@@ -38,7 +38,7 @@ export function bevelEdges(mesh,edges,width,segments){
       return direction;
     });
     const {face,i:start}=pair[0],p=face[start].p,tangent=face[(start+1)%face.length].p.clone().sub(p).normalize();
-    const [a,b]=directions,weight=Math.sqrt((1-a.dot(b))/2);
+    const [a,b]=directions,weight=Math.sqrt((1-a.dot(b))/2)*(profile/(1-profile));
     if(weight<1e-6||Math.abs(a.dot(b))>1-1e-10)throw Error('所选边两侧没有有效的凸角');
     let last=p.clone().addScaledVector(a,width);
     for(let seg=1;seg<=segments;seg++){
