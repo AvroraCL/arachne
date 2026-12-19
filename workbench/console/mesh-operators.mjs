@@ -1,6 +1,6 @@
 import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData} from './mesh-corner-data.mjs';
-import {capacity,planMeshFaces} from './public/uv-selection-geometry.mjs';
+import {capacity,planMeshFaces,reserveEditUV} from './public/uv-selection-geometry.mjs';
 import {Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
@@ -24,32 +24,34 @@ function chartChannel(mesh,faces,flipV,name){
   const {cells,footprints}=name?mesh.extraCharts[name]:{cells:mesh.reservedCells,footprints:mesh.reservedUv};
   const point=c=>name?new Vector2(...c.extra[name]):c.uv;
   const size=128,used=cells?.slice()??new Uint8Array(size*size),fresh=new Set(faces);
-  const cell=x=>Math.max(0,Math.min(size-1,Math.floor(x*size)));
-  function reserve(points){
-    const ys=points.map(p=>p.y),min=Math.min(...ys),max=Math.max(...ys);
-    const xs=points.map(p=>p.x);
-    for(let y=cell(min);y<=cell(max);y++){
-      let left=Math.min(...xs),right=Math.max(...xs);
-      if(!mesh.legacyAtlas){
-        const low=y/size,high=(y+1)/size;
-        left=Infinity;right=-Infinity;
-        const include=x=>{left=Math.min(left,x);right=Math.max(right,x);};
-        points.forEach((a,i)=>{
-          const b=points[(i+1)%points.length];
-          if(a.y>=low&&a.y<=high)include(a.x);
-          for(const height of [low,high])if((a.y<height&&b.y>=height)||(b.y<height&&a.y>=height))
-            include(a.x+(b.x-a.x)*(height-a.y)/(b.y-a.y));
-        });
-        if(left>right)continue;
-      }
-      used.fill(1,y*size+cell(left),y*size+cell(right)+1);
+  // Batch the editable cage as well as the other material users. Older
+  // recipes reserved entire bounding boxes and must keep that convention.
+  if(!mesh.legacyAtlas){
+    const buf=new Float64Array(6*2048);
+    let usedValues=0;
+    const flush=()=>{if(usedValues)reserveEditUV(used,buf.subarray(0,usedValues));usedValues=0;};
+    function write(a,b,c){
+      if(usedValues===buf.length)flush();
+      buf[usedValues++]=a.x;buf[usedValues++]=a.y;
+      buf[usedValues++]=b.x;buf[usedValues++]=b.y;
+      buf[usedValues++]=c.x;buf[usedValues++]=c.y;
     }
-  }
-  for(const footprint of footprints??[])reserve(footprint);
-  for(const face of mesh.faces.values()){
-    if(fresh.has(face)||name&&!face[0].extra?.[name])continue;
-    if(mesh.legacyAtlas)reserve(face.map(point));
-    else for(const tri of triangles(face))reserve(tri.map(i=>point(face[i])));
+    for(const tri of footprints??[])write(...tri);
+    for(const f of mesh.faces.values()){
+      if(fresh.has(f)||name&&!f[0].extra?.[name])continue;
+      if(f.length===3)write(point(f[0]),point(f[1]),point(f[2]));
+      else for(const [a,b,c] of triangles(f))write(point(f[a]),point(f[b]),point(f[c]));
+    }
+    flush();
+  }else{
+    const cell=x=>Math.max(0,Math.min(size-1,Math.floor(x*size)));
+    function reserve(points){
+      const ys=points.map(p=>cell(p.y)),xs=points.map(p=>cell(p.x));
+      const min=Math.min(...xs),max=Math.max(...xs),last=Math.max(...ys);
+      for(let y=Math.min(...ys);y<=last;y++)used.fill(1,y*size+min,y*size+max+1);
+    }
+    for(const f of footprints??[])reserve(f);
+    for(const f of mesh.faces.values())if(!fresh.has(f)&&(!name||f[0].extra?.[name]))reserve(f.map(point));
   }
   const tiles=[];
   for(const width of [8,4,2,1]){
