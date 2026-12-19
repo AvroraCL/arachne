@@ -1577,9 +1577,9 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn render_texture_shader(pointer: *const u8, length: usize, layers: usize) -> u64 {
+    pub unsafe extern "C" fn render_texture_shader(pointer: *const u8, length: usize, layers: usize, sequence: bool) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        match std::str::from_utf8(bytes).ok().and_then(|source| render_texture_atlas::sampling_shader(source, layers)) {
+        match std::str::from_utf8(bytes).ok().and_then(|source| render_texture_atlas::sampling_shader(source, layers, sequence)) {
             Some(shader) => reply(&shader),
             None => reply(&serde_json::json!({"error": "当前渲染器无法配置贴图采样"})),
         }

@@ -75,7 +75,7 @@ export async function renderFilm(job){
     const dynamicSize=sequenceResolution(doc,width,height,true);
     const cuts=motion.markers.filter(m=>m.camera);
     if(movie&&options.temporal)exposure=createExposure(width,height,false,true);
-    let previous,paintKey,prepared=false;
+    let previous,previousCamera,paintKey,prepared=false;
     let batch=[],from=-1,drawn=0,drawMs=0;
     const draw=async(n,canvas,override)=>{
       if(!Number.isInteger(n)||n<clip.start||n>clip.end)throw Error('帧号超出动画范围');
@@ -110,7 +110,9 @@ export async function renderFilm(job){
       await capture.draw(canvas);
       if(ctx){
         const image=ctx.getImageData(0,0,width,height);
-        exposure.finish(image.data,options.temporal,resetExposure(cuts,previous,n,step));
+        const camera=pose.find(t=>t.kind==='camera')?.values;
+        exposure.finish(image.data,options.temporal,resetExposure(cuts,previous,n,step,previousCamera,camera));
+        previousCamera=camera;
         ctx.putImageData(image,0,0);
         previous=n;
       }

@@ -22,8 +22,18 @@ export function keyed(clip,target,key,parent){
   return next;
 }
 
-export function resetExposure(cuts,previous,n,step){
-  return previous===undefined||n!==previous+step||cuts.some(m=>m.frame>previous&&m.frame<=n);
+// Baked camera tracks can contain hard cuts without timeline markers.
+// Reject large changes in framing before any local block matching.
+export function resetExposure(cuts,previous,n,step,a,b){
+  if(previous===undefined||n!==previous+step||cuts.some(m=>m.frame>previous&&m.frame<=n))return true;
+  if(!a||!b)return a!==b;
+  if(a[11]!==b[11])return true;
+  const range=c=>Math.hypot(c[3]-c[0],c[4]-c[1],c[5]-c[2]);
+  const span=c=>c[11]?c[10]:2*range(c)*Math.tan(c[9]*Math.PI/360);
+  const near=Math.min(span(a),span(b)),far=Math.max(span(a),span(b));
+  if(far>near*1.25||Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])>near*.3)return true;
+  const dot=(a[3]-a[0])*(b[3]-b[0])+(a[4]-a[1])*(b[4]-b[1])+(a[5]-a[2])*(b[5]-b[2]);
+  return dot<.98*range(a)*range(b)||a[6]*b[6]+a[7]*b[7]+a[8]*b[8]<.98;
 }
 
 export function resolveMotion(clip,paint){
@@ -281,14 +291,16 @@ export function createSession(project,getView,error){
       const stopped=()=>cancelled||disposed;
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
-      let last='',previous,exposure;
+      let last='',previous,previousCamera,exposure;
       try{
         if(blur>1||temporal)exposure=createExposure(width,height,blur>1,!!temporal);
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,
           draw:async(n,canvas)=>{
             frame=n;sample(options.step,options.end);
             const cuts=resolved.markers.filter(m=>m.camera);
-            const reset=resetExposure(cuts,previous,n,options.step);
+            const camera=pose.find(t=>t.kind==='camera')?.values;
+            const reset=resetExposure(cuts,previous,n,options.step,previousCamera,camera);
+            previousCamera=camera;
             previous=n;
             let poses=[pose];
             if(blur>1){

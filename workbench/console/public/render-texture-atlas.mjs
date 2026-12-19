@@ -24,7 +24,7 @@ function resizeTexture(source,width,height){
 // The pinned tracer stores material indices in a 2D array. Place each source
 // in its own rectangle. The Rust planner retains small maps at native size
 // while sharing pages. Normals and scalar maps are never colour-converted.
-export function useRenderTextureAtlas(engine,renderer,settings,{shared=false}={}){
+export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,sequence=false}={}){
   const material=engine._pathTracer.material;
   const originalTexture=material.textures;
   if(settings?.bitDepth>8||settings?.fileFormat==='OPEN_EXR')material.defines.ARACHNE_PRECISE_MAPS=1;
@@ -81,7 +81,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false}={}
       const current=material.fragmentShader;
       material.fragmentShader=layerCount?
         current.replace('arachneTiles['+layerCount+']','arachneTiles['+textures.length+']'):
-        renderTextureShader(current,textures.length);
+        renderTextureShader(current,textures.length,sequence);
       layerCount=textures.length;
       material.uniforms.arachneTiles={value:new Int32Array(4*layerCount)};
       material.needsUpdate=true;

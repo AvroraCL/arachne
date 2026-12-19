@@ -154,4 +154,8 @@ test('temporal exports reset on the first frame, seeks and camera cuts between s
   assert.equal(resetExposure(cuts,4,6,2),true);
   assert.equal(resetExposure(cuts,5,7,2),false);
   assert.equal(resetExposure(cuts,7,11,2),true);
+  const a=[0,0,5,0,0,0,0,1,0,38,2,0];
+  assert.equal(resetExposure([],1,2,1,a,[.02,...a.slice(1)]),false);
+  assert.equal(resetExposure([],1,2,1,a,[20,...a.slice(1)]),true);
+  assert.equal(resetExposure([],1,2,1,a,[...a.slice(0,11),1]),true);
 });

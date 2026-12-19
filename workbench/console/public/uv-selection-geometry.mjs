@@ -2325,10 +2325,10 @@ export function sequencePaintSize(edge,slots,animated=false,memoryMiB=capacity.m
   return kernel.sequence_paint_size(edge,slots,memoryMiB,animated);
 }
 export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
-export function renderTextureShader(source,layers){
+export function renderTextureShader(source,layers,sequence=false){
   requireKernel();
   return withKernelBytes(encoder.encode(source),(pointer,length)=>
-    kernelReply(kernel.render_texture_shader(pointer,length,layers),readProjectJSON));
+    kernelReply(kernel.render_texture_shader(pointer,length,layers,sequence),readProjectJSON));
 }
 export function renderDisplayParameters(exposure,gamma,look){
   const data=coordinates(3);

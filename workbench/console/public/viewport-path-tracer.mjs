@@ -190,7 +190,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   let sequenceLights=[],sequence=false,lastHdr;
   function syncScene(root,camera,bounds,settings,sourceLights,project=options.project){
     world.sync(project?.lighting,root,project?.seconds,project?.trail);
-    textureAtlas??=useRenderTextureAtlas(engine,renderer,null,{shared:true});
+    textureAtlas??=useRenderTextureAtlas(engine,renderer,null,{shared:true,sequence});
     const meshes=[],imported=[];
     const excludedSet=new Set(options.restrictions?.excluded||[]);
     const holdoutSet=new Set(options.restrictions?.holdout||[]);

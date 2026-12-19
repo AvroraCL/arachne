@@ -156,7 +156,7 @@ pub(super) fn process(input: &[u8]) -> Result<Plan, &'static str> {
     plan(sizes, limits)
 }
 
-pub(super) fn sampling_shader(source: &str, layers: usize) -> Option<String> {
+pub(super) fn sampling_shader(source: &str, layers: usize, sequence: bool) -> Option<String> {
     const UNIFORM: &str = "uniform sampler2DArray textures;";
     const SAMPLE: &str = "texture2D( textures,";
     if !source.contains(UNIFORM) || !source.contains(SAMPLE) {
@@ -203,11 +203,48 @@ pub(super) fn sampling_shader(source: &str, layers: usize) -> Option<String> {
           return mix(top,bottom,f.y);
         }}"#
     );
-    Some(
-        source
-            .replace(SAMPLE, "arachneSampleTexture(")
-            .replacen(UNIFORM, &sampler, 1),
-    )
+    let shader = source
+        .replace(SAMPLE, "arachneSampleTexture(")
+        .replacen(UNIFORM, &sampler, 1);
+    // Only filter the visible hit. Shadow rays and secondary bounces keep
+    // the original addressing and cost. Shader patches are keyed to 0.0.24.
+    if !sequence {
+        return Some(shader);
+    }
+    let (prefix, rest) = shader.split_at(shader.find("int getSurfaceRecord(")?);
+    let call = rest.rfind("getSurfaceRecord(")?;
+    if call <= "int ".len() {
+        return None;
+    }
+    let mut surface = rest.to_owned();
+    surface.insert_str(call + "getSurfaceRecord(".len(), "ray, state.firstRay, ");
+    surface.insert_str(
+        "int getSurfaceRecord(".len(),
+        "Ray primaryRay, bool primary, ",
+    );
+    let uv = surface.find("vec2 uv = textureSampleBarycoord(")?;
+    surface.insert_str(
+        uv,
+        r#"
+        mat2 footprint = mat2(0.);
+        if (primary && (material.map != -1 || material.normalMap != -1 ||
+                        material.roughnessMap != -1 || material.metalnessMap != -1)) {
+            footprint = arachneFootprint(surfaceHit, primaryRay);
+        }
+        "#,
+    );
+    for map in ["map", "normalMap", "roughnessMap", "metalnessMap"] {
+        let sample = format!("arachneSampleTexture( vec3( uvPrime.xy, material.{map} ) )");
+        let filtered = format!("arachneFiltered(vec3(uvPrime.xy, material.{map}), mat2(material.{map}Transform) * footprint)");
+        if !surface.contains(&sample) {
+            return None;
+        }
+        surface = surface.replacen(&sample, &filtered, 1);
+    }
+    Some(format!(
+        "{prefix}{}\n{surface}",
+        include_str!("sequence_texture.glsl")
+    ))
 }
 
 /// A composited paint slot holds the CPU frame, scalar/colour channels and

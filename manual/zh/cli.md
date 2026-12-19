@@ -399,6 +399,8 @@ arachne environment edit --project ID --hdr sky.hdr --hdr-width 4096 --height 1.
 
 加 `--brief` 精简回执。路径追踪动画可用 `--denoise oidn-detail` 保留材质细节，只支持不透明画面。
 
+路径追踪导出会固定每个像素的采样序列。连续导出 MP4 或 WebM 并使用 OIDN 时，默认开启跨帧降噪。若快速运动有拖影，可用 `--temporal off` 关闭。选择 `--resume` 或画面超过 8,388,608 像素时，只做逐帧降噪。`--temporal on` 要求连续导出且在上述像素范围内。
+
 动画导出与单张出图共用硬件加速设置，在 Mac 上优先使用 Metal。比较耗时请看 `--json` 回执。单位均为毫秒，`drawMs` 是累计绘制时间，`elapsedMs` 计到文件写完，`totalMs` 还计入启动命令和关闭渲染组件的时间。三者有重叠，不能相加。使用 `--brief` 时，只有额外等待达到一秒才会显示 `totalMs`。
 
 先试渲再出片。CLI 复用工作台图形运行时，默认路径追踪，实时材质加 `--realtime`。CLI 视频为无声画面。

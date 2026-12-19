@@ -32,3 +32,21 @@ test('guide attachments are opt-in and unsupported hardware leaves the original 
   assert.equal(material.defines.ARACHNE_GUIDES,1);
   rt.dispose();
 });
+
+test('sequence texture filtering targets camera hits only, without changing stills or shadows',async()=>{
+  const {PhysicalPathTracingMaterial}=await import('three-gpu-pathtracer');
+  const {renderTextureShader}=await import('../public/uv-selection-geometry.mjs');
+  const material=new PhysicalPathTracingMaterial();
+  try{
+    const still=renderTextureShader(material.fragmentShader,3);
+    const film=renderTextureShader(material.fragmentShader,3,true);
+    assert.doesNotMatch(still,/arachneFootprint/);
+    assert.match(film,/getSurfaceRecord\(ray, state.firstRay,/);
+    assert.match(film,/arachneTiles\[3\]/);
+    assert.equal(film.match(/arachneFiltered\(vec3\(uvPrime/g)?.length,4);
+    assert.match(film,/arachneSampleTexture\( vec3\( uvPrime.xy, material.map \) \)/);
+    for(const map of ['map','normalMap','roughnessMap','metalnessMap']){
+      assert.ok(film.includes('mat2(material.'+map+'Transform) * footprint'));
+    }
+  }finally{material.dispose();}
+});
