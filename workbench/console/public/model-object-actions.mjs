@@ -70,6 +70,12 @@ export function createObjectActions({openMesh,read,project,bridge,view,menu,setM
         else if(studio.inPlace)return save([0,0,0]);
         const started=modeler.beginDuplicate(operation,read().lastPointer,offset=>void save(offset).catch(onError));
         if(!started)throw Error('请在可见的三维视口中复制所选网格');
+      }else if(type==='dissolveEdges'&&openMesh){
+        try{await save();}
+        catch(error){
+          if(!error.message?.includes('UV 不连续'))throw error;
+          check();return openMesh(operation);
+        }
       }else await save();
     }};
   }

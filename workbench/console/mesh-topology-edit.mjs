@@ -109,14 +109,14 @@ function dissolve(mesh,rows,plan,keepTriangles){
   }
   return touched;
 }
-export function editTopology({node,type,parts,useVerts=false,count=1},{part,indexSelection}){
+export function editTopology({node,type,parts,useVerts=false,count=1,uvMode},{part,indexSelection,reserveAtlas,chartFaces}){
   const selection=[];
   for(const {primitive,cuts,selected} of parts){
     const mesh=part(node,primitive),rows=[...mesh.faces],faces=rows.map(([,face])=>face.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]));
     const id=i=>{if(mesh.renderIds[i]==null)throw Error('顶点选区已变化');return mesh.renderIds[i];};
     const point=([a,b,t])=>[id(a),id(b),t];
     const rowFor=new Map(rows.map(([key],i)=>[key,i]));
-    const plan=planMeshFaces({mode:type,faces,useVerts,segments:count,selected:[],picked:selected?.map(id),nextVertex:mesh.nextVertex,
+    const plan=planMeshFaces({mode:type,faces,useVerts,interpolateUv:uvMode==='interpolate',segments:count,selected:[],picked:selected?.map(id),nextVertex:mesh.nextVertex,
       protected:[...mesh.seams??[],...mesh.sharpEdges??[]],
       cuts:cuts?.map(([triangle,a,b])=>{
         const row=rowFor.get(mesh.triFaces[triangle]);
@@ -124,6 +124,13 @@ export function editTopology({node,type,parts,useVerts=false,count=1},{part,inde
         return [row,point(a),point(b)];
       })});
     const touched=plan.edits?split(mesh,rows,plan):dissolve(mesh,rows,plan,type==='dissolveEdges');
+    // Only discontinuous groups need a replacement UV chart. Allocate
+    // outside every surviving island, including shared material users.
+    const changed=plan.groups?.filter(g=>g.reproject);
+    if(changed?.length){
+      reserveAtlas(node,primitive,mesh);
+      chartFaces(mesh,changed.map(g=>mesh.faces.get(rows[g.rows[0]][0])));
+    }
     indexSelection(mesh);
     const result={primitive,triangles:mesh.triFaces.flatMap((id,i)=>touched.has(id)?[i]:[])};
     if(plan.edits){

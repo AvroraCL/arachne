@@ -20,7 +20,8 @@ fn outline(
     rows: &BTreeSet<usize>,
     remove: &HashSet<u32>,
     protected: &HashSet<Edge>,
-) -> Result<Vec<Link>> {
+) -> Result<(Vec<Link>, bool)> {
+    let mut reproject = false;
     let mut boundary = BTreeMap::new();
     let mut kept = HashSet::new();
     for &row in rows {
@@ -40,9 +41,15 @@ fn outline(
                     return Err(UV_SPLIT);
                 }
                 let opposite = &req.faces[other];
-                if !continuous(b, opposite[k]) || !continuous(a, opposite[(k + 1) % opposite.len()])
-                {
-                    return Err("相邻面方向不一致或 UV 不连续，无法融并");
+                let next = opposite[(k + 1) % opposite.len()];
+                if b.0 != opposite[k].0 || a.0 != next.0 {
+                    return Err("相邻面方向不一致，无法融并");
+                }
+                if !continuous(b, opposite[k]) || !continuous(a, next) {
+                    if !req.interpolate_uv {
+                        return Err("UV 不连续，请选择重新插值或保留该边");
+                    }
+                    reproject = true;
                 }
             } else {
                 if (remove.contains(&a.0) || remove.contains(&b.0)) && protected.contains(&edge) {
@@ -75,7 +82,7 @@ fn outline(
     if dot(n, n) < 1e-26 || rows.iter().any(|&r| dot(normal(&req.faces[r]), n) <= 0.) {
         return Err("融并会产生折叠或退化面，请选择方向接近的相邻面");
     }
-    Ok(ring)
+    Ok((ring, reproject))
 }
 
 pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
@@ -143,8 +150,8 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
             }
             consumed.extend(touched);
         }
-        let ring = outline(req, edges, &rows, &remove, &protected)?;
-        groups.push((rows, ring));
+        let (ring, reproject) = outline(req, edges, &rows, &remove, &protected)?;
+        groups.push((rows, ring, reproject));
     }
     let collapsed = if !vertices && req.use_verts {
         redundant(req, edges, &cuts, &groups)
@@ -153,10 +160,10 @@ pub(super) fn plan(req: &Request, edges: &Edges) -> Result<Value> {
     };
     let result: Vec<_> = groups
         .into_iter()
-        .map(|(rows, mut ring)| {
+        .map(|(rows, mut ring, reproject)| {
             let before = ring.len();
             ring.retain(|&(i, j)| !collapsed.contains(&req.faces[i][j].0));
-            json!({"rows":rows,"ring":ring,"simplified":ring.len()!=before})
+            json!({"rows":rows,"ring":ring,"simplified":ring.len()!=before,"reproject":reproject})
         })
         .collect();
     Ok(json!({"groups":result,"collapsed":collapsed}))
@@ -168,11 +175,11 @@ fn redundant(
     req: &Request,
     edges: &Edges,
     cuts: &BTreeSet<Edge>,
-    groups: &[(BTreeSet<usize>, Vec<Link>)],
+    groups: &[(BTreeSet<usize>, Vec<Link>, bool)],
 ) -> BTreeSet<u32> {
     let rows: HashSet<_> = groups
         .iter()
-        .flat_map(|(rows, _)| rows.iter().copied())
+        .flat_map(|(rows, _, _)| rows.iter().copied())
         .collect();
     let mut eligible: BTreeSet<_> = cuts.iter().flatten().copied().collect();
     let mut sides = BTreeMap::<u32, Vec<u32>>::new();
@@ -192,7 +199,7 @@ fn redundant(
         }
     }
     eligible.retain(|id|matches!(sides.get(id).map(Vec::as_slice),Some([a,b]) if !edges.contains_key(&key(*a,*b))));
-    for (_, ring) in groups {
+    for (_, ring, reproject) in groups {
         let at = |i: usize| {
             let (r, j) = ring[i % ring.len()];
             req.faces[r][j]
@@ -212,7 +219,7 @@ fn redundant(
             let residual = super::sub(d, span.map(|x| x * t));
             if !(0. < t && t < 1.)
                 || dot(residual, residual) > length * 1e-10
-                || (0..2).any(|k| (ua[k] + (ub[k] - ua[k]) * t - uv[k]).abs() > 1e-5)
+                || !reproject && (0..2).any(|k| (ua[k] + (ub[k] - ua[k]) * t - uv[k]).abs() > 1e-5)
             {
                 eligible.remove(&v);
             }

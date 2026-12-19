@@ -15,7 +15,7 @@ export const objectEditLabels={
 export function bevelHint(op,result){
   return ['bevel','autoBevel'].includes(op.type)&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
 }
-export const meshLabels={multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
+export const meshLabels={bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -41,7 +41,7 @@ export function createMeshOperationDialog({request,preview,focus}){
   }
   function controls(op){
     source=op;fields={};
-    content.querySelectorAll('label:not([data-history]),[data-loft],.modifier-display-options').forEach(el=>el.remove());
+    content.querySelectorAll('label:not([data-history]),[data-loft],[data-uv-warning],.modifier-display-options').forEach(el=>el.remove());
     const creation=op?.type==='addPrimitive';
     form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=!op;
     if(!op)return;
@@ -55,6 +55,16 @@ export function createMeshOperationDialog({request,preview,focus}){
     // UI axes follow Blender's Z-up frame. The project file uses glTF Y-up.
     const axis={X:'X',Y:'Z',Z:'Y'}[op.axis]??'X';
     if(type==='subdivideEdges')numeric('count','切割次数',op.count??1,1,1,64);
+    if(type==='dissolveEdges'){
+      select('uvMode','UV 处理',[['preserve','保留原 UV'],['interpolate','重新插值断开的 UV']],op.uvMode??'preserve');
+      const clean=document.createElement('input');clean.type='checkbox';
+      clean.checked=op.useVerts??op.parts.some(p=>p.selected.length>2);
+      field('useVerts','清理共线顶点',clean);
+      const note=document.createElement('small');
+      note.dataset.uvWarning='';
+      note.textContent='重新插值会为断开的面分配新 UV，可能改变贴图。标记的接缝和锐边始终保留。';
+      content.append(note);
+    }
     if(type==='bridgeEdges'){
       numeric('segments','桥接段数',op.segments??1,1,1,64);
       numeric('twist','环偏移（顶点）',op.twist??0,1,-4096,4096);
@@ -90,7 +100,8 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('ny','局部 Y',-(op.axis?.[2]??0),'any');
       numeric('nz','局部 Z',op.axis?.[1]??1,'any');
     }
-    if(type==='mirror'||type==='array'||type==='curveDeform')select('axis','局部轴',[['X','X'],['Y','Y'],['Z','Z']],axis);
+    if(type==='bisect')numeric('mm','平面偏移（mm）',op.mm==null?0:op.mm*(axis==='Y'?-1:1),'any');
+    if(['bisect','knifeProject','mirror','array','curveDeform'].includes(type))select('axis','局部轴',[['X','X'],['Y','Y'],['Z','Z']],axis);
     if(type==='mirror')select('clip','裁切与合并',[['off','关闭'],['positive','保留正侧'],['negative','保留负侧']],
       op.clip?((axis==='Y')!==!!op.flip?'negative':'positive'):'off');
     if(type==='decimate')numeric('ratio','目标三角面比例（%）',100*(op.factor??.5),'any',.01,100);
@@ -188,10 +199,10 @@ export function createMeshOperationDialog({request,preview,focus}){
         field('collection','使用选中集合（'+op.cutters.length+' 件取并集）',group);
       }
     }
-    if(['shrinkwrap','difference','union','intersection'].includes(type)){
+    if(['knifeProject','shrinkwrap','difference','union','intersection'].includes(type)){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
       if(op.cutter!=null&&!choices.some(([id])=>id===op.cutter))choices.push([op.cutter,op.cutterName??'物体 '+op.cutter]);
-      const picker=select('cutter',type==='shrinkwrap'?'目标表面':'切割物体',choices,op.cutter);
+      const picker=select('cutter',type==='shrinkwrap'?'目标表面':type==='knifeProject'?'投影物体':'切割物体',choices,op.cutter);
       if(fields.collection){
         const sync=()=>picker.closest('label').hidden=fields.collection.checked;
         fields.collection.onchange=sync;sync();
@@ -209,6 +220,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.path)op.control=fields.path.value==='curve'?[fields.first.valueAsNumber,fields.last.valueAsNumber]:null;
     if(fields.rim)Object.assign(op,{rim:fields.rim.checked,direction:fields.direction.value});
     if(fields.method)op.method=fields.method.value;
+    if(fields.uvMode)Object.assign(op,{uvMode:fields.uvMode.value,useVerts:fields.useVerts.checked});
     if(fields.shift)op.shift=fields.shift.valueAsNumber;
     if(fields.individual)op.individual=fields.individual.checked;
     if(fields.centroid)op.centroid=fields.centroid.checked;
@@ -312,7 +324,7 @@ export function createMeshOperationDialog({request,preview,focus}){
           selector.closest('label').dataset.history='';
           const choose=()=>{
             resetPreview();index=Number(selector.value);const step=steps[index],added=step.type==='addPrimitive',fixed=['multires','autoQuad','quadPatch','dynamic','voxel','retopology'].includes(step.type)||
-              (Object.hasOwn(objectEditLabels,step.type)&&!['subdivideEdges','bridgeEdges'].includes(step.type))||['deleteObjects','deleteElements'].includes(step.type);
+              (Object.hasOwn(objectEditLabels,step.type)&&!['subdivideEdges','bridgeEdges','dissolveEdges'].includes(step.type))||['deleteObjects','deleteElements'].includes(step.type);
             controls(fixed?null:step);
             form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=fixed;
             if(fixed&&!added)status.textContent=meshLabels[step.type]+' · 可通过工程历史撤销';

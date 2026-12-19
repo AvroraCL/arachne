@@ -41,6 +41,8 @@ struct Request {
     ease: bool,
     #[serde(default, rename = "useVerts")]
     use_verts: bool,
+    #[serde(default, rename = "interpolateUv")]
+    interpolate_uv: bool,
 }
 
 fn sub(a: Point, b: Point) -> Point {

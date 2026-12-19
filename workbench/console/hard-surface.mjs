@@ -1,3 +1,4 @@
+import {cutMeshes} from './mesh-cut.mjs';
 import {subdivisionInput,moveCage} from './mesh-subdivision-cage.mjs';
 import {modifierFlags,displayNodes} from './public/modifier-display.mjs';
 import {updateLevels,applyLevels} from './mesh-multires.mjs';
@@ -29,7 +30,7 @@ const key='arachneHardSurface';
 const booleans=['difference','union','intersection'];
 import {surfaceModifiers,applySurfaceModifier,clipMirror,modifierParameters} from './mesh-modifiers.mjs';
 const modifiers=[...surfaceModifiers,'solidify','mirror','array','subdivide','weightedNormals',...booleans];
-const types=new Set(['quadPatch','autoQuad','vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
+const types=new Set(['bisect','knifeProject','quadPatch','autoQuad','vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
   const json=JSON.stringify(doc,(k,v)=>{
@@ -120,13 +121,14 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
     if(index==null)steps.push(assemblyStep(request,nextNode));
     else{
       const old=steps[index];
-      if(!Number.isInteger(index)||!['subdivideEdges','bridgeEdges'].includes(operation.type)||
+      if(!Number.isInteger(index)||!['subdivideEdges','bridgeEdges','dissolveEdges'].includes(operation.type)||
           old?.type!==operation.type||old.node!==operation.node)throw Error('操作记录已变化');
       // Only parameters are editable. Reuse the original selection and indexing
       // convention, even when opening an older stack with split UV corners.
       const next=assemblyStep({...request,index:null,operation:{...old,...operation,parts:old.parts}},nextNode);
       collectDependencies(steps,index,rebind);
       if(old.type==='subdivideEdges')old.count=next.count;
+      else if(old.type==='dissolveEdges')Object.assign(old,{useVerts:next.useVerts,uvMode:next.uvMode});
       else Object.assign(old,{segments:next.segments,twist:next.twist,ease:next.ease});
     }
     return steps;
@@ -699,6 +701,20 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     target.legacyAtlas=op.uvLayout!==2;
     if(['vertexBevel','gridFill','extrude','inset','bevel',...booleans].includes(op.type))reserveAtlas(op.node,op.primitive,target);
     if(step===steps.length-1&&op.triangles&&op.type!=='replaceTriangles')selectedFaces=new Set(op.triangles.map(i=>target.triFaces[i]));
+    if(op.type==='bisect'||op.type==='knifeProject'){
+      const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+      let tools,matrix;
+      if(op.type==='knifeProject'){
+        if(!Number.isInteger(op.cutter)||op.cutter===op.node||doc.nodes[op.cutter]?.mesh==null)
+          throw Error('请选择独立的投影物体');
+        tools=Array.from({length:primitiveCount(op.cutter)},(_,i)=>changed.get(op.cutter+':'+i)?.mesh??loadPart(file,op.cutter,i));
+        matrix=world.clone().invert().multiply(worldMatrix(doc,op.cutter));
+      }
+      cutMeshes(inputs,op,tools,matrix,world);
+      for(const m of inputs)indexSelection(m);
+      if(step===steps.length-1)selection={node:op.node,object:true};
+      continue;
+    }
     if(op.type==='vertexPatch'){
       selectedVertices=patchVertices(target,op.moves);
     }else if(op.type==='replaceTriangles'){

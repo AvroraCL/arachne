@@ -6,6 +6,7 @@ import {Box3,Matrix4,Vector3} from 'three';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {cleanTopology} from './mesh-inspection.mjs';
 import {deletionStep} from './mesh-delete.mjs';
+import {chartFaces} from './mesh-operators.mjs';
 import {editTopology,topologyTypes,topologyParts} from './mesh-topology-edit.mjs';
 import {editSurface,edgeSurfaceTypes,surfaceTypes} from './mesh-surface.mjs';
 import {assignmentOptions,assignMaterial} from './mesh-material.mjs';
@@ -16,7 +17,7 @@ export const assemblyTypes=new Set(['cleanTopology',...partitions,...surfaceType
 
 export function assemblyStep(request,count){
   const {operation,index,preview,beforeModifiers}=request;
-  if(index!=null||preview&&!['bridgeEdges','subdivideEdges'].includes(operation.type)||beforeModifiers)throw Error('请直接在当前网格上操作');
+  if(index!=null||preview&&!['bridgeEdges','subdivideEdges','dissolveEdges'].includes(operation.type)||beforeModifiers)throw Error('请直接在当前网格上操作');
   const {type,node,mode,offset=[0,0,0]}=operation;
   const nodes=type==='cleanTopology'||partitions.has(type)||surfaceTypes.has(type)||topologyTypes.has(type)||type==='assignMaterial'&&operation.parts?[node]:operation.nodes;
   if(!Array.isArray(nodes)||!nodes.length||nodes.length>count||!nodes.includes(node)||
@@ -38,6 +39,9 @@ export function assemblyStep(request,count){
     step.count=cuts;
   }
   if(type==='dissolveEdges'){
+    const uvMode=operation.uvMode??'preserve';
+    if(!['preserve','interpolate'].includes(uvMode))throw Error('请选择有效的 UV 处理方式');
+    if(uvMode==='interpolate')step.uvMode=uvMode;
     if(operation.useVerts!=null&&typeof operation.useVerts!=='boolean')throw Error('清理顶点参数无效');
     step.useVerts=operation.useVerts??step.parts.some(p=>p.selected.length>2);
   }
@@ -131,7 +135,7 @@ export function assembleMesh(op,{file,doc,changed,hidden,part,primitiveCount,ind
     return {selection:{node,object:true}};
   }
   if(type==='assignMaterial')return assignMaterial(file,op,{changed,primitiveCount});
-  if(topologyTypes.has(type))return editTopology(op,{part,indexSelection});
+  if(topologyTypes.has(type))return editTopology(op,{part,indexSelection,reserveAtlas,chartFaces});
   if(surfaceTypes.has(type))return editSurface(op,{doc,indexSelection,part,reserveAtlas});
   const source=id=>doc.meshes[doc.nodes[id].mesh];
   const partsOf=id=>Array.from({length:primitiveCount(id)},(_,i)=>part(id,i));

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {editTopology} from '../mesh-topology-edit.mjs';
 import {evaluateMesh} from '../hard-surface.mjs';
 import {unpack,loadPart,boundary} from '../mesh-glb.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
@@ -283,4 +284,23 @@ test('M-01 三段倒角只在闭环开口切开 UV，两条内环均可直接融
     assert.equal(info.boundary+info.winding+info.nonManifold+info.degenerate,0);
   }
   assert.equal(seen.size,40);
+});
+
+test('M-01 融并默认保护 UV，显式插值只重建断开的面且不跨标记',async()=>{
+  const {node,bytes}=await dorsalQuads(),options=parts([0,1]);
+  const op={...options,uvMode:'interpolate'};
+  await assert.rejects(apply(node,'dissolveEdges',options,bytes),/UV 不连续/);
+  await assert.rejects(apply(node,'dissolveEdges',{...op,uvMode:'unknown'},bytes),/UV/);
+  const result=await apply(node,'dissolveEdges',op,bytes);
+  const mesh=loadPart(unpack(result.bytes),node),info=inspectObject(result.bytes,node);
+  assert.equal(mesh.faces.size,149);
+  assert.equal(info.boundary+info.nonManifold+info.degenerate+info.winding,0);
+  const merged=mesh.faces.get(mesh.triFaces[result.selection.triangles[0]]);
+  assert.equal(merged.length,6);
+  assert.ok(merged.every(c=>c.uv.toArray().every(v=>v>0&&v<1)));
+  const tagged=await apply(node,'markSeam',options,bytes);
+  await assert.rejects(apply(node,'dissolveEdges',{...op,...parts(tagged.selection.edges)},tagged.bytes),/接缝或锐边/);
+  const sharp=loadPart(unpack(bytes),node);
+  sharp.sharpEdges=[sharp.renderIds.slice(0,2)];
+  assert.throws(()=>editTopology({node,type:'dissolveEdges',...op},{part:()=>sharp}),/接缝或锐边/);
 });
