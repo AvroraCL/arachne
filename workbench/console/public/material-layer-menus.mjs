@@ -246,6 +246,7 @@ export function setupMaterialLayerMenus(ctx,{
       ...['chipping','rust','oil','dust'].map(make),
       null,
       make('edgeWear'),
+      make('microRelief'),
       make('surfaceNoise'),
       make('height'),
       make('facing'),

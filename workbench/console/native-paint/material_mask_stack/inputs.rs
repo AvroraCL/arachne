@@ -24,7 +24,7 @@ impl MaskPlan {
     pub(crate) fn needs_below(&self) -> bool {
         self.effects
             .iter()
-            .any(|e| matches!(e.op, Op::Compare { .. }))
+            .any(|e| matches!(e.op, Op::Compare { .. } | Op::MicroRelief { .. }))
     }
     pub(crate) fn bind_images<E>(
         &mut self,

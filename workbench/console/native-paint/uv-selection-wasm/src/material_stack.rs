@@ -127,7 +127,7 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
             "texture":"纹理填充","colorId":"颜色 ID","compare":"通道比较",
             "fill":"填充效果", "paint":"绘制效果",
             "invert":"反相", "levels":"色阶", "height":"位置渐变", "facing":"表面朝向",
-            "edgeWear":"边缘磨损", "surfaceNoise":"表面噪声", "anchor":"引用锚点",
+            "edgeWear":"边缘磨损", "microRelief":"微表面曲率", "surfaceNoise":"表面噪声", "anchor":"引用锚点",
             "hsl":"色相 / 饱和度（HSL）", "gradientMap":"渐变映射", "replaceColor":"颜色替换",
             "directionalBlur":"方向模糊", "blur":"模糊", "sharpen":"锐化", "dilate":"膨胀", "erode":"腐蚀", "outline":"提取轮廓",
             "chipping":"斑驳掉漆", "rust":"锈蚀", "oil":"油污", "dust":"积灰"
@@ -169,6 +169,9 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     for kind in ["blur","dilate","erode","outline"] {
         generators[kind] = json!([radius]);
     }
+    generators["microRelief"] = json!([radius, generators["edgeWear"][0],
+        {"key":"height","label":"下层高度权重","value":4,"min":0,"max":32,"step":"any"},
+        {"key":"normal","label":"下层法线权重","value":1,"min":0,"max":32,"step":"any"}]);
     generators["directionalBlur"] = json!([radius,
         {"key":"angle","label":"角度 (°)","value":0,"min":-180,"max":180,"step":"any","dragSpeed":1}]);
     generators["hsl"] = json!([

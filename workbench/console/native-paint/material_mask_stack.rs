@@ -1,6 +1,7 @@
 //! Replay the authored material mask stack over one tile of registered UVs.
 
 mod spatial;
+mod relief;
 mod blur;
 mod adjust;
 mod inputs;
@@ -118,6 +119,7 @@ enum Op {
         softness: f32,
         seed: u32,
     },
+    MicroRelief { edge: Edge, radius: usize, height: f32, normal: f32 },
     Anchor,
 }
 
@@ -265,7 +267,7 @@ impl MaskPlan {
             if let Some(depth) = effect.source.as_deref().and_then(|s| depths.get(s)) {
                 rows = rows.max(*depth);
             }
-            rows += spatial::radius(&effect.op, side);
+            rows += spatial::radius(&effect.op, side) + relief::radius(&effect.op, side);
         }
         rows
     }
@@ -327,7 +329,10 @@ impl MaskPlan {
             low,
             high,
         };
-        let comparisons:Vec<_>=self.effects.iter().map(|e| inputs::compare(&e.op,below)).collect();
+        let comparisons: Vec<_> = self.effects.iter().map(|e| {
+            relief::field(&e.op, below, start, &atlas.allowed, atlas.side)
+                .or_else(|| inputs::compare(&e.op, below))
+        }).collect();
         let anchors: Vec<_> = self
             .effects
             .iter()
@@ -735,8 +740,8 @@ fn effect_field<T: Coverage>(
             };
             Field::Single(cache.values(key, scene, allowed, ids)?)
         }
-        Op::Anchor if anchor.values.is_null() => Field::DefaultZero,
-        Op::Anchor => {
+        Op::Anchor | Op::MicroRelief { .. } if anchor.values.is_null() => Field::DefaultZero,
+        Op::Anchor | Op::MicroRelief { .. } => {
             let values = unsafe { from_raw_parts(anchor.values, anchor.count) };
             Field::Single(
                 ids.iter()

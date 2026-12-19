@@ -25,6 +25,6 @@ export function createStackEffect(kind,layer,color,selectedChannel){
   }
   return effect;
 }
-export const maskGeneratorKinds=new Set(['edgeWear','surfaceNoise','height','facing','chipping','rust','oil','dust']);
+export const maskGeneratorKinds=new Set(['edgeWear','microRelief','surfaceNoise','height','facing','chipping','rust','oil','dust']);
 export const colorEffectIcon=kind=>['fill','paint'].includes(kind)?maskEffectIcon(kind):'adjustment';
 export const maskEffectIcon=kind=>kind==='paint'?'brush':kind==='fill'?'fillLayer':maskGeneratorKinds.has(kind)?'wand':kind==='levels'?'adjustment':kind==='invert'?'maskInvert':kind==='anchor'?'chain':'mask';
