@@ -442,7 +442,8 @@ async function openCommands(p,parent){
             link.download=result.artifact.name;
             link.click();
           }
-          output.textContent=pluginMessage(standard?commandSummary(def,args,result):JSON.stringify(result.data??result.changes??result,null,2));
+          const summary=typeof result.data?.summary==='string'?result.data.summary:null;
+          output.textContent=pluginMessage(standard?commandSummary(def,args,result):summary??JSON.stringify(result.data??result.changes??result,null,2));
           raw.textContent=pluginMessage(JSON.stringify(result,null,2));
           details.hidden=false;details.open=false;
         }

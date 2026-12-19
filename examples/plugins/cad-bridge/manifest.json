@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "cad-bridge",
+  "version": "1.0.0",
+  "name": "CAD Bridge",
+  "description": "从已核验的参数部件导出 STEP 实体装配或 IGES 曲面。使用独立安装的 Open CASCADE。",
+  "permissions": ["process", "design.read", "file.output"],
+  "executable": "bridge.py",
+  "commands": [
+    {"id":"check","label":"检查部件与尺寸","kind":"rpc"},
+    {"id":"export","label":"导出 CAD","kind":"rpc","parameters":{
+      "format":{"type":"string","description":"文件格式","enum":["STEP","IGES"],"default":"STEP"},
+      "skip":{"type":"boolean","description":"跳过不支持的部件，并在结果中列出","default":false}
+    }}
+  ]
+}
