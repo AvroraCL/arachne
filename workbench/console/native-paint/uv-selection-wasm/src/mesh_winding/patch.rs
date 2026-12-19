@@ -125,64 +125,100 @@ fn cap(req: &Request, ring: &[u32], positions: &HashMap<u32, Point>) -> Result<V
     Ok(vec![ring.to_vec()])
 }
 
+// Sample the longer rim at every edge. Where the shorter rim repeats a
+// vertex, only its end band needs a triangle. All inner bands stay quads.
 fn bridge(
+    req: &Request,
     a: &[u32],
     b: &[u32],
     open: bool,
-    positions: &HashMap<u32, Point>,
+    positions: &mut HashMap<u32, Point>,
     edges: &Edges,
+    inserted: &mut Vec<(u32, u32, u32, f64)>,
 ) -> Result<Vec<Vec<u32>>> {
-    let n = a.len();
-    if b.len() != n {
-        return Err("两段边界的顶点数量需要一致");
+    if open && req.twist != 0 {
+        return Err("扭转仅适用于闭合环");
     }
-    // Since winding is fixed by the two rims, only the starting vertex
-    // varies. Minimise the sum of squared bridge lengths with a stable tie.
-    let at = |offset: usize, i: usize| b[(n + offset - i) % n];
-    let mut best = None;
-    for offset in (if open { n - 1 } else { 0 })..n {
-        let mut score = 0.;
-        for (i, id) in a.iter().enumerate() {
-            let d = sub(positions[id], positions[&at(offset, i)]);
-            score += dot(d, d);
-            if best.is_some_and(|(_, cost)| score >= cost) {
+    let na = a.len() - usize::from(open);
+    let nb = b.len() - usize::from(open);
+    let n = na.max(nb);
+    let bands = req.segments.unwrap_or(1);
+    if !(1..=64).contains(&bands)
+        || n > 4096
+        || n * bands + req.faces.len() > crate::capacity::FACES
+    {
+        return Err("桥接段数或面数超过预算");
+    }
+    let width = n + usize::from(open);
+    let pair = |i: usize, offset: usize| {
+        (
+            a[(i * na + n / 2) / n],
+            b[(b.len() + offset - (i * nb + n / 2) / n) % b.len()],
+        )
+    };
+    let mut best = (0, f64::INFINITY);
+    for offset in (if open { b.len() - 1 } else { 0 })..b.len() {
+        let mut cost = 0.;
+        for i in 0..width {
+            let (u, v) = pair(i, offset);
+            let d = sub(positions[&u], positions[&v]);
+            cost += dot(d, d);
+            if cost >= best.1 {
                 break;
             }
         }
-        if best.is_none_or(|(_, cost)| score < cost) {
-            best = Some((offset, score));
+        if cost < best.1 {
+            best = (offset, cost);
         }
     }
-    let (offset, _) = best.ok_or("无法匹配两圈边界")?;
-    let mut faces = vec![];
-    for i in 0..n {
-        if open && i + 1 == n {
-            if edges.contains_key(&key(a[i], at(offset, i))) {
-                return Err("两个开口之间已经有连接边");
+    let offset = (best.0 as i64 + i64::from(req.twist)).rem_euclid(b.len() as i64) as usize;
+    let rails: Vec<_> = (0..width).map(|i| pair(i, offset)).collect();
+    if rails.iter().any(|&(u, v)| edges.contains_key(&key(u, v))) {
+        return Err("两个开口之间已经有连接边");
+    }
+    let mut prev: Vec<_> = rails.iter().map(|r| r.0).collect();
+    let mut faces = Vec::with_capacity(n * bands);
+    let mut next = req.next_vertex;
+    for k in 1..=bands {
+        let mut row = Vec::with_capacity(width);
+        let t = k as f64 / bands as f64;
+        let t = if req.ease { t * t * (3. - 2. * t) } else { t };
+        for &(u, v) in &rails {
+            if k == bands {
+                row.push(v);
+                continue;
             }
-            break;
+            let id = next;
+            next = next.checked_add(1).ok_or("桥接顶点溢出")?;
+            let p = std::array::from_fn(|j| positions[&u][j] * (1. - t) + positions[&v][j] * t);
+            if positions.insert(id, p).is_some() {
+                return Err("桥接顶点冲突");
+            }
+            inserted.push((id, u, v, t));
+            row.push(id);
         }
-        let j = (i + 1) % n;
-        let row = [a[i], a[j], at(offset, j), at(offset, i)];
-        if edges.contains_key(&key(row[0], row[3])) {
-            return Err("两个开口之间已经有连接边");
+        for i in 0..n {
+            let j = (i + 1) % width;
+            let mut f = vec![prev[i], prev[j], row[j], row[i]];
+            f.dedup();
+            let p = positions[&f[0]];
+            let normal = |i: usize| cross(sub(positions[&f[i]], p), sub(positions[&f[i + 1]], p));
+            if f.len() < 3 || dot(normal(1), normal(f.len() - 2)) <= 0. {
+                return Err("桥接会产生折叠面，请检查环的方向、位置和大小");
+            }
+            faces.push(f);
         }
-        let [p, q, r, s] = row.map(|id| positions[&id]);
-        let first = cross(sub(q, p), sub(r, p));
-        let second = cross(sub(r, p), sub(s, p));
-        if dot(first, second) <= 0. {
-            return Err("桥接会产生折叠面，请检查环的方向、位置和大小");
-        }
-        faces.push(row.to_vec());
+        prev = row;
     }
     Ok(faces)
 }
 
 pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
     let (loops, open) = rings(req, edges)?;
-    let points = req.faces.iter().flatten().map(|c| (c.0, c.1)).collect();
+    let mut inserted = vec![];
+    let mut points = req.faces.iter().flatten().map(|c| (c.0, c.1)).collect();
     let faces = match (req.mode.as_str(), loops.as_slice()) {
-        ("bridgeEdges", [a, b]) => bridge(a, b, open, &points, edges)?,
+        ("bridgeEdges", [a, b]) => bridge(req, a, b, open, &mut points, edges, &mut inserted)?,
         ("bridgeEdges", _) => return Err("桥接需要两圈独立的开口边界"),
         (_, [ring]) => cap(req, ring, &points)?,
         _ => return Err("请选择一个开口，多个开口可分别封面"),
@@ -190,7 +226,7 @@ pub(super) fn close(req: &Request, edges: &Edges) -> Result<Value> {
     if req.faces.len() + faces.len() > crate::capacity::FACES {
         return Err("补面结果超过面数预算");
     }
-    Ok(json!({"faces":faces,"rings":loops,"open":open}))
+    Ok(json!({"faces":faces,"rings":loops,"open":open,"inserted":inserted}))
 }
 
 // Return the source corners for each wall so the host can carry custom

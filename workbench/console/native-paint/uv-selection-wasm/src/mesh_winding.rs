@@ -32,6 +32,12 @@ struct Request {
     next_vertex: u32,
     #[serde(default)]
     cuts: Vec<knife::Segment>,
+    #[serde(default)]
+    segments: Option<usize>,
+    #[serde(default)]
+    twist: i32,
+    #[serde(default)]
+    ease: bool,
 }
 
 fn sub(a: Point, b: Point) -> Point {

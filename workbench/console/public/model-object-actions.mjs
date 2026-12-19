@@ -12,7 +12,7 @@ const parts=[['separateFaces','选中面'],['separateMaterial','按材质'],['se
 const faceCommands=new Set([faces,'separateFaces','flipNormals','normalsOutside','normalsInside','triangulateFaces','joinTriangles']);
 const edgeCommands=new Set(['extrudeEdges','subdivideEdges','markSeam','clearSeam','fillEdges','bridgeEdges','dissolveEdges']);
 
-export function createObjectActions({read,project,bridge,view,menu,setMode,focus,onError,signal}){
+export function createObjectActions({openMesh,read,project,bridge,view,menu,setMode,focus,onError,signal}){
   function available(){
     const {modelState,mode,disposed}=read(),source=project.document?.source;
     return !disposed&&!!modelState&&!modelState.dragging&&!bridge.busy()&&!project.sceneElement&&
@@ -54,6 +54,7 @@ export function createObjectActions({read,project,bridge,view,menu,setMode,focus
           modeler.reselectMesh(doc);focus();
         });
       }
+      if(type==='bridgeEdges'&&openMesh)return openMesh(operation);
       if(type==='knife'){
         const started=modeler.beginKnife(read().lastPointer,part=>{
           operation.parts=Array.isArray(part)?part:[part];void save().catch(onError);

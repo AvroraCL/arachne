@@ -28,7 +28,13 @@ test('桥接两段独立开放边，不能偷偷闭合首尾或覆盖已有边',
   assert.equal(r.selection.edges.length,8);
   assert.equal(inspectObject(r.bytes,0).winding,0);
   await edit(r.bytes,'markSeam',r.selection.edges);
-  await assert.rejects(edit(bytes,'bridgeEdges',[3,4,4,5,6,7]),/数量/);
+  const operation={type:'bridgeEdges',node:0,segments:3,ease:true,parts:[{primitive:0,selected:[3,4,4,5,6,7]}]};
+  const uneven=await evaluateMesh(bytes,{operation});
+  assert.equal(loadPart(unpack(uneven.bytes),0).faces.size,14);
+  const report=inspectObject(uneven.bytes,0);
+  assert.equal(report.degenerate+report.winding+report.nonManifold,0);
+  assert.equal((await evaluateMesh(bytes,{operation,preview:true})).faceCount,uneven.faceCount);
+  await assert.rejects(evaluateMesh(bytes,{operation:{...operation,twist:1}}),/扭转/);
   await assert.rejects(edit(bytes,'bridgeEdges',[3,4,4,5]),/两段/);
   await assert.rejects(edit(bytes,'fillEdges',[3,4,4,5]),/闭合/);
 });

@@ -1,13 +1,13 @@
 import {planMeshFaces} from './public/uv-selection-geometry.mjs';
 
-export function plan(mesh,ids,mode,picked){
+export function plan(mesh,ids,mode,picked,options){
   const rows=[...mesh.faces],selected=[];
   const faces=rows.map(([id,face],i)=>{
     if(ids.has(id))selected.push(i);
     return face.map(c=>[c.id,c.p.toArray(),c.uv.toArray()]);
   });
   const protectedEdges=[...mesh.sharpEdges??[],...mesh.seams??[]];
-  return planMeshFaces({mode,faces,selected,protected:protectedEdges,picked});
+  return planMeshFaces({...options,mode,faces,selected,protected:protectedEdges,picked});
 }
 
 // Explicit joining and transient loop inference use the same Rust pairing.

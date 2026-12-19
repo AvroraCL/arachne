@@ -54,6 +54,11 @@ export function createMeshOperationDialog({request,preview,focus}){
     const {type}=op;
     // UI axes follow Blender's Z-up frame. The project file uses glTF Y-up.
     const axis={X:'X',Y:'Z',Z:'Y'}[op.axis]??'X';
+    if(type==='bridgeEdges'){
+      numeric('segments','桥接段数',op.segments??1,1,1,64);
+      numeric('twist','环偏移（顶点）',op.twist??0,1,-4096,4096);
+      select('spacing','插值',[[0,'线性'],[1,'两端加密']],op.ease?1:0);
+    }
     if(type==='loft'){
       fields.sections=loftControls(content,op);
       numeric('count','每段采样',op.count??8,1,1,48);
@@ -172,6 +177,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.centroid)op.centroid=fields.centroid.checked;
     if(fields.sharpEdges)op.sharpEdges=fields.sharpEdges.checked;
     if(fields.useUnselected)op.useUnselected=fields.useUnselected.checked;
+    if(fields.spacing)Object.assign(op,{twist:fields.twist.valueAsNumber,ease:fields.spacing.value==='1'});
     if(fields.sections)Object.assign(op,{sections:fields.sections(),twist:fields.twist.valueAsNumber,cap:fields.cap.checked});
     if(fields.crease)op.factor=fields.crease.valueAsNumber;
     if(fields.nx)op.axis=[fields.nx.valueAsNumber,fields.nz.valueAsNumber,-fields.ny.valueAsNumber];

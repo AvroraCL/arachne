@@ -1,3 +1,4 @@
+import {blendData} from './mesh-corner-data.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 // Face loops remain the source of truth for UVs, split normals and selections.
@@ -74,7 +75,7 @@ function quads(mesh,ids){
   return pairs.length;
 }
 
-function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
+function closeOpening({type,node,parts,segments,twist,ease},{indexSelection,part,reserveAtlas}){
   const [{primitive}]=parts,mesh=part(node,primitive);
   // Only weld endpoint IDs for the Rust boundary planner. Existing corners,
   // materials and markings must stay in their original slots.
@@ -85,9 +86,16 @@ function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
     return cage===mesh?id:cage.bindings[i].local.get(id);
   }));
   if(picked.includes(undefined))throw stale();
-  const {faces,rings,open}=plan(cage,new Set(),type,picked);
+  const {faces,rings,open,inserted}=plan(cage,new Set(),type,picked,{segments,twist,ease,nextVertex:cage.nextVertex});
   const points=new Map(),local=new Map();
   for(const face of cage.faces.values())for(const c of face)if(!points.has(c.id))points.set(c.id,c);
+  const schema=c=>JSON.stringify(Object.entries(c.extra??{}).map(([k,v])=>[k,v.length]).sort());
+  for(const [id,a,b,t] of inserted){
+    const u=points.get(a),v=points.get(b);
+    if(schema(u)!==schema(v))throw Error('边界顶点属性不同，请统一 UV 和颜色通道后重试');
+    points.set(id,{id,p:u.p.clone().lerp(v.p,t),uv:u.uv.clone().lerp(v.uv,t),extra:blendData([u.extra,v.extra],[1-t,t])});
+  }
+  if(cage===mesh)mesh.nextVertex+=inserted.length;
   if(cage!==mesh)for(const [from,to] of cage.bindings[0].local)local.set(to,from);
   const rowId=id=>{
     if(cage===mesh)return id;
@@ -97,7 +105,6 @@ function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
   const added=faces.map(ids=>ids.map(id=>({...points.get(id),id:rowId(id),n:null})));
   if(mesh.faces.size+added.length>capacity.faces)throw Error('补面超过当前面数预算');
   if(cage!==mesh){
-    const schema=c=>JSON.stringify(Object.entries(c.extra??{}).map(([k,v])=>[k,v.length]).sort());
     const expected=schema(mesh.faces.values().next().value[0]);
     if(added.some(f=>f.some(c=>schema(c)!==expected)))throw Error('边界顶点属性不同，请统一 UV 和颜色通道后重试');
   }

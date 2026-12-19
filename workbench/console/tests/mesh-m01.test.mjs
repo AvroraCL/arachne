@@ -43,6 +43,10 @@ test('M-01 前腿线束可沿两条边挤出或桥接两段边界',async()=>{
   }
   assert.equal(extend.selection.edges.length,4);
   assert.equal(bridge.selection.edges.length,8);
+  const bands=await apply(node,'bridgeEdges',{...parts([...chain,196,197]),segments:4,ease:true});
+  const info=inspectObject(bands.bytes,node);
+  assert.equal(info.degenerate+info.winding+info.nonManifold,0);
+  assert.equal(loadPart(unpack(bands.bytes),node).faces.size,loadPart(file,node).faces.size+8);
 });
 
 test('M-01 两侧搬运扶手的检查结果可直接送入工作台选区',()=>{

@@ -522,7 +522,7 @@ export function registerAreaEditors(registry,bridge){
       if(at)viewportMenu.open(at,'删除 · 已选 '+action.count,[action,...(dissolve?[dissolve]:[]),{label:'取消',shortcut:'Esc',run:()=>view.querySelector('canvas')?.focus()}]);
       else return action.run();
     }
-    const objectActions=createObjectActions({
+    const objectActions=createObjectActions({openMesh,
       read:()=>({modelState,modeler,mode,selectedElement,weld,disposed,lastPointer}),
       project,bridge,view,menu:viewportMenu,setMode,signal,onError:ctx.error,focus:()=>view.querySelector('canvas')?.focus({preventScroll:true})
     });

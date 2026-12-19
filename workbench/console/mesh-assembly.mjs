@@ -16,13 +16,18 @@ export const assemblyTypes=new Set(['cleanTopology',...partitions,...surfaceType
 
 export function assemblyStep(request,count){
   const {operation,index,preview,beforeModifiers}=request;
-  if(index!=null||preview||beforeModifiers)throw Error('请直接在当前网格上操作');
+  if(index!=null||preview&&operation.type!=='bridgeEdges'||beforeModifiers)throw Error('请直接在当前网格上操作');
   const {type,node,mode,offset=[0,0,0]}=operation;
   const nodes=type==='cleanTopology'||partitions.has(type)||surfaceTypes.has(type)||topologyTypes.has(type)||type==='assignMaterial'&&operation.parts?[node]:operation.nodes;
   if(!Array.isArray(nodes)||!nodes.length||nodes.length>count||!nodes.includes(node)||
      nodes.some(i=>!Number.isSafeInteger(i)||i<0||i>=count)||new Set(nodes).size!==nodes.length)
     throw Error('请重新选择要处理的网格');
   const step={type,node,nodes};
+  if(type==='bridgeEdges'){
+    const {segments=1,twist=0,ease=false}=operation;
+    if(!Number.isInteger(segments)||segments<1||segments>64||!Number.isInteger(twist)||Math.abs(twist)>4096)throw Error('桥接参数无效');
+    Object.assign(step,{segments,twist,ease:ease===true});
+  }
   if(topologyTypes.has(type))step.parts=topologyParts(operation,count);
   if(type==='assignMaterial')Object.assign(step,assignmentOptions(operation));
   if(type==='extrudeEdges'||type==='duplicateObjects'||type==='duplicateFaces'||type==='setOrigin'&&mode==='cursor'){
