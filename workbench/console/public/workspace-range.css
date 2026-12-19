@@ -74,3 +74,12 @@ span.workspace-axis-field>.workspace-range-value{padding-inline:23px 6px}
 .model-vector>.model-axis-row:last-of-type>span.workspace-axis-field{border-radius:1px 1px var(--chrome-radius,4px) var(--chrome-radius,4px)}
 :is(.property-vector,.model-vector)>span.workspace-axis-field:only-of-type,
 .model-vector>.model-axis-row:only-of-type>span.workspace-axis-field{border-radius:var(--chrome-radius,4px)}
+span.workspace-range-field>.property-reset:not([hidden]){
+  position:absolute;top:0;left:0;bottom:0;z-index:2;min-width:0;width:19px;height:100%;min-height:0;padding:0;
+  border:none;border-radius:3px;background:transparent;box-shadow:none;line-height:1;font:15px system-ui;color:#c6cbd4;cursor:pointer
+}
+span.workspace-range-field>.property-reset:hover{color:#fff;background:#ffffff1f}
+span.workspace-range-field:is([data-editing],[data-number-typing],[data-dragging])>.property-reset{display:none}
+span.workspace-range-field[data-favorite]:not([data-editing])::before{content:'';position:absolute;top:2px;right:2px;width:4px;height:4px;background:#edb565;border-radius:50%;pointer-events:none;z-index:2}
+span.workspace-axis-field>.property-reset:not([hidden]){left:20px}
+span.workspace-range-field:has(>.property-reset:not([hidden]))>.workspace-range-value{padding-left:19px}

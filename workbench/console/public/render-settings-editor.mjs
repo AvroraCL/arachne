@@ -58,7 +58,11 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   function readout(parent,label,value){const item=el('div','render-settings-row');item.dataset.search=label+' '+value;item.append(el('span','',label),el('span','render-settings-readout',value));parent.append(item);}
   function number(parent,key,label,min,max,speed,step=1,write=settings.set){
     const input=el('input');Object.assign(input,{type:'number',min:String(min),max:String(max),step:String(step)});
-    if(write===settings.setViewportSampling&&Number.isFinite(viewportSamplingDefaults[key]))input.dataset.scrubDefault=String(viewportSamplingDefaults[key]);
+    const defaults=write===settings.setViewportSampling?viewportSamplingDefaults:
+      write===editAppearance?renderAppearanceDefaults:write===editLighting?renderLightingDefaults:
+      write===setOptics?renderOpticsDefaults:null;
+    if(Number.isFinite(defaults?.[key]))input.dataset.scrubDefault=String(defaults[key]);
+    input.dataset.propertyKey=key;
     input.dataset.scrubNumber='';input.dataset.scrubSpeed=String(speed);input.setAttribute('aria-label',label);
     input.addEventListener('change',()=>{
       const value=input.valueAsNumber;

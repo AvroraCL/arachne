@@ -1,3 +1,4 @@
+import {propertyActions,acceptsNumber} from './property-actions.mjs';
 import {adjustmentKeys} from './adjustment-gesture.mjs';
 import {scrubRangeStep,snapRangeValue,fieldExpression} from './uv-selection-geometry.mjs';
 export {scrubRangeValue} from './uv-selection-geometry.mjs';
@@ -36,6 +37,14 @@ export function setupRangeInput(root=document){
     const previous=input.value;
     input.value=String(value);
     if(input.value!==previous)emit(input,'input');
+  }
+  function write(input,value){
+    if(gesture||editing||!editable(input)||!acceptsNumber(input,value)||value===input.valueAsNumber)return;
+    input.focus({preventScroll:true});
+    if(!editable(input))return;
+    const original=input.value;
+    assign(input,value);
+    if(input.isConnected&&changed(input,original,input.value))emit(input,'change');
   }
   function finishGesture(commit){
     const state=gesture;if(!state)return;
@@ -91,7 +100,7 @@ export function setupRangeInput(root=document){
     editor.addEventListener('blur',()=>{if(editing?.editor===editor)finishEditor(true);});
   }
   root.addEventListener('pointerdown',event=>{
-    if(event.button!==0)return;
+    if(event.button!==0||event.target.closest?.('.property-reset'))return;
     const input=rangeFor(event.target);
     if(editing&&!editing.field.contains(event.target))finishEditor(true);
     if(event.target.classList?.contains('workspace-range-editor')||!editable(input)||!Number.isFinite(input.valueAsNumber))return;
@@ -130,7 +139,7 @@ export function setupRangeInput(root=document){
   // Prevent the label/native click activation from reapplying an absolute
   // pointer position after the relative drag, without swallowing double-click.
   root.addEventListener('click',event=>{
-    if(event.detail>0&&rangeFor(event.target)&&!event.target.classList?.contains('workspace-range-editor')){
+    if(event.detail>0&&!event.target.closest?.('.property-reset')&&rangeFor(event.target)&&!event.target.classList?.contains('workspace-range-editor')){
       event.preventDefault();event.stopPropagation();
     }
   },true);
@@ -151,11 +160,7 @@ export function setupRangeInput(root=document){
       event.preventDefault();event.stopImmediatePropagation();
       const value=fieldDefault(input);
       if(value===null||gesture||event.repeat||!editable(input)||input.valueAsNumber===value)return;
-      input.focus({preventScroll:true});
-      if(!editable(input))return;
-      const original=input.value;
-      assign(input,value);
-      if(input.isConnected&&changed(input,original,input.value))emit(input,'change');
+      write(input,value);
       return;
     }
     if(event.key==='Escape'&&(gesture||editing)){
@@ -173,5 +178,5 @@ export function setupRangeInput(root=document){
       event.stopPropagation();
     }
   },true);
-  root.defaultView?.addEventListener('blur',()=>finishGesture(false));
+  return propertyActions(root,{fieldDefault,editable,rangeFor,write,active:()=>!!gesture||!!editing});
 }
