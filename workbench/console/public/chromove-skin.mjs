@@ -7,6 +7,28 @@ import {textureLayout} from './texture-layout.mjs';
 import {activeExtension} from './extension-center.mjs';
 import {savedProtections,protectionPlan,validateProtections} from './wt-protection-settings.mjs';
 
+// Leave transparent padding for the filter. A square decal spanning
+// (size - 1) / side maps its endpoint samples to the original texel centers.
+function repairImage({side,pixels}){
+  let l=side,t=side,r=0,b=0;
+  for(const [i] of pixels){
+    const x=i%side,y=Math.floor(i/side);
+    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+  }
+  const size=Math.min(side,Math.max(Math.ceil(.01*side)+1,r-l+5,b-t+5));
+  const offset=(start,end)=>Math.max(0,Math.min(side-size,Math.floor((start+end+1-size)/2)));
+  const left=offset(l,r),top=offset(t,b);
+  const layer=document.createElement('canvas');
+  layer.width=layer.height=size;
+  const g=layer.getContext('2d'),image=g.createImageData(size,size);
+  for(const [i,rgb] of pixels){
+    const j=(Math.floor(i/side)-top)*size+i%side-left;
+    image.data.set([...rgb,255],4*j);
+  }
+  g.putImageData(image,0,0);
+  return {layer,placement:{x:(left+size/2)/side,y:(top+size/2)/side,scale:(size-1)/side}};
+}
+
 function protection(doc,plan,wtSource){
   const rules=protectionPlan(doc,plan.groups,activeExtension('wt-protect'));
   if(rules.length&&!wtSource)throw Error('保护原图时请选择「战雷原图」法线约定');
@@ -187,7 +209,8 @@ export function open(ctx){
       ctx2d.restore();
       const m=issue.filtered2k,patch=issue.repair;
       note.textContent='独立采样 '+issue.independentPairs+' 对　过滤后 ΔE 平均 '+m.mean.toFixed(1)+' / 最大 '+m.max.toFixed(1)+
-        (patch?'　拟修复 '+patch.pixels.length+' 像素，生成后请重新检查':'　仅定位复核');
+        (issue.maxDelta4k!=null?'　4K 最大色差 RGB '+issue.maxDelta4k:'')+
+        (patch?'　'+patch.side/1024+'K 修复层 '+patch.pixels.length+' 像素，生成后请重新检查':'　仅定位复核');
       const protectedSlot=savedProtections(doc.id).some(r=>r.slot===issue.slots[0]);
       fix.disabled=!patch||!!protectedSlot;
       fix.title=fix.disabled?'此接缝仅供人工复核':'添加独立颜色图层，可撤销。请先核对是否为有意分色';
@@ -216,16 +239,12 @@ export function open(ctx){
       const issue=items[list.selectedIndex],patch=issue.repair;
       if(!patch||fix.disabled)return;
       if(savedProtections(doc.id).some(r=>r.slot===issue.slots[0]))throw Error('材质已保护');
-      const layer=document.createElement('canvas');
-      layer.width=layer.height=patch.side;
-      const g=layer.getContext('2d'),pixels=g.createImageData(patch.side,patch.side);
-      for(const [i,rgb] of patch.pixels)pixels.data.set([...rgb,255],4*i);
-      g.putImageData(pixels,0,0);
+      const {layer,placement}=repairImage(patch);
       const blob=await new Promise(resolve=>layer.toBlob(resolve));
       if(!blob)throw Error('无法生成修复层');
       await ui.verify();
       const file=new File([blob],'接缝修复 '+issue.faces.join('-')+'.png',{type:'image/png'});
-      await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:issue.slots[0]},patch.scale??(patch.side-1)/patch.side);
+      await ctx.bridge.placeCandidate(file,{id:doc.id,revision:doc.revision,textureSet:issue.slots[0]},placement);
       dialog.close();ui.dispose();
     });
     let defaultCounts;
