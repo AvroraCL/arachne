@@ -77,3 +77,42 @@ test('overlay index widths reserve the WebGL restart value and keep disconnected
     assert.deepEqual([...out.subarray(6*i,6*i+6)],[j,j+1,j,j+2,j+1,j+2]);
   }
 });
+
+test('slider interaction shares navigation buffers and never changes the source or an unrelated mesh',async()=>{
+  const scene=new T.Scene(),geometry=new T.PlaneGeometry(1,1,500,500);
+  const src=new T.Mesh(geometry),mirror=new T.Mesh(geometry),other=new T.Mesh(geometry);
+  src.userData.meshPaintPreview=mirror.userData.meshPaintPreview=true;
+  const line=new T.LineSegments(new T.BufferGeometry());
+  line.userData.copyWire=true;
+  mirror.add(line);src.add(mirror);scene.add(src,other);
+  const wire=line.geometry;
+  let frames=0;
+  const nav=createNavigation(()=>frames++);
+  try{
+    const live=nav.prepare([src]);
+    nav.draw(scene,()=>assert.equal(src.geometry,geometry));
+    let compact;
+    live.touch();
+    nav.draw(scene,()=>{
+      compact=src.geometry;
+      assert.ok(compact.index.count<geometry.index.count);
+      assert.equal(compact.attributes.position,geometry.attributes.position);
+      assert.equal(mirror.geometry,compact);
+      assert.notEqual(line.geometry,wire);
+      assert.equal(other.geometry,geometry);
+    });
+    assert.equal(src.geometry,geometry);
+    assert.equal(line.geometry,wire);
+    live.touch();
+    nav.draw(scene,()=>assert.equal(src.geometry,compact));
+    await new Promise(r=>setTimeout(r,120));
+    assert.equal(frames,1);
+    nav.draw(scene,()=>assert.equal(src.geometry,geometry));
+    live.touch();live.release();
+    nav.draw(scene,()=>assert.equal(src.geometry,geometry));
+    let disposed=0;
+    compact.addEventListener('dispose',()=>disposed++);
+    geometry.dispose();
+    assert.equal(disposed,1);
+  }finally{nav.dispose();}
+});

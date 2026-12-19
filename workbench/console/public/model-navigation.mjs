@@ -1,14 +1,17 @@
 import * as THREE from 'three';
+import {viewportLod,viewportEdges} from './uv-selection-geometry.mjs';
 
 // One background queue per viewport. Share existing GPU vertex buffers, own
 // only alternate indices. Selection, editing and capture run outside draw().
 export function createNavigation(request){
   const entries=new Map(),jobs=[];
+  let adjusting=null,restoreTimer;
   let worker,busy,shutdown,settle,active=false;
   const current=e=>e.position===e.g.attributes.position&&e.version===e.position.version&&
     e.index===e.g.index&&e.revision===e.index.version;
   function forget(e){
     entries.delete(e.g);
+    if(adjusting?.some(m=>m.geometry===e.g))stopAdjusting();
     e.g.removeEventListener('dispose',e.dispose);
     for(const proxy of [e.surface,e.lines])if(proxy){
       for(const key of Object.keys(proxy.attributes))proxy.deleteAttribute(key);
@@ -23,13 +26,16 @@ export function createNavigation(request){
     m.boundingSphere=g.boundingSphere;m.boundingBox=g.boundingBox;
     return m;
   }
+  function install(e,triangles,edges){
+    if(!triangles||entries.get(e.g)!==e||!current(e))return;
+    e.surface=proxy(e.g,triangles,false);
+    if(edges)e.lines=proxy(e.g,edges,true);
+  }
   function finish({triangles,edges}){
     const e=busy;busy=null;
-    if(triangles&&entries.get(e.g)===e&&current(e)){
-      e.surface=proxy(e.g,triangles,false);
-      if(edges)e.lines=proxy(e.g,edges,true);
-      if(active)request();
-    }
+    if(!e)return;
+    install(e,triangles,edges);
+    if(e.surface&&(active||adjusting))request();
     pump();
   }
   function pump(){
@@ -52,7 +58,7 @@ export function createNavigation(request){
     }
     shutdown=setTimeout(()=>{worker?.terminate();worker=null;},800);
   }
-  function entry(m){
+  function entry(m,preview=false){
     const g=m.geometry,p=g.attributes.position,i=g.index;
     if(!i||i.count<300000||!p||p.itemSize!==3||p.isInterleavedBufferAttribute||
        !(p.array instanceof Float32Array)||i.isInterleavedBufferAttribute||g.groups.length>1||
@@ -64,15 +70,47 @@ export function createNavigation(request){
       e={g,position:p,index:i,version:p.version,revision:i.version,wire:!!m.userData.meshPaintPreview};
       e.dispose=()=>forget(e);
       g.addEventListener('dispose',e.dispose);
-      entries.set(g,e);jobs.push(e);pump();
+      entries.set(g,e);
+      // A modifier already has its full indices in the foreground WASM
+      // workspace for wire extraction. Reuse that allocation once, before
+      // the first slider input. Larger jobs stay off the UI thread.
+      if(preview&&e.wire&&i.count<=3000000){
+        try{
+          const faces=viewportLod(p.array,i.array);
+          if(faces)install(e,faces,viewportEdges(faces,p.count));
+        }catch{
+          // A failed optional proxy must not abort the full preview.
+          forget(e);return;
+        }
+      }else{jobs.push(e);pump();}
     }
     return e;
   }
+  function stopAdjusting(){
+    clearTimeout(restoreTimer);adjusting=null;
+  }
+  function prepare(ghosts){
+    // Mirror and array share one geometry across every copy. Track only
+    // their preview nodes, never simplify unrelated objects on slider input.
+    const candidates=[];
+    for(const ghost of ghosts){
+      if(!ghost.userData.meshPaintPreview||!entry(ghost,true))continue;
+      candidates.push(ghost,...ghost.children.filter(m=>m.isMesh&&m.geometry===ghost.geometry));
+    }
+    if(!candidates.length)return;
+    return {
+      touch(){
+        stopAdjusting();adjusting=candidates;
+        restoreTimer=setTimeout(()=>{adjusting=null;request();},100);
+      },
+      release(){if(adjusting===candidates)stopAdjusting();}
+    };
+  }
   function draw(root,render){
-    if(!active||!root)return render();
+    if(!(active||adjusting)||!root)return render();
     const restore=[];
     try{
-      root.traverseVisible(m=>{
+      const swap=m=>{
         if(!m.isMesh)return;
         const e=entry(m);
         if(!e?.surface)return;
@@ -80,14 +118,16 @@ export function createNavigation(request){
         if(e.lines)for(const line of m.children)if(line.isLineSegments&&line.userData.copyWire){
           restore.push([line,line.geometry]);line.geometry=e.lines;
         }
-      });
+      };
+      if(active)root.traverseVisible(swap);
+      else adjusting.forEach(swap);
       return render();
     }finally{for(const [m,g] of restore)m.geometry=g;}
   }
-  return {draw,start(){clearTimeout(settle);active=true;},
+  return {draw,prepare,start(){clearTimeout(settle);active=true;},
     end(){clearTimeout(settle);settle=setTimeout(()=>{active=false;request();},100);},
     dispose(){
-      clearTimeout(settle);clearTimeout(shutdown);active=false;
+      stopAdjusting();clearTimeout(settle);clearTimeout(shutdown);active=false;
       worker?.terminate();worker=null;busy=null;jobs.length=0;
       for(const e of entries.values())forget(e);
     }};
