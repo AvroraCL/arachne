@@ -38,6 +38,7 @@ import {maskGray} from './paint-colors.mjs';
 import {createBrushBinding} from './paint-brush-binding.mjs';
 import {defaultBrushGraph,isBrushImage} from './paint-library.mjs';
 import {brushImageFields,brushImageMaxSize} from './material-graph.mjs';
+import {drawingMaterialSource} from './drawing-material-source.mjs';
 import {hasAssetDrag,readAssetDrag} from './paint-asset-drag.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
 import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails.mjs';
@@ -347,6 +348,26 @@ export function createDocumentEditor(ctx,bridge){
   const symbol=el('span','document-start-icon');symbol.innerHTML=workspaceIcons.image;
   startActions.append(button('新建图像',()=>create.click(),'创建第一个图像文档'),button('打开图像…',()=>openInput.click(),'从图片打开图像文档'));
   empty.append(symbol,startActions,el('span','','也可从材质通道打开图像'));
+  const sourcePreview=drawingMaterialSource({project,signal,openPhoto,run});
+  function followMaterial(source){
+    sourcePreview.clear();
+    if(!source||writing()||importing)return;
+    imageView.activate();
+    channel.value=paintChannels.includes(source.channel)?source.channel:'color';
+    syncSelectMenu(channel);
+    if(source.kind==='document'){
+      if(source.id!==project.imageContext?.documentId){
+        const layer=project.document.paint.imageDocuments[source.id].layers.at(-1);
+        selectImage(project,{documentId:source.id,layerId:layer?.id??null,target:'pixels'},{reveal:true});
+      }
+    }else{
+      const compact=!!currentDocument(project);
+      if(compact)stage.append(sourcePreview.panel);else empty.prepend(sourcePreview.panel);
+      void sourcePreview.show({...source,channel:channel.value},compact);
+    }
+    syncDestination(true);
+    if(source.kind!=='mask'){destinationChoice=source.layerId;syncDestination();}
+  }
   const controls=surfaceControls(el('div'),{drawing:true}),elements=controls.elements;
   elements['brush-erase'].checked=state.eraser===true;
   elements['brush-radius'].closest('label').hidden=true;
@@ -2077,6 +2098,7 @@ export function createDocumentEditor(ctx,bridge){
     // Undoing the last open image hides its focused canvas. Keep shortcuts in
     // this editor so Redo can restore the image even after the empty state paints.
     if((!image&&document.activeElement===canvas)||(image&&empty.contains(document.activeElement)))stage.focus({preventScroll:true});
+    sourcePreview.sync();
     empty.hidden=!!image;canvas.hidden=!image;
     const geometry=image?[image.width,image.height,...documentFrame(image)].join(','):'';
     if(geometry!==geometryKey){geometryKey=geometry;layout();}
@@ -2092,7 +2114,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),
@@ -2134,6 +2156,7 @@ export function createDocumentEditor(ctx,bridge){
     },
     setVisible(visible){
       if(shown===visible)return;
+      if(!visible)sourcePreview.clear();
       shown=visible;live.setVisible(visible);
       uvGuide.sync();
       if(!visible){stopAdjustmentPick();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}

@@ -369,6 +369,8 @@ export function setupPaintAreas(hooks){
   function syncWorkspaceButtons(){for(const b of document.querySelectorAll('[data-area-mode]'))b.setAttribute('aria-pressed',String(b.dataset.areaMode===areas.name));}
   function switchWorkspace(next){
     const scene=project.scene;
+    const drawing=areas.name==='material'&&next==='drawing'
+      ?project.drawingSource(hooks.propertyTarget(),$('layer-channel').value||hooks.getImageState().channel):null;
     const surface=areas.name==='material'&&next==='modeling'?bridge.pickedSurface():null;
     let material=null;
     if(areas.name==='modeling'&&next==='material'&&scene?.mode==='object'&&scene.selectedIds.length===1){
@@ -385,6 +387,7 @@ export function setupPaintAreas(hooks){
       void project.focusSurface(material).catch(error=>hooks.error(error.message));
     }
     if(surface?.objectId!=null)void view?.selectPickedObject(surface);
+    if(next==='drawing')imageEditor()?.followMaterial?.(drawing);
     syncWorkspaceButtons();hooks.remember();
   }
   const buttons=[...document.querySelectorAll('[data-area-mode]')];

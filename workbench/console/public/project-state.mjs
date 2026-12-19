@@ -60,11 +60,12 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     drawingSource(target,channel){
       const layer=!target.multiple&&doc?.paint.layers.find(item=>item.id===target.layerId);
       if(!layer)return null;
-      const document=layer.documentMaps?.[channel],map=layer.maps?.[channel],mask=layer.mask;
+      const document=layer.documentMaps?.[channel],map=layer.maps?.[channel]??(channel==='color'?layer.image:null),mask=layer.mask;
       const source=project.apply({action:'drawingSource',maskTarget:target.target==='mask',
         document:doc.paint.imageDocuments?.[document]?document:null,map:doc.paint.assets?.[map]?map:null,
         mask:doc.paint.assets?.[mask]?mask:null});
-      return source&&{...source,material:doc.source.material,channel,layerId:layer.id,name:layer.name};
+      if(!source&&(layer.kind==='group'||target.target==='mask'))return null;
+      return {...(source??{kind:'layer'}),material:doc.source.material,channel,layerId:layer.id,name:layer.name};
     },
     get textureSelection(){return textureSelection;},
     get textureView(){return textureView;},
