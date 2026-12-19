@@ -62,15 +62,26 @@ function chartChannel(mesh,faces,flipV,name){
       if(free){tiles.push([x,y,width]);for(let j=y;j<y+width;j++)used.fill(1,j*size+x,j*size+x+width);}
     }
   }
+  // If greedy large charts exhausted the free cells, repack only the
+  // newly allocated tiles. Never reclaim occupied source UVs.
+  for(const side of [4,2,1,.5,.25]){
+    if(tiles.length>=faces.length)break;
+    const n=tiles.length;
+    for(let i=0;i<n&&tiles.length<faces.length;i++){
+      const [x,y,w]=tiles[i];
+      if(w!==side*2)continue;
+      tiles[i]=[x,y,side];tiles.push([x+side,y,side],[x,y+side,side],[x+side,y+side,side]);
+    }
+  }
   if(tiles.length<faces.length)throw Error('原 UV 图集没有足够空白放置新增面，请先整理 UV');
   faces.forEach((face,i)=>{
     const n=polygonNormal(face),u=face[1].p.clone().sub(face[0].p).normalize(),v=n.clone().cross(u);
     if(flipV)v.negate();
     const coords=face.map(({p})=>new Vector2(p.dot(u),p.dot(v)));
     const min=coords[0].clone(),max=min.clone();for(const q of coords){min.min(q);max.max(q);}
-    const [x,y,w]=tiles[i],scale=(w-.25)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
+    const [x,y,w]=tiles[i],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
     face.forEach((c,j)=>{
-      const uv=coords[j].sub(min).multiplyScalar(scale).add(new Vector2((x+.125)/size,(y+.125)/size));
+      const uv=coords[j].sub(min).multiplyScalar(scale).add(new Vector2((x+gap)/size,(y+gap)/size));
       face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};
     });
   });
@@ -354,7 +365,9 @@ function bevel(mesh,op){
     width=Math.min(width,clearance*fraction);
   }
   if(complex){
-    const clipped=local?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip);
+    const rows=[...selected.values()].flat();
+    const independent=op.angleStrip&&rows.every(([,f])=>f.length===3)&&new Set(rows.map(([id])=>id)).size===rows.length;
+    const clipped=local||independent?null:bevelEdges(mesh,edges,width,segments,profile,op.openStrip);
     if(clipped)chartFaces(mesh,clipped);
     else{
       const joins=local?null:openStripJoins(mesh,selected,incident),walls=[];
@@ -429,7 +442,7 @@ export function editMesh(mesh,op,copyPart){
     const ids=new Map(),output=copyPart?.(i)??mesh;
     for(const face of source){
       const copy=face.map(c=>{
-        if(!ids.has(c.id))ids.set(c.id,output.nextVertex++);
+        if(!ids.has(c.id))ids.set(c.id,output===mesh&&op.plane?.has(c.id)?c.id:output.nextVertex++);
         const p=c.p.clone(),n=c.n?.clone();p[axis]=mirror?2*step-p[axis]:p[axis]+i*step;
         if(mirror&&n)n[axis]*=-1;
         return {...c,p,n,id:ids.get(c.id)};

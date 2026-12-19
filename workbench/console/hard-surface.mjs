@@ -22,7 +22,8 @@ import {copyUVSet,relaxUV,applyUVFrame,planUVEdit,planUVAtlas,writeUVLayout,uvCo
 
 const key='arachneHardSurface';
 const booleans=['difference','union','intersection'];
-const modifiers=['solidify','mirror','array','subdivide','weightedNormals',...booleans];
+import {surfaceModifiers,applySurfaceModifier,clipMirror,modifierParameters} from './mesh-modifiers.mjs';
+const modifiers=[...surfaceModifiers,'solidify','mirror','array','subdivide','weightedNormals',...booleans];
 const types=new Set(['vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
@@ -64,7 +65,8 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(booleans.includes(later.type)&&(changed.has(later.cutter)||changed.has(later.node))){
       changed.add(later.node);unstable.add(later.node);
     }
-    if(changed.has(later.node)&&later.type==='bevel')unstable.add(later.node);
+    if(later.type==='shrinkwrap'&&changed.has(later.cutter))changed.add(later.node);
+    if(changed.has(later.node)&&['bevel','autoBevel','decimate'].includes(later.type))unstable.add(later.node);
   }
 }
 function changeSteps(previous,request,nextNode,rebind){
@@ -131,6 +133,7 @@ function changeSteps(previous,request,nextNode,rebind){
   if(type==='weld'&&(!vertices?.length||!Number.isFinite(mm)||mm<=0))throw Error('请选择顶点并输入大于零的合并距离');
   const uniqueMaterial=operation.uniqueMaterial===true;
   const op={type,node,primitive,triangles:selection,edge,vertices,mm,factor,count,axis,cutter,segments,uniqueMaterial,uvLayout:2};
+  Object.assign(op,modifierParameters(operation));
   if(type==='gridFill')op.shift=operation.shift??0;
   if(type==='extrude'){
     op.method=operation.method??'region';
@@ -190,7 +193,7 @@ function changeSteps(previous,request,nextNode,rebind){
     // A boolean remesh can break that correspondence, including when this node is its cutter.
     const stable=type==='setNormals'||type==='weightedNormals'&&!request.move||type==='inset'&&!!old.individual===!!op.individual||type==='loop'&&(count??1)===(old.count??1)||type==='extrude'&&(old.method??'region')===op.method&&Math.sign(mm)===Math.sign(old.mm);
     collectDependencies(steps,index,rebind,stable);
-    steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial};
+    steps[index]={...old,mm,factor,count,axis,cutter,segments,uniqueMaterial,...modifierParameters(operation)};
     if(type==='gridFill')steps[index].shift=op.shift;
     if(type==='extrude')steps[index].method=op.method;
     if(type==='bevel')Object.assign(steps[index],{profile:op.profile,clampOverlap:op.clampOverlap});
@@ -607,6 +610,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       appendGenerated(doc,op.output,changed,'体素重构 '+op.output,result);
       if(step===steps.length-1)selection={node:op.output,object:true};
       continue;
+    }else if(surfaceModifiers.includes(op.type)){
+      const value=applySurfaceModifier(op,{doc,primitiveCount,hidden,reserveAtlas,indexSelection,transform,
+        part:(n,i)=>n===op.node?part(n,i):changed.get(n+':'+i)?.mesh??loadPart(file,n,i)});
+      if(step===requestedStep)bevelMm=value;
     }else if(op.type==='solidify'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       solidify(inputs,op);
@@ -675,7 +682,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
           const mesh={faces:new Map(),nextFace:0,nextVertex:0,material},j=primitiveCount(op.node);
           changed.set(op.node+':'+j,{node:op.node,i:j,mesh});return mesh;
         };
-        editMesh(input,{...op,mm:op.mm/scale},op.uniqueMaterial?cloneSlot:null);
+        const mm=op.mm/scale;
+        const plane=op.type==='mirror'&&op.clip?clipMirror(input,'xyz'[axis],mm/1000,op.flip):null;
+        editMesh(input,{...op,mm,plane},op.uniqueMaterial?cloneSlot:null);
       }
       for(const entry of changed.values())if(entry.node===op.node)indexSelection(entry.mesh);
     }else{

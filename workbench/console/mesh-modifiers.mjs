@@ -1,0 +1,187 @@
+import {BufferGeometry,Float32BufferAttribute,Vector3,CatmullRomCurve3} from 'three';
+import {MeshBVH} from 'three-mesh-bvh';
+import {modelTools} from './public/uv-selection-geometry.mjs';
+import {blendData} from './mesh-corner-data.mjs';
+import {edgeKey,polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
+import {editMesh} from './mesh-operators.mjs';
+
+export const surfaceModifiers=['autoBevel','shrinkwrap','decimate','curveDeform'];
+
+export function modifierParameters(op){
+  const {type}=op;
+  if(type==='mirror')return {clip:op.clip===true,flip:op.flip===true};
+  if(type==='autoBevel'){
+    const angle=op.angle??30,profile=op.profile??.5;
+    if(!Number.isFinite(angle)||angle<0||angle>180||!(Number.isFinite(op.mm)&&op.mm>0)||
+      !Number.isFinite(profile)||profile<.01||profile>.99)throw Error('倒角参数无效');
+    return {angle,profile,clampOverlap:op.clampOverlap!==false};
+  }
+  if(type==='curveDeform'){
+    const angle=op.angle??45,control=op.control??null;
+    if(!['X','Y','Z'].includes(op.axis)||!Number.isFinite(angle)||Math.abs(angle)>360||
+      control!==null&&(!Array.isArray(control)||control.length!==2||!control.every(Number.isFinite)))throw Error('曲线参数无效');
+    return {angle,control};
+  }
+  if(type==='decimate'&&!(Number.isFinite(op.factor)&&op.factor>0&&op.factor<=1))throw Error('简化比例无效');
+  if(type==='shrinkwrap'&&(!Number.isFinite(op.mm??0)||!Number.isSafeInteger(op.cutter)||op.node===op.cutter))throw Error('请选择其他物体作为缩裹目标');
+  return {};
+}
+
+// Bisect first, sharing cut vertex IDs while retaining independent UV corners.
+export function clipMirror(mesh,axis,origin,flip){
+  const intersections=new Map(),onPlane=new Set();
+  const side=c=>(c.p[axis]-origin)*(flip?-1:1);
+  for(const [id,f] of mesh.faces){
+    if(f.every(c=>side(c)<=1e-10)){mesh.faces.delete(id);continue;}
+    if(f.every(c=>side(c)>1e-10))continue;
+    const out=[];
+    f.forEach((a,i)=>{
+      const b=f[(i+1)%f.length],x=side(a),y=side(b);
+      if(Math.abs(x)<=1e-10){
+        const p=a.p.clone();p[axis]=origin;onPlane.add(a.id);out.push({...a,p});
+      }else if(x>0)out.push(a);
+      if(x>1e-10&&y< -1e-10||x< -1e-10&&y>1e-10){
+        const key=edgeKey(a.id,b.id),t=x/(x-y);
+        if(!intersections.has(key)){
+          const p=a.p.clone().lerp(b.p,t);p[axis]=origin;
+          intersections.set(key,{id:mesh.nextVertex++,p});
+        }
+        const cut=intersections.get(key);onPlane.add(cut.id);
+        out.push({...cut,uv:a.uv.clone().lerp(b.uv,t),n:null,extra:a.extra&&blendData([a.extra,b.extra],[1-t,t])});
+      }
+    });
+    triangles(out);mesh.faces.set(id,out);
+  }
+  if(!mesh.faces.size)throw Error('裁切会清空材质分区，请翻转方向或调整平面');
+  return onPlane;
+}
+
+function reduce(mesh,ratio){
+  if(ratio===1)return;
+  const points=[],ids=new Map(),refs=[],rows=[],locked=new Set();
+  const protect=new Set([...(mesh.seams??[]),...(mesh.sharpEdges??[])].flat());
+  for(const f of mesh.faces.values()){
+    const face=f.map(c=>{
+      if(!ids.has(c.id)){
+        ids.set(c.id,points.push(c.p.toArray())-1);refs.push(c);
+      }
+      const i=ids.get(c.id),other=refs[i];
+      if(protect.has(c.id)||!other.uv.equals(c.uv)||other.n&&c.n&&other.n.dot(c.n)<.9999||
+        JSON.stringify(other.extra)!==JSON.stringify(c.extra))locked.add(i);
+      return i;
+    });
+    for(const t of triangles(f))rows.push(t.map(i=>face[i]));
+  }
+  const result=modelTools({mode:'simplify',points,triangles:rows,ratio,locked:[...locked]});
+  if(result.faces===rows.length)return;
+  const faces=new Map();
+  for(const [id,f] of mesh.faces){
+    for(const t of triangles(f)){
+      const tri=t.map(j=>{
+        const c=f[j],i=ids.get(c.id),parent=result.parent[i];
+        return i===parent?c:{...refs[parent],n:null};
+      });
+      if(new Set(tri.map(c=>c.id)).size!==3)continue;
+      polygonNormal(tri);faces.set(faces.has(id)?mesh.nextFace++:id,tri);
+    }
+  }
+  mesh.faces=faces;
+}
+
+function angleEdges(mesh,angle){
+  const edges=new Map(),rows=new Map(),selected=[];
+  mesh.renderIds.forEach((id,i)=>rows.set(id,i));
+  const limit=Math.cos(angle*Math.PI/180);
+  for(const f of mesh.faces.values()){
+    const n=polygonNormal(f);
+    f.forEach((a,i)=>{
+      const b=f[(i+1)%f.length],key=edgeKey(a.id,b.id),prev=edges.get(key);
+      if(prev&&prev.dot(n)<limit-1e-10)selected.push(rows.get(a.id),rows.get(b.id));
+      edges.set(key,n);
+    });
+  }
+  // Give each incident strip its own triangle when several selected
+  // edges meet on the same imported triangle. Preserve its outside edges.
+  const keys=new Set();
+  for(let i=0;i<selected.length;i+=2)keys.add(edgeKey(mesh.renderIds[selected[i]],mesh.renderIds[selected[i+1]]));
+  for(const [id,f] of mesh.faces){
+    if(f.length!==3||f.filter((c,j)=>keys.has(edgeKey(c.id,f[(j+1)%3].id))).length<2)continue;
+    const weights=[1/3,1/3,1/3];
+    const center={id:mesh.nextVertex++,n:null,p:f[0].p.clone().add(f[1].p).add(f[2].p).divideScalar(3),
+      uv:f[0].uv.clone().add(f[1].uv).add(f[2].uv).divideScalar(3),
+      extra:f[0].extra&&blendData(f.map(c=>c.extra),weights)};
+    f.forEach((c,j)=>mesh.faces.set(j?mesh.nextFace++:id,[c,f[(j+1)%3],center]));
+  }
+  return selected;
+}
+
+function wrap(op,{doc,part,primitiveCount,hidden}){
+  const node=op.cutter;
+  if(doc.nodes[node]?.mesh==null||hidden.has(node)||node===op.node)throw Error('缩裹目标无效');
+  const world=worldMatrix(doc,op.node),inverse=world.clone().invert(),toWorld=worldMatrix(doc,node);
+  const positions=[];
+  for(let i=0;i<primitiveCount(node);i++){
+    for(const f of part(node,i).faces.values())for(const tri of triangles(f))for(const j of tri)
+      positions.push(...f[j].p.clone().applyMatrix4(toWorld).toArray());
+  }
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute(positions,3));
+  const bvh=new MeshBVH(geometry,{indirect:true});
+  return p=>{
+    const hit=bvh.closestPointToPoint(p.clone().applyMatrix4(world));
+    if(!hit)throw Error('缩裹未找到目标表面');
+    const q=hit.point;
+    if(op.mm){
+      const v=i=>new Vector3().fromArray(positions,9*hit.faceIndex+3*i),a=v(0);
+      q.addScaledVector(v(1).sub(a).cross(v(2).sub(a)).normalize(),op.mm/1000);
+    }
+    return q.applyMatrix4(inverse);
+  };
+}
+
+function deform(inputs,op,context){
+  const points=[],ids=new Map();
+  for(const mesh of inputs)for(const face of mesh.faces.values())for(const c of face)
+    if(!ids.has(c.p))ids.set(c.p,points.push(c.p.toArray())-1);
+  const axis=['X','Y','Z'].indexOf(op.axis);
+  let result;
+  if(op.type==='shrinkwrap'){
+    const project=wrap(op,context);
+    result=points.map(q=>project(new Vector3(...q)));
+  }else if(op.control){
+    const lo=points.reduce((m,q)=>Math.min(m,q[axis]),Infinity),hi=points.reduce((m,q)=>Math.max(m,q[axis]),-Infinity);
+    if(hi-lo<1e-12)throw Error('变形轴上没有跨度');
+    const curve=new CatmullRomCurve3([0,...op.control,0].map((d,i)=>new Vector3(lo+(hi-lo)*i/3,d/1000,0)));
+    const b=(axis+1)%3;
+    result=points.map(q=>{
+      const u=(q[axis]-lo)/(hi-lo),p=curve.getPointAt(u),t=curve.getTangentAt(u);
+      const r=q.slice();r[axis]=p.x-t.y*q[b];r[b]=p.y+t.x*q[b];return new Vector3(...r);
+    });
+  }else result=modelTools({mode:'bend',points,axis,angle:op.angle}).map(q=>new Vector3(...q));
+  for(const mesh of inputs)for(const [id,face] of mesh.faces){
+    const f=face.map(c=>({...c,p:result[ids.get(c.p)],n:null}));
+    polygonNormal(f);triangles(f);mesh.faces.set(id,f);
+  }
+}
+
+export function applySurfaceModifier(op,context){
+  const {doc,primitiveCount,part,reserveAtlas,indexSelection,transform}=context;
+  const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
+  let width;
+  if(op.type==='curveDeform'||op.type==='shrinkwrap')deform(inputs,op,context);
+  else for(const [i,mesh] of inputs.entries()){
+    if(op.type==='decimate'){reduce(mesh,op.factor);continue;}
+    const metric=worldMatrix(doc,op.node).setPosition(0,0,0);
+    transform(mesh,metric);
+    const edge=angleEdges(mesh,op.angle);
+    if(edge.length){
+      reserveAtlas(op.node,i,mesh);
+      const value=editMesh(mesh,{...op,type:'bevel',edge,localStrip:true,openStrip:true,angleStrip:true});
+      width=Math.min(width??Infinity,value);
+    }
+    transform(mesh,metric.invert());
+  }
+  if(op.type==='autoBevel'&&width===undefined)throw Error('没有达到指定夹角的边，请减小最小夹角');
+  for(const mesh of inputs)indexSelection(mesh);
+  return width;
+}

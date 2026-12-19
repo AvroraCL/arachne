@@ -12,9 +12,9 @@ export const objectEditLabels={
   triangulateFaces:'面三角化',joinTriangles:'三角面转四边面',markSeam:'标记缝合边',clearSeam:'清除缝合边'
 };
 export function bevelHint(op,result){
-  return op.type==='bevel'&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
+  return ['bevel','autoBevel'].includes(op.type)&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
 }
-export const meshLabels={vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
+export const meshLabels={autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
   const dialog=document.createElement('dialog');dialog.className='paint-form-dialog mesh-smoothing-dialog';
@@ -76,7 +76,27 @@ export function createMeshOperationDialog({request,preview,focus}){
       numeric('ny','局部 Y',-(op.axis?.[2]??0),'any');
       numeric('nz','局部 Z',op.axis?.[1]??1,'any');
     }
-    if(type==='mirror'||type==='array')select('axis','局部轴',[['X','X'],['Y','Y'],['Z','Z']],axis);
+    if(type==='mirror'||type==='array'||type==='curveDeform')select('axis','局部轴',[['X','X'],['Y','Y'],['Z','Z']],axis);
+    if(type==='mirror')select('clip','裁切与合并',[['off','关闭'],['positive','保留正侧'],['negative','保留负侧']],
+      op.clip?((axis==='Y')!==!!op.flip?'negative':'positive'):'off');
+    if(type==='decimate')numeric('ratio','目标三角面比例（%）',100*(op.factor??.5),'any',.01,100);
+    if(type==='autoBevel'){
+      numeric('angle','最小夹角（°）',op.angle??30,'any',0,180);
+      numeric('mm','倒角宽度（mm）',op.mm??1,'any',.000001);
+    }
+    if(type==='curveDeform'){
+      select('path','路径',[['arc','圆弧'],['curve','样条曲线']],op.control?'curve':'arc');
+      numeric('angle','圆弧角度（°）',op.angle??45,'any',-360,360);
+      numeric('first','样条偏移 1（mm）',op.control?.[0]??20,'any');
+      numeric('last','样条偏移 2（mm）',op.control?.[1]??-20,'any');
+      const sync=()=>{
+        const arc=fields.path.value==='arc';
+        fields.angle.parentElement.hidden=!arc;
+        fields.first.parentElement.hidden=fields.last.parentElement.hidden=arc;
+      };
+      fields.path.onchange=sync;sync();
+    }
+    if(type==='shrinkwrap')numeric('mm','表面偏移（mm）',op.mm??0,'any');
     if(type==='solidify'){
       numeric('mm','厚度（局部 mm）',op.mm??2,'any',0.000001);
       select('direction','方向',[['in','向内'],['both','双向'],['out','向外']],op.direction??'in');
@@ -113,7 +133,7 @@ export function createMeshOperationDialog({request,preview,focus}){
       sharp.title='在焊缝两侧的自定义法线不连续时保留分离法线，并标记锐边';
       field('sharpEdges','锐边',sharp);
     }
-    if(type==='bevel'){
+    if(type==='bevel'||type==='autoBevel'){
       numeric('segments','段数',op.segments??1,1,1,32);
       numeric('profile','轮廓（两段及以上）',op.profile??.5,'any',.01,.99);
       const clamp=document.createElement('input');clamp.type='checkbox';
@@ -124,15 +144,15 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(type==='loop')numeric('factor','沿边位置（%）',100*(op.factor??.5),'any',.001,99.999);
     if(index==null&&!op.targets&&['extrude','inset','loop','bevel'].includes(type))
       select('scope','编辑范围',[['result','当前网格'],['source','原件及其镜像、阵列副本']],'result');
-    if(index!=null&&['solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
+    if(index!=null&&['autoBevel','decimate','curveDeform','shrinkwrap','solidify','array','mirror','difference','union','intersection','weightedNormals','subdivide'].includes(type)){
       const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=!op.disabled;
       field('enabled','启用修改器',enabled);
       select('move','顺序',[[0,'保持位置'],[-1,'上移一层'],[1,'下移一层']],0);
     }
-    if(['difference','union','intersection'].includes(type)){
+    if(['shrinkwrap','difference','union','intersection'].includes(type)){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
       if(op.cutter!=null&&!choices.some(([id])=>id===op.cutter))choices.push([op.cutter,op.cutterName??'物体 '+op.cutter]);
-      select('cutter','切割物体',choices,op.cutter);
+      select('cutter',type==='shrinkwrap'?'目标表面':'切割物体',choices,op.cutter);
     }
   }
   function payload(){
@@ -140,6 +160,10 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(axis)op.axis={X:'X',Y:'Z',Z:'Y'}[axis];
     if(fields.mm)op.mm=fields.mm.valueAsNumber*(axis==='Y'?-1:1);
     if(op.type==='weld'&&!(op.mm>0))throw Error('合并距离必须大于零');
+    if(fields.clip)Object.assign(op,{clip:fields.clip.value!=='off',flip:(fields.clip.value==='negative')!==(axis==='Y')});
+    if(fields.ratio)op.factor=fields.ratio.valueAsNumber/100;
+    if(fields.angle)op.angle=fields.angle.valueAsNumber;
+    if(fields.path)op.control=fields.path.value==='curve'?[fields.first.valueAsNumber,fields.last.valueAsNumber]:null;
     if(fields.rim)Object.assign(op,{rim:fields.rim.checked,direction:fields.direction.value});
     if(fields.method)op.method=fields.method.value;
     if(fields.shift)op.shift=fields.shift.valueAsNumber;

@@ -5,7 +5,7 @@ import {paintToolsExecutable} from '../paint-tools.mjs';
 import {modelTools} from '../public/uv-selection-geometry.mjs';
 import {inspectObject} from '../mesh-inspection.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,loadPart,boundary} from '../mesh-glb.mjs';
+import {unpack,loadPart,boundary,writer} from '../mesh-glb.mjs';
 
 const cube=()=>execFileSync(paintToolsExecutable(),['primitive-glb','cube','测试']);
 const edit=(bytes,op,index)=>evaluateMesh(bytes,{operation:{node:0,primitive:0,...op},index});
@@ -36,4 +36,36 @@ test('individual walls differ from normal extrusion and are editable',async()=>{
   assert.equal(meshHistory(full.bytes)[0].method,'normals');
   const closed=await edit(b,{...op,method:'normals',triangles:Array.from({length:12},(_,i)=>i)});
   assert.equal(read(closed.bytes).faces.size,6);
+});
+
+test('clipped mirror welds the plane and an angle modifier can be disabled',async()=>{
+  const b=cube();
+  const r=await edit(b,{type:'mirror',axis:'X',mm:0,clip:true});
+  assert.equal(inspectObject(r.bytes,0).boundary,0);
+  assert.equal(read(r.bytes).faces.size,10);
+  const op={type:'autoBevel',mm:10,angle:45,segments:2};
+  const bevel=await edit(b,op);
+  assert.ok(read(bevel.bytes).faces.size>6);
+  assert.equal(inspectObject(bevel.bytes,0).boundary,0);
+  const disabled=await edit(bevel.bytes,{...op,disabled:true},0);
+  assert.equal(read(disabled.bytes).faces.size,6);
+});
+test('shrinkwrap projects onto a separate object and preserves its source',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes.push({mesh:0,scale:[.8,.8,.8]});
+  const b=writer(doc,bin).finish();
+  const r=await edit(b,{type:'shrinkwrap',cutter:1,mm:0});
+  assert.ok(Math.abs(read(r.bytes).faces.values().next().value[0].p.length()-Math.sqrt(3)*.8)<1e-6);
+  assert.equal(loadPart(unpack(r.bytes),1).faces.size,6);
+  await assert.rejects(edit(b,{type:'shrinkwrap',cutter:0}));
+});
+test('simplification respects locked vertices, bend and spline preserve UVs',async()=>{
+  const b=cube();
+  for(const control of [null,[40,-40]]){
+    const m=read((await edit(b,{type:'curveDeform',axis:'X',angle:20,control})).bytes);
+    assert.deepEqual([...m.faces.values()].flat().map(c=>c.uv.toArray().join()).sort(),[...read(b).faces.values()].flat().map(c=>c.uv.toArray().join()).sort());
+    if(!control)assert.notDeepEqual([...m.faces.values()].flat().map(c=>c.p.x).sort(),[...read(b).faces.values()].flat().map(c=>c.p.x).sort());
+  }
+  const r=await edit(b,{type:'decimate',factor:.1});
+  assert.equal(read(r.bytes).faces.size,6);
 });
