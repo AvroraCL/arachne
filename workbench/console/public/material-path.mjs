@@ -7,15 +7,21 @@ import {enhanceSelectMenu} from './paint-select.mjs';
 export function pathControls(root){
   root.innerHTML=`<div class="texture-line"><label>印章</label><select aria-label="路径图案">
     <option value="rivet">铆钉</option><option value="stitch">缝线</option>
-    <option value="weld">焊缝</option><option value="stripe">警戒条纹</option></select>
+    <option value="weld">焊缝</option><option value="stripe">警戒条纹</option>
+    <optgroup label="粒子"><option value="rain">雨痕</option><option value="mud">泥浆飞溅</option><option value="flow">液体流淌</option></optgroup></select>
     <label><input type="checkbox" checked data-smooth>平滑</label></div>
     <div class="texture-line"><label>间距 %</label><input type="number" aria-label="路径间距" min="5" max="800" value="135" required>
-    <label>方向 °</label><input type="number" aria-label="路径方向" min="-360" max="360" value="0" required></div>`;
-  const shape=root.querySelector('select'),[smooth,spacing,angle]=root.querySelectorAll('input');
-  shape.onchange=()=>spacing.value=({rivet:135,stitch:118,weld:26,stripe:90})[shape.value];
+    <label>方向 °</label><input type="number" aria-label="路径方向" min="-360" max="360" value="0" required></div>
+    <div class="texture-line" hidden data-particles><label>扩散 %</label><input type="number" aria-label="粒子扩散" min="0" max="400" value="100" required>
+    <label>重力 %</label><input type="number" aria-label="粒子重力" min="0" max="400" value="100" required></div>`;
+  const shape=root.querySelector('select'),[smooth,spacing,angle,spread,gravity]=root.querySelectorAll('input');
+  shape.onchange=()=>{
+    spacing.value=({rivet:135,stitch:118,weld:26,stripe:90,rain:38,mud:85,flow:80})[shape.value];
+    spread.parentElement.hidden=!['rain','mud','flow'].includes(shape.value);
+  };
   enhanceSelectMenu(shape);
   const graph=nodeEditor(root);
-  return ()=>({...graph(),shape:shape.value,smooth:smooth.checked,spacing:+spacing.value,angle:+angle.value});
+  return ()=>({...graph(),spread:+spread.value,gravity:+gravity.value,shape:shape.value,smooth:smooth.checked,spacing:+spacing.value,angle:+angle.value});
 }
 
 export function planPath(points,diameter,options){
@@ -23,7 +29,7 @@ export function planPath(points,diameter,options){
     const curve=new CatmullRomCurve3(points.map(([x,y])=>new Vector3(x,y,0)));
     points=curve.getPoints(points.length*3).map(p=>[p.x,p.y]);
   }
-  return pathStamps({...options,points,step:Math.max(1,diameter*options.spacing/100)});
+  return pathStamps({...options,diameter,points,step:Math.max(1,diameter*options.spacing/100)});
 }
 
 export function drawPath(ctx,stamps,diameter,config,channel,ink){
@@ -33,7 +39,7 @@ export function drawPath(ctx,stamps,diameter,config,channel,ink){
     ctx.save();
     ctx.translate(x,y);ctx.rotate(angle);ctx.scale(size,size);
     ctx.fillStyle=stampInk(channel,ink,config,mix,rough,height);
-    if(config.shape==='rivet'){
+    if(['rivet','rain','mud','flow'].includes(config.shape)){
       ctx.beginPath();ctx.arc(0,0,.48,0,Math.PI*2);ctx.fill();
     }else if(config.shape==='stitch'){
       ctx.beginPath();ctx.roundRect(-.48,-.14,.96,.28,.14);ctx.fill();

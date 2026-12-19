@@ -53,3 +53,18 @@ test('portable parameters update nested targets together and preserve unrelated 
   assert.equal(base.values.color,'#ff00ff');
   assert.deepEqual(parameterOperations(targets,new Map(),new Map()),[]);
 });
+
+test('particles are seeded, follow screen gravity and preserve node values',()=>{
+  for(const shape of ['rain','mud','flow']){
+    const cfg={shape,spacing:100,angle:0,seed:9,spread:100,gravity:100};
+    const run=opts=>planPath([[0,0]],30,{...cfg,...opts});
+    const a=run({});
+    assert.deepEqual(a,run({}));
+    assert.notDeepEqual(a,run({seed:8}));
+    assert.ok(a.length>5);
+    assert.ok(a.every(p=>p[3]>0&&p[5]===.45));
+    assert.ok(run({angle:90}).every(([x,y],i)=>Math.hypot(x+a[i][1],y-a[i][0])<1e-8));
+    if(shape!=='mud')assert.ok(a.at(-1)[1]>0 && run({gravity:0}).at(-1)[1]===0);
+    assert.throws(()=>run({spread:-1}));
+  }
+});

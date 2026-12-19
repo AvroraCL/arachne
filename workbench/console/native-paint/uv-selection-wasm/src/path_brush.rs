@@ -7,6 +7,11 @@ use std::f64::consts::TAU;
 struct Path {
     points: Vec<[f64; 2]>,
     step: f64,
+    diameter: Option<f64>,
+    shape: Option<String>,
+    spread: Option<f64>,
+    gravity: Option<f64>,
+
     angle: f64,
     #[serde(default)]
     seed: u32,
@@ -66,7 +71,19 @@ pub fn plan(bytes: &[u8]) -> Result<Vec<[f64; 7]>, &'static str> {
     }
     let mut result = Vec::new();
     let stamp = |[x, y]: [f64; 2], heading: f64, i: usize| {
-        let mut out = [x, y, heading + p.angle.to_radians(), 1., 0., 0.45, 0.8];
+        let mut out = [
+            x,
+            y,
+            (if matches!(p.shape.as_deref(), Some("flow" | "rain" | "mud")) {
+                0.
+            } else {
+                heading
+            }) + p.angle.to_radians(),
+            1.,
+            0.,
+            0.45,
+            0.8,
+        ];
         for (k, n) in p.nodes.iter().enumerate() {
             let t = match n.source {
                 Signal::Random => {
@@ -111,5 +128,72 @@ pub fn plan(bytes: &[u8]) -> Result<Vec<[f64; 7]>, &'static str> {
     if result.is_empty() {
         result.push(stamp(p.points[0], 0., 0))
     }
-    Ok(result)
+    match p.shape.as_deref() {
+        Some(kind @ ("rain" | "mud" | "flow")) => particles(&p, kind, &result),
+        _ => Ok(result),
+    }
+}
+
+// Screen-space gravity is independent of stroke direction. Project these dabs
+// once with the existing visibility pass, including the tails outside the path.
+fn particles(p: &Path, kind: &str, origins: &[[f64; 7]]) -> Result<Vec<[f64; 7]>, &'static str> {
+    let d = p.diameter.unwrap_or_default();
+    let g = p.gravity.unwrap_or(100.) / 100.;
+    let spread = p.spread.unwrap_or(100.) / 100.;
+    if !(0.01..=8192.).contains(&d) || !(0.0..=4.).contains(&g) || !(0.0..=4.).contains(&spread) {
+        return Err("粒子参数无效");
+    }
+    let mut out = Vec::new();
+    for (i, origin) in origins.iter().enumerate() {
+        let [x, y, a, scale, ..] = *origin;
+        let (sin, cos) = a.sin_cos();
+        let rand = |j: u32| random(p.seed ^ ((i as u32 + 1) * 1024 + j).wrapping_mul(0x9e3779b9));
+        let mut dab = |u: f64, v: f64, w: f64| {
+            let mut s = *origin;
+            s[0] = x + d * scale * (u * cos - v * sin);
+            s[1] = y + d * scale * (v * cos + u * sin);
+            s[3] = w * scale;
+            out.push(s);
+        };
+        if kind == "mud" {
+            dab(0., 0., 0.24 + rand(0) * 0.36);
+            for j in 1..=24 {
+                let (vx, vy) = (TAU * rand(j * 3)).sin_cos();
+                let t = rand(j * 3 + 1).powi(2);
+                dab(
+                    vx * t * spread,
+                    vy * t * spread + 0.6 * g * t * t,
+                    (0.04 + rand(j * 3 + 2) * 0.16) * (1. - 0.67 * t),
+                );
+            }
+        } else {
+            let rain = kind == "rain";
+            let length = g * (0.18 + rand(1).powi(2) * if rain { 1.4 } else { 2.6 });
+            let width = if rain { 0.045 } else { 0.14 } * (0.75 + rand(2) * 0.5);
+            let offset = spread * (rand(3) - 0.5);
+            let phase = rand(4) * TAU;
+            let steps = (length / (width * 0.32)).ceil().max(1.) as u32;
+            for j in 0..=steps {
+                let t = j as f64 / steps as f64;
+                let v = length * t;
+                let u = offset
+                    + spread
+                        * if rain {
+                            0.022 * v * phase.cos()
+                        } else {
+                            0.072 * ((phase + v * 3.).sin() - phase.sin())
+                        };
+                let w = if j == steps {
+                    1.65
+                } else {
+                    0.65 + 0.35 * (TAU * t).cos().abs()
+                };
+                dab(u, v, w * width);
+            }
+        }
+        if out.len() > 32768 {
+            return Err("粒子过多，请增大间距或缩短路径");
+        }
+    }
+    Ok(out)
 }
