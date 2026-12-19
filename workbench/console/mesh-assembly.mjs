@@ -23,6 +23,9 @@ export function assemblyStep(request,count){
      nodes.some(i=>!Number.isSafeInteger(i)||i<0||i>=count)||new Set(nodes).size!==nodes.length)
     throw Error('请重新选择要处理的网格');
   const step={type,node,nodes};
+  // Raw glTF may repeat a position on each side of an attribute seam.
+  // Keep legacy recipes on their original accessor-based indexing.
+  if(surfaceTypes.has(type)||topologyTypes.has(type))step.geometricEdges=true;
   if(type==='bridgeEdges'){
     const {segments=1,twist=0,ease=false}=operation;
     if(!Number.isInteger(segments)||segments<1||segments>64||!Number.isInteger(twist)||Math.abs(twist)>4096)throw Error('桥接参数无效');

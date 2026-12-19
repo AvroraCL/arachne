@@ -430,7 +430,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
         return op.primitive===i||modifiers.includes(op.type);
       });
       const assembly=assemblyTypes.has(first?.type);
-      changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
+      changed.set(k,{node,i,mesh:loadPart(file,node,i,(assembly&&!first.geometricEdges&&first.type!=='subdivideEdges')||['weld','deleteElements','vertexPatch','replaceTriangles'].includes(first?.type),assembly||first?.type==='deleteElements'||steps.some(s=>s.type==='addPrimitive'&&!s.editObject&&s.node===node))});
     }
     return changed.get(k).mesh;
   }

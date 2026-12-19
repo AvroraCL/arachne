@@ -42,7 +42,7 @@ function interpolate(face,[id,i,t],positions){
   return {id,extra:a.extra&&blendData([a.extra,b.extra],[1-t,t]),p:positions.get(id),uv:a.uv.clone().lerp(b.uv,t),
     n:a.n&&b.n?a.n.clone().lerp(b.n,t).normalize():null};
 }
-function splitMarkers(marked,chains){
+export function splitMarkers(marked,chains){
   if(!marked)return;
   const edges=new Map(chains.map(c=>[edgeKey(c[0],c.at(-1)),c]));
   return marked.flatMap(([a,b])=>{

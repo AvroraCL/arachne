@@ -1,3 +1,4 @@
+import {splitMarkers} from './mesh-topology-edit.mjs';
 import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData} from './mesh-corner-data.mjs';
@@ -206,11 +207,13 @@ function ring(mesh,op){
       throw Error('此边是四边面的对角线，请移到外侧边环切');
   }
   let [a,b]=edge;
-  const start=edgeKey(a,b),seen=new Set(),cuts=new Map();
+  const start=edgeKey(a,b),seen=new Set(),cuts=new Map(),chains=[];
   function cut(u,v){
     const key=edgeKey(u.id,v.id);
     if(!cuts.has(key)){
       cuts.set(key,mesh.nextVertex);
+      if(mesh.seams?.length||mesh.sharpEdges?.length)
+        chains.push([u.id,...Array.from({length:count},(_,i)=>mesh.nextVertex+i),v.id]);
       mesh.nextVertex+=count;
     }
     // Keep cut IDs continuous around the ring, but interpolate UVs on each side of seams.
@@ -251,6 +254,10 @@ function ring(mesh,op){
   }
   if(!walk(false))walk(true);
   if(!inserted.size)throw Error('选边两侧没有可环切的四边面');
+  if(chains.length){
+    mesh.seams=splitMarkers(mesh.seams,chains);
+    mesh.sharpEdges=splitMarkers(mesh.sharpEdges,chains);
+  }
   return inserted;
 }
 

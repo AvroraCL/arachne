@@ -24,11 +24,20 @@ test('M-01 上盖单边细分在 UV 缝两侧共用一个中点，环切后可�
   assert.equal(m.triFaces.length,top.triFaces.length+2);
   assert.equal(new Set(m.renderIds).size,new Set(top.renderIds).size+1);
   assert.equal(boundary([...m.faces.values()]).length,0);
+  const tagged=await apply(node,'markSeam',parts([75,74]));
+  const split=await apply(node,'subdivideEdges',parts(tagged.selection.edges),tagged.bytes);
+  assert.equal(inspectObject(split.bytes,node).boundary,0);
+  assert.equal(loadPart(unpack(split.bytes),node).seams.length,2);
+  await assert.rejects(apply(node,'extrudeEdges',{...parts([75,74]),offset:[0,.001,.001]}),/开放边/);
   const joined=await apply(node,'joinTriangles',parts(top.triFaces.map((_,i)=>i)));
   const loop=await apply(node,'loop',{edge:[0,1],factor:.5},joined.bytes);
-  assert.equal(loop.selection.edges.length,10);
+  assert.equal(loop.selection.edges.length,40);
+  const seam=await apply(node,'markSeam',parts([0,1]),joined.bytes);
+  const crossed=await apply(node,'loop',{edge:seam.selection.edges,factor:.4,count:3},seam.bytes);
+  assert.equal(inspectObject(crossed.bytes,node).boundary,0);
+  assert.equal(loadPart(unpack(crossed.bytes),node).seams.length,4);
   const marked=await apply(node,'markSeam',parts(loop.selection.edges),loop.bytes);
-  assert.equal(loadPart(unpack(marked.bytes),node).seams.length,5);
+  assert.equal(loadPart(unpack(marked.bytes),node).seams.length,20);
 });
 
 test('M-01 前腿线束可沿两条边挤出或桥接两段边界',async()=>{

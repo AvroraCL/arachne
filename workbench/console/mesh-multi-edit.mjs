@@ -32,6 +32,12 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
         mesh.renderIds.push(id);
       }
     }
+    // Remap both marker sets before cutting. A cut crossing a material
+    // border must split the markers on both sides in merged vertex space.
+    if(op.type==='loop')for(const field of ['seams','sharpEdges']){
+      const marks=inputs.flatMap((input,i)=>(input[field]??[]).map(edge=>edge.map(id=>mesh.bindings[i].local.get(id))));
+      if(marks.length)mesh[field]=marks;
+    }
     const before=new Set(mesh.faces.values()),metric=worldMatrix(doc,node).setPosition(0,0,0);
     if(op.type!=='loop')reserveAtlas(node,slot,mesh);
     transform(mesh,metric);
@@ -44,7 +50,7 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
       input.faces=new Map();input.affected=new Set();
       input.nextFace=mesh.nextFace;input.nextVertex=mesh.nextVertex;
       for(const field of ['seams','sharpEdges'])if(input[field])
-        input[field]=input[field].map(edge=>edge.map(id=>mesh.bindings[i].local.get(id)));
+        input[field]=op.type==='loop'?mesh[field]??[]:input[field].map(edge=>edge.map(id=>mesh.bindings[i].local.get(id)));
     }
     for(const [id,face] of mesh.faces){
       const input=inputs[mesh.slots.get(id)??slot];
