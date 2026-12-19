@@ -12,9 +12,21 @@ button:not(:disabled,.clip):hover{background:var(--chrome-hover,#454545)}
 :focus-visible{outline:2px solid var(--chrome-focus,#6b9be0);outline-offset:-2px}
 button.primary,button.active{background:var(--blue);color:white}
 button.primary:hover:not(:disabled){background:var(--chrome-accent-hover,#5480c4);color:white}
-#preview{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#141414;padding:10px}
+#preview{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#141414;padding:10px;overflow:hidden}
+#stage{position:relative;display:grid;place-items:center;max-width:100%;max-height:100%;box-shadow:0 4px 20px #0008;touch-action:none}
+#stage canvas{display:block;width:100%;height:100%;min-height:0;min-width:0;object-fit:contain}
+#overlay{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2}
+#overlay .guide{stroke:#6ea8ff;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;opacity:.9}
+#overlay .guide.subtitle{stroke:#f2ba63}
+#overlay .box{fill:transparent;stroke:#6ea8ff;stroke-width:1.4;vector-effect:non-scaling-stroke;pointer-events:all;cursor:move}
+#overlay .stem{stroke:#6ea8ff;stroke-width:1.2;vector-effect:non-scaling-stroke}
+#overlay .handle{fill:#1e1e1e;stroke:#8cbcff;stroke-width:1.6;vector-effect:non-scaling-stroke;pointer-events:all}
+#overlay .handle[data-handle=nw],#overlay .handle[data-handle=se]{cursor:nwse-resize}
+#overlay .handle[data-handle=ne],#overlay .handle[data-handle=sw]{cursor:nesw-resize}
+#overlay .handle[data-handle=rot]{cursor:grab;fill:#2d4a74}
+#hud{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:3;padding:3px 9px;border-radius:4px;background:#1b1b1be6;color:#f0f0f0;font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none;box-shadow:0 3px 10px #0008,0 0 0 1px #ffffff14}
+#hud[hidden]{display:none}
 #abort{position:absolute;bottom:0;right:4px;background:#6a3434;z-index:2}
-#preview canvas{display:block;width:100%;height:100%;min-height:0;min-width:0;object-fit:contain}
 aside{height:100%;display:flex;flex-direction:column;background:#252526;min-height:0}
 #tabs{background:#303030;padding:6px;gap:4px}
 #tabs button,.row button{flex:1}
@@ -25,7 +37,10 @@ label span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 input[type=color]{width:100%;padding:2px}
 input[type=number]{font-variant-numeric:tabular-nums;text-align:right;appearance:textfield}
 input::-webkit-inner-spin-button{appearance:none}
-input,select{background:#19191b}
+input,select,textarea{background:var(--chrome-field,#1d1d1d);color:inherit;font:inherit;border:0;border-radius:var(--chrome-radius,4px);padding:4px 8px;min-width:0}
+textarea{width:100%;min-height:48px;resize:vertical;line-height:1.4}
+input[type=checkbox]{width:14px;height:14px;min-height:14px;padding:0;justify-self:start;accent-color:var(--blue)}
+.clip .trans-badge{position:absolute;right:6px;top:3px;font-size:10px;line-height:1.2;padding:1px 5px;border-radius:3px;background:#00000066;color:#d6e6ff;text-indent:0;pointer-events:none}
 p{white-space:pre-wrap;overflow-wrap:anywhere}
 details{margin-top:16px}
 summary{cursor:pointer}

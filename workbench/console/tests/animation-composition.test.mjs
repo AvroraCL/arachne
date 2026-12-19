@@ -179,3 +179,29 @@ test('cursor selection, ripple, non-ripple tail safety and snapping both overlay
   retime(a,40);fitLayers(p,280);
   assert.deepEqual([tail.start,tail.end],[229,239]);
 });
+
+test('layers compositions support vertical/4K sizes, standard fps, styled text and shot transitions',async()=>{
+  const {project:p,assets}=blankComposition();
+  p.width=1080;p.height=1920;p.fps=30;
+  p.shots=[
+    {...sceneShot({start:1,end:60,fps:24},30,'开场'),transition:'fade',transitionFrames:12},
+    {...sceneShot({start:61,end:120,fps:24},30,'特写'),transition:'dissolve',transitionFrames:15}
+  ];
+  p.layers=[{
+    ...layer(),text:'S-09 声学信号发生器\n竖屏展示',fontSize:.055,font:'sans',align:'center',
+    strokeColor:'#111111',strokeWidth:.08,shadow:true,boxColor:'#000000',boxOpacity:.6
+  }];
+  const blob=new Blob([await encodeComposition(p,assets,zipSync)]);
+  assert.deepEqual(await openComposition(blob,unzipSync),{project:p,assets});
+  for(const bad of [
+    {width:1081},{height:120},{fps:45},
+    {shots:[{...sceneShot(null,30),transition:'wipe'}]},
+    {shots:[{...sceneShot(null,30),transitionFrames:0}]},
+    {layers:[{...layer(),fontSize:.5}]},
+    {layers:[{...layer(),font:'comic'}]},
+    {layers:[{...layer(),align:'justify'}]},
+    {layers:[{...layer(),boxOpacity:1.5}]}
+  ]){
+    assert.throws(()=>validateComposition({...p,...bad},assets));
+  }
+});

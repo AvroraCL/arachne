@@ -1,4 +1,4 @@
-import {duration,layout,sceneSample,sceneShot,sourceRange,localTime,parameters,sampleKeys,transitions,validateComposition} from './composition-project.mjs';
+import {aspectPresets,duration,layout,localTime,parameters,sampleKeys,sceneSample,sceneShot,sceneTransitions,sourceRange,supportedFps,textAligns,textFonts,transitions,validateComposition} from './composition-project.mjs';
 import {activeItem,retime,writeKey,fitLayers,releaseImage,splitItem,trimItem,trimLimits,snapEdge,itemLength} from './composition-edit.mjs';
 import {createComposition} from './composition-engine.mjs';
 
@@ -8,12 +8,26 @@ const element=(tag,text,cls)=>{
   if(cls)node.className=cls;
   return node;
 };
+const svgEl=(tag,attrs={})=>{
+  const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));
+  return node;
+};
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const labels={x:'位置 X',y:'位置 Y',scale:'缩放',rotation:'旋转 °',opacity:'不透明度',
   yaw:'水平环绕 °',tilt:'俯仰 °',split:'切片偏移',scatter:'碎片散开',fold:'UV 卷合偏移',wave:'织物起伏'};
 const titles=['原始转场','直接切换','交叉溶解','遮罩擦除','推移','圆形揭示'];
+const sceneTransitionLabels=['直接切换','交叉叠化','黑场淡入淡出'];
+const fontLabels=['无衬线','衬线','等宽'];
+const alignLabels=['左对齐','居中','右对齐'];
 const sourceLabels={print:'版画',hands:'手部序列图',machine:'织机序列图',construct:'构成',arch:'建筑',horse:'奔马序列图',
   marble:'大理石贴图',paint:'瓷瓶贴图',art:'织物画面',mark:'标志',brand:'字标'};
+
+function previewDimensions(project){
+  const maxEdge=960,scale=Math.min(1,maxEdge/Math.max(project.width,project.height));
+  const even=n=>Math.max(2,Math.round(n/2)*2);
+  return [even(project.width*scale),even(project.height*scale)];
+}
 
 const sheet=`<div id="sheet">
         <nav><button id="addScene">＋ 三维场景</button><button id="addText">＋ 文字</button><button id="addImage">＋ 图片</button><button id="sound">配乐</button>
@@ -33,17 +47,31 @@ const tabs=`<aside>
         <div id="tabs"><button id="edit">属性</button><button id="sources">素材</button><button id="settings">合成设置</button></div>
         <section></section>
       </aside>`;
-const preview=`<div id="preview"><canvas width="960" height="540" aria-label="合成预览"></canvas></div>`;
+const preview=`<div id="preview"><div id="stage"><canvas width="960" height="540" aria-label="合成预览"></canvas><svg id="overlay" aria-hidden="true"></svg><div id="hud" hidden></div></div></div>`;
 
 // One engine and one playhead per document. Area instances only own views.
 export async function createStudio({project:p,assets},write,initialFrame=0,getHashes,documentState){
   const engine=await createComposition(p,assets,documentState);
   const views=new Set(),canvas=element('canvas');
-  canvas.width=960;canvas.height=540;
+  const [initW,initH]=previewDimensions(p);
+  canvas.width=initW;canvas.height=initH;
   let frame=clamp(initialFrame,0,duration(p)-1),selected=layout(p).find(s=>frame<=s.end)?.shot??p.layers[0];
   let tab='edit',panel,renderPending=false,busy=false,playing=false,raf,cancel=false,disposed=false;
-  let snapping=true,ripple=true,drag=null;
+  let snapping=true,ripple=true,drag=null,stageDrag=null;
   const outputSettings={type:'mp4',start:1,end:null,bitrate:p.profile==='interlace'?40000000:22000000};
+  const syncCanvasSize=()=>{
+    const [w,h]=previewDimensions(p);
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+    for(const v of views){
+      if(v.kind==='composite'){
+        const c=v.root.querySelector('canvas'),stage=v.$('stage'),svg=v.$('overlay');
+        if(c&&(c.width!==w||c.height!==h)){c.width=w;c.height=h;}
+        if(stage)stage.style.aspectRatio=p.width+' / '+p.height;
+        if(svg)svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+        if(v.formatLabel)v.formatLabel.textContent=p.width+' × '+p.height+'   '+p.fps+' fps';
+      }
+    }
+  };
   const status=text=>{
     for(const {kind,$,ctx} of views){
       if(kind==='sequence')$('film-status').textContent=text;
@@ -88,6 +116,18 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     });
     return field(name,el);
   }
+  function checkbox(name,checked,fn){
+    const el=element('input');
+    el.type='checkbox';el.checked=!!checked;
+    el.onchange=guard(()=>fn(el.checked));
+    return field(name,el);
+  }
+  function textarea(name,value,fn){
+    const el=element('textarea');
+    el.value=value;el.maxLength=256;el.rows=2;
+    el.onchange=guard(()=>fn(el.value));
+    return field(name,el);
+  }
   function select(name,choices,values,value,fn){
     const el=element('select');
     choices.forEach((s,i)=>el.append(new Option(s,values[i])));
@@ -125,7 +165,115 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       }
     }).finally(()=>{pending=null;});
   }
+  function renderOverlay(guides=[]){
+    const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d');
+    const activeLayer=selected&&p.layers.includes(selected)&&!selected.hidden&&frame>=selected.start&&frame<=selected.end?selected:null;
+    const box=activeLayer&&!playing?engine.measureLayer(ctx,activeLayer,frame,w,h):null;
+    for(const v of views){
+      if(v.kind!=='composite')continue;
+      const svg=v.$('overlay');
+      if(!svg)continue;
+      svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+      svg.replaceChildren();
+      for(const g of guides){
+        svg.append(svgEl('line',{
+          x1:g.axis==='x'?g.at:0,y1:g.axis==='y'?g.at:0,
+          x2:g.axis==='x'?g.at:w,y2:g.axis==='y'?g.at:h,
+          class:'guide'+(g.kind?' '+g.kind:'')
+        }));
+      }
+      if(!box)continue;
+      const hw=Math.max(12,box.width/2),hh=Math.max(10,box.height/2);
+      const grp=svgEl('g',{transform:`translate(${box.cx} ${box.cy}) rotate(${box.rotation})`});
+      grp.append(svgEl('rect',{x:-hw,y:-hh,width:hw*2,height:hh*2,class:'box','data-handle':'move'}));
+      grp.append(svgEl('line',{x1:0,y1:-hh,x2:0,y2:-hh-22,class:'stem'}));
+      grp.append(svgEl('circle',{cx:0,cy:-hh-24,r:5.5,class:'handle','data-handle':'rot'}));
+      for(const [id,hx,hy] of [['nw',-hw,-hh],['ne',hw,-hh],['se',hw,hh],['sw',-hw,hh]]){
+        grp.append(svgEl('rect',{x:hx-5,y:hy-5,width:10,height:10,rx:2,class:'handle','data-handle':id}));
+      }
+      svg.append(grp);
+    }
+  }
+  function setHud(text){
+    for(const v of views){
+      if(v.kind!=='composite')continue;
+      const hud=v.$('hud');
+      if(!hud)continue;
+      hud.textContent=text||'';
+      hud.hidden=!text;
+    }
+  }
+  function hitTestLayer(px,py){
+    const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d');
+    for(let i=p.layers.length-1;i>=0;i--){
+      const item=p.layers[i];
+      if(item.hidden||frame<item.start||frame>item.end)continue;
+      const box=engine.measureLayer(ctx,item,frame,w,h);
+      const rad=-box.rotation*Math.PI/180;
+      const dx=px-box.cx,dy=py-box.cy;
+      const lx=dx*Math.cos(rad)-dy*Math.sin(rad);
+      const ly=dx*Math.sin(rad)+dy*Math.cos(rad);
+      const hw=Math.max(12,box.width/2),hh=Math.max(10,box.height/2);
+      if(Math.abs(lx)<=hw+6&&Math.abs(ly)<=hh+6)return {item,box};
+    }
+    return null;
+  }
+  function previewToCanvas(stage,e){
+    const rect=stage.getBoundingClientRect();
+    return [(e.clientX-rect.left)*canvas.width/Math.max(1,rect.width),
+      (e.clientY-rect.top)*canvas.height/Math.max(1,rect.height)];
+  }
+  function previewStageMove(e){
+    const d=stageDrag;
+    if(!d||d.pointer!==e.pointerId)return;
+    const [px,py]=previewToCanvas(d.stage,e);
+    const w=canvas.width,h=canvas.height;
+    const guides=[];
+    const noSnap=e.shiftKey||!snapping;
+    if(d.mode==='move'){
+      let nx=clamp(d.startX+(px-d.startPx)/w,...parameters.x);
+      let ny=clamp(d.startY+(py-d.startPy)/h,...parameters.y);
+      if(!noSnap){
+        if(Math.abs(nx)<.018){nx=0;guides.push({axis:'x',at:w/2});}
+        if(Math.abs(ny)<.018){ny=0;guides.push({axis:'y',at:h/2});}
+        else if(Math.abs(ny-.35)<.018){ny=.35;guides.push({axis:'y',at:h*.85,kind:'subtitle'});}
+      }
+      d.values={x:Number(nx.toFixed(4)),y:Number(ny.toFixed(4))};
+      setHud(`位置 ${nx.toFixed(2)}, ${ny.toFixed(2)}`);
+    }else if(d.mode==='scale'){
+      const dist=Math.hypot(px-d.cx,py-d.cy);
+      const ratio=dist/Math.max(8,d.startDist);
+      const ns=clamp(d.startScale*ratio,...parameters.scale);
+      d.values={scale:Number(ns.toFixed(4))};
+      setHud(`缩放 ${ns.toFixed(2)}×`);
+    }else if(d.mode==='rot'){
+      const angle=Math.atan2(py-d.cy,px-d.cx)*180/Math.PI;
+      let nr=d.startRot+(angle-d.startAngle);
+      if(!noSnap){
+        const snapped=Math.round(nr/15)*15;
+        if(Math.abs(nr-snapped)<=3)nr=snapped;
+      }
+      nr=clamp(nr,...parameters.rotation);
+      d.values={rotation:Number(nr.toFixed(2))};
+      setHud(`旋转 ${nr.toFixed(1)}°`);
+    }
+    d.moved=true;
+    d.item.keys=structuredClone(d.origKeys);
+    writeKey(d.item,local(),d.values);
+    requestPreview();
+    renderOverlay(guides);
+  }
+  function finishStageDrag(commit,e){
+    if(!stageDrag||e&&e.pointerId!==stageDrag.pointer)return;
+    const d=stageDrag;stageDrag=null;
+    if(d.stage.hasPointerCapture(d.pointer))d.stage.releasePointerCapture(d.pointer);
+    setHud('');
+    d.item.keys=structuredClone(d.origKeys);
+    if(!commit||!d.moved||busy||disposed){requestPreview();renderOverlay();return;}
+    return change(()=>insert(d.values));
+  }
   function refreshTime(){
+    syncCanvasSize();
     for(const {kind,$} of views){
       if(kind==='sequence'){
         $('frame').value=frame+1;
@@ -135,6 +283,7 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       }
     }
     requestPreview();
+    renderOverlay();
   }
   function render(){
     selected=activeItem(p,frame,selected);
@@ -256,7 +405,15 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       group('合成');
       input('合成名称',p.name,v=>change(()=>p.name=v.trim()||'未命名合成')).maxLength=120;
       if(p.profile==='layers'){
-        if(p.shots.length)panel.append(element('p','镜头总时长 '+duration(p)+' 帧'));
+        const matched=aspectPresets.find(a=>a.width===p.width&&a.height===p.height)?.id??'custom';
+        select('画幅预设',[...aspectPresets.map(a=>a.label),'自定义'],[...aspectPresets.map(a=>a.id),'custom'],matched,v=>{
+          const preset=aspectPresets.find(a=>a.id===v);
+          if(preset)return change(()=>{p.width=preset.width;p.height=preset.height;});
+        });
+        input('宽度',p.width,v=>change(()=>{p.width=Math.round(v/2)*2;}),'number',256,3840,2);
+        input('高度',p.height,v=>change(()=>{p.height=Math.round(v/2)*2;}),'number',256,3840,2);
+        select('帧率',supportedFps.map(f=>f+' fps'),supportedFps.map(String),String(p.fps),v=>change(()=>{p.fps=Number(v);}));
+        if(p.shots.length)panel.append(element('p','镜头总时长 '+duration(p)+' 帧（'+(duration(p)/p.fps).toFixed(2)+' 秒）'));
         else input('时长（帧）',p.length,v=>change(()=>p.length=v),'number',1,100000);
         input('背景',p.background,v=>change(()=>p.background=v),'color');
       }
@@ -312,6 +469,14 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
           ...(paint.renderBookmarks??[]).map(b=>[b.id,b.name])];
         if(!cameras.some(([id])=>id===item.bookmark))cameras.push([item.bookmark,'机位已删除']);
         select('机位',cameras.map(c=>c[1]),cameras.map(c=>c[0]),item.bookmark,v=>change(()=>item.bookmark=v));
+        const shotTrans=item.transition??'cut';
+        select('转场',sceneTransitionLabels,sceneTransitions,shotTrans,v=>change(()=>{
+          if(v==='cut'){delete item.transition;delete item.transitionFrames;}
+          else{item.transition=v;item.transitionFrames??=Math.min(30,Math.max(6,Math.round(p.fps*.3)));}
+        }));
+        if(shotTrans!=='cut'){
+          input('转场帧数',item.transitionFrames??18,v=>change(()=>item.transitionFrames=v),'number',1,120);
+        }
         const source=paint.animation;
         if(source){
           const [a,b]=sourceRange(item);
@@ -338,8 +503,28 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       }
     }else{
       if(!item.asset){
-        input('文字',item.text,v=>change(()=>item.text=v));
+        textarea('文字',item.text,v=>change(()=>item.text=v));
+        actionRow(
+          button('居中标题',()=>change(()=>{
+            item.fontSize=.085;item.font='sans';item.align='center';item.shadow=true;
+            item.strokeWidth=0;item.boxOpacity=0;insert({x:0,y:0,scale:1,rotation:0});
+          })),
+          button('底部字幕',()=>change(()=>{
+            item.fontSize=.048;item.font='sans';item.align='center';item.shadow=false;
+            item.strokeWidth=0;item.boxColor='#000000';item.boxOpacity=.62;insert({x:0,y:.35,scale:1,rotation:0});
+          }))
+        );
+        input('字号 %',Math.round((item.fontSize??.08)*100),v=>change(()=>item.fontSize=v/100),'number',2,25,1);
+        select('字体',fontLabels,textFonts,item.font??'sans',v=>change(()=>item.font=v));
+        select('对齐',alignLabels,textAligns,item.align??'center',v=>change(()=>item.align=v));
         input('颜色',item.color,v=>change(()=>item.color=v),'color');
+        checkbox('文字阴影',!!item.shadow,v=>change(()=>item.shadow=v));
+        input('描边 %',Math.round((item.strokeWidth??0)*100),v=>change(()=>item.strokeWidth=v/100),'number',0,30,1);
+        if((item.strokeWidth??0)>0)input('描边颜色',item.strokeColor??'#000000',v=>change(()=>item.strokeColor=v),'color');
+        input('底框透明度 %',Math.round((item.boxOpacity??0)*100),v=>change(()=>{
+          item.boxOpacity=v/100;if(v>0&&!item.boxColor)item.boxColor='#000000';
+        }),'number',0,100,5);
+        if((item.boxOpacity??0)>0)input('底框颜色',item.boxColor??'#000000',v=>change(()=>item.boxColor=v),'color');
       }
       input('起始帧',item.start+1,v=>change(()=>{item.start=v-1;frame=Math.max(frame,item.start); }),'number',1,item.end+1);
       input('结束帧',item.end+1,v=>change(()=>{item.end=v-1;frame=Math.min(frame,item.end); }),'number',item.start+1,duration(p));
@@ -386,6 +571,10 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       }
       node.classList.toggle('selected',item===selected);
       if(item.hidden)node.classList.add('muted');
+      if(item.scene&&item.transition&&item.transition!=='cut'){
+        const badge=element('span',item.transition==='dissolve'?'叠化':'淡入','trans-badge');
+        node.append(badge);
+      }
       for(const k of item.keys){
         const pos=localTime(item,k.frame);
         if(pos< -1e-7||pos>end-start+1e-7)continue;
@@ -562,13 +751,46 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
       scroll.scrollLeft=$('timeline').clientWidth*x-(anchor??scroll.clientWidth/2);
       ctx.onChange();
     }
+    if(kind==='composite'){
+      const stage=$('stage');
+      stage.style.aspectRatio=p.width+' / '+p.height;
+      stage.onpointerdown=e=>{
+        if(e.button||busy||playing)return;
+        const handleEl=e.target.closest?.('[data-handle]');
+        const [px,py]=previewToCanvas(stage,e);
+        if(handleEl&&selected&&p.layers.includes(selected)){
+          const mode=handleEl.dataset.handle==='move'?'move':handleEl.dataset.handle==='rot'?'rot':'scale';
+          const box=engine.measureLayer(canvas.getContext('2d'),selected,frame,canvas.width,canvas.height);
+          e.preventDefault();stop();
+          stage.setPointerCapture(e.pointerId);
+          stageDrag={stage,pointer:e.pointerId,mode,item:selected,origKeys:structuredClone(selected.keys),
+            startPx:px,startPy:py,startX:box.x,startY:box.y,cx:box.cx,cy:box.cy,
+            startDist:Math.hypot(px-box.cx,py-box.cy),startScale:box.scale,
+            startAngle:Math.atan2(py-box.cy,px-box.cx)*180/Math.PI,startRot:box.rotation,moved:false,values:{}};
+          return;
+        }
+        const hit=hitTestLayer(px,py);
+        if(hit){
+          e.preventDefault();stop();
+          selected=hit.item;tab='edit';render();
+          stage.setPointerCapture(e.pointerId);
+          stageDrag={stage,pointer:e.pointerId,mode:'move',item:hit.item,origKeys:structuredClone(hit.item.keys),
+            startPx:px,startPy:py,startX:hit.box.x,startY:hit.box.y,cx:hit.box.cx,cy:hit.box.cy,
+            startDist:1,startScale:hit.box.scale,startAngle:0,startRot:hit.box.rotation,moved:false,values:{}};
+        }
+      };
+      stage.onpointermove=e=>{if(stageDrag)previewStageMove(e);};
+      stage.onpointerup=guard(e=>finishStageDrag(true,e));
+      stage.onlostpointercapture=e=>finishStageDrag(false,e);
+      stage.onpointercancel=e=>finishStageDrag(false,e);
+    }
     const actions={
       first:()=>stopAt(0),prev:()=>stopAt(frame-1),next:()=>stopAt(frame+1),play,
       plus:()=>setZoom($.zoom*1.5),minus:()=>setZoom($.zoom/1.5),fit:()=>setZoom(1),
       addScene,splitClip:split,
       snap:()=>{snapping=!snapping;render();},
       ripple:()=>{ripple=!ripple;render();},
-      addText:()=>addLayer({name:'文字',text:'文字',color:'#ffffff'}),
+      addText:()=>addLayer({name:'文字',text:'文字',color:'#ffffff',fontSize:.08,font:'sans',align:'center',shadow:true}),
       addImage:()=>choose(imageTypes,(bytes,name)=>addImage({bytes,name}))
     };
     for(const [key,mode] of Object.entries({edit:'edit',settings:'settings',sources:'sources',sound:'settings',export:'output'}))
@@ -578,7 +800,9 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
 
     const tools=[];
     if(kind==='composite'){
-      tools.push(element('span',p.width+' × '+p.height+'   '+p.fps+' fps','composition-format'));
+      const formatLabel=element('span',p.width+' × '+p.height+'   '+p.fps+' fps','composition-format');
+      view.formatLabel=formatLabel;
+      tools.push(formatLabel);
       const outputButton=button('导出动画',()=>{
         if(![...views].some(v=>v.kind==='motion'))ctx.showInspector();
         actions.export();
@@ -614,6 +838,10 @@ export async function createStudio({project:p,assets},write,initialFrame=0,getHa
     if(!active||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
     if(drag){
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finishTrim(false);}
+      return;
+    }
+    if(stageDrag){
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finishStageDrag(false);}
       return;
     }
     const target=e.composedPath()[0];

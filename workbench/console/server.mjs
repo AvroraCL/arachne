@@ -591,10 +591,10 @@ const server=http.createServer(async(req,res)=>{
       if(req.method==='GET'&&parts.length===5){
         file(res,compositionFile(id,operation));return;
       }
-      const shotsOnly=parts.length===5&&operation==='shots'&&req.headers['content-type']?.startsWith('application/json');
-      if(req.method==='POST'&&(parts.length===4||shotsOnly)&&/^\d+$/.test(url.searchParams.get('revision'))){
+      const mode=parts.length===5&&req.headers['content-type']?.startsWith('application/json')&&(operation==='shots'||operation==='patch')?operation:null;
+      if(req.method==='POST'&&(parts.length===4||mode)&&/^\d+$/.test(url.searchParams.get('revision'))){
         const revision=Number(url.searchParams.get('revision'));
-        const result=await saveComposition(req,id,revision,body,shotsOnly);
+        const result=await saveComposition(req,id,revision,body,mode??'full');
         notifyCli(req,id,'composition',{revision},result);
         send(res,200,result);return;
       }

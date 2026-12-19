@@ -30,11 +30,14 @@ async function storeMedia(id,bytes){
   return sha;
 }
 
-export async function saveComposition(req,id,revision,body,shotsOnly=false){
+export async function saveComposition(req,id,revision,body,mode='full'){
   const current=read(id);
   if(current.revision!==revision)throw Object.assign(Error('工程已更新，请重新载入'),{status:409});
   let project;
   const hashes={};
+  const shotsOnly=mode==='shots'||mode===true;
+  const patchMode=mode==='patch';
+  let layersProvided=false;
   if(req.headers['content-type']==='application/zip'){
     const parts=[];let size=0;
     for await(const part of req){
@@ -46,13 +49,24 @@ export async function saveComposition(req,id,revision,body,shotsOnly=false){
     for(const [name,bytes] of Object.entries(result.assets))hashes[name]=await storeMedia(id,bytes);
   }else{
     project=await body(req,2*1024**2);
-    if(shotsOnly){
+    if(shotsOnly||patchMode){
       const base=current.composition??{...blankComposition().project,name:current.name.slice(0,120)};
       if(base.profile!=='layers')throw Error('此合成已有专用特效镜头，无法替换为三维镜头');
-      if(!Array.isArray(project?.shots)||!project.shots.length)throw Error('请提供三维镜头');
-      project={...base,layers:structuredClone(base.layers),shots:project.shots};
+      if(shotsOnly){
+        if(!Array.isArray(project?.shots)||!project.shots.length)throw Error('请提供三维镜头');
+        project={...base,layers:structuredClone(base.layers),shots:project.shots};
+      }else{
+        layersProvided=project?.layers!==undefined;
+        const next={...base,layers:structuredClone(base.layers),shots:structuredClone(base.shots)};
+        for(const key of ['name','width','height','fps','background','length']){
+          if(project?.[key]!==undefined)next[key]=project[key];
+        }
+        if(project?.shots!==undefined)next.shots=project.shots;
+        if(layersProvided)next.layers=project.layers;
+        project=next;
+      }
       delete project.hashes;
-      if(Buffer.byteLength(JSON.stringify(project))>2*1024**2)throw Error('镜头清单超过 2 MiB');
+      if(Buffer.byteLength(JSON.stringify(project))>2*1024**2)throw Error('合成清单超过 2 MiB');
     }
     const assets={};
     for(const [name,sha] of Object.entries(current.composition?.hashes??{})){
@@ -63,7 +77,7 @@ export async function saveComposition(req,id,revision,body,shotsOnly=false){
       assets[name]=name.startsWith('motion')?new Uint8Array(await fs.readFile(file)):{length:(await fs.stat(file)).size};
     }
     validateComposition(project,assets);
-    if(shotsOnly&&current.composition)fitLayers(project,duration(current.composition));
+    if((shotsOnly||(patchMode&&!layersProvided))&&current.composition)fitLayers(project,duration(current.composition));
   }
   return commit(id,revision,doc=>{
     doc.composition={...project,hashes};

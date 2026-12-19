@@ -64,10 +64,25 @@ export const parameters={
   x:[-2,2,0],y:[-2,2,0],scale:[.05,8,1],rotation:[-720,720,0],opacity:[0,1,1],
   yaw:[-180,180,0],tilt:[-180,180,0],split:[-1,1,0],scatter:[0,1,0],fold:[-1,1,0],wave:[0,3,1]
 };
+export const supportedFps=[24,25,30,50,60];
+export const aspectPresets=[
+  {id:'1080p',label:'16:9 横屏 1080p',width:1920,height:1080},
+  {id:'4k',label:'16:9 横屏 4K',width:3840,height:2160},
+  {id:'vertical',label:'9:16 竖屏 1080p',width:1080,height:1920},
+  {id:'square',label:'1:1 方形 1080',width:1080,height:1080},
+  {id:'classic',label:'4:3 画面 1920×1440',width:1920,height:1440}
+];
+export const sceneTransitions=['cut','dissolve','fade'];
+export const textFonts=['sans','serif','mono'];
+export const textAligns=['left','center','right'];
 export const transitions=['original','cut','dissolve','wipe','slide','iris'];
 export function validateComposition(p,assets){
   requireValue(p?.format===format&&p.version===1&&['interlace','layers'].includes(p.profile),'格式版本');
-  requireValue(typeof p.name==='string'&&p.name.length<=120&&p.fps===60&&p.width===1920&&p.height===1080,'画幅');
+  const validSize=p.profile==='layers'
+    ?supportedFps.includes(p.fps)&&Number.isInteger(p.width)&&Number.isInteger(p.height)&&
+      p.width>=256&&p.width<=3840&&p.height>=256&&p.height<=3840&&p.width%2===0&&p.height%2===0
+    :p.fps===60&&p.width===1920&&p.height===1080;
+  requireValue(typeof p.name==='string'&&p.name.length<=120&&validSize,'画幅');
   requireValue(Array.isArray(p.shots)&&p.shots.length<=256&&frames(duration(p))&&duration(p)>0,'镜头数');
   requireValue(Array.isArray(p.layers)&&p.layers.length<=64&&finite(p.volume,0,2)&&typeof p.sound==='string','图层或音量');
   requireValue(p.titles?.length===2&&Array.isArray(p.titles)&&p.titles.every(t=>typeof t==='string'&&t.length<=256),'片尾文字');
@@ -100,6 +115,8 @@ export function validateComposition(p,assets){
   for(const s of p.shots){
     if(p.profile==='layers'){
       requireValue(s.scene===true&&!s.asset&&s.mode===undefined&&frames(s.duration)&&s.duration>0&&typeof s.bookmark==='string'&&s.bookmark.length<=128,'场景镜头');
+      requireValue(s.transition===undefined||sceneTransitions.includes(s.transition),'镜头转场');
+      requireValue(s.transitionFrames===undefined||(Number.isInteger(s.transitionFrames)&&s.transitionFrames>=1&&s.transitionFrames<=120),'转场时长');
       continue;
     }
     requireValue(!s.scene&&frames(s.first)&&s.first<=s.start&&frames(s.mode)&&frames(s.duration)&&s.duration>0&&
@@ -116,8 +133,17 @@ export function validateComposition(p,assets){
     if(l.asset){
       requireValue(/^img_[a-z0-9-]+$/.test(l.asset),'图层资源');
       asset(l.asset);
+    }else{
+      requireValue(typeof l.text==='string'&&l.text.length<=256&&/^#[a-f0-9]{6}$/i.test(l.color),'文字');
+      requireValue(l.fontSize===undefined||finite(l.fontSize,.02,.25),'字号');
+      requireValue(l.font===undefined||textFonts.includes(l.font),'字体');
+      requireValue(l.align===undefined||textAligns.includes(l.align),'对齐');
+      requireValue(l.strokeColor===undefined||/^#[a-f0-9]{6}$/i.test(l.strokeColor),'描边颜色');
+      requireValue(l.strokeWidth===undefined||finite(l.strokeWidth,0,.3),'描边宽度');
+      requireValue(l.shadow===undefined||typeof l.shadow==='boolean','阴影');
+      requireValue(l.boxColor===undefined||/^#[a-f0-9]{6}$/i.test(l.boxColor),'底框颜色');
+      requireValue(l.boxOpacity===undefined||finite(l.boxOpacity,0,1),'底框不透明度');
     }
-    else requireValue(typeof l.text==='string'&&l.text.length<=256&&/^#[a-f0-9]{6}$/i.test(l.color),'文字');
   }
   return p;
 }

@@ -1,16 +1,68 @@
 import {exportFrames,download} from './animation-export.mjs';
 import {soundtrack} from './animation-audio.mjs';
-import {duration,sampleKeys,sceneSample,validateComposition} from './composition-project.mjs';
+import {duration,layout,sampleKeys,sceneSample,sourceRange,validateComposition} from './composition-project.mjs';
 
-function drawLayer(ctx,item,frame,bitmap){
-  if(item.hidden||frame<item.start||frame>item.end)return;
+const fontStacks={
+  sans:"'Sarasa UI SC','Source Han Sans SC',system-ui,sans-serif",
+  serif:"'Source Han Serif SC','Songti SC',Georgia,serif",
+  mono:"'IBM Plex Mono',ui-monospace,SFMono-Regular,monospace"
+};
+const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
+
+function textLayout(ctx,item,w,h){
+  const size=Math.max(10,Math.round(Math.min(w,h)*(item.fontSize??.08)));
+  const family=fontStacks[item.font]??fontStacks.sans;
+  ctx.font=`600 ${size}px ${family}`;
+  const lines=(item.text||'').split(/\r?\n/);
+  const lineHeight=size*1.28;
+  const maxWidth=w*.92;
+  let width=0;
+  for(const line of lines)width=Math.max(width,Math.min(maxWidth,ctx.measureText(line||' ').width));
+  const height=Math.max(lineHeight,lines.length*lineHeight);
+  const padX=item.boxOpacity>0?size*.45:size*.18;
+  const padY=item.boxOpacity>0?size*.26:size*.12;
+  return {size,family,lines,lineHeight,maxWidth,width:Math.max(size*.6,width),height,padX,padY};
+}
+
+function roundedRect(ctx,x,y,w,h,r){
+  const radius=Math.min(r,w/2,h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+radius,y);
+  ctx.arcTo(x+w,y,x+w,y+h,radius);
+  ctx.arcTo(x+w,y+h,x,y+h,radius);
+  ctx.arcTo(x,y+h,x,y,radius);
+  ctx.arcTo(x,y,x+w,y,radius);
+  ctx.closePath();
+}
+
+export function measureLayerBox(ctx,item,frame,w,h,bitmap){
+  const local=item.scene?0:frame-item.start;
+  const p=sampleKeys(item,local);
+  let baseW=w,baseH=h;
+  if(bitmap){
+    const scale=Math.min(w/bitmap.width,h/bitmap.height);
+    baseW=bitmap.width*scale;baseH=bitmap.height*scale;
+  }else if(!item.scene){
+    const layoutInfo=textLayout(ctx,item,w,h);
+    baseW=layoutInfo.width+layoutInfo.padX*2;
+    baseH=layoutInfo.height+layoutInfo.padY*2;
+  }
+  return {
+    cx:w*(.5+p.x),cy:h*(.5+p.y),
+    width:baseW*p.scale,height:baseH*p.scale,
+    rotation:p.rotation,scale:p.scale,x:p.x,y:p.y
+  };
+}
+
+function drawLayer(ctx,item,frame,bitmap,extraAlpha=1){
+  if(item.hidden||frame<item.start||frame>item.end||extraAlpha<=0)return;
   const {width:w,height:h}=ctx.canvas;
   const local=frame-item.start,p=sampleKeys(item,local);
   const [from,to]=item.maskRange??[0,1];
   const progress=Math.max(0,Math.min(1,from+(to-from)*(local+1)/(item.end-item.start+1)));
   ctx.save();
   ctx.globalCompositeOperation=item.blend==='normal'?'source-over':item.blend;
-  ctx.globalAlpha=p.opacity;
+  ctx.globalAlpha=Math.max(0,Math.min(1,p.opacity*extraAlpha));
   ctx.translate(w*(.5+p.x),h*(.5+p.y));
   ctx.rotate(p.rotation*Math.PI/180);
   ctx.scale(p.scale,p.scale);
@@ -25,10 +77,42 @@ function drawLayer(ctx,item,frame,bitmap){
     const width=bitmap.width*scale,height=bitmap.height*scale;
     ctx.drawImage(bitmap,-width/2,-height/2,width,height);
   }else{
-    ctx.fillStyle=item.color;
-    ctx.font='500 '+h*.08+'px system-ui,sans-serif';
-    ctx.textBaseline='middle';ctx.textAlign='center';
-    ctx.fillText(item.text,0,0,w*.95);
+    const info=textLayout(ctx,item,w,h);
+    const boxW=info.width+info.padX*2,boxH=info.height+info.padY*2;
+    if(item.boxOpacity>0){
+      ctx.save();
+      ctx.globalAlpha*=item.boxOpacity;
+      ctx.fillStyle=item.boxColor||'#000000';
+      roundedRect(ctx,-boxW/2,-boxH/2,boxW,boxH,Math.max(4,info.size*.22));
+      ctx.fill();
+      ctx.restore();
+    }
+    const align=item.align||'center';
+    ctx.font=`600 ${info.size}px ${info.family}`;
+    ctx.textBaseline='middle';
+    ctx.textAlign=align;
+    const anchorX=align==='left'?-info.width/2:align==='right'?info.width/2:0;
+    const startY=-((info.lines.length-1)*info.lineHeight)/2;
+    if(item.shadow){
+      ctx.shadowColor='rgba(0,0,0,0.72)';
+      ctx.shadowBlur=Math.max(4,info.size*.22);
+      ctx.shadowOffsetX=0;
+      ctx.shadowOffsetY=Math.max(2,info.size*.08);
+    }
+    for(let i=0;i<info.lines.length;i++){
+      const line=info.lines[i],y=startY+i*info.lineHeight;
+      if(item.strokeWidth>0){
+        ctx.save();
+        ctx.shadowColor='transparent';
+        ctx.strokeStyle=item.strokeColor||'#000000';
+        ctx.lineWidth=Math.max(1,info.size*item.strokeWidth);
+        ctx.lineJoin='round';
+        ctx.strokeText(line,anchorX,y,info.maxWidth);
+        ctx.restore();
+      }
+      ctx.fillStyle=item.color;
+      ctx.fillText(line,anchorX,y,info.maxWidth);
+    }
   }
   ctx.restore();
 }
@@ -62,29 +146,75 @@ export async function createComposition(project,assets,documentState){
     for(const item of project.layers)if(item.asset)await loadImage(item.asset);
     if(assets.music)await music(assets.music,project.sound);
   }catch(error){dispose();throw error;}
+  async function ensureViewport(){
+    const ticket=generation;
+    if(!viewport){
+      const {compositionViewport}=await import('./composition-viewport.mjs');
+      if(ticket!==generation)throw Error('场景已切换');
+      viewport=compositionViewport(documentState);
+    }
+    return ticket;
+  }
+  async function sampleSceneImage(cut,w,h,quality){
+    const ticket=await ensureViewport();
+    let img;
+    try{img=await viewport.draw(cut,w,h,quality);}
+    catch(e){if(ticket===generation)releaseScene();throw e;}
+    if(ticket!==generation)throw Error('场景已切换');
+    return img;
+  }
+  let blendCanvas;
   async function draw(frame,canvas,quality=false){
     const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d',{alpha:false});
-    const cut=!renderer&&sceneSample(project,frame);
-    let image;
+    const cuts=!renderer?layout(project):[];
+    const cutIndex=cuts.findIndex(c=>frame>=c.start&&frame<=c.end);
+    const cut=cutIndex>=0&&cuts[cutIndex].shot.scene?{
+      ...cuts[cutIndex],
+      source:Math.min(cuts[cutIndex].shot.end,sourceRange(cuts[cutIndex].shot)[0]+(frame-cuts[cutIndex].start)*cuts[cutIndex].rate)
+    }:null;
+    let image,prevImage,blendAlpha=1,fadeAlpha=1;
     if(cut&&!cut.shot.hidden){
-      const ticket=generation;
-      if(!viewport){
-        const {compositionViewport}=await import('./composition-viewport.mjs');
-        if(ticket!==generation)throw Error('场景已切换');
-        viewport=compositionViewport(documentState);
+      const local=frame-cut.start;
+      const trans=cut.shot.transition||'cut';
+      const transFrames=cut.shot.transitionFrames??18;
+      if(trans==='dissolve'&&cutIndex>0){
+        const prevCut=cuts[cutIndex-1];
+        const span=Math.min(transFrames,Math.max(1,Math.floor(cut.shot.duration/2)),Math.max(1,Math.floor(prevCut.shot.duration/2)));
+        if(local<span&&prevCut.shot.scene&&!prevCut.shot.hidden){
+          const prevSample={...prevCut,source:Math.min(prevCut.shot.end,sourceRange(prevCut.shot)[1])};
+          const outImg=await sampleSceneImage(prevSample,w,h,quality);
+          blendCanvas??=document.createElement('canvas');
+          if(blendCanvas.width!==w||blendCanvas.height!==h){blendCanvas.width=w;blendCanvas.height=h;}
+          blendCanvas.getContext('2d',{alpha:false}).drawImage(outImg,0,0,w,h);
+          prevImage=blendCanvas;
+          blendAlpha=smooth((local+1)/(span+1));
+        }
+      }else if(trans==='fade'){
+        const span=Math.min(transFrames,Math.max(1,Math.floor(cut.shot.duration/2)));
+        if(local<span)fadeAlpha=Math.min(fadeAlpha,smooth((local+1)/(span+1)));
       }
-      try{image=await viewport.draw(cut,w,h,quality);}
-      catch(e){if(ticket===generation)releaseScene();throw e;}
-      if(ticket!==generation)throw Error('场景已切换');
+      if(cutIndex<cuts.length-1&&(cuts[cutIndex+1].shot.transition||'cut')==='fade'){
+        const nextSpan=Math.min(cuts[cutIndex+1].shot.transitionFrames??18,Math.max(1,Math.floor(cut.shot.duration/2)));
+        const rem=cut.end-frame;
+        if(rem<nextSpan)fadeAlpha=Math.min(fadeAlpha,smooth((rem+1)/(nextSpan+1)));
+      }
+      image=await sampleSceneImage(cut,w,h,quality);
     }
     if(renderer)ctx.drawImage(renderer.render(project,frame,w,h,quality),0,0);
     else{ctx.fillStyle=project.background;ctx.fillRect(0,0,w,h);}
-    if(image)drawLayer(ctx,{...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'},frame,image);
+    if(prevImage){
+      const prevCut=cuts[cutIndex-1];
+      drawLayer(ctx,{...prevCut.shot,start:prevCut.start,end:cut.end,blend:'normal',mask:'none'},frame,prevImage,1);
+    }
+    if(image)drawLayer(ctx,{...cut.shot,start:cut.start,end:cut.end,blend:'normal',mask:'none'},frame,image,blendAlpha*fadeAlpha);
     for(const item of project.layers)drawLayer(ctx,item,frame,bitmaps.get(item.asset));
     return false;
   }
   const tracks=()=>track?[{...track,volume:project.volume}]:[];
   return {draw,dispose,music,releaseScene,
+    measureLayer(ctx,item,frame,w,h){
+      return measureLayerBox(ctx,item,frame,w,h,item.asset?bitmaps.get(item.asset):undefined);
+    },
     async cover(frame){
       const canvas=document.createElement('canvas');
       canvas.width=project.width;canvas.height=project.height;
