@@ -190,7 +190,7 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
   current();
   const key=project+'/'+command;
   const previous=previews?.get(key);
-  const expected=input.ifPreview??(previous?.revision===revision?previous.token:null);
+  const expected=input.ifPreview??(previous&&previous.revision===revision?previous.token:null);
   const binding=hashObject({project,command,revision:doc.revision,args,digest:entry.digest,signer:entry.signer,version:manifest.version});
   const conflict=()=>{throw Object.assign(Error('插件、参数或修改内容已变化，请重新预览'),{status:409});};
   if(!preview&&expected!=null&&(!Number.isSafeInteger(revision)||typeof expected!=='string'||!expected.startsWith(binding+'.')))conflict();
