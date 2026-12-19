@@ -13,7 +13,7 @@ const $=id=>document.getElementById(id);
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const vec=v=>new Vector3(...v);
 
-export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,place,sample,isHandHeld,uvClip,swapInk,
+export function createSurfaceTools({viewport,onBlocked,host,uvHost,context,preview,commit,place,sample,isHandHeld,uvClip,swapInk,
   onIdle=()=>{},elements=null,settingsKey:customKey=null,preserveUnavailableMode=false,stickySample=false,sampleAnyLayer=false,
   cloneTool=()=>null,uvBounds=null,uvPixelScale=()=>1}){
   const $=id=>elements?.[id]||document.getElementById(id);
@@ -383,7 +383,10 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
       uv:true,rect,...shape,opacity:options.opacity??amount(opacity),...params}};
   }
   function beginStroke(event,uv=false,state=context()){
-    if(!(uv?state.uvEnabled:state.enabled)||state.strokeEnabled===false||!state.layer||state.layer.locked||!brushMode()||(pixelBrush()&&state.layer.kind!=='paint')||state.layer.visible===false)return;
+    if(!(uv?state.uvEnabled:state.enabled)||state.strokeEnabled===false||!state.layer||state.layer.locked||!brushMode()||(pixelBrush()&&state.layer.kind!=='paint')||state.layer.visible===false){
+      if(!uv&&brushMode()&&onBlocked){event.preventDefault();event.stopImmediatePropagation();onBlocked(event,state);}
+      return;
+    }
     const target=pixelBrush()?'material':'mask',params=strokeInk(state.layer,target,state);
     if(!params)return;
     const isDrawing=uv&&drawingBrush;
@@ -409,6 +412,9 @@ export function createSurfaceTools({viewport,host,uvHost,context,preview,commit,
     if(!uv)hideCursors();
     if(isDrawing)drawingSamples(gesture,[],event.clientX,event.clientY,pressure);
     else stamp(gesture,event.clientX,event.clientY,pressure??NaN);
+    if(!uv&&onBlocked&&!gesture.stroke.stamps.length){
+      gesture=null;event.preventDefault();event.stopImmediatePropagation();onBlocked(event,state);return;
+    }
     if(gesture.stroke.stamps.length){
       const operation=strokeOp(gesture);
       if(gesture.anchor)operation.stroke.stamps.unshift(gesture.anchor);

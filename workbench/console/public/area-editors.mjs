@@ -42,6 +42,7 @@ import {createViewportDisplayControls} from './viewport-display-controls.mjs';
 import {createModelViewportSidebar} from './model-viewport-sidebar.mjs';
 import {createViewportSidebar} from './viewport-sidebar.mjs';
 import {bindViewportViewPie} from './viewport-view-pie.mjs';
+import {paintObstruction} from './paint-obstruction.mjs';
 import {createSurfaceTools} from './paint-tools.mjs';
 import {createShaderEditor} from './paint-shader-editor.mjs';
 import {createMaterialMapDialog} from './material-map-dialog.mjs';
@@ -625,6 +626,11 @@ export function registerAreaEditors(registry,bridge){
     async function addPaintLayer(){
       if(bridge.busy()||!bridge.canAddMaterialLayer())return;
       try{
+        const surface=mode==='view'&&viewport.pickedSurface();
+        const name=project.pendingSurface||surface?.name;
+        if(name&&name!==project.document.source.material){
+          if(!await project.focusSurface(name)||disposed||bridge.busy())return;
+        }
         const origin=project.origin(),before=new Set(project.document.paint.layers.map(l=>l.id)),selection=layerGeneration,interaction=modeGeneration;
         const result=await project.commands([bridge.materialLayerOperation('paint')],origin),added=result.paint.layers.findLast(l=>!before.has(l.id));
         if(disposed||project.document?.id!==origin?.id||!added||!project.document.paint.layers.some(l=>l.id===added.id))return;
@@ -805,7 +811,10 @@ export function registerAreaEditors(registry,bridge){
       textureMessage=text;
       if(kind==='error'||view.dataset.state!=='ready')status.textContent=text;
       else if(!inModeling()&&!placement)status.textContent=frame?'实时材质':text;
-    },onSelect:()=>{project.notifyView('surfacePick');onChange();},
+    },onSelect:name=>{
+      project.notifyView('surfacePick');onChange();
+      if(mode==='view')void project.focusSurface(name).catch(ctx.error);
+    },
     onModelingPick:event=>{
       if(pickSceneOrModel(event))return true;
       if(inModeling()){modeler.pick(event);return true;}
@@ -1255,7 +1264,16 @@ export function registerAreaEditors(registry,bridge){
       setPicking(false);
       return true;
     }
-    const painter=createSurfaceTools({viewport,host:view,uvHost:controls.dummy,elements,settingsKey:'arachne-area-brush:'+ctx.areaId,preserveUnavailableMode:true,onIdle:()=>void sync().catch(ctx.error),
+    const onBlocked=paintObstruction(stage,signal,{project,viewport,addLayer:addPaintLayer,error:ctx.error,
+      async switchSlot(name){
+        if(await project.focusSurface(name)&&!disposed){
+          setMode('view');
+          const layer=project.document.paint.layers.find(l=>l.id===project.layerId);
+          if(layer?.kind==='paint')setMode('paint');
+          else status.textContent='已切至 '+name+'，请选择或新建绘制层';
+        }
+      }});
+    const painter=createSurfaceTools({viewport,onBlocked,host:view,uvHost:controls.dummy,elements,settingsKey:'arachne-area-brush:'+ctx.areaId,preserveUnavailableMode:true,onIdle:()=>void sync().catch(ctx.error),
       context:()=>{
         const doc=project.document,l=selectedLayer(project),origin={id:doc?.id,revision:doc?.revision,layerId:l?.id,target:mode==='paint'?'material':'mask'};
         const ready=!['object','edit'].includes(mode)&&view.dataset.state==='ready',brush=['paint','mask','fill'].includes(mode);
@@ -1263,6 +1281,7 @@ export function registerAreaEditors(registry,bridge){
           (mode==='paint'?target.target==='material'&&l.kind==='paint':target.target==='mask'&&hasMaterialMask(l))&&
           (!bridge.busy()||bridge.materialStrokes.saving)&&bridge.materialStrokes.accepts(ctx.areaId,origin);
         return {...origin,enabled:ready&&(!bridge.busy()||brush&&strokeEnabled),strokeEnabled,uvEnabled:false,
+          wrongTarget:target.multiple||target.layerId!==l?.id||target.target!==(mode==='paint'?'material':'mask'),
         brushColor:bridge.foreground(),sampledMaterial:currentSample(l),maskValue:bridge.maskInk(),maskTarget:['mask','fill'].includes(mode),layer:l?{...l,projectionCurrent:projectionIsCurrent(doc,l),visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};},
       preview:(op,origin)=>{
         if(op?.op==='stroke'){bridge.materialStrokes.preview(ctx.areaId,op,origin);return;}
@@ -1702,9 +1721,9 @@ export function registerAreaEditors(registry,bridge){
       const doc=project.document;if(disposed||!doc)return;
       createPaintLayer.disabled=!bridge.canAddMaterialLayer();
       const picked=mode==='view'&&viewport.pickedSurface();
-      const label=picked&&!picked.painted?'＋ 当前材质绘制层':'＋ 材质绘制层';
+      const label='＋ 材质绘制层';
       if(createPaintLayer.textContent!==label)createPaintLayer.textContent=label;
-      createPaintLayer.title='为「'+doc.source.material+'」新建绘制层';
+      createPaintLayer.title='为「'+(picked?.name||doc.source.material)+'」新建绘制层';
       if(projectId!==doc.id||modelSource!==doc.source.reviewSource){
         resetNumeric();
         marks.clear();modelSource=doc.source.reviewSource;

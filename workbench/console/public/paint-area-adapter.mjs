@@ -377,7 +377,13 @@ export function setupPaintAreas(hooks){
     }
     if(!areas.switchWorkspace(next))return;
     const view=areas.active?.kind==='viewport'?areas.active:visibleEditors.find(editor=>editor.kind==='viewport');
-    if(material&&view?.inspectModelSurface(material,scene.activeLabel,scene.activeId)){preferredViewport=view;project.notifyView('surfacePick');}
+    if(material&&view){
+      preferredViewport=view;
+      view.setPaintMode('view');
+      view.inspectModelSurface(material,scene.activeLabel,scene.activeId);
+      project.notifyView('surfacePick');
+      void project.focusSurface(material).catch(error=>hooks.error(error.message));
+    }
     if(surface?.objectId!=null)void view?.selectPickedObject(surface);
     syncWorkspaceButtons();hooks.remember();
   }

@@ -1,5 +1,5 @@
 import {texturePanel} from './texture-panel.mjs';
-import {projectDocument,registerTextureSlots} from './material-focus.mjs';
+import {projectDocument,registerTextureSlots,textureModelKey,readTextureCatalogue} from './material-focus.mjs';
 import {materialDragType,libraryFill} from './smart-material-placement.mjs';
 import {requestMaterial} from './material-preview-requests.mjs';
 import {hasMaterialMask,layerLockOwner} from './paint-layer-tree.mjs';
@@ -19,8 +19,7 @@ export function mountTextureSets(ctx,bridge){
   async function readSlots(doc){
     const controller=new AbortController();slotRequest?.abort();slotRequest=controller;
     try{
-      const r=await fetch('/api/projects/'+doc.id+'/paint/render-objects',{signal:controller.signal});
-      const info=await r.json();if(!r.ok)throw Error(info.error);
+      const info=await readTextureCatalogue(doc);
       if(controller.signal.aborted)return;
       installSlots(doc,info.textureSlots,info.materials);
     }catch(error){if(!controller.signal.aborted){loadError=error.message;sync();}}
@@ -84,7 +83,7 @@ export function mountTextureSets(ctx,bridge){
     const selected=project.textureSelection;
     if(selected)slot=selected.name;
     if(slot===project.document.source.material)currentLayer.set(slot,{id:project.layerId,target:project.layerId===selected?.layerId?selected?.target:'content'});
-    const source=JSON.stringify([doc.id,doc.source.material,doc.source.reviewSource,doc.source.files?.[doc.source.reviewSource]]);
+    const source=textureModelKey(doc);
     if(source!==modelKey){
       modelKey=source;slotRequest?.abort();available=null;loadError='';restore=false;
       rows.clear();list.replaceChildren();
@@ -93,14 +92,16 @@ export function mountTextureSets(ctx,bridge){
     }
     // Loading the project may still hold the write lock when the catalogue
     // arrives. Restore only once the stack can actually accept focus.
-    if(restore&&available&&slot&&!bridge.busy()){
+    if(restore&&available&&slot&&!bridge.busy()&&!project.pendingSurface){
       restore=false;
       if(project.selectTextureSet(slot,currentLayer.get(slot)?.id,currentLayer.get(slot)?.target,available[slot])===false)
         slot=project.document.source.material;
     }
     pages.sync(available&&slot);
     for(const [name,{entry,row,eye}] of rows){
-      row.setAttribute('aria-pressed',String(project.document.source.material===name));
+      const active=project.document.source.material===name;
+      if(active&&row.getAttribute('aria-pressed')!=='true')row.scrollIntoView({block:'nearest',inline:'nearest'});
+      row.setAttribute('aria-pressed',String(active));
       const visible=!project.textureView.hidden.has(name),action=(visible?'隐藏 ':'显示 ')+name;
       if(eye.title!==action){
         eye.title=action;eye.setAttribute('aria-label',action);eye.innerHTML=workspaceIcons[visible?'eye':'hidden'];

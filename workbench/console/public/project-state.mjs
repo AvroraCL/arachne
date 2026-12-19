@@ -1,4 +1,5 @@
 import {createEditorProjectKernel} from './uv-selection-geometry.mjs';
+import {projectDocument,readTextureCatalogue,registeredSlot} from './material-focus.mjs';
 import {cameraGuideMode} from './render-camera-frame.mjs';
 
 const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
@@ -6,7 +7,7 @@ const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
 // Shared authoritative project and change notifications. Editor view state lives elsewhere.
 export function createProjectState({write,travel,draft,selectLayer,selectResource,beforeTravel,pendingImageStrokes,focusMaterial}){
   let imageContext=null,imageEditor=null,editorDomain='material';
-  let textureSelection=null;
+  let textureSelection=null,pendingSurface=null;
   let textureView={hidden:new Set()};
   let doc=null,layerId=null,resource=null,frame=null,scene=null,sceneElement=null,previewStatus=null,brushDraft=null;
   const guideKey='arachne-camera-guides-v1';
@@ -23,7 +24,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     const plan=project.apply({action:'publish',next:revision(next),visit});
     if(!plan)return;
     const {switched,clearBrush,clearNode}=plan;
-    if(switched){imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;sceneElement=null;previewStatus=null;}
+    if(switched){pendingSurface=null;imageContext=null;textureSelection=null;textureView={hidden:new Set()};editorDomain='material';layerId=null;resource=null;frame=null;scene=null;sceneElement=null;previewStatus=null;}
     if(clearBrush)brushDraft=null;
     if(!switched&&doc?.source?.material!==next.source?.material){
       frame=null;previewStatus=null;
@@ -38,6 +39,33 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
   }
   const acceptDraft=operation=>project.apply({action:'externalDraft',preview:!!operation});
   return {
+    get pendingSurface(){return pendingSurface?.name;},
+    async focusSurface(name){
+      pendingSurface=null;
+      if(!doc||!name)return false;
+      if(name===doc.source.material)return true;
+      const root=projectDocument(doc),request={name};
+      pendingSurface=request;
+      try{
+        let slot=registeredSlot(root,name);
+        if(!slot&&root.source.material!==name&&!Object.hasOwn(root.paint.textureSets??{},name)){
+          const {textureSlots}=await readTextureCatalogue(root);
+          if(Object.hasOwn(textureSlots,name))slot=textureSlots[name];
+        }
+        if(request!==pendingSurface||root!==projectDocument(doc))return false;
+        return this.selectTextureSet(name,null,'content',slot)!==false&&doc.source.material===name;
+      }finally{if(request===pendingSurface)pendingSurface=null;}
+    },
+    brushBlock(input){return project.apply({...input,action:'brushBlocked',active:doc.source.material});},
+    drawingSource(target,channel){
+      const layer=!target.multiple&&doc?.paint.layers.find(item=>item.id===target.layerId);
+      if(!layer)return null;
+      const document=layer.documentMaps?.[channel],map=layer.maps?.[channel],mask=layer.mask;
+      const source=project.apply({action:'drawingSource',maskTarget:target.target==='mask',
+        document:doc.paint.imageDocuments?.[document]?document:null,map:doc.paint.assets?.[map]?map:null,
+        mask:doc.paint.assets?.[mask]?mask:null});
+      return source&&{...source,material:doc.source.material,channel,layerId:layer.id,name:layer.name};
+    },
     get textureSelection(){return textureSelection;},
     get textureView(){return textureView;},
     toggleTextureVisibility(name){
@@ -48,6 +76,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
       emit('textureView');
     },
     selectTextureSet(name,layerId=null,target='content',slot){
+      pendingSurface=null;
       if(!doc||!name||textureSelection?.name===name&&textureSelection.layerId===layerId&&textureSelection.target===target)return;
       const previous=textureSelection;
       textureSelection={name,layerId,target};

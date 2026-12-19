@@ -828,3 +828,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .character-sculpt-bar:not([hidden]),.character-sculpt-bar label{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .character-sculpt-bar input{width:48px;text-align:right;background:#202022;border:0;border-radius:4px;color:inherit}
 .character-sculpt-bar button[aria-pressed=true]{background:#406ba2;color:white}
+
+.paint-obstruction{position:absolute;z-index:12;display:flex;align-items:center;gap:8px;max-width:calc(100% - 12px);padding:6px 9px;background:#202020f5;color:#eee;border-radius:5px;box-shadow:0 3px 12px #0006;overflow-wrap:anywhere}
+.paint-obstruction[hidden]{display:none}
+.paint-obstruction button{background:#416993;color:white;padding:3px 7px;flex-shrink:0;max-width:55%;white-space:normal}

@@ -1,9 +1,25 @@
 // Editing a material is view state. Keep the file, its primary slot and undo
 // cursor intact. All existing layer tools see the active stack at paint.layers.
 const originals=new WeakMap();
-let catalogue;
+let catalogue,slotRequest;
+export const textureModelKey=doc=>JSON.stringify([doc.id,doc.source.material,doc.source.reviewSource,doc.source.files?.[doc.source.reviewSource]]);
+// Share only concurrent reads. The base material can change between visits.
+export function readTextureCatalogue(doc){
+  const key=textureModelKey(doc);
+  if(slotRequest?.key===key)return slotRequest.promise;
+  const promise=fetch('/api/projects/'+doc.id+'/paint/render-objects').then(async response=>{
+    const info=await response.json();
+    if(!response.ok)throw Error(info.error);
+    return {textureSlots:info.textureSlots,materials:info.materials};
+  }).finally(()=>{if(slotRequest?.promise===promise)slotRequest=null;});
+  slotRequest={key,promise};
+  return promise;
+}
+export function registeredSlot(doc,name){
+  return catalogue?.key===textureModelKey(doc)&&Object.hasOwn(catalogue.entries,name)?catalogue.entries[name]:null;
+}
 export function registerTextureSlots(doc,slots){
-  catalogue={id:doc.id,source:doc.source.reviewSource,slots:Object.keys(slots)};
+  catalogue={key:textureModelKey(doc),entries:slots,id:doc.id,source:doc.source.reviewSource,slots:Object.keys(slots)};
 }
 export function instancePeers(doc,layer){
   if(!layer?.instanceId)return [];

@@ -77,3 +77,33 @@ test('material histogram counts eligible UV samples and linearizes only display 
   assert.equal(rgb.reduce((n,k)=>n+k,0),3);
   assert.equal(materialHistogram(frame.buffer,4,1,false)[99],1);
 });
+
+import {createProjectState} from '../public/project-state.mjs';
+test('surface changes follow the stack, reject blocked switches and identify misdirected strokes',async()=>{
+  const shared=createProjectState({draft(){},focusMaterial(name){
+    if(name==='Locked')return false;
+    shared.publish(materialView(doc,name));return true;
+  }});
+  shared.publish(doc);
+  assert.equal(await shared.focusSurface('Trim'),true);
+  assert.equal(shared.document.paint.layers[0].id,'t');
+  const check=hit=>shared.brushBlock({hit,locked:false,hidden:false,missing:true,mask:false});
+  assert.equal(check('Main'),'switch');
+  assert.equal(check(null),'miss');
+  assert.equal(check('Trim'),'layer');
+  assert.equal(shared.selectTextureSet('Locked'),false);
+  assert.equal(shared.textureSelection.name,'Trim');
+  assert.equal(await shared.focusSurface('Main'),true);
+  assert.equal(shared.document,doc);
+});
+test('drawing prefers the linked channel and respects an explicit mask selection',()=>{
+  const shared=createProjectState({draft(){}}),source=structuredClone(doc);
+  Object.assign(source.paint.layers[0],{mask:'mask',documentMaps:{color:'image'},maps:{normal:'bump'}});
+  source.paint.assets={mask:{},bump:{}};source.paint.imageDocuments={image:{}};
+  shared.publish(source);
+  const selected={layerId:'m'};
+  assert.equal(shared.drawingSource(selected,'color').id,'image');
+  assert.equal(shared.drawingSource(selected,'normal').id,'bump');
+  assert.equal(shared.drawingSource({...selected,target:'mask'},'color').id,'mask');
+  assert.equal(shared.drawingSource({...selected,multiple:true},'color'),null);
+});

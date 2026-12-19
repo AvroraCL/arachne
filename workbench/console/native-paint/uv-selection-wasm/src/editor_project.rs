@@ -24,6 +24,20 @@ enum DraftKind {
     rename_all_fields = "camelCase"
 )]
 enum Request {
+    DrawingSource {
+        mask_target: bool,
+        document: Option<String>,
+        map: Option<String>,
+        mask: Option<String>,
+    },
+    BrushBlocked {
+        active: String,
+        hit: Option<String>,
+        locked: bool,
+        hidden: bool,
+        missing: bool,
+        mask: bool,
+    },
     Publish {
         next: Revision,
         visit: Option<u64>,
@@ -273,6 +287,41 @@ impl EditorProject {
 
     pub(super) fn process(&mut self, bytes: &[u8]) -> Value {
         match serde_json::from_slice(bytes) {
+            // Opening another workspace never creates, bakes or binds a document.
+            Ok(Request::DrawingSource {
+                mask_target,
+                document,
+                map,
+                mask,
+            }) => {
+                if mask_target {
+                    json!(mask.map(|id| json!({"kind":"mask","id":id})))
+                } else if let Some(id) = document {
+                    json!({"kind":"document","id":id})
+                } else if let Some(id) = map {
+                    json!({"kind":"map","id":id})
+                } else {
+                    json!(mask.map(|id| json!({"kind":"mask","id":id})))
+                }
+            }
+            Ok(Request::BrushBlocked {
+                active,
+                hit,
+                locked,
+                hidden,
+                missing,
+                mask,
+            }) => {
+                json!(match hit {
+                    None => "miss",
+                    Some(slot) if slot != active => "switch",
+                    _ if locked => "locked",
+                    _ if hidden => "hidden",
+                    _ if missing && mask => "mask",
+                    _ if missing => "layer",
+                    _ => "busy",
+                })
+            }
             Ok(Request::Publish { next, visit }) => self.publish(next, visit),
             Ok(Request::Select { edit }) => json!(self.selection.edit(edit)),
             Ok(Request::ExternalDraft { preview }) => {
@@ -287,11 +336,21 @@ impl EditorProject {
                     visit.is_none_or(|visit| visit == self.visit) && self.matches(origin.as_ref());
                 json!(valid.then_some(self.visit))
             }
-            Ok(Request::AfterStrokes { origin, visit, ids, receipts }) => {
+            Ok(Request::AfterStrokes {
+                origin,
+                visit,
+                ids,
+                receipts,
+            }) => {
                 let revision = self.in_visit(visit, &origin).and_then(|current| {
                     let steps = current.revision.checked_sub(origin.revision)?;
-                    let owned: HashSet<_> = receipts.iter()
-                        .filter(|r| ids.contains(&r.id) && r.revision > origin.revision && r.revision <= current.revision)
+                    let owned: HashSet<_> = receipts
+                        .iter()
+                        .filter(|r| {
+                            ids.contains(&r.id)
+                                && r.revision > origin.revision
+                                && r.revision <= current.revision
+                        })
                         .map(|r| r.revision)
                         .collect();
                     (owned.len() as u64 == steps).then_some(current.revision)
