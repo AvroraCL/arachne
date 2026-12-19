@@ -69,6 +69,10 @@ Linux x64 目前为实验性支持。在 Ubuntu 24.04 或 26.04 上打包时，�
 
 需要免安装测试时，在 Linux x64 构建环境运行 `npm --prefix workbench/console run package:linux:portable`。在 `workbench/console/release` 下用 `sha256sum -c Arachne-*-linux-x64.tar.gz.sha256` 校验后解压。在解压目录运行 `./arachne --version` 或 `./arachne-desktop`。便携包仍依赖兼容的系统库和用户命名空间，启动器不会自动关闭沙箱。如果系统策略阻止启动，请使用 DEB 或联系管理员配置应用策略。便携包不进入签名更新渠道。
 
+构建便携包后，在图形会话中运行 `npm --prefix workbench/console run verify:linux-portable`。无显示器时可用 `xvfb-run -a -s '-screen 0 1640x1040x24' npm --prefix workbench/console run verify:linux-portable`。测试会校验压缩包，解压到含空格的临时目录，以普通用户启动包内程序，检查渲染进程的沙箱、瓷瓶工程、PNG 渲染、GLB 导出和退出后的离线 CLI。测试结束后删除临时副本。
+
+Linux CI 在 Ubuntu 24.04 和 26.04 上分别构建并验证，先测便携包，再安装 DEB。默认启动受沙箱策略拦截时，GitHub 托管运行器会记录警告，并仅为此次解压的 `arachne-desktop.bin` 加载临时 [AppArmor 用户命名空间规则](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions) 后重试，结束后卸载规则。请查看任务摘要区分默认启动和应用级规则下的结果。后者通过仍表示原环境下无法直接启动。常规本地测试和启动器均不会修改系统策略。
+
 开发者安装 DEB 后可在图形会话中运行 `npm --prefix workbench/console run verify:linux-desktop`。测试用独立的 XDG 目录打开瓷瓶示例，校验 PNG 和 GLB，并在退出桌面程序后离线导入工程。
 
 ## 内置智能体
