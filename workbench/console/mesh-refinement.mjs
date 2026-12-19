@@ -8,34 +8,34 @@ import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
 
 // Rust emits a transient, UV-aware indexed surface. Keep the worker's
 // external reply schema stable and avoid materializing editable JS corners.
-function packedSurface(bytes,highlight=true){
+function packedSurface(bytes,highlight=true,binary=false){
   if(bytes.length<12||bytes.toString('ascii',0,4)!=='MSP1')throw Error('细分预览数据无效');
   const faceCount=bytes.readUInt32LE(4),rows=bytes.readUInt32LE(8);
   if(faceCount>capacity.faces||bytes.length!==12+rows*32+faceCount*24)throw Error('细分预览长度无效');
   let offset=12;
   const take=n=>{
     const start=offset;offset+=n*4;
-    return bytes.toString('base64',start,offset);
+    return binary?bytes.subarray(start,offset):bytes.toString('base64',start,offset);
   };
   const highlighted=Buffer.allocUnsafe(highlight?faceCount*8:0);
   for(let i=0;i<highlighted.length/4;i++)highlighted.writeUInt32LE(i,4*i);
-  return {faceCount,packed:{encoding:'indexed32',positions:take(rows*3),normals:take(rows*3),
-    uvs:take(rows*2),indices:take(faceCount*6),affected:highlighted.toString('base64')}};
+  return {faceCount,packed:{encoding:binary?'binary32':'indexed32',positions:take(rows*3),normals:take(rows*3),
+    uvs:take(rows*2),indices:take(faceCount*6),affected:binary?highlighted:highlighted.toString('base64')}};
 }
 
-function packedParts(bytes,counts,active){
+function packedParts(bytes,counts,active,binary){
   let offset=4;
   const parts=counts.map((count,i)=>{
     if(offset+12>bytes.length||bytes.readUInt32LE(offset+4)!==count)throw Error('细分预览材质范围无效');
     const start=offset;
     offset+=12+bytes.readUInt32LE(start+8)*32+count*24;
-    return packedSurface(bytes.subarray(start,offset),i===active).packed;
+    return packedSurface(bytes.subarray(start,offset),i===active,binary).packed;
   });
   if(offset!==bytes.length)throw Error('细分预览材质数据不完整');
   return parts;
 }
 
-export function surfaceGeometry(mesh,op,preview=false,partitions){
+export function surfaceGeometry(mesh,op,preview=false,partitions,binary=false){
   const voxel=op.type==='voxel',points=[],ids=new Map(),faces=[],crease=[];
   if(voxel&&boundary([...mesh.faces.values()]).length)throw Error('体素重构需要封闭网格');
   for(const face of mesh.faces.values()){
@@ -61,9 +61,9 @@ export function surfaceGeometry(mesh,op,preview=false,partitions){
     windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.max(1024**2,Math.min(480*1024*1024,capacity.faces*400))
   });
   if(result.error||result.status!==0)throw Error(result.stderr?.toString().trim().slice(-180)||'网格求值失败，请降低精度');
-  if(preview&&result.stdout.toString('ascii',0,4)==='MSP1')return packedSurface(result.stdout);
+  if(preview&&result.stdout.toString('ascii',0,4)==='MSP1')return packedSurface(result.stdout,true,binary);
   // Older tools ignore preview_parts and return editable JSON, never a merged single-material preview.
-  if(partitions&&result.stdout.toString('ascii',0,4)==='MSP2')return packedParts(result.stdout,partitions.counts,op.primitive);
+  if(partitions&&result.stdout.toString('ascii',0,4)==='MSP2')return packedParts(result.stdout,partitions.counts,op.primitive,binary);
   const out=JSON.parse(result.stdout),positions=out.points.map(p=>new Vector3(...p));
   const channels=!voxel&&faces.length&&Array.from(mesh.faces.values()).some(f=>f[0].extra)&&
     refineCornerData(Array.from(mesh.faces.values(),f=>f.map(c=>c.extra)),op.count);
@@ -77,9 +77,9 @@ export function surfaceGeometry(mesh,op,preview=false,partitions){
   if(!voxel)editNormals(mesh,{});
 }
 
-export function subdivideSlots(parts,op,preview=false){
+export function subdivideSlots(parts,op,preview=false,binary=false){
   if(parts.length===1){
-    const result=surfaceGeometry(parts[0],op,preview);
+    const result=surfaceGeometry(parts[0],op,preview,undefined,binary);
     if(result)return {faceCount:result.faceCount,packed:[result.packed]};
     return;
   }
@@ -89,7 +89,7 @@ export function subdivideSlots(parts,op,preview=false){
   if(op.edge)joined.renderIds=parts[op.primitive].renderIds.map(id=>joined.bindings[op.primitive].local.get(id));
   const counts=parts.map(()=>0);
   for(const [id,f] of joined.faces)counts[joined.slots.get(id)]+=f.length*4**(op.count-1);
-  const packed=surfaceGeometry(joined,op,false,preview?{sizes:parts.map(p=>p.faces.size),counts}:undefined);
+  const packed=surfaceGeometry(joined,op,false,preview?{sizes:parts.map(p=>p.faces.size),counts}:undefined,binary);
   if(packed)return {faceCount:counts.reduce((a,b)=>a+b,0),packed};
   for(const part of parts){
     part.faces=new Map();part.nextFace=joined.nextFace;part.nextVertex=joined.nextVertex;

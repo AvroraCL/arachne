@@ -3159,3 +3159,14 @@ export function gpuSurfacePlan(geometry,skin,mode){
       adjacent:take(),uv:take(),index:take(Uint32Array)};
   }):null;
 }
+
+export function repeatTriangleIndices(xyz,source,copies,mirror){
+  const count=source.length*copies;
+  const data=coordinates(Math.ceil((xyz.length+count)/2)),ptr=data.byteOffset;
+  new Float32Array(data.buffer,ptr,xyz.length).set(xyz);
+  const rows=new Uint32Array(data.buffer,ptr+xyz.byteLength,count);
+  rows.set(source);
+  const status=kernel.edit_repeat_indices(ptr,xyz.length/3,rows.byteOffset,source.length/3,copies,mirror);
+  if(status)throw Error(status===1?'选区包含退化面':'网格索引或坐标无效');
+  return rows.slice();
+}

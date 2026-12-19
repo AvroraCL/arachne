@@ -10,6 +10,7 @@ import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {importModelProject,registerMeshEdit,updateProjectGlb} from './model-registration.mjs';
 import {cliActivity} from './cli-activity.mjs';
+import {sendMeshPreview} from './mesh-wire.mjs';
 import {editProjectMesh,stopMeshWorker} from './mesh-edit.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
@@ -1051,6 +1052,7 @@ const server=http.createServer(async(req,res)=>{
       if(operation==='model'){send(res,200,await saveProjectModel(doc,b));return;}
       if(operation==='mesh-edit'&&parts.length===5){
         const result=await editProjectMesh(doc,b);
+        if(b.preview&&b.previewEncoding==='binary32'&&Array.isArray(result.parts))return sendMeshPreview(res,result);
         const follow=notifyCli(req,id,'mesh',b,result);
         if(follow)result.follow=follow;
         send(res,200,result);return;

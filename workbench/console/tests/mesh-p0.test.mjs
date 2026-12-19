@@ -24,3 +24,26 @@ test('diagnostics locate original rows, cleanup leaves other materials and rever
   assert.equal(report.degenerate+report.isolated,0);
   assert.equal(loadPart(unpack(r.bytes),0,1).faces.size,1);
 });
+
+import {decodeMesh} from '../public/mesh-wire.mjs';
+import {sendMeshPreview} from '../mesh-wire.mjs';
+test('binary preview preserves indexed GLB seams, normals, selection and triangle order',async()=>{
+  const b=fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,1,2,0,2,3]]);
+  for(const type of ['mirror','array']){
+    const op={type,axis:'X',mm:123,count:3};
+    const preview=async previewEncoding=>(await edit(b,op,{preview:true,previewEncoding})).visibleParts[0].packed;
+    const legacy=await preview('indexed32'),raw=await preview('binary32');
+    const chunks=[];
+    sendMeshPreview({writeHead(){},write:c=>chunks.push(c),end(){}},{parts:[{...raw,materialName:'机身'}]});
+    const packet=Uint8Array.from(Buffer.concat(chunks)).buffer;
+    assert.throws(()=>decodeMesh(packet.slice(0,-1)));
+    const [r]=decodeMesh(packet).parts;
+    const decode=(name,Type)=>new Type(Uint8Array.from(Buffer.from(legacy[name],'base64')).buffer);
+    assert.deepEqual(r.affected,decode('affected',Uint32Array));
+    assert.equal(r.positions.buffer,packet);
+    for(const key of ['positions','normals','uvs']){
+      const d=key==='uvs'?2:3,expand=(a,idx)=>Array.from(idx).flatMap(i=>Array.from(a.subarray(i*d,(i+1)*d)));
+      assert.deepEqual(expand(r[key],r.indices),expand(decode(key,Float32Array),decode('indices',Uint32Array)));
+    }
+  }
+});

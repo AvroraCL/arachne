@@ -1,3 +1,4 @@
+import {decodeMesh,meshMime} from './mesh-wire.mjs';
 import {mergeTrackReceipt} from './animation-receipt.mjs';
 import {applyStudio,studio} from './studio-runtime.mjs';
 import {setupLanguage} from './studio-language.mjs';
@@ -370,6 +371,7 @@ async function api(url,data,signal){
       response=await fetch(keep?url+'?receipt='+receipt:url,data===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal,
         ...(data?.strokeRequestId?{signal:AbortSignal.timeout(15000)}:{})});
     }
+    if(response.ok&&response.headers.get('content-type')===meshMime)return decodeMesh(await response.arrayBuffer());
     let reply=await responseJson(response);
     if(keep&&(reply.retainedPanorama||reply.animationTracks)){
       if(reply.id!==id||reply.revision!==keep.revision+1||doc?.id!==id||doc.revision!==keep.revision)

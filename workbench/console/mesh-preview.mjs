@@ -1,8 +1,9 @@
-import {polygonNormal,triangles} from './mesh-glb.mjs';
+import {capacity,repeatTriangleIndices} from './public/uv-selection-geometry.mjs';
+import {accessorRange,worldMatrix,polygonNormal,triangles} from './mesh-glb.mjs';
 
 // Count corners once. Keep raw float/uint buffers throughout an indexed
 // preview instead of retaining boxed arrays alongside the encoded response.
-function indexedPreview(mesh){
+function indexedPreview(mesh,binary){
   let size=0,count=0,marked=0;
   for(const face of mesh.faces.values()){
     size+=face.length;
@@ -29,13 +30,17 @@ function indexedPreview(mesh){
       indices[j++]=base+a;indices[j++]=base+b;indices[j++]=base+c;
     }
   }
+  if(binary)return {encoding:'binary32',positions,normals,uvs,indices,affected};
+  return packedAttributes(positions,normals,uvs,indices,affected);
+}
+function packedAttributes(positions,normals,uvs,indices,affected){
   const pack=v=>Buffer.from(v.buffer).toString('base64');
   return {encoding:'indexed32',positions:pack(positions),normals:pack(normals),uvs:pack(uvs),
     indices:pack(indices),affected:pack(affected)};
 }
 
-export function previewGeometry(mesh,indexed){
-  if(indexed)return indexedPreview(mesh);
+export function previewGeometry(mesh,indexed,binary=false){
+  if(indexed)return indexedPreview(mesh,binary);
   const positions=[],normals=[],uvs=[],affected=[];
   for(const face of mesh.faces.values()){
     const normal=polygonNormal(face);
@@ -54,7 +59,7 @@ export function previewGeometry(mesh,indexed){
 
 // Repeated triangles have invariant UVs and face order. Stream directly from
 // the double precision cage so repeated offsets round only once, as on save.
-export function repeatPreview(mesh,axis,mm,copies,mirror){
+export function repeatPreview(mesh,axis,mm,copies,mirror,binary=false){
   if(!Number.isFinite(mm)||Math.abs(mm)>1e7||Math.abs(mm)<1e-6&&!(mirror&&mm===0))return null;
   const faces=[...mesh.faces.values()];
   if(faces.some(f=>f.length!==3||f.sourceTriangles||f.some(c=>!c.n)))return null;
@@ -91,7 +96,43 @@ export function repeatPreview(mesh,axis,mm,copies,mirror){
       }
     }
   }
-  const pack=v=>Buffer.from(v.buffer).toString('base64');
-  return {encoding:'indexed32',positions:pack(positions),normals:pack(normals),uvs:pack(uvs),
-    indices:pack(indices),affected:pack(affected)};
+  return binary?{encoding:'binary32',positions,normals,uvs,indices,affected}:packedAttributes(positions,normals,uvs,indices,affected);
+}
+
+// Untouched indexed GLBs can go straight to preview without expanding every
+// triangle into editable JS corners. Unsupported layouts use the cage path.
+export function previewIndexedCopies({doc,bin},op){
+  const {node,primitive,axis,type,clip,uniqueMaterial}=op,mirror=type==='mirror';
+  const owner=doc.nodes[node],parts=doc.meshes[owner?.mesh]?.primitives;
+  if(!parts||parts.length!==1||primitive!==0||owner.skin!=null||clip||uniqueMaterial||op.disabled)return;
+  const [part]=parts,a=part.attributes;
+  if(part.targets||part.extensions||part.extras?.arachneFaceGroups||(part.mode??4)!==4||
+    part.indices==null||a.NORMAL==null||a.TEXCOORD_0==null||Object.keys(a).length!==3)return;
+  const dim='XYZ'.indexOf(axis),copies=mirror?2:op.count;
+  if(!['X','Y','Z'].includes(axis)||!Number.isInteger(copies)||copies<2||copies>128)return;
+  const m=worldMatrix(doc,node).elements,scale=Math.hypot(...m.slice(4*dim,4*dim+3));
+  const step=op.mm/scale/1000;
+  if(!Number.isFinite(step)||Math.abs(step)>1e4||Math.abs(step)<1e-9&&!(mirror&&step===0))return;
+  const faces=doc.accessors[part.indices]?.count/3;
+  if(!Number.isInteger(faces)||faces*copies>capacity.faces)return;
+  const flat=(id,type)=>accessorRange(doc,id,type,bin.length).flatValues(bin);
+  const p=flat(a.POSITION,'VEC3'),n=flat(a.NORMAL,'VEC3'),uv=flat(a.TEXCOORD_0,'VEC2');
+  if(!(p instanceof Float32Array)||p.length!==n.length||uv.length*3!==p.length*2||p.length>faces*9)return;
+  const ids=doc.accessors[part.indices];
+  if(ids.normalized||![5121,5123,5125].includes(ids.componentType))return;
+  const source=flat(part.indices,'SCALAR');
+  const indices=repeatTriangleIndices(p,source,copies,mirror);
+  const positions=new Float32Array(p.length*copies),normals=new Float32Array(n.length*copies);
+  const uvs=new Float32Array(uv.length*copies),affected=new Uint32Array(faces*(copies-1));
+  for(let i=0;i<affected.length;i++)affected[i]=faces+i;
+  for(let j=0;j<copies;j++){
+    const offset=j*p.length;
+    positions.set(p,offset);normals.set(n,offset);uvs.set(uv,j*uv.length);
+    if(j)for(let i=dim;i<p.length;i+=3){
+      positions[offset+i]=mirror?2*step-p[i]:p[i]+step*j;
+      if(mirror)normals[offset+i]=-n[i];
+    }
+  }
+  const packed={encoding:'binary32',positions,normals,uvs,indices,affected};
+  return {faceCount:faces*copies,visibleParts:[{node,primitive,replaceNode:true,materialName:doc.materials?.[part.material]?.name,packed}]};
 }

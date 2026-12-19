@@ -1,4 +1,4 @@
-import {repeatPreview} from './mesh-preview.mjs';
+import {repeatPreview,previewIndexedCopies} from './mesh-preview.mjs';
 import {rebindStep} from './mesh-rebind.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 import {patchVertices,replaceTriangles} from './mesh-buffer-edit.mjs';
@@ -299,6 +299,7 @@ export async function evaluateMesh(bytes,request,bakedBytes,session){
   return replayMesh(bytes,request,bakedBytes,null,session);
 }
 async function replayMesh(bytes,request,bakedBytes,capture,session){
+  const binary=request.previewEncoding==='binary32';
   const current=unpack(bytes),previous=recipe(current,request.useCurrentMesh===true&&request.index==null);
   if(request.operation?.type==='uvRelax')request={...request,operation:relaxUV(current,request.operation)};
   const set=request.operation?.set??0,copy=request.operation?.type==='uvCopy';
@@ -314,6 +315,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
   const rebind=capture??new Map();
   const lastCapture=capture&&Array.from(capture.keys()).at(-1);
   const steps=capture||uvEdit?previous.steps:changeSteps(previous?.steps??[],request,current.doc.nodes.length,rebind);
+  if(binary&&request.preview&&!previous&&!bakedBytes&&!capture&&!request.beforeModifiers&&
+      steps.length===1&&['mirror','array'].includes(steps[0].type)){
+    const result=previewIndexedCopies(current,steps[0]);
+    if(result)return {...result,steps};
+  }
   if(!capture&&rebind.size){
     if(request.move&&rebind.has(request.index+request.move))throw Error('无法将修改器移过依赖其结果的选区');
     if(bakedBytes||previous.frames.some(f=>f.at>request.index))
@@ -623,10 +629,10 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       if(op.type==='subdivide'){
-        const pack=request.preview&&request.previewEncoding==='indexed32'&&step===steps.length-1&&
+        const pack=request.preview&&(binary||request.previewEncoding==='indexed32')&&step===steps.length-1&&
           !capture&&changed.size===inputs.length&&!hidden.has(op.node)&&
           !frames.some(f=>f.at>step);
-        const result=subdivideSlots(inputs,op,pack);
+        const result=subdivideSlots(inputs,op,pack,binary);
         if(result)return {steps,faceCount:result.faceCount,visibleParts:Array.from(changed.values(),({mesh,i:primitive})=>({
           node:op.node,primitive,replaceNode:true,materialName:doc.materials?.[mesh.material]?.name,
           packed:result.packed[primitive]}))};
@@ -674,9 +680,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       let faceBudget=0;
       for(let i=0;i<count;i++)faceBudget+=part(op.node,i).faces.size*copies;
       if(faceBudget>capacity.faces)throw Error('阵列或镜像结果超过 本机 '+capacity.faces+' 面预算');
-      if(request.preview&&request.previewEncoding==='indexed32'&&count===1&&changed.size===1&&
+      if(request.preview&&(binary||request.previewEncoding==='indexed32')&&count===1&&changed.size===1&&
           step===steps.length-1&&!capture&&!op.clip&&!op.uniqueMaterial&&!hidden.has(op.node)&&!frames.some(f=>f.at>step)){
-        const packed=repeatPreview(target,axis,op.mm/scale,copies,op.type==='mirror');
+        const packed=repeatPreview(target,axis,op.mm/scale,copies,op.type==='mirror',binary);
         if(packed)return {steps,faceCount:faceBudget,visibleParts:[{node:op.node,primitive:0,replaceNode:true,
           materialName:doc.materials?.[target.material]?.name,packed}]};
       }

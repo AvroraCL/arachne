@@ -61,3 +61,54 @@ pub unsafe extern "C" fn edit_triangles(
         2
     }
 }
+
+/// Validate the source before emitting shared-index copies. Never weld UV or
+/// split-normal rows, even when the geometric positions are equal.
+///
+/// # Safety
+/// xyz has vertices rows. indices has copies * faces rows, the first faces
+/// initialized by the host. Both are aligned, non-overlapping allocations.
+#[no_mangle]
+pub unsafe extern "C" fn edit_repeat_indices(
+    xyz: *const [f32; 3],
+    vertices: usize,
+    indices: *mut [u32; 3],
+    faces: usize,
+    copies: usize,
+    mirror: bool,
+) -> u32 {
+    if faces == 0
+        || copies < 2
+        || vertices.checked_mul(copies).is_none()
+        || faces.checked_mul(copies).is_none()
+    {
+        return 2;
+    }
+    let points = unsafe { slice::from_raw_parts(xyz, vertices) };
+    let rows = unsafe { slice::from_raw_parts_mut(indices, faces * copies) };
+    let (source, rest) = rows.split_at_mut(faces);
+    for tri in source.iter() {
+        if tri.iter().any(|&i| i as usize >= vertices) {
+            return 2;
+        }
+        let [a, b, c] = tri.map(|i| points[i as usize].map(f64::from));
+        let n = cross(difference(b, a), difference(c, a));
+        let d = dot(n, n);
+        if !d.is_finite() {
+            return 2;
+        }
+        if d < 1e-26 {
+            return 1;
+        }
+    }
+    for (j, chunk) in rest.chunks_exact_mut(faces).enumerate() {
+        let base = ((j + 1) * vertices) as u32;
+        for (src, dst) in source.iter().zip(chunk) {
+            *dst = src.map(|i| i + base);
+            if mirror {
+                dst.reverse();
+            }
+        }
+    }
+    0
+}

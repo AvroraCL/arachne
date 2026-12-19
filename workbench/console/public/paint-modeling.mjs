@@ -1914,7 +1914,7 @@ export function createPaintModeling(report, project = {}) {
         const mesh=(byIndex&&sameSlot(byIndex)?byIndex:sources.find(sameSlot))??byIndex??sources[0];
         const generated=!mesh&&op.type==='loft'&&op.node==null;
         if(!mesh&&!generated)continue;
-        const decode=(value,Type)=>encoding==='indexed32'
+        const decode=(value,Type)=>value instanceof Type?value:encoding==='indexed32'
           ?new Type((Uint8Array.fromBase64?Uint8Array.fromBase64(value):Uint8Array.from(atob(value),c=>c.charCodeAt(0))).buffer):Type.from(value);
         const geometry=new THREE.BufferGeometry();
         geometry.setAttribute('position',new THREE.BufferAttribute(decode(positions,Float32Array),3));

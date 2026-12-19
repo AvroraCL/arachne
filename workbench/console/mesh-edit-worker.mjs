@@ -21,6 +21,8 @@ async function readCachedFile(file){
 }
 
 async function handleJob({file,request,output,baked}){
+  const binary=request.preview&&request.previewEncoding==='binary32'&&!!process.send;
+  if(!binary&&request.previewEncoding==='binary32')request.previewEncoding='indexed32';
   const bytes=await readCachedFile(file);
   if(request.preview&&typeof request.uvMaterial==='string'){
     if(request.uvInspect===true)return analyzeUVLayout(unpack(baked?await fs.readFile(baked):bytes),request.uvMaterial,request.uvSet);
@@ -37,7 +39,7 @@ async function handleJob({file,request,output,baked}){
   if(request.preview&&request.operation?.type==='uvAtlas')return result;
   if(request.preview){
     const parts=result.visibleParts.map(({node,primitive,mesh,packed,materialName,replaceNode})=>({
-      node,primitive,materialName,replaceNode,...(packed??previewGeometry(mesh,request.previewEncoding==='indexed32'))
+      node,primitive,materialName,replaceNode,...(packed??previewGeometry(mesh,binary||request.previewEncoding==='indexed32',binary))
     }));
     return {parts,bevelMm:result.bevelMm,faceCount:result.faceCount,mergedCount:result.mergedCount};
   }
@@ -55,7 +57,9 @@ if(process.argv[2]==='--persistent'){
         const job=JSON.parse(line);
         id=job.id;
         const result=await handleJob(job);
-        process.stdout.write(JSON.stringify({id,ok:true,result})+'\n');
+        if(job.request.previewEncoding==='binary32'&&job.request.preview&&result.parts&&process.send)
+          process.send({id,ok:true,result});
+        else process.stdout.write(JSON.stringify({id,ok:true,result})+'\n');
       }catch(error){
         process.stdout.write(JSON.stringify({id,ok:false,error:error?.message||'网格求值失败'})+'\n');
       }
