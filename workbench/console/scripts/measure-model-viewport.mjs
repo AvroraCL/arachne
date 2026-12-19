@@ -1,0 +1,164 @@
+process.env.ARACHNE_CAPACITY=JSON.stringify({limitFaces:2100000});
+import fs from 'node:fs';
+import http from 'node:http';
+import {execFileSync} from 'node:child_process';
+import {chromium} from 'playwright-core';
+const {D,ARACHNE_BROWSER}=process.env,ver=process.argv[2],count=Number(process.argv[3]),base=D+'/'+ver;
+const {writer,rows,worldMatrix,unpack}=await import(base+'/mesh-glb.mjs');
+const file=count?D+'/'+count+'.glb':D+'/original.glb';
+if(!fs.existsSync(file)){
+ const w=500,h=count/2/w,N=(w+1)*(h+1),p=new Float32Array(N*3),n=new Float32Array(p.length),uv=new Float32Array(N*2),idx=new Uint32Array(count*3);
+ for(let y=0,k=0;y<=h;y++)for(let x=0;x<=w;x++){
+ const i=y*(w+1)+x,u=x/w,v=y/h;p.set([.02+u,v-.5,.02*Math.sin(u*10)],3*i);n.set([0,0,1],3*i);uv.set([u,v],2*i);
+ if(x<w&&y<h){idx.set([i,i+1,i+w+1,i+1,i+w+2,i+w+1],k);k+=6}
+ }
+ const doc={asset:{version:'2.0'},accessors:[],bufferViews:[],buffers:[{}],nodes:[{mesh:0}],materials:[{name:'Body'}],meshes:[],scenes:[{nodes:[0]}],scene:0};
+ const o=writer(doc,Buffer.alloc(0)),a=(x,t)=>o.attribute(x,t,5126);
+ doc.meshes.push({primitives:[{attributes:{POSITION:a(p,'VEC3'),NORMAL:a(n,'VEC3'),TEXCOORD_0:a(uv,'VEC2')},indices:o.attribute(idx,'SCALAR',5125),material:0}]});
+ fs.writeFileSync(file,o.finish());
+}
+const read=s=>fs.readFileSync(base+'/'+s,'utf8');
+const {runMeshJob,stopMeshWorker}=await import(base+'/bench-entry.mjs');
+const src=read('public/paint-modeling.mjs'),preview=src.slice(src.indexOf('    previewMesh(op,parts){'),src.indexOf('\n    },',src.indexOf('    previewMesh(op,parts){')));
+if(!preview.startsWith('    previewMesh'))throw Error('Update preview harness for this revision');
+const modern=fs.existsSync(base+'/public/model-navigation.mjs');
+const imports=modern?"import {viewportEdges} from './uv-selection-geometry.mjs';":'';
+const arr=[];
+const server=http.createServer(async(req,res)=>{
+ try{
+ if(req.url==='/'){res.setHeader('content-type','text/html');res.end('<script type="importmap">{"imports":{"three":"/three.module.js","three-mesh-bvh":"/bvh.js"}}</script><canvas></canvas>');return}
+ if(req.url==='/scene'&&!count){
+ const glb=unpack(fs.readFileSync(file)),{doc}=glb,scene=[];
+ doc.nodes.forEach((n,i)=>{
+ if(n.mesh==null)return;
+ doc.meshes[n.mesh].primitives.forEach((p,k)=>scene.push({i,k,m:worldMatrix(doc,i).toArray(),
+   p:rows(glb,p.attributes.POSITION,'VEC3').flat(), n:rows(glb,p.attributes.NORMAL,'VEC3').flat(),
+   uv:rows(glb,p.attributes.TEXCOORD_0,'VEC2').flat(),idx:rows(glb,p.indices,'SCALAR',true)}));
+ });res.end(JSON.stringify(scene));return;
+ }
+ if(req.url==='/op'){
+ const request={preview:true,gpuInstances:true,previewEncoding:'binary32',operation:{node:count?0:40,primitive:0,type:'mirror',axis:'X',mm:arr.length*.1}};
+ const t=performance.now(),result=await runMeshJob({file,request});
+ arr.push({ms:Math.round((performance.now()-t)*10)/10,peak:result.peak});
+ sendMeshPreview(res,result);return;
+ }
+ res.setHeader('Content-Type','application/javascript');
+ if(req.url==='/uv-selection-kernel.wasm')res.setHeader('Content-Type','application/wasm');
+ if(/^\/[a-z0-9-]+\.(mjs|wasm)$/.test(req.url)){res.end(fs.readFileSync(base+'/public'+req.url));return}
+ if(req.url==='/bvh.js'){res.end(fs.readFileSync(D+'/node_modules/three-mesh-bvh/build/index.module.js'));return}
+ if(req.url==='/preview'){res.end(imports+'export function mount(THREE,meshes){let previewSources;const ownerOf=m=>m,context={request(){}};return {'+preview+'\n}}}');return}
+ res.end(fs.readFileSync(D+'/node_modules/three/build/'+(req.url==='/three.core.js'?'three.core.js':'three.module.js')));
+ }catch(e){console.error(e);res.writeHead(500);res.end(String(e))}
+});
+const sendMeshPreview=(await import(base+'/mesh-wire.mjs')).sendMeshPreview;
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const b=await chromium.launch({executablePath:ARACHNE_BROWSER,args:['--enable-precise-memory-info','--enable-gpu','--ignore-gpu-blocklist']});
+try{
+const page=await b.newPage();page.on('pageerror',console.error);
+const cdp=await b.newBrowserCDPSession();
+await page.exposeFunction('rendererMiB',async()=>{
+  if(process.platform==='win32')return null;
+  const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
+  const rss=processInfo.filter(p=>p.type==='renderer').map(p=>{
+    try{return Number(execFileSync('ps',['-o','rss=','-p',String(p.id)],{encoding:'utf8'}))/1024;}catch{return 0;}
+  });
+  return Math.max(0,...rss)||null;
+});
+await page.goto('http://127.0.0.1:'+server.address().port);
+const result=await page.evaluate(async({count,modern})=>{
+ const T=await import('/three.module.js'),{mount}=await import('/preview'),decode=(await import('/mesh-wire.mjs')).decodeMesh;
+ const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2'),renderer=new T.WebGLRenderer({canvas,context:gl});renderer.setSize(1280,720);
+ const gpu=gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+ const scene=new T.Scene(),camera=new T.PerspectiveCamera(42,1280/720,.001,100),src=new T.Mesh(new T.BufferGeometry(),new T.MeshNormalMaterial({side:T.DoubleSide}));
+ src.userData={modelingId:count?0:40,original:{userData:{modelingPrimitive:'0:0'}}};scene.add(src);
+ const bound=new Map(),sizes=new Map();
+ const bind=gl.bindBuffer.bind(gl),alloc=gl.bufferData.bind(gl),del=gl.deleteBuffer.bind(gl);
+ gl.bindBuffer=(t,b)=>{bound.set(t,b);return bind(t,b)};
+ gl.bufferData=(t,...params)=>{alloc(t,...params);sizes.set(bound.get(t),gl.getBufferParameter(t,gl.BUFFER_SIZE))};
+ gl.deleteBuffer=b=>{sizes.delete(b);return del(b)};
+ if(!count){
+ for(const item of await (await fetch('/scene')).json()){
+ const o=item.i===40?src:new T.Mesh(new T.BufferGeometry(),src.material);
+ const g=o.geometry;
+ g.setAttribute('position',new T.Float32BufferAttribute(item.p,3));g.setAttribute('normal',new T.Float32BufferAttribute(item.n,3));
+ g.setAttribute('uv',new T.Float32BufferAttribute(item.uv,2));g.setIndex(item.idx);o.matrix.fromArray(item.m);o.matrixAutoUpdate=false;scene.add(o)
+ }
+ }
+ const nav=modern?(await import('/model-navigation.mjs')).createNavigation(()=>{}):null;
+ const pick=modern?(await import('/model-picking.mjs')).modelRaycast:null;
+ const view=mount(T,[src]),latency=[],px=new Uint8Array(4);let release,focus,dist;
+ const draw=a=>{camera.position.copy(focus).add(new T.Vector3(Math.sin(a)*dist,.16*dist,Math.cos(a)*dist));camera.lookAt(focus);const render=()=>renderer.render(scene,camera);
+   if(nav)nav.draw(scene,render);else render();
+ };
+ if(!count){
+  const box=new T.Box3().setFromObject(scene);focus=box.getCenter(new T.Vector3());dist=box.getSize(new T.Vector3()).length()*1.15;draw(.15);
+ }
+ const fence=()=>gl.readPixels(640,360,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+ const buffers=()=>+[...sizes.values()].reduce((s,n)=>s+n/1048576,0).toFixed(2);
+ const stats=()=>{const {lines,triangles,calls}=renderer.info.render;return {lines,triangles,calls,buffers:buffers()};};
+ let step,mesh;
+ if(count){focus=new T.Vector3();dist=2.65;}
+ for(let i=0;i<9;i++){
+   const op={node:count?0:40,primitive:0,type:'mirror',axis:'X',mm:i*.1};
+   const start=performance.now();
+   if(!release?.update?.(op)){
+     const r=await fetch('/op');if(!r.ok)throw Error(await r.text());
+     const parts=decode(await r.arrayBuffer()).parts;
+     step=parts[0].stepPerMm??(i?parts[0].instances.step/op.mm:0);
+     release?.();release=view.previewMesh(op,parts);
+     mesh=scene.children.at(-1);
+   }
+   if(Math.abs(mesh.children[0].matrix.elements[12]-op.mm*step*2)>1e-7)throw Error('stale mirror');
+   draw(.15);fence();latency.push(+(performance.now()-start).toFixed(2));
+ }
+ const tick=()=>new Promise(requestAnimationFrame);
+ const ms=()=>performance.now();
+ const batch=()=>{
+   const samples=[];
+   for(let j=0;j<5;j++){
+     const start=ms();
+     for(let k=0;k<12;k++)draw((j*12+k)*.015);
+     fence();samples.push(+((ms()-start)/12).toFixed(3));
+   }
+   return samples.sort((a,b)=>a-b)[2];
+ };
+ const full=stats(),fullMs=batch();
+ const initialRSS=await window.rendererMiB();
+ nav?.start();
+ const warm=ms();let ready;
+ do{
+   await tick();draw(.15);
+   ready=!modern||!count||renderer.info.render.triangles<full.triangles;
+ }while(!ready&&ms()-warm<5000);
+ if(!ready)throw Error('navigation proxy not ready');
+ const warmMs=ms()-warm;
+ for(let i=0;i<12;i++){await tick();draw(.08*i);}
+ const intervals=[],start=await tick();let t=start;
+ while(t-start<1800){draw((t-start)*.0005);const next=await tick();intervals.push(next-t);t=next;}
+ fence();
+ const moving=stats(),motionMs=batch(),fps=+(intervals.length*1000/(t-start)).toFixed(2);
+ intervals.sort((a,b)=>a-b);
+ const p95=intervals[Math.ceil(.95*intervals.length)-1];
+ nav?.end();await new Promise(r=>setTimeout(r,150));draw(.15);fence();
+ const settled=stats();
+ if(full.lines!==settled.lines||full.triangles!==settled.triangles)throw Error('incomplete restore');
+ const settledRSS=await window.rendererMiB();
+ const resource=performance.memory?.usedJSHeapSize/1048576;
+ // Probe directly against the same full-resolution geometry after settling.
+ const probe=new T.Mesh(mesh.geometry,src.material);
+ if(pick)probe.raycast=pick;
+ probe.geometry.computeBoundingBox();
+ const center=probe.geometry.boundingBox.getCenter(new T.Vector3());
+ const ray=new T.Raycaster(center.clone().add(new T.Vector3(0,0,2)),new T.Vector3(0,0,-1));
+ const picks=[];let hits;
+ for(let j=0;j<17;j++){
+   const begin=ms();hits=ray.intersectObject(probe,false);picks.push(ms()-begin);
+ }
+ const coldPick=picks.shift(),pickMs=picks.reduce((a,b)=>a+b,0)/picks.length;
+ const pickingRSS=await window.rendererMiB();
+ nav?.dispose();release();
+ return {latency,gpu,full,fullMs,moving,motionMs,fps,p95,warmMs,settled,initialRSS,settledRSS,pickingRSS,resource,coldPick,pickMs,hits:hits.length,glError:gl.getError()};
+},{count,modern});
+if(result.glError||!arr[0]?.peak)throw Error('GL or worker measurement failed');
+console.log(JSON.stringify({ver,count,...result,requests:arr.length,peak:Math.max(...arr.map(a=>a.peak))}));
+}finally{stopMeshWorker();await b.close();server.close()}
