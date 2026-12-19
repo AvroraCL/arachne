@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Flat ZIP writer with streamed verification. Game exports additionally enforce BLK references.
 import {verifyReferences} from './chromove-wt-plan.mjs';
-import {encoder} from './texture-codec.mjs';
+import {encoder,createCodec} from './texture-codec.mjs';
 export {encoder};
 const band=256*1024;
 
@@ -79,7 +79,7 @@ export function checkedArchive(expected){
 // Re-open the completed ZIP. Check central and local headers, then inflate one
 // stream at a time to avoid retaining another uncompressed 4K set in memory.
 export async function verifyArchive(file,names){
-  const decoder=new WebAssembly.Instance(module).exports;
+  const decoder=createCodec();
   const read=async(start,size)=>new DataView(await file.slice(start,start+size).arrayBuffer());
   const fail=()=>{throw Error('ZIP 回读校验失败');};
   if(file.size<22)fail();
