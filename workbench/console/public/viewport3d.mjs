@@ -20,6 +20,7 @@ import {createLiveView} from './paint-live-view.mjs';
 import {channelSpecs,activePaintChannels} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {applyModelState} from './paint-model-state.mjs';
+import {createNavigation} from './model-navigation.mjs';
 import {createMeshShading} from './mesh-shading.mjs';
 import {glassSurfaces} from './material-graph.mjs';
 import {createViewportBounds,updateModelWorldBounds} from './model-edit-steps.mjs';
@@ -251,7 +252,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
     return true;
   }
-  const shading=createMeshShading();
+  const shading=createMeshShading(),navigation=createNavigation(()=>scheduleFrame(false));
   let pose=null,animationPaint=null,savedPaint=null;
   let tools3D,sequenceActive=false,playingMotion=false,renderOptions,priorCamera;
   function animationTools(spec){
@@ -401,9 +402,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       }
     }
   }
-  function renderObserved(scanScene=true){
+  function renderObserved(scanScene=true,interactive=false){
     const draw=previewModel?.userData.drawModifiers;
-    return draw&&!sequenceActive?draw(()=>renderGeometry(scanScene)):renderGeometry(scanScene);
+    const render=()=>renderGeometry(scanScene);
+    const frame=interactive&&previewModel?.userData.navigateSurface&&!sequenceActive&&!pose?.length&&
+      !pathTracer?.enabled()&&!vertexOverlay&&displayMode!=='wire'&&(displayMode||!wireframe)
+      ?()=>navigation.draw(previewModel,render):render;
+    return draw&&!sequenceActive?draw(frame):frame();
   }
   function renderGeometry(scanScene){
     const wire=!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe));
@@ -514,7 +519,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     updateDepthRange();notifyCamera();updateTextureDemand(height);
     sceneHelpers?.prepareFrame(camera,width,height);
     const rescan=sceneChanged;sceneChanged=false;
-    renderObserved(rescan);
+    renderObserved(rescan,true);
     if(observedMaterial){
       const {project,slot,revision}=observedMaterial;
       const entry=slotTextures.get(slot),primary=slot===doc?.source.material;
@@ -584,7 +589,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     // before the browser presents the canvas at the new CSS size.
     drawResizedFrame();
   }
-  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
+  function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);controls.minDistance=radius*.05;controls.maxDistance=radius*40;controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
   function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
       host.dataset.displayColorSpace=space;
       host.dispatchEvent(new Event('viewport-display-color'));
@@ -701,6 +706,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function showModelingPreview(preview,topology=null) {
     wireDisplay.clear();wireTopology=topology;
+    if(previewModel!==preview)navigation.dispose();
     previewModel?.removeFromParent();
     previewModel = preview;
     model.visible = !preview;
@@ -765,6 +771,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    navigation.dispose();
     releasePlayback();
     toonPass?.dispose();toonPass=null;
     for(const variant of glassVariants.values())variant.dispose();

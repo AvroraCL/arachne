@@ -22,3 +22,43 @@ test('navigation leaves source intact and never connects coincident sheets',()=>
   assert.deepEqual(all,copy);
   assert.equal(viewportLod(p,[0,1,p.length]),null);
 });
+
+import {modelRaycast} from '../public/model-picking.mjs';
+test('indirect picking keeps source face and UV, refits movement and rebuilds on index edits',()=>{
+  const g=new T.PlaneGeometry(1,1,100,80),m=new T.Mesh(g);
+  const ray=new T.Raycaster(new T.Vector3(.011,.022,4),new T.Vector3(0,0,-1));
+  m.scale.set(2,1,.5);m.updateMatrixWorld();
+  function compare(){
+    const plain=[],actual=[],index=g.index.array.slice();
+    T.Mesh.prototype.raycast.call(m,ray,plain);
+    modelRaycast.call(m,ray,actual);
+    assert.equal(actual.length,1);
+    assert.equal(actual[0].faceIndex,plain[0].faceIndex);
+    assert.ok(actual[0].uv.distanceTo(plain[0].uv)<1e-6);
+    assert.equal(actual[0].distance,plain[0].distance);
+    assert.deepEqual(g.index.array,index);
+    assert.ok(!g.boundsTree);
+  }
+  compare();g.translate(0,0,2);compare();
+  g.index.array.set(g.index.array.slice(-3),0);g.index.needsUpdate=true;compare();
+});
+
+import {createNavigation} from '../public/model-navigation.mjs';
+test('navigation restores the full mesh even if rendering throws and invalidates edited indices',async t=>{
+  const mesh=new T.Mesh(new T.PlaneGeometry(1,1,320,320)),g=mesh.geometry;
+  const jobs=[];
+  const saved=globalThis.Worker;
+  globalThis.Worker=class{
+    postMessage({positions,index}){jobs.push(()=>this.onmessage({data:{triangles:viewportLod(positions,index)}}));}
+    terminate(){}
+  };
+  const nav=createNavigation(()=>{});
+  try{
+    nav.start();nav.draw(mesh,()=>assert.equal(mesh.geometry,g));jobs.shift()();
+    assert.throws(()=>nav.draw(mesh,()=>{assert.ok(mesh.geometry.index.count<g.index.count);throw Error('stop');}),/stop/);
+    assert.equal(mesh.geometry,g);
+    g.index.needsUpdate=true;
+    nav.draw(mesh,()=>assert.equal(mesh.geometry,g));
+    assert.equal(jobs.length,1);
+  }finally{nav.dispose();if(saved)globalThis.Worker=saved;else delete globalThis.Worker;}
+});

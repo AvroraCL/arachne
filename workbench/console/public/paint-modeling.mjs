@@ -1,3 +1,4 @@
+import {modelRaycast} from './model-picking.mjs';
 import {studio} from './studio-runtime.mjs';
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import * as THREE from 'three';
@@ -1679,6 +1680,7 @@ export function createPaintModeling(report, project = {}) {
 
   let displayVersion=0,clearDisplay;
   function refreshDisplay(){
+    root.userData.navigateSurface=mode==='object';
     const version=++displayVersion;
     clearDisplay?.();clearDisplay=null;
     const steps=context.model?.userData?.modifierDisplay;
@@ -1727,6 +1729,7 @@ export function createPaintModeling(report, project = {}) {
         node.castShadow = original.castShadow;
         node.receiveShadow = original.receiveShadow;
         node.userData.modelingMesh = meshes.push(node)-1;
+        node.raycast=modelRaycast;
       }
       for (const child of original.children) node.add(cloneNode(child,hasOwner));
       return node;
@@ -1989,7 +1992,7 @@ export function createPaintModeling(report, project = {}) {
               transform.elements[5*axis]=-1;
               batch.matrix.copy(transform);batch.matrixAutoUpdate=false;
             }else batch.setMatrixAt(j-1,transform);
-            const wire=new THREE.LineSegments(lines,ink);
+            const wire=new THREE.LineSegments(lines,ink);wire.userData.copyWire=true;
             if(!mirror){wire.matrix.copy(transform);wire.matrixAutoUpdate=false;}
             batch.add(wire);
           }
