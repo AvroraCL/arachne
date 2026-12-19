@@ -17,11 +17,11 @@ export function pathControls(root){
   const shape=root.querySelector('select'),[smooth,spacing,angle,spread,gravity]=root.querySelectorAll('input');
   shape.onchange=()=>{
     spacing.value=({rivet:135,stitch:118,weld:26,stripe:90,rain:38,mud:85,flow:80})[shape.value];
-    spread.parentElement.hidden=!['rain','mud','flow'].includes(shape.value);
+    root.querySelector('[data-particles]').hidden=!['rain','mud','flow'].includes(shape.value);
   };
   enhanceSelectMenu(shape);
   const graph=nodeEditor(root);
-  return ()=>({...graph(),spread:+spread.value,gravity:+gravity.value,shape:shape.value,smooth:smooth.checked,spacing:+spacing.value,angle:+angle.value});
+  return ()=>({...graph(),spread:spread.valueAsNumber,gravity:gravity.valueAsNumber,shape:shape.value,smooth:smooth.checked,spacing:+spacing.value,angle:+angle.value});
 }
 
 export function planPath(points,diameter,options){
