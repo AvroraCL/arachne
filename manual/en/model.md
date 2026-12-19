@@ -75,7 +75,7 @@ Switching with `1 / 2 / 3` keeps complete elements. Select a quad and press `2` 
 
 To extend a boundary, select one or more boundary edges and press `E`. Move the pointer to preview the new sides or use X, Y or Z to constrain the direction. Avoid moving parallel to a selected edge. Confirm to select the new outer edges, or press Esc to cancel. New sides need free UV space.
 
-The rim of a cap must be nearly planar. Caps and bridges work within one mesh primitive and need free texture space. `Ctrl / ⌘ + T` triangulates selected faces. `Alt + J` joins compatible coplanar triangle pairs while preserving seams, sharp edges and discontinuous UVs.
+The rim of a cap must be nearly planar. Caps and bridges need free texture space. `Ctrl / ⌘ + T` triangulates selected faces. `Alt + J` joins compatible coplanar triangle pairs while preserving seams, sharp edges and discontinuous UVs.
 
 > To find an action, hover over the viewport and press F3. Search in Chinese or English. The list adapts to the current mode and selection.
 
@@ -108,8 +108,10 @@ Select a static mesh and choose 实体化. Enter the thickness in local millimet
 
 ## Inspect and reshape a mesh
 
-- Select one object and choose 物体 → 拓扑检查. Duplicate detection compares all three corner positions. Open edges are common on sheets. Click 定位 next to a count to enter Edit mode, select the affected elements and frame them. Inspection and selection leave geometry untouched.
+- Select one object and choose 物体 → 拓扑检查. Duplicate detection compares all three corner positions. Open edges are common on sheets. Click 定位 next to a count to enter Edit mode, select the affected elements and frame them. Inspection and selection leave geometry untouched. 批量清理 removes unused vertices, degenerate triangles and duplicate triangles with matching winding, material and corner attributes. It keeps open edges and supports Undo.
+- Cap, bridge and grid fill can span material slots on one object. New faces use the first selected slot. Existing faces retain their UVs and materials. Extra UV and color channels must be compatible.
+- After editing UVs or dragging vertices, press F9 to adjust array spacing, an unclipped mirror plane or a bend angle. When vertex correspondence is stable, the new shape retains the UV edits and drag offsets. Changing copy counts, topology or stack order may require resolving a conflict first.
 - In 物体 → 形变与简化, bevel by angle, simplify, shrinkwrap to a second mesh or bend along an arc or spline. Protected borders, sharp edges and UV seams can prevent simplification from reaching the target ratio. In Mirror, 裁切与合并 keeps one side and joins the centerline. Press `F9` to edit or disable a modifier.
-- Select faces and press `Alt + E` to extrude a region, follow vertex normals or extrude individual faces. Select vertices and press `Ctrl / ⌘ + Shift + B` to bevel them. For an open loop with an even number of edges in one material slot, right-click and choose 栅格填充 to adjust span and offset.
+- Select faces and press `Alt + E` to extrude a region, follow vertex normals or extrude individual faces. Select vertices and press `Ctrl / ⌘ + Shift + B` to bevel them. For an open loop with an even number of edges, right-click and choose 栅格填充 to adjust span and offset.
 - With Knife active, press `C` for 45° increments and `Z` to cut through. Start outside the mesh and cross entire faces. One operation can cut several visible material slots on the same object.
 - In Retopology mode, use 顶点吸附 for vertex snapping. Shift-drag outward from a boundary to lay a strip of quads. Undo removes the strip in one step. Use 自动贴合 to project the draft onto the visible surface.

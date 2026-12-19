@@ -981,10 +981,19 @@ export function createPaintModeling(report, project = {}) {
     return bounds.isEmpty()?null:bounds;
   }
 
-  function frameSelection(id) {
+  function frameSelection(id,keepContext=false) {
     if (id !== undefined) return frameObjects([id]);
     const bounds=selectionBounds();
     if(!bounds)return false;
+    if(keepContext&&object){
+      const part=new THREE.Box3();
+      root.updateMatrixWorld(true);
+      boundSelectedObjects([object],part);
+      // Tiny seams often sit inside an assembly. Keep enough of the parent
+      // part in view to recognize the defect, without changing normal focus.
+      const padding=part.getSize(point).length()*.36;
+      if(bounds.getSize(point).length()<padding*2)bounds.expandByScalar(padding);
+    }
     if (bounds.getSize(point).lengthSq()<.0001) bounds.expandByScalar(.05);
     context.frameBounds(bounds);
     return true;

@@ -569,7 +569,7 @@ export function registerAreaEditors(registry,bridge){
               if(!audit?.parts?.length)throw Error('没有可定位的元素，请重新检查');
               if(mode!=='edit')setMode('edit');
               if(!modeler.selectComponents(audit))throw Error('当前网格无法定位，请检查可见性与拓扑');
-              dialog.close();selectedElement=audit.mode;onChange();modeler.frameSelection();meshHooks.focus();
+              dialog.close();selectedElement=audit.mode;onChange();modeler.frameSelection(undefined,true);meshHooks.focus();
             }catch(e){ctx.error(e);}
             finally{control.disabled=false;}
           },'选择并聚焦'+title));
