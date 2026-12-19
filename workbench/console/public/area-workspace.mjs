@@ -77,12 +77,20 @@ function enableHeaderScrolling(tools){
   const left=pageButton(-1,'向左滚动工具栏'),right=pageButton(1,'向右滚动工具栏');
   tools.before(left);tools.after(right);
   const overflow=()=>tools.scrollWidth>tools.clientWidth;
-  const indicate=()=>{
+  let pending=0;
+  function indicate(){
+    if(pending)return;
+    pending=requestAnimationFrame(refresh);
+  }
+  function refresh(){
+    pending=0;
+    if(!tools.isConnected)return;
     // Keep both buttons in the layout while scrolling so tools never jump.
-    const hidden=tools.scrollWidth<=tools.clientWidth+1;
+    const range=tools.scrollWidth-tools.clientWidth,position=tools.scrollLeft;
+    const hidden=range<=1;
     if(left.hidden!==hidden)left.hidden=right.hidden=hidden;
-    left.disabled=tools.scrollLeft<=1;
-    right.disabled=tools.scrollWidth-tools.clientWidth-tools.scrollLeft<=1;
+    if(left.disabled!==(position<=1))left.disabled=position<=1;
+    if(right.disabled!==(range-position<=1))right.disabled=range-position<=1;
     tools.toggleAttribute('data-more-left',!left.disabled);
     tools.toggleAttribute('data-more-right',!right.disabled);
   };
@@ -119,7 +127,7 @@ function enableHeaderScrolling(tools){
     if(tools.hasPointerCapture(event.pointerId))tools.releasePointerCapture(event.pointerId);
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])tools.addEventListener(type,end);
-  return ()=>{resize.disconnect();changes.disconnect();};
+  return ()=>{resize.disconnect();changes.disconnect();cancelAnimationFrame(pending);};
 }
 export function createAreaWorkspace({host,registry,project,initial='material',restoreActive=true,desktopWorkspace=null,canChange=()=>true,onActivate=()=>{},onWorkspace=()=>{},onVisibleEditors=()=>{},onSaveState=()=>{}}){
   const key='arachne-area-workspaces-v1',views=new Map(),layouts={};let name=initial,active=null,gesture=null,maximized=null,timer=null,disposed=false,hoverPoint=null,localSaveError=null;
@@ -179,6 +187,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   function replaceLayouts(file){
     if(!canAdjust())throw Error('请完成当前编辑或保存，再更换工作区布局');
     const incoming=parseWorkspaceLayoutFile(file);
+    takeViewport();
     capture();
     const next=adoptWorkspaceLayouts(incoming,layouts);
     writeLayouts(film?{...next,animation:ordinaryAnimation}:next);
@@ -191,7 +200,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     if(!canAdjust())throw Error('请完成当前编辑或保存，再更换工作区布局');
     const next=Object.fromEntries(Object.keys(workspaceNames).map(mode=>[mode,validateLayout(saved[mode]??workspacePreset(mode))]));
     const before=name;
-    clearTimeout(timer);
+    takeViewport();clearTimeout(timer);
     for(const id of [...views.keys()])disposeView(id);
     if(film){ordinaryAnimation=next.animation;next.animation=layouts.animation;}
     Object.assign(layouts,next);
@@ -215,7 +224,36 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   function moveEditor(id,target){
     if(mutate(tree=>swapAreas(tree,id,target)))activate(id);
   }
-  function disposeView(id){const view=views.get(id);if(!view)return;view.stopHeader();view.instance.dispose();view.section.remove();views.delete(id);}
+  function destroyView(view){view.stopHeader();view.instance.dispose();view.section.remove();}
+  function disposeView(id){const view=views.get(id);if(view){views.delete(id);destroyView(view);}}
+
+  // Retain at most one inactive context during quick modeling/material round trips.
+  // Area IDs can repeat across workspaces, so detach its controller before reuse.
+  let parked=null;
+  function takeViewport(next){
+    if(!parked)return;
+    const {id,workspace,view,documentId,revision,expiry,unsubscribe}=parked;
+    parked=null;clearTimeout(expiry);unsubscribe();
+    if(next===workspace&&project.document?.id===documentId&&project.document?.revision===revision&&
+       findNode(layouts[next],id)?.editor==='viewport'&&view.instance.viewport.canRetain())return [id,view];
+    destroyView(view);
+  }
+  function leaveWorkspace(next,loading){
+    const pair=!loading&&!maximized&&!film&&['modeling','material'].includes(name)&&
+      ['modeling','material'].includes(next)&&project.document&&(navigator.deviceMemory??8)>=8&&
+      leaves(layouts[next]).filter(a=>a.editor==='viewport').length===1;
+    const resume=takeViewport(pair?next:null);
+    const candidates=[...views].filter(([,v])=>v.type==='viewport');
+    if(pair&&candidates.length===1&&candidates[0][1].instance.canPark?.()){
+      const [id,view]=candidates[0];
+      views.delete(id);view.instance.park();view.section.remove();
+      parked={id,view,workspace:name,documentId:project.document.id,revision:project.document.revision,
+        expiry:setTimeout(()=>takeViewport(),15000),
+        unsubscribe:project.subscribe(({kind})=>{if(kind==='project')takeViewport();})};
+    }
+    for(const id of [...views.keys()])disposeView(id);
+    if(resume)views.set(...resume);
+  }
   function menuFor(id){
     const menu=el('details','area-menu'),summary=el('summary');summary.innerHTML=areaIcons.more;summary.title='区域操作';summary.setAttribute('aria-label','区域操作');
     const content=el('div','area-menu-content');
@@ -459,6 +497,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   }
   const abort=new AbortController(),signal=abort.signal;
   window.addEventListener('arachne-extensions',()=>{
+    takeViewport();
     for(const {select} of views.values())select.querySelector('option[value="agent"]').hidden=!agentEnabled();
   },{signal:abort.signal});
 
@@ -494,6 +533,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     sync(){for(const view of views.values())view.instance.sync?.();},
     useComposition(enabled){
       if(film===enabled)return;
+      takeViewport();
       cancelGesture();capture();
       if(enabled){ordinaryAnimation=layouts.animation;layouts.animation=filmAnimation??workspacePreset('composition');}
       else{persist();filmAnimation=layouts.animation;layouts.animation=ordinaryAnimation;}
@@ -507,7 +547,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       if(!Object.hasOwn(layouts,next)||next===name)return true;
       if((!loading&&!canChange())||[...views.values()].some(v=>v.instance.isEditing?.()))return false;
       cancelGesture();persist();
-      for(const id of [...views.keys()])disposeView(id);
+      leaveWorkspace(next,loading);
       name=next;active=null;maximized=null;render();onWorkspace(next);save();return true;
     },
     openEditor(type,{placement}={}){
@@ -532,7 +572,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       });
       if(changed)activate(id);
     },
-    reset(){mutate(()=>workspacePreset(film&&name==='animation'?'composition':name));},
+    reset(){takeViewport();mutate(()=>workspacePreset(film&&name==='animation'?'composition':name));},
     exportLayouts:()=>workspaceLayoutFile(layouts),replaceLayouts,
     save:flushLocal,get layoutSaveError(){return localSaveError;},getState(){capture();return {workspace:name,tree:structuredClone(layouts[name]),active};},
     editors:()=>[...views.values()].map(v=>v.instance),
@@ -541,6 +581,6 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       return view&&view.section===section&&!section.closest('[inert]')?view.instance:undefined;
     },
     get active(){return views.get(active)?.instance;},get name(){return name;},
-    dispose(){if(disposed)return;persist();disposed=true;resizeColumns.disconnect();abort.abort();cancelGesture();clearTimeout(timer);for(const id of [...views.keys()])disposeView(id);root.remove();notice.remove();recovery.remove();}
+    dispose(){if(disposed)return;persist();disposed=true;takeViewport();resizeColumns.disconnect();abort.abort();cancelGesture();clearTimeout(timer);for(const id of [...views.keys()])disposeView(id);root.remove();notice.remove();recovery.remove();}
   };
 }

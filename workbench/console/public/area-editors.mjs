@@ -22,6 +22,8 @@ import {paintChannels,channelSpecs} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {headerControls,libraryBrowseControls,chromeButton,chromeMenu,areaIcons,createContextActions,setShortcutHints} from './area-chrome.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
+import {textureUsage} from './texture-resources.mjs';
+import {studio as studioSettings} from './studio-runtime.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {workspaceViewportCache} from './viewport-model-loader.mjs';
 import {modelPivotLabels} from './paint-model-transform.mjs';
@@ -111,7 +113,7 @@ export function registerAreaEditors(registry,bridge){
   const viewportCache=workspaceViewportCache();
   registry.register('viewport',ctx=>{
     const {host,project,state,onChange}=ctx,lifecycle=new AbortController(),signal=lifecycle.signal;
-    let mode=state.mode||'object',disposed=false,shown=true,loading=null,projectId=null,modelSource=null,revision=-1,activeSlot=null,frame=null,modelState=null,lastScene=null,placement=null,lastPointer=null,layerGeneration=0,modeGeneration=0;
+    let mode=state.mode||'object',disposed=false,parked=false,shown=true,loading=null,projectId=null,modelSource=null,revision=-1,activeSlot=null,frame=null,modelState=null,lastScene=null,placement=null,lastPointer=null,layerGeneration=0,modeGeneration=0;
     let restrictionSource,restrictionRevision,restrictionLists;
     let picking=false,sampledBrush=null,pickerMessage='',navigating=false,wheelTimer=null,display,sidebar,textureMessage='';
     const projectViews=createViewportProjectViews(state,bridge.legacyCameraProject);
@@ -1100,7 +1102,7 @@ export function registerAreaEditors(registry,bridge){
       }
     }
     function publishScene(){
-      if(!lastScene||disposed)return;
+      if(!lastScene||disposed||parked)return;
       const {sceneItems,activeId,selectedIds}=lastScene;
       indexScene(sceneItems);
       project.publishScene({...lastScene,owner:ctx.areaId,
@@ -1875,6 +1877,7 @@ export function registerAreaEditors(registry,bridge){
     view.addEventListener('viewport-interaction',event=>{navigating=event.detail.active;if(navigating)markCameraFree();else saveLockedCamera();syncRenderPreview();},{signal});
     view.addEventListener('viewport-camera',()=>{marks.render();syncProjectionControl();modeler.syncCamera();if(cameraFrame)syncViewportSceneHelpers();sidebar?.sync();syncRenderPreview();bridge.cameraChanged?.();onChange();},{signal});
     const subscription=project.subscribe(event=>{
+      if(parked||disposed)return;
       if(event.kind==='project')surfaceTools?.sync();
       if(!shown&&(event.kind==='frame'||event.kind==='preview'))return;
       if(event.kind==='view'&&event.source==='cameraFrame')return;
@@ -1970,13 +1973,29 @@ export function registerAreaEditors(registry,bridge){
       getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
         ...display.getState(),...sidebar.getState(),clipRange:viewport.readViewSettings().manualClip,orbitLocked:viewport.readViewSettings().orbitLocked,showMarks:!view.hasAttribute('data-hide-annotations'),projectViews:projectViews.snapshot()};},
       isEditing:()=>!!surfaceTools?.active()||meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
+      canPark(){
+        return shown&&!disposed&&['view','object'].includes(mode)&&display.mode!=='path-traced'&&
+          !navigating&&!cameraFrame&&!bridge.materialStrokes.size&&!frame?.request.operation&&
+          view.dataset.state==='ready'&&viewport.canRetain()&&textureUsage().gpu<=studioSettings.gpuMiB*1024**2;
+      },
+      park(){
+        parked=true;stageHovered=false;
+        viewportControllers.delete(ctx.areaId);
+        if(project.scene?.owner===ctx.areaId)project.publishScene(null);
+        this.setVisible(false);
+      },
       setVisible(visible){
         if(shown===visible)return;
+        if(visible&&parked){
+          parked=false;
+          viewportControllers.set(ctx.areaId,publishScene);
+          publishScene();syncViewportSceneHelpers();sidebar?.sync();
+        }
         shown=visible;viewport.setActive(visible);
         if(visible)void sync().catch(ctx.error);
-        else{surfaceTools?.close();display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);releaseFrame();syncRenderPreview();}
+        else{surfaceTools?.close();display.close();navigating=false;marquee.cancel();regionGesture.cancel();focusGesture.cancel();setPicking(false);if(!parked)releaseFrame();syncRenderPreview();}
       },
-      dispose(){disposed=true;surfaceMenu?.dispose();retopo?.dispose();clearTimeout(wheelTimer);viewportMenu.dispose();snapping.dispose();proportional.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();meshGesture.cancel();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();sidebar.dispose();display.dispose();painter.dispose();brushBinding.dispose();bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
+      dispose(){disposed=true;surfaceMenu?.dispose();retopo?.dispose();clearTimeout(wheelTimer);viewportMenu.dispose();snapping.dispose();proportional.dispose();cursorMenu.dispose();selectionMenu.dispose();viewMenu.dispose();addMenu.dispose();meshMenu.dispose();meshGesture.cancel();meshDialog.dispose();weld.dispose();smoothing.dispose();marquee.cancel();subscription();lifecycle.abort();regionGesture.dispose();focusGesture.dispose();cameraFrameObserver.disconnect();unsubscribeRenderSettings?.();sidebar.dispose();display.dispose();painter.dispose();brushBinding.dispose();if(!parked)bridge.materialStrokes.release(ctx.areaId);modeler.close();viewport.dispose();if(parked)return;viewportControllers.delete(ctx.areaId);if(project.scene?.owner===ctx.areaId){project.publishScene(null);viewportControllers.values().next().value?.();}}};
   });
 
   registry.register('shader',ctx=>{
