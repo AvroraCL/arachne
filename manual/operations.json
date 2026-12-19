@@ -601,6 +601,14 @@
       "onFailure": ["Inspect the target material and confirm the output path is writable."]
     },
     {
+      "id": "deliveryScan",
+      "development": true,
+      "command": "arachne deliver scan --project PROJECT_ID --output inspection-01 --brief",
+      "requires": ["Running workbench, registered model and a new output directory. No skin plugin or preset required."],
+      "verify": ["revision", "inspection.seamEdges", "inspection.sampled", "inspection.review", "inspection.labels", "inspection.unavailable"],
+      "onFailure": ["Check the current model and revision. Inspect the delivery report before treating a contrast change as a defect."]
+    },
+    {
       "id": "deliveryInit",
       "development": true,
       "command": "arachne deliver init --project PROJECT_ID --skin m01 --output vehicle.delivery.json --brief",

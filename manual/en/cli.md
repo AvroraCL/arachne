@@ -486,6 +486,20 @@ CLI runs use only protection rules explicitly saved in the preset. Name the file
 
 Choose a new output directory each time. Delivery checks the revision, reads encoded DDS files back and verifies BLK references and ZIP contents before publishing. The report includes byte sizes and SHA-256 hashes. Check failures return `passed=false` with exit code 6. Inspect `failedStep` and `acceptance`. Check actual appearance in the game separately.
 
+### Automatic model inspection
+
+In War Thunder Skin Export, select **检查全模型** without opening a preset. Switch materials and hover over a green box to see its matching parts and estimated surface box aspect. **保存检查结果** saves the map, report and seam coordinates. The CLI works without the skin extension.
+
+{{deliveryScan}}
+
+Omit `--output` for results only. Replace `--brief` with `--json` to list each material’s `labels` and example color differences. Preflight and delivery also scan automatically. A regular delivery includes `inspection.png`. The complete `seams.json` is saved only by a standalone scan.
+
+- Cyan marks UV splits within an object. Purple marks material boundaries. Counts refer to individual mesh edges with two valid adjacent faces. Open edges and non-manifold edges are counted separately.
+- Orange marks at least three consecutive paired samples with an RGB channel difference greater than 48. Short or narrow faces, out-of-range UVs, independent UDIM tiles and material boundaries can prevent comparison. Compare `sampled` with `seamEdges` for coverage.
+- Green boxes indicate editable text or groups of glyph-like shapes on 2K base textures. Raster detection locates regions without transcribing characters. Isolated, rotated, low-contrast or small markings may be missed. Decorations can trigger false positives. Part matches and surface aspect use the box center. Editable text bounds may include transparent margins.
+
+Automatic findings are advisory. For enforced checks, review `labels[].bounds` and same-material `samples` in `seams.json` before copying the regions and paired lines into the following rules.
+
 ### Optional lettering, seam and protected region checks
 
 Regional acceptance is off by default. Add a top-level `checks` array to the preset. This example shows one array element. Use a separate registered baseline with the same UVs, and adjust the coordinates and tolerances to your texture.

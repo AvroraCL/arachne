@@ -117,6 +117,36 @@ try{
     assert.equal(new DataView(packed[key].buffer,packed[key].byteOffset).getUint32(28,true),Math.log2(size)+1);
   }
   if(size===512){
+    await wt.getByText('检查全模型',{exact:true}).click();
+    const scan=wt.locator('dialog.wt-inspection');
+    await scan.waitFor({timeout:60000});
+    await snap('inspection');
+    const map=scan.locator('canvas');
+    const rect=await map.boundingBox();
+    await map.hover({position:{x:rect.width*0.88,y:rect.height*0.047}});
+    await scan.getByText(/Flank_R/).waitFor({timeout:4000});
+    await scan.locator('select').selectOption('Signal');
+    await scan.getByLabel('Signal UV 检查图').waitFor();
+    const inspecting=page.waitForEvent('download');
+    await scan.getByText('保存检查结果').click();
+    const scanFiles=unzipSync(await fs.readFile(await (await inspecting).path()));
+    const {inspection}=JSON.parse(new TextDecoder().decode(scanFiles['report.json']));
+    assert.equal(inspection.slots.length,8);
+    assert.deepEqual(inspection.unavailable,[]);
+    assert.ok(inspection.seamEdges>1000&&inspection.sampled>100);
+    assert.equal(JSON.parse(new TextDecoder().decode(scanFiles['seams.json'])).length,inspection.seamEdges);
+    assert.ok((await sharp(scanFiles['inspection.png']).metadata()).width>512);
+    const porcelain=inspection.slots.find(s=>s.slot==='Porcelain');
+    for(const [x,y] of [[593,30],[457,205],[556,283],[246,300],[474,360],[553,436],[45,450],[480,510]]){
+      assert.ok(porcelain.labels.some(({bounds:[l,t,r,b]})=>l<x/674&&x/674<r&&t<y/674&&y/674<b));
+    }
+    assert.equal(inspection.slots.find(s=>s.slot==='Signal').labels.length,5);
+    assert.equal(inspection.candidates,14);
+    assert.equal(inspection.slots.flatMap(s=>s.labels).filter(l=>l.objects.length>0).length,14);
+    const flank=porcelain.labels.filter(l=>l.objects.some(o=>o.startsWith('Flank_')));
+    assert.equal(flank.length,2);
+    assert.ok(Math.abs(flank[0].boxAspect-flank[1].boxAspect)<0.05);
+    await scan.getByLabel('关闭检查').click();
     const saving=page.waitForEvent('download',{timeout:10000});
     await wt.getByText('保存交付预设').click();
     const presetPath=path.join(store.path,'m01.delivery.json');
@@ -138,9 +168,11 @@ try{
     const delivered=await response;
     if(!delivered.ok())throw Error(await delivered.text());
     const bundle=unzipSync(await fs.readFile(await (await ready).path()));
-    assert.deepEqual(Object.keys(bundle).sort(),['report.json','skin.zip','views.png']);
+    assert.deepEqual(Object.keys(bundle).sort(),['inspection.png','report.json','skin.zip','views.png']);
     const exported=JSON.parse(new TextDecoder().decode(bundle['report.json']));
     assert.equal(exported.skin.archiveVerified,true);
+    assert.deepEqual(exported.inspection,inspection);
+    assert.deepEqual(bundle['inspection.png'],scanFiles['inspection.png']);
     assert.equal(exported.revision,before.revision);
     assert.deepEqual(unzipSync(bundle['skin.zip']),packed);
     const metadata=await sharp(bundle['views.png']).metadata();

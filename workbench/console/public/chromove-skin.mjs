@@ -112,6 +112,83 @@ export function open(ctx){
     const b=element(toolbar,'button',title);
     b.type='button';b.onclick=()=>{run();describe();};
   }
+  async function requestDelivery(options){
+    await ui.verify();
+    const res=await fetch('/api/projects/'+doc.id+'/delivery',{method:'POST',signal,
+      headers:{'Content-Type':'application/json','X-Arachne-Panel':'wt-skin'},
+      body:JSON.stringify({revision:doc.revision,...options})});
+    if(!res.ok)throw Error((await res.json()).error||'工程检查失败');
+    const result=await res.blob();
+    await ui.verify();
+    return result;
+  }
+  const scan=element(toolbar,'button','检查全模型');
+  scan.type='button';
+  scan.title='扫描全部材质的 UV 接缝和编号区域，无需预设';
+  scan.onclick=()=>ui.run(async()=>{
+    status.classList.remove('wt-error');
+    status.textContent='正在检查全模型的 UV 接缝和编号区域…';
+    const bundle=await requestDelivery({scan:true});
+    const {unzipSync}=await import('three/addons/libs/fflate.module.js');
+    const data=unzipSync(new Uint8Array(await bundle.arrayBuffer()),{
+      filter:entry=>['report.json','inspection.png'].includes(entry.name)
+    });
+    const {inspection:info}=JSON.parse(new TextDecoder().decode(data['report.json']));
+    const bitmap=await createImageBitmap(new Blob([data['inspection.png']],{type:'image/png'}));
+    if(signal.aborted){bitmap.close();return;}
+    const summary=info.objects+' 个物体，'+info.seamEdges+' 段接缝，'+info.review+' 段待复核，'+
+      info.editable+' 处文字，'+info.candidates+' 处编号候选';
+    status.textContent=summary;
+    const dialog=element(ui.box,'dialog','','extension-dialog wt-inspection');
+    dialog.setAttribute('aria-label','全模型检查');
+    const header=element(dialog,'header','全模型检查');
+    const close=element(header,'button','×');
+    close.setAttribute('aria-label','关闭检查');
+    close.onclick=()=>dialog.close();
+    function cleanup(){
+      signal.removeEventListener('abort',cleanup);
+      bitmap.close();dialog.remove();
+    }
+    signal.addEventListener('abort',cleanup,{once:true});
+    dialog.onclose=cleanup;
+    const controls=element(dialog,'div','','wt-scan-controls');
+    const select=field(controls,'材质',slot,info.slots.map(s=>s.slot));
+    const counts=element(controls,'span');
+    const canvas=element(dialog,'canvas');
+    const {tileSize,columns}=info.atlas;
+    canvas.width=canvas.height=tileSize;
+    const ctx2d=canvas.getContext('2d');
+    let defaultCounts;
+    function show(){
+      const row=info.slots[select.selectedIndex];
+      const col=row.tile%columns,line=Math.floor(row.tile/columns);
+      ctx2d.drawImage(bitmap,col*tileSize,line*tileSize,tileSize,tileSize,0,0,tileSize,tileSize);
+      counts.textContent=info.unavailable.includes(row.slot)?'无可用贴图，仅检查网格':
+        (row.baseOnly?'仅基础贴图，':'')+row.sampled+' / '+row.seamEdges+' 段已采样，'+row.review+' 段待复核，'+row.labels.length+' 处文字或候选';
+      defaultCounts=counts.textContent;
+      canvas.setAttribute('aria-label',row.slot+' UV 检查图');
+    }
+    canvas.onpointermove=event=>{
+      const rect=canvas.getBoundingClientRect(),x=(event.clientX-rect.left)/rect.width,y=(event.clientY-rect.top)/rect.height;
+      const hit=info.slots[select.selectedIndex].labels.find(({bounds:[l,t,r,b]})=>
+        x>=l-5/tileSize&&x<=r+5/tileSize&&y>=t-5/tileSize&&y<=b+5/tileSize);
+      const detail=hit?[hit.objects.join(' / ')||'未匹配零件',hit.content||'编号候选',
+        hit.boxAspect?'表面框宽高比约 '+hit.boxAspect.toFixed(2):''].filter(Boolean).join('，'):defaultCounts;
+      if(counts.textContent!==detail)counts.textContent=detail;
+    };
+    canvas.onpointerleave=()=>{counts.textContent=defaultCounts;};
+    select.onchange=show;
+    if(select.selectedIndex<0)select.selectedIndex=0;
+    show();
+    const legend=element(dialog,'div','','wt-scan-legend');
+    for(const [text,color] of [['UV 接缝','#42c0dc'],['材质边界','#ce87ff'],['色差待复核','#ff7926'],['文字或编号候选','#72ff68']]){
+      element(legend,'span',text).style.setProperty('--mark',color);
+    }
+    const footer=element(dialog,'footer');
+    element(footer,'span',summary);
+    element(footer,'button','保存检查结果','primary').onclick=()=>downloadTexture(bundle,'inspection.zip');
+    dialog.showModal();
+  });
   button('全选',()=>rows.forEach(r=>r.included.checked=true));
   button('仅当前',()=>rows.forEach(r=>r.included.checked=r.name===slot));
   button('批量固定颜色',()=>{
@@ -236,12 +313,7 @@ export function open(ctx){
     await ui.verify();
     status.classList.remove('wt-error');
     status.textContent='正在检查并交付 '+plan.name+'，生成涂装包、视图和报告…';
-    const res=await fetch('/api/projects/'+doc.id+'/delivery',{method:'POST',signal,
-      headers:{'Content-Type':'application/json','X-Arachne-Panel':'wt-skin'},
-      body:JSON.stringify({revision:doc.revision,preset})});
-    if(!res.ok)throw Error((await res.json()).error||'预设交付失败');
-    const result=await res.blob();
-    await ui.verify();
+    const result=await requestDelivery({preset});
     verifyProtection();
     downloadTexture(result,plan.name+'.delivery.zip');
     status.textContent='已交付 '+plan.files.length+' 张 DDS、BLK、'+preset.views.length+' 个视角和报告'+

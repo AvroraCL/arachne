@@ -590,10 +590,10 @@ const server=http.createServer(async(req,res)=>{
         send(res,403,{error:'请在本机战雷涂装面板交付'});return;
       }
       if(!extensions.enabled('wt-skin'))throw Error('请先启用战雷涂装导出插件');
-      const {revision,preset}=await body(req,1024*1024);
+      const {revision,preset,scan}=await body(req,1024*1024);
       if(currentProjectRevision(id)!==revision){send(res,409,{error:'工程修订已变化'});return;}
       const {deliverFromPanel}=await import('./delivery-service.mjs');
-      await deliverFromPanel({id,data:DATA,revision,preset,res});return;
+      await deliverFromPanel({id,data:DATA,revision,preset,scan:scan===true,res});return;
     }
     if(action==='composition'){
       if(req.method!=='GET'&&!extensions.enabled('video'))throw Error('请先启用视频剪辑插件，原有合成仍会保留');

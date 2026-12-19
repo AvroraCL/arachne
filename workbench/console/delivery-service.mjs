@@ -26,17 +26,17 @@ async function* streamArchive(folder,names){
 }
 
 const active=new Set();
-export async function deliverFromPanel({id,data,revision,preset,res}){
+export async function deliverFromPanel({id,data,revision,preset,scan,res}){
   if(active.has(id))throw Error('此工程正在交付');
-  if(!preset?.skin||!Number.isSafeInteger(revision)||revision<0)throw Error('需要战雷涂装预设和工程修订');
+  if((!scan&&!preset?.skin)||!Number.isSafeInteger(revision)||revision<0)throw Error('需要战雷涂装预设和工程修订');
   active.add(id);
   let root;
   try{
     root=await fs.promises.mkdtemp(path.join(scratchRoot(),'arachne-delivery-'));
     const file=path.join(root,'preset.json'),folder=path.join(root,'out');
-    await fs.promises.writeFile(file,JSON.stringify(preset),{flag:'wx'});
-    const args=['deliver','run','--project',id,'--data-dir',data,'--if-revision',String(revision),
-      '--preset',file,'--output',folder,'--json'];
+    if(!scan)await fs.promises.writeFile(file,JSON.stringify(preset),{flag:'wx'});
+    const args=['deliver',scan?'scan':'run','--project',id,'--data-dir',data,'--if-revision',String(revision),
+      ...(scan?[]:['--preset',file]),'--output',folder,'--brief'];
     try{
       await promisify(execFile)(arachneCliPath(),args,{windowsHide:true,maxBuffer:4*1024*1024});
     }catch(e){
@@ -45,10 +45,10 @@ export async function deliverFromPanel({id,data,revision,preset,res}){
       throw Error(report?.error||'交付失败，请检查原生 CLI 和工作台版本');
     }
     if(res.destroyed)return;
-    const names=['skin.zip','views.png','report.json'];
-    if(preset.glbSize!=null)names.push('model.glb');
+    const names=['inspection.png','report.json',...(scan?['seams.json']:['skin.zip','views.png'])];
+    if(!scan&&preset.glbSize!=null)names.push('model.glb');
     const report=JSON.parse(await fs.promises.readFile(path.join(folder,'report.json'),'utf8'));
-    if(report.project!==id||report.revision!==revision||!report.passed||!report.skin?.archiveVerified)
+    if(report.project!==id||report.revision!==revision||!report.passed||!report.inspection||(!scan&&!report.skin?.archiveVerified))
       throw Error('交付报告与工程不匹配');
     for(const name of names)await fs.promises.access(path.join(folder,name));
     res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'no-store'});
