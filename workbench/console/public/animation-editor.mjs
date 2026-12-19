@@ -88,11 +88,10 @@ function constraints(body,s){
   }
 }
 function inspector(ctx,s){
-  const body=el('div','motion-inspector editor-scroll');ctx.host.append(body);
+  const body=el('div','motion-inspector editor-scroll');
   const actions=el('div','motion-actions motion-key-actions');
-  ctx.host.append(actions);
   const counter=el('span','motion-time');ctx.tools.append(counter);
-  const studio=mountStudio(ctx,s,body,groups,{button,field,select,num,el});
+  const studio=mountStudio(ctx,s,body,actions,groups,{button,field,select,num,el});
   let signature='',inputs=[],insert,remove,mode;
   function sync(reason){
     const {kind,target}=s.current;

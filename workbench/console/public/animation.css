@@ -135,14 +135,17 @@ dialog.motion-export{color:var(--chrome-text,#e2e2e2);background:var(--chrome-di
 #workspace button.motion-channel-child.motion-lane::before{background:#b09ad8}
 #workspace button.motion-channel-child.motion-lane{color:#d4c1ed}
 
-.motion-tabs{display:flex;flex-wrap:wrap;gap:2px;padding:4px;background:#1f1f1f;border-bottom:1px solid var(--chrome-line,#151515);flex:none}
+.motion-tabs{position:relative;overscroll-behavior:contain}
+.motion-tabs .property-editor-tab{flex:none}
+.motion-tabs [data-tab=rig]{color:#9bca99}
+.motion-tabs [data-tab=driver]{color:#bd9ee3}
+.motion-tabs [data-tab=sound]{color:#7fc2d1}
+.motion-tabs [data-tab=toon]{color:#e9ad80}
+.motion-tabs .property-editor-tab:hover{color:#fff}
 @container(max-width:265px){
-  .motion-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
   .motion-inspector{padding:6px}
 }
-#workspace .motion-tabs button{flex:1;white-space:nowrap;border:0;border-radius:var(--chrome-radius,4px);background:transparent;color:#bcbcbc;min-width:max-content;min-height:var(--chrome-control);font:12px var(--ui-font);padding:3px 5px}
-#workspace .motion-tabs button:hover{background:var(--chrome-hover,#454545);color:white}
-#workspace .motion-tabs button[aria-pressed=true],#workspace .motion-studio button.motion-primary{background:var(--chrome-accent,#4772b3);color:white}
+.motion-tabs .property-editor-tab[aria-pressed=true],#workspace .motion-studio button.motion-primary{background:var(--chrome-accent,#4772b3);color:white}
 .motion-controls{display:flex;gap:5px;align-items:center;min-width:0;margin:6px 0}
 .motion-controls>*{flex:1;min-width:0}
 .motion-studio .motion-row{margin-bottom:7px}

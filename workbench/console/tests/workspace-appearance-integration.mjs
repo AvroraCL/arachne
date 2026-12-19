@@ -117,7 +117,32 @@ async function verify(){
       await page.locator('.document-image-stage[data-preview-size="4096"]').first().waitFor({timeout:30000});
     }else await viewport.waitFor();
   }
+  async function checkMotionRail(){
+    const tabs=page.locator('.motion-tabs'),keys=tabs.locator('[data-tab=keys]');
+    const actions=page.locator('.motion-key-actions');
+    const inspector=page.locator('[data-editor=motion] .motion-inspector:visible');
+    await keys.waitFor();
+    assert.equal(await tabs.getAttribute('aria-orientation'),'vertical');
+    assert.equal(await tabs.locator('button[aria-label] svg').count(),8);
+    const rail=await tabs.boundingBox(),box=await inspector.boundingBox();
+    assert.ok(rail.x+rail.width<=box.x+.5,'icon rail stays left of the fields');
+    assert.ok(box.y+box.height<=(await actions.boundingBox()).y+.5,'key buttons never cover parameters');
+    await tabs.locator('[data-tab=rig]').click();
+    assert.equal(await actions.isVisible(),false);
+    for(const [key,target] of [['ArrowDown','shapes'],['End','io'],['ArrowDown','keys'],['ArrowUp','io'],['Home','keys']]){
+      await page.keyboard.press(key);
+      const active=tabs.locator('[aria-pressed=true]');
+      assert.equal(await active.getAttribute('data-tab'),target);
+      assert.ok(await active.evaluate(b=>b===document.activeElement));
+    }
+    assert.ok(await actions.isVisible());
+  }
   await show('modeling');
+  if(process.argv.includes('--motion-rail-smoke')){
+    await page.setViewportSize({width:900,height:630});
+    await show('animation');await checkMotionRail();
+    assert.deepEqual(errors,[]);console.log('PASS animation property rail');return;
+  }
   if(process.argv.includes('--project-file-smoke')){
     const original=await api(route);
     const fileMenu=page.locator('.paint-menu').filter({has:page.locator('#create-paint-backup')}).locator('summary').first();
@@ -644,13 +669,7 @@ async function verify(){
       await tab.click();await tab.press('End');
       await page.locator('[data-area-mode=animation][aria-pressed=true]').waitFor();
       const tabs=page.locator('.motion-tabs');
-      const actions=page.locator('.motion-key-actions');
-      const inspector=page.locator('[data-editor=motion] .motion-inspector:visible');
-      const box=await inspector.boundingBox();
-      assert.ok(box.y+box.height<=(await actions.boundingBox()).y+.5,'key buttons never cover parameters');
-      await tabs.locator('[data-tab=rig]').click();
-      assert.equal(await actions.isVisible(),false);
-      await tabs.locator('[data-tab=keys]').click();
+      await checkMotionRail();
       await page.keyboard.press('Control+PageDown');
       assert.equal(await tab.getAttribute('aria-pressed'),'true');
       await page.keyboard.press('Control+PageUp');

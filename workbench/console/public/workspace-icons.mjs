@@ -12,6 +12,12 @@ const boxSelection = (result, guide = '') => `<svg class="chrome-icon" viewBox="
 const twoBoxes = 'M1 1h9v9H1z M6 6h9v9H6z';
 
 export const workspaceIcons = {
+  keyframe:svg('<path d="M10 2.5 17.5 10 10 17.5 2.5 10Z"/><path d="m10 7 3 3-3 3-3-3Z" fill="currentColor" stroke="none"/>'),
+  bone:svg('<path d="M5.6 12.2 12.2 5.6A2.15 2.15 0 1 1 16 4a2.15 2.15 0 1 1-1.6 3.8l-6.6 6.6A2.15 2.15 0 1 1 4 16a2.15 2.15 0 1 1 1.6-3.8Z"/>'),
+  shapeKeys:svg('<rect x="2.5" y="2.5" width="9" height="9" rx="1"/><circle cx="12.5" cy="12.5" r="5"/>'),
+  actionStrip:svg('<rect x="2" y="4" width="16" height="12" rx="1.5"/><path d="m8.5 7 4.5 3-4.5 3Z" fill="currentColor"/>'),
+  driver:svg('<path d="M4 15C10 15 10 5 16 5"/><circle cx="3.5" cy="15" r="1.6"/><circle cx="16.5" cy="5" r="1.6"/><path d="M3.5 10V4m-2 2 2-2 2 2M11 15h6"/>'),
+  waveform:svg('<path d="M2.5 8v4m3-7v10m3-12v14m3-10v6m3-8v10m3-7v4" stroke-width="1.65"/>'),
   composite:svg('<rect x="2" y="3.5" width="16" height="13" rx="2"/><path d="m8 7 5 3-5 3z" fill="currentColor"/>'),
   agent:svg('<rect x="2.5" y="3.6" width="15" height="11.2" rx="2.2"/><path d="M6 7.2h8M6 10.4h5.2"/><circle cx="14.2" cy="12.7" r="1.5" fill="currentColor" stroke="none"/><path d="M10 14.8v2.4m-2.2.3h4.4"/>'),
   plugins:svg('<path d="M3 5h4a2.2 2.2 0 1 1 4 0h4v4a2.2 2.2 0 1 1 0 4v4h-4a2.2 2.2 0 1 0-4 0H3v-4a2.2 2.2 0 1 0 0-4Z"/>'),
