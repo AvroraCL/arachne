@@ -1463,7 +1463,8 @@ export function createPaintModeling(report, project = {}) {
     if(!canEditSelection()||topologyState!=='ready')return false;
     const canvas=context.canvas;
     error='';canvas.focus({preventScroll:true});
-    const knife=createKnife({canvas,hitAt,topology:meshTopology,available:mesh=>ownerOf(mesh)===object,
+    const knife=createKnife({canvas,hitAt,topology:meshTopology,meshes,getCamera:context.getCamera,
+      available:mesh=>ownerOf(mesh)===object&&context.pickVisible(mesh,root)&&inLocalView(mesh)&&isSelectable(mesh),
       pointer,notify,consumeFollowup,finish:finishKnife});
     gesture={knife,confirm};gizmo.detach();gizmo.enabled=false;context.setNavigation(false);
     context.request();notify();return true;

@@ -87,3 +87,72 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         .map(calculate)
         .unwrap_or_else(|_| json!({"error":"切刀投影数据无效"}))
 }
+
+// Reuse the same perspective-correct intersection rules in through mode.
+// One batch contains only the polygons of one visible material slot.
+#[derive(Deserialize)]
+struct Batch {
+    points: Vec<Projected>,
+    faces: Vec<(usize, Vec<u32>)>,
+    start: Pixel,
+    cursor: Pixel,
+}
+pub(super) fn through(bytes: &[u8]) -> Value {
+    let Ok(req) = serde_json::from_slice::<Batch>(bytes) else {
+        return json!({"error":"穿透投影数据无效"});
+    };
+    let mut cuts = Vec::new();
+    for (row, ids) in req.faces {
+        if ids.len() % 2 != 0 || ids.iter().any(|&v| v as usize >= req.points.len()) {
+            return json!({"error":"切割面索引无效"});
+        }
+        let mut area = 0.;
+        let mut edges = Vec::with_capacity(ids.len() / 2);
+        for pair in ids.chunks_exact(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (u, v) = (req.points[a as usize], req.points[b as usize]);
+            area += u[0] * v[1] - v[0] * u[1];
+            edges.push((a, b, u, v));
+        }
+        if area.abs() < 1e-8 || edges.iter().any(|e| e.2[2] <= 0.) {
+            continue;
+        }
+        let hits = calculate(Request {
+            edges: edges.clone(),
+            cursor: req.cursor,
+            start: Some(req.start),
+            midpoint: false,
+        });
+        let Some(list) = hits.as_array() else {
+            continue;
+        };
+        if list.len() < 2 || list.len() % 2 != 0 {
+            continue;
+        }
+        for pair in list.chunks_exact(2) {
+            let anchor = |v: &Value| {
+                let t = v["anchor"][2].as_f64()?;
+                if t == 0. {
+                    v["anchor"][0].as_u64()
+                } else if t == 1. {
+                    v["anchor"][1].as_u64()
+                } else {
+                    None
+                }
+            };
+            if let (Some(i), Some(j)) = (anchor(&pair[0]), anchor(&pair[1])) {
+                if edges
+                    .iter()
+                    .any(|&(a, b, _, _)| key(a, b) == key(i as u32, j as u32))
+                {
+                    continue;
+                }
+            }
+            cuts.push(json!([row, pair[0]["anchor"], pair[1]["anchor"]]));
+        }
+    }
+    Value::Array(cuts)
+}
+fn key(a: u32, b: u32) -> (u32, u32) {
+    (a.min(b), a.max(b))
+}

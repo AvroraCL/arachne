@@ -56,7 +56,7 @@ export function createObjectActions({read,project,bridge,view,menu,setMode,focus
       }
       if(type==='knife'){
         const started=modeler.beginKnife(read().lastPointer,part=>{
-          operation.parts=[part];void save().catch(onError);
+          operation.parts=Array.isArray(part)?part:[part];void save().catch(onError);
         });
         if(!started)throw Error('请在编辑模式中选择网格，等待拓扑加载完成');
       }else if(type==='assignMaterial'){

@@ -782,6 +782,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn knife_through(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::knife_screen::through(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn knife_screen(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::knife_screen::process(bytes))

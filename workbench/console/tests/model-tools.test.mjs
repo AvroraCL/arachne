@@ -69,3 +69,24 @@ test('simplification respects locked vertices, bend and spline preserve UVs',asy
   const r=await edit(b,{type:'decimate',factor:.1});
   assert.equal(read(r.bytes).faces.size,6);
 });
+
+import {constrainKnife,projectKnife} from '../public/model-knife.mjs';
+import {Mesh,BufferGeometry,Float32BufferAttribute,OrthographicCamera} from 'three';
+test('screen knife cuts front and back and commits material slots together',async()=>{
+  const p=[-1,-1,0,1,-1,0,0,1,0,-1,-1,-1,1,-1,-1,0,1,-1];
+  const geometry=new BufferGeometry().setAttribute('position',new Float32BufferAttribute(p,3));
+  const camera=new OrthographicCamera(-2,2,2,-2,.1,10);
+  camera.position.z=3;camera.updateMatrixWorld();
+  const cuts=projectKnife(new Mesh(geometry),null,camera,400,400,[0,200],[400,200]);
+  assert.equal(cuts.length,2);
+  assert.equal(constrainKnife([0,0],[120,6])[1],0);
+  const {doc,bin}=unpack(cube()),m=doc.meshes[doc.nodes[0].mesh];
+  m.primitives.push(structuredClone(m.primitives[0]));
+  const bytes=writer(doc,bin).finish();
+  const face=[...loadPart(unpack(bytes),0,0,true,true).faces.values()][0];
+  const line=[[0,[face[0].id,face[1].id,.25],[face[2].id,face[3].id,.75]]];
+  const op={type:'knife',parts:[0,1].map(primitive=>({primitive,cuts:line}))};
+  const result=await edit(bytes,op);
+  for(const i of [0,1])assert.equal(loadPart(unpack(result.bytes),0,i,true).faces.size,7);
+  await assert.rejects(edit(bytes,{...op,parts:[op.parts[0],op.parts[0]]}));
+});

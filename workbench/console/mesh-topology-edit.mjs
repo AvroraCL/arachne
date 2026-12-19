@@ -1,5 +1,6 @@
 // GLB adapter for the Rust polygon planner. Operation inputs use render rows;
 // the planner joins by vertex identity and returns references to face corners.
+import {blendData} from './mesh-corner-data.mjs';
 import {edgeKey,triangles} from './mesh-glb.mjs';
 import {planMeshFaces} from './public/uv-selection-geometry.mjs';
 import {deletionStep} from './mesh-delete.mjs';
@@ -15,12 +16,17 @@ export function topologyParts(operation,count){
     return deletionStep({operation:{...operation,type:'deleteElements',mode}},count).parts;
   }
   const {parts}=operation;
-  if(!Array.isArray(parts)||parts.length!==1||!index(parts[0]?.primitive))throw Error('切线需要在同一网格材质分区内');
-  const [{primitive,cuts}]=parts;
-  if(!Array.isArray(cuts)||!cuts.length||cuts.length>4096||!cuts.every(segment=>
-    Array.isArray(segment)&&segment.length===3&&index(segment[0])&&anchor(segment[1])&&anchor(segment[2])))
-    throw Error('切线端点无效，请在网格的边上落刀');
-  return [{primitive,cuts}];
+  if(!Array.isArray(parts)||!parts.length||parts.length>4096)throw Error('请选择切割分区');
+  const seen=new Set();let total=0;
+  return parts.map(part=>{
+    const {primitive,cuts}=part??{};
+    if(!index(primitive)||seen.has(primitive))throw Error('切割分区重复或失效');
+    seen.add(primitive);
+    if(!Array.isArray(cuts)||!cuts.length||(total+=cuts.length)>4096||!cuts.every(segment=>
+      Array.isArray(segment)&&segment.length===3&&index(segment[0])&&anchor(segment[1])&&anchor(segment[2])))
+      throw Error('切线端点无效，请在网格的边上落刀');
+    return {primitive,cuts};
+  });
 }
 function interpolate(face,[id,i,t],positions){
   const a=face[i],b=face[(i+1)%face.length];
@@ -28,7 +34,7 @@ function interpolate(face,[id,i,t],positions){
   // Opposite half-edges can round in opposite directions (especially near
   // zero). A welded group must share one exact position across UV seams.
   if(!positions.has(id))positions.set(id,a.p.clone().lerp(b.p,t));
-  return {id,p:positions.get(id),uv:a.uv.clone().lerp(b.uv,t),
+  return {id,extra:a.extra&&blendData([a.extra,b.extra],[1-t,t]),p:positions.get(id),uv:a.uv.clone().lerp(b.uv,t),
     n:a.n&&b.n?a.n.clone().lerp(b.n,t).normalize():null};
 }
 function splitMarkers(marked,chains){
