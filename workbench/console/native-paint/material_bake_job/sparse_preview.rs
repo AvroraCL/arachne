@@ -159,7 +159,7 @@ impl super::Stack {
                 texels: &[],
                 surface: Some(scene),
                 start: 0,
-                mask_band: None,
+                filter_band: None,
                 mask_coordinates: RefCell::new(coords),
                 anchors: RefCell::default(),
                 below: RefCell::default(),

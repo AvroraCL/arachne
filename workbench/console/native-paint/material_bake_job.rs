@@ -250,8 +250,8 @@ struct TileCoordinates<'a> {
     texels: &'a [i64],
     surface: Option<&'a ProjectionScene>,
     start: usize,
-    // Only independent UV masks need the neighboring rows in this view.
-    mask_band: Option<&'a TileCoordinates<'a>>,
+    // Only independent UV filters need the neighboring rows in this view.
+    filter_band: Option<&'a TileCoordinates<'a>>,
     mask_coordinates: RefCell<mask_strokes::TileCoordinates>,
     anchors: RefCell<HashMap<String, PaintAnchors>>,
     below: RefCell<Vec<WorkingPixel>>,
@@ -507,7 +507,7 @@ impl Layer {
     fn authored_coverage(
         &self, tile: &TileCoordinates<'_>, ids: &[isize], local_uv: Option<MaterialUv<'_>>,
     ) -> Result<MaskCoverage> {
-        if let Some(band) = tile.mask_band.filter(|_| self.mask_plan.active()) {
+        if let Some(band) = tile.filter_band.filter(|_| self.mask_plan.active()) {
             debug_assert!(local_uv.is_none() && ids.len() == tile.ids.len());
             let from = tile.start - band.start;
             let core = from..from + ids.len();
@@ -1625,12 +1625,11 @@ impl Stack {
         (margin, tile_size)
     }
 
-    // If every neighborhood read is local to a UV mask, only that mask
-    // needs the halo. Projected and painted layers may pass subsets of IDs,
-    // while layer filters and anchors can depend on the surrounding stack.
-    fn independent_masks(&self) -> bool {
+    // Independent UV filters can read their own halo. Projected or painted
+    // layers can use subsets of IDs; pass-through filters may sample the stack.
+    fn independent_filters(&self) -> bool {
         self.layers.iter().flatten().all(|l| {
-            l.color_filters.is_none() && l.data_filters.is_empty()
+            l.local_color_filter() && l.data_filters.is_empty()
                 && (!l.mask_plan.active() || (l.mask_plan.uv_filters_only()
                     && l.projection.is_none() && l.paint.is_none() && l.decal.is_none()))
         })
@@ -1653,7 +1652,7 @@ impl Stack {
                     texels: &[],
                     surface: None,
                     start: 0,
-                    mask_band: None,
+                    filter_band: None,
                     mask_coordinates: RefCell::default(),
                     anchors: RefCell::default(), below: RefCell::default(),
                 },
@@ -1671,13 +1670,15 @@ impl Stack {
         }
         let total = side * side;
         let (halo, tile_size) = self.bake_layout(side);
-        let separate = halo > 0 && surface.is_some() && self.independent_masks();
+        let separate = halo > 0 && surface.is_some() && self.independent_filters();
         let margin = if separate { 0 } else { halo };
         let capacity = total.min(tile_size + 2 * margin);
         let input_size = total.min(tile_size + 2 * halo);
         let requested = std::env::var("ARACHNE_BAKE_THREADS").ok()
             .and_then(|value| value.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(8);
-        let worker_limit = (1_048_576 / capacity).clamp(1, 8).min(requested);
+        // Include the expanded UVs and temporary filter planes in the worker budget.
+        let footprint = if separate { capacity + (input_size - capacity) / 3 } else { capacity };
+        let worker_limit = (1_048_576 / footprint).clamp(1, 8).min(requested);
         let mut pixels = vec![[0; STRIDE]; length];
         let needs_graph = self.graph.is_some()
             || self
@@ -1734,9 +1735,9 @@ impl Stack {
                     marks[..count].fill(0);
                     &mut marks[..count]
                 };
-                let mask_band = separate.then(|| TileCoordinates {
+                let filter_band = separate.then(|| TileCoordinates {
                     side, uv: &uv, ids: &ids[..uv.len()], texels: &[], surface,
-                    start: input_start, mask_band: None, mask_coordinates: RefCell::default(),
+                    start: input_start, filter_band: None, mask_coordinates: RefCell::default(),
                     anchors: RefCell::default(), below: RefCell::default(),
                 });
                 let skip = start - input_start;
@@ -1744,7 +1745,7 @@ impl Stack {
                     &TileCoordinates {
                         side,
                         uv: &uv[skip..skip + count],
-                        mask_band: mask_band.as_ref(),
+                        filter_band: filter_band.as_ref(),
                         ids: &ids[..count],
                         texels: &texels,
                         surface,

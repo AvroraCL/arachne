@@ -116,3 +116,102 @@ impl MaskPlan {
         }
     }
 }
+
+impl MaskPlan {
+    pub(crate) fn blur_rgba_rows(&self, pixels: &mut [[f32; 4]], allowed: &[u8], side: usize) {
+        let mut field = Vec::with_capacity(pixels.len());
+        for effect in &self.effects {
+            for k in 0..4 {
+                field.clear();
+                field.extend(pixels.iter().zip(allowed).map(
+                    |(p, &a)| {
+                        if a != 0 {
+                            p[k]
+                        } else {
+                            f32::NAN
+                        }
+                    },
+                ));
+                plane(&mut field, side, spatial::radius(&effect.op, side));
+                for (p, &value) in pixels.iter_mut().zip(&field) {
+                    p[k] += (value - p[k]) * effect.opacity as f32;
+                }
+            }
+            for [r, g, b, a] in pixels.iter_mut() {
+                *r = r.min(*a);
+                *g = g.min(*a);
+                *b = b.min(*a);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::material_mask_stack::{evaluate_stack, Field};
+    use serde_json::json;
+
+    #[test]
+    fn dense_mask_matches_selected_rows_with_uv_gaps_and_mixed_precision() {
+        let side = 43;
+        let count = side * side;
+        let ids: Vec<_> = (0..count as isize).collect();
+        let allowed: Vec<_> = (0..count)
+            .map(|i| u8::from(i % 11 != 0 && i % side != 23))
+            .collect();
+        for blend in ["replace", "multiply", "subtract", "add", "min", "max"] {
+            let effects = json!([
+                {"kind":"blur","radius":7,"opacity":0.731,"blend":blend},
+                {"kind":"blur","radius":2,"opacity":1.0}
+            ]);
+            let plan = MaskPlan::bake(0., &effects, 3, false).unwrap();
+            let mut dense: Vec<_> = (0..count).map(|i| (i % 53) as f64 / 53.).collect();
+            let mut expected = dense.clone();
+            assert!(evaluate_stack(
+                &plan,
+                None,
+                &allowed,
+                &ids,
+                &mut expected,
+                |op, values, selected, _| spatial::filter(op, values, selected, count)
+                    .map(Field::Single)
+            ));
+            plan.blur_rows(&mut dense, &allowed, side);
+            assert_eq!(dense, expected, "{blend}");
+        }
+    }
+
+    #[test]
+    fn dense_color_keeps_premultiplied_values_and_stops_at_chart_boundaries() {
+        let side = 49;
+        let count = side * side;
+        let allowed: Vec<_> = (0..count)
+            .map(|i| u8::from(i % side != 24 && i % 17 != 0))
+            .collect();
+        let ids: Vec<_> = (0..count)
+            .filter(|&i| allowed[i] != 0)
+            .map(|i| i as isize)
+            .collect();
+        let mut pixels: Vec<_> = (0..count)
+            .map(|i| {
+                if i % side < 24 {
+                    [0.4, 0.25, 0., (i % 11) as f32 / 11.]
+                } else {
+                    [0.; 4]
+                }
+            })
+            .collect();
+        let mut expected: Vec<_> = ids.iter().map(|&i| pixels[i as usize]).collect();
+        let effects = json!([
+            {"kind":"blur","radius":11,"opacity":0.63},
+            {"kind":"blur","radius":2,"opacity":1.}
+        ]);
+        let plan = MaskPlan::bake(0., &effects, 3, false).unwrap();
+        plan.filter_rgba(&ids, count, &mut expected).unwrap();
+        plan.blur_rgba_rows(&mut pixels, &allowed, side);
+        for (id, pixel) in ids.into_iter().zip(expected) {
+            assert_eq!(pixel, pixels[id as usize]);
+        }
+    }
+}

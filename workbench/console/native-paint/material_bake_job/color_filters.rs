@@ -69,6 +69,65 @@ impl Layer {
         Ok(())
     }
 
+    pub(super) fn local_color_filter(&self) -> bool {
+        self.color_filters.as_ref().is_none_or(|f| {
+            f.plan.row_blurs() && !f.pass && !f.input_only && f.publish == 0
+                && self.anchor_channels == 1 && !self.inspection && self.geometry.is_none()
+                && self.paint.is_none() && self.projection.is_none() && self.decal.is_none()
+                && self.graph.is_none() && !self.channels.iter().any(Fill::has_map)
+        })
+    }
+
+    // For an isolated fill, only premultiplied color and coverage cross the
+    // tile boundary. Reuse the ordinary fill blender in small scratch blocks,
+    // keeping all other PBR channels and destination pixels in the core.
+    fn blur_fill(
+        &self, filters: &Filters, result: &mut [WorkingPixel], written: &mut [u8],
+        tile: &TileCoordinates<'_>, band: &TileCoordinates<'_>, allowed: &[u8],
+    ) -> Result<()> {
+        let first = tile.start - band.start;
+        let core = first..first + result.len();
+        let weights = self.weights(band, band.ids)?;
+        let mut rgba = Vec::with_capacity(weights.len());
+        for fill in &self.channels {
+            if fill.index != 0 {
+                fill.apply_constant(result, tile.ids, &weights[core.clone()]);
+                continue;
+            }
+            let mut scratch = vec![[0.; 14]; weights.len().min(8192)];
+            for chunk in weights.chunks(scratch.len()) {
+                let pixels = &mut scratch[..chunk.len()];
+                pixels.fill([0.; 14]);
+                fill.apply_constant(pixels, &band.ids[..chunk.len()], chunk);
+                rgba.extend(pixels.iter().zip(chunk).map(|(p, w)| {
+                    [p[0], p[1], p[2], (*w * fill.blend.opacity) as f32]
+                }));
+            }
+        }
+        if self.mask_plan.generated() {
+            for (mark, &w) in written.iter_mut().zip(&weights[core.clone()]) {
+                *mark |= u8::from(w > 0.);
+            }
+        }
+        drop(weights);
+        let region = &allowed[band.start..band.start + rgba.len()];
+        filters.plan.blur_rgba_rows(&mut rgba, region, tile.side);
+        let mut ids = Vec::with_capacity(result.len());
+        let mut colors = Vec::with_capacity(result.len());
+        let mut amounts = Vec::with_capacity(result.len());
+        for (i, &[r, g, b, a]) in rgba[core].iter().enumerate() {
+            if region[first + i] == 0 { continue; }
+            written[i] |= u8::from(a > 0.);
+            ids.push(i as isize);
+            colors.push(if a > 0. { [r/a, g/a, b/a] } else { [0.; 3] });
+            amounts.push(f64::from(a));
+        }
+        if !ids.is_empty() {
+            filters.blend.apply(result, &ids, &amounts, FillSamples::Narrow(&colors), None);
+        }
+        Ok(())
+    }
+
     fn apply_filtered(
         &self,
         result: &mut [WorkingPixel],
@@ -80,6 +139,9 @@ impl Layer {
             return self.apply_raw(result, tile, graph_work, written);
         };
         let scene = tile.surface.ok_or("图层滤镜缺少表面坐标")?;
+        if let Some(band) = tile.filter_band {
+            return self.blur_fill(filters, result, written, tile, band, &scene.atlas.allowed);
+        }
         let allowed = &scene.atlas.allowed[tile.start..tile.start + result.len()];
         let mut isolated = result.to_vec();
         for p in &mut isolated {
