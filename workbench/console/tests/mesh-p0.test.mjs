@@ -47,3 +47,24 @@ test('binary preview preserves indexed GLB seams, normals, selection and triangl
     }
   }
 });
+
+test('one opening spans two materials, fills and grid patches preserve both slots',async()=>{
+  const b=fixture([[0,0,0],[1,0,0],[1,1,0],[0,1,0],[.5,.5,1]],[[0,1,4,1,2,4],[2,3,4,3,0,4]]);
+  const parts=[[0,1,1,2],[2,3,3,0]].map((selected,primitive)=>({primitive,selected}));
+  for(const op of [{type:'fillEdges',parts},{type:'fillVertices',parts},
+    {type:'gridFill',edge:parts[0].selected,targets:parts.map(({primitive,selected})=>({node:0,primitive,edge:selected}))}]){
+    const {bytes}=await edit(b,op);
+    const report=inspectObject(bytes,0);
+    assert.equal(report.boundary+report.nonManifold+report.winding,0);
+    assert.equal(report.triangles,6);
+    assert.deepEqual(unpack(bytes).doc.meshes[0].primitives.map(p=>p.material),[0,1]);
+  }
+});
+test('bridge two separate material loops and retain both caps',async()=>{
+  const b=fixture([[0,0,0],[1,0,0],[0,1,0],[0,0,1],[1,0,1],[0,1,1]],[[2,1,0],[3,4,5]]);
+  const parts=[[0,1,1,2,2,0],[3,4,4,5,5,3]].map((selected,primitive)=>({primitive,selected}));
+  const {bytes}=await edit(b,{type:'bridgeEdges',parts});
+  const a=inspectObject(bytes,0);
+  assert.equal(a.triangles,8);
+  assert.equal(a.boundary+a.winding+a.nonManifold,0);
+});

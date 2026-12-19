@@ -10,6 +10,10 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
   for(const [node,targets] of Map.groupBy(op.targets,t=>t.node)){
     if(doc.nodes[node]?.mesh==null)throw Error('选中的物体没有网格');
     const inputs=Array.from({length:primitiveCount(node)},(_,i)=>part(node,i));
+    if(op.type==='gridFill'){
+      const layouts=inputs.map(m=>JSON.stringify(Object.entries(m.faces.values().next().value[0].extra??{}).map(([k,v])=>[k,v.length]).sort()));
+      if(new Set(layouts).size>1)throw Error('材质分区的 UV 或颜色通道不同');
+    }
     const mesh=combinePrimitives(inputs),selected=new Set(),slot=targets[0].primitive;
     if(!inputs[slot])throw Error('材质槽已变化');
     mesh.material=inputs[slot].material;
@@ -46,6 +50,7 @@ export function editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAt
       const input=inputs[mesh.slots.get(id)??slot];
       input.faces.set(id,face);
       if(!before.has(face))input.affected.add(face);
+      if(op.type==='gridFill'&&!mesh.slots.has(id))selected.add(id);
     }
     for(const [primitive,input] of inputs.entries()){
       if(!input.faces.size)throw Error('此操作将移除整个材质槽');

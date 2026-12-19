@@ -1909,7 +1909,8 @@ export function createPaintModeling(report, project = {}) {
         }
       }
       const multi=targets.length>1||meshes.some(m=>ownerOf(m)===ownerOf(entries[0].mesh)&&m!==entries[0].mesh);
-      if(type==='setNormals'||type==='gridFill')return targets.length===1?{type,...targets[0]}:null;
+      if(type==='gridFill'&&targets.some(t=>t.node!==targets[0].node))return null;
+      if(type==='setNormals'||type==='gridFill'&&targets.length===1)return targets.length===1?{type,...targets[0]}:null;
       return {type,...targets[0],...multi&&{targets}};
     },
     previewMesh(op,parts){

@@ -1,3 +1,4 @@
+import {combinePrimitives} from './mesh-boolean.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 // Face loops remain the source of truth for UVs, split normals and selections.
 // The Rust planner decides orientation per shell and pairs adjacent triangles.
@@ -74,14 +75,32 @@ function quads(mesh,ids){
 }
 
 function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
-  if(parts.length!==1)throw Error('请在同一个网格材质分区内选择开口');
-  const [{primitive,selected}]=parts,mesh=part(node,primitive);
-  const picked=selected.map(i=>mesh.renderIds[i]);
+  const [{primitive}]=parts,mesh=part(node,primitive);
+  // Only weld endpoint IDs for the Rust boundary planner. Existing corners,
+  // materials and markings must stay in their original slots.
+  const inputs=parts.map(p=>part(node,p.primitive));
+  const cage=parts.length===1?mesh:combinePrimitives(inputs);
+  const picked=parts.flatMap(({selected},i)=>selected.map(row=>{
+    const id=inputs[i].renderIds[row];
+    return cage===mesh?id:cage.bindings[i].local.get(id);
+  }));
   if(picked.includes(undefined))throw stale();
-  const {faces,rings,open}=plan(mesh,new Set(),type,picked);
-  const points=new Map();
-  for(const face of mesh.faces.values())for(const c of face)points.set(c.id,c);
-  const added=faces.map(ids=>ids.map(id=>({...points.get(id),n:null})));
+  const {faces,rings,open}=plan(cage,new Set(),type,picked);
+  const points=new Map(),local=new Map();
+  for(const face of cage.faces.values())for(const c of face)if(!points.has(c.id))points.set(c.id,c);
+  if(cage!==mesh)for(const [from,to] of cage.bindings[0].local)local.set(to,from);
+  const rowId=id=>{
+    if(cage===mesh)return id;
+    if(!local.has(id))local.set(id,mesh.nextVertex++);
+    return local.get(id);
+  };
+  const added=faces.map(ids=>ids.map(id=>({...points.get(id),id:rowId(id),n:null})));
+  if(mesh.faces.size+added.length>capacity.faces)throw Error('补面超过当前面数预算');
+  if(cage!==mesh){
+    const schema=c=>JSON.stringify(Object.entries(c.extra??{}).map(([k,v])=>[k,v.length]).sort());
+    const expected=schema(mesh.faces.values().next().value[0]);
+    if(added.some(f=>f.some(c=>schema(c)!==expected)))throw Error('边界顶点属性不同，请统一 UV 和颜色通道后重试');
+  }
   reserveAtlas(node,primitive,mesh);
   chartFaces(mesh,added,{flipV:true});
   for(const face of added){
@@ -91,6 +110,7 @@ function closeOpening({type,node,parts},{indexSelection,part,reserveAtlas}){
   indexSelection(mesh);
   const ids=new Map();
   for(const [i,id] of mesh.renderIds.entries())if(!ids.has(id))ids.set(id,i);
+  for(const ring of rings)for(let j=0;j<ring.length;j++)ring[j]=rowId(ring[j]);
   const entry=type==='fillVertices'?{vertices:rings[0].map(id=>ids.get(id))}:
     {edges:rings.flatMap(r=>(open?r.slice(0,-1):r).flatMap((id,j)=>[ids.get(id),ids.get(r[(j+1)%r.length])]))};
   return {selection:{node,primitive,...entry},facesAdded:faces.length};

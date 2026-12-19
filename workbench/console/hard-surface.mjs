@@ -170,9 +170,10 @@ function changeSteps(previous,request,nextNode,rebind){
   }
   if(operation.targets!=null){
     const targets=operation.targets;
-    if(!['bevel','extrude','inset','loop'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||
+    if(!['bevel','extrude','inset','loop','gridFill'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||
       targets[0]?.node!==node||targets[0]?.primitive!==primitive)throw Error('多网格选区无效');
-    const field=type==='bevel'||type==='loop'?'edge':'triangles';
+    const field=type==='bevel'||type==='loop'||type==='gridFill'?'edge':'triangles';
+    if(type==='gridFill'&&targets.some(t=>t?.node!==node||t?.edge?.length%2))throw Error('栅格填充需要同一物体的完整边界');
     let total=0;
     op.targets=targets.map(({node,primitive,[field]:rows})=>{
       if(!Number.isSafeInteger(node)||node<0||node>=nextNode||!Number.isSafeInteger(primitive)||primitive<0||
