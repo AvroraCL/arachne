@@ -45,6 +45,21 @@ impl Rectangle {
         }))
     }
 
+    pub(super) fn for_each_span(
+        &self, side: usize, start: usize, count: usize,
+        mut apply: impl FnMut(std::ops::Range<usize>, f32),
+    ) {
+        let [top, bottom, left, right] = self.bounds;
+        let end = start + count;
+        for row in top.max(start / side)..bottom.min(end.div_ceil(side)) {
+            let from = (row * side + left).max(start);
+            let to = (row * side + right).min(end);
+            if from < to {
+                apply(from - start..to - start, self.ink);
+            }
+        }
+    }
+
     pub(super) fn coverage(&self, xy: &[[u16; 2]], ids: &[isize], base: f32) -> Vec<f32> {
         let [top, bottom, left, right] = self.bounds;
         let covered = base * (1. - self.opacity) + self.ink;
@@ -291,4 +306,29 @@ pub(super) fn replay(
     history
         .finish()
         .ok_or_else(|| "蒙版笔触像素超出画布".into())
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    #[test]
+    fn clipped_rectangle_matches_full_coverage_in_partial_rows() {
+        let rect = Rectangle { bounds: [1, 5, 2, 6], opacity: 0.25, ink: 0.125 };
+        let side = 7;
+        for start in 0..side * side {
+            let n = (side * side - start).min(19);
+            let allowed: Vec<_> = (start..start+n).map(|i| u8::from(i % 3 != 1)).collect();
+            let ids: Vec<_> = (0..n as isize).collect();
+            let mut cache = TileCoordinates::default();
+            let xy = cache.coordinates(side, start, &allowed, &[]);
+            let mut actual = vec![0.; n];
+            rect.for_each_span(side, start, n, |span, ink| {
+                for i in span {
+                    if allowed[i] != 0 { actual[i] = ink; }
+                }
+            });
+            assert_eq!(actual, rect.coverage(xy, &ids, 0.));
+        }
+    }
 }

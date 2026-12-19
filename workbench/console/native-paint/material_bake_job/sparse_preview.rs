@@ -153,6 +153,7 @@ impl super::Stack {
             let allowed = gather(&atlas.allowed);
             let coords = mask_strokes::TileCoordinates::selected(SIDE, &source, &allowed);
             let tile = TileCoordinates {
+                grid: false,
                 side: SIDE,
                 uv: &uv,
                 ids: &ids[..n],

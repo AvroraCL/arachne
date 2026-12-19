@@ -244,6 +244,8 @@ fn sample<const C: usize>(
 }
 
 struct TileCoordinates<'a> {
+    // Consecutive atlas texels with identity IDs, unlike gathered sparse edits.
+    grid: bool,
     side: usize,
     uv: &'a [[f64; 2]],
     ids: &'a [isize],
@@ -802,6 +804,30 @@ impl Layer {
                 tile.surface
                     .expect("triplanar layer has a registered surface"),
             );
+        }
+        // A single hard rectangle on black has no contribution outside its
+        // bounds. Keep the original blender, but only submit intersecting rows.
+        if let Some(MaskStrokes::Rectangle(rect)) = &self.mask_strokes {
+            if tile.grid && self.layout.strokes.is_empty() && self.mask_plan.base() == 0.
+                && self.geometry.is_none() && self.graph.is_none() && !fills.iter().any(Fill::has_map)
+            {
+                let scene = tile.surface.expect("stroke masks have a registered atlas");
+                rect.for_each_span(tile.side, tile.start, tile.ids.len(), |span, ink| {
+                    let weight = self.opacity * f64::from(ink);
+                    let mut weights = [0.; 256];
+                    for ids in tile.ids[span].chunks(weights.len()) {
+                        let first = tile.start + ids[0] as usize;
+                        let allowed = &scene.atlas.allowed[first..first + ids.len()];
+                        for (out, &ok) in weights.iter_mut().zip(allowed) {
+                            *out = if ok != 0 { weight } else { 0. };
+                        }
+                        for fill in fills {
+                            fill.apply_constant(result, ids, &weights[..ids.len()]);
+                        }
+                    }
+                });
+                return Ok(());
+            }
         }
         let transferred = self.layout.image.as_ref()
             .filter(|_| self.graph.is_some() || fills.iter().any(Fill::has_map))
@@ -1647,6 +1673,7 @@ impl Stack {
             self.tile(
                 &TileCoordinates {
                     side,
+                    grid: false,
                     uv: &[[0.0, 0.0]],
                     ids: &[0],
                     texels: &[],
@@ -1736,7 +1763,7 @@ impl Stack {
                     &mut marks[..count]
                 };
                 let filter_band = separate.then(|| TileCoordinates {
-                    side, uv: &uv, ids: &ids[..uv.len()], texels: &[], surface,
+                    grid: true, side, uv: &uv, ids: &ids[..uv.len()], texels: &[], surface,
                     start: input_start, filter_band: None, mask_coordinates: RefCell::default(),
                     anchors: RefCell::default(), below: RefCell::default(),
                 });
@@ -1744,6 +1771,7 @@ impl Stack {
                 self.tile(
                     &TileCoordinates {
                         side,
+                        grid: true,
                         uv: &uv[skip..skip + count],
                         filter_band: filter_band.as_ref(),
                         ids: &ids[..count],
