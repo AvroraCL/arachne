@@ -78,7 +78,7 @@ pub unsafe extern "C" fn edit_repeat_indices(
     mirror: bool,
 ) -> u32 {
     if faces == 0
-        || copies < 2
+        || copies == 0
         || vertices.checked_mul(copies).is_none()
         || faces.checked_mul(copies).is_none()
     {

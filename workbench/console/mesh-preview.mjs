@@ -59,11 +59,15 @@ export function previewGeometry(mesh,indexed,binary=false){
 
 // Repeated triangles have invariant UVs and face order. Stream directly from
 // the double precision cage so repeated offsets round only once, as on save.
-export function repeatPreview(mesh,axis,mm,copies,mirror,binary=false){
+export function repeatPreview(mesh,axis,mm,copies,mirror,binary=false,gpu=false){
   if(!Number.isFinite(mm)||Math.abs(mm)>1e7||Math.abs(mm)<1e-6&&!(mirror&&mm===0))return null;
   const faces=[...mesh.faces.values()];
   if(faces.some(f=>f.length!==3||f.sourceTriangles||f.some(c=>!c.n)))return null;
   const count=faces.length*copies,step=mm/1000;
+  if(binary&&gpu){
+    const packed=indexedPreview({...mesh,affected:null},true);
+    return {...packed,instances:{axis,step,copies,mirror}};
+  }
   const positions=new Float32Array(count*9),normals=new Float32Array(count*9),uvs=new Float32Array(count*6);
   const indices=new Uint32Array(count*3),affected=new Uint32Array(count-faces.length);
   const component='xyz'[axis];
@@ -101,7 +105,7 @@ export function repeatPreview(mesh,axis,mm,copies,mirror,binary=false){
 
 // Untouched indexed GLBs can go straight to preview without expanding every
 // triangle into editable JS corners. Unsupported layouts use the cage path.
-export function previewIndexedCopies({doc,bin},op){
+export function previewIndexedCopies({doc,bin},op,gpu=false){
   const {node,primitive,axis,type,clip,uniqueMaterial}=op,mirror=type==='mirror';
   const owner=doc.nodes[node],parts=doc.meshes[owner?.mesh]?.primitives;
   if(!parts||parts.length!==1||primitive!==0||owner.skin!=null||clip||uniqueMaterial||op.disabled)return;
@@ -121,7 +125,12 @@ export function previewIndexedCopies({doc,bin},op){
   const ids=doc.accessors[part.indices];
   if(ids.normalized||![5121,5123,5125].includes(ids.componentType))return;
   const source=flat(part.indices,'SCALAR');
-  const indices=repeatTriangleIndices(p,source,copies,mirror);
+  const indices=repeatTriangleIndices(p,source,gpu?1:copies,mirror);
+  if(gpu){
+    const packed={encoding:'binary32',positions:p,normals:n,uvs:uv,indices,affected:new Uint32Array(),
+      instances:{axis:dim,step,copies,mirror}};
+    return {faceCount:faces*copies,visibleParts:[{node,primitive,replaceNode:true,materialName:doc.materials?.[part.material]?.name,packed}]};
+  }
   const positions=new Float32Array(p.length*copies),normals=new Float32Array(n.length*copies);
   const uvs=new Float32Array(uv.length*copies),affected=new Uint32Array(faces*(copies-1));
   for(let i=0;i<affected.length;i++)affected[i]=faces+i;

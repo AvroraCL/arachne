@@ -33,6 +33,12 @@ test('binary preview preserves indexed GLB seams, normals, selection and triangl
     const op={type,axis:'X',mm:123,count:3};
     const preview=async previewEncoding=>(await edit(b,op,{preview:true,previewEncoding})).visibleParts[0].packed;
     const legacy=await preview('indexed32'),raw=await preview('binary32');
+    const gpu=await edit(b,op,{preview:true,previewEncoding:'binary32',gpuInstances:true});
+    const compact=gpu.visibleParts[0].packed;
+    assert.equal(gpu.faceCount,raw.indices.length/3);
+    assert.deepEqual(compact.instances,{axis:0,step:.123,copies:type==='mirror'?2:3,mirror:type==='mirror'});
+    assert.deepEqual([...compact.indices],[0,1,2,0,2,3]);
+    assert.equal(compact.positions.length,12);
     const chunks=[];
     sendMeshPreview({writeHead(){},write:c=>chunks.push(c),end(){}},{parts:[{...raw,materialName:'机身'}]});
     const packet=Uint8Array.from(Buffer.concat(chunks)).buffer;

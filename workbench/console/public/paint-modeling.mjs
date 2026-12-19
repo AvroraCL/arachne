@@ -1924,7 +1924,7 @@ export function createPaintModeling(report, project = {}) {
     },
     previewMesh(op,parts){
       const ghosts=[],hidden=new Map();
-      for(const {node,primitive,positions,normals,uvs,indices,affected,encoding,materialName,replaceNode} of parts){
+      for(const {node,primitive,positions,normals,uvs,indices,affected,instances,encoding,materialName,replaceNode} of parts){
         const sources=meshes.filter(m=>ownerOf(m)?.userData.modelingId===node);
         if(replaceNode)for(const source of sources)hidden.set(source,source.visible);
         const sameSlot=m=>m.userData.original.userData.viewportOriginalMaterials?.some(mat=>(mat.userData.sourceMaterial||mat.name)===materialName);
@@ -1952,7 +1952,33 @@ export function createPaintModeling(report, project = {}) {
         if(Array.isArray(mesh.material))geometry.addGroup(0,index?.length??geometry.attributes.position.count,0);
         ghosts.push(ghost);
         const changed=decode(affected,Uint32Array);
-        if(changed.length){
+        if(instances){
+          // Share positions and edge indices. Negative instance transforms are
+          // unsupported in THREE, so mirror at the object level for culling.
+          const {axis,step,copies,mirror}=instances;
+          const lines=new THREE.BufferGeometry(),edges=new Uint32Array(index.length*2);
+          for(let i=0;i<index.length;i+=3){
+            const a=index[i],b=index[i+1],c=index[i+2],j=i*2;
+            edges[j]=a;edges[j+1]=b;edges[j+2]=b;edges[j+3]=c;edges[j+4]=c;edges[j+5]=a;
+          }
+          lines.setAttribute('position',geometry.attributes.position);
+          lines.setIndex(new THREE.BufferAttribute(edges,1));
+          const ink=new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false});
+          const batch=mirror?new THREE.Mesh(geometry,paintMaterial):new THREE.InstancedMesh(geometry,paintMaterial,copies-1);
+          batch.layers.mask=mesh.layers.mask;batch.userData.meshPaintPreview=true;
+          const transform=new THREE.Matrix4();
+          for(let j=1;j<copies;j++){
+            transform.elements[12+axis]=step*(mirror?2:j);
+            if(mirror){
+              transform.elements[5*axis]=-1;
+              batch.matrix.copy(transform);batch.matrixAutoUpdate=false;
+            }else batch.setMatrixAt(j-1,transform);
+            const wire=new THREE.LineSegments(lines,ink);
+            if(!mirror){wire.matrix.copy(transform);wire.matrixAutoUpdate=false;}
+            batch.add(wire);
+          }
+          ghost.add(batch);
+        }else if(changed.length){
           const lines=new THREE.BufferGeometry(),edges=new Uint32Array(changed.length*6);
           changed.forEach((triangle,i)=>{
             const t=triangle*3,a=index?.[t]??t,b=index?.[t+1]??t+1,c=index?.[t+2]??t+2;
@@ -1974,7 +2000,11 @@ export function createPaintModeling(report, project = {}) {
         for(const ghost of ghosts){
           ghost.removeFromParent();
           if(ghost.userData.generatedPreview)ghost.material.dispose();
-          for(const line of ghost.children){line.geometry.dispose();line.material.dispose();}
+          for(const child of ghost.children){
+            if(child.isInstancedMesh)child.dispose();
+            const line=child.isLineSegments?child:child.children[0];
+            line.geometry.dispose();line.material.dispose();
+          }
           ghost.geometry.dispose();
         }
         for(const [m,v] of hidden)m.visible=v;
