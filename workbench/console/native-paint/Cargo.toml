@@ -30,6 +30,7 @@ default = ["mmd"]
 mmd = ["dep:mmd-anim", "dep:mmd-anim-physics-bullet", "dep:glam", "dep:image"]
 
 [dependencies]
+i_overlay = "=9.1.0"
 palette = { version = "=0.7.7", default-features = false, features = ["std"] }
 dds = { version = "=0.2.0", default-features = false }
 mmd-anim = { version = "=0.5.8", optional = true }

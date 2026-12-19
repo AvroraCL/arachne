@@ -7,6 +7,7 @@ mod local_workbench;
 mod material_delta;
 mod mesh_delete;
 mod mesh_surface;
+mod mesh_cut;
 mod mesh_intersect;
 mod mesh_weld;
 mod solidify;
@@ -69,6 +70,7 @@ fn main() -> ExitCode {
     }
     let result = match args.as_slice() {
         [command] if command == "model-surface" => mesh_surface::run(),
+        [command] if command == "mesh-cut" => mesh_cut::run(),
         #[cfg(feature = "mmd")]
         [command, directory, index, ext] if command == "mmd-texture" =>
             mmd::texture(Path::new(directory), index.to_str().unwrap_or(""), ext.to_str().unwrap_or("")),

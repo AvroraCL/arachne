@@ -41,3 +41,18 @@ test('damaged cutter needs explicit approximate repair',async()=>{
   await assert.rejects(run(false));
   await run(true);
 });
+
+test('bisect preserves volume and both cut sides, projected silhouette preserves its source',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes.push({mesh:0,translation:[0,0,4],scale:[.4,.5,.4]});doc.scenes[0].nodes.push(1);
+  const bytes=writer(doc,bin).finish();
+  for(const operation of [{type:'bisect',mm:100,axis:'Y'},{type:'knifeProject',axis:'Z',cutter:1}]){
+    const result=await edit(bytes,operation),m=read(result.bytes);
+    assert.ok(m.faces.size>read(bytes).faces.size);
+    assert.equal(boundary([...m.faces.values()]).length,0);
+    assert.ok(Math.abs(volume(m)-8)<1e-6);
+    assert.equal(read(result.bytes,1).faces.size,read(bytes,1).faces.size);
+    assert.ok([...m.faces.values()].flat().every(c=>Number.isFinite(c.uv.x+c.uv.y)));
+  }
+  await assert.rejects(edit(bytes,{type:'bisect',axis:'X',mm:4000}),/未穿过/);
+});

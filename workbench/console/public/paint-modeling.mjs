@@ -1958,7 +1958,7 @@ export function createPaintModeling(report, project = {}) {
         const op=this.meshOperation('bevel');
         return op&&(op.targets?.length??1)===1?{type,node:op.node,primitive:op.primitive,edge:op.edge}:null;
       }
-      if(['autoBevel','decimate','curveDeform','shrinkwrap','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'].includes(type)){
+      if(['bisect','knifeProject','autoBevel','decimate','curveDeform','shrinkwrap','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'].includes(type)){
         const parts=meshes.filter(m=>ownerOf(m)===object);
         const cutters=['difference','union','intersection'].includes(type)?
           [...selectedObjects].filter(m=>m!==object).map(m=>m.userData.modelingId):[];
