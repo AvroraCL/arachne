@@ -1,3 +1,4 @@
+import {planMeshFaces} from '../public/uv-selection-geometry.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {evaluateMesh} from '../hard-surface.mjs';
@@ -30,7 +31,15 @@ test('桥接两段独立开放边，不能偷偷闭合首尾或覆盖已有边',
   await edit(r.bytes,'markSeam',r.selection.edges);
   const operation={type:'bridgeEdges',node:0,segments:3,ease:true,parts:[{primitive:0,selected:[3,4,4,5,6,7]}]};
   const uneven=await evaluateMesh(bytes,{operation});
-  assert.equal(loadPart(unpack(uneven.bytes),0).faces.size,14);
+  const faces=[...loadPart(unpack(uneven.bytes),0).faces.values()];
+  assert.equal(faces.length,14);
+  const coords=new Map();
+  for(const c of faces.slice(8).flat()){
+    const pair=[c.uv.toArray(),c.extra.TEXCOORD_1];
+    if(coords.has(c.id))assert.deepEqual(pair,coords.get(c.id));
+    coords.set(c.id,pair);
+  }
+  assert.equal(coords.size,11);
   const report=inspectObject(uneven.bytes,0);
   assert.equal(report.degenerate+report.winding+report.nonManifold,0);
   assert.equal((await evaluateMesh(bytes,{operation,preview:true})).faceCount,uneven.faceCount);
@@ -72,4 +81,25 @@ test('边挤出预览只生成选边侧壁，取消后不改变原网格',()=>{
   assert.deepEqual(new Vector3().fromBufferAttribute(sides.attributes.position,7).toArray(),[3,2,0]);
   preview.dispose();assert.equal(scene.children.length,0);
   assert.equal(geo.attributes.position.getY(2),0);
+});
+
+test('闭合桥接在短环回绕时仍能生成无翻折的单块 UV',()=>{
+  const ring=(n,id,z)=>Array.from({length:n},(_,i)=>{
+    const t=2*Math.PI*i/n;
+    return [id+i,[Math.cos(t),Math.sin(t),z],[0,0]];
+  });
+  for(const [a,b] of [[3,4],[4,3],[6,8],[8,6],[8,16],[16,8]]){
+    const faces=[ring(a,0,0),ring(b,a,1).reverse()];
+    const picked=faces.flatMap(f=>f.flatMap(([id],i)=>[id,f[(i+1)%f.length][0]]));
+    const plan=planMeshFaces({mode:'bridgeEdges',picked,selected:[],faces,segments:5,bridgeUV:true,nextVertex:a+b});
+    const uv=new Map(plan.uv);
+    assert.equal(uv.size,a+b+4*Math.max(a,b));
+    for(const face of plan.faces){
+      const points=face.map(id=>uv.get(id));
+      for(let i=0;i<points.length;i++){
+        const [x,y]=points[i],[u,v]=points[(i+1)%points.length],[s,t]=points[(i+2)%points.length];
+        assert.ok((u-x)*(t-y)-(v-y)*(s-x)<-1e-12);
+      }
+    }
+  }
 });

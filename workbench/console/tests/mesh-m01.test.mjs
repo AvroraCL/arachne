@@ -477,3 +477,19 @@ test('M-01 四面各切三次后内部边和顶点全部选中，可继续标缝
   const marked=await apply(node,'markSeam',parts(rows),result.bytes);
   assert.equal(loadPart(unpack(marked.bytes),node).seams.length,148);
 });
+
+test('M-01 线束桥接的多段侧面共用连续 UV，原有贴图坐标不变',async()=>{
+  const node=nodeFor('LF_Harness'),before=[...loadPart(file,node).faces.values()];
+  for(const segments of [1,3,5])for(const end of [[196,197,197,198],[196,197]]){
+    const result=await apply(node,'bridgeEdges',{...parts([7,6,6,5,...end]),segments,ease:end.length===2});
+    const faces=[...loadPart(unpack(result.bytes),node).faces.values()];
+    const band=faces.slice(before.length);
+    assert.equal(band.length,2*segments);
+    assert.deepEqual(internalUV(band),{shared:3*segments-2,split:0});
+    for(const f of band){
+      const area=f.reduce((a,c,i)=>a+c.uv.cross(f[(i+1)%f.length].uv),0);
+      assert.ok(area < -1e-12);
+    }
+    for(const [i,f] of before.entries())assert.deepEqual(faces[i].map(c=>c.uv),f.map(c=>c.uv));
+  }
+});

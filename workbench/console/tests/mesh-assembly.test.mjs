@@ -170,6 +170,15 @@ test('桥接两圈独立开口，生成四边面并检查绕序',async()=>{
   const mesh=loadPart(unpack(joined.bytes),0,0,true);
   assert.equal(mesh.faces.size,10);
   assert.equal(boundary([...mesh.faces.values()]).length,0);
+  const chart=new Map();
+  for(const f of [...mesh.faces.values()].slice(-4)){
+    assert.ok(f.reduce((s,c,i)=>s+c.uv.cross(f[(i+1)%f.length].uv),0)<-1e-12);
+    for(const c of f){
+      if(chart.has(c.id))assert.deepEqual(c.uv,chart.get(c.id));
+      chart.set(c.id,c.uv);
+    }
+  }
+  assert.equal(chart.size,8);
 });
 
 test('切刀沿相邻面插入共享顶点、插值 UV，融并新边保留表面与几何历史',async()=>{

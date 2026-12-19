@@ -30,7 +30,7 @@ export function assemblyStep(request,count){
   if(type==='bridgeEdges'){
     const {segments=1,twist=0,ease=false}=operation;
     if(!Number.isInteger(segments)||segments<1||segments>64||!Number.isInteger(twist)||Math.abs(twist)>4096)throw Error('桥接参数无效');
-    Object.assign(step,{segments,twist,ease:ease===true});
+    Object.assign(step,{segments,twist,ease:ease===true,bridgeUV:true});
   }
   if(topologyTypes.has(type))step.parts=topologyParts(operation,count);
   if(type==='subdivideEdges'){
