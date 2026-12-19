@@ -5,7 +5,23 @@ import {Vector2,Vector3} from 'three';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
 
-export function surfaceGeometry(mesh,op){
+// Rust emits a transient, UV-aware indexed surface. Keep the worker's
+// external reply schema stable and avoid materializing editable JS corners.
+function packedSurface(bytes){
+  const faceCount=bytes.readUInt32LE(4),rows=bytes.readUInt32LE(8);
+  if(faceCount>capacity.faces||bytes.length!==12+rows*32+faceCount*24)throw Error('细分预览长度无效');
+  let offset=12;
+  const take=n=>{
+    const start=offset;offset+=n*4;
+    return bytes.toString('base64',start,offset);
+  };
+  const highlighted=Buffer.allocUnsafe(faceCount*8);
+  for(let i=0;i<faceCount*2;i++)highlighted.writeUInt32LE(i,4*i);
+  return {faceCount,packed:{encoding:'indexed32',positions:take(rows*3),normals:take(rows*3),
+    uvs:take(rows*2),indices:take(faceCount*6),affected:highlighted.toString('base64')}};
+}
+
+export function surfaceGeometry(mesh,op,preview=false){
   const voxel=op.type==='voxel',points=[],ids=new Map(),faces=[],crease=[];
   if(voxel&&boundary([...mesh.faces.values()]).length)throw Error('体素重构需要封闭网格');
   for(const face of mesh.faces.values()){
@@ -27,10 +43,11 @@ export function surfaceGeometry(mesh,op){
     if(ids.has(a)&&ids.has(b))marked.push([ids.get(a),ids.get(b),flag]);
   }
   const result=spawnSync(paintToolsExecutable(),['model-surface'],{
-    input:JSON.stringify({points,faces,crease,marked,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
-    encoding:'utf8',windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.max(1024**2,Math.min(480*1024*1024,capacity.faces*400))
+    input:JSON.stringify({points,faces,crease,marked,preview,levels:voxel?0:op.count,resolution:voxel?op.count:0}),
+    windowsHide:true,timeout:Math.max(45000,Math.ceil(capacity.faces/4)),maxBuffer:Math.max(1024**2,Math.min(480*1024*1024,capacity.faces*400))
   });
-  if(result.error||result.status!==0)throw Error(result.stderr?.trim().slice(-180)||'网格求值失败，请降低精度');
+  if(result.error||result.status!==0)throw Error(result.stderr?.toString().trim().slice(-180)||'网格求值失败，请降低精度');
+  if(preview&&result.stdout.toString('ascii',0,4)==='MSP1')return packedSurface(result.stdout);
   const out=JSON.parse(result.stdout),positions=out.points.map(p=>new Vector3(...p));
   mesh.faces=new Map(out.faces.map((row,i)=>[i,row.map(([id,uv])=>({id,p:positions[id],uv:new Vector2(...uv)}))]));
   mesh.nextVertex=positions.length;mesh.nextFace=mesh.faces.size;

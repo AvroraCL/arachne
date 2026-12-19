@@ -33,8 +33,8 @@ async function handleJob({file,request,output,baked}){
   const result=await evaluateMesh(bytes,request,bakedBytes,session);
   if(request.preview&&request.operation?.type==='uvAtlas')return result;
   if(request.preview){
-    const parts=result.visibleParts.map(({node,primitive,mesh,materialName,replaceNode})=>({
-      node,primitive,materialName,replaceNode,...previewGeometry(mesh,request.previewEncoding==='indexed32')
+    const parts=result.visibleParts.map(({node,primitive,mesh,packed,materialName,replaceNode})=>({
+      node,primitive,materialName,replaceNode,...(packed??previewGeometry(mesh,request.previewEncoding==='indexed32'))
     }));
     return {parts,faceCount:result.faceCount,mergedCount:result.mergedCount};
   }

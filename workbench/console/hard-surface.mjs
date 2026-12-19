@@ -579,7 +579,16 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       for(const input of inputs)indexSelection(input);
     }else if(op.type==='subdivide'||op.type==='weightedNormals'||op.type==='setNormals'){
       const inputs=op.type==='setNormals'?[target]:Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
-      if(op.type==='subdivide')subdivideSlots(inputs,op);
+      if(op.type==='subdivide'){
+        const pack=request.preview&&request.previewEncoding==='indexed32'&&step===steps.length-1&&
+          !capture&&inputs.length===1&&changed.size===1&&!hidden.has(op.node)&&
+          !frames.some(f=>f.at>step);
+        if(pack){
+          const result=surfaceGeometry(target,op,true);
+          if(result)return {steps,faceCount:result.faceCount,visibleParts:[{node:op.node,primitive:0,
+            replaceNode:true,materialName:doc.materials?.[target.material]?.name,packed:result.packed}]};
+        }else subdivideSlots(inputs,op);
+      }
       for(const input of inputs){
         if(op.type!=='subdivide')editNormals(input,op);
         indexSelection(input);

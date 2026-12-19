@@ -378,3 +378,23 @@ test('dragging after a face edit reuses an immutable cage without changing later
   }
   assert.ok(cache.cage);
 });
+
+test('indexed subdivision preview preserves triangle order, split UVs, normals and affected faces',async()=>{
+  const bytes=cube(),operation={node:0,type:'subdivide',count:2};
+  const preview=previewEncoding=>evaluateMesh(bytes,{operation,preview:true,previewEncoding});
+  const full=previewGeometry((await preview()).visibleParts[0].mesh,true);
+  const packed=(await preview('indexed32')).visibleParts[0].packed;
+  assert.ok(packed.positions.length<full.positions.length);
+  function trianglesOf(view,field,width){
+    const indices=Buffer.from(view.indices,'base64'),values=Buffer.from(view[field],'base64');
+    const output=[];
+    for(let i=0;i<indices.length;i+=4){
+      const start=indices.readUInt32LE(i)*width*4;
+      output.push(values.subarray(start,start+width*4));
+    }
+    return Buffer.concat(output);
+  }
+  for(const [name,width] of [['positions',3],['uvs',2],['normals',3]])
+    assert.ok(trianglesOf(full,name,width).equals(trianglesOf(packed,name,width)),name);
+  assert.equal(packed.affected,full.affected);
+});

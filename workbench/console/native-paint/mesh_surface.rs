@@ -3,6 +3,8 @@
 mod subdivision;
 #[path = "uv-selection-wasm/src/surface_cache.rs"]
 mod surface_cache;
+#[path = "mesh_surface_preview.rs"]
+mod preview;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -16,6 +18,8 @@ struct Request {
     points: Vec<Point>,
     faces: Vec<Face>,
     levels: usize,
+    #[serde(default)]
+    preview: bool,
     #[serde(default)]
     crease: Vec<(usize, usize, f64)>,
     #[serde(default)]
@@ -92,6 +96,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             faces: req.faces,
         }
     };
+    if req.preview && req.resolution == 0 {
+        if let Some(bytes) = preview::pack(&result) {
+            use std::io::Write;
+            io::stdout().lock().write_all(&bytes)?;
+            return Ok(());
+        }
+    }
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }
