@@ -21,20 +21,29 @@ fn order(p: [Point; 4], normal: Point) -> Option<[usize; 6]> {
     axes.sort_by(|&a, &b| normal[b].abs().total_cmp(&normal[a].abs()));
     let [_, u, v] = axes;
     let mut area = 0.;
-    let mut sign = 0.;
-    for i in 0..4 {
+    let mut turns = [0.; 4];
+    for (i, turn) in turns.iter_mut().enumerate() {
         let (a, b, c) = (p[(i + 3) % 4], p[i], p[(i + 1) % 4]);
         area += (a[u] - b[u]) * (b[v] + a[v]);
-        let turn = (b[u] - a[u]) * (c[v] - b[v]) - (b[v] - a[v]) * (c[u] - b[u]);
-        if turn.abs() < 1e-18 || turn * sign < 0. {
+        *turn = (b[u] - a[u]) * (c[v] - b[v]) - (b[v] - a[v]) * (c[u] - b[u]);
+        if !turn.is_finite() || turn.abs() < 1e-18 {
             return None;
         }
-        sign = turn;
     }
-    if area * sign <= 0. {
-        return None;
+    // A simple concave quad has exactly one reflex corner. The diagonal
+    // must pass through it. Two sign changes may indicate a bow tie.
+    let mut diagonal_02 = area > 0.;
+    let mut reflex = false;
+    for (i, turn) in turns.into_iter().enumerate() {
+        if turn * area <= 0. {
+            if reflex {
+                return None;
+            }
+            reflex = true;
+            diagonal_02 = i % 2 == 0;
+        }
     }
-    let indices = if area > 0. {
+    let indices = if diagonal_02 {
         [2, 3, 0, 0, 1, 2]
     } else {
         [3, 0, 1, 1, 2, 3]
@@ -136,4 +145,18 @@ fn append_part(
         out.extend(i.to_le_bytes());
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::order;
+    #[test]
+    fn concave_diagonal_and_ambiguous_projection() {
+        let z = [0., 0., 1.];
+        let [a, b, c, d] = [[0., 0., 0.], [0.25, 0.5, 0.], [1., 1., 0.], [0., 1., 0.]];
+        assert_eq!(order([a, b, c, d], z), Some([3, 0, 1, 1, 2, 3]));
+        assert_eq!(order([b, c, d, a], z), Some([2, 3, 0, 0, 1, 2]));
+        assert_eq!(order([a, d, c, b], [0., 0., -1.]), Some([3, 0, 1, 1, 2, 3]));
+        assert!(order([a, c, d, [1., 0., 0.]], z).is_none());
+    }
 }
