@@ -94,3 +94,26 @@ test('4K progress counts decoded bytes and rejects truncated or extra data',asyn
   assert.match(detailProgressText({cached:true,progress:50}),/缓存 50%/);
   assert.match(detailProgressText({progress:100}),/显示/);
 });
+
+test('a verified blur difference works in both directions and legacy clients receive full frames',native,async()=>{
+  const cache=createDetailCache(),events=[];
+  let token,renders=0;
+  const layer={kind:'fill',mask:'mask.png',maskEnabled:true,maskEffects:[{kind:'blur',radius:11}]};
+  const full=Buffer.alloc(4),delta=Buffer.alloc(4);
+  full.writeUInt32LE(4096**2*15);delta.writeUInt32LE(27);
+  const read=(revision,visible,extra={})=>cache.read({revision,paint:{layers:[{...layer,visible}]}},
+    {detailBase:token,sparseMaterial:true,xorMaterial:true,onDetail:d=>{token=d.token;},
+      onCache:c=>events.push(c),...extra},async(_,options)=>{
+      renders++;
+      if(options.deltaBase){assert.equal(options.deltaBase,full);return delta;}
+      return full;
+    });
+  assert.equal(await read(1,false),full);
+  assert.equal(await read(2,true),delta);
+  assert.equal(await read(3,false),delta);
+  assert.equal(await read(4,true),delta);
+  assert.equal(await read(5,false,{xorMaterial:false}),full);
+  assert.deepEqual(events,['miss','patch','hit','hit','hit']);
+  assert.equal(renders,2);
+  await assert.rejects(read(6,true,{verifyInputs:async()=>{throw Error('stale');}}),/stale/);
+});

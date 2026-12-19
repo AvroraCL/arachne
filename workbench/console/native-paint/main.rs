@@ -4,6 +4,7 @@ mod aep;
 mod mmd;
 mod icc_profiles;
 mod local_workbench;
+mod material_delta;
 mod mesh_delete;
 mod mesh_surface;
 mod mesh_intersect;
@@ -140,6 +141,8 @@ fn main() -> ExitCode {
             arachne_paint::export_texture(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "material-preview" =>
             arachne_paint::write_material_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command, encoding, delta] if command == "material-preview" && encoding == "--gzip" && delta == "--xor" =>
+            material_delta::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, encoding] if command == "material-preview" && encoding == "--gzip" => (|| {
             let output = io::BufWriter::new(io::stdout().lock());
             let mut gzip = flate2::write::GzEncoder::new(output, flate2::Compression::new(3));

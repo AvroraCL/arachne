@@ -22,12 +22,14 @@ function windowFor(layer){
 export function createPatchHistory(){
   // Store digests only, never another 240 MiB frame or a project object.
   const history=new Map();
-  return (config,base,tool,sparse=false)=>{
+  return (config,base,tool,sparse=false,key)=>{
     const {revision,paint,...rest}=config;
+    const filtered=paint?.layers?.some(l=>l.layerEffects?.length||l.maskEffects?.length);
     if(!paint||config.inspectMask||config.isolatedLayer||config.directCoverage||
        paint.uvTransfers?.length||config.modelFingerprint||config.materialPlan||
        Object.keys(config.fillMaterialPlans??{}).length||!paint.layers?.length||
-       paint.layers.length>1024||paint.layers.some(l=>l.kind!=='fill'||Object.keys(l).some(k=>!plain.has(k))))return {};
+       paint.layers.length>1024||paint.layers.some(l=>l.kind!=='fill'||Object.keys(l).some(k=>!plain.has(k)&&
+         !(filtered&&['layerEffects','maskEffects'].includes(k)&&Array.isArray(l[k])&&l[k].every(e=>e.kind==='blur')))))return {};
     const changes=[],layers=paint.layers.map(({visible,opacity,values,...fixed})=>{
       changes.push(digest([visible,opacity,values]));
       return fixed;
@@ -35,7 +37,7 @@ export function createPatchHistory(){
     const shape=digest([tool,rest,{...paint,layers}]);
     const token=digest([shape,changes]);
     const previous=history.get(base);
-    history.set(token,{shape,changes});
+    history.set(token,{shape,changes,key});
     if(history.size>12)history.delete(history.keys().next().value);
     if(!previous||previous.shape!==shape)return {token};
     let index=-1;
@@ -45,6 +47,10 @@ export function createPatchHistory(){
     }
     if(index<0)return {token};
     const layer=paint.layers[index];
+    // A filtered layer (including a neighbour) invalidates the pointwise
+    // proof. Only compare against a known full frame of this exact stack.
+    if(filtered)return sparse&&previous.key&&layer.maskEnabled&&typeof layer.mask==='string'?
+      {token,patch:{xor:true,baseKey:previous.key}}:{token};
     if(sparse&&layer.maskEnabled&&typeof layer.mask==='string'&&!layer.maskStrokes?.length)
       return {token,patch:{maskIndex:index}};
     return {token,patch:windowFor(layer)};

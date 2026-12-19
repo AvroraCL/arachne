@@ -88,17 +88,24 @@ function start(task,finish){
     if(!error&&gzipRawBytes){
       const size=length>=18?result.readUInt32LE(length-4):0;
       const sparse=task.plan.sparseMaterial&&size>=8&&size<=8+19*1048576&&(size-8)%19===0;
-      if(length<18||result.readUInt16LE(0)!==0x8b1f||size!==gzipRawBytes&&!sparse){
+      if(length<18||result.readUInt16LE(0)!==0x8b1f||(!sparse&&(task.deltaBase||size!==gzipRawBytes))){
         finish(Error(overflow));return;
       }
     }
+    if(error&&!task.error&&(task.deltaBase||task.plan.sparseMaterial||task.inputPatch))
+      error.materialFallback=true;
     finish(error,result);
   });
-  try{child.stdin.end(input);}
+  try{
+    if(task.deltaBase){
+      child.stdin.write(input+'\n');
+      child.stdin.end(task.deltaBase);
+    }else child.stdin.end(input);
+  }
   catch(error){task.cancel(error);}
 }
 
-export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs,gzip=false,outputChunks=false}={}){
+export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs,gzip=false,outputChunks=false,deltaBase}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   const id=state.submit();
   if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
@@ -111,7 +118,7 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
       selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
     plan=callProjectKernel('preview_detail_call',0,Buffer.from(JSON.stringify(metadata)),bytes=>JSON.parse(bytes));
     if(!plan||gzip&&!plan.gzipRawBytes)throw Error('4K 实时贴图尺寸无效');
-    if(config.liveMaskPatch!==undefined)plan.sparseMaterial=true;
+    if(config.liveMaskPatch!==undefined||deltaBase)plan.sparseMaterial=true;
     if(config.livePatch){
       const [,,width,height,stride]=config.livePatch.window;
       plan.gzipRawBytes=width*height*stride;
@@ -128,7 +135,8 @@ export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInput
   }
   return new Promise((resolve,reject)=>{
     const args=assetStage?[assetStage]:plan.gzipRawBytes?['--gzip']:[];
-    const task={id,signal,resolve,reject,executable,input,plan,outputFile,outputChunks,verifyInputs,args};
+    if(deltaBase)args.push('--xor');
+    const task={id,deltaBase,inputPatch:!!config.livePatch,signal,resolve,reject,executable,input,plan,outputFile,outputChunks,verifyInputs,args};
     task.abort=()=>cancel(task,abortError());
     tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});

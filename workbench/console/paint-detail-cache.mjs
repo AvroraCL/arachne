@@ -5,7 +5,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 // Keep compressed, completed frames only. A single decoded 4K PBR frame is
 // 240 MiB. The digest covers the full compositor input, including file hashes,
-// geometry, material slot, inspection mode and authored revision.
+// geometry, material slot, inspection mode and authored layer data.
 export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
   const describe=createPatchHistory();
   const frames=new Map(),pending=new Map();
@@ -33,13 +33,13 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
   async function render(key,job,config,options,compose){
     try{
       const signal=job.controller.signal;
-      const cached=disk?await disk.read(key):null;
+      const cached=disk&&!options.patch?await disk.read(key):null;
       signal.throwIfAborted();
       if(cached)await options.verifyInputs?.(signal);
       signal.throwIfAborted();
       const pixels=cached||await compose(config,{...options,signal});
       if(cached)job.disk=true;
-      else if(disk&&pending.get(key)===job)void disk.save(key,pixels);
+      else if(disk&&!options.patch&&pending.get(key)===job)void disk.save(key,pixels);
       if(pending.get(key)===job&&pixels.length<=maxBytes&&maxFrames>0){
         while(frames.size>=maxFrames||bytes+pixels.length>maxBytes){
           const oldest=frames.keys().next().value;
@@ -56,51 +56,65 @@ export function createDetailCache({maxBytes=48*1024*1024,maxFrames=8,disk}={}){
       if(pending.get(key)===job)pending.delete(key);
     }
   }
+  async function lookup(key,config,options,compose){
+    const active=pending.get(key);
+    const saved=active?await subscribe(key,active,options.signal):frames.get(key);
+    if(saved){
+      // Inputs on disk can change without a project revision.
+      await options.verifyInputs?.(options.signal);
+      options.signal?.throwIfAborted();
+      if(frames.get(key)===saved){
+        frames.delete(key);
+        frames.set(key,saved);
+      }
+      options.onCache?.('hit');
+      return saved;
+    }
+    const job={controller:new AbortController(),waiters:new Set()};
+    pending.set(key,job);
+    const request=subscribe(key,job,options.signal);
+    void render(key,job,config,options,compose);
+    const pixels=await request;
+    options.signal?.throwIfAborted();
+    options.onCache?.(job.disk?'hit':options.patch?'patch':'miss');
+    return pixels;
+  }
   return {
     async read(config,options,compose){
       options.signal?.throwIfAborted();
       const tool=fileVersion(paintToolsExecutable());
+      // Revisions guard delivery in the HTTP handler. Identical compositor
+      // inputs after an undo have identical bytes, even at a new revision.
+      const content=config.paint?.layers?{...config,revision:undefined}:config;
+      const key=createHash('sha256').update(JSON.stringify([tool,content])).digest('hex');
       if(options.onDetail){
-        const detail=describe(config,options.detailBase,tool,options.sparseMaterial);
-        if(detail.patch){
-          try{
-            const {maskIndex}=detail.patch;
-            const job=maskIndex===undefined?{livePatch:detail.patch}:{liveMaskPatch:maskIndex};
-            const bytes=await compose({...config,...job},options);
-            // A dense mask or an older worker may return the ordinary full body.
-            const full=maskIndex!==undefined&&bytes.readUInt32LE(bytes.length-4)===4096*4096*15;
-            options.onDetail(full?{token:detail.token}:detail);
-            options.onCache?.(full?'miss':'patch');
-            return bytes;
-          }catch(error){
-            if(error.name==='AbortError'||error.status===503)throw error;
-            // Older workers and unsupported surfaces use the full compositor.
+        const detail=describe(config,options.detailBase,tool,options.sparseMaterial,key);
+        const {token,patch}=detail;
+        if(patch&&(!patch.xor||options.xorMaterial)){
+          const pair=[options.detailBase,token];
+          // XOR is symmetric, AP01 and rectangular patches are directional.
+          const id=patch.xor?'xor:'+pair.sort().join(':'):'patch:'+pair.join(':');
+          const base=patch.xor?frames.get(patch.baseKey):undefined;
+          if(!patch.xor||base||frames.has(id)||pending.has(id)){
+            const input=patch.xor?config:{...config,...(patch.maskIndex===undefined?
+              {livePatch:patch}:{liveMaskPatch:patch.maskIndex})};
+            let status;
+            try{
+              const bytes=await lookup(id,input,{...options,patch:true,deltaBase:base,onCache:v=>{status=v;}},compose);
+              const full=bytes.readUInt32LE(bytes.length-4)===4096*4096*15;
+              options.onDetail(full?{token}:detail);
+              options.onCache?.(full?'miss':status);
+              return bytes;
+            }catch(error){
+              if(error.name==='AbortError'||error.status===503||!error.materialFallback)throw error;
+              // Older workers, dense edits and failed reference decoding
+              // fall through to the verified full-frame compositor.
+            }
           }
         }
-        options.onDetail({token:detail.token});
+        options.onDetail({token});
       }
-      const key=createHash('sha256').update(JSON.stringify([tool,config])).digest('hex');
-      const active=pending.get(key);
-      const saved=active?await subscribe(key,active,options.signal):frames.get(key);
-      if(saved){
-        // Inputs on disk can change without a project revision.
-        await options.verifyInputs?.(options.signal);
-        options.signal?.throwIfAborted();
-        if(frames.get(key)===saved){
-          frames.delete(key);
-          frames.set(key,saved);
-        }
-        options.onCache?.('hit');
-        return saved;
-      }
-      const job={controller:new AbortController(),waiters:new Set()};
-      pending.set(key,job);
-      const request=subscribe(key,job,options.signal);
-      void render(key,job,config,options,compose);
-      const pixels=await request;
-      options.signal?.throwIfAborted();
-      options.onCache?.(job.disk?'hit':'miss');
-      return pixels;
+      return lookup(key,config,options,compose);
     },
     stats(){return {ram:bytes,disk:disk?.bytes||0};},
     clear(){pending.clear();frames.clear();bytes=0;}
