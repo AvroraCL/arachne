@@ -658,6 +658,7 @@ export function registerAreaEditors(registry,bridge){
     let retopo,draftMesh,creatingMesh=false;
     const retopoBar=el('div','character-sculpt-bar');
     const cut=button('循环切割',()=>cut.setAttribute('aria-pressed',!!retopo?.toggle()));
+    const snapRetopo=button('顶点吸附',()=>snapRetopo.setAttribute('aria-pressed',!!retopo?.snap()));
     const commitRetopo=button('创建网格',async()=>{
       if(!retopo||creatingMesh)return;
       retopo.finish();
@@ -670,7 +671,7 @@ export function registerAreaEditors(registry,bridge){
         });
       }catch(e){ctx.error(e);}finally{creatingMesh=false;}
     });
-    retopoBar.append(button('结束条带',()=>retopo?.finish()),cut,button('贴面松弛',()=>retopo?.relax()),button('X 镜像',()=>retopo?.mirror()),button('撤销一步',()=>retopo?.undo()),commitRetopo);
+    retopoBar.append(button('结束条带',()=>retopo?.finish()),cut,snapRetopo,button('自动贴合',()=>retopo?.fit()),button('贴面松弛',()=>retopo?.relax()),button('X 镜像',()=>retopo?.mirror()),button('撤销一步',()=>retopo?.undo()),commitRetopo);
     retopoBar.hidden=true;toolbar.insertBefore(retopoBar,component);
     const sculptBar=el('div','character-sculpt-bar');
     const sculptOptions={tool:0,radius:55,strength:.55,symmetry:true,clip:true};
@@ -1612,7 +1613,7 @@ export function registerAreaEditors(registry,bridge){
       if(mode==='retopo'&&view.dataset.state==='ready'){
         const context=modeler.retopoContext(),id=project.document.id+':'+context.context.modelSha256;
         if(draftMesh?.id!==id)draftMesh={id,history:[],value:{points:[],quads:[],strip:[]}};
-        cut.setAttribute('aria-pressed','false');
+        cut.setAttribute('aria-pressed','false');snapRetopo.setAttribute('aria-pressed','true');
         retopo=retopoTool(context,draftMesh,message=>status.textContent=message);
       }
       createPaintLayer.hidden=inModeling()||mode==='sculpt'||mode==='retopo';

@@ -90,3 +90,18 @@ test('screen knife cuts front and back and commits material slots together',asyn
   for(const i of [0,1])assert.equal(loadPart(unpack(result.bytes),0,i,true).faces.size,7);
   await assert.rejects(edit(bytes,{...op,parts:[op.parts[0],op.parts[0]]}));
 });
+
+import {fitSurface,layStrip} from '../public/retopology.mjs';
+import {Vector2} from 'three';
+test('quad strips follow the surface, stop at a missed ray and undo without mutating the source',()=>{
+  const src={points:[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],quads:[[0,1,2,3]]};
+  const next=layStrip(src,[1,2],new Vector2(400,0),p=>new Vector2(p[0]*100,p[1]*100),
+    v=>v.x>350?null:[v.x/100,v.y/100,.01*v.x/100]);
+  assert.equal(next.quads.length,4);
+  assert.equal(src.points.length,4);
+  assert.equal(next.points.length,10);
+  const flat=fitSurface(next,([x,y])=>[x,y,0]);
+  assert.ok(flat.points.every(p=>p[2]===0));
+  assert.throws(()=>layStrip(src,[1,2],new Vector2(-100,0),p=>new Vector2(p[0]*100,p[1]*100),
+    v=>[v.x/100,v.y/100,0]));
+});
