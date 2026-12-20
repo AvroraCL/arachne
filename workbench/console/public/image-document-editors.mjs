@@ -1,3 +1,4 @@
+import {layerColors,layerDisplay} from './image-layer-display.mjs';
 import {layerRail} from './property-rail.mjs';
 import {brushPalette} from './brush-palette.mjs';
 import {createNativeDetail} from './image-native-detail.mjs';
@@ -2296,6 +2297,21 @@ export function createImagePanel(type,ctx){
   }
   search.onkeydown=event=>{if(event.key==='Escape'&&!compositionKey(event)){event.preventDefault();event.stopPropagation();filterOpen=false;resetFilter();filterChanged();toggle?.focus();}};
   const rowsHost=el('div'),message=el('p','document-muted');
+  const display=type==='layers'?layerDisplay({rows:rowsHost,onError:ctx.error,
+    context:()=>({origin:imageSelectionOrigin(project),layers:currentDocument(project).layers}),
+    submit:(ops,origin)=>project.commands(ops,origin)}):null;
+  if(display){
+    const key='arachne-image-layer-thumbnail-size',sizes=[[18,'小'],[28,'中'],[46,'大']];
+    function resize(n){rowsHost.style.setProperty('--image-thumb-size',n+'px');}
+    try{const n=Number(localStorage.getItem(key));if(sizes.some(([x])=>x===n))resize(n);}catch{}
+    const size=chromeButton(button('图层缩略图大小',()=>{
+      const rect=size.getBoundingClientRect();
+      menu.open({clientX:rect.left,clientY:rect.bottom},'图层缩略图大小',sizes.map(([n,label])=>({
+        label:label+'缩略图',shortcut:n+' px',run(){resize(n);try{localStorage.setItem(key,String(n));}catch{}}
+      })));
+    }),'settings');
+    tools.append(size);
+  }
   const actions=el('div','document-layer-actions'),primaryActions=el('div','document-layer-primary-actions');
   const feedback=type==='layers'?el('output','document-layer-feedback'):null;
   const dropNote=type==='layers'?el('output','document-layer-drop-note'):null;
@@ -2776,6 +2792,10 @@ export function createImagePanel(type,ctx){
       return;
     }
     menu.open(position,item.name,[
+      {label:item.positionLocked?'解锁位置':'锁定位置',icon:'move',enabled:editable,run:update({positionLocked:!item.positionLocked})},
+      {label:'颜色标签',icon:'fillLayer',enabled:editable,children:Object.entries(layerColors).map(([key,[label]])=>({
+        label,shortcut:(item.colorTag??'none')===key?'✓':'',run:update({colorTag:key})
+      }))},
       {label:'重命名',icon:'pen',shortcut:'F2',enabled:editable,run:()=>startRename(view)},
       {label:'将所选图层成组',icon:'folder',shortcut:menuShortcut('Mod+G'),enabled:editable,run:()=>createGroup(true)},
       ...(item.embedded?[{label:'编辑内嵌源稿',icon:'image',run:()=>openEmbeddedSource(project,item)}]:
@@ -2828,7 +2848,7 @@ export function createImagePanel(type,ctx){
       const origin=imageSelectionOrigin(project);
       void run(()=>commandAt(project,origin,{action:'updateLayer',layerId:item.id,patch}));
     }
-    const eye=button('',()=>setLayer({visible:!view.item.visible}));
+    const eye=button('',event=>run(()=>display.toggle(view.item,event.altKey)));
     const lock=button('',()=>setLayer({locked:!view.item.locked}));
     function loadThumbnail(event,source){
       if(!(event.metaKey||event.ctrlKey))return false;
@@ -2912,6 +2932,8 @@ export function createImagePanel(type,ctx){
     const inheritedLock=lockOwner&&lockOwner!==item;
     row.toggleAttribute('data-selected',selected);
     row.toggleAttribute('data-active',active);
+    row.style.setProperty('--layer-tag',layerColors[item.colorTag??'none'][1]);
+    row.toggleAttribute('data-position-locked',!!item.positionLocked);
     row.toggleAttribute('data-group',group);
     row.toggleAttribute('data-embedded',!!item.embedded);
     row.toggleAttribute('data-inherited-hidden',item.visible&&!visible);
@@ -2947,6 +2969,7 @@ export function createImagePanel(type,ctx){
     labelButton(select,item.name);
     if(item.embedded)select.title=item.name+' · 内嵌对象，双击编辑源稿';
     labelButton(eye,(item.visible?'隐藏 ':'显示 ')+item.name,item.visible?'eye':'hidden');
+    eye.title=eye.getAttribute('aria-label')+'，Alt 单击单独显示或还原，拖过多行批量切换';
     labelButton(lock,inheritedLock?'由「'+lockOwner.name+'」锁定':(item.locked?'解锁 ':'锁定 ')+item.name,lockOwner?'lock':'unlock');
     labelButton(mask,'选择蒙版 '+item.name);
     mask.title='选择蒙版 · ⌘ / Ctrl 点击载入选区 · Alt 单独查看 · Shift 启用或停用';
@@ -3348,7 +3371,13 @@ export function createImagePanel(type,ctx){
       alphaLock.disabled=!canEdit||layer?.kind!=='pixel';
       alphaLock.setAttribute('aria-pressed',String(!!layer?.alphaLocked));
       alphaLock.classList.add('document-alpha-lock');
-      controls.append(alphaLock);
+      const positionLock=chromeButton(button('锁定位置',()=>{
+        void run(()=>command(project,{action:'updateLayer',layerId:layer.id,patch:{positionLocked:!layer.positionLocked}}));
+      }),'move');
+      positionLock.classList.add('document-alpha-lock');
+      positionLock.disabled=!canEdit;
+      positionLock.setAttribute('aria-pressed',String(!!layer?.positionLocked));
+      controls.append(alphaLock,positionLock);
       if(bar)bar.replaceWith(controls);
       else body.replaceChildren(controls,message,rowsHost);
       bar=controls;
@@ -3519,6 +3548,7 @@ export function createImagePanel(type,ctx){
       finishRename({commit:false});
       clearRows();
       menu?.dispose();
+      display?.dispose();
       adjustmentsMenu?.dispose();
       groupDialog?.remove();
     }

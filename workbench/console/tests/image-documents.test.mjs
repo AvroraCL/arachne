@@ -1448,3 +1448,12 @@ test('position lock allows drawing, protects transforms and mirrors around an of
  assert.equal(layers[0].colorTag,'orange');
  validateImageDocuments(paint,checks);
 });
+
+test('solo keeps clipped base, ancestor groups and the original child visibility',async()=>{
+ const {soloVisibility}=await import('../public/image-layer-display.mjs');
+ const layers=[{id:'other'},{id:'group'},{id:'base',parentId:'group'},
+   {id:'clip',parentId:'group',clipped:true},{id:'sibling',parentId:'group'},
+   {id:'hidden',parentId:'group',visible:false}].map(layer=>({visible:true,...layer}));
+ assert.deepEqual([...soloVisibility(layers,'clip').values()],[false,true,true,true,false,false]);
+ assert.deepEqual([...soloVisibility(layers,'group').values()],[false,true,true,true,true,false]);
+});
