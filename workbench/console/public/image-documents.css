@@ -1032,3 +1032,8 @@
 .image-size-dialog.drawing-toolbar-dialog form>label{display:flex;gap:6px;padding-top:4px;font-size:12px}
 .drawing-toolbar-dialog footer>button:first-child{margin-right:auto}
 .document-image-stage[data-zoom-tool]:not([data-hand-held]) canvas{cursor:zoom-in}
+.drawing-color-ring{
+  position:absolute;z-index:16;pointer-events:none;transform:translate(-50%,-50%);width:72px;height:72px;
+  border-radius:50%;background:radial-gradient(closest-side,transparent 59%,#888 61% 64%,transparent 66% 94%,#888 96%),linear-gradient(var(--after) 50%,var(--before) 50%);
+  mask:radial-gradient(closest-side,transparent 60%,#000 63%);box-shadow:0 0 0 1px #181818;
+}

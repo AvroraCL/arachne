@@ -1,0 +1,65 @@
+// node tests/workspace-appearance-integration.mjs --drawing-gestures-m01
+import assert from 'node:assert/strict';
+import path from 'node:path';
+
+
+export async function checkDrawingGestures({browser,origin,api,id,evidence,data}){
+  const route='/api/projects/'+id,original=await api(route);
+  const op=(action,args)=>({op:'image',action,documentId:'doc',...args});
+  await api(route+'/paint/commands',{revision:original.revision,operations:[
+    op('create',{patch:{width:4096,height:4096}}),
+    ...['bottom','top'].flatMap((layerId,i)=>[
+      op('addLayer',{layerId,kind:'pixel',patch:{name:i?'上层':'下层'}}),
+      op('stroke',{layerId,target:'pixels',stroke:{uv:true,rect:[.25,.25,.6,.6],opacity:1,color:i?'#2277dd':'#000000',erase:false}})
+    ])
+  ]});
+  const page=await browser.newPage({viewport:{width:1440,height:940}}),errors=[];
+  page.setDefaultTimeout(8500);page.on('pageerror',e=>errors.push(e.message));
+  const mod=process.platform==='darwin'?'Meta':'Control';
+  const ed=page.locator('.editor-area[data-editor=image]:visible').first(),cv=ed.getByLabel('图像文档画布',{exact:true});
+  const ctl=n=>ed.getByRole('button',{name:n,exact:true});
+  const key=k=>page.keyboard.press(k);
+  const bar=ed.locator('.document-tool-options');
+  const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
+  const pick=async(label,value)=>{
+    await ed.getByRole('button',{name:label,exact:true}).click();
+    await page.getByRole('option',{name:value,exact:true}).click();
+  };
+  try{
+    await page.goto(origin+'/paint.html?project='+id);
+    await page.locator('[data-area-mode=drawing]').click();
+    await cv.waitFor();
+    await page.locator('[data-flow="image.select.bottom"]').click();
+    await cv.focus();await key('b');await key('5');await key('Shift+3');
+    const params=()=>bar.innerText().then(s=>s.replace(/\s+/g,' '));
+    assert.match(await params(),/不透明度 50%.*流量 30%/);
+    await page.keyboard.down('e');await page.waitForTimeout(370);
+    assert.match(await params(),/橡皮擦/);await page.keyboard.up('e');
+    assert.match(await params(),/画笔.*不透明度 50%/);
+    await cv.click({button:'right'});
+    const panel=page.getByRole('dialog',{name:'快捷笔刷'});
+    assert.match(await panel.innerText(),/流量[\s\S]*间距[\s\S]*平滑/);
+    await shot('drawing-palette');await key('Escape');
+    await cv.focus();
+    const box=await cv.boundingBox(),x=box.x+box.width*.4,y=box.y+box.height*.4;
+    await page.keyboard.down('z');
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+160,y,{steps:6});await page.mouse.up();
+    await page.waitForTimeout(340);await page.keyboard.up('z');
+    const zoom=await cv.boundingBox();
+    assert.ok(Math.abs(zoom.width/box.width-2)<.02&&Math.abs(zoom.x+.4*zoom.width-x)<2);
+    assert.match(await params(),/画笔/);
+    console.log('PASS numeric opacity/flow, temporary tools, pointer zoom and palette');
+    await cv.focus();await key(mod+'+0');await key('i');await cv.click();
+    const front=ed.getByLabel('图像前景色',{exact:true});
+    await page.waitForFunction(()=>document.querySelector('.document-tools .document-color-front')?.value==='#2277dd');
+    await pick('取样大小','5 × 5 平均');await pick('取样来源','当前图层');
+    const response=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postData()?.includes('windowOnly'));
+    await cv.click();
+    const tile=await response;assert.ok(tile.ok(),await tile.text().catch(()=>''));assert.equal((await tile.body()).length,100);
+    await page.waitForFunction(()=>document.querySelector('.document-tools .document-color-front')?.value==='#000000');
+    assert.equal(await front.inputValue(),'#000000');
+    await shot('drawing-sampling');
+    console.log('PASS merged blue and isolated black, 5x5 region only');
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}

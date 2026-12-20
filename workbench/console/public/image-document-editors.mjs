@@ -1,3 +1,4 @@
+import {drawingSampler} from './drawing-sampler.mjs';
 import {drawingShortcuts} from './drawing-shortcuts.mjs';
 import {installDrawingToolbar} from './drawing-toolbar.mjs';
 import {layerColors,layerDisplay} from './image-layer-display.mjs';
@@ -53,7 +54,7 @@ import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
 import {isMoveSelection,moveSource} from './image-move-preview.mjs';
-import {canvasDragPan,canvasWheelFactor,fitCanvasScale,fitOrientedCanvasRegion,mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel,selectionBrushMask,zoomCanvasPose} from './uv-selection-geometry.mjs';
+import {canvasDragPan,canvasWheelFactor,fitCanvasScale,fitOrientedCanvasRegion,mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,selectionBrushMask,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {updateTextureUsage} from './texture-resources.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
@@ -927,17 +928,11 @@ export function createDocumentEditor(ctx,bridge){
     return planImageFill({action:'sampleFrame',frame:{id,revision,documentId,inspectMask:!!inspectMask,draft:!!operation},
       target:{id:origin.id,revision:origin.revision,documentId:origin.imageDocumentId}})?frame:null;
   }
-  function sampleImage(hit,origin){
-    if(origin.maskTarget)return false;
-    const frame=sampleFrame(origin);
-    if(!frame){showSampleNotice('等待当前图像预览',true);return false;}
-    const {pixels,request:{size,imageGeometry}}=frame;
-    const detail=nativeDetail.sample(hit.u,hit.v);
-    const color=detail===undefined?sampleImagePixel(pixels,previewDimensions(imageGeometry,size),documentClip(imageGeometry),hit.u,hit.v):detail;
-    if(!color){showSampleNotice('此处没有可取样的颜色');return false;}
-    showSampleNotice();bridge.setForeground(color);syncColors();
-    return true;
-  }
+  const sampler=drawingSampler({canvas,stage,parameters,signal,choice,settings:state.sampling,changed:ctx.onChange,
+    notice:showSampleNotice,commit:color=>{bridge.setForeground(color);syncColors();},
+    context:()=>({...imageOrigin(),frame:sampleFrame(imageOrigin()),doc:currentDocument(project),
+      layerId:currentLayer(project)?.id,before:bridge.foreground(),nativeDetail})});
+  const sampleImage=sampler.sample;
   status.onclick=()=>{if(stage.dataset.previewPhase==='error')live.retryDetail();};status.onkeydown=event=>{if(stage.dataset.previewPhase==='error'&&['Enter',' '].includes(event.key)){event.preventDefault();event.stopPropagation();live.retryDetail();}};
   function brushContext(){
     const layer=editableImageLayer(project),origin=imageOrigin(),maskTarget=project.imageContext?.target==='mask';
@@ -1363,6 +1358,7 @@ export function createDocumentEditor(ctx,bridge){
     stage.toggleAttribute('data-text-placement',next==='text');
     stage.toggleAttribute('data-rotate-view',next==='rotateView');
     rotateView.setAttribute('aria-pressed',String(next==='rotateView'));
+    sampler.activate(next==='sample');
     zoomTool.setAttribute('aria-pressed',String(next==='zoom'));
     stage.toggleAttribute('data-zoom-tool',next==='zoom');
     painter.setMode(['zoom','rotateView','select','move','warp','pen','refineEdge','text','gradient','bucket','shape'].includes(next)?'orbit':next);
@@ -2206,7 +2202,7 @@ export function createDocumentEditor(ctx,bridge){
     const imageKey=JSON.stringify([doc.id,c?.documentId,c?.layerId,c?.target]);if(lastImage!==imageKey){
       const first=lastProject!==doc.id,targetChanged=!first&&lastTarget!==c?.target;
       let next=mode;if(c?.target==='mask'&&!['gradient','move'].includes(mode)&&(mode==='paint'||targetChanged||first&&!state.tool))next='mask';else if(c?.target!=='mask'&&mode==='mask')next='paint';
-      shortcuts.reset();clearClipboardNotice();lastImage=imageKey;lastTarget=c?.target;lastProject=doc.id;bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();painter.cancel({preserveMode:true});selection.stop();setMode(next);if(next==='select')selection.choose(selectionShape,{focus:false});if(imageView.isActive())remember(project);
+      sampler.cancel();shortcuts.reset();clearClipboardNotice();lastImage=imageKey;lastTarget=c?.target;lastProject=doc.id;bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();painter.cancel({preserveMode:true});selection.stop();setMode(next);if(next==='select')selection.choose(selectionShape,{focus:false});if(imageView.isActive())remember(project);
     }
     const documents=Object.entries(doc.paint.imageDocuments??{}),optionsKey=JSON.stringify([doc.id,documents.map(([id,d])=>[id,d.name])]);if(pickerOptionsKey!==optionsKey){pickerOptionsKey=optionsKey;picker.replaceChildren(new Option('选择图像文档',''),...documents.map(([id,d])=>new Option(d.name,id)));}
     const next=JSON.stringify([doc.id,doc.revision]);if(sourceKey!==next){sourceKey=next;syncDestination();}else if(destinationDocument!==c?.documentId)syncDestination();
@@ -2233,7 +2229,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),

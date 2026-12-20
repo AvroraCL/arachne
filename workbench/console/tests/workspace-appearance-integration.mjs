@@ -91,8 +91,10 @@ async function verify(){
   const workflow=process.argv.includes('--drawing-workflow-m01');
   const drawingTabs=process.argv.includes('--drawing-tabs-m01');
   const drawingToolbar=process.argv.includes('--drawing-toolbar-m01');
-  if(drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
-    const check=drawingToolbar?(await import('./drawing-toolbar-m01.mjs')).checkDrawingToolbar:
+  const gestures=process.argv.includes('--drawing-gestures-m01');
+  if(gestures||drawingToolbar||drawingTabs||workflow||copyTest||process.argv.includes('--property-rails-m01')){
+    const check=gestures?(await import('./drawing-gestures-m01.mjs')).checkDrawingGestures:
+      drawingToolbar?(await import('./drawing-toolbar-m01.mjs')).checkDrawingToolbar:
       drawingTabs?(await import('./drawing-tabs-m01.mjs')).checkDrawingTabs:
       workflow?(await import('./drawing-workflow-m01.mjs')).checkDrawingWorkflow:copyTest?(await import('./material-copy-m01.mjs')).checkMaterialCopy:
       (await import('./property-rails-m01.mjs')).checkPropertyRails;

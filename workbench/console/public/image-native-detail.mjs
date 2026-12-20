@@ -83,9 +83,9 @@ export function createNativeDetail(canvas,stage,changed){
       });
     },160);
   }
-  function sample(u,v){
+  function sample(u,v,radius=0){
     const tile=tiles.find(({clip:[left,top,right,bottom]})=>u>=left&&u<right&&v>=top&&v<bottom);
-    return tile?sampleImagePixel(tile.pixels,[tile.w,tile.h],tile.clip,u,v):undefined;
+    return tile?sampleImagePixel(tile.pixels,[tile.w,tile.h],tile.clip,u,v,radius):undefined;
   }
   return {update,clear,sample};
 }
