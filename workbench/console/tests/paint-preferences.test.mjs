@@ -17,8 +17,11 @@ test('preferences survive JSON round trips and bad stored values safely use defa
 });
 test('import rejects unsupported versions, unknown fields and invalid numeric/boolean values',()=>{
   assert.throws(()=>normalizePreferences({detailDelay:NaN}));assert.throws(()=>normalizePreferences({motion:'random'}));
-  assert.throws(()=>normalizeBrush({uvRadius:1}));assert.throws(()=>normalizeBrush({pressure:'false'}));
-  assert.throws(()=>normalizeBrush({uvRadius:32.5}));
+  for(const uvRadius of [0.5,1,32.5,2048])
+    assert.equal(normalizeBrush({uvRadius}).uvRadius,uvRadius);
+  for(const uvRadius of [0.49,2048.01,NaN,'32'])
+    assert.throws(()=>normalizeBrush({uvRadius}),/范围/);
+  assert.throws(()=>normalizeBrush({pressure:'false'}));
   for(const raw of [{...bundle(),version:2},{...bundle(),password:'secret'},{...bundle(),display:{exposure:99}},{...bundle(),brush:null}])
     assert.throws(()=>normalizeSettingsBundle(raw));
   assert.deepEqual(normalizeSettingsBundle(JSON.parse(JSON.stringify(bundle()))),bundle());

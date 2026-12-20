@@ -23,7 +23,17 @@ test('brush scalar graph evaluates settings and rejects cycles, wrong sockets an
   const soft=defaultBrushGraph({pressureSize:true,smoothing:68,flow:.45,spacing:.25});
   assert.deepEqual(evaluateBrushGraph(soft),{...evaluateBrushGraph(defaultBrushGraph()),pressureSize:true,smoothing:68,flow:.45,spacing:.25});
   assert.throws(()=>compileMaterialGraph(connected));
-  const invalid=structuredClone(connected);invalid.nodes.find(n=>n.id==='size').params.value=900;assert.throws(()=>evaluateBrushGraph(invalid),/范围/);
+  // Validate the computed radius after the graph halves the input.
+  const scaled=structuredClone(connected),size=scaled.nodes.find(n=>n.id==='size');
+  const radiusFrom=value=>{
+    size.params.value=value;
+    return evaluateBrushGraph(scaled).uvRadius;
+  };
+  assert.equal(radiusFrom(1),0.5);
+  assert.equal(radiusFrom(900),450);
+  assert.equal(radiusFrom(4096),2048);
+  assert.throws(()=>radiusFrom(0.5),/范围/);
+  assert.throws(()=>radiusFrom(4097),/范围/);
   assert.throws(()=>connectMaterialPorts(graph,{node:'brush',port:'brush'},{node:'half',port:'a'}));
   assert.throws(()=>connectMaterialPorts(connected,{node:'half',port:'value'},{node:'half',port:'b'}),/循环/);
   const duplicate=duplicateMaterialNodes(connected,['size','half'],{},()=>crypto.randomUUID());assert.equal(duplicate.graph.nodes.length,6);
