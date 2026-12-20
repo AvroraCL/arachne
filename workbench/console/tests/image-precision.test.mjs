@@ -193,3 +193,30 @@ test('sparse blur tracks all ink layers and leaves masked or translucent stacks 
     }
   }
 });
+
+test('dropper fetches exact 8K edge pixels for each scope without resizing the document',async()=>{
+  const {sampleImagePixel}=await import('../public/uv-selection-geometry.mjs');
+  const paint={layers:[],assets:{}},doc={paint,revision:1};
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId:'art',...op});
+  edit({action:'create',patch:{width:8192,height:32}});
+  for(const [layerId,color,radius] of [['bottom','#ff0000',7],['top','#0000ff',3]]){
+    edit({action:'addLayer',kind:'pixel',layerId});
+    edit({action:'stroke',target:'pixels',layerId,stroke:{uv:true,stamps:[[.5,.5]],radius:radius/8192,
+      opacity:1,hardness:1,flow:1,spacing:.18,color,erase:false}});
+  }
+  const sample=(scope,x)=>{
+    const input=imageNativeRegionInput(doc,{revision:1,documentId:'art',nativeRegion:[4096+x,16,1,1],
+      ...(scope==='layer'?{isolatedImageLayer:'bottom'}:{sampleScope:scope,sampleLayer:'bottom'})});
+    const reply=execFileSync(paintToolsExecutable(),['image-preview'],{input:JSON.stringify(input)});
+    assert.equal(reply.length,5);
+    return sampleImagePixel(reply.subarray(1),[1,1],[0,0,1,1],.5,.5);
+  };
+  for(const scope of ['layer','below','belowRaw','merged','visibleRaw']){
+    assert.equal(sample(scope,6),'#ff0000');
+    assert.equal(sample(scope,7),null);
+    assert.equal(sample(scope,0),['merged','visibleRaw'].includes(scope)?'#0000ff':'#ff0000');
+  }
+  const pixels=new Uint8Array(101*101*4).fill(255);
+  pixels.set([0,0,0,255],5100*4);
+  assert.equal(sampleImagePixel(pixels,[101,101],[0,0,1,1],.5,.5,50),'#ffffff');
+});

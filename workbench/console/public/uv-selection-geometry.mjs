@@ -2610,9 +2610,9 @@ export function sampleImagePixel(pixels,[width,height],bounds,u,v,radius=0){
   coordinates(4).set(bounds);
   const offset=kernel.image_sample_pixel_offset(coordinatePointer,width,height,u,v);
   if(offset<0)return null;
-  if(radius===1||radius===2){
+  if(Number.isInteger(radius)&&radius>=1&&radius<=50){
     const x=(offset/4)%width,y=Math.floor(offset/(4*width)),left=Math.max(0,x-radius),right=Math.min(width,x+radius+1);
-    const scratch=new Uint8Array(100);
+    const scratch=new Uint8Array((2*radius+1)**2*4);
     let length=0;
     for(let j=Math.max(0,y-radius);j<=Math.min(height-1,y+radius);j++){
       const row=pixels.subarray((j*width+left)*4,(j*width+right)*4);

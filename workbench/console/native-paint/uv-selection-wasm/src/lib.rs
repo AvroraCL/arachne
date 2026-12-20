@@ -1141,7 +1141,7 @@ mod wasm {
 
     #[no_mangle]
     pub unsafe extern "C" fn average_image_sample(pointer: *const [u8; 4], count: usize) -> u64 {
-        if !(1..=25).contains(&count) { return 0; }
+        if !(1..=10201).contains(&count) { return 0; }
         let pixels = unsafe { std::slice::from_raw_parts(pointer, count) };
         let [r, g, b, a] = super::drawing_gestures::average(pixels);
         format_image_sample(r, g, b, a)

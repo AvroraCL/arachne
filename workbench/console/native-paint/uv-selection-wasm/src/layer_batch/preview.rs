@@ -50,6 +50,12 @@ pub(super) struct Input {
     rename_all_fields = "camelCase"
 )]
 pub(super) enum Sample {
+    Eyedropper {
+        #[serde(default)]
+        target: Value,
+        below: bool,
+        ignore_adjustments: bool,
+    },
     Layout {
         #[serde(default)]
         layer_ids: Value,
@@ -459,6 +465,22 @@ fn raw_pixels(layer: &Layer) -> Value {
 pub(super) fn sample_input(request: &Request) -> Result<Value, Error> {
     let layers = &request.layers;
     match request.preview_sample.as_ref().ok_or("画布取样参数无效")? {
+        Sample::Eyedropper { target, below, ignore_adjustments } => {
+            let mut entries = if *below {
+                let index = find(layers, target).ok_or("请先选择取样图层")?;
+                let tree = Tree::new(layers)?;
+                let through = super::combine::through(&tree, index)
+                    .into_iter().map(PreviewLayer::source).collect();
+                visible_layers(layers, through, None)
+            } else {
+                composite(layers)?
+            };
+            if *ignore_adjustments {
+                entries.retain(|entry| layers[entry.index].kind != "adjustment");
+            }
+            let assets = asset_ids(layers, &entries, AssetScope::All);
+            Ok(json!({"entries": entries, "assets": assets, "resolution": 256}))
+        }
         Sample::Layout {
             layer_ids,
             point,

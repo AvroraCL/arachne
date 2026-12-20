@@ -1094,18 +1094,34 @@ function assembleImageInput(doc,documentId,image,{layers,assets,resolution,editi
 }
 // Only saved documents may request an output-pixel crop. Keep drafts,
 // layout tiles and global preview cache keys independent of magnification.
-export function imageNativeRegionInput(doc,{revision,documentId,nativeRegion,inspectMask}){
+function sampleInput(doc,documentId,image,scope,layerId){
+  if(!['merged','below','visibleRaw','belowRaw'].includes(scope))throw Error('取样范围无效');
+  const plan=prepareImageSample(image.layers,{kind:'eyedropper',target:layerId,
+    below:scope.startsWith('below'),ignoreAdjustments:scope.endsWith('Raw')});
+  return assembleImageInput(doc,documentId,image,plan,image.layers);
+}
+
+export function imageNativeRegionInput(doc,{revision,documentId,nativeRegion,inspectMask,isolatedImageLayer,sampleScope,sampleLayer}){
   const image=imageSourceDocument(doc,documentId);
   if(!Array.isArray(nativeRegion)||nativeRegion.length!==4||!nativeRegion.every(Number.isSafeInteger))
     throw Error('原生预览范围无效');
   const [x,y,w,h]=nativeRegion;
   if(x<0||y<0||w<1||h<1||w>1536||h>1536||x+w>image.width||y+h>image.height)
     throw Error('原生预览范围无效');
-  return {...imageDocumentInput(doc,{revision,documentId,resolution:256,inspectMask}),imageNativeRegion:nativeRegion};
+  if(sampleScope){
+    if(doc.revision!==revision)throw revisionError(doc);
+    return {...sampleInput(doc,documentId,image,sampleScope,sampleLayer),imageNativeRegion:nativeRegion};
+  }
+  return {...imageDocumentInput(doc,{revision,documentId,resolution:256,inspectMask,isolatedImageLayer}),imageNativeRegion:nativeRegion};
 }
 
-export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){
+export function imageDocumentInput(doc,{revision,documentId,sampleScope,sampleLayer,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){
   if(doc.revision!==revision)throw revisionError(doc);
+  if(sampleScope){
+    if(!Array.isArray(window)||window.length!==4||!window.every(Number.isSafeInteger)||
+      !windowOnly||window.some(n=>n<0)||window.slice(2).some((n,i)=>n<1||n>101||window[i]+n>4096))throw Error('取样区域无效');
+    return {...sampleInput(doc,documentId,imageSourceDocument(doc,documentId),sampleScope,sampleLayer),imageWindow:window,imageWindowOnly:true};
+  }
   const edits=liveDraftOperations(doc,operation,operations,documentId);
   processPreviewRequest({check:'image',resolution,window,hasWindow:window!==undefined,windowOnly,
     brushTile:brushTile===undefined?undefined:{layerId:brushTile?.layerId,window:brushTile?.window},hasBrushTile:brushTile!==undefined,
