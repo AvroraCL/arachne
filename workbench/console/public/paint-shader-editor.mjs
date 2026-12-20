@@ -39,34 +39,10 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   let target=null,nodeTypes=materialNodeTypes,socketSpecs=new Map();
   const nodeWidth=node=>node.type==='reroute'?20:224;
   const portNames={...materialPortNames,x:'X',y:'Y',brush:'笔刷',worldRadius:'三维半径',uvRadius:'二维半径',hardness:'硬度',opacity:'不透明度',flow:'流量',spacing:'间距',smoothing:'平滑',tipAngle:'笔尖角度',roundness:'圆度',scatter:'散布',grain:'纹理深度'};
+  let sourceView=null,setup=false;
+  const storedGraph=next=>restoreSourceStack(next,sourceView);
   // Uninitialized GLB slots have no image assets to preview until the first
   // transaction extracts their maps. Never send a draft to the primary slot.
-  let sourceView=null,setup=false,compact=false;
-  const dockOffsets=new Map();
-  function storedGraph(next){
-    if(!next)return next;
-    if(dockOffsets.size){
-      next=structuredClone(next);
-      for(const n of next.nodes)n.y+=dockOffsets.get(n.id)??0;
-    }
-    return restoreSourceStack(next,sourceView);
-  }
-  // In the short workspace dock the texture cards use two rows. Restore
-  // their canonical heights and positions on maximize and before each save.
-  function arrangeDock(){
-    for(const n of graph?.nodes??[])n.y+=dockOffsets.get(n.id)??0;
-    dockOffsets.clear();
-    compact=setup&&stage.clientHeight<600;
-    stage.classList.toggle('shader-setup',setup);
-    stage.classList.toggle('shader-compact',compact);
-    if(!compact)return;
-    const images=graph.nodes.filter(n=>n.type==='image'&&n.id.startsWith('source-'));
-    images.forEach((n,i)=>dockOffsets.set(n.id,i*148));
-    dockOffsets.set('source-normal-map',(dockOffsets.get('source-normal')??0)+35);
-    dockOffsets.set('source-fan',images.length*74);
-    if(images.length>1)for(const id of ['source-coordinates','source-mapping'])dockOffsets.set(id,128);
-    for(const n of graph.nodes)n.y-=dockOffsets.get(n.id)??0;
-  }
   const draft=(graph,at=origin)=>{if(!graph||!target?.source)onDraft(storedGraph(graph),at);};
   const compileMaterialGraph=(graph,assets)=>target?.library==='materials'?compileLibraryMaterial(graph,assets):target?.library==='brushes'?(evaluateBrushGraph(graph),compileNodeGraph(graph,assets)):compileNodeGraph(graph,assets);
   const defaultResourceGraph=()=>target.library==='brushes'?defaultBrushGraph():defaultLibraryMaterial();
@@ -435,7 +411,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         box.append(rows);world.append(box);continue;
       }
       const sourceImage=node.type==='image'&&node.id.startsWith('source-')&&!node.ui?.fold;
-      const expandedMap=sourceImage&&setup&&!compact;
+      const expandedMap=sourceImage&&setup;
       if(sourceImage)box.classList.add(expandedMap?'shader-map-full':'shader-map');
       const outputs=el('div','shader-outputs');
       for(const [port,type] of Object.entries(spec.outputs))if(!inlineOutputs.has(port)){
@@ -548,7 +524,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
         params.append(parameterRow('anisotropy',values.anisotropy),parameterRow('anisotropyRotation',values.anisotropyRotation),film);
       }else if(setup&&node.type==='mapping'){
         for(const [label,keys] of [['位置',['x','y']],['旋转',['rotation']],['缩放',['scale']]]){
-          if(!compact)params.append(el('span','shader-vector-label',label));
+          params.append(el('span','shader-vector-label',label));
           for(const key of keys)params.append(parameterRow(key,values[key]));
         }
       }else if(!(setup&&node.type==='normalMap')){
@@ -699,7 +675,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     setup=!!graph?.nodes.some(n=>n.id==='source-mapping'&&n.type==='mapping');
     sourceView=setup?sourceNodeView(graph,source?null:target?.slot?doc.paint.textureSets[target.name]:doc.paint,source):null;
     if(sourceView)graph=sourceView.graph;
-    dockOffsets.clear();arrangeDock();
+    stage.classList.toggle('shader-setup',setup);
     selection=new Set([...selection].filter(id=>graph?.nodes.some(n=>n.id===id)));if(!selection.has(selected))selected=[...selection].at(-1)||null;draw();
     const implicitTopologyChanged=!selectedGraph&&hadPaint!==stackType(graph)&&
       (previousImplicit&&implicitStack||stackType(graph)==='sourceStack');
@@ -762,12 +738,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       const bottom=Math.max(...boxes.map(b=>b.y+b.height))+24;
       const left=Math.min(...boxes.map(b=>b.x))-24;
       boxes.push({x:left,y:top,height:bottom-top,type:'frame'});
-      // In a shallow dock start at the first texture at a usable zoom.
-      // Explicit Home always frames the entire graph, even in a tiny dock.
-      const shallow=initial&&compact&&stage.clientHeight<300;
-      pose=fitNodeView(boxes,stage.clientWidth,shallow?360:Math.max(90,stage.clientHeight+32),pose);
+      // Resizing only changes the camera. Keep the first texture readable on
+      // open, while explicit Home still frames every node in a short dock.
+      const span=bottom-top;
+      const minZoom=initial?Math.min(.84,stage.clientHeight/195):0;
+      pose=fitNodeView(boxes,stage.clientWidth,Math.max(stage.clientHeight+32,span*minZoom+64),pose);
       if(initial)pose.autoStack=true;
-      pose.y=(shallow?5:(stage.clientHeight-(bottom-top)*pose.scale)/2)-top*pose.scale;
+      pose.y=Math.max(5,(stage.clientHeight-span*pose.scale)/2)-top*pose.scale;
       syncPose();return;
     }
     const imported=initial&&nodes.some(node=>node.type==='sourceStack');
@@ -1093,9 +1070,6 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(target===undefined)return;e.preventDefault();e.stopPropagation();resizeHeight(target);rememberHeight();
   };
   const observer=new ResizeObserver(()=>{
-    if(setup&&!gesture&&stage.clientHeight&&compact!==(stage.clientHeight<600)){
-      arrangeDock();draw();frameNodes(null,true);return;
-    }
     if(pose.autoStack&&!gesture)frameNodes(null,true);
     lines();
   });

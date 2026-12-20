@@ -757,14 +757,25 @@ async function verifySourceShader(doc,route){
   assert.equal(await shader.locator('[data-node=source-fan]').count(),1);
   assert.equal(await shader.locator('.shader-node[data-type=image]').count(),4);
   assert.equal(await shader.locator('.shader-node[data-type=principled]').count(),1);
+  const textureLayout=async()=>{
+    const cards=await stage.locator('.shader-map-full').evaluateAll(nodes=>nodes.map(n=>({
+      y:n.style.top,rect:n.getBoundingClientRect().toJSON(),fields:[...n.querySelectorAll('.shader-fixed')].map(f=>f.innerText)
+    })));
+    assert.equal(cards.length,4);
+    assert.ok(cards.every(({rect},i)=>!i||rect.top>=cards[i-1].rect.bottom));
+    for(const card of cards)assert.deepEqual(card.fields,['线性','平直','重复','单张图像']);
+    assert.deepEqual(await stage.locator('.shader-vector-label').allTextContents(),['位置','旋转','缩放']);
+    return cards.map(card=>card.y);
+  };
+  const docked=await textureLayout();
+  assert.ok((await stage.boundingBox()).height<600);
   await stage.focus();await page.keyboard.press('Control+Space');
-  await stage.locator('.shader-map-full').first().waitFor();
-  const cards=await stage.locator('.shader-map-full').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
-  assert.equal(cards.length,4);
-  assert.ok(cards.every((rect,i)=>!i||rect.top>=cards[i-1].bottom));
+  await page.waitForFunction(()=>document.querySelector('.editor-area[data-editor=shader] .shader-stage').clientHeight>=600);
+  assert.deepEqual(await textureLayout(),docked);
   await stage.locator('[data-frame=source-mapping-frame] .shader-group-title').click({trial:true,timeout:3000});
   await stage.focus();await page.keyboard.press('Control+Space');
-  await stage.locator('.shader-map').first().waitFor();
+  await page.waitForFunction(()=>document.querySelector('.editor-area[data-editor=shader] .shader-stage').clientHeight<600);
+  assert.deepEqual(await textureLayout(),docked);
   assert.equal((await json(route)).revision,doc.revision);
   const frame=async revision=>{
     const response=await fetch(origin+route+'/paint/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},

@@ -177,11 +177,6 @@
 .shader-file-strip .shader-param-name,.shader-file-strip .shader-image-preview :is(span,small){display:none}
 .shader-map-full .shader-file-strip :is(.shader-image-preview,.shader-image-open,.shader-image-symbol){display:grid;place-items:center;grid-template-columns:1fr;margin:0;min-height:20px!important;height:20px;padding:0!important;background:#393939}
 .shader-map-full .shader-file-strip :is(img,svg){width:16px;height:16px;object-fit:cover}
-.shader-setup .shader-node.shader-map .shader-params{grid-template-rows:26px 26px;padding:5px 10px;gap:3px}
-.shader-setup .shader-node.shader-map .shader-outputs{top:24px}
-.shader-setup .shader-map .shader-params .custom-select,.shader-setup .shader-map .custom-select-button{min-height:25px;height:25px}
-.shader-setup .shader-map .shader-parameter-row{min-height:25px}
-.shader-setup .shader-node.shader-map .shader-node-title{min-height:24px}
 .shader-setup .shader-params .shader-fold-row{height:10px;min-height:10px}
 .shader-map .shader-node-title{min-height:26px;padding-block:2px}
 .shader-map .shader-outputs{position:absolute;right:0;top:26px;padding-block:2px}
