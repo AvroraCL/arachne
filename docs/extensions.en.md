@@ -198,6 +198,20 @@ The [community plugin catalog](community-plugins.zh-CN.md) exposes AEP commands 
 
 Run `node --test tests/extensions.test.mjs` and `npm run verify:extensions`. With the Camo Python environment configured, run `npm run verify:extensions-camo` to check handoff. Full DDS and BLK conversion requires the external converter and `node tests/camo-live-integration.mjs`.
 
+## Viewport base color mip preview
+
+A panel with `panel` and `material.read` can declare `{"id":"viewport-mips","kind":"inspect","label":"Inspect slots"}`. This reserved command ID opts into the shading toolbar. Normal window launches and inspect commands still work. Choose between multiple providers in shading settings.
+
+A viewport launch adds `mips: {slots, maxSize, maxBytes}` to the initial panel message. Slots are material names in the current view. The panel selects and decodes files and uses its private MessagePort to submit one temporary override. This port does not execute project commands.
+
+~~~js
+// Tightly packed sRGB RGBA8 ArrayBuffer, first row at the UV origin.
+const levels = [{width, height, rgba}]
+port.postMessage({type: 'viewport.mips', chains: [{slot, levels}]}, [rgba])
+~~~
+
+Use up to 128 unique slots. Halve each dimension with floor rounding down to a minimum of one. Short chains are valid. Dimensions are capped at 8192 and the device limit. Each viewport accepts up to 128 MiB of pixel data plus GPU storage. Share one levels array between slots to reuse a texture and transfer each buffer only once. Errors return `{error}`. Success closes the panel. Only interactive frames see the override. Minification stops at the last supplied level. Leaving the mode, replacing the model or disabling the provider frees the textures.
+
 ## File arguments and animation batches
 
 Native RPC commands require `process` and `file.input`. Declare `"parameters":{"pose":"file"}` to receive e.g. `{"pose":{"name":"pose.vpd","data":"YWJj"}}` after selection. A file contains a basename and standard Base64, up to 4 MiB decoded. This limits host input only. Trusted executables still have OS access. The bundled MMD importer streams large uploads separately.

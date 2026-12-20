@@ -298,7 +298,15 @@ function commandSummary(def,args,result){
 
 // A panel receives only a private message port, never a project object or
 // installation API. Every dispatch is bound to this package and project.
-async function openCommands(p,parent){
+// A reserved inspect command lets AEP 1 panels opt in without a new native permission.
+export function mipProviders(){
+  return [...store.values()].filter(({enabled,manifest:m})=>enabled&&m.panel&&
+    m.permissions.includes('material.read')&&m.commands.some(c=>c.id==='viewport-mips'&&c.kind==='inspect'));
+}
+export function openMipPanel(provider,signal,preview){
+  if(!signal.aborted&&mipProviders().includes(provider))return openCommands(provider,signal,preview);
+}
+async function openCommands(p,parent,mips){
   const doc=host?.read();
   if(!doc){host?.report('请先打开工程');return;}
   const d=el('dialog',null,'extension-dialog'),head=el('header',p.manifest.name),body=el('div');
@@ -346,9 +354,19 @@ async function openCommands(p,parent){
         if(port){port.close();frame.remove();return;}
         const ch=new MessageChannel();port=ch.port1;
         port.onmessage=async({data})=>{
-          try{port.postMessage(await run(data));}catch(e){port.postMessage({error:e.message});}
+          try{
+            if(mips){
+              if(signal.aborted||parent.aborted||!d.open||doc.id!==host.read()?.id||
+                 store.get(p.id)?.digest!==p.digest||!activeExtension(p.id))return;
+              if(data?.type!=='viewport.mips')throw Error('需要提交底色 Mip 链');
+              mips.apply(data.chains);
+              d.close();
+              return;
+            }
+            port.postMessage(await run(data));
+          }catch(e){port.postMessage({error:e.message});}
         };
-        frame.contentWindow.postMessage({api:1},'*',[ch.port2]);
+        frame.contentWindow.postMessage(mips?{api:1,mips:mips.info}:{api:1},'*',[ch.port2]);
       };
       frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:">'+html;
       body.append(frame);

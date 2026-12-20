@@ -41,6 +41,7 @@ import {createAxisGizmo} from './viewport-gizmo.mjs';
 import {createViewportPathTracer} from './viewport-path-tracer.mjs';
 import {watchViewportColor} from './viewport-display-color.mjs';
 import {watchViewportScale} from './viewport-display-scale.mjs';
+import {createMipPreview,maxMipBytes} from './viewport-mipmaps.mjs';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
@@ -177,6 +178,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   let glass=new Map(),glassDraft=false;
   const markedMaps=new Map();
   let sourcePreview=null;
+  const mipPreview=createMipPreview();
   const materials=new Map(),materialUsers=new Map(),loader=createViewportModelLoader(),gizmoState={instance:null};
   const state=(text,kind='info')=>onStatus(text,kind);
   function drawAxis(){
@@ -416,13 +418,13 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function renderObserved(scanScene=true,interactive=false){
     const draw=previewModel?.userData.drawModifiers;
-    const render=()=>renderGeometry(scanScene);
+    const render=()=>renderGeometry(scanScene,interactive);
     const frame=interactive&&previewModel?.userData.navigateSurface&&!sequenceActive&&!pose?.length&&
       !pathTracer?.enabled()&&!vertexOverlay&&displayMode!=='wire'&&(displayMode||!wireframe)
       ?()=>navigation.draw(previewModel,render):render;
     return draw&&!sequenceActive?draw(frame):frame();
   }
-  function renderGeometry(scanScene){
+  function renderGeometry(scanScene,interactive){
     const wire=!pathTracer?.enabled()&&(displayMode==='wire'||(!displayMode&&wireframe));
     const settings=vertexOverlay||wire?undefined:doc?.paint?.objectShading;
     const gpu=playingMotion&&!vertexOverlay&&!wire&&!sequenceActive&&pose?.some(p=>p.binding)
@@ -433,6 +435,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const depth=poseDepth();
       if(depth)updateDepthRange(depth);
       if(vertexOverlay)return renderOverlay();
+      // Only interactive frames may see overrides. Captures and exports bypass them.
+      if(interactive&&displayMode==='mipmap'&&mipPreview.active&&!sequenceActive&&!unlit){
+        mipPreview.draw(previewModel||model,()=>renderer.render(scene,camera));
+        drawOutline();return;
+      }
       if(wire)return renderShadedScene(scanScene);
       return shading.draw(previewModel||model,settings,()=>renderShadedScene(scanScene));
     },settings,gpu);
@@ -785,6 +792,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    mipPreview.clear();
+    host.dispatchEvent(new Event('viewport-mip-clear'));
     navigation.dispose();
     releasePlayback();
     toonPass?.dispose();toonPass=null;
@@ -1907,7 +1916,14 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     },
     canRetain:()=>!!renderer&&!renderer.getContext().isContextLost()&&renderer.info.render.triangles<300000&&
       renderer.info.memory.geometries<1000&&host.dataset.state==='ready',
-    modelingContext,materialToolContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,focusSeam,setSceneCursor,cursorPointAt,showLivePaint,showInterimPaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
+    modelingContext,materialToolContext,applyCamera,navigate,pickTargetUV,focusDistanceAt,viewFrame,screenPoint,focusSeam,setSceneCursor,cursorPointAt,showLivePaint,showInterimPaint,previewSlotEdit,showMaskCanvas,setExcludedObjects,setRenderPreview,renderPreviewState:()=>pathTracer?.state(),setDisplay,setOverlays,
+    mipInfo(){
+      if(!renderer||!materials.size)throw Error('请先载入模型');
+      return {slots:[...materials.keys()],maxBytes:maxMipBytes,maxSize:Math.min(8192,renderer.capabilities.maxTextureSize)};
+    },
+    applyMips(chains){mipPreview.apply(chains,materials,renderer.capabilities.maxTextureSize);request();},
+    clearMips(){mipPreview.clear();request();},
+    setEnvironment(raw){displaySettings=sceneOptions(raw);syncEnvironment();},capture(){if(!renderer||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');const w=host.clientWidth,h=host.clientHeight;if(w>=2&&h>=2)syncDrawingBuffer(w,h);updateDepthRange();sceneHelpers?.setSuppressed(true);elementGizmo?.sync({visible:false});try{renderObserved();notifyCamera();return renderer.domElement.toDataURL('image/png');}finally{sceneHelpers?.setSuppressed(false);refreshSceneHelpers();request();}},getRenderSettings(samples=64){if(!manifest||host.dataset.state!=='ready'||!camera)throw Error('请等待三维模型与贴图载入');const aspect=host.clientWidth/Math.max(host.clientHeight,1),width=Math.round(Math.min(1200,1200*aspect)),height=Math.round(width/aspect);const match=manifest.textureUrl?.match(/\/jobs\/([^/]+)\/files\//);return {samples,width:Math.max(128,width),height:Math.max(128,Math.min(2048,height)),textureJobId:match?.[1]||null,camera:cameraState()};},loadProject,focusSelected,setActive(value){active=value;pageInactiveSlots();if(!value)reportMaterialFrame('');
     for(const entry of slotTextures.values()){entry.view.setVisible(value);if(value)entry.view.refresh();}
     if(!active&&axisMotion)applyCamera(axisMotion.end);else request();},fit:frameAll,direction,projection,select,setWireframe(value){wireframe=value;paintMaterials();},setUnlit:shade,setSolo(value){solo=value;paintMaterials();},syncDocument,async setTextureSource(source){textureOverride=source;await this.refreshTexture();},async reload(){if(doc)return loadProject(doc);},async refreshTexture(){if(!doc||!manifest||host.dataset.state==='error')return;const token=sequence,textureToken=++textureSequence;try{const r=await fetch(`/api/projects/${doc.id}/viewport`);if(!r.ok)throw Error('贴图来源请求失败');const next=resolvedTexture(await r.json());if(token!==sequence||textureToken!==textureSequence)return;if(next.status==='ready'&&(next.textureUrl!==manifest.textureUrl||JSON.stringify(next.materialUrls)!==JSON.stringify(manifest.materialUrls)))await applyTexture(next,token,textureToken);else{manifest=next;textureStatus();}}catch(e){state('贴图更新失败：'+e.message,'error');}},getState(){return {projectId:doc?.id,modelRadius:radius,meshCount:host.dataset.meshes,frames:frameCount,clipping:camera?{near:camera.near,far:camera.far}:null,selected,wireframe,unlit,orthographic,position:camera?.position.toArray(),materialUrls:manifest?.materialUrls,textureUrl:manifest?.textureUrl,textureRevision:manifest?.textureRevision};}};
 }
