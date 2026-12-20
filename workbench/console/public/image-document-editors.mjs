@@ -44,6 +44,7 @@ import {defaultBrushGraph,isBrushImage} from './paint-library.mjs';
 import {brushImageFields,brushImageMaxSize} from './material-graph.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {hasAssetDrag,readAssetDrag,assetDropHint} from './paint-asset-drag.mjs';
+import {createSelectionActions} from './image-selection-actions.mjs';
 import {createDocumentTabs} from './image-document-tabs.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
 import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails.mjs';
@@ -1148,7 +1149,27 @@ export function createDocumentEditor(ctx,bridge){
   coverageToggle.title='用半透明红色显示实际选区覆盖，包括羽化边缘';
   elements['uv-selection-options'].append(coverageToggle,invertSelectionButton,fitSelectionButton,transformBoundary,refineMenu,selectionLibrary);
   parameters.append(transformOptions,elements['uv-selection-options'],sampleNotice);
+  function fillRegion(region,origin,mask,color){
+    if(!region||!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision){
+      ctx.error(Error('选区为空或编辑目标已变化，未应用填充'));return false;
+    }
+    const {clip,...shape}=region;
+    const op=painter.fillUV(clip,mask?'mask':'material',maskGray(color),shape,{opacity:1,color});
+    if(op)void save(op,{...origin,imageDocumentId:origin.documentId});
+    return !!op;
+  }
+  const selectionActions=createSelectionActions({host,enabled:state.selectionActions!==false,selection:()=>selection,
+    onChange:ctx.onChange,
+    fill:()=>fillRegion(selection.clip(),imageSelectionOrigin(project),colorTarget()==='mask',bridge.colorPair(colorTarget()).foreground),
+    createMask:()=>{
+      const origin=imageSelectionOrigin(project),layer=editableImageLayer(project),region=selection.clip();
+      if(!region||!layer||layer.locked||hasImageLayerMask(layer)||writing())return;
+      const {clip:rect,...shape}=region;
+      void submitEdit({op:'image',action:'createMask',documentId:origin.documentId,layerId:layer.id,rect,...shape,reveal:true},
+        origin,()=>{if(stillOnImageSelection(project,origin))selectImage(project,{target:'mask'});});
+    }});
   selection=bridge.createSelection({pane:stage,canvas,elements,isHandHeld:()=>space||!!nav,
+    onSelectionActions:selectionActions.update,
     context:()=>{
       const layer=editableImageLayer(project),origin=imageOrigin(),editable=!!layer&&layer.visible&&!layer.locked&&!writing();
       const pixels=project.imageContext?.target!=='mask';
@@ -1162,7 +1183,7 @@ export function createDocumentEditor(ctx,bridge){
         transformReason:layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
           layer?.alphaLocked?'请先解锁透明像素':undefined,
         canClear:editable&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
-        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable};
+        canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer)};
     },
     startLayerTransform:startImageTransform,
     onSelectionDisplay:()=>{if(coverageToggle.getAttribute('aria-pressed')==='true')edgeTool?.sync();},
@@ -1404,7 +1425,7 @@ export function createDocumentEditor(ctx,bridge){
   rulerCheck.type='checkbox';
   const guidesLabel=el('label','','显示参考线 (Ctrl+;)'),guidesCheck=el('input');
   guidesCheck.type='checkbox';
-  viewPopup.append(angleLabel,mirrorView,resetView,gamutLabel,rulerLabel,guidesLabel);viewMenu.append(viewSummary,viewPopup);
+  viewPopup.append(angleLabel,mirrorView,resetView,gamutLabel,rulerLabel,guidesLabel,selectionActions.toggle);viewMenu.append(viewSummary,viewPopup);
   viewMenu.addEventListener('toggle',()=>viewSummary.setAttribute('aria-expanded',String(viewMenu.open)),{signal});
   chromeMenu(viewMenu,viewPopup);
   chromeButton(fitCanvas,'fit');fitCanvas.append(el('span','document-fit-label','适应画布'));
@@ -1528,6 +1549,7 @@ export function createDocumentEditor(ctx,bridge){
     if(!nav)return false;
     const {pointer,rotation}=nav;
     nav=null;compass.hidden=true;
+    if(selection.hasSelection())selection.render();
     if(cancel&&rotation)setAngle(rotation.angle);
     painter.refreshUVCursor();
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
@@ -1937,6 +1959,7 @@ export function createDocumentEditor(ctx,bridge){
   function holdHand(held){
     space=held;
     stage.toggleAttribute('data-hand-held',held);
+    if(selection.hasSelection())selection.render();
     syncToolName();
     painter.refreshUVCursor();
   }
@@ -1986,15 +2009,7 @@ export function createDocumentEditor(ctx,bridge){
     if(fillShortcut){
       const sample=selection.pendingSample(),origin=imageSelectionOrigin(project);
       const mask=colorTarget()==='mask',slot=event.altKey?'foreground':'background',color=bridge.colorPair(colorTarget())[slot];
-      const fill=region=>{
-        if(!region||!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision){
-          ctx.error(Error('选区为空或编辑目标已变化，未应用填充'));return false;
-        }
-        const {clip,...shape}=region;
-        const op=painter.fillUV(clip,mask?'mask':'material',maskGray(color),shape,{opacity:1,color});
-        if(op)void save(op,{...origin,imageDocumentId:origin.documentId});
-        return !!op;
-      };
+      const fill=region=>fillRegion(region,origin,mask,color);
       if(selection.isTransforming())handled=false;
       else if(sample)void sample.done.then(fill);
       else handled=fill(selection.clip()||{clip:documentClip(currentDocument(project))});
@@ -2181,7 +2196,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),

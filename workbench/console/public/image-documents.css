@@ -984,3 +984,19 @@
 #workspace .document-tab>button:last-child:hover{background:#ffffff20;color:white}
 .document-tab[data-drop=before]{box-shadow:inset 2px 0 #79adff}
 .document-tab[data-drop=after]{box-shadow:inset -2px 0 #79adff}
+.document-selection-actions:not([hidden]){
+  position:relative;grid-column:2;grid-row:2;align-self:start;justify-self:start;z-index:7;
+  display:flex;align-items:center;gap:2px;height:32px;box-sizing:border-box;padding:3px;
+  min-width:0;max-width:calc(100% - 28px);overflow:auto hidden;scrollbar-width:none;
+  background:var(--chrome-panel-title,#303030);border-radius:5px;box-shadow:0 3px 12px #0007;
+  white-space:nowrap;color:var(--chrome-text,#eee);font-size:var(--paint-font-ui,12px);
+}
+.document-editor[data-image-tabs]>.document-selection-actions{grid-row:3}
+#workspace .document-selection-actions>button{
+  flex:none;height:26px;min-height:0;padding:0 7px;border:0;border-radius:3px;background:none;color:inherit;box-shadow:none;
+}
+#workspace .document-selection-actions>button:disabled{opacity:.45}
+#workspace .document-selection-actions>button:hover:enabled{background:var(--chrome-hover,#484848)}
+#workspace .document-selection-actions>button:last-child{font-size:15px;padding:0 5px}
+.document-selection-actions label{display:flex;align-items:center;gap:5px;padding:0 4px;color:#ccc}
+.document-selection-actions label>.workspace-range-field{--paint-control-height:24px;min-width:56px;width:56px}

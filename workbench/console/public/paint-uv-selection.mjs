@@ -11,7 +11,7 @@ const shapePath=(rings,map)=>rings.map(ring=>'M'+ring.map(point=>map(point).join
 const resolution=4096;
 
 export function createUVSelection({pane,canvas,startLayerTransform,context,isHandHeld,activate,preview,commit,fillOperation,onTransformState=()=>{},
-  selectionMode='replace',selectionFeather=0,onSelectionDisplay,onMode=()=>{},onError=()=>{},requestSelection,wandOptions,elements=null}) {
+  selectionMode='replace',selectionFeather=0,onSelectionDisplay,onSelectionActions,onMode=()=>{},onError=()=>{},requestSelection,wandOptions,elements=null}) {
   const $=id=>elements?.[id]||document.getElementById(id);
   const overlay=$('uv-selection-overlay'), border=$('uv-selection-border'), handles=$('uv-selection-handles');
   const lassoBorder=$('uv-lasso-border');
@@ -173,7 +173,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     fillMaterial.disabled=!selected||!state.canFillMaterial||busySelection();
     fillMask.disabled=!selected||!state.canFillMask||busySelection();
     if(traceAnchor)traceAnchor.style.display=trace?'':'none';
-    if(!visible){overlay.removeAttribute('data-moving');return;}
+    if(!visible){onSelectionActions?.(null);overlay.removeAttribute('data-moving');return;}
 
     const host=pane.getBoundingClientRect(),project=canvasCoordinates(canvas).toLocal(host);
     const bounds=draft?.region.rect||rect;
@@ -181,6 +181,8 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     const shift=gesture?.kind==='move-selection'?gesture.shift:previewShift;
     const transform=point=>project(draft?selectionDraftPoint(draft,point):shift?point.map((n,i)=>n+shift[i]):point);
     const points=uvCorners(bounds).map(transform);
+    onSelectionActions?.(!draft&&selected&&!busySelection()&&state.interactive&&!isHandHeld()&&!previewShift
+      ?{points,bounds:host,state,feather:selected.feather??0}:null);
     border.setAttribute('points',points.map(p=>p.join(',')).join(' '));
     const boundary=draft?.region||selected,outline=boundary?.outline;
     const contours=selectionContours(boundary);
@@ -414,18 +416,19 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   $('uv-transform-cancel').onclick=cancel;
   $('uv-selection-clear').onclick=()=>clear(true);
   if(inverseButton)inverseButton.onclick=invert;
+  function setFeather(value){
+    if(!featherControl||!Number.isInteger(value)||value<0||value>maxUVFeather||busySelection()||draft)return;
+    feather=value;
+    if(featherControl.valueAsNumber!==value)featherControl.value=value;
+    const state=context(),selected=selectedRegion(state);
+    if(selected){
+      const {feather:previous,...geometry}=selected;
+      assign(softened(geometry),state);
+    }
+    render();
+  }
   if(featherControl){
-    featherControl.oninput=()=>{
-      const value=featherControl.valueAsNumber;
-      if(!featherControl.validity.valid||!Number.isFinite(value))return;
-      feather=value;
-      const state=context(),selected=selectedRegion(state);
-      if(selected){
-        const {feather:previous,...geometry}=selected;
-        assign(softened(geometry),state);
-      }
-      render();
-    };
+    featherControl.oninput=()=>setFeather(featherControl.valueAsNumber);
     featherControl.onchange=onMode;
   }
   for(const control of modeControls)control.onclick=()=>setCombination(control.dataset.selectionMode);
@@ -665,7 +668,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
       sample({source:'path',path,operation,feather},state);},
     refine:(operation,pixels)=>{const state=context(),selected=selectedRegion(state);return !!selected&&!busySelection()&&!draft&&state.interactive&&
       sample({source:'refine',operation,pixels},state,selected);},
-    getFeather:()=>feather,isTracing:()=>!!trace,finishTrace,removeTracePoint,repositionMarquee,
+    setFeather,getFeather:()=>feather,isTracing:()=>!!trace,finishTrace,removeTracePoint,repositionMarquee,
     clip:()=>{const selected=!trace&&currentSelection();return selected?{clip:selected.rect.slice(),...uvShapePayload(selected)}:null;},
     snapshot:()=>{const selected=currentSelection();return selected?{...payload(selected),...(selected.outline?{outline:selected.outline}:{})}:null;},
     pendingSample:()=>request,
