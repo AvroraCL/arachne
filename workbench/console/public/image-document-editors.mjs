@@ -2363,6 +2363,12 @@ export function createDocumentEditor(ctx,bridge){
          (!operation||project.document.revision===origin.revision)&&!drawingGesture())
         live.update(operation);
     },
+    preserveDrawingZoom(){
+      // Fit mode follows the available space. A manual zoom stays at the same pixel scale.
+      if(zoom===1||!shown)return;
+      const scale=fitScale()*zoom;
+      return ()=>{zoom=scale/fitScale();layout();};
+    },
     setVisible(visible){
       if(shown===visible)return;
       shown=visible;live.setVisible(visible);

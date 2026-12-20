@@ -2,6 +2,7 @@ import {editorNames,workspacePreset,validateLayout,leaves,findNode,replaceNode,a
 import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from './uv-selection-geometry.mjs';
 import {areaIcons,areaCaptions,panelSummary,createContextActions,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {drawingSidebar,resetDrawingSidebar} from './drawing-sidebar.mjs';
 import {compositionKey} from './text-input.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 const directions={left:'左侧',right:'右侧',top:'上方',bottom:'下方'};
@@ -135,6 +136,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   for(const mode of Object.keys(workspaceNames))layouts[mode]??=workspacePreset(mode);
   // A film owns a separate animation layout. Never overwrite the user's
   // ordinary viewport/timeline arrangement when opening a composition.
+  let sidebar;
   let film=false,ordinaryAnimation,filmAnimation;
   const filmKey='arachne-composition-layout-v1';
   try{
@@ -211,7 +213,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   function save(){clearTimeout(timer);timer=setTimeout(persist,160);}
   function stateChanged(){save();}
   function activate(id,event){
-    const view=views.get(id);if(!view)return;
+    const view=views.get(id);if(!view||sidebar?.hidden(id))return;
     active=id;for(const [key,v] of views)v.section.toggleAttribute('data-active-area',key===id);
     view.instance.activate?.(event);onActivate(view.instance,id);save();
   }
@@ -528,7 +530,18 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
     if(node.kind==='area')return views.get(node.id).section;
     const element=el('div','area-split');element.dataset.axis=node.axis;element.style.setProperty('--area-ratio',node.ratio);element.append(build(node.first),divider(node,element),build(node.second));return element;
   }
+  function updateVisibility(){
+    const visibleEditors=[];
+    for(const [id,v] of views){
+      const visible=(!maximized||id===maximized)&&!sidebar?.hidden(id);
+      v.restore.hidden=id!==maximized;
+      v.instance.setVisible?.(visible);
+      if(visible)visibleEditors.push(v.instance);
+    }
+    onVisibleEditors(visibleEditors);
+  }
   function render({preserveFocus=true}={}){
+    sidebar?.dispose();sidebar=null;
     const focus=preserveFocus&&root.contains(document.activeElement)?document.activeElement:null;
     const wanted=leaves(layouts[name]);for(const [id,v] of [...views])if(!wanted.some(a=>a.id===id&&a.editor===v.type))disposeView(id);
     for(const area of wanted)if(!views.has(area.id))createView(area);
@@ -542,15 +555,12 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       root.replaceChildren(newRoot,suspended);
     }else root.replaceChildren(newRoot);
     host.dataset.workspace=name;root.toggleAttribute('data-maximized',!!maximized);
-    const visibleEditors=[];
-    for(const [id,v] of views){
-      const visible=!maximized||id===maximized;
-      v.restore.hidden=id!==maximized;
-      v.instance.setVisible?.(visible);
-      if(visible)visibleEditors.push(v.instance);
+    if(!maximized&&name==='drawing'){
+      sidebar=drawingSidebar({tree:layouts[name],split:newRoot,views,allowed:canAdjust,
+        changed(id){updateVisibility();activate(id);}});
     }
-    onVisibleEditors(visibleEditors);
-    if(!active||!views.has(active))active=wanted[0]?.id;
+    updateVisibility();
+    if(!active||!views.has(active)||sidebar?.hidden(active))active=wanted[0]?.id;
     for(const [id,v] of views)v.section.toggleAttribute('data-active-area',id===active);
     if(focus?.isConnected&&!focus.closest('[hidden],[inert],[popover]:not(:popover-open)'))focus.focus({preventScroll:true});
     queueMicrotask(()=>{if(!disposed&&views.has(active))activate(active);});
@@ -589,6 +599,9 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   window.addEventListener('keydown',event=>{
     if(compositionKey(event))return;
     if(event.key==='Escape'&&gesture){event.preventDefault();event.stopPropagation();cancelGesture();return;}
+    if((event.key==='Escape'||event.key==='Tab')&&sidebar?.handleKey(event)){
+      event.preventDefault();event.stopPropagation();return;
+    }
     if(event.code!=='Space'||!event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;
     if(event.target.closest?.('input,textarea,select,[contenteditable]')||document.querySelector('dialog[open],.custom-select-menu,:popover-open:not(.paint-tooltip)'))return;
     const hovered=hoverPoint&&document.elementFromPoint(...hoverPoint)?.closest('.editor-area')?.dataset.areaId;
@@ -628,6 +641,10 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
         if(maximized&&maximized!==id){
           if(!canAdjust())return;
           maximized=null;active=id;render({preserveFocus:false});
+        }
+        if(sidebar?.hidden(id)){
+          sidebar.reveal(id);
+          if(sidebar.hidden(id))return;
         }else activate(id);
         view.summary.focus({preventScroll:true});
         return;
@@ -643,7 +660,10 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       });
       if(changed)activate(id);
     },
-    reset(){takeViewport();mutate(()=>workspacePreset(film&&name==='animation'?'composition':name));},
+    reset(){takeViewport();mutate(()=>{
+      if(name==='drawing')resetDrawingSidebar();
+      return workspacePreset(film&&name==='animation'?'composition':name);
+    });},
     exportLayouts:()=>workspaceLayoutFile(layouts),replaceLayouts,
     save:flushLocal,get layoutSaveError(){return localSaveError;},getState(){capture();return {workspace:name,tree:structuredClone(layouts[name]),active};},
     editors:()=>[...views.values()].map(v=>v.instance),
@@ -652,6 +672,6 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       return view&&view.section===section&&!section.closest('[inert]')?view.instance:undefined;
     },
     get active(){return views.get(active)?.instance;},get name(){return name;},
-    dispose(){if(disposed)return;persist();disposed=true;takeViewport();resizeColumns.disconnect();abort.abort();cancelGesture();clearTimeout(timer);for(const id of [...views.keys()])disposeView(id);root.remove();notice.remove();recovery.remove();}
+    dispose(){if(disposed)return;persist();disposed=true;sidebar?.dispose();takeViewport();resizeColumns.disconnect();abort.abort();cancelGesture();clearTimeout(timer);for(const id of [...views.keys()])disposeView(id);root.remove();notice.remove();recovery.remove();}
   };
 }

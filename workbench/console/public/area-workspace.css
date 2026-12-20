@@ -868,3 +868,31 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 #workspace .editor-area[data-tools-hidden]>.area-header>.area-menu{margin-left:auto}
 #workspace .editor-area[data-rail-hidden] :is(.model-tool-rail,.model-selection-options,.document-tools,.uv-tool-rail){display:none!important}
 #workspace .editor-area[data-rail-hidden]>.document-editor{grid-template-columns:0 minmax(0,1fr)}
+
+/* The folded column occupies only the rail. Temporary panels float over the canvas. */
+.area-split[data-axis=x][data-side-folded]{
+  --side-rail:38px;position:relative;grid-template-columns:minmax(0,1fr) var(--side-rail);
+  column-gap:var(--area-gap);
+}
+[data-side-folded]>.area-divider,[data-side-folded]>:nth-child(3) .area-divider,
+[data-side-folded] .editor-area[inert],.drawing-side-rail[hidden]{display:none!important}
+[data-side-folded]>:nth-child(3){
+  display:none;position:absolute;inset:0 calc(var(--side-rail) + var(--area-gap)) 0 auto;
+  width:min(calc(100% - var(--side-rail) - 4px),clamp(284px,calc(var(--side-fraction)*100% - 1px),480px));
+  background:var(--area-bg);z-index:42;border-radius:var(--area-radius);box-shadow:-5px 0 16px #0005;
+}
+[data-side-folded]>.area-split:nth-child(3):has([data-side-open]){display:block}
+[data-side-folded]>.area-split:nth-child(3) .area-split{display:contents}
+[data-side-folded] .editor-area[data-side-open]{display:flex;height:100%}
+.drawing-side-rail{
+  display:flex;flex-direction:column;align-items:center;gap:3px;padding:3px 0;overflow:auto;
+  background:var(--area-bar);color:var(--area-text);border-radius:var(--area-radius);scrollbar-width:thin;
+}
+#workspace .drawing-side-rail button,#workspace .area-header .drawing-side-fold{
+  display:grid;place-items:center;flex:none;min-width:0;width:30px;height:30px;min-height:0;
+  background:transparent;color:var(--area-text);padding:0;border:none;border-radius:4px;
+}
+#workspace .area-header .drawing-side-fold[hidden]{display:none}
+#workspace .area-header .drawing-side-fold{width:22px;height:24px;color:var(--area-muted)}
+#workspace .drawing-side-rail button:hover,#workspace .area-header .drawing-side-fold:hover{background:var(--area-hover);color:white}
+#workspace .drawing-side-rail button[aria-expanded=true]{background:var(--chrome-selected);color:white}
