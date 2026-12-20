@@ -2,25 +2,31 @@
 // Port of HAREKAZE-467/Chromove (38580bf), chromove-dds and chromove-wt-maps.
 // Consume unassociated PBR bytes. No canvas premultiplication, including alpha=0.
 use std::cell::RefCell;
-mod wt_protection;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dds-wasm/native.rs"]
 pub mod native;
+mod wt_protection;
 
 const HEADER: usize = 128;
 const STRIDE: usize = 15;
 const ROWS: usize = 32;
 
-fn header(side: usize) -> [u8; HEADER] {
+type Extent = [usize; 2];
+
+fn levels([w, h]: Extent) -> impl Iterator<Item = Extent> {
+    (0..=w.max(h).ilog2()).map(move |level| [(w >> level).max(1), (h >> level).max(1)])
+}
+
+fn header([side, height]: Extent) -> [u8; HEADER] {
     let mut b = [0; HEADER];
     for (offset, value) in [
         (0, 0x20534444u32),
         (4, 124),
         (8, 0x2100f),
-        (12, side as u32),
+        (12, height as u32),
         (16, side as u32),
         (20, side as u32 * 4),
-        (28, side.ilog2() + 1),
+        (28, side.max(height).ilog2() + 1),
         (76, 32),
         (80, 0x41),
         (88, 32),
@@ -34,13 +40,8 @@ fn header(side: usize) -> [u8; HEADER] {
     }
     b
 }
-fn length(mut n: usize) -> usize {
-    let mut bytes = HEADER;
-    while n > 0 {
-        bytes += n * n * 4;
-        n /= 2;
-    }
-    bytes
+fn length(size: Extent) -> usize {
+    HEADER + levels(size).map(|[w, h]| w * h * 4).sum::<usize>()
 }
 
 #[derive(Default, Clone, Copy)]
@@ -92,26 +93,27 @@ fn map_band(dst: &mut [u8], src: &[u8], material: bool, options: Options) -> boo
         })
 }
 
-fn mips(bytes: &mut [u8], mut size: usize, verify: bool) -> bool {
-    if size < 2
-        || !size.is_power_of_two()
+fn mips(bytes: &mut [u8], size: Extent, verify: bool) -> bool {
+    if !size.iter().all(|n| n.is_power_of_two())
         || bytes.len() != length(size)
         || bytes[..HEADER] != header(size)
     {
         return false;
     }
     let mut tail = &mut bytes[HEADER..];
-    while size > 1 {
-        let (src, rest) = tail.split_at_mut(size * size * 4);
-        let row = size * 4;
-        for (i, dst) in rest[..size * size].chunks_exact_mut(4).enumerate() {
-            let base = (i / (size / 2) * size + i % (size / 2)) * 8;
+    for [w, h] in levels(size).take_while(|s| *s != [1, 1]) {
+        let (src, rest) = tail.split_at_mut(w * h * 4);
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let row = if h > 1 { w * 4 } else { 0 };
+        let col = if w > 1 { 4 } else { 0 };
+        for (i, dst) in rest[..nw * nh * 4].chunks_exact_mut(4).enumerate() {
+            let base = (i / nw * w + i % nw) * 8;
             for (c, byte) in dst.iter_mut().enumerate() {
                 let p = base + c;
                 let sum = src[p] as u16
-                    + src[p + 4] as u16
+                    + src[p + col] as u16
                     + src[p + row] as u16
-                    + src[p + row + 4] as u16;
+                    + src[p + row + col] as u16;
                 let average = ((sum + 2) / 4) as u8;
                 if verify {
                     if *byte != average {
@@ -123,40 +125,38 @@ fn mips(bytes: &mut [u8], mut size: usize, verify: bool) -> bool {
             }
         }
         tail = rest;
-        size /= 2;
     }
     true
 }
 
 // Compress each verified mip independently, including the final sub-block levels.
-fn compress(bytes: &mut Vec<u8>, mut side: usize) {
+fn compress(bytes: &mut Vec<u8>, size: Extent) {
     use texpresso::{Algorithm, Format, Params};
     let format = Format::Bc3;
     let mut out = bytes[..HEADER].to_vec();
     out[8..12].copy_from_slice(&0xa1007u32.to_le_bytes());
-    out[20..24].copy_from_slice(&(format.compressed_size(side, side) as u32).to_le_bytes());
+    out[20..24].copy_from_slice(&(format.compressed_size(size[0], size[1]) as u32).to_le_bytes());
     out[80..108].fill(0);
     out[80] = 4;
     out[84..88].copy_from_slice(b"DXT5");
     let mut data = &mut bytes[HEADER..];
-    while side > 0 {
-        let (pixels, rest) = data.split_at_mut(side * side * 4);
+    for [w, h] in levels(size) {
+        let (pixels, rest) = data.split_at_mut(w * h * 4);
         for pixel in pixels.chunks_exact_mut(4) {
             pixel.swap(0, 2);
         }
         let start = out.len();
-        out.resize(start + format.compressed_size(side, side), 0);
+        out.resize(start + format.compressed_size(w, h), 0);
         format.compress(
             pixels,
-            side,
-            side,
+            w,
+            h,
             Params {
                 algorithm: Algorithm::RangeFit,
                 ..Default::default()
             },
             &mut out[start..],
         );
-        side /= 2;
         data = rest;
     }
     *bytes = out;
@@ -165,6 +165,7 @@ fn compress(bytes: &mut Vec<u8>, mut side: usize) {
 #[derive(Default)]
 struct Encoder {
     side: usize,
+    targets: [Extent; 2],
     row: usize,
     input: Vec<u8>,
     color: Vec<u8>,
@@ -191,6 +192,7 @@ pub extern "C" fn begin_skin(
     }
     ENCODER.with_borrow_mut(|e| {
         e.side = side;
+        e.targets = [[side, side]; 2];
         e.row = 0;
         e.options = Options {
             flip,
@@ -204,12 +206,12 @@ pub extern "C" fn begin_skin(
         };
         e.output_len = 0;
         e.input.resize(side * ROWS * STRIDE, 0);
-        e.color.resize(length(side), 0);
+        e.color.resize(length([side, side]), 0);
         e.material
-            .resize(if material { length(side) } else { 0 }, 0);
+            .resize(if material { length([side, side]) } else { 0 }, 0);
         for bytes in [&mut e.color, &mut e.material] {
             if !bytes.is_empty() {
-                bytes[..HEADER].copy_from_slice(&header(side));
+                bytes[..HEADER].copy_from_slice(&header([side, side]));
             }
         }
         e.input.as_mut_ptr()
@@ -234,6 +236,54 @@ pub extern "C" fn push(top: usize) -> bool {
     })
 }
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn resize_plane(material: bool, w: usize, h: usize) -> *const u8 {
+    ENCODER.with_borrow_mut(|e| {
+        let side = e.side;
+        let target = &mut e.targets[material as usize];
+        let bytes = if material {
+            &mut e.material
+        } else {
+            &mut e.color
+        };
+        if e.row != side
+            || e.output_len != 0
+            || *target != [side, side]
+            || bytes.is_empty()
+            || ![w, h].iter().all(|&n| n.is_power_of_two() && n <= side)
+        {
+            return std::ptr::null();
+        }
+        // PBR streams use a square UV domain. Compact each plane in place by
+        // averaging the exact footprint, preserving RGB under zero alpha.
+        if [w, h] != [side, side] {
+            let (dx, dy) = (side / w, side / h);
+            let count = (dx * dy) as u32;
+            let pixels = &mut bytes[HEADER..];
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = [0u32; 4];
+                    for row in y * dy..(y + 1) * dy {
+                        let start = (row * side + x * dx) * 4;
+                        for p in pixels[start..start + 4 * dx].chunks_exact(4) {
+                            for c in 0..4 {
+                                sum[c] += p[c] as u32;
+                            }
+                        }
+                    }
+                    let offset = (y * w + x) * 4;
+                    pixels[offset..offset + 4]
+                        .copy_from_slice(&sum.map(|v| ((v + count / 2) / count) as u8));
+                }
+            }
+            *target = [w, h];
+            bytes.truncate(length(*target));
+            bytes[..HEADER].copy_from_slice(&header(*target));
+        }
+        bytes[HEADER..].as_ptr()
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn finish(material: bool) -> *const u8 {
     ENCODER.with_borrow_mut(|e| {
         let bytes = if material {
@@ -241,11 +291,12 @@ pub extern "C" fn finish(material: bool) -> *const u8 {
         } else {
             &mut e.color
         };
-        if e.row != e.side || !mips(bytes, e.side, false) || !mips(bytes, e.side, true) {
+        let size = e.targets[material as usize];
+        if e.side == 0 || e.row != e.side || !mips(bytes, size, false) || !mips(bytes, size, true) {
             return std::ptr::null();
         }
         if e.options.bc3 {
-            compress(bytes, e.side);
+            compress(bytes, size);
         }
         e.output_len = bytes.len();
         bytes.as_ptr()
@@ -261,16 +312,16 @@ mod tests {
     use super::*;
     #[test]
     fn reject_damage_and_truncation() {
-        let mut b = vec![0; length(4)];
-        b[..HEADER].copy_from_slice(&header(4));
+        let mut b = vec![0; length([4, 4])];
+        b[..HEADER].copy_from_slice(&header([4, 4]));
         b[HEADER + 3] = 255;
-        assert!(mips(&mut b, 4, false));
+        assert!(mips(&mut b, [4, 4], false));
         assert_eq!(b[HEADER + 64 + 3], 64);
-        assert!(mips(&mut b, 4, true));
+        assert!(mips(&mut b, [4, 4], true));
         *b.last_mut().unwrap() = 0;
-        assert!(!mips(&mut b, 4, true));
+        assert!(!mips(&mut b, [4, 4], true));
         b.pop();
-        assert!(!mips(&mut b, 4, true));
+        assert!(!mips(&mut b, [4, 4], true));
     }
     #[test]
     fn bands_must_be_contiguous() {

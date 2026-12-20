@@ -1877,7 +1877,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     slotPreviewPending:()=>!!proxyJob?.initial||!!(colorJob&&!colorJob.failed)||
       [...slotTextures.values()].some(entry=>entry.view.pendingFrame()),
     projectorUV,projectorPoint,
-    textureSources:()=>new Map(textureSources),
+    textureSources(){
+      return new Map([...textureSources].map(([name,source])=>[name,{...source,
+        colorSize:source.colorLoaded?this.uvImageSize(name,'color',true):null,
+        normalSize:source.normalLoaded?this.uvImageSize(name,'normal',true):null}]));
+    },
     paintSurface(){
       if(!model||!camera||host.dataset.state!=='ready')throw Error('请等待模型载入');
       model.updateMatrixWorld(true);
@@ -1912,12 +1916,12 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     setOverlap:overlap.set,
     // Includes untouched GLB slots with UVs, even before a paint stack exists.
     uvMaterials:()=>shaderInputs.keys(),
-    uvImageSize(name,channel){
+    uvImageSize(name,channel,exact=false){
       // Read the imported maps, never the live viewport proxies.
       const key={color:'map',metallic:'metalnessMap',roughness:'roughnessMap',normal:'normalMap',
         emission:'emissiveMap',ao:'aoMap',alpha:'alphaMap',height:'bumpMap'}[channel];
       for(const material of materials.get(name)??[]){
-        const base=materialState.get(material),image=(base?.[key]??base?.map??base?.normalMap)?.image;
+        const base=materialState.get(material),image=(exact?base?.[key]:base?.[key]??base?.map??base?.normalMap)?.image;
         if(image?.width&&image.height)return [image.naturalWidth||image.width,image.naturalHeight||image.height];
       }
       return null;

@@ -8,13 +8,14 @@ fn linear([r, g, b]: Rgb) -> LinSrgb<f32> {
 }
 
 fn sample(f: &Frame, [u, v, x, y]: Line, t: f64) -> LinSrgb<f32> {
-    let axis = |a: f64, b: f64| {
-        let p = (((b - a) * t + a) * f.n as f64 - 0.5).clamp(0., (f.n - 1) as f64);
+    let height = f.bytes.len() / f.stride / f.n;
+    let axis = |a: f64, b: f64, n: usize| {
+        let p = (((b - a) * t + a) * n as f64 - 0.5).clamp(0., (n - 1) as f64);
         let i = p as usize;
-        (i, (i + 1).min(f.n - 1), (p - i as f64) as f32)
+        (i, (i + 1).min(n - 1), (p - i as f64) as f32)
     };
-    let (l, r, dx) = axis(u, x);
-    let (top, bottom, dy) = axis(v, y);
+    let (l, r, dx) = axis(u, x, f.n);
+    let (top, bottom, dy) = axis(v, y, height);
     let row = |y| linear(f.color(y * f.n + l)) * (1. - dx) + linear(f.color(y * f.n + r)) * dx;
     row(top) * (1. - dy) + row(bottom) * dy
 }
@@ -27,7 +28,11 @@ pub(super) struct Filtered {
 impl Filtered {
     pub fn inspect(f: &Frame, edges: [Line; 2]) -> Self {
         let n = edges
-            .map(|[x, y, u, v]| ((x - u).hypot(y - v) * f.n as f64).ceil() as usize)
+            .map(|[x, y, u, v]| {
+                ((x - u) * f.n as f64)
+                    .hypot((y - v) * (f.bytes.len() / f.stride / f.n) as f64)
+                    .ceil() as usize
+            })
             .into_iter()
             .max()
             .unwrap()

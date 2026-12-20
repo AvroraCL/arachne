@@ -5,6 +5,31 @@ import sharp from 'sharp';
 import {encodeDDS} from './chromove-dds-reference.mjs';
 import {protectionMembers,protectionPlan,saveProtection,savedProtections,validateProtections} from '../public/wt-protection-settings.mjs';
 import {readOriginalModel} from '../public/wt-original-source.mjs';
+import {originalRegions} from '../public/wt-glb-source.mjs';
+import {vehicleTarget,vehicleTargets} from '../public/vehicle-texture-source.mjs';
+
+test('automatic WT output respects independent source planes and a 4K long edge',()=>{
+  assert.deepEqual(vehicleTarget([2048,1024]),[4096,2048]);
+  assert.deepEqual(vehicleTarget([1024,256]),[2048,512]);
+  assert.deepEqual(vehicleTarget([512,512]),[1024,1024]);
+  assert.deepEqual(vehicleTarget([2048,8192]),[1024,4096]);
+  assert.deepEqual(vehicleTargets({colorSize:[256,256],normalSize:[128,128]},true),[[512,512],[256,256]]);
+  assert.throws(()=>vehicleTargets({colorSize:[512,512]},true));
+  assert.throws(()=>vehicleTarget([300,400]));
+});
+
+test('multiple protection roots merge descendants and reject a missing root',()=>{
+  const doc={paint:{sceneCollections:{collections:[{id:'a',name:'A'},{id:'b',parentId:'a',name:'B'},
+    {id:'c',name:'C'}],members:{z:'a',x:'b',y:'c'}}}};
+  const collection=['a','b','c'];
+  const {objects}=protectionMembers(doc,collection);
+  assert.deepEqual(objects,['x','y','z']);
+  const groups=[{slot:'body'}],settings=[{slot:'body',model:'f'.repeat(64),objects,collection}];
+  assert.deepEqual(protectionPlan(doc,groups,true,validateProtections(settings))[0].objects,objects);
+  assert.throws(()=>validateProtections([{...settings[0],collection:[]}]));
+  doc.paint.sceneCollections.collections.pop();
+  assert.throws(()=>protectionPlan(doc,groups,true,settings),/删除/);
+});
 
 test('protection follows child collections and fails closed on membership or plugin changes',t=>{
   const store=new Map();
@@ -72,4 +97,33 @@ test('protected transparent RGB and all N channels take precedence over export o
 
 test('invalid source buffers cannot supply protection data',()=>{
   assert.throws(()=>readOriginalModel(new ArrayBuffer(32)),/GLB/);
+});
+
+test('shared source aliases contribute to rectangular protection, unrelated N maps stay separate',async()=>{
+  const png=async(width,height)=>sharp({create:{width,height,channels:4,background:'#ffffff'}}).png().toBuffer();
+  const blocks=[Buffer.from(new Float32Array([0,0,1,0,0,1]).buffer),Buffer.from(new Uint32Array([0,1,2]).buffer),
+    await png(32,16),await png(16,8)];
+  const doc={asset:{generator:'Arachne wt-assets / wt-unpack'},
+    bufferViews:blocks.map((b,i)=>({buffer:0,byteLength:b.length,byteOffset:Buffer.concat(blocks.slice(0,i)).length})),
+    accessors:[{bufferView:0,count:3,type:'VEC2',componentType:5126},{bufferView:1,count:3,type:'SCALAR',componentType:5125}],
+    images:['body','n_normal','n_metal_rough','other_normal','other_metal_rough'].map((name,i)=>
+      ({name,mimeType:'image/png',bufferView:i===0?2:3})),
+    textures:Array.from({length:5},(_,source)=>({source})),
+    materials:['body','alias','other'].map((name,i)=>({name,extras:{arachneTexture:{key:'body'}},
+      pbrMetallicRoughness:{baseColorTexture:{index:0},metallicRoughnessTexture:{index:i===2?4:2}},
+      normalTexture:{index:i===2?3:1}})),
+    meshes:[0,1,2].map(material=>({primitives:[{material,indices:1,attributes:{TEXCOORD_0:0}}]})),
+    nodes:['main','equipment','separate'].map((name,mesh)=>({name,mesh}))};
+  const json=Buffer.from(JSON.stringify(doc)),bin=Buffer.concat(blocks);
+  const header=Buffer.alloc(20),chunk=Buffer.alloc(8);
+  [0x46546c67,2,28+json.length+bin.length,json.length,0x4e4f534a].forEach((n,i)=>header.writeUInt32LE(n,i*4));
+  chunk.writeUInt32LE(bin.length);chunk.writeUInt32LE(0x004e4942,4);
+  const buffer=Uint8Array.from(Buffer.concat([header,json,chunk,bin])).buffer;
+  assert.deepEqual(originalRegions(buffer).targets('body',true),[[64,32],[32,16]]);
+  const {instance:{exports:e}}=await WebAssembly.instantiate(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
+  const region=readOriginalModel(buffer)(e,'body',['equipment','separate'],[64,32],true);
+  assert.equal(region.count,1);
+  assert.deepEqual(region.others,['other']);
+  assert.equal(region.pixels,1024);
+  assert.equal(region.overlap,region.pixels);
 });

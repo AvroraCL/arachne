@@ -19,3 +19,20 @@ export function vehicleTextureSources(doc){
   }
   return sources;
 }
+
+// Each imported plane keeps its own aspect ratio. Never infer an N map
+// resolution from the colour map (small accessories often differ).
+export function vehicleTarget(dimensions){
+  if(!Array.isArray(dimensions)||dimensions.length!==2||
+    !dimensions.every(n=>Number.isInteger(n)&&n>0&&n<=16384&&!(n&(n-1))))
+    throw Error('需要已加载且宽高为 2 的幂的原图，请核对原始贴图');
+  const scale=Math.min(2,4096/Math.max(...dimensions));
+  const target=dimensions.map(n=>n*scale);
+  if(!target.every(Number.isInteger))throw Error('原图比例无法在 4K 内保持');
+  return target;
+}
+
+export function vehicleTargets({colorSize,normalSize},normal){
+  const color=vehicleTarget(colorSize);
+  return [color,normal?vehicleTarget(normalSize):color];
+}

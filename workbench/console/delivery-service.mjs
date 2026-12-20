@@ -63,12 +63,14 @@ export async function deliverFromPanel({id,data,revision,preset,scan,res}){
 // project path is supplied by the workbench, never by the upload.
 export async function inspectDDS(req,params,doc){
   const slot=params.get('slot'),size=Number(params.get('size'));
+  const width=Number(params.get('width')??size),height=Number(params.get('height')??size);
   const color=params.get('color')==='true',bc3=params.get('bc3')==='true';
   const reference=color&&bc3&&params.get('reference')==='true';
   const length=Number(req.headers['content-length']);
-  if(![512,1024,2048,4096].includes(size)||!slot||!Number.isSafeInteger(length)||length<128||
+  if(size!==Math.max(width,height)||![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096&&!(n&(n-1)))||
+    !slot||!Number.isSafeInteger(length)||length<128||
     length>128+size*size*(bc3?2:6)+(reference?size*size*3:0))throw Error('DDS 数据长度或参数不符');
-  const meta=Buffer.from(JSON.stringify({size,slot,color,bc3,reference,
+  const meta=Buffer.from(JSON.stringify({size,width,height,slot,color,bc3,reference,
     source:color?doc.source:null,modeling:color?doc.modeling:null}));
   const header=Buffer.alloc(4);header.writeUInt32LE(meta.length);
   const child=spawn(paintToolsExecutable(),['verify-dds'],{windowsHide:true});
@@ -96,7 +98,8 @@ export async function planSkin(doc,skin,enabled,{textureSets}){
   for(const {slot} of plan.groups){
     if(!textureSets.some(s=>s.name===slot&&s.paintable))throw Error('找不到可绘制的材质 '+slot);
   }
-  if(!protections.length)return request;
+  const auto=request.size==='source';
+  if(!protections.length&&!auto)return request;
   const {viewportManifest,viewportFile}=await import('./viewport.mjs');
   const {originalRegions}=await import('./public/wt-glb-source.mjs');
   const {createHash}=await import('node:crypto');
@@ -108,11 +111,13 @@ export async function planSkin(doc,skin,enabled,{textureSets}){
     ?bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length):bytes.buffer);
   const range=view=>[view.byteOffset,view.byteLength];
   for(const group of plan.groups){
+    if(auto)group.targets=regions.targets(group.slot,group.files.length===2);
     const rule=protections.find(r=>r.slot===group.slot);
     if(!rule)continue;
     const {images,meshes}=regions(group.slot,rule.objects,group.files.length===2);
     group.original={images:images.map(range),meshes:meshes.map(({uv,indices,protect})=>[range(uv),range(indices),protect])};
   }
-  request.original={key,sha,length:bytes.length};
+  if(auto)request.size=Math.max(...plan.groups.flatMap(g=>g.targets.flat()));
+  if(protections.length)request.original={key,sha,length:bytes.length};
   return request;
 }

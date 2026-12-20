@@ -5,7 +5,7 @@ use std::{cell::RefCell, io::Cursor};
 
 #[derive(Default)]
 struct Protection {
-    size: usize,
+    size: [usize; 2],
     mask: Vec<u8>, // bit 0: protected, bit 1: also covered by another object
     input: Vec<u8>,
     budget: usize,
@@ -14,14 +14,22 @@ thread_local! {static STATE:RefCell<Protection>=RefCell::default();}
 
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn protection_reset(size: usize) -> *const u8 {
-    if !(32..=4096).contains(&size) || !size.is_power_of_two() {
+    protection_rect(size, size)
+}
+
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn protection_rect(w: usize, h: usize) -> *const u8 {
+    if ![w, h]
+        .iter()
+        .all(|n| (1..=4096).contains(n) && n.is_power_of_two())
+    {
         return std::ptr::null();
     }
     STATE.with_borrow_mut(|s| {
-        s.size = size;
-        s.mask.resize(size * size, 0);
+        s.size = [w, h];
+        s.mask.resize(w * h, 0);
         s.mask.fill(0);
-        s.budget = 128 * size * size + 16_000_000;
+        s.budget = 128 * w * h + 16_000_000;
         s.mask.as_ptr()
     })
 }
@@ -43,7 +51,7 @@ fn edge(a: Point, b: Point, p: Point) -> f64 {
 }
 fn triangle(
     mask: &mut [u8],
-    size: usize,
+    size: [usize; 2],
     budget: &mut usize,
     tri: [Point; 3],
     flag: u8,
@@ -65,7 +73,7 @@ fn triangle(
     }
     *budget = budget.checked_sub((right - left + 1) as usize * (bottom - top + 1) as usize)?;
     let sign = area.signum();
-    let wrap = |n: i32| n as usize & (size - 1);
+    let [w, h] = size;
     for y in top..=bottom {
         for x in left..=right {
             let p = [x as f64 + 0.5, y as f64 + 0.5];
@@ -73,7 +81,7 @@ fn triangle(
                 && edge(b, c, p) * sign >= 0.0
                 && edge(c, a, p) * sign >= 0.0
             {
-                mask[wrap(y) * size + wrap(x)] |= flag;
+                mask[(y as usize & (h - 1)) * w + (x as usize & (w - 1))] |= flag;
             }
         }
     }
@@ -82,7 +90,7 @@ fn triangle(
 
 impl Protection {
     fn mesh(&mut self, uv_bytes: usize, protected: bool) -> Option<()> {
-        if self.size == 0 || uv_bytes % 8 != 0 || uv_bytes >= self.input.len() {
+        if self.size.contains(&0) || uv_bytes % 8 != 0 || uv_bytes >= self.input.len() {
             return None;
         }
         let (uv, indices) = self.input.split_at(uv_bytes);
@@ -91,13 +99,14 @@ impl Protection {
         }
         let mut points = Vec::with_capacity(uv.len() / 8);
         for xy in uv.chunks_exact(8) {
-            let coord = |p: &[u8]| {
+            let coord = |p: &[u8], dim: usize| {
                 let v = f32::from_le_bytes(p.try_into().ok()?);
-                (-2.0..=3.0)
-                    .contains(&v)
-                    .then_some(v as f64 * self.size as f64)
+                (-2.0..=3.0).contains(&v).then_some(v as f64 * dim as f64)
             };
-            points.push([coord(&xy[..4])?, coord(&xy[4..])?]);
+            points.push([
+                coord(&xy[..4], self.size[0])?,
+                coord(&xy[4..], self.size[1])?,
+            ]);
         }
         for index in indices.chunks_exact(12) {
             let point = |p: &[u8]| {
@@ -141,8 +150,8 @@ impl Protection {
         reader.next_frame(&mut rgba).ok()?;
         reader.finish().ok()?;
         ENCODER.with_borrow_mut(|e| {
-            if self.size == 0
-                || self.size != e.side
+            if self.size.contains(&0)
+                || self.size != e.targets[usize::from(plane != 0)]
                 || e.row != e.side
                 || e.output_len != 0
                 || (plane != 0 && (!e.options.wt_source || e.material.is_empty() || plane > 2))
@@ -158,9 +167,9 @@ impl Protection {
                 if bits & 1 == 0 {
                     continue;
                 }
-                let (x, y) = (i % self.size, i / self.size);
-                let sx = (2 * x + 1) * w / (2 * self.size);
-                let sy = (2 * y + 1) * h / (2 * self.size);
+                let (x, y) = (i % self.size[0], i / self.size[0]);
+                let sx = (2 * x + 1) * w / (2 * self.size[0]);
+                let sy = (2 * y + 1) * h / (2 * self.size[1]);
                 let k = 4 * (sy * w + sx);
                 let p = &rgba[k..k + 4];
                 let offset = HEADER + 4 * i;
@@ -225,16 +234,16 @@ mod tests {
         let mut m = vec![0; 16];
         let mut budget = 200;
         let mut t = [[-1., 0.], [1., 0.], [-1., 2.]];
-        triangle(&mut m, 4, &mut budget, t, 1).unwrap();
+        triangle(&mut m, [4, 4], &mut budget, t, 1).unwrap();
         t.reverse();
-        triangle(&mut m, 4, &mut budget, t, 2).unwrap();
+        triangle(&mut m, [4, 4], &mut budget, t, 2).unwrap();
         assert_eq!(&m[..8], &[3, 0, 0, 3, 0, 0, 0, 3]);
-        assert!(triangle(&mut m, 4, &mut 0, t, 1).is_none());
+        assert!(triangle(&mut m, [4, 4], &mut 0, t, 1).is_none());
     }
     #[test]
     fn invalid_indices_or_uvs_fail_closed() {
         let mut s = Protection {
-            size: 32,
+            size: [32, 32],
             input: vec![0; 20],
             ..Default::default()
         };

@@ -36,10 +36,15 @@ fn seams(doc: &Value, slot: &str) -> Result<Vec<Seam>> {
 }
 
 fn check_mip(prev: &Frame, cur: &Frame) -> Result<()> {
+    let col = if prev.n > 1 { 4 } else { 0 };
+    let stride = if prev.bytes.len() > 4 * prev.n {
+        4 * prev.n
+    } else {
+        0
+    };
     for (i, &actual) in cur.bytes.iter().enumerate() {
         let p = (i / 4 / cur.n * prev.n + i / 4 % cur.n) * 8 + i % 4;
-        let stride = 4 * prev.n;
-        let sum: u16 = [0, 4, stride, stride + 4]
+        let sum: u16 = [0, col, stride, stride + col]
             .map(|j| prev.bytes[p + j] as u16)
             .iter()
             .sum();
@@ -60,7 +65,9 @@ pub fn verify(mut input: impl Read) -> Result<Value> {
     let meta: Value = serde_json::from_reader((&mut input).take(len))?;
     let slot = meta["slot"].as_str().ok_or("缺少材质槽")?;
     let side = meta["size"].as_u64().ok_or("缺少 DDS 尺寸")? as usize;
-    if !matches!(side, 512 | 1024 | 2048 | 4096) {
+    let w = meta["width"].as_u64().unwrap_or(side as u64) as usize;
+    let h = meta["height"].as_u64().unwrap_or(side as u64) as usize;
+    if side != w.max(h) || ![w, h].iter().all(|n| n.is_power_of_two() && *n <= 4096) {
         return Err("无效的 DDS 尺寸".into());
     }
     let bc3 = meta["bc3"] == true;
@@ -71,8 +78,8 @@ pub fn verify(mut input: impl Read) -> Result<Value> {
     let reference = meta["reference"] == true && bc3 && color;
     if reference {
         let mut src = Frame {
-            bytes: vec![0; side * side * 3],
-            n: side,
+            bytes: vec![0; w * h * 3],
+            n: w,
             stride: 3,
         };
         input.read_exact(&mut src.bytes)?;
@@ -86,19 +93,20 @@ pub fn verify(mut input: impl Read) -> Result<Value> {
     } else {
         Format::B8G8R8A8_UNORM
     };
-    if decoder.main_size() != Size::new(side as u32, side as u32) || decoder.format() != expect {
+    if decoder.main_size() != Size::new(w as u32, h as u32) || decoder.format() != expect {
         return Err("DDS 格式或尺寸与导出设置不符".into());
     }
     let mut last = None;
     let mut levels = Vec::new();
     for level in 0..=side.ilog2() {
-        let n = side >> level;
+        let n = (w >> level).max(1);
+        let rows = (h >> level).max(1);
         let mut f = Frame {
             n,
             stride: 4,
-            bytes: vec![0; n * n * 4],
+            bytes: vec![0; n * rows * 4],
         };
-        let size = Size::new(n as u32, n as u32);
+        let size = Size::new(n as u32, rows as u32);
         decoder.read_surface(
             ImageViewMut::new(&mut f.bytes, size, ColorFormat::RGBA_U8).ok_or("DDS 像素数不符")?,
         )?;
@@ -122,7 +130,7 @@ pub fn verify(mut input: impl Read) -> Result<Value> {
             *old = risk;
         }
         levels.push(
-            json!({"size":n,"risk":flagged,"new":compare.then_some(added),"examples":examples}),
+            json!({"size":n.max(rows),"width":n,"height":rows,"risk":flagged,"new":compare.then_some(added),"examples":examples}),
         );
         if !bc3 {
             last = Some(f);

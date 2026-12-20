@@ -37,6 +37,7 @@ struct Plan {
 struct Group {
     slot: String,
     files: Vec<String>,
+    targets: Option<[[usize; 2]; 2]>,
     original: Option<Regions>,
 }
 #[derive(Deserialize)]
@@ -185,7 +186,15 @@ pub(super) fn deliver(
         if region.is_some() {
             protected.push(slot)
         }
+        let targets = group.targets.unwrap_or([[size, size]; 2]);
+        // The live compositor streams only 512, 2048 or 4096 for export.
+        let size = match targets.iter().flatten().copied().max().unwrap() {
+            0..=512 => 512,
+            513..=2048 => 2048,
+            _ => 4096,
+        };
         let settings = Settings {
+            targets,
             size,
             material: group.files.len() == 2,
             flip,
@@ -210,8 +219,9 @@ pub(super) fn deliver(
             } else {
                 (&encoded.material, &[])
             };
+            let [width, height] = targets[index];
             let meta = serde_json::to_vec(
-                &json!({"size":size,"slot":slot,"color":color,"bc3":bc3,"reference":!rgb.is_empty(),
+                &json!({"size":width.max(height),"width":width,"height":height,"slot":slot,"color":color,"bc3":bc3,"reference":!rgb.is_empty(),
                 "source":color.then_some(&doc["source"]),"modeling":color.then_some(&doc["modeling"])}),
             )?;
             let len = u32::try_from(meta.len())?.to_le_bytes();

@@ -1,4 +1,4 @@
-import {vehicleTextureSources} from './vehicle-texture-source.mjs';
+import {vehicleTextureSources,vehicleTargets} from './vehicle-texture-source.mjs';
 
 // Read only the tightly packed subset emitted by wt-assets. Reject transformed,
 // sparse or renamed resources instead of guessing their UV or channel semantics.
@@ -30,7 +30,7 @@ export function originalRegions(buffer){
     check(!binding?.texCoord&&!binding?.extensions&&texture?.sampler==null&&img?.mimeType==='image/png'&&!img.uri);
     return bytes(img.bufferView);
   }
-  return (slot,objects,includeNormal)=>{
+  function maps(slot,includeNormal){
     const source=sources.get(slot);
     check(source?.colorLoaded,'未找到 '+slot+' 的内嵌颜色原图');
     check(!includeNormal||source.normalLoaded,'未找到 '+slot+' 成对的 N 图来源');
@@ -39,6 +39,22 @@ export function originalRegions(buffer){
     const mat=gltf.materials[index],pbr=mat.pbrMetallicRoughness;
     const images=[image(pbr.baseColorTexture)];
     if(includeNormal)images.push(image(mat.normalTexture),image(pbr.metallicRoughnessTexture));
+    return {images,index,source};
+  }
+  function dimensions(data){
+    const png=new DataView(data.buffer,data.byteOffset,data.length);
+    check(data.length>=33&&png.getUint32(0)===0x89504e47&&png.getUint32(4)===0x0d0a1a0a&&
+      png.getUint32(8)===13&&png.getUint32(12)===0x49484452,'原图 PNG 头无效');
+    return [png.getUint32(16),png.getUint32(20)];
+  }
+  function regions(slot,objects,includeNormal){
+    const {images,index,source}=maps(slot,includeNormal);
+    const slots=new Set([index]);
+    gltf.materials.forEach((mat,i)=>{
+      const ref=sources.get(mat.name);
+      if(ref?.colorLoaded&&ref.colorFrom===source.colorFrom&&
+        (!includeNormal||ref.normalLoaded&&ref.normalFrom===source.normalFrom))slots.add(i);
+    });
     const wanted=new Set(objects),seen=new Set(),used=new Set(),others=new Set();
     const meshes=[];
     for(const node of gltf.nodes){
@@ -46,7 +62,7 @@ export function originalRegions(buffer){
       check(!seen.has(node.name),'原始物体重名，无法安全保护');
       seen.add(node.name);
       for(const p of gltf.meshes[node.mesh]?.primitives??[]){
-        if(p.material!==index){
+        if(!slots.has(p.material)){
           if(protect&&gltf.materials[p.material]?.name)others.add(gltf.materials[p.material].name);
           continue;
         }
@@ -59,5 +75,12 @@ export function originalRegions(buffer){
     check(objects.every(name=>seen.has(name)),'部分合集成员不在原始模型中，请重新核对');
     check(used.size,'所选合集没有使用当前纹理集的物体');
     return {images,meshes,count:used.size,others:[...others],source};
+  }
+  regions.targets=(slot,normal)=>{
+    const {images}=maps(slot,normal);
+    const normalSize=normal?dimensions(images[1]):null;
+    if(normal&&dimensions(images[2]).some((v,i)=>v!==normalSize[i]))throw Error('N 图通道尺寸不一致');
+    return vehicleTargets({colorSize:dimensions(images[0]),normalSize},normal);
   };
+  return regions;
 }

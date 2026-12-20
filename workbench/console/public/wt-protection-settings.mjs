@@ -1,14 +1,19 @@
 import {collectionSubtreeIds,normalizeSceneCollections} from './scene-collections.mjs';
 
 const key=id=>'arachne.wt-protection.v1.'+id;
+export const collectionIds=value=>Array.isArray(value)?value:[value];
 export function protectionMembers(doc,collection){
   const {collections,members}=normalizeSceneCollections(doc.paint.sceneCollections);
-  const target=collections.find(c=>c.id===collection);
-  if(!target)throw Error('保护合集已删除，请重新设置原始贴图保护');
-  const ids=collectionSubtreeIds(collections,collection);
+  const ids=new Set(),names=[];
+  for(const id of new Set(collectionIds(collection))){
+    const target=collections.find(c=>c.id===id);
+    if(!target)throw Error('保护合集已删除，请重新设置原始贴图保护');
+    names.push(target.name);
+    for(const item of collectionSubtreeIds(collections,id))ids.add(item);
+  }
   const objects=Object.keys(members).filter(name=>ids.has(members[name])).sort();
   if(!objects.length)throw Error('保护合集中没有物体');
-  return {objects,name:target.name};
+  return {objects,name:names.join('、')};
 }
 
 export function savedProtections(id){
@@ -18,7 +23,8 @@ export function savedProtections(id){
 }
 export function validateProtections(settings){
   if(!Array.isArray(settings)||new Set(settings.map(r=>r?.slot)).size!==settings.length||!settings.every(s=>s&&typeof s.slot==='string'&&
-    typeof s.collection==='string'&&Array.isArray(s.objects)&&s.objects.every(name=>typeof name==='string')&&
+    collectionIds(s.collection).length&&collectionIds(s.collection).every(id=>typeof id==='string'&&id)&&
+    Array.isArray(s.objects)&&s.objects.every(name=>typeof name==='string')&&
     /^[a-f0-9]{64}$/.test(s.model)))
     throw Error('原图保护记录损坏');
   return settings;

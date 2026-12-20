@@ -1019,7 +1019,7 @@ const server=http.createServer(async(req,res)=>{
           const gzip=resolution===4096&&acceptsGzip;
           const thumbnail=resolution===256&&(b.rawLayer||b.inspectMask)&&!b.pickUv;
           let cache,detail;
-          const options={signal:controller.signal,gzip,onCache:value=>{cache=value;}};
+          const options={signal:controller.signal,gzip,tileBase:b.tileBase===true,onCache:value=>{cache=value;}};
           if(gzip&&b.materialDelta===true){
             options.detailBase=b.detailBase;
             options.sparseMaterial=b.sparseMaterial===true;

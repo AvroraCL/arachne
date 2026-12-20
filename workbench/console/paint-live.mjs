@@ -49,6 +49,10 @@ function startPreviewWorker(executable,args,handlers){
 }
 const fastQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['material-preview-worker'],handlers));
+// Repeated UVs can take longer than an interactive preview during delivery.
+// Keep that work off the viewport queue, with the same deadline as 4K detail.
+const exportQueue=createPaintLiveQueue(handlers=>
+  startPreviewWorker(paintToolsExecutable(),['material-preview-worker'],handlers),{timeout:120000});
 // Canvas hit tests are user input. Keep thumbnail and brush preview bursts
 // from dropping a click when the preview queue is full.
 const layoutQueue=createPaintLiveQueue(handlers=>
@@ -108,7 +112,10 @@ export function livePaint(config,options={}){
       return detailCache.read(config,detailOptions,livePaintDetail);
     return livePaintDetail(config,detailOptions);
   }
-  if(route==='material')return fastQueue.submit(config,options).then(previewBytes);
+  if(route==='material'){
+    const queue=options.tileBase&&config.liveResolution===2048?exportQueue:fastQueue;
+    return queue.submit(config,options).then(previewBytes);
+  }
   const command=route==='tiles'||route==='layout-tiles'?'image-move-tiles':'image-preview';
   const queue=route==='layout'||route==='layout-tiles'?layoutQueue:drawingPreviewQueue;
   return queue.submit({command,input:config},options).then(previewBytes);
@@ -118,6 +125,7 @@ export function stopLivePaint(){
   detailCache.clear();
   stopLivePaintDetails();
   fastQueue.stop();
+  exportQueue.stop();
   layoutQueue.stop();
   uvGuideQueue.stop();
   detailInputsQueue.stop();

@@ -4,6 +4,24 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {encodeDDS,checkDDS} from './chromove-dds-reference.mjs';
 
+test('independent DDS planes preserve UV footprints, transparent RGB and rectangular mip tails',async()=>{
+  const {instance:{exports:e}}=await WebAssembly.instantiate(await readFile(new URL('../public/chromove-dds.wasm',import.meta.url)));
+  const ptr=e.begin_skin(32,true,false,true,false,0);
+  const data=new Uint8Array(e.memory.buffer,ptr,32*32*15);
+  for(let i=0;i<1024;i++)data.set([i%32,i>>5,120,11,22,0,33,44],i*15);
+  assert.ok(e.push(0));
+  assert.equal(e.resize_plane(0,32,20),0);
+  assert.ok(e.resize_plane(0,32,8));
+  assert.ok(e.resize_plane(1,4,16));
+  for(const [plane,w,h] of [[0,32,8],[1,4,16]]){
+    const expected=new Uint8Array(w*h*4);
+    for(let i=0;i<w*h;i++)expected.set(plane?[233,211,11,33]:[i%32,(i>>5)*4+2,120,0],i*4);
+    const p=e.finish(plane);
+    assert.ok(p);
+    assert.deepEqual(new Uint8Array(e.memory.buffer,p,e.byte_len()),encodeDDS(expected,w,h));
+  }
+});
+
 test('native PBR to DDS agrees with Chromove for every mip, including flipped normal Y',async()=>{
   const wasm=await readFile(new URL('../public/chromove-dds.wasm',import.meta.url));
   const {instance:{exports:e}}=await WebAssembly.instantiate(wasm);

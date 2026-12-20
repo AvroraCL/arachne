@@ -149,16 +149,16 @@ pub extern "C" fn recipe_finish(mode: u8) -> *const u8 {
             };
             p.pixels = data;
         } else {
-            p.pixels[..HEADER].copy_from_slice(&header(p.side));
+            p.pixels[..HEADER].copy_from_slice(&header([p.side; 2]));
             for pixel in p.pixels[HEADER..].chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
-            p.pixels.resize(length(p.side), 0);
-            if !mips(&mut p.pixels, p.side, false) || !mips(&mut p.pixels, p.side, true) {
+            p.pixels.resize(length([p.side; 2]), 0);
+            if !mips(&mut p.pixels, [p.side; 2], false) || !mips(&mut p.pixels, [p.side; 2], true) {
                 return ptr::null();
             }
             if mode == 4 {
-                compress(&mut p.pixels, p.side)
+                compress(&mut p.pixels, [p.side; 2])
             }
         }
         p.done = true;

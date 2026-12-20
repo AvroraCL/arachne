@@ -16,30 +16,45 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
     const {loadOriginalModel}=await import('./wt-original-source.mjs');
     original=await loadOriginalModel(id,protections[0].model);
   }
-  for(const {slot,files} of plan.groups){
+  for(const {slot,files,targets} of plan.groups){
+    const dims=targets??files.map(()=>[size,size]);
+    const side=[512,2048,4096].find(n=>n>=Math.max(...dims.flat()));
+    if(!side)throw Error('无法确认贴图尺寸');
     const rule=protections.find(r=>r.slot===slot);
     if(rule&&original.model!==rule.model)throw Error('原图保护模型不匹配');
-    const region=rule&&original.prepare(encoder,slot,rule.objects,size,files.length===2);
-    if(checkOnly)continue;
-    postMessage({status:'合成 '+slot+'  '+size+' px'});
+    const prepare=target=>original.prepare(encoder,slot,rule.objects,target,files.length===2);
+    if(checkOnly){
+      if(rule)for(const target of dims)prepare(target);
+      continue;
+    }
+    postMessage({status:'合成 '+slot+'  '+dims.slice(0,files.length).map(d=>d.join(' × ')).join(' / ')});
     const res=await fetch('/api/projects/'+id+'/paint/live',{method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({revision,textureSet:slot,tileBase:true,resolution:size,format:'pbr8'})});
+      body:JSON.stringify({revision,textureSet:slot,tileBase:true,resolution:side,format:'pbr8'})});
     if(res.status===204)throw Error('工程已变化，请重新打开');
     if(!res.ok)throw Error((await res.json()).error||'读取贴图失败');
-    const input=encoder.begin_skin(size,files.length===2,flip,wtSource,bc3,alpha);
+    const input=encoder.begin_skin(side,files.length===2,flip,wtSource,bc3,alpha);
     if(!input)throw Error('不支持此尺寸');
-    const rgb=bc3&&!region?new Uint8Array(size*size*3):null;
-    await readMaterialBands(res.body,size,pbrStride,(bytes,top)=>{
-      if(rgb)for(let i=0,j=top*size*3;i<bytes.length;i+=pbrStride){
-        rgb[j++]=bytes[i];rgb[j++]=bytes[i+1];rgb[j++]=bytes[i+2];
-      }
+    await readMaterialBands(res.body,side,pbrStride,(bytes,top)=>{
       new Uint8Array(encoder.memory.buffer,input,bytes.length).set(bytes);
       if(!encoder.push(top))throw Error('DDS 通道校验失败');
     });
-    if(region){
-      postMessage({status:'还原 '+rule.name+' · '+region.pixels+' 像素'});
-      region.restore();
+    let rgb,region;
+    for(const i of files.keys()){
+      const [width,height]=dims[i];
+      const ptr=encoder.resize_plane(i,width,height);
+      if(!ptr)throw Error('无法按原图比例生成 DDS');
+      if(rule){
+        if(!region||width!==dims[0][0]||height!==dims[0][1])region=prepare(dims[i]);
+        postMessage({status:'还原 '+rule.name+' · '+region.pixels+' 像素'});
+        region.restore(i!==0);
+      }else if(i===0&&bc3){
+        const pixels=new Uint8Array(encoder.memory.buffer,ptr,width*height*4);
+        rgb=new Uint8Array(width*height*3);
+        for(let k=0,j=0;k<pixels.length;k+=4){
+          rgb[j++]=pixels[k+2];rgb[j++]=pixels[k+1];rgb[j++]=pixels[k];
+        }
+      }
     }
     for(const [i,file] of files.entries()){
       postMessage({status:'校验并压缩 '+file});
@@ -48,7 +63,8 @@ async function exportPlan({id,revision,plan,size,flip,wtSource,bc3,alpha,protect
       const bytes=new Uint8Array(encoder.memory.buffer,ptr,encoder.byte_len());
       checkSupplement(bytes);
       const reference=i===0&&!!rgb;
-      const query=new URLSearchParams({slot,revision,size,bc3,color:i===0,reference});
+      const [width,height]=dims[i];
+      const query=new URLSearchParams({slot,revision,size:Math.max(width,height),width,height,bc3,color:i===0,reference});
       const check=await fetch('/api/projects/'+id+'/delivery/dds?'+query,{method:'POST',
         headers:{'Content-Type':'application/octet-stream','X-Arachne-Panel':'wt-skin'},
         body:new Blob(reference?[rgb,bytes]:[bytes])});

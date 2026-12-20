@@ -5,7 +5,8 @@ import {field,element,panel} from './surface-addon.mjs';
 import {downloadTexture} from './texture-output.mjs';
 import {textureLayout} from './texture-layout.mjs';
 import {activeExtension} from './extension-center.mjs';
-import {savedProtections,protectionPlan} from './wt-protection-settings.mjs';
+import {savedProtections,protectionPlan,collectionIds} from './wt-protection-settings.mjs';
+import {vehicleTargets} from './vehicle-texture-source.mjs';
 
 // Leave transparent padding for the filter. A square decal spanning
 // (size - 1) / side maps its endpoint samples to the original texel centers.
@@ -59,6 +60,7 @@ export async function exportSourceSkin(context,ref,size,status,doc){
   const plan=buildSkinPlan([{slot,name:ref.colorFrom,colorFrom:ref.colorFrom,
     material:ref.normalLoaded,normalFrom:ref.normalFrom}]);
   const protections=protection(doc,plan,true);
+  plan.groups[0].targets=vehicleTargets(ref,ref.normalLoaded);
   const file=await encode({id,revision,plan,size,protections,flip:false,wtSource:true,bc3:false,alpha:0},signal,status);
   await context.verify();
   checkProtection(doc,plan,protections);
@@ -75,6 +77,11 @@ export function open(ctx){
   const bundle=field(settings,'包名','');
   bundle.placeholder='默认使用首张贴图名称';
   const size=field(settings,'输出尺寸',String([512,1024,2048,4096].find(n=>preferred<=n)??4096),['512','1024','2048','4096']);
+  if(sources.size){
+    size.add(new Option('原图 × 2 · 长边最高 4K','source'),0);
+    size.value='source';
+  }
+  const outputSize=()=>size.value==='source'?'source':Number(size.value);
   const format=field(settings,'DDS 格式','无损 32 位',['无损 32 位','DXT5']);
   const alpha=field(settings,'颜色 Alpha','工程透明度',['工程透明度','纯黑','纯白']);
   const mode=field(settings,'法线约定',sources.size?'战雷原图':'Chromove',['战雷原图','Chromove']);
@@ -316,8 +323,12 @@ export function open(ctx){
   extras.accept='.dds';extras.multiple=true;
   const omit=field(advanced,'排除模板中未匹配的映射',false,'checkbox');
   function plan(){
-    return buildSkinPlan(rows.flatMap(r=>r.read()),{bundle:bundle.value,template:template.value,
+    const p=buildSkinPlan(rows.flatMap(r=>r.read()),{bundle:bundle.value,template:template.value,
       omit:omit.checked,choices,extras:[...extras.files]});
+    if(outputSize()==='source')for(const group of p.groups){
+      group.targets=vehicleTargets(sources.get(group.slot)??{},group.files.length===2);
+    }
+    return p;
   }
   function describe(event){
     count.textContent='纹理集  '+rows.filter(r=>r.included.checked).length+' / '+rows.length;
@@ -332,7 +343,9 @@ export function open(ctx){
       const p=plan();
       const protectedSlots=protection(doc,p,mode.selectedIndex===0).map(r=>'原图保护 · '+r.slot+' · '+r.name);
       if(protectedSlots.length&&format.selectedIndex===1)protectedSlots.push('DXT5 为有损压缩，精确保留请使用无损 32 位');
-      status.textContent=[...protectedSlots,...p.warnings,...p.maps.map(m=>m.from+' → '+m.to+'  ·  '+m.type),p.name+'.blk'].join('\n');
+      const dimensions=new Map(p.groups.flatMap(g=>g.files.map((file,i)=>[file,g.targets?.[i].join(' × ')])));
+      status.textContent=[...protectedSlots,...p.warnings,...p.maps.map(m=>m.from+' → '+m.to+'  ·  '+m.type+
+        (dimensions.get(m.to)?' · '+dimensions.get(m.to):'')),p.name+'.blk'].join('\n');
       status.classList.remove('wt-error');
       submit.disabled=false;
     }catch(e){status.textContent=e.message;status.classList.add('wt-error');submit.disabled=true;}
@@ -343,7 +356,7 @@ export function open(ctx){
     // The resolved BLK already holds aliases, conflict choices and destination names.
     const sets=rows.flatMap(r=>r.read()).map(({slot,name,material,damage,fixed,colorFrom,normalFrom})=>
       ({slot,name,material,damage,fixed,colorFrom,normalFrom}));
-    const skin={sets,bundle:p.name,template:p.blk,size:Number(size.value),flip:flip.checked,
+    const skin={sets,bundle:p.name,template:p.blk,size:outputSize(),flip:flip.checked,
       wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex,
       protections:protection(doc,p,mode.selectedIndex===0)};
     if(readSkin(doc,skin,activeExtension('wt-protect')).plan.blk!==p.blk)
@@ -369,7 +382,7 @@ export function open(ctx){
     function verifyProtection(){
       for(const rule of protection(doc,plan,preset.skin.wtSource)){
         const copy=protections.find(r=>r.slot===rule.slot);
-        if(!copy||copy.model!==rule.model||copy.collection!==rule.collection)
+        if(!copy||copy.model!==rule.model||JSON.stringify(collectionIds(copy.collection))!==JSON.stringify(collectionIds(rule.collection)))
           throw Error(rule.slot+' 的原图保护与预设不一致，请重新保存预设');
       }
     }
@@ -392,7 +405,7 @@ export function open(ctx){
     const p=plan();
     const protections=protection(doc,p,mode.selectedIndex===0);
     const checks=[];
-    const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:Number(size.value),protections,flip:flip.checked,
+    const file=await encode({id:doc.id,revision:doc.revision,plan:p,size:outputSize(),protections,flip:flip.checked,
       wtSource:mode.selectedIndex===0,bc3:format.selectedIndex===1,alpha:alpha.selectedIndex},signal,status,checks);
     await ui.verify();
     checkProtection(doc,p,protections);

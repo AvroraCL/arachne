@@ -6,6 +6,7 @@ import {exportTiles} from './texture-output.mjs';
 import {textureContext} from './texture-plugins.mjs';
 import {activeExtension} from './extension-center.mjs';
 import {savedProtections} from './wt-protection-settings.mjs';
+import {vehicleTargets} from './vehicle-texture-source.mjs';
 
 // Project-only tools. No game directory, native command or second viewport.
 export function mountVehicleTools({body,signal},project,bridge,viewport){
@@ -95,10 +96,18 @@ export function mountVehicleTools({body,signal},project,bridge,viewport){
     source(normal,ref?.normalFrom,ref?.normalLoaded);
     const {size,tiles}=textureLayout(doc,slot);
     users=viewport.materialUsers().get(slot);
-    info.textContent=size+' × '+size+(users?.length?' · '+users.length+' 个物体':'');
+    let dimensions='',error='';
+    if(ref?.colorLoaded)try{
+      const [c,n]=vehicleTargets(ref,ref.normalLoaded);
+      dimensions='颜色 '+ref.colorSize.join(' × ')+' → '+c.join(' × ')+
+        (ref.normalLoaded?'\nN 图 '+ref.normalSize.join(' × ')+' → '+n.join(' × '):'');
+    }catch(e){error=e.message;}
+    info.style.whiteSpace='pre-line';
+    info.textContent=(dimensions||(!ref?.colorLoaded?'工程 '+size+' × '+size:''))+
+      (users?.length?'\n'+users.length+' 个物体':'');
     const reason=!activeExtension('wt-skin')?'请先启用战雷涂装导出插件':
       !ref?.colorLoaded?'未关联原始颜色图，可单独导出 PNG':
-      tiles.length?'请先合并 UDIM 瓦片':size>4096?'涂装包最高支持 4K':'';
+      tiles.length?'请先合并 UDIM 瓦片':error;
     note.textContent=reason||(ref.normalLoaded?'颜色和 N 图 DDS + BLK':'仅颜色 DDS + BLK');
     skin.disabled=!!reason||!!task;png.disabled=pick.disabled=channel.disabled=!!task;
     syncSelectMenu(channel);cancel.hidden=!task;
@@ -129,16 +138,19 @@ export function mountVehicleTools({body,signal},project,bridge,viewport){
       if(read()?.id!==id||current()!==name)throw Error('纹理集已切换');
       const doc=read();
       task.revision=doc.revision;
+      const ref=viewport.textureSources().get(name);
+      const {size,tiles}=textureLayout(doc,name);
       if(!bundle){
-        await exportTiles(doc,name,channel.value,abort,text=>status.textContent=text);
+        const targets=ref?.colorLoaded&&!tiles.length?vehicleTargets(ref,ref.normalLoaded):null;
+        const useNormal=['normal','metallic','roughness'].includes(channel.value);
+        const target=targets?.[useNormal?1:0];
+        await exportTiles(doc,name,channel.value,abort,text=>status.textContent=text,target);
         window.dispatchEvent(new Event('texture-cache-change'));
         status.textContent='贴图已导出';
         return;
       }
       const context=textureContext({read,slot:name,signal:abort});
-      const ref=viewport.textureSources().get(name);
-      const {size,tiles}=textureLayout(doc,name);
-      if(!activeExtension('wt-skin')||!ref?.colorLoaded||tiles.length||size>4096)throw Error('请检查当前纹理集和导出插件');
+      if(!activeExtension('wt-skin')||!ref?.colorLoaded||tiles.length)throw Error('请检查当前纹理集和导出插件');
       const {exportSourceSkin}=await import('./chromove-skin.mjs');
       await exportSourceSkin(context,ref,size,status,doc);
     }catch(e){if(!signal.aborted)status.textContent=abort.aborted?'导出已取消':e.message;}

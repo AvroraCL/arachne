@@ -8,8 +8,7 @@ function toPng(canvas){
 }
 
 // Consume the verified native frame in row bands. No full 4K PBR copy in the browser.
-async function stackImage(doc,name,ctx,size,channel,signal){
-  const resolution=size<=512?512:4096;
+async function stackImage(doc,name,ctx,size,channel,signal,resolution=size<=512?512:4096){
   const response=await fetch('/api/projects/'+doc.id+'/paint/live',{signal,method:'POST',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:doc.revision,
       textureSet:name===doc.source.material?undefined:name,tileBase:true,resolution,format:'pbr8'})});
@@ -63,10 +62,31 @@ export async function tilePng(doc,name,number,channel,signal){
   }finally{canvas.width=canvas.height=1;}
 }
 
-export async function exportTiles(doc,name,channel,signal,progress){
+export async function exportTiles(doc,name,channel,signal,progress,target){
   const {size,tiles}=textureLayout(doc,name);
   const list=tiles.some(t=>t.number===1001)?tiles:[{number:1001},...tiles];
   const base=name.replace(/[^\p{L}\p{N}_-]/gu,'_')+'_'+channel;
+  if(target&&!tiles.length){
+    const [width,height]=target,side=Math.max(512,width,height);
+    const resolution=side===1024?2048:side;
+    progress('正在导出 '+width+' × '+height);
+    const canvas=document.createElement('canvas'),output=document.createElement('canvas');
+    canvas.width=canvas.height=side;
+    try{
+      await stackImage(doc,name,canvas.getContext('2d'),side,channel,signal,resolution);
+      const resize=width!==side||height!==side;
+      if(resize){
+        output.width=width;output.height=height;
+        const ctx=output.getContext('2d');
+        ctx.imageSmoothingQuality='high';
+        ctx.drawImage(canvas,0,0,width,height);
+      }
+      const png=await toPng(resize?output:canvas);
+      signal.throwIfAborted();
+      downloadTexture(png,base+'.1001.png');
+      return;
+    }finally{canvas.width=canvas.height=output.width=output.height=1;}
+  }
   const parts=[];
   let archive,Entry,total=0,failure,shared;
   if(list.length>1){

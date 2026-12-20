@@ -221,7 +221,7 @@ function fields(value,allowed){
 export function readSkin(doc,skin,enabled){
   fields(skin,['sets','size','flip','wtSource','alpha','bc3','bundle','template','protections']);
   const {sets,size,flip,wtSource,alpha,bc3,bundle,template}=skin;
-  if(![512,1024,2048,4096].includes(size)||![0,1,2].includes(alpha)||
+  if(!['source',512,1024,2048,4096].includes(size)||![0,1,2].includes(alpha)||
      ![flip,wtSource,bc3].every(v=>typeof v==='boolean')||!Array.isArray(sets))
     throw Error('请核对 DDS 尺寸、法线、透明度与压缩选项');
   const slots=new Set();
