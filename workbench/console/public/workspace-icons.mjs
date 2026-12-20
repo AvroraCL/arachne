@@ -101,6 +101,7 @@ export const workspaceIcons = {
   lock: svg('<rect x="4.5" y="8.5" width="11" height="8" rx="1.5"/><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5M10 12v1.4"/>'),
   unlock: svg('<rect x="4.5" y="8.5" width="11" height="8" rx="1.5"/><path d="M7 8.5V6a3 3 0 0 1 5.8-1M10 12v1.4"/>'),
   focus: svg('<path d="M7 3H3v4 M13 3h4v4 M3 13v4h4 M17 13v4h-4"/><circle cx="10" cy="10" r="2.5"/>'),
+  quickMask: svg('<rect x="2" y="4" width="16" height="12" rx="1"/><circle cx="10" cy="10" r="3.6" fill="currentColor"/>'),
   search: svg('<circle cx="8.8" cy="8.8" r="4.8"/><path d="m12.3 12.3 4.1 4.1"/>'),
   star: svg('<path d="m10 3 2.2 4.5 4.9.7-3.55 3.5.84 4.9L10 14.3l-4.39 2.3.84-4.9L2.9 8.2l4.9-.7Z"/>'),
   starFilled: svg('<path d="m10 3 2.2 4.5 4.9.7-3.55 3.5.84 4.9L10 14.3l-4.39 2.3.84-4.9L2.9 8.2l4.9-.7Z" fill="currentColor"/>'),

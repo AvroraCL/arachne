@@ -60,6 +60,31 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data}
     assert.equal(await front.inputValue(),'#000000');
     await shot('drawing-sampling');
     console.log('PASS merged blue and isolated black, 5x5 region only');
+    const before=await api(route);
+    const mask=page.getByRole('dialog',{name:'快速蒙版'});
+    await cv.focus();await key('q');await mask.waitFor();
+    const plane=mask.locator('.drawing-overlay-surface');
+    const bounds=await plane.boundingBox();
+    assert.ok(Math.abs(bounds.x-box.x)<2&&Math.abs(bounds.width-box.width)<2);
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+130,y+32,{steps:12});await page.mouse.up();
+    await mask.getByRole('button',{name:'撤销'}).click();
+    await mask.getByRole('button',{name:'重做'}).click();
+    await shot('drawing-mask');
+    const sampled=page.waitForResponse(r=>r.url().endsWith('/image-select'));
+    await key('q');const result=await sampled;
+    const output=await result.json();
+    assert.ok(result.ok(),JSON.stringify(output).slice(0,180));
+    assert.ok(output.selection.coverage);
+    await mask.waitFor({state:'hidden'});
+    await cv.focus();await key('q');await mask.waitFor();
+    await mask.getByRole('button',{name:'保护',pressed:true}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('dialog.drawing-overlay .primary')?.disabled);
+    await shot('drawing-mask-return');
+    await key('Escape');await mask.waitFor({state:'hidden'});
+    assert.equal((await api(route)).revision,before.revision);
+    await cv.focus();await key(mod+'+d');
+    console.log('PASS Q, brush undo/redo, coverage, return and cancel without layer edits');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

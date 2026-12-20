@@ -1,3 +1,4 @@
+import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
 import {drawingShortcuts} from './drawing-shortcuts.mjs';
 import {installDrawingToolbar} from './drawing-toolbar.mjs';
@@ -1214,6 +1215,13 @@ export function createDocumentEditor(ctx,bridge){
     }
   }
   syncBrushKeys();
+  const maskTool=chromeButton(button('快速蒙版',()=>{
+    if(!canSwitchImage()||!currentDocument(project))return;
+    sampler.cancel();
+    quickMask({canvas,stage,selection,signal,origin:imageSelectionOrigin(project),doc:currentDocument(project),
+      brush:painter.getSettings(),onError:ctx.error});
+  }),'quickMask');
+  maskTool.title='快速蒙版 · Q';maskTool.setAttribute('aria-keyshortcuts','Q');
   const zoomTool=chromeButton(button('缩放工具',()=>{selection.stop();setMode('zoom');stage.focus({preventScroll:true});}),'search');
   zoomTool.title='缩放工具 · Z · 左右拖动缩放，Alt 单击缩小';
   zoomTool.setAttribute('aria-keyshortcuts','Z');
@@ -1263,7 +1271,7 @@ export function createDocumentEditor(ctx,bridge){
   installDrawingToolbar(rail,toolList,[
     ['移动与选区',{move:moveButton,rect:elements['uv-select-tool'],ellipse:elements['uv-ellipse-tool'],
       lasso:elements['uv-lasso-tool'],polygon:elements['uv-polygon-tool'],wand:elements['uv-wand-tool'],
-      colorRange:elements['uv-color-range-tool'],refineEdge:edgeButton}],
+      colorRange:elements['uv-color-range-tool'],refineEdge:edgeButton,quickMask:maskTool}],
     ['绘制与修复',{brush:elements['surface-paint'],eraser:elements['uv-eraser-tool'],clone:cloneButton,spot:spotButton,heal:healButton}],
     ['变换',{transform:elements['uv-transform-tool'],warp:warpButton}],
     ['填充与取样',{gradient:gradientButton,bucket:bucketButton,sample:elements['surface-sample']}],
@@ -2105,6 +2113,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(key==='s'&&!cloneButton.disabled)cloneButton.click();
     else if(key==='j'&&!spotButton.disabled)(event.shiftKey?healButton:spotButton).click();
     else if(key==='w')elements[event.shiftKey?'uv-color-range-tool':'uv-wand-tool'].click();
+    else if(key==='q'&&!event.shiftKey){if(!event.repeat)maskTool.click();}
     else if(key==='z')zoomTool.click();
     else if(key==='h')elements['surface-orbit'].click();
     else if(key==='r')rotateView.click();
@@ -2152,7 +2161,9 @@ export function createDocumentEditor(ctx,bridge){
     const doc=project.document;
     backToParent.disabled=writing();backToParent.title='返回 '+(doc.paint.imageDocuments?.[c?.sourceTrail?.at(-1)?.documentId]?.name??'原稿');
     gamutLabel.hidden=!canWarnGamut();
-    dimensions.disabled=!image||writing();syncSelectMenu(dimensions);
+    dimensions.disabled=!image||writing();
+    maskTool.disabled=!image||writing();
+    host.toggleAttribute('data-mask-shortcut',!!image);syncSelectMenu(dimensions);
     syncBind();textTool.disabled=!image||writing()||c?.target==='mask'||(!canInsertImage(project)&&!(layer?.text&&!layerLockOwner(image.layers,layer)));
     const locked=layer&&layerLockOwner(image.layers,layer);
     gradientButton.disabled=!image||writing()||(c?.target==='mask'||layer?.kind==='gradient'?!!locked:!canInsertImage(project));
@@ -2276,7 +2287,7 @@ export function createDocumentEditor(ctx,bridge){
       if(!visible){stopAdjustmentPick();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
       if(visible)sync();
     },
-    dispose(){disposed=true;clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
+    dispose(){disposed=true;host.removeAttribute('data-mask-shortcut');clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};
 }
 
 export function createImagePanel(type,ctx){

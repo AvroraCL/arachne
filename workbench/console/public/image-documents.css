@@ -1037,3 +1037,33 @@
   border-radius:50%;background:radial-gradient(closest-side,transparent 59%,#888 61% 64%,transparent 66% 94%,#888 96%),linear-gradient(var(--after) 50%,var(--before) 50%);
   mask:radial-gradient(closest-side,transparent 60%,#000 63%);box-shadow:0 0 0 1px #181818;
 }
+
+dialog.drawing-overlay{
+  position:fixed;inset:auto;margin:0;padding:0;max-width:none;max-height:none;
+  background:transparent;box-shadow:none;border:0;border-radius:0;outline:0;overflow:hidden;
+  font-size:var(--paint-font-ui,12px);color:var(--chrome-text,#eee);
+}
+dialog.drawing-overlay::backdrop{background:transparent}
+.drawing-overlay-viewport{position:absolute;inset:0;overflow:hidden}
+.drawing-overlay-surface{position:absolute;cursor:crosshair;touch-action:none;user-select:none}
+.drawing-overlay-bar{
+  position:absolute;z-index:2;top:0;left:0;right:0;display:flex;align-items:center;
+  padding:2px 8px;gap:5px;background:var(--chrome-panel-title,#303030);
+  white-space:nowrap;overflow-x:auto;
+}
+.drawing-overlay-bar strong{margin-inline:3px 7px}
+.drawing-overlay-bar>span{font-size:12px;color:#bdbdbd;margin-left:auto;margin-right:6px}
+.drawing-overlay-bar button,.drawing-overlay-bar select,.drawing-overlay-bar input{
+  background:var(--chrome-button,#444);color:inherit;font-size:inherit;height:var(--chrome-control,26px);
+  border:0;border-radius:4px;box-shadow:none;min-width:0;padding:0 8px;flex:none;
+}
+.drawing-overlay-bar label{display:flex;align-items:center;gap:5px}
+.drawing-overlay-bar input{width:58px;background:var(--chrome-field,#222)}
+.drawing-overlay-bar button:enabled:hover{background:var(--chrome-hover,#555)}
+.drawing-overlay-bar button:is(.primary,[aria-pressed=true]){background:var(--chrome-selected,#4069a0);color:white}
+.drawing-overlay-bar button:disabled{opacity:.5}
+.drawing-mask-tint{display:block;width:100%;height:100%;opacity:.53;pointer-events:none}
+.drawing-mask-tip{position:absolute;transform:translate(-50%,-50%);border:1px solid white;box-shadow:0 0 1px 1px #222;border-radius:50%;pointer-events:none}
+[data-drawing-overlay] :is(.area-selection-overlay,.document-edge-inspection,.area-uv-cursor,.document-selection-actions,.document-layout-handles,.layout-hover,.drawing-color-ring){visibility:hidden}
+.drawing-overlay-bar{box-sizing:border-box}
+.drawing-overlay-bar button,.drawing-overlay-bar input,.drawing-overlay-bar select{min-height:0;height:26px}

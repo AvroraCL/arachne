@@ -162,6 +162,7 @@ export function setupCommandPicker({canOpen,guideCommands=()=>[]}){
     const primary=event.metaKey||event.ctrlKey;
     const typing=event.target.closest?.('input,textarea,select,[contenteditable],[role=textbox]');
     const quickKey=!primary&&event.key.toLowerCase()==='q';
+    if(quickKey&&event.target.closest?.('.document-editor[data-mask-shortcut]'))return;
     const cycle=event.ctrlKey&&!event.metaKey&&['PageUp','PageDown'].includes(event.key);
     if((quickKey||cycle)&&(typing||document.querySelector('dialog[open],.custom-select-menu,:popover-open:not(.paint-tooltip)')))return;
     if(cycle&&canOpen()){

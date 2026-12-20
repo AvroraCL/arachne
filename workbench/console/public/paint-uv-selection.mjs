@@ -134,7 +134,7 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     }
     pane.dataset.selectionTool=state.active?tool:'none';
     if(state.active)$('surface-orbit').setAttribute('aria-pressed',
-      String(tool==='none'&&$('viewport').dataset.tool==='orbit'&&!pane.matches('[data-text-placement],[data-gradient-tool],[data-shape-tool],[data-fill-tool],[data-image-move],[data-image-warp],[data-rotate-view],[data-image-pen],[data-edge-refine]')));
+      String(tool==='none'&&$('viewport').dataset.tool==='orbit'&&!pane.matches('[data-text-placement],[data-gradient-tool],[data-shape-tool],[data-fill-tool],[data-image-move],[data-image-warp],[data-rotate-view],[data-image-pen],[data-edge-refine],[data-zoom-tool]')));
     selectTool.setAttribute('aria-pressed',String(tool==='rect'&&state.active));
     lassoTool.setAttribute('aria-pressed',String(tool==='lasso'&&state.active));
     ellipseTool?.setAttribute('aria-pressed',String(tool==='ellipse'&&state.active));
@@ -654,6 +654,11 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     },
     sampleLayer:(layerId,source,operation)=>{const state=context();return !draft&&!busySelection()&&state.active&&state.interactive&&
       sample({layerId,source,operation},state);},
+    paintMask:strokes=>{
+      const state=context();
+      return !draft&&!busySelection()&&state.active&&state.interactive&&
+        sample({source:'refine',operation:'quickMask',strokes},state);
+    },
     refineLocal:edge=>{const state=context(),selected=selectedRegion(state);return !!selected&&!busySelection()&&!draft&&state.interactive&&
       sample({source:'refine',operation:'localEdge',edge},state,selected);},
     refinementStatus:()=>refinementHistory.status(context()),
