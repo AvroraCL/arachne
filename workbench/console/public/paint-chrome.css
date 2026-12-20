@@ -349,8 +349,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
   box-shadow:0 1px 2px #00000055;
 }
 #workspace #layers :is(.layer-thumb-btn,.layer-mask):hover{background:var(--chrome-hover)}
-#workspace #layers :is(.layer-thumb-btn:has(.layer-thumb[data-active]),.layer-mask[aria-pressed=true]),
-#workspace .document-layer-row[data-active] :is(.document-layer-select,.document-layer-mask)[aria-pressed=true]{
+#workspace #layers :is(.layer-thumb-btn:has(.layer-thumb[data-active]),.layer-mask[aria-pressed=true]){
   background:var(--chrome-accent);
 }
 #workspace #layers .layer-mask[data-mask-effects]::before{

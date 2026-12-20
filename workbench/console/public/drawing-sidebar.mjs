@@ -15,31 +15,19 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
   const side=split.children[2],rail=document.createElement('div'),buttons=new Map();
   rail.className='drawing-side-rail';
   rail.setAttribute('role','group');rail.setAttribute('aria-label','绘制侧栏');
-  const button=(icon,label,run)=>{
-    const b=chromeButton(document.createElement('button'),icon,label);
-    b.type='button';b.onclick=run;return b;
-  };
+  rail.setAttribute('aria-keyshortcuts','Shift+Tab');
   let folded=false,open=null;
   try{folded=localStorage.getItem(key)==='1';}catch{}
-  const fold=button('foldRight','收起右侧面板',()=>toggle(true));
-  const expand=button('expandRight','展开右侧面板',()=>toggle(true));
-  for(const control of [fold,expand]){
-    control.title+='（画布中 Shift+Tab）';
-    control.setAttribute('aria-keyshortcuts','Shift+Tab');
-  }
-  const first=views.get(panels[0].id);
-  first.section.querySelector('.area-header>.area-menu').before(fold);
-  fold.classList.add('drawing-side-fold');
-  rail.append(expand);
   for(const {id,editor} of panels){
-    const b=button(editor,'临时显示'+editorNames[editor],()=>peek(open===id?null:id));
+    const b=chromeButton(document.createElement('button'),editor,'临时显示'+editorNames[editor]);
+    b.type='button';b.onclick=()=>peek(open===id?null:id);
     buttons.set(id,b);rail.append(b);
   }
   const dock=views.get(canvas.id).instance.drawingDock;
   split.append(rail);
   function paint(){
     split.toggleAttribute('data-side-folded',folded);
-    rail.hidden=!folded;fold.hidden=folded;
+    rail.hidden=!folded;
     dock?.connectRail(folded?rail:null,()=>{
       if(open)peek(null);
       return !open;
@@ -53,12 +41,11 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
       section.inert=folded&&open!==id;
     }
   }
-  function toggle(focus){
+  function toggle(){
     if(!allowed())return;
     const preserve=views.get(canvas.id).instance.preserveDrawingZoom?.();
     folded=!folded;open=null;
     paint();preserve?.();remember(folded);changed(canvas.id);
-    if(focus)(folded?expand:fold).focus({preventScroll:true});
   }
   function peek(id){
     if(!folded||!allowed())return;
@@ -83,8 +70,9 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
         buttons.get(previous).focus({preventScroll:true});
         return true;
       }
-      if(event.key==='Tab'&&event.shiftKey&&event.target.matches?.('canvas')&&views.get(canvas.id).section.contains(event.target)){
-        if(!event.repeat)toggle(false);
+      if(event.key==='Tab'&&event.shiftKey&&(event.target===document.body||
+         (event.target.matches?.('canvas')&&views.get(canvas.id).section.contains(event.target)))){
+        if(!event.repeat)toggle();
         return true;
       }
       return false;
@@ -92,7 +80,7 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
     dispose(){
       split.removeEventListener('pointerdown',dismiss,true);
       dock?.connectRail(null);
-      fold.remove();rail.remove();
+      rail.remove();
       for(const id of buttons.keys()){
         const section=views.get(id)?.section;
         if(section){section.inert=false;section.removeAttribute('data-side-open');}

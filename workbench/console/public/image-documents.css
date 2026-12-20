@@ -381,6 +381,10 @@
 .document-group-thumbnail{display:grid;place-items:center;color:#ddd}
 .document-layer-select>:is(.document-layer-thumb,.document-text-thumbnail,.document-adjustment-thumbnail,.document-group-thumbnail)[hidden]{display:none}
 .document-layer-mask[data-disabled] canvas{opacity:.4}
+.document-layer-mask[aria-pressed=true]{position:relative}
+.document-layer-mask[aria-pressed=true]::after{
+  content:'';position:absolute;bottom:-3px;width:12px;height:2px;background:currentColor;
+}
 .document-layer-error:empty{display:none}
 .document-layer-feedback{
   flex:none;padding:3px 8px;min-height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
