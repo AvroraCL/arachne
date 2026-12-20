@@ -1,3 +1,4 @@
+import {projectManagement} from './project-management.mjs';
 import {createSearchPicker,filterSearch,searchTerms} from './search-picker.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {createContextActions} from './area-chrome.mjs';
@@ -111,6 +112,7 @@ export function setupRecentProjectMenu({list,current,open,canOpen,notice}){
   clear.onclick=()=>{
     try{writeHistory([],true);}
     catch{notice('无法清空最近记录，请检查本地存储权限');return;}
+    notice('已清除最近记录，工程文件已保留');
     window.dispatchEvent(new Event('arachne-recents-changed'));
   };
   menu.addEventListener('toggle',()=>{if(menu.open)void refresh();});
@@ -126,7 +128,7 @@ export function projectDate(project){
   return time?dateFormat.format(time):'';
 }
 
-export function setupProjectPicker({list,current,open,canOpen}){
+export function setupProjectPicker({list,current,open,canOpen,manage,create}){
   const dialog=document.getElementById('open-project-dialog');
   const search=document.getElementById('project-search');
   const results=document.getElementById('project-results');
@@ -140,6 +142,9 @@ export function setupProjectPicker({list,current,open,canOpen}){
     onActive:id=>{confirm.disabled=opening||!id;}
   });
 
+  const controls=projectManagement({dialog,current,manage,error,search,
+    refresh:()=>refresh(++request),projects:()=>projects});
+  document.getElementById('picker-new-project').onclick=()=>{if(!opening){dialog.close();create();}};
   function render(){
     const terms=searchTerms(search.value);
     const items=filterSearch(projects,terms,project=>project.name+' '+project.id).map(project=>{
@@ -151,14 +156,15 @@ export function setupProjectPicker({list,current,open,canOpen}){
       detail.textContent=[project.id===current()?'当前工程':'',duplicateNames.has(project.name)?project.id.slice(0,8):'',
         projectDate(project)].filter(Boolean).join(' · ');
       detail.title=project.id;
-      return {value:project.id,content:[name,detail]};
+      return {value:project.id,content:controls.row(project,name,detail)};
     });
     picker.setItems(items,terms.length?'没有匹配的工程':'还没有涂装工程');
   }
 
   async function activate(id){
-    if(!id||opening||!dialog.open)return;
+    if(!id||opening||controls.editing()||!dialog.open)return;
     if(id===current()){dialog.close();return;}
+    dialog.dataset.opening='';
     opening=search.disabled=close.disabled=confirm.disabled=true;
     results.setAttribute('aria-busy','true');
     error.textContent='';
@@ -166,6 +172,7 @@ export function setupProjectPicker({list,current,open,canOpen}){
       if(await open(id,error))dialog.close();
       else if(!error.textContent)error.textContent='请结束当前操作，再打开工程';
     }finally{
+      delete dialog.dataset.opening;
       opening=search.disabled=close.disabled=false;
       confirm.disabled=!picker.activeValue();
       results.removeAttribute('aria-busy');
@@ -173,21 +180,25 @@ export function setupProjectPicker({list,current,open,canOpen}){
     }
   }
 
-  search.oninput=render;
+  search.oninput=()=>{controls.reset();render();};
   close.onclick=()=>dialog.close();
   confirm.onclick=()=>void activate(picker.activeValue());
   dialog.addEventListener('cancel',event=>{if(opening)event.preventDefault();});
   return function show(){
     if(!canOpen())return false;
-    const token=++request;
-    projects=[];
     search.value=error.textContent='';
-    search.disabled=true;
-    picker.setItems([],'正在读取工程…');
     const menu=document.querySelector('.paint-menu[open]');
     if(menu){menu.open=false;menu.querySelector('summary')?.focus();}
     dialog.showModal();
-    void list().then(items=>{
+    void refresh(++request);
+    return true;
+  };
+  async function refresh(token){
+    projects=[];controls.reset();
+    search.disabled=true;
+    picker.setItems([],'正在读取工程…');
+    try{
+      const items=await list({manage:true});
       if(!dialog.open||token!==request)return;
       projects=orderedProjects(items,false);
       duplicateNames.clear();
@@ -199,11 +210,10 @@ export function setupProjectPicker({list,current,open,canOpen}){
       render();
       search.disabled=false;
       if(document.activeElement===close||document.activeElement===dialog)search.focus();
-    }).catch(failure=>{
+    }catch(failure){
       if(!dialog.open||token!==request)return;
       picker.setItems([],'工程列表暂时不可用');
       error.textContent=failure.message;
-    });
-    return true;
-  };
+    }
+  }
 }

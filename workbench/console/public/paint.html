@@ -58,7 +58,7 @@
         <div id="file-recent-options" class="paint-menu-content" role="menu" aria-labelledby="file-recent-trigger" hidden>
           <button type="button" role="menuitem" disabled>正在读取工程</button>
           <hr role="separator">
-          <button id="clear-recent-projects" type="button" role="menuitem" title="只清空最近记录，保留所有工程" disabled>清空最近记录</button>
+          <button id="clear-recent-projects" type="button" role="menuitem" title="只清除列表，不删除工程文件" disabled>清空最近记录</button>
         </div>
       </div>
       <button id="save-workbench" type="button">保存工程 <kbd data-shortcut="Mod+S" aria-hidden="true">⌘ / Ctrl + S</kbd></button>
@@ -641,7 +641,19 @@
   </div>
   <div id="project-results" class="picker-results" role="listbox" aria-label="涂装工程" hidden></div>
   <p class="picker-message" id="project-results-message" role="status"></p>
-  <footer><p id="open-project-error" role="alert"></p><button id="confirm-open-project" class="primary" type="button" disabled>打开工程</button></footer>
+  <form id="project-management" hidden>
+    <strong id="project-operation"></strong>
+    <div id="project-targets"></div>
+    <input id="project-rename" aria-label="新工程名称" maxlength="100" autocomplete="off" required>
+    <p id="project-recycle-note">仅移动所选工程目录，保留共享模型缓存和外部工程包。</p>
+    <div><button id="project-cancel" type="button">取消</button><button id="project-apply" type="submit" class="primary"></button></div>
+  </form>
+  <p id="open-project-error" role="alert"></p>
+  <footer>
+    <button id="picker-new-project" type="button">新建工程</button>
+    <button id="project-batch-delete" type="button" hidden></button>
+    <button id="confirm-open-project" class="primary" type="button" disabled>打开工程</button>
+  </footer>
 </dialog>
 <dialog id="project-dialog" aria-labelledby="project-dialog-title">
   <header><strong id="project-dialog-title">工程详情</strong><button id="close-project-dialog" type="button">关闭</button></header>
@@ -650,6 +662,7 @@
       <dt>名称</dt><dd id="project-detail-name">未打开工程</dd>
       <dt>修订</dt><dd id="revision"></dd>
       <dt>工程 ID</dt><dd id="project-detail-id"></dd>
+      <dt>工作目录</dt><dd><button id="project-detail-reveal" type="button">打开所在文件夹</button><span id="project-detail-error" role="alert"></span></dd>
       <dt>工作色彩空间</dt><dd id="project-detail-color"></dd>
       <dt>保存时间</dt><dd id="project-detail-updated"></dd>
     </dl>

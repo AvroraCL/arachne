@@ -4,7 +4,7 @@ import {setupProjectPicker,setupRecentProjectMenu} from './paint-project-picker.
 const $=id=>document.getElementById(id);
 
 export function setupPaintProjectDialogs({
-  project,projects,load,canOpen,run,post,responseJson,renderProjectState,saveWorkbench,isSaving,saveError
+  project,projects,load,canOpen,run,post,responseJson,create,manage,renderProjectState,saveWorkbench,isSaving,saveError
 }){
   function closeMenus(){
     document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
@@ -66,7 +66,14 @@ export function setupPaintProjectDialogs({
   };
 
   const projectNavigation={list:projects,current:()=>project()?.id,open:(id,error)=>run(()=>load(id),error),canOpen};
-  const projectPicker=setupProjectPicker(projectNavigation);
+  const projectPicker=setupProjectPicker({...projectNavigation,create,manage});
+  $('project-detail-reveal').onclick=async()=>{
+    const error=$('project-detail-error');
+    error.textContent='';
+    try{await manage(project().id,{action:'reveal'});}
+    catch(failure){error.textContent=failure.message;}
+  };
+  projectDialog.addEventListener('close',()=>{$('project-detail-error').textContent='';});
   const refreshRecentProjects=setupRecentProjectMenu({...projectNavigation,notice:message=>$('status').textContent=message});
   $('open-projects').onclick=projectPicker;
 

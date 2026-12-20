@@ -170,3 +170,12 @@ In the Material workspace, select a model part and a paint layer. Choose 2D text
 - Use the section list in the properties or material properties header to jump to a section or collapse all. Longer lists include a search box.
 - Select → Select by name shows how many visible objects match. Enter applies the selection. Esc or clicking outside cancels. Resource name and category edits also dismiss on an outside click.
 - Drag an image from the library over the model. The hint identifies a valid decal target, a required texture set change or an empty area. Esc cancels the drag.
+
+{{development}}
+## Manage local projects
+
+Open **File → Open Project** and search by name or ID. Each row shows the size of the local project folder. Use the folder icon to reveal it or the pen icon to rename a closed project. **File → Project Details** also opens the current project's folder.
+
+Select one or more checkboxes and choose **Move to Trash**. Check each name, ID, revision and size before confirming. Switch away from the project in every window first. Renaming preserves unsaved drafts. Moving the folder to the system trash includes drafts and history and leaves external `.arcd` files and shared model caches in place. To recover a folder, restore it to its original location from the system trash.
+
+**Clear Recent** only clears the list. The projects remain available in **Open Project**.

@@ -69,7 +69,7 @@ async function checkModel(files,selectedFormat){
   return {file,format,entries,attachments,size};
 }
 
-function fileSize(bytes){
+export function fileSize(bytes){
   if(bytes<1024)return bytes+' B';
   if(bytes<MiB)return (bytes/1024).toFixed(1)+' KiB';
   return (bytes/MiB).toFixed(1)+' MiB';

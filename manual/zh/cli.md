@@ -519,3 +519,10 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 ```
 
 坐标从左上角起算，范围为 0–1。区域外的颜色与材质通道、全图自发光与基准对比。`size` 支持 `2048`、`4096` 和 `both`。`text` 要求区域内有单个可编辑的正向文字层。`aspect` 结合文字像素边界和中心点的 UV 拉伸，估算模型表面的宽高比，无法可靠测量时不通过。`seams` 沿指定的两条同向线段比较 RGB，各通道最大差值不能超过 `maxDelta`。请在接缝两侧的 UV 岛内部指定对应线段，只检查这些采样线。
+
+## 管理工程
+
+`arachne project list --json` 返回工程 ID、修订号和目录内文件的总字节数 `sizeBytes`。无法读取大小时省略该字段。选定工程后先关闭使用它的窗口。重命名和删除均需明确指定 ID，建议加上 `--if-revision` 防止误改。
+
+- 重命名用 `arachne project rename --project PROJECT_ID --name 新名称 --if-revision REVISION --json`。
+- 经用户确认后，用 `arachne project delete --project PROJECT_ID --if-revision REVISION --json` 移入系统回收站。系统回收站不可用时操作失败，保留原文件。

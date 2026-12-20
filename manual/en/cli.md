@@ -519,3 +519,10 @@ Regional acceptance is off by default. Add a top-level `checks` array to the pre
 ```
 
 Coordinates start at the top left and run from 0 to 1. Checks compare color and material channels outside permitted regions and emission everywhere. Choose `2048`, `4096` or `both` for `size`. Each `text` region requires one upright editable text layer. The `aspect` range applies to estimated width divided by height on the model, using the ink bounds and UV stretch at the label center. Unmeasurable labels fail the check. For `seams`, specify corresponding segments just inside each island in the same direction. The maximum RGB channel difference along those sample lines must stay within `maxDelta`. Other seams are not scanned.
+
+## Manage local projects
+
+Run `arachne project list --json` to find the project ID, revision and total file size in bytes (`sizeBytes`, omitted when unavailable). Close the project in every window first. Both commands require an explicit ID. Pass `--if-revision` to guard against concurrent changes.
+
+- Rename with `arachne project rename --project PROJECT_ID --name NewName --if-revision REVISION --json`.
+- After user confirmation, move the project to the system trash with `arachne project delete --project PROJECT_ID --if-revision REVISION --json`. If recycling is unavailable the operation fails and leaves the files in place.

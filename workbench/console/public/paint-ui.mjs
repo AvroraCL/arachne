@@ -1090,7 +1090,8 @@ async function runNow(action,errorOutput=null,{backgroundStroke=false,lightweigh
     if(!lightweight&&document.activeElement===document.body&&focusedProperties?.getClientRects().length)focusedProperties.focus({preventScroll:true});
   }
 }
-async function projects(){
+async function projects({manage=false}={}){
+  if(manage)return (await api('/api/projects?manage=1')).filter(p=>p.workflowType==='pbr_paint');
   // An untouched template has nothing to recover and should not crowd the project lists.
   return (await api('/api/projects')).filter(project=>project.workflowType==='pbr_paint'&&(!project.untitled||project.revision>0));
 }
@@ -1159,6 +1160,8 @@ function canOpenProjectDialog(){
 }
 const {openProjectCopy,refreshRecentProjects}=setupPaintProjectDialogs({
   project:()=>doc,projects,load,canOpen:canOpenProjectDialog,run,post,responseJson,
+  create:()=>newProjectFromTemplate.configure('general'),
+  manage:(id,input)=>api('/api/projects/'+encodeURIComponent(id)+'/manage',input),
   renderProjectState,saveWorkbench,isSaving:()=>checkpointSaving,saveError:()=>checkpointError
 });
 setupPaintColorPicker();

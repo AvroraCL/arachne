@@ -306,3 +306,30 @@
 .modifier-stack section span+button,
 .modifier-stack section select{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .modifier-stack footer span{color:#ffbd92}
+
+#open-project-dialog{width:min(680px,calc(100vw - 24px))}
+#open-project-dialog[data-managing]{width:min(460px,calc(100vw - 24px))}
+#open-project-dialog[data-managing]>:is(.picker-search,.picker-results,.picker-message,footer){display:none}
+#open-project-dialog[data-opening] :is(.picker-results,footer){pointer-events:none}
+#open-project-dialog .picker-row{gap:8px;min-height:34px}
+#open-project-dialog .picker-row-name{flex:1}
+#open-project-dialog .picker-row input{flex:none;margin:0}
+#open-project-dialog .picker-row[aria-selected=true] :is(.picker-row-detail,.project-bytes){color:inherit}
+#open-project-error:not(:empty){padding:6px 12px;max-height:6em;overflow:auto}
+#picker-new-project{margin-right:auto}
+.project-bytes{min-width:72px;text-align:right;font-size:12px;color:var(--chrome-muted);font-variant-numeric:tabular-nums}
+.project-actions{display:flex}
+#open-project-dialog .project-actions button{display:grid;place-items:center;padding:0;width:26px;height:26px}
+#open-project-dialog .project-actions button:hover:enabled{background:#ffffff1c}
+.project-actions svg{width:16px;height:16px}
+#project-management{padding:16px;overflow:auto}
+#project-management>div:last-child{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+#project-management .recycle{background:#984741}
+#project-management .recycle:hover{background:#ae514a}
+#project-targets{margin:12px 0;max-height:32vh;overflow:auto;background:var(--chrome-field);border-radius:var(--chrome-radius)}
+#project-targets>div{padding:7px 10px;overflow-wrap:anywhere}
+#project-targets small{display:block;margin-top:3px;white-space:pre-wrap;font-variant-numeric:tabular-nums}
+#project-targets small,#project-recycle-note{font-size:12px;color:var(--chrome-muted,#bbb)}
+#project-rename{width:100%;padding:6px 8px;background:var(--chrome-field);border:0;border-radius:var(--chrome-radius);color:inherit}
+#project-detail-error{color:#ffaaa0;margin-left:8px}
+@media(max-width:425px){#open-project-dialog .picker-row{gap:4px}.project-bytes{min-width:0}}
