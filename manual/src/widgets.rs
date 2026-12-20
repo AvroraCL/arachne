@@ -5,7 +5,7 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
     for (id, art, z, e, zh, eng) in [
         (
             "install",
-            r#"<img src="assets/gears.svg" alt=""/>"#,
+            "install",
             "安装与启动",
             "Installation",
             "下载桌面版，打开第一个工程",
@@ -13,7 +13,7 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
         ),
         (
             "first",
-            include_str!("art/horse.html"),
+            "render",
             "第一次改色与出图",
             "Your first render",
             "用 M-01 练习选层、改色和保存",
@@ -21,7 +21,7 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
         ),
         (
             "agent-start",
-            r#"<img src="assets/weave.svg" alt=""/>"#,
+            "agent",
             "第一次与 AI 协作",
             "Your first agent task",
             "只读检查、授权修改、核对结果",
@@ -29,7 +29,7 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
         ),
     ] {
         start += &format!(
-            r#"<a href="{id}.html"><div class="plate">{art}</div>{}<b>{}</b><small>{}</small></a>"#,
+            r#"<a href="{id}.html"><div class="plate"><img src="assets/print-{art}.webp" width="960" height="432" alt=""></div>{}<b>{}</b><small>{}</small></a>"#,
             icon("diagonal"),
             t(z, e),
             t(zh, eng)

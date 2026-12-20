@@ -59,12 +59,9 @@ h1+p{color:#232429;margin-top:16px;font-size:17px}
 .index main{container-type:inline-size;padding-bottom:24px}
 .index aside{grid-column:2;position:static;display:flex;flex-wrap:wrap;gap:20px;padding:0 0 36px}
 .index aside :is(.toc,h3){display:none}
-.hero,.plate{isolation:isolate;position:relative;overflow:hidden;background:var(--paper) radial-gradient(#11111121 .48px,transparent .76px) 0 0/3px 3px}
+.hero,.plate{isolation:isolate;position:relative;overflow:hidden;background:var(--paper)}
 .hero{display:flex;align-items:center;min-height:35.714cqw;padding:2.5cqw 4cqw}
-.cover{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
-.stone{filter:grayscale(1) contrast(1.18) brightness(.98)}
-.ink{filter:brightness(0)}
-.negative{filter:brightness(0) invert(1)}
+.cover{object-fit:cover;object-position:right center;position:absolute;inset:0;width:100%;height:100%;z-index:-1}
 .intro{width:45%}
 .intro:before{content:"";display:block;width:clamp(68px,8cqw,108px);height:5px;background:linear-gradient(to right,var(--text) 50%,var(--blue) 50% 75%,var(--yellow) 75%);margin-bottom:2.15cqw}
 .hero h1{font-size:4.59cqw;letter-spacing:-.045em;line-height:1.16;color:#101013;font-weight:800}
@@ -109,9 +106,9 @@ th{background:var(--panel);font-size:14px}
 .tiles b,.projects b{display:block;font-size:18px;font-weight:650;color:var(--text);letter-spacing:-.02em}
 .tiles small,.projects small{display:block;font-size:14px;color:var(--soft);line-height:1.55;margin-top:3px}
 .plate{aspect-ratio:480/216}
-.plate>svg,.plate>img{display:block;width:100%;height:100%}
+.plate>img{display:block;width:100%;height:100%}
 .plate,.projects div{overflow:hidden;margin-bottom:13px}
-.plate>svg,.plate>img,.projects img{border-radius:0;transition:transform .25s}
+.plate>img,.projects img{border-radius:0;transition:transform .25s}
 .tiles a:hover .plate>*,.projects a:hover img{transform:scale(1.04)}
 .projects{grid-template-columns:1fr 1fr}
 .projects img{width:100%;aspect-ratio:2.15;object-fit:cover;object-position:50% 49%}
@@ -164,7 +161,7 @@ body:has(dialog[open]){overflow:hidden}
   .tiles a{display:grid;grid-template-columns:31% 1fr 18px;column-gap:13px;align-items:center}
   .tiles a>.icon{grid-area:1/3/3/4;margin:0}
   .plate{grid-area:1/1/3/2;align-self:stretch;aspect-ratio:auto;margin:0;min-height:66px}
-  .plate>svg,.plate>img{position:absolute;inset:0;object-fit:cover;height:100%;width:100%}
+  .plate>img{position:absolute;inset:0;object-fit:cover;height:100%;width:100%}
   .tiles b{align-self:end;font-size:16px;line-height:1.35}
   .tiles small{align-self:start;font-size:13px}
 }

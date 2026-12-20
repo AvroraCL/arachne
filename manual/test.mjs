@@ -101,18 +101,16 @@ try{
      assert.equal(label.trim(),p.includes('en/')?(width<=690?'中文':'简体中文'):(width<=690?'EN':'English'));
      if(await el('.hero').count()){
        const covers=await el('main').evaluate(async main=>{
-         const artwork=[...main.querySelectorAll('.cover image,.plate image,.plate img')];
-         await Promise.all(artwork.map(node=>{
-           const img=new Image();
-           img.src=node.getAttribute('href')||node.src;
-           return img.decode();
-         }));
+         const artwork=[...main.querySelectorAll('img.cover,.plate img')];
+         await Promise.all(artwork.map(img=>img.decode()));
          // Check rendered glyphs, since the heading block includes whitespace.
          const range=document.createRange();
          range.selectNodeContents(main.querySelector('h1'));
          const title=range.getBoundingClientRect();
-         const iris=main.querySelector('.cover .iris').getBoundingClientRect();
-         return {count:artwork.length,clear:title.right<iris.left || title.top>iris.bottom};
+         const cover=main.querySelector('.cover').getBoundingClientRect();
+         // The left 42.5% is reserved for copy. Narrow layouts stack the title below.
+         return {count:new Set(artwork.map(img=>img.src)).size,
+           clear:title.right<=cover.left+cover.width*.425 || title.top>=cover.bottom};
        });
        assert.deepEqual(covers,{count:4,clear:true},width+' '+p);
        if(width===960&&p==='en/')await snap('tablet');
