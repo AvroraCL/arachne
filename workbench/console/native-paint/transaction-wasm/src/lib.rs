@@ -85,6 +85,8 @@ mod project_assets;
 mod png_header;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_catalog;
+#[cfg(not(target_arch = "wasm32"))]
+mod project_management;
 #[cfg(target_arch = "wasm32")]
 mod project_snapshot;
 #[cfg(not(target_arch = "wasm32"))]

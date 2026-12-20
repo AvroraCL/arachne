@@ -37,7 +37,7 @@ import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard']);
-import {ROOT,DATA,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
+import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitRenderBatch,retryJob,cancel,jobDir,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
@@ -138,6 +138,16 @@ function sendDesktopProfile(res,action,input){
 }
 // Share the material event stream. Reconnects only need the newest target.
 const cliListeners=new Set(),lastCliEdit=new Map();
+function revealProjectDirectory(folder){
+  const program=process.platform==='darwin'?'/usr/bin/open':process.platform==='win32'?'explorer.exe':'xdg-open';
+  return new Promise((resolve,reject)=>{
+    const child=spawnMaterialCommand(program,[path.resolve(folder)],{stdio:'ignore',windowsHide:true});
+    child.once('error',()=>reject(Error('无法启动系统文件管理器')));
+    if(process.platform==='win32'){
+      child.once('spawn',()=>{child.unref();resolve();});
+    }else child.once('exit',code=>code===0?resolve():reject(Error('无法打开工程目录')));
+  });
+}
 // A subscription is not proof that a window has applied a revision or moved its camera.
 function followStatus(project){
   let subscribers=0;
@@ -612,11 +622,35 @@ const server=http.createServer(async(req,res)=>{
     }
     if(parts[1]!=='projects'){send(res,404,{error:'接口不存在'});return;}
     if(parts.length===2){
-      if(req.method==='GET')send(res,200,list());
+      if(req.method==='GET'){
+        const manage=url.searchParams.get('manage')==='1';
+        const records=list({withSizes:manage});
+        if(manage)for(const row of records)row.open=followStatus(row.id).subscribers>0;
+        send(res,200,records);
+      }
       else if(req.method==='POST'){const b=await body(req);if(b.workflowType!==PAINT)throw Error('请选择涂装工程');const doc=await createPaint(b);send(res,201,doc);}
       else send(res,405,{error:'方法不支持'});return;
     }
     const id=parts[2],action=parts[3],operation=parts[4];
+    if(action==='manage'&&parts.length===4&&req.method==='POST'){
+      if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['content-type']!=='application/json'){
+        send(res,403,{error:'请通过本机工作台或 CLI 管理工程'});return;
+      }
+      const input=await body(req,4096);
+      if(!['rename','recycle','reveal'].includes(input?.action)||!/^[\w-]{1,100}$/.test(id))throw Error('无效的工程操作');
+      if(input.action==='reveal'){
+        manageProject(id,{action:'inspect'});
+        await revealProjectDirectory(projectDir(id));
+        send(res,200,{id});return;
+      }
+      // Recheck live owners after reading the request. No await between this check and publication.
+      if(followStatus(id).subscribers||hasPendingJobs()&&listJobs(id).some(job=>['queued','running'].includes(job.status))){
+        send(res,409,{error:'工程正在使用，请先关闭对应窗口或等待任务完成'});return;
+      }
+      const result=manageProject(id,input);
+      lastCliEdit.delete(id);
+      send(res,200,result);return;
+    }
     if(action==='agent'){await agent.handle(req,res,url,id,parts.slice(4));return;}
     if(action==='delivery'&&(parts.length===4||ddsUpload||(parts.length===5&&operation==='plan'))&&req.method==='POST'){
       if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)||req.headers['x-arachne-panel']!=='wt-skin'){

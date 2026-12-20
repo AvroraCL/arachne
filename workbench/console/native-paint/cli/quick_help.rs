@@ -13,7 +13,7 @@ arachne <命令> -h 看用法，arachne help [命令] 看完整帮助，arachne 
   text set --project ID --layer-id 图层ID --text 新编号 --if-revision N
   view --project ID --views top --size 768 --output proof.png
   project save --project ID --output result.arcd
-工程 project snapshot/diff/history/undo/redo、limits、asset import/derive、export glb、deliver scan/init/check/run（交付预设）
+工程 project list/rename/delete（移入回收站）/snapshot/diff/history/undo/redo、limits、asset import/derive、export glb、deliver scan/init/check/run（交付预设）
 涂装 material slots/layers/layer/preview、layout、draw、check、text、image
 建模 studio guide/schema/inspect、part、mesh、viewport、render
 改原帧 animation edit --project ID --camera view --frame N --fov 度数

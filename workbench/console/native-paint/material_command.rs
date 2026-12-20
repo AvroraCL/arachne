@@ -222,7 +222,9 @@ pub fn execute(
         if !projects.try_exists().map_err(Error::io)? {
             return Ok(json!([]));
         }
-        storage_value(&projects, "catalog", json!(false)).map_err(Error::io)
+        // Name resolution must not walk every project directory.
+        let action = if matches!(request, Request::Projects) { "catalog-sized" } else { "catalog" };
+        storage_value(&projects, action, false).map_err(Error::io)
     };
     if matches!(request, Request::Projects) {
         return Ok(json!({"projects":catalog()?}));

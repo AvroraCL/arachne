@@ -51,12 +51,23 @@ struct Listed {
     updated: Option<Box<RawValue>>,
     created: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    size_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<Box<RawValue>>,
 }
 
 pub(crate) fn list_projects(request: &[u8]) -> Result<Vec<u8>, Failure> {
     let include_source: bool = serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
     serde_json::to_vec(&list_records(include_source)?).map_err(|_| Failure::Invalid)
+}
+
+pub(crate) fn list_sized() -> Result<Vec<u8>, Failure> {
+    let root = crate::transaction::storage_root();
+    let mut records = list_records(false)?;
+    for project in &mut records {
+        project.size_bytes = crate::project_management::folder_bytes(&root.join(&project.id));
+    }
+    serde_json::to_vec(&records).map_err(|_| Failure::Invalid)
 }
 
 fn list_records(include_source: bool) -> Result<Vec<Listed>, Failure> {
@@ -110,6 +121,7 @@ fn catalog_entry(id: &str, include_source: bool) -> Result<Option<Listed>, Failu
         revision: head.revision,
         updated: head.updated,
         created,
+        size_bytes: None,
         source: include_source.then_some(head.source),
     }))
 }

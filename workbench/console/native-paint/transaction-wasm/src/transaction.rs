@@ -276,7 +276,7 @@ pub(crate) fn publish_formal_project(bytes: &[u8]) -> Result<(), Failure> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_replacement(name: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
+pub(crate) fn write_replacement(name: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
     let stage = create_stage()?;
     let temporary = format!("{stage}/document");
     let result = write(&temporary, bytes, flush).and_then(|()| replace(&temporary, name));

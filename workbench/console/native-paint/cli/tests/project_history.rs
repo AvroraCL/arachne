@@ -266,3 +266,24 @@ fn formal_commit_logs_once_even_when_windows_locks_the_journal() {
     assert_eq!(s.read("operations.jsonl")["revision"], 2);
     assert!(!folder.join(".save-pending.json").exists());
 }
+
+#[test]
+fn management_uses_explicit_id_and_checks_revision_before_recycling() {
+    let store = Store::new();
+    let path = store.folder().join("project.json");
+    fs::write(&path, project(5).to_string()).unwrap();
+    let renamed = store.run(&["rename", "--name", "新稿", "--if-revision", "5"], 0);
+    assert_eq!(renamed["revision"], 6);
+    let stale = store.run(&["delete", "--to-recycle", "--if-revision", "5"], 4);
+    assert_eq!(stale["details"]["currentRevision"], 6);
+    assert_eq!(store.read("project.json")["name"], "新稿");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_arachne"))
+        .args(["project", "delete", "--json"])
+        .current_dir(store.folder())
+        .env("ARACHNE_DATA_DIR", &store.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(path.is_file());
+}

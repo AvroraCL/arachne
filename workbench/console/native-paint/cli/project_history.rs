@@ -20,6 +20,8 @@ pub(super) fn call(root: &Path, action: &str, args: impl serde::Serialize) -> Re
         .find_map(|key| result[key].as_str())
     {
         return Err(match reason {
+            "name" => Error::new("usage", "请输入 1 至 100 个字符的工程名"),
+            "trash" => Error::new("storage", "无法移入系统回收站，请检查权限和可用空间"),
             "missing" => Error::new("not_found", "找不到该工程"),
             "document" | "id" => Error::new("invalid_project", "工程文件损坏，无法打开"),
             "workflow" => Error::new("invalid_project", "只能保存涂装工程的工作副本"),

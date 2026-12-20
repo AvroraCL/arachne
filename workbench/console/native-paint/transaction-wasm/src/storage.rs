@@ -215,6 +215,8 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         "load-settings" | "save-settings" | "load-layout" | "save-layout" => {
             desktop_profile::request(action, args).map(Some)
         }
+        "manage-project" => crate::project_management::manage(args).map(Some),
+        "catalog-sized" => project_catalog::list_sized().map(Some),
         "catalog" => project_catalog::list_projects(args).map(Some),
         "read" | "read-snapshot" | "revision" => project_catalog::open_project(args, action).map(Some),
         "travel-receipt" => Ok(history::travel(args, true)),

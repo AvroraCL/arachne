@@ -31,6 +31,10 @@ pub(crate) fn with_root<T>(root: &Path, operation: impl FnOnce() -> T) -> (T, Op
     (result, storage.error)
 }
 
+pub(crate) fn storage_root() -> PathBuf {
+    STORAGE.with_borrow(|state| state.as_ref().unwrap().root.clone())
+}
+
 fn file(path: &str) -> PathBuf {
     STORAGE.with_borrow(|state| state.as_ref().unwrap().root.join(path))
 }

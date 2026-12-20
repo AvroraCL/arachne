@@ -97,6 +97,8 @@ const ROOT_HELP: &str = r##"Arachne 产品建模、布光与渲染：先运行 a
   check --project ID --baseline BASE --regions regions.json --size both --brief
     已有独立基准时可单独验收。--count 和 --text 可重复。
   project save --project ID --output result.arcd
+  project rename --project ID --name NAME [--if-revision N]
+  project delete --project ID [--if-revision N]  移入回收站
 本机工作台服务已启动时可直接交付，无需 UI 协作页：
   image create --name 画布 --width 2048 --height 2048 --json
   image layers --project ID --json
@@ -240,6 +242,21 @@ enum Project {
     Checkpoint {
         #[arg(long)]
         if_revision: u64,
+    },
+    /// 重命名已关闭的工程，不发布未保存的草稿
+    Rename {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        if_revision: Option<u64>,
+    },
+    /// 将已关闭的工程移入系统回收站，不清理共享资源
+    Delete {
+        #[arg(long)]
+        if_revision: Option<u64>,
+        /// 默认行为，不支持永久删除
+        #[arg(long)]
+        to_recycle: bool,
     },
     /// 保存工作台当前工程各部分的指纹，不写入工程
     Snapshot {
@@ -551,6 +568,10 @@ fn run(cli: Cli) -> Result<Value, Error> {
         Command::Project(Project::Save(c)) => {
             return scene::save(c, project, configured).map_err(scene_error)
         }
+        Command::Project(Project::Rename { name, if_revision }) =>
+            return registered_scene::manage(project, configured, Some(name), if_revision).map_err(scene_error),
+        Command::Project(Project::Delete { if_revision, .. }) =>
+            return registered_scene::manage(project, configured, None, if_revision).map_err(scene_error),
         Command::Project(Project::Checkpoint { if_revision }) => {
             return registered_scene::checkpoint(project, configured, if_revision)
                 .map_err(scene_error)
@@ -809,10 +830,11 @@ fn output(value: &Value, json_output: bool) {
         }
         for row in rows {
             println!(
-                "{}\t{}\tr{}{}",
+                "{}\t{}\tr{}{}{}",
                 row["id"].as_str().unwrap_or(""),
                 row["name"].as_str().unwrap_or(""),
                 row["revision"],
+                row["sizeBytes"].as_u64().map(|n| format!("\t{n} B")).unwrap_or_default(),
                 row["subscribers"].as_u64().map(|n| format!("\t{n} 个订阅")).unwrap_or_default()
             )
         }

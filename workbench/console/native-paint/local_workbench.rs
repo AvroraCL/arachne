@@ -42,7 +42,7 @@ impl Workbench {
             let request = self.client.post(&url);
             let request = if route.ends_with("/delivery/plan") {
                 request.header("Origin", self.base.as_str()).header("X-Arachne-Panel", "wt-skin")
-            } else if route == "/api/plugins/agent" || route == "/api/desktop-settings" ||
+            } else if route.ends_with("/manage") || route == "/api/plugins/agent" || route == "/api/desktop-settings" ||
                 (route.ends_with("/paint/export-glb") && data.get("confirmed") == Some(&Value::Bool(true))) {
                 request.header("Origin", self.base.as_str())
             } else { request };

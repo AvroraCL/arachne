@@ -125,6 +125,31 @@ pub fn mesh_edit(project: Option<&str>, configured: Option<PathBuf>, input: Valu
     }
 }
 
+pub fn manage(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+    name: Option<String>,
+    revision: Option<u64>,
+) -> Result<Value> {
+    // Never infer the target of a destructive operation from the current directory.
+    let id = project.filter(|id| arachne_project_transaction::valid_project_id(id))
+        .ok_or_else(|| super::Error::new("usage", "请用 --project 指定工程 ID"))?;
+    let (data, _) = location(None, configured, true)?;
+    let data = data.canonicalize()?;
+    let mut request = json!({"action":if name.is_some() {"rename"} else {"recycle"},
+        "name":name,"revision":revision});
+    match access(&data)? {
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.post(
+            &format!("/api/projects/{id}/manage"), request.as_object().unwrap().clone(),
+        ),
+        Access::Offline(_guard) => {
+            request["id"] = json!(id);
+            request["updated"] = json!(super::timestamp()?);
+            Ok(project_history::call(&data.join("projects").join(id), "manage-project", request)?)
+        }
+    }
+}
+
 pub fn checkpoint(
     project: Option<&str>,
     configured: Option<PathBuf>,

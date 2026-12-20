@@ -265,9 +265,23 @@ export function currentProjectHead(id){
   return readProjectHead(projects,id,workspacePathLayout());
 }
 export const currentProjectRevision=id=>currentProjectHead(id).value;
-export function list({includeSource=false}={}){
+export function list({includeSource=false,withSizes=false}={}){
   flushAllProjects();
-  return listProjectRecords(projects,includeSource);
+  return withSizes?callProjectStorage(projects,'catalog-sized',null):listProjectRecords(projects,includeSource);
+}
+
+export function manageProject(id,{action,name,revision}){
+  const dir=projectDir(id);
+  flushProject(id);
+  const result=callProjectStorage(dir,'manage-project',{id,action,name,revision,updated:new Date().toISOString()});
+  if(result.conflict!==undefined)throw Object.assign(Error('工程已变化，请重新打开工程列表'),{status:409,currentRevision:result.conflict});
+  if(result.error){
+    const messages={missing:'工程已不存在',document:'工程文件无效，无法管理',id:'工程路径无效',
+      name:'请输入 1 至 100 个字符的工程名',trash:'无法移入系统回收站，请检查权限和可用空间'};
+    throw Object.assign(Error(messages[result.error]||'无法管理工程'),{status:result.error==='missing'?404:400});
+  }
+  if(action!=='inspect')hotProjects.delete(id);
+  return result;
 }
 function finishRevision({logWarning,pruneWarning,cleanupWarning}){
   if(cleanupWarning)console.warn('工程已保存，待清理保存记录',cleanupWarning);
