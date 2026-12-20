@@ -1089,6 +1089,15 @@ dialog.drawing-overlay::backdrop{background:transparent}
   margin:28px 10px 0 0;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;
 }
 .document-editor[data-image-tabs]>.drawing-dock{grid-row:3}
+#workspace .drawing-panel>header .drawing-dock-fold{margin-left:auto;width:24px;padding:0}
+#workspace .drawing-dock-expand{
+  grid-column:2;grid-row-start:2;place-self:start end;position:relative;z-index:8;margin-top:28px;
+  width:24px;min-width:0;height:25px;min-height:0;padding:0;border-radius:4px 0 0 4px;
+  color:var(--chrome-text);background:var(--chrome-panel-title);
+}
+#workspace .document-editor[data-image-tabs]>.drawing-dock-expand{grid-row:3}
+#workspace .drawing-dock-expand:hover{background:var(--chrome-hover);color:white}
+#workspace .drawing-dock-expand[hidden],#workspace [data-drawing-overlay] .drawing-dock-expand{display:none}
 [data-drawing-overlay] .drawing-dock,.drawing-dock:not(:has(>section:not([hidden]))){display:none}
 #workspace .document-view-options>.drawing-panel-toggle{width:26px;padding:0}
 #workspace .document-view-options>.drawing-panel-toggle[aria-pressed=true],

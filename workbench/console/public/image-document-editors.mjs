@@ -1537,7 +1537,7 @@ export function createDocumentEditor(ctx,bridge){
   rulerCheck.onchange=()=>rulers.setVisible(rulerCheck.checked);
   guidesCheck.onchange=()=>rulers.setGuidesVisible(guidesCheck.checked);
   syncRulerControls();
-  const dock=drawingDock({host,toolbar:viewOptions,el,button,state:state.panels,changed:ctx.onChange});
+  const dock=drawingDock({host,signal,toolbar:viewOptions,el,button,state:state.panels,changed:ctx.onChange});
   colorPanel=drawingColors({dock,el,button,project,signal,run,
     read:()=>{
       const mask=colorTarget()==='mask',space=mask?'srgb':imageCompositionSpace(currentDocument(project));
@@ -2078,7 +2078,7 @@ export function createDocumentEditor(ctx,bridge){
   function handleKey(event){
     if(event.defaultPrevented||compositionKey(event)||event.target.closest('input,textarea,select,.custom-select,[contenteditable]'))return false;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
-    if(key==='escape'&&stopAdjustmentPick()){
+    if(key==='escape'&&(stopAdjustmentPick()||dock.dismiss())){
       event.preventDefault();event.stopPropagation();return true;
     }
     const fromThumbnail=key===' '&&!mod&&!event.altKey&&event.target.closest('.document-layer-select,.document-layer-mask')&&stage.matches(':hover');
@@ -2323,7 +2323,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({brushBlend:brushBlend.value,symmetry:symmetry.value,sectors:Number(sectors.value),panels:dock.state(),sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',drawingDock:dock,sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({brushBlend:brushBlend.value,symmetry:symmetry.value,sectors:Number(sectors.value),panels:dock.state(),sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),

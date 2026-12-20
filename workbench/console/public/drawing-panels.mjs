@@ -3,26 +3,77 @@ import {grayColor,normalizePaintHex,paintHsv,paintHex} from './paint-colors.mjs'
 import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,writePickerWheel} from './image-display-rgb.mjs';
 import {drawingPanelPlan} from './uv-selection-geometry.mjs';
 
-export function drawingDock({host,toolbar,el,button,state,changed}){
-  const dock=el('div','drawing-dock'),panels={};
-  host.append(dock);
+export function drawingDock({host,toolbar,el,button,state,changed,signal}){
+  const dock=el('div','drawing-dock'),panels={},entries=new Map();
+  const fold=chromeButton(button('收起画布面板',()=>minimize(true)),'foldRight');
+  const expand=chromeButton(button('展开画布面板',()=>minimize(false)),'expandRight');
+  fold.classList.add('drawing-dock-fold');
+  expand.classList.add('drawing-dock-expand');
+  host.append(dock,expand);
+  // Only remember pinned panels. Peeking from either set of icons is temporary.
+  let minimized=state?.minimized===true,rail=null,beforePeek=null,preview=null;
+  function paint(refresh=true){
+    const compact=minimized||!!rail;
+    expand.hidden=!minimized||!!rail||!!preview;
+    let first;
+    for(const [id,entry] of entries){
+      const {panel,header,toggle,shortcut}=entry;
+      const visible=compact?preview===id:panels[id];
+      const opening=panel.hidden&&visible;
+      panel.hidden=!visible;
+      toggle.setAttribute('aria-pressed',String(visible));
+      shortcut.setAttribute('aria-expanded',String(visible));
+      if(visible)first??=header;
+      if(opening&&refresh)entry.refresh();
+    }
+    if(first&&!compact){
+      if(fold.parentNode!==first)first.lastElementChild.before(fold);
+    }else fold.remove();
+  }
+  function minimize(value){
+    minimized=value;preview=null;paint();changed();
+    (value?expand:fold).focus({preventScroll:true});
+  }
+  function dismiss(){
+    if(!preview)return false;
+    preview=null;paint();return true;
+  }
   function add(id,name,icon,refresh){
     const panel=el('section','drawing-panel'),header=el('header','',name);
     const toggle=chromeButton(button(name,()=>show(panel.hidden)),icon);
+    const shortcut=chromeButton(button('临时显示'+name,()=>show(panel.hidden)),icon);
     panel.setAttribute('aria-label',name);
     toggle.classList.add('drawing-panel-toggle');
     header.append(button('×',()=>show(false),'关闭'+name));
     panel.append(header);dock.append(panel);toolbar.append(toggle);
-    function show(open,notify=true){
-      panel.hidden=!open;
-      toggle.setAttribute('aria-pressed',String(open));
-      panels[id]=open;
-      if(notify){refresh();changed();}
+    function show(open){
+      if(minimized||rail){
+        if(open&&beforePeek?.()===false)return;
+        preview=open?id:null;paint();
+      }else{
+        panels[id]=open;paint();changed();
+      }
     }
-    show(state?.[id]===true,false);
+    entries.set(id,{panel,header,toggle,shortcut,refresh});
+    panels[id]=state?.[id]===true;
+    paint(false);
     return panel;
   }
-  return {add,state:()=>({...panels})};
+  host.addEventListener('pointerdown',event=>{
+    if(preview&&!dock.contains(event.target)&&!toolbar.contains(event.target))dismiss();
+  },{capture:true,signal});
+  return {
+    add,dismiss,state:()=>({...panels,minimized}),
+    connectRail(next,closeInspector){
+      if(rail===next)return;
+      rail=next;beforePeek=closeInspector;preview=null;
+      for(const {shortcut} of entries.values()){
+        if(rail)rail.append(shortcut);
+        else shortcut.remove();
+      }
+      paint();
+    }
+  };
 }
 
 const personalKey='arachne-drawing-swatches-v1';

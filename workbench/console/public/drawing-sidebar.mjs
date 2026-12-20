@@ -35,10 +35,16 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
     const b=button(editor,'临时显示'+editorNames[editor],()=>peek(open===id?null:id));
     buttons.set(id,b);rail.append(b);
   }
+  const dock=views.get(canvas.id).instance.drawingDock;
   split.append(rail);
   function paint(){
     split.toggleAttribute('data-side-folded',folded);
     rail.hidden=!folded;fold.hidden=folded;
+    dock?.connectRail(folded?rail:null,()=>{
+      if(open)peek(null);
+      return !open;
+    });
+    if(open)dock?.dismiss();
     if(folded)split.style.setProperty('--side-fraction',1-Number(split.style.getPropertyValue('--area-ratio')));
     for(const [id,b] of buttons){
       b.setAttribute('aria-expanded',String(open===id));
@@ -69,7 +75,8 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
     handleKey(event){
       if(event.metaKey||event.ctrlKey||event.altKey||event.defaultPrevented||
          document.querySelector('dialog[open],.custom-select-menu,:popover-open:not(.paint-tooltip)'))return false;
-      if(event.key==='Escape'&&open&&!event.shiftKey&&!event.target.closest?.('input,textarea,select,[contenteditable]')){
+      if(event.key==='Escape'&&!event.shiftKey&&!event.target.closest?.('input,textarea,select,[contenteditable]')){
+        if(!open)return dock?.dismiss()??false;
         const previous=open;
         peek(null);
         if(open)return false;
@@ -84,6 +91,7 @@ export function drawingSidebar({tree,split,views,allowed,changed}){
     },
     dispose(){
       split.removeEventListener('pointerdown',dismiss,true);
+      dock?.connectRail(null);
       fold.remove();rail.remove();
       for(const id of buttons.keys()){
         const section=views.get(id)?.section;
