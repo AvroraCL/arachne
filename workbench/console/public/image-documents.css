@@ -960,3 +960,27 @@
 .drawing-brush-picker button span{overflow:hidden;text-overflow:ellipsis}
 .drawing-brush-picker :is(canvas,.library-preview){flex:none;width:72px;height:36px;display:block}
 .drawing-brush-picker button[aria-pressed=true]:last-child{color:#efb355}
+.document-editor[data-image-tabs]{grid-template-rows:auto auto minmax(0,1fr) auto}
+.document-editor[data-image-tabs]>.document-image-stage{grid-row:3}
+.document-editor[data-image-tabs]>.document-tools{grid-row:2/4}
+.document-editor[data-image-tabs]>.document-status-bar{grid-row:4}
+.document-tabs:not([hidden]){
+  position:relative;grid-area:2/2;min-width:0;height:var(--chrome-control,26px);display:flex;
+  background:var(--chrome-panel-title);overflow:auto hidden;scrollbar-width:none;border-bottom:1px solid var(--chrome-line);
+}
+.document-tabs::-webkit-scrollbar{display:none}
+.document-tab{
+  flex:none;max-width:min(210px,75%);display:flex;align-items:center;gap:2px;
+  padding:0 4px 0 9px;box-shadow:inset -1px 0 var(--chrome-line);
+}
+#workspace .document-tab>button{
+  border:0;border-radius:0;min-height:0;min-width:0;height:100%;padding:0;background:transparent;
+  color:#aaa;box-shadow:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.document-tab:hover{background:var(--chrome-hover,#393939)}
+.document-tab:has([aria-selected=true]){background:var(--chrome-button,#414141)}
+#workspace .document-tab>button[aria-selected=true]{color:var(--chrome-text,#eee)}
+#workspace .document-tab>button:last-child{flex:none;width:18px;height:18px;font-size:15px;border-radius:3px}
+#workspace .document-tab>button:last-child:hover{background:#ffffff20;color:white}
+.document-tab[data-drop=before]{box-shadow:inset 2px 0 #79adff}
+.document-tab[data-drop=after]{box-shadow:inset -2px 0 #79adff}

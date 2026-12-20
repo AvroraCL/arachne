@@ -44,6 +44,7 @@ import {defaultBrushGraph,isBrushImage} from './paint-library.mjs';
 import {brushImageFields,brushImageMaxSize} from './material-graph.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 import {hasAssetDrag,readAssetDrag,assetDropHint} from './paint-asset-drag.mjs';
+import {createDocumentTabs} from './image-document-tabs.mjs';
 import {createImageEditorSelection} from './image-editor-selection.mjs';
 import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails.mjs';
 import {createImageGradientTool} from './image-gradient-tool.mjs';
@@ -140,7 +141,11 @@ function remember(project){try{localStorage.setItem('arachne-image-selection:'+p
 export function createDocumentEditor(ctx,bridge){
   bridge={...bridge,...bridge.imageColors};
   const {host,state}=ctx,life=new AbortController(),signal=life.signal,imageView=createImageEditorSelection(ctx.project,{areaId:ctx.areaId,saved:state.imageSelections,onChange:ctx.onChange}),project=imageView.project;
-  const header=el('div','editor-toolbar'),picker=choice('图像文档',[],'',value=>{if(painter.isEditing()||selection.isTransforming())return;selectImage(project,{documentId:value||null,layerId:null,target:'pixels'});});
+  const canSwitchImage=()=>!writing()&&!drawingGesture()&&!nav&&!selection.isDragging()&&!selection.isTransforming();
+  const header=el('div','editor-toolbar'),picker=choice('图像文档',[],'',value=>{
+    if(!canSwitchImage()){picker.value=project.imageContext?.documentId??'';syncSelectMenu(picker);return;}
+    selectImage(project,{documentId:value||null,layerId:null,target:'pixels'});
+  });
   const run=fn=>Promise.resolve().then(fn).catch(error=>{status.textContent=error.message;ctx.error(error);});
   const create=button('新建图像',()=>{const origin=imageSelectionOrigin(project),documentId=crypto.randomUUID(),layerId=crypto.randomUUID();void run(async()=>{
     const defaultName='未命名图像 '+(Object.keys(project.document.paint.imageDocuments??{}).length+1);
@@ -2109,6 +2114,14 @@ export function createDocumentEditor(ctx,bridge){
     else control.title=control.getAttribute('aria-label')+(control===healButton?' · Shift + J · Alt / Option 单击取样':' · J');shapeButton.disabled=!canCreateShape();
     penButton.disabled=!image||!!pendingImageEdit||bridge.busy();
   }
+  const tabs=createDocumentTabs({host,view:imageView,saved:state.imageTabs,canSwitch:canSwitchImage,
+    select:target=>selectImage(project,target),onChange:ctx.onChange,
+    readPose:()=>({zoom,pan:[...pan],angle,mirror}),
+    restorePose:pose=>{
+      zoom=pose?.zoom??1;pan=pose?.pan??[0,0];angle=pose?.angle??0;mirror=pose?.mirror??false;
+      geometryKey='';
+    }
+  });
   function sync(reselect=false){
     if(disposed||!shown||!project.document)return;const doc=project.document;
     brushBinding.sync(reselect);
@@ -2125,7 +2138,11 @@ export function createDocumentEditor(ctx,bridge){
       }
       if(saved?.documentId&&(!project.imageContext||strokeQueue.failure))project.selectImage(saved);
     }
-    let image=currentDocument(project);if(!image){const documentId=Object.keys(doc.paint.imageDocuments??{})[0]||null;if(project.imageContext?.documentId!==documentId){project.selectImage({documentId,layerId:null,target:'pixels'});return;}image=currentDocument(project);}
+    const documentId=tabs.sync(doc,project.imageContext);
+    if(project.imageContext?.documentId!==documentId){
+      project.selectImage({documentId,layerId:null,target:'pixels'});return;
+    }
+    const image=currentDocument(project);
     const c=project.imageContext,layer=currentLayer(project);
     const cleared=c?.layerId===null&&c?.layerIds?.length===0;
     if(image&&image.layers.length&&!layer&&!cleared){
@@ -2164,7 +2181,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),

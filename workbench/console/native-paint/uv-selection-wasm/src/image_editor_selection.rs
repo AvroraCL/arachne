@@ -34,7 +34,69 @@ enum Request {
     CanPublishInitial {
         layers: Vec<String>,
     },
+    Tabs {
+        documents: Vec<String>,
+        order: Vec<String>,
+        closed: Vec<String>,
+        active: Option<String>,
+        close: Option<String>,
+        move_tab: Option<TabMove>,
+    },
     Snapshot,
+}
+
+#[derive(Deserialize)]
+struct TabMove {
+    id: String,
+    target: String,
+    after: bool,
+}
+
+// The project owns the images. Closing or sorting only changes a canvas's view.
+// Resolve by id so a rename, removal or a new document cannot shift a stale index.
+fn tabs(
+    documents: Vec<String>,
+    order: Vec<String>,
+    closed: Vec<String>,
+    active: Option<String>,
+    close: Option<String>,
+    move_tab: Option<TabMove>,
+) -> Value {
+    use std::collections::HashSet;
+    let mut remaining: HashSet<_> = documents.iter().cloned().collect();
+    let mut closed: Vec<_> = closed
+        .into_iter()
+        .filter(|id| Some(id) != active.as_ref() && remaining.remove(id))
+        .collect();
+    let mut open: Vec<_> = order
+        .into_iter()
+        .chain(documents)
+        .filter(|id| remaining.remove(id))
+        .collect();
+    let mut index = active
+        .as_ref()
+        .and_then(|id| open.iter().position(|x| x == id));
+    if let Some(id) = close {
+        if let Some(i) = open.iter().position(|x| x == &id) {
+            closed.push(open.remove(i));
+            index = index.map(|n| if n > i { n - 1 } else { n });
+        }
+    }
+    let current = open
+        .get(index.unwrap_or(0))
+        .or_else(|| open.last())
+        .cloned();
+    if let Some(m) = move_tab {
+        if m.id != m.target && open.contains(&m.target) {
+            if let Some(i) = open.iter().position(|id| id == &m.id) {
+                let item = open.remove(i);
+                if let Some(at) = open.iter().position(|id| id == &m.target) {
+                    open.insert(at + usize::from(m.after), item);
+                }
+            }
+        }
+    }
+    json!({"order":open,"closed":closed,"active":current})
 }
 
 impl ImageEditorSelection {
@@ -101,6 +163,14 @@ impl ImageEditorSelection {
                         .is_some_and(|id| layers.iter().any(|layer| layer == id))
                 })
             }
+            Ok(Request::Tabs {
+                documents,
+                order,
+                closed,
+                active,
+                close,
+                move_tab,
+            }) => tabs(documents, order, closed, active, close, move_tab),
             Ok(Request::Snapshot) => json!(self.saved),
             Err(_) => Value::Null,
         }

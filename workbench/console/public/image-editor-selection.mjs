@@ -37,6 +37,6 @@ export function createImageEditorSelection(shared,{areaId,saved,onChange=()=>{}}
   }
   function subscribe(listener){listeners.add(listener);return ()=>listeners.delete(listener);}
   const project=new Proxy(shared,{get(target,key){if(key==='imageContext'){ensure();return selection;}if(key==='selectImage')return select;if(key==='subscribe')return subscribe;if(key==='isImageEditorActive')return ()=>!disposed&&shared.imageEditor===areaId&&shared.editorDomain==='image';return Reflect.get(target,key,target);}});
-  return {project,activate(){if(disposed)return;ensure();shared.activateImageEditor(areaId,selection);},isActive:()=>!disposed&&shared.imageEditor===areaId,
+  return {project,planTabs:request=>store.apply({...request,action:'tabs'}),activate(){if(disposed)return;ensure();shared.activateImageEditor(areaId,selection);},isActive:()=>!disposed&&shared.imageEditor===areaId,
     getState:()=>disposed?{}:store.apply({action:'snapshot'}),dispose(){if(disposed)return;disposed=true;unsubscribe();listeners.clear();store.close();shared.releaseImageEditor(areaId);}};
 }

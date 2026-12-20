@@ -66,3 +66,21 @@ test('a canvas retains the newest 32 project selections and restores an independ
   assert.equal(canvas.project.imageContext.layerId,'ink');
   canvas.dispose();
 });
+
+test('tab order is independent from document order, supports close last, reopen and removal',()=>{
+  const view=createImageEditorSelection(createProjectState({}),{areaId:'tabs'});
+  const documents=['a','b','c'];
+  const initial=view.planTabs({documents,order:['b','b','deleted'],closed:[],active:'b'});
+  assert.deepEqual(initial,{order:['b','a','c'],closed:[],active:'b'});
+  const step=(state,edit)=>view.planTabs({documents,...state,...edit});
+  const moved=step(initial,{moveTab:{id:'b',target:'c',after:true}});
+  assert.deepEqual(moved,{order:['a','c','b'],closed:[],active:'b'});
+  const one=step(moved,{close:'b'}),two=step(one,{close:'a'});
+  assert.equal(one.active,'c');assert.equal(two.active,'c');
+  const empty=step(two,{close:'c'});
+  assert.deepEqual(step(empty,{}),{order:[],closed:['b','a','c'],active:null});
+  assert.deepEqual(step(empty,{active:'a'}),{order:['a'],closed:['b','c'],active:'a'});
+  assert.deepEqual(step(empty,{documents:['a','new']}),{order:['new'],closed:['a'],active:'new'});
+  assert.equal(step(initial,{close:'b'}).active,'a');
+  view.dispose();
+});
