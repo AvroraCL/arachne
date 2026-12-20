@@ -2,8 +2,8 @@
 // line widths and vertex markers stay constant at every zoom level.
 const vertex=`#version 300 es
 layout(location=0) in vec4 ends;
-uniform vec2 extent, origin;
-uniform float scale, pixel, radius;
+uniform vec2 extent, origin, scale;
+uniform float pixel, radius;
 uniform bool marker, fillFaces;
 out vec2 local;
 flat out float halfLength;
@@ -132,7 +132,7 @@ export function createUVRenderer(){
     gl.disable(gl.STENCIL_TEST);gl.vertexAttribDivisor(0,1);
     gl.uniform1i(uniform.fillFaces,0);
   }
-  function draw(g,ratio,left,top,size,mode,options){
+  function draw(g,ratio,left,top,size,sizeY,mode,options){
     if(gl.isContextLost())return false;
     const {width,height}=g.canvas;
     if(canvas.width!==width)canvas.width=width;
@@ -140,7 +140,7 @@ export function createUVRenderer(){
     if(gl.drawingBufferWidth!==width||gl.drawingBufferHeight!==height)return false;
     gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(uniform.extent,width/ratio,height/ratio);gl.uniform2f(uniform.origin,left,top);
-    gl.uniform1f(uniform.scale,size);gl.uniform1f(uniform.pixel,1/ratio);
+    gl.uniform2f(uniform.scale,size,sizeY);gl.uniform1f(uniform.pixel,1/ratio);
     if(fillCount)drawSelection();
     if(options.wire)batch(0,.65,0x141519da,.325,0xe0e0e0b0,options.wireOpacity/100);
     batch(1,1,0x141416c9,.45,0xe4e4e4ff);

@@ -1912,8 +1912,18 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     setOverlap:overlap.set,
     // Includes untouched GLB slots with UVs, even before a paint stack exists.
     uvMaterials:()=>shaderInputs.keys(),
+    uvImageSize(name,channel){
+      // Read the imported maps, never the live viewport proxies.
+      const key={color:'map',metallic:'metalnessMap',roughness:'roughnessMap',normal:'normalMap',
+        emission:'emissiveMap',ao:'aoMap',alpha:'alphaMap',height:'bumpMap'}[channel];
+      for(const material of materials.get(name)??[]){
+        const base=materialState.get(material),image=(base?.[key]??base?.map??base?.normalMap)?.image;
+        if(image?.width&&image.height)return [image.naturalWidth||image.width,image.naturalHeight||image.height];
+      }
+      return null;
+    },
     uvColorImage(name){
-      // Borrow the decoded GLB image only until the native preview arrives.
+      // Untouched slots can display the original raster directly.
       // Factors, marks and nonstandard maps need the compositor instead.
       if(doc?.paint.sourceMaterials?.[name])return null;
       for(const material of materials.get(name)??[]){

@@ -71,8 +71,12 @@ async function checkDenseUV(page){
     const filled=pixel(35,48);
     selected=new Set([0,1]);draw(3);
     const overlap=pixel(35,48);
+    view.sizeY=view.size/2;selected=new Set([0]);draw(3);
+    const wideFill=pixel(35,29),outside=pixel(35,48);
+    draw(1);
+    const wideEdge=pixel(50,21);
     disposeUVOverlay(canvas);
-    return {panReads,wire,hidden,before,active,moved,old,restored,dot,filled,overlap};
+    return {panReads,wire,hidden,before,active,moved,old,restored,dot,filled,overlap,wideFill,outside,wideEdge};
   });
   assert.equal(result.panReads,0,'panning and zooming a dense UV overlay must reuse geometry');
   assert.ok(result.wire[3]>0&&result.hidden[3]===0);
@@ -83,6 +87,9 @@ async function checkDenseUV(page){
   assert.ok(result.dot[0]>220&&result.dot[1]>160);
   assert.equal(result.filled[3],88);
   assert.equal(result.overlap[3],0,'overlapping selected triangles keep even-odd fill');
+  assert.equal(result.wideFill[3],88);
+  assert.equal(result.outside[3],0);
+  assert.ok(result.wideEdge[0]>result.wideEdge[2]+100,'2:1 selection follows the shorter V axis');
 }
 
 async function verify(){
@@ -157,6 +164,10 @@ async function verify(){
     assert.ok(await actions.isVisible());
   }
   await show('modeling');
+  if(process.argv.includes('--uv-overlay-smoke')){
+    await checkDenseUV(page);
+    assert.deepEqual(errors,[]);console.log('PASS square and rectangular dense UV overlays');return;
+  }
   async function checkModeMenu(){
     const menu=page.getByRole('listbox',{name:'交互模式',exact:true});
     assert.equal(await menu.locator('input').count(),0);

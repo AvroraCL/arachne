@@ -1,4 +1,4 @@
-import {textureLayout,validUVVertex} from './texture-layout.mjs';
+import {validUVVertex} from './texture-layout.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -24,7 +24,7 @@ const pressed=(el,on)=>el.setAttribute('aria-pressed',String(on));
 const command=(label,run,shortcut='',enabled=true,icon)=>({label,run,shortcut,enabled,icon});
 const allIds=groups=>groups.map((_,i)=>i);
 
-export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,signal,material,followMaterial,view,setView,handHeld,showTiles}){
+export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,signal,material,followMaterial,view,setView,handHeld,showTiles,resolution}){
   const {project,state}=ctx;
   const options={overlay:true,grid:false,wire:true,image:true,tools:true,panel:false,snap:false,link:false,cursorPivot:false,
     tab:0,pixelUnits:false,fixedGrid:false,divisions:16,opacity:72,wireOpacity:55,keepPaint:false,...state.uvOptions};
@@ -69,14 +69,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     });list.bindTrigger(b);b.classList.add(cls);start.append(b);return b;
   }
   const fit=()=>setView(1,[0,0]);
-  const resolution=()=>textureLayout(project.document,material()).size;
+  const aspect=()=>resolution(1)/resolution();
   const drawTiles=uvTexturePages(signal,schedule);
   const actual=()=>setView(resolution()/view().extent,[0,0]);
   function frameSelection(){
     if(!vertices.size)return;
     const {center:[x,y],width,height}=uvBounds(mesh.points,vertices);
     const {extent}=view(),zoom=Math.min(40,.84/Math.max(.001,width,height));
-    setView(zoom,[(.5-x)*extent*zoom,(.5-y)*extent*zoom]);
+    setView(zoom,[(.5-x)*extent*zoom,(.5-y)*extent*zoom*aspect()]);
   }
   function zoomBy(factor){
     const {zoom,pan}=view(),next=Math.min(40,Math.max(.03,zoom*factor));
@@ -169,7 +169,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       command('游标到所选',()=>{cursor.splice(0,2,...uvBounds(mesh.points,vertices).center);refresh();ctx.onChange();},'',enabled),
       command('游标到原点',()=>{cursor.splice(0,2,0,1);refresh();ctx.onChange();}),null,
       command(vertices.size?'从所选 UV 创建参数化图形…':'新建参数化图形…',marking,'',available,'marking'),
-      command('导出 UV 布局 PNG',()=>exportUVLayout(mesh,material(),resolution()),'',!!mesh,'download')];
+      command('导出 UV 布局 PNG',()=>exportUVLayout(mesh,material(),resolution(),resolution(1)),'',!!mesh,'download')];
   }
   const modeItems=()=>[...modes.map((name,i)=>command('UV '+name+'选择',()=>chooseMode(i),
     String(i+1),true,modeIcons[i])),null,check('同步选择','link')];
@@ -365,7 +365,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!vertices.size||pending||transform||bridge.busy())return;
     if(!options.overlay)toggle('overlay');
     focus();
-    const edit=uvTransform(mesh,vertices,!options.keepPaint),pivot=options.cursorPivot?cursor:edit.center;
+    const edit=uvTransform(mesh,vertices,!options.keepPaint,aspect()),pivot=options.cursorPivot?cursor:edit.center;
     const start=point??[pivot[0]+.15,pivot[1]];
     transform={kind,edit,pivot,start,valid:true,origin:project.origin(),axis:'',entry:'',pixels:!!options.pixelUnits};
     message='移动鼠标或输入数值，'+(kind==='rotate'?'角度':kind==='move'?'X / Y 限轴，P 切换像素':'X / Y 限轴')+'，Enter 确认，Esc 取消';refresh();
@@ -381,7 +381,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       }
       dx=dy=0;
       if(kind==='move'){
-        const distance=pixels?amount/resolution():amount;
+        const distance=pixels?amount/resolution(axis==='y'?1:0):amount;
         if(axis==='y')dy=-distance;else dx=distance;
         message='移动 '+label+'  '+entry+(pixels?' px':' UV')+'　P 切换单位';
       }else if(kind==='rotate'){
@@ -394,13 +394,14 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     }else if(kind==='move'){
       if(event.shiftKey){dx*=.1;dy*=.1;}
       if(options.snap||event.ctrlKey){
-        const side=resolution();dx=Math.round(dx*side)/side;dy=Math.round(dy*side)/side;
+        dx=Math.round(dx*resolution())/resolution();dy=Math.round(dy*resolution(1))/resolution(1);
       }
       if(axis==='x')dy=0;if(axis==='y')dx=0;
-      const distance=value=>pixels?(value*resolution()).toFixed(1)+' px':value.toFixed(4);
-      message='ΔU '+distance(dx)+'    ΔV '+distance(-dy);
+      const distance=(value,i)=>pixels?(value*resolution(i)).toFixed(1)+' px':value.toFixed(4);
+      message='ΔU '+distance(dx,0)+'    ΔV '+distance(-dy,1);
     }else{
-      const x=start[0]-pivot[0],y=start[1]-pivot[1];
+      const x=start[0]-pivot[0],y=(start[1]-pivot[1])*aspect();
+      dy*=aspect();
       if(kind==='rotate'){
         a=Math.atan2(y+dy,x+dx)-Math.atan2(y,x);
         if(event.ctrlKey)a=Math.round(a*12/Math.PI)*Math.PI/12;
@@ -444,7 +445,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function arrange(){
     if(!mesh||!vertices.size||pending||transform||drag||bridge.busy())return;
     if(!options.overlay)toggle('overlay');
-    const original=mesh,origin=project.origin(),edit=uvTransform(mesh,vertices,!options.keepPaint);
+    const original=mesh,origin=project.origin(),edit=uvTransform(mesh,vertices,!options.keepPaint,aspect());
     const groups=mode===3?[...selected].map(i=>mesh.groups[3][i]):[...vertices].map(i=>[i]);
     if(mode!==3&&mode!==0&&mode!==1){ctx.error(Error('请切换为岛、顶点或边选择模式'));return;}
     const bounds=groups.map(ids=>{
@@ -484,9 +485,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const r=stage.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];
   }
   function uv([x,y]){
-    const {left,top,size}=view();return [(x-left)/size,(y-top)/size];
+    const {left,top,size,sizeY}=view();return [(x-left)/size,(y-top)/sizeY];
   }
-  function pick(point,kind=mode){return pickUV(mesh,kind,point,9/view().size);}
+  function pick(point,kind=mode){return pickUV(mesh,kind,point,9/view().size,aspect());}
   function modify(ids,extend,subtract){
     const next=extend||subtract?new Set(selected):new Set();
     for(const id of ids)if(subtract||extend&&ids.length===1&&next.has(id))next.delete(id);else next.add(id);
@@ -507,7 +508,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const hit=pick(pointer);
     if(['move','rotate','scale'].includes(tool)&&!e.shiftKey){
       const center=vertices.size&&(options.cursorPivot?cursor:uvBounds(mesh.points,vertices).center);
-      const [du,dv]=center?pointer.map((n,i)=>(n-center[i])*view().size):[Infinity,Infinity];
+      const {size,sizeY}=view();
+      const [du,dv]=center?pointer.map((n,i)=>(n-center[i])*(i?sizeY:size)):[Infinity,Infinity];
       const axis=tool==='rotate'?'':Math.abs(dv)<9&&du>10&&du<=68?'x':Math.abs(du)<9&&dv< -10&&dv>=-68?'y':'';
       const onHandle=axis||Math.hypot(du,dv)<10||tool==='rotate'&&Math.abs(Math.hypot(du,dv)-52)<10;
       if(!onHandle&&hit<0){setSelection([]);return;}
@@ -523,7 +525,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   stage.addEventListener('pointermove',e=>{
     if(!onCanvas(e))return;
     const xy=local(e);pointer=uv(xy);
-    coordinates.textContent=options.pixelUnits?Math.round(pointer[0]*resolution())+' × '+Math.round((1-pointer[1])*resolution())+' px':'U '+pointer[0].toFixed(3)+'   V '+(1-pointer[1]).toFixed(3);
+    coordinates.textContent=options.pixelUnits?Math.round(pointer[0]*resolution())+' × '+Math.round((1-pointer[1])*resolution(1))+' px':'U '+pointer[0].toFixed(3)+'   V '+(1-pointer[1]).toFixed(3);
     if(transform){preview(pointer,e);return;}
     if(!drag||drag.id!==e.pointerId)return;
     const [x,y]=drag.start,dx=xy[0]-x,dy=xy[1]-y;
@@ -579,7 +581,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(!mod&&event.shiftKey&&key==='w'){if(!event.repeat)arrange();return true;}
     const nudge={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[key];
     if(nudge&&vertices.size&&!mod&&!event.altKey){
-      if(!event.repeat&&!pending)apply(nudge.map(n=>n*(event.shiftKey?10:1)/resolution()));
+      if(!event.repeat&&!pending)apply(nudge.map((n,i)=>n*(event.shiftKey?10:1)/resolution(i)));
       return true;
     }
     if(key==='home')fit();
@@ -609,6 +611,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   window.addEventListener('blur',()=>{if(drag||transform)cancel();},{signal});
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
-  return {sync,schedule,keydown,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
+  return {sync,schedule,refresh,keydown,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
     state:()=>({uvOptions:{...options},uvMode:mode,uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }

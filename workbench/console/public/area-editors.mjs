@@ -109,7 +109,7 @@ function syncInspectionControl(control,inspection,doc){
 }
 function materialPreviewText(frame,inspection,preview,revision){
   const request=frame?.request,size=request?.size;
-  const actual=size?`${size} × ${size}${size===4096?' 4K'+(request.cached?' 缓存':''):''}`:'等待实时预览';
+  const actual=size?`预览 ${size} × ${size}${request.cached?' 缓存':''}`:'等待实时预览';
   const pending=inspection&&(inspection.kind==='mask'?request?.inspectMask:request?.isolatedLayer)!==inspection.id;
   const label=pending?'正在准备临时预览…':request?.inspectMask?'蒙版 ':request?.isolatedLayer?'独显 ':'';
   const state=preview?.error||preview?.phase==='error'?'　更新失败':preview?.phase==='retrying'?'　正在重试…':preview?.phase==='refining'?'　'+detailProgressText(preview):
@@ -1258,6 +1258,7 @@ export function registerAreaEditors(registry,bridge){
         readComponents:modeler.readComponents,
         activeFaceMaterial:modeler.activeFaceMaterial,
         uvMaterials:viewport.uvMaterials,
+        uvImageSize:viewport.uvImageSize,
         uvColorImage:viewport.uvColorImage,
         selectComponents:selection=>{
           if(mode!=='edit'||!modeler.selectComponents(selection))return false;
@@ -2637,17 +2638,31 @@ export function registerAreaEditors(registry,bridge){
 
 // UV editors paint synchronously into their own canvases. Share only a small
 // scratch buffer, so visiting another channel cannot retain a second 4K image.
-let uvRasterStrip;
-function drawPreviewChannel(canvas,frame,channel,guide){
+let uvRasterStrip,uvStripCanvas;
+function drawPreviewChannel(canvas,frame,channel,guide,width=frame.request.size,height=width){
   const {pixels,request:{size}}=frame,stripHeight=Math.min(128,size);
-  if(canvas.width!==size||canvas.height!==size)canvas.width=canvas.height=size;
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
   const context=canvas.getContext('2d');
+  const resize=width!==size||height!==size;
+  if(resize){
+    // Resample one band at a time instead of allocating a second full frame.
+    uvStripCanvas??=document.createElement('canvas');
+    if(uvStripCanvas.width!==size||uvStripCanvas.height!==stripHeight){
+      uvStripCanvas.width=size;uvStripCanvas.height=stripHeight;
+    }
+    context.clearRect(0,0,width,height);
+  }
+  const target=resize?uvStripCanvas.getContext('2d'):context;
   if(uvRasterStrip?.width!==size)uvRasterStrip=context.createImageData(size,stripHeight);
   const {data}=uvRasterStrip;
   for(let top=0;top<size;top+=stripHeight){
     const bottom=Math.min(top+stripHeight,size);
     renderChannel(pixels,size,channel,data,top*size,guide);
-    context.putImageData(uvRasterStrip,0,top,0,0,size,bottom-top);
+    target.putImageData(uvRasterStrip,0,resize?0:top,0,0,size,bottom-top);
+    if(resize){
+      const y=Math.round(top*height/size),rows=Math.round(bottom*height/size)-y;
+      if(rows)context.drawImage(uvStripCanvas,0,0,size,bottom-top,0,y,width,rows);
+    }
   }
 }
 function createImageEditor(ctx,bridge,uv){
@@ -2674,18 +2689,22 @@ function createImageEditor(ctx,bridge,uv){
     channels.parentElement.classList.add('uv-channel');
     slotPicker.parentElement.classList.add('uv-texture-set');
   }
+  let imageWidth=1,imageHeight=1,sourceSize=null,directImage=null;
+  // Native material frames have square, power-of-two tiers. They do not
+  // determine the UV image dimensions or its pixel coordinate system.
+  const slotLimit=()=>Math.min(4096,Math.max(512,2**Math.ceil(Math.log2(Math.max(imageWidth,imageHeight)))));
   const slotView=uv&&createLiveView({canvas:el('canvas'),guide:el('canvas'),renderCanvas:false,viewport:{showLivePaint(){}},
     context:()=>{
       const doc=project.document;
-      if(!shown||!slot||!doc)return null;
+      if(!shown||!slot||!doc||directImage)return null;
       const tileBase=!Object.hasOwn(doc.paint.textureSets??{},slot);
-      const prefs=bridge.preferences();
-      return {id:doc.id,revision:doc.revision,textureSet:slot,tileBase,key:JSON.stringify([doc.id,doc.revision,slot,tileBase]),
-        textureLimit:textureLayout(doc,slot).size,fastSize:512,detail:prefs.autoDetail&&textureLayout(doc,slot).size>512,detailDelay:prefs.detailDelay};
+      const prefs=bridge.preferences(),textureLimit=slotLimit(),fastSize=textureLimit===1024?1024:512;
+      return {id:doc.id,revision:doc.revision,textureSet:slot,tileBase,key:JSON.stringify([doc.id,doc.revision,slot,tileBase,textureLimit]),
+        textureLimit,fastSize,detail:prefs.autoDetail&&textureLimit>fastSize,detailDelay:prefs.detailDelay};
     },
     onFrame(next){
-      if(next.request.textureSet!==slot||next.request.id!==project.document?.id)return;
-      const size=textureLayout(project.document,slot).size;
+      if(directImage||next.request.textureSet!==slot||next.request.id!==project.document?.id)return;
+      const size=slotLimit();
       slotFrame=next.request.size<=size?next:{...next,pixels:reduceMaterial(next.pixels,next.request.size,size),request:{...next.request,size}};
       updateTextureUsage(slotView,{sources:[next.pixels,slotFrame.pixels],textures:[]});
       displayFrame(slotFrame,channel);updateStatus();
@@ -2696,14 +2715,15 @@ function createImageEditor(ctx,bridge,uv){
     }
   });
   function resetSlot(){
-    slotFrame=null;slotDraft=null;slotDocument=null;releaseRaster();slotView.clear();
+    directImage=null;slotFrame=null;slotDraft=null;slotDocument=null;slotStatus=null;releaseRaster();slotView.clear();
   }
   let uvModel,uvNames=[];
+  const uvSizes=new Map();
   function updateSlot(doc){
     if(!uv||!doc)return;
     const scene=project.scene;
     const model=doc.source.files?.[doc.source.reviewSource]??doc.source.reviewSource;
-    if(model!==uvModel){uvModel=model;uvNames=[];}
+    if(model!==uvModel){uvModel=model;uvNames=[];uvSizes.clear();}
     // Maximizing the UV area can temporarily park the 3D scene.
     if(scene?.projectId===doc.id&&doc.source.format==='glb'&&!doc.source.preservedSurface){
       if(scene.uvMaterials)uvNames=[...scene.uvMaterials()];
@@ -2717,16 +2737,37 @@ function createImageEditor(ctx,bridge,uv){
       slotPicker.replaceChildren(new Option(doc.source.material,''),...names.map(n=>new Option(n,n)));
       slotPicker.value=slot;visible(slotPicker,!!names.length);syncSelectMenu(slotPicker);
     }
-    if(slot&&slotDocument!==doc){
-      if(!slotFrame&&channel==='color'&&scene?.projectId===doc.id&&!Object.hasOwn(doc.paint.textureSets??{},slot)){
-        const image=scene.uvColorImage?.(slot);
-        if(image){
-          const side=Math.min(image.width,image.height,512);
-          canvas.width=canvas.height=side;
-          canvas.getContext('2d').drawImage(image,0,0,side,side);
-          drawnChannel=channel;
-        }
+    const name=slot||doc.source.material,source=scene?.projectId===doc.id?scene:null;
+    const sizeKey=JSON.stringify([name,channel]),dimensions=source?.uvImageSize?.(name,channel);
+    if(dimensions)uvSizes.set(sizeKey,dimensions);
+    sourceSize=uvSizes.get(sizeKey);
+    if(!sourceSize){
+      const stack=slot?doc.paint.textureSets?.[slot]:doc.paint;
+      const maps=stack?.layers?.[0]?.maps,asset=doc.paint.assets?.[maps?.[channel]??maps?.color];
+      if(asset?.width&&asset.height)sourceSize=[asset.width,asset.height];
+    }
+    const configured=doc.paint.textureLayout?.[name]?.size;
+    const side=textureLayout(doc,name).size;
+    const [w,h]=sourceSize??[side,side],scale=configured?configured/Math.max(w,h):1;
+    const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
+    if(width!==imageWidth||height!==imageHeight){
+      imageWidth=width;imageHeight=height;
+      if(slot&&!directImage)slotDocument=null;
+      layout();uvEditor.refresh();
+    }
+    const untouched=slot&&channel==='color'&&!configured&&!Object.hasOwn(doc.paint.textureSets??{},slot)&&!doc.paint.sourceMaterials?.[slot];
+    const original=untouched&&(source?.uvColorImage?.(slot)??(!source&&slotDocument===doc?directImage:null));
+    if(original){
+      if(directImage!==original){
+        resetSlot();directImage=original;slotDocument=doc;
+        canvas.width=imageWidth;canvas.height=imageHeight;
+        canvas.getContext('2d').drawImage(original,0,0,imageWidth,imageHeight);
+        drawnChannel=channel;
       }
+      return;
+    }
+    if(directImage)resetSlot();
+    if(slot&&slotDocument!==doc){
       slotSources=materialImageSources(doc.paint.imageDocuments,doc.paint.textureSets?.[slot]?.layers??[]);
       slotDocument=doc;slotDraft=null;slotView.refresh();
     }
@@ -2767,7 +2808,7 @@ function createImageEditor(ctx,bridge,uv){
     if(!uv)return Math.max(1,Math.min(stage.clientWidth,stage.clientHeight)-32);
     // Sidebar and tool rails float above the same full-stage UV coordinates.
     const width=stage.clientWidth;
-    return Math.max(1,Math.min(Math.max(width-108,width*.68),stage.clientHeight-40));
+    return Math.max(1,Math.min(Math.max(width-108,width*.68),(stage.clientHeight-40)*imageWidth/imageHeight));
   }
   const horizontalCenter=()=>stage.clientWidth/2;
   if(uv)uvEditor=createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints:uvShortcutHints,signal,
@@ -2779,23 +2820,30 @@ function createImageEditor(ctx,bridge,uv){
       syncSelectMenu(slotPicker);slotPicker.onchange();return true;
     },
     material:()=>slot||project.document?.source.material,handHeld:()=>space||!!nav,
+    resolution:(axis=0)=>axis%2?imageHeight:imageWidth,
     showTiles:()=>!uvMaterial().inspection&&channel,
     view:()=>{
       const width=stage.clientWidth,height=stage.clientHeight,base=extent(),size=base*zoom;
-      return {width,height,size,zoom,pan,extent:base,left:horizontalCenter()-size/2+pan[0],top:(height-size)/2+pan[1]};
+      const sizeY=size*imageHeight/imageWidth;
+      return {width,height,size,sizeY,zoom,pan,extent:base,left:horizontalCenter()-size/2+pan[0],top:(height-sizeY)/2+pan[1]};
     },
     setView:(next,offset)=>{zoom=next;pan=offset;layout();stage.focus({preventScroll:true});}
   });
   function updateStatus(size=extent()){
     const {inspection,status:preview}=uv?uvMaterial():{};
-    const text=`${Math.round(size*zoom/textureLayout(project.document,slot||project.document?.source.material).size*1000)/10}%　${materialPreviewText(frame,inspection,preview,project.document?.revision)}`;
+    const width=uv?imageWidth:textureLayout(project.document,project.document?.source.material).size;
+    const original=sourceSize&&`原图 ${sourceSize[0]} × ${sourceSize[1]}`;
+    const label=original&&!inspection&&!preview?.error&&preview?.phase!=='error'
+      ?original+(imageWidth!==sourceSize[0]||imageHeight!==sourceSize[1]?`　画布 ${imageWidth} × ${imageHeight}`:'')
+      :materialPreviewText(frame,inspection,preview,project.document?.revision);
+    const text=`${Math.round(size*zoom/width*1000)/10}%　${label}`;
     if(status.textContent!==text)status.textContent=text;
   }
   function layout(){
     if(!shown)return;
     const size=extent();
     if(uv)canvas.style.left=horizontalCenter()+'px';
-    canvas.style.width=canvas.style.height=size+'px';
+    canvas.style.width=size+'px';canvas.style.height=(uv?size*imageHeight/imageWidth:size)+'px';
     canvas.style.transform=`translate(-50%,-50%) translate(${pan[0]}px,${pan[1]}px) scale(${zoom})`;
     controls.bar.hidden=uv||!['paint','mask'].includes(mode);
     updateStatus(size);
@@ -2843,10 +2891,14 @@ function createImageEditor(ctx,bridge,uv){
   host.addEventListener('keyup',event=>{if(event.key===' ')space=false;},{signal});window.addEventListener('blur',()=>{space=false;nav=null;painter.cancel({preserveMode:true});},{signal});
   const resize=new ResizeObserver(layout);resize.observe(stage);
   function displayFrame(current,nextChannel){
-    if(!current||current.request.id!==project.document?.id||current===frame&&nextChannel===drawnChannel)return;
+    if(!current||current.request.id!==project.document?.id||directImage)return;
     if(!slot&&current.request.textureSet!==project.document.textureSetName)return;
+    const size=current.request.size,scale=Math.min(1,size/Math.max(imageWidth,imageHeight));
+    const width=uv&&sourceSize?Math.max(1,Math.round(imageWidth*scale)):size;
+    const height=uv&&sourceSize?Math.max(1,Math.round(imageHeight*scale)):size;
+    if(current===frame&&nextChannel===drawnChannel&&canvas.width===width&&canvas.height===height)return;
     const legacyUV=uv&&(project.document.source.format!=='glb'||project.document.source.preservedSurface);
-    drawPreviewChannel(canvas,current,nextChannel,legacyUV&&!current.request.inspectMask);
+    drawPreviewChannel(canvas,current,nextChannel,legacyUV&&!current.request.inspectMask,width,height);
     frame=current;drawnChannel=nextChannel;
     canvas.dataset.materialInspection=current.request.inspectMask?'mask':current.request.isolatedLayer?'layer':'';
   }

@@ -27,14 +27,14 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
     if(key==='keepPaint')input.title='仅支持 0–1 范围内的涂装转移，跨瓦片移动前请关闭';
     toggles.push([input,key]);
   };
-  const unit=()=>options.pixelUnits?resolution():1;
+  const unit=i=>options.pixelUnits?resolution(i):1;
   let bounds,ready=false;
   const transform=section(0,'UV 顶点'),summary=make('div','uv-panel-text');
   transform.append(summary);
   check(transform,'pixelUnits','像素坐标');
   const inputs=['中心 U','中心 V','宽度','高度'].map((name,i)=>
     field(transform,name,{type:'number',step:'any',min:'0'},input=>{
-      const value=input.valueAsNumber/unit();
+      const value=input.valueAsNumber/unit(i);
       if(ready&&bounds&&Number.isFinite(value)){
         const {center:[u,v],width,height}=bounds;
         if(i===0)apply([value-u,0]);
@@ -75,7 +75,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   row(display,button('适应',null,fit,'Home'),button('100%',null,actual),frame);
   const placement=section(2,'二维游标');
   const coords=['游标 U','游标 V'].map((label,i)=>field(placement,label,{type:'number',step:'any'},input=>{
-    if(Number.isFinite(input.valueAsNumber))cursor[i]=i?1-input.valueAsNumber/unit():input.valueAsNumber/unit();
+    if(Number.isFinite(input.valueAsNumber))cursor[i]=i?1-input.valueAsNumber/unit(i):input.valueAsNumber/unit(i);
     update();
   }));
   const setCursor=point=>{cursor.splice(0,2,...point);update();};
@@ -84,24 +84,24 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
   const grid=section(2,'网格');
   check(grid,'grid','显示网格');check(grid,'fixedGrid','固定细分');
   const divisions=slider(grid,'divisions','细分数',2,128);
-  function show(input,value){
-    const next=value==null?'':String(Number((value*unit()).toFixed(options.pixelUnits?2:6)));
+  function show(input,value,i){
+    const next=value==null?'':String(Number((value*unit(i)).toFixed(options.pixelUnits?2:6)));
     if(input.value!==next&&document.activeElement!==input){
       input.value=next;input.dispatchEvent(new Event('range-ui'));
     }
   }
   return ({mesh,vertices,pending,material,tool})=>{
-    dimensions.textContent=resolution()+' × '+resolution()+' px';
+    dimensions.textContent=resolution()+' × '+resolution(1)+' px';
     ready=!!mesh&&!pending;
     bounds=vertices.size?uvBounds(mesh.points,vertices):null;
     summary.textContent=bounds?'已选 '+vertices.size+' 个顶点':'未选择 UV';
     const values=bounds?[bounds.center[0],1-bounds.center[1],bounds.width,bounds.height]:[];
     inputs.forEach((input,i)=>{
-      input.max=String(unit()*(options.keepPaint?1:i%2?100:10));
+      input.max=String(unit(i)*(options.keepPaint?1:i%2?100:10));
       input.dataset.scrubSpeed=options.pixelUnits?'1':'.01';
-      input.dataset.scrubDisplayMax=String(unit()*Math.max(1,Math.ceil(values[i]??1)));
+      input.dataset.scrubDisplayMax=String(unit(i)*Math.max(1,Math.ceil(values[i]??1)));
       input.disabled=!ready||!bounds||(i>=2&&!values[i]);
-      show(input,values[i]);
+      show(input,values[i],i);
     });
     for(const b of reflect.children)b.disabled=!ready||!bounds;
     align.disabled=!ready||!bounds;
@@ -112,7 +112,7 @@ export function createUVSidebar({resolution,pages,options,cursor,button,make,tog
     unwrap.disabled=pack.disabled=!ready;
     mark.disabled=!ready;
     mark.textContent=vertices.size?'从所选 UV 创建参数化图形…':'新建参数化图形…';
-    show(coords[0],cursor[0]);show(coords[1],1-cursor[1]);
+    show(coords[0],cursor[0],0);show(coords[1],1-cursor[1],1);
     divisions.disabled=!options.fixedGrid||!options.grid;
   };
 }

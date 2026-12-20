@@ -29,15 +29,15 @@ function selectionPath({points,triangles},mode,selected){
   return path;
 }
 
-function drawWires(g,size,mesh,mode,selected,vertices,options){
+function drawWires(g,size,sizeY,mesh,mode,selected,vertices,options){
   const {points,edges}=mesh;
   const paths=[new Path2D(),new Path2D(),new Path2D()];
   edges.forEach(({ids:[a,b],boundary},i)=>{
     const active=mode===1?selected.has(i):vertices.has(a)&&vertices.has(b);
     const path=paths[active?2:boundary?1:0];
-    path.moveTo(...points[a]);path.lineTo(...points[b]);
+    path.moveTo(points[a][0]*size,points[a][1]*sizeY);path.lineTo(points[b][0]*size,points[b][1]*sizeY);
   });
-  function lines(path,color,w){g.lineWidth=w/size;g.strokeStyle=color;g.stroke(path);}
+  function lines(path,color,w){g.lineWidth=w;g.strokeStyle=color;g.stroke(path);}
   if(options.wire){
     g.globalAlpha=options.wireOpacity/100;
     lines(paths[0],'#141519da',1.3);lines(paths[0],'#e0e0e0b0',.65);
@@ -51,15 +51,15 @@ function drawWires(g,size,mesh,mode,selected,vertices,options){
       let x=0,y=0;
       for(const id of ids){x+=points[id][0];y+=points[id][1];}
       x/=ids.length;y/=ids.length;
-      const r=(selected.has(i)?2.4:mode===0?1.65:1.15)/size;
-      dots[+selected.has(i)].rect(x-r,y-r,2*r,2*r);
+      const r=selected.has(i)?2.4:mode===0?1.65:1.15;
+      dots[+selected.has(i)].rect(x*size-r,y*sizeY-r,2*r,2*r);
     });
     g.fillStyle='#191919';g.fill(dots[0]);g.fillStyle='#ffb24e';g.fill(dots[1]);
   }
 }
 
 // Draw the UVs at screen resolution, independent of material preview quality.
-export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,selected,vertices,options,box,cursor,tool,drawInspection,resolution=4096,drawTiles){
+export function drawUVOverlay(canvas,{width,height,size,sizeY=size,left,top},mesh,mode,selected,vertices,options,box,cursor,tool,drawInspection,resolution=4096,drawTiles){
   const ratio=Math.min(devicePixelRatio||1,2),g=canvas.getContext('2d');
   const previous=overlays.get(canvas);
   if(previous&&previous.mesh!==mesh)disposeUVOverlay(canvas);
@@ -68,18 +68,19 @@ export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,sele
   g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,width,height);
   if(!width||!height)return;
   drawTiles?.(g);
-  const X=u=>left+u*size,Y=v=>top+v*size;
+  const X=u=>left+u*size,Y=v=>top+v*sizeY;
   const line=(x,y,x1,y1)=>{g.moveTo(x,y);g.lineTo(x1,y1);};
   const stroke=(color,weight=1)=>{g.strokeStyle=color;g.lineWidth=weight;g.stroke();};
   const crisp=x=>Math.round(x)+.5;
   if(options.grid){
     const step=options.fixedGrid?1/options.divisions:2**Math.ceil(Math.log2(20/size));
+    const stepY=options.fixedGrid?step:2**Math.ceil(Math.log2(20/sizeY));
     for(const major of [false,true]){
       g.beginPath();
       for(let i=options.fixedGrid?0:Math.ceil(-left/(step*size));i<=(options.fixedGrid?options.divisions:(width-left)/(step*size));i++)
         if((i%4===0)===major)line(crisp(X(i*step)),0,crisp(X(i*step)),height);
-      for(let i=options.fixedGrid?0:Math.ceil(-top/(step*size));i<=(options.fixedGrid?options.divisions:(height-top)/(step*size));i++)
-        if((i%4===0)===major)line(0,crisp(Y(i*step)),width,crisp(Y(i*step)));
+      for(let i=options.fixedGrid?0:Math.ceil(-top/(stepY*sizeY));i<=(options.fixedGrid?options.divisions:(height-top)/(stepY*sizeY));i++)
+        if((i%4===0)===major)line(0,crisp(Y(i*stepY)),width,crisp(Y(i*stepY)));
       stroke(major?'#98989834':'#9898981a');
     }
     g.beginPath();line(0,crisp(Y(1)),width,crisp(Y(1)));stroke('#ae5256');
@@ -88,19 +89,21 @@ export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,sele
     for(let i=0;i<=1;i++){
       const label=String(options.pixelUnits?i*resolution:i);
       if(Y(1)+16<height)g.fillText(label,crisp(X(i))+4,Y(1)+14);
-      if(left>16)g.fillText(label,left-g.measureText(label).width-6,Y(1-i)-4);
+      const labelY=String(options.pixelUnits?Math.round(i*resolution*sizeY/size):i);
+      if(left>16)g.fillText(labelY,left-g.measureText(labelY).width-6,Y(1-i)-4);
     }
   }
-  g.strokeStyle='#9999';g.strokeRect(crisp(left),crisp(top),Math.round(size),Math.round(size));
+  g.strokeStyle='#9999';g.strokeRect(crisp(left),crisp(top),Math.round(size),Math.round(sizeY));
   if(mesh&&options.overlay){
     const cached=mesh.edges.length>=20000?geometry(canvas,mesh,mode,selected,vertices):null;
-    g.save();g.translate(left,top);g.scale(size,size);g.lineJoin='round';
+    g.save();g.translate(left,top);g.scale(size,sizeY);g.lineJoin='round';
     drawInspection?.(g);
-    if(!cached?.renderer?.draw(g,ratio,left,top,size,mode,options)){
+    if(!cached?.renderer?.draw(g,ratio,left,top,size,sizeY,mode,options)){
       if(selected.size&&mode>=2){
         g.fillStyle='#ff922d58';g.fill(selectionPath(mesh,mode,selected),'evenodd');
       }
-      drawWires(g,size,mesh,mode,selected,vertices,options);
+      g.scale(1/size,1/sizeY);
+      drawWires(g,size,sizeY,mesh,mode,selected,vertices,options);
     }
     g.restore();
     if(mesh.pins?.size){
@@ -134,14 +137,14 @@ export function drawUVOverlay(canvas,{width,height,size,left,top},mesh,mode,sele
   }
 }
 
-export function exportUVLayout(mesh,name,size=4096){
+export function exportUVLayout(mesh,name,size=4096,height=size){
   const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=size;
+  canvas.width=size;canvas.height=height;
   const g=canvas.getContext('2d');
   g.beginPath();
   for(const {ids:[a,b]} of mesh.edges){
     const [x,y]=mesh.points[a],[u,v]=mesh.points[b];
-    g.moveTo(x*size,y*size);g.lineTo(u*size,v*size);
+    g.moveTo(x*size,y*height);g.lineTo(u*size,v*height);
   }
   g.strokeStyle='#191919';g.lineWidth=1.5;g.stroke();
   canvas.toBlob(blob=>{

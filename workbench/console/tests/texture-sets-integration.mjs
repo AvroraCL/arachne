@@ -53,7 +53,7 @@ async function json(route,body){
 }
 const panelFixtureColor='iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAOklEQVR4nO3OMQ0AIBAEsFeCKQwxnQjMQnDAQMLSoXsryXqpzX5rHCUgICAgICAgICAgICAgIPA7sAHTJVpIv2mwBwAAAABJRU5ErkJggg==';
 // The two panels deliberately occupy identical UVs and have separate material slots.
-function panels(separate=false){
+function panels(separate=false,wide=false){
   const arrays=[new Float32Array([-.47,-.5,0,.47,-.5,0,.47,.5,0,-.47,.5,0]),
     new Float32Array([0,0,1,0,0,1,0,0,1,0,0,1]),new Float32Array([0,1,1,1,1,0,0,0]),new Uint16Array([0,1,2,0,2,3])];
   const left=arrays[0],right=left.slice();
@@ -78,7 +78,7 @@ function panels(separate=false){
   }
   const form=new FormData();form.append('model',new Blob([JSON.stringify(gltf)]),'panels.gltf');form.append('attachment',new Blob([bytes]),'panels.bin');
   const encoded=[
-    panelFixtureColor,
+    wide?'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAATUlEQVR4nO3QQQ0AIBAEsVOCKQytDsyCiSOEpI8RMK0k+6fGmq3V6yEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgPsABl8zUj9Cx/iwAAAAASUVORK5CYII=':panelFixtureColor,
     'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NsQ0AAAjDsP5/Gz/BE3SzlDnOTqp17wAAAAAAAAAAAOCxA1SvLGow048dAAAAAElFTkSuQmCC'
   ];
   for(const [i,file] of ['original.png','orm.png'].entries())form.append('attachment',new Blob([Buffer.from(encoded[i],'base64')]),file);
@@ -751,13 +751,36 @@ async function verifyUVFollow(doc,route){
   await area.getByRole('button',{name:'交互模式',exact:true}).click();
   await page.getByRole('option',{name:'编辑模式',exact:true}).click();
   await canvas.press('3');
-  const originalPreview=page.waitForResponse(r=>r.url().endsWith('/paint/live')&&r.request().postDataJSON()?.textureSet==='Latch'&&r.request().postDataJSON().tileBase);
+  const previews=[];
+  page.on('request',r=>{if(r.url().endsWith('/paint/live')&&r.postDataJSON()?.textureSet==='Latch')previews.push(r.postDataJSON().resolution);});
   await until(async()=>{await pick(.65);return (await area.innerText()).includes('已选 1 面');},'选中副材质面');
   await until(async()=>await picker.inputValue()==='Latch'&&await stage.getAttribute('data-uv-count')==='1','UV 跟随活动面');
-  assert.equal((await originalPreview).status(),200);
+  const checkOriginal=async()=>{
+    const image=uv.getByLabel('UV 画布');
+    assert.deepEqual(await image.evaluate(c=>[c.width,c.height]),[64,32]);
+    const rect=await image.boundingBox();
+    assert.ok(Math.abs(rect.width-rect.height*2)<1);
+    assert.match(await uv.innerText(),/原图 64 × 32/);
+    assert.deepEqual(previews,[],'Untouched GLB color uses the original image without requesting a square bake');
+  };
   // Probe the green stripe in original.png, away from the shared gray region.
   const pixel=()=>uv.getByLabel('UV 画布').evaluate(c=>Array.from(c.getContext('2d').getImageData(Math.floor(c.width*.8),Math.floor(c.height*.5),1,1).data).slice(0,3));
   await until(async()=>String(await pixel())==='30,154,83','UV 显示原模型副材质贴图');
+  await checkOriginal();
+  const bounds=await uv.getByLabel('UV 画布').boundingBox();
+  await page.mouse.move(bounds.x+bounds.width*.5,bounds.y+bounds.height*.25);
+  const [u,v]=(await uv.locator('.uv-coordinates').textContent()).match(/[\d.]+/g).map(Number);
+  assert.ok(Math.abs(u-.5)<.01&&Math.abs(v-.75)<.01,`Unexpected UV coordinates ${u}, ${v}`);
+  await uv.getByRole('button',{name:'UV',exact:true}).click();
+  const downloading=page.waitForEvent('download');
+  await page.getByRole('menuitem',{name:'导出 UV 布局 PNG'}).click();
+  const png=await fs.readFile(await (await downloading).path());
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[64,32]);
+  await uv.getByRole('button',{name:'展开UV 侧栏'}).click();
+  const sidebar=uv.getByRole('complementary',{name:'UV 侧栏'});
+  await sidebar.getByText('64 × 32 px',{exact:true}).waitFor();
+  await sidebar.getByRole('tab',{selected:true}).press('n');
+  await sidebar.waitFor({state:'hidden'});
   const pin=async()=>{
     await uv.getByRole('button',{name:'视图',exact:true}).click();
     await page.getByRole('menuitem',{name:'固定当前贴图'}).click();
@@ -771,6 +794,7 @@ async function verifyUVFollow(doc,route){
   await uv.getByRole('button',{name:'同步选择',exact:true}).click();
   await pick(.65);
   await until(async()=>await picker.inputValue()==='Latch'&&await stage.getAttribute('data-uv-count')==='1','开启同步选择后重新跟随副材质面');
+  await checkOriginal();
   assert.equal((await json(route)).revision,doc.revision);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -893,6 +917,15 @@ async function verifySourceShader(doc,route){
   assert.deepEqual(errors,[]);
   console.log('PASS direct source graph, GLB map links, isolated save, undo/redo and reopen');
   if(process.argv.includes('--glass'))await verifyGlass(page,shader,route,selectSlot,errors);
+  await shader.getByRole('button',{name:'编辑器类型',exact:true}).click();
+  await page.getByRole('option',{name:'UV 编辑器',exact:true}).click();
+  const uv=page.locator('.editor-area[data-editor=uv]:visible').first();
+  await uv.getByRole('button',{name:'UV 纹理集',exact:true}).click();
+  await page.getByRole('option',{name:'Latch',exact:true}).click();
+  await until(()=>uv.getByLabel('UV 画布').evaluate(c=>c.width===64&&c.height===32),'已编辑的材质保持原图画布尺寸');
+  assert.match(await uv.innerText(),/原图 64 × 32/);
+  assert.deepEqual(errors,[]);
+  console.log('PASS rectangular UV canvas after material edits');
 }
 async function verifyGlass(page,shader,route,selectSlot,errors){
   const stage=shader.locator('.shader-stage'),paint=route+'/paint';
@@ -1489,7 +1522,7 @@ try{
     const {verifySlotCli}=await import('./slot-cli-check.mjs');
     await verifySlotCli({origin,data,panels:panels(),json,stop:()=>stopFixture(server)});
   }else{
-    const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke||hiddenBakeSmoke)});
+    const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels(hiddenRenderSmoke||hiddenBakeSmoke,process.argv.includes('--source-shader'))});
     const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
     await (process.argv.includes('--source-shader')?verifySourceShader:hiddenRenderSmoke?verifyHiddenRender:hiddenBakeSmoke?verifyHiddenBake:commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
   }

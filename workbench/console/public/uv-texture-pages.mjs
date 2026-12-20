@@ -31,7 +31,7 @@ export function uvTexturePages(signal,refresh){
   }
   return (g,doc,name,view,opacity,channel)=>{
     const layout=textureLayout(doc,name);
-    const {left,top,width,height,size}=view;
+    const {left,top,width,height,size,sizeY=size}=view;
     const keep=new Set();
     let pending=false;
     g.save();g.globalAlpha=opacity;
@@ -39,25 +39,25 @@ export function uvTexturePages(signal,refresh){
       const binding=tileMap(tile,channel);
       if(!binding)continue;
       const t={number:tile.number,...binding};
-      const n=t.number-1001,l=left+(n%10)*size,b=top-Math.floor(n/10)*size;
-      if(l>=width||b>=height||l+size<=0||b+size<=0)continue;
-      if(t.color){g.fillStyle=t.color;g.fillRect(l,b,size,size);}
+      const n=t.number-1001,l=left+(n%10)*size,b=top-Math.floor(n/10)*sizeY;
+      if(l>=width||b>=height||l+size<=0||b+sizeY<=0)continue;
+      if(t.color){g.fillStyle=t.color;g.fillRect(l,b,size,sizeY);}
       else{
         const source=doc.paint.assets[t.asset];if(!source)continue;
-        const region=(pos,extent,pixels)=>{
-          const start=Math.max(0,Math.floor(-pos/size*pixels/256)*256);
-          const end=Math.min(pixels,Math.ceil((extent-pos)/size*pixels/256)*256);
+        const region=(pos,extent,pixels,span)=>{
+          const start=Math.max(0,Math.floor(-pos/span*pixels/256)*256);
+          const end=Math.min(pixels,Math.ceil((extent-pos)/span*pixels/256)*256);
           return [start,end-start];
         };
-        const [x,w]=region(l,width,source.width),[y,h]=region(b,height,source.height);
-        const side=Math.min(2048,layout.size,2**Math.ceil(Math.log2(Math.max(64,size))));
+        const [x,w]=region(l,width,source.width,size),[y,h]=region(b,height,source.height,sizeY);
+        const side=Math.min(2048,layout.size,2**Math.ceil(Math.log2(Math.max(64,size,sizeY))));
         const key=[doc.id,t.asset,x,y,w,h,side].join('/');
         keep.add(key);
         if(!images.has(key)){
           images.set(key,{id:doc.id,asset:t.asset,x,y,w,h,side,controller:new AbortController()});pending=true;
         }
         const bmp=images.get(key).bitmap;
-        if(bmp)g.drawImage(bmp,l+x*size/source.width,b+y*size/source.height,w*size/source.width,h*size/source.height);
+        if(bmp)g.drawImage(bmp,l+x*size/source.width,b+y*sizeY/source.height,w*size/source.width,h*sizeY/source.height);
       }
       if(size>64){
         g.fillStyle='#161719ce';g.fillRect(l+4,b+4,44,19);

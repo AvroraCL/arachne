@@ -55,7 +55,7 @@ export function modelSelectionFromUV(mesh,mode,selected,active){
   return {node,mode:elements[kind],multiple:nodes.size>1,parts:uv.length?uvSelectionLink({mode:kind,parts,uv}).parts:[]};
 }
 
-export function pickUV(mesh,mode,[x,y],radius){
+export function pickUV(mesh,mode,[x,y],radius,aspect=1){
   const {points,triangles,groups}=mesh;
   if(mode>=2){
     for(let i=triangles.length-1;i>=0;i--){
@@ -68,10 +68,12 @@ export function pickUV(mesh,mode,[x,y],radius){
     return -1;
   }
   let best=-1,dist=radius*radius;
+  y*=aspect;
   groups[mode].forEach(([i,j],index)=>{
     let [u,v]=points[i];
+    v*=aspect;
     if(j!==undefined){
-      const dx=points[j][0]-u,dy=points[j][1]-v;
+      const dx=points[j][0]-u,dy=points[j][1]*aspect-v;
       const t=Math.max(0,Math.min(1,((x-u)*dx+(y-v)*dy)/(dx*dx+dy*dy||1)));
       u+=dx*t;v+=dy*t;
     }
@@ -90,13 +92,14 @@ export function uvBounds(points,ids){
   return {center:[(left+right)/2,(top+bottom)/2],width:right-left,height:bottom-top};
 }
 
-export function uvTransform(mesh,selection,udim=false){
+export function uvTransform(mesh,selection,udim=false,aspect=1){
   const ids=[...selection],pairs=new Float64Array(ids.length*2);
   ids.forEach((id,i)=>pairs.set(mesh.points[id],i*2));
   const {center}=uvBounds(mesh.points,ids);
   function preview([dx,dy],angle=0,sx=1,sy=sx,pivot=center){
     const [x,y]=pivot,cos=Math.cos(angle),sin=Math.sin(angle);
-    const a=sx*cos,b=sx*sin,c=-sy*sin,d=sy*cos;
+    // Rotate in image pixels, then return to normalized UV coordinates.
+    const a=sx*cos,b=sx*sin/aspect,c=-sy*sin*aspect,d=sy*cos;
     const result=transformUVPairs(pairs,[a,b,c,d,x+dx-a*x-c*y,y+dy-b*x-d*y]);
     let valid=true;
     ids.forEach((id,i)=>{

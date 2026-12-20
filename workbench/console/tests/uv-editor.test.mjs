@@ -11,6 +11,19 @@ import {uvTopology,pickUV,uvTransform,uvBounds,readLinkedUV,modelSelectionFromUV
 import {readUVLayout,analyzeUVLayout} from '../mesh-uv.mjs';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
+test('rectangular textures use screen-space pick radii and pixel-space rotations',()=>{
+  const mesh={points:[[.5,.5],[.75,.5]],groups:[[[0],[1]],[[0,1]]]};
+  assert.equal(pickUV(mesh,0,[.5,.515],.01,.5),0);
+  assert.equal(pickUV(mesh,1,[.6,.515],.01,.5),0);
+  assert.equal(pickUV(mesh,1,[.6,.525],.01,.5),-1);
+  assert.equal(pickUV(mesh,0,[.5,.515],.01,2),-1);
+  const tx=uvTransform(mesh,[0,1],false,.5);
+  assert.ok(tx.preview([0,0],Math.PI/2));
+  assert.deepEqual(mesh.points,[[.625,.25],[.625,.75]]);
+  tx.restore();
+  assert.deepEqual(mesh.points,[[.5,.5],[.75,.5]]);
+});
+
 
 const cube=()=>execFileSync(paintToolsExecutable(),['primitive-glb','cube','盒子']);
 function fixture(){
