@@ -1,24 +1,46 @@
 // Drive the installed application, either against GitHub or an isolated candidate mirror.
 import {candidateMirror} from './candidate-mirror.mjs';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import fs from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const require=createRequire(new URL('../../workbench/console/package.json',import.meta.url));
 const {_electron:electron}=require('playwright-core');
-const {RUNNER_TEMP,ARACHNE_INSTALL:app,EXPECTED_VERSION:target,GITHUB_STEP_SUMMARY}=process.env;
+const {RUNNER_TEMP,ARACHNE_INSTALL:installed,EXPECTED_VERSION:route,GITHUB_STEP_SUMMARY}=process.env;
 assert(process.platform==='win32' && process.env.GITHUB_ACTIONS==='true');
-assert.match(target,/^\d+\.\d+\.\d+$/);
+// A plain version uses the workflow's installed release. For a newer baseline
+// specify an explicit route, e.g. 0.3.4->0.4.0. Never change the live channel.
+const match=/^(?:(0\.3\.4)->)?(\d+\.\d+\.\d+)$/.exec(route);
+assert.ok(match,'Expected a target version or 0.3.4->TARGET');
+const [,release,target]=match;
+const base=release||process.env.BASE_VERSION||'0.2.0';
+let app=installed;
+if(release){
+  const setup=path.join(RUNNER_TEMP,'baseline-'+release+'.exe');
+  app=path.join(RUNNER_TEMP,'Arachne-'+release);
+  const url='https://github.com/AvroraCL/arachne/releases/download/v'+release+'/Arachne-'+release+'-windows-x64-setup.exe';
+  execFileSync('curl.exe',['--fail','--location','--retry','3','--silent','--show-error','-o',setup,url]);
+  const hash=createHash('sha256');
+  for await(const chunk of createReadStream(setup))hash.update(chunk);
+  assert.equal(hash.digest('hex'),'c0357e6f6fdd00dfa790cd0599395f7055fb3d45dd19344f912a3800317564ef');
+  // NSIS requires the unquoted /D option at the end of the command line.
+  execFileSync(setup,['/S','/D='+app],{windowsVerbatimArguments:true,timeout:180000});
+  console.log('Verified and installed separate official baseline',base,app);
+}
+const info=JSON.parse(await fs.readFile(path.join(app,'resources','build-info.json'),'utf8'));
+assert.equal(info.version,base);
 const exe=path.join(app,'Arachne.exe'),cli=path.join(app,'bin','arachne.exe');
 const evidence=path.join(RUNNER_TEMP,'live-update-evidence');
 const profile=await fs.mkdtemp(path.join(RUNNER_TEMP,'更新验收-'));
 await fs.mkdir(evidence);
 const env={...process.env,ARACHNE_USER_DATA_DIR:profile};
 delete env.ELECTRON_RUN_AS_NODE;
-const base=process.env.BASE_VERSION||'0.2.0';
+
 const mirror=process.env.CANDIDATE_TRANSFER
   ?await candidateMirror(await fs.mkdtemp(path.join(RUNNER_TEMP,'atlas-https-')),app,path.join(RUNNER_TEMP,'candidate.arcupdate'),target):null;
 if(mirror)env.NODE_EXTRA_CA_CERTS=mirror.cert;
@@ -73,7 +95,7 @@ async function action(page,name){
   }
   throw Error(name+' timed out');
 }
-async function launch(label,version,verify){
+async function launch(label,version,verify,{rolledBack=false}={}){
   const desktop=await electron.launch({executablePath:exe,env,timeout:60000,
     args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   let page;
@@ -100,8 +122,9 @@ async function launch(label,version,verify){
     assert.equal(s.version,version);
     assert.ok(s.enabled && !s.busy && !s.pending && !s.problem,JSON.stringify(s));
     assert.equal(s.settings.channel,'stable');
-    assert.ok(!s.settings.backup && !s.settings.locked);
-    assert.equal(s.settings.mirror,mirror && version!==base?mirror.url:'');
+    assert.ok(!s.settings.backup);
+    assert.equal(s.settings.locked,rolledBack);
+    assert.equal(s.settings.mirror,mirror && (version!==base||rolledBack)?mirror.url:'');
     await verify(page,s);
     await page.screenshot({path:path.join(evidence,label+'-updates.png')});
     await page.locator('#close-settings').click();
@@ -158,9 +181,22 @@ for(const label of ['02-restarted','03-reopened']){
     assert.equal(s.previous.id,'base');
     await page.locator('[data-update="rollback"]').waitFor();
     console.log('Confirmed active build',build,'previous',s.previous.version);
+    if(mirror && label==='03-reopened'){
+      const staged=await action(page,'rollback');
+      assert.equal(staged.pending?.id,'base');
+      assert.equal(staged.pending.version,base);
+    }
   });
 }
-if(mirror)report.push('Isolated HTTPS mirror, '+mirror.stats.ranges+' range requests. M-01 reopened on both starts.');
+if(mirror){
+  await launch('04-rolled-back',base,async(page,s)=>{
+    assert.ok(!s.current);
+    assert.equal(s.previous?.id,build);
+    assert.equal(s.previous.version,target);
+    console.log('PASS rolled back and locked',base,'previous',target);
+  },{rolledBack:true});
+  report.push('Isolated HTTPS mirror, '+mirror.stats.ranges+' range requests. M-01 reopened after upgrade and rollback.');
+}
 report.push('Stable channel: '+bytes+' of '+total+' bytes. Active build: '+build);
 await fs.appendFile(GITHUB_STEP_SUMMARY,'## Windows online upgrade passed\n\n- '+report.join('\n- ')+'\n');
-console.log('PASS Windows Update Center and two desktop launches');
+console.log('PASS Windows Update Center',base,'->',target,mirror?'-> '+base:'');
