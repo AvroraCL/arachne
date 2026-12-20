@@ -435,13 +435,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       const depth=poseDepth();
       if(depth)updateDepthRange(depth);
       if(vertexOverlay)return renderOverlay();
-      // Only interactive frames may see overrides. Captures and exports bypass them.
-      if(interactive&&displayMode==='mipmap'&&mipPreview.active&&!sequenceActive&&!unlit){
-        mipPreview.draw(previewModel||model,()=>renderer.render(scene,camera));
-        drawOutline();return;
-      }
       if(wire)return renderShadedScene(scanScene);
-      return shading.draw(previewModel||model,settings,()=>renderShadedScene(scanScene));
+      const root=previewModel||model;
+      return shading.draw(root,settings,()=>{
+        // Apply temporary colors after subdivision so geometry and UVs match material mode.
+        if(interactive&&displayMode==='mipmap'&&mipPreview.active&&!sequenceActive&&!unlit){
+          mipPreview.draw(root,()=>renderer.render(scene,camera));
+          drawOutline();return;
+        }
+        return renderShadedScene(scanScene);
+      });
     },settings,gpu);
   }
   function renderShadedScene(scanScene){

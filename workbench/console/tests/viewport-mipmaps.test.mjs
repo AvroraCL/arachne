@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import {createMeshShading} from '../public/mesh-shading.mjs';
 import {createMipPreview,validateChains,maxMipBytes} from '../public/viewport-mipmaps.mjs';
 
 const slots=new Set(['body','turret']);
@@ -41,4 +42,34 @@ test('shared chains restore multi-material slots on errors and release exactly o
   assert.equal(disposed,1);
   assert.equal(preview.active,false);
   mesh.geometry.dispose();materials.forEach(m=>m.dispose());
+});
+
+test('mip overrides preserve subdivided geometry and UVs on matched and unmatched meshes',()=>{
+  const root=new THREE.Group(),shading=createMeshShading(),preview=createMipPreview();
+  const settings={0:{mode:'smooth',subdivision:1},1:{mode:'smooth',subdivision:1}};
+  const meshes=['body','wheel'].map((name,i)=>{
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({name}));
+    mesh.userData.modelingObject=i;
+    root.add(mesh);
+    return mesh;
+  });
+  const originals=meshes.map(m=>({geometry:m.geometry,material:m.material}));
+  const surfaces=shading.draw(root,settings,()=>meshes.map(m=>m.geometry));
+  preview.apply([body([level(4),level(2)])],slots,8);
+  shading.draw(root,settings,()=>preview.draw(root,()=>{
+    meshes.forEach((mesh,i)=>{
+      assert.ok(mesh.geometry.attributes.position.count>originals[i].geometry.attributes.position.count);
+      assert.equal(mesh.geometry,surfaces[i]);
+      assert.ok(mesh.geometry.attributes.uv);
+      assert.equal(mesh.geometry.attributes.uv,surfaces[i].attributes.uv);
+    });
+    assert.notEqual(meshes[0].material,originals[0].material);
+    assert.equal(meshes[1].material,originals[1].material);
+  }));
+  preview.clear();shading.clear();
+  meshes.forEach((mesh,i)=>{
+    assert.equal(mesh.geometry,originals[i].geometry);
+    assert.equal(mesh.material,originals[i].material);
+    mesh.geometry.dispose();mesh.material.dispose();
+  });
 });
