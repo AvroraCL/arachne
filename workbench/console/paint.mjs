@@ -48,7 +48,7 @@ import {patchTiles,textureLayout,tileFiles,tileSize} from './public/texture-layo
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
-  processPaintFingerprint} from './public/uv-selection-geometry.mjs';
+  drawingPanelPlan,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 import {layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {markingLayer} from './public/marking-layer.mjs';
 import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from './public/material-layer-plan.mjs';
@@ -338,6 +338,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true,che
   for(const [id,entry] of Object.entries(textFontRegistry(doc)))checkedFontEntry(id,entry);
   validateSurfaceBindings(doc.paint);
   validateLibraries(doc.paint);
+  if(doc.paint.drawingPalette!==undefined)drawingPanelPlan({action:'palette',colors:doc.paint.drawingPalette});
   validateImageDocuments(doc.paint,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform,
     unpackStrokeBlock:unpackBlocks?unpackStrokeBlock:undefined,checkPending});
   compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets);
@@ -506,6 +507,12 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds,
         const layer=p.layers.find(item=>item.id===o.materialLayerId);
         if(layer?.instanceId)syncInstances(root,layer,['documentMaps','channels','maps']);
       }
+      continue;
+    }
+    if(op==='drawingPalette'){
+      fields(o,['op','colors']);
+      const {colors}=drawingPanelPlan({action:'palette',colors:o.colors});
+      if(colors.length)p.drawingPalette=colors;else delete p.drawingPalette;
       continue;
     }
     if(op==='library'){libraryOperation(p,o);continue;}

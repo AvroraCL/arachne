@@ -65,6 +65,7 @@ mod text_bounds;
 #[allow(dead_code)]
 mod file_hash;
 mod drawing_gestures;
+mod drawing_panels;
 mod fill_tool;
 mod geometry_cache;
 #[path = "../../model_surface_key.rs"]
@@ -1383,6 +1384,12 @@ mod wasm {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         let (request, header) = bytes.split_at(request_length);
         reply(&crate::document_export::plan(request, header))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn drawing_panel_plan(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_panels::plan(bytes))
     }
 
     #[no_mangle]

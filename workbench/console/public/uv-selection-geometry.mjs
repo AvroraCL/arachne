@@ -1963,6 +1963,13 @@ export function iccUploadLimit(){
 export const checkIccUpload=(header,length)=>projectJSON('check_icc_upload',length,header.subarray(0,128));
 export const planDocumentExport=(options,icc)=>projectJSON('plan_document_export',
   {...options,iccLength:icc?.length},icc?Uint8Array.from(icc.header):undefined);
+export const drawingPanelPlan=request=>projectJSON('drawing_panel_plan',request);
+export function navigatorPolygon(corners){
+  const data=coordinates(16);
+  data.set(corners.flat());
+  const n=kernel.navigator_clip(coordinatePointer);
+  return Array.from(data.subarray(0,2*n));
+}
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);

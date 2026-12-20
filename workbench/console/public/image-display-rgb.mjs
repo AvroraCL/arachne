@@ -24,6 +24,9 @@ export function displayColorCss(hex,space){
   return displayCss(processWorkingColor({action:'swatch',id,hex,p3}),p3);
 }
 
+export function writePickerWheel(target,side,value,space,display){
+  writePaintColorPixels(target,'paint_color_wheel',profile(space).id,display==='display-p3',value,side);
+}
 export function writePickerField(target,width,height,hue,space,display){
   writePaintColorPixels(target,'paint_color_field',profile(space).id,display==='display-p3',hue,width,height);
 }

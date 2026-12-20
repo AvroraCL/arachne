@@ -61,7 +61,10 @@ pub(super) fn process(payload: &[u8]) -> Result<Value, &'static str> {
 
 fn project_space(mut spaces: BTreeSet<String>) -> Result<String, &'static str> {
     spaces.remove("linear");
-    if spaces.iter().any(|space| working_space_label(space).is_none()) {
+    if spaces
+        .iter()
+        .any(|space| working_space_label(space).is_none())
+    {
         return Err(INVALID);
     }
     if spaces.len() < 2 {
@@ -69,12 +72,18 @@ fn project_space(mut spaces: BTreeSet<String>) -> Result<String, &'static str> {
     }
     spaces.retain(|space| !matches!(space.as_str(), "gray-g22" | "gray-linear"));
     if spaces.len() < 2 {
-        return Ok(spaces.into_iter().next().unwrap_or_else(|| "gray-g22".into()));
+        return Ok(spaces
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "gray-g22".into()));
     }
     let rec709 = |space: &str| matches!(space, "srgb" | "linear-srgb" | "rec709" | "rec709-g24");
     let target = if spaces.iter().all(|space| rec709(space)) {
         "srgb"
-    } else if spaces.iter().all(|space| rec709(space) || matches!(space.as_str(), "display-p3" | "linear-p3")) {
+    } else if spaces
+        .iter()
+        .all(|space| rec709(space) || matches!(space.as_str(), "display-p3" | "linear-p3"))
+    {
         "display-p3"
     } else {
         // AP0 has the broadest built-in RGB primaries for mixed wide-gamut projects.
@@ -231,6 +240,33 @@ pub unsafe extern "C" fn paint_color_ramp(
             hsv_rgb(step as f64 * 360.0 / intervals, 1.0, 1.0)
         };
         *pixel = [r, g, b, 255];
+    }
+    display_rgba(id, p3, false, pixels);
+}
+
+/// # Safety
+/// Output holds side * side writable RGBA pixels, as for paint_color_field.
+#[no_mangle]
+pub unsafe extern "C" fn paint_color_wheel(
+    id: usize,
+    p3: bool,
+    value: f64,
+    side: usize,
+    output: *mut u8,
+) {
+    let pixels = unsafe { std::slice::from_raw_parts_mut(output, side * side * 4) };
+    let mid = (side as f64 - 1.) * 0.5;
+    for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (i % side) as f64 - mid;
+        let y = (i / side) as f64 - mid;
+        let radius = x.hypot(y);
+        if radius > mid + 0.5 {
+            *p = [0; 4];
+            continue;
+        }
+        let h = y.atan2(x).to_degrees().rem_euclid(360.);
+        let [r, g, b] = hsv_rgb(h, (radius / mid.max(1.)).min(1.), value);
+        *p = [r, g, b, rounded_byte(255. * (mid + 0.5 - radius).min(1.))];
     }
     display_rgba(id, p3, false, pixels);
 }
