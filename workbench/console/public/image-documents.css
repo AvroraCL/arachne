@@ -1142,3 +1142,15 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .drawing-folder-list label span:first-of-type{color:#999}
 .drawing-folder-list [data-drop=after]{box-shadow:inset 0 -2px var(--chrome-accent,#4772b3)}
 .drawing-brush-manager>footer{background:transparent}
+
+.drawing-map{
+  position:relative;margin:0 auto 6px;max-width:100%;touch-action:none;cursor:crosshair;
+  background:repeating-conic-gradient(#454545 0 25%,#363636 0 50%) 0/10px 10px;
+}
+.drawing-map canvas{width:100%;display:block}
+.drawing-map svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.drawing-map polygon{fill:#ffffff06;stroke:#ff6553;stroke-width:1.75;cursor:grab;pointer-events:all}
+.drawing-map:active,.drawing-map:active polygon{cursor:grabbing}
+.drawing-map-controls{display:flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.drawing-map-controls span{flex:1;text-align:center}
+#workspace .drawing-map-controls button{width:26px;display:grid;place-items:center}

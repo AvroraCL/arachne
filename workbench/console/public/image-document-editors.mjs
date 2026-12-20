@@ -67,6 +67,7 @@ import {createImageShapeTool} from './image-shape-tool.mjs';
 import {imageShapeKinds,imageShapeSize} from './image-shapes.mjs';
 import {uvShapePayload,maxUVFeather,isSelectionAsset} from './uv-selection-region.mjs';
 import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,imageAdjustmentRamp,validImageAdjustmentField} from './image-adjustments.mjs';
+import {drawingNavigator} from './drawing-navigator.mjs';
 import {drawingDock,drawingColors} from './drawing-panels.mjs';
 import {createCurveEditor} from './image-curve-editor.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
@@ -529,7 +530,7 @@ export function createDocumentEditor(ctx,bridge){
     return !project.imageContext?.inspectMask&&hasWideGamut(imageCompositionSpace(currentDocument(project)));
   }
   let lassoShape=state.lassoShape==='polygon'?'polygon':'lasso';
-  let colorPanel,painter,gradientTool,bucketTool,cloneTool,shapeTool,moveTool,warpTool,canvasText,penTool,edgeTool,pendingImageEdit=null,pendingMoveWindow=null,previewCaption='',fillGroup=state.fillGroup==='bucket'?'bucket':'gradient';
+  let navigatorPanel,colorPanel,painter,gradientTool,bucketTool,cloneTool,shapeTool,moveTool,warpTool,canvasText,penTool,edgeTool,pendingImageEdit=null,pendingMoveWindow=null,previewCaption='',fillGroup=state.fillGroup==='bucket'?'bucket':'gradient';
   function layoutBrushOptions(){
     const width=host.clientWidth,compact=width>0&&width<780,small=width>0&&width<440;
     const enabled=['paint','mask','clone','heal','spot'].includes(mode);
@@ -587,6 +588,7 @@ export function createDocumentEditor(ctx,bridge){
       compass.style.setProperty('--view-angle',angle+'deg');degree.value=angle+'°';
     }
     updateViewStatus();
+    navigatorPanel?.refresh();
     painter?.refreshUVCursor();
     live?.interactionResolutionChanged();
     selection?.sync();gradientTool?.layout();cloneTool?.layout();shapeTool?.layout();moveTool?.layout();warpTool?.layout();canvasText?.layout();penTool?.layout();edgeTool?.sync();rulers?.layout();layoutBrushOptions();ctx.onChange();
@@ -787,6 +789,7 @@ export function createDocumentEditor(ctx,bridge){
         fastSize,visiblePixels,strokeBleed,filteredStroke:adjusted&&localEdits,detailTile:plan.detailTile,detail:prefs.autoDetail,detailDelay:prefs.detailDelay,key:JSON.stringify([doc.id,doc.revision,c.documentId,c.inspectMask?c.layerId:null])};
     },
     onFrame:frame=>{
+      navigatorPanel?.refresh(true);
       stage.dataset.strokeWindow=frame.window?.join(',')??'';
       if(moveRun&&!frame.request.operation&&frame.request.size===editingSide&&
         frame.request.revision===moveRun.revision&&moveRun.confirmed===moveRun.steps){
@@ -1447,7 +1450,7 @@ export function createDocumentEditor(ctx,bridge){
   gamutToggle.type='checkbox';gamutToggle.checked=gamutWarning;
   gamutLabel.title='橙色标出超出 sRGB 的颜色，透明度保留';
   gamutToggle.onchange=()=>{
-    gamutWarning=gamutToggle.checked;live.displayChanged();updateViewStatus();ctx.onChange();
+    gamutWarning=gamutToggle.checked;live.displayChanged();navigatorPanel.refresh(true);updateViewStatus();ctx.onChange();
   };
   gamutLabel.append(gamutToggle);
   const rulerLabel=el('label','','显示标尺 (Ctrl+R)'),rulerCheck=el('input');
@@ -1501,6 +1504,10 @@ export function createDocumentEditor(ctx,bridge){
     },
     apply:hex=>{bridge.setColor(colorTarget(),'foreground',hex);syncColors();painter.render();}
   });
+  navigatorPanel=drawingNavigator({dock,el,button,stage,canvas,signal,
+    read:()=>({doc:currentDocument(project),scale:fitScale()*zoom}),
+    center:offset=>{pan=offset;layout();},zoom:zoomImageAt,fit:()=>fitCanvas.click()
+  });
   viewOptions.append(viewMenu,rulerToggle,uvToggle,fitCanvas,actualSize);
   channels=createChannelPanel({
     el,button,stage,toolbar:viewOptions,signal,report:ctx.error,
@@ -1510,7 +1517,7 @@ export function createDocumentEditor(ctx,bridge){
     change:key=>{
       painter.cancel({preserveMode:true});
       if(key!=='color'&&currentLayer(project)?.writeChannel!==key)setMode('orbit');
-      sync();
+      sync();navigatorPanel.refresh(true);
     },
     read:imageChannel=>documentOutput(imageSelectionOrigin(project),{imageChannel},signal),
     async paint(writeChannel){
@@ -2258,6 +2265,7 @@ export function createDocumentEditor(ctx,bridge){
     // this editor so Redo can restore the image even after the empty state paints.
     if((!image&&document.activeElement===canvas)||(image&&empty.contains(document.activeElement)))stage.focus({preventScroll:true});
     empty.hidden=!!image;canvas.hidden=!image;
+    if(!image)navigatorPanel.refresh(true);
     const geometry=image?[image.width,image.height,...documentFrame(image)].join(','):'';
     if(geometry!==geometryKey){geometryKey=geometry;layout();}
     if(!image){live.clear();previewCaption='';status.textContent='';delete stage.dataset.previewSize;delete stage.dataset.previewRevision;}

@@ -1,6 +1,7 @@
 // node tests/workspace-appearance-integration.mjs --drawing-panels-m01
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {importProjectFile} from '../release-support/windows/project-file.mjs';
 
 
 export async function checkDrawingPanels({browser,origin,api,id,evidence,data}){
@@ -19,12 +20,7 @@ export async function checkDrawingPanels({browser,origin,api,id,evidence,data}){
   const ed=page.locator('.editor-area[data-editor=image]:visible').first(),cv=ed.getByLabel('图像文档画布',{exact:true});
   const ctl=n=>ed.getByRole('button',{name:n,exact:true});
   const key=k=>page.keyboard.press(k);
-  const bar=ed.locator('.document-tool-options');
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
-  const pick=async(label,value)=>{
-    await ed.getByRole('button',{name:label,exact:true}).click();
-    await page.getByRole('option',{name:value,exact:true}).click();
-  };
   try{
     await page.goto(origin+'/paint.html?project='+id);
     await page.locator('[data-area-mode=drawing]').click();
@@ -89,6 +85,68 @@ export async function checkDrawingPanels({browser,origin,api,id,evidence,data}){
     assert.ok(['柔笔','硬笔','磨损'].every(id=>ids.includes(id)));
     await key('Escape');
     console.log('PASS batch brush move, drag order, reload, rename and non-destructive ungroup');
+    const revision=(await api(route)).revision;
+    await ctl('画布导航器').click();
+    const map=ed.locator('.drawing-map'),box=map.locator('polygon');
+    await map.waitFor();
+    await ctl('实际像素').click();
+    await waitFor(async()=>await ed.locator('.drawing-map-controls span').innerText()==='100.0%');
+    await page.waitForFunction(()=>{
+      const c=document.querySelector('.drawing-map canvas');
+      return c?.getContext('2d').getImageData(Math.round(.35*c.width),Math.round(.35*c.height),1,1).data[2]===221;
+    },null,{timeout:8000});
+    const bounds=await map.boundingBox();
+    const dragView=async(distance=bounds.width*.1)=>{
+      const a=await cv.boundingBox();
+      const frame=await box.boundingBox(),x=frame.x+frame.width*.46,y=frame.y+frame.height*.5;
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.mouse.move(x+distance,y,{steps:5});await page.mouse.up();
+      const b=await cv.boundingBox();return [b.x-a.x,b.y-a.y];
+    };
+    const [dx,dy]=await dragView();
+    assert.ok(Math.abs(dx+409.6)<2&&Math.abs(dy)<2,[dx,dy].join());
+    await ctl('实际像素').click();
+    await ctl('画布视图').click();
+    const angle=ed.locator('.document-orientation-popup input[type=number]');
+    await angle.evaluate(input=>{input.value='90';input.dispatchEvent(new Event('input',{bubbles:true}));});
+    await ctl('水平镜像视图').click();await ctl('画布视图').click();
+    await waitFor(async()=> (await box.boundingBox()).height>(await box.boundingBox()).width);
+    const [mx,my]=await dragView();
+    assert.ok(Math.abs(mx)<2&&Math.abs(my-409.6)<2,[mx,my].join());
+    await map.click({position:{x:Math.round(.35*bounds.width),y:Math.round(.35*bounds.height)}});
+    await ctl('导航器缩小').click();await ctl('导航器放大').click();
+    await waitFor(async()=>await ed.locator('.drawing-map-controls span').innerText()==='100.0%');
+    await shot('drawing-panels');
+    await ctl('导航器适应画布').click();
+    assert.equal((await api(route)).revision,revision);
+    console.log('PASS navigator pixels, drag at 100%, rotated mirrored drag, zoom and fit without edits');
+    const fileMenu=page.locator('.paint-menu').filter({has:page.locator('#create-paint-backup')}).locator('summary').first();
+    await fileMenu.click();
+    const downloading=page.waitForEvent('download',{timeout:60000});
+    await page.locator('#create-paint-backup').click();
+    const archive=path.join(data,'M01-drawing.arcd');
+    await (await downloading).saveAs(archive);
+    const restored=await importProjectFile(archive,origin);
+    const restoredDoc=await api('/api/projects/'+restored);
+    assert.deepEqual(restoredDoc.paint.imageDocuments,(await api(route)).paint.imageDocuments);
+    assert.deepEqual(restoredDoc.paint.drawingPalette,['#dc6722']);
+    console.log('PASS M-01 project colors in exported and reopened .arcd');
+    const now=await api(route);
+    await api(route+'/paint/commands',{revision:now.revision,operations:[
+      op('resizeImage',{patch:{width:8192,height:4096}})
+    ]});
+    await page.reload();await cv.waitFor();
+    if(!await map.isVisible())await ctl('画布导航器').click();
+    await ctl('画布视图').click();await ctl('复位视图方向').click();await ctl('画布视图').click();
+    await ctl('实际像素').click();
+    await waitFor(async()=> Math.abs((await cv.boundingBox()).width-8192)<1);
+    const wide=await map.boundingBox();
+    assert.ok(Math.abs(wide.width/wide.height-2)<.02);
+    const stage=await ed.locator('.document-image-stage').boundingBox();
+    await waitFor(async()=>Math.abs(await box.evaluate(p=>p.getBBox().width)-stage.width/8192)<.0001);
+    const [wx,wy]=await dragView(wide.width*.1);
+    assert.ok(Math.abs(wx+819.2)<3&&Math.abs(wy)<2,[wx,wy].join());
+    console.log('PASS 8192 × 4096 aspect and pan scale');
     assert.deepEqual(errors,[]);
   }catch(err){
     console.error(errors,await ed.locator('.document-status-bar').innerText({timeout:500}).catch(()=>''));await shot('drawing-panel-error');throw err;
