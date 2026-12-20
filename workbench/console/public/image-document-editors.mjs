@@ -67,6 +67,7 @@ import {createImageShapeTool} from './image-shape-tool.mjs';
 import {imageShapeKinds,imageShapeSize} from './image-shapes.mjs';
 import {uvShapePayload,maxUVFeather,isSelectionAsset} from './uv-selection-region.mjs';
 import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,imageAdjustmentRamp,validImageAdjustmentField} from './image-adjustments.mjs';
+import {drawingDock,drawingColors} from './drawing-panels.mjs';
 import {createCurveEditor} from './image-curve-editor.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function button(text,action,label=text){const b=el('button','',text);b.type='button';b.onclick=action;b.setAttribute('aria-label',label);b.title=label;return b;}
@@ -528,7 +529,7 @@ export function createDocumentEditor(ctx,bridge){
     return !project.imageContext?.inspectMask&&hasWideGamut(imageCompositionSpace(currentDocument(project)));
   }
   let lassoShape=state.lassoShape==='polygon'?'polygon':'lasso';
-  let painter,gradientTool,bucketTool,cloneTool,shapeTool,moveTool,warpTool,canvasText,penTool,edgeTool,pendingImageEdit=null,pendingMoveWindow=null,previewCaption='',fillGroup=state.fillGroup==='bucket'?'bucket':'gradient';
+  let colorPanel,painter,gradientTool,bucketTool,cloneTool,shapeTool,moveTool,warpTool,canvasText,penTool,edgeTool,pendingImageEdit=null,pendingMoveWindow=null,previewCaption='',fillGroup=state.fillGroup==='bucket'?'bucket':'gradient';
   function layoutBrushOptions(){
     const width=host.clientWidth,compact=width>0&&width<780,small=width>0&&width<440;
     const enabled=['paint','mask','clone','heal','spot'].includes(mode);
@@ -1344,7 +1345,7 @@ export function createDocumentEditor(ctx,bridge){
       input.toggleAttribute('data-color-gray',target==='mask');
       setWorkingSwatch(input,target==='mask'?null:imageCompositionSpace(currentDocument(project)));
     }
-    gradientTool?.sync();
+    gradientTool?.sync();colorPanel?.sync();
   }
   front.oninput=()=>{bridge.setColor(colorTarget(),'foreground',front.value);syncColors();};back.oninput=()=>{bridge.setColor(colorTarget(),'background',back.value);syncColors();};
   function colorKey(key){bridge.colorKey(key,colorTarget());syncColors();painter.render();}
@@ -1492,6 +1493,14 @@ export function createDocumentEditor(ctx,bridge){
   rulerCheck.onchange=()=>rulers.setVisible(rulerCheck.checked);
   guidesCheck.onchange=()=>rulers.setGuidesVisible(guidesCheck.checked);
   syncRulerControls();
+  const dock=drawingDock({host,toolbar:viewOptions,el,button,state:state.panels,changed:ctx.onChange});
+  colorPanel=drawingColors({dock,el,button,project,signal,run,
+    read:()=>{
+      const mask=colorTarget()==='mask',space=mask?'srgb':imageCompositionSpace(currentDocument(project));
+      return {space,gray:mask||isGraySpace(space),color:bridge.colorPair(colorTarget()).foreground};
+    },
+    apply:hex=>{bridge.setColor(colorTarget(),'foreground',hex);syncColors();painter.render();}
+  });
   viewOptions.append(viewMenu,rulerToggle,uvToggle,fitCanvas,actualSize);
   channels=createChannelPanel({
     el,button,stage,toolbar:viewOptions,signal,report:ctx.error,
@@ -2263,7 +2272,7 @@ export function createDocumentEditor(ctx,bridge){
     sync(event.kind==='resource');
   });
   sync();if(mode==='select')selection.choose(selectionShape,{focus:false});else setMode(mode);
-  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
+  return {kind:'image',sync,handleKey,followMaterial,openPhotoFile(){if(!importing&&!writing())openInput.click();},travelHistory,getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),preferencesChanged:()=>{syncBrushKeys();live.preferencesChanged();},activate(){imageView.activate();project.setEditorDomain('image');},getState:()=>({panels:dock.state(),sampling:sampler.state(),zoom,pan,angle,mirror,gamutWarning,uvGuide:uvGuide.enabled,rulers:rulers.getState(),tool:mode,edgeRefine:edgeTool.getState(),selectionTool:selectionShape,lassoShape,selectionMode:selection.getCombination(),selectionFeather:selection.getFeather(),selectionCoverage:coverageToggle.getAttribute('aria-pressed')==='true',wand:readWand(),colorRange:readRange(),selectionRefineRadius:refineRadius.valueAsNumber,gradient:gradientTool.getState(),bucket:bucketTool.getState(),clone:cloneTool.getState(),shape:shapeTool.getState(),move:moveTool.getState(),fillGroup,eraser:elements['brush-erase'].checked,channel:channel.value,imageSelections:imageView.getState(),imageTabs:tabs.getState(),selectionActions:selectionActions.enabled()}),isEditing:()=>!!pendingImageEdit||channels.pending||importing||cutting||strokeQueue.size>0||drawingGesture()||selection.isDragging()||selection.isTransforming(),
     strokeSaveStatus:()=>({pending:strokeQueue.size,saving:strokeQueue.saving,failure:strokeQueue.failure}),
     flushStrokeSave:()=>strokeQueue.flush(),pendingStrokeWrite:strokeQueue.pendingWrite,retryStrokeSave,
     editCommand,canCopyMerged:()=>canCopy(true),copyMerged:()=>copySelection(true),

@@ -1081,3 +1081,37 @@ dialog.drawing-overlay::backdrop{background:transparent}
   background:#eee;box-shadow:0 0 2px #0009;
 }
 .drawing-straight-line{position:absolute;height:2px;background:white;box-shadow:0 0 2px #000;transform-origin:0 50%;pointer-events:none}
+
+/* Panel overlays share the stage grid cell without participating in its size. */
+.drawing-dock{
+  grid-area:2/2;position:relative;align-self:start;justify-self:end;z-index:8;
+  display:grid;gap:7px;width:min(218px,100% - 22px);max-height:calc(100% - 40px);
+  margin:28px 10px 0 0;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;
+}
+.document-editor[data-image-tabs]>.drawing-dock{grid-row:3}
+[data-drawing-overlay] .drawing-dock,.drawing-dock:not(:has(>section:not([hidden]))){display:none}
+#workspace .document-view-options>.drawing-panel-toggle{width:26px;padding:0}
+#workspace .document-view-options>.drawing-panel-toggle[aria-pressed=true],
+#workspace .drawing-swatch-controls button[aria-pressed=true]{background:var(--chrome-accent);color:white}
+.drawing-panel{
+  min-width:0;padding:8px;background:var(--chrome-panel,#282828);color:var(--chrome-text,#ddd);
+  font-size:var(--paint-font-ui,12px);border-radius:5px;box-shadow:0 2px 8px #0005;
+}
+.drawing-panel>header,.drawing-swatch-controls,.drawing-color-values{display:flex;align-items:center;gap:4px}
+.drawing-panel>header{height:25px;background:var(--chrome-panel-title);margin:-8px -8px 8px;padding:0 4px 0 9px;justify-content:space-between}
+#workspace .drawing-panel button{min-width:0;height:22px;min-height:0;border:0;padding:0 5px;border-radius:3px;font-size:inherit}
+#workspace .drawing-panel>header button{background:transparent;font-size:16px}
+#workspace .drawing-panel button:enabled:hover{background-color:var(--chrome-hover);color:white}
+.drawing-wheel{position:relative;width:min(158px,94%);margin:12px auto;touch-action:none;cursor:crosshair}
+.drawing-wheel canvas{display:block;width:100%}
+.drawing-wheel i{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:9px;height:9px;box-shadow:0 0 0 1px black,inset 0 0 0 1.5px white;pointer-events:none}
+.drawing-color-values>span{width:19px;height:19px;border-radius:3px;flex:none}
+.drawing-color-values input[type=range]{flex:1;min-width:0;accent-color:var(--chrome-accent)}
+#workspace .drawing-color-values input:not([type=range]){width:66px;min-width:0;height:22px;font:12px monospace;text-align:center;padding:0;background:var(--chrome-field)}
+.drawing-swatch-controls{margin:8px 0 6px}
+.drawing-swatch-controls button:nth-child(-n+2){flex:1;white-space:nowrap}
+.drawing-swatches{display:flex;gap:3px;flex-wrap:wrap;min-height:18px;max-height:90px;overflow:auto;color:#aaa;font-size:11px}
+#workspace .drawing-swatches button{width:19px;height:19px}
+.drawing-swatches button[aria-pressed=true],.drawing-swatches button:hover{box-shadow:inset 0 0 0 1px #fff,inset 0 0 0 2px #222}
+#workspace .drawing-color-values input[type=range]{appearance:none;height:13px;border-radius:3px;padding:0;margin:0 3px;cursor:ew-resize}
+.drawing-color-values input[type=range]::-webkit-slider-thumb{appearance:none;width:5px;height:17px;background:white;border-radius:2px;box-shadow:0 0 2px #000}
