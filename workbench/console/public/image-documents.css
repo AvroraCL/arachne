@@ -1067,3 +1067,17 @@ dialog.drawing-overlay::backdrop{background:transparent}
 [data-drawing-overlay] :is(.area-selection-overlay,.document-edge-inspection,.area-uv-cursor,.document-selection-actions,.document-layout-handles,.layout-hover,.drawing-color-ring){visibility:hidden}
 .drawing-overlay-bar{box-sizing:border-box}
 .drawing-overlay-bar button,.drawing-overlay-bar input,.drawing-overlay-bar select{min-height:0;height:26px}
+.drawing-overlay-bar .custom-select{min-width:104px;flex:none}
+.drawing-crop-preview{position:absolute;inset:0;overflow:hidden;background:repeating-conic-gradient(#454545 0 25%,#363636 0 50%) 0/16px 16px}
+.drawing-crop-preview canvas{width:100%;height:100%;display:block}
+.drawing-crop-box{
+  position:absolute;cursor:move;outline:1px solid #fffd;box-shadow:0 0 0 100000px #0008;
+  background:linear-gradient(to right,transparent calc(100% - 1px),#fff8 0) 0 0/33.333333% 100%,
+             linear-gradient(to bottom,transparent calc(100% - 1px),#fff8 0) 0 0/100% 33.333333%;
+}
+.drawing-crop-box.aligning{pointer-events:none;visibility:hidden}
+.drawing-crop-box i{
+  position:absolute;transform:translate(-50%,-50%);width:var(--handle);height:var(--handle);
+  background:#eee;box-shadow:0 0 2px #0009;
+}
+.drawing-straight-line{position:absolute;height:2px;background:white;box-shadow:0 0 2px #000;transform-origin:0 50%;pointer-events:none}

@@ -77,8 +77,9 @@ export function quickMask(options){
   dialog.addEventListener('keydown',e=>{
     const key=e.key.toLowerCase();
     if(active&&(key==='q'||key==='enter')){e.preventDefault();return;}
-    if(e.target===size)return;
+    if(e.target===size||e.altKey)return;
     if((e.metaKey||e.ctrlKey)&&key==='z'){e.preventDefault();(e.shiftKey?again:undo).click();}
+    else if(e.metaKey||e.ctrlKey)return;
     else if(['x','b','e'].includes(key))setProtect(key==='x'?!protect:key==='e');
     else if(['[',']'].includes(key)){size.value=radius*(key==='['?.85:1.15);size.onchange();}
   });

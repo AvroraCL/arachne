@@ -1,3 +1,4 @@
+import {cropDrawing} from './drawing-crop.mjs';
 import {quickMask} from './drawing-quick-mask.mjs';
 import {drawingSampler} from './drawing-sampler.mjs';
 import {drawingShortcuts} from './drawing-shortcuts.mjs';
@@ -1215,6 +1216,27 @@ export function createDocumentEditor(ctx,bridge){
     }
   }
   syncBrushKeys();
+  const cropTool=chromeButton(button('裁剪工具',()=>{
+    const doc=currentDocument(project),origin=imageSelectionOrigin(project);
+    if(!doc||!canSwitchImage())return;
+    sampler.cancel();
+    cropDrawing({stage,canvas,doc,signal,choice,onError:ctx.error,commit:async(patch,angle)=>{
+      if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
+        throw Error('图像已变化，请重新裁剪');
+      const documentId=angle?crypto.randomUUID():origin.documentId,layerId=crypto.randomUUID();
+      const operations=[];
+      if(angle)operations.push({op:'image',action:'straightenCopy',documentId:origin.documentId,
+        newDocumentId:documentId,newLayerId:layerId,patch:{rotation:angle}});
+      if(patch.width!==doc.width||patch.height!==doc.height)
+        operations.push({op:'image',action:'cropCanvas',documentId,patch});
+      await project.commands(operations,origin);
+      if(disposed||!stillOnImageSelection(project,origin))return;
+      selection.clear();
+      if(angle)selectImage(project,{documentId,layerId,layerIds:[layerId],target:'pixels'});
+      fitCanvas.click();
+    }});
+  }),'cropDrawing');
+  cropTool.title='裁剪工具 · C';cropTool.setAttribute('aria-keyshortcuts','C');
   const maskTool=chromeButton(button('快速蒙版',()=>{
     if(!canSwitchImage()||!currentDocument(project))return;
     sampler.cancel();
@@ -1273,7 +1295,7 @@ export function createDocumentEditor(ctx,bridge){
       lasso:elements['uv-lasso-tool'],polygon:elements['uv-polygon-tool'],wand:elements['uv-wand-tool'],
       colorRange:elements['uv-color-range-tool'],refineEdge:edgeButton,quickMask:maskTool}],
     ['绘制与修复',{brush:elements['surface-paint'],eraser:elements['uv-eraser-tool'],clone:cloneButton,spot:spotButton,heal:healButton}],
-    ['变换',{transform:elements['uv-transform-tool'],warp:warpButton}],
+    ['变换',{crop:cropTool,transform:elements['uv-transform-tool'],warp:warpButton}],
     ['填充与取样',{gradient:gradientButton,bucket:bucketButton,sample:elements['surface-sample']}],
     ['路径、文字与形状',{pen:penButton,text:textTool,shape:shapeButton}],
     ['画布导航',{hand:elements['surface-orbit'],rotate:rotateView,zoom:zoomTool}]
@@ -2113,6 +2135,7 @@ export function createDocumentEditor(ctx,bridge){
     else if(key==='s'&&!cloneButton.disabled)cloneButton.click();
     else if(key==='j'&&!spotButton.disabled)(event.shiftKey?healButton:spotButton).click();
     else if(key==='w')elements[event.shiftKey?'uv-color-range-tool':'uv-wand-tool'].click();
+    else if(key==='c'&&!event.shiftKey){if(!event.repeat)cropTool.click();}
     else if(key==='q'&&!event.shiftKey){if(!event.repeat)maskTool.click();}
     else if(key==='z')zoomTool.click();
     else if(key==='h')elements['surface-orbit'].click();
@@ -2162,7 +2185,7 @@ export function createDocumentEditor(ctx,bridge){
     backToParent.disabled=writing();backToParent.title='返回 '+(doc.paint.imageDocuments?.[c?.sourceTrail?.at(-1)?.documentId]?.name??'原稿');
     gamutLabel.hidden=!canWarnGamut();
     dimensions.disabled=!image||writing();
-    maskTool.disabled=!image||writing();
+    cropTool.disabled=maskTool.disabled=!image||writing();
     host.toggleAttribute('data-mask-shortcut',!!image);syncSelectMenu(dimensions);
     syncBind();textTool.disabled=!image||writing()||c?.target==='mask'||(!canInsertImage(project)&&!(layer?.text&&!layerLockOwner(image.layers,layer)));
     const locked=layer&&layerLockOwner(image.layers,layer);

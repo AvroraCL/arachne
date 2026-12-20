@@ -30,10 +30,10 @@ export async function checkDrawingToolbar({browser,origin,api,id,evidence}){
   try{
     await page.goto(origin+'/paint.html?project='+id);await open();
     const initial=await visible();
-    assert.equal(initial[0],'移动图层');assert.equal(initial.length,19);
+    assert.equal(initial[0],'移动图层');assert.equal(initial.length,20);
     await edit();
     const count=await dialog.getByRole('group').count();
-    assert.equal(count,25);
+    assert.equal(count,26);
     await row('画笔').dragTo(row('移动图层'),{targetPosition:{x:80,y:3}});
     await action('显示 矩形选区');await action('显示 橡皮擦');
     await page.screenshot({path:path.join(evidence,'toolbar-settings.png')});

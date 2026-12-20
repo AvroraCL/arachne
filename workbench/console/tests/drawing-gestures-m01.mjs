@@ -81,10 +81,57 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data}
     await mask.getByRole('button',{name:'保护',pressed:true}).waitFor();
     await page.waitForFunction(()=>!document.querySelector('dialog.drawing-overlay .primary')?.disabled);
     await shot('drawing-mask-return');
+    await page.mouse.click(x+65,y+16);
+    const revised=page.waitForResponse(r=>r.url().endsWith('/image-select'));
+    await key('q');
+    const second=await (await revised).json();
+    assert.ok(second.selection.coverage&&second.selection.coverage!==output.selection.coverage);
+    await mask.waitFor({state:'hidden'});
+    await cv.focus();await key('q');await mask.waitFor();
     await key('Escape');await mask.waitFor({state:'hidden'});
     assert.equal((await api(route)).revision,before.revision);
     await cv.focus();await key(mod+'+d');
     console.log('PASS Q, brush undo/redo, coverage, return and cancel without layer edits');
+    const crop=page.getByRole('dialog',{name:'裁剪',exact:true});
+    await cv.focus();await key('c');await crop.waitFor();
+    const ratio=async name=>{
+      await crop.getByRole('button',{name:'裁剪比例'}).click();
+      await page.getByRole('option',{name,exact:true}).click();
+    };
+    await ratio('16:9');await shot('drawing-crop');
+    assert.match(await crop.innerText(),/4096 × 2304/);
+    await key('Escape');await crop.waitFor({state:'hidden'});
+    assert.equal((await api(route)).revision,before.revision);
+    await cv.focus();await key('c');await crop.waitFor();
+    const drag=async(dx,dy)=>{
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.mouse.move(x+dx,y+dy,{steps:6});await page.mouse.up();
+    };
+    await drag(130,80);await key('Enter');await crop.waitFor({state:'hidden'});
+    const cropped=(await api(route)).paint.imageDocuments.doc;
+    assert.ok(Math.abs(cropped.width-4096*130/box.width)<3);
+    assert.ok(Math.abs(cropped.height-4096*80/box.height)<3);
+    await cv.focus();await key(mod+'+z');
+    await page.waitForFunction(()=>document.querySelector('.document-image-stage>canvas').getBoundingClientRect().width<650);
+    assert.deepEqual((await api(route)).paint.imageDocuments.doc,before.paint.imageDocuments.doc);
+    await cv.focus();await key('c');await crop.waitFor();
+    await ratio('16:9');
+    await crop.getByRole('button',{name:'拉直'}).click();
+    await drag(180,30);await shot('drawing-straighten');
+    assert.match(await crop.innerText(),/关联副本/);
+    await crop.getByRole('button',{name:'应用'}).click();
+    await crop.waitFor({state:'hidden'});
+    const after=(await api(route)).paint.imageDocuments;
+    assert.deepEqual(after.doc,before.paint.imageDocuments.doc);
+    const copy=Object.values(after).find(d=>d.layers[0]?.embedded?.documentId==='doc');
+    assert.ok(copy);
+    assert.deepEqual([copy.width,copy.height],[4096,2304]);
+    assert.ok(Math.abs(copy.layers[0].rotation+9.46)<.15);
+    await page.waitForTimeout(650);await shot('drawing-straightened');
+    await cv.focus();await key(mod+'+z');
+    await page.waitForFunction(()=>document.querySelectorAll('.document-editor [role=tab]').length===1);
+    assert.deepEqual((await api(route)).paint.imageDocuments,before.paint.imageDocuments);
+    console.log('PASS crop ratio, cancel, freehand crop, undo and straightened linked copy');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

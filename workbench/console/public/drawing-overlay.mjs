@@ -26,6 +26,7 @@ export function drawingOverlay({stage,canvas,doc,signal,title,finishKey,apply,on
   confirm.className='primary';
   function layout(){
     const rect=stage.getBoundingClientRect(),image=canvas.getBoundingClientRect();
+    if(!stage.isConnected||!canvas.isConnected)return;
     const strip=stage.parentElement.querySelector('.document-tool-options').getBoundingClientRect();
     const top=Math.min(rect.top,strip.top);
     Object.assign(dialog.style,{left:strip.left+'px',top:top+'px',width:strip.width+'px',height:(rect.bottom-top)+'px'});
@@ -56,7 +57,9 @@ export function drawingOverlay({stage,canvas,doc,signal,title,finishKey,apply,on
       if(!signal.aborted)canvas.focus({preventScroll:true});
     };
     window.addEventListener('keydown',e=>{
-      if(e.defaultPrevented||e.isComposing||e.target.matches('select,[role=combobox]'))return;
+      if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||
+         !dialog.open||dialog.querySelector('.custom-select-menu')||e.target.matches?.('select,[role=combobox]'))return;
+      if(e.key==='Enter'&&e.target.closest?.('button:not(.primary)'))return;
       if(e.key==='Enter'||e.key.toLowerCase()===finishKey){
         e.preventDefault();
         if(!e.repeat&&!surface.matches(':active'))confirm.click();
