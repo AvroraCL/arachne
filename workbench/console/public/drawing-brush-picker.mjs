@@ -1,3 +1,4 @@
+import {brushFolders} from './drawing-brush-folders.mjs';
 import {brushPresets} from './area-paint-controls.mjs';
 import {drawBrushPreview,resourcePreview} from './paint-library-preview.mjs';
 
@@ -7,7 +8,7 @@ function readList(key){
 }
 function saveList(key,items){try{localStorage.setItem(key,JSON.stringify(items));}catch{}}
 
-export function drawingBrushPicker({project,host,button,add,setBrush}){
+export function drawingBrushPicker({project,host,button,add,setBrush,signal}){
   const doc=project.document,prefix='arachne-palette-'+doc.id;
   const favorites=new Set(readList(prefix+'-stars'));
   let recent=readList(prefix+'-recent'),filter='all';
@@ -32,6 +33,7 @@ export function drawingBrushPicker({project,host,button,add,setBrush}){
     const tab=button(bar,title,()=>{filter=key;render();});
     tab.dataset.filter=key;return tab;
   });
+  const ordered=brushFolders({key:prefix+'-folders-v1',choices,host,button,add,changed:render,signal});
   const list=add(host,'div'),cards=new Map();
   function card(id){
     if(cards.has(id))return cards.get(id);
@@ -60,10 +62,11 @@ export function drawingBrushPicker({project,host,button,add,setBrush}){
   function render(){
     for(const tab of tabs)tab.setAttribute('aria-pressed',String(tab.dataset.filter===filter));
     const query=search.value.trim().toLocaleLowerCase();
-    const source=filter==='recent'?recent:filter==='stars'?favorites:choices.keys();
-    const ids=[...source].filter(id=>choices.get(id)?.name.toLocaleLowerCase().includes(query));
+    const group=ordered(),members=new Set(group);
+    const source=filter==='recent'?recent.filter(id=>members.has(id)):group;
+    const ids=source.filter(id=>(filter!=='stars'||favorites.has(id))&&choices.get(id)?.name.toLocaleLowerCase().includes(query));
     list.replaceChildren();list.scrollTop=0;
-    if(!ids.length){add(list,'span',query?'没有匹配的笔刷':filter==='stars'?'尚未收藏笔刷':'暂无使用记录');return;}
+    if(!ids.length){add(list,'span',query?'没有匹配的笔刷':filter==='stars'?'尚未收藏笔刷':filter==='recent'?'暂无使用记录':'分组内没有笔刷');return;}
     function more(){
       list.lastElementChild?.matches('button')&&list.lastElementChild.remove();
       for(const id of ids.splice(0,12))list.append(card(id));

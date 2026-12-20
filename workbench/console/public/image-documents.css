@@ -1115,3 +1115,30 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .drawing-swatches button[aria-pressed=true],.drawing-swatches button:hover{box-shadow:inset 0 0 0 1px #fff,inset 0 0 0 2px #222}
 #workspace .drawing-color-values input[type=range]{appearance:none;height:13px;border-radius:3px;padding:0;margin:0 3px;cursor:ew-resize}
 .drawing-color-values input[type=range]::-webkit-slider-thumb{appearance:none;width:5px;height:17px;background:white;border-radius:2px;box-shadow:0 0 2px #000}
+
+.drawing-folder-filter{display:flex;gap:4px}
+.drawing-folder-filter select{flex:1;min-width:0;padding-inline:6px;border:0;border-radius:4px;background:var(--chrome-field,#191919);color:inherit;font-size:inherit}
+.brush-palette .drawing-folder-filter button{flex:0 0 28px;display:grid;place-items:center}
+.drawing-brush-manager[open]{
+  width:min(380px,92vw);max-height:85vh;display:flex;flex-direction:column;gap:9px;
+  color:var(--chrome-text,#ddd);background:var(--chrome-panel,#262626);border:0;border-radius:6px;
+  padding:12px;font-size:var(--paint-font-ui,12px);box-shadow:0 6px 22px #0008;
+}
+.drawing-brush-manager :is(header,form,footer,label){display:flex;align-items:center;gap:5px}
+.drawing-brush-manager>header{font-size:13px;font-weight:600;justify-content:space-between}
+.drawing-brush-manager button{height:25px;min-height:0;padding:0 8px;font-size:inherit;background:var(--chrome-button,#393939);border:0;color:inherit;border-radius:4px}
+.drawing-brush-manager button:enabled:hover{background:var(--chrome-hover,#505050)}
+.drawing-brush-manager .area-icon-button{padding:0;width:24px;display:grid;place-items:center}
+.drawing-brush-manager button.primary{background:var(--chrome-accent,#4772b3);color:white}
+.drawing-brush-manager form input,.drawing-brush-manager footer span,.drawing-folder-list strong,.drawing-folder-list label span:last-child{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drawing-brush-manager form input{height:26px;padding:0 8px;border:0;border-radius:4px;color:inherit;background:var(--chrome-field,#191919)}
+.drawing-brush-manager output{color:#bbb}
+.drawing-folder-list{overflow:auto;max-height:50vh;background:#202020;border-radius:4px}
+.drawing-folder-list header{background:var(--chrome-panel-title,#333);padding:4px 7px}
+.drawing-folder-list label{height:30px;padding:0 7px;cursor:grab}
+.drawing-folder-list label:hover{background:var(--chrome-hover,#444)}
+.drawing-folder-list label:has(input:checked){background:var(--chrome-selected,#354e70)}
+.drawing-folder-list [data-drop]{box-shadow:inset 0 2px var(--chrome-accent,#4772b3)}
+.drawing-folder-list label span:first-of-type{color:#999}
+.drawing-folder-list [data-drop=after]{box-shadow:inset 0 -2px var(--chrome-accent,#4772b3)}
+.drawing-brush-manager>footer{background:transparent}

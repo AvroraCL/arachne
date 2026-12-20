@@ -52,7 +52,7 @@ export function brushPalette(host,{signal,painter,bridge,project,mode,world=fals
       painter.setSettings({...painter.getSettings(),...patch},{persist});
       if(persist)for(const refresh of controls)refresh();
     }
-    if(project?.document)drawingBrushPicker({project,host:presets,button,add,setBrush});
+    if(project?.document)drawingBrushPicker({project,host:presets,button,add,setBrush,signal});
     else for(const [key,name] of [['hard','硬笔'],['soft','柔笔'],['scuff','磨损']]){
       const [worldRadius,uvRadius,hardness,opacity]=brushPresets[key];
       button(presets,name,()=>setBrush({worldRadius,uvRadius,hardness,opacity}));
