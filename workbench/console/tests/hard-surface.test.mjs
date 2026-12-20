@@ -146,6 +146,31 @@ test('交互预览超过 166666 个三角形仍返回完整索引、UV 和法线
     assert.equal(Buffer.from(preview[key],'base64').length,count*n*4);
 });
 
+test('多物体按距离合并独立处理相同坐标，调整距离复用同一历史步骤',async()=>{
+  const {seamModel}=await import('./mesh-seam-fixture.mjs');
+  const {doc,bin}=unpack(seamModel(0));
+  doc.nodes.push({mesh:0,name:'副本'});
+  doc.scenes[0].nodes.push(1);
+  const bytes=writer(doc,bin).finish();
+  const targets=[0,1].map(node=>({node,primitive:0,vertices:[1,2,4,7]}));
+  const operation={type:'weld',...targets[0],targets,mm:.1};
+  const counted=await evaluateMesh(bytes,{operation,preview:true,countOnly:true});
+  assert.equal(counted.mergedCount,4);
+  const result=await evaluateMesh(bytes,{operation,weldStart:0});
+  assert.equal(result.mergedCount,4);
+  assert.deepEqual(result.selection.parts.map(p=>[p.node,p.vertices.length]),[[0,2],[1,2]]);
+  const file=unpack(result.bytes);
+  for(const node of [0,1]){
+    const mesh=loadPart(file,node,0,true);
+    assert.equal(new Set(mesh.renderIds).size,6);
+    assert.deepEqual([...mesh.faces.values()].flat().map(c=>c.uv),[...loadPart(unpack(bytes),node,0,true).faces.values()].flat().map(c=>c.uv));
+  }
+  const adjusted=await evaluateMesh(result.bytes,{operation:{...operation,mm:.2},index:0});
+  assert.equal(adjusted.steps.length,1);
+  assert.equal(adjusted.mergedCount,4);
+  await assert.rejects(evaluateMesh(bytes,{operation:{...operation,targets:[targets[0],targets[0]]}}),/重复/);
+});
+
 test('按距离焊接只处理选中点，预览与提交一致，UV 岛和原贴图独立保留',async()=>{
   const {seamModel}=await import('./mesh-seam-fixture.mjs');
   for(const gap of [.0005,0]){

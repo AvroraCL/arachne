@@ -148,3 +148,31 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
     let result = plan(serde_json::from_reader(input)?)?;
     Ok(serde_json::to_writer(output, &result)?)
 }
+
+// Keep each primitive's local coordinates and vertex IDs in its own spatial index.
+pub fn run_batch(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let requests: Vec<Request> = serde_json::from_reader(input)?;
+    let plans = requests
+        .into_iter()
+        .map(plan)
+        .collect::<Result<Vec<_>, _>>()?;
+    serde_json::to_writer(output, &plans)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn batch_keeps_coincident_objects_separate() {
+        let mut bytes = Vec::new();
+        super::run_batch(
+            &br#"[{"distance":0.0001,"points":[[0,[0,0,0]],[1,[0.00009,0,0]]]},
+                  {"distance":0.0001,"points":[[0,[0,0,0]],[1,[0.00011,0,0]]]}]"#[..],
+            &mut bytes,
+        )
+        .unwrap();
+        let plans: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(plans[0]["merges"], serde_json::json!([[1, 0]]));
+        assert_eq!(plans[1]["merges"], serde_json::json!([]));
+    }
+}

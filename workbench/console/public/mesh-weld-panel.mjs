@@ -5,7 +5,7 @@ export function createWeldPanel(stage,{origin,request,preview,undo}){
   const panel=document.createElement('details');
   panel.className='mesh-weld-panel';
   panel.hidden=true;
-  panel.innerHTML=`<summary>按距离合并</summary>
+  panel.innerHTML=`<summary>按距离合并 <span></span></summary>
     <label><span>合并距离</span><input name="mm" aria-label="合并距离（局部 mm）" type="number" min="0" step="any" data-scrub-number data-scrub-speed=".01" data-scrub-suffix=" mm"></label>
     <label><input name="centroid" type="checkbox">向质心合并</label>
     <label><input name="useUnselected" type="checkbox">未选中项</label>
@@ -50,6 +50,7 @@ export function createWeldPanel(stage,{origin,request,preview,undo}){
   function update(draft=false){
     const s=session;if(!s)return;
     const mm=field('mm').valueAsNumber;
+    panel.querySelector('summary span').textContent=mm>0?Number((mm/1000).toPrecision(10))+' m':'';
     if(!(mm>0)){s.next=null;status.textContent='请输入大于零的距离';return;}
     const operation={...s.operation,mm,centroid:field('centroid').checked,useUnselected:field('useUnselected').checked,sharpEdges:field('sharpEdges').checked};
     s.next={operation,draft};

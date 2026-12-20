@@ -1,9 +1,36 @@
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
-import {unpack,loadPart} from '../mesh-glb.mjs';
+import {unpack,loadPart,writer} from '../mesh-glb.mjs';
 import {seamModel} from './mesh-seam-fixture.mjs';
 
 export async function verifyMeshWeld(page,origin,post,until){
+  const pair=unpack(seamModel(.00005));
+  pair.doc.nodes.push({mesh:0,name:'第二个网格'});
+  pair.doc.scenes[0].nodes.push(1);
+  const two=await(await post('/api/projects/model-import',writer(pair.doc,pair.bin).finish(),'model/gltf-binary')).json();
+  await page.goto(origin+'/paint.html?project='+two.id);
+  await page.locator('[data-area-mode=modeling]').click();
+  const viewport=page.locator('.editor-area[data-editor=viewport]').first();
+  const surface=viewport.locator('.editor-viewport[data-state=ready] canvas').first();
+  await surface.press('a');
+  await viewport.locator('.editor-message').filter({hasText:'已选 2 个物体'}).waitFor();
+  await surface.press('Tab');
+  await until(()=>viewport.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  await surface.press('1');
+  await surface.press('a');
+  await viewport.locator('.editor-message').filter({hasText:'已选 16 点'}).waitFor();
+  const merge=page.getByRole('menuitem',{name:'按距离合并',exact:true});
+  await surface.press('m');
+  await merge.waitFor();
+  await page.keyboard.press('Escape');
+  await merge.waitFor({state:'hidden'});
+  await surface.press('m');
+  await merge.click();
+  const batch=viewport.getByLabel('调整按距离合并');
+  await batch.locator('output').filter({hasText:'已合并 4 个顶点'}).waitFor();
+  await viewport.locator('.editor-message').filter({hasText:'已选 12 点'}).waitFor();
+  assert.equal(await batch.getByRole('spinbutton').inputValue(),'0.1');
+  console.log('PASS 多物体编辑全选 M 菜单、取消和一次按距离合并');
   const imported=await(await post('/api/projects/model-import',seamModel(.0005,{folded:true}),'model/gltf-binary')).json();
   const route='/api/projects/'+imported.id,url=origin+'/paint.html?project='+imported.id;
   const shot={projection:'perspective',eye:[3,2,4],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4};

@@ -516,7 +516,10 @@ export function registerAreaEditors(registry,bridge){
     }
     const openMesh=async op=>{
       await weld.finish();
-      if(op?.type==='weld')weld.open(op);
+      if(op?.type==='weld'){
+        if(selectedElement!=='vertex')chooseElement('vertex');
+        weld.open(op);
+      }
       else await meshDialog.open(op,project.origin(),modelState?.sceneItems??[]);
     };
     const smoothing=createMeshSmoothingDialog({smooth:options=>modeler.smooth(options),
@@ -525,7 +528,7 @@ export function registerAreaEditors(registry,bridge){
       return types.map(type=>{
         const op=modeler.meshOperation(type);
         return {icon:['bisect','knifeProject'].includes(type)?'knife':['curveDeform','decimate','shrinkwrap'].includes(type)?'smooth':['autoBevel','vertexBevel'].includes(type)?'bevel':type==='gridFill'?'meshObject':['solidify','voxel','autoQuad','quadPatch','subdivide','weightedNormals','setNormals'].includes(type)?'smooth':['union','intersection'].includes(type)?'difference':type==='weld'?'vertex':type==='mirror'?'mirrorView':type,label:meshLabels[type]+(type==='weld'?'':'…'),enabled:!!op,
-          shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R'}[type],run:()=>openMesh(op)};
+          shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R',weld:'M'}[type],run:()=>openMesh(op)};
       });
     }
     function deletionAction(ids){
@@ -575,6 +578,17 @@ export function registerAreaEditors(registry,bridge){
       return true;
     }
     const moveItem=()=>({label:'移至集合',icon:'collection',shortcut:'M',enabled:canMoveToCollection(),run:moveToCollection});
+    function mergeOrMove(){
+      if(mode!=='edit')return moveToCollection();
+      if(bridge.busy()||navigating||marquee.isArmed()||regionGesture.armed()||focusGesture.armed())return true;
+      const rect=view.getBoundingClientRect();
+      const at=lastPointer??{clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2};
+      const [item]=meshActions(['weld']);
+      item.shortcut=studioSettings.weld/1000+' m';
+      const hint=modelState.topologyState==='loading'?'正在读取原拓扑':'请先选择网格元素';
+      viewportMenu.open(at,item.enabled?'合并':'合并 · '+hint,[item]);
+      return true;
+    }
     async function checkTopology(){
       try{
         const node=modelState?.selectedIds?.[0];
@@ -1420,7 +1434,7 @@ export function registerAreaEditors(registry,bridge){
       isOpen:()=>panel?.getState().sidebarOpen===true,toggle(){syncSidebar();panel.toggle();},
       getState:()=>({...sidebarState,...panel?.getState()}),dispose(){sidebarEvents?.abort();panel?.dispose();}};
     syncSidebar();
-    display=createViewportDisplayControls({ctx,view,viewport,isModeling:inModeling,moveToCollection,isEditing:()=>modeler.isDragging()||painter.isEditing(),
+    display=createViewportDisplayControls({ctx,view,viewport,isModeling:inModeling,mergeOrMove,isEditing:()=>modeler.isDragging()||painter.isEditing(),
       openRenderSettings:()=>bridge.renderSettings?.openSettings(),renderPlayback:pauseRender,
       onMode:displayModeChanged,
       change:({mode,channel,xray,wireCreases,overlays,faceOrientation,axis:showAxis,transform})=>{

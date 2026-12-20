@@ -1965,7 +1965,18 @@ export function createPaintModeling(report, project = {}) {
         return mode==='object'&&parts.length>0?{type,node,primitive:0,...cutters.length&&{cutter:cutters[0],cutters}}:null;
       }
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
-      const edge=type==='bevel'||type==='loop'||type==='gridFill',vertex=type==='weld'||type==='vertexBevel';
+      if(type==='weld'){
+        // Include every accessor row represented by the selection, including UV splits.
+        const targets=[];
+        for(const {mesh:index,vertices} of selectionTargets()){
+          const mesh=meshes[index],node=ownerOf(mesh).userData.modelingId;
+          const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
+          if(!Number.isInteger(primitive)||node<0)return null;
+          if(vertices.length)targets.push({node,primitive,vertices});
+        }
+        return targets.length?{type,...targets[0],...targets.length>1&&{targets}}:null;
+      }
+      const edge=type==='bevel'||type==='loop'||type==='gridFill',vertex=type==='vertexBevel';
       let entries=Array.from(selected.values());
       if(implicit&&type==='bevel'&&element!=='edge'){
         const rows=convertedSelection('edge');
@@ -2081,7 +2092,7 @@ export function createPaintModeling(report, project = {}) {
       for(const m of hidden.keys())m.visible=false;
       context.request();
       const adjustable=adjustments.length===parts.length;
-      const interactive=adjustable&&context.prepareAdjustment?.(ghosts);
+      const interactive=adjustable?context.prepareAdjustment?.(ghosts):null;
       // Upload the full indices on first display. Otherwise the first
       // pointer release pays for the largest GPU allocation mid-interaction.
       const release=()=>{

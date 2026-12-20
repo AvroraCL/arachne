@@ -11,7 +11,7 @@ const editMeshTools=[
   ['inset','内插面 · I','inset','点击切换到面选择，选中面后即可内插'],
   ['bevel','边倒角 · Ctrl+B','bevel','选择面、边或相连的顶点后倒角，滚轮调整段数'],
   ['loop','环切并滑移 · Ctrl+R','loop','悬停预览，滚轮调整切割次数，单击后滑移'],
-  ['weld','按距离合并顶点','vertex','点击切换到点选择，选中顶点后即可合并'],
+  ['weld','按距离合并顶点','vertex','M · 按距离合并所选元素的顶点，各物体独立处理'],
 ];
 const operations=[
   ['replace','替换选择','boxReplace'],['extend','添加到选择','boxExtend'],

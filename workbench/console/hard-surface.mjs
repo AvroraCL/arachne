@@ -239,9 +239,11 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   }
   if(operation.targets!=null){
     const targets=operation.targets;
-    if(!['bevel','extrude','inset','loop','gridFill'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||
+    if(!['bevel','extrude','inset','loop','gridFill','weld'].includes(type)||!Array.isArray(targets)||!targets.length||targets.length>1024||
       targets[0]?.node!==node||targets[0]?.primitive!==primitive)throw Error('多网格选区无效');
-    const field=type==='bevel'||type==='loop'||type==='gridFill'?'edge':'triangles';
+    const field=type==='weld'?'vertices':type==='bevel'||type==='loop'||type==='gridFill'?'edge':'triangles';
+    if(type==='weld'&&new Set(targets.map(t=>t?.node+':'+t?.primitive)).size!==targets.length)
+      throw Error('按距离合并不能重复指定同一网格');
     if(type==='gridFill'&&targets.some(t=>t?.node!==node||t?.edge?.length%2))throw Error('栅格填充需要同一物体的完整边界');
     let total=0;
     op.targets=targets.map(({node,primitive,[field]:rows})=>{
@@ -302,7 +304,7 @@ function indexSelection(mesh){
     for(const tri of triangles(face))mesh.triFaces.push(id);
   }
 }
-function weldMesh(mesh,op,countOnly){
+function prepareWeld(mesh,op,countOnly){
   const ids=new Set(op.vertices.map(i=>mesh.renderIds[i]));
   if(ids.has(undefined))throw Error('顶点选区已变化，请重新选择');
   const points=new Map(),fixed=new Map(),faces=[];
@@ -322,10 +324,18 @@ function weldMesh(mesh,op,countOnly){
     input.marked=mesh.sharpEdges;
     input.shading=Array.from(mesh.faces,([id,face])=>[id,face.map(c=>[c.id,c.n?.toArray()??null])]);
   }
-  const native=spawnSync(paintToolsExecutable(),['mesh-weld'],{input:JSON.stringify(input),encoding:'utf8',maxBuffer:64*1024*1024,windowsHide:true});
+  return {mesh,ids,points,fixed,input};
+}
+function weldPlans(jobs){
+  const batch=jobs.length>1;
+  const input=batch?jobs.map(job=>job.input):jobs[0].input;
+  const native=spawnSync(paintToolsExecutable(),[batch?'mesh-weld-batch':'mesh-weld'],{input:JSON.stringify(input),encoding:'utf8',maxBuffer:64*1024*1024,windowsHide:true});
   if(native.error)throw native.error;
   if(native.status!==0)throw Error(native.stderr.trim()||'网格焊接失败');
-  const plan=JSON.parse(native.stdout);
+  const result=JSON.parse(native.stdout);
+  return batch?result:[result];
+}
+function applyWeld({mesh,ids,points,fixed},plan){
   const targets=new Map(plan.merges);
   const edits=new Map();
   for(const [faceId,i,n] of plan.normals){
@@ -358,7 +368,7 @@ function weldMesh(mesh,op,countOnly){
       if(centers.has(c.id))c.p=centers.get(c.id);
     }
   }
-  return {count:targets.size,survivors:new Set(Array.from(ids,id=>targets.get(id)??id))};
+  return new Set(Array.from(ids,id=>targets.get(id)??id));
 }
 // Keep one bounded checkpoint before the moving slider. The document is
 // reloaded on each request, so exclude every operation that edits its scene
@@ -524,6 +534,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       const first=steps.find(op=>{
         if(booleans.includes(op.type)&&(op.cutter===node||op.cutters?.includes(node)))return true;
         if(assemblyTypes.has(op.type))return op.nodes.includes(node)&&!['duplicateObjects','parentObjects','unparentObjects'].includes(op.type);
+        if(op.type==='weld'&&op.targets)return op.targets.some(t=>t.node===node&&t.primitive===i);
         if(op.node!==node)return false;
         if(op.type==='deleteElements')return op.parts.some(p=>p.primitive===i);
         return op.primitive===i||modifiers.includes(op.type);
@@ -728,6 +739,35 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       selection=deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,indexSelection});
       continue;
     }
+    if(op.type==='weld'){
+      const counting=step===requestedStep&&request.preview&&request.countOnly;
+      const targets=op.targets??[op];
+      const jobs=targets.map(t=>prepareWeld(part(t.node,t.primitive),{...op,vertices:t.vertices},counting));
+      const plans=weldPlans(jobs);
+      const count=plans.reduce((sum,plan)=>sum+plan.merges.length,0);
+      if(counting)return {mergedCount:count,visibleParts:[]};
+      if(step===requestedStep){
+        mergedCount=count;
+        if(!count&&!request.preview&&request.index==null){
+          if(request.weldStart!=null)return {mergedCount:0};
+          throw Error('当前距离内没有可合并的顶点');
+        }
+      }
+      op.nodeName=doc.nodes[op.node].name;
+      const parts=jobs.map((job,i)=>{
+        const {node,primitive}=targets[i],{mesh}=job;
+        const before=new Set(mesh.faces.values());
+        const survivors=applyWeld(job,plans[i]);
+        if(!mesh.faces.size)throw Error('合并后没有剩余面，请缩小距离');
+        mesh.affected=new Set([...mesh.faces.values()].filter(face=>!before.has(face)));
+        indexSelection(mesh);
+        const vertices=[];
+        mesh.renderIds.forEach((id,row)=>{if(survivors.delete(id))vertices.push(row);});
+        return {node,primitive,vertices,triangles:[]};
+      });
+      if(step===steps.length-1)selection=op.targets?{node:op.node,parts}:parts[0];
+      continue;
+    }
     if(op.targets){
       const parts=editAcrossMeshes(op,{doc,primitiveCount,part,transform,reserveAtlas,indexSelection,
         onWidth:mm=>{if(step===requestedStep)bevelMm=Math.min(bevelMm??Infinity,mm);}});
@@ -774,19 +814,6 @@ async function replayMesh(bytes,request,bakedBytes,capture,session){
       selectedVertices=patchVertices(target,op.moves);
     }else if(op.type==='replaceTriangles'){
       replaceTriangles(target,op);
-    }else if(op.type==='weld'){
-      const counting=step===requestedStep&&request.preview&&request.countOnly;
-      const {count,survivors}=weldMesh(target,op,counting);
-      if(step===steps.length-1)selectedVertices=survivors;
-      if(counting)return {mergedCount:count,visibleParts:[]};
-      if(step===requestedStep){
-        mergedCount=count;
-        if(!count&&!request.preview&&request.index==null){
-          if(request.weldStart!=null)return {mergedCount:0};
-          throw Error('当前距离内没有可合并的顶点');
-        }
-      }
-      if(!target.faces.size)throw Error('合并后没有剩余面，请缩小距离');
     }else if(op.type==='multires'){
       const inputs=Array.from({length:primitiveCount(op.node)},(_,i)=>part(op.node,i));
       applyLevels(inputs,op,indexSelection);

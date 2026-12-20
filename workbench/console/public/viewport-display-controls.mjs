@@ -70,7 +70,7 @@ function field(source,key){
   return label;
 }
 
-export function createViewportDisplayControls({ctx,view,viewport,change,onMode,openRenderSettings,isEditing,isModeling,moveToCollection,renderPlayback}){
+export function createViewportDisplayControls({ctx,view,viewport,change,onMode,openRenderSettings,isEditing,isModeling,mergeOrMove,renderPlayback}){
   const {state,areaId,tools}=ctx,lifecycle=new AbortController(),signal=lifecycle.signal;
   const root=el('div','viewport-display-controls');root.setAttribute('role','group');root.setAttribute('aria-label','视口显示');
   tools.after(root);
@@ -252,7 +252,7 @@ export function createViewportDisplayControls({ctx,view,viewport,change,onMode,o
     }
     if(key==='m'&&!event.shiftKey){
       event.preventDefault();event.stopPropagation();
-      if(!moveToCollection())setChannel('');
+      if(!mergeOrMove())setChannel('');
     }
   }
   view.addEventListener('keydown',viewportKey,{signal});

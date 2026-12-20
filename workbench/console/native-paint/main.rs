@@ -97,6 +97,7 @@ fn main() -> ExitCode {
         [command] if command == "uv-relax" => uv_relax::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "mesh-solidify" => solidify::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "mesh-weld" => mesh_weld::run(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "mesh-weld-batch" => mesh_weld::run_batch(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "prepare-path-trace-input" =>
             arachne_paint::prepare_path_trace_input(io::stdin().lock(), io::stdout().lock()),

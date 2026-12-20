@@ -137,7 +137,8 @@ try{
   });
   await dialog.getByRole('button',{name:'预览',exact:true}).click();
   await dialog.getByRole('alert').filter({hasText:'10 个面'}).waitFor();
-  assert.match(await dialog.getByRole('alert').innerText(),/盖板编号/);
+  assert.match(await dialog.getByRole('alert').innerText(),/核对 1 层涂装/);
+  assert.match(await dialog.getByRole('alert').getAttribute('title'),/盖板编号/);
   await page.waitForFunction(()=>window.checkedMeshPaint?.map&&window.checkedMeshPaint?.highlight&&
     window.checkedMeshPaint.uv>0&&window.checkedMeshPaint.index>0,{},{timeout:30000});
   await dialog.getByRole('button',{name:'取消',exact:true}).click();

@@ -682,6 +682,7 @@ body[data-area-resizing=y],body[data-area-resizing=y] *{cursor:row-resize!import
 .mesh-weld-panel{position:absolute;z-index:4;left:12px;bottom:12px;box-sizing:border-box;width:248px;max-width:calc(100% - 24px);padding:7px 10px;background:var(--chrome-popover-bg,#262626);color:#ddd;border-radius:var(--chrome-popover-radius,6px);box-shadow:var(--chrome-popover-shadow,0 8px 24px #00000080,0 0 0 1px #ffffff12);font-size:12px}
 .mesh-weld-panel[hidden]{display:none}
 .mesh-weld-panel>summary{cursor:pointer;font-weight:600;line-height:24px}
+.mesh-weld-panel>summary span{float:right;font-weight:400;font-variant-numeric:tabular-nums}
 .mesh-weld-panel>label{display:grid;grid-template-columns:84px minmax(0,1fr);align-items:center;column-gap:8px;min-height:25px}
 .mesh-weld-panel>label:first-of-type>span{text-align:right}
 .mesh-weld-panel>label:has(input[type=checkbox]){display:flex;padding-left:92px;gap:6px}
