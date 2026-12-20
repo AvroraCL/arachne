@@ -1,3 +1,4 @@
+mod art;
 mod teaching;
 use pulldown_cmark::{html, Event, Options, Parser};
 use serde_json::{json, Value};
@@ -85,6 +86,7 @@ fn main() {
     let assets = out.join("assets");
     fs::create_dir_all(&assets).unwrap();
     write(&out.join(".nojekyll"), "");
+    write(&assets.join("weave.svg"), &art::weave());
     for folder in ["static", "screens"] {
         for entry in fs::read_dir(folder).unwrap() {
             let file = entry.unwrap();
@@ -98,7 +100,8 @@ fn main() {
     }
     for path in [
         "workbench/console/public/arachne-menubar.svg",
-        "workbench/console/public/welcome-m01.jpg",
+        "docs/images/poster-bust.jpg",
+        "docs/images/poster-horse.jpg",
         "examples/m01/M-01.arcd",
         "examples/m01/M-01.png",
         "examples/tide-station-r17.zip",
@@ -320,7 +323,8 @@ fn build(out: &Path, next: bool, en: bool) {
         }
         let header = if i == 0 {
             format!(
-                r#"<div class="hero"><h1>{title}</h1>{}<a href="install.html" class="primary">{}{}</a></div>"#,
+                r#"<div class="hero">{}<div class="intro"><h1>{title}</h1>{}<a href="install.html" class="primary">{}{}</a></div></div>"#,
+                include_str!("art/cover.html"),
                 md(lead),
                 t("开始使用", "Get started"),
                 icon("arrow")

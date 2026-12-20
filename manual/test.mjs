@@ -92,13 +92,31 @@ try{
    assert.ok(await el('#lightbox').isVisible());
    await page.keyboard.press('Escape');
  }
- for(const width of [320,390,768,960,1280,1440]){
+ for(const width of [320,390,768,960,1024,1280,1440]){
    await page.setViewportSize({width,height:810});
    for(const p of ['','en/','next/en/','en/cli.html','sequence.html','next/en/sequence.html','next/model.html','shortcuts.html','render.html','m01.html']){
      await page.goto(base+p);
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+' '+p);
      const label=await el('.language').innerText();
      assert.equal(label.trim(),p.includes('en/')?(width<=690?'中文':'简体中文'):(width<=690?'EN':'English'));
+     if(await el('.hero').count()){
+       const covers=await el('main').evaluate(async main=>{
+         const artwork=[...main.querySelectorAll('.cover image,.plate image,.plate img')];
+         await Promise.all(artwork.map(node=>{
+           const img=new Image();
+           img.src=node.getAttribute('href')||node.src;
+           return img.decode();
+         }));
+         // Check rendered glyphs, since the heading block includes whitespace.
+         const range=document.createRange();
+         range.selectNodeContents(main.querySelector('h1'));
+         const title=range.getBoundingClientRect();
+         const iris=main.querySelector('.cover .iris').getBoundingClientRect();
+         return {count:artwork.length,clear:title.right<iris.left || title.top>iris.bottom};
+       });
+       assert.deepEqual(covers,{count:4,clear:true},width+' '+p);
+       if(width===960&&p==='en/')await snap('tablet');
+     }
      if(width===390&&p==='en/')await snap('mobile');
    }
  }

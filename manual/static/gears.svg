@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 216">
+ <defs>
+  <linearGradient id="metal" x1="0" y1=".25" x2="1" y2=".7" gradientUnits="userSpaceOnUse" gradientTransform="translate(-100 -100) scale(200)">
+   <stop stop-color="#575757"/><stop offset=".23" stop-color="#eaeaea"/><stop offset=".45" stop-color="#9d9d9d"/><stop offset=".74" stop-color="#fff"/><stop offset="1" stop-color="#6f6f6f"/>
+  </linearGradient>
+  <g id="step">
+   <path d="M-6-98L-4-109H4L6-98" stroke-width="1"/>
+   <path d="M-4-109L-1-109L-2-99H-6Z" fill="white" opacity=".32" stroke="none"/>
+  </g>
+  <g id="teeth"><use xlink:href="#step"/><use xlink:href="#step" transform="rotate(10)"/><use xlink:href="#step" transform="rotate(20)"/></g>
+  <g id="quad"><use xlink:href="#teeth"/><use xlink:href="#teeth" transform="rotate(30)"/><use xlink:href="#teeth" transform="rotate(60)"/></g>
+  <g id="arms">
+   <path d="M-13-20L-10-77Q-10-83-20-86H20Q10-83 10-77L13-20Z"/>
+   <circle cy="-90" r="3" fill="#111"/><path d="M-2-89L2-91" stroke="#fff" stroke-width=".8"/>
+  </g>
+  <g id="wheel" stroke="#1c1c1e" stroke-width=".8">
+   <use xlink:href="#quad"/><use xlink:href="#quad" transform="rotate(90)"/><use xlink:href="#quad" transform="rotate(180)"/><use xlink:href="#quad" transform="rotate(270)"/>
+   <use xlink:href="#arms"/><use xlink:href="#arms" transform="rotate(60)"/><use xlink:href="#arms" transform="rotate(120)"/><use xlink:href="#arms" transform="rotate(180)"/><use xlink:href="#arms" transform="rotate(240)"/><use xlink:href="#arms" transform="rotate(300)"/>
+   <path fill-rule="evenodd" d="M-99 0a99 99 0 1 0 198 0a99 99 0 1 0-198 0M-81 0a81 81 0 1 0 162 0a81 81 0 1 0-162 0"/>
+   <circle r="32"/><circle r="23"/><circle r="15" fill="#141416"/>
+   <g fill="none"><circle r="95"/><circle r="93"/><circle r="85"/><circle r="83"/><circle r="29"/><circle r="27"/><circle r="19"/></g>
+  </g>
+  <g id="gear">
+   <use xlink:href="#wheel" x="11" fill="#171717"/>
+   <use xlink:href="#wheel" x="6" fill="#515151"/>
+   <use xlink:href="#wheel" fill="url(#metal)"/>
+  </g>
+ </defs>
+ <g stroke="#fff" fill="none"><circle cx="217" cy="93" r="142"/><circle cx="217" cy="93" r="181"/><circle cx="217" cy="93" r="214"/><path d="M125 216L460 20M40 207L236 0"/></g>
+ <path fill="#f6f000" d="M48 82H221V184H48Z"/>
+ <path fill="#141416" d="M103 39L282 16V157L103 191Z"/>
+ <path fill="#1429ff" d="M254 70H375V156H254Z"/>
+ <use xlink:href="#gear" transform="translate(178 117) scale(.78 .95) rotate(14)"/>
+ <use xlink:href="#gear" transform="translate(312 89) scale(.5 .62) rotate(-18)"/>
+ <use xlink:href="#gear" transform="translate(405 53) scale(.285 .36) rotate(37)"/>
+ <path stroke="#101012" stroke-width=".8" d="M5 162L465 37M0 193L389 4M338 184H435"/>
+ <path stroke="white" d="M28 156L463 39"/>
+ <circle cx="178" cy="117" r="3.2" fill="#f6f000"/>
+ <circle cx="312" cy="89" r="2.7" fill="#f6f000"/>
+ <circle cx="422" cy="184" r="9" fill="none" stroke="#171717" stroke-width=".6"/>
+ <circle cx="422" cy="184" r="2" fill="#171717"/>
+</svg>

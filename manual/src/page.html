@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}} · Arachne {{version}}</title>
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
 <link rel="icon" href="assets/arachne-menubar.svg">
 <link rel="stylesheet" href="assets/style.css?v={{style_version}}">
 <script defer src="assets/site.js?v={{script_version}}"></script>
@@ -13,7 +13,7 @@
 <header>
  <div class="bar">
   <button class="mobile" aria-label="{{menu}}" aria-expanded="false" aria-controls="menu"><svg class="icon"><use href="assets/icons.svg#menu"/></svg></button>
-  <a class="identity" href="index.html"><img src="assets/arachne-menubar.svg" alt="">Arachne<span>{{manual}}</span></a>
+  <a class="identity" href="index.html"><span class="brand-mark" aria-hidden="true"></span>Arachne<span class="brand-name">{{manual}}</span></a>
   <details><summary>{{version}}<svg class="icon"><use href="assets/icons.svg#down"/></svg></summary>
     <div class="versions"><a href="{{stable}}">{{release}}</a><a href="{{next}}">{{dev}}</a></div>
   </details>
