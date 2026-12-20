@@ -406,6 +406,9 @@ fn image_documents(a: &Object<'_>, b: &Object<'_>) -> Result<Vec<Change>> {
         if differs(&previous, &image, "colorSpace") {
             push("切换图像颜色空间", detail([name], ""));
         }
+        if changed(&previous, &image, "layerComps") {
+            push("图层复合", detail([name], ""));
+        }
         if changed(&previous, &image, "selections") {
             let old = layer_records(previous.get("selections"))?;
             let next = layer_records(image.get("selections"))?;

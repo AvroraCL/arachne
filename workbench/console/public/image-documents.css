@@ -1161,3 +1161,12 @@ dialog.drawing-overlay::backdrop{background:transparent}
 .clone-bank button{min-width:24px;padding:0 5px}
 .clone-bank button[data-sampled=true]:not([aria-pressed=true]){color:var(--chrome-accent,#87baff)}
 .clone-bank button[aria-pressed=true]{background:var(--chrome-selected,#456fa9);color:white}
+.drawing-comp-form,.drawing-comp-list{display:grid;gap:5px}
+.drawing-comp-list{max-height:176px;overflow:auto;scrollbar-width:thin}
+.drawing-comp-list:not(:empty){margin-bottom:6px}
+.drawing-comp-list button{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#workspace .drawing-comp-list button[aria-pressed=true]{background:var(--chrome-selected,#3e5673)}
+.drawing-comp-form>div{display:flex;gap:5px;justify-content:space-between}
+.drawing-comp-form label{display:flex;align-items:center;gap:3px}
+.drawing-comp-form button{flex:1}
+.drawing-comp-form input[type=text]{min-width:0;width:100%}

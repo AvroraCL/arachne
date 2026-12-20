@@ -66,6 +66,7 @@ mod text_bounds;
 mod file_hash;
 mod drawing_gestures;
 mod drawing_panels;
+mod drawing_comps;
 mod fill_tool;
 mod geometry_cache;
 #[path = "../../model_surface_key.rs"]

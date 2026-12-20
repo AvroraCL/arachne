@@ -136,3 +136,68 @@ export function drawingColors({dock,el,button,project,read,apply,run,signal}){
   window.addEventListener('storage',event=>{if(event.key===personalKey){personal=personalColors();sync();}},{signal});
   return {sync};
 }
+
+export function drawingComps({dock,el,button,project,read,ready,run}){
+  const panel=dock.add('comps','图层复合','copy',sync);
+  const list=el('div','drawing-comp-list'),form=el('form','drawing-comp-form');
+  const name=el('input'),flags=el('div'),actions=el('div');
+  Object.assign(name,{type:'text',maxLength:100,placeholder:'方案名称'});
+  name.setAttribute('aria-label','复合名称');
+  const options={};
+  for(const [key,text] of [['visibility','可见性'],['position','位置'],['appearance','外观']]){
+    const label=el('label'),box=el('input');
+    box.type='checkbox';box.checked=true;box.onchange=buttons;
+    label.append(box,text);flags.append(label);options[key]=box;
+  }
+  let busy=false,owner=null,last='';
+  const save=button('新建',()=>edit('saveComp'),'新建图层复合');
+  const update=button('更新',()=>edit('updateComp'),'更新图层复合');
+  const remove=button('删除',()=>edit('removeComp'),'删除图层复合');
+  actions.append(save,update,remove);form.append(name,flags,actions);
+  form.onsubmit=e=>{e.preventDefault();if(!save.disabled)edit('saveComp');};
+  name.oninput=buttons;
+  panel.append(list,form);
+  const views=()=>read()?.layerComps??[];
+  function buttons(){
+    const selected=views().some(v=>v.name===name.value.trim());
+    const invalid=busy||!read()||!Object.values(options).some(b=>b.checked);
+    save.disabled=invalid||selected||!name.value.trim();
+    update.disabled=invalid||!selected;
+    remove.disabled=busy||!selected;
+    for(const row of list.children){
+      row.disabled=busy;
+      row.setAttribute('aria-pressed',String(row.textContent===name.value.trim()));
+    }
+  }
+  function sync(){
+    if(panel.hidden)return;
+    const id=JSON.stringify([project.document?.id,project.imageContext?.documentId]);
+    if(id!==owner){owner=id;name.value='';last='';}
+    const items=views(),key=JSON.stringify(items.map(v=>[v.name,v.position,v.visibility,v.appearance]));
+    if(last!==key){
+      last=key;
+      list.replaceChildren(...items.map(view=>button(view.name,()=>{
+        name.value=view.name;
+        for(const [key,box] of Object.entries(options))box.checked=view[key];
+        edit('applyComp');
+      },'应用复合 '+view.name)));
+    }
+    buttons();
+  }
+  function edit(action){
+    const origin=project.origin(),documentId=project.imageContext?.documentId;
+    if(busy||!documentId||!origin)return;
+    const patch={name:name.value.trim()};
+    if(action==='saveComp'||action==='updateComp')
+      for(const [key,box] of Object.entries(options))patch[key]=box.checked;
+    busy=true;sync();
+    void run(async()=>{
+      try{
+        if(!ready())throw Error('请先完成当前编辑');
+        await project.commands([{op:'image',action,documentId,patch}],origin);
+        if(action==='removeComp')name.value='';
+      }finally{busy=false;sync();}
+    });
+  }
+  return {sync};
+}

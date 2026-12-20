@@ -10,7 +10,7 @@ import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,
 import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,strokeStorageEntry} from './stroke-blocks.mjs';
 import {identityImageSpace} from './image-warp.mjs';
-import {drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
+import {drawingPanelPlan,drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s);
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 export const imageLayerAssets=layer=>[layer.asset,layer.raster,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
@@ -272,6 +272,51 @@ function applyPixelEdit(layer,command){
   (layer.strokes??=[]).push(plan.stroke);
   if(plan.maskTransform)layer.maskTransform=plan.maskTransform;
 }
+// Pixel translations are edits, not x/y properties. Track the remaining
+// displacement per saved view, even when old strokes are compacted on disk.
+function movedPixels(doc,id,tr){
+  if(!doc.layerComps||!tr||tr.copy||tr.coverage||tr.regions||tr.polygon||tr.feather||
+     tr.rect?.join()!=='0,0,1,1'||tr.angle||tr.scale?.join()!=='1,1')return;
+  for(const view of doc.layerComps){
+    const row=view.position&&view.layers.find(item=>item.id===id&&item.kind==='pixel');
+    if(!row)continue;
+    const delta=tr.offset.map((n,i)=>(row.shift?.[i]??0)-n);
+    if(delta.some(n=>Math.abs(n)>1e-12))row.shift=delta;
+    else delete row.shift;
+  }
+}
+function editComp(doc,o){
+  if(!exact(o,['op','action','documentId','patch'])||
+     !exact(o.patch,['name','visibility','position','appearance']))throw Error('图层复合命令无效');
+  const layers=doc.layers.map(({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf})=>
+    ({id,kind,visible,x,y,maskTransform,gradientTransform,opacity,blend,styles,blendIf}));
+  const plan=drawingPanelPlan({action:'comps',command:o.action,options:o.patch,views:doc.layerComps??[],layers});
+  if(plan.views){
+    if(plan.views.length)doc.layerComps=plan.views;else delete doc.layerComps;
+    return;
+  }
+  // Prepare every change first. A locked child must not leave a half-applied view.
+  const next=doc.layers.slice(),shifts=[];
+  for(const {id,patch,shift} of plan.edits){
+    const index=next.findIndex(l=>l.id===id),layer=next[index],owner=layerLockOwner(doc.layers,layer);
+    if(owner&&(owner!==layer||shift||Object.keys(patch).some(k=>k!=='visible')))
+      throw Object.assign(Error('图层或上级组已锁定，无法应用复合'),{status:423});
+    if((shift||['x','y','gradientTransform','maskTransform'].some(k=>k in patch))&&layerLockOwner(doc.layers,layer,'positionLocked'))
+      throw Object.assign(Error('图层位置已锁定，无法应用复合'),{status:423});
+    const copy=next[index]={...layer};
+    if(shift){
+      copy.strokes=[...(layer.strokes??[])];
+      const transform={rect:[0,0,1,1],offset:shift,scale:[1,1],angle:0,interpolation:'linear'};
+      applyPixelEdit(copy,{action:'transform',transform});
+      shifts.push([id,transform]);
+    }
+    for(const [key,value] of Object.entries(patch)){
+      if(value===null)delete copy[key];else copy[key]=value;
+    }
+  }
+  doc.layers=next;
+  for(const [id,transform] of shifts)movedPixels(doc,id,transform);
+}
 export function imageDocumentOperation(paint,o){
   if(!exact(o,['op','action','documentId','newDocumentId','layerId','layerIds','copyIds','parentId','anchorId','placement','sourceLayerId','reveal','copy','clipped','patch','kind','target','stroke','transform','transforms','rect',...uvShapeFields,'index','channel','materialLayerId','newLayerId'])||!id(o.documentId))throw Error('图像文档命令无效');
   const documents=paint.imageDocuments??={},doc=Object.hasOwn(documents,o.documentId)?documents[o.documentId]:null;
@@ -282,6 +327,7 @@ export function imageDocumentOperation(paint,o){
     paint.imageDocuments={...documents,[documentId]:created};return;
   }
   if(!doc)throw Error('图像文档不存在');
+  if(['saveComp','updateComp','applyComp','removeComp'].includes(action))return editComp(doc,o);
   if(['resizeCanvas','cropCanvas','resizeImage','update'].includes(action)){
     Object.assign(doc,editImageDocument(request()));return;
   }
@@ -347,7 +393,7 @@ export function imageDocumentOperation(paint,o){
     for(const {index,patch,stroke} of edits){
       const layer=layers[index];
       Object.assign(layer,patch);
-      if(stroke)(layer.strokes??=[]).push(stroke);
+      if(stroke){(layer.strokes??=[]).push(stroke);movedPixels(doc,layer.id,stroke.transformUV);}
     }
     doc.layers=layers;
     return;
@@ -395,6 +441,9 @@ export function imageDocumentOperation(paint,o){
     arrangeImageLayer(doc,layer,o);
   }
   else if(o.action==='stroke')applyImageStroke(doc,layer,o,paint.assets);
-  else if(['transform','clear','cutPixels'].includes(o.action))applyPixelEdit(layer,o);
+  else if(['transform','clear','cutPixels'].includes(o.action)){
+    applyPixelEdit(layer,o);
+    if(o.action==='transform')movedPixels(doc,layer.id,o.transform);
+  }
   else throw Error('不支持的图像命令');
 }

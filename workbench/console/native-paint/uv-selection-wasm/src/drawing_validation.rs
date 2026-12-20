@@ -352,6 +352,7 @@ fn validate(input: Input) -> Result<(), String> {
                     "layers",
                     "selections",
                     "paths",
+                    "layerComps",
                 ],
             )
             || valid_name(&doc["name"]).is_none()
@@ -369,6 +370,9 @@ fn validate(input: Input) -> Result<(), String> {
             })
         {
             return Err(INVALID.into());
+        }
+        if let Some(views) = doc.get("layerComps") {
+            super::drawing_comps::validate(views.as_array().ok_or(INVALID)?)?;
         }
         if let Some(paths) = doc.get("paths") {
             validate_paths(paths)?;

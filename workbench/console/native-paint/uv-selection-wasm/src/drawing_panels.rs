@@ -19,6 +19,12 @@ struct Transfer {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
+    Comps {
+        views: Vec<Value>,
+        layers: Vec<Value>,
+        command: String,
+        options: Value,
+    },
     Palette {
         colors: Vec<String>,
     },
@@ -31,6 +37,9 @@ enum Request {
 
 pub fn plan(bytes: &[u8]) -> Value {
     match serde_json::from_slice(bytes) {
+        Ok(Request::Comps { views, layers, command, options }) =>
+            super::drawing_comps::plan(views, layers, &command, options)
+                .unwrap_or_else(|error| json!({"error":error})),
         Ok(Request::Palette { colors }) => {
             let mut seen = HashSet::new();
             let mut palette = Vec::new();

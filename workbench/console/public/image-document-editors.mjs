@@ -68,7 +68,7 @@ import {imageShapeKinds,imageShapeSize} from './image-shapes.mjs';
 import {uvShapePayload,maxUVFeather,isSelectionAsset} from './uv-selection-region.mjs';
 import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,imageAdjustmentRamp,validImageAdjustmentField} from './image-adjustments.mjs';
 import {drawingNavigator} from './drawing-navigator.mjs';
-import {drawingDock,drawingColors} from './drawing-panels.mjs';
+import {drawingDock,drawingColors,drawingComps} from './drawing-panels.mjs';
 import {createCurveEditor} from './image-curve-editor.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function button(text,action,label=text){const b=el('button','',text);b.type='button';b.onclick=action;b.setAttribute('aria-label',label);b.title=label;return b;}
@@ -1540,6 +1540,7 @@ export function createDocumentEditor(ctx,bridge){
     },
     apply:hex=>{bridge.setColor(colorTarget(),'foreground',hex);syncColors();painter.render();}
   });
+  const compPanel=drawingComps({dock,el,button,project,run,read:()=>currentDocument(project),ready:canSwitchImage});
   navigatorPanel=drawingNavigator({dock,el,button,stage,canvas,signal,
     read:()=>({doc:currentDocument(project),scale:fitScale()*zoom}),
     center:offset=>{pan=offset;layout();},zoom:zoomImageAt,fit:()=>fitCanvas.click()
@@ -2258,6 +2259,7 @@ export function createDocumentEditor(ctx,bridge){
   });
   function sync(reselect=false){
     if(disposed||!shown||!project.document)return;const doc=project.document;
+    compPanel.sync();
     brushBinding.sync(reselect);
     syncBrushImages();
     if(restoredProject!==doc.id){
