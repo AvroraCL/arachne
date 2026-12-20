@@ -30,6 +30,8 @@ const hints={
 export function contextHints(editor,tool,action){
   if(action==='numeric')return [['拖动','调节'],['Shift','精调'],['Ctrl','吸附'],['双击','输入算式'],['右键','参数菜单'],['Esc','取消']];
   if(['adjust','transform','modal','knife','sample','box','sculpt'].includes(action))return actionHints(action);
+  if(editor==='image'&&tool==='自由变换')return [['拖动','移动'],['Enter','应用'],['Esc','取消']];
+  if(editor==='image'&&tool==='移动图层')return [['左键','选层'],['右键','选择重叠图层'],['Alt+拖动','复制'],['Ctrl+T','自由变换'],...pan];
   if(editor==='texturePaint'||editor==='image'&&['画笔','橡皮擦','蒙版画笔','蒙版橡皮擦'].includes(tool)){
     if(editor==='texturePaint'&&!['paint','mask'].includes(tool))return [...actionHints(tool),...pan];
     return [['左键',tool==='mask'?'绘制蒙版':'绘制'],['右键','快捷笔刷'],['Ctrl+右键','调节笔刷'],...pan];

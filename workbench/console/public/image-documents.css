@@ -926,3 +926,12 @@
 .material-reference summary{cursor:pointer}
 .material-reference small{grid-column:2/-1;white-space:pre-line}
 .material-reference>small{color:#88b9fa}
+.layout-hover{fill:none;stroke:#74afff;stroke-width:1;stroke-dasharray:4 3}
+.layout-rotate-ring,.layout-rotate-inset,.layout-reference{display:none}
+.document-layout-handles[data-editing] .layout-rotate-ring{display:block;fill:none;stroke:transparent;stroke-width:36;pointer-events:stroke;cursor:grab}
+.document-layout-handles[data-editing] .layout-rotate-inset{display:block;fill:transparent;pointer-events:fill;cursor:move}
+.document-layout-handles[data-editing] .layout-reference{display:block;fill:none;stroke:white;stroke-width:2;pointer-events:stroke;cursor:move;filter:drop-shadow(0 0 1px #000)}
+.layout-pivot-grid{display:grid;grid-template-columns:repeat(3,8px);margin-inline:4px;flex:none}
+#workspace .document-tool-parameters .layout-pivot-grid>button{width:8px;height:8px;min-width:0;min-height:0;padding:1px;border:0;border-radius:2px;background:#777;background-clip:content-box}
+#workspace .document-tool-parameters .layout-pivot-grid>button:hover{background-color:#eee}
+#workspace .document-tool-parameters .layout-pivot-grid>button[aria-pressed=true]{background-color:#79adff}

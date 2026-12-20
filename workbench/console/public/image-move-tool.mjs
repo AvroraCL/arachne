@@ -1,3 +1,4 @@
+import {installMoveOptions,pivotGrid,warpActions} from './image-move-options.mjs';
 import {recordedGesture,traceTransform} from './ui-gesture.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
@@ -20,7 +21,7 @@ const button=(label,action)=>{const node=element('button');node.type='button';no
 const guidesFrom=value=>Object.fromEntries(['x','y'].map(axis=>[axis,Array.isArray(value?.[axis])
   ?value[axis].filter(n=>Number.isFinite(n)&&n>=0&&n<=1):[]]));
 
-export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,onError,onChange,selection}){
+export function createImageMoveTool({stage,canvas,parameters,signal,settings={},context,select,preview,continueSelection,commit,onError,onChange,selection,onTransformState,warp}){
   const options=element('div','editor-toolbar document-move-options');
   const overlay=svg('svg','document-layout-overlay'),guides=svg('g','document-layout-guides');
   const box=svg('g','document-layout-handles'),outline=svg('polygon','document-layout-outline');
@@ -29,7 +30,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     const handle=svg('circle','document-layout-handle');
     handle.dataset.layoutHandle=name;handle.setAttribute('r',name==='rotate'?'5':'4');return handle;
   });
-  box.append(outline,arm,...handles);overlay.append(guides,box);stage.append(overlay);
+  const hover=svg('polygon','layout-hover'),ring=svg('polygon','layout-rotate-ring');
+  const inside=svg('polygon','layout-rotate-inset'),pivotHandle=svg('circle','layout-reference');
+  ring.dataset.layoutHandle='rotate';pivotHandle.dataset.layoutHandle='pivot';pivotHandle.setAttribute('r','5');
+  box.append(ring,inside,outline,arm,...handles,pivotHandle);overlay.append(guides,hover,box);stage.append(overlay);
 
   const snap=element('input');snap.type='checkbox';snap.checked=settings.snap!==false;
   const snapLabel=element('label','document-move-snap');snapLabel.append(snap,'吸附');
@@ -45,6 +49,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   let linked=true;
   function setLinked(value){
     linked=value;
+    if(link.isConnected)onTransformState?.(!!draft,linked);
     chromeButton(link,linked?'chain':'chainOff','锁定宽高比');
     link.setAttribute('aria-pressed',String(linked));
     link.title=(linked?'已锁定当前宽高比，点击解除':'宽高独立，点击锁定当前比例')+'。拖动时按 Shift 临时切换，Alt 从中心缩放';
@@ -145,6 +150,56 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!response.ok)throw Error(result.error);
     return result;
   }
+  const markPivot=pivotGrid(transformOptions,index=>{
+    if(!draft)return;
+    const [l,t,r,b]=draft.bounds;
+    setPivot([l+(r-l)*(index%3)/2,t+(b-t)*Math.floor(index/3)/2],index);
+  });
+  const picking=installMoveOptions({options,settings,stage,signal,context,point,select,layout,onChange,
+    probe,probeHit,onError,isMoving:()=>active&&!gesture,isDraft:()=>!!draft,transformMenu,
+    drawHover(state,layer){
+      const bounds=layer&&selectedBounds(state,[layer])[0]?.bounds;
+      if(!bounds){hover.removeAttribute('points');return;}
+      const [l,t,r,b]=bounds;
+      hover.setAttribute('points',[[l,t],[r,t],[r,b],[l,b]].map(overlayCoordinates()).join(' '));
+    }});
+  function effective(tr){
+    if(!draft?.flip)return tr;
+    const [x,y]=layoutAxes(tr.scale);
+    return {...tr,scale:layoutScale(x*draft.flip[0],y*draft.flip[1])};
+  }
+  // Rebase the same affine transform. Moving only the pivot never writes pixels.
+  function rebase(tr,pivot){
+    const [mapped]=mapLayoutPoints([pivot],effective(tr));
+    return {...tr,pivot,offset:mapped.map((n,i)=>n-pivot[i])};
+  }
+  function setPivot(pivot,index){
+    const tr=draft.transform,{offset}=rebase(tr,pivot);
+    if([...pivot,...offset].some(n=>Math.abs(n)>8))return;
+    draft.transform={...tr,pivot,offset};draft.pivotIndex=index;
+    positionOverlay(draft.bounds,overlayCoordinates());
+  }
+  function transformMenu(){
+    const actions=['水平翻转','垂直翻转'].map((label,i)=>({label,run(){
+      if(!draft)return;
+      draft.flip??=[1,1];draft.flip[i]*=-1;
+      draft.presented=false;update(draft.transform);
+    }}));
+    const {state}=draft,layer=state.image.layers.find(l=>l.id===state.ids[0]);
+    if(!state.mask&&state.ids.length===1&&['image','shape','pixel'].includes(layer?.kind)){
+      const convert=layer.kind==='pixel';
+      const switchTo=async kind=>{
+        if(!draft||draft.state!==state||!current(state))return;
+        if(await apply())await warp(kind,convert);
+      };
+      const modes=warpActions(switchTo);
+      actions.push(null);
+      if(convert||isChanged(effective(draft.transform)))
+        actions.push({label:convert?'应用并转为内嵌对象后变形':'应用当前变换后变形',children:modes});
+      else actions.push(...modes);
+    }
+    return actions;
+  }
   function measure(state){
     const key=idKey(state);
     if(key!==measurementKey){
@@ -191,6 +246,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(draft&&(!current(draft.state)||state.ids.join()!==draft.state.ids.join()||state.mask?.id!==draft.state.mask?.id)){
       release();draft=null;preview(null);
     }
+    picking.clearHover();
+    onTransformState?.(active&&!!draft,linked);
     options.hidden=!active||!!draft;
     transformOptions.hidden=!active||!draft;
     overlay.toggleAttribute('hidden',!active);
@@ -234,13 +291,21 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     }
     box.toggleAttribute('hidden',!bounds);
     if(!bounds)return;
-    const [l,t,r,b]=bounds,transform=draft?.transform??identity();
+    const [l,t,r,b]=bounds,transform=draft?effective(draft.transform):identity();
     const corners=mapLayoutPoints([[l,t],[r,t],[r,b],[l,b]],transform).map(svgPoint);
-    outline.setAttribute('points',corners.map(p=>p.join(',')).join(' '));
-    box.toggleAttribute('data-transforming',!!draft);
+    const points=corners.join(' ');
+    for(const item of [outline,ring,inside])item.setAttribute('points',points);
+    box.toggleAttribute('data-transforming',!!draft||picking.showHandles());
+    box.toggleAttribute('data-editing',!!draft);
+    if(draft){
+      markPivot(draft.pivotIndex??4);
+      const [x,y]=svgPoint(transform.pivot.map((n,i)=>n+transform.offset[i]));
+      pivotHandle.setAttribute('cx',x);pivotHandle.setAttribute('cy',y);
+    }
     const top=corners[0].map((v,i)=>(v+corners[1][i])/2),edge=corners[1].map((v,i)=>v-corners[0][i]);
     const length=Math.hypot(...edge)||1;
-    const rotation=[top[0]+edge[1]/length*22,top[1]-edge[0]/length*22];
+    const side=layoutAxes(transform.scale).reduce((a,b)=>Math.sign(a*b),1);
+    const rotation=[top[0]+edge[1]/length*22*side,top[1]-edge[0]/length*22*side];
     const sides=corners.map((p,i)=>p.map((n,j)=>(n+corners[(i+1)%4][j])/2));
     const cursors=['ew','nwse','ns','nesw'];
     const center=sides[0].map((n,j)=>(n+sides[2][j])/2);
@@ -322,7 +387,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     }))return;
     if(recordedGesture){
       const {pivot,offset,angle}=transform;
-      traceTransform(draft,[...pivot,0,0,1,0,1],[...pivot,...offset,sx,angle,sy]);
+      const [x,y]=layoutAxes(effective(transform).scale);
+      traceTransform(draft,[...pivot,0,0,1,0,1],[...pivot,...offset,x,angle,y]);
     }
     if(!render){draft.transform=transform;return;}
     // The first update opens the transform controls. During the gesture their
@@ -334,7 +400,8 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft.presented||previous.angle!==transform.angle||layoutAxes(previous.scale).some((n,i)=>n!==(i?sy:sx))||
        previous.offset.some((v,i)=>v!==transform.offset[i])||previous.pivot.some((v,i)=>v!==transform.pivot[i])){
       draft.presented=true;
-      preview(isChanged(transform)?command(draft.state,[transform],draft.copy):null);
+      const edit=effective(transform);
+      preview(isChanged(edit)?command(draft.state,[edit],draft.copy):null);
     }
     if(coordinates&&draft===currentDraft)positionOverlay(draft.bounds,coordinates);
     else layout();
@@ -362,12 +429,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   async function apply(){
     if(!draft)return;
-    const {state,transform,recording,copy}=draft;
+    const {state,recording,copy}=draft,transform=effective(draft.transform);
     if(recording&&!copy?.region&&isChanged(transform))recordedGesture?.({op:'drag',target:'image.transform',writes:1,value:{
       kind:'layout',ids:state.ids,mask:!!state.mask,document:state.origin.documentId,path:recording.path,...(copy&&{copy:true})
     }});
     release();draft=null;
-    try{if(isChanged(transform))await commit(command(state,[transform],copy),state.origin);}
+    try{return !isChanged(transform)||await commit(command(state,[transform],copy),state.origin);}
     finally{if(!isChanged(transform))preview(null);layout();}
   }
   function translate(base,start,pointer,shift,allowSnap,view){
@@ -423,10 +490,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function probeHit(state,point,controller){
     const hit=localPixelHit(state,point);
-    if(hit!==undefined)return Promise.resolve(hit);
+    if(hit!==undefined)return Promise.resolve(picking.resolve(state,hit));
     const width=canvasCoordinates(canvas).width;
     const resolution=width>=1024?1024:width>=512?512:256;
-    return probe(state,{point,resolution},controller).then(({hit})=>hit).catch(error=>{
+    return probe(state,{point,resolution},controller).then(({hit})=>picking.resolve(state,hit)).catch(error=>{
       if(!controller.signal.aborted&&current(state))onError(error);
     });
   }
@@ -456,15 +523,18 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!draft&&outside&&!insideSelected&&(extend||!state.ids.length&&!clicks.length))return;
     event.preventDefault();event.stopImmediatePropagation();stage.focus({preventScroll:true});
     pick?.abort();pick=null;
+    picking.clear();
+    if(!draft&&handle&&picking.showHandles())draft=makeDraft(state);
     if(draft){
-      const kind=!handle?'move':handle==='rotate'?'rotate':handle.length===2?'corner':
+      const kind=!handle?'move':handle==='pivot'?'pivot':handle==='rotate'?'rotate':handle.length===2?'corner':
         handle==='e'||handle==='w'?'width':'height';
       capture(event,kind,draft,'transform');return;
     }
     capture(event,'move',null,extend?'extend':'replace');
     // In an existing selection, preserve the whole set for a drag (including off-canvas bounds).
     // Outside it, resolve the hit on pointer-down so an unselected layer can be dragged.
-    if(gesture.copy&&selection.hasSelection())return;
+    gesture.manual=!picking.autoSelect()&&!event.metaKey&&!event.ctrlKey;
+    if(gesture.manual||gesture.copy&&selection.hasSelection())return;
     if(!insideSelected){
       if(outside){gesture.hit=Promise.resolve(null);return;}
       const g=gesture;
@@ -493,10 +563,19 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function updatePointer(g,event,at,view){
     if(g.kind==='move'){movePointer(g,event,at,view);return;}
+    if(g.kind==='pivot'){
+      const tr=effective(g.base),[x,y]=mapLayoutPoints([at],{...identity(tr.pivot.map((n,i)=>n+tr.offset[i])),angle:-tr.angle});
+      const axes=layoutAxes(tr.scale);
+      setPivot([x,y].map((n,i)=>tr.pivot[i]+(n-tr.pivot[i]-tr.offset[i])/axes[i]),-1);
+      return;
+    }
     const resize=g.kind!=='rotate';
     const constrained=resize?linked!==event.shiftKey:event.shiftKey;
     const options=resize?{bounds:draft.bounds,center:event.altKey}:undefined;
-    update(imageLayoutGesture(g.base,g.kind,g.start,at,constrained,options).transform,view);
+    // Handle distances in the kernel are measured from the box centre.
+    const base=resize?rebase(g.base,boundsCenter(draft.bounds)):g.base;
+    const next=imageLayoutGesture(base,g.kind,g.start,at,constrained,options).transform;
+    update(resize?rebase(next,g.base.pivot):next,view);
   }
   function startDraggedLayer(g,hit){
     if(!hit||!active||g.sequence!==inputSequence||!current(g.state))return false;
@@ -597,7 +676,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       return;
     }
     if(g.continued)preview(null);
-    if(g.copy){g.controller?.abort();return;}
+    if(g.manual||g.copy){g.controller?.abort();return;}
     if(g.previousBounds){
       void g.hit.then(hit=>{
         if(hit!==undefined&&active&&inputSequence===g.sequence)enqueueClick(g,at);
@@ -688,7 +767,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     layout,startTransform,key,cancel,
     setActive(next){if(active&&!next){cancel();stage.removeAttribute('data-copy-drag');}active=next;layout();},
     isEditing:()=>!!(draft||gesture),
-    getState:()=>({snap:snap.checked,guides:guidesFrom(referenceLines),showGuides:guidesVisible}),
-    dispose(){cancel();boundsRequest?.abort();arrangeMenu.dispose();guideMenu.dispose();}
+    getState:()=>({...picking.getState(),snap:snap.checked,guides:guidesFrom(referenceLines),showGuides:guidesVisible}),
+    dispose(){picking.clear();cancel();boundsRequest?.abort();arrangeMenu.dispose();guideMenu.dispose();}
   };
 }

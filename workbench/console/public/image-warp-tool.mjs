@@ -1,3 +1,5 @@
+import {warpActions} from './image-move-options.mjs';
+import {createContextActions} from './area-chrome.mjs';
 import {canvasCoordinates,canvasMatrix,canvasPoint} from './image-canvas-coordinates.mjs';
 import {imagePlacement,smoothMeshSteps,warpModes} from './image-warp.mjs';
 import {createImageWarpDraft,projectWarpOverlay} from './uv-selection-geometry.mjs';
@@ -116,13 +118,15 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
   const insert=axis=>edit({action:'insert',axis});
   density.onchange=()=>{if(draft&&density.value!=='custom')edit({action:'resize',cells:Number(density.value)});};
 
-  function begin(){
+  function begin(kind){
+    if(typeof kind==='string'){mode.value=kind;syncSelectMenu(mode);}
     if(draft)return;
     const state=context();
     if(!state.enabled){layout();return;}
     const placement=imagePlacement(state.layer,state.assets);
     const session=createImageWarpDraft({mode:mode.value,original:state.layer.warp});
     draft={state,placement,session,view:session.view()};
+    if(typeof kind==='string'&&kind!==draft.view.warp.mode)edit({action:'switch',mode:kind});
     mode.value=draft.view.warp.mode;syncSelectMenu(mode);
     layout();
   }
@@ -159,6 +163,13 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
     edit({action:'switch',mode:mode.value});
     mode.value=draft.view.warp.mode;syncSelectMenu(mode);
   };
+  const menu=createContextActions('图层变形',onError);
+  stage.addEventListener('contextmenu',event=>{
+    if(!active||!draft||event.target.closest('input,button,select'))return;
+    event.preventDefault();event.stopPropagation();
+    menu.open(event,'图层变形',warpActions(kind=>{mode.value=kind;mode.onchange();}));
+  },{signal});
+  signal.addEventListener('abort',()=>menu.dispose(),{once:true});
   function local(event){
     return draft.placement.toLayer(canvasPoint(canvas,event));
   }

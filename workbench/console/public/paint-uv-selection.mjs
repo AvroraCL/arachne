@@ -10,7 +10,7 @@ const center=([left,top,right,bottom])=>[(left+right)/2,(top+bottom)/2];
 const shapePath=(rings,map)=>rings.map(ring=>'M'+ring.map(point=>map(point).join(',')).join(' L')+' Z').join(' ');
 const resolution=4096;
 
-export function createUVSelection({pane,canvas,context,isHandHeld,activate,preview,commit,fillOperation,onTransformState=()=>{},
+export function createUVSelection({pane,canvas,startLayerTransform,context,isHandHeld,activate,preview,commit,fillOperation,onTransformState=()=>{},
   selectionMode='replace',selectionFeather=0,onSelectionDisplay,onMode=()=>{},onError=()=>{},requestSelection,wandOptions,elements=null}) {
   const $=id=>elements?.[id]||document.getElementById(id);
   const overlay=$('uv-selection-overlay'), border=$('uv-selection-border'), handles=$('uv-selection-handles');
@@ -117,6 +117,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   function draftAngle(state){return (state.owner.image?.rotation??0)+state.angle;}
   function transformUnavailable(state,selected){
     if(!state.active)return '请先打开图像文档';
+    if(!selected&&startLayerTransform)return '';
     if(state.maskInspection||state.editTarget==='mask')return '请选择图层内容；蒙版可在解除链接后用移动工具移动';
     if(selected&&state.imageDocumentId&&state.image)return '请先栅格化当前图层，再变换选区内的像素';
     if(!state.canTransform)return state.transformReason||'请选择图片或已有内容的绘制层';
@@ -407,7 +408,8 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   if(polygonTool)polygonTool.onclick=()=>choose('polygon');
   if(wandTool)wandTool.onclick=()=>choose('wand');
   if(colorRangeTool)colorRangeTool.onclick=()=>choose('colorRange');
-  transformTool.onclick=$('uv-transform-start').onclick=()=>start();
+  transformTool.onclick=startLayerTransform??(()=>start());
+  $('uv-transform-start').onclick=()=>start();
   if(transformBoundaryButton)transformBoundaryButton.onclick=()=>start(true);
   $('uv-transform-cancel').onclick=cancel;
   $('uv-selection-clear').onclick=()=>clear(true);

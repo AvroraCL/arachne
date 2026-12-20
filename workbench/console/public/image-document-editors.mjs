@@ -741,7 +741,7 @@ export function createDocumentEditor(ctx,bridge){
   stage.addEventListener('pointerdown',event=>{
     if(event.button===0&&event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event));
   },{capture:true,signal:life.signal});
-  let moveSelection,freeTransform=false;
+  let moveSelection,freeTransform=false,layoutTransform=false,layoutLinked=true;
   function selectedMoveSource(image,ids,doc){
     const key=ids.join(',');
     if(moveSelection?.image!==image||moveSelection.key!==key||moveSelection.revision!==doc.revision){
@@ -1157,6 +1157,7 @@ export function createDocumentEditor(ctx,bridge){
         canClear:editable&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
         canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable};
     },
+    startLayerTransform:startImageTransform,
     onSelectionDisplay:()=>{if(coverageToggle.getAttribute('aria-pressed')==='true')edgeTool?.sync();},
     activate:()=>{setMode('select');return true;},
     onTransformState:(active,boundary)=>{
@@ -1287,6 +1288,7 @@ export function createDocumentEditor(ctx,bridge){
   front.oninput=()=>{bridge.setColor(colorTarget(),'foreground',front.value);syncColors();};back.oninput=()=>{bridge.setColor(colorTarget(),'background',back.value);syncColors();};
   function colorKey(key){bridge.colorKey(key,colorTarget());syncColors();painter.render();}
   function syncToolName(transforming=selection?.isTransforming(),boundary=selection?.isTransformingBoundary()){
+    transforming||=layoutTransform;
     const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{orbit:'抓手',rotateView:'旋转视图',move:colorTarget()==='mask'?'移动蒙版':'移动图层',warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     const layer=currentLayer(project);
     editTarget.hidden=!layer;
@@ -1298,7 +1300,9 @@ export function createDocumentEditor(ctx,bridge){
     }
     if(shortcutHints){
       const brushMode=['paint','mask','clone','heal','spot'].includes(mode);
-      const hints=transforming
+      const hints=layoutTransform
+        ?[['Enter','应用'],['Esc','取消'],['Shift',layoutLinked?'自由缩放':'等比缩放'],['Alt','中心缩放'],['右键','变换菜单']]
+        :transforming
         ?[['Enter','确认'],['Esc','取消'],['Shift','等比']]
         :brushMode
           ?[['[ / ]','笔刷大小'],['Alt','吸色'],['X','前背景色']]
@@ -1548,7 +1552,20 @@ export function createDocumentEditor(ctx,bridge){
     preview:operation=>{live.update(operation);project.draft(operation);},
     commit:submitEdit,sample:([u,v])=>sampleImage({u,v},imageOrigin())});
   cloneTool=createImageCloneTool({stage,canvas,parameters,settings:state.clone,context:brushContext,onChange:ctx.onChange,onError:ctx.error});
-  moveTool=createImageMoveTool({stage,canvas,parameters,signal,selection,settings:state.move,context:()=>{
+  moveTool=createImageMoveTool({stage,canvas,parameters,signal,selection,settings:state.move,
+    onTransformState(active,linked){
+      if(active===layoutTransform&&layoutLinked===linked)return;
+      layoutTransform=active;layoutLinked=linked;syncToolName();
+    },
+    async warp(kind,convert){
+      if(convert){
+        const origin=imageSelectionOrigin(project);
+        await commandAt(project,origin,{action:'embedLayer',layerId:origin.layerId,newDocumentId:crypto.randomUUID()});
+        if(currentDocument(project)?.id!==origin.documentId&&project.imageContext?.documentId!==origin.documentId)return;
+      }
+      selection.stop();setMode('warp');warpTool.begin(kind);stage.focus({preventScroll:true});
+    },
+    context:()=>{
     const image=currentDocument(project),origin=imageSelectionOrigin(project),selected=project.imageContext;
     const ids=(selected?.layerIds??(selected?.layerId?[selected.layerId]:[])).filter(id=>image?.layers.some(layer=>layer.id===id));
     const mask=selected?.target==='mask'?editableImageLayer(project):null;
@@ -1581,6 +1598,7 @@ export function createDocumentEditor(ctx,bridge){
     const reason=writing()?'请等待当前编辑完成':origin.target==='mask'?'请先选择图层内容':
       layerIds?.length>1?'请选择一个图层':
       !['image','shape'].includes(layer?.kind)?'请选择图像、文字或形状层':
+      layerLockOwner(currentDocument(project).layers,layer,'positionLocked')?'图层位置已锁定':
       layer.locked?'请先解锁图层':!layer.visible?'请先显示图层':'';
     return {layer,origin,layerIds,reason,enabled:!reason,assets:project.document?.paint.assets??{}};
   },preview:operation=>{live.update(operation);project.draft(operation);},
@@ -1884,13 +1902,12 @@ export function createDocumentEditor(ctx,bridge){
     return true;
   }
   function startImageTransform(){
-    const image=currentDocument(project),selected=project.imageContext;
-    if(!image)return false;
+    if(!currentDocument(project))return false;
     if(selection.hasSelection())selection.start();
-    else if(mode==='move'||selected?.layerIds?.length>1||currentLayer(project)?.kind==='group'||selected?.target==='mask'){
+    else{
       if(mode!=='move'){selection.stop();setMode('move');}
       moveTool.startTransform();
-    }else selection.start();
+    }
     return true;
   }
   function holdHand(held){
