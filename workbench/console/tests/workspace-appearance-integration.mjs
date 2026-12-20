@@ -157,6 +157,25 @@ async function verify(){
     assert.ok(await actions.isVisible());
   }
   await show('modeling');
+  async function checkModeMenu(){
+    const menu=page.getByRole('listbox',{name:'交互模式',exact:true});
+    assert.equal(await menu.locator('input').count(),0);
+    assert.equal(await menu.getByRole('option').count(),9);
+    assert.ok(await menu.evaluate(el=>el.scrollHeight<=el.clientHeight&&el.scrollWidth<=el.clientWidth),
+      'All viewport modes fit without scrolling');
+    await page.keyboard.press('End');
+    assert.equal(await menu.locator('.active').innerText(),'查看');
+  }
+  if(process.argv.includes('--mode-menu-smoke')){
+    const mode=page.getByRole('button',{name:'交互模式',exact:true}).first();
+    for(const dimensions of [{width:1440,height:940},{width:900,height:630}]){
+      await page.setViewportSize(dimensions);
+      await mode.click();await checkModeMenu();
+      await page.keyboard.press('Escape');
+      assert.equal(await mode.getAttribute('aria-expanded'),'false');
+    }
+    assert.deepEqual(errors,[]);console.log('PASS viewport mode menu');return;
+  }
   if(process.argv.includes('--motion-rail-smoke')){
     await page.setViewportSize({width:900,height:630});
     await show('animation');await checkMotionRail();
@@ -552,6 +571,7 @@ async function verify(){
     assert.deepEqual(missing,[],'Every top-level command and import format has artwork');
     for(const name of ['添加','物体','交互模式','变换枢轴']){
       await trigger(header,name).click();
+      if(name==='交互模式')await checkModeMenu();
       const rows=page.locator('.scene-context-menu:popover-open [role=menuitem],.custom-select-menu [role=option]');
       const icons=await rows.evaluateAll(rows=>rows.map(row=>{
         const icon=row.querySelector('svg.chrome-icon');

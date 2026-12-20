@@ -809,6 +809,7 @@ export function registerAreaEditors(registry,bridge){
     sculptLevelSelect.options[0].disabled=true;sculptBar.append(sculptLevelSelect);enhanceSelectMenu(sculptLevelSelect);
     sculptBar.hidden=true;toolbar.insertBefore(sculptBar,component);
     const modeIcons={retopo:'editMode',sculpt:'brush',object:'objectMode',edit:'editMode',paint:'brush',mask:'mask',fill:'paintBucket',place:'image',view:'eye'};
+    modes.dataset.searchable='false';
     enhanceSelectMenu(modes,{menuClass:'viewport-mode-menu',optionIcon:option=>workspaceIcons[modeIcons[option.value]]});
     const transformIcons={translate:workspaceIcons.move,rotate:workspaceIcons.rotate,scale:workspaceIcons.scale};
     enhanceSelectMenu(orientation,{menuIcon:optionIcons({global:'world',local:'axes'})});

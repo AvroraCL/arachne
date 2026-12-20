@@ -920,6 +920,7 @@ input[type=checkbox]:not(#project-autosave):disabled{opacity:.4;cursor:default}
 
 /* Mode selection in the 3D viewport. */
 .custom-select-menu.viewport-mode-menu{
+  --select-menu-height:320px;scrollbar-width:none;
   --select-menu-width:132px;--select-menu-gap:2px;gap:0;padding:4px;background:#252525;border-radius:4px;
 }
 .custom-select-menu.viewport-mode-menu>.custom-select-option{
