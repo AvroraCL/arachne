@@ -2,51 +2,51 @@
 
 以几何为经纬，以图像为丝线，<br>让机器学会编织。
 
-## 快速入门
+## 从这里开始
 
 {{start}}
 
-## 实战教程
+## 跟着工程练习
 
 {{projects}}
 
-## 常见任务
+## 按任务查找
 
-- [保留原有贴图，重新排列 UV 岛](uv.html#s2)
-- [把噪声同时接到颜色和粗糙度](materials.html#s3)
-- [导出一张渲染图或一套游戏贴图](render.html#s3)
-- [让智能体只改指定图层](cli.html#s2)
+- [导入模型，备份工程](files.html)
+- [移动、复制和对齐物体](model.html#s10)
+- [重新打包 UV，保留贴图](uv.html#s2)
+- [给一个面换材质](materials.html#s11)
+- [用节点调整反光](nodes.html)
+- [修补蒙版上的编号](retouch.html)
+- [处理跨瓦片笔触](materials.html#s1)
+- [检查接缝和编号](inspection.html)
+- [调整灯光、降噪和相机](render.html)
+- [做一段五秒运镜](motion.html)
+- [导入 MMD 动作](mmd.html)
+- [剪接镜头和导出封面](sequence.html#s2)
+- [交付 GLB 或游戏贴图](delivery.html)
+- [导出 STEP 和 IGES](cad.html)
 
 ## 手册版本
 
 {{version}}
 
-## 0.4.0 使用指南
+从 0.3.4 升级后，试试[拉直扫描件](drawing.html#s7)、[自定义工具栏](drawing.html#s8)、[检查接缝](inspection.html)或[导出 CAD](cad.html)。[查看 0.4.0 发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.4.0)
 
-- [组装模型并对比灰模与材质](cli.html#s18)
-- [用表面工具对齐贴花和跨缝绘制](materials.html#s14)
-- [设置工作台和快捷键](workspace.html#s7)
-- [产品建模与棚拍](cli.html#s15)
-- [从命令行调用插件](cli.html#s16)
-- [多材质槽绘制与返工](cli.html#s17)
+[检查更新与回滚](install.html#s5) · [管理本机工程](files.html#s4) · [安装可选插件](plugins.html)
 
-## 动画与交付
+## 工具和快捷键
 
-- [动画、剪辑与封面](sequence.html)
-- [绑定零件并检查权重](sequence.html#s4)
-- [用命令行绘制](cli.html#s12)
-- [导出带材质的 GLB](cli.html#s13)
-- [检查智能体连接](cli.html#s14)
+- [认识工作区和面板](workspace.html) · [设置快捷键](workspace.html#s7) · [按键查找](shortcuts.html)
+- [快速蒙版与变换](drawing.html#s5) · [通道编辑](drawing.html#s4) · [图层复合](drawing.html#s6)
+- [补面和桥接](model.html#s12) · [切刀与融并](model.html#s13) · [滑移与比例编辑](model.html#s14)
+- [绑定与权重](sequence.html#s4) · [跨骨架动作](workspace.html#s9) · [检查 UV 拉伸](uv.html#s5)
 
-## 更多操作
+## AI 与命令行
 
-- [复制物体、按尺寸移动、调整间距](model.html#s6)
-- [补上缺面或连接两圈边界](model.html#s8)
-- [对比 M-01 校正前后的 UV 拉伸](uv.html#s5)
-- [只给一个面换材质，或单独给副本改色](materials.html#s5)
-- [按毫米绘制左右舱盖的边框](materials.html#s6) · [命令行示例](cli.html#s9)
-- [切换纹理集画笔触与贴花](materials.html#s7)
-- [在三维视口和 UV 之间同步选区](uv.html#s7)
-- [单独编辑颜色和透明度通道](drawing.html#s4)
-- [切刀与融并](model.html#s9) · [滑移与比例编辑](model.html#s10)
-- [跟随智能体切换工作区、定位物体和图层](cli.html#s10)
+- [先读工程，再允许修改](agent-start.html) · [跟随智能体](cli.html#s10) · [教学回放](teaching.html)
+- [组装与造型检查](cli.html#s18) · [局部返工](cli.html#s17) · [导出 GLB](cli.html#s13)
+
+## 遇到问题
+
+[按症状排查](help.html) · [恢复工程](files.html#s5) · [报告问题](help.html#s5)

@@ -12,20 +12,20 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
             "Install and open a project",
         ),
         (
-            "workspace",
-            "layout",
-            "认识工作区",
-            "Workspaces",
-            "熟悉视口、面板与导航",
-            "Explore editors and navigation",
+            "first",
+            "bot",
+            "第一次改色与出图",
+            "Your first render",
+            "用 M-01 练习选层、改色和保存",
+            "Recolor M-01 and save a render",
         ),
         (
-            "shortcuts",
-            "keys",
-            "快捷键速查",
-            "Shortcuts",
-            "按区域查询常用操作",
-            "Find keys by editor",
+            "agent-start",
+            "terminal",
+            "第一次与 AI 协作",
+            "Your first agent task",
+            "只读检查、授权修改、核对结果",
+            "Inspect, approve and verify an edit",
         ),
     ] {
         start += &format!(
@@ -119,14 +119,14 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
             ("manual-uv", "原始 UV 比例", "Texture proportions"),
         ],
     );
-    let compare = format!(
-        r#"<div class=compare><img src="assets/r-after.jpg" alt="{}"><img src="assets/r-before.jpg" alt="{}"><input type="range" min="0" max="100" value="50" aria-label="{}"><span>↔</span></div><div class=labels><span>{} · #205453</span><span>{} · #824c32</span></div>"#,
-        t("铜棕", "Copper"),
-        t("深海绿", "Deep green"),
-        t("拖动对比面漆", "Compare finishes"),
-        t("修改前", "Before"),
-        t("修改后", "After")
-    );
+    let compare = |project: &str, before: &str, after: &str, left: &str, right: &str| {
+        format!(
+            r#"<div class=compare><img src="assets/{project}-after.jpg" alt="{after}"><img src="assets/{project}-before.jpg" alt="{before}"><input type="range" min="0" max="100" value="50" aria-label="{}"><span>↔</span></div><div class=labels><span>{} {left}</span><span>{} {right}</span></div>"#,
+            t("拖动对比面漆", "Compare finishes"),
+            t("修改前", "Before"),
+            t("修改后", "After")
+        )
+    };
     vec![
         ("start", start),
         ("projects", projects),
@@ -134,7 +134,26 @@ pub fn widgets(en: bool) -> Vec<(&'static str, String)> {
         ("tour", tour),
         ("stretch", stretch),
         ("marks", marks),
-        ("compare", compare),
+        (
+            "compare",
+            compare(
+                "r",
+                t("深海绿", "Deep green"),
+                t("铜棕", "Copper"),
+                "#205453",
+                "#824c32",
+            ),
+        ),
+        (
+            "shellCompare",
+            compare(
+                "m01",
+                t("暖白外壳", "Warm white shell"),
+                t("灰蓝外壳", "Blue-gray shell"),
+                "#E8E4D8",
+                "#72869A",
+            ),
+        ),
     ]
 }
 

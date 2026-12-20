@@ -142,3 +142,19 @@ main>p{overflow-wrap:anywhere}
 @media(max-width:390px){.bar{gap:5px;padding:0 10px}.identity{font-size:17px}.identity img{width:23px}.language{margin-left:0}summary{font-size:11px}summary .icon{width:11px}}
 .language .abbr{display:none}
 @media(max-width:690px){.language .abbr{display:inline}.language{min-height:38px;min-width:32px;justify-content:center}}
+
+/* Keep the task list compact and reachable by touch. */
+.index #s3 ul{list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;padding:0}
+.index #s3 li{margin:0;padding:0;border-bottom:1px solid var(--line);display:flex}
+.index #s3 li a{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;width:100%;color:#dce1e7;font-size:15px;line-height:1.55}
+.index #s3 li a::after{content:"›";color:var(--soft);font-size:19px;line-height:1}
+.index #s3 li a:hover,.index #s3 li a:hover::after{color:var(--link);text-decoration:none}
+.page-outline{display:none}
+@media(max-width:1150px){
+  body:not(.index) .page-outline:not([hidden]){display:block;margin:22px 0 -10px;background:var(--panel);border-radius:8px}
+  .page-outline summary{justify-content:space-between;background:none;padding:11px 15px;font-size:14px;color:var(--text)}
+  .page-outline[open] summary .icon{transform:rotate(180deg)}
+  .page-outline div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));padding:0 15px 10px;column-gap:20px}
+  .page-outline a{font-size:14px;padding:9px 0;color:var(--link);border-top:1px solid var(--line)}
+}
+@media(max-width:690px){.index #s3 ul{grid-template-columns:1fr}}

@@ -2,6 +2,8 @@
 
 Choose a texture set, then a layer and channel. On M-01, `Porcelain` controls the shell, `Signal` the orange guards and `Photon` the illuminated rings.
 
+Try the [material node exercise](nodes.html) to adjust highlights. [Inspect seams and markings](inspection.html) before delivery.
+
 ## Texture set resolution and UDIM
 
 Open Window → Texture Sets and choose 512, 1K, 2K, 4K or 8K per material. Existing sets default to 4K. UV pixel units use the chosen size. Real-time previews go up to 4K. For registered GLB models, Export Texture (导出贴图) can bake an 8192 × 8192 PNG directly from the model. Legacy projection bindings or preserved surfaces may require rebinding. A larger output cannot restore detail missing from source images.

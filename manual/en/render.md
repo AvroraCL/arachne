@@ -2,6 +2,8 @@
 
 Keep the same camera, lighting and output size when comparing paint revisions.
 
+For editable assets see [model and texture delivery](delivery.html) or [CAD export](cad.html).
+
 ## Enter camera view
 
 Search the outliner for 摄像机 and double-click a camera. Below the frame, choose a camera or guides and click the resolution to set width and height. 锁定跟随 makes navigation update the camera. Turn it off before exploring details.

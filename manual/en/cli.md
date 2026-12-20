@@ -2,6 +2,8 @@
 
 Ask an agent to read the project and state which layer and channel it may change. This example edits the R17 paint color while preserving roughness, wear and lettering.
 
+For a first color edit, use the [two ready-to-send prompts](agent-start.html).
+
 ## Install the CLI
 
 - On Mac, move the app to Applications and run `sh install-cli.sh` from the extracted package directory.

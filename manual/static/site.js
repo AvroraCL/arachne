@@ -4,17 +4,36 @@ const all = s => [...document.querySelectorAll(s)];
 const en = document.documentElement.lang === 'en';
 const t = (zh, english) => en ? english : zh;
 const menu = $('.mobile');
-const versions = $('details');
+const versions = $('header details');
+const outline = $('.page-outline');
+const localLinks = all('.page-outline a');
 const finder = $('#finder');
 const input = $('#finder input');
 const results = $('.results');
 const lightbox = $('#lightbox');
 const norm = text => text.toLowerCase().normalize('NFKC').replace(/\s+/g,' ').trim();
-const words = text => norm(text).split(' ').filter(Boolean);
+// Accept common spellings while leaving the displayed commands intact.
+const searchable=text=>norm(text)
+  .replace(/\bm[- ]?01\b/g,'m01').replace(/\br[- ]?17\b/g,'r17')
+  .replace(/\b(cmd|command)\b/g,'⌘').replace(/\bcontrol\b/g,'ctrl')
+  .replace(/ctrl\/⌘/g,'ctrl ⌘').replace(/\s*\+\s*/g,' ');
+const words = text => searchable(text).split(' ').filter(Boolean);
 
+function reveal(container,link){
+  if(!link || !container.clientHeight)return;
+  const top=link.getBoundingClientRect().top-container.getBoundingClientRect().top;
+  if(top<0 || top+link.offsetHeight>container.clientHeight){
+    container.scrollTop+=top-container.clientHeight/3;
+  }
+}
+const revealChapter=()=>reveal($('nav'),$('nav a[aria-current]'));
+addEventListener('load',revealChapter);
+addEventListener('resize',revealChapter);
+outline.onclick=e=>{if(e.target.closest('a'))outline.open=false;};
 function toggleMenu(open) {
   document.body.classList.toggle('open',open);
   menu.setAttribute('aria-expanded',String(open));
+  if(open)revealChapter();
 }
 menu.onclick = () => toggleMenu(!document.body.classList.contains('open'));
 document.addEventListener('click', e => {
@@ -30,7 +49,11 @@ function highlight(){
   const visible=sections.filter(s=>!s.hidden);
   const last=window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-2;
   const current=last?visible.at(-1):visible.findLast(s=>s.getBoundingClientRect().top<=116)||visible[0];
-  toc.forEach(a=>a.classList.toggle('active',a.hash==='#'+current?.id));
+  const link=toc.find(a=>a.hash==='#'+current?.id);
+  if(link!==$('.toc .active')){
+    toc.forEach(a=>a.classList.toggle('active',a===link));
+    reveal($('aside'),link);
+  }
 }
 addEventListener('scroll',highlight,{passive:true});
 addEventListener('resize',highlight);
@@ -50,10 +73,17 @@ if(document.body.classList.contains('shortcuts')){
     const terms=words(filter.value);
     sections.forEach((s,i)=>{
       const rows=[...s.querySelectorAll('tbody tr')];
-      for(const row of rows)row.hidden=!terms.every(w=>norm(s.querySelector('h2').textContent+' '+row.textContent).includes(w));
-      s.hidden=toc[i].hidden=rows.every(row=>row.hidden);
+      const title=s.querySelector('h2').textContent;
+      for(const row of rows){
+        const content=searchable(title+' '+row.textContent);
+        row.hidden=!terms.every(w=>/^[a-z0-9]$/.test(w)
+          ? new RegExp('(?:^|[^a-z0-9])'+w+'(?=$|[^a-z0-9])').test(content)
+          : content.includes(w));
+      }
+      s.hidden=toc[i].hidden=localLinks[i].hidden=rows.every(row=>row.hidden);
     });
     empty.hidden=sections.some(s=>!s.hidden);
+    outline.hidden=!empty.hidden;
     highlight();
   }
   filter.oninput=filterRows;
@@ -71,9 +101,7 @@ function render(){
   if(!index)return;
   const terms=words(input.value);
   const matches=index.map(item=>{
-    const heading=norm(item.title+' '+item.section);
-    const body=norm(item.text);
-    const rank=terms.map(w=>heading.includes(w)?5:body.includes(w)?1:0);
+    const rank=terms.map(w=>item.heading.includes(w)?8:item.chapter.includes(w)?(item.section?3:6):item.body.includes(w)?1:0);
     const score=rank.includes(0)?-1:rank.reduce((a,b)=>a+b,0);
     return {...item,score};
   }).filter(row=>terms.length?row.score>=0:!row.section).sort((a,b)=>b.score-a.score);
@@ -101,9 +129,11 @@ async function search(){
   if(!index){
     msg(results,t('正在加载…','Loading…'));
     try{
-      const response=await fetch('search.json');
+      const response=await fetch('search.json',{cache:'no-cache'});
       if(!response.ok)throw Error();
-      index=await response.json();
+      index=(await response.json()).map(item=>({
+        ...item,heading:searchable(item.section),chapter:searchable(item.title),body:searchable(item.text)
+      }));
     }catch{return msg(results,t('搜索索引无法加载。请检查网络后重新打开搜索。','Could not load the search index. Reopen search to retry.'));}
   }
   render();
@@ -118,7 +148,7 @@ input.onkeydown=e=>{
 };
 document.addEventListener('keydown',e=>{
   if(e.isComposing)return;
-  if(e.key==='Escape'){versions.open=false;toggleMenu(false);}
+  if(e.key==='Escape'){versions.open=false;outline.open=false;toggleMenu(false);}
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!lightbox.open){e.preventDefault();search();}
 });
 finder.onclick=e=>{if(e.target===finder)finder.close();};
@@ -140,9 +170,8 @@ for(const button of all('[data-frame]')){
     $('.demo').src=button.dataset.frame;$('.demo').alt=button.textContent;
   };
 }
-const range=$('.compare input');
-if(range){
-  range.oninput=()=>$('.compare').style.setProperty('--split',range.value+'%');
+for(const range of all('.compare input')){
+  range.oninput=()=>range.parentElement.style.setProperty('--split',range.value+'%');
   range.oninput();
 }
 for(const pre of all('pre')){

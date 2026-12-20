@@ -14,6 +14,27 @@ const snap=async file=>{if(process.env.SCR)await page.screenshot({path:process.e
 try{
  await page.goto(base);
  await snap('desktop');
+ assert.equal(await el('nav a').count(),27);
+ assert.equal(await el('#s3 li a').count(),14);
+ await el('.tiles a[href="first.html"]').click();
+ await el('#s3 input[type=range]').press('ArrowLeft');
+ assert.equal(await el('.compare').evaluate(e=>e.style.getPropertyValue('--split')),'49%');
+ await el('#s3 .compare').scrollIntoViewIfNeeded();
+ await snap('shell');
+ await page.goto(base+'index.html#s3');
+ await snap('tasks');
+ await el('#s3 a[href="materials.html#s11"]').click();
+ assert.match(await el('#s11 h2').innerText(),/换材质/);
+ await el('.language').click();
+ await page.waitForURL(/en\/materials.html#s11/);
+ assert.match(await el('#s11 h2').innerText(),/Assign a material/);
+ await page.goto(base+'en/index.html');
+ await page.keyboard.press('Control+k');
+ await el('#finder input').fill('washer');
+ await el('.results a').first().waitFor();
+ assert.match(await el('.results a').first().getAttribute('href'),/^cad\.html/);
+ await page.keyboard.press('Escape');
+ await page.goto(base);
  await page.keyboard.press('Control+k');
  await el('#finder input').fill('岛间距');
  await el('.results a').first().waitFor();
@@ -21,7 +42,7 @@ try{
  await page.waitForURL(/uv.html#s2/);
  await el('.language').click();
  await page.waitForURL(/en\/uv.html#s2/);
- await el('summary').click();
+ await el('header summary').click();
  await el('.versions a').last().click();
  await page.waitForURL(/next\/en\/uv.html#s2/);
  assert.equal(await el('[data-frame]').count(),3);
@@ -37,6 +58,10 @@ try{
  assert.equal(await el('tbody tr:visible').count(),1);
  await page.goto(base+'shortcuts.html');
  await el('#filter').fill('backspace');
+ assert.equal(await el('tbody tr:visible').count(),1);
+ await el('#filter').fill('cmd+t');
+ assert.match(await el('tbody tr:visible').allTextContents().then(a=>a.join()),/自由变换/);
+ await el('#filter').fill('关键帧');
  assert.equal(await el('tbody tr:visible').count(),1);
  await page.goto(base+'m01.html');
  await el('[data-frame]').nth(2).click();
@@ -77,7 +102,31 @@ try{
      if(width===390&&p==='en/')await snap('mobile');
    }
  }
+ // Check each new guide with a narrow viewport in both languages.
+ await page.setViewportSize({width:320,height:720});
+ for(const language of ['','en/']){
+   for(const slug of ['first','files','retouch','nodes','motion','mmd','inspection','delivery','plugins','cad','agent-start']){
+     await page.goto(base+language+slug+'.html');
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+       [...document.querySelectorAll('main img')].every(i=>i.naturalWidth>0)),language+slug);
+     assert.equal(await el('.page-outline a').count(),await el('article section').count());
+   }
+ }
  await page.setViewportSize({width:375,height:810});
+ await page.goto(base+'motion.html');
+ await el('.page-outline summary').click();
+ await snap('outline');
+ await el('.page-outline a[href="#s3"]').click();
+ await page.waitForURL(/motion\.html#s3/);
+ assert.equal(await el('.page-outline').getAttribute('open'),null);
+ assert.ok(await el('#s3').evaluate(s=>s.getBoundingClientRect().top>=56 && s.getBoundingClientRect().top<innerHeight));
+ await page.goto(base+'shortcuts.html');
+ await el('#filter').fill('快速蒙版');
+ await el('.page-outline summary').click();
+ assert.equal(await el('.page-outline a:visible').count(),1);
+ await el('.mobile').click();
+ assert.ok(await el('nav a[aria-current]').evaluate(a=>a.getBoundingClientRect().bottom<=innerHeight));
+ await el('.mobile').click();
  await el('.mobile').click();
  await el('nav a[href="r17.html"]').click();
  await page.waitForURL(/r17.html/);

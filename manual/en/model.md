@@ -4,11 +4,23 @@ Arrange objects in Object mode and switch to Edit mode for mesh editing. These e
 
 ## Viewport modeling
 
-Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Connected faces inset as a region by default. Enable 逐面内插 for individual faces. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing.
+Select faces and press `E` to extrude or `I` to inset. Bevel selected edges or faces with `Ctrl+B`. Move the pointer or type a distance in millimeters. Click or press Enter to apply, or Esc to cancel.
 
 In the Inset Faces dialog or `F9`, use 深度 for signed normal depth. 向外内插 takes width from adjacent faces while retaining the selected outline. Turn off individual insets first. Avoid partial open borders and reduce width if a neighbour would flip. Example CLI operation in millimetres is `{"type":"inset","node":2,"triangles":[0],"mm":0.1,"outset":true,"depth":-0.1}`.
 
-Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover over a quad strip. Scroll to set the number of cuts, click to slide and click again to confirm. The new edges stay selected for sliding or beveling. Scroll during `Ctrl+B` to set bevel segments. Hold Shift for fine adjustment. Use F9 to edit primitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection.
+Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover over a quad strip. Scroll to set the number of cuts, click to slide and click again to confirm. The new edges stay selected for sliding or beveling. Scroll during `Ctrl+B` to set bevel segments. Hold Shift for fine adjustment.
+
+## Multiple objects and modifiers
+
+Select meshes together before entering Edit mode to select, transform, extrude or inset across objects. Connected faces inset as a region by default. Enable 逐面内插 for individual faces. New side faces in a multi-material edit use the first selected slot. Use one object for welding, symmetry or proportional editing. Each mesh is calculated separately. One undo reverses the entire operation.
+
+Use F9 to editprimitive size and segments, disable modifiers or swap adjacent modifiers on the same object. Later geometry edits may prevent reordering. Object mode offers Boolean difference, union and intersection. After a modifier changes, later selections replay when they can be matched uniquely. Check the affected step if a selection shifted or overlaps another.
+
+## Start with a cube
+
+1. Choose 文件 → 新建工程 → 常规 to start with a cube. To add a separate object, switch to Object mode, press `Shift + A` and choose 网格 → 立方体.
+2. `Shift` and right-click to set the 3D cursor. New objects appear there. Use `Shift + S` to return it to the world origin.
+3. Select the object. Use `G` to move, `R` to rotate or `S` to scale. Click to confirm or press `Esc` to cancel the transform.
 
 ## Loft, subdivision and sculpting
 
@@ -21,11 +33,9 @@ Use `Alt+click` for a loop and add Shift to extend. Press `Ctrl+R` and hover ove
 - Sculpt brushes include Flatten, Draw and Twist. 动态拓扑 splits long edges around moved vertices after each stroke on an unmasked single-material mesh. 体素重构 creates a separate copy of a closed single-material mesh with new UVs. The original keeps its textures.
 - In Retopology mode, Shift-click an open edge to extend it. 贴面松弛 relaxes the interior against the visible surface. Use X 镜像 on a half mesh to complete the other side.
 
-## Start with a cube
+## Extend an open edge
 
-1. Choose 文件 → 新建工程 → 常规 to start with a cube. To add a separate object, switch to Object mode, press `Shift + A` and choose 网格 → 立方体.
-2. `Shift` and right-click to set the 3D cursor. New objects appear there. Use `Shift + S` to return it to the world origin.
-3. Select the object. Use `G` to move, `R` to rotate or `S` to scale. Click to confirm or press `Esc` to cancel the transform.
+In Edit mode press `2`, select one or more open edges and press `E`. Move to preview the new faces. Use X, Y or Z to constrain direction. Confirm and press `E` again to extend the new outer rim, or press Esc to cancel. Extrude away from the edge direction and leave room in the UV map for the new faces.
 
 ## Extrude a face
 

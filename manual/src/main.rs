@@ -7,26 +7,50 @@ const STABLE: &str = "0.4.0";
 const CHAPTERS: &[(&str, &str, &str, &str)] = &[
     ("index", "book", "手册首页", "Overview"),
     ("install", "download", "安装与首次启动", "Installation"),
+    ("first", "bot", "第一次改色与出图", "Your first render"),
     ("workspace", "layout", "工作区与导航", "Workspaces"),
+    ("files", "file", "工程与备份", "Projects and backups"),
     ("model", "cube", "建模与场景", "Modeling"),
     ("uv", "uv", "UV 编辑", "UV editing"),
     ("materials", "layers", "材质与图层", "Materials"),
+    ("nodes", "layout", "材质节点", "Material nodes"),
     ("drawing", "pen", "二维绘制", "Drawing"),
+    ("retouch", "pen", "蒙版与局部修图", "Mask retouching"),
     ("render", "camera", "相机、渲染与导出", "Rendering"),
-    ("sequence", "list", "动画与视频剪辑", "Animation and editing"),
+    (
+        "sequence",
+        "list",
+        "动画与视频剪辑",
+        "Animation and editing",
+    ),
+    ("motion", "camera", "时间轴与运镜", "Camera animation"),
+    ("mmd", "bot", "MMD 导入与检查", "MMD import"),
     ("m01", "bot", "M-01 逐野号", "M-01 rover"),
     ("r17", "box", "R17 潮位站", "R17 tide station"),
+    ("inspection", "uv", "接缝与编号检查", "Seams and markings"),
+    ("delivery", "box", "贴图与模型交付", "Asset delivery"),
+    ("plugins", "layout", "安装与管理插件", "Manage plugins"),
+    ("cad", "cube", "CAD 导出", "CAD export"),
+    (
+        "agent-start",
+        "chat",
+        "第一次与 AI 协作",
+        "First agent task",
+    ),
     ("cli", "terminal", "AI 协作与 CLI", "Agents and CLI"),
     ("teaching", "terminal", "AI 教学模式", "AI teaching mode"),
     ("s09", "list", "S-09 实测对比", "S-09 evaluation"),
     ("shortcuts", "keys", "快捷键速查", "Shortcuts"),
     ("help", "help", "常见问题", "Troubleshooting"),
 ];
-const GROUPS: &[(usize, &str, &str)] = &[
-    (0, "开始使用", "Get started"),
-    (3, "工作流程", "Workflow"),
-    (9, "实战教程", "Tutorials"),
-    (11, "参考资料", "Reference"),
+// Use the first chapter of each group so adding a page does not shift later groups.
+const GROUPS: &[(&str, &str, &str)] = &[
+    ("index", "开始使用", "Get started"),
+    ("model", "建模与绘制", "Model and paint"),
+    ("render", "渲染与动画", "Render and animate"),
+    ("m01", "实战与交付", "Projects and delivery"),
+    ("plugins", "插件与协作", "Extend and automate"),
+    ("s09", "参考资料", "Reference"),
 ];
 fn icon(id: &str) -> String {
     format!(r##"<svg aria-hidden="true" class="icon"><use href="assets/icons.svg#{id}"/></svg>"##)
@@ -170,7 +194,7 @@ fn build(out: &Path, next: bool, en: bool) {
         let mut nav = String::new();
         let mut group = "";
         for (j, &(id, img, _, _)) in CHAPTERS.iter().enumerate() {
-            if let Some(&(_, z, e)) = GROUPS.iter().find(|g| g.0 == j) {
+            if let Some(&(_, z, e)) = GROUPS.iter().find(|g| g.0 == id) {
                 let label = t(z, e);
                 if j <= i {
                     group = label;
@@ -200,7 +224,10 @@ fn build(out: &Path, next: bool, en: bool) {
         }
         let deletion = t("在建模视口或大纲选中一个或多个可编辑网格，按 `X` 打开删除菜单，或按 `Delete` / `Backspace` 直接删除。也可右击选择删除。编辑模式下按 `1`、`2`、`3` 选择顶点、边、面，删除顶点或边会连带移除相邻面。删空后可重新添加网格。按 `Ctrl / ⌘ + Z` 撤销。","Select editable meshes in the viewport or outliner. Press `X` for a menu, right-click or use `Delete` / `Backspace` directly. In Edit mode use `1`, `2` or `3` for vertices, edges or faces. Deleting vertices or edges removes incident faces. Add a new mesh to an empty scene or undo with `Ctrl / ⌘ + Z`.");
         let note = if next {
-            t("本页跟随 main 分支更新，部分功能可能尚未发布。", "This guide follows main and may include unreleased changes.")
+            t(
+                "本页跟随 main 分支更新，部分功能可能尚未发布。",
+                "This guide follows main and may include unreleased changes.",
+            )
         } else {
             t("本手册对应桌面版 0.4.0。使用 main 分支时，可在顶部切换到开发版。", "This manual covers desktop 0.4.0. Switch to the development manual for changes on main.")
         };
@@ -212,22 +239,37 @@ fn build(out: &Path, next: bool, en: bool) {
             .replace("{{version}}", note)
             .replace("{{keys}}", &key_md);
         let stub = |tag: &str| format!("{{{{{tag}}}}}");
-        let mut raw = text.replace(&stub("downloads"), &format!(
-            "[{} {STABLE}](https://github.com/AvroraCL/arachne/releases/tag/v{STABLE})",
-            t("下载", "Download")
-        ));
+        let mut raw = text.replace(
+            &stub("downloads"),
+            &format!(
+                "[{} {STABLE}](https://github.com/AvroraCL/arachne/releases/tag/v{STABLE})",
+                t("下载", "Download")
+            ),
+        );
         for (tag,zh,eng) in [
-     ("start","[安装](install.md) · [工作区](workspace.md) · [快捷键](shortcuts.md)","[Install](install.md) · [Workspace](workspace.md) · [Shortcuts](shortcuts.md)"),
+     ("start","[安装](install.md) · [第一次改色与出图](first.md) · [第一次与 AI 协作](agent-start.md)","[Install](install.md) · [Your first render](first.md) · [First agent task](agent-start.md)"),
      ("projects","[逐野号](m01.md) · [潮位站](r17.md)","[M-01](m01.md) · [R17](r17.md)"),
      ("tour","[搜索](assets/search.jpg) · [机位](assets/cameras.jpg) · [丝印](assets/top.jpg) · [材质](assets/material.jpg)","[Search](assets/search.jpg) · [Cameras](assets/cameras.jpg) · [Lettering](assets/top.jpg) · [Material](assets/material.jpg)"),
      ("stretch","[校正前](assets/stretch-before.jpg) · [打包预览](assets/stretch-packing.jpg) · [校正后](assets/stretch-after.jpg)","[Before](assets/stretch-before.jpg) · [Packing preview](assets/stretch-packing.jpg) · [After](assets/stretch-after.jpg)"),
      ("marks","[正视](assets/manual-mark.jpg) · [UV 贴图](assets/manual-uv.jpg)","[Surface proportions](assets/manual-mark.jpg) · [UV proportions](assets/manual-uv.jpg)"),
+     ("shellCompare","[暖白外壳](assets/m01-before.jpg) · [灰蓝外壳](assets/m01-after.jpg)","[Warm white](assets/m01-before.jpg) · [Blue-gray](assets/m01-after.jpg)"),
      ("compare","[改色前](assets/r-before.jpg) · [改色后](assets/r-after.jpg)","[Before](assets/r-before.jpg) · [After](assets/r-after.jpg)") ]{
       raw=raw.replace(&stub(tag),t(zh,eng));
    }
-        raw = raw
-            .replace(".html", ".md")
-            .replace("](assets/", &format!("]({root}assets/"));
+        // Keep external URLs and command examples intact in the offline guide.
+        for (chapter, ..) in CHAPTERS {
+            raw = raw.replace(&format!("]({chapter}.html"), &format!("]({chapter}.md"));
+        }
+        raw = raw.replace("](assets/", &format!("]({root}assets/"));
+        // Teaching Markdown must match the verbatim guide in teaching.json.
+        if slug != "teaching" {
+            let mut parts = raw.split("\n## ");
+            let mut anchored = parts.next().unwrap().to_owned();
+            for (k, section) in parts.enumerate() {
+                anchored += &format!("\n<a id=\"s{}\"></a>\n\n## {section}", k + 1);
+            }
+            raw = anchored;
+        }
         assert!(!raw.contains("{{"));
         write(&dir.join(format!("{slug}.md")), &raw);
         llms += &format!("- [{}]({slug}.md)\n", name(i));
@@ -236,7 +278,17 @@ fn build(out: &Path, next: bool, en: bool) {
         let mut body = String::new();
         let mut toc = String::new();
         let mut record = |anchor: &str, heading: &str, content: &str| {
-            index.push(json!({"url":format!("{slug}.html{anchor}"),"title":title,"section":heading,"text":plain(content)}));
+            let searchable = content
+                .lines()
+                .filter(|line| !(line.trim().starts_with("{{") && line.trim().ends_with("}}")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            index.push(json!({
+                "url":format!("{slug}.html{anchor}"),
+                "title":title,
+                "section":heading,
+                "text":plain(&searchable)
+            }));
         };
         record("", "", lead);
         for (k, part) in sections.enumerate() {

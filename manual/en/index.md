@@ -2,51 +2,51 @@
 
 Geometry forms the loom. Images supply the thread. Teach the machine to weave.
 
-## Getting started
+## Start here
 
 {{start}}
 
-## Hands-on tutorials
+## Practice on a project
 
 {{projects}}
 
-## Common tasks
+## Find a task
 
-- [Repack UV islands and keep existing textures](uv.html#s2)
-- [Drive color and roughness with noise](materials.html#s3)
-- [Export a render or a set of game textures](render.html#s3)
-- [Limit an agent’s edit to one layer](cli.html#s2)
+- [Import a model and back up a project](files.html)
+- [Move, duplicate and align](model.html#s10)
+- [Repack UVs and preserve paint](uv.html#s2)
+- [Assign a material to one face](materials.html#s11)
+- [Shape highlights with nodes](nodes.html)
+- [Retouch a marking mask](retouch.html)
+- [Paint across UDIM tiles](materials.html#s1)
+- [Check seams and markings](inspection.html)
+- [Set lighting, denoising and cameras](render.html)
+- [Make a five-second camera move](motion.html)
+- [Import MMD motion](mmd.html)
+- [Edit shots and export a cover](sequence.html#s2)
+- [Deliver a GLB or game textures](delivery.html)
+- [Export STEP and IGES](cad.html)
 
-## Manual versions
+## Manual version
 
 {{version}}
 
-## Working with 0.4.0
+Coming from 0.3.4? Try [straightening a scan](drawing.html#s7), [customizing tools](drawing.html#s8), [checking seams](inspection.html) or [exporting CAD](cad.html). [Read the 0.4.0 release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.4.0)
 
-- [Assemble parts and compare clay and shaded views](cli.html#s18)
-- [Align decals and draw across UV seams](materials.html#s14)
-- [Customize the workbench and shortcuts](workspace.html#s7)
-- [Product modeling and studio rendering](cli.html#s15)
-- [Run extensions from the CLI](cli.html#s16)
-- [Paint and revise multiple material slots](cli.html#s17)
+[Update or roll back](install.html#s5) · [Manage local projects](files.html#s4) · [Install plugins](plugins.html)
 
-## Animation and delivery
+## Tools and shortcuts
 
-- [Animate a shot, edit a sequence and choose a cover](sequence.html)
-- [Bind a part and inspect its weights](sequence.html#s4)
-- [Draw from the command line](cli.html#s12)
-- [Export a GLB with materials](cli.html#s13)
-- [Check an agent connection](cli.html#s14)
+- [Workspaces and panels](workspace.html) · [Customize keys](workspace.html#s7) · [Shortcut finder](shortcuts.html)
+- [Quick masks and transforms](drawing.html#s5) · [Channel editing](drawing.html#s4) · [Layer comps](drawing.html#s6)
+- [Fill and bridge](model.html#s12) · [Knife and dissolve](model.html#s13) · [Slide and proportional editing](model.html#s14)
+- [Rig and weight](sequence.html#s4) · [Retarget motion](workspace.html#s9) · [Check UV stretch](uv.html#s5)
 
-## More workflows
+## AI and CLI
 
-- [Duplicate objects, enter measurements and set spacing](model.html#s6)
-- [Fill a hole or bridge two boundary loops](model.html#s8)
-- [Compare M-01 stretch before and after UV correction](uv.html#s5)
-- [Assign a material to one face or recolor a duplicate](materials.html#s5)
-- [Draw matching frames in millimeters](materials.html#s6) · [CLI example](cli.html#s9)
-- [Paint and place decals across texture sets](materials.html#s7)
-- [Sync selections between 3D and UV](uv.html#s7)
-- [Edit color and alpha channels separately](drawing.html#s4)
-- [Knife and dissolve](model.html#s9) · [Slide and proportional editing](model.html#s10)
-- [Follow agent edits across workspaces, objects and layers](cli.html#s10)
+- [Inspect before editing](agent-start.html) · [Follow an agent](cli.html#s10) · [Guided playback](teaching.html)
+- [Assembly checks](cli.html#s18) · [Local revisions](cli.html#s17) · [GLB export](cli.html#s13)
+
+## Get help
+
+[Troubleshoot symptoms](help.html) · [Recover a project](files.html#s5) · [Report an issue](help.html#s5)

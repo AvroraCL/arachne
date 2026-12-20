@@ -55,6 +55,21 @@
         "[ / ]",
         "上一个或下一个机位",
         "Previous or next camera"
+      ],
+      [
+        "F1",
+        "查看当前区域帮助",
+        "Help for the active area"
+      ],
+      [
+        "F2",
+        "重命名当前项",
+        "Rename the current item"
+      ],
+      [
+        "Ctrl + Space",
+        "最大化或还原当前区域",
+        "Maximize or restore the area"
       ]
     ]
   ],
@@ -317,6 +332,215 @@
         "Ctrl/⌘ + Shift + 0",
         "适应画布选区",
         "Fit canvas selection"
+      ]
+    ]
+  ],
+  [
+    "二维绘制",
+    "2D drawing",
+    [
+      [
+        "V / C",
+        "移动图层、裁切",
+        "Move layer or crop"
+      ],
+      [
+        "B / E / I",
+        "画笔、橡皮擦、吸管",
+        "Brush, eraser or eyedropper"
+      ],
+      [
+        "H / R",
+        "抓手平移、旋转视图",
+        "Pan or rotate the view"
+      ],
+      [
+        "M / L",
+        "矩形选框、套索",
+        "Marquee or lasso"
+      ],
+      [
+        "W / Shift + W",
+        "魔棒、色彩范围",
+        "Magic wand or color range"
+      ],
+      [
+        "Q",
+        "进入或退出快速蒙版",
+        "Toggle Quick Mask"
+      ],
+      [
+        "X",
+        "交换前景色和背景色",
+        "Swap foreground and background"
+      ],
+      [
+        "Ctrl/⌘ + D",
+        "取消选择",
+        "Deselect"
+      ],
+      [
+        "Ctrl/⌘ + Shift + D",
+        "重新选择",
+        "Reselect"
+      ],
+      [
+        "Ctrl/⌘ + T",
+        "自由变换",
+        "Free Transform"
+      ],
+      [
+        "S",
+        "仿制图章",
+        "Clone stamp"
+      ],
+      [
+        "Alt/Option + 单击",
+        "为仿制图章或修复画笔取样",
+        "Sample for clone or healing",
+        "Alt/Option + click"
+      ],
+      [
+        "J / Shift + J",
+        "污点修复、修复画笔",
+        "Spot healing or healing brush"
+      ],
+      [
+        "5 / 0",
+        "画笔不透明度 50% 或 100%",
+        "Brush opacity 50% or 100%"
+      ],
+      [
+        "Shift + 5",
+        "画笔流量 50%",
+        "Brush flow 50%"
+      ],
+      [
+        "Ctrl/⌘ + 1",
+        "实际像素",
+        "Actual pixels"
+      ],
+      [
+        "Ctrl/⌘ + R",
+        "显示或隐藏标尺",
+        "Toggle rulers"
+      ],
+      [
+        "Shift + Tab",
+        "收放绘制侧栏",
+        "Toggle drawing side panels"
+      ],
+      [
+        "X",
+        "快速蒙版切换选入与保护",
+        "Toggle selection and protection in Quick Mask"
+      ]
+    ]
+  ],
+  [
+    "材质节点",
+    "Material nodes",
+    [
+      [
+        "Ctrl + Shift + 单击",
+        "预览节点输出",
+        "Preview node output",
+        "Ctrl + Shift + click"
+      ],
+      [
+        "Esc",
+        "退出节点预览",
+        "Exit node preview"
+      ],
+      [
+        "H / M",
+        "折叠节点、静音节点",
+        "Collapse or mute a node"
+      ],
+      [
+        "F2",
+        "编辑节点标签",
+        "Edit a node label"
+      ],
+      [
+        "Ctrl + G / Alt + G",
+        "编组、解散节点组",
+        "Group or ungroup nodes"
+      ],
+      [
+        "Tab",
+        "展开或折叠节点组",
+        "Expand or collapse a node group"
+      ],
+      [
+        "Ctrl + J",
+        "添加节点框",
+        "Frame nodes"
+      ],
+      [
+        "Shift + A",
+        "添加节点",
+        "Add a node"
+      ],
+      [
+        "Ctrl + F",
+        "查找节点",
+        "Find a node"
+      ],
+      [
+        "Shift + D",
+        "复制所选节点",
+        "Duplicate selected nodes"
+      ],
+      [
+        "Ctrl + 右键拖动",
+        "切断连接",
+        "Cut links",
+        "Ctrl + right-drag"
+      ],
+      [
+        "Ctrl + Alt + 右键拖动",
+        "屏蔽连接",
+        "Mute links",
+        "Ctrl + Alt + right-drag"
+      ],
+      [
+        "Home",
+        "显示全部节点",
+        "Frame all nodes"
+      ]
+    ]
+  ],
+  [
+    "动画时间轴",
+    "Animation timeline",
+    [
+      [
+        "Space",
+        "播放或暂停",
+        "Play or pause"
+      ],
+      [
+        "I",
+        "插入关键帧",
+        "Insert a keyframe"
+      ],
+      [
+        "滚轮",
+        "缩放时间刻度",
+        "Zoom the time scale",
+        "Wheel"
+      ],
+      [
+        "中键拖动",
+        "平移时间轴",
+        "Pan timeline",
+        "Middle-drag"
+      ],
+      [
+        "Home",
+        "显示全部帧",
+        "Frame the timeline"
       ]
     ]
   ]

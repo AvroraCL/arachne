@@ -2,6 +2,8 @@
 
 Build markings, shapes and gradients on separate layers. Keep the source layers editable when assigning the image to a material.
 
+For a material layer, see [editing a mask copy](retouch.html).
+
 ## Canvas and color space
 
 In Drawing (绘制), choose 新建图像. Each side supports 1–8192 pixels. For smooth gradients choose 16 in PNG 位深. Keep the gradient layer and paint on a separate layer above it. Save the project to preserve editable layers.
@@ -51,3 +53,15 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 Open 图层复合 (Layer Comps), choose visibility, position or appearance, then name and save a variation. After making adjustments, switch back to compare. Comps restore only the selected properties. Save a project copy before overwriting pixels.
 
 Shift+Tab toggles the right dock. To retouch a material layer separately, right-click it and choose 在绘制工作区编辑副本. Apply the copy back to the material when ready.
+
+## Crop and straighten a scan
+
+1. Open a project and import the scan with File → Import Image. Press `C` to crop. Choose a free aspect ratio or keep the original ratio.
+2. Choose Straighten and drag a long line along a row of text or a vertical paper edge. Longer lines reduce the effect of small endpoint errors.
+3. Review the corners, dimensions and angle. Reset if the guide was off. Applying a rotated crop creates a linked copy. Switch to the original to inspect the excluded edges.
+
+## Restore hidden tools
+
+Use the overflow button on the left to customize the toolbar. Drag tools or move them with the arrows, toggle the eye and apply. Hidden tools keep their shortcuts. Clear the grouping option to display adjacent tools separately.
+
+The layout is stored locally. After restoring defaults, click Apply. If both Layers and Properties are missing on the right, press `Shift + Tab` in Drawing.

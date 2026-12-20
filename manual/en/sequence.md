@@ -2,6 +2,8 @@
 
 Make a short turntable, cut to a second camera and export a cover. Start with a working copy of [M-01](m01.html). The Chinese labels below match the desktop controls.
 
+Start with a [five-second camera move](motion.html) or [check an MMD import](mmd.html).
+
 ## Animate a camera
 
 1. Open Animation (动画). Set the frame rate and start and end frames in the timeline. At 24 fps, frames 1 through 120 give five seconds.

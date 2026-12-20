@@ -20,6 +20,8 @@ def check_link(base, url):
     assert root in path.parents and path.is_file(), (base, url)
     if target.fragment and path.suffix == ".html":
         assert target.fragment in pages[path], (base, url)
+    if target.fragment and path.suffix == ".md":
+        assert f'id="{target.fragment}"' in path.read_text(), (base, url)
 
 
 class Page(HTMLParser):
@@ -41,7 +43,27 @@ for folder in [root, root/"en", root/"next", root/"next/en"]:
     for file in [*folder.glob("*.md"), folder/"llms.txt"]:
         for url in re.findall(r"\]\(([^)]+)\)", file.read_text()):
             check_link(file, url)
-    index = json.loads((folder/"search.json").read_text())
+    search = (folder/"search.json").read_text()
+    assert "{{" not in search, folder
+    index = json.loads(search)
+    # Language and version switching preserve #sN. A valid but shifted link
+    # can jump to an unrelated chapter even when every anchor exists.
+    zh_folder = folder.parent if folder.name == "en" else folder
+    baseline = json.loads((zh_folder/"search.json").read_text())
+    assert [r["url"] for r in index] == [r["url"] for r in baseline], folder
+    headings = {r["url"]: r["section"] for r in index}
+    for url, zh, en in [
+        ("model.html#s10", "复制", "Duplicate"),
+        ("model.html#s12", "开口", "holes"),
+        ("model.html#s13", "切刀", "Knife"),
+        ("model.html#s14", "滑移", "Slide"),
+        ("materials.html#s11", "换材质", "Assign a material"),
+        ("uv.html#s2", "打包", "Pack"),
+        ("sequence.html#s4", "权重", "weight"),
+        ("cli.html#s13", "GLB", "GLB"),
+    ]:
+        assert (en if folder.name == "en" else zh) in headings[url], (folder, url)
+        assert f'href="{url}"' in (folder/"index.html").read_text(), (folder, url)
     for row in index:
         check_link(folder/"index.html", row["url"])
     commands = json.loads((folder/"operations.json").read_text())["operations"]
