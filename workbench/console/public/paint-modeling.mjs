@@ -1912,6 +1912,9 @@ export function createPaintModeling(report, project = {}) {
     editableTransform,beginDuplicate,beginKnife,beginSlide,
     objectLayout,
     hideUnselected,
+    activeFaceMaterial(){
+      if(mode==='edit'&&element==='face'&&topologyState==='ready')return boundMaterial(selected.last()?.mesh);
+    },
     readComponents(){
       if(mode!=='edit'||topologyState!=='ready'||multipleOwners())return null;
       return {node:object?.userData.modelingId,mode:element,material:boundMaterial(selected.last()?.mesh),parts:selected.size?componentParts():[]};

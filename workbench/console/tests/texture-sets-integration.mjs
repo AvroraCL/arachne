@@ -728,8 +728,57 @@ async function verifyTextureCommands(doc,route){
   }
 }
 
+async function verifyUVFollow(doc,route){
+  const page=await browser.newPage({viewport:{width:1530,height:960}});
+  page.setDefaultTimeout(12000);
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(origin+'/paint.html?project='+doc.id);
+  await page.locator('[data-area-mode=modeling]').click();
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const canvas=area.locator('.editor-viewport[data-state=ready] canvas').first();
+  await canvas.waitFor();
+  const dock=page.locator('.editor-area[data-editor=shader]:visible').first();
+  await dock.getByRole('button',{name:'编辑器类型',exact:true}).click();
+  await page.getByRole('option',{name:'UV 编辑器',exact:true}).click();
+  const uv=page.locator('.editor-area[data-editor=uv]:visible').first();
+  const picker=uv.locator('select[aria-label="UV 纹理集"]');
+  const stage=uv.locator('.uv-stage');
+  const pick=async x=>{
+    const box=await canvas.boundingBox();
+    await canvas.click({position:{x:box.width*x,y:box.height*.50}});
+  };
+  await pick(.65);
+  await area.getByRole('button',{name:'交互模式',exact:true}).click();
+  await page.getByRole('option',{name:'编辑模式',exact:true}).click();
+  await canvas.press('3');
+  const originalPreview=page.waitForResponse(r=>r.url().endsWith('/paint/live')&&r.request().postDataJSON()?.textureSet==='Latch'&&r.request().postDataJSON().tileBase);
+  await until(async()=>{await pick(.65);return (await area.innerText()).includes('已选 1 面');},'选中副材质面');
+  await until(async()=>await picker.inputValue()==='Latch'&&await stage.getAttribute('data-uv-count')==='1','UV 跟随活动面');
+  assert.equal((await originalPreview).status(),200);
+  // Probe the green stripe in original.png, away from the shared gray region.
+  const pixel=()=>uv.getByLabel('UV 画布').evaluate(c=>Array.from(c.getContext('2d').getImageData(Math.floor(c.width*.8),Math.floor(c.height*.5),1,1).data).slice(0,3));
+  await until(async()=>String(await pixel())==='30,154,83','UV 显示原模型副材质贴图');
+  const pin=async()=>{
+    await uv.getByRole('button',{name:'视图',exact:true}).click();
+    await page.getByRole('menuitem',{name:'固定当前贴图'}).click();
+  };
+  await pin();
+  await pick(.35);
+  await until(async()=>await stage.getAttribute('data-uv-count')==='0','固定贴图不显示其他材质的面');
+  assert.equal(await picker.inputValue(),'Latch');
+  await pin();
+  await until(async()=>await picker.inputValue()===''&&await stage.getAttribute('data-uv-count')==='1','切回主材质面');
+  await uv.getByRole('button',{name:'同步选择',exact:true}).click();
+  await pick(.65);
+  await until(async()=>await picker.inputValue()==='Latch'&&await stage.getAttribute('data-uv-count')==='1','开启同步选择后重新跟随副材质面');
+  assert.equal((await json(route)).revision,doc.revision);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('PASS UV follows the active face across unpainted GLB slots without an edit');
+}
 async function verifySourceShader(doc,route){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  await verifyUVFollow(doc,route);
   const page=await browser.newPage({viewport:{width:1530,height:960}});
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
   page.on('console',message=>{if(message.type()==='error'&&/Shader Error|VALIDATE_STATUS|GL_INVALID/.test(message.text()))errors.push(message.text());});

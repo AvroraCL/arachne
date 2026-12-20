@@ -1910,6 +1910,19 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     },item,shape,settings),
     hullObjects:()=>hullObjects(previewModel||model),
     setOverlap:overlap.set,
+    // Includes untouched GLB slots with UVs, even before a paint stack exists.
+    uvMaterials:()=>shaderInputs.keys(),
+    uvColorImage(name){
+      // Borrow the decoded GLB image only until the native preview arrives.
+      // Factors, marks and nonstandard maps need the compositor instead.
+      if(doc?.paint.sourceMaterials?.[name])return null;
+      for(const material of materials.get(name)??[]){
+        const base=materialState.get(material),map=base?.map,image=map?.image;
+        if(!image?.width||!image.height||map.flipY||base.color?.getHex()!==0xffffff)continue;
+        if(image instanceof ImageBitmap||image instanceof HTMLImageElement||image instanceof HTMLCanvasElement)return image;
+      }
+      return null;
+    },
     animationMaterials:()=>Array.from(materials.keys()),animationSettings:()=>({manualClip,displaySettings,restrictions:renderOptions?.restrictions}),animationTools,animationFrame,flushPlayback,beginAnimationExport,setAnimationPaint,readViewSettings,setViewSetting,setTextureView,meshName,materialUsers:()=>materialUsers,observeMaterialFrame,setDisplayColorPreference(value){displayColorPreference=value;colorWatcher?.setPreference(value);},showChannelPreview,beginSourcePreview,inspectionChannels,pickedSurface,sourceMaterial,pickSceneHelper,hoverSceneHelper,syncSceneHelpers,isElementGizmoBusy:()=>!!(tools3D?.busy()||elementGizmo?.isDragging()||elementGizmo?.isHovered()),setFov,readCamera:()=>camera&&cameraState(),
     dispose(){
       if(disposed)return;

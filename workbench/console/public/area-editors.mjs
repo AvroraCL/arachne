@@ -1255,6 +1255,9 @@ export function registerAreaEditors(registry,bridge){
         selectedLabels:selectedIds.map(id=>labelsById.get(id)).filter(Boolean),
         select:(id,extend)=>{if(id!=null)project.selectSceneElement?.(null,'scene');setMode('object');modeler.selectObject(id,extend);},
         readComponents:modeler.readComponents,
+        activeFaceMaterial:modeler.activeFaceMaterial,
+        uvMaterials:viewport.uvMaterials,
+        uvColorImage:viewport.uvColorImage,
         selectComponents:selection=>{
           if(mode!=='edit'||!modeler.selectComponents(selection))return false;
           if(selectedElement!==selection.mode){selectedElement=selection.mode;onChange();}
@@ -2673,12 +2676,14 @@ function createImageEditor(ctx,bridge,uv){
   const slotView=uv&&createLiveView({canvas:el('canvas'),guide:el('canvas'),renderCanvas:false,viewport:{showLivePaint(){}},
     context:()=>{
       const doc=project.document;
-      if(!shown||!slot||!Object.hasOwn(doc?.paint.textureSets??{},slot))return null;
+      if(!shown||!slot||!doc)return null;
+      const tileBase=!Object.hasOwn(doc.paint.textureSets??{},slot);
       const prefs=bridge.preferences();
-      return {id:doc.id,revision:doc.revision,textureSet:slot,key:JSON.stringify([doc.id,doc.revision,slot]),
+      return {id:doc.id,revision:doc.revision,textureSet:slot,tileBase,key:JSON.stringify([doc.id,doc.revision,slot,tileBase]),
         textureLimit:textureLayout(doc,slot).size,fastSize:512,detail:prefs.autoDetail&&textureLayout(doc,slot).size>512,detailDelay:prefs.detailDelay};
     },
     onFrame(next){
+      if(next.request.textureSet!==slot||next.request.id!==project.document?.id)return;
       const size=textureLayout(project.document,slot).size;
       slotFrame=next.request.size<=size?next:{...next,pixels:reduceMaterial(next.pixels,next.request.size,size),request:{...next.request,size}};
       updateTextureUsage(slotView,{sources:[next.pixels,slotFrame.pixels],textures:[]});
@@ -2692,9 +2697,19 @@ function createImageEditor(ctx,bridge,uv){
   function resetSlot(){
     slotFrame=null;slotDraft=null;slotDocument=null;releaseRaster();slotView.clear();
   }
+  let uvModel,uvNames=[];
   function updateSlot(doc){
     if(!uv||!doc)return;
-    const names=Object.keys(doc.paint.textureSets??{}),key=JSON.stringify([doc.source.material,names]);
+    const scene=project.scene;
+    const model=doc.source.files?.[doc.source.reviewSource]??doc.source.reviewSource;
+    if(model!==uvModel){uvModel=model;uvNames=[];}
+    // Maximizing the UV area can temporarily park the 3D scene.
+    if(scene?.projectId===doc.id&&doc.source.format==='glb'&&!doc.source.preservedSurface){
+      if(scene.uvMaterials)uvNames=[...scene.uvMaterials()];
+    }
+    const available=new Set([...Object.keys(doc.paint.textureSets??{}),...uvNames]);
+    available.delete(doc.source.material);
+    const names=[...available],key=JSON.stringify([doc.id,doc.source.material,names]);
     if(slotNames!==key){
       slotNames=key;
       if(slot&&!names.includes(slot)){slot='';resetSlot();}
@@ -2702,7 +2717,16 @@ function createImageEditor(ctx,bridge,uv){
       slotPicker.value=slot;visible(slotPicker,!!names.length);syncSelectMenu(slotPicker);
     }
     if(slot&&slotDocument!==doc){
-      slotSources=materialImageSources(doc.paint.imageDocuments,doc.paint.textureSets[slot].layers);
+      if(!slotFrame&&channel==='color'&&scene?.projectId===doc.id&&!Object.hasOwn(doc.paint.textureSets??{},slot)){
+        const image=scene.uvColorImage?.(slot);
+        if(image){
+          const side=Math.min(image.width,image.height,512);
+          canvas.width=canvas.height=side;
+          canvas.getContext('2d').drawImage(image,0,0,side,side);
+          drawnChannel=channel;
+        }
+      }
+      slotSources=materialImageSources(doc.paint.imageDocuments,doc.paint.textureSets?.[slot]?.layers??[]);
       slotDocument=doc;slotDraft=null;slotView.refresh();
     }
   }
@@ -2749,7 +2773,7 @@ function createImageEditor(ctx,bridge,uv){
     followMaterial:name=>{
       const doc=project.document;
       if(!name||!doc||name===(slot||doc.source.material))return false;
-      if(name!==doc.source.material&&!Object.hasOwn(doc.paint.textureSets??{},name))return false;
+      if(name!==doc.source.material&&![...slotPicker.options].some(option=>option.value===name))return false;
       slotPicker.value=name===doc.source.material?'':name;
       syncSelectMenu(slotPicker);slotPicker.onchange();return true;
     },
@@ -2826,12 +2850,15 @@ function createImageEditor(ctx,bridge,uv){
     canvas.dataset.materialInspection=current.request.inspectMask?'mask':current.request.isolatedLayer?'layer':'';
   }
   function releaseRaster(){
-    frame=null;canvas.width=canvas.height=1;delete canvas.dataset.materialInspection;
+    frame=null;drawnChannel=null;canvas.width=canvas.height=1;delete canvas.dataset.materialInspection;
   }
   function sync(reselect=false){
     if(disposed||!shown)return;
     updateSlot(project.document);
-    if(uv)uvEditor.sync();
+    if(uv){
+      uvEditor.sync();
+      if(!frame&&drawnChannel&&channel!==drawnChannel)releaseRaster();
+    }
     else if(!painter.isEditing()&&project.document){
       const doc=project.document,layer=selectedLayer(project),plane=paintPlane(project,bridge);
       const key=JSON.stringify([doc.id,doc.source.material,layer?.id,plane]);

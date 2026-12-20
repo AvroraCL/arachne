@@ -337,6 +337,9 @@ export function createLiveView({viewport,canvas,guide,nativeDetail,context:readC
       const incremental=!rgba&&!renderCanvas&&request.materialLayers&&size===detailSize&&request.textureLimit===detailSize;
       const prior=incremental&&baseFrame===frame&&baseFrame?.request.detailKey?baseFrame:null;
       const retained=prior&&reverse?.from===prior.request.detailKey?reverse:null;
+      // Use the read-only GLB base preview for a UV editor following an
+      // unpainted material. Never create a layer as a side effect of selection.
+      if(!rgba&&request.tileBase&&!operation)draft.tileBase=true;
       const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8',...(incremental?{materialDelta:true,xorMaterial:true,retainedDetail:retained?.token,sparseMaterial:!!prior?.pixels.pages,detailBase:prior?.request.detailKey}:{})});
       const url='/api/projects/'+id+'/paint/'+(rgba?'image-live':'live');
       if(prior&&onInterim&&request.eagerViewportDetail&&!operation&&

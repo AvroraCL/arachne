@@ -30,7 +30,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     tab:0,pixelUnits:false,fixedGrid:false,divisions:16,opacity:72,wireOpacity:55,keepPaint:false,...state.uvOptions};
   let mode=modes[state.uvMode]?state.uvMode:3,tool='box',mesh=null,sourceKey='',generation=0;
   let selected=new Set(),vertices=new Set(),pointer=null,drag=null,transform=null,pending=false;
-  let message='',frame=0,sceneSelection='',lastFollow='',sendingSelection=false,restore=null;
+  let message='',frame=0,sceneSelection='',lastFollow='',sendingSelection=false,restore=null,faceHighlight=false;
   const cursor=state.uvCursor?.slice()??[0,1],menus=[],overlay=make('canvas','uv-lines');
   overlay.setAttribute('aria-hidden','true');stage.classList.add('uv-stage');
   const rail=make('div','uv-tool-rail'),tools=make('div','uv-tool-buttons');
@@ -45,7 +45,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const focus=()=>stage.focus({preventScroll:true});
   function toggle(key){
     options[key]=!options[key];
-    if(key==='link'&&options.link){sceneSelection=lastFollow='';readScene();}
+    if((key==='link'&&options.link)||(key==='pinImage'&&!options.pinImage)){sceneSelection=lastFollow='';readScene();}
     refresh();ctx.onChange();
     if(key==='panel'&&options.panel)frameSidebar.focus();
     else focus();
@@ -85,7 +85,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   const check=(label,key,shortcut)=>command(label,()=>toggle(key),shortcut,true,options[key]?'eye':'hidden');
   const viewItems=()=>[command('适应全部',fit,'Home',true,'fit'),command('聚焦所选',frameSelection,'F',!!vertices.size,'focus'),
     command('实际大小',actual,'100%'),null,check('工具栏','tools','T'),check('侧栏','panel','N'),
-    check('显示网格','grid'),check('显示贴图','image'),check('显示内部边','wire'),check('显示 UV','overlay','Shift Z'),null,
+    check('显示网格','grid'),check('显示贴图','image'),check('固定当前贴图','pinImage'),check('显示内部边','wire'),check('显示 UV','overlay','Shift Z'),null,
     command('检查 UV…',showInspection,'',!!mesh,'uv'),...['stretch','density'].map((key,i)=>
       command(i?'显示纹素密度':'显示拉伸',()=>inspection.toggle(inspection.active()===key?'off':key),'',!!mesh,inspection.active()===key?'eye':'hidden'))];
   function showInspection(){
@@ -249,6 +249,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     schedule();
   }
   function setSelection(ids,send=true){
+    faceHighlight=false;
     selected=new Set(ids);vertices=new Set();
     for(const i of selected)for(const v of mesh.groups[mode][i])vertices.add(v);
     if(mesh&&!pending)message='';
@@ -279,20 +280,32 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   function readScene(force=false){
     const scene=project.scene;
-    if(!mesh||!scene||scene.projectId!==project.document?.id||scene.dragging||sendingSelection||pending||!force&&!options.link)return;
+    if(!scene||scene.projectId!==project.document?.id||scene.dragging||sendingSelection||pending)return;
     const next=signature(scene);
     if(!force&&next===sceneSelection)return;
     if(scene.mode==='edit'){
+      // Blender's ED_space_image_auto_set follows the active face independently
+      // of two-way selection sync. It uses the face's primitive, not slot zero.
+      const face=scene.element==='face';
+      if(!face&&!force&&!options.link)return;
+      const follow=!options.pinImage&&(force||lastFollow!==next);
+      lastFollow=next;
+      if(follow&&face&&followMaterial?.(scene.activeFaceMaterial?.()))return;
+      if(!mesh)return;
       const selection=scene.readComponents?.();
       if(!selection)return;
       const current=['vertex','edge','face'].indexOf(selection.mode);
       if(current<0)return;
       sceneSelection=next;
-      const follow=lastFollow!==next;lastFollow=next;
-      if(follow&&selection.material&&followMaterial?.(selection.material))return;
+      if(follow&&!face&&selection.material&&followMaterial?.(selection.material))return;
+      if(!options.link&&!force&&(!selection.parts?.length||selection.material!==material())){
+        if(faceHighlight)setSelection([],false);
+        return;
+      }
       if(mode!==current){mode=current;ctx.onChange();}
       setSelection(readLinkedUV(mesh,selection),false);
-    }else if(scene.mode==='object'){
+      faceHighlight=face&&!options.link;
+    }else if(mesh&&scene.mode==='object'&&(options.link||force)){
       sceneSelection=next;
       const nodes=new Set(scene.selectedIds);
       setSelection(allIds(mesh.groups[mode]).filter(i=>nodes.has(mesh.nodes[mesh.groups[mode][i][0]])),false);
@@ -321,7 +334,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;
     const prior=pending?restore:null;
-    mesh=null;sceneSelection='';drag=null;selected.clear();vertices.clear();
+    mesh=null;sceneSelection='';faceHighlight=false;drag=null;selected.clear();vertices.clear();
     const supported=doc?.source.format==='glb'&&!doc.source.preservedSurface;
     message=supported?'正在读取 UV…':'';refresh();
     if(!supported){summary.textContent='UV 预览';return;}
