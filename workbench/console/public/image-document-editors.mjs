@@ -1,3 +1,4 @@
+import {groupDrawingTools} from './image-tool-groups.mjs';
 import {layerColors,layerDisplay} from './image-layer-display.mjs';
 import {layerRail} from './property-rail.mjs';
 import {brushPalette} from './brush-palette.mjs';
@@ -742,7 +743,7 @@ export function createDocumentEditor(ctx,bridge){
   stage.addEventListener('pointerdown',event=>{
     if(event.button===0&&event.target===canvas&&usesBrushTiles())brushTiles.prepare(canvasPoint(canvas,event));
   },{capture:true,signal:life.signal});
-  let moveSelection,freeTransform=false,layoutTransform=false,layoutLinked=true;
+  let moveSelection,freeTransform=false,layoutTransform=false,layoutLinked=true,returnTool=null;
   function selectedMoveSource(image,ids,doc){
     const key=ids.join(',');
     if(moveSelection?.image!==image||moveSelection.key!==key||moveSelection.revision!==doc.revision){
@@ -1247,6 +1248,14 @@ export function createDocumentEditor(ctx,bridge){
     group.setAttribute('role','group');group.setAttribute('aria-label',name);
     group.append(...tools);toolList.append(group);
   }
+  groupDrawingTools({
+    marquee:[[elements['uv-select-tool'],'marquee'],[elements['uv-ellipse-tool'],'ellipseMarquee']],
+    lasso:[[elements['uv-lasso-tool'],'drawLasso'],[elements['uv-polygon-tool'],'polygonLasso']],
+    sample:[[elements['uv-wand-tool'],'wand'],[elements['uv-color-range-tool'],'drawColorRange']],
+    repair:[[spotButton,'drawSpotRepair'],[healButton,'healBrush']],
+    fill:[[gradientButton,'drawGradient'],[bucketButton,'paintBucket']],
+    view:[[elements['surface-orbit'],'hand'],[rotateView,'rotateView']]
+  },signal,ctx.error);
   for(const [id,shape] of [['uv-select-tool','rect'],['uv-ellipse-tool','ellipse'],['uv-lasso-tool','lasso'],['uv-polygon-tool','polygon'],['uv-wand-tool','wand'],['uv-color-range-tool','colorRange']]){
     elements[id].addEventListener('click',()=>{
       selectionShape=shape;
@@ -1273,7 +1282,7 @@ export function createDocumentEditor(ctx,bridge){
     actions.append(action);
   }
   colors.append(swatches,actions);rail.append(colors);
-  brushPalette(stage,{signal,painter,bridge,mode:()=>mode,changed:syncColors,
+  brushPalette(stage,{signal,painter,bridge,project,mode:()=>mode,changed:syncColors,
     tools:()=>[['画笔',()=>elements['surface-paint'].click()],['橡皮擦',()=>elements['uv-eraser-tool'].click()],
       ...(colorTarget()==='mask'?[]:[['取样',()=>elements['surface-sample'].click()]]),['抓手',()=>elements['surface-orbit'].click()]]});
   function colorTarget(){return project.imageContext?.target==='mask'?'mask':'paint';}
@@ -1557,12 +1566,13 @@ export function createDocumentEditor(ctx,bridge){
     onTransformState(active,linked){
       if(active===layoutTransform&&layoutLinked===linked)return;
       layoutTransform=active;layoutLinked=linked;syncToolName();
+      if(!active)restoreTool();
     },
     async warp(kind,convert){
       if(convert){
         const origin=imageSelectionOrigin(project);
         await commandAt(project,origin,{action:'embedLayer',layerId:origin.layerId,newDocumentId:crypto.randomUUID()});
-        if(currentDocument(project)?.id!==origin.documentId&&project.imageContext?.documentId!==origin.documentId)return;
+        if(project.document?.id!==origin.id||project.imageContext?.documentId!==origin.documentId)return;
       }
       selection.stop();setMode('warp');warpTool.begin(kind);stage.focus({preventScroll:true});
     },
@@ -1902,12 +1912,20 @@ export function createDocumentEditor(ctx,bridge){
     if(!event.repeat)void run(()=>combineImageLayers(project,origin,action,ids));
     return true;
   }
+  function restoreTool(){
+    const previous=returnTool;returnTool=null;
+    if(previous)queueMicrotask(()=>{
+      if(disposed||mode!=='move'||layoutTransform)return;
+      if(previous==='select')selection.choose(selectionShape,{focus:false});
+      else setMode(previous);
+    });
+  }
   function startImageTransform(){
     if(!currentDocument(project))return false;
     if(selection.hasSelection())selection.start();
     else{
-      if(mode!=='move'){selection.stop();setMode('move');}
-      moveTool.startTransform();
+      if(mode!=='move'){returnTool=mode;selection.stop();setMode('move');}
+      if(!moveTool.startTransform()&&!layoutTransform)restoreTool();
     }
     return true;
   }

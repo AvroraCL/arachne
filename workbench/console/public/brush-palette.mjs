@@ -1,4 +1,5 @@
 import {positionPopup} from './popup-position.mjs';
+import {drawingBrushPicker} from './drawing-brush-picker.mjs';
 import {brushPresets} from './area-paint-controls.mjs';
 
 const recentKey='arachne-recent-brush-colors-v1';
@@ -15,7 +16,7 @@ function remember(value){
 
 // Bind only in brush modes. The model context menu and modifier gestures
 // retain ownership of all other right clicks.
-export function brushPalette(host,{signal,painter,bridge,mode,world=false,tools,changed}){
+export function brushPalette(host,{signal,painter,bridge,project,mode,world=false,tools,changed}){
   let popup;
   // A toolbar button can still own focus after switching to paint. Prefer
   // the brush under the pointer unless text or a dialog owns the key.
@@ -51,7 +52,8 @@ export function brushPalette(host,{signal,painter,bridge,mode,world=false,tools,
       painter.setSettings({...painter.getSettings(),...patch},{persist});
       if(persist)for(const refresh of controls)refresh();
     }
-    for(const [key,name] of [['hard','硬笔'],['soft','柔笔'],['scuff','磨损']]){
+    if(project?.document)drawingBrushPicker({project,host:presets,button,add,setBrush});
+    else for(const [key,name] of [['hard','硬笔'],['soft','柔笔'],['scuff','磨损']]){
       const [worldRadius,uvRadius,hardness,opacity]=brushPresets[key];
       button(presets,name,()=>setBrush({worldRadius,uvRadius,hardness,opacity}));
     }

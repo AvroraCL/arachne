@@ -175,7 +175,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function setPivot(pivot,index){
     const tr=draft.transform,{offset}=rebase(tr,pivot);
-    if([...pivot,...offset].some(n=>Math.abs(n)>8))return;
+    if([...pivot,...offset].some(n=>!Number.isFinite(n)||Math.abs(n)>8))return;
     draft.transform={...tr,pivot,offset};draft.pivotIndex=index;
     positionOverlay(draft.bounds,overlayCoordinates());
   }
@@ -564,7 +564,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   function updatePointer(g,event,at,view){
     if(g.kind==='move'){movePointer(g,event,at,view);return;}
     if(g.kind==='pivot'){
-      const tr=effective(g.base),[x,y]=mapLayoutPoints([at],{...identity(tr.pivot.map((n,i)=>n+tr.offset[i])),angle:-tr.angle});
+      const tr=effective(g.base),[[x,y]]=mapLayoutPoints([at],{...identity(tr.pivot.map((n,i)=>n+tr.offset[i])),angle:-tr.angle});
       const axes=layoutAxes(tr.scale);
       setPivot([x,y].map((n,i)=>tr.pivot[i]+(n-tr.pivot[i]-tr.offset[i])/axes[i]),-1);
       return;

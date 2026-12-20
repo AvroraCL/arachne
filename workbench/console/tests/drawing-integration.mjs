@@ -985,7 +985,7 @@ try{
   },'从图像属性更改形状填充色');
   await canvas.focus();
   await page.keyboard.press('Control+t');
-  const shapeAngle=editor.locator('form.editor-toolbar [data-transform-field=angle]');
+  const shapeAngle=editor.locator('.document-layout-options input[aria-label=旋转]');
   await shapeAngle.waitFor();
   await setBrushOption('旋转',30,shapeAngle);
   await editor.getByRole('button',{name:'应用',exact:true}).click();

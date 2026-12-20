@@ -94,7 +94,7 @@ async function verify(){
       (await import('./property-rails-m01.mjs')).checkPropertyRails;
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     const id=await importProjectFile(path.resolve(import.meta.dirname,'../../../examples/m01/M-01.arcd'),origin);
-    return check({browser,origin,api,id,evidence});
+    return check({browser,origin,api,id,evidence,data});
   }
   const project=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube',name:'高分辨率工业外壳与防护涂层测试工程'});
   const route='/api/projects/'+project.id,paint=route+'/paint',documentId='detail-color',layerId='stripe';
@@ -778,7 +778,10 @@ async function verify(){
   const measureToolbar=()=>toolOptions.evaluate(control=>({height:control.clientHeight,top:control.getBoundingClientRect().top}));
   const brushGeometry=await measureToolbar();
   for(const tool of ['橡皮擦','矩形选区','多边形套索','渐变工具','形状工具','抓手','画笔']){
-    await imageEditor.getByRole('button',{name:tool,exact:true}).click();
+    if(tool==='多边形套索'){
+      await imageEditor.getByRole('button',{name:'套索',exact:true}).click({button:'right'});
+      await page.getByRole('menuitem',{name:tool,exact:true}).click();
+    }else await imageEditor.getByRole('button',{name:tool,exact:true}).click();
     assert.deepEqual(await measureToolbar(),brushGeometry,tool+' must not resize the toolbar');
   }
   const tip=imageEditor.getByRole('button',{name:'笔尖参数',exact:true});

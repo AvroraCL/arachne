@@ -244,7 +244,7 @@ image.save(sys.stdout.buffer,format='PNG')
   if(process.argv.includes('--free-feedback')){
     const stage=editor.locator('.document-image-stage');
     const ready=()=>stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
-    const handle=stage.locator('.area-selection-overlay [data-handle="se"]');
+    const handle=stage.locator('.area-selection-overlay [data-handle="se"],.document-layout-handles[data-editing] [data-layout-handle="se"]').filter({visible:true});
     const plane=stage.locator('.document-move-plane canvas[data-preview=webgl2]');
     let drafts=0;
     page.on('request',r=>{
@@ -256,7 +256,10 @@ image.save(sys.stdout.buffer,format='PNG')
       await handle.waitFor({timeout:3000});
       const b=await handle.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
       await page.mouse.move(x,y);await page.mouse.down();
+      const linked=await editor.locator('.document-layout-options:not([hidden]) [aria-label="锁定宽高比"][aria-pressed=true]').count();
+      if(linked)await page.keyboard.down('Shift');
       await page.mouse.move(x+52,y+5,{steps:8});await page.mouse.up();
+      if(linked)await page.keyboard.up('Shift');
       await plane.waitFor({timeout:3000});
       assert.equal(drafts,0);
     }

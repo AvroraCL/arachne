@@ -934,8 +934,29 @@
 .layout-rotate-ring,.layout-rotate-inset,.layout-reference{display:none}
 .document-layout-handles[data-editing] .layout-rotate-ring{display:block;fill:none;stroke:transparent;stroke-width:36;pointer-events:stroke;cursor:grab}
 .document-layout-handles[data-editing] .layout-rotate-inset{display:block;fill:transparent;pointer-events:fill;cursor:move}
-.document-layout-handles[data-editing] .layout-reference{display:block;fill:none;stroke:white;stroke-width:2;pointer-events:stroke;cursor:move;filter:drop-shadow(0 0 1px #000)}
+.document-layout-handles[data-editing] .layout-reference{display:block;fill:none;stroke:white;stroke-width:2;pointer-events:all;cursor:move;filter:drop-shadow(0 0 1px #000)}
 .layout-pivot-grid{display:grid;grid-template:repeat(3,8px)/repeat(3,8px);margin-inline:4px;flex:none}
-#workspace .document-tool-parameters .document-layout-options .layout-pivot-grid>button{width:8px;height:8px;min-width:0;min-height:0;padding:1px;border:0;border-radius:2px;background:#777;background-clip:content-box}
-#workspace .document-tool-parameters .document-layout-options .layout-pivot-grid>button:hover{background-color:#eee}
-#workspace .document-tool-parameters .document-layout-options .layout-pivot-grid>button[aria-pressed=true]{background-color:#79adff}
+#workspace .document-tool-parameters .document-layout-options .layout-pivot-grid>button{
+  display:grid;place-items:center;width:8px;height:8px;min-width:0;min-height:0;padding:0;border:0;background:transparent;
+}
+.layout-pivot-grid>button::before{content:'';display:block;width:5px;height:5px;border-radius:1px;background:#909090}
+.layout-pivot-grid>button:hover::before{background:#fff}
+.layout-pivot-grid>button[aria-pressed=true]::before{background:#79adff}
+#workspace .document-tool-group>button[data-tool-hidden]{display:none}
+.document-tool-group>button[data-tool-group]::after{
+  content:'';position:absolute;right:3px;bottom:3px;border:2.5px solid transparent;
+  border-bottom-color:currentColor;border-right-color:currentColor;opacity:.85;
+}
+.brush-palette>.drawing-brush-picker{display:grid;gap:6px;min-width:0}
+.drawing-brush-picker>div:first-child{display:flex;gap:3px}
+.drawing-brush-picker input{min-width:0;width:43%;padding:0 6px;background:var(--chrome-field,#191919);border:0;border-radius:4px;color:inherit}
+.drawing-brush-picker>div:first-child button[aria-pressed=true]{background:var(--chrome-selected,#4772b3);color:white}
+.drawing-brush-picker>div:last-child{display:grid;align-content:start;gap:2px;height:118px;overflow:auto}
+.drawing-brush-picker>div:last-child>span{place-self:center;margin-block:30px;color:#aaa}
+.drawing-brush-picker>div:last-child>div{display:grid;grid-template-columns:minmax(0,1fr) 26px;gap:2px}
+.drawing-brush-picker>div:last-child>div>button{height:38px;background:transparent}
+.drawing-brush-picker>div:last-child>div>button:hover{background:var(--chrome-hover,#505050)}
+.drawing-brush-picker>div:last-child>div>button:first-child{display:flex;align-items:center;gap:8px}
+.drawing-brush-picker button span{overflow:hidden;text-overflow:ellipsis}
+.drawing-brush-picker :is(canvas,.library-preview){flex:none;width:72px;height:36px;display:block}
+.drawing-brush-picker button[aria-pressed=true]:last-child{color:#efb355}
