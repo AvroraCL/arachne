@@ -117,7 +117,8 @@ async function launch(label,version,verify,{rolledBack=false}={}){
     await page.locator('#welcome-settings').click();
     await page.locator('#settings-tab-updates').click();
     await page.locator('#update-version:not(:empty)').waitFor();
-    assert.equal(await page.locator('#update-version').innerText(),'Arachne '+version);
+    assert.equal(await page.locator('#update-version').innerText(),'Arachne '+version+(rolledBack?' · 已锁定':''));
+    assert.equal(await page.locator('#update-locked').isChecked(),rolledBack);
     const s=await status(page);
     assert.equal(s.version,version);
     assert.ok(s.enabled && !s.busy && !s.pending && !s.problem,JSON.stringify(s));
